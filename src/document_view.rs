@@ -36,13 +36,14 @@ use gpui_kit::component::{
     ActiveTheme, h_flex,
     input::{Editor, EditorState, InputEvent, TabSize},
     native_menu::NativeMenu,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable as _, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, TextRun, Window, canvas, div,
-    fill, font, relative, rgb, size,
+    Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    KeystrokeEvent, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Task, TextRun, Window, canvas, div, fill, font, relative, rgb, size,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -64,7 +65,7 @@ use zz_core::vim::{
 use crate::csv_highlight;
 use crate::file;
 use crate::rope_text::RopeText;
-use crate::workspace::TogglePalette;
+use crate::workspace::{TogglePalette, ToggleVim};
 
 pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
 pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
@@ -196,13 +197,36 @@ impl DocumentView {
             tab_size: tab_size(&config),
             hard_tabs: false,
         };
+        let vim_switched = self.config.vim.enabled != config.vim.enabled;
         self.config = config;
+        if vim_switched {
+            self.vim_switched(window, cx);
+        }
         self.state
             .update(cx, |state, cx| state.set_tab_size(tab, cx));
         self.sync_view_options(window, cx);
         // 種類ごとの ON / OFF や色が変わったかもしれない
         self.mark_invisibles(cx);
         cx.notify();
+    }
+
+    /// Vim を ON / OFF にした。ON なら Normal モードから始め、フォーカスとカーソルの形を合わせる
+    fn vim_switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vim_enabled() {
+            self.send(Event::Activated, window, cx);
+        }
+        self.cursor_drawn = None;
+        self.sync_block_cursor(cx);
+        if self.is_active(window, cx) {
+            self.sync_focus(window, cx);
+        }
+    }
+
+    /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
+    fn is_active(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        self.focus.contains_focused(window, cx)
+            || self.focus.is_focused(window)
+            || self.state.read(cx).focus_handle(cx).is_focused(window)
     }
 
     /// 開いているファイル（スクラッチパッドなら `None`）
@@ -280,7 +304,7 @@ impl DocumentView {
                         }
                     }
                     // Insert モード以外でエディタをクリックしてフォーカスが移ったら、取り戻す
-                    InputEvent::Focus if this.vim.mode() != ModeKind::Insert => {
+                    InputEvent::Focus if !this.typing_directly() => {
                         window.focus(&this.focus, cx);
                     }
                     _ => {}
@@ -348,6 +372,15 @@ impl DocumentView {
         if self.vim.mode() == ModeKind::Normal {
             cx.notify();
         }
+    }
+
+    fn vim_enabled(&self) -> bool {
+        self.config.vim.enabled
+    }
+
+    /// Vim を通さずに部品へ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
+    fn typing_directly(&self) -> bool {
+        !self.vim_enabled() || self.vim.mode() == ModeKind::Insert
     }
 
     /// 作った直後: Vim と付帯情報に知らせ、表示の設定とアクセス権を合わせる
@@ -708,7 +741,7 @@ impl DocumentView {
         }
         self.expected_selection = selection;
         self.send_find(FindEvent::SelectionChanged, window, cx);
-        if matches!(self.vim.mode(), ModeKind::Insert | ModeKind::Command) {
+        if self.typing_directly() || self.vim.mode() == ModeKind::Command {
             return;
         }
         self.send(Event::SelectionChanged, window, cx);
@@ -725,7 +758,7 @@ impl DocumentView {
         // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
         // 日本語の変換中は横取りしない
         let focused = state.focus_handle(cx).is_focused(window) || self.focus.is_focused(window);
-        if !focused || state.is_composing() {
+        if !focused || state.is_composing() || !self.vim_enabled() {
             return false;
         }
         let keystroke = &event.keystroke;
@@ -752,7 +785,7 @@ impl DocumentView {
     /// それ以外ではフォーカスの置き場所にフォーカスを置く
     fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = match self.vim.mode() {
-            ModeKind::Insert => self.state.read(cx).focus_handle(cx),
+            _ if self.typing_directly() => self.state.read(cx).focus_handle(cx),
             ModeKind::Command => self.command_line.read(cx).focus_handle(cx),
             _ => self.focus.clone(),
         };
@@ -800,7 +833,12 @@ impl DocumentView {
     /// 部品のカーソルは幅 1px の縦線で固定なので、範囲の装飾で背景を塗り、
     /// 文字色をエディタの背景色にして重ねる。行末（改行の上）には描かない。
     fn sync_block_cursor(&mut self, cx: &mut Context<Self>) {
-        let mode = self.vim.mode();
+        // Vim OFF のときは Insert と同じく部品の縦線のカーソルだけ
+        let mode = if self.vim_enabled() {
+            self.vim.mode()
+        } else {
+            ModeKind::Insert
+        };
         let (offset, range) = {
             let state = self.state.read(cx);
             let offset = state.cursor();
@@ -847,7 +885,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.vim.mode() != ModeKind::Normal {
+        if !self.vim_enabled() || self.vim.mode() != ModeKind::Normal {
             return None;
         }
         let offset = {
@@ -897,17 +935,49 @@ impl DocumentView {
     }
 
     /// ステータスバーの左側（モード・入力途中のキー・コマンドライン・知らせ）
+    /// モード表示の右に出す文字（打ちかけのキーと知らせ）
     fn status(&self) -> String {
-        let mode = self.vim.mode().display_name();
-        let pending = self.vim.pending_keys();
-        let head = if pending.is_empty() {
-            format!("-- {mode} --")
+        let pending = if self.vim_enabled() {
+            self.vim.pending_keys()
         } else {
-            format!("-- {mode} --  {pending}")
+            String::new()
         };
         match &self.message {
-            Some(message) => format!("{head}  {}", message.text),
-            None => head,
+            Some(message) if pending.is_empty() => message.text.clone(),
+            Some(message) => format!("{pending}  {}", message.text),
+            None => pending,
+        }
+    }
+
+    /// ステータスバー左のモード表示。押すと Vim を ON / OFF にする
+    fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (label, color) = if self.vim_enabled() {
+            let mode = self.vim.mode();
+            let color = self
+                .config
+                .vim
+                .mode_color(mode)
+                .map(|color| Hsla::from(rgb(color.to_u32())));
+            (mode.display_name(), color)
+        } else {
+            ("VIM OFF", None)
+        };
+        let badge = div()
+            .id("mode")
+            .px_1p5()
+            .rounded_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .tooltip(|window, cx| Tooltip::new("Vim の ON / OFF を切り替え").build(window, cx))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx))
+            .child(label);
+        match color {
+            Some(color) => badge.bg(color).text_color(gpui_kit::white()),
+            None => badge
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.muted_foreground),
         }
     }
 }
@@ -1028,6 +1098,7 @@ impl Render for DocumentView {
         let ai_bar = self.render_ai_bar(cx);
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
+        let mode_badge = self.render_mode_badge(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let document = &self.document;
@@ -1084,9 +1155,10 @@ impl Render for DocumentView {
                     .bg(theme.title_bar)
                     .child(match command_line {
                         Some(command_line) => command_line,
-                        None => div()
-                            .text_color(status_color)
-                            .child(self.status())
+                        None => h_flex()
+                            .gap_2()
+                            .child(mode_badge)
+                            .child(div().text_color(status_color).child(self.status()))
                             .into_any_element(),
                     })
                     .child(right),

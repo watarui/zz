@@ -21,6 +21,8 @@ pub use template::TEMPLATE;
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use types::{Color, EscapeSequence, NonBlank, Palette};
 
+use crate::vim::ModeKind;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppConfig {
     pub editor: EditorConfig,
@@ -167,6 +169,19 @@ pub struct VimConfig {
     pub command_color: Color,
 }
 
+impl VimConfig {
+    /// ステータスバーのモード表示の色。`mode_colors` が OFF なら `None`（色を付けない）
+    #[must_use]
+    pub fn mode_color(&self, mode: ModeKind) -> Option<Color> {
+        self.mode_colors.then_some(match mode {
+            ModeKind::Normal => self.normal_color,
+            ModeKind::Insert => self.insert_color,
+            ModeKind::Visual | ModeKind::VisualLine | ModeKind::VisualBlock => self.visual_color,
+            ModeKind::Command => self.command_color,
+        })
+    }
+}
+
 impl Default for VimConfig {
     fn default() -> Self {
         Self {
@@ -255,5 +270,28 @@ impl Default for InvisiblesConfig {
             control: true,
             color: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn モードの色は設定の色でオフなら付けない() {
+        let config = VimConfig::default();
+        assert_eq!(
+            config.mode_color(ModeKind::VisualLine),
+            Some(config.visual_color)
+        );
+        assert_eq!(
+            config.mode_color(ModeKind::Command),
+            Some(config.command_color)
+        );
+        let plain = VimConfig {
+            mode_colors: false,
+            ..VimConfig::default()
+        };
+        assert_eq!(plain.mode_color(ModeKind::Normal), None);
     }
 }

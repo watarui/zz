@@ -17,6 +17,8 @@ soft_wrap = true                 # 折り返す（:set wrap / nowrap でタブ�
 line_numbers = true              # 行番号（:set number / nonumber）
 
 [vim]
+enabled = true                   # Vim の操作（ステータスバーのモード表示を押しても切り替わる）
+mode_colors = true               # モード表示をモードごとの色にする
 escape_sequences = ["jk", "kj"]  # Insert モードから抜ける 2 文字（空の配列で使わない）
 escape_timeout_ms = 200          # 2 文字目を待つ時間（ミリ秒）
 

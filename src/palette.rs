@@ -1,7 +1,8 @@
 //! コマンドパレットに並べる操作。
 //!
 //! メニューバーのない Linux のデスクトップでも困らないよう、すべての操作をここから呼べるようにする。
-//! 項目は「名前・探すための語・すること」のデータで、選ばれたものを Workspace が実行する。
+//! 項目は「日本語の名前・英語の名前・探すための語・すること」のデータで、選ばれたものを Workspace が実行する。
+//! 英語の名前は日本語の名前の右に添えて出し、英語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
 use gpui_kit::Action;
@@ -17,7 +18,7 @@ use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{FileAction, ShowAi, ShowFind, ShowReplace};
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
-    PreviousTab, RevealInFileManager, Save, SaveAs, TogglePin,
+    PreviousTab, RevealInFileManager, Save, SaveAs, TogglePin, ToggleVim,
 };
 
 /// パレットで選ばれたときにすること
@@ -48,110 +49,156 @@ pub enum Compare {
 
 pub struct Entry {
     pub label: String,
-    /// 英語の名前など、探すときに一致させる語
+    /// 英語の名前（日本語の名前に添えて出す。探すときにも一致させる）
+    pub english: String,
+    /// 名前に出てこないが、探すときに一致させる語
     pub keywords: Vec<&'static str>,
     pub run: Run,
 }
 
-fn entry(label: impl Into<String>, keywords: &[&'static str], run: Run) -> Entry {
+impl Entry {
+    /// 探すときに一致させる語（英語の名前を含む）
+    pub fn search_terms(&self) -> impl Iterator<Item = String> + '_ {
+        std::iter::once(self.english.clone()).chain(self.keywords.iter().map(ToString::to_string))
+    }
+}
+
+fn entry(label: impl Into<String>, english: impl Into<String>, run: Run) -> Entry {
     Entry {
         label: label.into(),
-        keywords: keywords.to_vec(),
+        english: english.into(),
+        keywords: Vec::new(),
         run,
     }
 }
 
-fn action(label: &str, keywords: &[&'static str], action: impl Action) -> Entry {
-    entry(label, keywords, Run::Action(Box::new(action)))
+fn action(label: &str, english: &str, action: impl Action) -> Entry {
+    entry(label, english, Run::Action(Box::new(action)))
 }
 
-fn document(label: impl Into<String>, keywords: &[&'static str], event: DocumentEvent) -> Entry {
-    entry(label, keywords, Run::Document(event))
+fn document(label: impl Into<String>, english: impl Into<String>, event: DocumentEvent) -> Entry {
+    entry(label, english, Run::Document(event))
+}
+
+impl Entry {
+    fn with_keywords(mut self, keywords: &[&'static str]) -> Self {
+        self.keywords = keywords.to_vec();
+        self
+    }
 }
 
 /// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）
 pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let mut entries = vec![
-        action("新しいタブ", &["new tab scratch"], NewTab),
-        action("ファイルを開く", &["open file"], OpenFile),
+        action("新しいタブ", "New Tab", NewTab).with_keywords(&["scratch"]),
+        action("ファイルを開く", "Open File", OpenFile),
+        action("設定ファイルを開く", "Open Settings", OpenSettings)
+            .with_keywords(&["config preferences"]),
+        action("保存", "Save", Save).with_keywords(&["write"]),
+        action("名前を付けて保存", "Save As", SaveAs),
+        action("タブを閉じる", "Close Tab", CloseTab),
+        action("ほかのタブを閉じる", "Close Other Tabs", CloseOtherTabs),
         action(
-            "設定ファイルを開く",
-            &["settings config preferences"],
-            OpenSettings,
+            "右のタブを閉じる",
+            "Close Tabs to the Right",
+            CloseTabsToRight,
         ),
-        action("保存", &["save write"], Save),
-        action("名前を付けて保存", &["save as"], SaveAs),
-        action("タブを閉じる", &["close tab"], CloseTab),
-        action("次のタブ", &["next tab"], NextTab),
-        action("前のタブ", &["previous tab"], PreviousTab),
-        action("タブのピン留めを切り替え", &["pin tab"], TogglePin),
-        action("ほかのタブを閉じる", &["close other tabs"], CloseOtherTabs),
-        action("右のタブを閉じる", &["close tabs right"], CloseTabsToRight),
-        action("パスをコピー", &["copy path"], CopyPath),
+        action("次のタブ", "Next Tab", NextTab),
+        action("前のタブ", "Previous Tab", PreviousTab),
+        action("タブのピン留めを切り替え", "Toggle Pin Tab", TogglePin),
+        action("パスをコピー", "Copy Path", CopyPath),
         action(
             "ファイルマネージャ（Finder）で表示",
-            &["reveal finder file manager"],
+            "Reveal in File Manager",
             RevealInFileManager,
-        ),
-        action("検索", &["find search"], ShowFind),
-        action("置換", &["replace"], ShowReplace),
-        action("AI に頼む", &["ai claude ask"], ShowAi),
+        )
+        .with_keywords(&["finder"]),
+        action("検索", "Find", ShowFind).with_keywords(&["search"]),
+        action("置換", "Replace", ShowReplace),
+        action("AI に頼む", "Ask AI", ShowAi).with_keywords(&["claude"]),
+        action("Vim を切り替え", "Toggle Vim Mode", ToggleVim),
         document(
             "折り返しを切り替え",
-            &["wrap soft"],
+            "Toggle Soft Wrap",
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
         ),
         document(
             "行番号を切り替え",
-            &["line numbers"],
+            "Toggle Line Numbers",
             DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Flip),
         ),
         document(
             "不可視文字を切り替え",
-            &["invisibles whitespace list"],
+            "Toggle Invisibles",
             DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
-        ),
+        )
+        .with_keywords(&["whitespace list"]),
         document(
             "読み取り専用を切り替え",
-            &["read only lock"],
+            "Toggle Read Only",
             DocumentEvent::ToggleReadOnly,
-        ),
+        )
+        .with_keywords(&["lock"]),
     ];
-    let compare = |label: String, with| entry(label, &["compare diff"], Run::Compare(with));
+    entries.extend(compare_entries(others));
+    entries.extend(TextTransform::ALL.map(|transform| {
+        let verb = match transform {
+            TextTransform::Generate(_) => "生成",
+            TextTransform::Convert(_) => "変換",
+        };
+        entry(
+            format!("{verb}: {}", transform.title()),
+            transform.english_title(),
+            Run::Transform(transform),
+        )
+        .with_keywords(&["generate convert transform"])
+    }));
+    entries.extend(file_entries());
+    entries
+}
+
+/// 比較と差分ビューア
+fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
+    let compare = |label: String, english: String, with| {
+        entry(label, english, Run::Compare(with)).with_keywords(&["diff"])
+    };
+    let mut entries = Vec::new();
     entries.extend([
-        compare("比較: 保存されているファイル".to_string(), Compare::Saved),
-        compare("比較: クリップボード".to_string(), Compare::Clipboard),
-        compare("比較: ファイルを選ぶ".to_string(), Compare::File),
+        compare(
+            "比較: 保存されているファイル".into(),
+            "Compare with Saved".into(),
+            Compare::Saved,
+        ),
+        compare(
+            "比較: クリップボード".into(),
+            "Compare with Clipboard".into(),
+            Compare::Clipboard,
+        ),
+        compare(
+            "比較: ファイルを選ぶ".into(),
+            "Compare with File".into(),
+            Compare::File,
+        ),
     ]);
-    entries.extend(
-        others
-            .iter()
-            .map(|(id, title)| compare(format!("比較: タブ「{title}」"), Compare::Tab(*id))),
-    );
+    entries.extend(others.iter().map(|(id, title)| {
+        compare(
+            format!("比較: タブ「{title}」"),
+            format!("Compare with Tab \"{title}\""),
+            Compare::Tab(*id),
+        )
+    }));
     entries.extend([
         action(
             "差分: 上下 / 左右を切り替え",
-            &["diff layout split unified"],
+            "Diff: Toggle Split / Unified",
             ToggleDiffLayout,
         ),
         action(
             "差分: 変更箇所だけ / 全行を切り替え",
-            &["diff scope all changes"],
+            "Diff: Toggle Changes Only / All Lines",
             ToggleDiffScope,
         ),
     ]);
-    entries.extend(TextTransform::ALL.map(|transform| {
-        let (verb, keywords): (_, &[&'static str]) = match transform {
-            TextTransform::Generate(_) => ("生成", &["generate insert uuid ulid xid date time"]),
-            TextTransform::Convert(_) => ("変換", &["convert transform json base64 url"]),
-        };
-        entry(
-            format!("{verb}: {}", transform.title()),
-            keywords,
-            Run::Transform(transform),
-        )
-    }));
-    entries.extend(file_entries());
     entries
 }
 
@@ -159,45 +206,57 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
 fn file_entries() -> Vec<Entry> {
     let mut entries: Vec<Entry> = TextEncoding::ALL
         .map(|encoding| {
+            let name = encoding.display_name();
             document(
-                format!("保存する文字コード: {}", encoding.display_name()),
-                &["encoding charset"],
+                format!("保存する文字コード: {name}"),
+                format!("Save with Encoding: {name}"),
                 DocumentEvent::SetEncoding(encoding),
             )
+            .with_keywords(&["charset"])
         })
         .into();
     entries.extend(TextEncoding::ALL.map(|encoding| {
+        let name = encoding.display_name();
         entry(
-            format!("文字コードを指定して開き直す: {}", encoding.display_name()),
-            &["reopen encoding charset"],
+            format!("文字コードを指定して開き直す: {name}"),
+            format!("Reopen with Encoding: {name}"),
             Run::File(FileAction::Reopen(encoding)),
         )
+        .with_keywords(&["charset"])
     }));
-    entries.push(entry(
-        "実行できるかを切り替え",
-        &["chmod executable permission mode"],
-        Run::File(FileAction::ToggleExecutable),
-    ));
+    entries.push(
+        entry(
+            "実行できるかを切り替え",
+            "Toggle Executable",
+            Run::File(FileAction::ToggleExecutable),
+        )
+        .with_keywords(&["chmod permission mode"]),
+    );
     entries.extend(FileMode::PRESETS.map(|mode| {
         entry(
             format!("アクセス権: {}  {}", mode.octal(), mode.symbolic()),
-            &["chmod permission mode"],
+            format!("Set Permissions: {}", mode.octal()),
             Run::File(FileAction::SetMode(mode)),
         )
+        .with_keywords(&["chmod mode"])
     }));
     entries.extend(LineEnding::ALL.map(|line_ending| {
+        let name = line_ending.display_name();
         document(
-            format!("保存する改行コード: {}", line_ending.display_name()),
-            &["line ending eol newline"],
+            format!("保存する改行コード: {name}"),
+            format!("Save with Line Ending: {name}"),
             DocumentEvent::SetLineEnding(line_ending),
         )
+        .with_keywords(&["eol newline"])
     }));
     entries.extend(SyntaxLanguage::ALL.map(|language| {
+        let name = language.display_name();
         document(
-            format!("言語: {}", language.display_name()),
-            &["language syntax mode"],
+            format!("言語: {name}"),
+            format!("Language: {name}"),
             DocumentEvent::SetLanguage(language),
         )
+        .with_keywords(&["syntax mode"])
     }));
     entries
 }

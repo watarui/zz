@@ -134,6 +134,26 @@ impl TextTransform {
         }
     }
 
+    /// 英語の名前（コマンドパレットで日本語の名前に添えて出し、英語でも探せるようにする）
+    #[must_use]
+    pub fn english_title(self) -> &'static str {
+        match self {
+            Self::Generate(Generator::Id(IdKind::UuidV4)) => "Insert UUID v4",
+            Self::Generate(Generator::Id(IdKind::UuidV7)) => "Insert UUID v7",
+            Self::Generate(Generator::Id(IdKind::Ulid)) => "Insert ULID",
+            Self::Generate(Generator::Id(IdKind::Xid)) => "Insert XID",
+            Self::Generate(Generator::Time(TimeFormat::Iso8601)) => "Insert Date Time (ISO 8601)",
+            Self::Generate(Generator::Time(TimeFormat::UnixSeconds)) => "Insert Unix Time",
+            Self::Generate(Generator::Sequence) => "Insert Sequence Numbers",
+            Self::Convert(Conversion::Json(JsonStyle::Pretty)) => "Format JSON",
+            Self::Convert(Conversion::Json(JsonStyle::Minify)) => "Minify JSON",
+            Self::Convert(Conversion::Base64(Direction::Encode)) => "Base64 Encode",
+            Self::Convert(Conversion::Base64(Direction::Decode)) => "Base64 Decode",
+            Self::Convert(Conversion::Url(Direction::Encode)) => "URL Encode",
+            Self::Convert(Conversion::Url(Direction::Decode)) => "URL Decode",
+        }
+    }
+
     /// 選択範囲ごとの文字列を変える。入力と同じ数を返す。
     ///
     /// # Errors

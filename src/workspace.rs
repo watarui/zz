@@ -15,6 +15,7 @@ use gpui_kit::component::{
     ActiveTheme, Icon, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     command::{Command, CommandItem, CommandState},
+    h_flex,
     native_menu::NativeMenu,
     tab::{Tab, TabBar},
     v_flex,
@@ -66,6 +67,8 @@ gpui_kit::actions!(
         CompareWithClipboard,
         /// 選んだファイルと比べる
         CompareWithFile,
+        /// Vim の操作を ON / OFF にする（すべてのタブ。設定ファイルは書き換えない）
+        ToggleVim,
         /// 選んでいるタブ以外（ピン留めしたものを除く）を閉じる
         CloseOtherTabs,
         /// 選んでいるタブより右（ピン留めしたものを除く）を閉じる
@@ -504,6 +507,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CompareWithFile, window, cx| {
                 this.compare(Compare::File, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
+                this.config.vim.enabled = !this.config.vim.enabled;
+                this.push_config(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
                 let ids = this.closable_others(false);
                 this.close_many(ids, window, cx);
@@ -597,6 +604,16 @@ fn watch_config(window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
 }
 
 impl Workspace {
+    /// 今の設定を配色とすべてのタブに当てる
+    fn push_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::theme::apply(&self.config.theme, window, cx);
+        for view in self.views.values().filter_map(Pane::document) {
+            let config = self.config.clone();
+            view.update(cx, |view, cx| view.set_config(config, window, cx));
+        }
+        cx.notify();
+    }
+
     fn apply_config(
         &mut self,
         loaded: crate::config_file::Loaded,
@@ -604,11 +621,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.config = loaded.config;
-        crate::theme::apply(&self.config.theme, window, cx);
-        for view in self.views.values().filter_map(Pane::document) {
-            let config = self.config.clone();
-            view.update(cx, |view, cx| view.set_config(config, window, cx));
-        }
+        self.push_config(window, cx);
         if let Some(view) = self.active().cloned() {
             let (text, error) = if loaded.problems.is_empty() {
                 ("設定を読み込みました".to_string(), false)
@@ -929,10 +942,27 @@ impl Workspace {
     fn render_palette(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let palette = self.palette.as_ref()?;
         let theme = cx.theme();
+        let muted = theme.muted_foreground;
         let items = palette.entries.iter().map(|entry| {
+            let (label, english) = (entry.label.clone(), entry.english.clone());
             CommandItem::new()
                 .label(entry.label.clone())
-                .keywords(entry.keywords.iter().copied())
+                .keywords(entry.search_terms())
+                // 日本語の名前の右に、英語の名前を薄く添える
+                .child(move |_, _| {
+                    h_flex()
+                        .w_full()
+                        .gap_4()
+                        .justify_between()
+                        .child(div().truncate().child(label.clone()))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(english.clone()),
+                        )
+                })
         });
         let confirm = cx.entity().downgrade();
         let cancel = confirm.clone();

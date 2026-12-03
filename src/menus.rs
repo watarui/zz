@@ -13,7 +13,7 @@ use crate::document_view::{
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
     CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Quit,
-    RevealInFileManager, Save, SaveAs, TogglePalette, TogglePin,
+    RevealInFileManager, Save, SaveAs, TogglePalette, TogglePin, ToggleVim,
 };
 
 pub fn set(cx: &mut App) {
@@ -57,6 +57,7 @@ pub fn set(cx: &mut App) {
         Menu::new("表示").items([
             MenuItem::action("コマンドパレット", TogglePalette),
             MenuItem::separator(),
+            MenuItem::action("Vim を切り替え", ToggleVim),
             MenuItem::action("折り返しを切り替え", ToggleWrap),
             MenuItem::action("行番号を切り替え", ToggleLineNumbers),
             MenuItem::action("不可視文字を切り替え", ToggleInvisibles),
