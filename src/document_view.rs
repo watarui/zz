@@ -16,6 +16,7 @@
 
 mod command_line;
 mod find_bar;
+mod transform;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -93,6 +94,8 @@ pub struct DocumentView {
     message: Option<Message>,
     /// Vim の依頼を当てたあとの選択範囲。これと違えば、Vim の外（マウスなど）で変わった
     expected_selection: Range<usize>,
+    /// Vim の矩形選択で最後に選んだ行ごとの範囲（矩形選択のときだけ使う）
+    block: Vec<Range<usize>>,
     /// 付帯情報に最後に知らせたカーソルの位置
     reported_cursor: usize,
     /// Insert モード以外のときのフォーカスの置き場所。
@@ -290,6 +293,7 @@ impl DocumentView {
             command_line,
             message: None,
             expected_selection: 0..0,
+            block: Vec::new(),
             reported_cursor: 0,
             focus: cx.focus_handle(),
             cursor_fill,
@@ -379,8 +383,11 @@ impl DocumentView {
         match command {
             Command::MoveCursor(offset) => self.select(offset..offset, cx),
             Command::Select(range) => self.select(range, cx),
-            // 部品は複数の選択を出せないので、今は矩形の最初の行だけ選ぶ
-            Command::SelectBlock(ranges) => self.select_block(ranges, cx),
+            // 部品から複数の選択は読み出せないので、生成・変換のために覚えておく
+            Command::SelectBlock(ranges) => {
+                self.block.clone_from(&ranges);
+                self.select_block(ranges, cx);
+            }
             Command::Replace { range, text } => self.replace(range, &text, window, cx),
             Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
             Command::Redo => self.dispatch_to_editor(&Redo, window, cx),

@@ -50,6 +50,31 @@ impl Edit {
         output.push_str(text.get(rest..).unwrap_or_default());
         output
     }
+
+    /// 置き換えを 1 つにまとめる（最初の置き換えの先頭から最後の置き換えの末尾まで）。
+    ///
+    /// エディタ部品は 1 回の置き換えを 1 回の「元に戻す」にするので、複数の範囲の生成・変換も
+    /// 1 回で戻せるように、まとめてから渡す。置き換えがなければ `None`。
+    #[must_use]
+    pub fn merged(&self, text: &str) -> Option<Replacement> {
+        let first = self.replacements.first()?;
+        let last = self.replacements.last()?;
+        let range = first.range.start..last.range.end;
+        let inner = Self {
+            replacements: self
+                .replacements
+                .iter()
+                .map(|replacement| Replacement {
+                    range: replacement.range.start - range.start
+                        ..replacement.range.end - range.start,
+                    text: replacement.text.clone(),
+                })
+                .collect(),
+            selection: SelectionAfter::Cursor(0),
+        };
+        let text = inner.apply(text.get(range.clone()).unwrap_or_default());
+        Some(Replacement { range, text })
+    }
 }
 
 /// 置き換えが 1 か所のとき、カーソルをどこに置くか
@@ -291,5 +316,32 @@ mod tests {
                 prop_assert_eq!(&result[range.clone()], replacement.text.as_str());
             }
         }
+
+        /// まとめた置き換えを当てても、1 つずつ当てたのと同じ結果になる
+        #[test]
+        fn まとめた置き換えは同じ結果になる(
+            text in "[a-zあ😀,]{0,30}",
+            raw in prop::collection::vec((0usize..130, 0usize..130), 2..5),
+        ) {
+            let mut bounds: Vec<usize> = raw.iter().flat_map(|&(a, b)| [a, b]).collect();
+            bounds.sort_unstable();
+            let selections: Vec<Range<usize>> = bounds.chunks(2).map(|pair| pair[0]..pair[1]).collect();
+            let edit = transform_edit(BASE64, &text, &selections, 0..0, &environment()).unwrap();
+            let merged = edit.merged(&text).unwrap();
+            let single = Edit {
+                replacements: vec![merged],
+                selection: SelectionAfter::Cursor(0),
+            };
+            prop_assert_eq!(single.apply(&text), edit.apply(&text));
+        }
+    }
+
+    #[test]
+    fn 置き換えがなければまとめない() {
+        let edit = Edit {
+            replacements: Vec::new(),
+            selection: SelectionAfter::Cursor(0),
+        };
+        assert_eq!(edit.merged("abc"), None);
     }
 }

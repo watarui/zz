@@ -561,6 +561,11 @@ impl Workspace {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
             }
+            palette::Run::Transform(transform) => {
+                if let Some(view) = self.active().cloned() {
+                    view.update(cx, |view, cx| view.transform(transform, window, cx));
+                }
+            }
         }
     }
 

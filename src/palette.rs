@@ -8,6 +8,7 @@ use gpui_kit::Action;
 use zz_core::app::document::DocumentEvent;
 use zz_core::encoding::{LineEnding, TextEncoding};
 use zz_core::syntax::SyntaxLanguage;
+use zz_core::transform::text_transform::TextTransform;
 use zz_core::vim::{Toggle, VimOption};
 
 use crate::document_view::{ShowFind, ShowReplace};
@@ -19,6 +20,8 @@ pub enum Run {
     Action(Box<dyn Action>),
     /// 選んでいるタブの付帯情報に渡す
     Document(DocumentEvent),
+    /// 選んでいるタブの選択範囲に生成・変換をかける
+    Transform(TextTransform),
 }
 
 pub struct Entry {
@@ -78,6 +81,17 @@ pub fn entries() -> Vec<Entry> {
             DocumentEvent::ToggleReadOnly,
         ),
     ];
+    entries.extend(TextTransform::ALL.map(|transform| {
+        let (verb, keywords): (_, &[&'static str]) = match transform {
+            TextTransform::Generate(_) => ("生成", &["generate insert uuid ulid xid date time"]),
+            TextTransform::Convert(_) => ("変換", &["convert transform json base64 url"]),
+        };
+        entry(
+            format!("{verb}: {}", transform.title()),
+            keywords,
+            Run::Transform(transform),
+        )
+    }));
     entries.extend(TextEncoding::ALL.map(|encoding| {
         document(
             format!("保存する文字コード: {}", encoding.display_name()),
