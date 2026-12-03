@@ -39,6 +39,7 @@ use zz_core::app::document::{
 use zz_core::app::find::{FindBar, FindEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
+use zz_core::syntax::SyntaxLanguage;
 use zz_core::syntax::cursor_context::CursorContext;
 use zz_core::text::TextSource as _;
 use zz_core::vim::{
@@ -100,6 +101,8 @@ pub struct DocumentView {
     cursor_drawn: Option<(ModeKind, usize)>,
     /// カーソル位置の説明を作る処理（新しく始めたら古いものは捨てる）
     describing: Option<Task<()>>,
+    /// エディタ部品のハイライトに設定している言語
+    highlighted: SyntaxLanguage,
     /// 検索・置換バー
     find: FindBar,
     find_inputs: FindInputs,
@@ -179,6 +182,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let dark = cx.theme().mode.is_dark();
+        let language_kind = document.language();
         let language = document.language().editor_language();
         let wrap = document.wraps(&config);
         let line_numbers = document.shows_line_numbers(&config);
@@ -260,6 +264,7 @@ impl DocumentView {
             cursor_text,
             cursor_drawn: None,
             describing: None,
+            highlighted: language_kind,
             find: FindBar::new(),
             find_inputs,
             _subscriptions: subscriptions,
@@ -387,7 +392,7 @@ impl DocumentView {
                 DocumentCommand::Replace { range, text } => self.replace(range, &text, window, cx),
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
                 // ハイライトは部品がやり直す。自動保存はまだない
-                DocumentCommand::Highlight => {}
+                DocumentCommand::Highlight => self.sync_language(cx),
                 DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
                 DocumentCommand::DescribeCursor => self.describe_cursor(cx),
                 DocumentCommand::Notify(notice) => {
@@ -397,6 +402,26 @@ impl DocumentView {
         }
         self.sync_view_options(window, cx);
         cx.notify();
+    }
+
+    /// エディタ部品のハイライトの言語を付帯情報に合わせる（名前を付けて保存したときなど）。
+    ///
+    /// CSV / TSV にしたときは列の色分けを差し込む。部品の Tree-sitter のハイライトは外から作り直せないので、
+    /// CSV / TSV から別の言語にしたときは色が付かない（開き直すと付く）
+    fn sync_language(&mut self, cx: &mut Context<Self>) {
+        let language = self.document.language();
+        if language == self.highlighted {
+            return;
+        }
+        self.highlighted = language;
+        let name = language.editor_language();
+        let dark = cx.theme().mode.is_dark();
+        self.state.update(cx, |state, cx| {
+            if csv_highlight::delimiter_for(name).is_some() {
+                state.set_highlighter_factory(csv_highlight::factory(dark), cx);
+            }
+            state.set_highlighter(name, cx);
+        });
     }
 
     /// 折り返し・行番号を付帯情報に合わせる
@@ -442,12 +467,38 @@ impl DocumentView {
         }));
     }
 
-    /// 開いたときの文字コード・改行コードで保存する
+    /// 今の文字コード・改行コードで保存する。スクラッチパッドなら保存先を尋ねる
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.notify_message("E32: No file name", true);
-            return;
+        match self.document.path().map(std::path::Path::to_path_buf) {
+            Some(path) => self.write_to(path, window, cx),
+            None => self.save_as(window, cx),
+        }
+    }
+
+    /// 保存先を尋ねて保存する
+    pub fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self
+            .document
+            .path()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let suggested = match self.document.path().and_then(std::path::Path::file_name) {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => format!("{}.txt", self.title(cx)),
         };
+        let answer = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = answer.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.write_to(path, window, cx));
+        })
+        .detach();
+    }
+
+    fn write_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let encoding = self.document.encoding();
         let line_ending = self.document.line_ending();
         let text = self.state.read(cx).text().to_string();

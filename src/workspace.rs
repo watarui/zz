@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    PromptLevel, Render, Styled, Subscription, Task, Window, div,
+    PathPromptOptions, PromptLevel, Render, Styled, Subscription, Task, Window, div,
 };
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEvent};
@@ -41,6 +41,8 @@ gpui_kit::actions!(
         PreviousTab,
         TogglePin,
         Save,
+        SaveAs,
+        OpenFile,
         SelectTab1,
         SelectTab2,
         SelectTab3,
@@ -385,6 +387,12 @@ impl Render for Workspace {
                     view.update(cx, |view, cx| view.save(window, cx));
                 }
             }))
+            .on_action(cx.listener(|this, _: &SaveAs, window, cx| {
+                if let Some(view) = this.active().cloned() {
+                    view.update(cx, |view, cx| view.save_as(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|_, _: &OpenFile, window, cx| Self::prompt_open(window, cx)))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.select_index(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab2, w, cx| this.select_index(1, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab3, w, cx| this.select_index(2, w, cx)))
@@ -402,6 +410,40 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    /// 開くファイルを尋ねて、それぞれタブで開く
+    fn prompt_open(window: &mut Window, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = answer.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                for path in paths {
+                    this.open_path(&path, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる
+    pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::file::load(path) {
+            Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
+            Err(error) => {
+                if let Some(view) = self.active().cloned() {
+                    let text = format!("{} を開けません: {error}", path.display());
+                    view.update(cx, |view, cx| view.show_message(text, true, cx));
+                }
+            }
+        }
+    }
+
     fn select_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.send(TabsEvent::SelectIndex(index), window, cx);
     }
