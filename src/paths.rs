@@ -19,6 +19,11 @@ pub fn config_file() -> Option<PathBuf> {
     Some(base.join("zz").join("config.toml"))
 }
 
+/// 利用者のテーマファイルを置くフォルダ（設定ファイルの隣の `themes`）
+pub fn themes_dir() -> Option<PathBuf> {
+    Some(config_file()?.parent()?.join("themes"))
+}
+
 /// スクラッチパッドやタブの並びを保存するフォルダ。
 /// macOS は `~/Library/Application Support/zz`、Linux は `$XDG_DATA_HOME/zz`（なければ `~/.local/share/zz`）
 pub fn data_dir() -> Option<PathBuf> {

@@ -144,7 +144,7 @@ impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
             appearance: Appearance::System,
-            preset: NonBlank::from_static("default"),
+            preset: NonBlank::from_static("One"),
             background: None,
             foreground: None,
             csv_palette: None,

@@ -9,6 +9,7 @@ pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映す�
 
 [theme]
 appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
+preset = "One"                   # テーマ。設定フォルダの themes/ に置いたテーマファイルの名前も使える
 # selection = "#3b82f6"          # 選択範囲の色（半透明で重ねる。省略時は青）
 
 [editor]

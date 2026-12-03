@@ -1,60 +1,64 @@
-//! 配色（明るい / 暗い）と選択範囲の色を、設定と OS の外観から決めて部品のテーマに当てる。
+//! 配色（テーマ）を、設定と OS の外観から決めて部品に当てる。
 //!
-//! 部品の既定の配色は黒と白に近く、本文が主役になりにくいので、Zed の One Dark / One Light に寄せた色で上書きする。
+//! テーマは部品（gpui-component）のテーマファイル（JSON）の形で持つ。1 つのファイルに暗い・明るいの組が入り、
+//! 画面の色と、本文の色分け（エディタの背景・行番号・構文の色）をまとめて決める。
+//! - 同梱: `themes/one.json`（One Dark / One Light。Zed の既定の配色に寄せたもの）
+//! - 利用者のもの: 設定フォルダの `themes/*.json`（部品のテーマファイルをそのまま置ける）
+//!
+//! 設定の `theme.preset` が名前（`One`・`Ayu` など）で、`<名前> Dark` / `<名前> Light` を選ぶ。
 
-use gpui_kit::component::{Theme, ThemeMode};
+use std::rc::Rc;
+
+use gpui_kit::component::{Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla, Window, rgb};
 use zz_core::config::{Appearance, Color, ThemeConfig};
 
-/// 部品のテーマに塗る色（`0xrrggbb`）
-struct Colors {
-    /// エディタの本文・選んでいるタブ
-    editor: u32,
-    /// タイトルバー・ステータスバー
-    chrome: u32,
-    /// タブバーと選んでいないタブ・浮かぶ部品（パレット・メニュー）
-    surface: u32,
-    /// 項目にマウスを乗せたとき
-    hover: u32,
-    /// 選んでいる項目
-    selected: u32,
-    border: u32,
-    text: u32,
-    muted: u32,
-    /// カーソルと強調
-    accent: u32,
-}
+/// 同梱のテーマ
+const BUNDLED: &str = include_str!("../themes/one.json");
 
-const ONE_DARK: Colors = Colors {
-    editor: 0x0028_2c33,
-    chrome: 0x003b_414d,
-    surface: 0x002f_343e,
-    hover: 0x0036_3c46,
-    selected: 0x0045_4a56,
-    border: 0x0036_3c46,
-    text: 0x00dc_e0e5,
-    muted: 0x00a9_afbc,
-    accent: 0x0074_ade8,
-};
-
-const ONE_LIGHT: Colors = Colors {
-    editor: 0x00fa_fafa,
-    chrome: 0x00dc_dcdd,
-    surface: 0x00eb_ebec,
-    hover: 0x00df_dfe0,
-    selected: 0x00c9_c9ca,
-    border: 0x00c9_c9ca,
-    text: 0x0024_2529,
-    muted: 0x0058_585a,
-    accent: 0x005c_78e2,
-};
+/// 見つからないときに使う同梱のテーマの名前
+const FALLBACK: &str = "One";
 
 /// 設定に書かれていないときの選択範囲の色
 const DEFAULT_SELECTION: Color = Color::rgb(0x3b, 0x82, 0xf6);
 
-/// 部品の既定の選択色は薄くて見分けにくいので、濃いめに重ねる（文字は上に描かれるので読める）
+/// テーマの既定の選択色は薄くて見分けにくいので、濃いめに重ねる（文字は上に描かれるので読める）
 const SELECTION_ALPHA_DARK: f32 = 0.45;
 const SELECTION_ALPHA_LIGHT: f32 = 0.35;
+
+/// テーマを読み込む。読めなかったファイルは知らせる文にして返す
+pub fn load(cx: &mut App) -> Vec<String> {
+    let mut problems = Vec::new();
+    let registry = ThemeRegistry::global_mut(cx);
+    if let Err(error) = registry.load_themes_from_str(BUNDLED) {
+        problems.push(format!("同梱のテーマを読めません: {error}"));
+    }
+    let Some(dir) = crate::paths::themes_dir() else {
+        return problems;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return problems;
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let loaded = std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                registry
+                    .load_themes_from_str(&text)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = loaded {
+            problems.push(format!("テーマ {} を読めません: {error}", path.display()));
+        }
+    }
+    problems
+}
 
 /// 設定の配色を当てる。`system` なら今のウインドウの外観に合わせる
 pub fn apply(config: &ThemeConfig, window: &Window, cx: &mut App) {
@@ -63,49 +67,32 @@ pub fn apply(config: &ThemeConfig, window: &Window, cx: &mut App) {
         Appearance::Light => ThemeMode::Light,
         Appearance::Dark => ThemeMode::Dark,
     };
-    // 配色を変えると色が配色の既定に戻るので、色はそのあとに別の update で塗る
-    if Theme::global(cx).mode != mode {
-        Theme::change(mode, None, cx);
-    }
-    let colors = if mode.is_dark() {
-        &ONE_DARK
-    } else {
-        &ONE_LIGHT
-    };
+    let file = find(ThemeRegistry::global(cx), config.preset.as_str(), mode)
+        .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
     let selection = selection_color(config.selection, mode);
-    Theme::update(cx, |theme| paint(theme, colors, selection));
+    Theme::update(cx, |theme| {
+        match &file {
+            Some(file) => theme.apply_config(file),
+            None => theme.mode = mode,
+        }
+        theme.selection = selection;
+    });
 }
 
-fn paint(theme: &mut Theme, colors: &Colors, selection: Hsla) {
-    let color = |value: u32| -> Hsla { rgb(value).into() };
-    theme.background = color(colors.editor);
-    theme.foreground = color(colors.text);
-    theme.muted_foreground = color(colors.muted);
-    theme.border = color(colors.border);
-    theme.input = color(colors.border);
-    theme.title_bar = color(colors.chrome);
-    theme.title_bar_border = color(colors.border);
-    theme.status_bar = color(colors.chrome);
-    theme.status_bar_border = color(colors.border);
-    theme.tab_bar = color(colors.surface);
-    theme.tab = color(colors.surface);
-    theme.tab_active = color(colors.editor);
-    theme.tab_foreground = color(colors.muted);
-    theme.tab_active_foreground = color(colors.text);
-    theme.popover = color(colors.surface);
-    theme.popover_foreground = color(colors.text);
-    theme.muted = color(colors.surface);
-    theme.secondary = color(colors.surface);
-    theme.secondary_hover = color(colors.hover);
-    theme.secondary_active = color(colors.selected);
-    theme.colors.list = color(colors.surface);
-    theme.list_hover = color(colors.hover);
-    theme.list_active = color(colors.selected);
-    theme.accent = color(colors.hover);
-    theme.accent_foreground = color(colors.text);
-    theme.caret = color(colors.accent);
-    theme.ring = color(colors.accent);
-    theme.selection = selection;
+/// `<名前> Dark` / `<名前> Light`、なければその名前そのもの（外観が合うときだけ）
+fn find(registry: &ThemeRegistry, name: &str, mode: ThemeMode) -> Option<Rc<ThemeFile>> {
+    let suffix = if mode.is_dark() { "Dark" } else { "Light" };
+    let themes = registry.themes();
+    let wanted = format!("{name} {suffix}");
+    themes
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&wanted))
+        .or_else(|| {
+            themes
+                .iter()
+                .find(|(key, file)| key.eq_ignore_ascii_case(name) && file.mode == mode)
+        })
+        .map(|(_, file)| file.clone())
 }
 
 fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {
@@ -116,4 +103,26 @@ fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {
     };
     let color: Hsla = rgb(color.unwrap_or(DEFAULT_SELECTION).to_u32()).into();
     color.opacity(alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 同梱のテーマは読めて暗いのと明るいのがある() {
+        let set: gpui_kit::component::ThemeSet = serde_json::from_str(BUNDLED).unwrap();
+        let themes: Vec<_> = set
+            .themes
+            .iter()
+            .map(|theme| (theme.name.to_string(), theme.mode, theme.highlight.is_some()))
+            .collect();
+        assert_eq!(
+            themes,
+            [
+                ("One Dark".to_string(), ThemeMode::Dark, true),
+                ("One Light".to_string(), ThemeMode::Light, true),
+            ]
+        );
+    }
 }

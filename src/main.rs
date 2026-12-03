@@ -145,6 +145,7 @@ fn main() {
         if let Err(message) = created {
             loaded.problems.push(message);
         }
+        loaded.problems.extend(theme::load(cx));
         let saved = session::load();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
