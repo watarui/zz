@@ -36,7 +36,7 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::{
     ActiveTheme, h_flex,
-    input::{Editor, EditorState, InputEvent, TabSize},
+    input::{Editor, EditorState, GutterStyle, InputEvent, TabSize},
     native_menu::NativeMenu,
     tooltip::Tooltip,
     v_flex,
@@ -1294,6 +1294,9 @@ impl Render for DocumentView {
                 Editor::new(&self.state)
                     .bordered(false)
                     .h(relative(1.))
+                    // 行番号の左と、行番号と本文の間に余白を取る
+                    .pl(px(10.))
+                    .gutter_style(GutterStyle::default().with_gap(px(20.)))
                     .line_height(relative(line_height))
                     .context_menu(context_menu(read_only)),
             )
@@ -1307,6 +1310,8 @@ impl Render for DocumentView {
                     .justify_between()
                     .gap_4()
                     .text_xs()
+                    .border_t_1()
+                    .border_color(theme.border)
                     .bg(theme.status_bar)
                     .child(match command_line {
                         Some(command_line) => {

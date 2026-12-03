@@ -428,8 +428,9 @@ impl Workspace {
                     id,
                     label: label.clone(),
                 };
+                // タブの文字は本文より小さくして、上下に余裕を持たせる
                 let item = Tab::new()
-                    .label(label)
+                    .child(div().text_size(px(12.5)).child(label))
                     // 右クリックでそのタブを選び、タブの操作のメニューを出す
                     .on_mouse_down(
                         MouseButton::Right,

@@ -7,12 +7,14 @@
 //!
 //! 設定の `theme.preset` が名前（`One`・`Ayu` など）で、`<名前> Dark` / `<名前> Light` を選ぶ。
 
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use crate::debug_log::debug_log;
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Hsla, SharedString, Window, px, rgb};
+use gpui_kit::{App, Hsla, SharedString, Window, font, px, rgb};
 use zz_core::config::{AppConfig, Appearance, Color};
 
 /// 同梱のテーマ
@@ -21,8 +23,39 @@ const BUNDLED: &str = include_str!("../themes/one.json");
 /// 見つからないときに使う同梱のテーマの名前
 const FALLBACK: &str = "One";
 
-/// 部品の既定の等幅フォント。設定からフォント名を消したときに戻せるよう、最初に覚えておく
+/// 設定にフォント名がないときの等幅フォント（最初に決めて覚えておく）。
+/// macOS では SF Mono、使えなければ部品の既定（Menlo など）
 static DEFAULT_FONT: OnceLock<SharedString> = OnceLock::new();
+
+/// macOS に入っている SF Mono。ふつうのフォントとしては登録されていないので、ファイルを読み込んで使う
+const SF_MONO_FILES: [&str; 2] = [
+    "/System/Library/Fonts/SFNSMono.ttf",
+    "/System/Library/Fonts/SFNSMonoItalic.ttf",
+];
+const SF_MONO_FAMILY: &str = ".SF NS Mono";
+
+/// SF Mono を読み込めて、その名前で引けたら名前を返す（macOS 以外や、読めないときは `None`）
+fn system_mono_font(cx: &App) -> Option<SharedString> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let fonts: Vec<Cow<'static, [u8]>> = SF_MONO_FILES
+        .iter()
+        .filter_map(|path| std::fs::read(path).ok())
+        .map(Cow::Owned)
+        .collect();
+    if fonts.is_empty() {
+        return None;
+    }
+    let text_system = cx.text_system();
+    text_system.add_fonts(fonts).ok()?;
+    // 引けなかったときは別のフォントに置き換わるので、その名前のまま引けたかを確かめる
+    let id = text_system.resolve_font(&font(SF_MONO_FAMILY));
+    text_system
+        .get_font_for_id(id)
+        .is_some_and(|found| found.family == SF_MONO_FAMILY)
+        .then(|| SharedString::new_static(SF_MONO_FAMILY))
+}
 
 /// 設定に書かれていないときの選択範囲の色
 const DEFAULT_SELECTION: Color = Color::rgb(0x3b, 0x82, 0xf6);
@@ -81,7 +114,12 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     )
     .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
     let default_font = DEFAULT_FONT
-        .get_or_init(|| Theme::global(cx).mono_font_family.clone())
+        .get_or_init(|| {
+            let chosen =
+                system_mono_font(cx).unwrap_or_else(|| Theme::global(cx).mono_font_family.clone());
+            debug_log!("default mono font: {chosen}");
+            chosen
+        })
         .clone();
     Theme::update(cx, |theme| {
         match &file {
