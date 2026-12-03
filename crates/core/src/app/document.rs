@@ -498,6 +498,39 @@ impl Document {
             Access::ReadOnly => Verdict::Block,
         }
     }
+
+    /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のあるスクラッチパッドは確かめる
+    #[must_use]
+    pub fn close_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
+        match (&self.location, self.changes) {
+            (Location::File(_), Changes::Unsaved) => CloseCheck::Confirm(Loss::UnsavedChanges),
+            (Location::File(_), Changes::Saved) => CloseCheck::Close,
+            (Location::Scratch, _) => {
+                let blank = (0..text.line_count()).all(|line| text.line(line).trim().is_empty());
+                if blank {
+                    CloseCheck::Close
+                } else {
+                    CloseCheck::Confirm(Loss::ScratchContent)
+                }
+            }
+        }
+    }
+}
+
+/// 閉じると失うもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loss {
+    /// ファイルに保存していない変更
+    UnsavedChanges,
+    /// スクラッチパッドの中身
+    ScratchContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseCheck {
+    Close,
+    /// 利用者に確かめてから閉じる
+    Confirm(Loss),
 }
 
 /// パスから言語を推定し、分からなければ中身から推定する
@@ -717,6 +750,30 @@ mod tests {
         assert_eq!(
             document.judge_vim(&[Command::MoveCursor(1)], normal, normal),
             Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn 閉じる前に確かめるもの() {
+        let mut scratch = Document::scratch();
+        assert_eq!(
+            scratch.close_check(&Buffer::new(" \n\t")),
+            CloseCheck::Close
+        );
+        scratch.handle(DocumentEvent::TextChanged, &config());
+        assert_eq!(
+            scratch.close_check(&Buffer::new("\nmemo")),
+            CloseCheck::Confirm(Loss::ScratchContent)
+        );
+        let mut file = Document::from_file(
+            PathBuf::from("/tmp/a.txt"),
+            &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+        );
+        assert_eq!(file.close_check(&Buffer::new("x")), CloseCheck::Close);
+        file.handle(DocumentEvent::TextChanged, &config());
+        assert_eq!(
+            file.close_check(&Buffer::new("")),
+            CloseCheck::Confirm(Loss::UnsavedChanges)
         );
     }
 

@@ -5,3 +5,4 @@
 
 pub mod document;
 pub mod find;
+pub mod tabs;
