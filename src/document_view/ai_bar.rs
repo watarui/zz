@@ -237,7 +237,35 @@ impl DocumentView {
                         this.send_ai(AiEvent::Hide, window, cx);
                     })),
             );
-        let detail = self.render_ai_detail(cx);
+        // 待っている・差分・答えは、入力欄と左右の端をそろえて下に並べる
+        let detail = self.render_ai_detail(cx).map(|(content, trailing)| {
+            let run_label = if running { "取り消し" } else { "実行" };
+            h_flex()
+                .gap_2()
+                .items_start()
+                // 入力欄の行と同じ幅の見えない部品を両側に置いて、端をそろえる
+                .child(div().pt_1().text_sm().invisible().child("AI"))
+                .child(div().flex_1().min_w_0().child(content))
+                .child(
+                    div().invisible().child(
+                        Button::new("ai-run-space")
+                            .ghost()
+                            .xsmall()
+                            .label(run_label),
+                    ),
+                )
+                .child(trailing.unwrap_or_else(|| {
+                    div()
+                        .invisible()
+                        .child(
+                            Button::new("ai-hide-space")
+                                .ghost()
+                                .xsmall()
+                                .icon(gpui_kit::assets::IconName::X),
+                        )
+                        .into_any_element()
+                }))
+        });
         let theme = cx.theme();
         Some(
             v_flex()
@@ -255,8 +283,30 @@ impl DocumentView {
         )
     }
 
-    /// 段階ごとの中身（待っている・差分・答え）
-    fn render_ai_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// 段階ごとの中身（待っている・差分・答え）と、右端（閉じるボタンの下）に置くボタン
+    fn render_ai_detail(&self, cx: &mut Context<Self>) -> Option<(AnyElement, Option<AnyElement>)> {
+        let content = self.render_ai_content(cx)?;
+        let trailing = match self.ai.stage() {
+            Stage::Answered(answer) => {
+                let copied = answer.clone();
+                Some(
+                    Button::new("ai-copy")
+                        .ghost()
+                        .xsmall()
+                        .icon(gpui_kit::assets::IconName::Copy)
+                        .tooltip("答えをコピー")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        })
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        };
+        Some((content, trailing))
+    }
+
+    fn render_ai_content(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let border = theme.border;
@@ -311,35 +361,22 @@ impl DocumentView {
                         .into_any_element(),
                 )
             }
-            Stage::Answered(answer) => {
-                let copied = answer.clone();
-                Some(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id("ai-answer")
-                                .max_h(px(ANSWER_HEIGHT))
-                                .overflow_y_scroll()
-                                .text_sm()
-                                .child(answer.clone()),
-                        )
-                        .child(
-                            h_flex().child(
-                                Button::new("ai-copy")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("答えをコピー")
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copied.clone(),
-                                        ));
-                                    }),
-                            ),
-                        )
-                        .into_any_element(),
-                )
-            }
+            // 答えは入力欄と同じ枠の形にして、その下に並べる
+            Stage::Answered(answer) => Some(
+                div()
+                    .id("ai-answer")
+                    .max_h(px(ANSWER_HEIGHT))
+                    .overflow_y_scroll()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .bg(theme.background)
+                    .text_sm()
+                    .child(answer.clone())
+                    .into_any_element(),
+            ),
         }
     }
 }
