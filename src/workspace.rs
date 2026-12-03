@@ -35,7 +35,7 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 
 use crate::debug_log::debug_log;
-use crate::diff_view::DiffView;
+use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::palette::{self, Compare};
 use crate::pane::Pane;
@@ -281,8 +281,20 @@ impl Workspace {
     fn open_diff(&mut self, diff: Diff, window: &mut Window, cx: &mut Context<Self>) {
         self.last_id += 1;
         let id = DocumentId::new(self.last_id);
-        let view = cx.new(|cx| DiffView::new(diff, cx));
+        let config = self.config.clone();
+        let view = cx.new(|cx| DiffView::new(diff, config, window, cx));
+        let subscriptions = vec![
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &view,
+                window,
+                move |this, _, event: &DiffEvent, window, cx| match event {
+                    DiffEvent::CloseRequested => this.request_close(id, window, cx),
+                },
+            ),
+        ];
         self.views.insert(id, Pane::Diff(view));
+        self.subscriptions.insert(id, subscriptions);
         self.send(TabsEvent::Open(id), window, cx);
     }
 
@@ -714,9 +726,16 @@ impl Workspace {
     /// 今の設定を配色とすべてのタブに当てる
     fn push_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::theme::apply(&self.config, window, cx);
-        for view in self.views.values().filter_map(Pane::document) {
+        for pane in self.views.values() {
             let config = self.config.clone();
-            view.update(cx, |view, cx| view.set_config(config, window, cx));
+            match pane {
+                Pane::Document(view) => {
+                    view.update(cx, |view, cx| view.set_config(config, window, cx));
+                }
+                Pane::Diff(view) => {
+                    view.update(cx, |view, cx| view.set_config(config, window, cx));
+                }
+            }
         }
         cx.notify();
     }
@@ -912,13 +931,15 @@ impl Workspace {
                 .child(
                     h_flex()
                         .id("command-bar")
-                        .mt(PALETTE_TOP - TITLE_BAR_HEIGHT)
+                        // パレットは枠の分だけ 1px 下に出るので合わせる
+                        .mt(PALETTE_TOP - TITLE_BAR_HEIGHT + px(1.))
                         .w(PALETTE_WIDTH)
                         .max_w_full()
-                        .h(px(32.))
+                        // パレットの検索欄と文字の位置が重なるように合わせた値
+                        .h(px(34.))
                         .pl(px(13.))
                         .pr_3()
-                        .gap(px(9.))
+                        .gap(px(6.))
                         .rounded_md()
                         .border_1()
                         .border_color(theme.border)
@@ -948,7 +969,7 @@ const TITLE_BAR_HEIGHT: Pixels = px(34.);
 const PALETTE_TOP: Pixels = px(38.);
 
 /// タブバーの下に常に出す入力欄の行の高さ
-const COMMAND_BAR_HEIGHT: Pixels = px(40.);
+const COMMAND_BAR_HEIGHT: Pixels = px(44.);
 
 /// ファイルマネージャで見せる操作の名前
 const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {

@@ -4,7 +4,9 @@
 //! 行はテキストと切り替えだけで決まるので、作り直した結果を持っておく（描くたびに計算しない）。
 //! 入力は切り替えだけで、外にしてほしいことはないので、`Command` は返さない。
 
-use crate::transform::line_diff::{self, Counts, Row, UnifiedLine};
+use std::ops::Range;
+
+use crate::transform::line_diff::{self, Counts, Row, Side as LineSide, UnifiedLine};
 
 /// 並べ方（GitHub と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,159 @@ impl Lines {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+}
+
+/// 差分の 1 行の種類（色と記号を決める）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Same,
+    Added,
+    Removed,
+    /// 変わっていない行を省いた印
+    Skipped,
+    /// 左右に並べたとき、相手側にしかない行の場所を空けておく行
+    Filler,
+}
+
+/// [`Listing`] の 1 行の情報
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineInfo {
+    pub kind: LineKind,
+    /// 変更前の行番号（1 始まり）
+    pub old: Option<usize>,
+    /// 変更後の行番号（1 始まり）
+    pub new: Option<usize>,
+    /// 変わった文字の範囲（[`Listing::text`] のバイトオフセット）
+    pub highlights: Vec<Range<usize>>,
+}
+
+/// 差分を、エディタにそのまま入れられる 1 枚のテキストと、行ごとの情報にしたもの。
+///
+/// テキストの行と `lines` は 1 対 1 に対応する（`lines.len()` はテキストの行数と同じ）。
+/// 作る関数からしか作れないので、この対応は常に成り立つ。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Listing {
+    text: String,
+    lines: Vec<LineInfo>,
+}
+
+impl Listing {
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    #[must_use]
+    pub fn lines(&self) -> &[LineInfo] {
+        &self.lines
+    }
+
+    fn push(&mut self, kind: LineKind, old: Option<usize>, new: Option<usize>, text: &str) {
+        self.push_with(kind, old, new, text, &[]);
+    }
+
+    fn push_with(
+        &mut self,
+        kind: LineKind,
+        old: Option<usize>,
+        new: Option<usize>,
+        text: &str,
+        highlights: &[Range<usize>],
+    ) {
+        if !self.lines.is_empty() {
+            self.text.push('\n');
+        }
+        let start = self.text.len();
+        self.text.push_str(text);
+        self.lines.push(LineInfo {
+            kind,
+            old,
+            new,
+            highlights: highlights
+                .iter()
+                .map(|range| start + range.start..start + range.end)
+                .collect(),
+        });
+    }
+
+    fn push_removed(&mut self, side: &LineSide) {
+        self.push_with(
+            LineKind::Removed,
+            Some(side.number),
+            None,
+            &side.text,
+            &side.highlights,
+        );
+    }
+
+    fn push_added(&mut self, side: &LineSide) {
+        self.push_with(
+            LineKind::Added,
+            None,
+            Some(side.number),
+            &side.text,
+            &side.highlights,
+        );
+    }
+
+    fn push_skipped(&mut self, count: usize) {
+        self.push(LineKind::Skipped, None, None, &format!("⋯ {count} 行"));
+    }
+
+    /// 上下に並べる: 削除した行の下に追加した行
+    fn unified(lines: &[UnifiedLine]) -> Self {
+        let mut listing = Self::default();
+        for line in lines {
+            match line {
+                UnifiedLine::Same { old, new, text } => {
+                    listing.push(LineKind::Same, Some(*old), Some(*new), text);
+                }
+                UnifiedLine::Removed(side) => listing.push_removed(side),
+                UnifiedLine::Added(side) => listing.push_added(side),
+                UnifiedLine::Skipped(count) => listing.push_skipped(*count),
+            }
+        }
+        listing
+    }
+
+    /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す
+    fn split(rows: &[Row]) -> (Self, Self) {
+        let (mut old_side, mut new_side) = (Self::default(), Self::default());
+        for row in rows {
+            match row {
+                Row::Same { old, new, text } => {
+                    old_side.push(LineKind::Same, Some(*old), None, text);
+                    new_side.push(LineKind::Same, None, Some(*new), text);
+                }
+                Row::Changed(pair) => {
+                    match pair.left() {
+                        Some(side) => old_side.push_removed(side),
+                        None => old_side.push(LineKind::Filler, None, None, ""),
+                    }
+                    match pair.right() {
+                        Some(side) => new_side.push_added(side),
+                        None => new_side.push(LineKind::Filler, None, None, ""),
+                    }
+                }
+                Row::Skipped(count) => {
+                    old_side.push_skipped(*count);
+                    new_side.push_skipped(*count);
+                }
+            }
+        }
+        (old_side, new_side)
+    }
+}
+
+/// 画面に出す差分（並べ方ごと）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listings {
+    Unified(Listing),
+    /// 画面の左と右（[`Diff::left`] と [`Diff::right`] の側）
+    Split {
+        left: Listing,
+        right: Listing,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +347,27 @@ impl Diff {
         &self.lines
     }
 
+    /// エディタに入れる形にした差分。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる
+    #[must_use]
+    pub fn listings(&self) -> Listings {
+        match &self.lines {
+            Lines::Unified(lines) => Listings::Unified(Listing::unified(lines)),
+            Lines::Split(rows) => {
+                let (old, new) = Listing::split(rows);
+                match self.direction {
+                    Direction::LeftToRight => Listings::Split {
+                        left: old,
+                        right: new,
+                    },
+                    Direction::RightToLeft => Listings::Split {
+                        left: new,
+                        right: old,
+                    },
+                }
+            }
+        }
+    }
+
     /// 追加・削除した行数
     #[must_use]
     pub fn counts(&self) -> Counts {
@@ -231,6 +407,20 @@ mod tests {
 
     fn diff(old: &str, new: &str) -> Diff {
         Diff::new(side("前", old), side("後", new))
+    }
+
+    fn unified(diff: &Diff) -> Option<Listing> {
+        match diff.listings() {
+            Listings::Unified(listing) => Some(listing),
+            Listings::Split { .. } => None,
+        }
+    }
+
+    fn split(diff: &Diff) -> Option<(Listing, Listing)> {
+        match diff.listings() {
+            Listings::Split { left, right } => Some((left, right)),
+            Listings::Unified(_) => None,
+        }
     }
 
     #[test]
@@ -304,6 +494,87 @@ mod tests {
         diff.reverse();
         assert_eq!(diff.direction(), Direction::LeftToRight);
         assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
+    }
+
+    #[test]
+    fn 上下の一覧は行ごとに種類と行番号を持つ() {
+        let diff = diff("a\nbx\n", "a\nby\nc\n");
+        let listing = unified(&diff).unwrap();
+        assert_eq!(listing.text(), "a\nbx\nby\nc");
+        let summary: Vec<_> = listing
+            .lines()
+            .iter()
+            .map(|line| (line.kind, line.old, line.new))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (LineKind::Same, Some(1), Some(1)),
+                (LineKind::Removed, Some(2), None),
+                (LineKind::Added, None, Some(2)),
+                (LineKind::Added, None, Some(3)),
+            ]
+        );
+        // 変わった文字（x と y）の範囲は、テキスト全体のオフセット
+        assert_eq!(
+            listing.lines()[1].highlights.as_slice().first(),
+            Some(&(3..4))
+        );
+        assert_eq!(
+            listing.lines()[2].highlights.as_slice().first(),
+            Some(&(6..7))
+        );
+    }
+
+    #[test]
+    fn 左右の一覧は同じ行数で向きを逆にすると左右が入れ替わらない() {
+        let mut diff = diff("a\nb\n", "a\nb\nc\n");
+        diff.toggle_layout();
+        let (left, right) = split(&diff).unwrap();
+        assert_eq!(left.lines().len(), right.lines().len());
+        assert_eq!(left.text(), "a\nb\n");
+        assert_eq!(right.text(), "a\nb\nc");
+        assert_eq!(left.lines()[2].kind, LineKind::Filler);
+        assert_eq!(right.lines()[2].kind, LineKind::Added);
+        // 向きを逆にしても、左は「前」のテキスト（今度は c が削除として右に出る）
+        diff.reverse();
+        let (left, right) = split(&diff).unwrap();
+        assert_eq!(left.text(), "a\nb\n");
+        assert_eq!(right.lines()[2].kind, LineKind::Removed);
+    }
+
+    proptest::proptest! {
+        /// 一覧のテキストの行と行ごとの情報は 1 対 1 で、変わった文字の範囲はその行の中の文字の境界にある
+        #[test]
+        fn 一覧の行と情報は対応する(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", split: bool, all: bool) {
+            let mut diff = diff(&old, &new);
+            if split { diff.toggle_layout(); }
+            if all { diff.toggle_scope(); }
+            let listings = match diff.listings() {
+                Listings::Unified(listing) => vec![listing],
+                Listings::Split { left, right } => {
+                    proptest::prop_assert_eq!(left.lines().len(), right.lines().len());
+                    vec![left, right]
+                }
+            };
+            for listing in listings {
+                let lines: Vec<&str> = if listing.lines().is_empty() {
+                    Vec::new()
+                } else {
+                    listing.text().split('\n').collect()
+                };
+                proptest::prop_assert_eq!(lines.len(), listing.lines().len());
+                let mut start = 0;
+                for (text, info) in lines.iter().zip(listing.lines()) {
+                    for range in &info.highlights {
+                        proptest::prop_assert!(start <= range.start && range.end <= start + text.len());
+                        proptest::prop_assert!(listing.text().is_char_boundary(range.start));
+                        proptest::prop_assert!(listing.text().is_char_boundary(range.end));
+                    }
+                    start += text.len() + 1;
+                }
+            }
+        }
     }
 
     #[test]

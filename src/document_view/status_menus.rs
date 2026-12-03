@@ -117,6 +117,10 @@ impl DocumentView {
 
     /// ステータスバーの右側のメニュー（アクセス権・読み取り専用・言語・改行コード・文字コード）
     pub(super) fn render_status_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // 差分の一覧は保存するファイルではないので、言語・改行コード・文字コードは出さない
+        if self.is_listing() {
+            return Vec::new();
+        }
         let this = cx.entity().downgrade();
         let document = &self.document;
         let mut items = Vec::new();

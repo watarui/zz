@@ -15,6 +15,7 @@
 //! コマンドライン（`/` `?` `:`）はステータスバーの入力欄で入力する。
 
 mod ai_bar;
+mod annotations;
 mod command_line;
 mod find_bar;
 mod multi_cursor;
@@ -61,8 +62,8 @@ use zz_core::syntax::SyntaxLanguage;
 use zz_core::syntax::cursor_context::CursorContext;
 use zz_core::text::TextSource as _;
 use zz_core::vim::{
-    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
-    Vim,
+    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, Toggle, View,
+    Viewport, Vim, VimOption,
 };
 
 use crate::csv_highlight;
@@ -148,11 +149,13 @@ pub struct DocumentView {
     ai: AiBar,
     ai_input: Entity<gpui_kit::component::input::TextareaState>,
     /// 書き換えの結果を見せる差分ビューア（見ているときだけ）
-    ai_review: Option<Entity<crate::diff_view::DiffView>>,
+    ai_review: Option<Entity<crate::diff_rows::DiffRows>>,
     /// 動かしている AI のコマンド（捨てると止まる）
     ai_running: Option<Task<()>>,
     /// 生成してクリップボードにコピーした値（バーに出す）
     generated: Option<transform::Generated>,
+    /// 差分の一覧を見せているときの、重ねて描く情報
+    annotations: Option<annotations::Annotations>,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
     occurrences: Vec<Range<usize>>,
     _subscriptions: Vec<Subscription>,
@@ -365,6 +368,7 @@ impl DocumentView {
             ai_review: None,
             ai_running: None,
             generated: None,
+            annotations: None,
             occurrences: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -387,7 +391,7 @@ impl DocumentView {
         self.check_selection(window, cx);
         self.sync_block_cursor(cx);
         // 行末のブロックカーソルは部品の配置から描くので、スクロールなどでも描き直す
-        if self.vim.mode() == ModeKind::Normal || self.invisibles_shown {
+        if self.vim.mode() == ModeKind::Normal || self.invisibles_shown || self.is_listing() {
             cx.notify();
         }
     }
@@ -607,7 +611,8 @@ impl DocumentView {
     /// 折り返し・行番号・不可視文字を付帯情報に合わせる
     fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wrap = self.document.wraps(&self.config);
-        let line_numbers = self.document.shows_line_numbers(&self.config);
+        // 差分の一覧では行番号を自分で描くので、部品の行番号は出さない
+        let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);
         let kinds = &self.config.invisibles;
         // 部品はスペースとタブを一緒に描く（片方だけは選べない）
@@ -1266,6 +1271,7 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_end_cursor = self.render_line_end_cursor(window, cx);
         let newline_marks = self.render_newline_marks(window, cx);
+        let annotations = self.render_annotations(window, cx);
         let find_bar = self.render_find_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
         let generated_bar = self.render_generated_bar(cx);
@@ -1315,6 +1321,7 @@ impl Render for DocumentView {
             // タブバーと本文の 1 行目の間に少し余白を置く
             .child(div().h(px(6.)).flex_none().bg(editor_background))
             .child(editor)
+            .children(annotations)
             .children(newline_marks)
             .children(line_end_cursor)
             .child(status_bar)
@@ -1350,8 +1357,8 @@ impl DocumentView {
         Editor::new(&self.state)
             .bordered(false)
             .h(relative(1.))
-            // 行番号の左の余白
-            .pl(px(10.))
+            // 行番号の左の余白（差分の一覧では、行番号と記号を描く欄）
+            .pl(self.left_padding(cx))
             .gutter_style(gutter)
             .line_height(relative(line_height))
             .context_menu(context_menu(read_only))
@@ -1411,6 +1418,26 @@ impl DocumentView {
     /// 保存していない変更があるか（タブの印に使う）
     pub fn has_unsaved_changes(&self) -> bool {
         self.document.changes() == Changes::Unsaved
+    }
+
+    /// エディタ部品の状態（差分ビューアが左右のスクロールをそろえるのに使う）
+    pub fn editor(&self) -> &Entity<EditorState> {
+        &self.state
+    }
+
+    /// 折り返しているか
+    pub fn wraps(&self) -> bool {
+        self.document.wraps(&self.config)
+    }
+
+    /// 折り返しを決める（差分を左右に並べるときは、行の高さをそろえるために折り返さない）
+    pub fn set_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let toggle = if wrap { Toggle::On } else { Toggle::Off };
+        self.send_document(
+            DocumentEvent::SetOption(VimOption::Wrap, toggle),
+            window,
+            cx,
+        );
     }
 
     /// 今のテキスト（差分ビューアで比べるときに写す）

@@ -27,7 +27,7 @@ use zz_core::syntax::SyntaxLanguage;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
-use crate::diff_view::DiffView;
+use crate::diff_rows::DiffRows;
 
 gpui_kit::actions!(
     zz,
@@ -153,7 +153,7 @@ impl DocumentView {
                             text: replacement.clone(),
                         },
                     );
-                    self.ai_review = Some(cx.new(|cx| DiffView::new(diff, cx)));
+                    self.ai_review = Some(cx.new(|cx| DiffRows::new(diff, cx)));
                 }
             }
             _ => self.ai_review = None,

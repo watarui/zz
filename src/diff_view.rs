@@ -1,25 +1,25 @@
 //! 差分ビューア（タブの 1 つ）。
 //!
-//! 状態は `zz-core` の [`Diff`]。ここは上のバー（並べ方・変更箇所だけの切り替え、行数）と、
-//! 行の一覧を描く。行は多いことがあるので、見えている行だけを描く（`uniform_list`）。
-//! 長い行は折り返さず、横にスクロールして見る（行番号は動かさず、本文だけをずらす）。
-
-use std::ops::Range;
+//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書の画面（[`DocumentView::listing`]）に入れて見せるので、
+//! カーソル・選択・コピー・Vim の移動・検索・ステータスバーがふつうのタブと同じに使える。
+//! ここは上のバー（比べる向き・並べ方・変更箇所だけ・折り返し）と、画面の組み立てを持つ:
+//! 上下なら画面 1 つ、左右なら 2 つを並べてスクロールをそろえる。
+//! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Selectable as _, Sizable as _,
+    ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, Focusable, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
-    Styled, StyledText, TextRun, Window, div, font, px, uniform_list,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement, Render, Styled, Subscription, Window, div, px,
 };
-use zz_core::app::diff::{Diff, Direction, Layout, Lines, Scope};
-use zz_core::transform::line_diff::{Row, Side, UnifiedLine};
+use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope};
+use zz_core::config::AppConfig;
+
+use crate::document_view::{DocumentView, ViewEvent};
 
 gpui_kit::actions!(
     zz,
@@ -34,37 +34,48 @@ gpui_kit::actions!(
 /// 差分ビューアのキーの文脈
 pub const CONTEXT: &str = "DiffView";
 
-/// タブ 1 つ分の幅（タブ文字を空白にするとき）
-const TAB_WIDTH: usize = 4;
+/// 差分ビューアから Workspace へ
+pub enum DiffEvent {
+    /// `:q` などでタブを閉じたい
+    CloseRequested,
+}
 
-/// 横スクロールで、一番長い行の末尾を左端からこの桁数だけ残して止める
-const SCROLL_MARGIN_COLUMNS: usize = 20;
+/// 差分を見せている画面
+enum Panes {
+    Unified(Entity<DocumentView>),
+    Split {
+        left: Entity<DocumentView>,
+        right: Entity<DocumentView>,
+    },
+}
+
+impl Panes {
+    /// フォーカスを置く画面（左右なら左）
+    fn first(&self) -> &Entity<DocumentView> {
+        match self {
+            Self::Unified(view) | Self::Split { left: view, .. } => view,
+        }
+    }
+}
 
 pub struct DiffView {
     diff: Diff,
-    focus: FocusHandle,
-    /// 本文を左へずらしている量
-    scroll_x: Pixels,
-    /// 横スクロールの上限（描くときに文字の幅から決める）
-    max_scroll_x: Pixels,
-    /// 一番長い行の桁数
-    max_columns: usize,
+    config: AppConfig,
+    panes: Panes,
+    /// 画面からの知らせと、左右のスクロールの連動（画面を入れ替えるたびに付け直す）
+    subscriptions: Vec<Subscription>,
 }
 
+impl EventEmitter<DiffEvent> for DiffView {}
+
 impl DiffView {
-    pub fn new(diff: Diff, cx: &mut Context<Self>) -> Self {
-        let max_columns = [&diff.old().text, &diff.new_side().text]
-            .into_iter()
-            .flat_map(|text| text.lines())
-            .map(columns)
-            .max()
-            .unwrap_or(0);
+    pub fn new(diff: Diff, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (panes, subscriptions) = build(&diff, &config, window, cx);
         Self {
             diff,
-            focus: cx.focus_handle(),
-            scroll_x: px(0.),
-            max_scroll_x: px(0.),
-            max_columns,
+            config,
+            panes,
+            subscriptions,
         }
     }
 
@@ -73,27 +84,61 @@ impl DiffView {
     }
 
     pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
+        self.panes
+            .first()
+            .update(cx, |view, cx| view.activate(window, cx));
     }
 
-    fn toggle_layout(&mut self, _: &ToggleDiffLayout, _: &mut Window, cx: &mut Context<Self>) {
+    /// 設定が変わった
+    pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
+        self.config = config;
+        let views = match &self.panes {
+            Panes::Unified(view) => vec![view.clone()],
+            Panes::Split { left, right } => vec![left.clone(), right.clone()],
+        };
+        for view in views {
+            let config = self.config.clone();
+            view.update(cx, |view, cx| view.set_config(config, window, cx));
+        }
+    }
+
+    /// 差分を作り直したあと、画面を入れ替える
+    fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (panes, subscriptions) = build(&self.diff, &self.config, window, cx);
+        self.panes = panes;
+        self.subscriptions = subscriptions;
+        self.activate(window, cx);
+        cx.notify();
+    }
+
+    fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
         self.diff.toggle_layout();
-        self.scroll_x = px(0.);
-        cx.notify();
+        self.rebuild(window, cx);
     }
 
-    fn toggle_scope(&mut self, _: &ToggleDiffScope, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
         self.diff.toggle_scope();
-        cx.notify();
+        self.rebuild(window, cx);
     }
 
     /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
-    fn reverse(&mut self, cx: &mut Context<Self>) {
+    fn reverse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.diff.reverse();
-        cx.notify();
+        self.rebuild(window, cx);
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）
+    fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Panes::Unified(view) = &self.panes {
+            view.update(cx, |view, cx| {
+                let wrap = !view.wraps();
+                view.set_wrap(wrap, window, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let counts = self.diff.counts();
         let summary = if self.diff.is_identical() {
@@ -112,12 +157,18 @@ impl DiffView {
                 .truncate()
                 .child(title.to_string())
         };
+        let wrapped = match &self.panes {
+            Panes::Unified(view) => Some(view.read(cx).wraps()),
+            Panes::Split { .. } => None,
+        };
         h_flex()
+            .flex_none()
             .px_2()
             .py_1()
             .gap_2()
             .border_b_1()
             .border_color(theme.border)
+            .bg(theme.tab_bar)
             .text_size(px(12.5))
             .child(
                 h_flex()
@@ -132,11 +183,21 @@ impl DiffView {
                             .xsmall()
                             .icon(arrow)
                             .tooltip(hint)
-                            .on_click(cx.listener(|this, _, _, cx| this.reverse(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.reverse(window, cx))),
                     )
                     .child(name(&self.diff.right().title)),
             )
             .child(div().text_color(theme.muted_foreground).child(summary))
+            .child(
+                Button::new("diff-wrap")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::TextWrap)
+                    .tooltip("折り返す（上下に並べているとき）")
+                    .selected(wrapped == Some(true))
+                    .disabled(wrapped.is_none())
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_wrap(window, cx))),
+            )
             .child(
                 Button::new("diff-unified")
                     .ghost()
@@ -175,423 +236,95 @@ impl DiffView {
                     })),
             )
     }
+}
 
-    /// 見えている行（`range`）を描く
-    /// 横向きのスクロール（トラックパッドの横の動き・Shift とホイール）で本文をずらす
-    fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(window.line_height());
-        if delta.x.abs() <= delta.y.abs() {
-            return;
+/// 差分から画面を作る。左右なら折り返しを止めて、スクロールを連動させる
+fn build(
+    diff: &Diff,
+    config: &AppConfig,
+    window: &mut Window,
+    cx: &mut Context<DiffView>,
+) -> (Panes, Vec<Subscription>) {
+    let mut listing_view = |listing: &zz_core::app::diff::Listing, cx: &mut Context<DiffView>| {
+        let config = config.clone();
+        cx.new(|cx| DocumentView::listing(config, listing, window, cx))
+    };
+    let close = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
+        cx.subscribe(view, |_, _, event: &ViewEvent, cx| {
+            if matches!(event, ViewEvent::CloseRequested) {
+                cx.emit(DiffEvent::CloseRequested);
+            }
+        })
+    };
+    match diff.listings() {
+        Listings::Unified(listing) => {
+            let view = listing_view(&listing, cx);
+            let subscriptions = vec![close(&view, cx)];
+            (Panes::Unified(view), subscriptions)
         }
-        let scrolled = (self.scroll_x - delta.x).clamp(px(0.), self.max_scroll_x);
-        if scrolled != self.scroll_x {
-            self.scroll_x = scrolled;
-            cx.notify();
+        Listings::Split { left, right } => {
+            let left = listing_view(&left, cx);
+            let right = listing_view(&right, cx);
+            for view in [&left, &right] {
+                view.update(cx, |view, cx| view.set_wrap(false, window, cx));
+            }
+            let subscriptions = vec![
+                close(&left, cx),
+                close(&right, cx),
+                follow_scroll(&left, &right, cx),
+                follow_scroll(&right, &left, cx),
+            ];
+            (Panes::Split { left, right }, subscriptions)
         }
-        cx.stop_propagation();
-    }
-
-    fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
-        let swap_columns = self.diff.direction() == Direction::RightToLeft;
-        let colors = Colors::new(cx, self.scroll_x, swap_columns);
-        let digits = self.number_digits();
-        match self.diff.lines() {
-            Lines::Unified(lines) => lines
-                .get(range)
-                .unwrap_or_default()
-                .iter()
-                .map(|line| unified_row(line, digits, &colors))
-                .collect(),
-            Lines::Split(rows) => rows
-                .get(range)
-                .unwrap_or_default()
-                .iter()
-                .map(|row| split_row(row, digits, &colors))
-                .collect(),
-        }
-    }
-
-    /// 一番長い行を、末尾の少し手前まで左へ送れる量（半角 1 文字の幅 × 桁数）
-    fn max_scroll(&self, window: &mut Window, theme: &gpui_kit::component::Theme) -> Pixels {
-        let run = TextRun {
-            len: 1,
-            font: font(theme.mono_font_family.clone()),
-            color: theme.foreground,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let width = window
-            .text_system()
-            .shape_line(
-                SharedString::new_static("0"),
-                theme.mono_font_size,
-                &[run],
-                None,
-            )
-            .width;
-        // 桁数は画面に収まる程度の数なので f32 で足りる
-        #[expect(clippy::cast_precision_loss, reason = "桁数は小さい")]
-        let columns = self.max_columns.saturating_sub(SCROLL_MARGIN_COLUMNS) as f32;
-        width * columns
-    }
-
-    /// 行番号の桁数（大きいほうのテキストの行数から）
-    fn number_digits(&self) -> usize {
-        let lines = |text: &str| text.lines().count();
-        let most = lines(&self.diff.old().text).max(lines(&self.diff.new_side().text));
-        most.max(1).to_string().len()
     }
 }
 
-impl Focusable for DiffView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
+/// `source` をスクロールしたら、`target` も同じ位置にする（左右は同じ行数なので行がそろう）
+fn follow_scroll(
+    source: &Entity<DocumentView>,
+    target: &Entity<DocumentView>,
+    cx: &mut Context<DiffView>,
+) -> Subscription {
+    let source_editor = source.read(cx).editor().clone();
+    let target_editor = target.read(cx).editor().downgrade();
+    cx.observe(&source_editor, move |_, source, cx| {
+        let offset = source.read(cx).scroll_offset();
+        let _ = target_editor.update(cx, |target, cx| {
+            // 同じ位置なら触らない（互いに追いかけ合って止まらなくなるのを防ぐ）
+            if target.scroll_offset().y != offset.y {
+                let mut next = target.scroll_offset();
+                next.y = offset.y;
+                target.set_scroll_offset(next, cx);
+            }
+        });
+    })
 }
 
 impl Render for DiffView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        self.max_scroll_x = self.max_scroll(window, &theme);
-        self.scroll_x = self.scroll_x.min(self.max_scroll_x);
-        let count = self.diff.lines().len();
-        let body: AnyElement = if count == 0 {
-            div()
-                .p_4()
-                .text_color(theme.muted_foreground)
-                .child("違いはありません")
-                .into_any_element()
-        } else {
-            uniform_list(
-                "diff-rows",
-                count,
-                cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
-            )
-            .size_full()
-            .into_any_element()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let border = cx.theme().border;
+        let body: AnyElement = match &self.panes {
+            Panes::Unified(view) => view.clone().into_any_element(),
+            Panes::Split { left, right } => h_flex()
+                .size_full()
+                .items_stretch()
+                .child(div().flex_1().min_w_0().child(left.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .border_l_1()
+                        .border_color(border)
+                        .child(right.clone()),
+                )
+                .into_any_element(),
         };
         v_flex()
             .key_context(CONTEXT)
-            .track_focus(&self.focus)
             .size_full()
             .on_action(cx.listener(Self::toggle_layout))
             .on_action(cx.listener(Self::toggle_scope))
             .child(self.render_toolbar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_size(theme.mono_font_size)
-                    .on_scroll(cx.listener(Self::scroll))
-                    .child(body),
-            )
-    }
-}
-
-/// 差分の色（テーマの成功 / 危険の色を薄くしたもの）
-struct Colors {
-    added: Hsla,
-    added_strong: Hsla,
-    removed: Hsla,
-    removed_strong: Hsla,
-    muted: Hsla,
-    skipped: Hsla,
-    /// 本文を左へずらす量（色と一緒に行の描画へ渡す）
-    scroll_x: Pixels,
-    /// 左右に並べるとき、変更後を左に置く（向きを逆にしていても、名前の並びと列をそろえる）
-    swap_columns: bool,
-}
-
-impl Colors {
-    fn new(cx: &App, scroll_x: Pixels, swap_columns: bool) -> Self {
-        let theme = cx.theme();
-        Self {
-            scroll_x,
-            swap_columns,
-            added: theme.success.opacity(0.2),
-            added_strong: theme.success.opacity(0.45),
-            removed: theme.danger.opacity(0.2),
-            removed_strong: theme.danger.opacity(0.45),
-            muted: theme.muted_foreground,
-            skipped: theme.muted.opacity(0.5),
-        }
-    }
-}
-
-/// 行の種類（色と記号を決める）
-#[derive(Clone, Copy)]
-enum Kind {
-    Same,
-    Added,
-    Removed,
-}
-
-impl Kind {
-    fn sign(self) -> &'static str {
-        match self {
-            Self::Same => " ",
-            Self::Added => "+",
-            Self::Removed => "-",
-        }
-    }
-
-    fn background(self, colors: &Colors) -> Option<Hsla> {
-        match self {
-            Self::Same => None,
-            Self::Added => Some(colors.added),
-            Self::Removed => Some(colors.removed),
-        }
-    }
-
-    fn strong(self, colors: &Colors) -> Option<Hsla> {
-        match self {
-            Self::Same => None,
-            Self::Added => Some(colors.added_strong),
-            Self::Removed => Some(colors.removed_strong),
-        }
-    }
-}
-
-fn unified_row(line: &UnifiedLine, digits: usize, colors: &Colors) -> AnyElement {
-    match line {
-        UnifiedLine::Same { old, new, text } => line_row(
-            [Some(*old), Some(*new)],
-            Kind::Same,
-            text,
-            &[],
-            digits,
-            colors,
-        ),
-        UnifiedLine::Removed(side) => line_row(
-            [Some(side.number), None],
-            Kind::Removed,
-            &side.text,
-            &side.highlights,
-            digits,
-            colors,
-        ),
-        UnifiedLine::Added(side) => line_row(
-            [None, Some(side.number)],
-            Kind::Added,
-            &side.text,
-            &side.highlights,
-            digits,
-            colors,
-        ),
-        UnifiedLine::Skipped(count) => skipped_row(*count, colors),
-    }
-}
-
-/// 上下に並べたときの 1 行（変更前と変更後の行番号・記号・本文）
-fn line_row(
-    numbers: [Option<usize>; 2],
-    kind: Kind,
-    text: &str,
-    highlights: &[Range<usize>],
-    digits: usize,
-    colors: &Colors,
-) -> AnyElement {
-    let gutter = numbers
-        .iter()
-        .map(|number| number_text(*number, digits))
-        .collect::<Vec<_>>()
-        .join(" ");
-    h_flex()
-        .w_full()
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .when_some(kind.background(colors), Styled::bg)
-        .child(div().px_2().text_color(colors.muted).child(gutter))
-        .child(div().pr_1().text_color(colors.muted).child(kind.sign()))
-        .child(body(text, highlights, kind, colors))
-        .into_any_element()
-}
-
-fn split_row(row: &Row, digits: usize, colors: &Colors) -> AnyElement {
-    let (left, right) = match row {
-        Row::Same { old, new, text } => (
-            half(
-                Some((*old, text.as_str(), &[][..])),
-                Kind::Same,
-                digits,
-                colors,
-            ),
-            half(
-                Some((*new, text.as_str(), &[][..])),
-                Kind::Same,
-                digits,
-                colors,
-            ),
-        ),
-        Row::Changed(pair) => {
-            fn side(side: Option<&Side>) -> Option<(usize, &str, &[Range<usize>])> {
-                side.map(|side| (side.number, side.text.as_str(), side.highlights.as_slice()))
-            }
-            (
-                half(side(pair.left()), Kind::Removed, digits, colors),
-                half(side(pair.right()), Kind::Added, digits, colors),
-            )
-        }
-        Row::Skipped(count) => return skipped_row(*count, colors),
-    };
-    let (left, right) = if colors.swap_columns {
-        (right, left)
-    } else {
-        (left, right)
-    };
-    h_flex()
-        .w_full()
-        .child(left)
-        .child(right)
-        .into_any_element()
-}
-
-/// 左右に並べたときの片側。`None` なら空欄（相手側だけにある行）
-fn half(
-    side: Option<(usize, &str, &[Range<usize>])>,
-    kind: Kind,
-    digits: usize,
-    colors: &Colors,
-) -> AnyElement {
-    let cell = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .whitespace_nowrap()
-        .overflow_hidden();
-    let Some((number, text, highlights)) = side else {
-        return cell.bg(colors.skipped).into_any_element();
-    };
-    cell.flex()
-        .when_some(kind.background(colors), Styled::bg)
-        .child(
-            div()
-                .px_2()
-                .text_color(colors.muted)
-                .child(number_text(Some(number), digits)),
-        )
-        .child(body(text, highlights, kind, colors))
-        .into_any_element()
-}
-
-fn skipped_row(count: usize, colors: &Colors) -> AnyElement {
-    div()
-        .w_full()
-        .px_2()
-        .bg(colors.skipped)
-        .text_color(colors.muted)
-        .child(format!("⋯ {count} 行"))
-        .into_any_element()
-}
-
-/// 行の本文。変わった文字は濃い色で塗る
-fn body(text: &str, highlights: &[Range<usize>], kind: Kind, colors: &Colors) -> AnyElement {
-    let (text, highlights) = expand_tabs(text, highlights);
-    // 空の行でも高さが揃うように、空白を 1 つ置く
-    let text = if text.is_empty() {
-        " ".to_string()
-    } else {
-        text
-    };
-    let styled = match kind.strong(colors) {
-        Some(color) if !highlights.is_empty() => StyledText::new(SharedString::from(text))
-            .with_highlights(highlights.into_iter().map(|range| {
-                (
-                    range,
-                    HighlightStyle {
-                        background_color: Some(color),
-                        ..HighlightStyle::default()
-                    },
-                )
-            })),
-        _ => StyledText::new(SharedString::from(text)),
-    };
-    // 外側で切り、内側を左へずらす（横スクロール）
-    div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .child(div().ml(-colors.scroll_x).child(styled))
-        .into_any_element()
-}
-
-/// 行の表示上の桁数（半角を 1、それ以外を 2 と数える。タブは [`TAB_WIDTH`] 桁ごとにそろえる）
-fn columns(line: &str) -> usize {
-    line.chars().fold(0, |column, ch| match ch {
-        '\t' => column + TAB_WIDTH - column % TAB_WIDTH,
-        ch if ch.is_ascii() => column + 1,
-        _ => column + 2,
-    })
-}
-
-fn number_text(number: Option<usize>, digits: usize) -> String {
-    match number {
-        Some(number) => format!("{number:>digits$}"),
-        None => " ".repeat(digits),
-    }
-}
-
-/// タブ文字を空白にする（[`TAB_WIDTH`] 桁ごとにそろえる）。変わった文字の範囲もずらす
-fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
-    if !text.contains('\t') {
-        return (text.to_string(), highlights.to_vec());
-    }
-    let mut expanded = String::with_capacity(text.len() + TAB_WIDTH);
-    // 元のバイトオフセットごとの、空白にした後のオフセット（末尾の 1 つ先も入れる）
-    let mut map = Vec::with_capacity(text.len() + 1);
-    let mut column = 0;
-    for (offset, ch) in text.char_indices() {
-        while map.len() <= offset {
-            map.push(expanded.len());
-        }
-        if ch == '\t' {
-            let spaces = TAB_WIDTH - column % TAB_WIDTH;
-            expanded.extend(std::iter::repeat_n(' ', spaces));
-            column += spaces;
-        } else {
-            expanded.push(ch);
-            column += 1;
-        }
-    }
-    while map.len() <= text.len() {
-        map.push(expanded.len());
-    }
-    let at = |offset: usize| map.get(offset).copied().unwrap_or(expanded.len());
-    let highlights = highlights
-        .iter()
-        .map(|range| at(range.start)..at(range.end))
-        .collect();
-    (expanded, highlights)
-}
-
-#[cfg(test)]
-#[expect(
-    clippy::single_range_in_vec_init,
-    reason = "範囲が 1 つの期待値をそのまま書く"
-)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn 桁数は全角を2と数えタブをそろえる() {
-        assert_eq!(columns("abc"), 3);
-        assert_eq!(columns("aあ"), 3);
-        assert_eq!(columns("a\tb"), 5);
-        assert_eq!(columns(""), 0);
-    }
-
-    #[test]
-    fn タブを空白にして範囲をずらす() {
-        assert_eq!(
-            expand_tabs("a\tbc", &[2..4]),
-            ("a   bc".to_string(), vec![4..6])
-        );
-        assert_eq!(
-            expand_tabs("\tx", &[0..1]),
-            ("    x".to_string(), vec![0..4])
-        );
-        assert_eq!(expand_tabs("ab", &[0..1]), ("ab".to_string(), vec![0..1]));
+            .child(div().flex_1().min_h_0().child(body))
     }
 }
