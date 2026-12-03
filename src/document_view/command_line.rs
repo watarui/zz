@@ -42,6 +42,8 @@ pub fn create(
             InputEvent::PressEnter { .. } => {
                 let text = input.read(cx).value();
                 this.send(Event::CommandLineSubmitted(&text), window, cx);
+                // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
+                this.grid_follow_editor_later(window, cx);
             }
             _ => {}
         },

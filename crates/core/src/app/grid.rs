@@ -7,7 +7,7 @@
 //! 画面は当たったあとのテキストから索引（[`Sheet`]）を作り直して [`Event::TextChanged`] で知らせる。
 //! 置き換えのあとにすること（足した行にカーソルを置く・そのセルを書き始める）は、その知らせを受けてからする
 //! （[`After`]。足した行は、当たるまで索引にないため）。自分が頼んでいない変化（元に戻す・置換・AI の
-//! 書き換え）なら、エディタのカーソルがあるセルに付いていく。
+//! 書き換え）なら、変わったセルに付いていく。
 //!
 //! キーは 2 通り（[`Keymap`]）。Vim では `hjkl` で動き、`i` `a` で書き始め、`dd` `yy` `p` `v` `V` が使える。
 //! Vim を使わないときは表計算ソフトと同じで、矢印で動き、打った文字でそのまま書き始める。
@@ -165,7 +165,8 @@ pub enum Event<'a> {
     Paste(&'a str),
     SelectAll,
     Do(Action),
-    /// テキストが変わった（索引は作り直してある）。`offset` はエディタのカーソルの位置
+    /// テキストが変わった（索引は作り直してある）。`offset` は変わり始めた位置で、
+    /// 自分が頼んでいない変化（元に戻すなど）なら、そのセルへ付いていく
     TextChanged {
         offset: usize,
     },
@@ -1211,10 +1212,10 @@ impl Step<'_, '_> {
             return;
         }
         let rect = self.target().rect;
-        let cursor = self.grid.cursor;
         self.grid.mode = Mode::Normal;
         let replacement = edit::clear(self.sheet(), self.view.text, rect);
-        self.replace(replacement, After::Cursor(cursor));
+        // 範囲の左上へ（続けて貼ると、同じ場所に戻る）
+        self.replace(replacement, After::Cursor(rect.top_left()));
     }
 
     /// `p` `P`: 行なら上か下に入れ、セルならカーソルを左上にして上書きする

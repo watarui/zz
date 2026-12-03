@@ -170,12 +170,22 @@ fn overlay(theme: &mut Theme, config: &AppConfig, default_font: SharedString) {
     if let Some(invisible) = config.invisibles.color {
         style.editor_invisible = Some(color(invisible));
     }
+    let editor_background = style.editor_background;
+    let line_number = style.editor_line_number;
     if let Some(background) = config.theme.background {
         theme.background = color(background);
     }
     if let Some(foreground) = config.theme.foreground {
         theme.foreground = color(foreground);
     }
+
+    // 表（CSV / TSV の表表示）: 地は本文と同じ色、見出しと行番号はタブバーの色にして沈ませる。
+    // マス目の線は薄くし、行にマウスを載せても色は変えない
+    theme.table = editor_background.unwrap_or(theme.background);
+    theme.table_head = theme.tab_bar;
+    theme.table_head_foreground = line_number.unwrap_or(theme.muted_foreground);
+    theme.table_row_border = theme.border.opacity(0.6);
+    theme.table_hover = gpui_kit::transparent_black();
 }
 
 /// `<名前> Dark` / `<名前> Light`、なければその名前そのもの（外観が合うときだけ）

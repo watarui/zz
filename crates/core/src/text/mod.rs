@@ -262,10 +262,33 @@ impl<T: TextSource + ?Sized> TextSource for Patched<'_, T> {
     }
 }
 
+/// 2 つのテキストの、先頭から同じ部分のバイト数（文字の途中では切らない）。
+///
+/// テキストが外から変わったときに、どこから変わったかを知るのに使う（その場所へカーソルを付いていかせる）。
+#[must_use]
+pub fn common_prefix(a: &str, b: &str) -> usize {
+    let mut len = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    // 文字の途中まで同じ（先頭のバイトだけ同じ別の文字）なら、文字の境目まで戻す
+    while !a.is_char_boundary(len) {
+        len -= 1;
+    }
+    len
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn 先頭から同じ部分の長さ() {
+        assert_eq!(common_prefix("abc", "abd"), 2);
+        assert_eq!(common_prefix("abc", "abc"), 3);
+        assert_eq!(common_prefix("abc", "abcd"), 3);
+        assert_eq!(common_prefix("", "abc"), 0);
+        // 「あ」と「い」は先頭の 2 バイトが同じ
+        assert_eq!(common_prefix("xあ", "xい"), 1);
+    }
 
     /// テストで比べるために、行の並びから全体を組み立てる
     fn whole(text: &impl TextSource) -> String {
@@ -307,6 +330,15 @@ mod tests {
     }
 
     proptest! {
+        /// 同じ部分は両方の文字の境目で終わり、その先の文字は違う
+        #[test]
+        fn 先頭から同じ部分は文字の境目で終わる(a in "[abあい😀]{0,8}", b in "[abあい😀]{0,8}") {
+            let len = common_prefix(&a, &b);
+            prop_assert!(a.is_char_boundary(len) && b.is_char_boundary(len));
+            prop_assert_eq!(&a[..len], &b[..len]);
+            prop_assert!(a[len..].chars().next().is_none() || a[len..].chars().next() != b[len..].chars().next());
+        }
+
         /// Patched は、同じ編集を当てた Buffer と同じ行・位置を返す
         #[test]
         fn 編集を当てた後はバッファと同じ(

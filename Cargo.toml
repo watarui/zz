@@ -19,6 +19,11 @@ serde_json = "1.0.154"
 # AI の外部コマンドを、取り消せる形で動かす（GPUI も使っている版）
 smol = "2.0.2"
 
+# 画面を出さずにウインドウを動かすテスト（キーやクリックを送って、状態を確かめる）。
+# Linux ではまだ確かめていないので、macOS でだけ使う（Linux のビルドとテストは今までどおり）
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
+
 [lints]
 workspace = true
 

@@ -18,11 +18,19 @@ mod ai_bar;
 mod annotations;
 mod command_line;
 mod find_bar;
+mod grid;
 mod multi_cursor;
 mod status_menus;
 mod toggles;
 mod transform;
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod ui_tests;
 
+pub use grid::{
+    CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, InsertColumnLeft, InsertColumnRight,
+    InsertRowAbove, InsertRowBelow, ToggleTable,
+};
 pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;
 pub use toggles::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
@@ -42,6 +50,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
@@ -79,6 +88,7 @@ pub use find_bar::{
     CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace,
     UseSelectionForFind,
 };
+use grid::Clip;
 
 /// カーソル位置の説明を作るまでの待ち時間（カーソルを動かし続けている間は作らない）
 const DESCRIBE_DELAY: Duration = Duration::from_millis(150);
@@ -169,6 +179,8 @@ pub struct DocumentView {
     annotations: Option<annotations::Annotations>,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
     occurrences: Vec<Range<usize>>,
+    /// CSV / TSV の表表示（表で見せている間だけ）
+    grid: Option<grid::GridPane>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -226,6 +238,7 @@ impl DocumentView {
         if vim_switched {
             self.vim_switched(window, cx);
         }
+        self.sync_grid_settings(cx);
         self.state
             .update(cx, |state, cx| state.set_tab_size(tab, cx));
         self.sync_view_options(window, cx);
@@ -382,6 +395,7 @@ impl DocumentView {
             status_bar: StatusBar::Own,
             annotations: None,
             occurrences: Vec::new(),
+            grid: None,
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -390,6 +404,7 @@ impl DocumentView {
 
     /// テキストが変わった
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid_text_changed(window, cx);
         self.occurrences.clear();
         self.send_document(DocumentEvent::TextChanged, window, cx);
         self.send_find(FindEvent::TextChanged, window, cx);
@@ -410,6 +425,14 @@ impl DocumentView {
 
     fn vim_enabled(&self) -> bool {
         self.config.vim.enabled
+    }
+
+    /// ステータスバーに出すモード（表表示なら表のモード。コマンドラインを開いている間はどちらでも COMMAND）
+    fn shown_mode(&self) -> ModeKind {
+        match (&self.grid, self.vim.mode()) {
+            (Some(pane), mode) if mode != ModeKind::Command => pane.mode(),
+            (_, mode) => mode,
+        }
     }
 
     /// Vim を通さずに部品へ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
@@ -638,6 +661,7 @@ impl DocumentView {
             self.invisibles_shown = invisibles;
             self.mark_invisibles(cx);
         }
+        self.sync_table(window, cx);
     }
 
     /// 部品が描かない不可視文字（全角スペース・制御文字）を枠で囲む。
@@ -791,7 +815,8 @@ impl DocumentView {
         );
         self.expected_selection = selection;
         self.send_find(FindEvent::SelectionChanged, window, cx);
-        if self.typing_directly() || self.vim.mode() == ModeKind::Command {
+        // 表表示では、エディタの選択は表のカーソルを写したものなので Vim には渡さない
+        if self.shows_table() || self.typing_directly() || self.vim.mode() == ModeKind::Command {
             return;
         }
         self.send(Event::SelectionChanged, window, cx);
@@ -804,6 +829,9 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.shows_table() {
+            return self.grid_key(event, window, cx);
+        }
         let state = self.state.read(cx);
         // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
         // 日本語の変換中は横取りしない
@@ -854,9 +882,11 @@ impl DocumentView {
     /// Insert モードではエディタに、コマンドラインを開いていればその入力欄に、
     /// それ以外ではフォーカスの置き場所にフォーカスを置く
     fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let handle = match self.vim.mode() {
+        let handle = match (self.grid_focus(cx), self.vim.mode()) {
+            // 表表示: 書いているセルの入力欄か、フォーカスの置き場所
+            (Some(handle), _) => handle,
             _ if self.typing_directly() => self.state.read(cx).focus_handle(cx),
-            ModeKind::Command => self.command_line.read(cx).focus_handle(cx),
+            (None, ModeKind::Command) => self.command_line.read(cx).focus_handle(cx),
             _ => self.focus.clone(),
         };
         // 部品はフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間は部品に置いたままにして、
@@ -874,7 +904,9 @@ impl DocumentView {
     /// （部品は 2 回で語、3 回以上で行を選ぶ。4 回目は部品が行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.mouse_pressed = true;
-        let on_text = self.state.read(cx).input_bounds().contains(&event.position);
+        // 表表示では、本文は表の下に隠れている
+        let on_text =
+            !self.shows_table() && self.state.read(cx).input_bounds().contains(&event.position);
         if event.button == MouseButton::Left && event.click_count >= 4 && on_text {
             let handle = self.state.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| {
@@ -889,6 +921,7 @@ impl DocumentView {
             return;
         }
         self.mouse_pressed = false;
+        self.grid_released();
         debug_log!("mouse released");
         self.check_selection(window, cx);
         // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
@@ -1112,10 +1145,10 @@ impl DocumentView {
 
     /// モード表示の右に出す文字（打ちかけのキーと知らせ）
     fn status(&self) -> String {
-        let pending = if self.vim_enabled() {
-            self.vim.pending_keys()
-        } else {
-            String::new()
+        let pending = match &self.grid {
+            _ if !self.vim_enabled() => String::new(),
+            Some(pane) => pane.pending_keys(),
+            None => self.vim.pending_keys(),
         };
         match &self.message {
             Some(message) if pending.is_empty() => message.text.clone(),
@@ -1128,7 +1161,7 @@ impl DocumentView {
     fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (label, color) = if self.vim_enabled() {
-            let mode = self.vim.mode();
+            let mode = self.shown_mode();
             let color = self
                 .config
                 .vim
@@ -1290,9 +1323,21 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
         let editor = self.render_editor(cx);
         let editor_background = editor_background(cx);
-        v_flex()
-            .size_full()
-            .track_focus(&self.focus)
+        // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）。本文に重ねるものは出さない
+        let (body, overlays) = if self.shows_table() {
+            (self.render_grid(editor, cx), Vec::new())
+        } else {
+            let overlays = [annotations, newline_marks, line_end_cursor];
+            (
+                Some(editor.into_any_element()),
+                overlays.into_iter().flatten().collect(),
+            )
+        };
+        let top_margin =
+            (!self.shows_table()).then(|| div().h(px(6.)).flex_none().bg(editor_background));
+        Self::with_grid_actions(v_flex().size_full().track_focus(&self.focus), cx)
+            // 表表示のときだけ効くショートカット（コピーなど）のための文脈
+            .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT))
             // ドラッグで選んでいる間はフォーカスと Vim への知らせを止める（`sync_focus` `check_selection`）
             .capture_any_mouse_down(cx.listener(Self::mouse_down))
             .capture_any_mouse_up(cx.listener(|_, _: &MouseUpEvent, window, cx| {
@@ -1319,10 +1364,26 @@ impl Render for DocumentView {
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
             .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_edit(action, w, cx)))
             .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_edit(action, w, cx)))
-            .on_action(cx.listener(|this, action: &Cut, w, cx| this.forward_edit(action, w, cx)))
-            .on_action(cx.listener(|this, action: &Paste, w, cx| this.forward_edit(action, w, cx)))
-            .on_action(cx.listener(|this, action: &Copy, w, cx| this.forward(action, w, cx)))
-            .on_action(cx.listener(|this, action: &SelectAll, w, cx| this.forward(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Cut, w, cx| {
+                if !this.grid_clipboard(Clip::Cut, w, cx) {
+                    this.forward_edit(action, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &Paste, w, cx| {
+                if !this.grid_clipboard(Clip::Paste, w, cx) {
+                    this.forward_edit(action, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &Copy, w, cx| {
+                if !this.grid_clipboard(Clip::Copy, w, cx) {
+                    this.forward(action, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
+                if !this.grid_clipboard(Clip::SelectAll, w, cx) {
+                    this.forward(action, w, cx);
+                }
+            }))
             .on_action(cx.listener(Self::toggle_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
@@ -1331,11 +1392,9 @@ impl Render for DocumentView {
             .children(ai_bar)
             .children(find_bar)
             // タブバーと本文の 1 行目の間に少し余白を置く
-            .child(div().h(px(6.)).flex_none().bg(editor_background))
-            .child(editor)
-            .children(annotations)
-            .children(newline_marks)
-            .children(line_end_cursor)
+            .children(top_margin)
+            .children(body)
+            .children(overlays)
             .children(status_bar)
     }
 }
@@ -1378,7 +1437,13 @@ impl DocumentView {
 
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、またはコマンドライン。右: 位置とメニュー）
     pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let position = self.state.read(cx).cursor_position();
+        let position = self.grid.as_ref().map_or_else(
+            || {
+                let position = self.state.read(cx).cursor_position();
+                format!("Ln {}, Col {}", position.line + 1, position.character + 1)
+            },
+            grid::GridPane::position,
+        );
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
         let mode_badge = self.render_mode_badge(cx);
@@ -1395,13 +1460,7 @@ impl DocumentView {
         if let Some(context) = self.document.cursor_context() {
             right = right.child(context.to_string());
         }
-        let right = right
-            .child(format!(
-                "Ln {}, Col {}",
-                position.line + 1,
-                position.character + 1
-            ))
-            .children(menus);
+        let right = right.child(position).children(menus);
         let left = match command_line {
             Some(command_line) => h_flex().pl_3().child(command_line).into_any_element(),
             None => h_flex()

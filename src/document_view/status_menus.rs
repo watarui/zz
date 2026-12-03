@@ -12,9 +12,10 @@ use gpui_kit::component::{
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, PromptLevel, WeakEntity, Window, px};
 use zz_core::app::document::{Access, Changes, DocumentEvent};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::sheet::Delimiter;
 use zz_core::syntax::SyntaxLanguage;
 
-use super::DocumentView;
+use super::{DocumentView, ToggleTable};
 use crate::file;
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
@@ -134,6 +135,22 @@ impl DocumentView {
                     .tooltip("クリックで編集できるようにする")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // CSV / TSV は、表で見せるかテキストで見せるかを切り替えられる
+        if Delimiter::of(document.language()).is_some() {
+            let label = if self.shows_table() {
+                "表"
+            } else {
+                "テキスト"
+            };
+            items.push(
+                status_button("table", label)
+                    .tooltip("表 / テキストを切り替え")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_table(&ToggleTable, window, cx);
                     }))
                     .into_any_element(),
             );

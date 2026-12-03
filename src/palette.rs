@@ -17,7 +17,10 @@ use zz_core::vim::{Toggle, VimOption};
 use zz_core::app::tabs::DocumentId;
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{FileAction, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace};
+use crate::document_view::{
+    DeleteColumns, DeleteRows, FileAction, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
+    InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace, ToggleTable,
+};
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
     PreviousTab, RevealInFileManager, Save, SaveAs, TogglePin, ToggleVim,
@@ -151,6 +154,7 @@ pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry
         )
         .with_keywords(&["lock"]),
     ];
+    entries.extend(table_entries());
     entries.extend(recent.iter().map(|path| {
         let shown = crate::paths::abbreviate_home(path);
         entry(
@@ -174,6 +178,26 @@ pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry
     }));
     entries.extend(file_entries());
     entries
+}
+
+/// CSV / TSV の表表示
+fn table_entries() -> Vec<Entry> {
+    let keywords = &["csv tsv table grid"];
+    vec![
+        action(
+            "表 / テキストを切り替え（CSV / TSV）",
+            "Toggle Table View",
+            ToggleTable,
+        )
+        .with_keywords(&["csv tsv grid spreadsheet"]),
+        action("表: 上に行を挿入", "Insert Row Above", InsertRowAbove).with_keywords(keywords),
+        action("表: 下に行を挿入", "Insert Row Below", InsertRowBelow).with_keywords(keywords),
+        action("表: 行を削除", "Delete Rows", DeleteRows).with_keywords(keywords),
+        action("表: 左に列を挿入", "Insert Column Left", InsertColumnLeft).with_keywords(keywords),
+        action("表: 右に列を挿入", "Insert Column Right", InsertColumnRight)
+            .with_keywords(keywords),
+        action("表: 列を削除", "Delete Columns", DeleteColumns).with_keywords(keywords),
+    ]
 }
 
 /// 比較と差分ビューア

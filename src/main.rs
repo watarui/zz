@@ -36,7 +36,8 @@ use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px
 use document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext,
     FindPrevious, HideAi, HideFind, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace,
-    ToggleInvisibles, ToggleLineNumbers, ToggleWrap, UseSelectionForFind,
+    TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers, ToggleTable, ToggleWrap,
+    UseSelectionForFind,
 };
 
 use workspace::{
@@ -97,6 +98,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(toggle!("w"), ToggleWrap, None),
         KeyBinding::new(toggle!("l"), ToggleLineNumbers, None),
         KeyBinding::new(toggle!("i"), ToggleInvisibles, None),
+        KeyBinding::new(toggle!("t"), ToggleTable, None),
         KeyBinding::new(primary!("1"), SelectTab1, None),
         KeyBinding::new(primary!("2"), SelectTab2, None),
         KeyBinding::new(primary!("3"), SelectTab3, None),
@@ -130,6 +132,20 @@ fn bind_keys(cx: &mut App) {
                 KeyBinding::new("shift-delete", Cut, context),
             ]);
         }
+    }
+    // 表表示（CSV / TSV）では、セルを書いているとき以外は文字入力の部品にフォーカスがないので、
+    // 部品のショートカットが効かない。メニューバーのない環境でも使えるよう、ここで割り当てる
+    {
+        use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+        let table = Some(TABLE_CONTEXT);
+        cx.bind_keys([
+            KeyBinding::new(primary!("c"), Copy, table),
+            KeyBinding::new(primary!("x"), Cut, table),
+            KeyBinding::new(primary!("v"), Paste, table),
+            KeyBinding::new(primary!("a"), SelectAll, table),
+            KeyBinding::new(primary!("z"), Undo, table),
+            KeyBinding::new(primary!("shift-z"), Redo, table),
+        ]);
     }
     // macOS の文字入力で使える Emacs 風のキー（部品が持つ Ctrl-A / Ctrl-E のほか）。
     // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない

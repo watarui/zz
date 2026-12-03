@@ -115,6 +115,8 @@ impl DocumentView {
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）
                     self.expected_selection = self.state.read(cx).selected_range();
+                    // 表表示なら、見つかった場所のセルへ動く
+                    self.grid_follow_editor(window, cx);
                 }
                 FindCommand::Replace { range, text } => {
                     if self.document.judge_edit() == Verdict::Block {
