@@ -44,9 +44,9 @@ use gpui_kit::component::{
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    KeystrokeEvent, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, TextAlign, TextRun, Window, canvas, div, fill, font, px, relative, rgb,
-    size,
+    KeystrokeEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, TextAlign, TextRun,
+    Window, canvas, div, fill, font, px, relative, rgb, size,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -140,6 +140,8 @@ pub struct DocumentView {
     find_inputs: FindInputs,
     /// メニューのアクションをエディタに回している最中か（[`Self::forward`]）
     forwarding: bool,
+    /// このタブの上でマウスのボタンを押している（ドラッグで選んでいるかもしれない）
+    mouse_pressed: bool,
     /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
     file_mode: Option<zz_core::encoding::FileMode>,
     /// AI に頼むバー
@@ -308,7 +310,7 @@ impl DocumentView {
                     InputEvent::Change => this.text_changed(window, cx),
                     // Insert モード以外でエディタをクリックしてフォーカスが移ったら、取り戻す
                     InputEvent::Focus if !this.typing_directly() => {
-                        window.focus(&this.focus, cx);
+                        this.sync_focus(window, cx);
                     }
                     _ => {}
                 }
@@ -356,6 +358,7 @@ impl DocumentView {
             find: FindBar::new(),
             find_inputs,
             forwarding: false,
+            mouse_pressed: false,
             file_mode: None,
             ai: AiBar::new(),
             ai_input,
@@ -750,6 +753,10 @@ impl DocumentView {
 
     /// Vim の外（マウスなど）で選択が変わったら Vim に知らせる
     fn check_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // ドラッグの途中では Vim に伝えない（選択を置き直すとドラッグの向きが狂う）。離したときにまとめて見る
+        if self.mouse_pressed {
+            return;
+        }
         let (selection, cursor) = {
             let state = self.state.read(cx);
             (state.selected_range(), state.cursor())
@@ -835,10 +842,31 @@ impl DocumentView {
             ModeKind::Command => self.command_line.read(cx).focus_handle(cx),
             _ => self.focus.clone(),
         };
+        // 部品はフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間は部品に置いたままにして、
+        // 離したとき（`mouse_released`）に置き直す
+        if self.mouse_pressed && self.state.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
         if !handle.is_focused(window) {
             debug_log!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
             window.focus(&handle, cx);
         }
+    }
+
+    /// マウスのボタンを離した: ドラッグの間ためていた選択の変化を Vim に伝え、フォーカスを置き直す
+    fn mouse_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.mouse_pressed {
+            return;
+        }
+        self.mouse_pressed = false;
+        debug_log!("mouse released");
+        self.check_selection(window, cx);
+        // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
+        if self.state.read(cx).focus_handle(cx).is_focused(window) {
+            self.sync_focus(window, cx);
+        }
+        self.sync_block_cursor(cx);
+        cx.notify();
     }
 
     /// テキストを変えるアクションをエディタに回す（読み取り専用なら止める）
@@ -1225,47 +1253,32 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_end_cursor = self.render_line_end_cursor(window, cx);
         let newline_marks = self.render_newline_marks(window, cx);
-        let read_only = self.document.access() == Access::ReadOnly;
-        // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
-        #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
-        let line_height = self.config.editor.line_height as f32;
-        let position = self.state.read(cx).cursor_position();
-        let theme = cx.theme();
-        let status_color = match &self.message {
-            Some(message) if message.error && self.vim.command_line().is_none() => theme.danger,
-            _ => theme.foreground,
-        };
         let find_bar = self.render_find_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
         let generated_bar = self.render_generated_bar(cx);
-        let command_line = self.render_command_line(cx);
-        let menus = self.render_status_menus(cx);
-        let editor_background = {
-            let theme = cx.theme();
-            theme
-                .highlight_theme
-                .style
-                .editor_background
-                .unwrap_or(theme.background)
-        };
-        let mode_badge = self.render_mode_badge(cx);
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let document = &self.document;
-        let mut right = h_flex().gap_2().items_center().text_color(muted);
-        if let Some(context) = document.cursor_context() {
-            right = right.child(context.to_string());
-        }
-        let right = right
-            .child(format!(
-                "Ln {}, Col {}",
-                position.line + 1,
-                position.character + 1
-            ))
-            .children(menus);
+        let status_bar = self.render_status_bar(cx);
+        let editor = self.render_editor(cx);
+        let editor_background = editor_background(cx);
         v_flex()
             .size_full()
             .track_focus(&self.focus)
+            // ドラッグで選んでいる間はフォーカスと Vim への知らせを止める（`sync_focus` `check_selection`）
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
+                this.mouse_pressed = true;
+            }))
+            .capture_any_mouse_up(cx.listener(|_, _: &MouseUpEvent, window, cx| {
+                // 部品が自分のドラッグを終えてから置き直す
+                let this = cx.entity().downgrade();
+                window.defer(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.mouse_released(window, cx));
+                });
+            }))
+            // ウインドウの外で離したときは、次に動かしたときに気づく
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button.is_none() {
+                    this.mouse_released(window, cx);
+                }
+            }))
             .on_action(cx.listener(Self::show_find))
             .on_action(cx.listener(Self::show_replace))
             .on_action(cx.listener(Self::hide_find))
@@ -1290,42 +1303,96 @@ impl Render for DocumentView {
             .children(find_bar)
             // タブバーと本文の 1 行目の間に少し余白を置く
             .child(div().h(px(6.)).flex_none().bg(editor_background))
-            .child(
-                Editor::new(&self.state)
-                    .bordered(false)
-                    .h(relative(1.))
-                    // 行番号の左と、行番号と本文の間に余白を取る
-                    .pl(px(10.))
-                    .gutter_style(GutterStyle::default().with_gap(px(20.)))
-                    .line_height(relative(line_height))
-                    .context_menu(context_menu(read_only)),
-            )
+            .child(editor)
             .children(newline_marks)
             .children(line_end_cursor)
-            .child(
-                h_flex()
-                    .h(px(24.))
-                    .flex_none()
-                    .items_stretch()
-                    .justify_between()
-                    .gap_4()
-                    .text_xs()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .bg(theme.status_bar)
-                    .child(match command_line {
-                        Some(command_line) => {
-                            h_flex().pl_3().child(command_line).into_any_element()
-                        }
-                        None => h_flex()
-                            .items_stretch()
-                            .gap_2()
-                            .child(mode_badge)
-                            .child(h_flex().text_color(status_color).child(self.status()))
-                            .into_any_element(),
-                    })
-                    .child(right.pr_3()),
-            )
+            .child(status_bar)
+    }
+}
+
+/// 本文の背景色（色分けのテーマが持つ。なければ画面の背景色）
+fn editor_background(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme
+        .highlight_theme
+        .style
+        .editor_background
+        .unwrap_or(theme.background)
+}
+
+impl DocumentView {
+    /// エディタ本体
+    fn render_editor(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let read_only = self.document.access() == Access::ReadOnly;
+        // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
+        #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
+        let line_height = self.config.editor.line_height as f32;
+        // 行番号はテーマの行番号の色にして本文より沈ませ、本文との間に余白を取る
+        let style = &cx.theme().highlight_theme.style;
+        let mut gutter = GutterStyle::default().with_gap(px(20.));
+        if let Some(color) = style.editor_line_number {
+            gutter = gutter.with_line_number_color(color);
+        }
+        if let Some(color) = style.editor_active_line_number {
+            gutter = gutter.with_active_line_number_color(color);
+        }
+        Editor::new(&self.state)
+            .bordered(false)
+            .h(relative(1.))
+            // 行番号の左の余白
+            .pl(px(10.))
+            .gutter_style(gutter)
+            .line_height(relative(line_height))
+            .context_menu(context_menu(read_only))
+    }
+
+    /// ステータスバー（左: モード・打ちかけのキー・知らせ、またはコマンドライン。右: 位置とメニュー）
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let position = self.state.read(cx).cursor_position();
+        let command_line = self.render_command_line(cx);
+        let menus = self.render_status_menus(cx);
+        let mode_badge = self.render_mode_badge(cx);
+        let theme = cx.theme();
+        let status_color = match &self.message {
+            Some(message) if message.error && self.vim.command_line().is_none() => theme.danger,
+            _ => theme.foreground,
+        };
+        let mut right = h_flex()
+            .gap_2()
+            .pr_3()
+            .items_center()
+            .text_color(theme.muted_foreground);
+        if let Some(context) = self.document.cursor_context() {
+            right = right.child(context.to_string());
+        }
+        let right = right
+            .child(format!(
+                "Ln {}, Col {}",
+                position.line + 1,
+                position.character + 1
+            ))
+            .children(menus);
+        let left = match command_line {
+            Some(command_line) => h_flex().pl_3().child(command_line).into_any_element(),
+            None => h_flex()
+                .items_stretch()
+                .gap_2()
+                .child(mode_badge)
+                .child(h_flex().text_color(status_color).child(self.status()))
+                .into_any_element(),
+        };
+        h_flex()
+            .h(px(28.))
+            .flex_none()
+            .items_stretch()
+            .justify_between()
+            .gap_4()
+            .text_xs()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.status_bar)
+            .child(left)
+            .child(right)
     }
 }
 

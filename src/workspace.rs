@@ -20,6 +20,7 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, Pixels, Point,
@@ -410,6 +411,7 @@ impl Workspace {
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let pin_color = theme.blue;
+        let unsaved_color = theme.muted_foreground;
         let drop_target = theme.drop_target;
         let tabs = self
             .tabs
@@ -419,18 +421,26 @@ impl Workspace {
             .filter_map(|(index, tab)| {
                 let pane = self.views.get(&tab.id)?;
                 let id = tab.id;
-                let mut label = pane.title(cx);
-                if pane.has_unsaved_changes(cx) {
-                    label.push_str(" ●");
-                }
+                let label = pane.title(cx);
+                let unsaved = pane.has_unsaved_changes(cx);
                 // ドラッグして別のタブの上に落とすと、その位置へ動かす
                 let dragged = DraggedTab {
                     id,
                     label: label.clone(),
                 };
                 // タブの文字は本文より小さくして、上下に余裕を持たせる
+                // 保存していない変更は、名前の右の小さな丸で示す
                 let item = Tab::new()
-                    .child(div().text_size(px(12.5)).child(label))
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .px_1()
+                            .text_size(px(12.5))
+                            .child(label)
+                            .when(unsaved, |this| {
+                                this.child(div().size(px(6.)).rounded_full().bg(unsaved_color))
+                            }),
+                    )
                     // 右クリックでそのタブを選び、タブの操作のメニューを出す
                     .on_mouse_down(
                         MouseButton::Right,
@@ -456,8 +466,8 @@ impl Workspace {
                 let item = match tab.pin {
                     Pin::Pinned => item.prefix(
                         div()
-                            .pl_2()
-                            .child(Icon::new(IconName::Pin).small().text_color(pin_color)),
+                            .pl_3()
+                            .child(Icon::new(IconName::Pin).xsmall().text_color(pin_color)),
                     ),
                     Pin::Unpinned => item.suffix(
                         Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
