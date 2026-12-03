@@ -702,6 +702,11 @@ impl Workspace {
                 }
             }
             palette::Run::Compare(with) => self.compare(with, window, cx),
+            palette::Run::File(action) => {
+                if let Some(view) = self.active().cloned() {
+                    view.update(cx, |view, cx| view.file_action(action, window, cx));
+                }
+            }
         }
     }
 

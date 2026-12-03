@@ -1,0 +1,298 @@
+//! ステータスバーの右側の項目（アクセス権・言語・改行コード・文字コード・読み取り専用）。
+//!
+//! それぞれクリックするとメニューが開き、選ぶと変えられる。同じ操作はコマンドパレットにも並べる。
+//! 付帯情報（言語・改行コード・文字コード・読み取り専用）は [`DocumentEvent`] で付帯情報の状態機械に渡す。
+//! アクセス権と開き直しはファイルに触れるので、ここ（Shell）で行う。
+
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+};
+use gpui_kit::{AnyElement, App, Context, IntoElement as _, PromptLevel, WeakEntity, Window, px};
+use zz_core::app::document::{Access, Changes, DocumentEvent};
+use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::syntax::SyntaxLanguage;
+
+use super::DocumentView;
+use crate::file;
+
+/// ファイルに触れる操作（メニューとコマンドパレットから）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileAction {
+    SetMode(FileMode),
+    /// 実行できるかを切り替える（`chmod +x` / `-x`）
+    ToggleExecutable,
+    /// 文字コードを指定して開き直す
+    Reopen(TextEncoding),
+}
+
+/// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
+const MENU_HEIGHT: f32 = 360.;
+
+impl DocumentView {
+    /// 開いているファイルのアクセス権を読み直す（開いたとき・保存したとき）
+    pub(super) fn refresh_file_mode(&mut self) {
+        self.file_mode = self.document.path().and_then(|path| file::mode(path).ok());
+    }
+
+    pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
+            self.notify_message("保存していないファイルです", true);
+            cx.notify();
+            return;
+        };
+        match action {
+            FileAction::SetMode(mode) => self.set_file_mode(&path, mode),
+            FileAction::ToggleExecutable => {
+                if let Some(mode) = self.file_mode {
+                    self.set_file_mode(&path, mode.toggling_executable());
+                }
+            }
+            FileAction::Reopen(encoding) => self.confirm_reopen(encoding, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn set_file_mode(&mut self, path: &std::path::Path, mode: FileMode) {
+        match file::set_mode(path, mode) {
+            Ok(()) => {
+                self.refresh_file_mode();
+                self.notify_message(
+                    format!(
+                        "アクセス権を {} にしました（{}）",
+                        mode.octal(),
+                        mode.symbolic()
+                    ),
+                    false,
+                );
+            }
+            Err(error) => self.notify_message(format!("アクセス権を変えられません: {error}"), true),
+        }
+    }
+
+    /// 保存していない変更があれば確かめてから開き直す
+    fn confirm_reopen(
+        &mut self,
+        encoding: TextEncoding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.document.changes() == Changes::Saved {
+            self.reopen(encoding, window, cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("{} で開き直しますか？", encoding.display_name()),
+            Some("保存していない変更は失われます。"),
+            &["開き直す", "キャンセル"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update_in(cx, |this, window, cx| this.reopen(encoding, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn reopen(&mut self, encoding: TextEncoding, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        match file::load_as(&path, encoding) {
+            Ok(document) => {
+                self.send_document(DocumentEvent::Loaded { path, document }, window, cx);
+                self.refresh_file_mode();
+                self.notify_message(
+                    format!("{} で開き直しました", encoding.display_name()),
+                    false,
+                );
+            }
+            Err(error) => self.notify_message(format!("開き直せません: {error}"), true),
+        }
+        cx.notify();
+    }
+
+    /// ステータスバーの右側のメニュー（アクセス権・読み取り専用・言語・改行コード・文字コード）
+    pub(super) fn render_status_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let this = cx.entity().downgrade();
+        let document = &self.document;
+        let mut items = Vec::new();
+        if let Some(mode) = self.file_mode {
+            items.push(mode_menu(mode, this.clone()));
+        }
+        let access = document.access();
+        if access == Access::ReadOnly {
+            items.push(
+                status_button("access", "読み取り専用")
+                    .tooltip("クリックで編集できるようにする")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        items.push(language_menu(document.language(), this.clone()));
+        items.push(line_ending_menu(document.line_ending(), this.clone()));
+        items.push(encoding_menu(
+            document.encoding(),
+            document.path().is_some(),
+            this,
+        ));
+        items
+    }
+}
+
+fn status_button(id: &'static str, label: impl Into<gpui_kit::SharedString>) -> Button {
+    Button::new(id).ghost().xsmall().label(label)
+}
+
+/// 選ばれたら付帯情報に渡すメニューの項目
+fn document_item(
+    label: impl Into<gpui_kit::SharedString>,
+    checked: bool,
+    this: &WeakEntity<DocumentView>,
+    event: DocumentEvent,
+) -> PopupMenuItem {
+    let this = this.clone();
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, window, cx| {
+            send(&this, window, cx, |view, window, cx| {
+                view.send_document(event.clone(), window, cx);
+            });
+        })
+}
+
+/// 選ばれたらファイルに触れる操作をするメニューの項目
+fn file_item(
+    label: impl Into<gpui_kit::SharedString>,
+    checked: bool,
+    this: &WeakEntity<DocumentView>,
+    action: FileAction,
+) -> PopupMenuItem {
+    let this = this.clone();
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, window, cx| {
+            send(&this, window, cx, |view, window, cx| {
+                view.file_action(action, window, cx);
+            });
+        })
+}
+
+fn send(
+    this: &WeakEntity<DocumentView>,
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut DocumentView, &mut Window, &mut Context<DocumentView>),
+) {
+    let _ = this.update(cx, |view, cx| f(view, window, cx));
+}
+
+fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
+    status_button("file-mode", mode.octal())
+        .tooltip(mode.symbolic())
+        .dropdown_menu(move |menu: PopupMenu, _, _| {
+            let presets = FileMode::PRESETS.into_iter().map(|preset| {
+                file_item(
+                    format!("{}  {}", preset.octal(), preset.symbolic()),
+                    preset == mode,
+                    &this,
+                    FileAction::SetMode(preset),
+                )
+            });
+            let toggle = if mode.is_executable() {
+                "実行できないようにする"
+            } else {
+                "実行できるようにする"
+            };
+            presets
+                .fold(menu, PopupMenu::item)
+                .separator()
+                .item(file_item(
+                    toggle,
+                    false,
+                    &this,
+                    FileAction::ToggleExecutable,
+                ))
+        })
+        .into_any_element()
+}
+
+fn language_menu(current: SyntaxLanguage, this: WeakEntity<DocumentView>) -> AnyElement {
+    status_button("language", current.display_name())
+        .dropdown_menu(move |menu: PopupMenu, _, _| {
+            SyntaxLanguage::ALL
+                .into_iter()
+                .map(|language| {
+                    document_item(
+                        language.display_name(),
+                        language == current,
+                        &this,
+                        DocumentEvent::SetLanguage(language),
+                    )
+                })
+                .fold(
+                    menu.scrollable(true).max_h(px(MENU_HEIGHT)),
+                    PopupMenu::item,
+                )
+        })
+        .into_any_element()
+}
+
+fn line_ending_menu(current: LineEnding, this: WeakEntity<DocumentView>) -> AnyElement {
+    status_button("line-ending", current.display_name())
+        .tooltip("保存する改行コード")
+        .dropdown_menu(move |menu: PopupMenu, _, _| {
+            LineEnding::ALL
+                .into_iter()
+                .map(|line_ending| {
+                    document_item(
+                        line_ending.display_name(),
+                        line_ending == current,
+                        &this,
+                        DocumentEvent::SetLineEnding(line_ending),
+                    )
+                })
+                .fold(menu, PopupMenu::item)
+        })
+        .into_any_element()
+}
+
+fn encoding_menu(
+    current: TextEncoding,
+    is_file: bool,
+    this: WeakEntity<DocumentView>,
+) -> AnyElement {
+    status_button("encoding", current.display_name())
+        .tooltip("保存する文字コード")
+        .dropdown_menu(move |menu: PopupMenu, _, _| {
+            let save = TextEncoding::ALL.into_iter().map(|encoding| {
+                document_item(
+                    encoding.display_name(),
+                    encoding == current,
+                    &this,
+                    DocumentEvent::SetEncoding(encoding),
+                )
+            });
+            let menu = save.fold(menu.label("保存する文字コード"), PopupMenu::item);
+            if !is_file {
+                return menu;
+            }
+            TextEncoding::ALL
+                .into_iter()
+                .map(|encoding| {
+                    file_item(
+                        encoding.display_name(),
+                        false,
+                        &this,
+                        FileAction::Reopen(encoding),
+                    )
+                })
+                .fold(menu.separator().label("指定して開き直す"), PopupMenu::item)
+        })
+        .into_any_element()
+}

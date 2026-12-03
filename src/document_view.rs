@@ -17,7 +17,10 @@
 mod ai_bar;
 mod command_line;
 mod find_bar;
+mod status_menus;
 mod transform;
+
+pub use status_menus::FileAction;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -125,6 +128,8 @@ pub struct DocumentView {
     /// 検索・置換バー
     find: FindBar,
     find_inputs: FindInputs,
+    /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
+    file_mode: Option<zz_core::encoding::FileMode>,
     /// AI に頼むバー
     ai: AiBar,
     ai_input: Entity<gpui_kit::component::input::TextareaState>,
@@ -317,16 +322,23 @@ impl DocumentView {
             highlighted: language_kind,
             find: FindBar::new(),
             find_inputs,
+            file_mode: None,
             ai: AiBar::new(),
             ai_input,
             ai_review: None,
             ai_running: None,
             _subscriptions: subscriptions,
         };
-        this.send(Event::Activated, window, cx);
-        this.send_document(DocumentEvent::CursorMoved(0), window, cx);
-        this.sync_view_options(window, cx);
+        this.start(window, cx);
         this
+    }
+
+    /// 作った直後: Vim と付帯情報に知らせ、表示の設定とアクセス権を合わせる
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Event::Activated, window, cx);
+        self.send_document(DocumentEvent::CursorMoved(0), window, cx);
+        self.sync_view_options(window, cx);
+        self.refresh_file_mode();
     }
 
     /// タブやウインドウのタイトル
@@ -653,6 +665,7 @@ impl DocumentView {
                     window,
                     cx,
                 );
+                self.refresh_file_mode();
             }
             Err(error) => self.notify_message(format!("保存できません: {error}"), true),
         }
@@ -882,25 +895,21 @@ impl Render for DocumentView {
         let find_bar = self.render_find_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
         let command_line = self.render_command_line(cx);
+        let menus = self.render_status_menus(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let document = &self.document;
-        let mut right = h_flex().gap_4().text_color(muted);
+        let mut right = h_flex().gap_2().items_center().text_color(muted);
         if let Some(context) = document.cursor_context() {
             right = right.child(context.to_string());
         }
-        right = right.child(format!(
-            "Ln {}, Col {}",
-            position.line + 1,
-            position.character + 1
-        ));
-        if document.access() == Access::ReadOnly {
-            right = right.child("読み取り専用");
-        }
         let right = right
-            .child(document.language().display_name())
-            .child(document.line_ending().display_name())
-            .child(document.encoding().display_name());
+            .child(format!(
+                "Ln {}, Col {}",
+                position.line + 1,
+                position.character + 1
+            ))
+            .children(menus);
         v_flex()
             .size_full()
             .track_focus(&self.focus)

@@ -2,13 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use zz_core::encoding::{DecodedDocument, EncodeError, LineEnding, TextEncoding};
+use zz_core::encoding::{DecodedDocument, EncodeError, FileMode, LineEnding, TextEncoding};
 
 /// 読めなかった理由。文面は [`std::fmt::Display`]
 #[derive(Debug)]
 pub enum LoadError {
     Io(std::io::Error),
     UnknownEncoding,
+    /// 指定した文字コードとして読めない
+    NotEncoding(TextEncoding),
 }
 
 impl std::fmt::Display for LoadError {
@@ -16,6 +18,9 @@ impl std::fmt::Display for LoadError {
         match self {
             Self::Io(error) => write!(f, "{error}"),
             Self::UnknownEncoding => write!(f, "文字コードが分かりません"),
+            Self::NotEncoding(encoding) => {
+                write!(f, "{} として読めません", encoding.display_name())
+            }
         }
     }
 }
@@ -53,7 +58,27 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
     Ok((path, document))
 }
 
-/// 文字コード・改行コードを変えて保存する
+/// 文字コードを指定して読み直す（判別を間違えたとき用）
+pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedDocument, LoadError> {
+    let bytes = std::fs::read(path).map_err(LoadError::Io)?;
+    zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
+}
+
+/// ファイルのアクセス権（シンボリックリンクならリンク先のもの）
+pub fn mode(path: &Path) -> std::io::Result<FileMode> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let metadata = std::fs::metadata(path)?;
+    Ok(FileMode::from_bits(metadata.permissions().mode()))
+}
+
+/// アクセス権を変える（シンボリックリンクならリンク先を変える）
+pub fn set_mode(path: &Path, mode: FileMode) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode.bits()))
+}
+
+/// 文字コード・改行コードを変えて保存する。
+/// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない
 pub fn save(
     path: &Path,
     text: &str,
@@ -63,4 +88,64 @@ pub fn save(
     let bytes =
         zz_core::encoding::encode(text, encoding, line_ending).map_err(SaveError::Encode)?;
     std::fs::write(path, bytes).map_err(SaveError::Io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// テストごとの空のフォルダ
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zz-file-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn アクセス権を変えて読む() {
+        let dir = scratch_dir("mode");
+        let path = dir.join("a.sh");
+        std::fs::write(&path, "echo\n").unwrap();
+        set_mode(&path, FileMode::from_bits(0o600)).unwrap();
+        assert_eq!(mode(&path).unwrap(), FileMode::from_bits(0o600));
+        set_mode(&path, FileMode::from_bits(0o755)).unwrap();
+        assert_eq!(mode(&path).unwrap(), FileMode::from_bits(0o755));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn シンボリックリンクに保存するとリンク先に書きアクセス権を保つ() {
+        let dir = scratch_dir("link");
+        let target = dir.join("target.txt");
+        let link = dir.join("link.txt");
+        std::fs::write(&target, "old\n").unwrap();
+        set_mode(&target, FileMode::from_bits(0o640)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        save(&link, "new\n", TextEncoding::Utf8, LineEnding::Lf).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new\n");
+        assert_eq!(mode(&target).unwrap(), FileMode::from_bits(0o640));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn 文字コードを指定して読み直す() {
+        let dir = scratch_dir("reopen");
+        let path = dir.join("a.txt");
+        // 「あ」の Shift_JIS
+        std::fs::write(&path, [0x82, 0xA0]).unwrap();
+        let document = load_as(&path, TextEncoding::ShiftJis).unwrap();
+        assert_eq!(document.text, "あ");
+        assert!(matches!(
+            load_as(&path, TextEncoding::Utf8),
+            Err(LoadError::NotEncoding(TextEncoding::Utf8))
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

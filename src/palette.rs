@@ -6,7 +6,7 @@
 
 use gpui_kit::Action;
 use zz_core::app::document::DocumentEvent;
-use zz_core::encoding::{LineEnding, TextEncoding};
+use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::syntax::SyntaxLanguage;
 use zz_core::transform::text_transform::TextTransform;
 use zz_core::vim::{Toggle, VimOption};
@@ -14,7 +14,7 @@ use zz_core::vim::{Toggle, VimOption};
 use zz_core::app::tabs::DocumentId;
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{ShowAi, ShowFind, ShowReplace};
+use crate::document_view::{FileAction, ShowAi, ShowFind, ShowReplace};
 use crate::workspace::{CloseTab, NewTab, NextTab, OpenFile, PreviousTab, Save, SaveAs, TogglePin};
 
 /// パレットで選ばれたときにすること
@@ -27,6 +27,8 @@ pub enum Run {
     Transform(TextTransform),
     /// 選んでいるタブを比べて差分ビューアを開く
     Compare(Compare),
+    /// 選んでいるタブのファイルに触れる操作（アクセス権・開き直し）
+    File(FileAction),
 }
 
 /// 選んでいるタブと比べるもの（変更前として左 / 上に出す）
@@ -133,11 +135,38 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             Run::Transform(transform),
         )
     }));
+    entries.extend(file_entries());
+    entries
+}
+
+/// 文字コード・アクセス権・改行コード・言語
+fn file_entries() -> Vec<Entry> {
+    let mut entries: Vec<Entry> = TextEncoding::ALL
+        .map(|encoding| {
+            document(
+                format!("保存する文字コード: {}", encoding.display_name()),
+                &["encoding charset"],
+                DocumentEvent::SetEncoding(encoding),
+            )
+        })
+        .into();
     entries.extend(TextEncoding::ALL.map(|encoding| {
-        document(
-            format!("保存する文字コード: {}", encoding.display_name()),
-            &["encoding charset"],
-            DocumentEvent::SetEncoding(encoding),
+        entry(
+            format!("文字コードを指定して開き直す: {}", encoding.display_name()),
+            &["reopen encoding charset"],
+            Run::File(FileAction::Reopen(encoding)),
+        )
+    }));
+    entries.push(entry(
+        "実行できるかを切り替え",
+        &["chmod executable permission mode"],
+        Run::File(FileAction::ToggleExecutable),
+    ));
+    entries.extend(FileMode::PRESETS.map(|mode| {
+        entry(
+            format!("アクセス権: {}  {}", mode.octal(), mode.symbolic()),
+            &["chmod permission mode"],
+            Run::File(FileAction::SetMode(mode)),
         )
     }));
     entries.extend(LineEnding::ALL.map(|line_ending| {
