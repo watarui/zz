@@ -1,0 +1,68 @@
+//! macOS のメニューバー。
+//!
+//! 項目は Action で、選ぶとフォーカスのある画面に届く（キーを押したときと同じ）。
+//! Linux のデスクトップにはアプリのメニューバーがないので、同じ操作はコマンドパレットから呼ぶ。
+
+use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::{App, Menu, MenuItem, OsAction};
+
+use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
+use crate::document_view::{
+    ShowAi, ShowFind, ShowReplace, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap,
+};
+use crate::workspace::{
+    CloseTab, CompareWithClipboard, CompareWithFile, CompareWithSaved, NewTab, NextTab, OpenFile,
+    PreviousTab, Quit, Save, SaveAs, TogglePalette, TogglePin,
+};
+
+pub fn set(cx: &mut App) {
+    cx.set_menus([
+        Menu::new("zz").items([MenuItem::action("zz を終了", Quit)]),
+        Menu::new("ファイル").items([
+            MenuItem::action("新しいタブ", NewTab),
+            MenuItem::action("開く…", OpenFile),
+            MenuItem::separator(),
+            MenuItem::action("保存", Save),
+            MenuItem::action("名前を付けて保存…", SaveAs),
+            MenuItem::separator(),
+            MenuItem::submenu(Menu::new("比較").items([
+                MenuItem::action("保存されているファイルと", CompareWithSaved),
+                MenuItem::action("クリップボードと", CompareWithClipboard),
+                MenuItem::action("ファイルを選んで…", CompareWithFile),
+            ])),
+            MenuItem::separator(),
+            MenuItem::action("読み取り専用を切り替え", ToggleReadOnly),
+            MenuItem::separator(),
+            MenuItem::action("タブを閉じる", CloseTab),
+        ]),
+        Menu::new("編集").items([
+            MenuItem::os_action("取り消す", Undo, OsAction::Undo),
+            MenuItem::os_action("やり直す", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("カット", Cut, OsAction::Cut),
+            MenuItem::os_action("コピー", Copy, OsAction::Copy),
+            MenuItem::os_action("ペースト", Paste, OsAction::Paste),
+            MenuItem::os_action("すべてを選択", SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("検索", ShowFind),
+            MenuItem::action("置換", ShowReplace),
+            MenuItem::separator(),
+            MenuItem::action("AI に頼む", ShowAi),
+        ]),
+        Menu::new("表示").items([
+            MenuItem::action("コマンドパレット", TogglePalette),
+            MenuItem::separator(),
+            MenuItem::action("折り返しを切り替え", ToggleWrap),
+            MenuItem::action("行番号を切り替え", ToggleLineNumbers),
+            MenuItem::action("不可視文字を切り替え", ToggleInvisibles),
+            MenuItem::separator(),
+            MenuItem::action("差分: 上下 / 左右", ToggleDiffLayout),
+            MenuItem::action("差分: 変更箇所だけ / 全行", ToggleDiffScope),
+        ]),
+        Menu::new("タブ").items([
+            MenuItem::action("次のタブ", NextTab),
+            MenuItem::action("前のタブ", PreviousTab),
+            MenuItem::action("ピン留めを切り替え", TogglePin),
+        ]),
+    ]);
+}

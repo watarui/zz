@@ -54,6 +54,14 @@ gpui_kit::actions!(
         OpenFile,
         /// コマンドパレットを開く / 閉じる
         TogglePalette,
+        /// 終了する（開いているものはセッションに書き出してから）
+        Quit,
+        /// 保存されているファイルと比べる
+        CompareWithSaved,
+        /// クリップボードと比べる
+        CompareWithClipboard,
+        /// 選んだファイルと比べる
+        CompareWithFile,
         SelectTab1,
         SelectTab2,
         SelectTab3,
@@ -454,6 +462,15 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|_, _: &OpenFile, window, cx| Self::prompt_open(window, cx)))
+            .on_action(cx.listener(|this, _: &CompareWithSaved, window, cx| {
+                this.compare(Compare::Saved, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CompareWithClipboard, window, cx| {
+                this.compare(Compare::Clipboard, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CompareWithFile, window, cx| {
+                this.compare(Compare::File, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.select_index(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab2, w, cx| this.select_index(1, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab3, w, cx| this.select_index(2, w, cx)))

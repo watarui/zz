@@ -18,17 +18,19 @@ mod ai_bar;
 mod command_line;
 mod find_bar;
 mod status_menus;
+mod toggles;
 mod transform;
 
 pub use status_menus::FileAction;
+pub use toggles::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
 
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Redo, RopeExt as _,
-    TextDecoration, TextDecorationCollection, Undo,
+    Copy, Cut, Paste, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Redo,
+    RopeExt as _, SelectAll, TextDecoration, TextDecorationCollection, Undo,
 };
 use gpui_kit::component::{
     ActiveTheme, h_flex,
@@ -128,6 +130,8 @@ pub struct DocumentView {
     /// 検索・置換バー
     find: FindBar,
     find_inputs: FindInputs,
+    /// メニューのアクションをエディタに回している最中か（[`Self::forward`]）
+    forwarding: bool,
     /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
     file_mode: Option<zz_core::encoding::FileMode>,
     /// AI に頼むバー
@@ -322,6 +326,7 @@ impl DocumentView {
             highlighted: language_kind,
             find: FindBar::new(),
             find_inputs,
+            forwarding: false,
             file_mode: None,
             ai: AiBar::new(),
             ai_input,
@@ -739,6 +744,34 @@ impl DocumentView {
         }
     }
 
+    /// テキストを変えるアクションをエディタに回す（読み取り専用なら止める）
+    fn forward_edit(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.access() == Access::ReadOnly {
+            self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+            cx.notify();
+            return;
+        }
+        self.forward(action, window, cx);
+    }
+
+    /// メニューから来たアクションをエディタに回す。
+    ///
+    /// エディタが処理せずに親へ流すと（選択のないコピーなど）ここに戻ってくるので、
+    /// 回している間は受け流す。今の画面を処理している最中に送ると同じ画面に戻って来られないので、後回しにする
+    fn forward(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.forwarding {
+            return;
+        }
+        self.forwarding = true;
+        let action = action.boxed_clone();
+        let handle = self.state.read(cx).focus_handle(cx);
+        let this = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            handle.dispatch_action(&*action, window, cx);
+            let _ = this.update(cx, |this, _| this.forwarding = false);
+        });
+    }
+
     /// エディタの部品にアクションを送る（フォーカスがなくても届く）
     fn dispatch_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.state.read(cx).focus_handle(cx);
@@ -920,6 +953,17 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
             .on_action(cx.listener(Self::show_ai))
+            // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
+            .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_edit(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_edit(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Cut, w, cx| this.forward_edit(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Paste, w, cx| this.forward_edit(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Copy, w, cx| this.forward(action, w, cx)))
+            .on_action(cx.listener(|this, action: &SelectAll, w, cx| this.forward(action, w, cx)))
+            .on_action(cx.listener(Self::toggle_wrap))
+            .on_action(cx.listener(Self::toggle_line_numbers))
+            .on_action(cx.listener(Self::toggle_invisibles))
+            .on_action(cx.listener(Self::toggle_read_only))
             .children(ai_bar)
             .children(find_bar)
             .child(Editor::new(&self.state).bordered(false).h(relative(1.)))

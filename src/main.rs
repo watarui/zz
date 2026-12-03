@@ -14,6 +14,7 @@ mod csv_highlight;
 mod diff_view;
 mod document_view;
 mod file;
+mod menus;
 mod palette;
 mod pane;
 mod paths;
@@ -33,7 +34,7 @@ use document_view::{
 };
 
 use workspace::{
-    CloseTab, NewTab, NextTab, Open, OpenFile, PreviousTab, Save, SaveAs, SelectLastTab,
+    CloseTab, NewTab, NextTab, Open, OpenFile, PreviousTab, Quit, Save, SaveAs, SelectLastTab,
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     TogglePalette, TogglePin, Workspace,
 };
@@ -58,6 +59,7 @@ const REPLACE: &str = if cfg!(target_os = "macos") {
 
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(primary!("q"), Quit, None),
         KeyBinding::new(primary!("t"), NewTab, None),
         KeyBinding::new(primary!("w"), CloseTab, None),
         KeyBinding::new(primary!("s"), Save, None),
@@ -120,6 +122,9 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             bind_keys(cx);
+            // 終了するときは Workspace が on_app_quit でセッションを書き出す
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            menus::set(cx);
             // ウインドウをすべて閉じたら終わる（macOS でも残らない）
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
