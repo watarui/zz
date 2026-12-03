@@ -34,10 +34,10 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
 
 use document_view::{
-    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext,
-    FindPrevious, HideAi, HideFind, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace,
-    TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers, ToggleTable, ToggleWrap,
-    UseSelectionForFind,
+    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FILTER_CONTEXT, FIND_BAR_CONTEXT,
+    FindNext, FindPrevious, HideAi, HideFilter, HideFind, SelectNextOccurrence, ShowAi, ShowFilter,
+    ShowFind, ShowReplace, TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers, ToggleTable,
+    ToggleWrap, UseSelectionForFind,
 };
 
 use workspace::{
@@ -119,6 +119,8 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("e"), UseSelectionForFind, context),
             KeyBinding::new(primary!("k"), ShowAi, context),
             KeyBinding::new(primary!("d"), SelectNextOccurrence, context),
+            // 表表示の絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
+            KeyBinding::new(primary!("shift-f"), ShowFilter, context),
         ]);
     }
     // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け。
@@ -166,6 +168,7 @@ fn bind_keys(cx: &mut App) {
     }
     cx.bind_keys([
         KeyBinding::new("escape", HideFind, Some(FIND_BAR_CONTEXT)),
+        KeyBinding::new("escape", HideFilter, Some(FILTER_CONTEXT)),
         KeyBinding::new("escape", HideAi, Some(AI_BAR_CONTEXT)),
     ]);
     cx.bind_keys([

@@ -17,9 +17,11 @@ mod tests;
 
 use std::fmt;
 use std::iter;
+use std::ops::Range;
 
 use crate::config::EscapeSequence;
 use crate::sheet::edit::Order;
+use crate::sheet::shown::Shown;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet, edit};
 use crate::transform::edit::Replacement;
 use crate::vim::{Millis, ModeKind};
@@ -127,6 +129,9 @@ pub struct View<'a> {
     pub sheet: &'a Sheet,
     /// 索引を作ったテキスト
     pub text: &'a str,
+    /// 見せる行（絞り込みの条件に合う行と、固定した見出しの行）。カーソルの動き・選択・編集は、
+    /// 隠れた行を飛ばす。カーソルのある行は、ここになくても見せる（[`Grid::displayed`]）
+    pub shown: &'a Shown,
     /// 1 画面に見える行の数（`Ctrl-d` や `PageDown` で使う）
     pub page_rows: usize,
     /// 見出しとして扱う先頭の行の数（並べ替えで動かさない）
@@ -181,6 +186,8 @@ pub enum Event<'a> {
     Opened {
         offset: usize,
     },
+    /// 絞り込みの条件が変わった（[`View::shown`] が変わった）。カーソルが隠れたら、近くの見える行へ動く
+    Filtered,
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -379,6 +386,8 @@ enum Register {
 enum After {
     /// カーソルを置く
     Cursor(CellPos),
+    /// カーソルを置く。絞り込みで隠れている行なら、近くの見える行に置く（行を消したあと）
+    Near(CellPos),
     /// カーソルを置いて、そのセルを書き始める
     Edit(CellPos),
 }
@@ -526,6 +535,25 @@ impl Grid {
         Some(Selection { rect, shape })
     }
 
+    /// 画面に並べる行: 見せる行（[`View::shown`]）に、カーソルと選択の起点の行を足したもの。
+    ///
+    /// カーソルのある行は、絞り込みの条件に合わなくても見せる。書き換えて条件から外れた行や、
+    /// 足したばかりの行・検索や元に戻すで動いた先の行が、手元から消えないようにするため
+    /// （カーソルが離れると隠れる）
+    #[must_use]
+    pub fn displayed(&self, shown: &Shown) -> Shown {
+        shown.with(self.kept_rows())
+    }
+
+    /// 条件に合わなくても見せる行（カーソルと選択の起点）
+    fn kept_rows(&self) -> impl Iterator<Item = usize> + use<> {
+        let anchor = match self.mode {
+            Mode::Visual { anchor, .. } => Some(anchor.row),
+            Mode::Normal | Mode::Editing { .. } => None,
+        };
+        iter::once(self.cursor.row).chain(anchor)
+    }
+
     /// ステータスバーに出す入力途中のキー（例: `2d`）
     #[must_use]
     pub fn pending_keys(&self) -> String {
@@ -591,6 +619,30 @@ struct Step<'a, 'v> {
 impl Step<'_, '_> {
     fn sheet(&self) -> &Sheet {
         self.view.sheet
+    }
+
+    fn shown(&self) -> &Shown {
+        self.view.shown
+    }
+
+    /// `rows` の中の、見えている行（昇順）。操作は見えている行にだけ当てる
+    fn visible(&self, rows: Range<usize>) -> Vec<usize> {
+        let mut visible = self.shown().within(rows.clone());
+        for row in self.grid.kept_rows().filter(|row| rows.contains(row)) {
+            if let Err(at) = visible.binary_search(&row) {
+                visible.insert(at, row);
+            }
+        }
+        visible
+    }
+
+    /// `row` から、見えている行を `steps` 行だけ下・上へ
+    fn below(&self, row: usize, steps: usize) -> usize {
+        self.shown().below(row, steps)
+    }
+
+    fn above(&self, row: usize, steps: usize) -> usize {
+        self.shown().above(row, steps)
     }
 
     fn vim(&self) -> bool {
@@ -807,7 +859,8 @@ impl Step<'_, '_> {
         }
         match pending.operator {
             Some((operator, _)) => {
-                let first = count.map_or(0, |count| count.saturating_sub(1));
+                let top = self.shown().first().unwrap_or(0);
+                let first = count.map_or(top, |count| count.saturating_sub(1));
                 let span = self.rows(first, self.grid.cursor.row);
                 self.operate(operator, span);
             }
@@ -825,12 +878,15 @@ impl Step<'_, '_> {
         let span = match ch {
             // `cc` はセルを書き直す（行は消さない）
             'c' if operator == Operator::Change => self.cells(1),
-            _ if ch == operator.key() => self.rows(cursor.row, cursor.row + times - 1),
+            _ if ch == operator.key() => self.rows(cursor.row, self.below(cursor.row, times - 1)),
             'l' | 'w' | 'e' => self.cells(times),
             '$' => self.cells(last.column + 1),
-            'j' => self.rows(cursor.row, cursor.row + times),
-            'k' => self.rows(cursor.row.saturating_sub(times), cursor.row),
-            'G' => self.rows(cursor.row, count.map_or(last.row, |count| count - 1)),
+            'j' => self.rows(cursor.row, self.below(cursor.row, times)),
+            'k' => self.rows(self.above(cursor.row, times), cursor.row),
+            'G' => {
+                let bottom = self.shown().last().unwrap_or(last.row);
+                self.rows(cursor.row, count.map_or(bottom, |count| count - 1))
+            }
             _ => return,
         };
         self.operate(operator, span);
@@ -845,7 +901,7 @@ impl Step<'_, '_> {
             'x' => self.operate(Operator::Delete, self.cells(count.unwrap_or(1))),
             'D' => self.operate(Operator::Delete, self.cells(self.sheet().last().column + 1)),
             'Y' => {
-                let span = self.rows(cursor.row, cursor.row + count.unwrap_or(1) - 1);
+                let span = self.rows(cursor.row, self.below(cursor.row, count.unwrap_or(1) - 1));
                 self.operate(Operator::Yank, span);
             }
             'p' => self.paste(Place::After, count),
@@ -934,34 +990,55 @@ impl Step<'_, '_> {
 
     fn destination(&self, motion: Motion, count: Option<usize>) -> CellPos {
         let sheet = self.sheet();
-        let CellPos { row, column } = self.grid.cursor;
+        let shown = self.shown();
+        let cursor = self.grid.cursor;
+        let CellPos { row, column } = cursor;
         let last = sheet.last();
         let times = count.unwrap_or(1);
-        let width = sheet.column_count();
         let page = self.view.page_rows.saturating_sub(1).max(1);
         let half = (self.view.page_rows / 2).max(1);
-        let down =
-            |rows: usize| CellPos::new((row + rows.saturating_mul(times)).min(last.row), column);
-        let up = |rows: usize| CellPos::new(row.saturating_sub(rows.saturating_mul(times)), column);
-        let nth = |index: usize| CellPos::new(index / width, index % width);
+        // 上下は、見えている行を数える（隠れた行を飛ばす）
+        let down = |rows: usize| CellPos::new(shown.below(row, rows.saturating_mul(times)), column);
+        let up = |rows: usize| CellPos::new(shown.above(row, rows.saturating_mul(times)), column);
         match motion {
             Motion::Left => CellPos::new(row, column.saturating_sub(times)),
             Motion::Right => CellPos::new(row, (column + times).min(last.column)),
             Motion::Up => up(1),
             Motion::Down => down(1),
-            Motion::NextCell => {
-                nth((row * width + column + times).min(last.row * width + last.column))
-            }
-            Motion::PreviousCell => nth((row * width + column).saturating_sub(times)),
+            Motion::NextCell => (0..times).fold(cursor, |pos, _| {
+                let next = shown.below(pos.row, 1);
+                if pos.column < last.column {
+                    CellPos::new(pos.row, pos.column + 1)
+                } else if next != pos.row {
+                    CellPos::new(next, 0)
+                } else {
+                    pos
+                }
+            }),
+            Motion::PreviousCell => (0..times).fold(cursor, |pos, _| {
+                let previous = shown.above(pos.row, 1);
+                if pos.column > 0 {
+                    CellPos::new(pos.row, pos.column - 1)
+                } else if previous != pos.row {
+                    CellPos::new(previous, last.column)
+                } else {
+                    pos
+                }
+            }),
             Motion::RowStart => CellPos::new(row, 0),
             Motion::RowEnd => CellPos::new(row, sheet.row_len(row).saturating_sub(1)),
+            // 行の番号を指したら、隠れた行でもそこへ行く（カーソルのある行は見せる）
             Motion::FirstRow => {
-                CellPos::new(count.map_or(0, |count| count - 1).min(last.row), column)
+                let top = shown.first().unwrap_or(0);
+                CellPos::new(count.map_or(top, |count| count - 1).min(last.row), column)
             }
-            Motion::LastRow => CellPos::new(
-                count.map_or(last.row, |count| count - 1).min(last.row),
-                column,
-            ),
+            Motion::LastRow => {
+                let bottom = shown.last().unwrap_or(last.row);
+                CellPos::new(
+                    count.map_or(bottom, |count| count - 1).min(last.row),
+                    column,
+                )
+            }
             Motion::PageDown => down(page),
             Motion::PageUp => up(page),
             Motion::HalfPageDown => down(half),
@@ -1109,6 +1186,11 @@ impl Step<'_, '_> {
     fn settle(&mut self, after: After) {
         match after {
             After::Cursor(pos) => self.grid.cursor = self.sheet().clamp(pos),
+            After::Near(pos) => {
+                let pos = self.sheet().clamp(pos);
+                let row = self.shown().nearest(pos.row).unwrap_or(pos.row);
+                self.grid.cursor = CellPos::new(row, pos.column);
+            }
             After::Edit(pos) => {
                 self.grid.cursor = self.sheet().clamp(pos);
                 self.start_editing(None, Caret::SelectAll);
@@ -1147,10 +1229,11 @@ impl Step<'_, '_> {
     /// 範囲をレジスタに入れる。入れた行の数を返す（行ごとでなければ 0）
     fn store(&mut self, span: Selection) -> usize {
         let (sheet, text) = (self.view.sheet, self.view.text);
+        let rows = self.visible(span.rect.rows());
         self.grid.register = match span.shape {
-            Shape::Rows => Register::Rows(edit::row_lines(sheet, text, span.rect.rows())),
+            Shape::Rows => Register::Rows(edit::row_lines(sheet, text, &rows)),
             Shape::Cells | Shape::Columns | Shape::All => {
-                Register::Cells(edit::values(sheet, text, span.rect))
+                Register::Cells(edit::values(sheet, text, &rows, &span.rect.columns()))
             }
         };
         match &self.grid.register {
@@ -1182,6 +1265,8 @@ impl Step<'_, '_> {
         let rows = self.store(span);
         self.grid.mode = Mode::Normal;
         let (sheet, text) = (self.view.sheet, self.view.text);
+        let targets = self.visible(rect.rows());
+        let cleared = || edit::clear(sheet, text, &targets, &rect.columns());
         match (operator, shape) {
             // セル 1 つを書き直すときは、テキストに触らずに空の入力欄を開く（確定が 1 回の変更になる）
             (Operator::Change, _) if rect.area() == 1 => {
@@ -1189,24 +1274,21 @@ impl Step<'_, '_> {
                 self.start_editing(Some(String::new()), Caret::End);
             }
             (Operator::Change, _) => {
-                self.replace(edit::clear(sheet, text, rect), After::Edit(rect.top_left()));
+                self.replace(cleared(), After::Edit(rect.top_left()));
             }
             (_, Shape::Rows) => {
                 if rows > REPORT {
                     self.notify(Notice::FewerRows(rows));
                 }
-                let after = After::Cursor(CellPos::new(rect.top(), cursor.column));
-                self.replace(edit::delete_rows(sheet, text, rect.rows()), after);
+                let after = After::Near(CellPos::new(rect.top(), cursor.column));
+                self.replace(edit::delete_rows(sheet, text, &targets), after);
             }
             (_, Shape::Columns) => {
                 let after = After::Cursor(CellPos::new(cursor.row, rect.left()));
                 self.replace(edit::delete_columns(sheet, text, &rect.columns()), after);
             }
             (_, Shape::Cells | Shape::All) => {
-                self.replace(
-                    edit::clear(sheet, text, rect),
-                    After::Cursor(rect.top_left()),
-                );
+                self.replace(cleared(), After::Cursor(rect.top_left()));
             }
         }
     }
@@ -1218,7 +1300,8 @@ impl Step<'_, '_> {
         }
         let rect = self.target().rect;
         self.grid.mode = Mode::Normal;
-        let replacement = edit::clear(self.sheet(), self.view.text, rect);
+        let rows = self.visible(rect.rows());
+        let replacement = edit::clear(self.sheet(), self.view.text, &rows, &rect.columns());
         // 範囲の左上へ（続けて貼ると、同じ場所に戻る）
         self.replace(replacement, After::Cursor(rect.top_left()));
     }
@@ -1246,10 +1329,7 @@ impl Step<'_, '_> {
                 self.replace(edit::insert_rows(sheet, text, at, &lines), after);
             }
             Register::Cells(values) => {
-                self.replace(
-                    edit::write(sheet, text, cursor, &values),
-                    After::Cursor(cursor),
-                );
+                self.replace(self.written(cursor, &values), After::Cursor(cursor));
             }
         }
     }
@@ -1278,11 +1358,22 @@ impl Step<'_, '_> {
             _ => None,
         };
         let replacement = match single {
-            Some(value) if rect.area() > 1 => edit::fill(sheet, text, rect, value),
-            _ => edit::write(sheet, text, rect.top_left(), values),
+            Some(value) if rect.area() > 1 => {
+                let rows = self.visible(rect.rows());
+                edit::fill(sheet, text, &rows, &rect.columns(), value)
+            }
+            _ => self.written(rect.top_left(), values),
         };
         self.grid.mode = Mode::Normal;
         self.replace(replacement, After::Cursor(rect.top_left()));
+    }
+
+    /// `at` を左上にして値を並べて書く。見えている行にだけ書き、足りない分は末尾に行を足す
+    fn written(&self, at: CellPos, values: &[Vec<String>]) -> Option<Replacement> {
+        let (sheet, text) = (self.view.sheet, self.view.text);
+        let mut rows = self.visible(at.row..sheet.row_count());
+        rows.truncate(values.len());
+        edit::write_rows(sheet, text, &rows, at.column, values)
     }
 
     /// `o` `O`: 空の行を入れて、その先頭のセルを書き始める
@@ -1327,10 +1418,12 @@ impl Step<'_, '_> {
         let (replacement, pos) = match action {
             Action::InsertRowAbove => row(rect.top()),
             Action::InsertRowBelow => row(rect.bottom() + 1),
-            Action::DeleteRows => (
-                edit::delete_rows(sheet, text, rect.rows()),
-                CellPos::new(rect.top(), cursor.column),
-            ),
+            Action::DeleteRows => {
+                let rows = self.visible(rect.rows());
+                let after = After::Near(CellPos::new(rect.top(), cursor.column));
+                self.replace(edit::delete_rows(sheet, text, &rows), after);
+                return;
+            }
             Action::InsertColumnLeft => column(rect.left()),
             Action::InsertColumnRight => column(rect.right() + 1),
             Action::DeleteColumns => (
@@ -1402,6 +1495,20 @@ impl Step<'_, '_> {
                 self.grid.after = None;
                 self.located(offset);
             }
+            Event::Filtered => self.filtered(),
+        }
+    }
+
+    /// 絞り込みの条件が変わった: カーソルが隠れたら、近くの見える行へ動く
+    fn filtered(&mut self) {
+        if self.editing() {
+            return;
+        }
+        self.grid.pending = Pending::default();
+        self.collapse();
+        let cursor = self.grid.cursor;
+        if let Some(row) = self.shown().nearest(cursor.row) {
+            self.grid.cursor = CellPos::new(row, cursor.column);
         }
     }
 
@@ -1492,7 +1599,9 @@ impl Step<'_, '_> {
         if self.editing() {
             return;
         }
-        let values = edit::values(self.sheet(), self.view.text, self.target().rect);
+        let rect = self.target().rect;
+        let rows = self.visible(rect.rows());
+        let values = edit::values(self.sheet(), self.view.text, &rows, &rect.columns());
         self.out.push(Command::Copy(edit::to_clipboard(&values)));
     }
 

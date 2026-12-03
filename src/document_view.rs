@@ -28,8 +28,9 @@ mod transform;
 mod ui_tests;
 
 pub use grid::{
-    CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, SortAscending, SortDescending, ToggleTable,
+    CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, FILTER_CONTEXT, FilterByCell, HideFilter,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, SortAscending,
+    SortDescending, ToggleTable,
 };
 pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;
@@ -1320,6 +1321,7 @@ impl Render for DocumentView {
         let newline_marks = self.render_newline_marks(window, cx);
         let annotations = self.render_annotations(window, cx);
         let find_bar = self.render_find_bar(cx);
+        let filter_bar = self.render_filter_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
         let generated_bar = self.render_generated_bar(cx);
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
@@ -1393,6 +1395,7 @@ impl Render for DocumentView {
             .children(generated_bar)
             .children(ai_bar)
             .children(find_bar)
+            .children(filter_bar)
             // タブバーと本文の 1 行目の間に少し余白を置く
             .children(top_margin)
             .children(body)

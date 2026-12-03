@@ -12,7 +12,9 @@
 //! - 行ごとにセルの数が違ってもよい。列の数は、いちばん長い行に合わせる。
 
 pub mod edit;
+pub mod filter;
 pub mod measure;
+pub mod shown;
 
 use std::borrow::Cow;
 use std::ops::Range;

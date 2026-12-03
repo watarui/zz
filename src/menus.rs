@@ -10,8 +10,8 @@ use gpui_kit::{App, Menu, MenuItem, OsAction};
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
-    SelectNextOccurrence, ShowAi, ShowFind, ShowReplace, ToggleInvisibles, ToggleLineNumbers,
-    ToggleReadOnly, ToggleTable, ToggleWrap,
+    SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ToggleInvisibles,
+    ToggleLineNumbers, ToggleReadOnly, ToggleTable, ToggleWrap,
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
@@ -76,7 +76,11 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
             MenuItem::action("折り返しを切り替え", ToggleWrap),
             MenuItem::action("行番号を切り替え", ToggleLineNumbers),
             MenuItem::action("不可視文字を切り替え", ToggleInvisibles),
-            MenuItem::action("表 / テキストを切り替え（CSV / TSV）", ToggleTable),
+            MenuItem::action(
+                "表 / 色分けしたテキストを切り替え（CSV / TSV）",
+                ToggleTable,
+            ),
+            MenuItem::action("表の絞り込み", ShowFilter),
             MenuItem::separator(),
             MenuItem::action("差分: 上下 / 左右", ToggleDiffLayout),
             MenuItem::action("差分: 変更箇所だけ / 全行", ToggleDiffScope),

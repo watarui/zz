@@ -36,10 +36,16 @@ pub struct AppConfig {
 }
 
 /// CSV / TSV の見せ方
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CsvConfig {
-    /// 表（行と列のマス目）で開く（`false` ならテキストで開く）
+    /// 表（行と列のマス目）で開く（`false` なら、列ごとに色を分けたテキストで開く）
     pub table: bool,
+}
+
+impl Default for CsvConfig {
+    fn default() -> Self {
+        Self { table: true }
+    }
 }
 
 /// ウインドウの枠まわり

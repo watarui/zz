@@ -10,11 +10,14 @@ use proptest::prelude::*;
 use super::*;
 use crate::sheet::Delimiter;
 use crate::sheet::edit::Order;
+use crate::sheet::filter::Filter;
 
 struct Harness {
     grid: Grid,
     text: String,
     access: Access,
+    /// 絞り込みの条件（空なら絞り込まない）
+    filter: String,
     /// 開いている入力欄（中身とカーソルの位置）
     editor: Option<(String, usize)>,
     /// 入力欄の中身をすべて選んでいる（打つと置き換わる）
@@ -48,6 +51,7 @@ impl Harness {
             grid: Grid::new(settings),
             text: text.to_string(),
             access: Access::Editable,
+            filter: String::new(),
             editor: None,
             selected_all: false,
             clipboard: None,
@@ -59,6 +63,29 @@ impl Harness {
         }
     }
 
+    /// 見せる行: 絞り込みの条件に合う行と、見出しの行（画面と同じ決め方）
+    fn shown(&self, sheet: &Sheet) -> Shown {
+        let filter = Filter::parse(&self.filter);
+        if filter.is_empty() {
+            return Shown::all(sheet.row_count());
+        }
+        let rows = filter.rows(sheet, &self.text, Some(0));
+        Shown::only(rows.into_iter().chain([0]), sheet.row_count())
+    }
+
+    /// 絞り込みの条件を変える
+    fn filter(&mut self, query: &str) {
+        self.filter = query.to_string();
+        self.send(Event::Filtered);
+    }
+
+    /// 画面に並ぶ行
+    fn displayed(&self) -> Vec<usize> {
+        let sheet = self.sheet();
+        let shown = self.grid.displayed(&self.shown(&sheet));
+        shown.within(0..sheet.row_count())
+    }
+
     fn sheet(&self) -> Sheet {
         Sheet::parse(&self.text, Delimiter::Comma)
     }
@@ -67,9 +94,11 @@ impl Harness {
     fn send(&mut self, event: Event<'_>) -> bool {
         let sheet = self.sheet();
         let (draft, caret) = self.editor.clone().unwrap_or_default();
+        let shown = self.shown(&sheet);
         let view = View {
             sheet: &sheet,
             text: &self.text,
+            shown: &shown,
             page_rows: 4,
             header_rows: 1,
             access: self.access,
@@ -1094,6 +1123,167 @@ fn 入力欄からフォーカスが外れたら確定する() {
     assert_eq!(grid.undo.len(), 1);
 }
 
+// MARK: 絞り込み
+
+/// 見出しと 5 行。`tokyo` で絞り込むと 1・3・5 行目が残る
+const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
+
+fn filtered(query: &str) -> Harness {
+    let mut grid = Harness::new(PEOPLE);
+    grid.filter(query);
+    grid
+}
+
+#[test]
+fn 絞り込むと隠れた行を飛ばして動く() {
+    let mut grid = filtered("tokyo");
+    assert_eq!(grid.displayed(), [0, 1, 3, 5], "見出しの行は残す");
+    grid.keys("j");
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.keys("j");
+    assert_eq!(grid.cursor(), (3, 0));
+    grid.keys("5j");
+    assert_eq!(grid.cursor(), (5, 0));
+    grid.keys("gg");
+    assert_eq!(grid.cursor(), (0, 0));
+    grid.keys("G");
+    assert_eq!(grid.cursor(), (5, 0));
+    grid.keys("k");
+    assert_eq!(grid.cursor(), (3, 0));
+    // 次のセル・前のセルも、見えている行をたどる
+    grid.keys("ww");
+    assert_eq!(grid.cursor(), (5, 0));
+    grid.keys("b");
+    assert_eq!(grid.cursor(), (3, 1));
+    grid.keys("<C-b>");
+    assert_eq!(grid.cursor(), (0, 1));
+}
+
+#[test]
+fn 絞り込みでカーソルが隠れたら近くの見える行へ動く() {
+    let mut grid = Harness::new(PEOPLE);
+    grid.press(2, 1);
+    grid.filter("tokyo");
+    assert_eq!(grid.cursor(), (3, 1), "下の見える行へ");
+    grid.filter("osaka");
+    assert_eq!(grid.cursor(), (2, 1), "下になければ上へ");
+    assert_eq!(grid.displayed(), [0, 2]);
+    // どの行にも合わなければ、見出しの行に置く
+    grid.filter("nowhere");
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.displayed(), [0]);
+    // 条件を消すと、すべての行に戻る
+    grid.filter("");
+    assert_eq!(grid.displayed(), [0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn 絞り込み中は見えている行だけを消す() {
+    let mut grid = filtered("tokyo");
+    grid.keys("j2dd");
+    assert_eq!(grid.text, "name,city\nbob,osaka\ndan,kyoto\neve,tokyo\n");
+    assert_eq!(grid.cursor(), (3, 0), "消したあとは、近くの見える行へ");
+    grid.keys("p");
+    assert_eq!(
+        grid.text,
+        "name,city\nbob,osaka\ndan,kyoto\neve,tokyo\nann,tokyo\ncid,tokyo\n"
+    );
+}
+
+#[test]
+fn 絞り込み中に選んだ行は見えている行だけ() {
+    let mut grid = filtered("tokyo");
+    grid.keys("jVG");
+    assert_eq!(grid.selection(), Some((1, 0, 5, 1)));
+    grid.send(Event::Copy);
+    assert_eq!(
+        grid.clipboard.as_deref(),
+        Some("ann\ttokyo\ncid\ttokyo\neve\ttokyo")
+    );
+    grid.keys("d");
+    assert_eq!(grid.text, "name,city\nbob,osaka\ndan,kyoto\n");
+    assert_eq!(grid.notices(), [Notice::FewerRows(3)]);
+    assert_eq!(grid.cursor(), (0, 0));
+}
+
+#[test]
+fn 絞り込み中に選んだセルは見えている行だけ空にする() {
+    let mut grid = filtered("tokyo");
+    grid.keys("jlvGd");
+    assert_eq!(
+        grid.text,
+        "name,city\nann,\nbob,osaka\ncid,\ndan,kyoto\neve,\n"
+    );
+    // 1 つの値を選んだ範囲に貼るときも同じ
+    let mut grid = filtered("tokyo");
+    grid.keys("jlvG");
+    grid.send(Event::Paste("x"));
+    assert_eq!(
+        grid.text,
+        "name,city\nann,x\nbob,osaka\ncid,x\ndan,kyoto\neve,x\n"
+    );
+}
+
+#[test]
+fn 絞り込み中の貼り付けは見えている行に書き_足りなければ末尾に足す() {
+    let mut grid = filtered("tokyo");
+    grid.press(1, 0);
+    grid.send(Event::Paste("x\ny\nz\nw"));
+    assert_eq!(
+        grid.text,
+        "name,city\nx,tokyo\nbob,osaka\ny,tokyo\ndan,kyoto\nz,tokyo\nw\n"
+    );
+    assert_eq!(grid.cursor(), (1, 0));
+}
+
+#[test]
+fn 書き換えて条件から外れた行はカーソルが離れるまで見せる() {
+    let mut grid = filtered("tokyo");
+    grid.keys("jlsnara<Esc>");
+    assert_eq!(
+        grid.text,
+        "name,city\nann,nara\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n"
+    );
+    assert_eq!(grid.cursor(), (1, 1));
+    assert_eq!(grid.displayed(), [0, 1, 3, 5]);
+    grid.keys("j");
+    assert_eq!(grid.cursor(), (3, 1));
+    assert_eq!(grid.displayed(), [0, 3, 5]);
+}
+
+#[test]
+fn 絞り込み中に足した行は書き終えるまで見せる() {
+    let mut grid = filtered("tokyo");
+    grid.keys("jo");
+    assert_eq!(grid.cursor(), (2, 0));
+    assert_eq!(grid.draft(), Some(""));
+    assert_eq!(grid.displayed(), [0, 1, 2, 4, 6]);
+}
+
+#[test]
+fn 検索などで隠れた行へ動いたらその行も見せる() {
+    let mut grid = filtered("tokyo");
+    let offset = PEOPLE.find("bob").unwrap();
+    grid.send(Event::Located { offset });
+    assert_eq!(grid.cursor(), (2, 0));
+    assert_eq!(grid.displayed(), [0, 1, 2, 3, 5]);
+    // 行の番号を指したときも
+    grid.keys("5G");
+    assert_eq!(grid.cursor(), (4, 0));
+    assert_eq!(grid.displayed(), [0, 1, 3, 4, 5]);
+}
+
+#[test]
+fn 絞り込み中の並べ替えは見えている行の並びも変える() {
+    let mut grid = filtered("tokyo");
+    grid.send(Event::Do(Action::Sort(Order::Descending)));
+    assert_eq!(
+        grid.text,
+        "name,city\neve,tokyo\ndan,kyoto\ncid,tokyo\nbob,osaka\nann,tokyo\n"
+    );
+    assert_eq!(grid.displayed(), [0, 1, 3, 5]);
+}
+
 // MARK: 不変条件
 
 fn any_key() -> impl Strategy<Value = (Key, Modifier)> {
@@ -1132,10 +1322,12 @@ proptest! {
     fn どんなキーでも表は壊れない(
         text in "[ab,\n]{0,12}",
         vim in any::<bool>(),
+        filter in "[ab]?",
         keys in prop::collection::vec(any_key(), 0..40),
     ) {
         let keymap = if vim { Keymap::Vim } else { Keymap::Plain };
         let mut grid = Harness::with(&text, keymap);
+        grid.filter(&filter);
         for (key, modifier) in keys {
             grid.now += 50;
             let input = KeyInput { key, modifier, at: Millis(grid.now) };

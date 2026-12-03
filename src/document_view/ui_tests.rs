@@ -15,7 +15,8 @@ use zz_core::vim::ModeKind;
 
 use super::grid::{TABLE_ID, cell_id, column_header_id, row_number_id};
 use super::{
-    DeleteColumns, DocumentView, InsertRowBelow, SortAscending, SortDescending, ToggleTable,
+    DeleteColumns, DocumentView, FilterByCell, HideFilter, InsertRowBelow, ShowFilter,
+    SortAscending, SortDescending, ToggleTable,
 };
 
 /// 3 列 4 行の表
@@ -55,9 +56,14 @@ fn open<'a>(
     (view, cx)
 }
 
-/// 表で開く設定
+/// 表で開く設定（既定）
 fn table(config: &mut AppConfig) {
     config.csv.table = true;
+}
+
+/// 色分けしたテキストで開く設定
+fn colored(config: &mut AppConfig) {
+    config.csv.table = false;
 }
 
 /// 表で開き、Vim は使わない設定
@@ -359,7 +365,7 @@ fn メニューから行を足す(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn 表とテキストを切り替える(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, |_| {});
+    let (view, cx) = open(cx, "a.csv", TABLE, colored);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     // テキストで 2 行目の 2 列目へ動いてから、表にする
     keys(cx, "jll");
@@ -448,7 +454,7 @@ fn セルが並んで見えている(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn テキスト表示ではvimで書ける(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", "a,b\n", |_| {});
+    let (view, cx) = open(cx, "a.csv", "a,b\n", colored);
     keys(cx, "ix<esc>");
     assert_eq!(text(&view, cx), "xa,b\n");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
@@ -560,7 +566,9 @@ fn 設定で表をやめるとテキストに戻る(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.set_config(AppConfig::default(), window, cx);
+            let mut config = AppConfig::default();
+            colored(&mut config);
+            view.set_config(config, window, cx);
         });
     });
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
@@ -675,7 +683,7 @@ fn 表は本文の場所いっぱいに出てステータスバーを隠さな�
 
 #[gpui_kit::test]
 fn setでも表とテキストを切り替えられる(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, |_| {});
+    let (view, cx) = open(cx, "a.csv", TABLE, colored);
     keys(cx, ":set table<enter>");
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     keys(cx, "j:set notable<enter>");
@@ -794,21 +802,236 @@ fn 検索を続けると次のセルへ動く(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 見出しの行が見えなくなったら列名を見出しに出す(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
-    let name = |view: &Entity<DocumentView>, cx: &mut VisualTestContext, column: usize| {
+fn csvは既定で表で開く(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, |_| {});
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+}
+
+#[gpui_kit::test]
+fn 言語のメニューで表と色分けしたテキストを選ぶ(cx: &mut TestAppContext) {
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+    use zz_core::syntax::SyntaxLanguage;
+
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let choose = |cx: &mut VisualTestContext, language, table| {
+        let choice = LanguageChoice::of(language, table);
         cx.update(|window, cx| {
-            window.render_frame(cx);
+            view.update(cx, |view, cx| {
+                view.send_document(DocumentEvent::Choose(choice), window, cx);
+            });
         });
-        view.read_with(cx, |view, cx| view.grid_header_name(column, cx))
+        cx.run_until_parked();
     };
-    assert_eq!(name(&view, cx, 0), None, "1 行目が見えている間は番号だけ");
+    // CSV (Color)
+    choose(cx, SyntaxLanguage::Csv, false);
+    assert!(!view.read_with(cx, |view, _| view.shows_table()));
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    // CSV
+    choose(cx, SyntaxLanguage::Csv, true);
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    // TSV にすると、タブで区切った表になる
+    choose(cx, SyntaxLanguage::Tsv, true);
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    keys(cx, "ggsx<esc>");
+    assert_eq!(text(&view, cx), "x\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+// MARK: 見出しの行の固定
+
+#[gpui_kit::test]
+fn 見出しの行はスクロールしても見えている(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
+    let body = view.read_with(cx, DocumentView::grid_body_rows);
+    assert_eq!(body.first(), Some(&1), "1 行目は本体に並べない");
+    assert_eq!(body.len(), 399);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        // 上から、列の番号・固定した 1 行目・2 行目
+        let number = window.find(column_header_id(0)).bounds();
+        let head = window.find(cell(0, 0)).bounds();
+        let first = window.find(cell(1, 0)).bounds();
+        assert!(number.origin.y + number.size.height <= head.origin.y);
+        assert!(head.origin.y + head.size.height <= first.origin.y);
+        assert_eq!(
+            (number.origin.x, head.origin.x),
+            (first.origin.x, first.origin.x)
+        );
+        assert_eq!(
+            (number.size.width, head.size.width),
+            (first.size.width, first.size.width),
+            "見出しとセルの幅がそろう"
+        );
+        assert_eq!(head.size.height, first.size.height, "行の高さもそろう");
+        // 行番号も同じ行に並ぶ
+        let row_number = window.find(row_number_id(0)).bounds();
+        assert_eq!(row_number.origin.y, head.origin.y);
+        assert_eq!(row_number.origin.x + row_number.size.width, head.origin.x);
+    });
+    let top = cx.update(|window, _| window.find(cell(0, 0)).bounds());
     keys(cx, "G");
-    assert_eq!(name(&view, cx, 0).as_deref(), Some("r0-c0"));
-    assert_eq!(name(&view, cx, 5).as_deref(), Some("r0-c5"));
-    // 見出しの行を書き換えると、見出しも変わる
-    keys(cx, ":1<enter>sid<esc>G");
-    assert_eq!(name(&view, cx, 0).as_deref(), Some("id"));
-    keys(cx, "gg");
-    assert_eq!(name(&view, cx, 0), None);
+    assert_eq!(cursor(&view, cx), (399, 0));
+    assert!(shows(cx, 399, 0));
+    assert!(shows(cx, 0, 0), "1 行目は固定したまま");
+    assert!(!shows(cx, 1, 0));
+    assert_eq!(cx.update(|window, _| window.find(cell(0, 0)).bounds()), top);
+    // 右へスクロールすると、見出しも一緒に動く
+    keys(cx, "$");
+    assert!(shows(cx, 0, 5) && shows(cx, 399, 5));
+}
+
+#[gpui_kit::test]
+fn 固定した見出しの行も動いて書き換えられる(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| window.click(cell(0, 1), cx));
+    assert_eq!(cursor(&view, cx), (0, 1));
+    keys(cx, "sname<esc>");
+    assert_eq!(text(&view, cx), "a,name,c\nd,e,f\ng,h,i\nj,k,l\n");
+    // 下の行と行き来できる
+    keys(cx, "j");
+    assert_eq!(cursor(&view, cx), (1, 1));
+    keys(cx, "k");
+    assert_eq!(cursor(&view, cx), (0, 1));
+    cx.update(|window, cx| window.double_click(cell(0, 2), cx));
+    assert_eq!(draft(&view, cx).as_deref(), Some("c"));
+    // 行番号を押すと、その行を選ぶ
+    keys(cx, "<esc>");
+    cx.update(|window, cx| window.click(row_number_id(0), cx));
+    assert_eq!(selection(&view, cx), Some((0, 0, 0, 2)));
+}
+
+#[gpui_kit::test]
+fn 行が1つだけの表は見出しの行だけになる(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "a,b\n", table);
+    assert_eq!(
+        view.read_with(cx, DocumentView::grid_body_rows),
+        [0usize; 0]
+    );
+    assert!(shows(cx, 0, 0));
+    // 行を足すと、本体に並ぶ
+    keys(cx, "ox<esc>");
+    assert_eq!(text(&view, cx), "a,b\nx,\n");
+    assert_eq!(view.read_with(cx, DocumentView::grid_body_rows), [1]);
+    assert!(shows(cx, 1, 0));
+}
+
+// MARK: 絞り込み
+
+/// 見出しと 5 行。`tokyo` で絞り込むと 1・3・5 行目が残る
+const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
+
+fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
+    view.read_with(cx, DocumentView::grid_body_rows)
+}
+
+fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).grid_filter_focused(window, cx))
+}
+
+#[gpui_kit::test]
+fn 絞り込むと条件に合う行だけを並べる(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    cx.update(|window, cx| window.press("cmd-shift-f", cx));
+    cx.run_until_parked();
+    assert!(filter_focused(&view, cx));
+    keys(cx, "tokyo");
+    assert_eq!(body(&view, cx), [1, 3, 5]);
+    assert!(shows(cx, 0, 0), "見出しの行は残る");
+    assert!(shows(cx, 3, 0) && !shows(cx, 2, 0));
+    // 並んだ行は、すき間なく詰めて描く
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let first = window.find(cell(1, 0)).bounds();
+        let second = window.find(cell(3, 0)).bounds();
+        let gap = second.origin.y - (first.origin.y + first.size.height);
+        assert!(gap <= gpui_kit::px(2.), "{gap:?}");
+    });
+    // Enter で表に戻る。条件はそのまま
+    keys(cx, "<enter>");
+    assert!(!filter_focused(&view, cx));
+    keys(cx, "jj");
+    assert_eq!(cursor(&view, cx), (3, 0), "隠れた行を飛ばす");
+    keys(cx, "dd");
+    assert_eq!(
+        text(&view, cx),
+        "name,city\nann,tokyo\nbob,osaka\ndan,kyoto\neve,tokyo\n"
+    );
+    assert_eq!(body(&view, cx), [1, 4]);
+    assert_eq!(cursor(&view, cx), (4, 0));
+    // 表での Esc は、絞り込みをやめない
+    keys(cx, "<esc>");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("tokyo")
+    );
+    // 入力欄での Esc で、絞り込みをやめて表に戻る
+    cx.update(|window, cx| window.press("cmd-shift-f", cx));
+    cx.run_until_parked();
+    assert!(filter_focused(&view, cx));
+    keys(cx, "<esc>");
+    assert!(!filter_focused(&view, cx));
+    assert_eq!(body(&view, cx), [1, 2, 3, 4]);
+    keys(cx, "k");
+    assert_eq!(cursor(&view, cx), (3, 0));
+}
+
+#[gpui_kit::test]
+fn 絞り込みの入力欄に打った文字は表に届かない(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowFilter);
+    keys(cx, "city=osaka");
+    assert_eq!(text(&view, cx), PEOPLE);
+    assert_eq!(body(&view, cx), [2]);
+    // 書きかけのセルは、入力欄を開くと確定する
+    keys(cx, "<enter>jsx");
+    act(cx, ShowFilter);
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(
+        text(&view, cx),
+        "name,city\nann,tokyo\nx,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n"
+    );
+}
+
+#[gpui_kit::test]
+fn セルの値で絞り込む(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    cx.update(|window, cx| window.click(cell(4, 1), cx));
+    act(cx, FilterByCell);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("2=\"kyoto\"")
+    );
+    assert_eq!(body(&view, cx), [4]);
+    assert_eq!(cursor(&view, cx), (4, 1));
+    act(cx, HideFilter);
+    assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("")
+    );
+}
+
+#[gpui_kit::test]
+fn 絞り込んだ先の行までスクロールする(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
+    keys(cx, "G");
+    assert!(shows(cx, 399, 0));
+    act(cx, ShowFilter);
+    keys(cx, "r39");
+    // 39 行目と 390〜399 行目が残り、カーソルのある行が見えている
+    assert_eq!(body(&view, cx).len(), 11);
+    assert_eq!(cursor(&view, cx), (399, 0));
+    assert!(shows(cx, 39, 0) && shows(cx, 399, 0));
+    // 条件を消すと、カーソルのある行が見えるところへ戻る
+    keys(cx, "<esc>");
+    assert_eq!(body(&view, cx).len(), 399);
+    assert!(shows(cx, 399, 0));
+}
+
+#[gpui_kit::test]
+fn 列の見出しを右クリックするとその列を選ぶ(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| window.right_click(column_header_id(1), cx));
+    assert_eq!(selection(&view, cx), Some((0, 1, 3, 1)));
+    assert_eq!(cursor(&view, cx), (0, 1));
 }

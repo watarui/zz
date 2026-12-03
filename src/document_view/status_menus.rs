@@ -10,12 +10,10 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, PromptLevel, WeakEntity, Window, px};
-use zz_core::app::document::{Access, Changes, DocumentEvent};
+use zz_core::app::document::{Access, Changes, DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
-use zz_core::sheet::Delimiter;
-use zz_core::syntax::SyntaxLanguage;
 
-use super::{DocumentView, ToggleTable};
+use super::DocumentView;
 use crate::file;
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
@@ -139,23 +137,9 @@ impl DocumentView {
                     .into_any_element(),
             );
         }
-        // CSV / TSV は、表で見せるかテキストで見せるかを切り替えられる
-        if Delimiter::of(document.language()).is_some() {
-            let label = if self.shows_table() {
-                "表"
-            } else {
-                "テキスト"
-            };
-            items.push(
-                status_button("table", label)
-                    .tooltip("表 / テキストを切り替え")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_table(&ToggleTable, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        items.push(language_menu(document.language(), this.clone()));
+        // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Color)）かも、言語のメニューで選ぶ
+        let language = LanguageChoice::of(document.language(), self.shows_table());
+        items.push(language_menu(language, this.clone()));
         items.push(line_ending_menu(document.line_ending(), this.clone()));
         items.push(encoding_menu(
             document.encoding(),
@@ -243,17 +227,17 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
         .into_any_element()
 }
 
-fn language_menu(current: SyntaxLanguage, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("language", current.display_name())
+fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
+    status_button("language", current.label())
         .dropdown_menu(move |menu: PopupMenu, _, _| {
-            SyntaxLanguage::ALL
+            LanguageChoice::all()
                 .into_iter()
-                .map(|language| {
+                .map(|choice| {
                     document_item(
-                        language.display_name(),
-                        language == current,
+                        choice.label(),
+                        choice == current,
                         &this,
-                        DocumentEvent::SetLanguage(language),
+                        DocumentEvent::Choose(choice),
                     )
                 })
                 .fold(

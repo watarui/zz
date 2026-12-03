@@ -9,27 +9,33 @@
 //! 表の部品に任せるのは、行と列の配置・見えている範囲だけを描くこと・スクロール・列の幅の変更。
 //! カーソルと選択は部品のものを使わず、セルを描くときに自分で塗る（部品は 1 つのセルしか選べないため）。
 //!
+//! 見出しの行（列名が書いてある行。ふつうは 1 行目）は、列の番号の下に固定して描き、スクロールさせない。
+//! 絞り込みはテキストを変えず、条件に合う行（[`Shown`]）だけを部品に並べる。
+//!
 //! エディタ部品は表の下に隠したまま描く。元に戻す / やり直すは部品のアクションでしか呼べず、
 //! アクションは描いてある部品にしか届かないため。表のカーソルがあるセルの先頭にエディタのカーソルも
 //! 置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 
 use std::iter;
-use std::ops::Range;
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, Undo};
 use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size,
-    input::{InputEvent, Textarea, TextareaState},
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     native_menu::NativeMenu,
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity,
-    Focusable as _, Hsla, InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, ScrollStrategy,
-    SharedString, Styled, Subscription, TestSupportExt as _, WeakEntity, Window, div, px,
+    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, Keystroke,
+    KeystrokeEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    ScrollStrategy, SharedString, Styled, Subscription, TestSupportExt as _, WeakEntity, Window,
+    div, px,
 };
 use zz_core::app::document::{Access, DocumentEvent, DocumentNotice};
 use zz_core::app::find::{FindEvent, Panel};
@@ -39,6 +45,8 @@ use zz_core::app::grid::{
 };
 use zz_core::search::Direction;
 use zz_core::sheet::edit::Order;
+use zz_core::sheet::filter::Filter;
+use zz_core::sheet::shown::Shown;
 use zz_core::sheet::{CellPos, Delimiter, Sheet, measure};
 use zz_core::text::common_prefix;
 use zz_core::vim::{self, Millis, ModeKind, Toggle, VimOption};
@@ -60,11 +68,20 @@ gpui_kit::actions!(
         /// カーソルの列の値で、行を昇順に並べ替える
         SortAscending,
         SortDescending,
+        /// 絞り込みの入力欄を開く
+        ShowFilter,
+        /// 絞り込みをやめて、入力欄を閉じる
+        HideFilter,
+        /// カーソルのセルと同じ値の行だけにする
+        FilterByCell,
     ]
 );
 
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
 pub const CONTEXT: &str = "CsvTable";
+
+/// 絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
+pub const FILTER_CONTEXT: &str = "CsvFilter";
 
 /// セルの左右の余白（入力欄の余白と同じにして、書き始めても文字が動かないようにする）
 const CELL_PADDING: f32 = 8.;
@@ -79,6 +96,8 @@ const MIN_COLUMN: f32 = 56.;
 const MAX_COLUMN: f32 = 360.;
 /// セルに描く文字数の上限（長い値は切って描く）
 const SHOWN_CHARS: usize = 300;
+/// 見出しの地に混ぜる文字の色の割合
+const HEAD_TINT: f32 = 0.08;
 
 /// セルの要素の ID（行と列から作る。列は 65536 より少ないものとして詰める）
 pub(super) fn cell_id(pos: CellPos) -> ElementId {
@@ -97,6 +116,11 @@ pub(super) fn column_header_id(column: usize) -> ElementId {
 
 /// 表を置く場所の要素の ID
 pub(super) const TABLE_ID: &str = "csv-table";
+
+/// 固定して描く見出しの行（表にその行がなければ固定しない）
+fn pinned_row(sheet: &Sheet, header_line: usize) -> Option<usize> {
+    (header_line < sheet.row_count()).then_some(header_line)
+}
 
 /// 表の索引と、それを作ったテキスト
 struct GridData {
@@ -135,7 +159,17 @@ pub(super) struct GridPane {
     /// セルの入力欄
     editor: Entity<TextareaState>,
     drag: Option<Drag>,
-    _subscriptions: [Subscription; 2],
+    /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）
+    header_line: usize,
+    /// 絞り込みの条件（入力欄の文字列と、それを解析したもの）
+    query: String,
+    filter: Filter,
+    filter_input: Entity<InputState>,
+    /// 絞り込みの入力欄を出しているか（条件があれば、閉じていても出す）
+    filter_open: bool,
+    /// 見せる行: 絞り込みの条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
+    shown: Shown,
+    _subscriptions: [Subscription; 3],
 }
 
 impl GridPane {
@@ -149,10 +183,45 @@ impl GridPane {
         self.grid.pending_keys()
     }
 
-    /// ステータスバーに出す位置（1 始まり）
+    /// ステータスバーに出す位置（1 始まり）。絞り込んでいれば、合った行の数も出す
     pub(super) fn position(&self) -> String {
         let cursor = self.grid.cursor();
-        format!("Row {}, Col {}", cursor.row + 1, cursor.column + 1)
+        let position = format!("Row {}, Col {}", cursor.row + 1, cursor.column + 1);
+        if self.shown.is_filtered() {
+            let (matched, total) = self.counts();
+            format!("{matched} / {total} 行  {position}")
+        } else {
+            position
+        }
+    }
+
+    fn pinned(&self) -> Option<usize> {
+        pinned_row(&self.data.sheet, self.header_line)
+    }
+
+    /// 条件に合った行の数と、すべての行の数（どちらも見出しの行を除く）
+    fn counts(&self) -> (usize, usize) {
+        let pinned = self.pinned();
+        let total = self.data.sheet.row_count() - usize::from(pinned.is_some());
+        (self.shown.len_without(pinned), total)
+    }
+
+    /// 見せる行を決め直す（テキスト・条件・見出しの行が変わったとき）
+    fn refresh_shown(&mut self) {
+        let GridData { text, sheet } = &*self.data;
+        let count = sheet.row_count();
+        let pinned = self.pinned();
+        self.shown = if self.filter.is_empty() {
+            Shown::all(count)
+        } else {
+            let matched = self.filter.rows(sheet, text, pinned);
+            Shown::only(matched.into_iter().chain(pinned), count)
+        };
+    }
+
+    /// 画面に並べる行（見せる行と、カーソルのある行）
+    fn displayed(&self) -> Shown {
+        self.grid.displayed(&self.shown)
     }
 }
 
@@ -214,7 +283,7 @@ fn shown(value: &str) -> SharedString {
 struct Colors {
     /// マス目の線
     line: Hsla,
-    /// 見出しと行番号の地
+    /// 見出し（列の番号・行番号・固定した行）の地。本文と見分けられるよう、少しだけ色を変える
     head: Hsla,
     /// 見出しと行番号の文字
     muted: Hsla,
@@ -228,12 +297,15 @@ impl Colors {
     fn new(cx: &App) -> Self {
         let theme = cx.theme();
         let style = &theme.highlight_theme.style;
+        let foreground = style.editor_foreground.unwrap_or(theme.foreground);
+        let background = editor_background(cx);
         Self {
             line: theme.table_row_border,
-            head: theme.table_head,
+            // 本文の色に文字の色を少し混ぜる（暗い配色では明るく、明るい配色では暗くなる）
+            head: background.blend(foreground.opacity(HEAD_TINT)),
             muted: theme.table_head_foreground,
-            foreground: style.editor_foreground.unwrap_or(theme.foreground),
-            background: editor_background(cx),
+            foreground,
+            background,
             selection: theme.selection,
             cursor: theme.caret,
         }
@@ -254,10 +326,10 @@ struct GridDelegate {
     editor: Entity<TextareaState>,
     /// 列の幅（表の列の順。0 番目は行番号の列）
     widths: Vec<Pixels>,
-    /// 見出しの行（列名が書いてある行）
-    header_row: usize,
-    /// 見えているいちばん上の行
-    top_row: usize,
+    /// 画面に並べる行（絞り込みで隠した行を除く）
+    rows: Shown,
+    /// 見出しの行（列名が書いてある行）。列の番号の下に固定して描き、スクロールする本体には並べない
+    pinned: Option<usize>,
 }
 
 impl GridDelegate {
@@ -285,15 +357,33 @@ impl GridDelegate {
         })
     }
 
-    /// 列の見出しに出す列名。見出しの行がスクロールして見えなくなったときだけ出す
-    /// （見えている間は、すぐ下に同じ値が並ぶので番号だけにする）
-    fn header_name(&self, column: usize) -> Option<SharedString> {
-        if self.top_row <= self.header_row {
-            return None;
-        }
-        let pos = CellPos::new(self.header_row, column);
-        let value = self.data.sheet.value(&self.data.text, pos);
-        (!value.trim().is_empty()).then(|| shown(&value))
+    /// 見出しのセル 1 つ: 上に列の番号（か左上の角）、その下に固定した行のセル
+    fn render_head(band: AnyElement, pinned: Option<AnyElement>, cx: &App) -> AnyElement {
+        let colors = Colors::new(cx);
+        // 本体の行は、行の高さから下の線を引いた分がセルになる。番号の段も同じ高さにして、
+        // 残り（線 1 本と、本体と同じ高さのセル）を固定した行に使う
+        let band_height = row_height(cx.theme().mono_font_size) - px(1.);
+        let slot = match pinned {
+            Some(_) => div().flex_none().h(band_height),
+            None => div().flex_1().min_h_0(),
+        };
+        div()
+            .flex_1()
+            .h_full()
+            .mr(header_overhang(cx))
+            .flex()
+            .flex_col()
+            .bg(colors.head)
+            .child(slot.child(band))
+            .children(pinned.map(|cell| {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(colors.line)
+                    .child(cell)
+            }))
+            .into_any_element()
     }
 
     /// 左上の角。押すとすべてを選ぶ
@@ -301,9 +391,7 @@ impl GridDelegate {
         let colors = Colors::new(cx);
         let view = self.view.clone();
         div()
-            .flex_1()
-            .h_full()
-            .mr(header_overhang(cx))
+            .size_full()
             .border_r_1()
             .border_color(colors.line)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -319,41 +407,32 @@ impl GridDelegate {
     /// 列の見出し（列の番号）。押すとその列を選ぶ
     fn render_column_header(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
-        let view = self.view.clone();
+        let (view, menu) = (self.view.clone(), self.view.clone());
         let selected = self.selects_header(Shape::Columns, column);
         let current = self.cursor.column == column;
-        let number = (column + 1).to_string();
         div()
-            .flex_1()
-            .h_full()
-            .mr(header_overhang(cx))
+            .size_full()
             .flex()
             .items_center()
+            .justify_center()
             .border_r_1()
             .border_color(colors.line)
             .when(selected, |this| this.bg(colors.selection))
             .when(current || selected, |this| {
                 this.text_color(colors.foreground)
             })
-            .map(|this| match self.header_name(column) {
-                // 番号は薄く、列名ははっきり
-                Some(name) => this
-                    .px(px(CELL_PADDING))
-                    .gap_1p5()
-                    .child(div().flex_none().child(number))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(colors.foreground)
-                            .child(name),
-                    ),
-                None => this.justify_center().child(number),
-            })
+            .child((column + 1).to_string())
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
                 let _ = view.update(cx, |this, cx| {
                     this.grid_header_pressed(Shape::Columns, column, event, window, cx);
+                });
+            })
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                let _ = menu.update(cx, |this, cx| {
+                    this.grid_column_menu(column, event.position, window, cx);
                 });
             })
             .id(column_header_id(column))
@@ -426,6 +505,10 @@ impl GridDelegate {
         let value = self.data.sheet.value(&self.data.text, pos);
         let (press, drag, menu) = (self.view.clone(), self.view.clone(), self.view.clone());
         cell.px(px(CELL_PADDING))
+            // 固定した見出しの行は、太い文字にして本文と見分ける（地の色は見出しのもの）
+            .when(self.pinned == Some(pos.row), |this| {
+                this.font_weight(FontWeight::SEMIBOLD)
+            })
             .when(self.selects(pos), |this| this.bg(colors.selection))
             // 数は右に寄せる
             .when(measure::number(&value).is_some(), Styled::justify_end)
@@ -504,7 +587,7 @@ impl TableDelegate for GridDelegate {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.data.sheet.row_count()
+        self.rows.len_without(self.pinned)
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -528,10 +611,18 @@ impl TableDelegate for GridDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        match col_ix.checked_sub(1) {
-            Some(column) => self.render_column_header(column, cx),
-            None => self.render_corner(cx),
-        }
+        let (band, pinned) = match col_ix.checked_sub(1) {
+            Some(column) => (
+                self.render_column_header(column, cx),
+                self.pinned
+                    .map(|row| self.render_cell(CellPos::new(row, column), cx)),
+            ),
+            None => (
+                self.render_corner(cx),
+                self.pinned.map(|row| self.render_row_number(row, cx)),
+            ),
+        };
+        Self::render_head(band, pinned, cx)
     }
 
     fn render_td(
@@ -541,24 +632,23 @@ impl TableDelegate for GridDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        // 本体の `row_ix` 番目は、固定した行と隠した行を飛ばして数えた行
+        let Some(row) = self.rows.nth_without(row_ix, self.pinned) else {
+            return div().into_any_element();
+        };
         match col_ix.checked_sub(1) {
-            Some(column) => self.render_cell(CellPos::new(row_ix, column), cx),
-            None => self.render_row_number(row_ix, cx),
+            Some(column) => self.render_cell(CellPos::new(row, column), cx),
+            None => self.render_row_number(row, cx),
         }
     }
 
-    /// 見えている行が変わった: 見出しの行が見えなくなったら、見出しに列名を出す
-    fn visible_rows_changed(
+    /// 本体に並べる行がないとき（見出しの行だけの表・条件に合う行がない）は、何も描かない
+    fn render_empty(
         &mut self,
-        visible_range: Range<usize>,
         _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        let shown = self.top_row > self.header_row;
-        self.top_row = visible_range.start;
-        if shown != (self.top_row > self.header_row) {
-            cx.notify();
-        }
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div()
     }
 
     /// 列の境目のダブルクリック: 中身がすべて見える幅にする
@@ -692,6 +782,8 @@ impl DocumentView {
                 }
             },
         );
+        let header_line = self.document.csv_header_line();
+        let shown = Shown::all(data.sheet.row_count());
         let delegate = GridDelegate {
             view: cx.entity().downgrade(),
             widths: estimate_widths(&data, cx.theme().mono_font_size),
@@ -700,9 +792,26 @@ impl DocumentView {
             selection: None,
             editing: None,
             editor: editor.clone(),
-            header_row: self.document.csv_header_line(),
-            top_row: 0,
+            rows: shown.clone(),
+            pinned: pinned_row(&data.sheet, header_line),
         };
+        let filter_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft）")
+        });
+        let filtered = cx.subscribe_in(
+            &filter_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value();
+                    this.set_grid_filter(&query, window, cx);
+                }
+                // 条件を決めて、表に戻る
+                InputEvent::PressEnter { .. } => this.leave_filter_input(window, cx),
+                _ => {}
+            },
+        );
         // 選択・並べ替え・列の入れ替えは部品のものを使わない
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
@@ -726,7 +835,13 @@ impl DocumentView {
             table,
             editor,
             drag: None,
-            _subscriptions: [blurred, resized],
+            header_line,
+            query: String::new(),
+            filter: Filter::default(),
+            filter_input,
+            filter_open: false,
+            shown,
+            _subscriptions: [blurred, resized, filtered],
         });
         self.grid_event(GridEvent::Opened { offset }, window, cx);
         if self.is_active(window, cx) {
@@ -795,9 +910,10 @@ impl DocumentView {
             let view = View {
                 sheet: &pane.data.sheet,
                 text: &pane.data.text,
+                shown: &pane.shown,
                 page_rows: pane.table.read(cx).visible_range().rows().len().max(1),
-                // 見出しの行（列名の表示に使っているのと同じ行）までは、並べ替えで動かさない
-                header_rows: self.document.csv_header_line() + 1,
+                // 見出しの行（固定して描いている行）までは、並べ替えで動かさない
+                header_rows: pane.header_line + 1,
                 access: self.document.access(),
                 draft: Draft {
                     text: &draft,
@@ -888,7 +1004,8 @@ impl DocumentView {
     /// 表の状態が変わったあと: 描き直し、カーソルを見える位置に保ち、エディタのカーソルとフォーカスを合わせる
     fn grid_changed(&mut self, before: CellPos, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_grid_view(cx);
-        self.reveal_grid_cursor(before, cx);
+        let cursor = self.grid.as_ref().map_or(before, |pane| pane.grid.cursor());
+        self.reveal_grid_cursor(cursor.row != before.row, cursor.column != before.column, cx);
         self.sync_editor_cursor(cx);
         // 検索バーなど、ほかの場所にフォーカスがあるときは奪わない
         if self.grid_owns_focus(window, cx) {
@@ -898,16 +1015,22 @@ impl DocumentView {
     }
 
     /// 表の部品に、描くための写しを入れ直す
-    fn sync_grid_view(&self, cx: &mut Context<Self>) {
-        let Some(pane) = &self.grid else {
+    fn sync_grid_view(&mut self, cx: &mut Context<Self>) {
+        let header_line = self.document.csv_header_line();
+        let Some(pane) = &mut self.grid else {
             return;
         };
+        if pane.header_line != header_line {
+            pane.header_line = header_line;
+            pane.refresh_shown();
+        }
+        let rows = pane.displayed();
+        let pinned = pane.pinned();
         let data = pane.data.clone();
         let cursor = pane.grid.cursor();
         let selection = pane.grid.selection(&data.sheet);
         let editing = pane.grid.is_editing().then_some(cursor);
         let font_size = cx.theme().mono_font_size;
-        let header_row = self.document.csv_header_line();
         pane.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             let (old_digits, old_columns) = delegate.shape();
@@ -915,7 +1038,8 @@ impl DocumentView {
             delegate.cursor = cursor;
             delegate.selection = selection;
             delegate.editing = editing;
-            delegate.header_row = header_row;
+            delegate.rows = rows;
+            delegate.pinned = pinned;
             let (new_digits, new_columns) = delegate.shape();
             if old_columns != new_columns {
                 // 列が増減したら、どの列がどの幅だったかは分からないので、中身から決め直す
@@ -932,22 +1056,24 @@ impl DocumentView {
         });
     }
 
-    /// カーソルが動いたら、見える位置までスクロールする（動いた向きにだけ）
-    fn reveal_grid_cursor(&self, before: CellPos, cx: &mut Context<Self>) {
+    /// カーソルを見える位置までスクロールする（`rows` `columns`: 動いた向きにだけ）
+    fn reveal_grid_cursor(&self, rows: bool, columns: bool, cx: &mut Context<Self>) {
         let Some(pane) = &self.grid else {
             return;
         };
-        let cursor = pane.grid.cursor();
-        if cursor == before {
+        if !(rows || columns) {
             return;
         }
+        let cursor = pane.grid.cursor();
+        // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
+        let index = pane.displayed().index_without(cursor.row, pane.pinned());
         pane.table.update(cx, |table, cx| {
-            if cursor.row != before.row {
+            if let Some(index) = index.filter(|_| rows) {
                 table
                     .vertical_scroll_handle
-                    .scroll_to_item(cursor.row, ScrollStrategy::Nearest);
+                    .scroll_to_item(index, ScrollStrategy::Nearest);
             }
-            if cursor.column != before.column {
+            if columns {
                 // 表の列は、行番号の列の分だけ 1 つずれる
                 table.scroll_to_col(cursor.column + 1, cx);
             }
@@ -984,6 +1110,7 @@ impl DocumentView {
         // （エディタ部品は、元に戻してもカーソルを変えた場所へ動かさない）
         let offset = common_prefix(&pane.data.text, &text);
         pane.data = Rc::new(GridData::new(text, pane.data.sheet.delimiter()));
+        pane.refresh_shown();
         self.grid_event(GridEvent::TextChanged { offset }, window, cx);
     }
 
@@ -1179,6 +1306,156 @@ impl DocumentView {
         self.show_grid_menu(position, window, cx);
     }
 
+    /// 列の見出しを右クリックした: 選んでいる列の外なら、その列を選んでからメニューを出す
+    fn grid_column_menu(
+        &mut self,
+        column: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = &self.grid else {
+            return;
+        };
+        let inside = pane
+            .grid
+            .selection(&pane.data.sheet)
+            .is_some_and(|selection| {
+                selection.shape == Shape::Columns && selection.rect.columns().contains(&column)
+            });
+        if !inside {
+            let pressed = GridEvent::ColumnPressed {
+                column,
+                extend: false,
+            };
+            self.grid_event(pressed, window, cx);
+        }
+        self.show_grid_menu(position, window, cx);
+    }
+
+    /// 絞り込みの条件を変える（入力欄・メニューから）
+    fn set_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.grid else {
+            return;
+        };
+        if pane.query == query {
+            return;
+        }
+        pane.query = query.to_string();
+        pane.filter = Filter::parse(query);
+        pane.refresh_shown();
+        self.grid_event(GridEvent::Filtered, window, cx);
+        // 並ぶ行が変わったので、カーソルが動いていなくても見える位置へ
+        self.reveal_grid_cursor(true, false, cx);
+    }
+
+    /// 絞り込みの入力欄の中身を入れ替えて、その条件で絞り込む
+    fn replace_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = &self.grid else {
+            return;
+        };
+        let input = pane.filter_input.clone();
+        input.update(cx, |input, cx| {
+            if input.value() != query {
+                input.set_value(query.to_string(), window, cx);
+            }
+        });
+        self.set_grid_filter(query, window, cx);
+    }
+
+    /// 絞り込みの入力欄を開いて、フォーカスを置く
+    fn show_filter(&mut self, _: &ShowFilter, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.grid else {
+            self.notify_message("表表示のときだけ使えます", true);
+            cx.notify();
+            return;
+        };
+        pane.filter_open = true;
+        pane.filter_input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 絞り込みをやめて、入力欄を閉じる
+    fn hide_filter(&mut self, _: &HideFilter, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.grid else {
+            return;
+        };
+        pane.filter_open = false;
+        self.replace_grid_filter("", window, cx);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    /// 絞り込みの入力欄で Enter: 条件はそのままにして、表に戻る
+    fn leave_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.grid {
+            pane.filter_open = false;
+        }
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    /// カーソルのセルと同じ値の行だけにする
+    fn filter_by_cell(&mut self, _: &FilterByCell, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = &self.grid else {
+            self.notify_message("表表示のときだけ使えます", true);
+            cx.notify();
+            return;
+        };
+        let cursor = pane.grid.cursor();
+        let value = pane.data.sheet.value(&pane.data.text, cursor);
+        let query = Filter::query_for(cursor.column, &value);
+        self.replace_grid_filter(&query, window, cx);
+        cx.notify();
+    }
+
+    /// 絞り込みの入力欄（開いているか、条件があるときに、表の上に出す）
+    pub(super) fn render_filter_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pane = self.grid.as_ref()?;
+        if !pane.filter_open && pane.filter.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (matched, total) = pane.counts();
+        let count = if pane.filter.is_empty() {
+            format!("{total} 行")
+        } else {
+            format!("{matched} / {total} 行")
+        };
+        Some(
+            h_flex()
+                .key_context(FILTER_CONTEXT)
+                .gap_1()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.tab_bar)
+                .child(
+                    Input::new(&pane.filter_input).small().flex_1().suffix(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(count),
+                    ),
+                )
+                .child(
+                    Button::new("filter-hide")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("絞り込みを解除")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.hide_filter(&HideFilter, window, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// 表の右クリックメニュー。項目は Action で、フォーカスのあるこの画面に届く
     fn show_grid_menu(
         &mut self,
@@ -1188,6 +1465,7 @@ impl DocumentView {
     ) {
         self.sync_focus(window, cx);
         let read_only = self.document.access() == Access::ReadOnly;
+        let unfiltered = self.grid.as_ref().is_none_or(|pane| pane.filter.is_empty());
         NativeMenu::new()
             .menu_with_disabled("カット", read_only, Box::new(Cut))
             .menu("コピー", Box::new(Copy))
@@ -1208,7 +1486,11 @@ impl DocumentView {
                 Box::new(SortDescending),
             )
             .separator()
-            .menu("テキストで表示", Box::new(ToggleTable))
+            .menu("このセルの値で絞り込み", Box::new(FilterByCell))
+            .menu("絞り込み…", Box::new(ShowFilter))
+            .menu_with_disabled("絞り込みを解除", unfiltered, Box::new(HideFilter))
+            .separator()
+            .menu("色分けしたテキストで表示", Box::new(ToggleTable))
             .show(position, window, cx);
     }
 
@@ -1245,6 +1527,9 @@ impl DocumentView {
     pub(super) fn with_grid_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             .on_action(cx.listener(Self::toggle_table))
+            .on_action(cx.listener(Self::show_filter))
+            .on_action(cx.listener(Self::hide_filter))
+            .on_action(cx.listener(Self::filter_by_cell))
             .on_action(cx.listener(|this, _: &InsertRowAbove, window, cx| {
                 this.grid_do(GridAction::InsertRowAbove, window, cx);
             }))
@@ -1281,11 +1566,17 @@ impl DocumentView {
         let theme = cx.theme();
         let colors = Colors::new(cx);
         let height = row_height(theme.mono_font_size);
+        // 見出しは、列の番号と、その下に固定した行
+        let header_height = if pane.pinned().is_some() {
+            height * 2.
+        } else {
+            height
+        };
         let table = DataTable::new(&pane.table)
             .bordered(false)
             .focus_ring(false)
             .with_size(Size::Size(height))
-            .header_row_height(height);
+            .header_row_height(header_height);
         Some(
             div()
                 .relative()
@@ -1327,10 +1618,30 @@ impl DocumentView {
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
     }
 
-    /// 列の見出しに出している列名（出していなければ `None`）
-    pub(super) fn grid_header_name(&self, column: usize, cx: &App) -> Option<String> {
-        let delegate = self.grid.as_ref()?.table.read(cx).delegate();
-        delegate.header_name(column).map(|name| name.to_string())
+    /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
+    pub(super) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
+        let Some(pane) = &self.grid else {
+            return Vec::new();
+        };
+        let delegate = pane.table.read(cx).delegate();
+        (0..delegate.rows.len_without(delegate.pinned))
+            .filter_map(|index| delegate.rows.nth_without(index, delegate.pinned))
+            .collect()
+    }
+
+    /// 絞り込みの条件（入力欄の文字列）
+    pub(super) fn grid_filter(&self) -> Option<String> {
+        self.grid.as_ref().map(|pane| pane.query.clone())
+    }
+
+    /// 絞り込みの入力欄にフォーカスがあるか
+    pub(super) fn grid_filter_focused(&self, window: &Window, cx: &App) -> bool {
+        self.grid.as_ref().is_some_and(|pane| {
+            pane.filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
     }
 
     /// 書いている途中のセルの、入力欄の中身

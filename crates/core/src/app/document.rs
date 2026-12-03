@@ -77,6 +77,71 @@ impl Override {
     }
 }
 
+/// 言語のメニューの項目。
+///
+/// CSV / TSV は、表で見せるもの（`CSV`）と、列ごとに色を分けたテキストで見せるもの（`CSV (Color)`）の
+/// 2 つを並べる。言語と見せ方をまとめて選べるようにするため。ほかの言語に見せ方の区別はないので、
+/// 作れる組み合わせを [`LanguageChoice::ALL`] と [`LanguageChoice::of`] だけに限る（フィールドは公開しない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LanguageChoice {
+    language: SyntaxLanguage,
+    layout: Layout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Layout {
+    /// 見せ方の区別がない言語
+    Text,
+    /// CSV / TSV を表で
+    Table,
+    /// CSV / TSV を色分けしたテキストで
+    Colored,
+}
+
+impl LanguageChoice {
+    /// メニューに並べる順
+    #[must_use]
+    pub fn all() -> Vec<Self> {
+        SyntaxLanguage::ALL
+            .into_iter()
+            .flat_map(|language| {
+                let layouts: &[Layout] = if Delimiter::of(language).is_some() {
+                    &[Layout::Table, Layout::Colored]
+                } else {
+                    &[Layout::Text]
+                };
+                layouts.iter().map(move |&layout| Self { language, layout })
+            })
+            .collect()
+    }
+
+    /// 今の言語と見せ方に当たる項目（`table` は表で見せているか）
+    #[must_use]
+    pub const fn of(language: SyntaxLanguage, table: bool) -> Self {
+        let layout = match (Delimiter::of(language), table) {
+            (None, _) => Layout::Text,
+            (Some(_), true) => Layout::Table,
+            (Some(_), false) => Layout::Colored,
+        };
+        Self { language, layout }
+    }
+
+    #[must_use]
+    pub const fn language(self) -> SyntaxLanguage {
+        self.language
+    }
+
+    /// メニューとステータスバーに出す名前
+    #[must_use]
+    pub fn label(self) -> String {
+        let name = self.language.display_name();
+        match self.layout {
+            Layout::Text | Layout::Table => name.to_string(),
+            Layout::Colored => format!("{name} (Color)"),
+        }
+    }
+}
+
 /// ドキュメントへの入力
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEvent {
@@ -96,6 +161,8 @@ pub enum DocumentEvent {
         line_ending: LineEnding,
     },
     SetLanguage(SyntaxLanguage),
+    /// 言語のメニューから選んだ（言語と、CSV / TSV なら見せ方も変える）
+    Choose(LanguageChoice),
     /// 保存するときの文字コードを変える（中身はそのまま）
     SetEncoding(TextEncoding),
     SetLineEnding(LineEnding),
@@ -450,6 +517,7 @@ impl Document {
                 self.language = language;
                 vec![Highlight, Persist]
             }
+            DocumentEvent::Choose(choice) => self.choose(choice),
             DocumentEvent::SetEncoding(encoding) => {
                 if encoding == self.encoding {
                     return Vec::new();
@@ -493,6 +561,25 @@ impl Document {
                 Vec::new()
             }
         }
+    }
+
+    /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
+    fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentCommand> {
+        let table = match choice.layout {
+            Layout::Text => self.options.table,
+            Layout::Table => Override::On,
+            Layout::Colored => Override::Off,
+        };
+        if (choice.language, table) == (self.language, self.options.table) {
+            return Vec::new();
+        }
+        let highlight = (choice.language != self.language).then_some(DocumentCommand::Highlight);
+        self.language = choice.language;
+        self.options.table = table;
+        highlight
+            .into_iter()
+            .chain([DocumentCommand::Persist])
+            .collect()
     }
 
     fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
@@ -736,8 +823,69 @@ mod tests {
     }
 
     #[test]
+    fn 言語のメニューはcsvとtsvを見せ方ごとに並べる() {
+        let labels: Vec<String> = LanguageChoice::all()
+            .into_iter()
+            .map(LanguageChoice::label)
+            .collect();
+        let at = labels.iter().position(|label| label == "CSV").unwrap();
+        assert_eq!(
+            labels[at..at + 4],
+            ["CSV", "CSV (Color)", "TSV", "TSV (Color)"]
+        );
+        assert_eq!(labels.len(), SyntaxLanguage::ALL.len() + 2);
+        assert_eq!(LanguageChoice::of(SyntaxLanguage::Csv, true).label(), "CSV");
+        assert_eq!(
+            LanguageChoice::of(SyntaxLanguage::Csv, false).label(),
+            "CSV (Color)"
+        );
+        assert_eq!(
+            LanguageChoice::of(SyntaxLanguage::Json, true).label(),
+            "JSON"
+        );
+        for choice in LanguageChoice::all() {
+            let table = choice.layout == Layout::Table;
+            assert_eq!(LanguageChoice::of(choice.language(), table), choice);
+        }
+    }
+
+    #[test]
+    fn 言語のメニューから言語と見せ方を選ぶ() {
+        let config = AppConfig::default();
+        let mut document = Document::scratch();
+        let choose = |document: &mut Document, language, table| {
+            document.handle(
+                DocumentEvent::Choose(LanguageChoice::of(language, table)),
+                &config,
+            )
+        };
+        let commands = choose(&mut document, SyntaxLanguage::Csv, false);
+        assert_eq!(document.language(), SyntaxLanguage::Csv);
+        assert_eq!(
+            document.table(&config),
+            None,
+            "CSV (Color) はテキストで見せる"
+        );
+        assert!(commands.contains(&DocumentCommand::Highlight));
+        let commands = choose(&mut document, SyntaxLanguage::Csv, true);
+        assert_eq!(document.table(&config), Some(Delimiter::Comma));
+        assert!(
+            !commands.contains(&DocumentCommand::Highlight),
+            "言語は同じ"
+        );
+        assert!(commands.contains(&DocumentCommand::Persist));
+        assert_eq!(choose(&mut document, SyntaxLanguage::Csv, true), []);
+        // ほかの言語にしても、表にするかの切り替えは覚えておく
+        choose(&mut document, SyntaxLanguage::Json, false);
+        assert_eq!(document.table(&config), None);
+        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Tsv), &config);
+        assert_eq!(document.table(&config), Some(Delimiter::Tab));
+    }
+
+    #[test]
     fn 表で見せるのはcsvとtsvだけ() {
         let mut config = AppConfig::default();
+        config.csv.table = false;
         let mut document = Document::scratch();
         let flip = DocumentEvent::SetOption(VimOption::Table, Toggle::Flip);
         assert_eq!(document.table(&config), None);

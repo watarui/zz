@@ -8,9 +8,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::Action;
-use zz_core::app::document::DocumentEvent;
+use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
-use zz_core::syntax::SyntaxLanguage;
 use zz_core::transform::text_transform::TextTransform;
 use zz_core::vim::{Toggle, VimOption};
 
@@ -18,9 +17,9 @@ use zz_core::app::tabs::DocumentId;
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
-    DeleteColumns, DeleteRows, FileAction, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
-    InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace, SortAscending,
-    SortDescending, ToggleTable,
+    DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter, InsertColumnLeft,
+    InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
+    ShowFind, ShowReplace, SortAscending, SortDescending, ToggleTable,
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
@@ -186,7 +185,7 @@ fn table_entries() -> Vec<Entry> {
     let keywords = &["csv tsv table grid"];
     vec![
         action(
-            "表 / テキストを切り替え（CSV / TSV）",
+            "表 / 色分けしたテキストを切り替え（CSV / TSV）",
             "Toggle Table View",
             ToggleTable,
         )
@@ -210,6 +209,14 @@ fn table_entries() -> Vec<Entry> {
             SortDescending,
         )
         .with_keywords(keywords),
+        action("表: 絞り込み", "Filter Rows", ShowFilter).with_keywords(keywords),
+        action(
+            "表: このセルの値で絞り込み",
+            "Filter Rows by Cell Value",
+            FilterByCell,
+        )
+        .with_keywords(keywords),
+        action("表: 絞り込みを解除", "Clear Filter", HideFilter).with_keywords(keywords),
     ]
 }
 
@@ -305,12 +312,12 @@ fn file_entries() -> Vec<Entry> {
         )
         .with_keywords(&["eol newline"])
     }));
-    entries.extend(SyntaxLanguage::ALL.map(|language| {
-        let name = language.display_name();
+    entries.extend(LanguageChoice::all().into_iter().map(|choice| {
+        let name = choice.label();
         document(
             format!("言語: {name}"),
             format!("Language: {name}"),
-            DocumentEvent::SetLanguage(language),
+            DocumentEvent::Choose(choice),
         )
         .with_keywords(&["syntax mode"])
     }));

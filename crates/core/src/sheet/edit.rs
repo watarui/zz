@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use super::{CellPos, Delimiter, Rect, Sheet, measure, quote, unquote};
+use super::{CellPos, Delimiter, Sheet, measure, quote, unquote};
 use crate::transform::edit::Replacement;
 
 /// セルに値を書く。行にない列なら、間を空のセルで埋める。値が同じなら `None`
@@ -31,72 +31,92 @@ pub fn write(
     at: CellPos,
     values: &[Vec<String>],
 ) -> Option<Replacement> {
+    let count = sheet.row_count();
+    let rows: Vec<usize> = (at.row.min(count)..count).take(values.len()).collect();
+    write_rows(sheet, text, &rows, at.column, values)
+}
+
+/// 行 `rows`（昇順）に、`column` 列目から値を並べて書く。`rows` は続いていなくてよい（絞り込んで
+/// いるときは、見えている行にだけ書く）。値の行が `rows` より多ければ、残りは表の末尾に行を足して書く
+#[must_use]
+pub fn write_rows(
+    sheet: &Sheet,
+    text: &str,
+    rows: &[usize],
+    column: usize,
+    values: &[Vec<String>],
+) -> Option<Replacement> {
     let delimiter = sheet.delimiter();
     let count = sheet.row_count();
-    let first = at.row.min(count);
-    let lines: Vec<String> = values
-        .iter()
-        .enumerate()
-        .map(|(index, row_values)| {
-            let row = first + index;
-            let mut cells = raw_cells(sheet, text, row);
-            let existing = cells.len();
-            for (offset, value) in row_values.iter().enumerate() {
-                let column = at.column + offset;
-                if column >= cells.len() {
-                    cells.resize(column + 1, Cow::Borrowed(""));
-                }
-                if let Some(cell) = cells.get_mut(column)
-                    && unquote(cell) != value.as_str()
-                {
-                    *cell = Cow::Owned(quote(value, delimiter).into_owned());
-                }
+    let line = |row: usize, row_values: &[String]| {
+        let mut cells = raw_cells(sheet, text, row);
+        let existing = cells.len();
+        for (offset, value) in row_values.iter().enumerate() {
+            let column = column + offset;
+            if column >= cells.len() {
+                cells.resize(column + 1, Cow::Borrowed(""));
             }
-            if row < count {
-                while cells.len() > existing && cells.last().is_some_and(|cell| cell.is_empty()) {
-                    cells.pop();
-                }
+            if let Some(cell) = cells.get_mut(column)
+                && unquote(cell) != value.as_str()
+            {
+                *cell = Cow::Owned(quote(value, delimiter).into_owned());
             }
-            join(&cells, delimiter)
-        })
-        .collect();
-    let end = (first + values.len()).min(count);
-    splice(sheet, text, first..end, &lines)
+        }
+        if row < count {
+            while cells.len() > existing && cells.last().is_some_and(|cell| cell.is_empty()) {
+                cells.pop();
+            }
+        }
+        join(&cells, delimiter)
+    };
+    let rows: Vec<usize> = existing_rows(sheet, rows).take(values.len()).collect();
+    let (written, added) = values.split_at(rows.len());
+    // 表にない行（`count` 行目）として作ると、貼った形のままの新しい行になる
+    let tail = added.iter().map(|values| line(count, values)).collect();
+    let rewritten = |index: usize, row: usize| written.get(index).map(|values| line(row, values));
+    rewrite(sheet, text, &rows, rewritten, tail)
 }
 
-/// 矩形のすべてのセルに同じ値を書く（1 つのセルを、選んだ範囲に貼るとき）
+/// 行 `rows` の `columns` 列のすべてのセルに同じ値を書く（1 つのセルを、選んだ範囲に貼るとき）
 #[must_use]
-pub fn fill(sheet: &Sheet, text: &str, rect: Rect, value: &str) -> Option<Replacement> {
-    let rows = clamp(sheet, rect.rows());
-    let values = vec![vec![value.to_string(); rect.columns().len()]; rows.len()];
-    write(sheet, text, CellPos::new(rows.start, rect.left()), &values)
+pub fn fill(
+    sheet: &Sheet,
+    text: &str,
+    rows: &[usize],
+    columns: &Range<usize>,
+    value: &str,
+) -> Option<Replacement> {
+    let rows: Vec<usize> = existing_rows(sheet, rows).collect();
+    let values = vec![vec![value.to_string(); columns.len()]; rows.len()];
+    write_rows(sheet, text, &rows, columns.start, &values)
 }
 
-/// 矩形のセルを空にする（行や列は消さない）
+/// 行 `rows` の `columns` 列のセルを空にする（行や列は消さない）
 #[must_use]
-pub fn clear(sheet: &Sheet, text: &str, rect: Rect) -> Option<Replacement> {
+pub fn clear(
+    sheet: &Sheet,
+    text: &str,
+    rows: &[usize],
+    columns: &Range<usize>,
+) -> Option<Replacement> {
     let delimiter = sheet.delimiter();
-    let rows = clamp(sheet, rect.rows());
-    let lines: Vec<String> = rows
-        .clone()
-        .map(|row| {
-            let mut cells = raw_cells(sheet, text, row);
-            let columns = rect.left().min(cells.len())..(rect.right() + 1).min(cells.len());
-            for cell in cells.get_mut(columns).into_iter().flatten() {
-                if !unquote(cell).is_empty() {
-                    *cell = Cow::Borrowed("");
-                }
+    let cleared = |_, row: usize| {
+        let mut cells = raw_cells(sheet, text, row);
+        let columns = columns.start.min(cells.len())..columns.end.min(cells.len());
+        for cell in cells.get_mut(columns).into_iter().flatten() {
+            if !unquote(cell).is_empty() {
+                *cell = Cow::Borrowed("");
             }
-            join(&cells, delimiter)
-        })
-        .collect();
-    splice(sheet, text, rows, &lines)
+        }
+        Some(join(&cells, delimiter))
+    };
+    rewrite(sheet, text, rows, cleared, Vec::new())
 }
 
-/// 行を消す。すべて消すと、空のテキスト（空のセル 1 つの行）になる
+/// 行 `rows` を消す。すべて消すと、空のテキスト（空のセル 1 つの行）になる
 #[must_use]
-pub fn delete_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Option<Replacement> {
-    splice(sheet, text, clamp(sheet, rows), &[])
+pub fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<Replacement> {
+    rewrite(sheet, text, rows, |_, _| None, Vec::new())
 }
 
 /// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`row_lines`] や [`blank_row`] で作る）。
@@ -118,10 +138,9 @@ pub fn blank_row(sheet: &Sheet) -> String {
 
 /// 行の生の文字列（ヤンクして、あとで [`insert_rows`] で入れ直す。クォートの付け方もそのまま運ぶ）
 #[must_use]
-pub fn row_lines(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
-    clamp(sheet, rows)
-        .filter_map(|row| sheet.row_range(row))
-        .map(|range| text.get(range).unwrap_or_default().to_string())
+pub fn row_lines(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
+    existing_rows(sheet, rows)
+        .map(|row| raw_line(sheet, text, row).to_string())
         .collect()
 }
 
@@ -148,10 +167,9 @@ pub fn sort_rows(
     let rows = clamp(sheet, rows);
     let mut keyed: Vec<(SortKey<'_>, String)> = rows
         .clone()
-        .zip(row_lines(sheet, text, rows.clone()))
-        .map(|(row, line)| {
+        .map(|row| {
             let value = sheet.value(text, CellPos::new(row, column));
-            (SortKey::new(value), line)
+            (SortKey::new(value), raw_line(sheet, text, row).to_string())
         })
         .collect();
     keyed.sort_by(|(a, _), (b, _)| a.compare(b, order));
@@ -249,12 +267,18 @@ pub fn delete_columns(sheet: &Sheet, text: &str, columns: &Range<usize>) -> Opti
     splice(sheet, text, rows, &lines)
 }
 
-/// 矩形のセルの値（行ごと）。行にない列は空。表の外の行は含めない
+/// 行 `rows` の `columns` 列のセルの値（行ごと）。行にない列は空。表の外の行は含めない
 #[must_use]
-pub fn values(sheet: &Sheet, text: &str, rect: Rect) -> Vec<Vec<String>> {
-    clamp(sheet, rect.rows())
+pub fn values(
+    sheet: &Sheet,
+    text: &str,
+    rows: &[usize],
+    columns: &Range<usize>,
+) -> Vec<Vec<String>> {
+    existing_rows(sheet, rows)
         .map(|row| {
-            rect.columns()
+            columns
+                .clone()
                 .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
                 .collect()
         })
@@ -301,6 +325,55 @@ fn clamp(sheet: &Sheet, rows: Range<usize>) -> Range<usize> {
     let count = sheet.row_count();
     let start = rows.start.min(count);
     start..rows.end.clamp(start, count)
+}
+
+/// 表にある行だけ
+fn existing_rows<'a>(
+    sheet: &Sheet,
+    rows: &'a [usize],
+) -> impl DoubleEndedIterator<Item = usize> + use<'a> {
+    let count = sheet.row_count();
+    rows.iter().copied().filter(move |&row| row < count)
+}
+
+/// 行の生の文字列（末尾の改行は含まない。表にない行なら空）
+fn raw_line<'a>(sheet: &Sheet, text: &'a str, row: usize) -> &'a str {
+    sheet
+        .row_range(row)
+        .and_then(|range| text.get(range))
+        .unwrap_or_default()
+}
+
+/// 行 `rows`（昇順）を、`line` の返す行に入れ替える（`None` を返した行は消す）。`line` には、`rows` の
+/// 何番目かと行を渡す。`rows` は続いていなくてよく、間にある行はそのまま残す。`tail` は表の末尾に足す行。
+///
+/// 置き換えは 1 つにまとめる（最初の行から最後の行まで。間の行は同じ文字列で置き換わるが、
+/// [`minimal`] が変わらない前後を削る）。
+fn rewrite(
+    sheet: &Sheet,
+    text: &str,
+    rows: &[usize],
+    mut line: impl FnMut(usize, usize) -> Option<String>,
+    tail: Vec<String>,
+) -> Option<Replacement> {
+    let count = sheet.row_count();
+    let mut targets = existing_rows(sheet, rows).enumerate().peekable();
+    let Some(&(_, first)) = targets.peek() else {
+        return splice(sheet, text, count..count, &tail);
+    };
+    let last = existing_rows(sheet, rows).next_back().unwrap_or(first);
+    let end = if tail.is_empty() { last + 1 } else { count };
+    let mut lines = Vec::new();
+    for row in first..end {
+        // 昇順でない・重複した行は読み飛ばす
+        while targets.next_if(|&(_, target)| target < row).is_some() {}
+        match targets.next_if(|&(_, target)| target == row) {
+            Some((index, _)) => lines.extend(line(index, row)),
+            None => lines.push(raw_line(sheet, text, row).to_string()),
+        }
+    }
+    lines.extend(tail);
+    splice(sheet, text, first..end, &lines)
 }
 
 /// 行のセル（生の文字列。表にない行なら空）
@@ -407,11 +480,38 @@ fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<Replace
 
 #[cfg(test)]
 mod tests {
+    use super::super::Rect;
     use super::super::tests::values as read;
     use super::*;
     use proptest::prelude::*;
 
     const CSV: Delimiter = Delimiter::Comma;
+
+    // 続いた行・矩形で呼ぶための包み（ほとんどのテストは、行を飛ばさない）
+
+    fn span(rows: Range<usize>) -> Vec<usize> {
+        rows.collect()
+    }
+
+    fn fill(sheet: &Sheet, text: &str, rect: Rect, value: &str) -> Option<Replacement> {
+        super::fill(sheet, text, &span(rect.rows()), &rect.columns(), value)
+    }
+
+    fn clear(sheet: &Sheet, text: &str, rect: Rect) -> Option<Replacement> {
+        super::clear(sheet, text, &span(rect.rows()), &rect.columns())
+    }
+
+    fn delete_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Option<Replacement> {
+        super::delete_rows(sheet, text, &span(rows))
+    }
+
+    fn row_lines(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
+        super::row_lines(sheet, text, &span(rows))
+    }
+
+    fn values(sheet: &Sheet, text: &str, rect: Rect) -> Vec<Vec<String>> {
+        super::values(sheet, text, &span(rect.rows()), &rect.columns())
+    }
 
     fn apply(text: &str, replacement: Option<&Replacement>) -> String {
         match replacement {
@@ -443,6 +543,36 @@ mod tests {
 
     fn lines(lines: &[&str]) -> Vec<String> {
         lines.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn 飛び飛びの行だけを書き換える() {
+        let text = "a,1\nb,2\nc,3\nd,4\n";
+        let sheet = Sheet::parse(text, CSV);
+        let run = |replacement: Option<Replacement>| apply(text, replacement.as_ref());
+        // 間の行（1 行目）には触らない
+        assert_eq!(
+            run(super::clear(&sheet, text, &[0, 2], &(1..2))),
+            "a,\nb,2\nc,\nd,4\n"
+        );
+        assert_eq!(
+            run(super::fill(&sheet, text, &[1, 3], &(0..1), "x")),
+            "a,1\nx,2\nc,3\nx,4\n"
+        );
+        assert_eq!(run(super::delete_rows(&sheet, text, &[0, 2, 3])), "b,2\n");
+        assert_eq!(
+            super::values(&sheet, text, &[1, 3, 9], &(0..2)),
+            block(&[&["b", "2"], &["d", "4"]])
+        );
+        assert_eq!(super::row_lines(&sheet, text, &[3, 0]), ["d,4", "a,1"]);
+        // 書く行が足りなければ、残りは末尾に足す
+        let pasted = block(&[&["p"], &["q"], &["r"]]);
+        assert_eq!(
+            run(super::write_rows(&sheet, text, &[1, 3], 0, &pasted)),
+            "a,1\np,2\nc,3\nq,4\nr\n"
+        );
+        assert_eq!(super::clear(&sheet, text, &[], &(0..2)), None);
+        assert_eq!(super::clear(&sheet, text, &[9], &(0..2)), None);
     }
 
     #[test]
