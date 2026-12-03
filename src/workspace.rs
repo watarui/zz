@@ -130,11 +130,11 @@ impl Workspace {
     ) -> Self {
         let (tabs, opens) = restore(saved);
         let weak = cx.entity().downgrade();
-        crate::theme::apply(&config.theme, window, cx);
+        crate::theme::apply(&config, window, cx);
         let lifecycle = [
             // OS の外観（ライト / ダーク）が変わったら合わせる
             cx.observe_window_appearance(window, |this, window, cx| {
-                crate::theme::apply(&this.config.theme, window, cx);
+                crate::theme::apply(&this.config, window, cx);
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
             cx.on_release(|this, cx| this.persist_now(cx)),
@@ -639,7 +639,7 @@ fn watch_config(window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
 impl Workspace {
     /// 今の設定を配色とすべてのタブに当てる
     fn push_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::theme::apply(&self.config.theme, window, cx);
+        crate::theme::apply(&self.config, window, cx);
         for view in self.views.values().filter_map(Pane::document) {
             let config = self.config.clone();
             view.update(cx, |view, cx| view.set_config(config, window, cx));

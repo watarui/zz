@@ -1,6 +1,7 @@
 //! 設定ファイルがないときに書くひな形。
 //!
 //! 今の画面で効くキーだけを、デフォルト値で書く（効かないキーを書くと、変えても何も起きずに迷うため）。
+//! まだ効かないキー: `editor.wrap_at`（部品が単語の切れ目で折り返す）、`cursor.normal` / `insert` / `visual`（形）、`invisibles.newline`。
 //! ひな形を読むとデフォルト値の設定になることを、テストで確かめる。
 
 /// `config.toml` のひな形
@@ -11,8 +12,16 @@ pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映す�
 appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
 preset = "One"                   # テーマ。設定フォルダの themes/ に置いたテーマファイルの名前も使える
 # selection = "#3b82f6"          # 選択範囲の色（半透明で重ねる。省略時は青）
+# background = "#1e1e1e"         # 本文の背景（省略時はテーマの色）
+# foreground = "#d4d4d4"         # 本文の文字
+# current_line = "#2c313a"       # カーソルのある行の背景
+# csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # CSV / TSV の列の色（開き直すと反映）
 
 [editor]
+# font_family = "Menlo"          # 本文のフォント（省略時は部品の既定の等幅フォント）
+font_size = 14.0                 # 文字の大きさ
+line_height = 1.4                # 行の高さ（文字の大きさの何倍か）
+highlight_current_line = true    # カーソルのある行の背景に色を付ける
 tab_width = 4                    # タブの幅（1〜16）
 soft_wrap = true                 # 折り返す（:set wrap / nowrap でタブごとに変えられる）
 line_numbers = true              # 行番号（:set number / nonumber）
@@ -22,6 +31,10 @@ enabled = true                   # Vim の操作（ステータスバーのモ�
 mode_colors = true               # モード表示をモードごとの色にする
 escape_sequences = ["jk", "kj"]  # Insert モードから抜ける 2 文字（空の配列で使わない）
 escape_timeout_ms = 200          # 2 文字目を待つ時間（ミリ秒）
+
+[cursor]
+# color = "#ff8800"              # カーソルの色（省略時はテーマの色）
+blink = true                     # Insert モードの縦線のカーソルを点滅させる
 
 [invisibles]
 show = false                     # 不可視文字を出す（:set list / nolist）

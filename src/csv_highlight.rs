@@ -12,6 +12,7 @@ use gpui_kit::base::input::{
     InputHighlighterFactory, Rope,
 };
 use gpui_kit::{Context, HighlightStyle, Hsla, SharedString, Window, rgb};
+use zz_core::config::Palette;
 use zz_core::syntax::delimited::{self, Cell};
 
 /// 列の色（12 色）。(ライト, ダーク)。
@@ -48,15 +49,26 @@ pub fn delimiter_for(language: &str) -> Option<u8> {
 ///
 /// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
 /// CSV / TSV のエディタにだけ設定する。
-pub fn factory(dark: bool) -> InputHighlighterFactory {
+///
+/// `custom` は設定の `theme.csv_palette`。なければ配色（明るい / 暗い）に合わせた 12 色を使う。
+pub fn factory(dark: bool, custom: Option<&Palette>) -> InputHighlighterFactory {
+    let colors: Rc<[Hsla]> = match custom {
+        Some(palette) => palette
+            .colors()
+            .iter()
+            .map(|color| Hsla::from(rgb(color.to_u32())))
+            .collect(),
+        None => PALETTE
+            .iter()
+            .map(|&(light, dark_color)| Hsla::from(rgb(if dark { dark_color } else { light })))
+            .collect(),
+    };
     Rc::new(move |language: &str| {
         let delimiter = delimiter_for(language)?;
-        let colors = PALETTE
-            .map(|(light, dark_color)| Hsla::from(rgb(if dark { dark_color } else { light })));
         Some(Box::new(DelimitedHighlighter {
             language: SharedString::from(language.to_string()),
             delimiter,
-            colors,
+            colors: colors.clone(),
             cells: Vec::new(),
         }) as Box<dyn InputHighlighter>)
     })
@@ -65,7 +77,8 @@ pub fn factory(dark: bool) -> InputHighlighterFactory {
 struct DelimitedHighlighter {
     language: SharedString,
     delimiter: u8,
-    colors: [Hsla; 12],
+    /// 列の色（1 色以上。列番号で繰り返す）
+    colors: Rc<[Hsla]>,
     cells: Vec<Cell>,
 }
 
@@ -122,11 +135,12 @@ impl InputHighlighter for DelimitedHighlighter {
             if cursor < start {
                 styles.push((cursor..start, HighlightStyle::default()));
             }
-            let color = self.colors[cell.column % self.colors.len()];
+            // 色は 1 色以上ある（既定は 12 色、設定の `Palette` は空にできない）
+            let color = self.colors.get(cell.column % self.colors.len().max(1));
             styles.push((
                 start..end,
                 HighlightStyle {
-                    color: Some(color),
+                    color: color.copied(),
                     ..HighlightStyle::default()
                 },
             ));

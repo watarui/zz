@@ -277,7 +277,8 @@ impl DocumentView {
                 .soft_wrap(wrap)
                 .default_value(text);
             if csv_highlight::delimiter_for(language).is_some() {
-                state.set_highlighter_factory(csv_highlight::factory(dark), cx);
+                let palette = config.theme.csv_palette.as_ref();
+                state.set_highlighter_factory(csv_highlight::factory(dark, palette), cx);
             }
             state
         });
@@ -578,9 +579,10 @@ impl DocumentView {
         self.highlighted = language;
         let name = language.editor_language();
         let dark = cx.theme().mode.is_dark();
+        let palette = self.config.theme.csv_palette.as_ref();
         self.state.update(cx, |state, cx| {
             if csv_highlight::delimiter_for(name).is_some() {
-                state.set_highlighter_factory(csv_highlight::factory(dark), cx);
+                state.set_highlighter_factory(csv_highlight::factory(dark, palette), cx);
             }
             state.set_highlighter(name, cx);
         });
@@ -1137,6 +1139,9 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_end_cursor = self.render_line_end_cursor(window, cx);
         let read_only = self.document.access() == Access::ReadOnly;
+        // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
+        #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
+        let line_height = self.config.editor.line_height as f32;
         let position = self.state.read(cx).cursor_position();
         let theme = cx.theme();
         let status_color = match &self.message {
@@ -1189,6 +1194,7 @@ impl Render for DocumentView {
                 Editor::new(&self.state)
                     .bordered(false)
                     .h(relative(1.))
+                    .line_height(relative(line_height))
                     .context_menu(context_menu(read_only)),
             )
             .children(line_end_cursor)

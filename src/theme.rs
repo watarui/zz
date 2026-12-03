@@ -8,16 +8,21 @@
 //! 設定の `theme.preset` が名前（`One`・`Ayu` など）で、`<名前> Dark` / `<名前> Light` を選ぶ。
 
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
+use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Hsla, Window, rgb};
-use zz_core::config::{Appearance, Color, ThemeConfig};
+use gpui_kit::{App, Hsla, SharedString, Window, px, rgb};
+use zz_core::config::{AppConfig, Appearance, Color};
 
 /// 同梱のテーマ
 const BUNDLED: &str = include_str!("../themes/one.json");
 
 /// 見つからないときに使う同梱のテーマの名前
 const FALLBACK: &str = "One";
+
+/// 部品の既定の等幅フォント。設定からフォント名を消したときに戻せるよう、最初に覚えておく
+static DEFAULT_FONT: OnceLock<SharedString> = OnceLock::new();
 
 /// 設定に書かれていないときの選択範囲の色
 const DEFAULT_SELECTION: Color = Color::rgb(0x3b, 0x82, 0xf6);
@@ -61,22 +66,78 @@ pub fn load(cx: &mut App) -> Vec<String> {
 }
 
 /// 設定の配色を当てる。`system` なら今のウインドウの外観に合わせる
-pub fn apply(config: &ThemeConfig, window: &Window, cx: &mut App) {
-    let mode = match config.appearance {
+///
+/// テーマを当てたあと、設定で上書きするもの（本文の背景・文字色・今いる行の色、フォント、カーソル）を重ねる
+pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
+    let mode = match config.theme.appearance {
         Appearance::System => ThemeMode::from(window.appearance()),
         Appearance::Light => ThemeMode::Light,
         Appearance::Dark => ThemeMode::Dark,
     };
-    let file = find(ThemeRegistry::global(cx), config.preset.as_str(), mode)
-        .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
-    let selection = selection_color(config.selection, mode);
+    let file = find(
+        ThemeRegistry::global(cx),
+        config.theme.preset.as_str(),
+        mode,
+    )
+    .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
+    let default_font = DEFAULT_FONT
+        .get_or_init(|| Theme::global(cx).mono_font_family.clone())
+        .clone();
     Theme::update(cx, |theme| {
         match &file {
             Some(file) => theme.apply_config(file),
             None => theme.mode = mode,
         }
-        theme.selection = selection;
+        overlay(theme, config, default_font);
     });
+}
+
+/// 設定の値をテーマの上に重ねる
+fn overlay(theme: &mut Theme, config: &AppConfig, default_font: SharedString) {
+    let color = |color: Color| -> Hsla { rgb(color.to_u32()).into() };
+    theme.selection = selection_color(config.theme.selection, theme.mode);
+
+    let editor = &config.editor;
+    theme.mono_font_family = editor
+        .font_family
+        .as_ref()
+        .map_or(default_font, |name| SharedString::from(name.to_string()));
+    // 設定の検証で 0 より大きく 200 以下に収まっているので f32 で足りる
+    #[expect(clippy::cast_possible_truncation, reason = "文字の大きさは小さい数")]
+    let font_size = editor.font_size as f32;
+    theme.mono_font_size = px(font_size);
+
+    if let Some(caret) = config.cursor.color {
+        theme.caret = color(caret);
+    }
+    theme.cursor_blink = if config.cursor.blink {
+        CursorBlink::default()
+    } else {
+        CursorBlink::steady()
+    };
+
+    // 本文の色は色分けのテーマが持つ。共有されているので、写しを作って書き換える
+    let style = &mut Arc::make_mut(&mut theme.highlight_theme).style;
+    if let Some(background) = config.theme.background {
+        style.editor_background = Some(color(background));
+    }
+    if let Some(foreground) = config.theme.foreground {
+        style.editor_foreground = Some(color(foreground));
+    }
+    if !editor.highlight_current_line {
+        style.editor_active_line = Some(gpui_kit::transparent_black());
+    } else if let Some(current_line) = config.theme.current_line {
+        style.editor_active_line = Some(color(current_line));
+    }
+    if let Some(invisible) = config.invisibles.color {
+        style.editor_invisible = Some(color(invisible));
+    }
+    if let Some(background) = config.theme.background {
+        theme.background = color(background);
+    }
+    if let Some(foreground) = config.theme.foreground {
+        theme.foreground = color(foreground);
+    }
 }
 
 /// `<名前> Dark` / `<名前> Light`、なければその名前そのもの（外観が合うときだけ）
