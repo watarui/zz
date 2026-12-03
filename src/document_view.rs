@@ -146,6 +146,8 @@ pub struct DocumentView {
     ai_review: Option<Entity<crate::diff_view::DiffView>>,
     /// 動かしている AI のコマンド（捨てると止まる）
     ai_running: Option<Task<()>>,
+    /// 生成してクリップボードにコピーした値（バーに出す）
+    generated: Option<transform::Generated>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -360,6 +362,7 @@ impl DocumentView {
             ai_input,
             ai_review: None,
             ai_running: None,
+            generated: None,
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -1224,6 +1227,7 @@ impl Render for DocumentView {
         };
         let find_bar = self.render_find_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
+        let generated_bar = self.render_generated_bar(cx);
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
         let mode_badge = self.render_mode_badge(cx);
@@ -1262,6 +1266,7 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_read_only))
+            .children(generated_bar)
             .children(ai_bar)
             .children(find_bar)
             .child(
