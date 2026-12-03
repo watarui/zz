@@ -737,3 +737,58 @@ fn カーソルの列で並べ替える(cx: &mut TestAppContext) {
     keys(cx, "u");
     assert_eq!(text(&view, cx), "name,n\na,9\nb,10\nc,100\n");
 }
+
+#[gpui_kit::test]
+fn 書いているセルの中を押しても書き続けられる(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| window.double_click(cell(1, 1), cx));
+    assert_eq!(draft(&view, cx).as_deref(), Some("e"));
+    // 入力欄の中を押す（カーソルを動かすだけ。確定も、ほかのセルへの移動もしない）
+    cx.update(|window, cx| window.click(cell(1, 1), cx));
+    cx.run_until_parked();
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(cursor(&view, cx), (1, 1));
+    keys(cx, "!<esc>");
+    let text = text(&view, cx);
+    assert!(
+        text == "a,b,c\nd,e!,f\ng,h,i\nj,k,l\n" || text == "a,b,c\nd,!e,f\ng,h,i\nj,k,l\n",
+        "{text:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn tabで次のセルへ動く(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "<tab><tab><tab>");
+    assert_eq!(cursor(&view, cx), (1, 0), "行の終わりからは次の行の先頭");
+    keys(cx, "<s-tab>");
+    assert_eq!(cursor(&view, cx), (0, 2));
+    keys(cx, "<home><end>");
+    assert_eq!(cursor(&view, cx), (0, 2));
+}
+
+#[gpui_kit::test]
+fn 短い行のないセルにも書ける(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "a,b,c\nd\n", table);
+    cx.update(|window, cx| window.double_click(cell(1, 2), cx));
+    assert_eq!(draft(&view, cx).as_deref(), Some(""));
+    keys(cx, "x<esc>");
+    assert_eq!(text(&view, cx), "a,b,c\nd,,x\n", "間を空のセルで埋める");
+}
+
+#[gpui_kit::test]
+fn 検索を続けると次のセルへ動く(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "ab,b\nc,ab\nab,d\n", table);
+    keys(cx, "/ab");
+    let first = cursor(&view, cx);
+    keys(cx, "<enter>");
+    let second = cursor(&view, cx);
+    keys(cx, "<enter>");
+    let third = cursor(&view, cx);
+    let mut found = vec![first, second, third];
+    found.sort_unstable();
+    assert_eq!(found, [(0, 0), (1, 1), (2, 0)], "見つかったセルを順に回る");
+    // 検索バーを閉じて、n で次へ
+    keys(cx, "<esc>n");
+    assert_ne!(cursor(&view, cx), third);
+}
