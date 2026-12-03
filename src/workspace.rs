@@ -14,12 +14,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
+    command::{Command, CommandItem, CommandState},
     tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    PathPromptOptions, PromptLevel, Render, Styled, Subscription, Task, Window, div,
+    App, AppContext, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement, PathPromptOptions, PromptLevel, Render, Styled, Subscription, Task, Window, div,
+    px,
 };
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEvent};
@@ -27,6 +29,7 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 
 use crate::document_view::{DocumentView, ViewEvent};
+use crate::palette;
 use crate::session::{self, SavedTab, Session};
 
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
@@ -43,6 +46,8 @@ gpui_kit::actions!(
         Save,
         SaveAs,
         OpenFile,
+        /// コマンドパレットを開く / 閉じる
+        TogglePalette,
         SelectTab1,
         SelectTab2,
         SelectTab3,
@@ -64,6 +69,8 @@ pub struct Workspace {
     last_id: u128,
     /// 書き出しを待っている処理
     persisting: Option<Task<()>>,
+    /// 開いているコマンドパレット
+    palette: Option<Palette>,
     _lifecycle: [Subscription; 2],
 }
 
@@ -111,6 +118,7 @@ impl Workspace {
             subscriptions: HashMap::new(),
             last_id,
             persisting: None,
+            palette: None,
             _lifecycle: lifecycle,
         };
         for (id, open) in opens {
@@ -361,10 +369,15 @@ impl Render for Workspace {
             window.set_window_title(&format!("{title} — zz"));
         }
         let active = self.active().cloned();
+        let palette = self.render_palette(cx);
         let theme = cx.theme();
         v_flex()
             .size_full()
+            .relative()
             .bg(theme.background)
+            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
+                this.toggle_palette(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open(Open::Scratch, window, cx);
             }))
@@ -406,6 +419,7 @@ impl Render for Workspace {
             }))
             .child(TitleBar::new().child(self.render_tabs(cx)))
             .child(div().flex_1().min_h_0().children(active))
+            .children(palette)
     }
 }
 
@@ -446,6 +460,98 @@ impl Workspace {
 
     fn select_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.send(TabsEvent::SelectIndex(index), window, cx);
+    }
+}
+
+/// 開いているコマンドパレット
+struct Palette {
+    state: Entity<CommandState>,
+    entries: Vec<palette::Entry>,
+}
+
+impl Workspace {
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+            return;
+        }
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        let focus = state.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.palette = Some(Palette {
+            state,
+            entries: palette::entries(),
+        });
+        cx.notify();
+    }
+
+    /// パレットを閉じて、選んでいるタブにフォーカスを戻す
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Palette> {
+        let palette = self.palette.take();
+        self.activate(window, cx);
+        cx.notify();
+        palette
+    }
+
+    /// パレットで選ばれた操作を、タブにフォーカスを戻してから実行する
+    fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = self.close_palette(window, cx) else {
+            return;
+        };
+        let Some(entry) = palette.entries.into_iter().nth(row) else {
+            return;
+        };
+        match entry.run {
+            // フォーカスが移ってから送る（タブの中の操作にも届くように）
+            palette::Run::Action(action) => {
+                window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+            }
+            palette::Run::Document(event) => {
+                if let Some(view) = self.active().cloned() {
+                    view.update(cx, |view, cx| view.send_document(event, window, cx));
+                }
+            }
+        }
+    }
+
+    fn render_palette(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let palette = self.palette.as_ref()?;
+        let theme = cx.theme();
+        let items = palette.entries.iter().map(|entry| {
+            CommandItem::new()
+                .label(entry.label.clone())
+                .keywords(entry.keywords.iter().copied())
+        });
+        let confirm = cx.entity().downgrade();
+        let cancel = confirm.clone();
+        let command = Command::new(&palette.state)
+            .items(items)
+            .placeholder("コマンドを検索")
+            .on_confirm(move |index, window, cx| {
+                let _ = confirm.update(cx, |this, cx| this.run_palette(index.row, window, cx));
+            })
+            .on_cancel(move |window, cx| {
+                let _ = cancel.update(cx, |this, cx| {
+                    this.close_palette(window, cx);
+                });
+            });
+        Some(
+            div()
+                .absolute()
+                .top(px(44.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(560.))
+                        .bg(theme.popover)
+                        .rounded_md()
+                        .shadow_lg()
+                        .child(command),
+                ),
+        )
     }
 }
 

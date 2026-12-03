@@ -386,7 +386,12 @@ impl DocumentView {
     }
 
     /// 付帯情報の状態機械に起きたことを渡し、返った依頼を当てる
-    fn send_document(&mut self, event: DocumentEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_document(
+        &mut self,
+        event: DocumentEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for command in self.document.handle(event, &self.config) {
             match command {
                 DocumentCommand::Replace { range, text } => self.replace(range, &text, window, cx),

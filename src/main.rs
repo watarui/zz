@@ -12,6 +12,7 @@ mod config_file;
 mod csv_highlight;
 mod document_view;
 mod file;
+mod palette;
 mod paths;
 mod rope_text;
 mod session;
@@ -30,7 +31,7 @@ use document_view::{
 use workspace::{
     CloseTab, NewTab, NextTab, Open, OpenFile, PreviousTab, Save, SaveAs, SelectLastTab,
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    TogglePin, Workspace,
+    TogglePalette, TogglePin, Workspace,
 };
 
 /// macOS では Cmd、Linux では Ctrl を付けたキー
@@ -58,6 +59,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("s"), Save, None),
         KeyBinding::new(primary!("shift-s"), SaveAs, None),
         KeyBinding::new(primary!("o"), OpenFile, None),
+        KeyBinding::new(primary!("shift-p"), TogglePalette, None),
         KeyBinding::new(primary!("shift-]"), NextTab, None),
         KeyBinding::new(primary!("shift-["), PreviousTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
