@@ -164,6 +164,8 @@ impl DocumentView {
             _marks: marks,
         });
         this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+        // 読み取り専用にした知らせは出さない（最初からそういう画面なので）
+        this.message = None;
         this.sync_view_options(window, cx);
         this
     }

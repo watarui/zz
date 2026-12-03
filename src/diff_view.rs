@@ -14,7 +14,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement, Render, Styled, Subscription, Window, div, px,
+    IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Window, div, px,
 };
 use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope};
 use zz_core::config::AppConfig;
@@ -64,6 +64,8 @@ pub struct DiffView {
     panes: Panes,
     /// 画面からの知らせと、左右のスクロールの連動（画面を入れ替えるたびに付け直す）
     subscriptions: Vec<Subscription>,
+    /// 左右それぞれの、反映を待っているスクロール位置
+    awaited: [Option<Awaited>; 2],
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -76,6 +78,7 @@ impl DiffView {
             config,
             panes,
             subscriptions,
+            awaited: [None; 2],
         }
     }
 
@@ -107,6 +110,7 @@ impl DiffView {
         let (panes, subscriptions) = build(&self.diff, &self.config, window, cx);
         self.panes = panes;
         self.subscriptions = subscriptions;
+        self.awaited = [None; 2];
         self.activate(window, cx);
         cx.notify();
     }
@@ -271,33 +275,97 @@ fn build(
             let subscriptions = vec![
                 close(&left, cx),
                 close(&right, cx),
-                follow_scroll(&left, &right, cx),
-                follow_scroll(&right, &left, cx),
+                follow_scroll(Half::Left, &left, cx),
+                follow_scroll(Half::Right, &right, cx),
             ];
             (Panes::Split { left, right }, subscriptions)
         }
     }
 }
 
-/// `source` をスクロールしたら、`target` も同じ位置にする（左右は同じ行数なので行がそろう）
+/// 左右のどちらか
+#[derive(Clone, Copy)]
+enum Half {
+    Left,
+    Right,
+}
+
+impl Half {
+    fn index(self) -> usize {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+/// 相手に設定したスクロール位置が反映されるのを待っている状態
+#[derive(Clone, Copy)]
+struct Awaited {
+    /// 設定した位置
+    target: Pixels,
+    /// 設定する前の位置（反映されるまで、読むとこれが返る）
+    before: Pixels,
+}
+
+/// `half` の画面がスクロールしたら、相手も同じ位置にする（左右は同じ行数なので行がそろう）
 fn follow_scroll(
-    source: &Entity<DocumentView>,
-    target: &Entity<DocumentView>,
+    half: Half,
+    view: &Entity<DocumentView>,
     cx: &mut Context<DiffView>,
 ) -> Subscription {
-    let source_editor = source.read(cx).editor().clone();
-    let target_editor = target.read(cx).editor().downgrade();
-    cx.observe(&source_editor, move |_, source, cx| {
-        let offset = source.read(cx).scroll_offset();
-        let _ = target_editor.update(cx, |target, cx| {
-            // 同じ位置なら触らない（互いに追いかけ合って止まらなくなるのを防ぐ）
-            if target.scroll_offset().y != offset.y {
-                let mut next = target.scroll_offset();
-                next.y = offset.y;
-                target.set_scroll_offset(next, cx);
+    let editor = view.read(cx).editor().clone();
+    cx.observe(&editor, move |this, _, cx| this.scrolled(half, cx))
+}
+
+impl DiffView {
+    /// `half` の画面の状態が変わった。自分でスクロールしたのなら、相手を同じ位置にする。
+    ///
+    /// 部品のスクロール位置の設定は次の描画で反映され、それまでは読むと前の位置が返る。
+    /// 相手に設定した直後の「変わった」という知らせで前の位置を書き戻すと、互いに追いかけ合って
+    /// 止まらなくなるので、設定した位置が反映されるまでの知らせは無視する
+    fn scrolled(&mut self, half: Half, cx: &mut Context<Self>) {
+        let Panes::Split { left, right } = &self.panes else {
+            return;
+        };
+        let (source, target) = match half {
+            Half::Left => (left, right),
+            Half::Right => (right, left),
+        };
+        let y = source.read(cx).editor().read(cx).scroll_offset().y;
+        if let Some(awaited) = self.awaited[half.index()] {
+            if y == awaited.target {
+                self.awaited[half.index()] = None;
+                return;
             }
+            if y == awaited.before {
+                return;
+            }
+            // 待っている間に自分でスクロールした
+            self.awaited[half.index()] = None;
+        }
+        let target = target.read(cx).editor().clone();
+        let current = target.read(cx).scroll_offset();
+        if current.y == y {
+            return;
+        }
+        self.awaited[half.other().index()] = Some(Awaited {
+            target: y,
+            before: current.y,
         });
-    })
+        target.update(cx, |target, cx| {
+            let mut next = current;
+            next.y = y;
+            target.set_scroll_offset(next, cx);
+        });
+    }
 }
 
 impl Render for DiffView {
