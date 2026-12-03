@@ -5,6 +5,8 @@
 //! 英語の名前は日本語の名前の右に添えて出し、英語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
+use std::path::PathBuf;
+
 use gpui_kit::Action;
 use zz_core::app::document::DocumentEvent;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
@@ -33,6 +35,8 @@ pub enum Run {
     Compare(Compare),
     /// 選んでいるタブのファイルに触れる操作（アクセス権・開き直し）
     File(FileAction),
+    /// このファイルをタブで開く（最近使ったファイル）
+    Open(PathBuf),
 }
 
 /// 選んでいるタブと比べるもの（変更前として左 / 上に出す）
@@ -88,7 +92,8 @@ impl Entry {
 }
 
 /// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）
-pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
+/// `recent` は最近使ったファイル（新しい順）
+pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry> {
     let mut entries = vec![
         action("新しいタブ", "New Tab", NewTab).with_keywords(&["scratch"]),
         action("ファイルを開く", "Open File", OpenFile),
@@ -140,6 +145,14 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
         )
         .with_keywords(&["lock"]),
     ];
+    entries.extend(recent.iter().map(|path| {
+        let shown = crate::paths::abbreviate_home(path);
+        entry(
+            format!("最近使ったファイル: {shown}"),
+            "Open Recent",
+            Run::Open(path.clone()),
+        )
+    }));
     entries.extend(compare_entries(others));
     entries.extend(TextTransform::ALL.map(|transform| {
         let verb = match transform {

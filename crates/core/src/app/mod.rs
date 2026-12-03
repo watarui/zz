@@ -7,4 +7,5 @@ pub mod ai;
 pub mod diff;
 pub mod document;
 pub mod find;
+pub mod recent;
 pub mod tabs;

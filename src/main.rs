@@ -21,6 +21,7 @@ mod open_urls;
 mod palette;
 mod pane;
 mod paths;
+mod recent_file;
 mod rope_text;
 mod session;
 mod theme;

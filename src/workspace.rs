@@ -28,6 +28,7 @@ use gpui_kit::{
 };
 use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
+use zz_core::app::recent::Recent;
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
@@ -101,6 +102,8 @@ pub struct Workspace {
     persisting: Option<Task<()>>,
     /// 開いているコマンドパレット
     palette: Option<Palette>,
+    /// 最近使ったファイル（パレットから開き直す）
+    recent: Recent,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -176,6 +179,7 @@ impl Workspace {
             last_id,
             persisting: None,
             palette: None,
+            recent: crate::recent_file::load(),
             _lifecycle: lifecycle,
             _watching_config: watch_config(window, cx),
         };
@@ -194,6 +198,9 @@ impl Workspace {
 
     /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        if let Open::File(path, _) = &open {
+            self.remember(path);
+        }
         if let Open::File(path, _) = &open
             && let Some(id) = self.find_file(path, cx)
         {
@@ -204,6 +211,15 @@ impl Workspace {
         let id = DocumentId::new(self.last_id);
         self.insert_view(id, open, window, cx);
         self.send(TabsEvent::Open(id), window, cx);
+    }
+
+    /// 最近使ったファイルに足して書き出す（書けなくても開くのは続ける）
+    fn remember(&mut self, path: &Path) {
+        if self.recent.touch(path)
+            && let Err(error) = crate::recent_file::save(&self.recent)
+        {
+            eprintln!("最近使ったファイルを保存できません: {error}");
+        }
     }
 
     fn find_file(&self, path: &Path, cx: &App) -> Option<DocumentId> {
@@ -927,7 +943,7 @@ impl Workspace {
         window.focus(&focus, cx);
         self.palette = Some(Palette {
             state,
-            entries: palette::entries(&self.other_documents(cx)),
+            entries: palette::entries(&self.other_documents(cx), self.recent.paths()),
         });
         cx.notify();
     }
@@ -965,6 +981,7 @@ impl Workspace {
                 }
             }
             palette::Run::Compare(with) => self.compare(with, window, cx),
+            palette::Run::Open(path) => self.open_path(&path, window, cx),
             palette::Run::File(action) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.file_action(action, window, cx));

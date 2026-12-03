@@ -34,3 +34,15 @@ pub fn data_dir() -> Option<PathBuf> {
     };
     Some(base?.join("zz"))
 }
+
+/// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
+pub fn abbreviate_home(path: &std::path::Path) -> String {
+    match home().and_then(|home| {
+        path.strip_prefix(home)
+            .ok()
+            .map(std::path::Path::to_path_buf)
+    }) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
