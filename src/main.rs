@@ -33,13 +33,15 @@ use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px
 
 use document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext,
-    FindPrevious, HideAi, HideFind, ShowAi, ShowFind, ShowReplace, UseSelectionForFind,
+    FindPrevious, HideAi, HideFind, ShowAi, ShowFind, ShowReplace, ToggleInvisibles,
+    ToggleLineNumbers, ToggleWrap, UseSelectionForFind,
 };
 
 use workspace::{
-    CloseTab, NewTab, NextTab, Open, OpenFile, OpenSettings, PreviousTab, Quit, Save, SaveAs,
-    SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
-    SelectTab7, SelectTab8, TogglePalette, TogglePin, Workspace,
+    CloseTab, NewTab, NextTab, Open, OpenFile, OpenSettings, PreviousTab, Quit,
+    RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePalette, TogglePin,
+    ToggleVim, Workspace,
 };
 
 /// macOS では Cmd、Linux では Ctrl を付けたキー
@@ -49,6 +51,17 @@ macro_rules! primary {
             concat!("cmd-", $key)
         } else {
             concat!("ctrl-", $key)
+        }
+    };
+}
+
+/// 表示の切り替えに使う修飾キーを付けたキー（macOS は Ctrl-Cmd、Linux は Ctrl-Alt）
+macro_rules! toggle {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("ctrl-cmd-", $key)
+        } else {
+            concat!("ctrl-alt-", $key)
         }
     };
 }
@@ -77,6 +90,11 @@ fn bind_keys(cx: &mut App) {
         // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
         // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
         KeyBinding::new(primary!("alt-p"), TogglePin, None),
+        KeyBinding::new(primary!("alt-r"), RevealInFileManager, None),
+        KeyBinding::new(toggle!("v"), ToggleVim, None),
+        KeyBinding::new(toggle!("w"), ToggleWrap, None),
+        KeyBinding::new(toggle!("l"), ToggleLineNumbers, None),
+        KeyBinding::new(toggle!("i"), ToggleInvisibles, None),
         KeyBinding::new(primary!("1"), SelectTab1, None),
         KeyBinding::new(primary!("2"), SelectTab2, None),
         KeyBinding::new(primary!("3"), SelectTab3, None),
