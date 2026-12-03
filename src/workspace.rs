@@ -490,6 +490,10 @@ impl Workspace {
             .unwrap_or(0);
         TabBar::new("tabs")
             .small()
+            // タイトルバーの高さいっぱいに広げ、タブを下端にそろえる。
+            // タブバーのほうが低いと、タブバーの下の線とタイトルバーの下端で線が 2 本に見える
+            .h_full()
+            .items_end()
             .children(tabs)
             .selected_index(selected)
             .suffix(

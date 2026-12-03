@@ -57,7 +57,7 @@
         "editor.foreground": "#acb2be",
         "editor.background": "#282c33",
         "editor.active_line.background": "#2f343ebf",
-        "editor.line_number": "#4e5a5f",
+        "editor.line_number": "#5a6572",
         "editor.active_line_number": "#d0d4da",
         "editor.invisible": "#878a98",
         "error": "#d07277",

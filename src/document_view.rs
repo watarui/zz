@@ -44,9 +44,9 @@ use gpui_kit::component::{
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    KeystrokeEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, TextAlign, TextRun,
-    Window, canvas, div, fill, font, px, relative, rgb, size,
+    KeystrokeEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, TextAlign,
+    TextRun, Window, canvas, div, fill, font, px, relative, rgb, size,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -853,6 +853,19 @@ impl DocumentView {
         }
     }
 
+    /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
+    /// （部品は 2 回で語、3 回以上で行を選ぶ。4 回目は部品が行を選んだあとに選び直す）
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.mouse_pressed = true;
+        let on_text = self.state.read(cx).input_bounds().contains(&event.position);
+        if event.button == MouseButton::Left && event.click_count >= 4 && on_text {
+            let handle = self.state.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| {
+                handle.dispatch_action(&SelectAll, window, cx);
+            });
+        }
+    }
+
     /// マウスのボタンを離した: ドラッグの間ためていた選択の変化を Vim に伝え、フォーカスを置き直す
     fn mouse_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.mouse_pressed {
@@ -1263,9 +1276,7 @@ impl Render for DocumentView {
             .size_full()
             .track_focus(&self.focus)
             // ドラッグで選んでいる間はフォーカスと Vim への知らせを止める（`sync_focus` `check_selection`）
-            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
-                this.mouse_pressed = true;
-            }))
+            .capture_any_mouse_down(cx.listener(Self::mouse_down))
             .capture_any_mouse_up(cx.listener(|_, _: &MouseUpEvent, window, cx| {
                 // 部品が自分のドラッグを終えてから置き直す
                 let this = cx.entity().downgrade();
