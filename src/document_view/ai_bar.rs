@@ -66,6 +66,8 @@ pub fn create(
                 let text = input.read(cx).value();
                 this.send_ai(AiEvent::InstructionChanged(&text), window, cx);
             }
+            // Shift+Enter は改行（部品が入れる）。そのときも PressEnter は届くので、実行しない
+            InputEvent::PressEnter { shift: true, .. } => {}
             InputEvent::PressEnter { secondary, .. } => {
                 let reviewing = matches!(this.ai.stage(), Stage::Reviewing { .. });
                 if *secondary && reviewing {
