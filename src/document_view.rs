@@ -1,0 +1,677 @@
+//! タブ 1 つ分の画面（エディタ・Vim・ステータスバー）。
+//!
+//! 状態機械は `zz-core` のもの（Vim は [`Vim`]、付帯情報は [`Document`]）。ここは
+//! - キー（GPUI の `Keystroke`）を [`KeyInput`] に直して Vim に渡し、
+//! - 返った依頼（[`Command`] / [`DocumentCommand`]）をエディタ部品（`EditorState`）に当てる解釈器。
+//!
+//! エディタ部品の外から足しているもの:
+//! - Vim のキーの横取り: `intercept_keystrokes` で部品より先にキーを受け取る（日本語の変換中は横取りしない）。
+//!   Insert モード以外ではフォーカスをエディタから外し、キーが IME に渡らないようにする
+//! - CSV / TSV の列ごとの色: 部品のハイライトの差し込み口（`csv_highlight`）
+//! - ブロックカーソル: 部品の範囲の装飾（塗りつぶし）と文字色の装飾を重ねる
+//!
+//! コマンドライン（`/` `?` `:`）は、今はステータスバーで入力する（日本語は入らない）。
+
+use std::ops::Range;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gpui_kit::base::input::{
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Redo, RopeExt as _,
+    TextDecoration, TextDecorationCollection, Undo,
+};
+use gpui_kit::component::{
+    ActiveTheme, h_flex,
+    input::{Editor, EditorState, InputEvent, TabSize},
+    v_flex,
+};
+use gpui_kit::{
+    Action, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement, Render,
+    Styled, Subscription, Task, Window, div, relative,
+};
+use zz_core::app::document::{
+    Access, Changes, CloseCheck, Document, DocumentCommand, DocumentEvent, DocumentNotice, Verdict,
+};
+use zz_core::config::AppConfig;
+use zz_core::encoding::DecodedDocument;
+use zz_core::syntax::cursor_context::CursorContext;
+use zz_core::vim::{
+    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
+    Vim,
+};
+
+use crate::csv_highlight;
+use crate::file;
+use crate::rope_text::RopeText;
+
+/// カーソル位置の説明を作るまでの待ち時間（カーソルを動かし続けている間は作らない）
+const DESCRIBE_DELAY: Duration = Duration::from_millis(150);
+
+/// ステータスバーに一時的に出す知らせ
+struct Message {
+    text: String,
+    error: bool,
+}
+
+/// 画面の外（タブの並び）に知らせること
+pub enum ViewEvent {
+    /// `:q` などでタブを閉じたい
+    CloseRequested,
+}
+
+pub struct DocumentView {
+    config: AppConfig,
+    document: Document,
+    state: Entity<EditorState>,
+    vim: Vim,
+    /// キーの時刻の起点（`jk` の待ち時間に使う）
+    started: Instant,
+    /// 入力中のコマンドライン
+    command_input: String,
+    message: Option<Message>,
+    /// Vim の依頼を当てたあとの選択範囲。これと違えば、Vim の外（マウスなど）で変わった
+    expected_selection: Range<usize>,
+    /// 付帯情報に最後に知らせたカーソルの位置
+    reported_cursor: usize,
+    /// Insert モード以外のときのフォーカスの置き場所。
+    ///
+    /// 文字入力を受ける部品（エディタ）にフォーカスがないと、macOS も Linux（Wayland）も
+    /// キーを IME に渡さない。Normal モードで日本語入力がオンのままでも、`j` などが
+    /// 変換に取られずに届く。
+    focus: FocusHandle,
+    /// ブロックカーソルの背景（塗りつぶし）と文字色
+    cursor_fill: RangeDecorationCollection,
+    cursor_text: TextDecorationCollection,
+    /// ブロックカーソルを最後に描いたモードと位置（同じなら描き直さない）
+    cursor_drawn: Option<(ModeKind, usize)>,
+    /// カーソル位置の説明を作る処理（新しく始めたら古いものは捨てる）
+    describing: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ViewEvent> for DocumentView {}
+
+impl DocumentView {
+    /// 空のスクラッチパッド
+    pub fn scratch(
+        config: AppConfig,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(config, Document::scratch(), text, window, cx)
+    }
+
+    /// 読み込んだファイル
+    pub fn file(
+        config: AppConfig,
+        path: PathBuf,
+        loaded: DecodedDocument,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let document = Document::from_file(path, &loaded);
+        Self::new(config, document, loaded.text, window, cx)
+    }
+
+    fn new(
+        config: AppConfig,
+        document: Document,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let dark = cx.theme().mode.is_dark();
+        let language = document.language().editor_language();
+        let wrap = document.wraps(&config);
+        let line_numbers = document.shows_line_numbers(&config);
+        let tab_size = usize::try_from(config.editor.tab_width).unwrap_or(4);
+        let state = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language(language)
+                .line_number(line_numbers)
+                .tab_size(TabSize {
+                    tab_size,
+                    hard_tabs: false,
+                })
+                .soft_wrap(wrap)
+                .default_value(text);
+            if csv_highlight::delimiter_for(language).is_some() {
+                state.set_highlighter_factory(csv_highlight::factory(dark), cx);
+            }
+            state
+        });
+        let (cursor_fill, cursor_text) = state.update(cx, |state, cx| {
+            (
+                state.create_range_decorations_collection(Vec::new(), cx),
+                state.create_decorations_collection(Vec::new(), cx),
+            )
+        });
+
+        let weak = cx.entity().downgrade();
+        let subscriptions = vec![
+            cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::Change => {
+                        this.send_document(DocumentEvent::TextChanged, window, cx);
+                    }
+                    // Insert モード以外でエディタをクリックしてフォーカスが移ったら、取り戻す
+                    InputEvent::Focus if this.vim.mode() != ModeKind::Insert => {
+                        window.focus(&this.focus, cx);
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            }),
+            // 部品の状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
+            cx.observe_in(&state, window, |this, _, window, cx| {
+                this.check_selection(window, cx);
+                this.sync_block_cursor(cx);
+            }),
+            // 部品より先にキーを受け取る。ここで止めたキーは部品に届かず、文字も入らない
+            cx.intercept_keystrokes(move |event, window, cx| {
+                let Some(this) = weak.upgrade() else { return };
+                let handled = this.update(cx, |this, cx| this.handle_key(event, window, cx));
+                if handled {
+                    cx.stop_propagation();
+                }
+            }),
+        ];
+        let settings = Settings {
+            escape_sequences: config.vim.escape_sequences.clone(),
+            escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
+            shift_width: tab_size,
+        };
+        let mut this = Self {
+            config,
+            document,
+            state,
+            vim: Vim::new(settings),
+            started: Instant::now(),
+            command_input: String::new(),
+            message: None,
+            expected_selection: 0..0,
+            reported_cursor: 0,
+            focus: cx.focus_handle(),
+            cursor_fill,
+            cursor_text,
+            cursor_drawn: None,
+            describing: None,
+            _subscriptions: subscriptions,
+        };
+        this.send(Event::Activated, window, cx);
+        this.send_document(DocumentEvent::CursorMoved(0), window, cx);
+        this
+    }
+
+    /// タブやウインドウのタイトル
+    pub fn title(&self, cx: &gpui_kit::App) -> String {
+        self.document.title(&RopeText(self.state.read(cx).text()))
+    }
+
+    /// タブを閉じる前に確かめるか
+    pub fn close_check(&self, cx: &gpui_kit::App) -> CloseCheck {
+        self.document
+            .close_check(&RopeText(self.state.read(cx).text()))
+    }
+
+    /// このタブを選んだ: モードに合わせてフォーカスを置く
+    pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_focus(window, cx);
+    }
+
+    fn now(&self) -> Millis {
+        Millis(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX))
+    }
+
+    fn notify_message(&mut self, text: impl Into<String>, error: bool) {
+        self.message = Some(Message {
+            text: text.into(),
+            error,
+        });
+    }
+
+    /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
+    fn send(&mut self, event: Event<'_>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
+        let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.clone());
+        let reaction = {
+            let state = self.state.read(cx);
+            let view = View {
+                text: &RopeText(state.text()),
+                selection: state.selected_range(),
+                viewport: Viewport::default(),
+            };
+            self.vim.handle(event, &view)
+        };
+        let Reaction::Handled(commands) = reaction else {
+            return false;
+        };
+        if let Some(before) = before {
+            let verdict = self
+                .document
+                .judge_vim(&commands, before.mode(), self.vim.mode());
+            if verdict == Verdict::Block {
+                self.vim = before;
+                self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+                cx.notify();
+                return true;
+            }
+        }
+        for command in commands {
+            self.apply(command, window, cx);
+        }
+        self.expected_selection = self.state.read(cx).selected_range();
+        self.sync_focus(window, cx);
+        self.sync_block_cursor(cx);
+        cx.notify();
+        true
+    }
+
+    /// Vim の依頼を 1 つ当てる（effects as data の解釈器）
+    fn apply(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::MoveCursor(offset) => self.select(offset..offset, cx),
+            Command::Select(range) => self.select(range, cx),
+            // 部品は複数の選択を出せないので、今は矩形の最初の行だけ選ぶ
+            Command::SelectBlock(ranges) => {
+                if let Some(first) = ranges.into_iter().next() {
+                    self.select(first, cx);
+                }
+            }
+            Command::Replace { range, text } => self.replace(range, &text, window, cx),
+            Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
+            Command::Redo => self.dispatch_to_editor(&Redo, window, cx),
+            Command::OpenCommandLine(_) => self.command_input.clear(),
+            Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
+            Command::Write => self.save(window, cx),
+            Command::Close => cx.emit(ViewEvent::CloseRequested),
+            // 表示のスクロールは、部品がカーソルを見える位置に保つのに任せる
+            Command::ScrollLines(_) => {}
+            Command::SetOption(option, toggle) => {
+                self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
+            }
+        }
+    }
+
+    fn replace(
+        &self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| {
+            let len = state.text().len();
+            let range = range.start.min(len)..range.end.min(len);
+            state.set_selected_range(range, cx);
+            state.replace(text.to_string(), window, cx);
+        });
+    }
+
+    fn select(&self, range: Range<usize>, cx: &mut Context<Self>) {
+        // set_cursor_position はエディタにフォーカスを移すので使わない
+        self.state
+            .update(cx, |state, cx| state.set_selected_range(range, cx));
+    }
+
+    /// 付帯情報の状態機械に起きたことを渡し、返った依頼を当てる
+    fn send_document(&mut self, event: DocumentEvent, window: &mut Window, cx: &mut Context<Self>) {
+        for command in self.document.handle(event, &self.config) {
+            match command {
+                DocumentCommand::Replace { range, text } => self.replace(range, &text, window, cx),
+                DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
+                // ハイライトは部品がやり直す。自動保存はまだない
+                DocumentCommand::Highlight | DocumentCommand::Persist => {}
+                DocumentCommand::DescribeCursor => self.describe_cursor(cx),
+                DocumentCommand::Notify(notice) => {
+                    self.notify_message(notice.to_string(), notice == DocumentNotice::EditBlocked);
+                }
+            }
+        }
+        self.sync_view_options(window, cx);
+        cx.notify();
+    }
+
+    /// 折り返し・行番号を付帯情報に合わせる
+    fn sync_view_options(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let wrap = self.document.wraps(&self.config);
+        let line_numbers = self.document.shows_line_numbers(&self.config);
+        self.state.update(cx, |state, cx| {
+            state.set_soft_wrap(wrap, window, cx);
+            state.set_line_number(line_numbers, window, cx);
+        });
+    }
+
+    /// 少し待ってから、裏でカーソル位置の説明を作る
+    fn describe_cursor(&mut self, cx: &mut Context<Self>) {
+        let language = self.document.language();
+        if !CursorContext::supports(language) {
+            self.describing = None;
+            return;
+        }
+        let version = self.document.version();
+        let header_line = self.document.csv_header_line();
+        let offset = self.reported_cursor;
+        let state = self.state.clone();
+        self.describing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DESCRIBE_DELAY).await;
+            let text = cx.update(|cx| state.read(cx).text().to_string());
+            let context = cx
+                .background_executor()
+                .spawn(async move { CursorContext::describe(&text, language, offset, header_line) })
+                .await;
+            // 消えたタブなら何もしない
+            let _ = this.update(cx, |this, cx| {
+                this.document.handle(
+                    DocumentEvent::CursorContextReady {
+                        context,
+                        version,
+                        offset,
+                    },
+                    &this.config,
+                );
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 開いたときの文字コード・改行コードで保存する
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
+            self.notify_message("E32: No file name", true);
+            return;
+        };
+        let encoding = self.document.encoding();
+        let line_ending = self.document.line_ending();
+        let text = self.state.read(cx).text().to_string();
+        match file::save(&path, &text, encoding, line_ending) {
+            Ok(()) => {
+                self.notify_message(format!("{} を保存しました", path.display()), false);
+                self.send_document(
+                    DocumentEvent::Saved {
+                        path,
+                        encoding,
+                        line_ending,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            Err(error) => self.notify_message(format!("保存できません: {error}"), true),
+        }
+    }
+
+    /// Vim の外（マウスなど）で選択が変わったら Vim に知らせる
+    fn check_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (selection, cursor) = {
+            let state = self.state.read(cx);
+            (state.selected_range(), state.cursor())
+        };
+        if cursor != self.reported_cursor {
+            self.reported_cursor = cursor;
+            self.send_document(DocumentEvent::CursorMoved(cursor), window, cx);
+        }
+        if selection == self.expected_selection {
+            return;
+        }
+        self.expected_selection = selection;
+        if matches!(self.vim.mode(), ModeKind::Insert | ModeKind::Command) {
+            return;
+        }
+        self.send(Event::SelectionChanged, window, cx);
+    }
+
+    /// キーを処理する。処理した（部品に渡さない）なら true。
+    fn handle_key(
+        &mut self,
+        event: &KeystrokeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let state = self.state.read(cx);
+        // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
+        // 日本語の変換中は横取りしない
+        let focused = state.focus_handle(cx).is_focused(window) || self.focus.is_focused(window);
+        if !focused || state.is_composing() {
+            return false;
+        }
+        let keystroke = &event.keystroke;
+        if self.vim.mode() == ModeKind::Command {
+            return self.command_line_key(keystroke, window, cx);
+        }
+        let modifiers = keystroke.modifiers;
+        // Insert モード以外ではエディタにフォーカスがなく、部品のショートカットが効かないので、
+        // 元に戻す / やり直すだけ部品に送る
+        if modifiers.platform && self.vim.mode() != ModeKind::Insert && keystroke.key == "z" {
+            if self.document.access() == Access::ReadOnly {
+                self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+                return true;
+            }
+            let action: &dyn Action = if modifiers.shift { &Redo } else { &Undo };
+            self.dispatch_to_editor(action, window, cx);
+            return true;
+        }
+        let Some(input) = key_input(keystroke, self.now()) else {
+            return false;
+        };
+        self.message = None;
+        self.send(Event::Key(input), window, cx)
+    }
+
+    /// コマンドラインを開いている間のキー
+    fn command_line_key(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = keystroke.modifiers;
+        if modifiers.platform || modifiers.alt || modifiers.function {
+            return false;
+        }
+        let cancel = keystroke.key == "escape"
+            || (modifiers.control && matches!(keystroke.key.as_str(), "c" | "["));
+        if cancel {
+            self.send(Event::CommandLineCancelled, window, cx);
+            return true;
+        }
+        match keystroke.key.as_str() {
+            "enter" => {
+                let input = std::mem::take(&mut self.command_input);
+                self.send(Event::CommandLineSubmitted(&input), window, cx);
+                return true;
+            }
+            "backspace" => {
+                // 空で BackSpace を押したら閉じる（Vim と同じ）
+                if self.command_input.pop().is_none() {
+                    self.send(Event::CommandLineCancelled, window, cx);
+                    return true;
+                }
+            }
+            _ => match keystroke.key_char.as_deref() {
+                Some(text) if !modifiers.control => self.command_input.push_str(text),
+                _ => return true,
+            },
+        }
+        let input = self.command_input.clone();
+        self.send(Event::CommandLineChanged(&input), window, cx);
+        true
+    }
+
+    /// Insert モードではエディタに、それ以外ではフォーカスの置き場所にフォーカスを置く
+    fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vim.mode() == ModeKind::Insert {
+            let handle = self.state.read(cx).focus_handle(cx);
+            if !handle.is_focused(window) {
+                window.focus(&handle, cx);
+            }
+        } else if !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// エディタの部品にアクションを送る（フォーカスがなくても届く）
+    fn dispatch_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.state.read(cx).focus_handle(cx);
+        handle.dispatch_action(action, window, cx);
+    }
+
+    /// Normal モードではカーソルの下の 1 文字を反転して見せる（ブロックカーソル）。
+    ///
+    /// 部品のカーソルは幅 1px の縦線で固定なので、範囲の装飾で背景を塗り、
+    /// 文字色をエディタの背景色にして重ねる。行末（改行の上）には描かない。
+    fn sync_block_cursor(&mut self, cx: &mut Context<Self>) {
+        let mode = self.vim.mode();
+        let (offset, range) = {
+            let state = self.state.read(cx);
+            let offset = state.cursor();
+            let text = state.text();
+            let row = text.offset_to_point(offset).row;
+            let on_char = offset < text.line_end_offset(row);
+            (offset, on_char.then(|| offset..next_char(text, offset)))
+        };
+        if self.cursor_drawn == Some((mode, offset)) {
+            return;
+        }
+        self.cursor_drawn = Some((mode, offset));
+
+        let (fill, text) = match (mode, range) {
+            (ModeKind::Normal, Some(range)) => {
+                let theme = cx.theme();
+                (
+                    vec![
+                        RangeDecoration::new(range.clone())
+                            .with_style(RangeDecorationStyle::Fill)
+                            .with_color(theme.foreground),
+                    ],
+                    vec![TextDecoration::new(
+                        range,
+                        HighlightStyle {
+                            color: Some(theme.background),
+                            ..HighlightStyle::default()
+                        },
+                    )],
+                )
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        self.cursor_fill.set(fill, cx);
+        self.cursor_text.set(text, cx);
+    }
+
+    /// ステータスバーの左側（モード・入力途中のキー・コマンドライン・知らせ）
+    fn status(&self) -> String {
+        if let Some((prompt, _)) = self.vim.command_line() {
+            return format!("{}{}", prompt.symbol(), self.command_input);
+        }
+        let mode = self.vim.mode().display_name();
+        let pending = self.vim.pending_keys();
+        let head = if pending.is_empty() {
+            format!("-- {mode} --")
+        } else {
+            format!("-- {mode} --  {pending}")
+        };
+        match &self.message {
+            Some(message) => format!("{head}  {}", message.text),
+            None => head,
+        }
+    }
+}
+
+/// GPUI のキーを Vim のキーに直す。Vim に渡さないキー（Alt 付き・ファンクションキーなど）は `None`。
+fn key_input(keystroke: &gpui_kit::Keystroke, at: Millis) -> Option<KeyInput> {
+    let modifiers = keystroke.modifiers;
+    if modifiers.alt || modifiers.function {
+        return None;
+    }
+    let modifier = if modifiers.platform {
+        Modifier::Platform
+    } else if modifiers.control {
+        Modifier::Control
+    } else {
+        Modifier::None
+    };
+    let key = match keystroke.key.as_str() {
+        "escape" => Key::Escape,
+        "enter" => Key::Enter,
+        "backspace" => Key::Backspace,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        key => {
+            // Ctrl 付きは修飾なしの文字（Ctrl-r なら r）、それ以外は Shift を反映した文字
+            let text = if modifier == Modifier::None {
+                keystroke.key_char.as_deref()?
+            } else {
+                key
+            };
+            let mut chars = text.chars();
+            match (chars.next(), chars.next()) {
+                (Some(ch), None) => Key::Char(ch),
+                _ => return None,
+            }
+        }
+    };
+    Some(KeyInput { key, modifier, at })
+}
+
+fn next_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
+    text.char_at(offset)
+        .map_or(offset, |ch| offset + ch.len_utf8())
+}
+
+impl Render for DocumentView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let position = self.state.read(cx).cursor_position();
+        let theme = cx.theme();
+        let status_color = match &self.message {
+            Some(message) if message.error && self.vim.command_line().is_none() => theme.danger,
+            _ => theme.foreground,
+        };
+        let muted = theme.muted_foreground;
+        let document = &self.document;
+        let mut right = h_flex().gap_4().text_color(muted);
+        if let Some(context) = document.cursor_context() {
+            right = right.child(context.to_string());
+        }
+        right = right.child(format!(
+            "Ln {}, Col {}",
+            position.line + 1,
+            position.character + 1
+        ));
+        if document.access() == Access::ReadOnly {
+            right = right.child("読み取り専用");
+        }
+        let right = right
+            .child(document.language().display_name())
+            .child(document.line_ending().display_name())
+            .child(document.encoding().display_name());
+        v_flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .text_xs()
+                    .px_3()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .bg(theme.title_bar)
+                    .child(div().text_color(status_color).child(self.status()))
+                    .child(right),
+            )
+    }
+}
+
+impl DocumentView {
+    /// 保存していない変更があるか（タブの印に使う）
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.document.changes() == Changes::Unsaved
+    }
+}
