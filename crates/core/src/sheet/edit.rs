@@ -151,28 +151,67 @@ pub enum Order {
     Descending,
 }
 
+/// 何として比べるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SortBy {
+    /// 数は数として、ほかは文字列として（数が先）
+    Auto,
+    /// 文字列として（大文字と小文字は区別しない。A から Z）
+    Text,
+    /// 数として（数として読めない値は、空の値の前に置く）
+    Number,
+    /// 日付・日時として（[`measure::date`] で読めない値は、空の値の前に置く）
+    Date,
+    /// 文字数で
+    Length,
+}
+
+/// 並べ替えの仕方
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sort {
+    pub by: SortBy,
+    pub order: Order,
+}
+
+impl Sort {
+    #[must_use]
+    pub const fn new(by: SortBy, order: Order) -> Self {
+        Self { by, order }
+    }
+}
+
+impl From<Order> for Sort {
+    fn from(order: Order) -> Self {
+        Self::new(SortBy::Auto, order)
+    }
+}
+
 /// 行 `rows` を、`column` 列の値で並べ替える。
 ///
-/// - 数として読める値どうしは数の大小で、そうでなければ文字列として比べる。数は文字列より前。
-/// - 空の値は、どちらの向きでも最後。
-/// - 同じ値の行は元の順のまま（安定な並べ替え）。
+/// - 比べ方は [`SortBy`]。比べられない値（数として並べるときの文字列など）と空の値は、
+///   どちらの向きでもこの順で最後に置く。
+/// - 同じ値の行は元の順のまま（安定な並べ替え）。なので、2 つ目の列で並べてから 1 つ目の列で並べると、
+///   1 つ目の列が同じ行は 2 つ目の列の順に並ぶ。
 #[must_use]
 pub fn sort_rows(
     sheet: &Sheet,
     text: &str,
     rows: Range<usize>,
     column: usize,
-    order: Order,
+    sort: Sort,
 ) -> Option<Replacement> {
     let rows = clamp(sheet, rows);
     let mut keyed: Vec<(SortKey<'_>, String)> = rows
         .clone()
         .map(|row| {
             let value = sheet.value(text, CellPos::new(row, column));
-            (SortKey::new(value), raw_line(sheet, text, row).to_string())
+            (
+                SortKey::new(value, sort.by),
+                raw_line(sheet, text, row).to_string(),
+            )
         })
         .collect();
-    keyed.sort_by(|(a, _), (b, _)| a.compare(b, order));
+    keyed.sort_by(|(a, _), (b, _)| a.compare(b, sort.order));
     let lines: Vec<String> = keyed.into_iter().map(|(_, line)| line).collect();
     splice(sheet, text, rows, &lines)
 }
@@ -182,31 +221,56 @@ pub fn sort_rows(
 enum SortKey<'a> {
     Number(f64),
     Text(Cow<'a, str>),
+    /// 大文字と小文字を区別しない文字列（小文字にしたものと、同じなら元の文字列で比べる）
+    Folded(String, Cow<'a, str>),
+    Date(measure::DateKey),
+    Length(usize),
+    /// 比べられない値（数として並べるときの文字列など）
+    Other,
     Empty,
 }
 
 impl<'a> SortKey<'a> {
-    fn new(value: Cow<'a, str>) -> Self {
+    fn new(value: Cow<'a, str>, by: SortBy) -> Self {
         if value.is_empty() {
-            Self::Empty
-        } else if let Some(number) = measure::number(&value) {
-            Self::Number(number)
-        } else {
-            Self::Text(value)
+            return Self::Empty;
+        }
+        match by {
+            SortBy::Auto => measure::number(&value).map_or(Self::Text(value), Self::Number),
+            SortBy::Text => Self::Folded(value.to_lowercase(), value),
+            SortBy::Number => measure::number(&value).map_or(Self::Other, Self::Number),
+            SortBy::Date => measure::date(&value).map_or(Self::Other, Self::Date),
+            SortBy::Length => Self::Length(value.chars().count()),
+        }
+    }
+
+    /// 比べる組: 比べられる値・比べられない値・空の値の順
+    const fn rank(&self) -> u8 {
+        match self {
+            Self::Other => 1,
+            Self::Empty => 2,
+            _ => 0,
         }
     }
 
     fn compare(&self, other: &Self, order: Order) -> std::cmp::Ordering {
         use std::cmp::Ordering;
+        // 比べられない値と空の値は、向きにかかわらず最後（その中では元の順）
+        if self.rank() != 0 || other.rank() != 0 {
+            return self.rank().cmp(&other.rank());
+        }
         let ascending = match (self, other) {
-            // 空の値は、向きにかかわらず最後
-            (Self::Empty, Self::Empty) => return Ordering::Equal,
-            (Self::Empty, _) => return Ordering::Greater,
-            (_, Self::Empty) => return Ordering::Less,
             (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
-            (Self::Number(_), Self::Text(_)) => Ordering::Less,
-            (Self::Text(_), Self::Number(_)) => Ordering::Greater,
+            (Self::Number(_), _) => Ordering::Less,
+            (_, Self::Number(_)) => Ordering::Greater,
             (Self::Text(a), Self::Text(b)) => a.cmp(b),
+            (Self::Folded(a, raw_a), Self::Folded(b, raw_b)) => {
+                a.cmp(b).then_with(|| raw_a.cmp(raw_b))
+            }
+            (Self::Date(a), Self::Date(b)) => a.cmp(b),
+            (Self::Length(a), Self::Length(b)) => a.cmp(b),
+            // 1 回の並べ替えでは、どれか 1 つの種類しか作らない
+            _ => Ordering::Equal,
         };
         match order {
             Order::Ascending => ascending,
@@ -789,7 +853,10 @@ mod tests {
     fn 行を並べ替える() {
         let sort = |text: &str, rows: Range<usize>, column: usize, order: Order| {
             let sheet = Sheet::parse(text, CSV);
-            apply(text, sort_rows(&sheet, text, rows, column, order).as_ref())
+            apply(
+                text,
+                sort_rows(&sheet, text, rows, column, order.into()).as_ref(),
+            )
         };
         let text = "name,n\nb,10\na,9\nc,100\n";
         // 数は数の大小で（文字列としてなら 10 < 100 < 9）
@@ -817,11 +884,90 @@ mod tests {
     }
 
     #[test]
+    fn 比べ方を選んで並べ替える() {
+        let sort = |text: &str, by: SortBy, order: Order| {
+            let sheet = Sheet::parse(text, CSV);
+            let rows = 0..sheet.row_count();
+            let sorted = apply(
+                text,
+                sort_rows(&sheet, text, rows, 0, Sort::new(by, order)).as_ref(),
+            );
+            sorted
+                .lines()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let text = "b\nB\n10\na\n\n9\nCc";
+        assert_eq!(sort(text, SortBy::Auto, Order::Ascending), "9 10 B Cc a b ");
+        assert_eq!(sort(text, SortBy::Text, Order::Ascending), "10 9 a B b Cc ");
+        assert_eq!(
+            sort(text, SortBy::Text, Order::Descending),
+            "Cc b B a 9 10 "
+        );
+        // 数として読めない値は、空の値の前（元の順のまま）
+        assert_eq!(
+            sort(text, SortBy::Number, Order::Descending),
+            "10 9 b B a Cc "
+        );
+        assert_eq!(
+            sort(text, SortBy::Length, Order::Ascending),
+            "b B a 9 10 Cc "
+        );
+        assert_eq!(
+            sort(text, SortBy::Length, Order::Descending),
+            "10 Cc b B a 9 "
+        );
+        let dates = "2026-10-01\nx\n2026/2/1 9:00\n2025年12月31日\n2026-02-01";
+        assert_eq!(
+            sort(dates, SortBy::Date, Order::Ascending),
+            "2025年12月31日 2026-02-01 2026/2/1 9:00 2026-10-01 x"
+        );
+        assert_eq!(
+            sort(dates, SortBy::Date, Order::Descending),
+            "2026-10-01 2026/2/1 9:00 2026-02-01 2025年12月31日 x"
+        );
+    }
+
+    #[test]
+    fn 二つ目の列で並べてから一つ目の列で並べると両方の順になる() {
+        let text = "tokyo,3\nosaka,1\ntokyo,1\nosaka,2\n";
+        let sheet = Sheet::parse(text, CSV);
+        let by_number = apply(
+            text,
+            sort_rows(
+                &sheet,
+                text,
+                0..4,
+                1,
+                Sort::new(SortBy::Number, Order::Ascending),
+            )
+            .as_ref(),
+        );
+        let sheet = Sheet::parse(&by_number, CSV);
+        let both = apply(
+            &by_number,
+            sort_rows(
+                &sheet,
+                &by_number,
+                0..4,
+                0,
+                Sort::new(SortBy::Text, Order::Ascending),
+            )
+            .as_ref(),
+        );
+        assert_eq!(both, "osaka,1\nosaka,2\ntokyo,1\ntokyo,3\n");
+    }
+
+    #[test]
     fn 並べ替えは空の値を最後に置き_同じ値の順を保つ() {
         let sort = |text: &str, order: Order| {
             let sheet = Sheet::parse(text, CSV);
             let rows = 0..sheet.row_count();
-            apply(text, sort_rows(&sheet, text, rows, 0, order).as_ref())
+            apply(
+                text,
+                sort_rows(&sheet, text, rows, 0, order.into()).as_ref(),
+            )
         };
         let text = "2,a\n,b\n1,c\n2,d\n,e\nx,f";
         assert_eq!(sort(text, Order::Ascending), "1,c\n2,a\n2,d\nx,f\n,b\n,e");
@@ -833,7 +979,10 @@ mod tests {
         );
         // もう並んでいれば変えない
         let sheet = Sheet::parse("1\n2\n", CSV);
-        assert_eq!(sort_rows(&sheet, "1\n2\n", 0..2, 0, Order::Ascending), None);
+        assert_eq!(
+            sort_rows(&sheet, "1\n2\n", 0..2, 0, Order::Ascending.into()),
+            None
+        );
     }
 
     #[test]
@@ -1059,7 +1208,7 @@ mod tests {
             let order = if descending { Order::Descending } else { Order::Ascending };
             let sheet = Sheet::parse(&text, delimiter);
             let all = 0..sheet.row_count();
-            let result = check(&text, sort_rows(&sheet, &text, all.clone(), column, order).as_ref())?;
+            let result = check(&text, sort_rows(&sheet, &text, all.clone(), column, order.into()).as_ref())?;
             let after = read(&result, delimiter);
             let mut expected = rows.clone();
             let mut sorted = after.clone();
@@ -1068,13 +1217,13 @@ mod tests {
             prop_assert_eq!(sorted, expected, "行の集まりは変わらない");
             let keys: Vec<SortKey<'_>> = after
                 .iter()
-                .map(|cells| SortKey::new(Cow::Borrowed(at(std::slice::from_ref(cells), 0, column))))
+                .map(|cells| SortKey::new(Cow::Borrowed(at(std::slice::from_ref(cells), 0, column)), SortBy::Auto))
                 .collect();
             for pair in keys.windows(2) {
                 prop_assert_ne!(pair[0].compare(&pair[1], order), std::cmp::Ordering::Greater);
             }
             let sheet = Sheet::parse(&result, delimiter);
-            prop_assert_eq!(sort_rows(&sheet, &result, all, column, order), None);
+            prop_assert_eq!(sort_rows(&sheet, &result, all, column, order.into()), None);
         }
 
         /// コピーして貼ると同じ値

@@ -13,10 +13,11 @@ use zz_core::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
-use super::grid::{TABLE_ID, cell_id, column_header_id, row_number_id};
+use super::grid::{
+    SortAscending, SortDescending, TABLE_ID, cell_id, column_header_id, row_number_id,
+};
 use super::{
-    DeleteColumns, DocumentView, FilterByCell, HideFilter, InsertRowBelow, ShowFilter,
-    SortAscending, SortDescending, ToggleTable,
+    DeleteColumns, DocumentView, FilterByCell, HideFilter, InsertRowBelow, ShowFilter, ToggleTable,
 };
 
 /// 3 列 4 行の表
@@ -1034,4 +1035,85 @@ fn 列の見出しを右クリックするとその列を選ぶ(cx: &mut TestApp
     cx.update(|window, cx| window.right_click(column_header_id(1), cx));
     assert_eq!(selection(&view, cx), Some((0, 1, 3, 1)));
     assert_eq!(cursor(&view, cx), (0, 1));
+}
+
+// MARK: 並べ替えの種類・絞り込みの OR と正規表現
+
+#[gpui_kit::test]
+fn 比べ方を選んで並べ替える(cx: &mut TestAppContext) {
+    use super::grid::{SortAToZ, SortLongestFirst, SortNewestFirst};
+
+    let table_text = "name,day\nbb,2026-02-01\nA,2025/12/31\nccc,2026-10-01\n";
+    let (view, cx) = open(cx, "a.csv", table_text, table);
+    keys(cx, "jl");
+    act(cx, SortNewestFirst);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nccc,2026-10-01\nbb,2026-02-01\nA,2025/12/31\n"
+    );
+    keys(cx, "h");
+    act(cx, SortAToZ);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nA,2025/12/31\nbb,2026-02-01\nccc,2026-10-01\n"
+    );
+    act(cx, SortLongestFirst);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nccc,2026-10-01\nbb,2026-02-01\nA,2025/12/31\n"
+    );
+    act(cx, SortAscending);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nA,2025/12/31\nbb,2026-02-01\nccc,2026-10-01\n"
+    );
+}
+
+#[gpui_kit::test]
+fn 絞り込みにorと正規表現を使う(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowFilter);
+    keys(cx, "osaka OR kyoto");
+    assert_eq!(body(&view, cx), [2, 4]);
+    cx.update(|window, cx| window.press("cmd-a", cx));
+    keys(cx, "name:/^[ab]/");
+    assert_eq!(body(&view, cx), [1, 2]);
+    // 正しくない正規表現は、どの行にも合わない
+    cx.update(|window, cx| window.press("cmd-a", cx));
+    keys(cx, "/(/");
+    assert_eq!(body(&view, cx), [0usize; 0]);
+}
+
+// MARK: ステータスバー
+
+#[gpui_kit::test]
+fn ステータスバーで読み取り専用と折り返しを切り替える(
+    cx: &mut TestAppContext,
+) {
+    use zz_core::app::document::Access;
+
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    let access = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.document.access());
+    let wraps = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.wraps());
+    assert_eq!(access(cx), Access::Editable);
+    cx.update(|window, cx| window.click("read-only", cx));
+    cx.run_until_parked();
+    assert_eq!(access(cx), Access::ReadOnly);
+    cx.update(|window, cx| window.click("read-only", cx));
+    cx.run_until_parked();
+    assert_eq!(access(cx), Access::Editable);
+    let before = wraps(cx);
+    cx.update(|window, cx| window.click("wrap", cx));
+    cx.run_until_parked();
+    assert_eq!(wraps(cx), !before);
+}
+
+#[gpui_kit::test]
+fn 表表示では折り返しのボタンを出さない(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("read-only").is_some());
+        assert!(window.try_find("wrap").is_none());
+    });
 }

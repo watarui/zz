@@ -1,7 +1,8 @@
 //! 表の絞り込み（条件に合う行だけを見せる）。
 //!
 //! 条件は 1 行の文字列で書く（Parse, Don't Validate: 入力欄の文字列を [`Filter`] に直してから使う）。
-//! どんな文字列も条件として読める（total function）ので、打っている途中でもエラーにならない。
+//! どんな文字列も条件として読める（total function）ので、打っている途中でもエラーにならない
+//! （正規表現が正しくないときだけ、その語はどの行にも合わず、[`Filter::error`] で知らせる）。
 //!
 //! ```text
 //! tokyo           どこかの列に tokyo を含む
@@ -11,42 +12,107 @@
 //! Value>=100      数として比べる（> >= < <=）
 //! -draft          draft を含まない（- は列を指定した条件にも付けられる）
 //! "new york"      空白を含む語はクォートで囲む（列名も: "Unit price">100）
+//! /^h\d+$/        正規表現（/ で囲む。中には空白も書ける。City:/^to/ のように列も指せる）
+//! a b OR c        a と b の両方を含む行か、c を含む行（OR は | とも書ける）
 //! ```
 //!
-//! 語を空白で並べると、すべてに合う行だけになる（AND）。大文字と小文字は区別しない。
-//! 列は見出しの名前か番号（1 始まり）で指す。どの列にも当たらなければ、語そのものを探す
-//! （`12:30` や `a=b` のような値をそのまま探せるように）。
+//! 語を空白で並べると、すべてに合う行だけになる（AND）。`OR` は AND より弱く結び付く（`a b OR c` は
+//! `(a b) OR c`）。大文字と小文字は区別しない。列は見出しの名前か番号（1 始まり）で指す。どの列にも
+//! 当たらなければ、語そのものを探す（`12:30` や `a=b` のような値をそのまま探せるように）。
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::fmt;
+
+use regex::{Regex, RegexBuilder};
 
 use super::{CellPos, Sheet, measure};
 
-/// 解析済みの絞り込みの条件。語が 1 つもなければ、すべての行に合う
-#[derive(Debug, Clone, PartialEq, Default)]
+/// 正規表現の大きさの上限（打ち間違いで重い正規表現を作らないように）
+const REGEX_SIZE_LIMIT: usize = 1 << 20;
+
+/// 解析済みの絞り込みの条件。`OR` で分けた組のどれかに合えば、その行を見せる。
+/// 語が 1 つもなければ、すべての行に合う
+#[derive(Debug, Clone, Default)]
 pub struct Filter {
-    terms: Vec<Term>,
+    /// 組ごとの語（組の中は AND）。空の組は持たない
+    groups: Vec<Vec<Term>>,
+}
+
+/// 条件の誤り
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterError {
+    /// 正しくない正規表現（`/` の中身）
+    InvalidRegex(String),
+}
+
+impl fmt::Display for FilterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRegex(pattern) => write!(f, "不正な正規表現: /{pattern}/"),
+        }
+    }
 }
 
 /// 条件の語 1 つ
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Term {
     negated: bool,
-    /// 語そのもの（小文字。クォートは外してある）。列を指していない・指した列がないときに探す
-    literal: String,
+    /// 語そのもの。列を指していない・指した列がないときに探す
+    literal: Pattern,
     /// `列 演算子 値` の形に読めるとき
     scoped: Option<Scoped>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Scoped {
     /// 列の名前か番号（小文字。前後の空白は除く）
     column: String,
     operator: Operator,
-    /// 比べる値（小文字）
-    operand: String,
+    operand: Pattern,
     /// 比べる値が数として読めるなら、その数
     number: Option<f64>,
+}
+
+/// 探すもの
+#[derive(Debug, Clone)]
+enum Pattern {
+    /// 文字列（小文字にしてある）
+    Text(String),
+    /// 正規表現（大文字と小文字は区別しない）
+    Regex(Regex),
+    /// 正しくない正規表現。どの値にも合わない
+    Invalid(String),
+}
+
+impl Pattern {
+    /// 語の生の文字列から作る。`regex` は `/` で囲んだ正規表現として書かれていたときの中身
+    fn new(raw: &str, regex: Option<&str>) -> Self {
+        match regex {
+            Some(body) => RegexBuilder::new(body)
+                .case_insensitive(true)
+                .size_limit(REGEX_SIZE_LIMIT)
+                .build()
+                .map_or_else(|_| Self::Invalid(body.to_string()), Self::Regex),
+            None => Self::Text(raw.to_lowercase()),
+        }
+    }
+
+    /// 値の中にあるか
+    fn found_in(&self, value: &str) -> bool {
+        match self {
+            Self::Text(needle) => contains_ignore_case(value, needle),
+            Self::Regex(regex) => regex.is_match(value),
+            Self::Invalid(_) => false,
+        }
+    }
+
+    fn error(&self) -> Option<FilterError> {
+        match self {
+            Self::Invalid(pattern) => Some(FilterError::InvalidRegex(pattern.clone())),
+            Self::Text(_) | Self::Regex(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,37 +145,73 @@ impl Operator {
     }
 }
 
+/// `OR` を表す語か（大文字の `OR` か `|`。小文字の or は語として探す）
+fn is_or(word: &str) -> bool {
+    word == "OR" || word == "|"
+}
+
 impl Filter {
     /// 入力欄の文字列を条件に直す
     #[must_use]
     pub fn parse(query: &str) -> Self {
-        let mut terms = Vec::new();
+        let mut groups = Vec::new();
+        let mut group = Vec::new();
         let mut rest = query.trim_start();
         while !rest.is_empty() {
+            let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            if is_or(rest.get(..word_end).unwrap_or_default()) {
+                groups.push(std::mem::take(&mut group));
+                rest = rest.get(word_end..).unwrap_or_default().trim_start();
+                continue;
+            }
             let (term, tail) = Term::parse(rest);
-            terms.extend(term);
+            group.extend(term);
             rest = tail.trim_start();
         }
-        Self { terms }
+        groups.push(group);
+        groups.retain(|group| !group.is_empty());
+        Self { groups }
     }
 
     /// 条件がない（すべての行を見せる）
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.terms.is_empty()
+        self.groups.is_empty()
+    }
+
+    /// 条件の誤り（正しくない正規表現）。いちばん初めのものだけ
+    #[must_use]
+    pub fn error(&self) -> Option<FilterError> {
+        self.groups.iter().flatten().find_map(|term| {
+            term.literal.error().or_else(|| {
+                term.scoped
+                    .as_ref()
+                    .and_then(|scoped| scoped.operand.error())
+            })
+        })
     }
 
     /// 条件に合う行（昇順）。`header` は見出しの行で、列の名前はそこから読む。見出しの行そのものは調べない
     #[must_use]
     pub fn rows(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Vec<usize> {
-        let tests: Vec<Test<'_>> = self
-            .terms
+        let groups: Vec<Vec<Test<'_>>> = self
+            .groups
             .iter()
-            .map(|term| term.bind(sheet, text, header))
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|term| term.bind(sheet, text, header))
+                    .collect()
+            })
             .collect();
         (0..sheet.row_count())
             .filter(|&row| Some(row) != header)
-            .filter(|&row| tests.iter().all(|test| test.matches(sheet, text, row)))
+            .filter(|&row| {
+                groups.is_empty()
+                    || groups
+                        .iter()
+                        .any(|tests| tests.iter().all(|test| test.matches(sheet, text, row)))
+            })
             .collect()
     }
 
@@ -128,6 +230,33 @@ impl Filter {
     }
 }
 
+/// 語を読みながら、正規表現として書かれた部分を覚えておく
+#[derive(Default)]
+struct Scan {
+    /// 語の生の文字列（クォートは外す。大文字と小文字はそのまま）
+    raw: String,
+    /// 演算子の位置（`raw` の中の、演算子の前と後ろ）
+    split: Option<(usize, usize, Operator)>,
+    /// `/` で囲んだ正規表現の、`raw` の中の範囲（両端の `/` を含む）
+    regex: Option<(usize, usize)>,
+}
+
+impl Scan {
+    /// 今の部分（演算子の後ろか、語の初め）が、まだ 1 文字もないか
+    fn at_segment_start(&self) -> bool {
+        let start = self.split.map_or(0, |(_, after, _)| after);
+        self.raw.len() == start
+    }
+
+    /// `from` から終わりまでが、`/` で囲んだ正規表現だけなら、その中身
+    fn regex_body(&self, from: usize) -> Option<&str> {
+        let (start, end) = self.regex?;
+        (start == from && end == self.raw.len() && end >= start + 2)
+            .then(|| self.raw.get(start + 1..end - 1))
+            .flatten()
+    }
+}
+
 impl Term {
     /// `rest`（空白で始まらない）の先頭の語を読む。語と、残りを返す
     fn parse(rest: &str) -> (Option<Self>, &str) {
@@ -135,13 +264,32 @@ impl Term {
             Some(body) if body.starts_with(|ch: char| !ch.is_whitespace()) => (true, body),
             _ => (false, rest),
         };
-        let mut literal = String::new();
-        // 演算子の位置（`literal` の中の、演算子の前と後ろ）
-        let mut split: Option<(usize, usize, Operator)> = None;
+        let mut scan = Scan::default();
         let mut in_quotes = false;
         let mut end = body.len();
         let mut chars = body.char_indices();
         while let Some((at, ch)) = chars.next() {
+            // `/` で囲んだ正規表現は、空白やクォートも含めてそのまま読む（`\/` は `/` の文字）
+            if !in_quotes && ch == '/' && scan.at_segment_start() {
+                let start = scan.raw.len();
+                scan.raw.push('/');
+                let mut closed = false;
+                while let Some((_, ch)) = chars.next() {
+                    scan.raw.push(ch);
+                    match ch {
+                        '\\' => scan.raw.extend(chars.next().map(|(_, ch)| ch)),
+                        '/' => {
+                            closed = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if closed {
+                    scan.regex = Some((start, scan.raw.len()));
+                }
+                continue;
+            }
             if ch == '"' {
                 in_quotes = !in_quotes;
                 continue;
@@ -150,39 +298,42 @@ impl Term {
                 end = at;
                 break;
             }
-            let operator = (!in_quotes && split.is_none() && !literal.is_empty())
+            let operator = (!in_quotes && scan.split.is_none() && !scan.raw.is_empty())
                 .then(|| Operator::leading(body.get(at..).unwrap_or_default()))
                 .flatten();
             let Some((operator, len)) = operator else {
-                literal.extend(ch.to_lowercase());
+                scan.raw.push(ch);
                 continue;
             };
             let symbol = body.get(at..at + len).unwrap_or_default();
-            let before = literal.len();
-            literal.push_str(symbol);
-            split = Some((before, literal.len(), operator));
+            let before = scan.raw.len();
+            scan.raw.push_str(symbol);
+            scan.split = Some((before, scan.raw.len(), operator));
             // 演算子は ASCII なので、2 文字なら 1 文字だけ読み飛ばす
             if len > 1 {
                 chars.next();
             }
         }
         let tail = body.get(end..).unwrap_or_default();
-        let scoped = split.and_then(|(before, after, operator)| {
-            let column = literal.get(..before)?.trim();
-            let operand = literal.get(after..)?;
+        if scan.raw.is_empty() {
+            return (None, tail);
+        }
+        let scoped = scan.split.and_then(|(before, after, operator)| {
+            let column = scan.raw.get(..before)?.trim();
+            let operand = scan.raw.get(after..)?;
             (!column.is_empty()).then(|| Scoped {
-                column: column.to_string(),
+                column: column.to_lowercase(),
                 operator,
-                operand: operand.to_string(),
+                operand: Pattern::new(operand, scan.regex_body(after)),
                 number: measure::number(operand),
             })
         });
-        let term = (!literal.is_empty()).then_some(Self {
+        let term = Self {
             negated,
-            literal,
+            literal: Pattern::new(&scan.raw, scan.regex_body(0)),
             scoped,
-        });
-        (term, tail)
+        };
+        (Some(term), tail)
     }
 
     /// 列の名前・番号を、この表の列に当てる
@@ -204,7 +355,7 @@ fn resolve(column: &str, sheet: &Sheet, text: &str, header: Option<usize>) -> Op
     let named = header.and_then(|row| {
         (0..sheet.row_len(row)).find(|&index| {
             let name = sheet.value(text, CellPos::new(row, index));
-            equals_ignore_case(name.trim(), column)
+            lowercase(name.trim()) == column
         })
     });
     named.or_else(|| {
@@ -218,7 +369,7 @@ fn resolve(column: &str, sheet: &Sheet, text: &str, header: Option<usize>) -> Op
 /// 表の列に当てた条件の語
 struct Test<'a> {
     negated: bool,
-    literal: &'a str,
+    literal: &'a Pattern,
     scoped: Option<(usize, &'a Scoped)>,
 }
 
@@ -227,7 +378,8 @@ impl Test<'_> {
         let matched = match self.scoped {
             Some((column, scoped)) => scoped.accepts(&sheet.value(text, CellPos::new(row, column))),
             None => (0..sheet.row_len(row)).any(|column| {
-                contains_ignore_case(&sheet.value(text, CellPos::new(row, column)), self.literal)
+                self.literal
+                    .found_in(&sheet.value(text, CellPos::new(row, column)))
             }),
         };
         matched != self.negated
@@ -236,9 +388,17 @@ impl Test<'_> {
 
 impl Scoped {
     fn accepts(&self, value: &str) -> bool {
+        // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない。大小は比べない）
+        if let Pattern::Regex(_) | Pattern::Invalid(_) = self.operand {
+            return match self.operator {
+                Operator::Contains | Operator::Equal => self.operand.found_in(value),
+                Operator::NotEqual => !self.operand.found_in(value),
+                _ => false,
+            };
+        }
         let ordering = || self.compare(value);
         match self.operator {
-            Operator::Contains => contains_ignore_case(value, &self.operand),
+            Operator::Contains => self.operand.found_in(value),
             Operator::Equal => ordering() == Some(Ordering::Equal),
             Operator::NotEqual => ordering() != Some(Ordering::Equal),
             Operator::Less => ordering() == Some(Ordering::Less),
@@ -255,10 +415,13 @@ impl Scoped {
     /// セルの値を、比べる値と比べる。どちらも数なら数として、比べる値が数でなければ文字列として。
     /// 数と比べるのに値が数でなければ、比べられない（`None`。大小の条件には合わない）
     fn compare(&self, value: &str) -> Option<Ordering> {
+        let Pattern::Text(operand) = &self.operand else {
+            return None;
+        };
         match (self.number, measure::number(value)) {
             (Some(operand), Some(number)) => Some(number.total_cmp(&operand)),
             (Some(_), None) => None,
-            (None, _) => Some(lowercase(value).as_ref().cmp(self.operand.as_str())),
+            (None, _) => Some(lowercase(value).as_ref().cmp(operand.as_str())),
         }
     }
 }
@@ -269,11 +432,6 @@ fn lowercase(value: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(value)
     }
-}
-
-/// 大文字と小文字を区別せずに等しいか（`lower` は小文字にしてある）
-fn equals_ignore_case(value: &str, lower: &str) -> bool {
-    lowercase(value) == lower
 }
 
 /// 大文字と小文字を区別せずに含むか（`needle` は小文字にしてある）。
@@ -407,6 +565,59 @@ mod tests {
         assert_eq!(rows("東京"), [1]);
         assert_eq!(rows("住所:大阪"), [2]);
         assert_eq!(rows("名前=山田"), [1]);
+    }
+
+    #[test]
+    fn orでどちらかに合う行() {
+        assert_eq!(rows("osaka OR kyoto"), [2]);
+        assert_eq!(rows("osaka OR apple"), [2, 3]);
+        assert_eq!(rows("osaka | apple"), [2, 3]);
+        // AND の方が強く結び付く
+        assert_eq!(rows("tokyo capital OR osaka"), [1, 2]);
+        assert_eq!(rows("city=tokyo OR 2>200"), [1, 3]);
+        // 小文字の or は語として探す
+        assert_eq!(rows("or"), [3]);
+        // 端の OR は無視する
+        assert_eq!(rows("OR osaka OR"), [2]);
+        assert!(Filter::parse("OR |").is_empty());
+    }
+
+    #[test]
+    fn スラッシュで囲むと正規表現() {
+        assert_eq!(rows("/^tok/"), [1, 4]);
+        assert_eq!(rows("/^\\d{3}$/"), [1, 3]);
+        assert_eq!(rows("city:/y$/"), [4]);
+        assert_eq!(rows("city:/a$/"), [2]);
+        assert_eq!(rows("city:/^tokyo$/"), [1]);
+        assert_eq!(rows("-city:/^tokyo/"), [2, 3]);
+        assert_eq!(rows("city!=/^t/"), [2, 3]);
+        // 中に空白やクォートも書ける
+        assert_eq!(rows("/new york/"), [3]);
+        assert_eq!(rows("/tokyo bay|osaka/"), [2, 4]);
+        // \/ は / の文字
+        assert_eq!(rows("/\\//"), Vec::<usize>::new());
+        // 正規表現の中の : や = は、列の指定にしない
+        assert_eq!(rows("/12:3/"), [4]);
+        // クォートで囲めば、/ はただの文字
+        assert_eq!(rows("\"/x/\""), Vec::<usize>::new());
+        // 閉じていなければ、ただの文字
+        assert_eq!(rows("/tok"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn 正しくない正規表現はどの行にも合わず誤りを知らせる() {
+        let filter = Filter::parse("tokyo /(/");
+        assert_eq!(
+            filter.error(),
+            Some(FilterError::InvalidRegex("(".to_string()))
+        );
+        assert_eq!(rows("/(/"), Vec::<usize>::new());
+        assert_eq!(rows("/(/ OR osaka"), [2]);
+        assert_eq!(Filter::parse("/a/").error(), None);
+        assert_eq!(
+            FilterError::InvalidRegex("(".to_string()).to_string(),
+            "不正な正規表現: /(/"
+        );
     }
 
     #[test]

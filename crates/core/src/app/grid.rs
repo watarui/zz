@@ -20,7 +20,7 @@ use std::iter;
 use std::ops::Range;
 
 use crate::config::EscapeSequence;
-use crate::sheet::edit::Order;
+use crate::sheet::edit::Sort;
 use crate::sheet::shown::Shown;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet, edit};
 use crate::transform::edit::Replacement;
@@ -200,7 +200,7 @@ pub enum Action {
     InsertColumnRight,
     DeleteColumns,
     /// カーソルの列の値で行を並べ替える。行を選んでいればその行だけ、そうでなければ見出しを除くすべての行
-    Sort(Order),
+    Sort(Sort),
 }
 
 /// 画面に頼むこと。並んだ順に当てる。[`Command::Replace`] は 1 回の返事に多くても 1 つ
@@ -1430,7 +1430,7 @@ impl Step<'_, '_> {
                 edit::delete_columns(sheet, text, &rect.columns()),
                 CellPos::new(cursor.row, rect.left()),
             ),
-            Action::Sort(order) => {
+            Action::Sort(sort) => {
                 let rows = match selection {
                     Some(Selection {
                         rect,
@@ -1439,7 +1439,7 @@ impl Step<'_, '_> {
                     _ => self.view.header_rows..sheet.row_count(),
                 };
                 (
-                    edit::sort_rows(sheet, text, rows, cursor.column, order),
+                    edit::sort_rows(sheet, text, rows, cursor.column, sort),
                     cursor,
                 )
             }

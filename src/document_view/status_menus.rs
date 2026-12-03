@@ -4,14 +4,16 @@
 //! 付帯情報（言語・改行コード・文字コード・読み取り専用）は [`DocumentEvent`] で付帯情報の状態機械に渡す。
 //! アクセス権と開き直しはファイルに触れるので、ここ（Shell）で行う。
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _,
+    Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, PromptLevel, WeakEntity, Window, px};
 use zz_core::app::document::{Access, Changes, DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
 use crate::file;
@@ -126,13 +128,38 @@ impl DocumentView {
         if let Some(mode) = self.file_mode {
             items.push(mode_menu(mode, this.clone()));
         }
-        let access = document.access();
-        if access == Access::ReadOnly {
+        // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）
+        let read_only = document.access() == Access::ReadOnly;
+        let (icon, tooltip) = if read_only {
+            (IconName::Lock, "読み取り専用（押すと編集できるようにする）")
+        } else {
+            (IconName::LockOpen, "編集できる（押すと読み取り専用にする）")
+        };
+        items.push(
+            status_icon("read-only", icon, tooltip)
+                .selected(read_only)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+                }))
+                .into_any_element(),
+        );
+        // 表表示では折り返さないので出さない
+        if !self.shows_table() {
+            let wraps = document.wraps(&self.config);
+            let tooltip = if wraps {
+                "ウインドウの幅で折り返す（押すとやめる）"
+            } else {
+                "折り返さない（押すとウインドウの幅で折り返す）"
+            };
             items.push(
-                status_button("access", "読み取り専用")
-                    .tooltip("クリックで編集できるようにする")
+                status_icon("wrap", IconName::TextWrap, tooltip)
+                    .selected(wraps)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+                        this.send_document(
+                            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
+                            window,
+                            cx,
+                        );
                     }))
                     .into_any_element(),
             );
@@ -152,6 +179,10 @@ impl DocumentView {
 
 fn status_button(id: &'static str, label: impl Into<gpui_kit::SharedString>) -> Button {
     Button::new(id).ghost().xsmall().label(label)
+}
+
+fn status_icon(id: &'static str, icon: IconName, tooltip: &'static str) -> Button {
+    Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
 }
 
 /// 選ばれたら付帯情報に渡すメニューの項目

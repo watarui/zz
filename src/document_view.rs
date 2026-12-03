@@ -29,8 +29,8 @@ mod ui_tests;
 
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, FILTER_CONTEXT, FilterByCell, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, SortAscending,
-    SortDescending, ToggleTable,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ToggleTable,
+    sort_items,
 };
 pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;
@@ -717,7 +717,6 @@ impl DocumentView {
             return;
         }
         let version = self.document.version();
-        let header_line = self.document.csv_header_line();
         let offset = self.reported_cursor;
         let state = self.state.clone();
         self.describing = Some(cx.spawn(async move |this, cx| {
@@ -725,7 +724,7 @@ impl DocumentView {
             let text = cx.update(|cx| state.read(cx).text().to_string());
             let context = cx
                 .background_executor()
-                .spawn(async move { CursorContext::describe(&text, language, offset, header_line) })
+                .spawn(async move { CursorContext::describe(&text, language, offset) })
                 .await;
             // 消えたタブなら何もしない
             let _ = this.update(cx, |this, cx| {

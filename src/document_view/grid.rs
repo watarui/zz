@@ -44,7 +44,7 @@ use zz_core::app::grid::{
     KeyInput, Keymap, Modifier, Reaction, Selection, Settings, Shape, View,
 };
 use zz_core::search::Direction;
-use zz_core::sheet::edit::Order;
+use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::{CellPos, Delimiter, Sheet, measure};
@@ -65,9 +65,21 @@ gpui_kit::actions!(
         InsertColumnLeft,
         InsertColumnRight,
         DeleteColumns,
-        /// カーソルの列の値で、行を昇順に並べ替える
+        /// カーソルの列の値で、行を昇順に並べ替える（数は数として、ほかは文字列として）
         SortAscending,
         SortDescending,
+        /// 文字列として並べ替える
+        SortAToZ,
+        SortZToA,
+        /// 数として並べ替える
+        SortSmallestFirst,
+        SortLargestFirst,
+        /// 日付・日時として並べ替える
+        SortOldestFirst,
+        SortNewestFirst,
+        /// 文字数で並べ替える
+        SortShortestFirst,
+        SortLongestFirst,
         /// 絞り込みの入力欄を開く
         ShowFilter,
         /// 絞り込みをやめて、入力欄を閉じる
@@ -79,6 +91,26 @@ gpui_kit::actions!(
 
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
 pub const CONTEXT: &str = "CsvTable";
+
+/// 並べ替えの項目 1 つ（日本語の名前・英語の名前・アクション）
+pub type SortItem = (&'static str, &'static str, Box<dyn gpui_kit::Action>);
+
+/// 並べ替えの項目（メニューとコマンドパレットに、この順で並べる）。`None` は区切り
+pub fn sort_items() -> Vec<Option<SortItem>> {
+    vec![
+        Some(("昇順", "Ascending", Box::new(SortAscending))),
+        Some(("降順", "Descending", Box::new(SortDescending))),
+        None,
+        Some(("A から Z", "A to Z", Box::new(SortAToZ))),
+        Some(("Z から A", "Z to A", Box::new(SortZToA))),
+        Some(("小さい順", "Smallest First", Box::new(SortSmallestFirst))),
+        Some(("大きい順", "Largest First", Box::new(SortLargestFirst))),
+        Some(("古い順", "Oldest First", Box::new(SortOldestFirst))),
+        Some(("新しい順", "Newest First", Box::new(SortNewestFirst))),
+        Some(("短い順", "Shortest First", Box::new(SortShortestFirst))),
+        Some(("長い順", "Longest First", Box::new(SortLongestFirst))),
+    ]
+}
 
 /// 絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
 pub const FILTER_CONTEXT: &str = "CsvFilter";
@@ -183,16 +215,10 @@ impl GridPane {
         self.grid.pending_keys()
     }
 
-    /// ステータスバーに出す位置（1 始まり）。絞り込んでいれば、合った行の数も出す
+    /// ステータスバーに出す位置（1 始まり）
     pub(super) fn position(&self) -> String {
         let cursor = self.grid.cursor();
-        let position = format!("Row {}, Col {}", cursor.row + 1, cursor.column + 1);
-        if self.shown.is_filtered() {
-            let (matched, total) = self.counts();
-            format!("{matched} / {total} 行  {position}")
-        } else {
-            position
-        }
+        format!("Row {}, Col {}", cursor.row + 1, cursor.column + 1)
     }
 
     fn pinned(&self) -> Option<usize> {
@@ -663,6 +689,16 @@ impl TableDelegate for GridDelegate {
     }
 }
 
+/// 右クリックメニューの「この列で並べ替え」の中身
+fn sort_menu(read_only: bool) -> NativeMenu {
+    sort_items()
+        .into_iter()
+        .fold(NativeMenu::new(), |menu, item| match item {
+            Some((label, _, action)) => menu.menu_with_disabled(label, read_only, action),
+            None => menu.separator(),
+        })
+}
+
 /// GPUI のキーを表のキーに直す。表に渡さないキー（アプリのショートカットなど）は `None`
 fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
     let modifiers = keystroke.modifiers;
@@ -796,8 +832,9 @@ impl DocumentView {
             pinned: pinned_row(&data.sheet, header_line),
         };
         let filter_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft）")
+            InputState::new(window, cx).placeholder(
+                "絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b）",
+            )
         });
         let filtered = cx.subscribe_in(
             &filter_input,
@@ -1420,10 +1457,16 @@ impl DocumentView {
         }
         let theme = cx.theme();
         let (matched, total) = pane.counts();
-        let count = if pane.filter.is_empty() {
-            format!("{total} 行")
+        let error = pane.filter.error();
+        let count_color = if error.is_some() {
+            theme.danger
         } else {
-            format!("{matched} / {total} 行")
+            theme.muted_foreground
+        };
+        let count = match error {
+            Some(error) => error.to_string(),
+            None if pane.filter.is_empty() => format!("{total} 行"),
+            None => format!("{matched} / {total} 行"),
         };
         Some(
             h_flex()
@@ -1435,12 +1478,10 @@ impl DocumentView {
                 .border_color(theme.border)
                 .bg(theme.tab_bar)
                 .child(
-                    Input::new(&pane.filter_input).small().flex_1().suffix(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(count),
-                    ),
+                    Input::new(&pane.filter_input)
+                        .small()
+                        .flex_1()
+                        .suffix(div().text_xs().text_color(count_color).child(count)),
                 )
                 .child(
                     Button::new("filter-hide")
@@ -1479,12 +1520,7 @@ impl DocumentView {
             .menu_with_disabled("右に列を挿入", read_only, Box::new(InsertColumnRight))
             .menu_with_disabled("列を削除", read_only, Box::new(DeleteColumns))
             .separator()
-            .menu_with_disabled("この列で昇順に並べ替え", read_only, Box::new(SortAscending))
-            .menu_with_disabled(
-                "この列で降順に並べ替え",
-                read_only,
-                Box::new(SortDescending),
-            )
+            .submenu("この列で並べ替え", sort_menu(read_only))
             .separator()
             .menu("このセルの値で絞り込み", Box::new(FilterByCell))
             .menu("絞り込み…", Box::new(ShowFilter))
@@ -1548,12 +1584,31 @@ impl DocumentView {
             .on_action(cx.listener(|this, _: &DeleteColumns, window, cx| {
                 this.grid_do(GridAction::DeleteColumns, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SortAscending, window, cx| {
-                this.grid_do(GridAction::Sort(Order::Ascending), window, cx);
+            .map(|element| Self::with_sort_actions(element, cx))
+    }
+
+    /// 並べ替えのアクションを受ける
+    fn with_sort_actions(element: Div, cx: &mut Context<Self>) -> Div {
+        use {Order::Ascending as Up, Order::Descending as Down};
+        fn on<A: gpui_kit::Action>(
+            element: Div,
+            sort: Sort,
+            cx: &mut Context<DocumentView>,
+        ) -> Div {
+            element.on_action(cx.listener(move |this, _: &A, window, cx| {
+                this.grid_do(GridAction::Sort(sort), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SortDescending, window, cx| {
-                this.grid_do(GridAction::Sort(Order::Descending), window, cx);
-            }))
+        }
+        let element = on::<SortAscending>(element, Sort::new(SortBy::Auto, Up), cx);
+        let element = on::<SortDescending>(element, Sort::new(SortBy::Auto, Down), cx);
+        let element = on::<SortAToZ>(element, Sort::new(SortBy::Text, Up), cx);
+        let element = on::<SortZToA>(element, Sort::new(SortBy::Text, Down), cx);
+        let element = on::<SortSmallestFirst>(element, Sort::new(SortBy::Number, Up), cx);
+        let element = on::<SortLargestFirst>(element, Sort::new(SortBy::Number, Down), cx);
+        let element = on::<SortOldestFirst>(element, Sort::new(SortBy::Date, Up), cx);
+        let element = on::<SortNewestFirst>(element, Sort::new(SortBy::Date, Down), cx);
+        let element = on::<SortShortestFirst>(element, Sort::new(SortBy::Length, Up), cx);
+        on::<SortLongestFirst>(element, Sort::new(SortBy::Length, Down), cx)
     }
 
     /// 表表示なら、本文の場所に出すもの（下に隠したエディタと、その上の表）

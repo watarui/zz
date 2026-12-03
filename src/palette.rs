@@ -19,7 +19,7 @@ use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter, InsertColumnLeft,
     InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
-    ShowFind, ShowReplace, SortAscending, SortDescending, ToggleTable,
+    ShowFind, ShowReplace, ToggleTable, sort_items,
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
@@ -183,7 +183,7 @@ pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry
 /// CSV / TSV の表表示
 fn table_entries() -> Vec<Entry> {
     let keywords = &["csv tsv table grid"];
-    vec![
+    let mut entries = vec![
         action(
             "表 / 色分けしたテキストを切り替え（CSV / TSV）",
             "Toggle Table View",
@@ -197,18 +197,6 @@ fn table_entries() -> Vec<Entry> {
         action("表: 右に列を挿入", "Insert Column Right", InsertColumnRight)
             .with_keywords(keywords),
         action("表: 列を削除", "Delete Columns", DeleteColumns).with_keywords(keywords),
-        action(
-            "表: この列で昇順に並べ替え",
-            "Sort Rows Ascending",
-            SortAscending,
-        )
-        .with_keywords(keywords),
-        action(
-            "表: この列で降順に並べ替え",
-            "Sort Rows Descending",
-            SortDescending,
-        )
-        .with_keywords(keywords),
         action("表: 絞り込み", "Filter Rows", ShowFilter).with_keywords(keywords),
         action(
             "表: このセルの値で絞り込み",
@@ -217,7 +205,21 @@ fn table_entries() -> Vec<Entry> {
         )
         .with_keywords(keywords),
         action("表: 絞り込みを解除", "Clear Filter", HideFilter).with_keywords(keywords),
-    ]
+    ];
+    entries.extend(
+        sort_items()
+            .into_iter()
+            .flatten()
+            .map(|(label, english, action)| {
+                entry(
+                    format!("表: この列で並べ替え（{label}）"),
+                    format!("Sort Rows: {english}"),
+                    Run::Action(action),
+                )
+                .with_keywords(&["csv tsv table grid sort order"])
+            }),
+    );
+    entries
 }
 
 /// 比較と差分ビューア

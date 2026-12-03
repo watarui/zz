@@ -453,13 +453,8 @@ impl Document {
     }
 
     /// これが変わったらカーソル位置の説明を作り直す
-    fn context_key(&self) -> (u64, usize, SyntaxLanguage, usize) {
-        (
-            self.version,
-            self.cursor,
-            self.language,
-            self.csv_header_line,
-        )
+    fn context_key(&self) -> (u64, usize, SyntaxLanguage) {
+        (self.version, self.cursor, self.language)
     }
 
     fn react(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
@@ -759,7 +754,7 @@ mod tests {
                 text: "a,b\n".to_string()
             })
         );
-        assert!(commands.contains(&DocumentCommand::DescribeCursor));
+        assert!(commands.contains(&DocumentCommand::Highlight));
         assert_eq!(document.language(), SyntaxLanguage::Csv);
         assert_eq!(document.encoding(), TextEncoding::Utf8Bom);
         assert_eq!(document.line_ending(), LineEnding::Crlf);
@@ -1035,10 +1030,23 @@ mod tests {
     }
 
     #[test]
-    fn カーソル位置の説明は今の版と位置のときだけ使う() {
+    fn csvとtsvはカーソル位置の説明を作らない() {
         let mut document = Document::from_file(
             PathBuf::from("/tmp/a.csv"),
             &loaded("a,b\n1,2", TextEncoding::Utf8, LineEnding::Lf),
+        );
+        assert_eq!(
+            document.handle(DocumentEvent::CursorMoved(4), &config()),
+            [DocumentCommand::Persist]
+        );
+        assert_eq!(document.cursor_context(), None);
+    }
+
+    #[test]
+    fn カーソル位置の説明は今の版と位置のときだけ使う() {
+        let mut document = Document::from_file(
+            PathBuf::from("/tmp/a.json"),
+            &loaded("{\"a\": 1}", TextEncoding::Utf8, LineEnding::Lf),
         );
         assert_eq!(
             document.handle(DocumentEvent::CursorMoved(4), &config()),
@@ -1056,10 +1064,7 @@ mod tests {
         assert_eq!(document.cursor_context(), None);
         document.handle(
             DocumentEvent::CursorContextReady {
-                context: Some(CursorContext::Column {
-                    index: 0,
-                    header: None,
-                }),
+                context: Some(CursorContext::Path(".a".to_string())),
                 version: 0,
                 offset: 4,
             },
@@ -1070,12 +1075,7 @@ mod tests {
                 .cursor_context()
                 .map(ToString::to_string)
                 .as_deref(),
-            Some("列 1")
-        );
-        // 見出しの行を変えたら作り直す
-        assert_eq!(
-            document.handle(DocumentEvent::SetCsvHeaderLine(1), &config()),
-            [DocumentCommand::DescribeCursor]
+            Some(".a")
         );
         // 説明のない言語にしたら消す
         document.handle(

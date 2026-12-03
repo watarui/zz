@@ -40,6 +40,97 @@ pub fn number(value: &str) -> Option<f64> {
         .filter(|number| number.is_finite())
 }
 
+/// 日時として比べるための値（年・月・日・時・分・秒・秒の小数部をこの順に比べる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DateKey([u32; 7]);
+
+/// 日付・日時として読める値なら、比べるための値（並べ替えの「古い順 / 新しい順」）。
+///
+/// 読むのは年が先の形だけ（`2026-12-04` `2026/12/4` `2026.12.04` `2026年12月4日`。後ろに
+/// ` 09:30` `T09:30:15.250` などの時刻と `Z` `+09:00` などの時差が付いてもよい。時差は見ない）。
+/// `12/04/2026` のような月と日の順が国で違う形は、取り違えるので読まない
+#[must_use]
+pub fn date(value: &str) -> Option<DateKey> {
+    let mut rest = value.trim();
+    let year = digits(&mut rest, 4, 4)?;
+    let japanese = rest.starts_with('年');
+    let separator = rest
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '-' | '/' | '.' | '年'))?;
+    rest = rest.get(separator.len_utf8()..)?;
+    let month = digits(&mut rest, 1, 2)?;
+    let second_separator = if japanese { '月' } else { separator };
+    rest = rest.strip_prefix(second_separator)?;
+    let day = digits(&mut rest, 1, 2)?;
+    if japanese {
+        rest = rest.strip_prefix('日')?;
+    }
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut key = [year, month, day, 0, 0, 0, 0];
+    if let Some(time) = rest.strip_prefix([' ', 'T']) {
+        rest = time.trim_start();
+        let hour = digits(&mut rest, 1, 2)?;
+        rest = rest.strip_prefix(':')?;
+        let minute = digits(&mut rest, 2, 2)?;
+        let mut second = 0;
+        let mut fraction = 0;
+        if let Some(tail) = rest.strip_prefix(':') {
+            rest = tail;
+            second = digits(&mut rest, 2, 2)?;
+            if let Some(tail) = rest.strip_prefix(['.', ',']) {
+                rest = tail;
+                // 小数部は 9 桁（ナノ秒）にそろえて比べる
+                let shown: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                rest = rest.get(shown.len()..)?;
+                let padded = format!("{:0<9}", shown.get(..shown.len().min(9))?);
+                fraction = padded.parse().ok()?;
+            }
+        }
+        if hour > 24 || minute > 59 || second > 60 {
+            return None;
+        }
+        key[3..].copy_from_slice(&[hour, minute, second, fraction]);
+        rest = skip_offset(rest.trim_start())?;
+    }
+    rest.trim().is_empty().then_some(DateKey(key))
+}
+
+/// 先頭の数字（`min`〜`max` 桁）を読んで、`rest` を進める
+fn digits(rest: &mut &str, min: usize, max: usize) -> Option<u32> {
+    let len = rest
+        .bytes()
+        .take(max)
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if len < min {
+        return None;
+    }
+    let (number, tail) = rest.split_at(len);
+    *rest = tail;
+    number.parse().ok()
+}
+
+/// 時差（`Z` `+09:00` `-0500` `+09`）を読み飛ばす。なければそのまま
+fn skip_offset(rest: &str) -> Option<&str> {
+    if let Some(tail) = rest.strip_prefix(['Z', 'z']) {
+        return Some(tail);
+    }
+    let Some(mut tail) = rest.strip_prefix(['+', '-']) else {
+        return Some(rest);
+    };
+    digits(&mut tail, 2, 2)?;
+    let tail = tail.strip_prefix(':').unwrap_or(tail);
+    let mut minutes = tail;
+    Some(if digits(&mut minutes, 2, 2).is_some() {
+        minutes
+    } else {
+        tail
+    })
+}
+
 /// 全角で描かれる文字か（かな・漢字・ハングル・全角英数・絵文字）。幅の見積もり用のおおまかな判定
 const fn is_wide(ch: char) -> bool {
     matches!(
@@ -83,6 +174,42 @@ mod tests {
         assert_eq!(number("inf"), None);
         assert_eq!(number("-inf"), None);
         assert_eq!(number("1e999"), None, "大きすぎて無限大になる数");
+    }
+
+    #[test]
+    fn 日付として読める値() {
+        let key = |values: [u32; 7]| Some(DateKey(values));
+        assert_eq!(date("2026-12-04"), key([2026, 12, 4, 0, 0, 0, 0]));
+        assert_eq!(date(" 2026/1/9 "), key([2026, 1, 9, 0, 0, 0, 0]));
+        assert_eq!(date("2026.12.04"), key([2026, 12, 4, 0, 0, 0, 0]));
+        assert_eq!(date("2026年12月4日"), key([2026, 12, 4, 0, 0, 0, 0]));
+        assert_eq!(date("2026-12-04 9:05"), key([2026, 12, 4, 9, 5, 0, 0]));
+        assert_eq!(
+            date("2026-12-04T09:05:30.25Z"),
+            key([2026, 12, 4, 9, 5, 30, 250_000_000])
+        );
+        assert_eq!(
+            date("2026-12-04T09:05:30+09:00"),
+            key([2026, 12, 4, 9, 5, 30, 0])
+        );
+        assert_eq!(
+            date("2026-12-04 09:05 -0500"),
+            key([2026, 12, 4, 9, 5, 0, 0])
+        );
+        assert_eq!(date("2026-13-01"), None);
+        assert_eq!(date("2026-12-32"), None);
+        assert_eq!(date("2026-12/04"), None, "区切りはそろえる");
+        assert_eq!(
+            date("12/04/2026"),
+            None,
+            "月と日の順が分からない形は読まない"
+        );
+        assert_eq!(date("2026-12-04x"), None);
+        assert_eq!(date("2026-12-04 25:00"), None);
+        assert_eq!(date("26-12-04"), None);
+        assert_eq!(date(""), None);
+        assert!(date("2026-2-1") < date("2026-10-1"));
+        assert!(date("2026-10-01 08:00") < date("2026-10-01 10:00"));
     }
 
     #[test]
