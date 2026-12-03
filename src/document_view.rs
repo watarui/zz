@@ -45,7 +45,8 @@ use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     KeystrokeEvent, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, TextAlign, TextRun, Window, canvas, div, fill, font, relative, rgb, size,
+    Subscription, Task, TextAlign, TextRun, Window, canvas, div, fill, font, px, relative, rgb,
+    size,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -1079,21 +1080,21 @@ impl DocumentView {
         } else {
             ("VIM OFF", None)
         };
+        // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
         let badge = div()
             .id("mode")
-            .px_1p5()
-            .rounded_sm()
-            .font_weight(FontWeight::SEMIBOLD)
+            .h_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .tooltip(|window, cx| Tooltip::new("Vim の ON / OFF を切り替え").build(window, cx))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx))
             .child(label);
         match color {
             Some(color) => badge.bg(color).text_color(gpui_kit::white()),
-            None => badge
-                .border_1()
-                .border_color(theme.border)
-                .text_color(theme.muted_foreground),
+            None => badge.text_color(theme.muted_foreground),
         }
     }
 }
@@ -1239,6 +1240,14 @@ impl Render for DocumentView {
         let generated_bar = self.render_generated_bar(cx);
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
+        let editor_background = {
+            let theme = cx.theme();
+            theme
+                .highlight_theme
+                .style
+                .editor_background
+                .unwrap_or(theme.background)
+        };
         let mode_badge = self.render_mode_badge(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1279,6 +1288,8 @@ impl Render for DocumentView {
             .children(generated_bar)
             .children(ai_bar)
             .children(find_bar)
+            // タブバーと本文の 1 行目の間に少し余白を置く
+            .child(div().h(px(6.)).flex_none().bg(editor_background))
             .child(
                 Editor::new(&self.state)
                     .bordered(false)
@@ -1290,23 +1301,25 @@ impl Render for DocumentView {
             .children(line_end_cursor)
             .child(
                 h_flex()
+                    .h(px(24.))
+                    .flex_none()
+                    .items_stretch()
                     .justify_between()
                     .gap_4()
                     .text_xs()
-                    .px_3()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(theme.border)
                     .bg(theme.status_bar)
                     .child(match command_line {
-                        Some(command_line) => command_line,
+                        Some(command_line) => {
+                            h_flex().pl_3().child(command_line).into_any_element()
+                        }
                         None => h_flex()
+                            .items_stretch()
                             .gap_2()
                             .child(mode_badge)
-                            .child(div().text_color(status_color).child(self.status()))
+                            .child(h_flex().text_color(status_color).child(self.status()))
                             .into_any_element(),
                     })
-                    .child(right),
+                    .child(right.pr_3()),
             )
     }
 }

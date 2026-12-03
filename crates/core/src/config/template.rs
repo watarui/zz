@@ -20,7 +20,7 @@ preset = "One"                   # テーマ。設定フォルダの themes/ に
 [editor]
 # font_family = "Menlo"          # 本文のフォント（省略時は部品の既定の等幅フォント）
 font_size = 14.0                 # 文字の大きさ
-line_height = 1.4                # 行の高さ（文字の大きさの何倍か）
+line_height = 1.6                # 行の高さ（文字の大きさの何倍か）
 highlight_current_line = true    # カーソルのある行の背景に色を付ける
 tab_width = 4                    # タブの幅（1〜16）
 soft_wrap = true                 # 折り返す（:set wrap / nowrap でタブごとに変えられる）

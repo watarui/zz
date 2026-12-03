@@ -79,7 +79,7 @@ impl Default for EditorConfig {
         Self {
             font_family: None,
             font_size: 14.0,
-            line_height: 1.4,
+            line_height: 1.6,
             tab_width: 4,
             soft_wrap: true,
             line_numbers: true,
