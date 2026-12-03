@@ -73,6 +73,9 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
 
     let mut reader = Reader::default();
     let mut config = AppConfig::default();
+    reader.section(&root, "window", &mut config.window, |r, t, window| {
+        r.field(t, "window.command_bar", &mut window.command_bar, boolean);
+    });
     reader.section(&root, "editor", &mut config.editor, read_editor);
     reader.section(&root, "theme", &mut config.theme, read_theme);
     reader.section(&root, "vim", &mut config.vim, read_vim);

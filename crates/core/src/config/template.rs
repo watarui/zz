@@ -8,6 +8,9 @@
 pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映する。
 # 消したキーはデフォルト値になり、不正な値はステータスバーに知らせてデフォルト値のまま動く。
 
+[window]
+command_bar = false              # タイトルバーにコマンドパレットの入力欄を常に出す（false なら小さなアイコンだけ）
+
 [theme]
 appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
 preset = "One"                   # テーマ。設定フォルダの themes/ に置いたテーマファイルの名前も使える

@@ -25,12 +25,20 @@ use crate::vim::ModeKind;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppConfig {
+    pub window: WindowConfig,
     pub editor: EditorConfig,
     pub theme: ThemeConfig,
     pub vim: VimConfig,
     pub cursor: CursorConfig,
     pub invisibles: InvisiblesConfig,
     pub ai: AiConfig,
+}
+
+/// ウインドウの枠まわり
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WindowConfig {
+    /// タイトルバーにコマンドパレットの入力欄を常に出す（`false` なら小さなアイコンだけ）
+    pub command_bar: bool,
 }
 
 /// AI に頼むときに呼ぶコマンド

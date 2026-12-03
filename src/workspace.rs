@@ -22,10 +22,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, Pixels, Point,
-    PromptLevel, Render, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
-    px,
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement,
+    PathPromptOptions, Pixels, Point, PromptLevel, Render, StatefulInteractiveElement as _, Styled,
+    Subscription, Task, Window, div, px,
 };
 use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
@@ -600,7 +600,17 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SelectLastTab, window, cx| {
                 this.send(TabsEvent::SelectLast, window, cx);
             }))
-            .child(TitleBar::new().child(self.render_tabs(cx)))
+            .child(
+                TitleBar::new()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_tabs(cx)),
+                    )
+                    .child(self.render_command_entry(cx)),
+            )
             .child(div().flex_1().min_h_0().children(active))
             .children(palette)
     }
@@ -812,6 +822,64 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// コマンドパレットを開くキーの表記
+const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
+    "⇧⌘P"
+} else {
+    "Ctrl+Shift+P"
+};
+
+impl Workspace {
+    /// タイトルバー右端の、コマンドパレットの入口。
+    ///
+    /// キーを知らない人でも見つけられるように常に置く。既定は小さなアイコンで、
+    /// 設定の `window.command_bar` で入力欄の形（押すとパレットが開く）にできる
+    fn render_command_entry(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        if !self.config.window.command_bar {
+            return div()
+                .flex_none()
+                .px_2()
+                .child(
+                    Button::new("command-palette")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Search)
+                        .tooltip(format!("コマンドパレット（{PALETTE_KEYS}）"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_palette(window, cx);
+                        })),
+                )
+                .into_any_element();
+        }
+        div()
+            .flex_none()
+            .px_2()
+            .child(
+                h_flex()
+                    .id("command-bar")
+                    .w(px(240.))
+                    .h(px(22.))
+                    .px_2()
+                    .gap_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background)
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .child(Icon::new(IconName::Search).xsmall())
+                    .child(div().flex_1().child("コマンドを検索"))
+                    .child(PALETTE_KEYS)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_palette(window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
 }
 
 /// ファイルマネージャで見せる操作の名前
