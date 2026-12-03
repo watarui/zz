@@ -98,6 +98,18 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("k"), ShowAi, context),
         ]);
     }
+    // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け。
+    // エディタにフォーカスがないとき（Vim の Normal など）にも届くよう、文脈なしにも割り当てる
+    {
+        use gpui_kit::base::input::{Copy, Cut, Paste};
+        for context in [None, Some("Input")] {
+            cx.bind_keys([
+                KeyBinding::new("ctrl-insert", Copy, context),
+                KeyBinding::new("shift-insert", Paste, context),
+                KeyBinding::new("shift-delete", Cut, context),
+            ]);
+        }
+    }
     // macOS の文字入力で使える Emacs 風のキー（部品が持つ Ctrl-A / Ctrl-E のほか）。
     // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない
     if cfg!(target_os = "macos") {

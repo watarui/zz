@@ -1053,6 +1053,20 @@ fn key_input(keystroke: &gpui_kit::Keystroke, at: Millis) -> Option<KeyInput> {
     } else {
         Modifier::None
     };
+    // PageDown / PageUp は Vim の Ctrl-f / Ctrl-b（1 画面）として扱う。
+    // Ctrl の一部を別のキーに割り当て直している環境では、Ctrl-f / Ctrl-b が届かないため
+    let page = match keystroke.key.as_str() {
+        "pagedown" => Some('f'),
+        "pageup" => Some('b'),
+        _ => None,
+    };
+    if let (Some(ch), false) = (page, modifiers.modified()) {
+        return Some(KeyInput {
+            key: Key::Char(ch),
+            modifier: Modifier::Control,
+            at,
+        });
+    }
     let key = match keystroke.key.as_str() {
         "escape" => Key::Escape,
         "enter" => Key::Enter,
@@ -1210,5 +1224,37 @@ impl DocumentView {
     /// 今のテキスト（差分ビューアで比べるときに写す）
     pub fn text(&self, cx: &gpui_kit::App) -> String {
         self.state.read(cx).text().to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::Keystroke;
+
+    fn input(keys: &'static str) -> Option<(Key, Modifier)> {
+        let keystroke = Keystroke::parse(keys).unwrap();
+        key_input(&keystroke, Millis(0)).map(|input| (input.key, input.modifier))
+    }
+
+    #[test]
+    fn 矢印はシフトを伝える() {
+        assert_eq!(input("left"), Some((Key::Left, Modifier::None)));
+        assert_eq!(input("shift-left"), Some((Key::Left, Modifier::Shift)));
+        assert_eq!(input("shift-enter"), Some((Key::Enter, Modifier::None)));
+    }
+
+    #[test]
+    fn ページ送りのキーは1画面のスクロールにする() {
+        assert_eq!(input("pagedown"), Some((Key::Char('f'), Modifier::Control)));
+        assert_eq!(input("pageup"), Some((Key::Char('b'), Modifier::Control)));
+    }
+
+    #[test]
+    fn コピーやペーストに割り当てたキーは渡さない() {
+        assert_eq!(input("ctrl-insert"), None);
+        assert_eq!(input("shift-insert"), None);
+        assert_eq!(input("shift-delete"), None);
+        assert_eq!(input("alt-x"), None);
     }
 }
