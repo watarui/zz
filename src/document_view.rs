@@ -33,12 +33,14 @@ use gpui_kit::{
     Styled, Subscription, Task, Window, div, relative,
 };
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, DocumentCommand, DocumentEvent, DocumentNotice, Verdict,
+    Access, Changes, CloseCheck, Document, DocumentCommand, DocumentEvent, DocumentNotice,
+    Location, Snapshot, Verdict,
 };
 use zz_core::app::find::{FindBar, FindEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::cursor_context::CursorContext;
+use zz_core::text::TextSource as _;
 use zz_core::vim::{
     Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
     Vim,
@@ -67,6 +69,8 @@ struct Message {
 pub enum ViewEvent {
     /// `:q` などでタブを閉じたい
     CloseRequested,
+    /// 保存しておく中身が変わった（スクラッチパッド・セッションを書き出してほしい）
+    PersistRequested,
 }
 
 pub struct DocumentView {
@@ -113,6 +117,46 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         Self::new(config, Document::scratch(), text, window, cx)
+    }
+
+    /// 保存しておいた付帯情報とテキストから戻す
+    pub fn restored(
+        config: AppConfig,
+        document: Document,
+        text: String,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(config, document, text, window, cx);
+        let cursor = floor_boundary(this.state.read(cx).text(), cursor);
+        this.select(cursor..cursor, cx);
+        this.expected_selection = cursor..cursor;
+        this.reported_cursor = cursor;
+        this.send(Event::SelectionChanged, window, cx);
+        this
+    }
+
+    /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
+    /// テキストはスクラッチパッドと保存していないファイルだけ
+    pub fn saved_parts(&self, cx: &gpui_kit::App) -> (Snapshot, Option<String>, usize) {
+        let snapshot = self.document.snapshot();
+        let state = self.state.read(cx);
+        let keep_text =
+            snapshot.location == Location::Scratch || snapshot.changes == Changes::Unsaved;
+        let text = keep_text.then(|| state.text().to_string());
+        (snapshot, text, state.cursor())
+    }
+
+    /// 開いているファイル（スクラッチパッドなら `None`）
+    pub fn path(&self) -> Option<&std::path::Path> {
+        self.document.path()
+    }
+
+    /// ステータスバーに知らせを出す（設定ファイルの問題など）
+    pub fn show_message(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
+        self.notify_message(text, error);
+        cx.notify();
     }
 
     /// 読み込んだファイル
@@ -343,7 +387,8 @@ impl DocumentView {
                 DocumentCommand::Replace { range, text } => self.replace(range, &text, window, cx),
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
                 // ハイライトは部品がやり直す。自動保存はまだない
-                DocumentCommand::Highlight | DocumentCommand::Persist => {}
+                DocumentCommand::Highlight => {}
+                DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
                 DocumentCommand::DescribeCursor => self.describe_cursor(cx),
                 DocumentCommand::Notify(notice) => {
                     self.notify_message(notice.to_string(), notice == DocumentNotice::EditBlocked);
@@ -637,6 +682,20 @@ fn key_input(keystroke: &gpui_kit::Keystroke, at: Millis) -> Option<KeyInput> {
         }
     };
     Some(KeyInput { key, modifier, at })
+}
+
+/// `offset` 以下で一番近い文字の境界（テキストの外なら末尾）
+fn floor_boundary(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
+    let source = RopeText(text);
+    let offset = offset.min(source.len());
+    let line = source.line_of(offset);
+    let start = source.line_start(line);
+    let content = source.line(line);
+    let mut column = (offset - start).min(content.len());
+    while !content.is_char_boundary(column) {
+        column -= 1;
+    }
+    start + column
 }
 
 fn next_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {

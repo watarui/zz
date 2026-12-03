@@ -1,0 +1,31 @@
+//! 設定ファイル・保存先の場所。
+
+use std::path::PathBuf;
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// 環境変数のパス（空なら使わない）
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// `~/.config/zz/config.toml`（`XDG_CONFIG_HOME` があればそちら）
+pub fn config_file() -> Option<PathBuf> {
+    let base = env_path("XDG_CONFIG_HOME").or_else(|| home().map(|home| home.join(".config")))?;
+    Some(base.join("zz").join("config.toml"))
+}
+
+/// スクラッチパッドやタブの並びを保存するフォルダ。
+/// macOS は `~/Library/Application Support/zz`、Linux は `$XDG_DATA_HOME/zz`（なければ `~/.local/share/zz`）
+pub fn data_dir() -> Option<PathBuf> {
+    let base = if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library").join("Application Support"))
+    } else {
+        env_path("XDG_DATA_HOME").or_else(|| home().map(|home| home.join(".local").join("share")))
+    };
+    Some(base?.join("zz"))
+}

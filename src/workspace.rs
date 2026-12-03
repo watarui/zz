@@ -2,9 +2,13 @@
 //!
 //! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsCommand`]）を解釈して、
 //! タブごとの画面（[`DocumentView`]）を出し入れする。
+//!
+//! タブの並びとスクラッチパッドは、変わってから少し待って `session.json` に書き出す（[`crate::session`]）。
+//! 終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -14,15 +18,19 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AppContext, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, PromptLevel,
-    Render, Styled, Subscription, Window, div,
+    App, AppContext, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    PromptLevel, Render, Styled, Subscription, Task, Window, div,
 };
-use zz_core::app::document::{CloseCheck, Loss};
+use zz_core::app::document::{CloseCheck, Document, Location, Loss};
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 
 use crate::document_view::{DocumentView, ViewEvent};
+use crate::session::{self, SavedTab, Session};
+
+/// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
+const PERSIST_DELAY: Duration = Duration::from_millis(500);
 
 gpui_kit::actions!(
     zz,
@@ -52,42 +60,89 @@ pub struct Workspace {
     subscriptions: HashMap<DocumentId, [Subscription; 2]>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
+    /// 書き出しを待っている処理
+    persisting: Option<Task<()>>,
+    _lifecycle: [Subscription; 2],
 }
 
 /// 開くもの
 pub enum Open {
     Scratch,
     File(PathBuf, DecodedDocument),
+    /// 保存しておいたタブ
+    Restored {
+        document: Document,
+        text: String,
+        cursor: usize,
+    },
 }
 
 impl Workspace {
-    /// `first` を開いたウインドウ
+    /// 保存しておいたセッションがあれば戻し、なければ空のスクラッチパッドで始める。
+    /// `problems` は選んでいるタブのステータスバーに出す
     pub fn new(
         config: AppConfig,
-        first: Open,
+        saved: Option<Session>,
+        problems: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let id = DocumentId::new(1);
+        let (tabs, opens) = restore(saved);
+        let lifecycle = [
+            // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
+            cx.on_release(|this, cx| this.persist_now(cx)),
+            cx.on_app_quit(|this, cx| {
+                this.persist_now(cx);
+                async {}
+            }),
+        ];
+        let last_id = tabs
+            .tabs()
+            .iter()
+            .map(|tab| tab.id.get())
+            .max()
+            .unwrap_or(0);
         let mut this = Self {
             config,
-            tabs: Tabs::new(id),
+            tabs,
             views: HashMap::new(),
             subscriptions: HashMap::new(),
-            last_id: 1,
+            last_id,
+            persisting: None,
+            _lifecycle: lifecycle,
         };
-        this.insert_view(id, first, window, cx);
+        for (id, open) in opens {
+            this.insert_view(id, open, window, cx);
+        }
+        if !problems.is_empty()
+            && let Some(view) = this.active().cloned()
+        {
+            let text = problems.join(" / ");
+            view.update(cx, |view, cx| view.show_message(text, true, cx));
+        }
         this.activate(window, cx);
         this
     }
 
-    /// 新しいタブで開く
+    /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        if let Open::File(path, _) = &open
+            && let Some(id) = self.find_file(path, cx)
+        {
+            self.send(TabsEvent::Select(id), window, cx);
+            return;
+        }
         self.last_id += 1;
         let id = DocumentId::new(self.last_id);
         self.insert_view(id, open, window, cx);
-        let commands = self.tabs.handle(TabsEvent::Open(id));
-        self.apply(commands, window, cx);
+        self.send(TabsEvent::Open(id), window, cx);
+    }
+
+    fn find_file(&self, path: &Path, cx: &App) -> Option<DocumentId> {
+        self.views
+            .iter()
+            .find(|(_, view)| view.read(cx).path() == Some(path))
+            .map(|(id, _)| *id)
     }
 
     fn insert_view(
@@ -101,6 +156,11 @@ impl Workspace {
         let view = cx.new(|cx| match open {
             Open::Scratch => DocumentView::scratch(config, String::new(), window, cx),
             Open::File(path, loaded) => DocumentView::file(config, path, loaded, window, cx),
+            Open::Restored {
+                document,
+                text,
+                cursor,
+            } => DocumentView::restored(config, document, text, cursor, window, cx),
         });
         let subscriptions = [
             // タイトルや未保存の印を描き直す
@@ -110,6 +170,7 @@ impl Workspace {
                 window,
                 move |this, _, event: &ViewEvent, window, cx| match event {
                     ViewEvent::CloseRequested => this.request_close(id, window, cx),
+                    ViewEvent::PersistRequested => this.schedule_persist(cx),
                 },
             ),
         ];
@@ -120,6 +181,7 @@ impl Workspace {
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.tabs.handle(event);
         self.apply(commands, window, cx);
+        self.schedule_persist(cx);
     }
 
     /// タブの並びの依頼を当てる
@@ -131,11 +193,62 @@ impl Workspace {
                     self.views.remove(&id);
                     self.subscriptions.remove(&id);
                 }
-                TabsCommand::CloseWindow => window.remove_window(),
+                TabsCommand::CloseWindow => {
+                    // 最後のタブを閉じた。空のセッションを書いてから閉じる
+                    self.persist_now(cx);
+                    window.remove_window();
+                }
                 TabsCommand::PinnedNotClosed => {}
             }
         }
         cx.notify();
+    }
+
+    /// 今の中身（開いているタブだけ）
+    fn session(&self, cx: &App) -> Session {
+        let tabs = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|tab| {
+                let (snapshot, text, cursor) = self.views.get(&tab.id)?.read(cx).saved_parts(cx);
+                Some(SavedTab {
+                    tab: *tab,
+                    snapshot,
+                    text,
+                    cursor,
+                })
+            })
+            .collect();
+        Session {
+            tabs,
+            selected: Some(self.tabs.selected()),
+        }
+    }
+
+    /// 少し待ってから書き出す（待っている間に変わっても、まとめて 1 回）
+    fn schedule_persist(&mut self, cx: &mut Context<Self>) {
+        if self.persisting.is_some() {
+            return;
+        }
+        self.persisting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PERSIST_DELAY).await;
+            let Ok(session) = this.update(cx, |this, cx| {
+                this.persisting = None;
+                this.session(cx)
+            }) else {
+                return;
+            };
+            cx.background_executor()
+                .spawn(async move { write(&session) })
+                .await;
+        }));
+    }
+
+    /// すぐに書き出す（終了するとき）
+    fn persist_now(&mut self, cx: &App) {
+        self.persisting = None;
+        write(&self.session(cx));
     }
 
     fn active(&self) -> Option<&Entity<DocumentView>> {
@@ -291,5 +404,97 @@ impl Render for Workspace {
 impl Workspace {
     fn select_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.send(TabsEvent::SelectIndex(index), window, cx);
+    }
+}
+
+fn write(session: &Session) {
+    if let Err(error) = session::save(session) {
+        eprintln!("セッションを保存できません: {error}");
+    }
+}
+
+/// 保存しておいたセッションからタブを戻す。保存済みのファイルは開き直し、読めなくなったものは飛ばす。
+/// 1 つも戻せなければ空のスクラッチパッド
+fn restore(saved: Option<Session>) -> (Tabs, Vec<(DocumentId, Open)>) {
+    let (saved_tabs, selected) = saved.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
+    let mut kept = Vec::new();
+    let mut opens: Vec<(DocumentId, Open)> = Vec::new();
+    for saved in saved_tabs {
+        // 同じ ID は最初のものだけ
+        if opens.iter().any(|(id, _)| *id == saved.tab.id) {
+            continue;
+        }
+        let text = match (saved.text, &saved.snapshot.location) {
+            (Some(text), _) => text,
+            (None, Location::File(path)) => match crate::file::load(path) {
+                Ok((_, loaded)) => loaded.text,
+                Err(error) => {
+                    eprintln!("{} を開き直せません: {error}", path.display());
+                    continue;
+                }
+            },
+            (None, Location::Scratch) => String::new(),
+        };
+        kept.push(saved.tab);
+        opens.push((
+            saved.tab.id,
+            Open::Restored {
+                document: Document::restore(saved.snapshot),
+                text,
+                cursor: saved.cursor,
+            },
+        ));
+    }
+    if let Some(tabs) = Tabs::restore(&kept, selected) {
+        return (tabs, opens);
+    }
+    let first = DocumentId::new(1);
+    (Tabs::new(first), vec![(first, Open::Scratch)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zz_core::app::tabs;
+
+    #[test]
+    fn セッションがなければスクラッチパッド1つ() {
+        let (tabs, opens) = restore(None);
+        assert_eq!(tabs.tabs().len(), 1);
+        assert!(matches!(opens.as_slice(), [(_, Open::Scratch)]));
+    }
+
+    #[test]
+    fn 読めなくなったファイルのタブは飛ばす() {
+        let mut gone = Document::scratch().snapshot();
+        gone.location = Location::File(PathBuf::from("/nonexistent/zz/gone.txt"));
+        let tab = |n| tabs::Tab {
+            id: DocumentId::new(n),
+            pin: Pin::Unpinned,
+        };
+        let session = Session {
+            tabs: vec![
+                SavedTab {
+                    tab: tab(1),
+                    snapshot: gone,
+                    text: None,
+                    cursor: 0,
+                },
+                SavedTab {
+                    tab: tab(2),
+                    snapshot: Document::scratch().snapshot(),
+                    text: Some("memo".to_string()),
+                    cursor: 2,
+                },
+            ],
+            selected: Some(DocumentId::new(1)),
+        };
+        let (tabs, opens) = restore(Some(session));
+        assert_eq!(tabs.tabs(), [tab(2)]);
+        assert_eq!(tabs.selected(), DocumentId::new(2));
+        assert!(matches!(
+            opens.as_slice(),
+            [(_, Open::Restored { text, cursor: 2, .. })] if text == "memo"
+        ));
     }
 }

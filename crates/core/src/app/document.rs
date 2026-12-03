@@ -164,6 +164,22 @@ pub struct ViewOptions {
     pub invisibles: Override,
 }
 
+/// 次に起動したときのために保存しておく付帯情報（テキストとカーソルの位置は Shell が別に持つ）。
+///
+/// 書き出す形式（JSON など）は Shell が決める。ここではどの値を残すかだけを決める。
+/// 版・カーソル位置の説明は作り直せるので残さない。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub location: Location,
+    pub encoding: TextEncoding,
+    pub line_ending: LineEnding,
+    pub language: SyntaxLanguage,
+    pub changes: Changes,
+    pub access: Access,
+    pub options: ViewOptions,
+    pub csv_header_line: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     location: Location,
@@ -202,6 +218,37 @@ impl Document {
             cursor: 0,
             csv_header_line: 0,
             cursor_context: None,
+        }
+    }
+
+    /// 保存しておいた付帯情報から戻す
+    #[must_use]
+    pub fn restore(snapshot: Snapshot) -> Self {
+        Self {
+            location: snapshot.location,
+            encoding: snapshot.encoding,
+            line_ending: snapshot.line_ending,
+            language: snapshot.language,
+            changes: snapshot.changes,
+            access: snapshot.access,
+            options: snapshot.options,
+            csv_header_line: snapshot.csv_header_line,
+            ..Self::scratch()
+        }
+    }
+
+    /// 保存しておく付帯情報
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            location: self.location.clone(),
+            encoding: self.encoding,
+            line_ending: self.line_ending,
+            language: self.language,
+            changes: self.changes,
+            access: self.access,
+            options: self.options,
+            csv_header_line: self.csv_header_line,
         }
     }
 
@@ -751,6 +798,28 @@ mod tests {
             document.judge_vim(&[Command::MoveCursor(1)], normal, normal),
             Verdict::Allow
         );
+    }
+
+    #[test]
+    fn 保存した付帯情報から戻す() {
+        let mut document = Document::from_file(
+            PathBuf::from("/tmp/a.csv"),
+            &loaded("a", TextEncoding::ShiftJis, LineEnding::Crlf),
+        );
+        document.handle(DocumentEvent::TextChanged, &config());
+        document.handle(DocumentEvent::ToggleReadOnly, &config());
+        document.handle(
+            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Off),
+            &config(),
+        );
+        document.handle(DocumentEvent::SetCsvHeaderLine(2), &config());
+        let restored = Document::restore(document.snapshot());
+        assert_eq!(restored.snapshot(), document.snapshot());
+        assert_eq!(restored.changes(), Changes::Unsaved);
+        assert_eq!(restored.access(), Access::ReadOnly);
+        assert!(!restored.wraps(&config()));
+        assert_eq!(restored.csv_header_line(), 2);
+        assert_eq!(restored.language(), SyntaxLanguage::Csv);
     }
 
     #[test]

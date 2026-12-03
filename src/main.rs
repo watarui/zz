@@ -3,13 +3,18 @@
 //! - [`workspace`] — ウインドウ（タイトルバーのタブ）
 //! - [`document_view`] — タブ 1 つ分の画面（エディタ・Vim・ステータスバー）
 //! - [`file`] — ファイルの読み書き
+//! - [`session`] — タブの並びとスクラッチパッドの保存・復元
+//! - [`config_file`] — 設定ファイルを読む
 //!
-//! `cargo run -- <ファイル>...` でファイルをタブで開く。引数がなければ空のスクラッチパッド。
+//! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 
+mod config_file;
 mod csv_highlight;
 mod document_view;
 mod file;
+mod paths;
 mod rope_text;
+mod session;
 mod workspace;
 
 use std::path::Path;
@@ -17,7 +22,6 @@ use std::path::Path;
 use gpui_kit::assets::Assets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
-use zz_core::config::AppConfig;
 
 use document_view::{
     FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace, UseSelectionForFind,
@@ -97,16 +101,23 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             bind_keys(cx);
-            let config = AppConfig::default();
+            // ウインドウをすべて閉じたら終わる（macOS でも残らない）
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let loaded = config_file::load();
+            let saved = session::load();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
                 ..TitleBar::window_options()
             };
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| {
-                    let mut opens = opens.into_iter();
-                    let first = opens.next().unwrap_or(Open::Scratch);
-                    let mut workspace = Workspace::new(config, first, window, cx);
+                    let mut workspace =
+                        Workspace::new(loaded.config, saved, &loaded.problems, window, cx);
                     for open in opens {
                         workspace.open(open, window, cx);
                     }
