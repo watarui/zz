@@ -1,0 +1,459 @@
+//! AI に頼むバーの状態機械（sans-IO）。
+//!
+//! 指示を書いて Enter → 選択範囲（なければファイル全体）と指示から指示文を作り、
+//! [`AiCommand::Run`] で Shell に外部コマンドの実行を頼む → 結果を [`AiEvent::Finished`] で受け取る。
+//! 書き換えなら差分を見せてから「適用」、質問なら答えを見せる。
+//!
+//! 段階ごとに持つもの（頼んだ範囲・元の文字列・書き換えた結果・答え）が違うので、
+//! 段階を sum type（[`Stage`]）にして、ありえない組み合わせ（答えと書き換えの両方がある など）を作れないようにした。
+//! 結果には頼んだときの番号（[`Ticket`]）を付け、取り消した後に古い結果が届いても使わない。
+
+use std::ops::Range;
+
+use crate::transform::ai_prompt::{self, Request, Response, Scope};
+use crate::transform::edit::{Edit, TextChanged, ai_result_edit};
+
+/// 頼んだ回の番号
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket(u64);
+
+/// AI に渡した範囲と、そのときの中身（適用する前に変わっていないかを確かめる）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    range: Range<usize>,
+    original: String,
+}
+
+impl Target {
+    #[must_use]
+    pub fn original(&self) -> &str {
+        &self.original
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stage {
+    /// バーを出していない
+    Hidden,
+    /// 指示を書いている
+    Editing,
+    /// AI の返事を待っている
+    Running { target: Target, ticket: Ticket },
+    /// 書き換えの結果を見せて、適用するかを待っている
+    Reviewing { target: Target, replacement: String },
+    /// 質問の答えを見せている
+    Answered(String),
+}
+
+/// 外から起きたこと
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiEvent<'a> {
+    Show,
+    /// Escape など。待っていれば取り消す
+    Hide,
+    InstructionChanged(&'a str),
+    /// 指示を確定した
+    Submit {
+        /// 今のテキスト全体
+        text: &'a str,
+        selection: Range<usize>,
+        file_name: Option<&'a str>,
+        /// 形式の表示名（プレーンテキストなら `None`）
+        format: Option<&'a str>,
+    },
+    /// 外部コマンドが終わった。失敗なら利用者に見せる文
+    Finished {
+        ticket: Ticket,
+        output: Result<&'a str, &'a str>,
+    },
+    /// 書き換えを適用する
+    Apply {
+        text: &'a str,
+    },
+    /// 書き換えを捨てて、指示を書き直す
+    Discard,
+}
+
+/// Shell にしてほしいこと（effects as data）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiCommand {
+    FocusInstruction,
+    FocusEditor,
+    /// 外部コマンドに `prompt` を標準入力で渡して実行する
+    Run {
+        prompt: String,
+        ticket: Ticket,
+    },
+    /// 実行中のものを止める
+    Cancel,
+    /// テキストを書き換える
+    Apply(Edit),
+    Notify(AiNotice),
+    Beep,
+}
+
+/// 利用者に知らせること
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiNotice {
+    Failed(String),
+    /// 書き換えた結果が元と同じだった
+    NoChange,
+    TextChanged,
+}
+
+impl AiNotice {
+    #[must_use]
+    pub fn is_error(&self) -> bool {
+        !matches!(self, Self::NoChange)
+    }
+}
+
+impl std::fmt::Display for AiNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(message) => write!(f, "AI: {message}"),
+            Self::NoChange => f.write_str("AI: 変更はありませんでした"),
+            Self::TextChanged => write!(f, "AI: {TextChanged}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AiBar {
+    stage: Stage,
+    instruction: String,
+    last_ticket: u64,
+}
+
+impl Default for AiBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AiBar {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            stage: Stage::Hidden,
+            instruction: String::new(),
+            last_ticket: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    #[must_use]
+    pub fn instruction(&self) -> &str {
+        &self.instruction
+    }
+
+    pub fn handle(&mut self, event: AiEvent<'_>) -> Vec<AiCommand> {
+        match event {
+            AiEvent::Show => {
+                if self.stage == Stage::Hidden {
+                    self.stage = Stage::Editing;
+                }
+                vec![AiCommand::FocusInstruction]
+            }
+            AiEvent::Hide => self.hide(),
+            AiEvent::InstructionChanged(text) => {
+                text.clone_into(&mut self.instruction);
+                Vec::new()
+            }
+            AiEvent::Submit {
+                text,
+                selection,
+                file_name,
+                format,
+            } => self.submit(text, selection, file_name, format),
+            AiEvent::Finished { ticket, output } => self.finish(ticket, output),
+            AiEvent::Apply { text } => self.apply(text),
+            AiEvent::Discard => {
+                if matches!(self.stage, Stage::Reviewing { .. }) {
+                    self.stage = Stage::Editing;
+                }
+                vec![AiCommand::FocusInstruction]
+            }
+        }
+    }
+
+    fn hide(&mut self) -> Vec<AiCommand> {
+        let running = matches!(self.stage, Stage::Running { .. });
+        self.stage = Stage::Hidden;
+        let cancel = running.then_some(AiCommand::Cancel);
+        cancel.into_iter().chain([AiCommand::FocusEditor]).collect()
+    }
+
+    fn submit(
+        &mut self,
+        text: &str,
+        selection: Range<usize>,
+        file_name: Option<&str>,
+        format: Option<&str>,
+    ) -> Vec<AiCommand> {
+        let ready = matches!(
+            self.stage,
+            Stage::Editing | Stage::Answered(_) | Stage::Reviewing { .. }
+        );
+        if !ready || self.instruction.trim().is_empty() {
+            return vec![AiCommand::Beep];
+        }
+        let (range, scope) = match text.get(selection.clone()) {
+            Some(selected) if !selected.is_empty() => (selection, Scope::Selection),
+            _ => (0..text.len(), Scope::WholeDocument),
+        };
+        let original = text.get(range.clone()).unwrap_or_default().to_string();
+        let prompt = ai_prompt::build(&Request {
+            instruction: &self.instruction,
+            input: &original,
+            file_name,
+            format,
+            scope,
+        });
+        self.last_ticket += 1;
+        let ticket = Ticket(self.last_ticket);
+        self.stage = Stage::Running {
+            target: Target { range, original },
+            ticket,
+        };
+        vec![AiCommand::Run { prompt, ticket }]
+    }
+
+    fn finish(&mut self, ticket: Ticket, output: Result<&str, &str>) -> Vec<AiCommand> {
+        let Stage::Running {
+            target,
+            ticket: expected,
+        } = &self.stage
+        else {
+            return Vec::new();
+        };
+        if ticket != *expected {
+            return Vec::new();
+        }
+        let target = target.clone();
+        let output = match output {
+            Ok(output) => output,
+            Err(message) => {
+                self.stage = Stage::Editing;
+                return vec![
+                    AiCommand::Notify(AiNotice::Failed(message.to_string())),
+                    AiCommand::FocusInstruction,
+                ];
+            }
+        };
+        match ai_prompt::parse(output, &target.original) {
+            Response::Answer(answer) => {
+                self.stage = Stage::Answered(answer);
+                vec![AiCommand::FocusInstruction]
+            }
+            Response::Edit(replacement) if replacement == target.original => {
+                self.stage = Stage::Editing;
+                vec![
+                    AiCommand::Notify(AiNotice::NoChange),
+                    AiCommand::FocusInstruction,
+                ]
+            }
+            Response::Edit(replacement) => {
+                self.stage = Stage::Reviewing {
+                    target,
+                    replacement,
+                };
+                vec![AiCommand::FocusInstruction]
+            }
+        }
+    }
+
+    fn apply(&mut self, text: &str) -> Vec<AiCommand> {
+        let Stage::Reviewing {
+            target,
+            replacement,
+        } = &self.stage
+        else {
+            return vec![AiCommand::Beep];
+        };
+        let edit = ai_result_edit(
+            text,
+            target.range.clone(),
+            &target.original,
+            replacement.clone(),
+        );
+        if let Ok(edit) = edit {
+            self.stage = Stage::Hidden;
+            vec![AiCommand::Apply(edit), AiCommand::FocusEditor]
+        } else {
+            self.stage = Stage::Editing;
+            vec![AiCommand::Notify(AiNotice::TextChanged)]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transform::edit::{Replacement, SelectionAfter};
+
+    fn submit(text: &str, selection: Range<usize>) -> AiEvent<'_> {
+        AiEvent::Submit {
+            text,
+            selection,
+            file_name: Some("a.txt"),
+            format: None,
+        }
+    }
+
+    /// 指示を書いて確定するところまで。返った Ticket と指示文
+    fn run(bar: &mut AiBar, text: &str, selection: Range<usize>) -> (Ticket, String) {
+        bar.handle(AiEvent::Show);
+        bar.handle(AiEvent::InstructionChanged("大文字にして"));
+        let commands = bar.handle(submit(text, selection));
+        assert_eq!(commands.len(), 1);
+        commands
+            .into_iter()
+            .find_map(|command| match command {
+                AiCommand::Run { prompt, ticket } => Some((ticket, prompt)),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn 選択範囲を渡して書き換えを適用する() {
+        let mut bar = AiBar::new();
+        let text = "abc def\n";
+        let (ticket, prompt) = run(&mut bar, text, 4..7);
+        assert!(prompt.contains("（選択範囲）"));
+        assert!(prompt.contains("<input>\ndef\n</input>"));
+        bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok("<edit>\nDEF\n</edit>"),
+        });
+        assert!(
+            matches!(bar.stage(), Stage::Reviewing { replacement, .. } if replacement == "DEF")
+        );
+        let commands = bar.handle(AiEvent::Apply { text });
+        assert_eq!(
+            commands,
+            [
+                AiCommand::Apply(Edit {
+                    replacements: vec![Replacement {
+                        range: 4..7,
+                        text: "DEF".to_string()
+                    }],
+                    selection: SelectionAfter::Cursor(4),
+                }),
+                AiCommand::FocusEditor,
+            ]
+        );
+        assert_eq!(bar.stage(), &Stage::Hidden);
+    }
+
+    #[test]
+    fn 選択がなければファイル全体() {
+        let mut bar = AiBar::new();
+        let (_, prompt) = run(&mut bar, "x\n", 1..1);
+        assert!(prompt.contains("（ファイル全体）"));
+    }
+
+    #[test]
+    fn 指示が空なら頼まない() {
+        let mut bar = AiBar::new();
+        bar.handle(AiEvent::Show);
+        bar.handle(AiEvent::InstructionChanged("  "));
+        assert_eq!(bar.handle(submit("x", 0..0)), [AiCommand::Beep]);
+        assert_eq!(bar.stage(), &Stage::Editing);
+    }
+
+    #[test]
+    fn 質問なら答えを見せる() {
+        let mut bar = AiBar::new();
+        let (ticket, _) = run(&mut bar, "x", 0..0);
+        bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok("<answer>1 行です</answer>"),
+        });
+        assert_eq!(bar.stage(), &Stage::Answered("1 行です".to_string()));
+    }
+
+    #[test]
+    fn 待っている間に閉じたら取り消して古い結果は使わない() {
+        let mut bar = AiBar::new();
+        let (ticket, _) = run(&mut bar, "x", 0..0);
+        assert_eq!(
+            bar.handle(AiEvent::Hide),
+            [AiCommand::Cancel, AiCommand::FocusEditor]
+        );
+        let stale = |bar: &mut AiBar| {
+            bar.handle(AiEvent::Finished {
+                ticket,
+                output: Ok("<edit>y</edit>"),
+            })
+        };
+        assert_eq!(stale(&mut bar), []);
+        assert_eq!(bar.stage(), &Stage::Hidden);
+
+        // 頼み直した後に、前の回の結果が届いても使わない
+        let (second, _) = run(&mut bar, "x", 0..0);
+        assert_ne!(ticket, second);
+        assert_eq!(stale(&mut bar), []);
+        assert!(matches!(bar.stage(), Stage::Running { .. }));
+    }
+
+    #[test]
+    fn 失敗したら知らせて書き直せる() {
+        let mut bar = AiBar::new();
+        let (ticket, _) = run(&mut bar, "x", 0..0);
+        let commands = bar.handle(AiEvent::Finished {
+            ticket,
+            output: Err("command not found"),
+        });
+        assert_eq!(
+            commands[0],
+            AiCommand::Notify(AiNotice::Failed("command not found".to_string()))
+        );
+        assert_eq!(bar.stage(), &Stage::Editing);
+        assert_eq!(bar.instruction(), "大文字にして");
+    }
+
+    #[test]
+    fn 同じ結果なら変更なし() {
+        let mut bar = AiBar::new();
+        let (ticket, _) = run(&mut bar, "x", 0..0);
+        let commands = bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok("<edit>x</edit>"),
+        });
+        assert_eq!(commands[0], AiCommand::Notify(AiNotice::NoChange));
+        assert_eq!(bar.stage(), &Stage::Editing);
+    }
+
+    #[test]
+    fn 頼んだ後にテキストが変わっていたら適用しない() {
+        let mut bar = AiBar::new();
+        let (ticket, _) = run(&mut bar, "abc", 0..3);
+        bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok("<edit>ABC</edit>"),
+        });
+        assert_eq!(
+            bar.handle(AiEvent::Apply { text: "abd" }),
+            [AiCommand::Notify(AiNotice::TextChanged)]
+        );
+        assert_eq!(bar.stage(), &Stage::Editing);
+    }
+
+    #[test]
+    fn 書き換えを捨てて書き直す() {
+        let mut bar = AiBar::new();
+        let (ticket, _) = run(&mut bar, "abc", 0..3);
+        bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok("<edit>ABC</edit>"),
+        });
+        bar.handle(AiEvent::Discard);
+        assert_eq!(bar.stage(), &Stage::Editing);
+    }
+}
