@@ -181,7 +181,7 @@ fn main() {
         bind_keys(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す
         cx.on_action(|_: &Quit, cx| cx.quit());
-        menus::set(cx);
+        // メニューは Workspace が作る（最近使ったファイルを載せるため）
         // ウインドウをすべて閉じたら終わる（macOS でも残らない）
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

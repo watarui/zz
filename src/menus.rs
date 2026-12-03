@@ -4,6 +4,8 @@
 //! Linux のデスクトップにはアプリのメニューバーがないので、同じ操作はコマンドパレットから呼ぶ。
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use std::path::PathBuf;
+
 use gpui_kit::{App, Menu, MenuItem, OsAction};
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
@@ -13,11 +15,21 @@ use crate::document_view::{
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
-    CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Quit,
-    RevealInFileManager, Save, SaveAs, TogglePalette, TogglePin, ToggleVim,
+    CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent, OpenSettings, PreviousTab,
+    Quit, RevealInFileManager, Save, SaveAs, TogglePalette, TogglePin, ToggleVim,
 };
 
-pub fn set(cx: &mut App) {
+/// `recent` は最近使ったファイル（新しい順）。変わるたびに呼んでメニューを作り直す
+pub fn set(cx: &mut App, recent: &[PathBuf]) {
+    let recent_items: Vec<MenuItem> = recent
+        .iter()
+        .map(|path| {
+            MenuItem::action(
+                crate::paths::abbreviate_home(path),
+                OpenRecent { path: path.clone() },
+            )
+        })
+        .collect();
     cx.set_menus([
         Menu::new("zz").items([
             MenuItem::action("設定…", OpenSettings),
@@ -27,6 +39,7 @@ pub fn set(cx: &mut App) {
         Menu::new("ファイル").items([
             MenuItem::action("新しいタブ", NewTab),
             MenuItem::action("開く…", OpenFile),
+            MenuItem::submenu(Menu::new("最近使ったファイル").items(recent_items)),
             MenuItem::separator(),
             MenuItem::action("保存", Save),
             MenuItem::action("名前を付けて保存…", SaveAs),

@@ -92,6 +92,13 @@ gpui_kit::actions!(
     ]
 );
 
+/// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = zz, no_json)]
+pub struct OpenRecent {
+    pub path: PathBuf,
+}
+
 pub struct Workspace {
     config: AppConfig,
     tabs: Tabs,
@@ -184,6 +191,7 @@ impl Workspace {
             _lifecycle: lifecycle,
             _watching_config: watch_config(window, cx),
         };
+        crate::menus::set(cx, this.recent.paths());
         for (id, open) in opens {
             this.insert_view(id, open, window, cx);
         }
@@ -200,7 +208,7 @@ impl Workspace {
     /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
         if let Open::File(path, _) = &open {
-            self.remember(path);
+            self.remember(path, cx);
         }
         if let Open::File(path, _) = &open
             && let Some(id) = self.find_file(path, cx)
@@ -215,12 +223,15 @@ impl Workspace {
     }
 
     /// 最近使ったファイルに足して書き出す（書けなくても開くのは続ける）
-    fn remember(&mut self, path: &Path) {
-        if self.recent.touch(path)
-            && let Err(error) = crate::recent_file::save(&self.recent)
-        {
+    fn remember(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if !self.recent.touch(path) {
+            return;
+        }
+        if let Err(error) = crate::recent_file::save(&self.recent) {
             eprintln!("最近使ったファイルを保存できません: {error}");
         }
+        // メニューの「最近使ったファイル」を作り直す
+        crate::menus::set(cx, self.recent.paths());
     }
 
     fn find_file(&self, path: &Path, cx: &App) -> Option<DocumentId> {
@@ -408,6 +419,19 @@ impl Workspace {
         .detach();
     }
 
+    /// タイトルバー（左にタブ、右端にコマンドパレットの入口）
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        TitleBar::new()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.render_tabs(cx)),
+            )
+            .children(self.render_command_entry(cx))
+    }
+
     fn new_tab_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         h_flex().h(px(33.)).px_1().child(
             Button::new("new-tab")
@@ -534,15 +558,7 @@ impl Render for Workspace {
         let active = self.active_pane().map(Pane::view);
         let palette = self.render_palette(cx);
         let command_bar = self.render_command_bar(cx);
-        let title_bar = TitleBar::new()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(self.render_tabs(cx)),
-            )
-            .children(self.render_command_entry(cx));
+        let title_bar = self.render_title_bar(cx);
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -593,6 +609,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CompareWithFile, window, cx| {
                 this.compare(Compare::File, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
+                this.open_path(&action.path, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
                 this.config.vim.enabled = !this.config.vim.enabled;
