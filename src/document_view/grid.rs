@@ -341,7 +341,13 @@ impl GridDelegate {
                     .px(px(CELL_PADDING))
                     .gap_1p5()
                     .child(div().flex_none().child(number))
-                    .child(div().truncate().text_color(colors.foreground).child(name)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.foreground)
+                            .child(name),
+                    ),
                 None => this.justify_center().child(number),
             })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
@@ -423,7 +429,8 @@ impl GridDelegate {
             .when(self.selects(pos), |this| this.bg(colors.selection))
             // 数は右に寄せる
             .when(measure::number(&value).is_some(), Styled::justify_end)
-            .child(div().truncate().child(shown(&value)))
+            // 幅が足りないときは、右に寄せた数も先頭から見せて末尾を省く（`min_w_0` がないと縮まず、左が切れる）
+            .child(div().min_w_0().truncate().child(shown(&value)))
             .when(pos == self.cursor, |this| {
                 this.child(
                     div()
