@@ -352,6 +352,11 @@ impl DocumentView {
 
     /// 作った直後: Vim と付帯情報に知らせ、表示の設定とアクセス権を合わせる
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 部品は自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
+        // `self.focus` に置くので、そこにフォーカスがあるときも選択（Visual・マウス）を描かせる
+        let focus = self.focus.clone();
+        self.state
+            .update(cx, |state, cx| state.set_selection_focus(Some(focus), cx));
         self.send(Event::Activated, window, cx);
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);

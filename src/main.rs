@@ -9,6 +9,7 @@
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 
 mod ai_process;
+mod assets;
 mod config_file;
 mod csv_highlight;
 mod diff_view;
@@ -26,7 +27,6 @@ mod workspace;
 
 use std::path::Path;
 
-use gpui_kit::assets::Assets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
 
@@ -122,7 +122,7 @@ fn main() {
 
     // Finder の「このアプリで開く」などで渡されたファイル。起動の途中でも届くので、ためておいてウインドウで開く
     let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();
-    let app = gpui_kit::application().with_assets(Assets);
+    let app = gpui_kit::application().with_assets(assets::AppAssets);
     app.on_open_urls(move |urls| {
         let _ = sender.try_send(urls);
     });
