@@ -14,6 +14,7 @@
 //!
 //! コマンドライン（`/` `?` `:`）はステータスバーの入力欄で入力する。
 
+mod ai_bar;
 mod command_line;
 mod find_bar;
 mod transform;
@@ -36,6 +37,7 @@ use gpui_kit::{
     HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement,
     Render, Styled, Subscription, Task, Window, div, relative, rgb,
 };
+use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentCommand, DocumentEvent, DocumentNotice,
     Location, Snapshot, Verdict,
@@ -56,6 +58,7 @@ use crate::csv_highlight;
 use crate::file;
 use crate::rope_text::RopeText;
 
+pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
 pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
 use find_bar::FindInputs;
 pub use find_bar::{
@@ -122,6 +125,13 @@ pub struct DocumentView {
     /// 検索・置換バー
     find: FindBar,
     find_inputs: FindInputs,
+    /// AI に頼むバー
+    ai: AiBar,
+    ai_input: Entity<gpui_kit::component::input::TextareaState>,
+    /// 書き換えの結果を見せる差分ビューア（見ているときだけ）
+    ai_review: Option<Entity<crate::diff_view::DiffView>>,
+    /// 動かしている AI のコマンド（捨てると止まる）
+    ai_running: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -245,6 +255,7 @@ impl DocumentView {
 
         let (find_inputs, find_subscriptions) = FindInputs::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
+        let (ai_input, ai_subscription) = ai_bar::create(window, cx);
         let weak = cx.entity().downgrade();
         let subscriptions = vec![
             cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| {
@@ -281,7 +292,7 @@ impl DocumentView {
         let subscriptions = subscriptions
             .into_iter()
             .chain(find_subscriptions)
-            .chain([command_line_subscription])
+            .chain([command_line_subscription, ai_subscription])
             .collect();
         let settings = vim_settings(&config);
         let mut this = Self {
@@ -306,6 +317,10 @@ impl DocumentView {
             highlighted: language_kind,
             find: FindBar::new(),
             find_inputs,
+            ai: AiBar::new(),
+            ai_input,
+            ai_review: None,
+            ai_running: None,
             _subscriptions: subscriptions,
         };
         this.send(Event::Activated, window, cx);
@@ -865,6 +880,7 @@ impl Render for DocumentView {
             _ => theme.foreground,
         };
         let find_bar = self.render_find_bar(cx);
+        let ai_bar = self.render_ai_bar(cx);
         let command_line = self.render_command_line(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -894,6 +910,8 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
+            .on_action(cx.listener(Self::show_ai))
+            .children(ai_bar)
             .children(find_bar)
             .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
             .child(

@@ -1,0 +1,343 @@
+//! AI に頼むバー（エディタの上に出す）。
+//!
+//! 状態は `zz-core` の状態機械（[`AiBar`]）。ここは指示の入力欄・ボタンからの入力を [`AiEvent`] にして渡し、
+//! 返った依頼（[`AiCommand`]）を解釈する。外部コマンドは [`crate::ai_process`] で動かし、
+//! 動かしている処理（`Task`）を捨てると止まる。
+//!
+//! - Enter で頼む（Shift+Enter で改行）。書き換えの結果を見ているときは Cmd-Enter（Linux は Ctrl-Enter）で適用
+//! - 書き換えは差分ビューアで見せる。質問の答えはそのまま見せる
+//! - Escape で閉じる（待っていれば取り消す）
+
+use gpui_kit::component::{
+    ActiveTheme, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{InputEvent, Textarea, TextareaState},
+    v_flex,
+};
+use gpui_kit::{
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement as _, ParentElement, StatefulInteractiveElement as _, Styled, Subscription, Window,
+    div, px,
+};
+use zz_core::app::ai::{AiCommand, AiEvent, Stage};
+use zz_core::app::diff::{Diff, Side};
+use zz_core::app::document::{DocumentNotice, Verdict};
+use zz_core::syntax::SyntaxLanguage;
+use zz_core::vim::{Event, ModeKind};
+
+use super::DocumentView;
+use crate::diff_view::DiffView;
+
+gpui_kit::actions!(
+    zz,
+    [
+        /// AI に頼むバーを開く
+        ShowAi,
+        /// AI に頼むバーを閉じる（待っていれば取り消す）
+        HideAi,
+    ]
+);
+
+/// AI のバーのキーの文脈（`Escape` で閉じる）
+pub const CONTEXT: &str = "AiBar";
+
+/// 書き換えの差分を見せる高さ
+const REVIEW_HEIGHT: f32 = 320.;
+
+/// 答えを見せる高さの上限
+const ANSWER_HEIGHT: f32 = 240.;
+
+pub fn create(
+    window: &mut Window,
+    cx: &mut Context<DocumentView>,
+) -> (Entity<TextareaState>, Subscription) {
+    let input = cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .auto_grow(1, 6)
+            .submit_on_enter(true)
+            .placeholder("AI への指示（Enter で実行、Shift+Enter で改行）")
+    });
+    let subscription = cx.subscribe_in(
+        &input,
+        window,
+        |this, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                let text = input.read(cx).value();
+                this.send_ai(AiEvent::InstructionChanged(&text), window, cx);
+            }
+            InputEvent::PressEnter { secondary, .. } => {
+                let reviewing = matches!(this.ai.stage(), Stage::Reviewing { .. });
+                if *secondary && reviewing {
+                    this.apply_ai(window, cx);
+                } else {
+                    this.submit_ai(window, cx);
+                }
+            }
+            _ => {}
+        },
+    );
+    (input, subscription)
+}
+
+impl DocumentView {
+    /// AI のバーに起きたことを渡し、返った依頼を当てる
+    pub(super) fn send_ai(
+        &mut self,
+        event: AiEvent<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for command in self.ai.handle(event) {
+            match command {
+                AiCommand::FocusInstruction => {
+                    self.ai_input
+                        .update(cx, |input, cx| input.focus(window, cx));
+                }
+                AiCommand::FocusEditor => self.sync_focus(window, cx),
+                AiCommand::Run { prompt, ticket } => {
+                    let command = self.config.ai.command.as_str().to_string();
+                    self.ai_running = Some(cx.spawn_in(window, async move |this, cx| {
+                        let result = crate::ai_process::run(command, prompt).await;
+                        let output = match &result {
+                            Ok(output) => Ok(output.as_str()),
+                            Err(message) => Err(message.as_str()),
+                        };
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.ai_running = None;
+                            this.send_ai(AiEvent::Finished { ticket, output }, window, cx);
+                        });
+                    }));
+                }
+                AiCommand::Cancel => self.ai_running = None,
+                AiCommand::Apply(edit) => {
+                    let text = self.text(cx);
+                    if let Some(replacement) = edit.merged(&text) {
+                        self.replace(replacement.range, &replacement.text, window, cx);
+                    }
+                    if let zz_core::transform::edit::SelectionAfter::Cursor(offset) = edit.selection
+                    {
+                        self.select(offset..offset, cx);
+                    }
+                    if self.vim.mode() == ModeKind::Insert {
+                        self.expected_selection = self.state.read(cx).selected_range();
+                    } else {
+                        self.send(Event::Activated, window, cx);
+                    }
+                }
+                AiCommand::Notify(notice) => {
+                    self.notify_message(notice.to_string(), notice.is_error());
+                }
+                AiCommand::Beep => {}
+            }
+        }
+        self.sync_ai_review(cx);
+        cx.notify();
+    }
+
+    /// 書き換えの結果を見ているときだけ、差分ビューアを持つ
+    fn sync_ai_review(&mut self, cx: &mut Context<Self>) {
+        match self.ai.stage() {
+            Stage::Reviewing {
+                target,
+                replacement,
+            } => {
+                if self.ai_review.is_none() {
+                    let diff = Diff::new(
+                        Side {
+                            title: "今".to_string(),
+                            text: target.original().to_string(),
+                        },
+                        Side {
+                            title: "AI".to_string(),
+                            text: replacement.clone(),
+                        },
+                    );
+                    self.ai_review = Some(cx.new(|cx| DiffView::new(diff, cx)));
+                }
+            }
+            _ => self.ai_review = None,
+        }
+    }
+
+    fn submit_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, selection) = {
+            let state = self.state.read(cx);
+            (state.text().to_string(), state.selected_range())
+        };
+        let file_name = self
+            .document
+            .path()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
+        let language = self.document.language();
+        let format = (language != SyntaxLanguage::PlainText).then(|| language.display_name());
+        self.send_ai(
+            AiEvent::Submit {
+                text: &text,
+                selection,
+                file_name: file_name.as_deref(),
+                format,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn apply_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.judge_edit() == Verdict::Block {
+            self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+            cx.notify();
+            return;
+        }
+        let text = self.text(cx);
+        self.send_ai(AiEvent::Apply { text: &text }, window, cx);
+    }
+
+    pub(super) fn show_ai(&mut self, _: &ShowAi, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_ai(AiEvent::Show, window, cx);
+    }
+
+    pub(super) fn hide_ai(&mut self, _: &HideAi, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_ai(AiEvent::Hide, window, cx);
+    }
+
+    /// 開いていれば AI のバー
+    pub(super) fn render_ai_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.ai.stage() == &Stage::Hidden {
+            return None;
+        }
+        let running = matches!(self.ai.stage(), Stage::Running { .. });
+        let input_row = h_flex()
+            .gap_2()
+            .items_start()
+            .child(div().pt_1().text_sm().child("AI"))
+            .child(div().flex_1().child(Textarea::new(&self.ai_input).small()))
+            .child(
+                Button::new("ai-run")
+                    .ghost()
+                    .xsmall()
+                    .label(if running { "取り消し" } else { "実行" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if running {
+                            this.send_ai(AiEvent::Hide, window, cx);
+                        } else {
+                            this.submit_ai(window, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("ai-hide")
+                    .ghost()
+                    .xsmall()
+                    .icon(gpui_kit::assets::IconName::X)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send_ai(AiEvent::Hide, window, cx);
+                    })),
+            );
+        let detail = self.render_ai_detail(cx);
+        let theme = cx.theme();
+        Some(
+            v_flex()
+                .key_context(CONTEXT)
+                .on_action(cx.listener(Self::hide_ai))
+                .gap_1()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.title_bar)
+                .child(input_row)
+                .children(detail)
+                .into_any_element(),
+        )
+    }
+
+    /// 段階ごとの中身（待っている・差分・答え）
+    fn render_ai_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        match self.ai.stage() {
+            Stage::Hidden | Stage::Editing => None,
+            Stage::Running { .. } => Some(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("AI に問い合わせています…")
+                    .into_any_element(),
+            ),
+            Stage::Reviewing { .. } => {
+                let review = self.ai_review.clone()?;
+                let apply_key = if cfg!(target_os = "macos") {
+                    "適用（⌘↩）"
+                } else {
+                    "適用（Ctrl+Enter）"
+                };
+                Some(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .h(px(REVIEW_HEIGHT))
+                                .border_1()
+                                .border_color(border)
+                                .child(review),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("ai-apply")
+                                        .primary()
+                                        .xsmall()
+                                        .label(apply_key)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.apply_ai(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("ai-discard")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("やめる")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.send_ai(AiEvent::Discard, window, cx);
+                                        })),
+                                ),
+                        )
+                        .into_any_element(),
+                )
+            }
+            Stage::Answered(answer) => {
+                let copied = answer.clone();
+                Some(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("ai-answer")
+                                .max_h(px(ANSWER_HEIGHT))
+                                .overflow_y_scroll()
+                                .text_sm()
+                                .child(answer.clone()),
+                        )
+                        .child(
+                            h_flex().child(
+                                Button::new("ai-copy")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("答えをコピー")
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ));
+                                    }),
+                            ),
+                        )
+                        .into_any_element(),
+                )
+            }
+        }
+    }
+}

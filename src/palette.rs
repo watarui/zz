@@ -14,7 +14,7 @@ use zz_core::vim::{Toggle, VimOption};
 use zz_core::app::tabs::DocumentId;
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{ShowFind, ShowReplace};
+use crate::document_view::{ShowAi, ShowFind, ShowReplace};
 use crate::workspace::{CloseTab, NewTab, NextTab, OpenFile, PreviousTab, Save, SaveAs, TogglePin};
 
 /// パレットで選ばれたときにすること
@@ -77,6 +77,7 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
         action("タブのピン留めを切り替え", &["pin tab"], TogglePin),
         action("検索", &["find search"], ShowFind),
         action("置換", &["replace"], ShowReplace),
+        action("AI に頼む", &["ai claude ask"], ShowAi),
         document(
             "折り返しを切り替え",
             &["wrap soft"],

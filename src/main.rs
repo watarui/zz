@@ -8,6 +8,7 @@
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 
+mod ai_process;
 mod config_file;
 mod csv_highlight;
 mod diff_view;
@@ -27,8 +28,8 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
 
 use document_view::{
-    COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind,
-    ShowFind, ShowReplace, UseSelectionForFind,
+    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext,
+    FindPrevious, HideAi, HideFind, ShowAi, ShowFind, ShowReplace, UseSelectionForFind,
 };
 
 use workspace::{
@@ -67,7 +68,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("shift-["), PreviousTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        KeyBinding::new(primary!("k p"), TogglePin, None),
+        // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
+        // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
+        KeyBinding::new(primary!("alt-p"), TogglePin, None),
         KeyBinding::new(primary!("1"), SelectTab1, None),
         KeyBinding::new(primary!("2"), SelectTab2, None),
         KeyBinding::new(primary!("3"), SelectTab3, None),
@@ -86,9 +89,13 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("g"), FindNext, context),
             KeyBinding::new(primary!("shift-g"), FindPrevious, context),
             KeyBinding::new(primary!("e"), UseSelectionForFind, context),
+            KeyBinding::new(primary!("k"), ShowAi, context),
         ]);
     }
-    cx.bind_keys([KeyBinding::new("escape", HideFind, Some(FIND_BAR_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", HideFind, Some(FIND_BAR_CONTEXT)),
+        KeyBinding::new("escape", HideAi, Some(AI_BAR_CONTEXT)),
+    ]);
     cx.bind_keys([
         KeyBinding::new("escape", CancelCommandLine, Some(COMMAND_LINE_CONTEXT)),
         KeyBinding::new("ctrl-[", CancelCommandLine, Some(COMMAND_LINE_CONTEXT)),

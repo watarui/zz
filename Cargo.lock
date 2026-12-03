@@ -9298,6 +9298,7 @@ dependencies = [
  "gpui-kit",
  "serde",
  "serde_json",
+ "smol",
  "zz-core",
 ]
 

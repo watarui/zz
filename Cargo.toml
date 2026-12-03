@@ -16,6 +16,8 @@ zz-core = { path = "crates/core" }
 # スクラッチパッド・タブの並びの保存（session.json）
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# AI の外部コマンドを、取り消せる形で動かす（GPUI も使っている版）
+smol = "2.0.2"
 
 [lints]
 workspace = true
