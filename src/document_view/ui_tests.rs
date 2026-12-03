@@ -792,3 +792,23 @@ fn 検索を続けると次のセルへ動く(cx: &mut TestAppContext) {
     keys(cx, "<esc>n");
     assert_ne!(cursor(&view, cx), third);
 }
+
+#[gpui_kit::test]
+fn 見出しの行が見えなくなったら列名を見出しに出す(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
+    let name = |view: &Entity<DocumentView>, cx: &mut VisualTestContext, column: usize| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+        });
+        view.read_with(cx, |view, cx| view.grid_header_name(column, cx))
+    };
+    assert_eq!(name(&view, cx, 0), None, "1 行目が見えている間は番号だけ");
+    keys(cx, "G");
+    assert_eq!(name(&view, cx, 0).as_deref(), Some("r0-c0"));
+    assert_eq!(name(&view, cx, 5).as_deref(), Some("r0-c5"));
+    // 見出しの行を書き換えると、見出しも変わる
+    keys(cx, ":1<enter>sid<esc>G");
+    assert_eq!(name(&view, cx, 0).as_deref(), Some("id"));
+    keys(cx, "gg");
+    assert_eq!(name(&view, cx, 0), None);
+}

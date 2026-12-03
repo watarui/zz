@@ -14,6 +14,7 @@
 //! 置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 
 use std::iter;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, Undo};
@@ -253,6 +254,10 @@ struct GridDelegate {
     editor: Entity<TextareaState>,
     /// 列の幅（表の列の順。0 番目は行番号の列）
     widths: Vec<Pixels>,
+    /// 見出しの行（列名が書いてある行）
+    header_row: usize,
+    /// 見えているいちばん上の行
+    top_row: usize,
 }
 
 impl GridDelegate {
@@ -278,6 +283,17 @@ impl GridDelegate {
                 _ => false,
             }
         })
+    }
+
+    /// 列の見出しに出す列名。見出しの行がスクロールして見えなくなったときだけ出す
+    /// （見えている間は、すぐ下に同じ値が並ぶので番号だけにする）
+    fn header_name(&self, column: usize) -> Option<SharedString> {
+        if self.top_row <= self.header_row {
+            return None;
+        }
+        let pos = CellPos::new(self.header_row, column);
+        let value = self.data.sheet.value(&self.data.text, pos);
+        (!value.trim().is_empty()).then(|| shown(&value))
     }
 
     /// 左上の角。押すとすべてを選ぶ
@@ -306,20 +322,28 @@ impl GridDelegate {
         let view = self.view.clone();
         let selected = self.selects_header(Shape::Columns, column);
         let current = self.cursor.column == column;
+        let number = (column + 1).to_string();
         div()
             .flex_1()
             .h_full()
             .mr(header_overhang(cx))
             .flex()
             .items_center()
-            .justify_center()
             .border_r_1()
             .border_color(colors.line)
             .when(selected, |this| this.bg(colors.selection))
             .when(current || selected, |this| {
                 this.text_color(colors.foreground)
             })
-            .child((column + 1).to_string())
+            .map(|this| match self.header_name(column) {
+                // 番号は薄く、列名ははっきり
+                Some(name) => this
+                    .px(px(CELL_PADDING))
+                    .gap_1p5()
+                    .child(div().flex_none().child(number))
+                    .child(div().truncate().text_color(colors.foreground).child(name)),
+                None => this.justify_center().child(number),
+            })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
                 let _ = view.update(cx, |this, cx| {
@@ -516,6 +540,20 @@ impl TableDelegate for GridDelegate {
         }
     }
 
+    /// 見えている行が変わった: 見出しの行が見えなくなったら、見出しに列名を出す
+    fn visible_rows_changed(
+        &mut self,
+        visible_range: Range<usize>,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let shown = self.top_row > self.header_row;
+        self.top_row = visible_range.start;
+        if shown != (self.top_row > self.header_row) {
+            cx.notify();
+        }
+    }
+
     /// 列の境目のダブルクリック: 中身がすべて見える幅にする
     fn fit_column(
         &mut self,
@@ -655,6 +693,8 @@ impl DocumentView {
             selection: None,
             editing: None,
             editor: editor.clone(),
+            header_row: self.document.csv_header_line(),
+            top_row: 0,
         };
         // 選択・並べ替え・列の入れ替えは部品のものを使わない
         let table = cx.new(|cx| {
@@ -860,6 +900,7 @@ impl DocumentView {
         let selection = pane.grid.selection(&data.sheet);
         let editing = pane.grid.is_editing().then_some(cursor);
         let font_size = cx.theme().mono_font_size;
+        let header_row = self.document.csv_header_line();
         pane.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             let (old_digits, old_columns) = delegate.shape();
@@ -867,6 +908,7 @@ impl DocumentView {
             delegate.cursor = cursor;
             delegate.selection = selection;
             delegate.editing = editing;
+            delegate.header_row = header_row;
             let (new_digits, new_columns) = delegate.shape();
             if old_columns != new_columns {
                 // 列が増減したら、どの列がどの幅だったかは分からないので、中身から決め直す
@@ -1276,6 +1318,12 @@ impl DocumentView {
         let pane = self.grid.as_ref()?;
         let rect = pane.grid.selection(&pane.data.sheet)?.rect;
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
+    }
+
+    /// 列の見出しに出している列名（出していなければ `None`）
+    pub(super) fn grid_header_name(&self, column: usize, cx: &App) -> Option<String> {
+        let delegate = self.grid.as_ref()?.table.read(cx).delegate();
+        delegate.header_name(column).map(|name| name.to_string())
     }
 
     /// 書いている途中のセルの、入力欄の中身
