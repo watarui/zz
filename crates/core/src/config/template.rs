@@ -1,7 +1,7 @@
 //! 設定ファイルがないときに書くひな形。
 //!
 //! 今の画面で効くキーだけを、デフォルト値で書く（効かないキーを書くと、変えても何も起きずに迷うため）。
-//! まだ効かないキー: `editor.wrap_at`（部品が単語の切れ目で折り返す）、`cursor.normal` / `insert` / `visual`（形）、`invisibles.newline`。
+//! まだ効かないキー: `editor.wrap_at`（部品が単語の切れ目で折り返す）、`cursor.normal` / `insert` / `visual`（形）。
 //! ひな形を読むとデフォルト値の設定になることを、テストで確かめる。
 
 /// `config.toml` のひな形
@@ -38,6 +38,7 @@ blink = true                     # Insert モードの縦線のカーソルを�
 
 [invisibles]
 show = false                     # 不可視文字を出す（:set list / nolist）
+newline = true                   # 改行 ↵
 tab = true                       # タブ →（スペースとまとめて切り替わる）
 space = true                     # 半角スペース ·
 full_width_space = true          # 全角スペース（枠で囲む）

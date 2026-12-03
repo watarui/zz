@@ -43,7 +43,7 @@ use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     KeystrokeEvent, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, TextRun, Window, canvas, div, fill, font, relative, rgb, size,
+    Subscription, Task, TextAlign, TextRun, Window, canvas, div, fill, font, relative, rgb, size,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -371,7 +371,7 @@ impl DocumentView {
         self.check_selection(window, cx);
         self.sync_block_cursor(cx);
         // 行末のブロックカーソルは部品の配置から描くので、スクロールなどでも描き直す
-        if self.vim.mode() == ModeKind::Normal {
+        if self.vim.mode() == ModeKind::Normal || self.invisibles_shown {
             cx.notify();
         }
     }
@@ -968,7 +968,77 @@ impl DocumentView {
         )
     }
 
-    /// ステータスバーの左側（モード・入力途中のキー・コマンドライン・知らせ）
+    /// 不可視文字を出しているときの、改行の記号。
+    ///
+    /// 部品が描くのはスペースとタブだけで、行末の後ろには装飾も置けない。行末のブロックカーソルと同じく、
+    /// 部品が配置した行末の位置（`range_to_bounds`）を読んで、見えている行の行末に記号を重ねる
+    fn render_newline_marks(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let config = &self.config.invisibles;
+        if !self.invisibles_shown || !config.newline {
+            return None;
+        }
+        let theme = cx.theme();
+        let color = config.color.map_or_else(
+            || theme.muted_foreground.opacity(0.6),
+            |color| Hsla::from(rgb(color.to_u32())),
+        );
+        let run = TextRun {
+            len: NEWLINE_MARK.len(),
+            font: font(theme.mono_font_family.clone()),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let mark = window.text_system().shape_line(
+            SharedString::new_static(NEWLINE_MARK),
+            theme.mono_font_size,
+            &[run],
+            None,
+        );
+        let state = self.state.clone();
+        Some(
+            canvas(
+                move |_, _, cx| {
+                    let state = state.read(cx);
+                    let text = state.text();
+                    let rows = state.visible_row_range()?;
+                    // 改行で終わる行だけ（最後の行の後ろには改行がない）
+                    let ends: Vec<_> = rows
+                        .map(|row| text.line_end_offset(row))
+                        .filter(|end| *end < text.len())
+                        .filter_map(|end| state.range_to_bounds(&(end..end)))
+                        .collect();
+                    Some((ends, state.input_bounds()))
+                },
+                move |_, marks, window, cx| {
+                    let Some((ends, input)) = marks else {
+                        return;
+                    };
+                    for end in ends {
+                        if input.contains(&end.origin) {
+                            let _ = mark.paint(
+                                end.origin,
+                                end.size.height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
     /// モード表示の右に出す文字（打ちかけのキーと知らせ）
     fn status(&self) -> String {
         let pending = if self.vim_enabled() {
@@ -1015,6 +1085,9 @@ impl DocumentView {
         }
     }
 }
+
+/// 改行の記号
+const NEWLINE_MARK: &str = "↵";
 
 /// 部品に見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）
 fn viewport(state: &EditorState) -> Viewport {
@@ -1138,6 +1211,7 @@ fn context_menu(
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_end_cursor = self.render_line_end_cursor(window, cx);
+        let newline_marks = self.render_newline_marks(window, cx);
         let read_only = self.document.access() == Access::ReadOnly;
         // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
         #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
@@ -1197,6 +1271,7 @@ impl Render for DocumentView {
                     .line_height(relative(line_height))
                     .context_menu(context_menu(read_only)),
             )
+            .children(newline_marks)
             .children(line_end_cursor)
             .child(
                 h_flex()
