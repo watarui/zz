@@ -24,6 +24,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 similar = "2.7.0"
 # 差分: 行の中の「変わった文字」を書記素（見た目の 1 文字）単位で比べる
 unicode-segmentation = "1.13.3"
+# カーソル位置の JSON / YAML のパス（構文木）。エディタの部品が使うものと同じ版にそろえる
+tree-sitter = "0.26.13"
+tree-sitter-json = "0.24.8"
+tree-sitter-yaml = "0.7.2"
 
 [dev-dependencies]
 # プロパティテスト（法則・不変条件をランダムな入力で確かめる）

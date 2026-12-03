@@ -16,6 +16,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::config::AppConfig;
 use crate::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use crate::syntax::SyntaxLanguage;
+use crate::syntax::cursor_context::CursorContext;
 use crate::text::TextSource;
 use crate::vim::{ModeKind, Toggle, VimOption};
 
@@ -102,7 +103,7 @@ pub enum DocumentEvent {
     ToggleReadOnly,
     /// カーソル位置の説明ができた。`version` と `offset` が今と同じときだけ使う
     CursorContextReady {
-        context: Option<String>,
+        context: Option<CursorContext>,
         version: u64,
         offset: usize,
     },
@@ -176,7 +177,7 @@ pub struct Document {
     version: u64,
     cursor: usize,
     csv_header_line: usize,
-    cursor_context: Option<String>,
+    cursor_context: Option<CursorContext>,
 }
 
 impl Default for Document {
@@ -271,8 +272,8 @@ impl Document {
 
     /// カーソル位置の説明（CSV の列名、JSON / YAML のパス）
     #[must_use]
-    pub fn cursor_context(&self) -> Option<&str> {
-        self.cursor_context.as_deref()
+    pub fn cursor_context(&self) -> Option<&CursorContext> {
+        self.cursor_context.as_ref()
     }
 
     #[must_use]
@@ -320,7 +321,7 @@ impl Document {
     pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
         let before = self.context_key();
         let mut commands = self.react(event, config);
-        if !describes_cursor(self.language) {
+        if !CursorContext::supports(self.language) {
             self.cursor_context = None;
         } else if before != self.context_key() {
             commands.push(DocumentCommand::DescribeCursor);
@@ -507,14 +508,6 @@ fn detect(path: &Path, text: &str) -> SyntaxLanguage {
         }
         language => language,
     }
-}
-
-/// カーソル位置の説明を作る言語か
-fn describes_cursor(language: SyntaxLanguage) -> bool {
-    matches!(
-        language,
-        SyntaxLanguage::Csv | SyntaxLanguage::Tsv | SyntaxLanguage::Json | SyntaxLanguage::Yaml
-    )
 }
 
 #[cfg(test)]
@@ -740,7 +733,7 @@ mod tests {
         // 古い版の結果は捨てる
         document.handle(
             DocumentEvent::CursorContextReady {
-                context: Some("old".to_string()),
+                context: Some(CursorContext::Path(".old".to_string())),
                 version: 99,
                 offset: 4,
             },
@@ -749,13 +742,22 @@ mod tests {
         assert_eq!(document.cursor_context(), None);
         document.handle(
             DocumentEvent::CursorContextReady {
-                context: Some("a".to_string()),
+                context: Some(CursorContext::Column {
+                    index: 0,
+                    header: None,
+                }),
                 version: 0,
                 offset: 4,
             },
             &config(),
         );
-        assert_eq!(document.cursor_context(), Some("a"));
+        assert_eq!(
+            document
+                .cursor_context()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("列 1")
+        );
         // 見出しの行を変えたら作り直す
         assert_eq!(
             document.handle(DocumentEvent::SetCsvHeaderLine(1), &config()),
