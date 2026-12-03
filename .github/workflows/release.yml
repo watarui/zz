@@ -1,0 +1,28 @@
+name: Release
+
+# v0.1.0 のようなタグを push すると、macOS の dmg を作って GitHub Release に添付する。
+# Linux（NixOS）は flake のパッケージで入れるので、ここでは作らない
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test
+      - name: Build dmg
+        id: dmg
+        run: echo "path=$(sh scripts/build-dmg.sh "$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.dmg.outputs.path }}" \
+            --title "zz $GITHUB_REF_NAME" --generate-notes

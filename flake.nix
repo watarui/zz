@@ -73,6 +73,11 @@
               makeWrapper
             ];
             buildInputs = buildLibs pkgs;
+            # アプリの一覧に出すための .desktop とアイコン
+            postInstall = ''
+              install -Dm644 bundle/zz.desktop $out/share/applications/zz.desktop
+              install -Dm644 bundle/zz.svg $out/share/icons/hicolor/scalable/apps/zz.svg
+            '';
             postFixup = ''
               wrapProgram $out/bin/zz --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)}
             '';

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- macOS のアイコン（scripts/make-icon.swift）と同じ絵: 暗い角丸の四角に「zz」 -->
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#292b33"/>
+      <stop offset="1" stop-color="#171a1f"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="50" fill="url(#background)"/>
+  <!-- 文字はフォントに頼らず線で描く（環境によって形が変わらないように） -->
+  <g fill="none" stroke="#73b8ff" stroke-width="12" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M72 106 H112 L72 150 H112"/>
+    <path d="M144 106 H184 L144 150 H184"/>
+  </g>
+</svg>

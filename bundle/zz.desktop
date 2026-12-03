@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=zz
+GenericName=Text Editor
+GenericName[ja]=テキストエディタ
+Comment=Lightweight text editor
+Comment[ja]=軽量なテキストエディタ
+Exec=zz %F
+Icon=zz
+Terminal=false
+StartupWMClass=zz
+Categories=Utility;TextEditor;Development;
+MimeType=text/plain;text/csv;text/tab-separated-values;application/json;application/x-yaml;application/toml;application/xml;text/markdown;text/x-shellscript;
+Keywords=text;editor;csv;json;

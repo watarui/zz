@@ -15,6 +15,7 @@ mod diff_view;
 mod document_view;
 mod file;
 mod menus;
+mod open_urls;
 mod palette;
 mod pane;
 mod paths;
@@ -117,42 +118,67 @@ fn main() {
         })
         .collect();
 
-    gpui_kit::application()
-        .with_assets(Assets)
-        .run(move |cx: &mut App| {
-            gpui_kit::init(cx);
-            bind_keys(cx);
-            // 終了するときは Workspace が on_app_quit でセッションを書き出す
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            menus::set(cx);
-            // ウインドウをすべて閉じたら終わる（macOS でも残らない）
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
+    // Finder の「このアプリで開く」などで渡されたファイル。起動の途中でも届くので、ためておいてウインドウで開く
+    let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();
+    let app = gpui_kit::application().with_assets(Assets);
+    app.on_open_urls(move |urls| {
+        let _ = sender.try_send(urls);
+    });
+    app.run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        bind_keys(cx);
+        // 終了するときは Workspace が on_app_quit でセッションを書き出す
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        menus::set(cx);
+        // ウインドウをすべて閉じたら終わる（macOS でも残らない）
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let loaded = config_file::load();
+        let saved = session::load();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
+            // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
+            app_id: Some("zz".to_string()),
+            ..TitleBar::window_options()
+        };
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| {
+                let mut workspace =
+                    Workspace::new(loaded.config, saved, &loaded.problems, window, cx);
+                for open in opens {
+                    workspace.open(open, window, cx);
                 }
+                workspace
             })
-            .detach();
-            let loaded = config_file::load();
-            let saved = session::load();
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
-                ..TitleBar::window_options()
-            };
-            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    let mut workspace =
-                        Workspace::new(loaded.config, saved, &loaded.problems, window, cx);
-                    for open in opens {
-                        workspace.open(open, window, cx);
-                    }
-                    workspace
-                })
-            });
-            if let Err(error) = opened {
+        });
+        let (window, workspace) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
                 eprintln!("ウインドウを開けません: {error}");
                 cx.quit();
                 return;
             }
-            cx.activate(true);
-        });
+        };
+        cx.spawn(async move |cx| {
+            while let Ok(urls) = receiver.recv().await {
+                let paths: Vec<_> = urls
+                    .iter()
+                    .filter_map(|url| open_urls::file_path(url))
+                    .collect();
+                let _ = window.update(cx, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| {
+                        for path in &paths {
+                            workspace.open_path(path, window, cx);
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
 }
