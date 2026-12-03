@@ -125,6 +125,20 @@ pub fn row_lines(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
         .collect()
 }
 
+/// 行の生の文字列を、セルの値に分ける（ヤンクした行を、セルの上に重ねて貼るとき）
+#[must_use]
+pub fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
+    lines
+        .iter()
+        .map(|line| {
+            let sheet = Sheet::parse(line, delimiter);
+            (0..sheet.row_len(0))
+                .map(|column| sheet.value(line, CellPos::new(0, column)).into_owned())
+                .collect()
+        })
+        .collect()
+}
+
 /// `at` 列目の前に空の列を入れる（`at` が列の数なら右端に足す）。その列に届かない短い行はそのまま
 #[must_use]
 pub fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<Replacement> {
@@ -536,6 +550,10 @@ mod tests {
         assert_eq!(row_lines(&sheet, text, 0..9), ["\"a,1\",b,c", "d"]);
         assert_eq!(blank_row(&Sheet::parse("a\tb", Delimiter::Tab)), "\t");
         assert_eq!(blank_row(&Sheet::parse("", CSV)), "");
+        assert_eq!(
+            line_values(&row_lines(&sheet, text, 0..9), CSV),
+            block(&[&["a,1", "b", "c"], &["d"]])
+        );
     }
 
     #[test]

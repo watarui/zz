@@ -1,0 +1,1149 @@
+//! キーやマウスの並びを入れて、テキスト・カーソル・選択を比べる。
+//!
+//! 画面の代わりをする [`Harness`] が、返った依頼を当てる: 置き換えはテキストに当てて
+//! [`Event::TextChanged`] を返し、入力欄への文字入力（受け取らなかったキー）は下書きに入れる。
+
+use std::mem;
+
+use proptest::prelude::*;
+
+use super::*;
+use crate::sheet::Delimiter;
+
+struct Harness {
+    grid: Grid,
+    text: String,
+    access: Access,
+    /// 開いている入力欄（中身とカーソルの位置）
+    editor: Option<(String, usize)>,
+    /// 入力欄の中身をすべて選んでいる（打つと置き換わる）
+    selected_all: bool,
+    clipboard: Option<String>,
+    /// 置き換える前のテキストと、置き換えた位置
+    undo: Vec<(String, usize)>,
+    redo: Vec<(String, usize)>,
+    /// 画面に頼んだこと（検索・コマンドライン・知らせ）
+    log: Vec<Command>,
+    now: u64,
+    /// 1 回の返事に置き換えが 2 つ以上あった
+    double_replace: bool,
+}
+
+impl Harness {
+    fn new(text: &str) -> Self {
+        Self::with(text, Keymap::Vim)
+    }
+
+    fn plain(text: &str) -> Self {
+        Self::with(text, Keymap::Plain)
+    }
+
+    fn with(text: &str, keymap: Keymap) -> Self {
+        let settings = Settings {
+            keymap,
+            ..Settings::default()
+        };
+        Self {
+            grid: Grid::new(settings),
+            text: text.to_string(),
+            access: Access::Editable,
+            editor: None,
+            selected_all: false,
+            clipboard: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            log: Vec::new(),
+            now: 0,
+            double_replace: false,
+        }
+    }
+
+    fn sheet(&self) -> Sheet {
+        Sheet::parse(&self.text, Delimiter::Comma)
+    }
+
+    /// 起きたことを渡して、返った依頼を当てる。受け取らなかったら false
+    fn send(&mut self, event: Event<'_>) -> bool {
+        let sheet = self.sheet();
+        let (draft, caret) = self.editor.clone().unwrap_or_default();
+        let view = View {
+            sheet: &sheet,
+            text: &self.text,
+            page_rows: 4,
+            access: self.access,
+            draft: Draft {
+                text: &draft,
+                caret,
+            },
+        };
+        let Reaction::Handled(commands) = self.grid.handle(event, &view) else {
+            return false;
+        };
+        let replaces = commands
+            .iter()
+            .filter(|command| matches!(command, Command::Replace(_)))
+            .count();
+        self.double_replace |= replaces > 1;
+        for command in commands {
+            self.apply(command);
+        }
+        true
+    }
+
+    fn apply(&mut self, command: Command) {
+        match command {
+            Command::Replace(replacement) => {
+                let before = self.text.clone();
+                self.text
+                    .replace_range(replacement.range.clone(), &replacement.text);
+                self.undo.push((before, replacement.range.start));
+                self.redo.clear();
+                // エディタのカーソルは、入れた文字列の後ろに来る
+                self.send(Event::TextChanged {
+                    offset: replacement.range.start + replacement.text.len(),
+                });
+            }
+            Command::OpenEditor { text, caret } => {
+                let at = match caret {
+                    Caret::Start => 0,
+                    Caret::End | Caret::SelectAll => text.len(),
+                };
+                self.selected_all = caret == Caret::SelectAll;
+                self.editor = Some((text, at));
+            }
+            Command::CloseEditor => self.editor = None,
+            Command::Copy(text) => self.clipboard = Some(text),
+            Command::Undo => {
+                if let Some((before, at)) = self.undo.pop() {
+                    let current = mem::replace(&mut self.text, before);
+                    self.redo.push((current, at));
+                    self.send(Event::TextChanged { offset: at });
+                }
+            }
+            Command::Redo => {
+                if let Some((after, at)) = self.redo.pop() {
+                    let current = mem::replace(&mut self.text, after);
+                    self.undo.push((current, at));
+                    self.send(Event::TextChanged { offset: at });
+                }
+            }
+            other => self.log.push(other),
+        }
+    }
+
+    /// キーを 1 秒おきに打つ。`<Esc>` `<S-Tab>` `<C-d>` のように書く
+    fn keys(&mut self, keys: &str) {
+        self.type_keys(keys, 1000);
+    }
+
+    /// キーを続けて打つ（`jk` で抜けるとき）
+    fn quick(&mut self, keys: &str) {
+        self.type_keys(keys, 10);
+    }
+
+    fn type_keys(&mut self, keys: &str, interval: u64) {
+        for (key, modifier) in parse(keys) {
+            self.now += interval;
+            let input = KeyInput {
+                key,
+                modifier,
+                at: Millis(self.now),
+            };
+            if !self.send(Event::Key(input)) {
+                self.type_into_editor(key, modifier);
+            }
+        }
+    }
+
+    /// 受け取らなかったキーを、開いている入力欄に打つ
+    fn type_into_editor(&mut self, key: Key, modifier: Modifier) {
+        let Some((draft, caret)) = &mut self.editor else {
+            return;
+        };
+        let inserted = match (key, modifier) {
+            (Key::Char(ch), Modifier::None) => Some(ch),
+            (Key::Enter, Modifier::Shift) => Some('\n'),
+            _ => None,
+        };
+        if let Some(ch) = inserted {
+            if mem::take(&mut self.selected_all) {
+                draft.clear();
+                *caret = 0;
+            }
+            draft.insert(*caret, ch);
+            *caret += ch.len_utf8();
+        } else if key == Key::Backspace
+            && let Some(ch) = draft[..*caret].chars().next_back()
+        {
+            *caret -= ch.len_utf8();
+            draft.remove(*caret);
+        }
+    }
+
+    fn cursor(&self) -> (usize, usize) {
+        let cursor = self.grid.cursor();
+        (cursor.row, cursor.column)
+    }
+
+    /// 選んでいる範囲（上・左・下・右）
+    fn selection(&self) -> Option<(usize, usize, usize, usize)> {
+        self.grid.selection(&self.sheet()).map(|selection| {
+            let rect = selection.rect;
+            (rect.top(), rect.left(), rect.bottom(), rect.right())
+        })
+    }
+
+    fn draft(&self) -> Option<&str> {
+        self.editor.as_ref().map(|(draft, _)| draft.as_str())
+    }
+
+    fn press(&mut self, row: usize, column: usize) {
+        self.send(Event::Pressed {
+            pos: CellPos::new(row, column),
+            extend: false,
+        });
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        self.log
+            .iter()
+            .filter_map(|command| match command {
+                Command::Notify(notice) => Some(*notice),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// `<Esc>` `<S-Tab>` `<C-d>` などを含むキーの並びを読む
+fn parse(keys: &str) -> Vec<(Key, Modifier)> {
+    let mut parsed = Vec::new();
+    let mut rest = keys;
+    while let Some(ch) = rest.chars().next() {
+        let special = rest
+            .strip_prefix('<')
+            .and_then(|tail| tail.split_once('>'))
+            .and_then(|(name, tail)| Some((named(name)?, tail)));
+        if let Some((key, tail)) = special {
+            parsed.push(key);
+            rest = tail;
+        } else {
+            parsed.push((Key::Char(ch), Modifier::None));
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    parsed
+}
+
+fn named(name: &str) -> Option<(Key, Modifier)> {
+    if let Some(rest) = name.strip_prefix("S-") {
+        return named(rest).map(|(key, _)| (key, Modifier::Shift));
+    }
+    if let Some(rest) = name.strip_prefix("C-") {
+        let mut chars = rest.chars();
+        return match (chars.next(), chars.next()) {
+            (Some(ch), None) => Some((Key::Char(ch), Modifier::Control)),
+            _ => None,
+        };
+    }
+    let key = match name {
+        "Esc" => Key::Escape,
+        "Enter" => Key::Enter,
+        "Tab" => Key::Tab,
+        "BS" => Key::Backspace,
+        "Del" => Key::Delete,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
+        "Up" => Key::Up,
+        "Down" => Key::Down,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PgUp" => Key::PageUp,
+        "PgDn" => Key::PageDown,
+        "F2" => Key::F2,
+        _ => return None,
+    };
+    Some((key, Modifier::None))
+}
+
+/// 3 列 4 行の表
+const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
+
+// MARK: Vim のキーで動く
+
+#[test]
+fn hjklと矢印で動き端で止まる() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jl");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("<Down><Right>");
+    assert_eq!(grid.cursor(), (2, 2));
+    grid.keys("lllljjjj");
+    assert_eq!(grid.cursor(), (3, 2), "右下で止まる");
+    grid.keys("khh<Up><Left>");
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.keys("hhkkkk");
+    assert_eq!(grid.cursor(), (0, 0), "左上で止まる");
+}
+
+#[test]
+fn 回数を付けて動く() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("2j2l");
+    assert_eq!(grid.cursor(), (2, 2));
+    grid.keys("10k");
+    assert_eq!(grid.cursor(), (0, 2));
+    grid.keys("3<Down>");
+    assert_eq!(grid.cursor(), (3, 2));
+}
+
+#[test]
+fn wとbは行をまたいで次と前のセルへ動く() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("ww");
+    assert_eq!(grid.cursor(), (0, 2));
+    grid.keys("w");
+    assert_eq!(grid.cursor(), (1, 0), "行の終わりからは次の行の先頭");
+    grid.keys("b");
+    assert_eq!(grid.cursor(), (0, 2));
+    grid.keys("<Tab><Tab>");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("<S-Tab>");
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.keys("99w");
+    assert_eq!(grid.cursor(), (3, 2), "最後のセルで止まる");
+    grid.keys("99b");
+    assert_eq!(grid.cursor(), (0, 0));
+}
+
+#[test]
+fn 行の先頭と末尾_最初と最後の行へ動く() {
+    let mut grid = Harness::new("a,b,c\nd\ng,h,i\n");
+    grid.keys("$");
+    assert_eq!(grid.cursor(), (0, 2));
+    grid.keys("j");
+    assert_eq!(grid.cursor(), (1, 2), "短い行でも列は保つ");
+    grid.keys("$");
+    assert_eq!(grid.cursor(), (1, 0), "その行の最後のセル");
+    grid.keys("G$");
+    assert_eq!(grid.cursor(), (2, 2));
+    grid.keys("0");
+    assert_eq!(grid.cursor(), (2, 0));
+    grid.keys("lgg");
+    assert_eq!(grid.cursor(), (0, 1), "列は保つ");
+    grid.keys("2G");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("3gg");
+    assert_eq!(grid.cursor(), (2, 1));
+    grid.keys("<Home>");
+    assert_eq!(grid.cursor(), (2, 0));
+    grid.keys("<End>");
+    assert_eq!(grid.cursor(), (2, 2));
+}
+
+#[test]
+fn ページ単位で動く() {
+    // 1 画面は 4 行（1 画面送りは 3 行、半画面は 2 行）
+    let text = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    let mut grid = Harness::new(text);
+    grid.keys("<C-d>");
+    assert_eq!(grid.cursor(), (2, 0));
+    grid.keys("<C-f>");
+    assert_eq!(grid.cursor(), (5, 0));
+    grid.keys("<PgDn>");
+    assert_eq!(grid.cursor(), (8, 0));
+    grid.keys("<C-f>");
+    assert_eq!(grid.cursor(), (9, 0));
+    grid.keys("<C-u>");
+    assert_eq!(grid.cursor(), (7, 0));
+    grid.keys("<C-b><PgUp>");
+    assert_eq!(grid.cursor(), (1, 0));
+}
+
+// MARK: セルを書く
+
+#[test]
+fn iとaで今の値から書き始めてescで確定する() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("l");
+    grid.keys("i");
+    assert_eq!(grid.grid.mode(), ModeKind::Insert);
+    assert_eq!(grid.editor, Some(("b".to_string(), 0)), "i は先頭から");
+    grid.keys("x<Esc>");
+    assert_eq!(grid.text, "a,xb,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.editor, None);
+    grid.keys("a");
+    assert_eq!(grid.editor, Some(("xb".to_string(), 2)), "a は末尾から");
+    grid.keys("y<Esc>");
+    assert_eq!(grid.text, "a,xby,c\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+#[test]
+fn 値を変えなければテキストは変わらない() {
+    let mut grid = Harness::new("\"a\",b\n");
+    grid.keys("i<Esc>");
+    assert_eq!(grid.text, "\"a\",b\n", "いらないクォートもそのまま");
+    assert_eq!(grid.undo, []);
+}
+
+#[test]
+fn sやccは中身を空にして書き始める() {
+    for keys in ["s", "S", "cc", "cw", "cl", "C"] {
+        let mut grid = Harness::new(TABLE);
+        grid.keys("jl");
+        grid.keys(keys);
+        assert_eq!(grid.draft(), Some(""), "{keys}");
+        assert_eq!(grid.text, TABLE, "{keys}: 確定するまでテキストは変えない");
+        grid.keys("xyz<Esc>");
+        assert_eq!(grid.text, "a,b,c\nd,xyz,f\ng,h,i\nj,k,l\n", "{keys}");
+        assert_eq!(grid.undo.len(), 1, "{keys}: 1 回で元に戻せる");
+    }
+}
+
+#[test]
+fn 区切りや改行を含む値はクォートして入れる() {
+    let mut grid = Harness::new("a,b\n");
+    grid.keys("sp,q<Esc>");
+    assert_eq!(grid.text, "\"p,q\",b\n");
+    grid.keys("lsl1<S-Enter>l2<Esc>");
+    assert_eq!(grid.text, "\"p,q\",\"l1\nl2\"\n");
+}
+
+#[test]
+fn enterで確定して下のセルを続けて書く() {
+    let mut grid = Harness::new("1,2\n3,4\n");
+    grid.keys("sx<Enter>");
+    assert_eq!(grid.text, "x,2\n3,4\n");
+    assert_eq!(grid.cursor(), (1, 0));
+    assert_eq!(
+        grid.draft(),
+        Some("3"),
+        "下のセルを、中身を選んだ状態で開く"
+    );
+    grid.keys("y<Enter>");
+    assert_eq!(grid.text, "x,2\ny,4\n");
+    assert_eq!(grid.cursor(), (1, 0));
+    assert_eq!(grid.editor, None, "最後の行では確定して終わる");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+}
+
+#[test]
+fn tabで確定して右のセルを続けて書く() {
+    let mut grid = Harness::new("1,2\n3,4\n");
+    grid.keys("sa<Tab>b<Tab>c<S-Tab>");
+    assert_eq!(grid.text, "a,b\nc,4\n", "行の終わりからは次の行の先頭へ");
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.draft(), Some("b"));
+    // 変えずに Tab を押しても、次のセルへ進む
+    grid.keys("<Tab><Tab><Tab>");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("<Tab>");
+    assert_eq!(grid.editor, None, "最後のセルでは確定して終わる");
+    assert_eq!(grid.text, "a,b\nc,4\n");
+}
+
+#[test]
+fn jkを続けて打つと確定して抜ける() {
+    let mut grid = Harness::new("a,b\n");
+    grid.keys("a");
+    grid.quick("xjk");
+    assert_eq!(grid.text, "ax,b\n", "入力欄に入った j は取り除く");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    // ゆっくり打てば普通の文字
+    grid.keys("ajk<Esc>");
+    assert_eq!(grid.text, "axjk,b\n");
+}
+
+#[test]
+fn xでセルを空にする() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jx");
+    assert_eq!(grid.text, "a,b,c\n,e,f\ng,h,i\nj,k,l\n");
+    grid.keys("j2x");
+    assert_eq!(grid.text, "a,b,c\n,e,f\n,,i\nj,k,l\n");
+    grid.keys("jlD");
+    assert_eq!(grid.text, "a,b,c\n,e,f\n,,i\nj,,\n", "D は行の終わりまで");
+    assert_eq!(grid.cursor(), (3, 1));
+    grid.keys("gg<Del>");
+    assert_eq!(grid.text, "a,,c\n,e,f\n,,i\nj,,\n");
+    grid.keys("l<BS>");
+    assert_eq!(grid.text, "a,,\n,e,f\n,,i\nj,,\n");
+}
+
+#[test]
+fn ddで行を消してpで入れる() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jldd");
+    assert_eq!(grid.text, "a,b,c\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 1), "列は保つ");
+    grid.keys("p");
+    assert_eq!(grid.text, "a,b,c\ng,h,i\nd,e,f\nj,k,l\n");
+    assert_eq!(grid.cursor(), (2, 1), "入れた行へ");
+    grid.keys("ggP");
+    assert_eq!(grid.text, "d,e,f\na,b,c\ng,h,i\nd,e,f\nj,k,l\n");
+    assert_eq!(grid.cursor(), (0, 1));
+    grid.keys("G2dd");
+    assert_eq!(
+        grid.text, "d,e,f\na,b,c\ng,h,i\nd,e,f\n",
+        "最後の行より先は消せない"
+    );
+    assert_eq!(grid.cursor(), (3, 1), "消した行がなくなったら最後の行へ");
+}
+
+#[test]
+fn 回数を付けて行を消す() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("2dd");
+    assert_eq!(grid.text, "g,h,i\nj,k,l\n");
+    grid.keys("u");
+    assert_eq!(grid.text, TABLE);
+    grid.keys("d3d");
+    assert_eq!(grid.text, "j,k,l\n");
+    assert_eq!(grid.notices(), [Notice::FewerRows(3)]);
+    grid.keys("2p");
+    assert_eq!(
+        grid.text,
+        "j,k,l\na,b,c\nd,e,f\ng,h,i\na,b,c\nd,e,f\ng,h,i\n"
+    );
+}
+
+#[test]
+fn 行の範囲を消す() {
+    let delete = |keys: &str| {
+        let mut grid = Harness::new(TABLE);
+        grid.keys("j");
+        grid.keys(keys);
+        grid.text
+    };
+    assert_eq!(delete("dj"), "a,b,c\nj,k,l\n");
+    assert_eq!(delete("dk"), "g,h,i\nj,k,l\n");
+    assert_eq!(delete("dG"), "a,b,c\n");
+    assert_eq!(delete("dgg"), "g,h,i\nj,k,l\n");
+    assert_eq!(delete("d4G"), "a,b,c\n");
+    assert_eq!(delete("d<Esc>d<Esc>"), TABLE, "Esc で取り消す");
+    assert_eq!(delete("dz"), TABLE, "知らないキーで取り消す");
+}
+
+#[test]
+fn yyで行をヤンクする() {
+    let mut grid = Harness::new("\"a,1\",b\nc,d\n");
+    grid.keys("yyjp");
+    assert_eq!(
+        grid.text, "\"a,1\",b\nc,d\n\"a,1\",b\n",
+        "クォートもそのまま"
+    );
+    assert_eq!(grid.notices(), []);
+    grid.keys("gg3Y");
+    assert_eq!(grid.notices(), [Notice::RowsYanked(3)]);
+    grid.keys("P");
+    assert_eq!(grid.notices().last(), Some(&Notice::MoreRows(3)));
+    assert_eq!(grid.sheet().row_count(), 6);
+}
+
+#[test]
+fn セルをヤンクして別のセルに上書きする() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("ylljp");
+    assert_eq!(grid.text, "a,b,c\nd,a,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 1));
+    // 2 つ並べてヤンク
+    grid.keys("gg0y2ljP");
+    assert_eq!(grid.text, "a,b,c\na,b,f\ng,h,i\nj,k,l\n");
+    // 消したセルも入る
+    grid.keys("lxjp");
+    assert_eq!(grid.text, "a,b,c\na,,f\ng,b,i\nj,k,l\n");
+}
+
+#[test]
+fn oで下に_大文字のoで上に行を足して書き始める() {
+    let mut grid = Harness::new("a,b\nc,d\n");
+    grid.keys("lo");
+    assert_eq!(grid.text, "a,b\n,\nc,d\n");
+    assert_eq!(grid.cursor(), (1, 0), "足した行の先頭");
+    assert_eq!(grid.draft(), Some(""));
+    grid.keys("x<Tab>y<Esc>");
+    assert_eq!(grid.text, "a,b\nx,y\nc,d\n");
+    grid.keys("Oz<Esc>");
+    assert_eq!(grid.text, "a,b\nz,\nx,y\nc,d\n");
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.keys("Go<Esc>");
+    assert_eq!(
+        grid.text, "a,b\nz,\nx,y\nc,d\n,\n",
+        "最後の行の下にも足せる"
+    );
+    assert_eq!(grid.cursor(), (4, 0));
+}
+
+#[test]
+fn 列が1つの表でも行を足せる() {
+    let mut grid = Harness::new("a");
+    grid.keys("ob<Esc>");
+    assert_eq!(grid.text, "a\nb\n");
+    assert_eq!(grid.cursor(), (1, 0));
+    let mut grid = Harness::new("");
+    grid.keys("ob<Esc>");
+    assert_eq!(grid.text, "\nb\n");
+}
+
+// MARK: 範囲を選ぶ
+
+#[test]
+fn vで範囲を選んでヤンクする() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("lvjl");
+    assert_eq!(grid.grid.mode(), ModeKind::Visual);
+    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
+    grid.keys("y");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    assert_eq!(grid.cursor(), (0, 1), "範囲の左上へ");
+    grid.keys("jjhp");
+    assert_eq!(grid.text, "a,b,c\nd,e,f\nb,c,i\ne,f,l\n");
+}
+
+#[test]
+fn 選んだ範囲を空にする() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("vjld");
+    assert_eq!(grid.text, ",,c\n,,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    // 消したものは貼れる
+    grid.keys("Gp");
+    assert_eq!(
+        grid.text, ",,c\n,,f\ng,h,i\na,b,l\nd,e\n",
+        "表からはみ出す分は行を足す"
+    );
+}
+
+#[test]
+fn 選んだ範囲を空にして書き始める() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("lvjlc");
+    assert_eq!(grid.text, "a,,\nd,,\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.draft(), Some(""));
+    grid.keys("x<Esc>");
+    assert_eq!(grid.text, "a,x,\nd,,\ng,h,i\nj,k,l\n");
+}
+
+#[test]
+fn 選んだ範囲に貼る() {
+    let mut grid = Harness::new(TABLE);
+    // 値が 1 つなら、範囲をその値で埋める
+    grid.keys("yljvjlp");
+    assert_eq!(grid.text, "a,b,c\na,a,f\na,a,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 0));
+    // 行をヤンクして、行を選んで貼ると上書きする
+    grid.keys("ggyyGVp");
+    assert_eq!(grid.text, "a,b,c\na,a,f\na,a,i\na,b,c\n");
+}
+
+#[test]
+fn 大文字のvで行を選ぶ() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jlVj");
+    assert_eq!(grid.grid.mode(), ModeKind::VisualLine);
+    assert_eq!(grid.selection(), Some((1, 0, 2, 2)));
+    grid.keys("d");
+    assert_eq!(grid.text, "a,b,c\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("ggVjyGp");
+    assert_eq!(grid.text, "a,b,c\nj,k,l\na,b,c\nj,k,l\n");
+}
+
+#[test]
+fn 選択の形を切り替える_もう一度押すとやめる() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("vjV");
+    assert_eq!(grid.grid.mode(), ModeKind::VisualLine);
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+    grid.keys("v");
+    assert_eq!(grid.grid.mode(), ModeKind::Visual);
+    assert_eq!(grid.selection(), Some((0, 0, 1, 0)));
+    grid.keys("v");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    assert_eq!(grid.selection(), None);
+    grid.keys("<C-v>l<Esc>");
+    assert_eq!(grid.selection(), None);
+    assert_eq!(grid.cursor(), (1, 1));
+}
+
+#[test]
+fn 選択の起点とカーソルを入れ替える() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("lvjlo");
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
+    grid.keys("h");
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+}
+
+#[test]
+fn shiftと矢印で範囲を選ぶ() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("<S-Right><S-Down>");
+    assert_eq!(grid.selection(), Some((0, 0, 1, 1)));
+    // Vim では、選んだまま動かせる
+    grid.keys("l");
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+}
+
+// MARK: 検索・元に戻す・コマンドライン
+
+#[test]
+fn 元に戻すとやり直すを頼み_変わったセルに付いていく() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jlsx<Esc>gg0");
+    assert_eq!(grid.cursor(), (0, 0));
+    grid.keys("u");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("gg<C-r>");
+    assert_eq!(grid.text, "a,b,c\nd,x,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 1));
+}
+
+#[test]
+fn 検索とコマンドラインを頼む() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("/nN:");
+    assert_eq!(
+        grid.log,
+        [
+            Command::Find(FindRequest::Open),
+            Command::Find(FindRequest::Next),
+            Command::Find(FindRequest::Previous),
+            Command::OpenCommandLine,
+        ]
+    );
+}
+
+#[test]
+fn 入力途中のキーを見せる() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("2d");
+    assert_eq!(grid.grid.pending_keys(), "2d");
+    grid.keys("3");
+    assert_eq!(grid.grid.pending_keys(), "2d3");
+    grid.keys("<Esc>");
+    assert_eq!(grid.grid.pending_keys(), "");
+    grid.keys("5g");
+    assert_eq!(grid.grid.pending_keys(), "5g");
+}
+
+// MARK: 編集できないとき
+
+#[test]
+fn 読み取り専用では書き換えない() {
+    let mut grid = Harness::new(TABLE);
+    grid.access = Access::ReadOnly;
+    grid.keys("ixddp<Del>o");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.editor, None);
+    assert!(
+        grid.notices()
+            .iter()
+            .all(|notice| *notice == Notice::ReadOnly)
+    );
+    assert_eq!(grid.notices().len(), 6);
+    // 動く・選ぶ・ヤンクはできる
+    grid.keys("jvly");
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.send(Event::Copy);
+    assert_eq!(grid.clipboard.as_deref(), Some("d"));
+}
+
+#[test]
+fn クォートが閉じていなければ書き換えない() {
+    let text = "a,\"open\nb,c";
+    let mut grid = Harness::new(text);
+    grid.keys("sdd");
+    assert_eq!(grid.text, text);
+    assert_eq!(
+        grid.notices(),
+        [Notice::UnclosedQuote, Notice::UnclosedQuote]
+    );
+}
+
+// MARK: Vim を使わないとき
+
+#[test]
+fn 矢印で動きshiftと矢印で選ぶ() {
+    let mut grid = Harness::plain(TABLE);
+    grid.keys("<Down><Right>");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("<S-Right><S-Down>");
+    assert_eq!(grid.selection(), Some((1, 1, 2, 2)));
+    grid.keys("<Left>");
+    assert_eq!(grid.selection(), None, "動くと選択が外れる");
+    assert_eq!(grid.cursor(), (2, 1));
+    grid.keys("<S-Up><Esc>");
+    assert_eq!(grid.selection(), None);
+}
+
+#[test]
+fn 打った文字でそのまま書き始める() {
+    let mut grid = Harness::plain(TABLE);
+    grid.keys("x");
+    assert_eq!(grid.draft(), Some("x"), "中身を置き換える");
+    grid.keys("y<Enter>");
+    assert_eq!(grid.text, "xy,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 0), "確定して下へ");
+    assert_eq!(grid.editor, None, "続けては書かない");
+    grid.keys("j<Tab>");
+    assert_eq!(grid.text, "xy,b,c\nj,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 1));
+}
+
+#[test]
+fn enterとf2は今の値から書き始める() {
+    let mut grid = Harness::plain(TABLE);
+    grid.keys("<Enter>");
+    assert_eq!(grid.editor, Some(("a".to_string(), 1)));
+    grid.keys("x<Enter><F2>");
+    assert_eq!(grid.text, "ax,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.draft(), Some("d"));
+}
+
+#[test]
+fn escは書いたものを捨てる() {
+    let mut grid = Harness::plain(TABLE);
+    grid.keys("xyz<Esc>");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.editor, None);
+    assert_eq!(grid.cursor(), (0, 0));
+    // j や k も普通の文字
+    grid.quick("jk<Enter>");
+    assert_eq!(grid.text, "jk,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+#[test]
+fn deleteで選んだ範囲を空にする() {
+    let mut grid = Harness::plain(TABLE);
+    grid.keys("<S-Right><S-Down><Del>");
+    assert_eq!(grid.text, ",,c\n,,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.selection(), None);
+}
+
+// MARK: マウス
+
+#[test]
+fn 押すとそのセルへ動き_押したまま動かすと範囲を選ぶ() {
+    let mut grid = Harness::new(TABLE);
+    grid.press(1, 1);
+    assert_eq!(grid.cursor(), (1, 1));
+    assert_eq!(grid.selection(), None);
+    grid.send(Event::Dragged(CellPos::new(1, 1)));
+    assert_eq!(grid.selection(), None, "同じセルの上では選ばない");
+    grid.send(Event::Dragged(CellPos::new(2, 2)));
+    grid.send(Event::Dragged(CellPos::new(3, 0)));
+    assert_eq!(grid.selection(), Some((1, 0, 3, 1)));
+    grid.press(0, 0);
+    assert_eq!(grid.selection(), None);
+    grid.send(Event::Pressed {
+        pos: CellPos::new(2, 1),
+        extend: true,
+    });
+    assert_eq!(grid.selection(), Some((0, 0, 2, 1)));
+    grid.send(Event::Pressed {
+        pos: CellPos::new(1, 2),
+        extend: true,
+    });
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)), "起点は変わらない");
+    grid.press(99, 99);
+    assert_eq!(grid.cursor(), (3, 2), "表の外は端のセル");
+}
+
+#[test]
+fn 書いている途中にほかのセルを押すと確定してから動く() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("sx");
+    grid.press(2, 2);
+    assert_eq!(grid.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.cursor(), (2, 2));
+    assert_eq!(grid.editor, None);
+    // 書いているセル（入力欄）を押しても何も起きない
+    grid.keys("sy");
+    grid.press(2, 2);
+    assert_eq!(grid.draft(), Some("y"));
+}
+
+#[test]
+fn ダブルクリックで書き始める() {
+    let mut grid = Harness::new(TABLE);
+    grid.press(1, 1);
+    grid.send(Event::DoubleClicked(CellPos::new(1, 1)));
+    assert_eq!(grid.editor, Some(("e".to_string(), 1)));
+    // 書いている途中に別のセルをダブルクリックすると、確定してそのセルを書き始める
+    grid.keys("x");
+    grid.press(0, 0);
+    grid.send(Event::DoubleClicked(CellPos::new(0, 0)));
+    assert_eq!(grid.text, "a,b,c\nd,ex,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.draft(), Some("a"));
+}
+
+#[test]
+fn 行番号と列の見出しを押すと行と列を選ぶ() {
+    let mut grid = Harness::new(TABLE);
+    grid.press(0, 1);
+    grid.send(Event::RowPressed {
+        row: 1,
+        extend: false,
+    });
+    assert_eq!(grid.grid.mode(), ModeKind::VisualLine);
+    assert_eq!(grid.selection(), Some((1, 0, 1, 2)));
+    assert_eq!(grid.cursor(), (1, 1), "列は保つ");
+    grid.send(Event::RowDragged(3));
+    assert_eq!(grid.selection(), Some((1, 0, 3, 2)));
+    grid.send(Event::RowPressed {
+        row: 0,
+        extend: true,
+    });
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+    grid.send(Event::ColumnPressed {
+        column: 2,
+        extend: false,
+    });
+    assert_eq!(grid.grid.mode(), ModeKind::VisualBlock);
+    assert_eq!(grid.selection(), Some((0, 2, 3, 2)));
+    assert_eq!(grid.cursor(), (0, 2), "行は保つ");
+    grid.send(Event::ColumnPressed {
+        column: 1,
+        extend: true,
+    });
+    assert_eq!(grid.selection(), Some((0, 1, 3, 2)));
+    grid.keys("d");
+    assert_eq!(grid.text, "a\nd\ng\nj\n", "選んだ列を消す");
+    assert_eq!(grid.cursor(), (0, 0));
+}
+
+// MARK: クリップボード
+
+#[test]
+fn コピーはタブ区切りでクリップボードに置く() {
+    let mut grid = Harness::new("a,\"p,q\"\nc,d\n");
+    grid.send(Event::Copy);
+    assert_eq!(grid.clipboard.as_deref(), Some("a"));
+    grid.keys("vjl");
+    grid.send(Event::Copy);
+    assert_eq!(grid.clipboard.as_deref(), Some("a\tp,q\nc\td"));
+    assert_eq!(grid.grid.mode(), ModeKind::Visual, "選んだまま");
+}
+
+#[test]
+fn カットはコピーして空にする() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("vl");
+    grid.send(Event::Cut);
+    assert_eq!(grid.clipboard.as_deref(), Some("a\tb"));
+    assert_eq!(grid.text, ",,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.selection(), None);
+}
+
+#[test]
+fn クリップボードから貼る() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jl");
+    grid.send(Event::Paste("1\t2\n3\t4\n"));
+    assert_eq!(grid.text, "a,b,c\nd,1,2\ng,3,4\nj,k,l\n");
+    assert_eq!(grid.cursor(), (1, 1));
+    // カンマでは分けない（1 つの値として、クォートして入れる）
+    grid.send(Event::Paste("x,y"));
+    assert_eq!(grid.text, "a,b,c\nd,\"x,y\",2\ng,3,4\nj,k,l\n");
+    // 値が 1 つなら、選んだ範囲を埋める
+    grid.keys("gg0vj");
+    grid.send(Event::Paste("z"));
+    assert_eq!(grid.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,l\n");
+    // 表からはみ出す分は、行と列を足す
+    grid.keys("G$");
+    grid.send(Event::Paste("1\t2\n3\t4"));
+    assert_eq!(grid.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,1,2\n,,3,4\n");
+}
+
+#[test]
+fn すべてを選ぶ() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jl");
+    grid.send(Event::SelectAll);
+    assert_eq!(grid.selection(), Some((0, 0, 3, 2)));
+    assert_eq!(grid.cursor(), (1, 1), "カーソルは動かさない");
+    grid.send(Event::Copy);
+    assert_eq!(
+        grid.clipboard.as_deref(),
+        Some("a\tb\tc\nd\te\tf\ng\th\ti\nj\tk\tl")
+    );
+    grid.keys("<Del>");
+    assert_eq!(grid.text, ",,\n,,\n,,\n,,\n");
+}
+
+// MARK: メニューからの操作
+
+#[test]
+fn 行と列を入れる_消す() {
+    let mut grid = Harness::new("a,b\nc,d\n");
+    let act = |grid: &mut Harness, action| {
+        grid.send(Event::Do(action));
+        (grid.text.clone(), grid.cursor())
+    };
+    assert_eq!(
+        act(&mut grid, Action::InsertRowBelow),
+        ("a,b\n,\nc,d\n".to_string(), (1, 0))
+    );
+    assert_eq!(
+        act(&mut grid, Action::InsertRowAbove),
+        ("a,b\n,\n,\nc,d\n".to_string(), (1, 0))
+    );
+    assert_eq!(
+        act(&mut grid, Action::DeleteRows),
+        ("a,b\n,\nc,d\n".to_string(), (1, 0))
+    );
+    assert_eq!(
+        act(&mut grid, Action::InsertColumnRight),
+        ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
+    );
+    assert_eq!(
+        act(&mut grid, Action::InsertColumnLeft),
+        ("a,,,b\n,,,\nc,,,d\n".to_string(), (1, 1))
+    );
+    assert_eq!(
+        act(&mut grid, Action::DeleteColumns),
+        ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
+    );
+    // 選んでいる範囲に当てる
+    grid.keys("ggVj");
+    assert_eq!(
+        act(&mut grid, Action::DeleteRows),
+        ("c,,d\n".to_string(), (0, 1))
+    );
+    assert_eq!(grid.selection(), None);
+}
+
+// MARK: 表の外で起きたこと
+
+#[test]
+fn 頼んでいない変化では選択と入力欄を閉じてエディタのカーソルのセルへ動く() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("vj");
+    grid.text = "a,b\nc,d\n".to_string();
+    grid.send(Event::TextChanged { offset: 6 });
+    assert_eq!(grid.selection(), None);
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("sx");
+    grid.text = "a\n".to_string();
+    grid.send(Event::TextChanged { offset: 0 });
+    assert_eq!(grid.editor, None, "書きかけは捨てる");
+    assert_eq!(grid.cursor(), (0, 0));
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+}
+
+#[test]
+fn 表が縮んだらカーソルを表の中に戻す() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("G$");
+    grid.text = "a,b\n".to_string();
+    grid.keys("h");
+    assert_eq!(grid.cursor(), (0, 0));
+}
+
+#[test]
+fn 検索などで決まった位置のセルへ動く() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("v");
+    grid.send(Event::Located { offset: 8 });
+    assert_eq!(grid.cursor(), (1, 1));
+    assert_eq!(grid.selection(), None);
+    grid.send(Event::Opened { offset: 20 });
+    assert_eq!(grid.cursor(), (3, 1));
+}
+
+#[test]
+fn 入力欄からフォーカスが外れたら確定する() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("sx");
+    grid.send(Event::EditorBlurred);
+    assert_eq!(grid.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(grid.editor, None);
+    assert_eq!(grid.cursor(), (0, 0));
+    // 書いていないときは何もしない
+    grid.send(Event::EditorBlurred);
+    assert_eq!(grid.undo.len(), 1);
+}
+
+// MARK: 不変条件
+
+fn any_key() -> impl Strategy<Value = (Key, Modifier)> {
+    let chars = prop::sample::select(
+        "hjklwb0$gGiasxdycpPoOuvV123,\"\n"
+            .chars()
+            .collect::<Vec<_>>(),
+    );
+    prop_oneof![
+        6 => chars.prop_map(|ch| (Key::Char(ch), Modifier::None)),
+        1 => prop::sample::select(vec![
+            (Key::Escape, Modifier::None),
+            (Key::Enter, Modifier::None),
+            (Key::Enter, Modifier::Shift),
+            (Key::Tab, Modifier::None),
+            (Key::Tab, Modifier::Shift),
+            (Key::Delete, Modifier::None),
+            (Key::Backspace, Modifier::None),
+            (Key::Right, Modifier::Shift),
+            (Key::Down, Modifier::Shift),
+            (Key::Home, Modifier::None),
+            (Key::End, Modifier::None),
+            (Key::PageDown, Modifier::None),
+            (Key::F2, Modifier::None),
+            (Key::Char('d'), Modifier::Control),
+            (Key::Char('r'), Modifier::Control),
+            (Key::Char('v'), Modifier::Control),
+        ]),
+    ]
+}
+
+proptest! {
+    /// どんなキーを打っても、カーソルと選択は表の中にあり、置き換えは 1 回に 1 つまでで、
+    /// 閉じたクォートは閉じたまま
+    #[test]
+    fn どんなキーでも表は壊れない(
+        text in "[ab,\n]{0,12}",
+        vim in any::<bool>(),
+        keys in prop::collection::vec(any_key(), 0..40),
+    ) {
+        let keymap = if vim { Keymap::Vim } else { Keymap::Plain };
+        let mut grid = Harness::with(&text, keymap);
+        for (key, modifier) in keys {
+            grid.now += 50;
+            let input = KeyInput { key, modifier, at: Millis(grid.now) };
+            if !grid.send(Event::Key(input)) {
+                grid.type_into_editor(key, modifier);
+            }
+            let sheet = grid.sheet();
+            let cursor = grid.grid.cursor();
+            prop_assert!(cursor.row < sheet.row_count(), "{:?} {:?}", cursor, grid.text);
+            prop_assert!(cursor.column < sheet.column_count(), "{:?} {:?}", cursor, grid.text);
+            prop_assert_eq!(sheet.quotes(), Quotes::Closed);
+            prop_assert!(!grid.double_replace);
+            prop_assert_eq!(grid.grid.is_editing(), grid.editor.is_some());
+            prop_assert!(grid.grid.after.is_none(), "置き換えのあとの用事は残さない");
+            if let Some(selection) = grid.grid.selection(&sheet) {
+                prop_assert!(selection.rect.bottom() < sheet.row_count());
+                prop_assert!(selection.rect.right() < sheet.column_count());
+            }
+        }
+    }
+
+    /// 書いた値は、どんな文字でもそのセルの値になる
+    #[test]
+    fn 書いた値がセルの値になる(value in "[ab,\"\n\t あ]{0,6}", row in 0usize..4, column in 0usize..3) {
+        let mut grid = Harness::plain(TABLE);
+        grid.press(row, column);
+        grid.send(Event::DoubleClicked(CellPos::new(row, column)));
+        grid.editor = Some((value.clone(), value.len()));
+        grid.keys("<Tab>");
+        let sheet = grid.sheet();
+        let written = sheet.value(&grid.text, CellPos::new(row, column));
+        prop_assert_eq!(written.as_ref(), value.as_str());
+        prop_assert_eq!((sheet.row_count(), sheet.column_count()), (4, 3));
+    }
+}
