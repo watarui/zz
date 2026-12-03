@@ -28,6 +28,18 @@ pub fn display_width(value: &str) -> usize {
         .sum()
 }
 
+/// 数として読める値なら、その数（表では右に寄せて描き、並べ替えでは数の大小で比べる）。
+/// `nan` や `inf` のような語は数にしない
+#[must_use]
+pub fn number(value: &str) -> Option<f64> {
+    let value = value.trim();
+    value
+        .starts_with(|ch: char| ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.'))
+        .then(|| value.parse::<f64>().ok())
+        .flatten()
+        .filter(|number| number.is_finite())
+}
+
 /// 全角で描かれる文字か（かな・漢字・ハングル・全角英数・絵文字）。幅の見積もり用のおおまかな判定
 const fn is_wide(ch: char) -> bool {
     matches!(
@@ -57,6 +69,20 @@ mod tests {
         assert_eq!(display_width("ＡＢ"), 4);
         assert_eq!(display_width("😀"), 2);
         assert_eq!(display_width(""), 0);
+    }
+
+    #[test]
+    fn 数として読める値() {
+        assert_eq!(number("12"), Some(12.));
+        assert_eq!(number(" -3.5 "), Some(-3.5));
+        assert_eq!(number("1e3"), Some(1000.));
+        assert_eq!(number(".5"), Some(0.5));
+        assert_eq!(number(""), None);
+        assert_eq!(number("12a"), None);
+        assert_eq!(number("nan"), None);
+        assert_eq!(number("inf"), None);
+        assert_eq!(number("-inf"), None);
+        assert_eq!(number("1e999"), None, "大きすぎて無限大になる数");
     }
 
     #[test]

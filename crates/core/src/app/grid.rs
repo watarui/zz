@@ -19,6 +19,7 @@ use std::fmt;
 use std::iter;
 
 use crate::config::EscapeSequence;
+use crate::sheet::edit::Order;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet, edit};
 use crate::transform::edit::Replacement;
 use crate::vim::{Millis, ModeKind};
@@ -128,6 +129,8 @@ pub struct View<'a> {
     pub text: &'a str,
     /// 1 画面に見える行の数（`Ctrl-d` や `PageDown` で使う）
     pub page_rows: usize,
+    /// 見出しとして扱う先頭の行の数（並べ替えで動かさない）
+    pub header_rows: usize,
     pub access: Access,
     pub draft: Draft<'a>,
 }
@@ -189,6 +192,8 @@ pub enum Action {
     InsertColumnLeft,
     InsertColumnRight,
     DeleteColumns,
+    /// カーソルの列の値で行を並べ替える。行を選んでいればその行だけ、そうでなければ見出しを除くすべての行
+    Sort(Order),
 }
 
 /// 画面に頼むこと。並んだ順に当てる。[`Command::Replace`] は 1 回の返事に多くても 1 つ
@@ -1300,6 +1305,7 @@ impl Step<'_, '_> {
         if self.replacing() || !self.editable() {
             return;
         }
+        let selection = self.grid.selection(self.sheet());
         let rect = self.target().rect;
         let cursor = self.grid.cursor;
         let (sheet, text) = (self.view.sheet, self.view.text);
@@ -1331,6 +1337,19 @@ impl Step<'_, '_> {
                 edit::delete_columns(sheet, text, &rect.columns()),
                 CellPos::new(cursor.row, rect.left()),
             ),
+            Action::Sort(order) => {
+                let rows = match selection {
+                    Some(Selection {
+                        rect,
+                        shape: Shape::Rows,
+                    }) => rect.rows(),
+                    _ => self.view.header_rows..sheet.row_count(),
+                };
+                (
+                    edit::sort_rows(sheet, text, rows, cursor.column, order),
+                    cursor,
+                )
+            }
         };
         self.replace(replacement, After::Cursor(pos));
     }

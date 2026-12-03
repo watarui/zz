@@ -37,6 +37,7 @@ use zz_core::app::grid::{
     KeyInput, Keymap, Modifier, Reaction, Selection, Settings, Shape, View,
 };
 use zz_core::search::Direction;
+use zz_core::sheet::edit::Order;
 use zz_core::sheet::{CellPos, Delimiter, Sheet, measure};
 use zz_core::text::common_prefix;
 use zz_core::vim::{self, Millis, ModeKind, Toggle, VimOption};
@@ -55,6 +56,9 @@ gpui_kit::actions!(
         InsertColumnLeft,
         InsertColumnRight,
         DeleteColumns,
+        /// カーソルの列の値で、行を昇順に並べ替える
+        SortAscending,
+        SortDescending,
     ]
 );
 
@@ -188,13 +192,6 @@ fn estimate_widths(data: &GridData, font_size: Pixels) -> Vec<Pixels> {
                 .min(px(MAX_COLUMN))
         });
     iter::once(number).chain(columns).collect()
-}
-
-/// 数として読める値か（右に寄せて描く）
-fn is_number(value: &str) -> bool {
-    let value = value.trim();
-    value.starts_with(|ch: char| ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.'))
-        && value.parse::<f64>().is_ok()
 }
 
 /// セルに描く文字列。1 行に収めるので、改行とタブは記号にする
@@ -400,7 +397,8 @@ impl GridDelegate {
         let (press, drag, menu) = (self.view.clone(), self.view.clone(), self.view.clone());
         cell.px(px(CELL_PADDING))
             .when(self.selects(pos), |this| this.bg(colors.selection))
-            .when(is_number(&value), Styled::justify_end)
+            // 数は右に寄せる
+            .when(measure::number(&value).is_some(), Styled::justify_end)
             .child(div().truncate().child(shown(&value)))
             .when(pos == self.cursor, |this| {
                 this.child(
@@ -751,6 +749,8 @@ impl DocumentView {
                 sheet: &pane.data.sheet,
                 text: &pane.data.text,
                 page_rows: pane.table.read(cx).visible_range().rows().len().max(1),
+                // 見出しの行（列名の表示に使っているのと同じ行）までは、並べ替えで動かさない
+                header_rows: self.document.csv_header_line() + 1,
                 access: self.document.access(),
                 draft: Draft {
                     text: &draft,
@@ -1152,6 +1152,13 @@ impl DocumentView {
             .menu_with_disabled("右に列を挿入", read_only, Box::new(InsertColumnRight))
             .menu_with_disabled("列を削除", read_only, Box::new(DeleteColumns))
             .separator()
+            .menu_with_disabled("この列で昇順に並べ替え", read_only, Box::new(SortAscending))
+            .menu_with_disabled(
+                "この列で降順に並べ替え",
+                read_only,
+                Box::new(SortDescending),
+            )
+            .separator()
             .menu("テキストで表示", Box::new(ToggleTable))
             .show(position, window, cx);
     }
@@ -1206,6 +1213,12 @@ impl DocumentView {
             }))
             .on_action(cx.listener(|this, _: &DeleteColumns, window, cx| {
                 this.grid_do(GridAction::DeleteColumns, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SortAscending, window, cx| {
+                this.grid_do(GridAction::Sort(Order::Ascending), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SortDescending, window, cx| {
+                this.grid_do(GridAction::Sort(Order::Descending), window, cx);
             }))
     }
 
@@ -1306,17 +1319,6 @@ mod tests {
         assert_eq!(input("ctrl-insert"), None);
         assert_eq!(input("shift-insert"), None);
         assert_eq!(input("shift-delete"), None);
-    }
-
-    #[test]
-    fn 数は右に寄せる() {
-        assert!(is_number("12"));
-        assert!(is_number(" -3.5 "));
-        assert!(is_number("1e3"));
-        assert!(!is_number(""));
-        assert!(!is_number("12a"));
-        assert!(!is_number("nan"));
-        assert!(!is_number("inf"));
     }
 
     #[test]

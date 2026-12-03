@@ -29,7 +29,7 @@ mod ui_tests;
 
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, ToggleTable,
+    InsertRowAbove, InsertRowBelow, SortAscending, SortDescending, ToggleTable,
 };
 pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;

@@ -9,6 +9,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::sheet::Delimiter;
+use crate::sheet::edit::Order;
 
 struct Harness {
     grid: Grid,
@@ -70,6 +71,7 @@ impl Harness {
             sheet: &sheet,
             text: &self.text,
             page_rows: 4,
+            header_rows: 1,
             access: self.access,
             draft: Draft {
                 text: &draft,
@@ -1017,6 +1019,28 @@ fn 行と列を入れる_消す() {
         ("c,,d\n".to_string(), (0, 1))
     );
     assert_eq!(grid.selection(), None);
+}
+
+#[test]
+fn カーソルの列で行を並べ替える() {
+    let mut grid = Harness::new("name,n\nb,10\na,9\nc,100\n");
+    grid.keys("jjl");
+    grid.send(Event::Do(Action::Sort(Order::Ascending)));
+    assert_eq!(
+        grid.text, "name,n\na,9\nb,10\nc,100\n",
+        "見出しは動かさない"
+    );
+    assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
+    grid.send(Event::Do(Action::Sort(Order::Descending)));
+    assert_eq!(grid.text, "name,n\nc,100\nb,10\na,9\n");
+    // 行を選んでいれば、その行だけ（見出しの行も動く。数は文字列より前）
+    grid.keys("ggVj");
+    grid.send(Event::Do(Action::Sort(Order::Ascending)));
+    assert_eq!(grid.text, "c,100\nname,n\nb,10\na,9\n");
+    assert_eq!(grid.selection(), None);
+    // 1 回で元に戻せる
+    grid.keys("u");
+    assert_eq!(grid.text, "name,n\nc,100\nb,10\na,9\n");
 }
 
 // MARK: 表の外で起きたこと

@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use super::{CellPos, Delimiter, Rect, Sheet, quote, unquote};
+use super::{CellPos, Delimiter, Rect, Sheet, measure, quote, unquote};
 use crate::transform::edit::Replacement;
 
 /// セルに値を書く。行にない列なら、間を空のセルで埋める。値が同じなら `None`
@@ -123,6 +123,78 @@ pub fn row_lines(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
         .filter_map(|row| sheet.row_range(row))
         .map(|range| text.get(range).unwrap_or_default().to_string())
         .collect()
+}
+
+/// 並べ替えの向き
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Order {
+    Ascending,
+    Descending,
+}
+
+/// 行 `rows` を、`column` 列の値で並べ替える。
+///
+/// - 数として読める値どうしは数の大小で、そうでなければ文字列として比べる。数は文字列より前。
+/// - 空の値は、どちらの向きでも最後。
+/// - 同じ値の行は元の順のまま（安定な並べ替え）。
+#[must_use]
+pub fn sort_rows(
+    sheet: &Sheet,
+    text: &str,
+    rows: Range<usize>,
+    column: usize,
+    order: Order,
+) -> Option<Replacement> {
+    let rows = clamp(sheet, rows);
+    let mut keyed: Vec<(SortKey<'_>, String)> = rows
+        .clone()
+        .zip(row_lines(sheet, text, rows.clone()))
+        .map(|(row, line)| {
+            let value = sheet.value(text, CellPos::new(row, column));
+            (SortKey::new(value), line)
+        })
+        .collect();
+    keyed.sort_by(|(a, _), (b, _)| a.compare(b, order));
+    let lines: Vec<String> = keyed.into_iter().map(|(_, line)| line).collect();
+    splice(sheet, text, rows, &lines)
+}
+
+/// 並べ替えで比べる値
+#[derive(Debug, Clone, PartialEq)]
+enum SortKey<'a> {
+    Number(f64),
+    Text(Cow<'a, str>),
+    Empty,
+}
+
+impl<'a> SortKey<'a> {
+    fn new(value: Cow<'a, str>) -> Self {
+        if value.is_empty() {
+            Self::Empty
+        } else if let Some(number) = measure::number(&value) {
+            Self::Number(number)
+        } else {
+            Self::Text(value)
+        }
+    }
+
+    fn compare(&self, other: &Self, order: Order) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        let ascending = match (self, other) {
+            // 空の値は、向きにかかわらず最後
+            (Self::Empty, Self::Empty) => return Ordering::Equal,
+            (Self::Empty, _) => return Ordering::Greater,
+            (_, Self::Empty) => return Ordering::Less,
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
+            (Self::Number(_), Self::Text(_)) => Ordering::Less,
+            (Self::Text(_), Self::Number(_)) => Ordering::Greater,
+            (Self::Text(a), Self::Text(b)) => a.cmp(b),
+        };
+        match order {
+            Order::Ascending => ascending,
+            Order::Descending => ascending.reverse(),
+        }
+    }
 }
 
 /// 行の生の文字列を、セルの値に分ける（ヤンクした行を、セルの上に重ねて貼るとき）
@@ -584,6 +656,57 @@ mod tests {
     }
 
     #[test]
+    fn 行を並べ替える() {
+        let sort = |text: &str, rows: Range<usize>, column: usize, order: Order| {
+            let sheet = Sheet::parse(text, CSV);
+            apply(text, sort_rows(&sheet, text, rows, column, order).as_ref())
+        };
+        let text = "name,n\nb,10\na,9\nc,100\n";
+        // 数は数の大小で（文字列としてなら 10 < 100 < 9）
+        assert_eq!(
+            sort(text, 1..4, 1, Order::Ascending),
+            "name,n\na,9\nb,10\nc,100\n"
+        );
+        assert_eq!(
+            sort(text, 1..4, 1, Order::Descending),
+            "name,n\nc,100\nb,10\na,9\n"
+        );
+        assert_eq!(
+            sort(text, 1..4, 0, Order::Ascending),
+            "name,n\na,9\nb,10\nc,100\n"
+        );
+        assert_eq!(
+            sort(text, 1..4, 0, Order::Descending),
+            text.replace("b,10\na,9\nc,100", "c,100\nb,10\na,9")
+        );
+        // 見出しも含めると、文字列は数の後ろ
+        assert_eq!(
+            sort(text, 0..4, 1, Order::Ascending),
+            "a,9\nb,10\nc,100\nname,n\n"
+        );
+    }
+
+    #[test]
+    fn 並べ替えは空の値を最後に置き_同じ値の順を保つ() {
+        let sort = |text: &str, order: Order| {
+            let sheet = Sheet::parse(text, CSV);
+            let rows = 0..sheet.row_count();
+            apply(text, sort_rows(&sheet, text, rows, 0, order).as_ref())
+        };
+        let text = "2,a\n,b\n1,c\n2,d\n,e\nx,f";
+        assert_eq!(sort(text, Order::Ascending), "1,c\n2,a\n2,d\nx,f\n,b\n,e");
+        assert_eq!(sort(text, Order::Descending), "x,f\n2,a\n2,d\n1,c\n,b\n,e");
+        // クォートした値も、行ごと動く
+        assert_eq!(
+            sort("\"b,1\",x\n\"a\nz\",y\n", Order::Ascending),
+            "\"a\nz\",y\n\"b,1\",x\n"
+        );
+        // もう並んでいれば変えない
+        let sheet = Sheet::parse("1\n2\n", CSV);
+        assert_eq!(sort_rows(&sheet, "1\n2\n", 0..2, 0, Order::Ascending), None);
+    }
+
+    #[test]
     fn 矩形の値を読む() {
         let text = "a,\"p,q\"\nc";
         let sheet = Sheet::parse(text, CSV);
@@ -794,6 +917,34 @@ mod tests {
                 })
                 .collect();
             prop_assert_eq!(read(&result, delimiter), expected);
+        }
+
+        /// 並べ替えても行は増えも減りもせず、その列の値は順に並び、もう一度並べ替えても変わらない
+        #[test]
+        fn 並べ替えは行の入れ替えだけ(
+            (rows, delimiter, text) in table(),
+            column in 0usize..3,
+            descending in any::<bool>(),
+        ) {
+            let order = if descending { Order::Descending } else { Order::Ascending };
+            let sheet = Sheet::parse(&text, delimiter);
+            let all = 0..sheet.row_count();
+            let result = check(&text, sort_rows(&sheet, &text, all.clone(), column, order).as_ref())?;
+            let after = read(&result, delimiter);
+            let mut expected = rows.clone();
+            let mut sorted = after.clone();
+            expected.sort();
+            sorted.sort();
+            prop_assert_eq!(sorted, expected, "行の集まりは変わらない");
+            let keys: Vec<SortKey<'_>> = after
+                .iter()
+                .map(|cells| SortKey::new(Cow::Borrowed(at(std::slice::from_ref(cells), 0, column))))
+                .collect();
+            for pair in keys.windows(2) {
+                prop_assert_ne!(pair[0].compare(&pair[1], order), std::cmp::Ordering::Greater);
+            }
+            let sheet = Sheet::parse(&result, delimiter);
+            prop_assert_eq!(sort_rows(&sheet, &result, all, column, order), None);
         }
 
         /// コピーして貼ると同じ値

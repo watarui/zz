@@ -19,7 +19,8 @@ use zz_core::app::tabs::DocumentId;
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     DeleteColumns, DeleteRows, FileAction, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
-    InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace, ToggleTable,
+    InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace, SortAscending,
+    SortDescending, ToggleTable,
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
@@ -197,6 +198,18 @@ fn table_entries() -> Vec<Entry> {
         action("表: 右に列を挿入", "Insert Column Right", InsertColumnRight)
             .with_keywords(keywords),
         action("表: 列を削除", "Delete Columns", DeleteColumns).with_keywords(keywords),
+        action(
+            "表: この列で昇順に並べ替え",
+            "Sort Rows Ascending",
+            SortAscending,
+        )
+        .with_keywords(keywords),
+        action(
+            "表: この列で降順に並べ替え",
+            "Sort Rows Descending",
+            SortDescending,
+        )
+        .with_keywords(keywords),
     ]
 }
 

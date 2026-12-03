@@ -14,7 +14,9 @@ use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
 use super::grid::{TABLE_ID, cell_id, column_header_id, row_number_id};
-use super::{DeleteColumns, DocumentView, InsertRowBelow, ToggleTable};
+use super::{
+    DeleteColumns, DocumentView, InsertRowBelow, SortAscending, SortDescending, ToggleTable,
+};
 
 /// 3 列 4 行の表
 const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
@@ -718,4 +720,20 @@ fn 保存しておいた表表示とカーソルを戻す(cx: &mut TestAppContex
     assert_eq!(cursor(&view, cx), (2, 1));
     keys(cx, "x");
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
+}
+
+#[gpui_kit::test]
+fn カーソルの列で並べ替える(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "name,n\nb,10\na,9\nc,100\n", table);
+    keys(cx, "jl");
+    act(cx, SortAscending);
+    assert_eq!(
+        text(&view, cx),
+        "name,n\na,9\nb,10\nc,100\n",
+        "見出しの行は動かさない"
+    );
+    act(cx, SortDescending);
+    assert_eq!(text(&view, cx), "name,n\nc,100\nb,10\na,9\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "name,n\na,9\nb,10\nc,100\n");
 }
