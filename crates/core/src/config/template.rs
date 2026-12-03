@@ -48,6 +48,9 @@ full_width_space = true          # 全角スペース（枠で囲む）
 control = true                   # 制御文字（枠で囲む）
 # color = "#808080"              # 枠の色（省略時は文字色を薄くした色）
 
+[csv]
+table = false                    # CSV / TSV を表で開く（:set table / notable でタブごとに変えられる）
+
 [ai]
 # Cmd-K（Linux は Ctrl-K）で呼ぶコマンド。ログインシェルで実行し、指示とテキストを標準入力で渡す
 command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"

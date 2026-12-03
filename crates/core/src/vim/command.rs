@@ -73,6 +73,8 @@ pub enum VimOption {
     LineNumbers,
     /// `list`
     Invisibles,
+    /// `table`（Vim にはない。CSV / TSV を表で見せる）
+    Table,
 }
 
 /// 設定をどうするか（`:set wrap` / `:set nowrap` / `:set wrap!`）

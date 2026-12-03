@@ -293,6 +293,16 @@ mod ex_command {
                 .others
                 .contains(&Command::SetOption(VimOption::Wrap, Toggle::Flip))
         );
+        assert!(
+            run("|a", "set table")
+                .others
+                .contains(&Command::SetOption(VimOption::Table, Toggle::On))
+        );
+        assert!(
+            run("|a", "set notable")
+                .others
+                .contains(&Command::SetOption(VimOption::Table, Toggle::Off))
+        );
         assert_eq!(
             run("|a", "set foo").messages.last().map(String::as_str),
             Some("E492: Not an editor command: set foo")

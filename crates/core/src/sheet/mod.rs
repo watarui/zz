@@ -12,9 +12,12 @@
 //! - 行ごとにセルの数が違ってもよい。列の数は、いちばん長い行に合わせる。
 
 pub mod edit;
+pub mod measure;
 
 use std::borrow::Cow;
 use std::ops::Range;
+
+use crate::syntax::SyntaxLanguage;
 
 const QUOTE: u8 = b'"';
 const NEWLINE: u8 = b'\n';
@@ -27,6 +30,16 @@ pub enum Delimiter {
 }
 
 impl Delimiter {
+    /// その言語の区切り文字（CSV / TSV でなければ `None`）
+    #[must_use]
+    pub const fn of(language: SyntaxLanguage) -> Option<Self> {
+        match language {
+            SyntaxLanguage::Csv => Some(Self::Comma),
+            SyntaxLanguage::Tsv => Some(Self::Tab),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub const fn byte(self) -> u8 {
         match self {

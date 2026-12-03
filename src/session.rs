@@ -47,6 +47,8 @@ struct TabEntry {
     wrap: Option<bool>,
     line_numbers: Option<bool>,
     invisibles: Option<bool>,
+    /// CSV / TSV を表で見せるか（古いセッションにはない）
+    table: Option<bool>,
     #[serde(default)]
     csv_header_line: usize,
 }
@@ -165,6 +167,7 @@ fn from_entry(entry: TabEntry) -> Option<SavedTab> {
             wrap: to_override(entry.wrap),
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
+            table: to_override(entry.table),
         },
         csv_header_line: entry.csv_header_line,
     };
@@ -202,6 +205,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry {
         wrap: from_override(snapshot.options.wrap),
         line_numbers: from_override(snapshot.options.line_numbers),
         invisibles: from_override(snapshot.options.invisibles),
+        table: from_override(snapshot.options.table),
         csv_header_line: snapshot.csv_header_line,
     }
 }
@@ -227,6 +231,7 @@ mod tests {
                     wrap: Override::Off,
                     line_numbers: Override::FollowConfig,
                     invisibles: Override::On,
+                    table: Override::On,
                 },
                 csv_header_line: 3,
             },

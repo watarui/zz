@@ -81,6 +81,9 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "vim", &mut config.vim, read_vim);
     reader.section(&root, "cursor", &mut config.cursor, read_cursor);
     reader.section(&root, "invisibles", &mut config.invisibles, read_invisibles);
+    reader.section(&root, "csv", &mut config.csv, |r, t, csv| {
+        r.field(t, "csv.table", &mut csv.table, boolean);
+    });
     reader.section(&root, "ai", &mut config.ai, |r, t, ai| {
         r.field(t, "ai.command", &mut ai.command, non_blank);
     });

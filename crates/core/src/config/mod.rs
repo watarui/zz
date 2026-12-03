@@ -31,7 +31,15 @@ pub struct AppConfig {
     pub vim: VimConfig,
     pub cursor: CursorConfig,
     pub invisibles: InvisiblesConfig,
+    pub csv: CsvConfig,
     pub ai: AiConfig,
+}
+
+/// CSV / TSV の見せ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CsvConfig {
+    /// 表（行と列のマス目）で開く（`false` ならテキストで開く）
+    pub table: bool,
 }
 
 /// ウインドウの枠まわり

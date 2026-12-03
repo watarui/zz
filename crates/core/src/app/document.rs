@@ -15,6 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::AppConfig;
 use crate::encoding::{DecodedDocument, LineEnding, TextEncoding};
+use crate::sheet::Delimiter;
 use crate::syntax::SyntaxLanguage;
 use crate::syntax::cursor_context::CursorContext;
 use crate::text::TextSource;
@@ -162,6 +163,8 @@ pub struct ViewOptions {
     pub wrap: Override,
     pub line_numbers: Override,
     pub invisibles: Override,
+    /// CSV / TSV を表で見せる
+    pub table: Override,
 }
 
 /// 次に起動したときのために保存しておく付帯情報（テキストとカーソルの位置は Shell が別に持つ）。
@@ -340,6 +343,12 @@ impl Document {
         self.options.invisibles.resolve(config.invisibles.show)
     }
 
+    /// 表で見せるなら、その区切り文字。CSV / TSV でなければ、設定にかかわらずテキストで見せる
+    #[must_use]
+    pub fn table(&self, config: &AppConfig) -> Option<Delimiter> {
+        Delimiter::of(self.language).filter(|_| self.options.table.resolve(config.csv.table))
+    }
+
     /// タブやウィンドウのタイトル。スクラッチパッドは最初の空でない行（40 文字まで）
     #[must_use]
     pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> String {
@@ -499,6 +508,9 @@ impl Document {
             }
             VimOption::Invisibles => {
                 options.invisibles = options.invisibles.apply(toggle, config.invisibles.show);
+            }
+            VimOption::Table => {
+                options.table = options.table.apply(toggle, config.csv.table);
             }
         }
     }
@@ -721,6 +733,34 @@ mod tests {
         );
         assert!(!document.shows_line_numbers(&config));
         assert!(document.shows_invisibles(&config));
+    }
+
+    #[test]
+    fn 表で見せるのはcsvとtsvだけ() {
+        let mut config = AppConfig::default();
+        let mut document = Document::scratch();
+        let flip = DocumentEvent::SetOption(VimOption::Table, Toggle::Flip);
+        assert_eq!(document.table(&config), None);
+        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Csv), &config);
+        assert_eq!(
+            document.table(&config),
+            None,
+            "既定は設定ファイルの csv.table"
+        );
+        document.handle(flip.clone(), &config);
+        assert_eq!(document.table(&config), Some(Delimiter::Comma));
+        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Tsv), &config);
+        assert_eq!(document.table(&config), Some(Delimiter::Tab));
+        // CSV / TSV でなければ、表にする設定でもテキストで見せる
+        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Json), &config);
+        assert_eq!(document.table(&config), None);
+        // 設定ファイルで表にしていても、このタブで切り替えたものを保つ
+        config.csv.table = true;
+        let mut other = Document::scratch();
+        other.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Csv), &config);
+        assert_eq!(other.table(&config), Some(Delimiter::Comma));
+        other.handle(flip, &config);
+        assert_eq!(other.table(&config), None);
     }
 
     #[test]
