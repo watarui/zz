@@ -38,9 +38,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    Action, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement,
-    Render, Styled, Subscription, Task, Window, div, relative, rgb,
+    Action, AnyElement, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable as _, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, TextRun, Window, canvas, div,
+    fill, font, relative, rgb, size,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -286,8 +287,7 @@ impl DocumentView {
             }),
             // 部品の状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
             cx.observe_in(&state, window, |this, _, window, cx| {
-                this.check_selection(window, cx);
-                this.sync_block_cursor(cx);
+                this.editor_changed(window, cx);
             }),
             // 部品より先にキーを受け取る。ここで止めたキーは部品に届かず、文字も入らない
             cx.intercept_keystrokes(move |event, window, cx| {
@@ -336,6 +336,16 @@ impl DocumentView {
         };
         this.start(window, cx);
         this
+    }
+
+    /// エディタ部品の状態が変わった（選択・スクロール・テキスト）
+    fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_selection(window, cx);
+        self.sync_block_cursor(cx);
+        // 行末のブロックカーソルは部品の配置から描くので、スクロールなどでも描き直す
+        if self.vim.mode() == ModeKind::Normal {
+            cx.notify();
+        }
     }
 
     /// 作った直後: Vim と付帯情報に知らせ、表示の設定とアクセス権を合わせる
@@ -821,6 +831,64 @@ impl DocumentView {
         self.cursor_text.set(text, cx);
     }
 
+    /// Normal モードで、カーソルが行末（空行）にあるときのブロックカーソル。
+    ///
+    /// 部品の範囲の装飾は文字の上にしか描けないので、行末では部品が描いた位置（`range_to_bounds`）に
+    /// 1 文字分の四角を重ねる。部品の配置が決まった後に読むよう、エディタの後ろの `canvas` で描く
+    fn render_line_end_cursor(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.vim.mode() != ModeKind::Normal {
+            return None;
+        }
+        let offset = {
+            let state = self.state.read(cx);
+            let offset = state.cursor();
+            let text = state.text();
+            let row = text.offset_to_point(offset).row;
+            (offset >= text.line_end_offset(row)).then_some(offset)?
+        };
+        let theme = cx.theme();
+        let color = theme.foreground;
+        let font_size = theme.mono_font_size;
+        let run = TextRun {
+            len: 1,
+            font: font(theme.mono_font_family.clone()),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = window
+            .text_system()
+            .shape_line(SharedString::new_static(" "), font_size, &[run], None)
+            .width;
+        let state = self.state.clone();
+        Some(
+            canvas(
+                move |_, _, cx| {
+                    let state = state.read(cx);
+                    let caret = state.range_to_bounds(&(offset..offset))?;
+                    Some((caret, state.input_bounds()))
+                },
+                move |_, bounds, window, _| {
+                    let Some((caret, input)) = bounds else {
+                        return;
+                    };
+                    let block = Bounds::new(caret.origin, size(width, caret.size.height));
+                    if input.contains(&block.origin) {
+                        window.paint_quad(fill(block, color));
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
     /// ステータスバーの左側（モード・入力途中のキー・コマンドライン・知らせ）
     fn status(&self) -> String {
         let mode = self.vim.mode().display_name();
@@ -918,7 +986,8 @@ fn next_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
 }
 
 impl Render for DocumentView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let line_end_cursor = self.render_line_end_cursor(window, cx);
         let position = self.state.read(cx).cursor_position();
         let theme = cx.theme();
         let status_color = match &self.message {
@@ -967,6 +1036,7 @@ impl Render for DocumentView {
             .children(ai_bar)
             .children(find_bar)
             .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
+            .children(line_end_cursor)
             .child(
                 h_flex()
                     .justify_between()
