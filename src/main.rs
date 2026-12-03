@@ -19,6 +19,10 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
 use zz_core::config::AppConfig;
 
+use document_view::{
+    FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace, UseSelectionForFind,
+};
+
 use workspace::{
     CloseTab, NewTab, NextTab, Open, PreviousTab, Save, SelectLastTab, SelectTab1, SelectTab2,
     SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, Workspace,
@@ -35,6 +39,13 @@ macro_rules! primary {
     };
 }
 
+/// 置換バーを開くキー（macOS は Cmd-Option-F、Linux は Ctrl-H）
+const REPLACE: &str = if cfg!(target_os = "macos") {
+    "cmd-alt-f"
+} else {
+    "ctrl-h"
+};
+
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(primary!("t"), NewTab, None),
@@ -44,7 +55,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("shift-["), PreviousTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        KeyBinding::new(primary!("shift-p"), TogglePin, None),
+        KeyBinding::new(primary!("k p"), TogglePin, None),
         KeyBinding::new(primary!("1"), SelectTab1, None),
         KeyBinding::new(primary!("2"), SelectTab2, None),
         KeyBinding::new(primary!("3"), SelectTab3, None),
@@ -55,6 +66,17 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("8"), SelectTab8, None),
         KeyBinding::new(primary!("9"), SelectLastTab, None),
     ]);
+    // エディタ部品にも検索（文脈 `Input`）があるので、同じ文脈にも割り当てて、こちらを優先させる
+    for context in [None, Some("Input")] {
+        cx.bind_keys([
+            KeyBinding::new(primary!("f"), ShowFind, context),
+            KeyBinding::new(REPLACE, ShowReplace, context),
+            KeyBinding::new(primary!("g"), FindNext, context),
+            KeyBinding::new(primary!("shift-g"), FindPrevious, context),
+            KeyBinding::new(primary!("e"), UseSelectionForFind, context),
+        ]);
+    }
+    cx.bind_keys([KeyBinding::new("escape", HideFind, Some(FIND_BAR_CONTEXT))]);
 }
 
 fn main() {

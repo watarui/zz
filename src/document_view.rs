@@ -12,6 +12,8 @@
 //!
 //! コマンドライン（`/` `?` `:`）は、今はステータスバーで入力する（日本語は入らない）。
 
+mod find_bar;
+
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -33,6 +35,7 @@ use gpui_kit::{
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentCommand, DocumentEvent, DocumentNotice, Verdict,
 };
+use zz_core::app::find::{FindBar, FindEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::cursor_context::CursorContext;
@@ -44,6 +47,12 @@ use zz_core::vim::{
 use crate::csv_highlight;
 use crate::file;
 use crate::rope_text::RopeText;
+
+use find_bar::FindInputs;
+pub use find_bar::{
+    CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace,
+    UseSelectionForFind,
+};
 
 /// カーソル位置の説明を作るまでの待ち時間（カーソルを動かし続けている間は作らない）
 const DESCRIBE_DELAY: Duration = Duration::from_millis(150);
@@ -87,6 +96,9 @@ pub struct DocumentView {
     cursor_drawn: Option<(ModeKind, usize)>,
     /// カーソル位置の説明を作る処理（新しく始めたら古いものは捨てる）
     describing: Option<Task<()>>,
+    /// 検索・置換バー
+    find: FindBar,
+    find_inputs: FindInputs,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -149,12 +161,14 @@ impl DocumentView {
             )
         });
 
+        let (find_inputs, find_subscriptions) = FindInputs::new(window, cx);
         let weak = cx.entity().downgrade();
         let subscriptions = vec![
             cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| {
                 match event {
                     InputEvent::Change => {
                         this.send_document(DocumentEvent::TextChanged, window, cx);
+                        this.send_find(FindEvent::TextChanged, window, cx);
                     }
                     // Insert モード以外でエディタをクリックしてフォーカスが移ったら、取り戻す
                     InputEvent::Focus if this.vim.mode() != ModeKind::Insert => {
@@ -178,6 +192,10 @@ impl DocumentView {
                 }
             }),
         ];
+        let subscriptions = subscriptions
+            .into_iter()
+            .chain(find_subscriptions)
+            .collect();
         let settings = Settings {
             escape_sequences: config.vim.escape_sequences.clone(),
             escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
@@ -198,6 +216,8 @@ impl DocumentView {
             cursor_text,
             cursor_drawn: None,
             describing: None,
+            find: FindBar::new(),
+            find_inputs,
             _subscriptions: subscriptions,
         };
         this.send(Event::Activated, window, cx);
@@ -417,6 +437,7 @@ impl DocumentView {
             return;
         }
         self.expected_selection = selection;
+        self.send_find(FindEvent::SelectionChanged, window, cx);
         if matches!(self.vim.mode(), ModeKind::Insert | ModeKind::Command) {
             return;
         }
@@ -631,6 +652,8 @@ impl Render for DocumentView {
             Some(message) if message.error && self.vim.command_line().is_none() => theme.danger,
             _ => theme.foreground,
         };
+        let find_bar = self.render_find_bar(cx);
+        let theme = cx.theme();
         let muted = theme.muted_foreground;
         let document = &self.document;
         let mut right = h_flex().gap_4().text_color(muted);
@@ -652,6 +675,13 @@ impl Render for DocumentView {
         v_flex()
             .size_full()
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::show_find))
+            .on_action(cx.listener(Self::show_replace))
+            .on_action(cx.listener(Self::hide_find))
+            .on_action(cx.listener(Self::find_next))
+            .on_action(cx.listener(Self::find_previous))
+            .on_action(cx.listener(Self::use_selection_for_find))
+            .children(find_bar)
             .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
             .child(
                 h_flex()
