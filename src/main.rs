@@ -35,9 +35,9 @@ use document_view::{
 };
 
 use workspace::{
-    CloseTab, NewTab, NextTab, Open, OpenFile, PreviousTab, Quit, Save, SaveAs, SelectLastTab,
-    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    TogglePalette, TogglePin, Workspace,
+    CloseTab, NewTab, NextTab, Open, OpenFile, OpenSettings, PreviousTab, Quit, Save, SaveAs,
+    SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
+    SelectTab7, SelectTab8, TogglePalette, TogglePin, Workspace,
 };
 
 /// macOS では Cmd、Linux では Ctrl を付けたキー
@@ -61,6 +61,7 @@ const REPLACE: &str = if cfg!(target_os = "macos") {
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(primary!("q"), Quit, None),
+        KeyBinding::new(primary!(","), OpenSettings, None),
         KeyBinding::new(primary!("t"), NewTab, None),
         KeyBinding::new(primary!("w"), CloseTab, None),
         KeyBinding::new(primary!("s"), Save, None),
@@ -137,7 +138,12 @@ fn main() {
             }
         })
         .detach();
-        let loaded = config_file::load();
+        // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
+        let created = config_file::ensure();
+        let mut loaded = config_file::load();
+        if let Err(message) = created {
+            loaded.problems.push(message);
+        }
         let saved = session::load();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),

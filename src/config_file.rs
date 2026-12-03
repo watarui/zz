@@ -33,6 +33,23 @@ pub fn load() -> Loaded {
     }
 }
 
+/// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
+pub fn ensure() -> Result<std::path::PathBuf, String> {
+    let path = crate::paths::config_file()
+        .ok_or_else(|| "設定ファイルの場所が分かりません（HOME がありません）".to_string())?;
+    if path.exists() {
+        return Ok(path);
+    }
+    let write = || -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, zz_core::config::TEMPLATE)
+    };
+    write().map_err(|error| format!("{} を作れません: {error}", path.display()))?;
+    Ok(path)
+}
+
 /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）
 pub fn modified() -> Option<std::time::SystemTime> {
     let path = crate::paths::config_file()?;

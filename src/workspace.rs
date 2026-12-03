@@ -56,6 +56,8 @@ gpui_kit::actions!(
         TogglePalette,
         /// 終了する（開いているものはセッションに書き出してから）
         Quit,
+        /// 設定ファイルをタブで開く（なければひな形を作る）
+        OpenSettings,
         /// 保存されているファイルと比べる
         CompareWithSaved,
         /// クリップボードと比べる
@@ -462,6 +464,12 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|_, _: &OpenFile, window, cx| Self::prompt_open(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                match crate::config_file::ensure() {
+                    Ok(path) => this.open_path(&path, window, cx),
+                    Err(message) => this.tell(&message, cx),
+                }
+            }))
             .on_action(cx.listener(|this, _: &CompareWithSaved, window, cx| {
                 this.compare(Compare::Saved, window, cx);
             }))

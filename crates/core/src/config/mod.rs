@@ -13,7 +13,10 @@
 //! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
 
 mod parser;
+mod template;
 mod types;
+
+pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use types::{Color, EscapeSequence, NonBlank, Palette};

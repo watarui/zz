@@ -15,7 +15,9 @@ use zz_core::app::tabs::DocumentId;
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{FileAction, ShowAi, ShowFind, ShowReplace};
-use crate::workspace::{CloseTab, NewTab, NextTab, OpenFile, PreviousTab, Save, SaveAs, TogglePin};
+use crate::workspace::{
+    CloseTab, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Save, SaveAs, TogglePin,
+};
 
 /// パレットで選ばれたときにすること
 pub enum Run {
@@ -71,6 +73,11 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let mut entries = vec![
         action("新しいタブ", &["new tab scratch"], NewTab),
         action("ファイルを開く", &["open file"], OpenFile),
+        action(
+            "設定ファイルを開く",
+            &["settings config preferences"],
+            OpenSettings,
+        ),
         action("保存", &["save write"], Save),
         action("名前を付けて保存", &["save as"], SaveAs),
         action("タブを閉じる", &["close tab"], CloseTab),

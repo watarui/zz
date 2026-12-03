@@ -12,12 +12,16 @@ use crate::document_view::{
 };
 use crate::workspace::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithSaved, NewTab, NextTab, OpenFile,
-    PreviousTab, Quit, Save, SaveAs, TogglePalette, TogglePin,
+    OpenSettings, PreviousTab, Quit, Save, SaveAs, TogglePalette, TogglePin,
 };
 
 pub fn set(cx: &mut App) {
     cx.set_menus([
-        Menu::new("zz").items([MenuItem::action("zz を終了", Quit)]),
+        Menu::new("zz").items([
+            MenuItem::action("設定…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("zz を終了", Quit),
+        ]),
         Menu::new("ファイル").items([
             MenuItem::action("新しいタブ", NewTab),
             MenuItem::action("開く…", OpenFile),
