@@ -202,6 +202,12 @@ impl Harness {
 }
 
 fn special_key(name: &str) -> Option<(Key, Modifier)> {
+    if let Some(arrow) = name.strip_prefix("S-") {
+        let (key, Modifier::None) = special_key(arrow)? else {
+            return None;
+        };
+        return Some((key, Modifier::Shift));
+    }
     let key = match name {
         "Esc" => Key::Escape,
         "CR" => Key::Enter,

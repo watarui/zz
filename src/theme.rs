@@ -115,7 +115,13 @@ mod tests {
         let themes: Vec<_> = set
             .themes
             .iter()
-            .map(|theme| (theme.name.to_string(), theme.mode, theme.highlight.is_some()))
+            .map(|theme| {
+                (
+                    theme.name.to_string(),
+                    theme.mode,
+                    theme.highlight.is_some(),
+                )
+            })
             .collect();
         assert_eq!(
             themes,

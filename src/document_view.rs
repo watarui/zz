@@ -758,7 +758,19 @@ impl DocumentView {
         // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
         // 日本語の変換中は横取りしない
         let focused = state.focus_handle(cx).is_focused(window) || self.focus.is_focused(window);
-        if !focused || state.is_composing() || !self.vim_enabled() {
+        if !focused || state.is_composing() {
+            return false;
+        }
+        if !self.vim_enabled() {
+            // 普通のエディタとして: Esc で選択を外す（部品は Esc で何もしない）
+            let keystroke = &event.keystroke;
+            let selection = state.selected_range();
+            if keystroke.key == "escape" && !keystroke.modifiers.modified() && !selection.is_empty()
+            {
+                let cursor = state.cursor();
+                self.select(cursor..cursor, cx);
+                return true;
+            }
             return false;
         }
         let keystroke = &event.keystroke;
@@ -1011,10 +1023,13 @@ fn key_input(keystroke: &gpui_kit::Keystroke, at: Millis) -> Option<KeyInput> {
     if modifiers.alt || modifiers.function {
         return None;
     }
+    let arrow = matches!(keystroke.key.as_str(), "left" | "right" | "up" | "down");
     let modifier = if modifiers.platform {
         Modifier::Platform
     } else if modifiers.control {
         Modifier::Control
+    } else if modifiers.shift && arrow {
+        Modifier::Shift
     } else {
         Modifier::None
     };

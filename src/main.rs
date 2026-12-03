@@ -97,6 +97,23 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("k"), ShowAi, context),
         ]);
     }
+    // macOS の文字入力で使える Emacs 風のキー（部品が持つ Ctrl-A / Ctrl-E のほか）。
+    // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない
+    if cfg!(target_os = "macos") {
+        use gpui_kit::base::input::{
+            Backspace, Delete, DeleteToEndOfLine, MoveDown, MoveLeft, MoveRight, MoveUp,
+        };
+        let input = Some("Input");
+        cx.bind_keys([
+            KeyBinding::new("ctrl-k", DeleteToEndOfLine, input),
+            KeyBinding::new("ctrl-d", Delete, input),
+            KeyBinding::new("ctrl-h", Backspace, input),
+            KeyBinding::new("ctrl-f", MoveRight, input),
+            KeyBinding::new("ctrl-b", MoveLeft, input),
+            KeyBinding::new("ctrl-n", MoveDown, input),
+            KeyBinding::new("ctrl-p", MoveUp, input),
+        ]);
+    }
     cx.bind_keys([
         KeyBinding::new("escape", HideFind, Some(FIND_BAR_CONTEXT)),
         KeyBinding::new("escape", HideAi, Some(AI_BAR_CONTEXT)),

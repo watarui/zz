@@ -100,7 +100,7 @@ pub struct Workspace {
     persisting: Option<Task<()>>,
     /// 開いているコマンドパレット
     palette: Option<Palette>,
-    _lifecycle: [Subscription; 3],
+    _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
 }
@@ -128,6 +128,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let (tabs, opens) = restore(saved);
+        let weak = cx.entity().downgrade();
         crate::theme::apply(&config.theme, window, cx);
         let lifecycle = [
             // OS の外観（ライト / ダーク）が変わったら合わせる
@@ -136,6 +137,25 @@ impl Workspace {
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
             cx.on_release(|this, cx| this.persist_now(cx)),
+            // パレットの検索欄は Esc を自分で受けて親に流さないので、開いている間は先に受けて閉じる
+            cx.intercept_keystrokes({
+                let this = weak.clone();
+                move |event, window, cx| {
+                    let keystroke = &event.keystroke;
+                    if keystroke.key != "escape" || keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let closed = this.update(cx, |this, cx| {
+                        this.palette.is_some() && {
+                            this.close_palette(window, cx);
+                            true
+                        }
+                    });
+                    if closed.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
+                }
+            }),
             cx.on_app_quit(|this, cx| {
                 this.persist_now(cx);
                 async {}

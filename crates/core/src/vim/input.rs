@@ -26,6 +26,8 @@ pub enum Modifier {
     Control,
     /// アプリのショートカットの修飾キー（macOS の Cmd）
     Platform,
+    /// Shift と矢印キー（範囲を選ぶ）。文字のキーの Shift は [`Key::Char`] に反映済みなので使わない
+    Shift,
 }
 
 /// 単調に増える時刻（ミリ秒）。`jk` で抜けるときの待ち時間に使う。

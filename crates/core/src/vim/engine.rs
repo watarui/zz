@@ -185,8 +185,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     // MARK: キー入力
 
     fn key(&mut self, input: KeyInput) -> bool {
+        if input.modifier == Modifier::Shift {
+            return self.shift_arrow(input);
+        }
         let (key, control) = match (input.key, input.modifier) {
-            (_, Modifier::Platform) => return false,
+            (_, Modifier::Platform | Modifier::Shift) => return false,
             (Key::Char('[' | 'c'), Modifier::Control) => (Key::Escape, false),
             (key, modifier) => (key, modifier == Modifier::Control),
         };
@@ -231,6 +234,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.finish_recording();
                 true
             }
+        }
+    }
+
+    /// Shift と矢印キー: 普通のエディタと同じく範囲を選ぶ。Normal なら Visual にしてから動かし、
+    /// Visual ならそのまま動かす。Insert では部品に任せる（部品が選ぶ）
+    fn shift_arrow(&mut self, input: KeyInput) -> bool {
+        let arrow = matches!(input.key, Key::Left | Key::Right | Key::Up | Key::Down);
+        let plain = KeyInput {
+            modifier: Modifier::None,
+            ..input
+        };
+        match self.vim.mode {
+            Mode::Normal if arrow && self.vim.pending.is_idle() => {
+                self.key(KeyInput {
+                    key: Key::Char('v'),
+                    ..plain
+                });
+                self.key(plain)
+            }
+            Mode::Visual(_) if arrow => self.key(plain),
+            _ => false,
         }
     }
 

@@ -302,6 +302,28 @@ mod mode {
     use crate::vim::{Command, Event, ModeKind, Reaction};
 
     #[test]
+    fn Shiftと矢印でVisualにして選ぶ() {
+        let mut vim = Harness::new("a|bcd");
+        vim.keys("<S-Right>");
+        assert_eq!(vim.mode(), ModeKind::Visual);
+        assert_eq!(vim.selected_text(), "bc");
+        vim.keys("<S-Right>");
+        assert_eq!(vim.selected_text(), "bcd");
+        vim.keys("<S-Left><S-Left>");
+        assert_eq!(vim.selected_text(), "b");
+        vim.keys("<Esc>");
+        assert_eq!(vim.mode(), ModeKind::Normal);
+    }
+
+    #[test]
+    fn InsertのShiftと矢印は部品に任せる() {
+        let mut vim = Harness::insert("a|bc");
+        vim.keys("<S-Right>");
+        assert!(!vim.last_handled);
+        assert_eq!(vim.mode(), ModeKind::Insert);
+    }
+
+    #[test]
     fn iとEsc() {
         let mut vim = Harness::new("ab|c");
         vim.keys("ixy<Esc>");
