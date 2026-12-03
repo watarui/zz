@@ -63,6 +63,7 @@ use zz_core::vim::{
 };
 
 use crate::csv_highlight;
+use crate::debug_log::debug_log;
 use crate::file;
 use crate::rope_text::RopeText;
 use crate::workspace::{TogglePalette, ToggleVim};
@@ -434,7 +435,13 @@ impl DocumentView {
                 selection: state.selected_range(),
                 viewport: viewport(state),
             };
-            self.vim.handle(event, &view)
+            let mode = self.vim.mode();
+            let reaction = self.vim.handle(event, &view);
+            debug_log!(
+                "vim {event:?} {mode:?} -> {:?} {reaction:?}",
+                self.vim.mode()
+            );
+            reaction
         };
         let Reaction::Handled(commands) = reaction else {
             return false;
@@ -739,6 +746,10 @@ impl DocumentView {
         if selection == self.expected_selection {
             return;
         }
+        debug_log!(
+            "selection changed outside Vim: {:?} -> {selection:?}",
+            self.expected_selection
+        );
         self.expected_selection = selection;
         self.send_find(FindEvent::SelectionChanged, window, cx);
         if self.typing_directly() || self.vim.mode() == ModeKind::Command {
@@ -758,6 +769,14 @@ impl DocumentView {
         // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
         // 日本語の変換中は横取りしない
         let focused = state.focus_handle(cx).is_focused(window) || self.focus.is_focused(window);
+        debug_log!(
+            "key {:?} editor={} view={} composing={} vim={}",
+            event.keystroke,
+            state.focus_handle(cx).is_focused(window),
+            self.focus.is_focused(window),
+            state.is_composing(),
+            self.vim_enabled()
+        );
         if !focused || state.is_composing() {
             return false;
         }
@@ -802,6 +821,7 @@ impl DocumentView {
             _ => self.focus.clone(),
         };
         if !handle.is_focused(window) {
+            debug_log!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
             window.focus(&handle, cx);
         }
     }

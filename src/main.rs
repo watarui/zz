@@ -12,6 +12,7 @@ mod ai_process;
 mod assets;
 mod config_file;
 mod csv_highlight;
+mod debug_log;
 mod diff_view;
 mod document_view;
 mod file;

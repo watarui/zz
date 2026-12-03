@@ -32,6 +32,7 @@ use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEven
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 
+use crate::debug_log::debug_log;
 use crate::diff_view::DiffView;
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::palette::{self, Compare};
@@ -259,6 +260,7 @@ impl Workspace {
 
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.tabs.handle(event);
+        debug_log!("tabs {event:?} -> {commands:?}");
         self.apply(commands, window, cx);
         self.schedule_persist(cx);
     }
@@ -933,6 +935,7 @@ impl Workspace {
     /// パレットを閉じて、選んでいるタブにフォーカスを戻す
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Palette> {
         let palette = self.palette.take();
+        debug_log!("palette closed");
         self.activate(window, cx);
         cx.notify();
         palette
