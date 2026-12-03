@@ -20,8 +20,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement, PathPromptOptions, PromptLevel, Render, Styled, Subscription, Task, Window, div,
-    px,
+    ParentElement, PathPromptOptions, PromptLevel, Render, StatefulInteractiveElement as _, Styled,
+    Subscription, Task, Window, div, px,
 };
 use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
@@ -344,33 +344,57 @@ impl Workspace {
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let tabs = self.tabs.tabs().iter().filter_map(|tab| {
-            let pane = self.views.get(&tab.id)?;
-            let id = tab.id;
-            let mut label = pane.title(cx);
-            if pane.has_unsaved_changes(cx) {
-                label.push_str(" ●");
-            }
-            let item = Tab::new().label(label);
-            let item = match tab.pin {
-                Pin::Pinned => item.prefix(
-                    div()
-                        .pl_2()
-                        .child(Icon::new(IconName::Pin).xsmall().text_color(muted)),
-                ),
-                Pin::Unpinned => item.suffix(
-                    Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.request_close(id, window, cx);
-                        })),
-                ),
-            };
-            Some(item)
-        });
+        let drop_target = theme.drop_target;
+        let tabs = self
+            .tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                let pane = self.views.get(&tab.id)?;
+                let id = tab.id;
+                let mut label = pane.title(cx);
+                if pane.has_unsaved_changes(cx) {
+                    label.push_str(" ●");
+                }
+                // ドラッグして別のタブの上に落とすと、その位置へ動かす
+                let dragged = DraggedTab {
+                    id,
+                    label: label.clone(),
+                };
+                let item = Tab::new()
+                    .label(label)
+                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                    .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                        this.send(
+                            TabsEvent::Move {
+                                id: dragged.id,
+                                to: index,
+                            },
+                            window,
+                            cx,
+                        );
+                    }));
+                let item = match tab.pin {
+                    Pin::Pinned => item.prefix(
+                        div()
+                            .pl_2()
+                            .child(Icon::new(IconName::Pin).xsmall().text_color(muted)),
+                    ),
+                    Pin::Unpinned => item.suffix(
+                        Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.request_close(id, window, cx);
+                            })),
+                    ),
+                };
+                Some(item)
+            });
         let selected = self
             .tabs
             .tabs()
@@ -646,6 +670,29 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）
+#[derive(Clone)]
+struct DraggedTab {
+    id: DocumentId,
+    label: String,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_3()
+            .py_1()
+            .text_sm()
+            .bg(theme.tab_active)
+            .border_1()
+            .border_color(theme.border)
+            .rounded_md()
+            .shadow_md()
+            .child(self.label.clone())
+    }
 }
 
 /// 開いているコマンドパレット
