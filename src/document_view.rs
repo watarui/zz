@@ -99,6 +99,15 @@ pub enum ViewEvent {
     PersistRequested,
 }
 
+/// ステータスバーを誰が描くか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusBar {
+    /// この画面の下に自分で描く
+    Own,
+    /// 外側が描く（差分を左右に並べるとき、2 つの画面で 1 本にする）
+    Hosted,
+}
+
 pub struct DocumentView {
     config: AppConfig,
     document: Document,
@@ -154,6 +163,8 @@ pub struct DocumentView {
     ai_running: Option<Task<()>>,
     /// 生成してクリップボードにコピーした値（バーに出す）
     generated: Option<transform::Generated>,
+    /// ステータスバーを自分では描かない（差分を左右に並べるとき、外側が 1 本だけ描く）
+    status_bar: StatusBar,
     /// 差分の一覧を見せているときの、重ねて描く情報
     annotations: Option<annotations::Annotations>,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
@@ -236,7 +247,7 @@ impl DocumentView {
     }
 
     /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
-    fn is_active(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+    pub fn is_active(&self, window: &Window, cx: &gpui_kit::App) -> bool {
         self.focus.contains_focused(window, cx)
             || self.focus.is_focused(window)
             || self.state.read(cx).focus_handle(cx).is_focused(window)
@@ -368,6 +379,7 @@ impl DocumentView {
             ai_review: None,
             ai_running: None,
             generated: None,
+            status_bar: StatusBar::Own,
             annotations: None,
             occurrences: Vec::new(),
             _subscriptions: subscriptions,
@@ -1275,7 +1287,7 @@ impl Render for DocumentView {
         let find_bar = self.render_find_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
         let generated_bar = self.render_generated_bar(cx);
-        let status_bar = self.render_status_bar(cx);
+        let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
         let editor = self.render_editor(cx);
         let editor_background = editor_background(cx);
         v_flex()
@@ -1324,7 +1336,7 @@ impl Render for DocumentView {
             .children(annotations)
             .children(newline_marks)
             .children(line_end_cursor)
-            .child(status_bar)
+            .children(status_bar)
     }
 }
 
@@ -1365,7 +1377,7 @@ impl DocumentView {
     }
 
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、またはコマンドライン。右: 位置とメニュー）
-    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let position = self.state.read(cx).cursor_position();
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
@@ -1418,6 +1430,12 @@ impl DocumentView {
     /// 保存していない変更があるか（タブの印に使う）
     pub fn has_unsaved_changes(&self) -> bool {
         self.document.changes() == Changes::Unsaved
+    }
+
+    /// ステータスバーを外側に任せる（[`Self::render_status_bar`] を外側が呼んで描く）
+    pub fn host_status_bar(&mut self, cx: &mut Context<Self>) {
+        self.status_bar = StatusBar::Hosted;
+        cx.notify();
     }
 
     /// エディタ部品の状態（差分ビューアが左右のスクロールをそろえるのに使う）

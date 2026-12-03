@@ -66,6 +66,8 @@ pub struct DiffView {
     subscriptions: Vec<Subscription>,
     /// 左右それぞれの、反映を待っているスクロール位置
     awaited: [Option<Awaited>; 2],
+    /// 左右に並べているとき、最後にフォーカスがあった側（その側のステータスバーを出す）
+    active: Half,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -79,6 +81,7 @@ impl DiffView {
             panes,
             subscriptions,
             awaited: [None; 2],
+            active: Half::Left,
         }
     }
 
@@ -111,6 +114,7 @@ impl DiffView {
         self.panes = panes;
         self.subscriptions = subscriptions;
         self.awaited = [None; 2];
+        self.active = Half::Left;
         self.activate(window, cx);
         cx.notify();
     }
@@ -269,12 +273,19 @@ fn build(
         Listings::Split { left, right } => {
             let left = listing_view(&left, cx);
             let right = listing_view(&right, cx);
+            // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す
             for view in [&left, &right] {
-                view.update(cx, |view, cx| view.set_wrap(false, window, cx));
+                view.update(cx, |view, cx| {
+                    view.set_wrap(false, window, cx);
+                    view.host_status_bar(cx);
+                });
             }
             let subscriptions = vec![
                 close(&left, cx),
                 close(&right, cx),
+                // モードやカーソルの位置が変わったら、ステータスバーを描き直す
+                cx.observe(&left, |_, _, cx| cx.notify()),
+                cx.observe(&right, |_, _, cx| cx.notify()),
                 follow_scroll(Half::Left, &left, cx),
                 follow_scroll(Half::Right, &right, cx),
             ];
@@ -369,8 +380,24 @@ impl DiffView {
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
+        // 左右に並べているときのステータスバー: フォーカスのある側（なければ最後にあった側）のもの
+        let status_bar = match &self.panes {
+            Panes::Unified(_) => None,
+            Panes::Split { left, right } => {
+                if right.read(cx).is_active(window, cx) {
+                    self.active = Half::Right;
+                } else if left.read(cx).is_active(window, cx) {
+                    self.active = Half::Left;
+                }
+                let view = match self.active {
+                    Half::Left => left,
+                    Half::Right => right,
+                };
+                Some(view.update(cx, |view, cx| view.render_status_bar(cx).into_any_element()))
+            }
+        };
         let body: AnyElement = match &self.panes {
             Panes::Unified(view) => view.clone().into_any_element(),
             Panes::Split { left, right } => h_flex()
@@ -394,5 +421,6 @@ impl Render for DiffView {
             .on_action(cx.listener(Self::toggle_scope))
             .child(self.render_toolbar(cx))
             .child(div().flex_1().min_h_0().child(body))
+            .children(status_bar)
     }
 }
