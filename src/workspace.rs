@@ -22,7 +22,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, Focusable as _,
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths, Focusable as _,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement,
     PathPromptOptions, Pixels, Point, PromptLevel, Render, StatefulInteractiveElement as _, Styled,
     Subscription, Task, Window, div, px,
@@ -602,6 +602,8 @@ impl Render for Workspace {
             .size_full()
             .relative()
             .bg(theme.background)
+            // Finder などからファイルを落としたら、それぞれタブで開く
+            .on_drop(cx.listener(Self::open_dropped))
             .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
                 this.toggle_palette(window, cx);
             }))
@@ -688,6 +690,17 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    fn open_dropped(
+        &mut self,
+        dropped: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for path in dropped.paths() {
+            self.open_path(path, window, cx);
+        }
+    }
+
     /// 開くファイルを尋ねて、それぞれタブで開く
     fn prompt_open(window: &mut Window, cx: &mut Context<Self>) {
         let answer = cx.prompt_for_paths(PathPromptOptions {
