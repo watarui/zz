@@ -17,7 +17,7 @@ use zz_core::vim::{Toggle, VimOption};
 use zz_core::app::tabs::DocumentId;
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{FileAction, ShowAi, ShowFind, ShowReplace};
+use crate::document_view::{FileAction, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace};
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
     PreviousTab, RevealInFileManager, Save, SaveAs, TogglePin, ToggleVim,
@@ -120,6 +120,12 @@ pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry
         .with_keywords(&["finder"]),
         action("検索", "Find", ShowFind).with_keywords(&["search"]),
         action("置換", "Replace", ShowReplace),
+        action(
+            "次の同じ語を選ぶ",
+            "Select Next Occurrence",
+            SelectNextOccurrence,
+        )
+        .with_keywords(&["multi cursor"]),
         action("AI に頼む", "Ask AI", ShowAi).with_keywords(&["claude"]),
         action("Vim を切り替え", "Toggle Vim Mode", ToggleVim),
         document(

@@ -34,8 +34,8 @@ use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px
 
 use document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext,
-    FindPrevious, HideAi, HideFind, ShowAi, ShowFind, ShowReplace, ToggleInvisibles,
-    ToggleLineNumbers, ToggleWrap, UseSelectionForFind,
+    FindPrevious, HideAi, HideFind, SelectNextOccurrence, ShowAi, ShowFind, ShowReplace,
+    ToggleInvisibles, ToggleLineNumbers, ToggleWrap, UseSelectionForFind,
 };
 
 use workspace::{
@@ -115,6 +115,7 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("shift-g"), FindPrevious, context),
             KeyBinding::new(primary!("e"), UseSelectionForFind, context),
             KeyBinding::new(primary!("k"), ShowAi, context),
+            KeyBinding::new(primary!("d"), SelectNextOccurrence, context),
         ]);
     }
     // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け。

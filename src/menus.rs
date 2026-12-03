@@ -8,7 +8,8 @@ use gpui_kit::{App, Menu, MenuItem, OsAction};
 
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
-    ShowAi, ShowFind, ShowReplace, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap,
+    SelectNextOccurrence, ShowAi, ShowFind, ShowReplace, ToggleInvisibles, ToggleLineNumbers,
+    ToggleReadOnly, ToggleWrap,
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
@@ -48,6 +49,7 @@ pub fn set(cx: &mut App) {
             MenuItem::os_action("コピー", Copy, OsAction::Copy),
             MenuItem::os_action("ペースト", Paste, OsAction::Paste),
             MenuItem::os_action("すべてを選択", SelectAll, OsAction::SelectAll),
+            MenuItem::action("次の同じ語を選ぶ", SelectNextOccurrence),
             MenuItem::separator(),
             MenuItem::action("検索", ShowFind),
             MenuItem::action("置換", ShowReplace),

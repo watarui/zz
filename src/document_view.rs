@@ -17,10 +17,12 @@
 mod ai_bar;
 mod command_line;
 mod find_bar;
+mod multi_cursor;
 mod status_menus;
 mod toggles;
 mod transform;
 
+pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;
 pub use toggles::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
 
@@ -148,6 +150,8 @@ pub struct DocumentView {
     ai_running: Option<Task<()>>,
     /// 生成してクリップボードにコピーした値（バーに出す）
     generated: Option<transform::Generated>,
+    /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
+    occurrences: Vec<Range<usize>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -300,13 +304,7 @@ impl DocumentView {
         let subscriptions = vec![
             cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| {
                 match event {
-                    InputEvent::Change => {
-                        this.send_document(DocumentEvent::TextChanged, window, cx);
-                        this.send_find(FindEvent::TextChanged, window, cx);
-                        if this.invisibles_shown {
-                            this.mark_invisibles(cx);
-                        }
-                    }
+                    InputEvent::Change => this.text_changed(window, cx),
                     // Insert モード以外でエディタをクリックしてフォーカスが移ったら、取り戻す
                     InputEvent::Focus if !this.typing_directly() => {
                         window.focus(&this.focus, cx);
@@ -363,10 +361,21 @@ impl DocumentView {
             ai_review: None,
             ai_running: None,
             generated: None,
+            occurrences: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
         this
+    }
+
+    /// テキストが変わった
+    fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.occurrences.clear();
+        self.send_document(DocumentEvent::TextChanged, window, cx);
+        self.send_find(FindEvent::TextChanged, window, cx);
+        if self.invisibles_shown {
+            self.mark_invisibles(cx);
+        }
     }
 
     /// エディタ部品の状態が変わった（選択・スクロール・テキスト）
@@ -1255,6 +1264,7 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
             .on_action(cx.listener(Self::show_ai))
+            .on_action(cx.listener(Self::select_next_occurrence))
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
             .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_edit(action, w, cx)))
             .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_edit(action, w, cx)))
