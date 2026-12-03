@@ -408,6 +408,19 @@ impl Workspace {
         .detach();
     }
 
+    fn new_tab_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        h_flex().h(px(33.)).px_1().child(
+            Button::new("new-tab")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Plus)
+                .tooltip("新しいタブ")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open(Open::Scratch, window, cx);
+                })),
+        )
+    }
+
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let pin_color = theme.blue;
@@ -448,6 +461,14 @@ impl Workspace {
                             cx.stop_propagation();
                             this.send(TabsEvent::Select(id), window, cx);
                             this.show_tab_menu(event.position, window, cx);
+                        }),
+                    )
+                    // ホイール（中ボタン）のクリックで閉じる（ピン留めしたタブは閉じない）
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.request_close(id, window, cx);
                         }),
                     )
                     .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
@@ -497,18 +518,7 @@ impl Workspace {
             .children(tabs)
             .selected_index(selected)
             // タブは下端にそろえているので、ボタンはバーの高さの中で上下の中央に置く
-            .suffix(
-                h_flex().h(px(33.)).px_1().child(
-                    Button::new("new-tab")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Plus)
-                        .tooltip("新しいタブ")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open(Open::Scratch, window, cx);
-                        })),
-                ),
-            )
+            .suffix(Self::new_tab_button(cx))
             .on_click(cx.listener(|this, index: &usize, window, cx| {
                 this.send(TabsEvent::SelectIndex(*index), window, cx);
             }))
@@ -870,33 +880,36 @@ impl Workspace {
             return None;
         }
         let theme = cx.theme();
+        // 見た目はパレットの検索欄と同じにする（同じ位置・幅・背景・枠・文字の大きさ）。
+        // 開いたときに、その場で入力欄に変わったように見える
         Some(
             h_flex()
                 .flex_none()
                 .h(COMMAND_BAR_HEIGHT)
                 .px_2()
+                .items_start()
                 .justify_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .bg(theme.tab_bar)
+                .bg(theme.background)
                 .child(
                     h_flex()
                         .id("command-bar")
+                        .mt(PALETTE_TOP - TITLE_BAR_HEIGHT)
                         .w(PALETTE_WIDTH)
                         .max_w_full()
-                        .h(px(24.))
-                        .px_3()
-                        .gap_2()
+                        .h(px(32.))
+                        .pl(px(13.))
+                        .pr_3()
+                        .gap(px(9.))
                         .rounded_md()
                         .border_1()
                         .border_color(theme.border)
-                        .bg(theme.background)
-                        .text_xs()
+                        .bg(theme.popover)
+                        .text_sm()
                         .text_color(theme.muted_foreground)
-                        .cursor_pointer()
-                        .child(Icon::new(IconName::Search).xsmall())
+                        .cursor_text()
+                        .child(Icon::new(IconName::Search).small())
                         .child(div().flex_1().child("コマンドを検索"))
-                        .child(PALETTE_KEYS)
+                        .child(div().text_xs().child(PALETTE_KEYS))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_palette(window, cx);
                         })),
@@ -909,8 +922,14 @@ impl Workspace {
 /// コマンドパレットの幅
 const PALETTE_WIDTH: Pixels = px(560.);
 
+/// タイトルバーの高さ（部品の値）
+const TITLE_BAR_HEIGHT: Pixels = px(34.);
+
+/// 常に出す入力欄があるときの、パレット（と入力欄）の上端。タイトルバーのすぐ下
+const PALETTE_TOP: Pixels = px(38.);
+
 /// タブバーの下に常に出す入力欄の行の高さ
-const COMMAND_BAR_HEIGHT: Pixels = px(34.);
+const COMMAND_BAR_HEIGHT: Pixels = px(40.);
 
 /// ファイルマネージャで見せる操作の名前
 const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
@@ -1143,7 +1162,7 @@ impl Workspace {
             });
         // 常に出す入力欄があるときは、その上に重ねて開く
         let top = if self.config.window.command_bar {
-            px(36.)
+            PALETTE_TOP
         } else {
             px(44.)
         };
@@ -1169,6 +1188,8 @@ impl Workspace {
                         .max_w_full()
                         .bg(theme.popover)
                         .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
                         .shadow_lg()
                         // パレットの中を押しても閉じない
                         .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
