@@ -324,7 +324,7 @@ impl DocumentView {
             let view = View {
                 text: &RopeText(state.text()),
                 selection: state.selected_range(),
-                viewport: Viewport::default(),
+                viewport: viewport(state),
             };
             self.vim.handle(event, &view)
         };
@@ -358,11 +358,7 @@ impl DocumentView {
             Command::MoveCursor(offset) => self.select(offset..offset, cx),
             Command::Select(range) => self.select(range, cx),
             // 部品は複数の選択を出せないので、今は矩形の最初の行だけ選ぶ
-            Command::SelectBlock(ranges) => {
-                if let Some(first) = ranges.into_iter().next() {
-                    self.select(first, cx);
-                }
-            }
+            Command::SelectBlock(ranges) => self.select_block(ranges, cx),
             Command::Replace { range, text } => self.replace(range, &text, window, cx),
             Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
             Command::Redo => self.dispatch_to_editor(&Redo, window, cx),
@@ -371,7 +367,7 @@ impl DocumentView {
             Command::Write => self.save(window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
             // 表示のスクロールは、部品がカーソルを見える位置に保つのに任せる
-            Command::ScrollLines(_) => {}
+            Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
             Command::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
@@ -390,6 +386,35 @@ impl DocumentView {
             let range = range.start.min(len)..range.end.min(len);
             state.set_selected_range(range, cx);
             state.replace(text.to_string(), window, cx);
+        });
+    }
+
+    /// 矩形選択: 行ごとの範囲をすべて選ぶ（部品の複数の選択）。最初の範囲を選び直してから足す
+    fn select_block(&self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        let mut ranges = ranges.into_iter();
+        let Some(first) = ranges.next() else {
+            return;
+        };
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(first, cx);
+            for range in ranges {
+                state.add_selection(range, cx);
+            }
+        });
+    }
+
+    /// 表示を行単位でスクロールする（正なら下へ）
+    fn scroll_lines(&self, lines: isize, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let Some(line_height) = state.line_height() else {
+                return;
+            };
+            let mut offset = state.scroll_offset();
+            // 行数は画面に収まる程度なので f32 で足りる
+            #[expect(clippy::cast_precision_loss, reason = "スクロールする行数は小さい")]
+            let delta = line_height * lines as f32;
+            offset.y -= delta;
+            state.set_scroll_offset(offset, cx);
         });
     }
 
@@ -668,6 +693,17 @@ impl DocumentView {
             Some(message) => format!("{head}  {}", message.text),
             None => head,
         }
+    }
+}
+
+/// 部品に見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）
+fn viewport(state: &EditorState) -> Viewport {
+    match state.visible_row_range() {
+        Some(rows) if !rows.is_empty() => Viewport {
+            page_lines: rows.len(),
+            visible_lines: Some(rows.start..=rows.end - 1),
+        },
+        _ => Viewport::default(),
     }
 }
 
