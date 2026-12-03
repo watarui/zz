@@ -2,6 +2,7 @@
 //!
 //! オフセットはすべて UTF-8 のバイトオフセット。
 
+pub mod app;
 pub mod config;
 pub mod encoding;
 pub mod layout;

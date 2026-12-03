@@ -1,0 +1,6 @@
+//! 画面の部品ごとの状態機械（sans-IO）。
+//!
+//! どの部品も `handle(&mut self, 入力, …) -> Vec<Command>` の形で、IO をせずに状態を変え、
+//! してほしいことを `Command` のデータで返す（effects as data）。Shell が `Command` を解釈して実行する。
+
+pub mod find;

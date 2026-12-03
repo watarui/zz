@@ -1,0 +1,651 @@
+//! 検索・置換バー（Vim を使わないときの検索）の状態機械。
+//!
+//! 設計:
+//! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindCommand`] で返す。
+//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を [`Query`] にまとめる。
+//!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
+//!   （Make Illegal States Unrepresentable）。
+//! - 表示しているかと置換欄を出すかは `bool` 2 つでなく `Option<Panel>`。
+
+use std::ops::Range;
+
+use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
+use crate::text::TextSource;
+
+/// バーの出し方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    /// 検索欄だけ
+    Find,
+    /// 検索欄と置換欄
+    FindAndReplace,
+}
+
+/// バーへの入力
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindEvent<'a> {
+    /// バーを開く。1 行の選択があれば、それを検索語にする
+    Show(Panel),
+    Hide,
+    PatternChanged(&'a str),
+    ReplacementChanged(&'a str),
+    ToggleCaseSensitivity,
+    ToggleRegex,
+    /// 次（前）の一致を選ぶ
+    Next(Direction),
+    /// 選んでいる一致を置き換えて、次の一致を選ぶ
+    ReplaceCurrent,
+    ReplaceAll,
+    /// 選択中の文字列を検索語にする
+    UseSelection,
+    /// テキストが変わった（一致を数え直す）
+    TextChanged,
+    /// 選択が変わった（何番目の一致かを合わせる）
+    SelectionChanged,
+}
+
+/// バーが Shell にしてほしいこと
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FindCommand {
+    /// 範囲を選んで、見える位置までスクロールする
+    Select(Range<usize>),
+    /// テキストを置き換える（元に戻す履歴に積む）
+    Replace {
+        range: Range<usize>,
+        text: String,
+    },
+    FocusField,
+    FocusEditor,
+    Notify(FindNotice),
+    /// できない操作だったことを知らせる
+    Beep,
+}
+
+/// ステータスバーに出す知らせ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindNotice {
+    NotFound,
+    Replaced(usize),
+}
+
+impl std::fmt::Display for FindNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "見つかりません"),
+            Self::Replaced(count) => write!(f, "{count} 件置換しました"),
+        }
+    }
+}
+
+/// 組み立てたクエリと一致の一覧
+#[derive(Debug, Clone)]
+enum Query {
+    Ready {
+        query: SearchQuery,
+        matches: Vec<Range<usize>>,
+        /// 選んでいる一致の番号
+        current: Option<usize>,
+    },
+    Invalid(SearchError),
+}
+
+#[derive(Debug, Clone)]
+pub struct FindBar {
+    panel: Option<Panel>,
+    pattern: String,
+    replacement: String,
+    syntax: PatternSyntax,
+    case: CaseSensitivity,
+    query: Query,
+}
+
+impl Default for FindBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FindBar {
+    #[must_use]
+    pub fn new() -> Self {
+        let syntax = PatternSyntax::default();
+        let case = CaseSensitivity::default();
+        Self {
+            panel: None,
+            pattern: String::new(),
+            replacement: String::new(),
+            syntax,
+            case,
+            query: build("", syntax, case),
+        }
+    }
+
+    /// 開いていれば出し方
+    #[must_use]
+    pub fn panel(&self) -> Option<Panel> {
+        self.panel
+    }
+
+    #[must_use]
+    pub fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    #[must_use]
+    pub fn replacement(&self) -> &str {
+        &self.replacement
+    }
+
+    #[must_use]
+    pub fn syntax(&self) -> PatternSyntax {
+        self.syntax
+    }
+
+    #[must_use]
+    pub fn case_sensitivity(&self) -> CaseSensitivity {
+        self.case
+    }
+
+    /// 今のテキストでの一致
+    #[must_use]
+    pub fn matches(&self) -> &[Range<usize>] {
+        match &self.query {
+            Query::Ready { matches, .. } => matches,
+            Query::Invalid(_) => &[],
+        }
+    }
+
+    /// 選んでいる一致の番号（0 始まり）
+    #[must_use]
+    pub fn current(&self) -> Option<usize> {
+        match &self.query {
+            Query::Ready { current, .. } => *current,
+            Query::Invalid(_) => None,
+        }
+    }
+
+    /// パターンが正規表現として読めないときのエラー
+    #[must_use]
+    pub fn error(&self) -> Option<&SearchError> {
+        match &self.query {
+            Query::Ready { .. } => None,
+            Query::Invalid(error) => Some(error),
+        }
+    }
+
+    pub fn handle<T: TextSource + ?Sized>(
+        &mut self,
+        event: FindEvent<'_>,
+        text: &T,
+        selection: Range<usize>,
+    ) -> Vec<FindCommand> {
+        match event {
+            FindEvent::Show(panel) => {
+                self.panel = Some(panel);
+                if let Some(selected) = single_line(text, &selection) {
+                    self.pattern = self.escape(&selected);
+                }
+                self.rebuild();
+                self.refresh(text, &selection);
+                vec![FindCommand::FocusField]
+            }
+            FindEvent::Hide => {
+                self.panel = None;
+                self.rebuild();
+                vec![FindCommand::FocusEditor]
+            }
+            FindEvent::PatternChanged(pattern) => {
+                pattern.clone_into(&mut self.pattern);
+                self.incremental(text, &selection)
+            }
+            FindEvent::ReplacementChanged(replacement) => {
+                replacement.clone_into(&mut self.replacement);
+                Vec::new()
+            }
+            FindEvent::ToggleCaseSensitivity => {
+                self.case = match self.case {
+                    CaseSensitivity::Insensitive => CaseSensitivity::Sensitive,
+                    CaseSensitivity::Sensitive => CaseSensitivity::Insensitive,
+                };
+                self.incremental(text, &selection)
+            }
+            FindEvent::ToggleRegex => {
+                self.syntax = match self.syntax {
+                    PatternSyntax::Literal => PatternSyntax::Regex,
+                    PatternSyntax::Regex => PatternSyntax::Literal,
+                };
+                self.incremental(text, &selection)
+            }
+            FindEvent::Next(direction) => self.next(text, &selection, direction),
+            FindEvent::ReplaceCurrent => self.replace_current(text, selection),
+            FindEvent::ReplaceAll => self.replace_all(text),
+            FindEvent::UseSelection => {
+                let Some(selected) = single_line(text, &selection) else {
+                    return vec![FindCommand::Beep];
+                };
+                self.pattern = self.escape(&selected);
+                self.rebuild();
+                self.refresh(text, &selection);
+                Vec::new()
+            }
+            FindEvent::TextChanged => {
+                if self.panel.is_some() {
+                    self.refresh(text, &selection);
+                }
+                Vec::new()
+            }
+            FindEvent::SelectionChanged => {
+                if let Query::Ready {
+                    matches, current, ..
+                } = &mut self.query
+                {
+                    *current = matches.iter().position(|range| *range == selection);
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// 正規表現のときは、選択した文字列を文字どおりに探せるように逃がす
+    fn escape(&self, selected: &str) -> String {
+        match self.syntax {
+            PatternSyntax::Literal => selected.to_string(),
+            PatternSyntax::Regex => regex::escape(selected),
+        }
+    }
+
+    /// パターンと設定からクエリを組み立て直す（一致は空にする）
+    fn rebuild(&mut self) {
+        self.query = build(&self.pattern, self.syntax, self.case);
+    }
+
+    /// 一致を数え直し、選択と同じ一致を選んでいることにする
+    fn refresh<T: TextSource + ?Sized>(&mut self, text: &T, selection: &Range<usize>) {
+        if let Query::Ready {
+            query,
+            matches,
+            current,
+        } = &mut self.query
+        {
+            *matches = query.find_all(&whole(text));
+            *current = matches.iter().position(|range| range == selection);
+        }
+    }
+
+    /// 入力に合わせて、選択の位置から後ろの最初の一致を選ぶ（なければ先頭の一致）
+    fn incremental<T: TextSource + ?Sized>(
+        &mut self,
+        text: &T,
+        selection: &Range<usize>,
+    ) -> Vec<FindCommand> {
+        self.rebuild();
+        self.refresh(text, selection);
+        let Query::Ready {
+            matches, current, ..
+        } = &mut self.query
+        else {
+            return Vec::new();
+        };
+        let index = matches
+            .iter()
+            .position(|range| range.start >= selection.start)
+            .unwrap_or(0);
+        let Some(found) = matches.get(index) else {
+            return Vec::new();
+        };
+        *current = Some(index);
+        vec![FindCommand::Select(found.clone())]
+    }
+
+    fn next<T: TextSource + ?Sized>(
+        &mut self,
+        text: &T,
+        selection: &Range<usize>,
+        direction: Direction,
+    ) -> Vec<FindCommand> {
+        let Query::Ready { query, .. } = &self.query else {
+            return vec![FindCommand::Beep];
+        };
+        let origin = match direction {
+            Direction::Forward => selection.start + selection.len().max(1),
+            Direction::Backward => selection.start,
+        };
+        let all = whole(text);
+        let Some(found) = query.find_next(&all, origin.min(all.len()), direction) else {
+            return vec![FindCommand::Notify(FindNotice::NotFound)];
+        };
+        self.refresh(text, &found);
+        vec![FindCommand::Select(found)]
+    }
+
+    fn replace_current<T: TextSource + ?Sized>(
+        &mut self,
+        text: &T,
+        selection: Range<usize>,
+    ) -> Vec<FindCommand> {
+        let Query::Ready { query, .. } = &self.query else {
+            return vec![FindCommand::Beep];
+        };
+        let all = whole(text);
+        let replacement = query.replacement(&self.replacement);
+        let Some(replaced) = query.replace_at(&all, selection.clone(), &replacement) else {
+            // 一致を選んでいなければ、まず次の一致を選ぶ
+            return self.next(text, &selection, Direction::Forward);
+        };
+        let inserted = replaced
+            .text
+            .get(replaced.replaced_range.clone())
+            .unwrap_or_default()
+            .to_string();
+        // 置き換えたあとのテキストで、置き換えた箇所の後ろから次を探す
+        let next = query
+            .find_next(
+                &replaced.text,
+                replaced.replaced_range.end,
+                Direction::Forward,
+            )
+            .map(FindCommand::Select);
+        std::iter::once(FindCommand::Replace {
+            range: selection,
+            text: inserted,
+        })
+        .chain(next)
+        .collect()
+    }
+
+    fn replace_all<T: TextSource + ?Sized>(&self, text: &T) -> Vec<FindCommand> {
+        let Query::Ready { query, .. } = &self.query else {
+            return vec![FindCommand::Beep];
+        };
+        let all = whole(text);
+        let result = query.replace_all(&all, &query.replacement(&self.replacement));
+        if result.count == 0 {
+            return vec![FindCommand::Notify(FindNotice::NotFound)];
+        }
+        vec![
+            FindCommand::Replace {
+                range: 0..all.len(),
+                text: result.text,
+            },
+            FindCommand::Notify(FindNotice::Replaced(result.count)),
+        ]
+    }
+}
+
+fn build(pattern: &str, syntax: PatternSyntax, case: CaseSensitivity) -> Query {
+    match SearchQuery::new(pattern, syntax, case) {
+        Ok(query) => Query::Ready {
+            query,
+            matches: Vec::new(),
+            current: None,
+        },
+        Err(error) => Query::Invalid(error),
+    }
+}
+
+fn whole<T: TextSource + ?Sized>(text: &T) -> String {
+    text.slice(0..text.len())
+}
+
+/// 選択が空でなく 1 行に収まっていれば、その文字列
+fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Option<String> {
+    if selection.is_empty() {
+        return None;
+    }
+    let selected = text.slice(selection.clone());
+    (!selected.is_empty() && !selected.contains('\n')).then_some(selected)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "一致する範囲が 1 つだけの期待値を書く"
+)]
+mod tests {
+    use super::*;
+    use crate::text::Buffer;
+
+    /// テキストと選択を持ち、バーの `Command` を当てていく
+    struct Harness {
+        bar: FindBar,
+        text: Buffer,
+        selection: Range<usize>,
+    }
+
+    impl Harness {
+        fn new(text: &str) -> Self {
+            Self {
+                bar: FindBar::new(),
+                text: Buffer::new(text),
+                selection: 0..0,
+            }
+        }
+
+        fn send(&mut self, event: FindEvent<'_>) -> Vec<FindCommand> {
+            self.bar.handle(event, &self.text, self.selection.clone())
+        }
+
+        /// 選択を変えて、バーに知らせる
+        fn select(&mut self, range: Range<usize>) {
+            self.selection = range;
+            self.send(FindEvent::SelectionChanged);
+        }
+    }
+
+    #[test]
+    fn 入力に合わせて最初の一致を選ぶ() {
+        let mut h = Harness::new("a1 a2 a3");
+        assert_eq!(
+            h.send(FindEvent::Show(Panel::Find)),
+            [FindCommand::FocusField]
+        );
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("a")),
+            [FindCommand::Select(0..1)]
+        );
+        assert_eq!(h.bar.matches().len(), 3);
+        assert_eq!(h.bar.current(), Some(0));
+    }
+
+    #[test]
+    fn 入力中はカーソルより後ろの一致を選ぶ() {
+        let mut h = Harness::new("ab ab ab");
+        h.select(4..4);
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("ab")),
+            [FindCommand::Select(6..8)]
+        );
+        h.select(7..7);
+        // 後ろになければ先頭に戻る
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("ab")),
+            [FindCommand::Select(0..2)]
+        );
+    }
+
+    #[test]
+    fn 次と前() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::PatternChanged("a"));
+        h.select(0..1);
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Forward)),
+            [FindCommand::Select(3..4)]
+        );
+        h.select(3..4);
+        assert_eq!(h.bar.current(), Some(1));
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Backward)),
+            [FindCommand::Select(0..1)]
+        );
+    }
+
+    #[test]
+    fn 見つからなければ知らせる() {
+        let mut h = Harness::new("abc");
+        h.send(FindEvent::PatternChanged("x"));
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Forward)),
+            [FindCommand::Notify(FindNotice::NotFound)]
+        );
+    }
+
+    #[test]
+    fn 選択中の文字列で開く() {
+        let mut h = Harness::new("x.y x.y");
+        h.selection = 0..3;
+        h.send(FindEvent::ToggleRegex);
+        assert_eq!(
+            h.send(FindEvent::Show(Panel::FindAndReplace)),
+            [FindCommand::FocusField]
+        );
+        // 正規表現なら記号を逃がす
+        assert_eq!(h.bar.pattern(), r"x\.y");
+        assert_eq!(h.bar.matches(), [0..3, 4..7]);
+        assert_eq!(h.bar.current(), Some(0));
+        assert_eq!(h.bar.panel(), Some(Panel::FindAndReplace));
+    }
+
+    #[test]
+    fn 複数行の選択は検索語にしない() {
+        let mut h = Harness::new("ab\ncd");
+        h.selection = 1..4;
+        h.send(FindEvent::Show(Panel::Find));
+        assert_eq!(h.bar.pattern(), "");
+        assert_eq!(h.send(FindEvent::UseSelection), [FindCommand::Beep]);
+        h.selection = 3..5;
+        assert_eq!(h.send(FindEvent::UseSelection), []);
+        assert_eq!(h.bar.pattern(), "cd");
+    }
+
+    #[test]
+    fn 置換して次を選ぶ() {
+        let mut h = Harness::new("cat cat");
+        h.send(FindEvent::Show(Panel::FindAndReplace));
+        h.send(FindEvent::PatternChanged("cat"));
+        h.send(FindEvent::ReplacementChanged("dog"));
+        h.select(0..3);
+        assert_eq!(
+            h.send(FindEvent::ReplaceCurrent),
+            [
+                FindCommand::Replace {
+                    range: 0..3,
+                    text: "dog".to_string()
+                },
+                FindCommand::Select(4..7),
+            ]
+        );
+    }
+
+    #[test]
+    fn 一致を選んでいなければ置換せずに次を選ぶ() {
+        let mut h = Harness::new("cat cat");
+        h.send(FindEvent::PatternChanged("cat"));
+        h.select(1..1);
+        assert_eq!(
+            h.send(FindEvent::ReplaceCurrent),
+            [FindCommand::Select(4..7)]
+        );
+    }
+
+    #[test]
+    fn 正規表現の参照で置換する() {
+        let mut h = Harness::new("a@b");
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged(r"(\w)@(\w)"));
+        h.send(FindEvent::ReplacementChanged("$2 at $1"));
+        h.select(0..3);
+        assert_eq!(
+            h.send(FindEvent::ReplaceCurrent),
+            [FindCommand::Replace {
+                range: 0..3,
+                text: "b at a".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn すべて置換() {
+        let mut h = Harness::new("a-a-a");
+        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::ReplacementChanged("b"));
+        let commands = h.send(FindEvent::ReplaceAll);
+        assert_eq!(
+            commands,
+            [
+                FindCommand::Replace {
+                    range: 0..5,
+                    text: "b-b-b".to_string()
+                },
+                FindCommand::Notify(FindNotice::Replaced(3)),
+            ]
+        );
+        assert_eq!(FindNotice::Replaced(3).to_string(), "3 件置換しました");
+        h.send(FindEvent::PatternChanged("z"));
+        assert_eq!(
+            h.send(FindEvent::ReplaceAll),
+            [FindCommand::Notify(FindNotice::NotFound)]
+        );
+    }
+
+    #[test]
+    fn 不正な正規表現はエラーを持つ() {
+        let mut h = Harness::new("a(");
+        h.send(FindEvent::ToggleRegex);
+        assert_eq!(h.send(FindEvent::PatternChanged("(")), []);
+        assert!(matches!(
+            h.bar.error(),
+            Some(SearchError::InvalidPattern { pattern, .. }) if pattern == "("
+        ));
+        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Forward)),
+            [FindCommand::Beep]
+        );
+        // 文字どおりに戻せば探せる
+        assert_eq!(h.send(FindEvent::ToggleRegex), [FindCommand::Select(1..2)]);
+        assert!(h.bar.error().is_none());
+    }
+
+    #[test]
+    fn 大文字小文字の区別を切り替える() {
+        let mut h = Harness::new("A a");
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!(h.bar.matches().len(), 2);
+        h.send(FindEvent::ToggleCaseSensitivity);
+        assert_eq!(h.bar.matches(), [2..3]);
+    }
+
+    #[test]
+    fn 開いている間はテキストが変わると数え直す() {
+        let mut h = Harness::new("a");
+        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::PatternChanged("a"));
+        h.text = Buffer::new("aaa");
+        h.send(FindEvent::TextChanged);
+        assert_eq!(h.bar.matches().len(), 3);
+        assert_eq!(h.send(FindEvent::Hide), [FindCommand::FocusEditor]);
+        assert_eq!(h.bar.panel(), None);
+        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
+        // 閉じている間は数えない
+        h.text = Buffer::new("aaaa");
+        h.send(FindEvent::TextChanged);
+        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
+        assert_eq!(h.bar.pattern(), "a");
+    }
+
+    #[test]
+    fn 範囲はバイトオフセット() {
+        let mut h = Harness::new("あい😀い");
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("い")),
+            [FindCommand::Select(3..6)]
+        );
+        h.select(3..6);
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Forward)),
+            [FindCommand::Select(10..13)]
+        );
+    }
+}
