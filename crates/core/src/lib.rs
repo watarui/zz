@@ -7,6 +7,7 @@ pub mod config;
 pub mod encoding;
 pub mod layout;
 pub mod search;
+pub mod sheet;
 pub mod syntax;
 pub mod text;
 pub mod transform;

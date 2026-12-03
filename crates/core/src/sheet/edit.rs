@@ -1,0 +1,805 @@
+//! 表の編集を、テキストの置き換え 1 つに直す（effects as data）。
+//!
+//! どの編集も「行のいくつかを、新しい行に入れ替える」に帰着させる（[`splice`]）。行の区切りと末尾の
+//! 改行の決まり（末尾の改行の後ろは行にしない・空の行で終わるなら改行で閉じる）を 1 か所で守るため。
+//! 入れ替えは、変わらない前後を削っていちばん小さい範囲にする（元に戻したときに、カーソルが変えた
+//! セルに来るように）。触らないセルは、クォートの付け方も含めて元のまま残す。
+//!
+//! クォートが閉じていないテキスト（[`super::Quotes::Unclosed`]）では、足した行やセルが最後のセルに
+//! 飲み込まれる。呼ぶ側が先に確かめて、編集を止めること。
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use super::{CellPos, Delimiter, Rect, Sheet, quote, unquote};
+use crate::transform::edit::Replacement;
+
+/// セルに値を書く。行にない列なら、間を空のセルで埋める。値が同じなら `None`
+#[must_use]
+pub fn set_cell(sheet: &Sheet, text: &str, pos: CellPos, value: &str) -> Option<Replacement> {
+    write(sheet, text, pos, &[vec![value.to_string()]])
+}
+
+/// `at` を左上にして、値を行と列に並べて書く（貼り付け）。表からはみ出す分は、行と列を足す。
+///
+/// 今ある行では、足した列の末尾の空のセルは作らない（空を書いても行は伸びない）。
+/// 新しく足す行は、貼った形のまま（左は空のセルで埋める）。
+#[must_use]
+pub fn write(
+    sheet: &Sheet,
+    text: &str,
+    at: CellPos,
+    values: &[Vec<String>],
+) -> Option<Replacement> {
+    let delimiter = sheet.delimiter();
+    let count = sheet.row_count();
+    let first = at.row.min(count);
+    let lines: Vec<String> = values
+        .iter()
+        .enumerate()
+        .map(|(index, row_values)| {
+            let row = first + index;
+            let mut cells = raw_cells(sheet, text, row);
+            let existing = cells.len();
+            for (offset, value) in row_values.iter().enumerate() {
+                let column = at.column + offset;
+                if column >= cells.len() {
+                    cells.resize(column + 1, Cow::Borrowed(""));
+                }
+                if let Some(cell) = cells.get_mut(column)
+                    && unquote(cell) != value.as_str()
+                {
+                    *cell = Cow::Owned(quote(value, delimiter).into_owned());
+                }
+            }
+            if row < count {
+                while cells.len() > existing && cells.last().is_some_and(|cell| cell.is_empty()) {
+                    cells.pop();
+                }
+            }
+            join(&cells, delimiter)
+        })
+        .collect();
+    let end = (first + values.len()).min(count);
+    splice(sheet, text, first..end, &lines)
+}
+
+/// 矩形のすべてのセルに同じ値を書く（1 つのセルを、選んだ範囲に貼るとき）
+#[must_use]
+pub fn fill(sheet: &Sheet, text: &str, rect: Rect, value: &str) -> Option<Replacement> {
+    let rows = clamp(sheet, rect.rows());
+    let values = vec![vec![value.to_string(); rect.columns().len()]; rows.len()];
+    write(sheet, text, CellPos::new(rows.start, rect.left()), &values)
+}
+
+/// 矩形のセルを空にする（行や列は消さない）
+#[must_use]
+pub fn clear(sheet: &Sheet, text: &str, rect: Rect) -> Option<Replacement> {
+    let delimiter = sheet.delimiter();
+    let rows = clamp(sheet, rect.rows());
+    let lines: Vec<String> = rows
+        .clone()
+        .map(|row| {
+            let mut cells = raw_cells(sheet, text, row);
+            let columns = rect.left().min(cells.len())..(rect.right() + 1).min(cells.len());
+            for cell in cells.get_mut(columns).into_iter().flatten() {
+                if !unquote(cell).is_empty() {
+                    *cell = Cow::Borrowed("");
+                }
+            }
+            join(&cells, delimiter)
+        })
+        .collect();
+    splice(sheet, text, rows, &lines)
+}
+
+/// 行を消す。すべて消すと、空のテキスト（空のセル 1 つの行）になる
+#[must_use]
+pub fn delete_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Option<Replacement> {
+    splice(sheet, text, clamp(sheet, rows), &[])
+}
+
+/// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`row_lines`] や [`blank_row`] で作る）。
+/// `at` が行の数以上なら末尾に足す
+#[must_use]
+pub fn insert_rows(sheet: &Sheet, text: &str, at: usize, lines: &[String]) -> Option<Replacement> {
+    let at = at.min(sheet.row_count());
+    splice(sheet, text, at..at, lines)
+}
+
+/// 空の行（列の数だけ空のセルが並ぶ）
+#[must_use]
+pub fn blank_row(sheet: &Sheet) -> String {
+    sheet
+        .delimiter()
+        .as_str()
+        .repeat(sheet.column_count().saturating_sub(1))
+}
+
+/// 行の生の文字列（ヤンクして、あとで [`insert_rows`] で入れ直す。クォートの付け方もそのまま運ぶ）
+#[must_use]
+pub fn row_lines(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
+    clamp(sheet, rows)
+        .filter_map(|row| sheet.row_range(row))
+        .map(|range| text.get(range).unwrap_or_default().to_string())
+        .collect()
+}
+
+/// `at` 列目の前に空の列を入れる（`at` が列の数なら右端に足す）。その列に届かない短い行はそのまま
+#[must_use]
+pub fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<Replacement> {
+    let delimiter = sheet.delimiter();
+    let rows = 0..sheet.row_count();
+    let lines: Vec<String> = rows
+        .clone()
+        .map(|row| {
+            let mut cells = raw_cells(sheet, text, row);
+            if at <= cells.len() {
+                cells.insert(at, Cow::Borrowed(""));
+            }
+            join(&cells, delimiter)
+        })
+        .collect();
+    splice(sheet, text, rows, &lines)
+}
+
+/// 列を消す
+#[must_use]
+pub fn delete_columns(sheet: &Sheet, text: &str, columns: &Range<usize>) -> Option<Replacement> {
+    let delimiter = sheet.delimiter();
+    let rows = 0..sheet.row_count();
+    let lines: Vec<String> = rows
+        .clone()
+        .map(|row| {
+            let kept: Vec<_> = raw_cells(sheet, text, row)
+                .into_iter()
+                .enumerate()
+                .filter(|(column, _)| !columns.contains(column))
+                .map(|(_, cell)| cell)
+                .collect();
+            join(&kept, delimiter)
+        })
+        .collect();
+    splice(sheet, text, rows, &lines)
+}
+
+/// 矩形のセルの値（行ごと）。行にない列は空。表の外の行は含めない
+#[must_use]
+pub fn values(sheet: &Sheet, text: &str, rect: Rect) -> Vec<Vec<String>> {
+    clamp(sheet, rect.rows())
+        .map(|row| {
+            rect.columns()
+                .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// クリップボードに置く文字列。表計算ソフトと同じ、タブ区切り（タブ・改行・クォートを含む値はクォートする）
+#[must_use]
+pub fn to_clipboard(values: &[Vec<String>]) -> String {
+    let lines: Vec<String> = values
+        .iter()
+        .map(|row| {
+            let cells: Vec<_> = row
+                .iter()
+                .map(|value| quote(value, Delimiter::Tab))
+                .collect();
+            join(&cells, Delimiter::Tab)
+        })
+        .collect();
+    let mut text = lines.join("\n");
+    // 空の行で終わるなら、改行で閉じないと行にならない
+    if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        text.push('\n');
+    }
+    text
+}
+
+/// クリップボードの文字列をセルの値に分ける（タブと改行で分ける。カンマでは分けない）
+#[must_use]
+pub fn from_clipboard(text: &str) -> Vec<Vec<String>> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let sheet = Sheet::parse(&text, Delimiter::Tab);
+    (0..sheet.row_count())
+        .map(|row| {
+            (0..sheet.row_len(row))
+                .map(|column| sheet.value(&text, CellPos::new(row, column)).into_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// 表にある行に収める
+fn clamp(sheet: &Sheet, rows: Range<usize>) -> Range<usize> {
+    let count = sheet.row_count();
+    let start = rows.start.min(count);
+    start..rows.end.clamp(start, count)
+}
+
+/// 行のセル（生の文字列。表にない行なら空）
+fn raw_cells<'a>(sheet: &Sheet, text: &'a str, row: usize) -> Vec<Cow<'a, str>> {
+    (0..sheet.row_len(row))
+        .map(|column| {
+            let raw = sheet
+                .cell(CellPos::new(row, column))
+                .and_then(|range| text.get(range))
+                .unwrap_or_default();
+            Cow::Borrowed(raw)
+        })
+        .collect()
+}
+
+fn join(cells: &[Cow<'_, str>], delimiter: Delimiter) -> String {
+    let mut line = String::with_capacity(cells.iter().map(|cell| cell.len() + 1).sum());
+    for (index, cell) in cells.iter().enumerate() {
+        if index > 0 {
+            line.push_str(delimiter.as_str());
+        }
+        line.push_str(cell);
+    }
+    line
+}
+
+/// 行 `rows` を `lines`（行ごとの生の文字列）に入れ替える。何も変わらなければ `None`。
+///
+/// 入れ替えたあとの行は「`rows` より前の行・`lines`・`rows` より後ろの行」。テキストが改行で終わるか
+/// どうかは保つ。ただし、空の行で終わるようになるときは改行で閉じる（閉じないと行にならないため）。
+fn splice(sheet: &Sheet, text: &str, rows: Range<usize>, lines: &[String]) -> Option<Replacement> {
+    let rows = clamp(sheet, rows);
+    let (range, replacement) = if rows.end < sheet.row_count() {
+        // 後ろに行が残る: 入れる行をそれぞれ改行で閉じる
+        let range = sheet.row_start(rows.start)?..sheet.row_start(rows.end)?;
+        let mut replacement: String = lines
+            .iter()
+            .flat_map(|line| [line.as_str(), "\n"])
+            .collect();
+        // 空のテキスト（空の行 1 つ）の前に入れるときは、残る空の行を閉じる
+        if sheet.text_len() == 0 && !lines.is_empty() {
+            replacement.push('\n');
+        }
+        (range, replacement)
+    } else {
+        // 最後の行まで入れ替える（末尾に足すときも）
+        let kept = rows.start;
+        let total = kept + lines.len();
+        let previous = kept.checked_sub(1).and_then(|row| sheet.row_range(row));
+        let ends_blank = match lines.last() {
+            Some(line) => line.is_empty(),
+            None => previous.as_ref().is_some_and(Range::is_empty),
+        };
+        let closed = total > 0 && (sheet.ends_with_newline() || (ends_blank && total > 1));
+        let mut replacement = String::new();
+        for (index, line) in lines.iter().enumerate() {
+            if kept > 0 || index > 0 {
+                replacement.push('\n');
+            }
+            replacement.push_str(line);
+        }
+        if closed {
+            replacement.push('\n');
+        }
+        let start = previous.map_or(0, |range| range.end);
+        (start..sheet.text_len(), replacement)
+    };
+    minimal(text, range, &replacement)
+}
+
+/// 変わらない前後を削って、いちばん小さい置き換えにする。何も変わらなければ `None`
+fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<Replacement> {
+    let old = text.get(range.clone())?;
+    if old == replacement {
+        return None;
+    }
+    let mut prefix = old
+        .bytes()
+        .zip(replacement.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // 文字の途中まで同じ（先頭のバイトだけ同じ別の文字）なら、文字の境目まで戻す
+    while !old.is_char_boundary(prefix) {
+        prefix -= 1;
+    }
+    let limit = old.len().min(replacement.len()) - prefix;
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(replacement.bytes().rev())
+        .take(limit)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(old.len() - suffix) {
+        suffix -= 1;
+    }
+    Some(Replacement {
+        range: range.start + prefix..range.end - suffix,
+        text: replacement
+            .get(prefix..replacement.len() - suffix)?
+            .to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::values as read;
+    use super::*;
+    use proptest::prelude::*;
+
+    const CSV: Delimiter = Delimiter::Comma;
+
+    fn apply(text: &str, replacement: Option<&Replacement>) -> String {
+        match replacement {
+            Some(replacement) => format!(
+                "{}{}{}",
+                &text[..replacement.range.start],
+                replacement.text,
+                &text[replacement.range.end..]
+            ),
+            None => text.to_string(),
+        }
+    }
+
+    fn set(text: &str, row: usize, column: usize, value: &str) -> String {
+        let sheet = Sheet::parse(text, CSV);
+        let replacement = set_cell(&sheet, text, CellPos::new(row, column), value);
+        apply(text, replacement.as_ref())
+    }
+
+    fn rect(top: usize, left: usize, bottom: usize, right: usize) -> Rect {
+        Rect::new(CellPos::new(top, left), CellPos::new(bottom, right))
+    }
+
+    fn block(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(ToString::to_string).collect())
+            .collect()
+    }
+
+    fn lines(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn セルに値を書く() {
+        let text = "a,b\nc,d";
+        let sheet = Sheet::parse(text, CSV);
+        assert_eq!(
+            set_cell(&sheet, text, CellPos::new(1, 0), "x"),
+            Some(Replacement {
+                range: 4..5,
+                text: "x".to_string()
+            }),
+            "置き換えるのはそのセルだけ"
+        );
+        assert_eq!(set(text, 1, 0, "x"), "a,b\nx,d");
+        assert_eq!(set(text, 0, 1, ""), "a,\nc,d");
+        assert_eq!(set("", 0, 0, "x"), "x");
+    }
+
+    #[test]
+    fn 区切りや改行を含む値はクォートして書く() {
+        assert_eq!(set("a,b", 0, 1, "p,q"), "a,\"p,q\"");
+        assert_eq!(set("a,b", 0, 0, "l1\nl2"), "\"l1\nl2\",b");
+        assert_eq!(set("a,b", 0, 0, "say \"hi\""), "\"say \"\"hi\"\"\",b");
+    }
+
+    #[test]
+    fn 値が同じなら変えない() {
+        let text = "\"abc\",b";
+        let sheet = Sheet::parse(text, CSV);
+        // いらないクォートが付いていても、値が同じならそのまま
+        assert_eq!(set_cell(&sheet, text, CellPos::new(0, 0), "abc"), None);
+        assert_eq!(set_cell(&sheet, text, CellPos::new(0, 1), "b"), None);
+    }
+
+    #[test]
+    fn 変わったところだけを置き換える() {
+        let text = "a,hello,c";
+        let sheet = Sheet::parse(text, CSV);
+        assert_eq!(
+            set_cell(&sheet, text, CellPos::new(0, 1), "help"),
+            Some(Replacement {
+                range: 5..7,
+                text: "p".to_string()
+            })
+        );
+        // 文字の途中では切らない（「あ」と「い」は先頭の 2 バイトが同じ）
+        let text = "あ";
+        let sheet = Sheet::parse(text, CSV);
+        assert_eq!(
+            set_cell(&sheet, text, CellPos::new(0, 0), "い"),
+            Some(Replacement {
+                range: 0..3,
+                text: "い".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn 行にない列に書くと間を空のセルで埋める() {
+        assert_eq!(set("a\nb,c,d", 0, 2, "x"), "a,,x\nb,c,d");
+        assert_eq!(set("a\nb,c,d", 0, 1, "x"), "a,x\nb,c,d");
+        // 空を書いても行は伸びない
+        assert_eq!(set("a\nb,c,d", 0, 2, ""), "a\nb,c,d");
+    }
+
+    #[test]
+    fn 値を並べて書く() {
+        let text = "a,b\nc,d";
+        let sheet = Sheet::parse(text, CSV);
+        let pasted = write(
+            &sheet,
+            text,
+            CellPos::new(0, 1),
+            &block(&[&["1", "2"], &["3", "4"]]),
+        );
+        assert_eq!(apply(text, pasted.as_ref()), "a,1,2\nc,3,4");
+    }
+
+    #[test]
+    fn 表からはみ出す分は行を足す() {
+        let paste = |text: &str, at: CellPos, values: &[&[&str]]| {
+            let sheet = Sheet::parse(text, CSV);
+            apply(text, write(&sheet, text, at, &block(values)).as_ref())
+        };
+        let below = CellPos::new(1, 0);
+        assert_eq!(
+            paste("a\nb\n", below, &[&["x"], &["y"], &["z"]]),
+            "a\nx\ny\nz\n"
+        );
+        assert_eq!(paste("a\nb", below, &[&["x"], &["y"]]), "a\nx\ny");
+        // 新しい行は、左を空のセルで埋める
+        assert_eq!(
+            paste("a,b", CellPos::new(0, 1), &[&["1"], &["2"]]),
+            "a,1\n,2"
+        );
+    }
+
+    #[test]
+    fn 触らないセルはクォートの付け方もそのまま() {
+        assert_eq!(set("\"x\",y,\"p,q\"", 0, 1, "z"), "\"x\",z,\"p,q\"");
+    }
+
+    #[test]
+    fn 同じ値で埋める() {
+        let text = "a,b,c\nd,e,f\n";
+        let sheet = Sheet::parse(text, CSV);
+        let filled = fill(&sheet, text, rect(0, 1, 1, 2), "x");
+        assert_eq!(apply(text, filled.as_ref()), "a,x,x\nd,x,x\n");
+    }
+
+    #[test]
+    fn 矩形を空にする() {
+        let text = "a,b,c\nd,e,f\ng,h,i\n";
+        let sheet = Sheet::parse(text, CSV);
+        let cleared = clear(&sheet, text, rect(0, 1, 1, 2));
+        assert_eq!(apply(text, cleared.as_ref()), "a,,\nd,,\ng,h,i\n");
+        // 表の外にはみ出していてもよい。もう空なら何もしない
+        let text = "a,\nb";
+        let sheet = Sheet::parse(text, CSV);
+        assert_eq!(clear(&sheet, text, rect(0, 1, 9, 9)), None);
+    }
+
+    #[test]
+    fn 最後の行を空にしても行は残る() {
+        // 改行で終わらないテキストでは、空の行を改行で閉じる
+        assert_eq!(set("a\nb", 1, 0, ""), "a\n\n");
+        assert_eq!(read("a\n\n", CSV), [vec!["a"], vec![""]]);
+        assert_eq!(set("a\nb\n", 1, 0, ""), "a\n\n");
+        assert_eq!(set("a", 0, 0, ""), "", "1 行だけなら空のテキスト");
+        assert_eq!(set("a\n", 0, 0, ""), "\n");
+    }
+
+    #[test]
+    fn 行を消す() {
+        let delete = |text: &str, rows: Range<usize>| {
+            let sheet = Sheet::parse(text, CSV);
+            apply(text, delete_rows(&sheet, text, rows).as_ref())
+        };
+        assert_eq!(delete("a\nb\nc\n", 1..2), "a\nc\n");
+        assert_eq!(delete("a\nb\nc\n", 0..1), "b\nc\n");
+        assert_eq!(delete("a\nb\nc\n", 1..3), "a\n");
+        assert_eq!(delete("a\nb\nc", 2..3), "a\nb");
+        assert_eq!(delete("a\nb\nc", 0..3), "");
+        assert_eq!(delete("a\nb\nc\n", 0..9), "");
+        assert_eq!(delete("a\nb", 5..9), "a\nb", "表の外");
+        // 空の行が最後に残るなら、改行で閉じたままにする
+        assert_eq!(delete("a\n\nb", 2..3), "a\n\n");
+        assert_eq!(delete("a\n\nb\n", 2..3), "a\n\n");
+    }
+
+    #[test]
+    fn 行を入れる() {
+        let insert = |text: &str, at: usize, new: &[&str]| {
+            let sheet = Sheet::parse(text, CSV);
+            apply(text, insert_rows(&sheet, text, at, &lines(new)).as_ref())
+        };
+        assert_eq!(insert("a\nb\n", 0, &["x"]), "x\na\nb\n");
+        assert_eq!(insert("a\nb\n", 1, &["x", "y"]), "a\nx\ny\nb\n");
+        assert_eq!(insert("a\nb\n", 2, &["x"]), "a\nb\nx\n");
+        assert_eq!(insert("a\nb", 2, &["x"]), "a\nb\nx");
+        assert_eq!(insert("a\nb", 9, &["x"]), "a\nb\nx", "行の数以上なら末尾");
+        // 空の行を末尾に足すときは、改行で閉じる
+        assert_eq!(insert("a", 1, &[""]), "a\n\n");
+        assert_eq!(insert("a\n", 1, &[""]), "a\n\n");
+        // 空のテキストは空の行 1 つ。その前後に入れても、その行は残る
+        assert_eq!(insert("", 0, &["x"]), "x\n\n");
+        assert_eq!(insert("", 1, &["x"]), "\nx");
+        assert_eq!(insert("a", 1, &[]), "a");
+    }
+
+    #[test]
+    fn 空の行と行の生の文字列() {
+        let text = "\"a,1\",b,c\nd";
+        let sheet = Sheet::parse(text, CSV);
+        assert_eq!(blank_row(&sheet), ",,");
+        assert_eq!(row_lines(&sheet, text, 0..9), ["\"a,1\",b,c", "d"]);
+        assert_eq!(blank_row(&Sheet::parse("a\tb", Delimiter::Tab)), "\t");
+        assert_eq!(blank_row(&Sheet::parse("", CSV)), "");
+    }
+
+    #[test]
+    fn 列を入れる() {
+        let insert = |text: &str, at: usize| {
+            let sheet = Sheet::parse(text, CSV);
+            apply(text, insert_column(&sheet, text, at).as_ref())
+        };
+        assert_eq!(insert("a,b\nc,d\n", 0), ",a,b\n,c,d\n");
+        assert_eq!(insert("a,b\nc,d\n", 1), "a,,b\nc,,d\n");
+        assert_eq!(insert("a,b\nc,d\n", 2), "a,b,\nc,d,\n");
+        // その列に届かない短い行はそのまま
+        assert_eq!(insert("a\nb,c,d", 2), "a\nb,c,,d");
+    }
+
+    #[test]
+    fn 列を消す() {
+        let delete = |text: &str, columns: Range<usize>| {
+            let sheet = Sheet::parse(text, CSV);
+            apply(text, delete_columns(&sheet, text, &columns).as_ref())
+        };
+        assert_eq!(delete("a,b,c\nd,e,f\n", 1..2), "a,c\nd,f\n");
+        assert_eq!(delete("a,b,c\nd,e,f\n", 0..2), "c\nf\n");
+        assert_eq!(delete("a,b,c\nd,e,f", 2..3), "a,b\nd,e");
+        assert_eq!(delete("a\nb,c", 1..2), "a\nb");
+        // すべての列を消すと、空の行だけが残る
+        assert_eq!(delete("a,b\nc,d", 0..2), "\n\n");
+    }
+
+    #[test]
+    fn 矩形の値を読む() {
+        let text = "a,\"p,q\"\nc";
+        let sheet = Sheet::parse(text, CSV);
+        assert_eq!(
+            values(&sheet, text, rect(0, 0, 5, 1)),
+            block(&[&["a", "p,q"], &["c", ""]])
+        );
+    }
+
+    #[test]
+    fn クリップボードはタブ区切り() {
+        assert_eq!(
+            to_clipboard(&block(&[&["a", "p,q"], &["l1\nl2", "t\tt"]])),
+            "a\tp,q\n\"l1\nl2\"\t\"t\tt\""
+        );
+        assert_eq!(
+            from_clipboard("a\tb\r\nc\td\r\n"),
+            block(&[&["a", "b"], &["c", "d"]])
+        );
+        // カンマでは分けない
+        assert_eq!(from_clipboard("a,b"), block(&[&["a,b"]]));
+        assert_eq!(from_clipboard(""), block(&[&[""]]));
+    }
+
+    /// セルの値
+    fn cell() -> impl Strategy<Value = String> {
+        "[ab,\"\n\tあ ]{0,3}"
+    }
+
+    /// クォートが閉じている表（行ごとの値・末尾の改行・区切り）とそのテキスト
+    fn table() -> impl Strategy<Value = (Vec<Vec<String>>, Delimiter, String)> {
+        (
+            prop::collection::vec(prop::collection::vec(cell(), 1..4), 1..5),
+            prop_oneof![Just(Delimiter::Comma), Just(Delimiter::Tab)],
+            any::<bool>(),
+        )
+            .prop_map(|(rows, delimiter, newline)| {
+                let lines: Vec<String> = rows
+                    .iter()
+                    .map(|row| {
+                        let cells: Vec<_> =
+                            row.iter().map(|value| quote(value, delimiter)).collect();
+                        join(&cells, delimiter)
+                    })
+                    .collect();
+                let mut text = lines.join("\n");
+                // 空の行で終わるなら、改行で閉じないと行にならない
+                let ends_blank = lines.len() > 1 && lines.last().is_some_and(String::is_empty);
+                if newline || ends_blank {
+                    text.push('\n');
+                }
+                (rows, delimiter, text)
+            })
+    }
+
+    /// 行にない列は空として読む
+    fn at(rows: &[Vec<String>], row: usize, column: usize) -> &str {
+        rows.get(row)
+            .and_then(|cells| cells.get(column))
+            .map_or("", String::as_str)
+    }
+
+    fn check(text: &str, replacement: Option<&Replacement>) -> Result<String, TestCaseError> {
+        if let Some(replacement) = replacement {
+            prop_assert!(replacement.range.start <= replacement.range.end);
+            prop_assert!(replacement.range.end <= text.len());
+            prop_assert!(text.is_char_boundary(replacement.range.start));
+            prop_assert!(text.is_char_boundary(replacement.range.end));
+            prop_assert_ne!(&text[replacement.range.clone()], replacement.text.as_str());
+        }
+        Ok(apply(text, replacement))
+    }
+
+    proptest! {
+        #[test]
+        fn 表を作って読むと同じ値((rows, delimiter, text) in table()) {
+            prop_assert_eq!(read(&text, delimiter), rows);
+        }
+
+        /// 書いたセルは書いた値になり、ほかのセルは変わらない。行ははみ出した分だけ増える
+        #[test]
+        fn 書いたセルだけが変わる(
+            (rows, delimiter, text) in table(),
+            row in 0usize..5,
+            column in 0usize..5,
+            pasted in prop::collection::vec(prop::collection::vec(cell(), 1..3), 1..3),
+        ) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let top = CellPos::new(row.min(rows.len() - 1), column);
+            let result = check(&text, write(&sheet, &text, top, &pasted).as_ref())?;
+            let after = read(&result, delimiter);
+            prop_assert_eq!(after.len(), rows.len().max(top.row + pasted.len()));
+            let width = rows.iter().chain(&after).map(Vec::len).max().unwrap_or(0);
+            for row in 0..after.len() {
+                for column in 0..width {
+                    let written = row
+                        .checked_sub(top.row)
+                        .and_then(|r| pasted.get(r))
+                        .and_then(|values| values.get(column.checked_sub(top.column)?));
+                    let expected = written.map_or_else(|| at(&rows, row, column), String::as_str);
+                    prop_assert_eq!(at(&after, row, column), expected, "{} {}", row, column);
+                }
+            }
+        }
+
+        /// 空にした矩形は空になり、ほかのセルも行と列の数も変わらない
+        #[test]
+        fn 空にしても形は変わらない(
+            (rows, delimiter, text) in table(),
+            a in (0usize..5, 0usize..5),
+            b in (0usize..5, 0usize..5),
+        ) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let rect = Rect::new(CellPos::new(a.0, a.1), CellPos::new(b.0, b.1));
+            let result = check(&text, clear(&sheet, &text, rect).as_ref())?;
+            let after = read(&result, delimiter);
+            prop_assert_eq!(after.len(), rows.len());
+            for (row, cells) in rows.iter().enumerate() {
+                prop_assert_eq!(after[row].len(), cells.len());
+                for (column, value) in cells.iter().enumerate() {
+                    let expected = if rect.contains(CellPos::new(row, column)) { "" } else { value };
+                    prop_assert_eq!(after[row][column].as_str(), expected);
+                }
+            }
+        }
+
+        #[test]
+        fn 行を消すと残りの行は変わらない(
+            (rows, delimiter, text) in table(),
+            start in 0usize..6,
+            len in 0usize..4,
+        ) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let result = check(&text, delete_rows(&sheet, &text, start..start + len).as_ref())?;
+            let mut expected = rows.clone();
+            let from = start.min(expected.len());
+            expected.drain(from..(start + len).min(expected.len()));
+            if expected.is_empty() {
+                expected.push(vec![String::new()]);
+            }
+            prop_assert_eq!(read(&result, delimiter), expected);
+        }
+
+        #[test]
+        fn 行を入れるとその位置に入る(
+            (rows, delimiter, text) in table(),
+            new in prop::collection::vec(prop::collection::vec(cell(), 1..4), 0..3),
+            at in 0usize..6,
+        ) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let new_lines: Vec<String> = new
+                .iter()
+                .map(|row| {
+                    let cells: Vec<_> = row.iter().map(|value| quote(value, delimiter)).collect();
+                    join(&cells, delimiter)
+                })
+                .collect();
+            let result = check(&text, insert_rows(&sheet, &text, at, &new_lines).as_ref())?;
+            let mut expected = rows.clone();
+            let position = at.min(expected.len());
+            expected.splice(position..position, new.iter().cloned());
+            prop_assert_eq!(read(&result, delimiter), expected);
+        }
+
+        #[test]
+        fn 行の生の文字列を入れ直すと同じ行が増える((rows, delimiter, text) in table(), row in 0usize..5) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let row = row.min(rows.len() - 1);
+            let copied = row_lines(&sheet, &text, row..row + 1);
+            let result = check(&text, insert_rows(&sheet, &text, row, &copied).as_ref())?;
+            let mut expected = rows.clone();
+            expected.insert(row, rows[row].clone());
+            prop_assert_eq!(read(&result, delimiter), expected);
+        }
+
+        #[test]
+        fn 列を入れるとその位置に空のセルが入る((rows, delimiter, text) in table(), at in 0usize..5) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let result = check(&text, insert_column(&sheet, &text, at).as_ref())?;
+            let mut expected = rows.clone();
+            for cells in &mut expected {
+                if at <= cells.len() {
+                    cells.insert(at, String::new());
+                }
+            }
+            prop_assert_eq!(read(&result, delimiter), expected);
+        }
+
+        #[test]
+        fn 列を消すと残りの列は変わらない(
+            (rows, delimiter, text) in table(),
+            start in 0usize..5,
+            len in 0usize..3,
+        ) {
+            let sheet = Sheet::parse(&text, delimiter);
+            let columns = start..start + len;
+            let result = check(&text, delete_columns(&sheet, &text, &columns).as_ref())?;
+            let expected: Vec<Vec<String>> = rows
+                .iter()
+                .map(|cells| {
+                    let kept: Vec<String> = cells
+                        .iter()
+                        .enumerate()
+                        .filter(|(column, _)| !columns.contains(column))
+                        .map(|(_, value)| value.clone())
+                        .collect();
+                    if kept.is_empty() { vec![String::new()] } else { kept }
+                })
+                .collect();
+            prop_assert_eq!(read(&result, delimiter), expected);
+        }
+
+        /// コピーして貼ると同じ値
+        #[test]
+        fn クリップボードを往復すると同じ値(values in prop::collection::vec(prop::collection::vec(cell(), 1..4), 1..4)) {
+            prop_assert_eq!(from_clipboard(&to_clipboard(&values)), values);
+        }
+
+        /// クォートが閉じていないなど、どんなテキストでも止まらず、置き換えは文字の境目に収まる
+        #[test]
+        fn どんなテキストでも置き換えは文字の境目(
+            text in "[a,\"\nあ😀]{0,16}",
+            row in 0usize..4,
+            column in 0usize..4,
+            value in cell(),
+        ) {
+            let sheet = Sheet::parse(&text, CSV);
+            let pos = CellPos::new(row, column);
+            check(&text, set_cell(&sheet, &text, pos, &value).as_ref())?;
+            check(&text, clear(&sheet, &text, Rect::new(CellPos::default(), pos)).as_ref())?;
+            check(&text, delete_rows(&sheet, &text, row..row + 1).as_ref())?;
+            check(&text, insert_rows(&sheet, &text, row, std::slice::from_ref(&value)).as_ref())?;
+            check(&text, insert_column(&sheet, &text, column).as_ref())?;
+            check(&text, delete_columns(&sheet, &text, &(column..column + 1)).as_ref())?;
+        }
+    }
+}
