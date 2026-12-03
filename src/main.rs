@@ -10,9 +10,11 @@
 
 mod config_file;
 mod csv_highlight;
+mod diff_view;
 mod document_view;
 mod file;
 mod palette;
+mod pane;
 mod paths;
 mod rope_text;
 mod session;

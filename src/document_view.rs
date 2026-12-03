@@ -923,4 +923,9 @@ impl DocumentView {
     pub fn has_unsaved_changes(&self) -> bool {
         self.document.changes() == Changes::Unsaved
     }
+
+    /// 今のテキスト（差分ビューアで比べるときに写す）
+    pub fn text(&self, cx: &gpui_kit::App) -> String {
+        self.state.read(cx).text().to_string()
+    }
 }

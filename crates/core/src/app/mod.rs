@@ -3,6 +3,7 @@
 //! どの部品も `handle(&mut self, 入力, …) -> Vec<Command>` の形で、IO をせずに状態を変え、
 //! してほしいことを `Command` のデータで返す（effects as data）。Shell が `Command` を解釈して実行する。
 
+pub mod diff;
 pub mod document;
 pub mod find;
 pub mod tabs;

@@ -1,0 +1,62 @@
+//! タブ 1 つ分の中身。文書（エディタ）か差分ビューアのどちらか。
+//!
+//! タブの並び（`zz-core` の `Tabs`）は中身を知らないので、ここで種類ごとに振り分ける。
+//! 差分ビューアは保存するものも失うものもないので、セッションに残さず、閉じるときも確かめない。
+
+use gpui_kit::{AnyView, App, Entity, Window};
+use zz_core::app::document::CloseCheck;
+
+use crate::diff_view::DiffView;
+use crate::document_view::DocumentView;
+
+#[derive(Clone)]
+pub enum Pane {
+    Document(Entity<DocumentView>),
+    Diff(Entity<DiffView>),
+}
+
+impl Pane {
+    /// 文書のタブなら、その画面
+    pub fn document(&self) -> Option<&Entity<DocumentView>> {
+        match self {
+            Self::Document(view) => Some(view),
+            Self::Diff(_) => None,
+        }
+    }
+
+    pub fn title(&self, cx: &App) -> String {
+        match self {
+            Self::Document(view) => view.read(cx).title(cx),
+            Self::Diff(view) => view.read(cx).title(),
+        }
+    }
+
+    pub fn has_unsaved_changes(&self, cx: &App) -> bool {
+        match self {
+            Self::Document(view) => view.read(cx).has_unsaved_changes(),
+            Self::Diff(_) => false,
+        }
+    }
+
+    pub fn close_check(&self, cx: &App) -> CloseCheck {
+        match self {
+            Self::Document(view) => view.read(cx).close_check(cx),
+            Self::Diff(_) => CloseCheck::Close,
+        }
+    }
+
+    /// 選んだ: フォーカスを置く
+    pub fn activate(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Document(view) => view.update(cx, |view, cx| view.activate(window, cx)),
+            Self::Diff(view) => view.update(cx, |view, cx| view.activate(window, cx)),
+        }
+    }
+
+    pub fn view(&self) -> AnyView {
+        match self {
+            Self::Document(view) => view.clone().into(),
+            Self::Diff(view) => view.clone().into(),
+        }
+    }
+}

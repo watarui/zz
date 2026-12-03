@@ -11,6 +11,9 @@ use zz_core::syntax::SyntaxLanguage;
 use zz_core::transform::text_transform::TextTransform;
 use zz_core::vim::{Toggle, VimOption};
 
+use zz_core::app::tabs::DocumentId;
+
+use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{ShowFind, ShowReplace};
 use crate::workspace::{CloseTab, NewTab, NextTab, OpenFile, PreviousTab, Save, SaveAs, TogglePin};
 
@@ -22,6 +25,20 @@ pub enum Run {
     Document(DocumentEvent),
     /// 選んでいるタブの選択範囲に生成・変換をかける
     Transform(TextTransform),
+    /// 選んでいるタブを比べて差分ビューアを開く
+    Compare(Compare),
+}
+
+/// 選んでいるタブと比べるもの（変更前として左 / 上に出す）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compare {
+    /// 保存されているファイル
+    Saved,
+    Clipboard,
+    /// 選んだファイル
+    File,
+    /// ほかのタブ
+    Tab(DocumentId),
 }
 
 pub struct Entry {
@@ -47,8 +64,8 @@ fn document(label: impl Into<String>, keywords: &[&'static str], event: Document
     entry(label, keywords, Run::Document(event))
 }
 
-/// パレットに並べる操作（並べる順）
-pub fn entries() -> Vec<Entry> {
+/// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）
+pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let mut entries = vec![
         action("新しいタブ", &["new tab scratch"], NewTab),
         action("ファイルを開く", &["open file"], OpenFile),
@@ -81,6 +98,29 @@ pub fn entries() -> Vec<Entry> {
             DocumentEvent::ToggleReadOnly,
         ),
     ];
+    let compare = |label: String, with| entry(label, &["compare diff"], Run::Compare(with));
+    entries.extend([
+        compare("比較: 保存されているファイル".to_string(), Compare::Saved),
+        compare("比較: クリップボード".to_string(), Compare::Clipboard),
+        compare("比較: ファイルを選ぶ".to_string(), Compare::File),
+    ]);
+    entries.extend(
+        others
+            .iter()
+            .map(|(id, title)| compare(format!("比較: タブ「{title}」"), Compare::Tab(*id))),
+    );
+    entries.extend([
+        action(
+            "差分: 上下 / 左右を切り替え",
+            &["diff layout split unified"],
+            ToggleDiffLayout,
+        ),
+        action(
+            "差分: 変更箇所だけ / 全行を切り替え",
+            &["diff scope all changes"],
+            ToggleDiffScope,
+        ),
+    ]);
     entries.extend(TextTransform::ALL.map(|transform| {
         let (verb, keywords): (_, &[&'static str]) = match transform {
             TextTransform::Generate(_) => ("生成", &["generate insert uuid ulid xid date time"]),

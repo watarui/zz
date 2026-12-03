@@ -1,7 +1,7 @@
 //! 1 つのウインドウ（タイトルバーのタブと、選んでいるタブの画面）。
 //!
 //! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsCommand`]）を解釈して、
-//! タブごとの画面（[`DocumentView`]）を出し入れする。
+//! タブごとの画面（[`Pane`]: 文書の [`DocumentView`] か、差分の [`DiffView`]）を出し入れする。
 //!
 //! タブの並びとスクラッチパッドは、変わってから少し待って `session.json` に書き出す（[`crate::session`]）。
 //! 終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。
@@ -23,13 +23,16 @@ use gpui_kit::{
     ParentElement, PathPromptOptions, PromptLevel, Render, Styled, Subscription, Task, Window, div,
     px,
 };
+use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 
+use crate::diff_view::DiffView;
 use crate::document_view::{DocumentView, ViewEvent};
-use crate::palette;
+use crate::palette::{self, Compare};
+use crate::pane::Pane;
 use crate::session::{self, SavedTab, Session};
 
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
@@ -66,8 +69,8 @@ gpui_kit::actions!(
 pub struct Workspace {
     config: AppConfig,
     tabs: Tabs,
-    views: HashMap<DocumentId, Entity<DocumentView>>,
-    subscriptions: HashMap<DocumentId, [Subscription; 2]>,
+    views: HashMap<DocumentId, Pane>,
+    subscriptions: HashMap<DocumentId, Vec<Subscription>>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
     /// 書き出しを待っている処理
@@ -157,7 +160,10 @@ impl Workspace {
     fn find_file(&self, path: &Path, cx: &App) -> Option<DocumentId> {
         self.views
             .iter()
-            .find(|(_, view)| view.read(cx).path() == Some(path))
+            .find(|(_, pane)| {
+                pane.document()
+                    .is_some_and(|view| view.read(cx).path() == Some(path))
+            })
             .map(|(id, _)| *id)
     }
 
@@ -178,7 +184,7 @@ impl Workspace {
                 cursor,
             } => DocumentView::restored(config, document, text, cursor, window, cx),
         });
-        let subscriptions = [
+        let subscriptions = vec![
             // タイトルや未保存の印を描き直す
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -190,8 +196,17 @@ impl Workspace {
                 },
             ),
         ];
-        self.views.insert(id, view);
+        self.views.insert(id, Pane::Document(view));
         self.subscriptions.insert(id, subscriptions);
+    }
+
+    /// 差分ビューアを新しいタブで開く
+    fn open_diff(&mut self, diff: Diff, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_id += 1;
+        let id = DocumentId::new(self.last_id);
+        let view = cx.new(|cx| DiffView::new(diff, cx));
+        self.views.insert(id, Pane::Diff(view));
+        self.send(TabsEvent::Open(id), window, cx);
     }
 
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,7 +242,8 @@ impl Workspace {
             .tabs()
             .iter()
             .filter_map(|tab| {
-                let (snapshot, text, cursor) = self.views.get(&tab.id)?.read(cx).saved_parts(cx);
+                let view = self.views.get(&tab.id)?.document()?;
+                let (snapshot, text, cursor) = view.read(cx).saved_parts(cx);
                 Some(SavedTab {
                     tab: *tab,
                     snapshot,
@@ -267,20 +283,25 @@ impl Workspace {
         write(&self.session(cx));
     }
 
-    fn active(&self) -> Option<&Entity<DocumentView>> {
+    fn active_pane(&self) -> Option<&Pane> {
         self.views.get(&self.tabs.selected())
+    }
+
+    /// 選んでいるタブが文書なら、その画面
+    fn active(&self) -> Option<&Entity<DocumentView>> {
+        self.active_pane()?.document()
     }
 
     /// 選んでいるタブにフォーカスを置く
     fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active() {
-            view.update(cx, |view, cx| view.activate(window, cx));
+        if let Some(pane) = self.active_pane() {
+            pane.activate(window, cx);
         }
     }
 
     /// タブを閉じる。失うものがあれば確かめる
     fn request_close(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.views.get(&id) else {
+        let Some(pane) = self.views.get(&id) else {
             return;
         };
         let pinned = self
@@ -291,10 +312,7 @@ impl Workspace {
         if pinned {
             return;
         }
-        let (check, title) = {
-            let view = view.read(cx);
-            (view.close_check(cx), view.title(cx))
-        };
+        let (check, title) = (pane.close_check(cx), pane.title(cx));
         let loss = match check {
             CloseCheck::Close => {
                 self.send(TabsEvent::Close(id, CloseMode::Normal), window, cx);
@@ -327,10 +345,10 @@ impl Workspace {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let tabs = self.tabs.tabs().iter().filter_map(|tab| {
-            let view = self.views.get(&tab.id)?.read(cx);
+            let pane = self.views.get(&tab.id)?;
             let id = tab.id;
-            let mut label = view.title(cx);
-            if view.has_unsaved_changes() {
+            let mut label = pane.title(cx);
+            if pane.has_unsaved_changes(cx) {
                 label.push_str(" ●");
             }
             let item = Tab::new().label(label);
@@ -370,11 +388,11 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(view) = self.active() {
-            let title = view.read(cx).title(cx);
+        if let Some(pane) = self.active_pane() {
+            let title = pane.title(cx);
             window.set_window_title(&format!("{title} — zz"));
         }
-        let active = self.active().cloned();
+        let active = self.active_pane().map(Pane::view);
         let palette = self.render_palette(cx);
         let theme = cx.theme();
         v_flex()
@@ -498,7 +516,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.config = loaded.config;
-        for view in self.views.values() {
+        for view in self.views.values().filter_map(Pane::document) {
             let config = self.config.clone();
             view.update(cx, |view, cx| view.set_config(config, window, cx));
         }
@@ -511,6 +529,123 @@ impl Workspace {
             view.update(cx, |view, cx| view.show_message(text, error, cx));
         }
     }
+}
+
+impl Workspace {
+    /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く
+    fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active().cloned() else {
+            return;
+        };
+        let new = {
+            let view = view.read(cx);
+            diff::Side {
+                title: view.title(cx),
+                text: view.text(cx),
+            }
+        };
+        let old = match with {
+            Compare::Saved => {
+                let Some(path) = view.read(cx).path().map(Path::to_path_buf) else {
+                    self.tell("保存していないので比べられません", cx);
+                    return;
+                };
+                match crate::file::load(&path) {
+                    Ok((_, loaded)) => diff::Side {
+                        title: format!("{}（保存済み）", file_name(&path)),
+                        text: loaded.text,
+                    },
+                    Err(error) => {
+                        self.tell(&format!("{} を読めません: {error}", path.display()), cx);
+                        return;
+                    }
+                }
+            }
+            Compare::Clipboard => {
+                let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+                    self.tell("クリップボードに文字がありません", cx);
+                    return;
+                };
+                diff::Side {
+                    title: "クリップボード".to_string(),
+                    text: text.replace("\r\n", "\n").replace('\r', "\n"),
+                }
+            }
+            Compare::Tab(id) => {
+                let Some(other) = self.views.get(&id).and_then(Pane::document) else {
+                    return;
+                };
+                let other = other.read(cx);
+                diff::Side {
+                    title: other.title(cx),
+                    text: other.text(cx),
+                }
+            }
+            Compare::File => {
+                Self::prompt_compare_file(new, window, cx);
+                return;
+            }
+        };
+        self.open_diff(Diff::new(old, new), window, cx);
+    }
+
+    /// 比べるファイルを尋ねてから差分ビューアを開く
+    fn prompt_compare_file(new: diff::Side, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = answer.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| match crate::file::load(&path) {
+                Ok((_, loaded)) => {
+                    let old = diff::Side {
+                        title: file_name(&path),
+                        text: loaded.text,
+                    };
+                    this.open_diff(Diff::new(old, new), window, cx);
+                }
+                Err(error) => this.tell(&format!("{} を読めません: {error}", path.display()), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// 選んでいるタブのステータスバーに知らせる
+    fn tell(&self, text: &str, cx: &mut Context<Self>) {
+        if let Some(view) = self.active().cloned() {
+            let text = text.to_string();
+            view.update(cx, |view, cx| view.show_message(text, true, cx));
+        }
+    }
+
+    /// 比べる相手にできるほかの文書のタブ（ID と名前）
+    fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
+        let selected = self.tabs.selected();
+        self.tabs
+            .tabs()
+            .iter()
+            .filter(|tab| tab.id != selected)
+            .filter_map(|tab| {
+                let view = self.views.get(&tab.id)?.document()?;
+                Some((tab.id, view.read(cx).title(cx)))
+            })
+            .collect()
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// 開いているコマンドパレット
@@ -530,7 +665,7 @@ impl Workspace {
         window.focus(&focus, cx);
         self.palette = Some(Palette {
             state,
-            entries: palette::entries(),
+            entries: palette::entries(&self.other_documents(cx)),
         });
         cx.notify();
     }
@@ -566,6 +701,7 @@ impl Workspace {
                     view.update(cx, |view, cx| view.transform(transform, window, cx));
                 }
             }
+            palette::Run::Compare(with) => self.compare(with, window, cx),
         }
     }
 
