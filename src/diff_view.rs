@@ -2,7 +2,7 @@
 //!
 //! 状態は `zz-core` の [`Diff`]。ここは上のバー（並べ方・変更箇所だけの切り替え、行数）と、
 //! 行の一覧を描く。行は多いことがあるので、見えている行だけを描く（`uniform_list`）。
-//! 長い行は折り返さず、右端で切る。
+//! 長い行は折り返さず、横にスクロールして見る（行番号は動かさず、本文だけをずらす）。
 
 use std::ops::Range;
 
@@ -14,8 +14,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, Focusable, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled, StyledText,
-    Window, div, uniform_list,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
+    Styled, StyledText, TextRun, Window, div, font, px, uniform_list,
 };
 use zz_core::app::diff::{Diff, Layout, Lines, Scope};
 use zz_core::transform::line_diff::{Row, Side, UnifiedLine};
@@ -36,16 +36,34 @@ pub const CONTEXT: &str = "DiffView";
 /// タブ 1 つ分の幅（タブ文字を空白にするとき）
 const TAB_WIDTH: usize = 4;
 
+/// 横スクロールで、一番長い行の末尾を左端からこの桁数だけ残して止める
+const SCROLL_MARGIN_COLUMNS: usize = 20;
+
 pub struct DiffView {
     diff: Diff,
     focus: FocusHandle,
+    /// 本文を左へずらしている量
+    scroll_x: Pixels,
+    /// 横スクロールの上限（描くときに文字の幅から決める）
+    max_scroll_x: Pixels,
+    /// 一番長い行の桁数
+    max_columns: usize,
 }
 
 impl DiffView {
     pub fn new(diff: Diff, cx: &mut Context<Self>) -> Self {
+        let max_columns = [&diff.old().text, &diff.new_side().text]
+            .into_iter()
+            .flat_map(|text| text.lines())
+            .map(columns)
+            .max()
+            .unwrap_or(0);
         Self {
             diff,
             focus: cx.focus_handle(),
+            scroll_x: px(0.),
+            max_scroll_x: px(0.),
+            max_columns,
         }
     }
 
@@ -59,6 +77,7 @@ impl DiffView {
 
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, _: &mut Window, cx: &mut Context<Self>) {
         self.diff.toggle_layout();
+        self.scroll_x = px(0.);
         cx.notify();
     }
 
@@ -132,8 +151,22 @@ impl DiffView {
     }
 
     /// 見えている行（`range`）を描く
+    /// 横向きのスクロール（トラックパッドの横の動き・Shift とホイール）で本文をずらす
+    fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(window.line_height());
+        if delta.x.abs() <= delta.y.abs() {
+            return;
+        }
+        let scrolled = (self.scroll_x - delta.x).clamp(px(0.), self.max_scroll_x);
+        if scrolled != self.scroll_x {
+            self.scroll_x = scrolled;
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
     fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
-        let colors = Colors::new(cx);
+        let colors = Colors::new(cx, self.scroll_x);
         let digits = self.number_digits();
         match self.diff.lines() {
             Lines::Unified(lines) => lines
@@ -151,6 +184,31 @@ impl DiffView {
         }
     }
 
+    /// 一番長い行を、末尾の少し手前まで左へ送れる量（半角 1 文字の幅 × 桁数）
+    fn max_scroll(&self, window: &mut Window, theme: &gpui_kit::component::Theme) -> Pixels {
+        let run = TextRun {
+            len: 1,
+            font: font(theme.mono_font_family.clone()),
+            color: theme.foreground,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = window
+            .text_system()
+            .shape_line(
+                SharedString::new_static("0"),
+                theme.mono_font_size,
+                &[run],
+                None,
+            )
+            .width;
+        // 桁数は画面に収まる程度の数なので f32 で足りる
+        #[expect(clippy::cast_precision_loss, reason = "桁数は小さい")]
+        let columns = self.max_columns.saturating_sub(SCROLL_MARGIN_COLUMNS) as f32;
+        width * columns
+    }
+
     /// 行番号の桁数（大きいほうのテキストの行数から）
     fn number_digits(&self) -> usize {
         let lines = |text: &str| text.lines().count();
@@ -166,8 +224,10 @@ impl Focusable for DiffView {
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        self.max_scroll_x = self.max_scroll(window, &theme);
+        self.scroll_x = self.scroll_x.min(self.max_scroll_x);
         let count = self.diff.lines().len();
         let body: AnyElement = if count == 0 {
             div()
@@ -197,6 +257,7 @@ impl Render for DiffView {
                     .min_h_0()
                     .font_family(theme.mono_font_family.clone())
                     .text_size(theme.mono_font_size)
+                    .on_scroll(cx.listener(Self::scroll))
                     .child(body),
             )
     }
@@ -210,12 +271,15 @@ struct Colors {
     removed_strong: Hsla,
     muted: Hsla,
     skipped: Hsla,
+    /// 本文を左へずらす量（色と一緒に行の描画へ渡す）
+    scroll_x: Pixels,
 }
 
 impl Colors {
-    fn new(cx: &App) -> Self {
+    fn new(cx: &App, scroll_x: Pixels) -> Self {
         let theme = cx.theme();
         Self {
+            scroll_x,
             added: theme.success.opacity(0.12),
             added_strong: theme.success.opacity(0.35),
             removed: theme.danger.opacity(0.12),
@@ -409,7 +473,22 @@ fn body(text: &str, highlights: &[Range<usize>], kind: Kind, colors: &Colors) ->
             })),
         _ => StyledText::new(SharedString::from(text)),
     };
-    div().child(styled).into_any_element()
+    // 外側で切り、内側を左へずらす（横スクロール）
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .child(div().ml(-colors.scroll_x).child(styled))
+        .into_any_element()
+}
+
+/// 行の表示上の桁数（半角を 1、それ以外を 2 と数える。タブは [`TAB_WIDTH`] 桁ごとにそろえる）
+fn columns(line: &str) -> usize {
+    line.chars().fold(0, |column, ch| match ch {
+        '\t' => column + TAB_WIDTH - column % TAB_WIDTH,
+        ch if ch.is_ascii() => column + 1,
+        _ => column + 2,
+    })
 }
 
 fn number_text(number: Option<usize>, digits: usize) -> String {
@@ -459,6 +538,14 @@ fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<us
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 桁数は全角を2と数えタブをそろえる() {
+        assert_eq!(columns("abc"), 3);
+        assert_eq!(columns("aあ"), 3);
+        assert_eq!(columns("a\tb"), 5);
+        assert_eq!(columns(""), 0);
+    }
 
     #[test]
     fn タブを空白にして範囲をずらす() {
