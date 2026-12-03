@@ -33,6 +33,14 @@ pub fn load() -> Loaded {
     }
 }
 
+/// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）
+pub fn modified() -> Option<std::time::SystemTime> {
+    let path = crate::paths::config_file()?;
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
 fn defaults(problems: Vec<String>) -> Loaded {
     Loaded {
         config: AppConfig::default(),

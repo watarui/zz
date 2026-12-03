@@ -35,6 +35,9 @@ use crate::session::{self, SavedTab, Session};
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
 const PERSIST_DELAY: Duration = Duration::from_millis(500);
 
+/// 設定ファイルが変わったかを見る間隔
+const CONFIG_POLL: Duration = Duration::from_secs(1);
+
 gpui_kit::actions!(
     zz,
     [
@@ -72,6 +75,8 @@ pub struct Workspace {
     /// 開いているコマンドパレット
     palette: Option<Palette>,
     _lifecycle: [Subscription; 2],
+    /// 設定ファイルが変わったら読み直す処理
+    _watching_config: Task<()>,
 }
 
 /// 開くもの
@@ -120,6 +125,7 @@ impl Workspace {
             persisting: None,
             palette: None,
             _lifecycle: lifecycle,
+            _watching_config: watch_config(window, cx),
         };
         for (id, open) in opens {
             this.insert_view(id, open, window, cx);
@@ -460,6 +466,50 @@ impl Workspace {
 
     fn select_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.send(TabsEvent::SelectIndex(index), window, cx);
+    }
+}
+
+/// 設定ファイルの更新日時を 1 秒ごとに見て、変わったら読み直してすべてのタブに反映する
+fn watch_config(window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
+    cx.spawn_in(window, async move |this, cx| {
+        let mut last = crate::config_file::modified();
+        loop {
+            cx.background_executor().timer(CONFIG_POLL).await;
+            let now = crate::config_file::modified();
+            if now == last {
+                continue;
+            }
+            last = now;
+            let loaded = crate::config_file::load();
+            let applied =
+                this.update_in(cx, |this, window, cx| this.apply_config(loaded, window, cx));
+            if applied.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+impl Workspace {
+    fn apply_config(
+        &mut self,
+        loaded: crate::config_file::Loaded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.config = loaded.config;
+        for view in self.views.values() {
+            let config = self.config.clone();
+            view.update(cx, |view, cx| view.set_config(config, window, cx));
+        }
+        if let Some(view) = self.active().cloned() {
+            let (text, error) = if loaded.problems.is_empty() {
+                ("設定を読み込みました".to_string(), false)
+            } else {
+                (loaded.problems.join(" / "), true)
+            };
+            view.update(cx, |view, cx| view.show_message(text, error, cx));
+        }
     }
 }
 

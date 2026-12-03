@@ -153,6 +153,20 @@ impl DocumentView {
         (snapshot, text, state.cursor())
     }
 
+    /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
+    pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.set_settings(vim_settings(&config));
+        let tab = TabSize {
+            tab_size: tab_size(&config),
+            hard_tabs: false,
+        };
+        self.config = config;
+        self.state
+            .update(cx, |state, cx| state.set_tab_size(tab, cx));
+        self.sync_view_options(window, cx);
+        cx.notify();
+    }
+
     /// 開いているファイル（スクラッチパッドなら `None`）
     pub fn path(&self) -> Option<&std::path::Path> {
         self.document.path()
@@ -188,7 +202,7 @@ impl DocumentView {
         let language = document.language().editor_language();
         let wrap = document.wraps(&config);
         let line_numbers = document.shows_line_numbers(&config);
-        let tab_size = usize::try_from(config.editor.tab_width).unwrap_or(4);
+        let tab_size = tab_size(&config);
         let state = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .language(language)
@@ -248,11 +262,7 @@ impl DocumentView {
             .chain(find_subscriptions)
             .chain([command_line_subscription])
             .collect();
-        let settings = Settings {
-            escape_sequences: config.vim.escape_sequences.clone(),
-            escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
-            shift_width: tab_size,
-        };
+        let settings = vim_settings(&config);
         let mut this = Self {
             config,
             document,
@@ -658,6 +668,18 @@ impl DocumentView {
             Some(message) => format!("{head}  {}", message.text),
             None => head,
         }
+    }
+}
+
+fn tab_size(config: &AppConfig) -> usize {
+    usize::try_from(config.editor.tab_width).unwrap_or(4)
+}
+
+fn vim_settings(config: &AppConfig) -> Settings {
+    Settings {
+        escape_sequences: config.vim.escape_sequences.clone(),
+        escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
+        shift_width: tab_size(config),
     }
 }
 
