@@ -39,6 +39,15 @@ impl Recent {
         true
     }
 
+    /// まだ一覧になければ末尾に足す（開いたままのファイルを、順番を崩さずに載せる）。足したら true
+    pub fn include(&mut self, path: &Path) -> bool {
+        if self.paths.len() >= Self::LIMIT || self.paths.iter().any(|known| known == path) {
+            return false;
+        }
+        self.paths.push(path.to_path_buf());
+        true
+    }
+
     /// 新しい順
     #[must_use]
     pub fn paths(&self) -> &[PathBuf] {
@@ -64,6 +73,15 @@ mod tests {
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
         // 先頭をもう一度使っても並びは変わらない
         assert!(!recent.touch(&path("/a")));
+    }
+
+    #[test]
+    fn 載っていないファイルは末尾に足し順番は崩さない() {
+        let mut recent = Recent::default();
+        recent.touch(&path("/a"));
+        assert!(recent.include(&path("/b")));
+        assert!(!recent.include(&path("/a")));
+        assert_eq!(recent.paths(), [path("/a"), path("/b")]);
     }
 
     #[test]

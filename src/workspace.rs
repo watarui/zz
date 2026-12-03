@@ -191,10 +191,11 @@ impl Workspace {
             _lifecycle: lifecycle,
             _watching_config: watch_config(window, cx),
         };
-        crate::menus::set(cx, this.recent.paths());
         for (id, open) in opens {
             this.insert_view(id, open, window, cx);
         }
+        this.remember_open_files(cx);
+        crate::menus::set(cx, this.recent.paths());
         if !problems.is_empty()
             && let Some(view) = this.active().cloned()
         {
@@ -227,6 +228,30 @@ impl Workspace {
         if !self.recent.touch(path) {
             return;
         }
+        self.recent_changed(cx);
+    }
+
+    /// 開いているファイルで、まだ一覧にないものを足す（前回から開いたままのタブ・名前を付けて保存したもの）
+    fn remember_open_files(&mut self, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|tab| self.views.get(&tab.id)?.document())
+            .filter_map(|view| view.read(cx).path().map(Path::to_path_buf))
+            .collect();
+        let mut added = false;
+        for path in &paths {
+            added |= self.recent.include(path);
+        }
+        if added {
+            self.recent_changed(cx);
+        }
+    }
+
+    /// 最近使ったファイルが変わった: 書き出して、メニューを作り直す
+    fn recent_changed(&mut self, cx: &mut Context<Self>) {
+        debug_log!("recent files: {}", self.recent.paths().len());
         if let Err(error) = crate::recent_file::save(&self.recent) {
             eprintln!("最近使ったファイルを保存できません: {error}");
         }
@@ -357,6 +382,7 @@ impl Workspace {
             cx.background_executor().timer(PERSIST_DELAY).await;
             let Ok(session) = this.update(cx, |this, cx| {
                 this.persisting = None;
+                this.remember_open_files(cx);
                 this.session(cx)
             }) else {
                 return;
