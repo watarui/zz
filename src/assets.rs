@@ -8,7 +8,12 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, SharedString};
 
-icon_assets!(ExtraIcons, [X, Pin, PinOff, Sparkles, Lock, LockOpen]);
+icon_assets!(
+    ExtraIcons,
+    [
+        X, Pin, PinOff, Sparkles, Lock, LockOpen, Rows2, Columns2, ListFilter
+    ]
+);
 
 pub struct AppAssets;
 
@@ -43,6 +48,12 @@ mod tests {
             IconName::Sparkles,
             IconName::Lock,
             IconName::LockOpen,
+            IconName::Rows2,
+            IconName::Columns2,
+            IconName::ListFilter,
+            IconName::ArrowRight,
+            IconName::ArrowLeft,
+            IconName::Search,
             IconName::ChevronUp,
             IconName::ChevronDown,
             IconName::Plus,

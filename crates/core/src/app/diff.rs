@@ -24,6 +24,15 @@ pub enum Scope {
     All,
 }
 
+/// 比べる向き。画面では名前の並び（左・右）は変えず、矢印の向きで示す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// 左が変更前、右が変更後（`左 → 右`）
+    LeftToRight,
+    /// 右が変更前、左が変更後（`左 ← 右`）
+    RightToLeft,
+}
+
 /// 比べるテキストの片方
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Side {
@@ -58,6 +67,7 @@ impl Lines {
 pub struct Diff {
     old: Side,
     new: Side,
+    direction: Direction,
     layout: Layout,
     scope: Scope,
     lines: Lines,
@@ -68,10 +78,16 @@ impl Diff {
     /// `old`（変更前）と `new`（変更後）を比べる。最初は上下に、変更箇所だけを出す
     #[must_use]
     pub fn new(old: Side, new: Side) -> Self {
-        Self::build(old, new, Layout::Unified, Scope::Changes)
+        Self::build(
+            old,
+            new,
+            Direction::LeftToRight,
+            Layout::Unified,
+            Scope::Changes,
+        )
     }
 
-    fn build(old: Side, new: Side, layout: Layout, scope: Scope) -> Self {
+    fn build(old: Side, new: Side, direction: Direction, layout: Layout, scope: Scope) -> Self {
         let context = match scope {
             Scope::Changes => line_diff::DEFAULT_CONTEXT,
             Scope::All => usize::MAX,
@@ -85,6 +101,7 @@ impl Diff {
         Self {
             old,
             new,
+            direction,
             layout,
             scope,
             lines,
@@ -110,10 +127,44 @@ impl Diff {
         self.rebuild(self.layout, scope);
     }
 
+    /// 比べる向きを逆にする（変更前と変更後を入れ替える）
+    pub fn reverse(&mut self) {
+        let old = std::mem::replace(&mut self.old, empty());
+        let new = std::mem::replace(&mut self.new, empty());
+        let direction = match self.direction {
+            Direction::LeftToRight => Direction::RightToLeft,
+            Direction::RightToLeft => Direction::LeftToRight,
+        };
+        *self = Self::build(new, old, direction, self.layout, self.scope);
+    }
+
     fn rebuild(&mut self, layout: Layout, scope: Scope) {
         let old = std::mem::replace(&mut self.old, empty());
         let new = std::mem::replace(&mut self.new, empty());
-        *self = Self::build(old, new, layout, scope);
+        *self = Self::build(old, new, self.direction, layout, scope);
+    }
+
+    #[must_use]
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// 画面の左（上）に名前を出す側。向きを逆にしても変わらない
+    #[must_use]
+    pub fn left(&self) -> &Side {
+        match self.direction {
+            Direction::LeftToRight => &self.old,
+            Direction::RightToLeft => &self.new,
+        }
+    }
+
+    /// 画面の右（下）に名前を出す側
+    #[must_use]
+    pub fn right(&self) -> &Side {
+        match self.direction {
+            Direction::LeftToRight => &self.new,
+            Direction::RightToLeft => &self.old,
+        }
     }
 
     #[must_use]
@@ -153,10 +204,10 @@ impl Diff {
         self.old.text == self.new.text
     }
 
-    /// タブの名前（`変更前 ↔ 変更後`）
+    /// タブの名前（`左 ↔ 右`。向きを逆にしても変わらない）
     #[must_use]
     pub fn title(&self) -> String {
-        format!("{} ↔ {}", self.old.title, self.new.title)
+        format!("{} ↔ {}", self.left().title, self.right().title)
     }
 }
 
@@ -233,6 +284,26 @@ mod tests {
         assert_eq!(skipped(&diff), 0);
         // 20 行のうち 1 行が変わった: 19 行 + 削除 1 + 追加 1
         assert_eq!(diff.lines().len(), 21);
+    }
+
+    #[test]
+    fn 向きを逆にすると変更前と変更後が入れ替わり名前の並びは変わらない() {
+        let mut diff = diff("a\n", "a\nb\n");
+        assert_eq!(diff.direction(), Direction::LeftToRight);
+        assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
+        diff.reverse();
+        assert_eq!(diff.direction(), Direction::RightToLeft);
+        assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
+        assert_eq!(diff.old().title, "後");
+        assert_eq!(
+            (diff.left().title.as_str(), diff.right().title.as_str()),
+            ("前", "後")
+        );
+        assert_eq!(diff.title(), "前 ↔ 後");
+        // もう一度逆にすると元に戻る
+        diff.reverse();
+        assert_eq!(diff.direction(), Direction::LeftToRight);
+        assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
     }
 
     #[test]

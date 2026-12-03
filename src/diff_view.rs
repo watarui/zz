@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -17,7 +18,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
     Styled, StyledText, TextRun, Window, div, font, px, uniform_list,
 };
-use zz_core::app::diff::{Diff, Layout, Lines, Scope};
+use zz_core::app::diff::{Diff, Direction, Layout, Lines, Scope};
 use zz_core::transform::line_diff::{Row, Side, UnifiedLine};
 
 gpui_kit::actions!(
@@ -86,6 +87,12 @@ impl DiffView {
         cx.notify();
     }
 
+    /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
+    fn reverse(&mut self, cx: &mut Context<Self>) {
+        self.diff.reverse();
+        cx.notify();
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let counts = self.diff.counts();
@@ -94,31 +101,48 @@ impl DiffView {
         } else {
             format!("+{} −{}", counts.added, counts.removed)
         };
+        let (arrow, hint) = match self.diff.direction() {
+            Direction::LeftToRight => (IconName::ArrowRight, "左が変更前。押すと向きを逆にする"),
+            Direction::RightToLeft => (IconName::ArrowLeft, "右が変更前。押すと向きを逆にする"),
+        };
+        let name = |title: &str| {
+            div()
+                .flex_shrink(1.)
+                .min_w_0()
+                .truncate()
+                .child(title.to_string())
+        };
         h_flex()
             .px_2()
             .py_1()
             .gap_2()
             .border_b_1()
             .border_color(theme.border)
-            .text_sm()
+            .text_size(px(12.5))
             .child(
-                div()
+                h_flex()
                     .flex_1()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .gap_1()
                     .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "{} → {}",
-                        self.diff.old().title,
-                        self.diff.new_side().title
-                    )),
+                    .child(name(&self.diff.left().title))
+                    .child(
+                        Button::new("diff-reverse")
+                            .ghost()
+                            .xsmall()
+                            .icon(arrow)
+                            .tooltip(hint)
+                            .on_click(cx.listener(|this, _, _, cx| this.reverse(cx))),
+                    )
+                    .child(name(&self.diff.right().title)),
             )
             .child(div().text_color(theme.muted_foreground).child(summary))
             .child(
                 Button::new("diff-unified")
                     .ghost()
                     .xsmall()
-                    .label("上下")
+                    .icon(IconName::Rows2)
+                    .tooltip("上下に並べる")
                     .selected(self.diff.layout() == Layout::Unified)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.diff.layout() != Layout::Unified {
@@ -130,7 +154,8 @@ impl DiffView {
                 Button::new("diff-split")
                     .ghost()
                     .xsmall()
-                    .label("左右")
+                    .icon(IconName::Columns2)
+                    .tooltip("左右に並べる")
                     .selected(self.diff.layout() == Layout::Split)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.diff.layout() != Layout::Split {
@@ -142,7 +167,8 @@ impl DiffView {
                 Button::new("diff-scope")
                     .ghost()
                     .xsmall()
-                    .label("変更箇所だけ")
+                    .icon(IconName::ListFilter)
+                    .tooltip("変更箇所だけを出す")
                     .selected(self.diff.scope() == Scope::Changes)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_scope(&ToggleDiffScope, window, cx);
@@ -166,7 +192,8 @@ impl DiffView {
     }
 
     fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
-        let colors = Colors::new(cx, self.scroll_x);
+        let swap_columns = self.diff.direction() == Direction::RightToLeft;
+        let colors = Colors::new(cx, self.scroll_x, swap_columns);
         let digits = self.number_digits();
         match self.diff.lines() {
             Lines::Unified(lines) => lines
@@ -273,17 +300,20 @@ struct Colors {
     skipped: Hsla,
     /// 本文を左へずらす量（色と一緒に行の描画へ渡す）
     scroll_x: Pixels,
+    /// 左右に並べるとき、変更後を左に置く（向きを逆にしていても、名前の並びと列をそろえる）
+    swap_columns: bool,
 }
 
 impl Colors {
-    fn new(cx: &App, scroll_x: Pixels) -> Self {
+    fn new(cx: &App, scroll_x: Pixels, swap_columns: bool) -> Self {
         let theme = cx.theme();
         Self {
             scroll_x,
-            added: theme.success.opacity(0.12),
-            added_strong: theme.success.opacity(0.35),
-            removed: theme.danger.opacity(0.12),
-            removed_strong: theme.danger.opacity(0.35),
+            swap_columns,
+            added: theme.success.opacity(0.2),
+            added_strong: theme.success.opacity(0.45),
+            removed: theme.danger.opacity(0.2),
+            removed_strong: theme.danger.opacity(0.45),
             muted: theme.muted_foreground,
             skipped: theme.muted.opacity(0.5),
         }
@@ -405,6 +435,11 @@ fn split_row(row: &Row, digits: usize, colors: &Colors) -> AnyElement {
             )
         }
         Row::Skipped(count) => return skipped_row(*count, colors),
+    };
+    let (left, right) = if colors.swap_columns {
+        (right, left)
+    } else {
+        (left, right)
     };
     h_flex()
         .w_full()
