@@ -68,6 +68,11 @@ pub fn entries() -> Vec<Entry> {
             DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Flip),
         ),
         document(
+            "不可視文字を切り替え",
+            &["invisibles whitespace list"],
+            DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
+        ),
+        document(
             "読み取り専用を切り替え",
             &["read only lock"],
             DocumentEvent::ToggleReadOnly,

@@ -91,6 +91,20 @@ pub fn symbols<'a>(
         .filter_map(|(offset, ch)| symbol(ch, config).map(|symbol| (offset, symbol)))
 }
 
+/// テキストの中の、描く不可視文字の範囲（UTF-8 のバイトオフセット）と種類を前から順に返す。
+///
+/// 記号を重ねて描けない画面（枠や色で示す）のために、記号ではなく範囲を返す。
+pub fn ranges<'a>(
+    text: &'a str,
+    config: &'a InvisiblesConfig,
+) -> impl Iterator<Item = (std::ops::Range<usize>, Invisible)> + 'a {
+    text.char_indices().filter_map(|(offset, ch)| {
+        Invisible::classify(ch)
+            .filter(|invisible| invisible.is_enabled(config))
+            .map(|invisible| (offset..offset + ch.len_utf8(), invisible))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,7 +163,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn テキストの中の範囲() {
+        let config = InvisiblesConfig {
+            space: false,
+            ..InvisiblesConfig::default()
+        };
+        assert_eq!(
+            ranges("a\u{3000}b \u{1}\n", &config).collect::<Vec<_>>(),
+            [
+                (1..4, Invisible::FullWidthSpace),
+                (6..7, Invisible::Control('\u{1}')),
+                (7..8, Invisible::Newline),
+            ]
+        );
+    }
+
     proptest::proptest! {
+        /// 範囲は文字境界にあり、重ならず昇順で、記号の位置と一致する
+        #[test]
+        fn 範囲は記号の位置と一致する(text in "[a ã\t\n\u{3000}\u{1}\u{7f}]{0,20}") {
+            let config = InvisiblesConfig::default();
+            let ranges: Vec<_> = ranges(&text, &config).collect();
+            let offsets: Vec<_> = symbols(&text, &config).map(|(offset, _)| offset).collect();
+            proptest::prop_assert_eq!(
+                ranges.iter().map(|(range, _)| range.start).collect::<Vec<_>>(),
+                offsets
+            );
+            for pair in ranges.windows(2) {
+                proptest::prop_assert!(pair[0].0.end <= pair[1].0.start);
+            }
+            for (range, _) in &ranges {
+                proptest::prop_assert!(text.is_char_boundary(range.start));
+                proptest::prop_assert!(text.is_char_boundary(range.end));
+            }
+        }
+
         /// 制御文字はすべて Control Pictures（U+2400〜U+2421）の記号になる
         #[test]
         fn 制御文字の記号はcontrol_pictures(ch in proptest::char::range('\u{0}', '\u{7F}')) {

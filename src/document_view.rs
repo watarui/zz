@@ -9,8 +9,10 @@
 //!   Insert モード以外ではフォーカスをエディタから外し、キーが IME に渡らないようにする
 //! - CSV / TSV の列ごとの色: 部品のハイライトの差し込み口（`csv_highlight`）
 //! - ブロックカーソル: 部品の範囲の装飾（塗りつぶし）と文字色の装飾を重ねる
+//! - 不可視文字: スペースとタブは部品が描く。全角スペースと制御文字は範囲の装飾（枠）で示す。
+//!   改行の記号はまだ描かない
 //!
-//! コマンドライン（`/` `?` `:`）は、今はステータスバーで入力する（日本語は入らない）。
+//! コマンドライン（`/` `?` `:`）はステータスバーの入力欄で入力する。
 
 mod command_line;
 mod find_bar;
@@ -30,8 +32,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement, Render,
-    Styled, Subscription, Task, Window, div, relative,
+    HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement,
+    Render, Styled, Subscription, Task, Window, div, relative, rgb,
 };
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentCommand, DocumentEvent, DocumentNotice,
@@ -40,6 +42,7 @@ use zz_core::app::document::{
 use zz_core::app::find::{FindBar, FindEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
+use zz_core::layout::invisibles::{self, Invisible};
 use zz_core::syntax::SyntaxLanguage;
 use zz_core::syntax::cursor_context::CursorContext;
 use zz_core::text::TextSource as _;
@@ -61,6 +64,8 @@ pub use find_bar::{
 
 /// カーソル位置の説明を作るまでの待ち時間（カーソルを動かし続けている間は作らない）
 const DESCRIBE_DELAY: Duration = Duration::from_millis(150);
+/// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
+const MARK_DELAY: Duration = Duration::from_millis(150);
 
 /// ステータスバーに一時的に出す知らせ
 struct Message {
@@ -103,6 +108,12 @@ pub struct DocumentView {
     cursor_drawn: Option<(ModeKind, usize)>,
     /// カーソル位置の説明を作る処理（新しく始めたら古いものは捨てる）
     describing: Option<Task<()>>,
+    /// 部品が描かない不可視文字（全角スペース・制御文字）の枠
+    invisible_marks: RangeDecorationCollection,
+    /// 不可視文字を表示しているか（部品に最後に設定した値）
+    invisibles_shown: bool,
+    /// 不可視文字の枠を調べ直す処理（新しく始めたら古いものは捨てる）
+    marking: Option<Task<()>>,
     /// エディタ部品のハイライトに設定している言語
     highlighted: SyntaxLanguage,
     /// 検索・置換バー
@@ -164,6 +175,8 @@ impl DocumentView {
         self.state
             .update(cx, |state, cx| state.set_tab_size(tab, cx));
         self.sync_view_options(window, cx);
+        // 種類ごとの ON / OFF や色が変わったかもしれない
+        self.mark_invisibles(cx);
         cx.notify();
     }
 
@@ -218,8 +231,10 @@ impl DocumentView {
             }
             state
         });
-        let (cursor_fill, cursor_text) = state.update(cx, |state, cx| {
+        // 不可視文字の枠を先に作り、ブロックカーソルの塗りつぶしをその上に重ねる
+        let (invisible_marks, cursor_fill, cursor_text) = state.update(cx, |state, cx| {
             (
+                state.create_range_decorations_collection(Vec::new(), cx),
                 state.create_range_decorations_collection(Vec::new(), cx),
                 state.create_decorations_collection(Vec::new(), cx),
             )
@@ -234,6 +249,9 @@ impl DocumentView {
                     InputEvent::Change => {
                         this.send_document(DocumentEvent::TextChanged, window, cx);
                         this.send_find(FindEvent::TextChanged, window, cx);
+                        if this.invisibles_shown {
+                            this.mark_invisibles(cx);
+                        }
                     }
                     // Insert モード以外でエディタをクリックしてフォーカスが移ったら、取り戻す
                     InputEvent::Focus if this.vim.mode() != ModeKind::Insert => {
@@ -278,6 +296,9 @@ impl DocumentView {
             cursor_text,
             cursor_drawn: None,
             describing: None,
+            invisible_marks,
+            invisibles_shown: false,
+            marking: None,
             highlighted: language_kind,
             find: FindBar::new(),
             find_inputs,
@@ -285,6 +306,7 @@ impl DocumentView {
         };
         this.send(Event::Activated, window, cx);
         this.send_document(DocumentEvent::CursorMoved(0), window, cx);
+        this.sync_view_options(window, cx);
         this
     }
 
@@ -468,14 +490,65 @@ impl DocumentView {
         });
     }
 
-    /// 折り返し・行番号を付帯情報に合わせる
-    fn sync_view_options(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 折り返し・行番号・不可視文字を付帯情報に合わせる
+    fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wrap = self.document.wraps(&self.config);
         let line_numbers = self.document.shows_line_numbers(&self.config);
+        let invisibles = self.document.shows_invisibles(&self.config);
+        let kinds = &self.config.invisibles;
+        // 部品はスペースとタブを一緒に描く（片方だけは選べない）
+        let whitespaces = invisibles && (kinds.space || kinds.tab);
         self.state.update(cx, |state, cx| {
             state.set_soft_wrap(wrap, window, cx);
             state.set_line_number(line_numbers, window, cx);
+            state.set_show_whitespaces(whitespaces, window, cx);
         });
+        if invisibles != self.invisibles_shown {
+            self.invisibles_shown = invisibles;
+            self.mark_invisibles(cx);
+        }
+    }
+
+    /// 部品が描かない不可視文字（全角スペース・制御文字）を枠で囲む。
+    /// テキストを変えるたびに全体を調べ直すので、少し待ってから裏で調べる
+    fn mark_invisibles(&mut self, cx: &mut Context<Self>) {
+        if !self.invisibles_shown {
+            self.marking = None;
+            self.invisible_marks.set(Vec::new(), cx);
+            return;
+        }
+        let config = self.config.invisibles.clone();
+        let color = config.color.map_or_else(
+            || cx.theme().muted_foreground,
+            |color| Hsla::from(rgb(color.to_u32())),
+        );
+        let state = self.state.clone();
+        self.marking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MARK_DELAY).await;
+            let text = cx.update(|cx| state.read(cx).text().to_string());
+            let ranges = cx
+                .background_executor()
+                .spawn(async move {
+                    invisibles::ranges(&text, &config)
+                        .filter(|(_, kind)| {
+                            matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_))
+                        })
+                        .map(|(range, _)| range)
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let decorations = ranges
+                    .into_iter()
+                    .map(|range| {
+                        RangeDecoration::new(range)
+                            .with_style(RangeDecorationStyle::Frame)
+                            .with_color(color)
+                    })
+                    .collect();
+                this.invisible_marks.set(decorations, cx);
+            });
+        }));
     }
 
     /// 少し待ってから、裏でカーソル位置の説明を作る
