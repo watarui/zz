@@ -496,15 +496,18 @@ impl Workspace {
             .items_end()
             .children(tabs)
             .selected_index(selected)
+            // タブは下端にそろえているので、ボタンはバーの高さの中で上下の中央に置く
             .suffix(
-                Button::new("new-tab")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Plus)
-                    .tooltip("新しいタブ")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open(Open::Scratch, window, cx);
-                    })),
+                h_flex().h(px(33.)).px_1().child(
+                    Button::new("new-tab")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Plus)
+                        .tooltip("新しいタブ")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open(Open::Scratch, window, cx);
+                        })),
+                ),
             )
             .on_click(cx.listener(|this, index: &usize, window, cx| {
                 this.send(TabsEvent::SelectIndex(*index), window, cx);
@@ -520,6 +523,16 @@ impl Render for Workspace {
         }
         let active = self.active_pane().map(Pane::view);
         let palette = self.render_palette(cx);
+        let command_bar = self.render_command_bar(cx);
+        let title_bar = TitleBar::new()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.render_tabs(cx)),
+            )
+            .children(self.render_command_entry(cx));
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -600,17 +613,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SelectLastTab, window, cx| {
                 this.send(TabsEvent::SelectLast, window, cx);
             }))
-            .child(
-                TitleBar::new()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.render_tabs(cx)),
-                    )
-                    .child(self.render_command_entry(cx)),
-            )
+            .child(title_bar)
+            .children(command_bar)
             .child(div().flex_1().min_h_0().children(active))
             .children(palette)
     }
@@ -836,10 +840,12 @@ impl Workspace {
     ///
     /// キーを知らない人でも見つけられるように常に置く。既定は小さなアイコンで、
     /// 設定の `window.command_bar` で入力欄の形（押すとパレットが開く）にできる
-    fn render_command_entry(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        if !self.config.window.command_bar {
-            return div()
+    fn render_command_entry(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.config.window.command_bar {
+            return None;
+        }
+        Some(
+            div()
                 .flex_none()
                 .px_2()
                 .child(
@@ -852,35 +858,59 @@ impl Workspace {
                             this.toggle_palette(window, cx);
                         })),
                 )
-                .into_any_element();
+                .into_any_element(),
+        )
+    }
+
+    /// 設定の `window.command_bar` が ON のときの、タブバーの下の入力欄の形の入口。
+    ///
+    /// パレットの検索欄が開く位置に重ねて置くので、押すとその場で打ち始められる
+    fn render_command_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.config.window.command_bar {
+            return None;
         }
-        div()
-            .flex_none()
-            .px_2()
-            .child(
-                h_flex()
-                    .id("command-bar")
-                    .w(px(240.))
-                    .h(px(22.))
-                    .px_2()
-                    .gap_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background)
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .cursor_pointer()
-                    .child(Icon::new(IconName::Search).xsmall())
-                    .child(div().flex_1().child("コマンドを検索"))
-                    .child(PALETTE_KEYS)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_palette(window, cx);
-                    })),
-            )
-            .into_any_element()
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .flex_none()
+                .h(COMMAND_BAR_HEIGHT)
+                .px_2()
+                .justify_center()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.tab_bar)
+                .child(
+                    h_flex()
+                        .id("command-bar")
+                        .w(PALETTE_WIDTH)
+                        .max_w_full()
+                        .h(px(24.))
+                        .px_3()
+                        .gap_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.background)
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .cursor_pointer()
+                        .child(Icon::new(IconName::Search).xsmall())
+                        .child(div().flex_1().child("コマンドを検索"))
+                        .child(PALETTE_KEYS)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_palette(window, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 }
+
+/// コマンドパレットの幅
+const PALETTE_WIDTH: Pixels = px(560.);
+
+/// タブバーの下に常に出す入力欄の行の高さ
+const COMMAND_BAR_HEIGHT: Pixels = px(34.);
 
 /// ファイルマネージャで見せる操作の名前
 const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
@@ -1111,20 +1141,37 @@ impl Workspace {
                     this.close_palette(window, cx);
                 });
             });
+        // 常に出す入力欄があるときは、その上に重ねて開く
+        let top = if self.config.window.command_bar {
+            px(36.)
+        } else {
+            px(44.)
+        };
+        // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
         Some(
             div()
+                .id("palette-backdrop")
                 .absolute()
-                .top(px(44.))
+                .top_0()
                 .left_0()
-                .right_0()
+                .size_full()
+                .occlude()
                 .flex()
+                .items_start()
                 .justify_center()
+                .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                    this.close_palette(window, cx);
+                }))
                 .child(
                     div()
-                        .w(px(560.))
+                        .mt(top)
+                        .w(PALETTE_WIDTH)
+                        .max_w_full()
                         .bg(theme.popover)
                         .rounded_md()
                         .shadow_lg()
+                        // パレットの中を押しても閉じない
+                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                         .child(command),
                 ),
         )
