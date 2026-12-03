@@ -25,7 +25,8 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
 
 use document_view::{
-    FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace, UseSelectionForFind,
+    COMMAND_LINE_CONTEXT, CancelCommandLine, FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind,
+    ShowFind, ShowReplace, UseSelectionForFind,
 };
 
 use workspace::{
@@ -86,6 +87,10 @@ fn bind_keys(cx: &mut App) {
         ]);
     }
     cx.bind_keys([KeyBinding::new("escape", HideFind, Some(FIND_BAR_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", CancelCommandLine, Some(COMMAND_LINE_CONTEXT)),
+        KeyBinding::new("ctrl-[", CancelCommandLine, Some(COMMAND_LINE_CONTEXT)),
+    ]);
 }
 
 fn main() {

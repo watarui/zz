@@ -12,6 +12,7 @@
 //!
 //! コマンドライン（`/` `?` `:`）は、今はステータスバーで入力する（日本語は入らない）。
 
+mod command_line;
 mod find_bar;
 
 use std::ops::Range;
@@ -51,6 +52,7 @@ use crate::csv_highlight;
 use crate::file;
 use crate::rope_text::RopeText;
 
+pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
 use find_bar::FindInputs;
 pub use find_bar::{
     CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace,
@@ -81,8 +83,8 @@ pub struct DocumentView {
     vim: Vim,
     /// キーの時刻の起点（`jk` の待ち時間に使う）
     started: Instant,
-    /// 入力中のコマンドライン
-    command_input: String,
+    /// Vim のコマンドライン（`/` `?` `:`）の入力欄
+    command_line: Entity<gpui_kit::component::input::InputState>,
     message: Option<Message>,
     /// Vim の依頼を当てたあとの選択範囲。これと違えば、Vim の外（マウスなど）で変わった
     expected_selection: Range<usize>,
@@ -210,6 +212,7 @@ impl DocumentView {
         });
 
         let (find_inputs, find_subscriptions) = FindInputs::new(window, cx);
+        let (command_line, command_line_subscription) = command_line::create(window, cx);
         let weak = cx.entity().downgrade();
         let subscriptions = vec![
             cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| {
@@ -243,6 +246,7 @@ impl DocumentView {
         let subscriptions = subscriptions
             .into_iter()
             .chain(find_subscriptions)
+            .chain([command_line_subscription])
             .collect();
         let settings = Settings {
             escape_sequences: config.vim.escape_sequences.clone(),
@@ -255,7 +259,7 @@ impl DocumentView {
             state,
             vim: Vim::new(settings),
             started: Instant::now(),
-            command_input: String::new(),
+            command_line,
             message: None,
             expected_selection: 0..0,
             reported_cursor: 0,
@@ -352,7 +356,7 @@ impl DocumentView {
             Command::Replace { range, text } => self.replace(range, &text, window, cx),
             Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
             Command::Redo => self.dispatch_to_editor(&Redo, window, cx),
-            Command::OpenCommandLine(_) => self.command_input.clear(),
+            Command::OpenCommandLine(_) => self.fill_command_line(window, cx),
             Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
             Command::Write => self.save(window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
@@ -560,9 +564,6 @@ impl DocumentView {
             return false;
         }
         let keystroke = &event.keystroke;
-        if self.vim.mode() == ModeKind::Command {
-            return self.command_line_key(keystroke, window, cx);
-        }
         let modifiers = keystroke.modifiers;
         // Insert モード以外ではエディタにフォーカスがなく、部品のショートカットが効かないので、
         // 元に戻す / やり直すだけ部品に送る
@@ -582,55 +583,16 @@ impl DocumentView {
         self.send(Event::Key(input), window, cx)
     }
 
-    /// コマンドラインを開いている間のキー
-    fn command_line_key(
-        &mut self,
-        keystroke: &gpui_kit::Keystroke,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let modifiers = keystroke.modifiers;
-        if modifiers.platform || modifiers.alt || modifiers.function {
-            return false;
-        }
-        let cancel = keystroke.key == "escape"
-            || (modifiers.control && matches!(keystroke.key.as_str(), "c" | "["));
-        if cancel {
-            self.send(Event::CommandLineCancelled, window, cx);
-            return true;
-        }
-        match keystroke.key.as_str() {
-            "enter" => {
-                let input = std::mem::take(&mut self.command_input);
-                self.send(Event::CommandLineSubmitted(&input), window, cx);
-                return true;
-            }
-            "backspace" => {
-                // 空で BackSpace を押したら閉じる（Vim と同じ）
-                if self.command_input.pop().is_none() {
-                    self.send(Event::CommandLineCancelled, window, cx);
-                    return true;
-                }
-            }
-            _ => match keystroke.key_char.as_deref() {
-                Some(text) if !modifiers.control => self.command_input.push_str(text),
-                _ => return true,
-            },
-        }
-        let input = self.command_input.clone();
-        self.send(Event::CommandLineChanged(&input), window, cx);
-        true
-    }
-
-    /// Insert モードではエディタに、それ以外ではフォーカスの置き場所にフォーカスを置く
+    /// Insert モードではエディタに、コマンドラインを開いていればその入力欄に、
+    /// それ以外ではフォーカスの置き場所にフォーカスを置く
     fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.vim.mode() == ModeKind::Insert {
-            let handle = self.state.read(cx).focus_handle(cx);
-            if !handle.is_focused(window) {
-                window.focus(&handle, cx);
-            }
-        } else if !self.focus.is_focused(window) {
-            window.focus(&self.focus, cx);
+        let handle = match self.vim.mode() {
+            ModeKind::Insert => self.state.read(cx).focus_handle(cx),
+            ModeKind::Command => self.command_line.read(cx).focus_handle(cx),
+            _ => self.focus.clone(),
+        };
+        if !handle.is_focused(window) {
+            window.focus(&handle, cx);
         }
     }
 
@@ -685,9 +647,6 @@ impl DocumentView {
 
     /// ステータスバーの左側（モード・入力途中のキー・コマンドライン・知らせ）
     fn status(&self) -> String {
-        if let Some((prompt, _)) = self.vim.command_line() {
-            return format!("{}{}", prompt.symbol(), self.command_input);
-        }
         let mode = self.vim.mode().display_name();
         let pending = self.vim.pending_keys();
         let head = if pending.is_empty() {
@@ -768,6 +727,7 @@ impl Render for DocumentView {
             _ => theme.foreground,
         };
         let find_bar = self.render_find_bar(cx);
+        let command_line = self.render_command_line(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let document = &self.document;
@@ -808,7 +768,13 @@ impl Render for DocumentView {
                     .border_t_1()
                     .border_color(theme.border)
                     .bg(theme.title_bar)
-                    .child(div().text_color(status_color).child(self.status()))
+                    .child(match command_line {
+                        Some(command_line) => command_line,
+                        None => div()
+                            .text_color(status_color)
+                            .child(self.status())
+                            .into_any_element(),
+                    })
                     .child(right),
             )
     }
