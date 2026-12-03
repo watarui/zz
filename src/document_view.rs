@@ -859,7 +859,7 @@ impl DocumentView {
                     vec![
                         RangeDecoration::new(range.clone())
                             .with_style(RangeDecorationStyle::Fill)
-                            .with_color(theme.foreground),
+                            .with_color(theme.caret),
                     ],
                     vec![TextDecoration::new(
                         range,
@@ -896,7 +896,7 @@ impl DocumentView {
             (offset >= text.line_end_offset(row)).then_some(offset)?
         };
         let theme = cx.theme();
-        let color = theme.foreground;
+        let color = theme.caret;
         let font_size = theme.mono_font_size;
         let run = TextRun {
             len: 1,
@@ -1152,7 +1152,7 @@ impl Render for DocumentView {
                     .py_1()
                     .border_t_1()
                     .border_color(theme.border)
-                    .bg(theme.title_bar)
+                    .bg(theme.status_bar)
                     .child(match command_line {
                         Some(command_line) => command_line,
                         None => h_flex()

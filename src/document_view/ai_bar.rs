@@ -246,7 +246,7 @@ impl DocumentView {
                 .py_1()
                 .border_b_1()
                 .border_color(theme.border)
-                .bg(theme.title_bar)
+                .bg(theme.tab_bar)
                 .child(input_row)
                 .children(detail)
                 .into_any_element(),

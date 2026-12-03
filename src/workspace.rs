@@ -440,8 +440,19 @@ impl Workspace {
             .position(|tab| tab.id == self.tabs.selected())
             .unwrap_or(0);
         TabBar::new("tabs")
+            .small()
             .children(tabs)
             .selected_index(selected)
+            .suffix(
+                Button::new("new-tab")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .tooltip("新しいタブ")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open(Open::Scratch, window, cx);
+                    })),
+            )
             .on_click(cx.listener(|this, index: &usize, window, cx| {
                 this.send(TabsEvent::SelectIndex(*index), window, cx);
             }))
