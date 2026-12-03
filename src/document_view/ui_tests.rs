@@ -13,7 +13,7 @@ use zz_core::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
-use super::grid::{cell_id, column_header_id, row_number_id};
+use super::grid::{TABLE_ID, cell_id, column_header_id, row_number_id};
 use super::{DeleteColumns, DocumentView, InsertRowBelow, ToggleTable};
 
 /// 3 列 4 行の表
@@ -636,4 +636,86 @@ fn 検索バーを開いている間も表は書きかけを確定して待つ(
     keys(cx, "<esc>");
     keys(cx, "x");
     assert_eq!(text(&view, cx), "x,b,c\nd,e,f\ng,h,i\nj,,l\n");
+}
+
+#[gpui_kit::test]
+fn 表は本文の場所いっぱいに出てステータスバーを隠さない(
+    cx: &mut TestAppContext,
+) {
+    let (_view, cx) = open(cx, "big.csv", &big(400, 60), table);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let viewport = window.viewport_size();
+        let table = window.find(TABLE_ID).bounds();
+        assert_eq!(table.origin.x, gpui_kit::px(0.));
+        assert_eq!(table.origin.y, gpui_kit::px(0.), "タブバーのすぐ下から");
+        assert_eq!(table.size.width, viewport.width);
+        // 下にステータスバー（高さ 28）が残る
+        assert_eq!(
+            table.origin.y + table.size.height,
+            viewport.height - gpui_kit::px(28.)
+        );
+        // 行番号の列・見出し・セルが、表の中に収まっている
+        let first = window.find(cell(0, 0)).bounds();
+        let number = window.find(row_number_id(0)).bounds();
+        let header = window.find(column_header_id(0)).bounds();
+        assert_eq!(number.origin.x, table.origin.x);
+        assert_eq!(number.origin.x + number.size.width, first.origin.x);
+        assert_eq!(
+            header.size.width, first.size.width,
+            "見出しとセルの幅がそろう"
+        );
+        assert_eq!(header.origin.y, table.origin.y);
+        assert!(header.size.height >= gpui_kit::px(20.));
+        assert!(first.origin.y >= header.origin.y + header.size.height);
+    });
+}
+
+#[gpui_kit::test]
+fn setでも表とテキストを切り替えられる(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, |_| {});
+    keys(cx, ":set table<enter>");
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    keys(cx, "j:set notable<enter>");
+    assert!(!view.read_with(cx, |view, _| view.shows_table()));
+    // テキストに戻ると、表のカーソルがあった行から続けられる
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "a,b,c\n,e,f\ng,h,i\nj,k,l\n");
+}
+
+#[gpui_kit::test]
+fn 保存しておいた表表示とカーソルを戻す(cx: &mut TestAppContext) {
+    use zz_core::app::document::{Document, DocumentEvent};
+    use zz_core::syntax::SyntaxLanguage;
+    use zz_core::vim::{Toggle, VimOption};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::bind_keys(cx);
+        crate::theme::load(cx);
+    });
+    let config = AppConfig::default();
+    // 表にしていたタブの付帯情報
+    let mut document = Document::scratch();
+    document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Csv), &config);
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Table, Toggle::On),
+        &config,
+    );
+    let document = Document::restore(document.snapshot());
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        crate::theme::apply(&config, window, cx);
+        // 3 行目の 2 列目（h）にカーソルがあった
+        DocumentView::restored(config, document, TABLE.to_string(), 14, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.activate(window, cx));
+        window.render_frame(cx);
+    });
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    assert_eq!(cursor(&view, cx), (2, 1));
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
 }

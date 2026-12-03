@@ -90,6 +90,9 @@ pub(super) fn column_header_id(column: usize) -> ElementId {
     ("grid-column", column).into()
 }
 
+/// 表を置く場所の要素の ID
+pub(super) const TABLE_ID: &str = "csv-table";
+
 /// 表の索引と、それを作ったテキスト
 struct GridData {
     text: String,
@@ -151,6 +154,15 @@ impl GridPane {
 /// 行の高さ（文字の大きさから決める）
 fn row_height(font_size: Pixels) -> Pixels {
     (font_size * 2.).round().max(px(24.))
+}
+
+/// 見出しのセルを右へはみ出させる幅（負の余白）。
+///
+/// 表の部品は、余白を自分で決める列の見出しに、並べ替えの印のための右の余白を足す。そのままだと見出しが
+/// セルより狭くなって縦線がずれるので、同じだけ右へ広げて列の幅いっぱいにする
+fn header_overhang(cx: &App) -> Pixels {
+    let size = Size::Size(row_height(cx.theme().mono_font_size));
+    -size.table_cell_padding().right
 }
 
 /// 半角 `count` 文字分の幅
@@ -278,6 +290,7 @@ impl GridDelegate {
         div()
             .flex_1()
             .h_full()
+            .mr(header_overhang(cx))
             .border_r_1()
             .border_color(colors.line)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -299,6 +312,7 @@ impl GridDelegate {
         div()
             .flex_1()
             .h_full()
+            .mr(header_overhang(cx))
             .flex()
             .items_center()
             .justify_center()
@@ -1219,6 +1233,8 @@ impl DocumentView {
                 .child(div().absolute().inset_0().child(editor))
                 .child(
                     div()
+                        .id(TABLE_ID)
+                        .test_support()
                         .absolute()
                         .inset_0()
                         .occlude()

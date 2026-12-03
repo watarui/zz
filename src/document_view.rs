@@ -212,6 +212,8 @@ impl DocumentView {
         this.expected_selection = cursor..cursor;
         this.reported_cursor = cursor;
         this.send(Event::SelectionChanged, window, cx);
+        // 表で開いたなら、戻したカーソルのセルから始める
+        this.grid_follow_editor(window, cx);
         this
     }
 
