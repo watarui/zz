@@ -15,13 +15,15 @@ use gpui_kit::component::{
     ActiveTheme, Icon, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     command::{Command, CommandItem, CommandState},
+    native_menu::NativeMenu,
     tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement, PathPromptOptions, PromptLevel, Render, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, div, px,
+    App, AppContext, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, Pixels, Point,
+    PromptLevel, Render, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
+    px,
 };
 use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
@@ -64,6 +66,14 @@ gpui_kit::actions!(
         CompareWithClipboard,
         /// 選んだファイルと比べる
         CompareWithFile,
+        /// 選んでいるタブ以外（ピン留めしたものを除く）を閉じる
+        CloseOtherTabs,
+        /// 選んでいるタブより右（ピン留めしたものを除く）を閉じる
+        CloseTabsToRight,
+        /// 選んでいるタブのファイルのパスをクリップボードに入れる
+        CopyPath,
+        /// 選んでいるタブのファイルを Finder（ファイルマネージャ）で見せる
+        RevealInFileManager,
         SelectTab1,
         SelectTab2,
         SelectTab3,
@@ -87,7 +97,7 @@ pub struct Workspace {
     persisting: Option<Task<()>>,
     /// 開いているコマンドパレット
     palette: Option<Palette>,
-    _lifecycle: [Subscription; 2],
+    _lifecycle: [Subscription; 3],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
 }
@@ -115,7 +125,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let (tabs, opens) = restore(saved);
+        crate::theme::apply(&config.theme, window, cx);
         let lifecycle = [
+            // OS の外観（ライト / ダーク）が変わったら合わせる
+            cx.observe_window_appearance(window, |this, window, cx| {
+                crate::theme::apply(&this.config.theme, window, cx);
+            }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
             cx.on_release(|this, cx| this.persist_now(cx)),
             cx.on_app_quit(|this, cx| {
@@ -353,7 +368,7 @@ impl Workspace {
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let pin_color = theme.blue;
         let drop_target = theme.drop_target;
         let tabs = self
             .tabs
@@ -374,6 +389,15 @@ impl Workspace {
                 };
                 let item = Tab::new()
                     .label(label)
+                    // 右クリックでそのタブを選び、タブの操作のメニューを出す
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.send(TabsEvent::Select(id), window, cx);
+                            this.show_tab_menu(event.position, window, cx);
+                        }),
+                    )
                     .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                     .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
@@ -386,11 +410,12 @@ impl Workspace {
                             cx,
                         );
                     }));
+                // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
                 let item = match tab.pin {
                     Pin::Pinned => item.prefix(
                         div()
                             .pl_2()
-                            .child(Icon::new(IconName::Pin).xsmall().text_color(muted)),
+                            .child(Icon::new(IconName::Pin).small().text_color(pin_color)),
                     ),
                     Pin::Unpinned => item.suffix(
                         Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
@@ -479,6 +504,20 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CompareWithFile, window, cx| {
                 this.compare(Compare::File, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+                let ids = this.closable_others(false);
+                this.close_many(ids, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
+                let ids = this.closable_others(true);
+                this.close_many(ids, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
+            .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| {
+                if let Some(path) = this.active_path(cx) {
+                    cx.reveal_path(&path);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.select_index(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab2, w, cx| this.select_index(1, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab3, w, cx| this.select_index(2, w, cx)))
@@ -565,6 +604,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.config = loaded.config;
+        crate::theme::apply(&self.config.theme, window, cx);
         for view in self.views.values().filter_map(Pane::document) {
             let config = self.config.clone();
             view.update(cx, |view, cx| view.set_config(config, window, cx));
@@ -695,6 +735,110 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// ファイルマネージャで見せる操作の名前
+const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+    "Finder で表示"
+} else {
+    "ファイルマネージャで表示"
+};
+
+impl Workspace {
+    /// タブを右クリックしたときのメニュー（選んでいるタブが対象）
+    fn show_tab_menu(&self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let pinned = self.selected_pin() == Pin::Pinned;
+        let no_path = self.active_path(cx).is_none();
+        NativeMenu::new()
+            .menu_with_check("ピン留め", pinned, Box::new(TogglePin))
+            .separator()
+            .menu_with_disabled("タブを閉じる", pinned, Box::new(CloseTab))
+            .menu("ほかのタブを閉じる", Box::new(CloseOtherTabs))
+            .menu("右のタブを閉じる", Box::new(CloseTabsToRight))
+            .separator()
+            .menu_with_disabled("パスをコピー", no_path, Box::new(CopyPath))
+            .menu_with_disabled(REVEAL_LABEL, no_path, Box::new(RevealInFileManager))
+            .show(position, window, cx);
+    }
+
+    fn selected_pin(&self) -> Pin {
+        let selected = self.tabs.selected();
+        self.tabs
+            .tabs()
+            .iter()
+            .find(|tab| tab.id == selected)
+            .map_or(Pin::Unpinned, |tab| tab.pin)
+    }
+
+    /// 選んでいるタブのファイルの場所（スクラッチパッドや差分なら `None`）
+    fn active_path(&self, cx: &App) -> Option<PathBuf> {
+        self.active()?.read(cx).path().map(Path::to_path_buf)
+    }
+
+    /// 選んでいるタブより右（`right_only`）か、選んでいるタブ以外の、ピン留めしていないタブ
+    fn closable_others(&self, right_only: bool) -> Vec<DocumentId> {
+        let tabs = self.tabs.tabs();
+        let selected = self.tabs.selected();
+        let start = if right_only {
+            tabs.iter()
+                .position(|tab| tab.id == selected)
+                .map_or(0, |at| at + 1)
+        } else {
+            0
+        };
+        tabs.iter()
+            .skip(start)
+            .filter(|tab| tab.id != selected && tab.pin == Pin::Unpinned)
+            .map(|tab| tab.id)
+            .collect()
+    }
+
+    /// まとめて閉じる。失うものがあるタブがあれば、1 回だけ確かめる
+    fn close_many(&mut self, ids: Vec<DocumentId>, window: &mut Window, cx: &mut Context<Self>) {
+        let (confirm, close): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
+            self.views
+                .get(id)
+                .is_some_and(|pane| matches!(pane.close_check(cx), CloseCheck::Confirm(_)))
+        });
+        for id in close {
+            self.send(TabsEvent::Close(id, CloseMode::Normal), window, cx);
+        }
+        if confirm.is_empty() {
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!(
+                "保存していない変更のあるタブが {} 個あります。閉じますか？",
+                confirm.len()
+            ),
+            Some("保存していない変更やスクラッチパッドの中身は失われます。"),
+            &["閉じる", "キャンセル"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    for id in confirm {
+                        this.send(TabsEvent::Close(id, CloseMode::Normal), window, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn copy_path(&self, cx: &mut Context<Self>) {
+        if let Some(path) = self.active_path(cx) {
+            let text = path.display().to_string();
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            if let Some(view) = self.active().cloned() {
+                view.update(cx, |view, cx| {
+                    view.show_message(format!("パスをコピーしました: {text}"), false, cx);
+                });
+            }
+        }
+    }
 }
 
 /// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）

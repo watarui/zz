@@ -7,6 +7,10 @@
 pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映する。
 # 消したキーはデフォルト値になり、不正な値はステータスバーに知らせてデフォルト値のまま動く。
 
+[theme]
+appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
+# selection = "#3b82f6"          # 選択範囲の色（半透明で重ねる。省略時は青）
+
 [editor]
 tab_width = 4                    # タブの幅（1〜16）
 soft_wrap = true                 # 折り返す（:set wrap / nowrap でタブごとに変えられる）

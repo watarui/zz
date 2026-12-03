@@ -16,7 +16,8 @@ use zz_core::app::tabs::DocumentId;
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{FileAction, ShowAi, ShowFind, ShowReplace};
 use crate::workspace::{
-    CloseTab, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Save, SaveAs, TogglePin,
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
+    PreviousTab, RevealInFileManager, Save, SaveAs, TogglePin,
 };
 
 /// パレットで選ばれたときにすること
@@ -84,6 +85,14 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
         action("次のタブ", &["next tab"], NextTab),
         action("前のタブ", &["previous tab"], PreviousTab),
         action("タブのピン留めを切り替え", &["pin tab"], TogglePin),
+        action("ほかのタブを閉じる", &["close other tabs"], CloseOtherTabs),
+        action("右のタブを閉じる", &["close tabs right"], CloseTabsToRight),
+        action("パスをコピー", &["copy path"], CopyPath),
+        action(
+            "ファイルマネージャ（Finder）で表示",
+            &["reveal finder file manager"],
+            RevealInFileManager,
+        ),
         action("検索", &["find search"], ShowFind),
         action("置換", &["replace"], ShowReplace),
         action("AI に頼む", &["ai claude ask"], ShowAi),

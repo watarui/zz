@@ -21,6 +21,7 @@ mod pane;
 mod paths;
 mod rope_text;
 mod session;
+mod theme;
 mod workspace;
 
 use std::path::Path;

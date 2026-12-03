@@ -134,6 +134,8 @@ pub struct ThemeConfig {
     pub csv_palette: Option<Palette>,
     /// カーソルのある行の背景色。`None` なら文字色をごく薄くした色
     pub current_line: Option<Color>,
+    /// 選択範囲の色（半透明で文字の下に重ねる）。`None` なら青
+    pub selection: Option<Color>,
 }
 
 impl Default for ThemeConfig {
@@ -145,6 +147,7 @@ impl Default for ThemeConfig {
             foreground: None,
             csv_palette: None,
             current_line: None,
+            selection: None,
         }
     }
 }

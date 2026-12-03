@@ -129,6 +129,7 @@ fn read_theme(r: &mut Reader, t: &Table, theme: &mut ThemeConfig) {
         &mut theme.current_line,
         some(color),
     );
+    r.field(t, "theme.selection", &mut theme.selection, some(color));
     r.field(t, "theme.csv_palette", &mut theme.csv_palette, |v| {
         let colors = array_of(v, color)?;
         Palette::new(colors).map(Some).ok_or(Problem::Invalid)
@@ -378,6 +379,7 @@ preset = "solarized"
 background = "#1e1e1e"
 foreground = "#d4d4d4"
 csv_palette = ["#e06c75", "#98c379"]
+selection = "#264f78"
 
 [vim]
 enabled = false
@@ -409,6 +411,7 @@ mode_colors = false
                 foreground: Some(color("#d4d4d4")),
                 csv_palette: Palette::new(vec![color("#e06c75"), color("#98c379")]),
                 current_line: None,
+                selection: Some(color("#264f78")),
             }
         );
         assert_eq!(

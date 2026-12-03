@@ -35,10 +35,11 @@ use gpui_kit::base::input::{
 use gpui_kit::component::{
     ActiveTheme, h_flex,
     input::{Editor, EditorState, InputEvent, TabSize},
+    native_menu::NativeMenu,
     v_flex,
 };
 use gpui_kit::{
-    Action, AnyElement, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent,
     ParentElement, Render, SharedString, Styled, Subscription, Task, TextRun, Window, canvas, div,
     fill, font, relative, rgb, size,
@@ -63,6 +64,7 @@ use zz_core::vim::{
 use crate::csv_highlight;
 use crate::file;
 use crate::rope_text::RopeText;
+use crate::workspace::TogglePalette;
 
 pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
 pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
@@ -985,9 +987,32 @@ fn next_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
         .map_or(offset, |ch| offset + ch.len_utf8())
 }
 
+/// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
+/// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`] が受けて部品へ渡す）
+fn context_menu(
+    read_only: bool,
+) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
+    move |menu, _, _| {
+        menu.menu_with_disabled("取り消す", read_only, Box::new(Undo))
+            .menu_with_disabled("やり直す", read_only, Box::new(Redo))
+            .separator()
+            .menu_with_disabled("カット", read_only, Box::new(Cut))
+            .menu("コピー", Box::new(Copy))
+            .menu_with_disabled("ペースト", read_only, Box::new(Paste))
+            .menu("すべてを選択", Box::new(SelectAll))
+            .separator()
+            .menu("検索", Box::new(ShowFind))
+            .menu_with_disabled("置換", read_only, Box::new(ShowReplace))
+            .menu_with_disabled("AI に頼む", read_only, Box::new(ShowAi))
+            .separator()
+            .menu("コマンドパレット…", Box::new(TogglePalette))
+    }
+}
+
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_end_cursor = self.render_line_end_cursor(window, cx);
+        let read_only = self.document.access() == Access::ReadOnly;
         let position = self.state.read(cx).cursor_position();
         let theme = cx.theme();
         let status_color = match &self.message {
@@ -1035,7 +1060,12 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::toggle_read_only))
             .children(ai_bar)
             .children(find_bar)
-            .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
+            .child(
+                Editor::new(&self.state)
+                    .bordered(false)
+                    .h(relative(1.))
+                    .context_menu(context_menu(read_only)),
+            )
             .children(line_end_cursor)
             .child(
                 h_flex()

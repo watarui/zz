@@ -11,8 +11,9 @@ use crate::document_view::{
     ShowAi, ShowFind, ShowReplace, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap,
 };
 use crate::workspace::{
-    CloseTab, CompareWithClipboard, CompareWithFile, CompareWithSaved, NewTab, NextTab, OpenFile,
-    OpenSettings, PreviousTab, Quit, Save, SaveAs, TogglePalette, TogglePin,
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
+    CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Quit,
+    RevealInFileManager, Save, SaveAs, TogglePalette, TogglePin,
 };
 
 pub fn set(cx: &mut App) {
@@ -67,6 +68,12 @@ pub fn set(cx: &mut App) {
             MenuItem::action("次のタブ", NextTab),
             MenuItem::action("前のタブ", PreviousTab),
             MenuItem::action("ピン留めを切り替え", TogglePin),
+            MenuItem::separator(),
+            MenuItem::action("ほかのタブを閉じる", CloseOtherTabs),
+            MenuItem::action("右のタブを閉じる", CloseTabsToRight),
+            MenuItem::separator(),
+            MenuItem::action("パスをコピー", CopyPath),
+            MenuItem::action("Finder で表示", RevealInFileManager),
         ]),
     ]);
 }
