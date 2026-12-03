@@ -9,7 +9,7 @@
 //! - Escape で閉じる（待っていれば取り消す）
 
 use gpui_kit::component::{
-    ActiveTheme, Sizable as _,
+    ActiveTheme, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
@@ -80,6 +80,23 @@ pub fn create(
         },
     );
     (input, subscription)
+}
+
+/// バーの左端の印（光る杖のアイコン）。入力欄の 1 行目の高さに合わせる
+fn ai_mark(color: gpui_kit::Hsla) -> gpui_kit::Div {
+    div().pt(px(5.)).child(
+        Icon::new(gpui_kit::assets::IconName::WandSparkles)
+            .small()
+            .text_color(color),
+    )
+}
+
+/// アイコンのボタン 1 つ分の、見えない場所取り（上の行のボタンと列をそろえる）
+fn icon_space(id: &'static str, icon: gpui_kit::assets::IconName) -> AnyElement {
+    div()
+        .invisible()
+        .child(Button::new(id).ghost().xsmall().icon(icon))
+        .into_any_element()
 }
 
 impl DocumentView {
@@ -210,10 +227,11 @@ impl DocumentView {
             return None;
         }
         let running = matches!(self.ai.stage(), Stage::Running { .. });
+        let muted = cx.theme().muted_foreground;
         let input_row = h_flex()
             .gap_2()
             .items_start()
-            .child(div().pt_1().text_sm().child("AI"))
+            .child(ai_mark(muted))
             .child(div().flex_1().child(Textarea::new(&self.ai_input).small()))
             .child(
                 Button::new("ai-run")
@@ -226,6 +244,18 @@ impl DocumentView {
                         } else {
                             this.submit_ai(window, cx);
                         }
+                    })),
+            )
+            // 指示をコピー（答えのコピーと同じ列に置く）
+            .child(
+                Button::new("ai-copy-instruction")
+                    .ghost()
+                    .xsmall()
+                    .icon(gpui_kit::assets::IconName::Copy)
+                    .tooltip("指示をコピー")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let text = this.ai_input.read(cx).value().to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
                     })),
             )
             .child(
@@ -244,7 +274,7 @@ impl DocumentView {
                 .gap_2()
                 .items_start()
                 // 入力欄の行と同じ幅の見えない部品を両側に置いて、端をそろえる
-                .child(div().pt_1().text_sm().invisible().child("AI"))
+                .child(div().invisible().child(ai_mark(muted)))
                 .child(div().flex_1().min_w_0().child(content))
                 .child(
                     div().invisible().child(
@@ -254,17 +284,11 @@ impl DocumentView {
                             .label(run_label),
                     ),
                 )
-                .child(trailing.unwrap_or_else(|| {
-                    div()
-                        .invisible()
-                        .child(
-                            Button::new("ai-hide-space")
-                                .ghost()
-                                .xsmall()
-                                .icon(gpui_kit::assets::IconName::X),
-                        )
-                        .into_any_element()
-                }))
+                // コピーのアイコンは、答えの 1 行目の高さ（枠の内側の余白の分だけ下）に置く
+                .child(div().pt(px(5.)).child(trailing.unwrap_or_else(|| {
+                    icon_space("ai-copy-space", gpui_kit::assets::IconName::Copy)
+                })))
+                .child(icon_space("ai-hide-space", gpui_kit::assets::IconName::X))
         });
         let theme = cx.theme();
         Some(

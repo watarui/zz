@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -16,16 +17,17 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     command::{Command, CommandItem, CommandState},
     h_flex,
+    kbd::Kbd,
     native_menu::NativeMenu,
     tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    PathPromptOptions, Pixels, Point, PromptLevel, Render, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, div, px,
+    Action, AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, PathPromptOptions, Pixels, Point, PromptLevel, Render,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
 };
 use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
@@ -1207,23 +1209,36 @@ impl Workspace {
         let muted = theme.muted_foreground;
         let items = palette.entries.iter().map(|entry| {
             let (label, english) = (entry.label.clone(), entry.english.clone());
+            // キーの割り当てを右端に出す（Action を送る項目だけ）
+            let action: Option<Rc<dyn Action>> = match &entry.run {
+                palette::Run::Action(action) => Some(Rc::from(action.boxed_clone())),
+                _ => None,
+            };
             CommandItem::new()
                 .label(entry.label.clone())
                 .keywords(entry.search_terms())
-                // 日本語の名前の右に、英語の名前を薄く添える
-                .child(move |_, _| {
+                // 日本語の名前の下に英語の名前を薄く添え、右端にキーの割り当てを出す
+                .child(move |window, _| {
+                    let keys = action
+                        .as_ref()
+                        .and_then(|action| Kbd::binding_for_action(action.as_ref(), None, window));
                     h_flex()
                         .w_full()
                         .gap_4()
                         .justify_between()
-                        .child(div().truncate().child(label.clone()))
                         .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(english.clone()),
+                            v_flex()
+                                .min_w_0()
+                                .child(div().truncate().child(label.clone()))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(english.clone()),
+                                ),
                         )
+                        .children(keys.map(|keys| div().flex_shrink_0().child(keys)))
                 })
         });
         let confirm = cx.entity().downgrade();

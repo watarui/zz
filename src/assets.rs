@@ -11,7 +11,17 @@ use gpui_kit::{AssetSource, SharedString};
 icon_assets!(
     ExtraIcons,
     [
-        X, Pin, PinOff, Sparkles, Lock, LockOpen, Rows2, Columns2, ListFilter, TextWrap
+        X,
+        Pin,
+        PinOff,
+        Sparkles,
+        Lock,
+        LockOpen,
+        Rows2,
+        Columns2,
+        ListFilter,
+        TextWrap,
+        WandSparkles
     ]
 );
 
@@ -52,6 +62,7 @@ mod tests {
             IconName::Columns2,
             IconName::ListFilter,
             IconName::TextWrap,
+            IconName::WandSparkles,
             IconName::ArrowRight,
             IconName::ArrowLeft,
             IconName::Search,
