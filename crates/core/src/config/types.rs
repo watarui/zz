@@ -1,0 +1,205 @@
+//! 設定で使う検証済みの型（smart constructor で作り、フィールドは公開しない）
+
+use std::fmt;
+
+/// sRGB の色。`#rrggbb` を [`Color::parse`] で読んで作る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Color {
+    red: u8,
+    green: u8,
+    blue: u8,
+}
+
+impl Color {
+    #[must_use]
+    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
+    /// `#rrggbb`（大文字・小文字どちらも可）を読む。それ以外は `None`。
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let hex = text.strip_prefix('#')?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+        Some(Self::rgb(channel(0)?, channel(2)?, channel(4)?))
+    }
+
+    #[must_use]
+    pub const fn red(self) -> u8 {
+        self.red
+    }
+
+    #[must_use]
+    pub const fn green(self) -> u8 {
+        self.green
+    }
+
+    #[must_use]
+    pub const fn blue(self) -> u8 {
+        self.blue
+    }
+
+    /// `0xrrggbb` の整数（GPUI の `rgb()` にそのまま渡せる）
+    #[must_use]
+    pub const fn to_u32(self) -> u32 {
+        (self.red as u32) << 16 | (self.green as u32) << 8 | self.blue as u32
+    }
+}
+
+/// `#rrggbb`（小文字）で書く。[`Color::parse`] で読み戻せる。
+impl fmt::Display for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.red, self.green, self.blue)
+    }
+}
+
+/// 1 色以上の色の並び（CSV / TSV の列の色）。
+///
+/// 空にできないので、[`Palette::color_for`] はどの列番号にも色を返す total function になる。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette(Vec<Color>);
+
+impl Palette {
+    /// 空なら `None`
+    #[must_use]
+    pub fn new(colors: Vec<Color>) -> Option<Self> {
+        (!colors.is_empty()).then_some(Self(colors))
+    }
+
+    /// 列番号（0 始まり）の色。色の数を超えたら先頭から繰り返す。
+    #[must_use]
+    pub fn color_for(&self, column: usize) -> Color {
+        self.0[column % self.0.len()]
+    }
+
+    #[must_use]
+    pub fn colors(&self) -> &[Color] {
+        &self.0
+    }
+}
+
+/// 挿入モードからノーマルモードへ抜ける 2 文字（`jk` など）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EscapeSequence {
+    first: char,
+    second: char,
+}
+
+impl EscapeSequence {
+    #[must_use]
+    pub const fn new(first: char, second: char) -> Self {
+        Self { first, second }
+    }
+
+    /// ちょうど 2 文字なら作る
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next(), chars.next()) {
+            (Some(first), Some(second), None) => Some(Self::new(first, second)),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn first(self) -> char {
+        self.first
+    }
+
+    #[must_use]
+    pub const fn second(self) -> char {
+        self.second
+    }
+}
+
+/// 空白だけではない文字列（フォント名・プリセット名・コマンドなど）
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NonBlank(String);
+
+impl NonBlank {
+    /// 空か空白だけなら `None`
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        (!text.trim().is_empty()).then(|| Self(text.to_string()))
+    }
+
+    /// 既定値などの定数から作る。空白だけの定数は渡さない（渡したら `"?"` になる）。
+    #[must_use]
+    pub fn from_static(text: &'static str) -> Self {
+        Self::parse(text).unwrap_or_else(|| Self("?".to_string()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for NonBlank {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn 色文字列() {
+        assert_eq!(Color::parse("#00ffAA"), Some(Color::rgb(0, 0xff, 0xaa)));
+        assert_eq!(Color::parse("00ffaa"), None);
+        assert_eq!(Color::parse("#fff"), None);
+        assert_eq!(Color::parse("#+12345"), None);
+        assert_eq!(Color::parse("#ff0080"), Some(Color::rgb(255, 0, 128)));
+        assert_eq!(Color::rgb(0x12, 0x34, 0x56).to_u32(), 0x0012_3456);
+    }
+
+    #[test]
+    fn パレットは空にできず列番号で繰り返す() {
+        assert_eq!(Palette::new(Vec::new()), None);
+        let red = Color::rgb(255, 0, 0);
+        let blue = Color::rgb(0, 0, 255);
+        let palette = Palette::new(vec![red, blue]).unwrap();
+        assert_eq!(
+            [0, 1, 2, 3].map(|column| palette.color_for(column)),
+            [red, blue, red, blue]
+        );
+    }
+
+    #[test]
+    fn 脱出シーケンスは2文字() {
+        assert_eq!(
+            EscapeSequence::parse("jk"),
+            Some(EscapeSequence::new('j', 'k'))
+        );
+        assert_eq!(
+            EscapeSequence::parse("っj"),
+            Some(EscapeSequence::new('っ', 'j'))
+        );
+        assert_eq!(EscapeSequence::parse("j"), None);
+        assert_eq!(EscapeSequence::parse("jkl"), None);
+    }
+
+    #[test]
+    fn 空白だけの文字列は作れない() {
+        assert_eq!(NonBlank::parse(" \t"), None);
+        assert_eq!(
+            NonBlank::parse(" a ").map(|s| s.to_string()),
+            Some(" a ".to_string())
+        );
+    }
+
+    proptest! {
+        /// 書き出した色は読み戻すと同じ色になる
+        #[test]
+        fn 色は書いて読むと元に戻る(red: u8, green: u8, blue: u8) {
+            let color = Color::rgb(red, green, blue);
+            prop_assert_eq!(Color::parse(&color.to_string()), Some(color));
+        }
+    }
+}

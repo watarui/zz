@@ -1,0 +1,336 @@
+//! Core がテキストを読むための trait と、その実装
+//!
+//! テキスト本体は画面側のエディタ部品（GPUI の Rope）が持つ。Core は [`TextSource`] 越しに行単位で読み、
+//! キーのたびにテキスト全体を写さない。オフセットはすべて UTF-8 のバイトオフセット、行番号は 0 始まり。
+//!
+//! - [`Buffer`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
+//! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
+//!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+/// 行単位で読めるテキスト。
+///
+/// 行は `\n` で区切り、行の中身に `\n` は含めない。空のテキストも 1 行（空行）とみなすので、行数は 1 以上。
+/// 範囲外の行番号・オフセットは最後の行・末尾に丸める（total function）。
+pub trait TextSource {
+    /// バイト数
+    fn len(&self) -> usize;
+
+    /// 行数（1 以上）
+    fn line_count(&self) -> usize;
+
+    /// 行の先頭のオフセット
+    fn line_start(&self, line: usize) -> usize;
+
+    /// オフセットを含む行。行末の `\n` はその行に含める（末尾のオフセットは最後の行）。
+    fn line_of(&self, offset: usize) -> usize;
+
+    /// 行の中身（`\n` を含まない）
+    fn line(&self, line: usize) -> Cow<'_, str>;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 範囲の文字列。範囲は文字の境界にあること（そうでなければ境界まで縮める）。
+    fn slice(&self, range: Range<usize>) -> String {
+        let end = range.end.min(self.len());
+        let start = range.start.min(end);
+        let (first, last) = (self.line_of(start), self.line_of(end));
+        let mut result = String::with_capacity(end - start);
+        for line in first..=last {
+            let line_start = self.line_start(line);
+            let content = self.line(line);
+            let from = start.saturating_sub(line_start).min(content.len());
+            let to = end.saturating_sub(line_start).min(content.len());
+            result.push_str(content.get(from..to).unwrap_or_default());
+            // 行末の改行が範囲に入っていれば足す
+            let newline = line_start + content.len();
+            if line < last && (start..end).contains(&newline) {
+                result.push('\n');
+            }
+        }
+        result
+    }
+}
+
+/// `String` と行頭の位置を持つテキスト
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Buffer {
+    text: String,
+    /// 各行の先頭のオフセット（先頭は 0）
+    starts: Vec<usize>,
+}
+
+impl Buffer {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let starts = line_starts(&text);
+        Self { text, starts }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// 範囲を置き換える。範囲は末尾と文字の境界に丸める。
+    pub fn replace(&mut self, range: Range<usize>, replacement: &str) {
+        let end = floor_boundary(&self.text, range.end);
+        let start = floor_boundary(&self.text, range.start.min(end));
+        self.text.replace_range(start..end, replacement);
+        self.starts = line_starts(&self.text);
+    }
+}
+
+impl From<&str> for Buffer {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect()
+}
+
+fn floor_boundary(text: &str, offset: usize) -> usize {
+    (0..=offset.min(text.len()))
+        .rev()
+        .find(|&at| text.is_char_boundary(at))
+        .unwrap_or(0)
+}
+
+impl TextSource for Buffer {
+    fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    fn line_count(&self) -> usize {
+        self.starts.len()
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        self.starts
+            .get(line)
+            .or(self.starts.last())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        self.starts
+            .partition_point(|&start| start <= offset)
+            .saturating_sub(1)
+    }
+
+    fn line(&self, line: usize) -> Cow<'_, str> {
+        let start = self.line_start(line);
+        let rest = self.text.get(start..).unwrap_or_default();
+        Cow::Borrowed(rest.split('\n').next().unwrap_or_default())
+    }
+
+    fn slice(&self, range: Range<usize>) -> String {
+        let end = floor_boundary(&self.text, range.end);
+        let start = floor_boundary(&self.text, range.start.min(end));
+        self.text[start..end].to_string()
+    }
+}
+
+/// 別のテキストに編集を 1 つ当てた後のテキスト。
+///
+/// 写しを作らず、編集で変わった行（編集の範囲を含む行）だけを新しく持つ。それより前の行はそのまま、
+/// 後ろの行は行番号とオフセットをずらして元のテキストから読む。重ねて当てることもできる（`Patched<Patched<T>>`）。
+#[derive(Debug)]
+pub struct Patched<'a, T: TextSource + ?Sized> {
+    base: &'a T,
+    /// 変わった最初の行（元のテキストでも当てた後でも同じ行番号）
+    first_line: usize,
+    /// 元のテキストで変わった行の数
+    removed_lines: usize,
+    /// 当てた後の、変わった行
+    lines: Vec<String>,
+    /// 変わった最初の行の先頭のオフセット（元のテキストでも当てた後でも同じ）
+    start: usize,
+    /// 当てた後のバイト数
+    len: usize,
+    /// 変わった行より後ろのオフセットのずれ
+    shift: isize,
+}
+
+impl<'a, T: TextSource + ?Sized> Patched<'a, T> {
+    /// `range` を `replacement` に置き換えた後のテキスト
+    pub fn new(base: &'a T, range: Range<usize>, replacement: &str) -> Self {
+        let end = range.end.min(base.len());
+        let start = range.start.min(end);
+        let (first_line, last_line) = (base.line_of(start), base.line_of(end));
+        let line_start = base.line_start(first_line);
+        let last_start = base.line_start(last_line);
+        let first = base.line(first_line);
+        let last = base.line(last_line);
+        let head = first.get(..start - line_start).unwrap_or(&first);
+        let tail = last.get(end - last_start..).unwrap_or_default();
+        let joined = [head, replacement, tail].concat();
+        let lines: Vec<String> = joined.split('\n').map(str::to_string).collect();
+        let len = base.len() - (end - start) + replacement.len();
+        Self {
+            base,
+            first_line,
+            removed_lines: last_line - first_line + 1,
+            lines,
+            start: line_start,
+            len,
+            shift: signed(len) - signed(base.len()),
+        }
+    }
+
+    /// 変わった行の後ろの行が、元のテキストで何行目か
+    fn base_line(&self, line: usize) -> usize {
+        line + self.removed_lines - self.lines.len()
+    }
+
+    /// 変わった行の最後の文字の後ろ（当てた後のオフセット）
+    fn changed_end(&self) -> usize {
+        self.start + self.lines.iter().map(String::len).sum::<usize>() + self.lines.len() - 1
+    }
+}
+
+fn signed(value: usize) -> isize {
+    isize::try_from(value).unwrap_or(isize::MAX)
+}
+
+fn shifted(offset: usize, shift: isize) -> usize {
+    offset.saturating_add_signed(shift)
+}
+
+impl<T: TextSource + ?Sized> TextSource for Patched<'_, T> {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn line_count(&self) -> usize {
+        self.base.line_count() + self.lines.len() - self.removed_lines
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        let line = line.min(self.line_count() - 1);
+        if line <= self.first_line {
+            return self.base.line_start(line);
+        }
+        let index = line - self.first_line;
+        if index < self.lines.len() {
+            return self.start
+                + self.lines[..index]
+                    .iter()
+                    .map(|l| l.len() + 1)
+                    .sum::<usize>();
+        }
+        shifted(self.base.line_start(self.base_line(line)), self.shift)
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        if offset < self.start {
+            return self.base.line_of(offset);
+        }
+        if offset > self.changed_end() {
+            let base = self.base.line_of(shifted(offset, -self.shift));
+            return base + self.lines.len() - self.removed_lines;
+        }
+        let mut line_start = self.start;
+        for (index, line) in self.lines.iter().enumerate() {
+            if offset <= line_start + line.len() {
+                return self.first_line + index;
+            }
+            line_start += line.len() + 1;
+        }
+        self.first_line + self.lines.len() - 1
+    }
+
+    fn line(&self, line: usize) -> Cow<'_, str> {
+        let line = line.min(self.line_count() - 1);
+        if line < self.first_line {
+            return self.base.line(line);
+        }
+        match self.lines.get(line - self.first_line) {
+            Some(content) => Cow::Borrowed(content),
+            None => self.base.line(self.base_line(line)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// テストで比べるために、行の並びから全体を組み立てる
+    fn whole(text: &impl TextSource) -> String {
+        (0..text.line_count())
+            .map(|line| text.line(line).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn バッファの行() {
+        let buffer = Buffer::new("ab\n\ncd\n");
+        assert_eq!(buffer.line_count(), 4);
+        assert_eq!(buffer.line(0), "ab");
+        assert_eq!(buffer.line(1), "");
+        assert_eq!(buffer.line(3), "");
+        assert_eq!(buffer.line_start(2), 4);
+        assert_eq!(buffer.line_of(2), 0, "改行はその行に含める");
+        assert_eq!(buffer.line_of(3), 1);
+        assert_eq!(buffer.line_of(7), 3);
+        assert_eq!(buffer.slice(1..5), "b\n\nc");
+        assert_eq!(Buffer::new("").line_count(), 1);
+    }
+
+    #[test]
+    fn 編集を当てた後の行() {
+        let buffer = Buffer::new("one\ntwo\nthree\nfour");
+        let patched = Patched::new(&buffer, 5..9, "X\nY");
+        assert_eq!(whole(&patched), "one\ntX\nYhree\nfour");
+        assert_eq!(patched.line_count(), 4);
+        assert_eq!(patched.line_start(3), 13);
+        assert_eq!(patched.line_of(14), 3);
+        assert_eq!(patched.line_of(6), 1);
+        assert_eq!(patched.slice(0..patched.len()), "one\ntX\nYhree\nfour");
+    }
+
+    fn arbitrary_text() -> impl Strategy<Value = String> {
+        "[ab\nあ]{0,12}"
+    }
+
+    proptest! {
+        /// Patched は、同じ編集を当てた Buffer と同じ行・位置を返す
+        #[test]
+        fn 編集を当てた後はバッファと同じ(
+            text in arbitrary_text(),
+            replacement in arbitrary_text(),
+            a in 0usize..40,
+            b in 0usize..40,
+        ) {
+            let base = Buffer::new(text.clone());
+            let boundaries: Vec<usize> = (0..=text.len()).filter(|&at| text.is_char_boundary(at)).collect();
+            let start = boundaries[a % boundaries.len()];
+            let end = boundaries[b % boundaries.len()].max(start);
+            let patched = Patched::new(&base, start..end, &replacement);
+            let mut expected = base.clone();
+            expected.replace(start..end, &replacement);
+            prop_assert_eq!(whole(&patched), expected.as_str());
+            prop_assert_eq!(patched.len(), expected.len());
+            prop_assert_eq!(patched.line_count(), expected.line_count());
+            for line in 0..expected.line_count() {
+                prop_assert_eq!(patched.line_start(line), expected.line_start(line));
+            }
+            for offset in 0..=expected.len() {
+                prop_assert_eq!(patched.line_of(offset), expected.line_of(offset));
+            }
+        }
+    }
+}

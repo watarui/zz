@@ -1,0 +1,667 @@
+//! 文字（書記素クラスタ）単位でオフセットを動かす補助と、モーション・テキストオブジェクトの計算。
+//!
+//! テキストは [`TextSource`] から行単位で読み、直前に読んだ 1 行を覚えておく（同じ行の中を動くことが多いので）。
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::text::{Patched, TextSource};
+
+/// [`VimText::offset`] に渡す列。`$` のあとは行末を保つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    /// 行頭から数えた文字数（0 始まり）
+    At(usize),
+    /// 行末
+    End,
+}
+
+pub struct VimText<'a, T: TextSource + ?Sized> {
+    source: &'a T,
+    /// 直前に読んだ行（行番号と中身）
+    cache: RefCell<Option<(usize, String)>>,
+}
+
+/// 単語の移動で使う文字の種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharClass {
+    Blank,
+    Newline,
+    Word,
+    Punctuation,
+    Hiragana,
+    Katakana,
+    Kanji,
+    /// 全角の記号（`、` `。` `（` など）
+    Wide,
+}
+
+impl CharClass {
+    fn of(ch: Option<char>) -> Self {
+        let Some(ch) = ch else {
+            return Self::Newline;
+        };
+        match ch {
+            '\n' => Self::Newline,
+            ' ' | '\t' | '\u{3000}' => Self::Blank,
+            '\u{3040}'..='\u{309F}' => Self::Hiragana,
+            '\u{30A0}'..='\u{30FF}' | '\u{FF66}'..='\u{FF9F}' => Self::Katakana,
+            '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' | '\u{F900}'..='\u{FAFF}' => {
+                Self::Kanji
+            }
+            '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FF65}' => Self::Wide,
+            _ if ch == '_' || ch.is_alphanumeric() => Self::Word,
+            _ if ch.is_whitespace() => Self::Blank,
+            _ => Self::Punctuation,
+        }
+    }
+
+    const fn is_space(self) -> bool {
+        matches!(self, Self::Blank | Self::Newline)
+    }
+}
+
+impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
+    pub fn new(source: &'a T) -> Self {
+        Self {
+            source,
+            cache: RefCell::new(None),
+        }
+    }
+
+    /// 編集を当てた後のテキスト（写しは作らない）
+    pub fn patched(&self, range: Range<usize>, replacement: &str) -> Patched<'a, T> {
+        Patched::new(self.source, range, replacement)
+    }
+
+    pub fn len(&self) -> usize {
+        self.source.len()
+    }
+
+    fn with_line<R>(&self, line: usize, f: impl FnOnce(&str) -> R) -> R {
+        let mut cache = self.cache.borrow_mut();
+        match &*cache {
+            Some((cached, content)) if *cached == line => f(content),
+            _ => {
+                let content = self.source.line(line).into_owned();
+                let result = f(&content);
+                *cache = Some((line, content));
+                result
+            }
+        }
+    }
+
+    // MARK: 行
+
+    pub fn line(&self, offset: usize) -> usize {
+        self.source.line_of(offset)
+    }
+
+    pub fn last_line(&self) -> usize {
+        self.source.line_count() - 1
+    }
+
+    /// 行の範囲（改行は含まない）
+    pub fn line_range(&self, line: usize) -> Range<usize> {
+        let start = self.source.line_start(line);
+        start..start + self.with_line(line, str::len)
+    }
+
+    /// 改行まで含めた行の範囲。最終行に改行がなければ改行なし。
+    pub fn line_range_with_newline(&self, line: usize) -> Range<usize> {
+        let range = self.line_range(line);
+        let end = if range.end < self.len() {
+            range.end + 1
+        } else {
+            range.end
+        };
+        range.start..end
+    }
+
+    pub fn line_text(&self, line: usize) -> String {
+        self.with_line(line, str::to_string)
+    }
+
+    // MARK: 文字
+
+    /// 次の文字の先頭。末尾ならそのまま。
+    pub fn next(&self, offset: usize) -> usize {
+        if offset >= self.len() {
+            return self.len();
+        }
+        let line = self.line(offset);
+        let start = self.source.line_start(line);
+        self.with_line(line, |content| {
+            content
+                .get(offset - start..)
+                .and_then(|rest| rest.graphemes(true).next())
+                .map_or(offset + 1, |grapheme| offset + grapheme.len())
+        })
+    }
+
+    /// 前の文字の先頭。先頭ならそのまま。
+    pub fn previous(&self, offset: usize) -> usize {
+        if offset == 0 {
+            return 0;
+        }
+        let offset = offset.min(self.len());
+        let line = self.line(offset);
+        let start = self.source.line_start(line);
+        if offset == start {
+            return offset - 1;
+        }
+        self.with_line(line, |content| {
+            content
+                .get(..offset - start)
+                .and_then(|before| before.graphemes(true).next_back())
+                .map_or(offset - 1, |grapheme| offset - grapheme.len())
+        })
+    }
+
+    /// 文字の最初のコードポイント。行末なら `'\n'`、テキストの末尾なら `None`。
+    pub fn char_at(&self, offset: usize) -> Option<char> {
+        if offset >= self.len() {
+            return None;
+        }
+        let line = self.line(offset);
+        let start = self.source.line_start(line);
+        self.with_line(line, |content| {
+            let at = offset - start;
+            if at >= content.len() {
+                Some('\n')
+            } else {
+                // 文字の途中なら None
+                content.get(at..).and_then(|rest| rest.chars().next())
+            }
+        })
+    }
+
+    pub fn substring(&self, range: Range<usize>) -> String {
+        self.source.slice(range)
+    }
+
+    pub fn class(&self, offset: usize) -> CharClass {
+        CharClass::of(self.char_at(offset))
+    }
+
+    /// 単語移動に使う文字の種類。`big`（WORD）なら空白以外はすべて同じ種類。
+    pub fn word_class(&self, offset: usize, big: bool) -> CharClass {
+        match self.class(offset) {
+            class if big && !class.is_space() => CharClass::Word,
+            class => class,
+        }
+    }
+
+    /// 行の最後の文字の先頭。空行なら行頭。
+    pub fn last_char_start(&self, line: usize) -> usize {
+        let range = self.line_range(line);
+        if range.is_empty() {
+            range.start
+        } else {
+            self.previous(range.end)
+        }
+    }
+
+    /// 行頭の空白の後ろ。空白だけの行なら最後の文字。
+    pub fn first_non_blank(&self, line: usize) -> usize {
+        let range = self.line_range(line);
+        let end = self.indent_end(line);
+        if end < range.end {
+            end
+        } else {
+            self.last_char_start(line)
+        }
+    }
+
+    fn indent_end(&self, line: usize) -> usize {
+        let range = self.line_range(line);
+        let indent = self.with_line(line, |content| {
+            content.len() - content.trim_start_matches([' ', '\t']).len()
+        });
+        range.start + indent
+    }
+
+    /// 行頭の空白（インデント）
+    pub fn indentation(&self, line: usize) -> String {
+        let start = self.line_range(line).start;
+        self.substring(start..self.indent_end(line))
+    }
+
+    /// Normal モードでカーソルを置ける位置に丸める（改行の上には置かない）
+    pub fn clamp_normal(&self, offset: usize) -> usize {
+        let line = self.line(offset);
+        let range = self.line_range(line);
+        if range.is_empty() {
+            range.start
+        } else {
+            offset.clamp(range.start, self.last_char_start(line))
+        }
+    }
+
+    /// 行頭から数えた文字数（0 始まり）
+    pub fn column(&self, offset: usize) -> usize {
+        let line = self.line(offset);
+        let start = self.source.line_start(line);
+        self.with_line(line, |content| {
+            content
+                .get(..offset.saturating_sub(start).min(content.len()))
+                .map_or(0, |before| before.graphemes(true).count())
+        })
+    }
+
+    /// 行の `column` 文字目の先頭。行が短ければ行末。
+    pub fn offset(&self, line: usize, column: Column) -> usize {
+        let range = self.line_range(line);
+        match column {
+            Column::End => range.end,
+            Column::At(column) => self.with_line(line, |content| {
+                content
+                    .grapheme_indices(true)
+                    .nth(column)
+                    .map_or(range.end, |(at, _)| range.start + at)
+            }),
+        }
+    }
+
+    // MARK: 単語
+
+    /// `w`: 次の単語の先頭。空行も単語として止まる。
+    pub fn word_forward(&self, offset: usize, big: bool) -> usize {
+        let len = self.len();
+        let mut position = offset;
+        let start = self.word_class(position, big);
+        if !start.is_space() {
+            while position < len && self.word_class(position, big) == start {
+                position = self.next(position);
+            }
+        }
+        while position < len {
+            match self.word_class(position, big) {
+                CharClass::Newline => {
+                    position = self.next(position);
+                    if self.word_class(position, big) == CharClass::Newline && position < len {
+                        return position;
+                    }
+                }
+                CharClass::Blank => position = self.next(position),
+                _ => return position,
+            }
+        }
+        len
+    }
+
+    /// `e`: 単語の末尾（少なくとも 1 文字進む）
+    pub fn word_end(&self, offset: usize, big: bool) -> usize {
+        let len = self.len();
+        let mut position = self.next(offset);
+        while position < len && self.word_class(position, big).is_space() {
+            position = self.next(position);
+        }
+        if position >= len {
+            return self.previous(len);
+        }
+        let current = self.word_class(position, big);
+        while self.next(position) < len && self.word_class(self.next(position), big) == current {
+            position = self.next(position);
+        }
+        position
+    }
+
+    /// `b`: 前の単語の先頭
+    pub fn word_backward(&self, offset: usize, big: bool) -> usize {
+        let mut position = self.previous(offset);
+        while position > 0 && self.word_class(position, big).is_space() {
+            // 空行は単語として止まる
+            if self.word_class(position, big) == CharClass::Newline
+                && self.word_class(self.previous(position), big) == CharClass::Newline
+            {
+                return position;
+            }
+            position = self.previous(position);
+        }
+        let current = self.word_class(position, big);
+        while position > 0 && self.word_class(self.previous(position), big) == current {
+            position = self.previous(position);
+        }
+        position
+    }
+
+    /// `ge`: 前の単語の末尾。空行も単語として止まる。
+    pub fn word_end_backward(&self, offset: usize, big: bool) -> usize {
+        let mut position = offset;
+        let start = self.word_class(position, big);
+        if start.is_space() {
+            position = self.previous(position);
+        } else {
+            // いまの単語の中なら、その単語の先頭の手前まで戻る
+            while position > 0 && self.word_class(position, big) == start {
+                position = self.previous(position);
+            }
+            if self.word_class(position, big) == start {
+                return position;
+            }
+        }
+        while position > 0 && self.word_class(position, big).is_space() {
+            if self.word_class(position, big) == CharClass::Newline
+                && self.word_class(self.previous(position), big) == CharClass::Newline
+            {
+                return position;
+            }
+            position = self.previous(position);
+        }
+        position
+    }
+
+    /// 単語の最後の文字か
+    pub fn is_word_end(&self, offset: usize, big: bool) -> bool {
+        let next = self.next(offset);
+        next >= self.len() || self.word_class(next, big) != self.word_class(offset, big)
+    }
+
+    // MARK: 文字・括弧・段落の移動
+
+    /// `f` `F` `t` `T`: 同じ行の中で `target` を探す。`skip_adjacent` ならすぐ隣の文字は対象にしない。
+    pub fn find_char(
+        &self,
+        target: char,
+        offset: usize,
+        forward: bool,
+        skip_adjacent: bool,
+    ) -> Option<usize> {
+        let line = self.line_range(self.line(offset));
+        let mut position = offset;
+        let mut steps = 0;
+        loop {
+            if forward {
+                position = self.next(position);
+                if position >= line.end {
+                    return None;
+                }
+            } else {
+                if position <= line.start {
+                    return None;
+                }
+                position = self.previous(position);
+            }
+            steps += 1;
+            if self.char_at(position) == Some(target) && !(skip_adjacent && steps == 1) {
+                return Some(position);
+            }
+        }
+    }
+
+    /// `%`: カーソル位置以降で行内の最初の括弧から、対応する括弧の位置
+    pub fn matching_bracket(&self, offset: usize) -> Option<usize> {
+        let partner = |ch: char| match ch {
+            '(' => Some((')', true)),
+            '[' => Some((']', true)),
+            '{' => Some(('}', true)),
+            ')' => Some(('(', false)),
+            ']' => Some(('[', false)),
+            '}' => Some(('{', false)),
+            _ => None,
+        };
+        let line_end = self.line_range(self.line(offset)).end;
+        let mut start = offset;
+        while start < line_end && self.char_at(start).and_then(partner).is_none() {
+            start = self.next(start);
+        }
+        if start >= line_end {
+            return None;
+        }
+        let bracket = self.char_at(start)?;
+        let (close, forward) = partner(bracket)?;
+        let mut depth = 0usize;
+        let mut position = start;
+        loop {
+            if forward {
+                position = self.next(position);
+                if position >= self.len() {
+                    return None;
+                }
+            } else {
+                if position == 0 {
+                    return None;
+                }
+                position = self.previous(position);
+            }
+            let ch = self.char_at(position);
+            if ch == Some(bracket) {
+                depth += 1;
+            }
+            if ch == Some(close) {
+                if depth == 0 {
+                    return Some(position);
+                }
+                depth -= 1;
+            }
+        }
+    }
+
+    /// `}` `{`: 次（前）の段落の区切り（空行）。なければ最終行（先頭行）。
+    pub fn paragraph_boundary(&self, line: usize, forward: bool) -> usize {
+        let limit = if forward { self.last_line() } else { 0 };
+        let step = |line: usize| if forward { line + 1 } else { line - 1 };
+        let mut current = line;
+        // いま空行にいるなら、まず空行を抜ける
+        while current != limit && self.line_range(current).is_empty() {
+            current = step(current);
+        }
+        while current != limit && !self.line_range(current).is_empty() {
+            current = step(current);
+        }
+        current
+    }
+
+    // MARK: テキストオブジェクト
+
+    /// `iw` `aw` `iW` `aW`。行をまたがない。
+    pub fn word_object(&self, offset: usize, around: bool, big: bool) -> Option<Range<usize>> {
+        let line = self.line_range(self.line(offset));
+        if line.is_empty() {
+            return None;
+        }
+        let cursor = offset.min(self.previous(line.end));
+        let target = self.word_class(cursor, big);
+        let mut lower = cursor;
+        while lower > line.start && self.word_class(self.previous(lower), big) == target {
+            lower = self.previous(lower);
+        }
+        let mut upper = self.next(cursor);
+        while upper < line.end && self.word_class(upper, big) == target {
+            upper = self.next(upper);
+        }
+        if !around {
+            return Some(lower..upper);
+        }
+        if target == CharClass::Blank {
+            // 空白の上の aw は、空白とその後ろの単語
+            if upper < line.end {
+                let after = self.word_class(upper, big);
+                while upper < line.end && self.word_class(upper, big) == after {
+                    upper = self.next(upper);
+                }
+            }
+            return Some(lower..upper);
+        }
+        // 後ろの空白を含める。なければ前の空白を含める。
+        let mut trailing = upper;
+        while trailing < line.end && self.word_class(trailing, big) == CharClass::Blank {
+            trailing = self.next(trailing);
+        }
+        if trailing > upper {
+            return Some(lower..trailing);
+        }
+        let mut leading = lower;
+        while leading > line.start
+            && self.word_class(self.previous(leading), big) == CharClass::Blank
+        {
+            leading = self.previous(leading);
+        }
+        Some(leading..upper)
+    }
+
+    /// `i"` `a"` など。同じ行の中で、カーソルを囲む（なければカーソルより後ろの）引用符の組を探す。
+    pub fn quote_object(&self, offset: usize, quote: char, around: bool) -> Option<Range<usize>> {
+        let line = self.line_range(self.line(offset));
+        let mut quotes = Vec::new();
+        let mut position = line.start;
+        let mut escaped = false;
+        while position < line.end {
+            let ch = self.char_at(position);
+            if escaped {
+                escaped = false;
+            } else if ch == Some('\\') {
+                escaped = true;
+            } else if ch == Some(quote) {
+                quotes.push(position);
+            }
+            position = self.next(position);
+        }
+        // 組は前から順に作る。カーソルを囲む組か、カーソルより後ろの最初の組（どちらも閉じ側がカーソル以降）
+        let &[open, close] = quotes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find(|[_, close]| offset <= *close)?;
+        if !around {
+            return Some(self.next(open)..close);
+        }
+        let mut upper = self.next(close);
+        while upper < line.end && self.class(upper) == CharClass::Blank {
+            upper = self.next(upper);
+        }
+        Some(open..upper)
+    }
+
+    /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。
+    pub fn tag_object(&self, offset: usize, around: bool) -> Option<Range<usize>> {
+        let text = self.substring(0..self.len());
+        let mut open_tags: Vec<(String, Range<usize>)> = Vec::new();
+        let mut best: Option<(Range<usize>, Range<usize>)> = None;
+        for captures in TAG.captures_iter(&text) {
+            let (Some(whole), Some(name)) = (captures.get(0), captures.get(2)) else {
+                continue;
+            };
+            let name = name.as_str().to_lowercase();
+            let is_closing = captures.get(1).is_some_and(|m| !m.is_empty());
+            let is_self_closing = captures.get(3).is_some_and(|m| !m.is_empty());
+            if is_self_closing || (!is_closing && VOID_ELEMENTS.contains(&name.as_str())) {
+                continue;
+            }
+            if !is_closing {
+                open_tags.push((name, whole.range()));
+                continue;
+            }
+            // 対応する開きタグまで戻る（閉じ忘れのタグは捨てる）
+            let Some(index) = open_tags.iter().rposition(|(open, _)| *open == name) else {
+                continue;
+            };
+            let open = open_tags[index].1.clone();
+            open_tags.truncate(index);
+            let close = whole.range();
+            if !(open.start <= offset && offset < close.end) {
+                continue;
+            }
+            // 後から閉じる組ほど外側なので、開きタグが後ろにある組が一番内側
+            if best
+                .as_ref()
+                .is_none_or(|(best, _)| open.start > best.start)
+            {
+                best = Some((open, close));
+            }
+        }
+        let (open, close) = best?;
+        Some(if around {
+            open.start..close.end
+        } else {
+            open.end..close.start
+        })
+    }
+
+    /// `i(` `a{` など。カーソルを囲む括弧の組を、行をまたいで探す。
+    pub fn bracket_object(
+        &self,
+        offset: usize,
+        open: char,
+        close: char,
+        around: bool,
+    ) -> Option<Range<usize>> {
+        let mut depth = 0usize;
+        let mut position = offset;
+        // カーソルが閉じ括弧の上なら、その組を対象にする
+        if self.char_at(position) == Some(close) {
+            if offset == 0 {
+                return None;
+            }
+            position = self.previous(position);
+        }
+        let open_position = loop {
+            let ch = self.char_at(position);
+            if ch == Some(close) && position != offset {
+                depth += 1;
+            }
+            if ch == Some(open) {
+                if depth == 0 {
+                    break Some(position);
+                }
+                depth -= 1;
+            }
+            if position == 0 {
+                break None;
+            }
+            position = self.previous(position);
+        }?;
+        depth = 0;
+        position = self.next(open_position);
+        let close_position = loop {
+            if position >= self.len() {
+                break None;
+            }
+            let ch = self.char_at(position);
+            if ch == Some(open) {
+                depth += 1;
+            }
+            if ch == Some(close) {
+                if depth == 0 {
+                    break Some(position);
+                }
+                depth -= 1;
+            }
+            position = self.next(position);
+        }?;
+        if around {
+            return Some(open_position..self.next(close_position));
+        }
+        let mut lower = self.next(open_position);
+        let mut upper = close_position;
+        // 括弧が行末・行頭にあるブロックでは、括弧の行の改行とインデントを含めない（ci{ で括弧を独立した行に残す）
+        if self.char_at(lower) == Some('\n') {
+            lower = self.next(lower);
+        }
+        let close_line = self.line_range(self.line(close_position));
+        if close_line.start > lower && self.indent_end(self.line(close_position)) >= close_position
+        {
+            upper = close_line.start - 1;
+        }
+        Some(lower..upper.max(lower))
+    }
+}
+
+/// HTML / XML の空要素（閉じタグがない）
+const VOID_ELEMENTS: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+#[expect(
+    clippy::expect_used,
+    reason = "定数のパターンで、テストで組み立てられることを確かめている"
+)]
+static TAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_.-]*)(?:\s[^<>]*?)?(/?)>").expect("正しいパターン")
+});

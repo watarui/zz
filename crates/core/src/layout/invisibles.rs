@@ -1,0 +1,172 @@
+//! 不可視文字の代わりに描く記号
+//!
+//! 設計: 文字を不可視文字の種類（sum type の [`Invisible`]）に分ける total function [`Invisible::classify`] と、
+//! 種類から記号への total function [`Invisible::symbol`] に分け、設定で描くかどうかは [`Invisible::is_enabled`] で決める。
+//! 「どの種類か」と「描くか」が別の関心ごとなので、関数も分けた。
+
+use crate::config::InvisiblesConfig;
+
+/// 改行の記号
+pub const NEWLINE: char = '↩';
+/// タブの記号
+pub const TAB: char = '→';
+/// 半角スペースの記号
+pub const SPACE: char = '·';
+/// 全角スペースの記号
+pub const FULL_WIDTH_SPACE: char = '□';
+
+/// 不可視文字の種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invisible {
+    Newline,
+    Tab,
+    Space,
+    /// 全角スペース（U+3000）
+    FullWidthSpace,
+    /// タブ・改行以外の C0 制御文字と DEL（[`is_control`] が真の文字だけを持つ）
+    Control(char),
+}
+
+/// タブ・改行以外の C0 制御文字と DEL
+#[must_use]
+pub fn is_control(ch: char) -> bool {
+    (ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7F}'
+}
+
+impl Invisible {
+    /// 文字を不可視文字の種類に分ける。不可視文字でなければ `None`。
+    #[must_use]
+    pub fn classify(ch: char) -> Option<Self> {
+        match ch {
+            '\n' => Some(Self::Newline),
+            '\t' => Some(Self::Tab),
+            ' ' => Some(Self::Space),
+            '\u{3000}' => Some(Self::FullWidthSpace),
+            _ if is_control(ch) => Some(Self::Control(ch)),
+            _ => None,
+        }
+    }
+
+    /// 代わりに描く記号。制御文字は Unicode の Control Pictures（`␀` `␛` `␡` など）にする。
+    #[must_use]
+    pub fn symbol(self) -> char {
+        match self {
+            Self::Newline => NEWLINE,
+            Self::Tab => TAB,
+            Self::Space => SPACE,
+            Self::FullWidthSpace => FULL_WIDTH_SPACE,
+            Self::Control('\u{7F}') => '\u{2421}',
+            // C0 制御文字 U+0000〜U+001F は U+2400〜U+241F に対応する
+            Self::Control(ch) => char::from_u32(0x2400 + u32::from(ch)).unwrap_or('\u{FFFD}'),
+        }
+    }
+
+    /// 設定でこの種類を描くか。全体の ON / OFF（`show`）は見ない（画面側で見る）。
+    #[must_use]
+    pub fn is_enabled(self, config: &InvisiblesConfig) -> bool {
+        match self {
+            Self::Newline => config.newline,
+            Self::Tab => config.tab,
+            Self::Space => config.space,
+            Self::FullWidthSpace => config.full_width_space,
+            Self::Control(_) => config.control,
+        }
+    }
+}
+
+/// 文字に対応する記号。描かない文字なら `None`。
+#[must_use]
+pub fn symbol(ch: char, config: &InvisiblesConfig) -> Option<char> {
+    Invisible::classify(ch)
+        .filter(|invisible| invisible.is_enabled(config))
+        .map(Invisible::symbol)
+}
+
+/// テキストの中の、描く不可視文字の位置（UTF-8 のバイトオフセット）と記号を前から順に返す。
+pub fn symbols<'a>(
+    text: &'a str,
+    config: &'a InvisiblesConfig,
+) -> impl Iterator<Item = (usize, char)> + 'a {
+    text.char_indices()
+        .filter_map(|(offset, ch)| symbol(ch, config).map(|symbol| (offset, symbol)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol_of(ch: char) -> Option<char> {
+        symbol(ch, &InvisiblesConfig::default())
+    }
+
+    #[test]
+    fn 種類ごとの記号() {
+        assert_eq!(symbol_of('\n'), Some('↩'));
+        assert_eq!(symbol_of('\t'), Some('→'));
+        assert_eq!(symbol_of(' '), Some('·'));
+        assert_eq!(symbol_of('\u{3000}'), Some('□'));
+        assert_eq!(symbol_of('\u{0}'), Some('␀'));
+        assert_eq!(symbol_of('\u{1B}'), Some('␛'));
+        assert_eq!(symbol_of('\u{7F}'), Some('␡'));
+        assert_eq!(symbol_of('\r'), Some('␍'));
+        assert_eq!(symbol_of('a'), None);
+        assert_eq!(symbol_of('あ'), None);
+    }
+
+    #[test]
+    fn 無効にした種類は描かない() {
+        let config = InvisiblesConfig {
+            newline: false,
+            tab: false,
+            space: false,
+            full_width_space: false,
+            control: false,
+            ..InvisiblesConfig::default()
+        };
+        for ch in ['\n', '\t', ' ', '\u{3000}', '\u{1}', '\u{7F}'] {
+            assert_eq!(symbol(ch, &config), None, "{ch:?}");
+        }
+    }
+
+    #[test]
+    fn 制御文字の判定() {
+        assert!(is_control('\u{0}'));
+        assert!(is_control('\r'));
+        assert!(!is_control('\t'));
+        assert!(!is_control('\n'));
+        assert!(!is_control(' '));
+        assert!(is_control('\u{7F}'));
+    }
+
+    // ここから下は zz で足したテスト
+
+    #[test]
+    fn テキストの中の位置() {
+        let config = InvisiblesConfig::default();
+        assert_eq!(
+            symbols("あ b\t\n", &config).collect::<Vec<_>>(),
+            [(3, '·'), (5, '→'), (6, '↩')]
+        );
+    }
+
+    proptest::proptest! {
+        /// 制御文字はすべて Control Pictures（U+2400〜U+2421）の記号になる
+        #[test]
+        fn 制御文字の記号はcontrol_pictures(ch in proptest::char::range('\u{0}', '\u{7F}')) {
+            if let Some(Invisible::Control(control)) = Invisible::classify(ch) {
+                proptest::prop_assert!(is_control(control));
+                let pictures = '\u{2400}'..='\u{2421}';
+                proptest::prop_assert!(pictures.contains(&Invisible::Control(control).symbol()));
+            }
+        }
+
+        /// 分けた種類と記号の有無は一致する（すべて有効なら、不可視文字のときだけ記号がある）
+        #[test]
+        fn 不可視文字のときだけ記号がある(ch in proptest::char::any()) {
+            proptest::prop_assert_eq!(
+                symbol(ch, &InvisiblesConfig::default()).is_some(),
+                Invisible::classify(ch).is_some()
+            );
+        }
+    }
+}

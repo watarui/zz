@@ -1,0 +1,253 @@
+//! 設定（`config.toml`）
+//!
+//! TOML を [`parse`] で一度だけ解析し、検証済みの型（[`Color`]・[`Palette`]・
+//! [`EscapeSequence`]・[`NonBlank`] など）でできた [`AppConfig`] にする（Parse, Don't Validate）。
+//! 以降のコードは「色の文字列が壊れていたら」といった防御を持たない。
+//!
+//! 欠けたキーはデフォルトで補い、不正な値はデフォルトのまま警告にする。
+//!
+//! 決まりごと:
+//! - `window.tabbing`（macOS のウインドウのタブ化）はない。zz は自前のタブバーを使う。
+//! - `editor.font_family` の既定は「指定なし」（エディタ部品の既定のフォント）。
+//!   OS ごとに入っているフォントが違うため。
+//! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
+
+mod parser;
+mod types;
+
+pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
+pub use types::{Color, EscapeSequence, NonBlank, Palette};
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AppConfig {
+    pub editor: EditorConfig,
+    pub theme: ThemeConfig,
+    pub vim: VimConfig,
+    pub cursor: CursorConfig,
+    pub invisibles: InvisiblesConfig,
+    pub ai: AiConfig,
+}
+
+/// AI に頼むときに呼ぶコマンド
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiConfig {
+    /// ログインシェルで実行する。指示と対象のテキストを標準入力に渡し、標準出力を結果として使う
+    pub command: NonBlank,
+}
+
+impl AiConfig {
+    /// 既定の `claude -p` は、渡したテキストだけを見るようにする:
+    /// ツール（ファイルの読み書き・コマンド実行）と MCP サーバーを使わせず、やり取りを `~/.claude` に残さない
+    pub const DEFAULT_COMMAND: &str =
+        "claude -p --tools '' --strict-mcp-config --no-session-persistence";
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            command: NonBlank::from_static(Self::DEFAULT_COMMAND),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditorConfig {
+    /// `None` ならエディタ部品の既定のフォント
+    pub font_family: Option<NonBlank>,
+    /// 0 より大きく 200 以下
+    pub font_size: f64,
+    /// 0.5 以上 5 以下
+    pub line_height: f64,
+    /// 1 以上 16 以下
+    pub tab_width: u32,
+    pub soft_wrap: bool,
+    /// 行番号を表示するか
+    pub line_numbers: bool,
+    /// 折り返す位置
+    pub wrap_at: WrapPosition,
+    /// カーソルのある行の背景に色を付けるか
+    pub highlight_current_line: bool,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            font_family: None,
+            font_size: 14.0,
+            line_height: 1.4,
+            tab_width: 4,
+            soft_wrap: true,
+            line_numbers: true,
+            wrap_at: WrapPosition::Character,
+            highlight_current_line: true,
+        }
+    }
+}
+
+/// 設定ファイルで文字列として書く列挙型
+pub trait ConfigEnum: Sized + Copy + 'static {
+    /// 設定ファイルに書く名前と値の組
+    const CHOICES: &[(&str, Self)];
+}
+
+/// 折り返す位置
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WrapPosition {
+    /// 幅に達した文字で折り返す（CSV のようにスペースのないデータ向け）
+    #[default]
+    Character,
+    /// 単語の切れ目で折り返す
+    Word,
+}
+
+impl ConfigEnum for WrapPosition {
+    const CHOICES: &[(&str, Self)] = &[("character", Self::Character), ("word", Self::Word)];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ConfigEnum for Appearance {
+    const CHOICES: &[(&str, Self)] = &[
+        ("system", Self::System),
+        ("light", Self::Light),
+        ("dark", Self::Dark),
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeConfig {
+    pub appearance: Appearance,
+    pub preset: NonBlank,
+    /// `None` ならプリセットの色を使う
+    pub background: Option<Color>,
+    pub foreground: Option<Color>,
+    /// CSV / TSV の列ごとの色。`None` ならプリセットのパレットを使う
+    pub csv_palette: Option<Palette>,
+    /// カーソルのある行の背景色。`None` なら文字色をごく薄くした色
+    pub current_line: Option<Color>,
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::System,
+            preset: NonBlank::from_static("default"),
+            background: None,
+            foreground: None,
+            csv_palette: None,
+            current_line: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VimConfig {
+    pub enabled: bool,
+    /// Insert から Normal へ抜ける 2 文字のシーケンス。空なら無効
+    pub escape_sequences: Vec<EscapeSequence>,
+    /// 1 以上 5000 以下
+    pub escape_timeout_ms: u32,
+    /// ステータスバーのモード表示をモードごとの色にする
+    pub mode_colors: bool,
+    pub normal_color: Color,
+    pub insert_color: Color,
+    pub visual_color: Color,
+    pub command_color: Color,
+}
+
+impl Default for VimConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
+            escape_timeout_ms: 200,
+            mode_colors: true,
+            normal_color: Color::rgb(0x45, 0x85, 0xF5),
+            insert_color: Color::rgb(0x33, 0xA8, 0x5C),
+            visual_color: Color::rgb(0xED, 0x85, 0x21),
+            command_color: Color::rgb(0x9E, 0x61, 0xE6),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    /// 文字を覆う四角
+    Block,
+    /// 縦線
+    Bar,
+    /// 下線
+    Underline,
+}
+
+impl ConfigEnum for CursorShape {
+    const CHOICES: &[(&str, Self)] = &[
+        ("block", Self::Block),
+        ("bar", Self::Bar),
+        ("underline", Self::Underline),
+    ];
+}
+
+/// カーソルの色と形。形は Vim のモードごとに決める（Vim OFF のときは `insert` を使う）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CursorConfig {
+    /// `None` なら文字色
+    pub color: Option<Color>,
+    pub normal: CursorShape,
+    pub insert: CursorShape,
+    pub visual: CursorShape,
+    pub blink: bool,
+}
+
+impl Default for CursorConfig {
+    fn default() -> Self {
+        Self {
+            color: None,
+            normal: CursorShape::Block,
+            insert: CursorShape::Bar,
+            visual: CursorShape::Block,
+            blink: true,
+        }
+    }
+}
+
+/// 不可視文字の表示。`show` が全体の ON / OFF で、残りは種類ごとの ON / OFF。
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
+)]
+pub struct InvisiblesConfig {
+    pub show: bool,
+    /// 改行
+    pub newline: bool,
+    pub tab: bool,
+    /// 半角スペース
+    pub space: bool,
+    /// 全角スペース
+    pub full_width_space: bool,
+    /// 制御文字（タブ・改行以外の C0 制御文字と DEL）
+    pub control: bool,
+    /// `None` なら文字色を薄くした色
+    pub color: Option<Color>,
+}
+
+impl Default for InvisiblesConfig {
+    fn default() -> Self {
+        Self {
+            show: false,
+            newline: true,
+            tab: true,
+            space: true,
+            full_width_space: true,
+            control: true,
+            color: None,
+        }
+    }
+}

@@ -1,0 +1,87 @@
+//! Vim
+//!
+//! sans-IO の状態機械。[`Vim::handle`] に起きたこと（[`Event`]）とエディタの今の様子（[`View`]）を渡すと、
+//! 状態を進めて、エディタに頼むこと（[`Command`]）を返す。IO はしない。時刻もキー入力に付けて渡すので、
+//! `jk` の待ち時間も含めて決定的にテストできる。
+//!
+//! テキストは [`TextSource`] 越しに読む。オフセットは UTF-8 のバイトオフセット。
+//! 日本語入力の変換中（marked text がある間）は、呼び出し側がキーを Vim に渡さないこと。
+
+mod command;
+mod engine;
+mod ex;
+mod input;
+mod state;
+mod text;
+
+#[cfg(test)]
+mod tests;
+
+pub use command::{Command, Notice, Prompt, Reaction, Toggle, VimOption};
+pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
+pub use state::{ModeKind, Settings};
+
+use crate::text::TextSource;
+use state::{Memory, Mode, Pending};
+
+/// Vim の状態機械
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vim {
+    settings: Settings,
+    mode: Mode,
+    pending: Pending,
+    memory: Memory,
+}
+
+impl Default for Vim {
+    fn default() -> Self {
+        Self::new(Settings::default())
+    }
+}
+
+impl Vim {
+    /// Normal モードで始める
+    #[must_use]
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            mode: Mode::Normal,
+            pending: Pending::default(),
+            memory: Memory::default(),
+        }
+    }
+
+    /// 設定を変える（設定ファイルを読み直したときなど）
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> ModeKind {
+        self.mode.kind()
+    }
+
+    /// ステータスバーに出す入力途中のキー（例: `2d`）
+    #[must_use]
+    pub fn pending_keys(&self) -> String {
+        self.pending.describe()
+    }
+
+    /// 開いているコマンドラインの種類と入力中の文字列
+    #[must_use]
+    pub fn command_line(&self) -> Option<(Prompt, &str)> {
+        match &self.mode {
+            Mode::CommandLine(line) => Some((line.prompt, &line.text)),
+            _ => None,
+        }
+    }
+
+    /// 起きたことを受け取って状態を進め、エディタへの依頼を返す
+    pub fn handle<T: TextSource + ?Sized>(
+        &mut self,
+        event: Event<'_>,
+        view: &View<'_, T>,
+    ) -> Reaction {
+        engine::handle(self, event, view)
+    }
+}

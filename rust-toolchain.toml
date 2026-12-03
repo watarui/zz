@@ -1,0 +1,4 @@
+# GPUI は新しい Rust の機能を使うので、macOS（rustup）と NixOS（flake の rust-overlay）で同じ版にそろえる
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]

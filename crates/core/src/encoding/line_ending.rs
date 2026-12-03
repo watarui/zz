@@ -1,0 +1,100 @@
+//! 保存時の改行コード。メモリ上は常に LF で持つ。
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+    Cr,
+}
+
+impl LineEnding {
+    pub const ALL: [Self; 3] = [Self::Lf, Self::Crlf, Self::Cr];
+
+    #[must_use]
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+            Self::Cr => "CR",
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::Crlf => "\r\n",
+            Self::Cr => "\r",
+        }
+    }
+
+    /// 最初に現れた改行を返す。改行がなければ `None`。
+    #[must_use]
+    pub fn detect(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let index = bytes.iter().position(|&b| b == b'\n' || b == b'\r')?;
+        Some(match (bytes[index], bytes.get(index + 1)) {
+            (b'\n', _) => Self::Lf,
+            (_, Some(b'\n')) => Self::Crlf,
+            _ => Self::Cr,
+        })
+    }
+
+    /// CRLF と CR を LF にそろえる。
+    #[must_use]
+    pub fn normalize(text: &str) -> String {
+        if !text.contains('\r') {
+            return text.to_string();
+        }
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    }
+
+    /// LF をこの改行コードに置き換える。
+    #[must_use]
+    pub fn apply(self, text: &str) -> String {
+        match self {
+            Self::Lf => text.to_string(),
+            _ => text.replace('\n', self.as_str()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 改行コードの判別と正規化() {
+        assert_eq!(LineEnding::detect("abc"), None);
+        assert_eq!(LineEnding::detect("a\r\nb\nc"), Some(LineEnding::Crlf));
+        assert_eq!(LineEnding::detect("a\rb\r\n"), Some(LineEnding::Cr));
+        assert_eq!(LineEnding::detect("a\nb\r\n"), Some(LineEnding::Lf));
+        assert_eq!(LineEnding::detect("a\r"), Some(LineEnding::Cr));
+        assert_eq!(LineEnding::normalize("a\r\nb\rc\n\r\r\n"), "a\nb\nc\n\n\n");
+        assert_eq!(LineEnding::Cr.apply("a\nb\n"), "a\rb\r");
+        assert_eq!(LineEnding::Crlf.apply("a\n\nb"), "a\r\n\r\nb");
+    }
+
+    mod properties {
+        use super::super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// LF にそろえるのは冪等で、結果に CR は残らない
+            #[test]
+            fn 正規化は冪等(text in "[a\r\nあ]*") {
+                let once = LineEnding::normalize(&text);
+                prop_assert!(!once.contains('\r'));
+                prop_assert_eq!(LineEnding::normalize(&once), once);
+            }
+
+            /// LF だけのテキストは、どの改行コードにしてから LF に戻しても元に戻る
+            #[test]
+            fn 改行コードを変えて戻すと元に戻る(text in "[a\nあ😀]*") {
+                for ending in LineEnding::ALL {
+                    prop_assert_eq!(LineEnding::normalize(&ending.apply(&text)), text.clone());
+                }
+            }
+        }
+    }
+}

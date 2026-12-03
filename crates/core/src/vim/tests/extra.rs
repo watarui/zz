@@ -1,0 +1,341 @@
+//! 追加の操作
+
+#![expect(non_snake_case, reason = "テスト名に英字の大文字（コマンド名）を残す")]
+
+use super::Harness;
+use crate::vim::state::{Register, RegisterKind};
+use crate::vim::{Command, ModeKind, Toggle, VimOption};
+
+/// カーソルのある行と列（1 始まり。列はバイト単位）
+fn position(vim: &Harness) -> (usize, usize) {
+    let before = &vim.text.as_str()[..vim.selection.start];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rfind('\n')
+        .map_or(before.len(), |i| before.len() - i - 1)
+        + 1;
+    (line, column)
+}
+
+fn line(vim: &Harness) -> usize {
+    position(vim).0
+}
+
+fn line_count(vim: &Harness) -> usize {
+    vim.text.as_str().matches('\n').count() + 1
+}
+
+fn register(vim: &Harness) -> Option<&Register> {
+    vim.vim.memory.register.as_ref()
+}
+
+mod motion {
+    use super::*;
+
+    #[test]
+    fn geで前の単語の末尾() {
+        let mut vim = Harness::new("foo bar ba|z");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "foo ba|r baz");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "fo|o bar baz");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "|foo bar baz", "前の単語がなければ先頭へ");
+        let mut vim2 = Harness::new("a.b c|d");
+        vim2.keys("ge");
+        assert_eq!(vim2.marked(), "a.|b cd");
+        let mut vim3 = Harness::new("a.b c|d");
+        vim3.keys("gE");
+        assert_eq!(vim3.marked(), "a.|b cd");
+        let mut vim4 = Harness::new("foo ba|r");
+        vim4.keys("dge");
+        assert_eq!(vim4.text.as_str(), "fo", "ge は終点を含む");
+    }
+
+    #[test]
+    fn HMLは見えている行へ() {
+        let text = (1..=50)
+            .map(|i| format!("  line{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut vim = Harness::new(&format!("|{text}"));
+        vim.viewport.visible_lines = Some(10..=29);
+        vim.keys("L");
+        assert_eq!(position(&vim), (30, 3));
+        vim.keys("H");
+        assert_eq!(line(&vim), 11);
+        vim.keys("M");
+        assert_eq!(line(&vim), 20);
+        vim.keys("3H");
+        assert_eq!(line(&vim), 13);
+        vim.keys("2L");
+        assert_eq!(line(&vim), 29);
+        vim.keys("dH");
+        assert_eq!(line_count(&vim), 31, "H は行単位");
+    }
+
+    #[test]
+    fn gvで選び直す() {
+        let mut vim = Harness::new("foo |bar baz");
+        vim.keys("viw<Esc>");
+        assert_eq!(vim.mode(), ModeKind::Normal);
+        vim.keys("0gv");
+        assert_eq!(vim.mode(), ModeKind::Visual);
+        assert_eq!(vim.selected_text(), "bar");
+        vim.keys("d");
+        assert_eq!(vim.text.as_str(), "foo  baz");
+        let mut vim2 = Harness::new("|a\nb\nc");
+        vim2.keys("Vjy");
+        vim2.keys("Ggv");
+        assert_eq!(vim2.mode(), ModeKind::VisualLine);
+        assert_eq!(vim2.selected_text(), "a\nb\n");
+    }
+
+    #[test]
+    fn タグのテキストオブジェクト() {
+        let mut vim = Harness::new("<div><p>he|llo</p><br></div>");
+        vim.keys("dit");
+        assert_eq!(vim.text.as_str(), "<div><p></p><br></div>");
+        let mut vim2 = Harness::new("<div><p>he|llo</p></div>");
+        vim2.keys("dat");
+        assert_eq!(vim2.text.as_str(), "<div></div>");
+        let mut vim3 = Harness::new("<ul>\n  <li class=\"a\">x</li>\n  |<li>y</li>\n</ul>");
+        vim3.keys("yat");
+        assert_eq!(register(&vim3).map(|r| r.text.as_str()), Some("<li>y</li>"));
+        let mut vim4 = Harness::new("<a><b/>t|ext</a>");
+        vim4.keys("cit!<Esc>");
+        assert_eq!(vim4.text.as_str(), "<a>!</a>", "自己終了タグは組にしない");
+        let mut vim5 = Harness::new("no t|ags");
+        vim5.keys("dit");
+        assert_eq!(vim5.text.as_str(), "no tags");
+    }
+}
+
+mod case_operator {
+    use super::*;
+
+    #[test]
+    fn gUとguとg波線() {
+        let mut vim = Harness::new("foo b|ar baz");
+        vim.keys("gUiw");
+        assert_eq!(vim.marked(), "foo |BAR baz");
+        vim.keys("guiw");
+        assert_eq!(vim.text.as_str(), "foo bar baz");
+        vim.keys("g~w");
+        assert_eq!(vim.text.as_str(), "foo BAR baz");
+        vim.keys("0gU$");
+        assert_eq!(vim.text.as_str(), "FOO BAR BAZ");
+    }
+
+    #[test]
+    fn 行単位() {
+        let mut vim = Harness::new("|abc\ndef\nghi");
+        vim.keys("gUU");
+        assert_eq!(vim.text.as_str(), "ABC\ndef\nghi");
+        vim.keys("j2g~~");
+        assert_eq!(vim.text.as_str(), "ABC\nDEF\nGHI");
+        vim.keys("gugu");
+        assert_eq!(vim.text.as_str(), "ABC\ndef\nGHI");
+        vim.keys("ggguj");
+        assert_eq!(vim.text.as_str(), "abc\ndef\nGHI");
+    }
+
+    #[test]
+    fn Visualとドット() {
+        let mut vim = Harness::new("|ab cd");
+        vim.keys("vlgU");
+        assert_eq!(vim.text.as_str(), "AB cd");
+        vim.keys("w");
+        vim.keys("gUiw");
+        vim.keys("0.");
+        assert_eq!(vim.text.as_str(), "AB CD");
+        let mut vim2 = Harness::new("|aa bb");
+        vim2.keys("gUiww.");
+        assert_eq!(vim2.text.as_str(), "AA BB");
+    }
+}
+
+mod dot_count {
+    use super::*;
+
+    #[test]
+    fn 回数付きのドット() {
+        let mut vim = Harness::new("|abcdef");
+        vim.keys("x3.");
+        assert_eq!(vim.text.as_str(), "ef");
+        let mut vim2 = Harness::new("|a b c d e");
+        vim2.keys("dw2.");
+        assert_eq!(vim2.text.as_str(), "d e");
+        let mut vim3 = Harness::new("|x");
+        vim3.keys("ia<Esc>3.");
+        assert_eq!(vim3.text.as_str(), "aaaax");
+        let mut vim4 = Harness::new("|abcdef");
+        vim4.keys("2x2.");
+        assert_eq!(vim4.text.as_str(), "ef", "元の回数ではなく指定した回数");
+    }
+}
+
+mod ex_command {
+    use super::*;
+
+    fn run(marked: &str, command: &str) -> Harness {
+        let mut vim = Harness::new(marked);
+        vim.keys(":");
+        vim.command_line(command);
+        vim
+    }
+
+    fn linewise(text: &str) -> Register {
+        Register {
+            text: text.to_string(),
+            kind: RegisterKind::Linewise,
+        }
+    }
+
+    #[test]
+    fn 行へ移動() {
+        assert_eq!(run("|a\nb\n  c", "$").marked(), "a\nb\n  |c");
+        assert_eq!(run("|a\nb\nc", "2").marked(), "a\n|b\nc");
+        assert_eq!(run("a\n|b\nc", ".").marked(), "a\n|b\nc");
+    }
+
+    #[test]
+    fn 行を消す() {
+        let mut vim = run("|a\nb\nc\nd", "2,3d");
+        assert_eq!(vim.text.as_str(), "a\nd");
+        assert_eq!(register(&vim), Some(&linewise("b\nc\n")));
+        vim = run("a\nb\n|c", "d");
+        assert_eq!(vim.text.as_str(), "a\nb");
+        vim = run("|a\nb", "%d");
+        assert_eq!(vim.text.as_str(), "");
+        vim = run("|a\nb\nc", ".,$d");
+        assert_eq!(vim.text.as_str(), "");
+        vim = run("|a\nb\nc", "2,$y");
+        assert_eq!(vim.text.as_str(), "a\nb\nc");
+        assert_eq!(register(&vim), Some(&linewise("b\nc\n")));
+    }
+
+    #[test]
+    fn 並べ替え() {
+        assert_eq!(run("|b\nc\na", "sort").text.as_str(), "a\nb\nc");
+        assert_eq!(run("|b\nc\na", "sort!").text.as_str(), "c\nb\na");
+        assert_eq!(
+            run("|x10\nx9\nx100", "sort n").text.as_str(),
+            "x9\nx10\nx100"
+        );
+        assert_eq!(run("|b\na\nb\na", "sort u").text.as_str(), "a\nb");
+        assert_eq!(run("|B\na\nC", "sort").text.as_str(), "B\nC\na");
+        assert_eq!(run("|B\na\nC", "sort i").text.as_str(), "a\nB\nC");
+        assert_eq!(run("|z\nb\na\ny", "2,3sort").text.as_str(), "z\na\nb\ny");
+        assert_eq!(
+            run("|b\na\n", "sort").text.as_str(),
+            "a\nb\n",
+            "末尾の改行のあとは行として数えない"
+        );
+        assert_eq!(run("|a\nb\n", "$").marked(), "a\n|b\n");
+        assert_eq!(run("|a\nb\n", "%d").text.as_str(), "");
+    }
+
+    #[test]
+    fn 一致する行を消す() {
+        let vim = run("|keep 1\ndrop\nkeep 2\ndrop too", "g/drop/d");
+        assert_eq!(vim.text.as_str(), "keep 1\nkeep 2");
+        assert_eq!(
+            vim.messages.last().map(String::as_str),
+            Some("2 fewer lines")
+        );
+        assert_eq!(
+            run("|keep 1\ndrop\nkeep 2", "v/keep/d").text.as_str(),
+            "keep 1\nkeep 2"
+        );
+        assert_eq!(
+            run("|keep 1\ndrop\nkeep 2", "g!/keep/d").text.as_str(),
+            "keep 1\nkeep 2"
+        );
+        assert_eq!(
+            run("|a\nb", "g/^\\d+$/d")
+                .messages
+                .last()
+                .map(String::as_str),
+            Some("E486: Pattern not found: ^\\d+$")
+        );
+        assert_eq!(run("|a,1\nb,\nc,3", "g/,$/d").text.as_str(), "a,1\nc,3");
+    }
+
+    #[test]
+    fn インデントと連結() {
+        assert_eq!(run("|a\nb\nc", "1,2>").text.as_str(), "    a\n    b\nc");
+        assert_eq!(run("|a", ">>").text.as_str(), "        a");
+        assert_eq!(run("|    a", "<").text.as_str(), "a");
+        assert_eq!(run("|a\nb\nc", "j").text.as_str(), "a b\nc");
+        assert_eq!(run("|a\nb\nc", "%j").text.as_str(), "a b c");
+    }
+
+    #[test]
+    fn 表示の設定() {
+        assert!(
+            run("|a", "set nowrap")
+                .others
+                .contains(&Command::SetOption(VimOption::Wrap, Toggle::Off))
+        );
+        assert!(
+            run("|a", "set nu")
+                .others
+                .contains(&Command::SetOption(VimOption::LineNumbers, Toggle::On))
+        );
+        assert!(
+            run("|a", "set list!")
+                .others
+                .contains(&Command::SetOption(VimOption::Invisibles, Toggle::Flip))
+        );
+        assert!(
+            run("|a", "set invwrap")
+                .others
+                .contains(&Command::SetOption(VimOption::Wrap, Toggle::Flip))
+        );
+        assert_eq!(
+            run("|a", "set foo").messages.last().map(String::as_str),
+            Some("E492: Not an editor command: set foo")
+        );
+    }
+
+    #[test]
+    fn Visualの範囲() {
+        let mut vim = Harness::new("|c\nb\na\nz");
+        vim.keys("Vjj:");
+        assert_eq!(vim.mode(), ModeKind::Command);
+        vim.command_line("sort");
+        assert_eq!(vim.text.as_str(), "a\nb\nc\nz");
+        assert_eq!(vim.mode(), ModeKind::Normal);
+        let mut vim2 = Harness::new("|foo\nfoo\nfoo");
+        vim2.keys("Vj:");
+        vim2.command_line("'<,'>s/foo/bar/");
+        assert_eq!(vim2.text.as_str(), "bar\nbar\nfoo");
+        let mut vim3 = Harness::new("|foo\nfoo\nfoo");
+        vim3.keys("Vj:");
+        vim3.command_line("s/foo/bar/");
+        assert_eq!(
+            vim3.text.as_str(),
+            "bar\nbar\nfoo",
+            "範囲を省略したら選択した行"
+        );
+        let mut vim4 = Harness::new("|a");
+        vim4.keys(":");
+        vim4.command_line("'<,'>d");
+        assert_eq!(vim4.text.as_str(), "a");
+        assert!(
+            vim4.messages
+                .last()
+                .is_some_and(|message| message.starts_with("E492"))
+        );
+    }
+
+    #[test]
+    fn そのほか() {
+        assert!(run("|a", "w!").others.contains(&Command::Write));
+        assert_eq!(
+            run("|a", "foo").messages,
+            vec!["E492: Not an editor command: foo".to_string()]
+        );
+    }
+}

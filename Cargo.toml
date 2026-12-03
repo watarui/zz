@@ -1,0 +1,30 @@
+[package]
+name = "zz"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["crates/core"]
+# `cargo test` などを引数なしで実行したとき、ロジックの crate も対象にする
+default-members = [".", "crates/core"]
+
+[dependencies]
+# GPUI と部品集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている
+gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
+zz-core = { path = "crates/core" }
+
+[lints]
+workspace = true
+
+# リントのレベル（閾値などの細かい設定は .clippy.toml）。どの crate も同じものを使う
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# unwrap / expect / panic はなるべく使わない（テストでは .clippy.toml で許す）
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

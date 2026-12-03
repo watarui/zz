@@ -1,0 +1,234 @@
+//! Vim のテスト
+//!
+//! [`Harness`] がエディタの代わりに依頼を当て、テキストとカーソルで振る舞いを確かめる。
+//! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
+
+mod block;
+mod engine;
+mod extra;
+mod more_commands;
+
+use std::ops::Range;
+
+use super::state::{Insert, Mode};
+use super::{
+    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
+    Vim,
+};
+use crate::text::{Buffer, TextSource};
+
+/// エディタの代わり
+pub struct Harness {
+    pub vim: Vim,
+    pub text: Buffer,
+    pub selection: Range<usize>,
+    pub viewport: Viewport,
+    now: u64,
+    /// 元に戻す履歴（1 回の反応で当てた編集を 1 つにまとめる）
+    history: Vec<(String, Range<usize>)>,
+    redo: Vec<(String, Range<usize>)>,
+    /// 知らせ（文面）
+    pub messages: Vec<String>,
+    /// テキスト・カーソル・履歴・知らせ以外の依頼
+    pub others: Vec<Command>,
+    /// 矩形選択で選んだ範囲
+    pub block_selections: Vec<Range<usize>>,
+    /// 直前のキーを Vim が受け取ったか
+    pub last_handled: bool,
+}
+
+impl Harness {
+    /// Normal モードで始める
+    pub fn new(marked: &str) -> Self {
+        Self::with_settings(marked, Settings::default())
+    }
+
+    /// Insert モードで始める
+    pub fn insert(marked: &str) -> Self {
+        Self::insert_with_settings(marked, Settings::default())
+    }
+
+    pub fn with_settings(marked: &str, settings: Settings) -> Self {
+        let cursor = marked.find('|').unwrap_or(0);
+        Self {
+            vim: Vim::new(settings),
+            text: Buffer::new(marked.replacen('|', "", 1)),
+            selection: cursor..cursor,
+            viewport: Viewport::default(),
+            now: 1_000,
+            history: Vec::new(),
+            redo: Vec::new(),
+            messages: Vec::new(),
+            others: Vec::new(),
+            block_selections: Vec::new(),
+            last_handled: true,
+        }
+    }
+
+    pub fn insert_with_settings(marked: &str, settings: Settings) -> Self {
+        let mut harness = Self::with_settings(marked, settings);
+        harness.vim.mode = Mode::Insert(Insert::default());
+        harness
+    }
+
+    pub fn mode(&self) -> ModeKind {
+        self.vim.mode()
+    }
+
+    /// カーソル位置に `|` を入れたテキスト
+    pub fn marked(&self) -> String {
+        let mut text = self.text.as_str().to_string();
+        text.insert(self.selection.start.min(text.len()), '|');
+        text
+    }
+
+    pub fn selected_text(&self) -> String {
+        self.text.slice(self.selection.clone())
+    }
+
+    /// 1 文字ずつキーとして送る。`<Esc>` `<CR>` `<BS>` `<Left>` `<Right>` `<Up>` `<Down>` と、
+    /// Ctrl 付きの `<C-r>` も書ける。
+    pub fn keys(&mut self, keys: &str) {
+        self.keys_with_interval(keys, 10);
+    }
+
+    pub fn keys_with_interval(&mut self, keys: &str, interval: u64) {
+        let mut rest = keys;
+        while let Some(first) = rest.chars().next() {
+            if first == '<'
+                && let Some(close) = rest.find('>')
+                && let Some(input) = special_key(&rest[1..close])
+            {
+                rest = &rest[close + 1..];
+                self.press(input, interval);
+                continue;
+            }
+            rest = &rest[first.len_utf8()..];
+            self.press((Key::Char(first), Modifier::None), interval);
+        }
+    }
+
+    /// Ctrl 付きのキー
+    pub fn control(&mut self, ch: char) {
+        self.press((Key::Char(ch), Modifier::Control), 10);
+    }
+
+    pub fn press(&mut self, (key, modifier): (Key, Modifier), interval: u64) {
+        self.now += interval;
+        let input = KeyInput {
+            key,
+            modifier,
+            at: Millis(self.now),
+        };
+        let reaction = self.handle(Event::Key(input));
+        self.last_handled = matches!(reaction, Reaction::Handled(_));
+        if let (Reaction::PassThrough, Modifier::None, Key::Char(ch)) = (reaction, modifier, key) {
+            // エディタが文字を入力したことにする
+            self.record_history();
+            let at = self.selection.clone();
+            self.replace(at, &ch.to_string());
+        }
+    }
+
+    /// コマンドラインに入力して Enter を押す
+    pub fn command_line(&mut self, input: &str) {
+        self.handle(Event::CommandLineChanged(input));
+        self.handle(Event::CommandLineSubmitted(input));
+    }
+
+    pub fn handle(&mut self, event: Event<'_>) -> Reaction {
+        let view = View {
+            text: &self.text,
+            selection: self.selection.clone(),
+            viewport: self.viewport.clone(),
+        };
+        let reaction = self.vim.handle(event, &view);
+        self.apply(reaction.commands());
+        reaction
+    }
+
+    fn record_history(&mut self) {
+        self.history
+            .push((self.text.as_str().to_string(), self.selection.clone()));
+        self.redo.clear();
+    }
+
+    fn replace(&mut self, range: Range<usize>, text: &str) {
+        self.text.replace(range.clone(), text);
+        let end = range.start + text.len();
+        self.selection = end..end;
+    }
+
+    fn apply(&mut self, commands: &[Command]) {
+        if commands
+            .iter()
+            .any(|command| matches!(command, Command::Replace { .. }))
+        {
+            self.record_history();
+        }
+        for command in commands {
+            match command {
+                Command::MoveCursor(offset) => self.selection = *offset..*offset,
+                Command::Select(range) => self.selection = range.clone(),
+                Command::SelectBlock(ranges) => {
+                    // エディタと同じく、先頭の範囲が選択範囲として返ってくる
+                    if let Some(first) = ranges.first() {
+                        self.selection = first.clone();
+                    }
+                    self.block_selections.clone_from(ranges);
+                }
+                Command::Replace { range, text } => self.replace(range.clone(), text),
+                Command::Undo => {
+                    if let Some((text, selection)) = self.history.pop() {
+                        self.redo
+                            .push((self.text.as_str().to_string(), self.selection.clone()));
+                        self.text = Buffer::new(text);
+                        self.selection = selection.start..selection.start;
+                    }
+                }
+                Command::Redo => {
+                    if let Some((text, selection)) = self.redo.pop() {
+                        self.history
+                            .push((self.text.as_str().to_string(), self.selection.clone()));
+                        self.text = Buffer::new(text);
+                        self.selection = selection;
+                    }
+                }
+                Command::Notify(notice) => self.messages.push(notice.to_string()),
+                other => self.others.push(other.clone()),
+            }
+        }
+    }
+}
+
+fn special_key(name: &str) -> Option<(Key, Modifier)> {
+    let key = match name {
+        "Esc" => Key::Escape,
+        "CR" => Key::Enter,
+        "BS" => Key::Backspace,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
+        "Up" => Key::Up,
+        "Down" => Key::Down,
+        _ => {
+            let ch = name.strip_prefix("C-")?;
+            let mut chars = ch.chars();
+            let (Some(ch), None) = (chars.next(), chars.next()) else {
+                return None;
+            };
+            return Some((Key::Char(ch), Modifier::Control));
+        }
+    };
+    Some((key, Modifier::None))
+}
+
+#[test]
+fn ハーネスの基本() {
+    let mut vim = Harness::new("a|bc");
+    vim.keys("x");
+    assert_eq!(vim.marked(), "a|c");
+    vim.keys("u");
+    assert_eq!(vim.marked(), "a|bc");
+    vim.control('r');
+    assert_eq!(vim.marked(), "a|c");
+}

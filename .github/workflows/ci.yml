@@ -1,0 +1,31 @@
+name: CI
+
+# 大事な変更のあとにだけ手動で動かす（`gh workflow run CI`）。タグを切ったときも動かす
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+# 続けて動かしたら、古い実行は止める（Linux のビルドは 20 分近くかかる）
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 開発している Mac とは別に、Linux（NixOS と同じ flake）でもビルドが通るかを見る
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - run: nix build --print-build-logs
+      - run: nix flake check --no-build
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release

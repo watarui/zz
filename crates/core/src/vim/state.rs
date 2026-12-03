@@ -1,0 +1,419 @@
+//! Vim の状態
+//!
+//! 20 個近いフィールドを `Option` と `bool` で並べず、
+//! - モードとモードごとの状態（Visual の両端、Insert の `jk` 待ち、コマンドラインの起点）を [`Mode`] の 1 つの enum に、
+//! - 入力途中のキー（回数・オペレータ・`g` などの前置き）を [`Pending`] に、
+//! - モードをまたいで覚えておくもの（レジスタ・直前の検索や変更）を [`Memory`] に
+//!
+//! 分け、ありえない組み合わせ（Visual でないのに両端がある、など）を作れないようにした。
+
+use std::fmt;
+
+use crate::config::EscapeSequence;
+use crate::search::Direction;
+
+use super::command::Prompt;
+use super::input::{KeyInput, Millis};
+use super::text::Column;
+
+/// Vim の設定（設定ファイルとエディタの設定から作る）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// Insert から Normal へ抜ける 2 文字（`jk` など）。空なら使わない
+    pub escape_sequences: Vec<EscapeSequence>,
+    /// 2 文字目を待つ時間（ミリ秒）
+    pub escape_timeout_ms: u64,
+    /// `>>` `<<` でずらす幅（`editor.tab_width`）
+    pub shift_width: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
+            escape_timeout_ms: 200,
+            shift_width: 4,
+        }
+    }
+}
+
+/// ステータスバーに出すモード
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModeKind {
+    Normal,
+    Insert,
+    Visual,
+    VisualLine,
+    VisualBlock,
+    Command,
+}
+
+impl ModeKind {
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Normal => "NORMAL",
+            Self::Insert => "INSERT",
+            Self::Visual => "VISUAL",
+            Self::VisualLine => "VISUAL LINE",
+            Self::VisualBlock => "VISUAL BLOCK",
+            Self::Command => "COMMAND",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_visual(self) -> bool {
+        matches!(self, Self::Visual | Self::VisualLine | Self::VisualBlock)
+    }
+}
+
+impl fmt::Display for ModeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display_name())
+    }
+}
+
+/// Visual モードの種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VisualKind {
+    /// `v`
+    Char,
+    /// `V`
+    Line,
+    /// `Ctrl-v`
+    Block,
+}
+
+/// Visual モードの選択。`anchor` は起点、`head` はカーソル側の端（どちらも文字の先頭）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Visual {
+    pub kind: VisualKind,
+    pub anchor: usize,
+    pub head: usize,
+}
+
+impl Visual {
+    pub fn lower(self) -> usize {
+        self.anchor.min(self.head)
+    }
+
+    pub fn upper(self) -> usize {
+        self.anchor.max(self.head)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Insert(Insert),
+    Visual(Visual),
+    CommandLine(CommandLine),
+}
+
+impl Mode {
+    pub fn kind(&self) -> ModeKind {
+        match self {
+            Self::Normal => ModeKind::Normal,
+            Self::Insert(_) => ModeKind::Insert,
+            Self::Visual(visual) => match visual.kind {
+                VisualKind::Char => ModeKind::Visual,
+                VisualKind::Line => ModeKind::VisualLine,
+                VisualKind::Block => ModeKind::VisualBlock,
+            },
+            Self::CommandLine(_) => ModeKind::Command,
+        }
+    }
+
+    pub fn visual(&self) -> Option<Visual> {
+        match self {
+            Self::Visual(visual) => Some(*visual),
+            _ => None,
+        }
+    }
+}
+
+/// Insert モードの状態
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Insert {
+    /// 脱出シーケンス（`jk`）の 1 文字目を入力した直後なら、その文字と時刻
+    pub pending_escape: Option<(char, Millis)>,
+    /// 矩形選択の `I` `A` `c` で入った。抜けるときに、入力した文字列をほかの行にも入れる
+    pub block: Option<BlockInsert>,
+}
+
+/// 矩形選択からの挿入
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockInsert {
+    /// 最初の行で入力を始めた位置
+    pub start: usize,
+    /// 入力を複製する行（最初の行は含まない。両端を含む）
+    pub first_line: usize,
+    pub last_line: usize,
+    pub column: Column,
+    /// 列に届かない短い行の扱い
+    pub short_lines: ShortLines,
+}
+
+/// 矩形の列に届かない短い行の扱い
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortLines {
+    /// 飛ばす（`I` `c`）
+    Skip,
+    /// 空白で埋める（`A`）
+    Pad,
+}
+
+/// コマンドライン（`/` `?` `:`）を開いている間の状態
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandLine {
+    pub prompt: Prompt,
+    pub text: String,
+    /// 開く前のカーソル位置（取り消したときに戻す・インクリメンタル検索の起点）
+    pub origin: usize,
+    /// Visual モードから開いたなら、その選択（閉じたら戻る）
+    pub visual: Option<Visual>,
+}
+
+/// オペレータ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Operator {
+    Delete,
+    Yank,
+    Change,
+    /// `>`
+    Indent,
+    /// `<`
+    Outdent,
+    /// `gu`
+    Lowercase,
+    /// `gU`
+    Uppercase,
+    /// `g~`
+    ToggleCase,
+}
+
+impl Operator {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Delete => "d",
+            Self::Yank => "y",
+            Self::Change => "c",
+            Self::Indent => ">",
+            Self::Outdent => "<",
+            Self::Lowercase => "gu",
+            Self::Uppercase => "gU",
+            Self::ToggleCase => "g~",
+        }
+    }
+
+    pub const fn from_key(ch: char) -> Option<Self> {
+        match ch {
+            'd' => Some(Self::Delete),
+            'y' => Some(Self::Yank),
+            'c' => Some(Self::Change),
+            '>' => Some(Self::Indent),
+            '<' => Some(Self::Outdent),
+            _ => None,
+        }
+    }
+
+    /// `g` のあとのキー（`gu` `gU` `g~`）
+    pub const fn from_g_key(ch: char) -> Option<Self> {
+        match ch {
+            'u' => Some(Self::Lowercase),
+            'U' => Some(Self::Uppercase),
+            '~' => Some(Self::ToggleCase),
+            _ => None,
+        }
+    }
+
+    /// 大文字・小文字を変えるなら、そのキー（`guu` の 2 つ目の `u` など）
+    pub const fn case_key(self) -> Option<char> {
+        match self {
+            Self::Lowercase => Some('u'),
+            Self::Uppercase => Some('U'),
+            Self::ToggleCase => Some('~'),
+            _ => None,
+        }
+    }
+
+    pub fn convert_case(self, text: &str) -> String {
+        match self {
+            Self::Lowercase => text.to_lowercase(),
+            Self::Uppercase => text.to_uppercase(),
+            _ => toggle_case(text),
+        }
+    }
+}
+
+/// 大文字と小文字を入れ替える
+pub fn toggle_case(text: &str) -> String {
+    text.chars()
+        .flat_map(|ch| -> Box<dyn Iterator<Item = char>> {
+            if ch.is_uppercase() {
+                Box::new(ch.to_lowercase())
+            } else {
+                Box::new(ch.to_uppercase())
+            }
+        })
+        .collect()
+}
+
+/// テキストオブジェクトの `i`（内側）と `a`（周りも含む）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Scope {
+    Inner,
+    Around,
+}
+
+/// 次の 1 文字を待つコマンド（`r` `f` `F` `t` `T`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CharCommand {
+    Replace,
+    Find(Find),
+}
+
+/// `f` `F` `t` `T` の向きと止まる位置
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Find {
+    pub direction: Direction,
+    pub stop: FindStop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FindStop {
+    /// `f` `F`: 文字の上
+    On,
+    /// `t` `T`: 文字の手前
+    Before,
+}
+
+impl Find {
+    pub const fn key(self) -> char {
+        match (self.direction, self.stop) {
+            (Direction::Forward, FindStop::On) => 'f',
+            (Direction::Backward, FindStop::On) => 'F',
+            (Direction::Forward, FindStop::Before) => 't',
+            (Direction::Backward, FindStop::Before) => 'T',
+        }
+    }
+
+    pub const fn from_key(ch: char) -> Option<Self> {
+        let (direction, stop) = match ch {
+            'f' => (Direction::Forward, FindStop::On),
+            'F' => (Direction::Backward, FindStop::On),
+            't' => (Direction::Forward, FindStop::Before),
+            'T' => (Direction::Backward, FindStop::Before),
+            _ => return None,
+        };
+        Some(Self { direction, stop })
+    }
+
+    pub const fn reversed(self) -> Self {
+        Self {
+            direction: match self.direction {
+                Direction::Forward => Direction::Backward,
+                Direction::Backward => Direction::Forward,
+            },
+            stop: self.stop,
+        }
+    }
+}
+
+/// 回数・オペレータのあとで、次のキーの意味を変える前置き
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Prefix {
+    /// `g`
+    G,
+    /// オペレータや Visual モードのあとの `i` / `a`
+    TextObject(Scope),
+    /// `r` `f` などのあとで、次の 1 文字を待つ
+    Char(CharCommand),
+}
+
+/// 入力途中のキー（`2d3` `dg` `di` など）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pending {
+    pub count: Option<usize>,
+    /// オペレータと、その前に入力した回数
+    pub operator: Option<(Operator, Option<usize>)>,
+    pub prefix: Option<Prefix>,
+}
+
+impl Pending {
+    pub fn is_idle(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// ステータスバーに出す入力途中のキー（例: `2d`）
+    pub fn describe(&self) -> String {
+        let mut result = String::new();
+        if let Some((operator, count)) = self.operator {
+            result.extend(count.map(|count| count.to_string()));
+            result.push_str(operator.key());
+        }
+        result.extend(self.count.map(|count| count.to_string()));
+        match self.prefix {
+            Some(Prefix::G) => result.push('g'),
+            Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
+            Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
+            Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
+            Some(Prefix::Char(CharCommand::Find(find))) => result.push(find.key()),
+            None => {}
+        }
+        result
+    }
+}
+
+/// ヤンク・削除したテキストの形
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RegisterKind {
+    Charwise,
+    /// 行単位（末尾に改行を含む）
+    Linewise,
+    /// 矩形（行ごとの文字列を改行でつないで持つ）
+    Blockwise,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Register {
+    pub text: String,
+    pub kind: RegisterKind,
+}
+
+/// `.` で繰り返す直前の変更。Normal モードで押したキーと、続けて Insert モードで入力した文字列。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub keys: Vec<KeyInput>,
+    pub inserted: Option<String>,
+}
+
+/// 記録中の変更
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Recording {
+    pub keys: Vec<KeyInput>,
+    /// Insert モードに入った位置
+    pub insert_start: Option<usize>,
+}
+
+/// 直前の検索
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastSearch {
+    pub pattern: String,
+    pub direction: Direction,
+}
+
+/// モードをまたいで覚えておくもの
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Memory {
+    pub register: Option<Register>,
+    /// `;` `,` で繰り返す `f` `t` と文字
+    pub last_find: Option<(Find, char)>,
+    pub last_change: Option<Change>,
+    pub last_search: Option<LastSearch>,
+    /// 直前の Visual モードの選択（`gv` と `:'<,'>` で使う）
+    pub last_visual: Option<Visual>,
+    /// `j` `k` で保ちたい列
+    pub desired_column: Option<Column>,
+    pub recording: Option<Recording>,
+}

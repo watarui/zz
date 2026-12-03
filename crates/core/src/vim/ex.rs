@@ -1,0 +1,411 @@
+//! `:` で入力した Ex コマンドを読む
+//!
+//! Parse, Don't Validate: 入力は [`ExCommand::parse`] で一度だけ読み、行範囲も解決済みの値にする。
+//! 実行する側（`engine`）は文字列を見ない。
+
+use std::ops::Range;
+
+use super::command::{Toggle, VimOption};
+
+/// 読んだ Ex コマンド。行範囲は 0 始まりで、最後の行の次までの半開区間。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExCommand {
+    /// `:10` `:$`
+    Goto(usize),
+    /// `:d`
+    Delete(Range<usize>),
+    /// `:y`
+    Yank(Range<usize>),
+    /// `:sort`
+    Sort(Range<usize>, SortOptions),
+    /// `:g/pattern/d`（`keep` が [`Matching::NonMatching`] なら一致した行を消す。`:g!` `:v` は逆）
+    DeleteMatching {
+        lines: Range<usize>,
+        pattern: String,
+        delete: Matching,
+    },
+    /// `:>` `:<`（`>>` のように重ねると回数）
+    Shift {
+        lines: Range<usize>,
+        direction: ShiftDirection,
+        times: usize,
+    },
+    /// `:j`
+    Join(Range<usize>),
+    /// `:set wrap` `:set nonu` `:set list!`
+    Set(VimOption, Toggle),
+    Substitute(Substitute),
+    Write,
+    Quit,
+    WriteQuit,
+    Undo,
+    Redo,
+    NoHighlight,
+}
+
+/// `:g` で消す行
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matching {
+    /// 一致する行（`:g`）
+    Matching,
+    /// 一致しない行（`:g!` `:v`）
+    NonMatching,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShiftDirection {
+    Indent,
+    Outdent,
+}
+
+/// `:sort` の指定（`!` で逆順、`n` で数値順、`u` で重複を除く、`i` で大文字小文字を区別しない）
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Vim の 4 つの独立したフラグそのまま"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SortOptions {
+    pub reverse: bool,
+    pub numeric: bool,
+    pub unique: bool,
+    pub ignore_case: bool,
+}
+
+/// 行番号の文脈
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lines {
+    /// カーソルのある行
+    pub current: usize,
+    /// 最後の行（テキストが改行で終わるなら、その後ろの空の行は数えない）
+    pub last: usize,
+    /// Visual モードから `:` を押したときの選択行（範囲を省略したときと `'<,'>` に使う）
+    pub visual: Option<Range<usize>>,
+}
+
+impl ExCommand {
+    /// 読めなければ `None`
+    pub fn parse(input: &str, lines: &Lines) -> Option<Self> {
+        let trimmed = input.trim_matches(is_space);
+        let (explicit, rest) = parse_range(trimmed, lines)?;
+        let current = lines
+            .visual
+            .clone()
+            .unwrap_or(lines.current..lines.current + 1);
+        let whole = 0..lines.last + 1;
+        let body = rest.trim_matches(is_space);
+
+        if body.is_empty() {
+            // 範囲だけなら、その最後の行へ移動する（`:10` `:$`）
+            return Some(explicit.map_or(Self::NoHighlight, |range| Self::Goto(range.end - 1)));
+        }
+        let name_len = body
+            .char_indices()
+            .find(|(_, ch)| !ch.is_alphabetic())
+            .map_or(body.len(), |(at, _)| at);
+        let (name, after_name) = body.split_at(name_len);
+        let argument = after_name.trim_matches(is_space);
+        let bare = |command: Self| (argument.is_empty() || argument == "!").then_some(command);
+        let range = || explicit.clone().unwrap_or_else(|| current.clone());
+
+        match name {
+            "w" | "write" => bare(Self::Write),
+            "q" | "quit" | "close" => bare(Self::Quit),
+            "wq" | "x" | "xit" => bare(Self::WriteQuit),
+            "u" | "undo" => argument.is_empty().then_some(Self::Undo),
+            "red" | "redo" => argument.is_empty().then_some(Self::Redo),
+            "noh" | "nohlsearch" => Some(Self::NoHighlight),
+            "d" | "delete" => argument.is_empty().then(|| Self::Delete(range())),
+            "y" | "yank" => argument.is_empty().then(|| Self::Yank(range())),
+            "j" | "join" => {
+                if !argument.is_empty() {
+                    return None;
+                }
+                let range = range();
+                // 1 行だけなら次の行とつなぐ
+                Some(Self::Join(if range.len() > 1 {
+                    range
+                } else {
+                    range.start..(range.start + 2).min(lines.last + 1)
+                }))
+            }
+            "sor" | "sort" => {
+                let reverse = after_name.starts_with('!');
+                let flags = argument.strip_prefix('!').unwrap_or(argument);
+                let letters: Vec<char> = flags.chars().filter(|ch| !ch.is_whitespace()).collect();
+                if !letters.iter().all(|ch| "nui".contains(*ch)) {
+                    return None;
+                }
+                let options = SortOptions {
+                    reverse,
+                    numeric: letters.contains(&'n'),
+                    unique: letters.contains(&'u'),
+                    ignore_case: letters.contains(&'i'),
+                };
+                let lines = explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole));
+                Some(Self::Sort(lines, options))
+            }
+            "g" | "global" | "v" | "vglobal" => {
+                let (spec, invert) = match after_name.strip_prefix('!') {
+                    Some(spec) => (spec, true),
+                    None => (after_name, name.starts_with('v')),
+                };
+                let delimiter = spec.chars().next()?;
+                if delimiter.is_alphanumeric() || delimiter == ' ' {
+                    return None;
+                }
+                let (pattern, command) = spec[delimiter.len_utf8()..].split_once(delimiter)?;
+                if pattern.is_empty() || !matches!(command.trim_matches(is_space), "d" | "delete") {
+                    return None;
+                }
+                Some(Self::DeleteMatching {
+                    lines: explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole)),
+                    pattern: pattern.to_string(),
+                    delete: if invert {
+                        Matching::NonMatching
+                    } else {
+                        Matching::Matching
+                    },
+                })
+            }
+            "set" | "se" => parse_set(argument),
+            "s" | "substitute" => Substitute::parse(after_name, range()).map(Self::Substitute),
+            "" => {
+                // `:>` `:<` `:>>`
+                let first = body.chars().next()?;
+                let direction = match first {
+                    '>' => ShiftDirection::Indent,
+                    '<' => ShiftDirection::Outdent,
+                    _ => return None,
+                };
+                body.chars().all(|ch| ch == first).then(|| Self::Shift {
+                    lines: range(),
+                    direction,
+                    times: body.chars().count(),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn is_space(ch: char) -> bool {
+    ch == ' ' || ch == '\t'
+}
+
+fn parse_set(argument: &str) -> Option<ExCommand> {
+    let (name, toggle) = if let Some(name) = argument.strip_suffix('!') {
+        (name, Toggle::Flip)
+    } else if let Some(name) = argument.strip_prefix("inv") {
+        (name, Toggle::Flip)
+    } else if let Some(name) = argument.strip_prefix("no") {
+        (name, Toggle::Off)
+    } else {
+        (argument, Toggle::On)
+    };
+    let option = match name {
+        "wrap" => VimOption::Wrap,
+        "nu" | "number" => VimOption::LineNumbers,
+        "list" => VimOption::Invisibles,
+        _ => return None,
+    };
+    Some(ExCommand::Set(option, toggle))
+}
+
+/// 行範囲（`%` `.` `$` `10` `3,8` `'<,'>`）を読み、残りの文字列と一緒に返す。
+/// 範囲がなければ `None` の範囲。不正なら `None`。
+fn parse_range<'a>(input: &'a str, lines: &Lines) -> Option<(Option<Range<usize>>, &'a str)> {
+    if let Some(rest) = input.strip_prefix('%') {
+        return Some((Some(0..lines.last + 1), rest));
+    }
+    let Some((first, rest)) = address(input, lines) else {
+        return Some((None, input));
+    };
+    let (last, rest) = match rest.strip_prefix(',') {
+        Some(after) => address(after, lines)?,
+        None => (first, rest),
+    };
+    let (first, last) = (first?, last?);
+    let lower = first.min(last).min(lines.last);
+    let upper = first.max(last).min(lines.last);
+    Some((Some(lower..upper + 1), rest))
+}
+
+/// 1 つの行番号（0 始まり）。`'<` `'>` で Visual の選択がなければ値は `None`。
+fn address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)> {
+    if let Some(rest) = input.strip_prefix('.') {
+        return Some((Some(lines.current), rest));
+    }
+    if let Some(rest) = input.strip_prefix('$') {
+        return Some((Some(lines.last), rest));
+    }
+    if let Some(rest) = input.strip_prefix("'<") {
+        return Some((lines.visual.as_ref().map(|range| range.start), rest));
+    }
+    if let Some(rest) = input.strip_prefix("'>") {
+        return Some((lines.visual.as_ref().map(|range| range.end - 1), rest));
+    }
+    let digits = input.len()
+        - input
+            .trim_start_matches(|ch: char| ch.is_ascii_digit())
+            .len();
+    let number: usize = input.get(..digits)?.parse().ok()?;
+    Some((Some(number.saturating_sub(1)), &input[digits..]))
+}
+
+/// `:[range]s/pattern/replacement/[flags]`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Substitute {
+    pub lines: Range<usize>,
+    pub pattern: String,
+    /// [`crate::search::SearchQuery::replacement`] に渡すテンプレート（Vim の `\1` `&` を `$1` `$0` に直したもの）
+    pub template: String,
+    pub occurrences: Occurrences,
+    /// `None` なら smartcase（パターンに大文字があれば区別する）
+    pub case: Option<crate::search::CaseSensitivity>,
+}
+
+/// 1 行の中で置き換える数
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Occurrences {
+    First,
+    /// `g`
+    All,
+}
+
+impl Substitute {
+    /// `body` は `s` のあとの `/pattern/replacement/flags`
+    pub fn parse(body: &str, lines: Range<usize>) -> Option<Self> {
+        let delimiter = body.chars().next()?;
+        if delimiter.is_alphanumeric() || delimiter == '\\' || delimiter == ' ' {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut current = String::new();
+        let mut escaping = false;
+        for ch in body[delimiter.len_utf8()..].chars() {
+            if escaping {
+                if ch != delimiter {
+                    current.push('\\');
+                }
+                current.push(ch);
+                escaping = false;
+            } else if ch == '\\' {
+                escaping = true;
+            } else if ch == delimiter && parts.len() < 2 {
+                parts.push(std::mem::take(&mut current));
+            } else {
+                current.push(ch);
+            }
+        }
+        if escaping {
+            current.push('\\');
+        }
+        parts.push(current);
+        let mut parts = parts.into_iter();
+        let pattern = parts.next().filter(|pattern| !pattern.is_empty())?;
+        let template = template_from_vim(&parts.next().unwrap_or_default());
+        let flags = parts.next().unwrap_or_default();
+        if !flags.chars().all(|ch| "giI".contains(ch)) {
+            return None;
+        }
+        let case = if flags.contains('I') {
+            Some(crate::search::CaseSensitivity::Sensitive)
+        } else if flags.contains('i') {
+            Some(crate::search::CaseSensitivity::Insensitive)
+        } else {
+            None
+        };
+        Some(Self {
+            lines,
+            pattern,
+            template,
+            occurrences: if flags.contains('g') {
+                Occurrences::All
+            } else {
+                Occurrences::First
+            },
+            case,
+        })
+    }
+}
+
+/// Vim の置換文字列（`\1` `&` `\&` `\n`）を、[`crate::search::Replacement`] のテンプレート（`$1` `$0`）に直す
+pub fn template_from_vim(replacement: &str) -> String {
+    let mut result = String::new();
+    let mut chars = replacement.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some(digit @ '0'..='9') => {
+                    result.push('$');
+                    result.push(digit);
+                }
+                Some('n' | 'r') => result.push('\n'),
+                Some('t') => result.push('\t'),
+                Some('\\') | None => result.push_str("\\\\"),
+                Some('$') => result.push_str("\\$"),
+                Some(other) => result.push(other),
+            },
+            '&' => result.push_str("$0"),
+            '$' => result.push_str("\\$"),
+            _ => result.push(ch),
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(current: usize, last: usize) -> Lines {
+        Lines {
+            current,
+            last,
+            visual: None,
+        }
+    }
+
+    #[test]
+    fn 範囲() {
+        let parse = |input| ExCommand::parse(input, &lines(2, 9));
+        assert_eq!(parse("3,5d"), Some(ExCommand::Delete(2..5)));
+        assert_eq!(parse("%y"), Some(ExCommand::Yank(0..10)));
+        assert_eq!(parse(".,$d"), Some(ExCommand::Delete(2..10)));
+        assert_eq!(parse("10"), Some(ExCommand::Goto(9)));
+        assert_eq!(parse("$"), Some(ExCommand::Goto(9)));
+        assert_eq!(parse("5,3d"), Some(ExCommand::Delete(2..5)), "逆順でもよい");
+        assert_eq!(parse("'<,'>d"), None, "Visual の選択がなければ不正");
+        assert_eq!(parse(""), Some(ExCommand::NoHighlight));
+        assert_eq!(parse("foo"), None);
+    }
+
+    #[test]
+    fn 置換文字列をテンプレートに直す() {
+        assert_eq!(template_from_vim(r"\1-&"), "$1-$0");
+        assert_eq!(template_from_vim(r"\&$"), r"&\$");
+        assert_eq!(template_from_vim(r"a\nb\t"), "a\nb\t");
+        assert_eq!(template_from_vim(r"\\"), r"\\");
+    }
+
+    #[test]
+    fn 置換を読む() {
+        let substitute = Substitute::parse("/a\\/b/c/gI", 0..1);
+        assert_eq!(
+            substitute,
+            Some(Substitute {
+                lines: 0..1,
+                pattern: "a/b".to_string(),
+                template: "c".to_string(),
+                occurrences: Occurrences::All,
+                case: Some(crate::search::CaseSensitivity::Sensitive),
+            })
+        );
+        assert_eq!(
+            Substitute::parse("//c/", 0..1),
+            None,
+            "パターンは空にできない"
+        );
+        assert_eq!(Substitute::parse("/a/b/x", 0..1), None, "知らないフラグ");
+    }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "zz-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "zz のロジック（GPUI に依存しない）"
+
+[dependencies]
+# Shift_JIS（WHATWG の定義で CP932 相当）と EUC-JP の変換
+encoding_rs = "0.8.44"
+# 設定ファイル（config.toml）
+toml = "1.2.3"
+# 検索・置換の正規表現
+regex = "1.13.2"
+# 変換: UUID（v4 / v7）の組み立て。乱数は自前の SplitMix64 から渡す
+uuid = "1.29.3"
+# 変換: Base64 のエンコード / デコード
+base64 = "0.23.1"
+# 変換: JSON の整形の前に、正しい JSON かを確かめる（整形そのものは字句で組み直す）
+serde_json = "1.0.154"
+# 変換: 現在日時（ISO 8601）と、ローカルの UTC オフセット
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+# 差分: 行・文字の差分（Myers）
+similar = "2.7.0"
+# 差分: 行の中の「変わった文字」を書記素（見た目の 1 文字）単位で比べる
+unicode-segmentation = "1.13.3"
+
+[dev-dependencies]
+# プロパティテスト（法則・不変条件をランダムな入力で確かめる）
+proptest = "1.12.0"
+
+[lints]
+workspace = true
