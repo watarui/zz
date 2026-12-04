@@ -1,11 +1,11 @@
-//! 配色（テーマ）を、設定と OS の外観から決めて部品に当てる。
+//! 配色（テーマ）を、設定と OS の外観から決めてコンポーネントに当てる。
 //!
-//! テーマは部品（gpui-component）のテーマファイル（JSON）の形で持つ。1 つのファイルに暗い・明るいの組が入り、
+//! テーマは gpui-component のテーマファイル（JSON）の形で持つ。1 つのファイルに暗い・明るいの組が入り、
 //! 画面の色と、本文の色分け（エディタの背景・行番号・構文の色）をまとめて決める。
 //! - 同梱: `themes/one.json`（One Dark / One Light。Zed の既定の配色に寄せたもの）、
 //!   `themes/ayu.json`（Ayu Dark / Ayu Mirage / Ayu Light。gpui-component のテーマに Mirage を足したもの）、
 //!   `themes/tokyonight.json`（Tokyo Night / Storm / Moon / Day。gpui-component のテーマに Day を足したもの）
-//! - 利用者のもの: 設定フォルダの `themes/*.json`（部品のテーマファイルをそのまま置ける）
+//! - 利用者のもの: 設定フォルダの `themes/*.json`（gpui-component のテーマファイルをそのまま置ける）
 //!
 //! 設定の `theme.preset` がテーマの名前（`Ayu Mirage` など）なら、OS の外観にかかわらずそれを使う。
 //! 組の名前（`One`・`Ayu` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
@@ -31,7 +31,7 @@ const BUNDLED: [&str; 3] = [
 const FALLBACK: &str = "One";
 
 /// 設定にフォント名がないときの等幅フォント（最初に決めて覚えておく）。
-/// macOS では SF Mono、使えなければ部品の既定（Menlo など）
+/// macOS では SF Mono、使えなければ gpui-component の既定（Menlo など）
 static DEFAULT_FONT: OnceLock<SharedString> = OnceLock::new();
 
 /// macOS に入っている SF Mono。ふつうのフォントとしては登録されていないので、ファイルを読み込んで使う
@@ -191,7 +191,7 @@ fn overlay(theme: &mut Theme, config: &AppConfig, font_family: SharedString) {
     if let Some(caret) = config.cursor.color {
         theme.caret = color(caret);
     }
-    // 部品が描くカーソル（入力欄・Insert モードの `blink`）の点滅。`smooth` などは部品にないので、
+    // エディタコンポーネントが描くカーソル（入力欄・Insert モードの `blink`）の点滅。`smooth` などはエディタコンポーネントにないので、
     // 本文は自分で描き、ほかの入力欄は普通に点滅させる
     theme.cursor_blink = if config.cursor.blinking == CursorBlinking::Solid {
         CursorBlink::steady()
@@ -261,7 +261,7 @@ pub fn names(cx: &App) -> Vec<SharedString> {
     let mut themes: Vec<(bool, SharedString)> = ThemeRegistry::global(cx)
         .themes()
         .iter()
-        // 部品の既定のテーマ（Default Light など）は出さない
+        // gpui-component の既定のテーマ（Default Light など）は出さない
         .filter(|(_, file)| !file.is_default)
         .map(|(name, file)| (!file.mode.is_dark(), name.clone()))
         .collect();

@@ -1,6 +1,6 @@
 //! 画面を出さずにウインドウを動かして確かめるテスト。
 //!
-//! 本物の部品を見えないウインドウに描き、キーやクリックを送って、テキストや状態を確かめる
+//! 本物のエディタコンポーネントを見えないウインドウに描き、キーやクリックを送って、テキストや状態を確かめる
 //! （状態機械そのものの仕様は `zz-core` のテストにある。ここでは画面とのつなぎ込みを確かめる）。
 
 use std::path::PathBuf;
@@ -213,7 +213,7 @@ fn delete_paste_undo_redo_rows(cx: &mut TestAppContext) {
     keys(cx, "p");
     assert_eq!(text(&view, cx), "a,b,c\ng,h,i\nd,e,f\nj,k,l\n");
     assert_eq!(cursor(&view, cx), (2, 1));
-    // 元に戻すのはエディタ部品の履歴（表の下に隠してある）
+    // 元に戻すのはエディタコンポーネントの履歴（表の下に隠してある）
     keys(cx, "gg0u");
     assert_eq!(text(&view, cx), "a,b,c\ng,h,i\nj,k,l\n");
     keys(cx, "u");
@@ -1185,7 +1185,7 @@ fn p_pastes_text_copied_elsewhere(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    // Insert モードで選んでコピー（エディタ部品がクリップボードに書く）
+    // Insert モードで選んでコピー（エディタコンポーネントがクリップボードに書く）
     keys(cx, "i");
     view.update(cx, |view, cx| view.select(1..3, cx));
     act(cx, Copy);
@@ -1224,7 +1224,7 @@ fn visual_mode_draws_block_cursor_on_the_moving_end(cx: &mut TestAppContext) {
             (view.state.read(cx).selected_range(), view.shown_cursor(cx))
         })
     };
-    // 部品の選択は `c` の後ろまで。カーソルは `c` に描く
+    // エディタコンポーネントの選択は `c` の後ろまで。カーソルは `c` に描く
     assert_eq!(shown(&view, cx), (1..3, 2));
     keys(cx, "o");
     assert_eq!(shown(&view, cx), (1..3, 1));
@@ -1291,7 +1291,7 @@ fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext)
     let none = gpui_kit::Modifiers::none();
     cx.simulate_mouse_down(past_end, gpui_kit::MouseButton::Left, none);
     cx.run_until_parked();
-    // 部品は行末（改行の上）に置くが、描くのは Vim が戻す先の `c`
+    // エディタコンポーネントは行末（改行の上）に置くが、描くのは Vim が戻す先の `c`
     let placed_and_shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
             (view.state.read(cx).cursor(), view.shown_cursor(cx))

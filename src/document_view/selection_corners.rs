@@ -1,10 +1,10 @@
 //! 選択の角を丸く見せる。
 //!
-//! 部品は選択を角ばった形で文字の下に塗り、形を変える口を持たない。そこで部品が塗ったあとに、角の外側へ
+//! エディタコンポーネントは選択を角ばった形で文字の下に塗り、形を変える口を持たない。そこでエディタコンポーネントが塗ったあとに、角の外側へ
 //! 小さな扇形を重ねる（形は `zz-core` の [`selection::corners`]）。凸の角は背景の色で削り、凹の角は選択の色で
 //! 埋める。扇形は行の高さの 15% ほどなので、重ねても文字にはまずかからない。
 //!
-//! 行ごとの選択の左右の端は、部品が配置した位置（`range_to_bounds`）を読んで求める。折り返した行は、
+//! 行ごとの選択の左右の端は、エディタコンポーネントが配置した位置（`range_to_bounds`）を読んで求める。折り返した行は、
 //! 表示行が変わる位置を二分探索で探す。
 
 use std::ops::Range;
@@ -29,12 +29,12 @@ struct Row {
     span: Span,
     /// 表示行の上端（ウインドウの座標）
     top: Pixels,
-    /// 部品が今の行として背景を塗っている行か
+    /// エディタコンポーネントが今の行として背景を塗っている行か
     active: bool,
 }
 
 impl DocumentView {
-    /// 選択の角に重ねる扇形を描く。選択がない・部品が選択を描かないときは `None`
+    /// 選択の角に重ねる扇形を描く。選択がない・エディタコンポーネントが選択を描かないときは `None`
     pub(super) fn render_selection_corners(
         &self,
         window: &mut Window,
@@ -66,7 +66,7 @@ impl DocumentView {
 
         let theme = cx.theme();
         let background = editor_background(cx);
-        // 部品は行番号を出しているときだけ今の行に背景を塗る
+        // エディタコンポーネントは行番号を出しているときだけ今の行に背景を塗る
         let active_line = theme
             .highlight_theme
             .style
@@ -109,7 +109,7 @@ impl DocumentView {
     }
 }
 
-/// 部品が配置した位置から、形ごとの表示行と行の高さ・本文の枠を求める。
+/// エディタコンポーネントが配置した位置から、形ごとの表示行と行の高さ・本文の枠を求める。
 /// `block` なら `ranges` は矩形選択の行ごとの範囲で、まとめて 1 つの形にする
 fn layout_shapes(
     state: &EditorState,
@@ -190,12 +190,12 @@ fn paint_corner(
     }
 }
 
-/// 部品が配置した位置を読む
+/// エディタコンポーネントが配置した位置を読む
 struct Layout<'a> {
     state: &'a EditorState,
     window: &'a Window,
     cx: &'a gpui_kit::App,
-    /// 選んだ改行に部品が取る幅
+    /// 選んだ改行にエディタコンポーネントが取る幅
     space: Pixels,
     /// 描く表示行の上端の範囲（見えているところと、その 1 行上）
     visible: Range<Pixels>,
@@ -209,7 +209,7 @@ impl Layout<'_> {
             .map(|bounds| bounds.origin)
     }
 
-    /// `range` が見えている表示行ごとに、部品が塗る選択の左右の端
+    /// `range` が見えている表示行ごとに、エディタコンポーネントが塗る選択の左右の端
     fn rows(&self, range: Range<usize>, active_row: usize) -> Vec<Row> {
         let text = self.state.text();
         let Some(lines) = self.state.visible_row_range() else {
@@ -223,7 +223,7 @@ impl Layout<'_> {
         let mut rows = Vec::new();
         for line in first..=last {
             let (start, end) = (text.line_start_offset(line), text.line_end_offset(line));
-            // 部品は選んだ改行に空白 1 つ分の幅を取る（空の行も）
+            // エディタコンポーネントは選んだ改行に空白 1 つ分の幅を取る（空の行も）
             let newline = range.start <= end && range.end > end;
             let (from, to) = (range.start.max(start), range.end.min(end));
             if from > to || (from == to && !newline) {

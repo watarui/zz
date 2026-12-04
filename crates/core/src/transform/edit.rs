@@ -31,7 +31,7 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// `text` に置き換えを当てた結果。画面側がエディタ部品に渡す代わりに、テストで結果を確かめるのにも使う。
+    /// `text` に置き換えを当てた結果。画面側がエディタコンポーネントに渡す代わりに、テストで結果を確かめるのにも使う。
     #[must_use]
     pub fn apply(&self, text: &str) -> String {
         let (mut output, rest) = self.replacements.iter().fold(
@@ -48,7 +48,7 @@ impl Edit {
 
     /// 置き換えを 1 つにまとめる（最初の置き換えの先頭から最後の置き換えの末尾まで）。
     ///
-    /// エディタ部品は 1 回の置き換えを 1 回の「元に戻す」にするので、複数の置き換えも
+    /// エディタコンポーネントは 1 回の置き換えを 1 回の「元に戻す」にするので、複数の置き換えも
     /// 1 回で戻せるように、まとめてから渡す。置き換えがなければ `None`。
     #[must_use]
     pub fn merged(&self, text: &str) -> Option<Replacement> {

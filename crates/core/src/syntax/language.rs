@@ -90,9 +90,9 @@ impl SyntaxLanguage {
         }
     }
 
-    /// エディタ部品（gpui-component）に渡す言語名。
+    /// gpui-component のエディタコンポーネントに渡す言語名。
     ///
-    /// gpui-component の Tree-sitter にない言語（`csv` `tsv` `xml` `conf` `env`）は、部品では
+    /// gpui-component の Tree-sitter にない言語（`csv` `tsv` `xml` `conf` `env`）は、エディタコンポーネントでは
     /// プレーンテキストとして扱われる。このうち CSV / TSV / Config / Env は zz-core の
     /// トークナイザ（[`super::delimited`] [`super::conf`] [`super::dotenv`]）で色を付ける。
     #[must_use]

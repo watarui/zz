@@ -153,7 +153,7 @@ fn bind_keys(cx: &mut App) {
         .into_iter()
         .flatten(),
     );
-    // エディタ部品にも検索（文脈 `Input`）があるので、同じ文脈にも割り当てて、こちらを優先させる
+    // エディタコンポーネントにも検索（文脈 `Input`）があるので、同じ文脈にも割り当てて、こちらを優先させる
     for context in [None, Some("Input")] {
         cx.bind_keys(
             [
@@ -184,8 +184,8 @@ fn bind_keys(cx: &mut App) {
             ]);
         }
     }
-    // 表表示（CSV / TSV）では、セルを書いているとき以外は文字入力の部品にフォーカスがないので、
-    // 部品のショートカットが効かない。メニューバーのない環境でも使えるよう、ここで割り当てる
+    // 表表示（CSV / TSV）では、セルを書いているとき以外はエディタコンポーネントにフォーカスがないので、
+    // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう、ここで割り当てる
     {
         use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
         let table = Some(TABLE_CONTEXT);
@@ -198,7 +198,7 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("shift-z"), Redo, table),
         ]);
     }
-    // macOS の文字入力で使える Emacs 風のキー（部品が持つ Ctrl-A / Ctrl-E のほか）。
+    // macOS の文字入力で使える Emacs 風のキー（エディタコンポーネントが持つ Ctrl-A / Ctrl-E のほか）。
     // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない
     if cfg!(target_os = "macos") {
         use gpui_kit::base::input::{
@@ -271,7 +271,7 @@ fn main() {
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
             app_id: Some("zz".to_string()),
             // Linux でもタイトルバーは自分で描き（タブを並べる）、デスクトップのタイトルバーを重ねない。
-            // 閉じる・最小化・最大化のボタンは部品のタイトルバーが描く。デスクトップが応じなければ今までどおり
+            // 閉じる・最小化・最大化のボタンは gpui-component のタイトルバーが描く。デスクトップが応じなければ今までどおり
             window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Client),
             ..TitleBar::window_options()
         };

@@ -1,4 +1,4 @@
-//! エディタ部品の Rope を、Core が読む [`TextSource`] として見せる
+//! エディタコンポーネントの Rope を、Core が読む [`TextSource`] として見せる
 
 use std::borrow::Cow;
 

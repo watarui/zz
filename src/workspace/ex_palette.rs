@@ -202,7 +202,7 @@ impl Workspace {
                     muted,
                 ),
             });
-        // 打つたびに候補を作り直す（部品の絞り込みは使わない）
+        // 打つたびに候補を作り直す（パレットの絞り込みは使わない）
         let refresh = cx.entity().downgrade();
         Self::palette_command(state, cx)
             .items(rows)

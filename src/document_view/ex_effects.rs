@@ -246,7 +246,7 @@ impl DocumentView {
             let position = format!("{}G0", target + 1);
             for ch in position.chars().chain(keys.chars()) {
                 let handled = self.send(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
-                // Insert モードの文字は Vim が受け取らない（ふだんは部品が入れる）ので、ここで入れる
+                // Insert モードの文字は Vim が受け取らない（ふだんはエディタコンポーネントが入れる）ので、ここで入れる
                 if !handled {
                     let selection = self.state.read(cx).selected_range();
                     self.replace(selection, &ch.to_string(), window, cx);

@@ -2,14 +2,14 @@
 //!
 //! 状態機械は `zz-core` のもの（Vim は [`Vim`]、付帯情報は [`Document`]）。ここは
 //! - キー（GPUI の `Keystroke`）を [`KeyInput`] に直して Vim に渡し、
-//! - 返った依頼（[`Command`] / [`DocumentCommand`]）をエディタ部品（`EditorState`）に当てる解釈器。
+//! - 返った依頼（[`Command`] / [`DocumentCommand`]）をエディタコンポーネント（`EditorState`）に当てる解釈器。
 //!
-//! エディタ部品の外から足しているもの:
-//! - Vim のキーの横取り: `intercept_keystrokes` で部品より先にキーを受け取る（日本語の変換中は横取りしない）。
+//! エディタコンポーネントの外から足しているもの:
+//! - Vim のキーの横取り: `intercept_keystrokes` でエディタコンポーネントより先にキーを受け取る（日本語の変換中は横取りしない）。
 //!   Insert モード以外ではフォーカスをエディタから外し、キーが IME に渡らないようにする
-//! - CSV / TSV の列ごとの色: 部品のハイライトの差し込み口（`csv_highlight`）
-//! - ブロックカーソル: 部品の範囲の装飾（塗りつぶし）と文字色の装飾を重ねる
-//! - 不可視文字: スペースとタブは部品が描く。全角スペースと制御文字は範囲の装飾（枠）で示す。
+//! - CSV / TSV の列ごとの色: エディタコンポーネントのハイライトの差し込み口（`csv_highlight`）
+//! - ブロックカーソル: エディタコンポーネントの範囲の装飾（塗りつぶし）と文字色の装飾を重ねる
+//! - 不可視文字: スペースとタブはエディタコンポーネントが描く。全角スペースと制御文字は範囲の装飾（枠）で示す。
 //!   改行の記号はまだ描かない
 //!
 //! コマンドライン（`/` `?` `:`）はステータスバーの入力欄で入力する。
@@ -162,7 +162,7 @@ pub struct DocumentView {
     reported_cursor: usize,
     /// Insert モード以外のときのフォーカスの置き場所。
     ///
-    /// 文字入力を受ける部品（エディタ）にフォーカスがないと、macOS も Linux（Wayland）も
+    /// 文字入力を受けるエディタコンポーネントにフォーカスがないと、macOS も Linux（Wayland）も
     /// キーを IME に渡さない。Normal モードで日本語入力がオンのままでも、`j` などが
     /// 変換に取られずに届く。
     focus: FocusHandle,
@@ -172,13 +172,13 @@ pub struct DocumentView {
     cursor_since: Instant,
     /// カーソルを次に描き直すタイマー（点滅の切り替わる時刻と、捨てると止まる処理）
     cursor_timer: Option<(Instant, Task<()>)>,
-    /// 部品が描かない不可視文字（全角スペース・制御文字）の枠
+    /// エディタコンポーネントが描かない不可視文字（全角スペース・制御文字）の枠
     invisible_marks: RangeDecorationCollection,
-    /// 不可視文字を表示しているか（部品に最後に設定した値）
+    /// 不可視文字を表示しているか（エディタコンポーネントに最後に設定した値）
     invisibles_shown: bool,
     /// 不可視文字の枠を調べ直す処理（新しく始めたら古いものは捨てる）
     marking: Option<Task<()>>,
-    /// エディタ部品のハイライトに設定している言語
+    /// エディタコンポーネントのハイライトに設定している言語
     highlighted: SyntaxLanguage,
     /// 検索・置換バー
     find: FindBar,
@@ -367,11 +367,11 @@ impl DocumentView {
                 }
                 cx.notify();
             }),
-            // 部品の状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
+            // エディタコンポーネントの状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.editor_changed(window, cx);
             }),
-            // 部品より先にキーを受け取る。ここで止めたキーは部品に届かず、文字も入らない
+            // エディタコンポーネントより先にキーを受け取る。ここで止めたキーはエディタコンポーネントに届かず、文字も入らない
             cx.intercept_keystrokes(move |event, window, cx| {
                 let Some(this) = weak.upgrade() else { return };
                 let handled = this.update(cx, |this, cx| this.handle_key(event, window, cx));
@@ -440,11 +440,11 @@ impl DocumentView {
         }
     }
 
-    /// エディタ部品の状態が変わった（選択・スクロール・テキスト）
+    /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.check_selection(window, cx);
         self.sync_cursor(cx);
-        // カーソルや改行の記号は部品の配置から描くので、スクロールなどでも描き直す
+        // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す
         cx.notify();
     }
 
@@ -460,14 +460,14 @@ impl DocumentView {
         }
     }
 
-    /// Vim を通さずに部品へ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
+    /// Vim を通さずにエディタコンポーネントへ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
     fn typing_directly(&self) -> bool {
         !self.vim_enabled() || self.vim.mode() == ModeKind::Insert
     }
 
     /// 作った直後: Vim と付帯情報に知らせ、表示の設定とアクセス権を合わせる
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 部品は自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
+        // エディタコンポーネントは自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
         // `self.focus` に置くので、そこにフォーカスがあるときも選択（Visual・マウス）を描かせる
         let focus = self.focus.clone();
         self.state
@@ -616,7 +616,7 @@ impl DocumentView {
         match command {
             Command::MoveCursor(offset) => self.select(offset..offset, cx),
             Command::Select(range) => self.select(range, cx),
-            // 部品から複数の選択は読み出せないので、生成・変換のために覚えておく
+            // エディタコンポーネントから複数の選択は読み出せないので、生成・変換のために覚えておく
             Command::SelectBlock(ranges) => {
                 self.block.clone_from(&ranges);
                 self.select_block(ranges, cx);
@@ -642,7 +642,7 @@ impl DocumentView {
             Command::Write => self.save(window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
             Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
-            // 表示のスクロールは、部品がカーソルを見える位置に保つのに任せる
+            // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
             Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
             Command::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
@@ -677,7 +677,7 @@ impl DocumentView {
         });
     }
 
-    /// 矩形選択: 行ごとの範囲をすべて選ぶ（部品の複数の選択）。最初の範囲を選び直してから足す
+    /// 矩形選択: 行ごとの範囲をすべて選ぶ（エディタコンポーネントの複数の選択）。最初の範囲を選び直してから足す
     fn select_block(&self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
         let mut ranges = ranges.into_iter();
         let Some(first) = ranges.next() else {
@@ -723,7 +723,7 @@ impl DocumentView {
             match command {
                 DocumentCommand::Replace { range, text } => self.replace(range, &text, window, cx),
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
-                // ハイライトは部品がやり直す。自動保存はまだない
+                // ハイライトはエディタコンポーネントがやり直す。自動保存はまだない
                 DocumentCommand::Highlight => self.sync_language(cx),
                 DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
                 DocumentCommand::Notify(notice) => {
@@ -735,9 +735,9 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// エディタ部品のハイライトの言語を付帯情報に合わせる（名前を付けて保存したときなど）。
+    /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したときなど）。
     ///
-    /// CSV / TSV にしたときは列の色分けを差し込む。部品の Tree-sitter のハイライトは外から作り直せないので、
+    /// CSV / TSV にしたときは列の色分けを差し込む。エディタコンポーネントの Tree-sitter のハイライトは外から作り直せないので、
     /// CSV / TSV から別の言語にしたときは色が付かない（開き直すと付く）
     fn sync_language(&mut self, cx: &mut Context<Self>) {
         let language = self.document.language();
@@ -759,11 +759,11 @@ impl DocumentView {
     /// 折り返し・行番号・不可視文字を付帯情報に合わせる
     fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wrap = self.document.wraps(&self.config);
-        // 差分の一覧では行番号を自分で描くので、部品の行番号は出さない
+        // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
         let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);
         let kinds = &self.config.invisibles;
-        // 部品はスペースとタブを一緒に描く（片方だけは選べない）
+        // エディタコンポーネントはスペースとタブを一緒に描く（片方だけは選べない）
         let whitespaces = invisibles && (kinds.space || kinds.tab);
         self.state.update(cx, |state, cx| {
             state.set_soft_wrap(wrap, window, cx);
@@ -777,7 +777,7 @@ impl DocumentView {
         self.sync_table(window, cx);
     }
 
-    /// 部品が描かない不可視文字（全角スペース・制御文字）を枠で囲む。
+    /// エディタコンポーネントが描かない不可視文字（全角スペース・制御文字）を枠で囲む。
     /// テキストを変えるたびに全体を調べ直すので、少し待ってから裏で調べる
     fn mark_invisibles(&mut self, cx: &mut Context<Self>) {
         if !self.invisibles_shown {
@@ -903,7 +903,7 @@ impl DocumentView {
         self.send(Event::SelectionChanged, window, cx);
     }
 
-    /// キーを処理する。処理した（部品に渡さない）なら true。
+    /// キーを処理する。処理した（エディタコンポーネントに渡さない）なら true。
     fn handle_key(
         &mut self,
         event: &KeystrokeEvent,
@@ -929,7 +929,7 @@ impl DocumentView {
             return false;
         }
         if !self.vim_enabled() {
-            // 普通のエディタとして: Esc で選択を外す（部品は Esc で何もしない）
+            // 普通のエディタとして: Esc で選択を外す（エディタコンポーネントは Esc で何もしない）
             let keystroke = &event.keystroke;
             let selection = state.selected_range();
             if keystroke.key == "escape" && !keystroke.modifiers.modified() && !selection.is_empty()
@@ -942,8 +942,8 @@ impl DocumentView {
         }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        // Insert モード以外ではエディタにフォーカスがなく、部品のショートカットが効かないので、
-        // 元に戻す / やり直すだけ部品に送る
+        // Insert モード以外ではエディタにフォーカスがなく、エディタコンポーネントのショートカットが効かないので、
+        // 元に戻す / やり直すだけエディタコンポーネントに送る
         if modifiers.platform && self.vim.mode() != ModeKind::Insert && keystroke.key == "z" {
             if self.document.access() == Access::ReadOnly {
                 self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
@@ -972,7 +972,7 @@ impl DocumentView {
             (None, ModeKind::Command) => self.command_line.read(cx).focus_handle(cx),
             _ => self.focus.clone(),
         };
-        // 部品はフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間は部品に置いたままにして、
+        // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
         // 離したとき（`mouse_released`）に置き直す
         if self.mouse_pressed && self.state.read(cx).focus_handle(cx).is_focused(window) {
             return;
@@ -984,7 +984,7 @@ impl DocumentView {
     }
 
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
-    /// （部品は 2 回で語、3 回以上で行を選ぶ。4 回目は部品が行を選んだあとに選び直す）
+    /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.mouse_pressed = true;
         // 表表示では、本文は表の下に隠れている
@@ -1045,7 +1045,7 @@ impl DocumentView {
         });
     }
 
-    /// エディタの部品にアクションを送る（フォーカスがなくても届く）
+    /// エディタコンポーネントにアクションを送る（フォーカスがなくても届く）
     fn dispatch_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.state.read(cx).focus_handle(cx);
         handle.dispatch_action(action, window, cx);
@@ -1053,10 +1053,10 @@ impl DocumentView {
 
     /// ブロックカーソルを描く位置。
     ///
-    /// Normal モードで行末より右を押すと、部品はカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
+    /// Normal モードで行末より右を押すと、エディタコンポーネントはカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
     /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く。
     ///
-    /// Visual モードでは、選択の動く側の端の文字に描く（部品の選択の端は、その文字の後ろにある）
+    /// Visual モードでは、選択の動く側の端の文字に描く（エディタコンポーネントの選択の端は、その文字の後ろにある）
     pub(super) fn shown_cursor(&self, cx: &gpui_kit::App) -> usize {
         if self.vim_enabled()
             && let Some(head) = self.vim.visual_head()
@@ -1083,8 +1083,8 @@ impl DocumentView {
 
     /// 不可視文字を出しているときの、改行の記号。
     ///
-    /// 部品が描くのはスペースとタブだけで、行末の後ろには装飾も置けない。行末のブロックカーソルと同じく、
-    /// 部品が配置した行末の位置（`range_to_bounds`）を読んで、見えている行の行末に記号を重ねる
+    /// エディタコンポーネントが描くのはスペースとタブだけで、行末の後ろには装飾も置けない。行末のブロックカーソルと同じく、
+    /// エディタコンポーネントが配置した行末の位置（`range_to_bounds`）を読んで、見えている行の行末に記号を重ねる
     fn render_newline_marks(
         &self,
         window: &mut Window,
@@ -1202,7 +1202,7 @@ impl DocumentView {
 /// 改行の記号
 const NEWLINE_MARK: &str = "↵";
 
-/// 部品に見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）
+/// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）
 fn viewport(state: &EditorState) -> Viewport {
     match state.visible_row_range() {
         Some(rows) if !rows.is_empty() => Viewport {
@@ -1312,7 +1312,7 @@ fn next_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
 }
 
 /// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
-/// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`] が受けて部品へ渡す）
+/// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`] が受けてエディタコンポーネントへ渡す）
 fn context_menu(
     read_only: bool,
 ) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
@@ -1368,7 +1368,7 @@ impl Render for DocumentView {
             // ドラッグで選んでいる間はフォーカスと Vim への知らせを止める（`sync_focus` `check_selection`）
             .capture_any_mouse_down(cx.listener(Self::mouse_down))
             .capture_any_mouse_up(cx.listener(|_, _: &MouseUpEvent, window, cx| {
-                // 部品が自分のドラッグを終えてから置き直す
+                // エディタコンポーネントが自分のドラッグを終えてから置き直す
                 let this = cx.entity().downgrade();
                 window.defer(cx, move |window, cx| {
                     let _ = this.update(cx, |this, cx| this.mouse_released(window, cx));
@@ -1532,7 +1532,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// エディタ部品の状態（差分ビューアが左右のスクロールをそろえるのに使う）
+    /// エディタコンポーネントの状態（差分ビューアが左右のスクロールをそろえるのに使う）
     pub fn editor(&self) -> &Entity<EditorState> {
         &self.state
     }

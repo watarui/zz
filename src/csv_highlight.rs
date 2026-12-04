@@ -1,7 +1,7 @@
-//! CSV / TSV の列ごとの色を gpui-component のエディタ部品に渡す。
+//! CSV / TSV の列ごとの色を gpui-component のエディタコンポーネントに渡す。
 //!
-//! 部品のハイライトの差し込み口（`InputHighlighter`）を使う。列分けは `zz_core` の
-//! `syntax::delimited`。部品は描く範囲の色だけを `styles` で聞いてくるので、
+//! エディタコンポーネントのハイライトの差し込み口（`InputHighlighter`）を使う。列分けは `zz_core` の
+//! `syntax::delimited`。エディタコンポーネントは描く範囲の色だけを `styles` で聞いてくるので、
 //! 大きなファイルでも色を付けるのは見えている行だけで済む。
 
 use std::ops::Range;
@@ -45,7 +45,7 @@ pub fn delimiter_for(language: &str) -> Option<u8> {
     }
 }
 
-/// 部品に渡すハイライトの作り方。CSV / TSV 以外の言語では何も返さない。
+/// エディタコンポーネントに渡すハイライトの作り方。CSV / TSV 以外の言語では何も返さない。
 ///
 /// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
 /// CSV / TSV のエディタにだけ設定する。
@@ -126,7 +126,7 @@ impl InputHighlighter for DelimitedHighlighter {
         range: &Range<usize>,
         _resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        // 部品の約束: `range` を隙間なく覆う、重ならない範囲の並びを返す
+        // エディタコンポーネントの約束: `range` を隙間なく覆う、重ならない範囲の並びを返す
         let mut styles = Vec::new();
         let mut cursor = range.start;
         for cell in delimited::overlapping(&self.cells, range) {

@@ -66,7 +66,7 @@ pub fn create(
                 let text = input.read(cx).value();
                 this.send_ai(AiEvent::InstructionChanged(&text), window, cx);
             }
-            // Shift+Enter は改行（部品が入れる）。そのときも PressEnter は届くので、実行しない
+            // Shift+Enter は改行（エディタコンポーネントが入れる）。そのときも PressEnter は届くので、実行しない
             InputEvent::PressEnter { shift: true, .. } => {}
             InputEvent::PressEnter { secondary, .. } => {
                 let reviewing = matches!(this.ai.stage(), Stage::Reviewing { .. });
@@ -294,7 +294,7 @@ impl DocumentView {
             h_flex()
                 .gap_2()
                 .items_start()
-                // 入力欄の行と同じ幅の見えない部品を両側に置いて、端をそろえる
+                // 入力欄の行と同じ幅の見えない要素を両側に置いて、端をそろえる
                 .child(div().invisible().child(ai_mark(muted)))
                 .child(div().flex_1().min_w_0().child(content))
                 .child(

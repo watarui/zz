@@ -302,7 +302,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Shift と矢印キー: 普通のエディタと同じく範囲を選ぶ。Normal なら Visual にしてから動かし、
-    /// Visual ならそのまま動かす。Insert では部品に任せる（部品が選ぶ）
+    /// Visual ならそのまま動かす。Insert ではエディタコンポーネントに任せる（エディタコンポーネントが選ぶ）
     fn shift_arrow(&mut self, input: KeyInput) -> bool {
         let arrow = matches!(input.key, Key::Left | Key::Right | Key::Up | Key::Down);
         let plain = KeyInput {

@@ -3,12 +3,12 @@
 //! 点滅の見え方（[`CursorBlinking`]）は `zz-core` の [`cursor::frame`]。ここは見え方を受け取って描き、
 //! 次に描き直す時（毎フレームか、何ミリ秒後か）を仕掛ける。
 //!
-//! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（部品のカーソルは幅 1px の縦線だけ）。
+//! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（エディタコンポーネントのカーソルは幅 1px の縦線だけ）。
 //!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
 //!   Visual モードでは選択の動く側の端の文字に描き、選んでいる間もどこにカーソルがあるかわかるようにする。
-//! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` なら部品に任せる。`smooth` / `phase` / `expand` は
-//!   部品が描けないので、部品のカーソルを透明にしてここで描く。部品は描くたびにテーマから色を設定し直すので、
-//!   部品の配置のあと（`canvas` の prepaint）で毎回透明にする。複数カーソルのときは位置を読めないので部品に任せる。
+//! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` ならエディタコンポーネントに任せる。`smooth` / `phase` / `expand` は
+//!   エディタコンポーネントが描けないので、エディタコンポーネントのカーソルを透明にしてここで描く。エディタコンポーネントは描くたびにテーマから色を設定し直すので、
+//!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする。複数カーソルのときは位置を読めないのでエディタコンポーネントに任せる。
 
 use std::time::{Duration, Instant};
 
@@ -54,7 +54,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// ここで描くカーソルの形と、点滅させるか。描かない（部品に任せる・出さない）なら `None`
+    /// ここで描くカーソルの形と、点滅させるか。描かない（エディタコンポーネントに任せる・出さない）なら `None`
     pub(super) fn cursor_look(&self, window: &Window, cx: &App) -> Option<(Look, bool)> {
         if self.shows_table() || !self.is_active(window, cx) {
             return None;
@@ -211,7 +211,7 @@ pub(super) fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> Shape
     )
 }
 
-/// 部品が描く縦線のカーソルを透明にした見た目（ほかは部品がテーマから作るものと同じ）
+/// エディタコンポーネントが描く縦線のカーソルを透明にした見た目（ほかはエディタコンポーネントがテーマから作るものと同じ）
 fn hidden_caret_style(cx: &App) -> InputEditorStyle {
     let theme = cx.theme();
     let style = &theme.highlight_theme.style;

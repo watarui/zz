@@ -1,19 +1,19 @@
 //! CSV / TSV の表表示。
 //!
-//! 状態は `zz-core` の状態機械（[`Grid`]）。テキストはエディタ部品が持ったままで（元に戻す履歴もそのまま）、
+//! 状態は `zz-core` の状態機械（[`Grid`]）。テキストはエディタコンポーネントが持ったままで（元に戻す履歴もそのまま）、
 //! ここは
-//! - テキストから索引（[`Sheet`]）を作って、表の部品（gpui-component の `DataTable`）に描かせ、
+//! - テキストから索引（[`Sheet`]）を作って、表のコンポーネント（gpui-component の `DataTable`）に描かせ、
 //! - キー・マウス・クリップボードの操作を [`GridEvent`] にして渡し、返った依頼（[`Command`]）を
-//!   エディタ部品とセルの入力欄に当てる。
+//!   エディタコンポーネントとセルの入力欄に当てる。
 //!
-//! 表の部品に任せるのは、行と列の配置・見えている範囲だけを描くこと・スクロール・列の幅の変更。
-//! カーソルと選択は部品のものを使わず、セルを描くときに自分で塗る（部品は 1 つのセルしか選べないため）。
+//! `DataTable` に任せるのは、行と列の配置・見えている範囲だけを描くこと・スクロール・列の幅の変更。
+//! カーソルと選択は `DataTable` のものを使わず、セルを描くときに自分で塗る（`DataTable` は 1 つのセルしか選べないため）。
 //!
 //! 見出しの行（列名が書いてある行。ふつうは 1 行目）は、列の番号の下に固定して描き、スクロールさせない。
-//! 絞り込みはテキストを変えず、条件に合う行（[`Shown`]）だけを部品に並べる。
+//! 絞り込みはテキストを変えず、条件に合う行（[`Shown`]）だけを `DataTable` に並べる。
 //!
-//! エディタ部品は表の下に隠したまま描く。元に戻す / やり直すは部品のアクションでしか呼べず、
-//! アクションは描いてある部品にしか届かないため。表のカーソルがあるセルの先頭にエディタのカーソルも
+//! エディタコンポーネントは表の下に隠したまま描く。元に戻す / やり直すはエディタコンポーネントのアクションでしか呼べず、
+//! アクションは描いてあるエディタコンポーネントにしか届かないため。表のカーソルがあるセルの先頭にエディタのカーソルも
 //! 置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 
 use std::iter;
@@ -260,7 +260,7 @@ fn row_height(font_size: Pixels) -> Pixels {
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///
-/// 表の部品は、余白を自分で決める列の見出しに、並べ替えの印のための右の余白を足す。そのままだと見出しが
+/// `DataTable` は、余白を自分で決める列の見出しに、並べ替えの印のための右の余白を足す。そのままだと見出しが
 /// セルより狭くなって縦線がずれるので、同じだけ右へ広げて列の幅いっぱいにする
 fn header_overhang(cx: &App) -> Pixels {
     let size = Size::Size(row_height(cx.theme().mono_font_size));
@@ -340,9 +340,9 @@ impl Colors {
     }
 }
 
-/// 表の部品に渡す、描くための写し。
+/// `DataTable` に渡す、描くための写し。
 ///
-/// 部品は描くたびにここを読む。描いている最中に画面（[`DocumentView`]）は読めないので、
+/// `DataTable` は描くたびにここを読む。描いている最中に画面（[`DocumentView`]）は読めないので、
 /// 画面の側から変わるたびに写しを入れ直す（[`DocumentView::sync_grid_view`]）。
 struct GridDelegate {
     view: WeakEntity<DocumentView>,
@@ -552,12 +552,12 @@ impl GridDelegate {
                 )
             })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                // フォーカスは自分で置く（表の部品に移させない）
+                // フォーカスは自分で置く（DataTable に移させない）
                 window.prevent_default();
                 let _ = press.update(cx, |this, cx| this.grid_pressed(pos, event, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                // 表の部品の右クリックの印（行を枠で囲む）は出さない
+                // DataTable の右クリックの印（行を枠で囲む）は出さない
                 cx.stop_propagation();
                 window.prevent_default();
                 let _ = menu.update(cx, |this, cx| {
@@ -857,7 +857,7 @@ impl DocumentView {
                 _ => {}
             },
         );
-        // 選択・並べ替え・列の入れ替えは部品のものを使わない
+        // 選択・並べ替え・列の入れ替えは DataTable のものを使わない
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .cell_selectable(false)
@@ -1072,7 +1072,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// 表の部品に、描くための写しを入れ直す
+    /// `DataTable` に、描くための写しを入れ直す
     fn sync_grid_view(&mut self, cx: &mut Context<Self>) {
         let header_line = self.document.csv_header_line();
         let Some(pane) = &mut self.grid else {
@@ -1165,7 +1165,7 @@ impl DocumentView {
         };
         let text = self.state.read(cx).text().to_string();
         // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
-        // （エディタ部品は、元に戻してもカーソルを変えた場所へ動かさない）
+        // （エディタコンポーネントは、元に戻してもカーソルを変えた場所へ動かさない）
         let offset = common_prefix(&pane.data.text, &text);
         pane.data = Rc::new(GridData::new(text, pane.data.sheet.delimiter()));
         pane.refresh_shown();
@@ -1192,7 +1192,7 @@ impl DocumentView {
         });
     }
 
-    /// 表表示のときのキー。処理した（部品に渡さない）なら true
+    /// 表表示のときのキー。処理した（コンポーネントに渡さない）なら true
     pub(super) fn grid_key(
         &mut self,
         event: &KeystrokeEvent,
