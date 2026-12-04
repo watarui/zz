@@ -280,6 +280,13 @@ mod tests {
             .find(|c| c.paint == Paint::Selection)
             .map(|c| (c.row, c.x, c.radius));
         assert_eq!(concave, Some((0, 49., 0.5)));
+        // 左も同じ（行の端が 0 でないところで）
+        let found = corners(&[span(3., 50.), span(2., 50.)], 3.);
+        let concave = found
+            .iter()
+            .find(|c| c.paint == Paint::Selection)
+            .map(|c| (c.row, c.x, c.radius));
+        assert_eq!(concave, Some((0, 3., 0.5)));
     }
 
     fn spans() -> impl Strategy<Value = Vec<Span>> {

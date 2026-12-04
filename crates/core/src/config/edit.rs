@@ -144,6 +144,16 @@ mod tests {
         );
     }
 
+    /// `\\`（逃がした `\`）のあとの `"` は文字列を閉じる
+    #[test]
+    fn escaped_backslash_then_quote_ends_the_string() {
+        let text = "[theme]\npreset = \"a\\\\\" # note\n";
+        assert_eq!(
+            set_string(text, "theme", "preset", "x"),
+            "[theme]\npreset = \"x\"   # note\n"
+        );
+    }
+
     /// 制御文字は `\uXXXX` で書く
     #[test]
     fn control_characters_are_escaped() {
