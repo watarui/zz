@@ -356,9 +356,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 矩形でヤンクした内容を、カーソルの列から下の行へ 1 行ずつ貼る（`p` `P`）
-    pub(super) fn put_block(&mut self, content: &str, after: bool) {
+    /// 矩形でヤンクした内容を、カーソルの列から下の行へ 1 行ずつ貼る（`p` `P`）。
+    /// 回数を付けたら、矩形を回数分だけ横に並べる（短い行は矩形の幅まで空白で埋めてから次を並べる。Vim と同じ）
+    pub(super) fn put_block(&mut self, content: &str, after: bool, count: usize) {
         let pieces: Vec<&str> = content.split('\n').collect();
+        let width = pieces
+            .iter()
+            .map(|piece| piece.graphemes(true).count())
+            .max()
+            .unwrap_or_default();
+        let repeated: Vec<String> = pieces
+            .iter()
+            .map(|piece| {
+                let padding = " ".repeat(width - piece.graphemes(true).count());
+                let mut line = format!("{piece}{padding}").repeat(count.saturating_sub(1));
+                line.push_str(piece);
+                line
+            })
+            .collect();
+        let pieces: Vec<&str> = repeated.iter().map(String::as_str).collect();
         let cursor = self.cursor();
         let first_line = self.text.line(cursor);
         let column = self.text.column(cursor)

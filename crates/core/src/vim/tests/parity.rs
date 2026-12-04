@@ -152,6 +152,14 @@ const CASES: &[(&str, &str, &str)] = &[
         "gg<C-v>jly4G<C-v>jjp",
         "PQ\nRS\nTU\n  |PQbc\nx RS\n  de",
     ),
+    // 回数付きの矩形の `p` は、矩形を横に並べる（短い行は矩形の幅まで空白で埋める）
+    ("    (b c) x1 ba|r", "<C-v>T d3p", "    (b c) x1 |barbarbar"),
+    (
+        "|ab\nc\nxyz\nxyz",
+        "<C-v>j$y2j2p",
+        "ab\nc\nx|ababyz\nxc c yz",
+    ),
+    ("|ab\nc\nxyz", "<C-v>j$y2j3p", "ab\nc\nx|abababyz\n c c c"),
     // 最後の行を越える範囲は何もしない（行番号だけなら最後の行へ動く）
     ("a\n|b\nc", ":2,5d<CR>", "a\n|b\nc"),
     ("a\n|b\nc", ":4d<CR>", "a\n|b\nc"),

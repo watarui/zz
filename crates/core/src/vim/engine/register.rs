@@ -151,7 +151,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         if register.kind == RegisterKind::Blockwise {
-            self.put_block(&register.text, after);
+            self.put_block(&register.text, after, count);
             return;
         }
         let content = register.text.repeat(count);
