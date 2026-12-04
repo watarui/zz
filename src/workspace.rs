@@ -529,7 +529,7 @@ impl Workspace {
             TabRequest::List => self.toggle_file_finder(window, cx),
             TabRequest::Next => self.send(TabsEvent::SelectNext, window, cx),
             TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
-            TabRequest::Go(n) => self.select_index(n - 1, window, cx),
+            TabRequest::Go(index) => self.select_index(index, window, cx),
             TabRequest::New => self.open(Open::Scratch, window, cx),
             TabRequest::Edit(name) => {
                 let path = crate::paths::resolve(&name, self.active_folder(cx).as_deref());

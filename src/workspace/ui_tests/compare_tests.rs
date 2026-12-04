@@ -285,14 +285,21 @@ fn a_diff_tab_closes_without_asking(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 1);
 }
 
-/// 差分のタブはセッションに残さない（次に起動したときは開かない）
+/// 差分のタブはセッションに残さない（次に起動したときは開かない）。差分のタブを選んでいたら、
+/// 次に起動したときは、その左（なければ右）の文書のタブを選ぶ
 #[gpui_kit::test]
 fn diff_tabs_are_left_out_of_the_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open_clipboard_diff(cx, &host);
+    let saved = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    write_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    let diff = selected(&workspace, cx);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, diff]);
     wait_for_persist(cx);
     let saved = host.sessions().pop().expect("the session is written");
-    assert_eq!(saved.tabs, [1]);
+    assert_eq!(saved.tabs, [1, 2]);
+    assert_eq!(saved.selected, Some(2));
 }
 
 /// 差分のタブの中で Vim の `:q` を打つと、そのタブを閉じる

@@ -75,8 +75,9 @@ impl Workspace {
         self.recent.include_all(&paths, cx);
     }
 
-    /// 今の中身（文書のタブだけ。差分ビューアは残さない）
+    /// 今の中身（文書のタブだけ。差分ビューアは残さない）。差分ビューアを選んでいたら、近くの文書のタブを選んでおく
     fn session(&self, cx: &App) -> Session {
+        let is_document = |id| self.pane(id).is_some_and(|pane| pane.document().is_some());
         let tabs = self
             .documents()
             .map(|(tab, view)| {
@@ -91,7 +92,7 @@ impl Workspace {
             .collect();
         Session {
             tabs,
-            selected: Some(self.tabs.selected()),
+            selected: self.tabs.nearest_selected(is_document),
         }
     }
 }

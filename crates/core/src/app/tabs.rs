@@ -128,6 +128,20 @@ impl Tabs {
         self.selected
     }
 
+    /// 選んでいるタブに近い順（選んでいるタブ・左へ・右へ）に探した、`keep` を満たす最初のタブ。
+    ///
+    /// セッションに残さないタブ（差分ビューア）を選んで終了したとき、次の起動で選ぶタブを決めるのに使う
+    #[must_use]
+    pub fn nearest_selected(&self, keep: impl Fn(DocumentId) -> bool) -> Option<DocumentId> {
+        let at = self.index_of(self.selected)?;
+        let (left, right) = self.tabs.split_at(at + 1);
+        left.iter()
+            .rev()
+            .chain(right)
+            .map(|tab| tab.id)
+            .find(|&id| keep(id))
+    }
+
     fn index_of(&self, id: DocumentId) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.id == id)
     }
@@ -257,6 +271,16 @@ mod tests {
 
     fn order(tabs: &Tabs) -> Vec<u128> {
         tabs.tabs().iter().map(|tab| tab.id.get()).collect()
+    }
+
+    #[test]
+    fn nearest_selected_looks_at_the_selected_tab_then_left_then_right() {
+        let mut tabs = tabs(4);
+        tabs.handle(TabsEvent::Select(id(3)));
+        assert_eq!(tabs.nearest_selected(|_| true), Some(id(3)));
+        assert_eq!(tabs.nearest_selected(|tab| tab != id(3)), Some(id(2)));
+        assert_eq!(tabs.nearest_selected(|tab| tab == id(4)), Some(id(4)));
+        assert_eq!(tabs.nearest_selected(|_| false), None);
     }
 
     #[test]

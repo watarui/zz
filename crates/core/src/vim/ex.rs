@@ -363,11 +363,12 @@ fn is_space(ch: char) -> bool {
 /// タブ（バッファ）を扱うコマンド: `:ls` `:bn` `:bp` `:b 3` `:enew` `:e ファイル`
 fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
     let bare = |request: TabRequest| argument.is_empty().then_some(request);
+    // 1 始まりの番号を、ここで 0 始まりの位置にする（`:b 0` は読めない）
     let number = || {
         argument
             .parse::<usize>()
             .ok()
-            .filter(|&n| n > 0)
+            .and_then(|n| n.checked_sub(1))
             .map(TabRequest::Go)
     };
     match name {
@@ -619,8 +620,12 @@ mod tests {
         assert_eq!(parse("bn"), tabs(TabRequest::Next));
         assert_eq!(parse("tabn"), tabs(TabRequest::Next));
         assert_eq!(parse("bp"), tabs(TabRequest::Previous));
-        assert_eq!(parse("b 3"), tabs(TabRequest::Go(3)));
-        assert_eq!(parse("tabn 2"), tabs(TabRequest::Go(2)));
+        assert_eq!(
+            parse("b 3"),
+            tabs(TabRequest::Go(2)),
+            "0 始まりの位置にする"
+        );
+        assert_eq!(parse("tabn 1"), tabs(TabRequest::Go(0)));
         assert_eq!(parse("b 0"), None);
         assert_eq!(parse("enew"), tabs(TabRequest::New));
         assert_eq!(parse("tabnew"), tabs(TabRequest::New));

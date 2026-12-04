@@ -90,7 +90,7 @@ pub enum TabRequest {
     Next,
     /// `:bp` `:bN` `:tabp`
     Previous,
-    /// `:b 3` `:tabn 3`（1 始まりの何番目のタブ）
+    /// `:b 3` `:tabn 3`。タブの位置（0 始まり。`:b 3` なら 2）
     Go(usize),
     /// `:enew` `:tabnew`（新しい空のタブ）
     New,
