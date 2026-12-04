@@ -728,6 +728,17 @@ mod search {
     }
 
     #[test]
+    fn incremental_search_does_not_report_errors_while_typing() {
+        let mut vim = Harness::new("a|bc");
+        vim.keys("/");
+        vim.handle(Event::CommandLineChanged("zzz"));
+        vim.handle(Event::CommandLineChanged("("));
+        assert_eq!(vim.messages, Vec::<String>::new());
+        vim.handle(Event::CommandLineSubmitted("("));
+        assert_eq!(vim.messages, vec!["E383: Invalid search string: ("]);
+    }
+
+    #[test]
     fn cancel_returns_to_original_position() {
         let mut vim = Harness::new("a|bc");
         vim.keys("/");
@@ -772,6 +783,22 @@ mod ex_command {
         assert_eq!(vim.text.as_str(), "X-X\nb\nX");
         assert_eq!(vim.messages, vec!["3 substitutions on 2 lines"]);
         assert_eq!(vim.mode(), ModeKind::Normal);
+    }
+
+    #[test]
+    fn substitute_reports_counts_only_when_more_than_one() {
+        let report = |marked: &str, command: &str| {
+            let mut vim = Harness::new(marked);
+            vim.keys(":");
+            vim.command_line(command);
+            vim.messages
+        };
+        assert_eq!(report("|a-a", "s/a/X/"), Vec::<String>::new());
+        assert_eq!(report("|a-a", "s/a/X/g"), vec!["2 substitutions on 1 line"]);
+        assert_eq!(
+            report("|a\na", "%s/a/X/"),
+            vec!["2 substitutions on 2 lines"]
+        );
     }
 
     #[test]

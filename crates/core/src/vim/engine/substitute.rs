@@ -65,7 +65,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_and_move(start..end, replaced_lines.join("\n"), |after| {
             after.first_non_blank(last_changed)
         });
-        if changed_lines > 1 || substitutions > 1 {
+        // 2 行以上に当たったなら 2 か所以上なので、数だけで決まる
+        if substitutions > 1 {
             self.notify(Notice::Substitutions {
                 count: substitutions,
                 lines: changed_lines,

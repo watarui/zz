@@ -2,7 +2,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
-use crate::vim::{Command, InsertSource, TabRequest};
+use crate::vim::{Command, Event, InsertSource, Prompt, TabRequest};
 
 fn run(marked: &str, command: &str) -> Harness {
     let mut vim = Harness::new(marked);
@@ -122,6 +122,52 @@ fn case_sensitivity_settings() {
     run_on(&mut vim, "set nosmartcase");
     run_on(&mut vim, "s/A/b/");
     assert_eq!(vim.text.as_str(), "b A");
+    // `ic!` と `invic` は切り替える
+    let mut vim = Harness::new("|A a\nA a");
+    run_on(&mut vim, "set ic!");
+    run_on(&mut vim, "s/a/b/");
+    assert_eq!(vim.text.as_str(), "A b\nA a");
+    run_on(&mut vim, "set invic");
+    run_on(&mut vim, "2s/a/b/");
+    assert_eq!(vim.text.as_str(), "A b\nb a");
+}
+
+#[test]
+fn retab_leaves_the_cursor_in_the_range() {
+    assert_eq!(run("\ta\nb\n|c", "1retab").marked(), "    |a\nb\nc");
+    assert_eq!(run("|a\n\tb\nc", "2,3retab").marked(), "a\n    |b\nc");
+}
+
+#[test]
+fn yank_lines_takes_just_the_range() {
+    let mut vim = run("a\n|b\nc\nd", "2y");
+    vim.keys("Gp");
+    assert_eq!(vim.text.as_str(), "a\nb\nc\nd\nb");
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("1 line yanked")
+    );
+}
+
+#[test]
+fn ex_commands_on_an_empty_text() {
+    assert_eq!(run("|", "1").marked(), "|");
+    assert_eq!(run("|", "d").marked(), "|");
+}
+
+#[test]
+fn going_to_a_line_moves_the_cursor_once() {
+    let mut vim = Harness::new("a\nb\n|c");
+    vim.keys(":");
+    vim.handle(Event::CommandLineChanged("1"));
+    assert_eq!(vim.vim.command_line(), Some((Prompt::Ex, "1")));
+    let reaction = vim.handle(Event::CommandLineSubmitted("1"));
+    let moves: Vec<&Command> = reaction
+        .commands()
+        .iter()
+        .filter(|command| matches!(command, Command::MoveCursor(_)))
+        .collect();
+    assert_eq!(moves, [&Command::MoveCursor(0)]);
 }
 
 #[test]

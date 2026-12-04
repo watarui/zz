@@ -93,12 +93,28 @@ fn operator_with_f_and_t() {
 }
 
 #[test]
+fn turning_vim_on_returns_to_normal_mode_on_a_character() {
+    let mut vim = Harness::insert("ab|\ncd");
+    vim.handle(crate::vim::Event::Activated);
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.marked(), "a|b\ncd", "行末の改行の上には置かない");
+    let mut vim = Harness::new("|abc");
+    vim.keys("2");
+    vim.handle(crate::vim::Event::Activated);
+    vim.keys("x");
+    assert_eq!(vim.text.as_str(), "bc", "入力途中のキーは捨てる");
+}
+
+#[test]
 fn tilde() {
     let mut vim = Harness::new("|abC d");
     vim.keys("~");
     assert_eq!(vim.marked(), "A|bC d");
     vim.keys("3~");
     assert_eq!(vim.marked(), "ABc |d");
+    let mut vim1 = Harness::new("a|b\ncd");
+    vim1.keys("5~");
+    assert_eq!(vim1.marked(), "a|B\ncd", "行末で止まり、次の行には及ばない");
     let mut vim2 = Harness::new("foo |Bar baz");
     vim2.keys("viwU");
     assert_eq!(vim2.text.as_str(), "foo BAR baz");

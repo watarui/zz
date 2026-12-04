@@ -251,10 +251,19 @@ impl fmt::Display for Notice {
             Self::PatternNotFound(pattern) => write!(f, "E486: Pattern not found: {pattern}"),
             Self::InvalidPattern(pattern) => write!(f, "E383: Invalid search string: {pattern}"),
             Self::NotAnEditorCommand(input) => write!(f, "E492: Not an editor command: {input}"),
+            // 1 のときは単数形（Vim と同じ文面）
+            Self::LinesYanked(1) => f.write_str("1 line yanked"),
             Self::LinesYanked(count) => write!(f, "{count} lines yanked"),
+            Self::FewerLines(1) => f.write_str("1 line less"),
             Self::FewerLines(count) => write!(f, "{count} fewer lines"),
             Self::Substitutions { count, lines } => {
-                write!(f, "{count} substitutions on {lines} lines")
+                let substitutions = if *count == 1 {
+                    "substitution"
+                } else {
+                    "substitutions"
+                };
+                let line_word = if *lines == 1 { "line" } else { "lines" };
+                write!(f, "{count} {substitutions} on {lines} {line_word}")
             }
             Self::MarkNotSet => f.write_str("E20: Mark not set"),
             Self::NoPreviousSubstitute => f.write_str("E35: No previous substitute"),

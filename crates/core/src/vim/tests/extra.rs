@@ -295,6 +295,16 @@ mod ex_command {
             vim.messages.last().map(String::as_str),
             Some("2 fewer lines")
         );
+        let vim = run("|drop\ndrop\nkeep\ndrop", "g/drop/d");
+        assert_eq!(vim.text.as_str(), "keep");
+        assert_eq!(
+            vim.messages.last().map(String::as_str),
+            Some("3 fewer lines")
+        );
+        // 最後の行まで消したら、前の行の改行も消す。すべて消したら空になる
+        assert_eq!(run("|a\ndrop", "g/drop/d").marked(), "|a");
+        assert_eq!(run("|drop\ndrop", "g/drop/d").marked(), "|");
+        assert_eq!(run("|drop\ndrop\n", "g/drop/d").marked(), "|");
         assert_eq!(
             run("|keep 1\ndrop\nkeep 2", "v/keep/d").text.as_str(),
             "keep 1\nkeep 2"

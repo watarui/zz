@@ -241,6 +241,8 @@ mod tests {
         assert_eq!(expand_tabs("\ta", four), "    a");
         assert_eq!(expand_tabs("ab\tc", four), "ab  c");
         assert_eq!(expand_tabs("あ\tc", four), "あ   c");
+        // 続くタブは、前のタブで進んだ列から数える
+        assert_eq!(expand_tabs("a\t\tb", four), "a       b");
     }
 
     proptest! {

@@ -148,7 +148,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return None;
         }
         let start = match direction {
-            Direction::Forward => self.text.next(from).max(from + 1).min(self.text.len()),
+            Direction::Forward => self.text.next(from).min(self.text.len()),
             Direction::Backward => from,
         };
         let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
