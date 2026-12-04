@@ -120,6 +120,8 @@ pub struct Workspace {
     palette: Option<Palette>,
     /// タブの並びの横スクロール（右端の矢印で送る）
     tab_scroll: ScrollHandle,
+    /// 最後に見える位置まで送ったタブ（描くときに比べるので、描画中に書き換えられる Cell）
+    revealed_tab: std::cell::Cell<Option<DocumentId>>,
     /// 最近使ったファイル（パレットから開き直す）
     recent: Recent,
     _lifecycle: [Subscription; 4],
@@ -199,6 +201,7 @@ impl Workspace {
             persisting: None,
             palette: None,
             tab_scroll: ScrollHandle::new(),
+            revealed_tab: std::cell::Cell::new(None),
             recent: crate::recent_file::load(recent_limit),
             _lifecycle: lifecycle,
             _watching_config: watch_config(window, cx),
@@ -654,9 +657,18 @@ impl Workspace {
             .iter()
             .position(|tab| tab.id == self.tabs.selected())
             .unwrap_or(0);
+        // 選んでいるタブが変わったら（新しいタブ・設定を開いたときなど）、見える位置まで送る
+        if self.revealed_tab.get() != Some(self.tabs.selected()) {
+            self.revealed_tab.set(Some(self.tabs.selected()));
+            self.tab_scroll.scroll_to_item(selected);
+        }
         // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
         // 上に隙間を残さない（ウインドウを掴むのは右端の空き）
         TabBar::new("tabs")
+            // 並びの枠の幅に収め、はみ出したタブは部品の中で横にスクロールさせる
+            // （収めないと、部品がタブ全部の幅になって外側で切れるだけになり、端のタブまで送れない）
+            .w_full()
+            .min_w_0()
             // タイトルバーの高さいっぱいに広げ、タブを下端にそろえる。
             // タブバーのほうが低いと、タブバーの下の線とタイトルバーの下端で線が 2 本に見える
             .h_full()
@@ -1063,8 +1075,6 @@ impl Workspace {
                         .pr_3()
                         .gap(px(6.))
                         .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
                         .bg(theme.popover)
                         .text_sm()
                         .text_color(theme.muted_foreground)
@@ -1394,8 +1404,7 @@ impl Workspace {
                         .max_w_full()
                         .bg(theme.popover)
                         .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
+                        // 枠線は引かず、影だけで浮かせる（線があると野暮ったく見える）
                         .shadow_lg()
                         .overflow_hidden()
                         // パレットの中を押しても閉じない
@@ -1424,6 +1433,8 @@ impl Workspace {
         let confirm = cx.entity().downgrade();
         let cancel = confirm.clone();
         Command::new(state)
+            // 外側の枠も線を引かない（パレットの入れ物が影だけで浮かせる）
+            .bordered(false)
             .on_confirm(move |index, window, cx| {
                 let _ = confirm.update(cx, |this, cx| this.run_palette(index.row, window, cx));
             })
