@@ -1,10 +1,12 @@
 name: CI
 
-# 大事な変更のあとにだけ手動で動かす（`gh workflow run CI`）。タグを切ったときも動かす
+# main への push・プルリクエスト・タグで動かす。手でも動かせる（`gh workflow run CI`）
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+  pull_request:
 
 # 続けて動かしたら、古い実行は止める（Linux のビルドは 20 分近くかかる）
 concurrency:
