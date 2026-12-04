@@ -6,31 +6,24 @@
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
 use zz_core::config::AppConfig;
-use zz_core::vim::{Event, Settings};
+use zz_core::vim::Event;
 
-use super::editor::{tab_size, tab_width};
+use super::editor::tab_size;
 use super::vim_commands::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight::{self, ColumnColors};
 
 impl DocumentView {
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
-    /// （`:set ts` でこのタブだけ決めたタブの幅は、設定ファイルの値より優先する）
+    /// （このタブだけ切り替えたもの・`:set ts` で決めたタブの幅は、付帯情報が設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
-        let width = self.tab_width.unwrap_or_else(|| tab_width(&config));
-        self.vim.set_settings(Settings {
-            shift_width: width,
-            ..vim_settings(&config)
-        });
-        let tab = tab_size(width);
+        self.vim.set_settings(vim_settings(&config, &self.document));
         let vim_switched = self.config.vim.enabled != config.vim.enabled;
         self.config = config;
         if vim_switched {
             self.vim_switched(window, cx);
         }
         self.sync_grid_settings(cx);
-        self.state
-            .update(cx, |state, cx| state.set_tab_size(tab, cx));
         // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
         if let Some(language) = crate::languages::current().by_name(self.document.language().name())
         {
@@ -110,7 +103,8 @@ impl DocumentView {
         }
     }
 
-    /// 折り返し・行番号・不可視文字・読み取り専用を付帯情報に合わせる
+    /// 折り返し・行番号・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
+    /// （エディタコンポーネントは、同じ値なら作り直さない）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
         // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の置き換え
@@ -124,7 +118,9 @@ impl DocumentView {
         let kinds = &self.config.invisibles;
         // エディタコンポーネントはスペースとタブを一緒に描く（片方だけは選べない）
         let whitespaces = invisibles && (kinds.space || kinds.tab);
+        let tab = tab_size(self.document.tab_width(&self.config));
         self.state.update(cx, |state, cx| {
+            state.set_tab_size(tab, cx);
             state.set_readonly(read_only, cx);
             state.set_soft_wrap(wrap, window, cx);
             state.set_line_number(line_numbers, window, cx);

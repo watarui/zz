@@ -3,6 +3,8 @@
 use std::fmt;
 use std::ops::Range;
 
+use crate::config::TabWidth;
+
 /// エディタへの依頼。並んだ順に当てる。
 ///
 /// [`Command::Replace`] の範囲は、それより前の依頼を当てた後のテキストでの位置。
@@ -42,8 +44,8 @@ pub enum Command {
     ScrollLines(isize),
     /// `:set`
     SetOption(VimOption, Toggle),
-    /// `:set tabstop=4`（エディタのタブの幅）
-    SetTabWidth(usize),
+    /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
+    SetTabWidth(TabWidth),
     /// `:sav ファイル`（名前を付けて保存し、このタブをそのファイルにする）
     SaveAs(String),
     /// `:e!`（保存していない変更を捨てて、ファイルを読み直す）

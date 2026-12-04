@@ -7,22 +7,21 @@
 use gpui_kit::base::input::{Backspace, Redo, Undo};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{Access, DocumentEvent, Verdict};
+use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
 use zz_core::config::{AppConfig, ClipboardSync};
 use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
 use super::command_line::ExUi;
-use super::editor::tab_width;
 use super::saving::AfterSave;
 use super::{DocumentView, ViewEvent};
 use crate::rope_text::RopeText;
 
-/// 設定から Vim の設定を作る
-pub(super) fn vim_settings(config: &AppConfig) -> Settings {
+/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅）
+pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings {
     Settings {
         escape_sequences: config.vim.escape_sequences.clone(),
         escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
-        shift_width: tab_width(config),
+        shift_width: document.tab_width(config),
         clipboard: config.vim.clipboard,
     }
 }
@@ -142,7 +141,10 @@ impl DocumentView {
             Command::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
-            Command::SetTabWidth(width) => self.set_tab_width(width, cx),
+            // エディタのタブの幅は、付帯情報から `sync_view_options` が合わせる
+            Command::SetTabWidth(width) => {
+                self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
+            }
             Command::SaveAs(name) => self.save_as_name(&name, window, cx),
             Command::Revert => self.revert(window, cx),
             Command::ShowDirectory => self.show_directory(),

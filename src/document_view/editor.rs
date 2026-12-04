@@ -17,21 +17,16 @@ use gpui_kit::{
     Window, px, relative,
 };
 use zz_core::app::document::{Access, Document};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, TabWidth};
 
 use super::DocumentView;
 use super::context_menu::context_menu;
 use crate::highlight::{self, ColumnColors};
 
-/// タブの幅（設定の値）
-pub(super) fn tab_width(config: &AppConfig) -> usize {
-    usize::try_from(config.editor.tab_width).unwrap_or(4)
-}
-
 /// エディタコンポーネントに渡すタブの設定（タブはいつもスペースにする）
-pub(super) fn tab_size(width: usize) -> TabSize {
+pub(super) fn tab_size(width: TabWidth) -> TabSize {
     TabSize {
-        tab_size: width,
+        tab_size: width.get(),
         hard_tabs: false,
     }
 }
@@ -51,7 +46,7 @@ pub(super) fn new_state(
     let plugs_in = highlight::plugs_in(language);
     let wrap = document.wraps(config);
     let line_numbers = document.shows_line_numbers(config);
-    let tab = tab_size(tab_width(config));
+    let tab = tab_size(document.tab_width(config));
     cx.new(|cx| {
         let mut state = EditorState::new(window, cx)
             .language(editor_language)

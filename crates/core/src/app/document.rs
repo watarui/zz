@@ -6,6 +6,7 @@
 //! 設計:
 //! - `bool` を並べず、意味のある状態を enum にする（[`Location`] `Changes` `Access` [`Override`]）。
 //! - 表示の切り替え（折り返し・行番号・不可視文字）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
+//!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 
 use std::ops::Range;
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, TabWidth};
 use crate::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use crate::sheet::Delimiter;
 use crate::syntax::{Language, Languages};
@@ -184,6 +185,8 @@ pub enum DocumentEvent {
     SetLineEnding(LineEnding),
     /// 折り返し・行番号・不可視文字の表示をこのタブだけ変える
     SetOption(VimOption, Toggle),
+    /// タブの幅をこのタブだけ変える（Vim の `:set ts` `:retab {幅}`）
+    SetTabWidth(TabWidth),
     ToggleReadOnly,
     /// CSV / TSV の見出しにする行（0 始まり）
     SetCsvHeaderLine(usize),
@@ -285,6 +288,8 @@ pub struct ViewOptions {
     pub invisibles: Override,
     /// CSV / TSV を表で見せる
     pub table: Override,
+    /// このタブだけのタブの幅。`None` なら設定ファイルの `editor.tab_width`
+    pub tab_width: Option<TabWidth>,
 }
 
 /// 次に起動したときのために保存しておく付帯情報（テキストとカーソルの位置は Shell が別に持つ）。
@@ -469,6 +474,12 @@ impl Document {
         self.options.invisibles.resolve(config.invisibles.show)
     }
 
+    /// タブの幅（エディタのタブの表示と、Vim の `>>` `<<` `:retab` の幅）
+    #[must_use]
+    pub fn tab_width(&self, config: &AppConfig) -> TabWidth {
+        self.options.tab_width.unwrap_or(config.editor.tab_width)
+    }
+
     /// 表で見せるなら、その区切り文字。CSV / TSV でなければ、設定にかかわらずテキストで見せる
     #[must_use]
     pub fn table(&self, config: &AppConfig) -> Option<Delimiter> {
@@ -503,7 +514,7 @@ impl Document {
     }
 
     pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
-        use DocumentCommand::{Highlight, MoveCursor, Notify, Persist, Replace};
+        use DocumentCommand::{Highlight, Notify, Persist};
         match event {
             DocumentEvent::TextChanged => {
                 self.version += 1;
@@ -521,25 +532,7 @@ impl Document {
                 path,
                 document,
                 language,
-            } => {
-                self.language = language;
-                self.location = Location::File(path);
-                self.encoding = document.encoding;
-                self.line_ending = document.line_ending;
-                self.changes = Changes::Saved;
-                self.version += 1;
-                // 置き換えの結果として届く次の変化は、保存していない変更にしない
-                self.next_change = ChangeSource::Reload;
-                vec![
-                    Replace {
-                        range: 0..usize::MAX,
-                        text: document.text,
-                    },
-                    MoveCursor(0),
-                    Highlight,
-                    Persist,
-                ]
-            }
+            } => self.loaded(path, document, language),
             DocumentEvent::Saved {
                 path,
                 encoding,
@@ -593,6 +586,11 @@ impl Document {
                 self.set_option(option, toggle, config);
                 vec![Persist]
             }
+            DocumentEvent::SetTabWidth(width) => {
+                // 設定と同じ幅でも覚える（設定を変えても、`:set ts` で決めたタブは変わらない。`:set wrap` と同じ）
+                self.options.tab_width = Some(width);
+                vec![Persist]
+            }
             DocumentEvent::ToggleReadOnly => {
                 let (access, notice) = match self.access {
                     Access::Editable => (Access::ReadOnly, DocumentNotice::ReadOnly),
@@ -606,6 +604,32 @@ impl Document {
                 Vec::new()
             }
         }
+    }
+
+    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう
+    fn loaded(
+        &mut self,
+        path: PathBuf,
+        document: DecodedDocument,
+        language: Language,
+    ) -> Vec<DocumentCommand> {
+        self.language = language;
+        self.location = Location::File(path);
+        self.encoding = document.encoding;
+        self.line_ending = document.line_ending;
+        self.changes = Changes::Saved;
+        self.version += 1;
+        // 置き換えの結果として届く次の変化は、保存していない変更にしない
+        self.next_change = ChangeSource::Reload;
+        vec![
+            DocumentCommand::Replace {
+                range: 0..usize::MAX,
+                text: document.text,
+            },
+            DocumentCommand::MoveCursor(0),
+            DocumentCommand::Highlight,
+            DocumentCommand::Persist,
+        ]
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
@@ -895,6 +919,25 @@ mod tests {
         );
         assert!(!document.shows_line_numbers(&config));
         assert!(document.shows_invisibles(&config));
+    }
+
+    #[test]
+    fn tab_width_follows_the_config_until_set_for_the_tab() {
+        let mut config = config();
+        let mut document = Document::scratch();
+        assert_eq!(document.tab_width(&config), TabWidth::DEFAULT);
+        config.editor.tab_width = TabWidth::new(8).unwrap();
+        assert_eq!(document.tab_width(&config), TabWidth::new(8).unwrap());
+        let two = TabWidth::new(2).unwrap();
+        assert_eq!(
+            document.handle(DocumentEvent::SetTabWidth(two), &config),
+            [DocumentCommand::Persist]
+        );
+        config.editor.tab_width = TabWidth::DEFAULT;
+        assert_eq!(document.tab_width(&config), two, "設定を変えても保つ");
+        // セッションから戻しても同じ
+        let restored = Document::restore(document.snapshot());
+        assert_eq!(restored.tab_width(&config), two);
     }
 
     #[test]

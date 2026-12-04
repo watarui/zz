@@ -23,7 +23,7 @@ pub use font::{FontChoice, FontFamilies, FontFamily};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
-pub use types::{Color, EscapeSequence, NonBlank, Palette};
+pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
 use crate::i18n::Language;
 use crate::vim::ModeKind;
@@ -169,8 +169,7 @@ pub struct EditorConfig {
     pub font_size: f64,
     /// 0.5 以上 5 以下
     pub line_height: f64,
-    /// 1 以上 16 以下
-    pub tab_width: u32,
+    pub tab_width: TabWidth,
     pub soft_wrap: bool,
     /// 行番号を表示するか
     pub line_numbers: bool,
@@ -186,7 +185,7 @@ impl Default for EditorConfig {
             font_family: None,
             font_size: 14.0,
             line_height: 1.6,
-            tab_width: 4,
+            tab_width: TabWidth::DEFAULT,
             soft_wrap: true,
             line_numbers: true,
             wrap_at: WrapPosition::Character,

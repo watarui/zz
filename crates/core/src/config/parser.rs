@@ -12,7 +12,7 @@ use crate::i18n::Message;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    InvisiblesConfig, NonBlank, Palette, ThemeConfig, VimConfig,
+    InvisiblesConfig, NonBlank, Palette, TabWidth, ThemeConfig, VimConfig,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -125,7 +125,7 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
         &mut editor.line_height,
         float_in(0.5..=5.0),
     );
-    r.field(t, "editor.tab_width", &mut editor.tab_width, int_in(1..=16));
+    r.field(t, "editor.tab_width", &mut editor.tab_width, tab_width);
     r.field(t, "editor.soft_wrap", &mut editor.soft_wrap, boolean);
     r.field(t, "editor.line_numbers", &mut editor.line_numbers, boolean);
     r.field(t, "editor.wrap_at", &mut editor.wrap_at, choice);
@@ -235,6 +235,14 @@ fn color(value: &Value) -> Result<Color, Problem> {
     value
         .as_str()
         .and_then(Color::parse)
+        .ok_or(Problem::Invalid)
+}
+
+fn tab_width(value: &Value) -> Result<TabWidth, Problem> {
+    value
+        .as_integer()
+        .and_then(|v| usize::try_from(v).ok())
+        .and_then(TabWidth::new)
         .ok_or(Problem::Invalid)
 }
 
@@ -425,7 +433,7 @@ mode_colors = false
                 font_family: FontFamilies::parse("'PlemolJP Console NF', Menlo, monospace"),
                 font_size: 15.5,
                 line_height: 1.2,
-                tab_width: 2,
+                tab_width: TabWidth::new(2).unwrap(),
                 soft_wrap: false,
                 ..EditorConfig::default()
             }

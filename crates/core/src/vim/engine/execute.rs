@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
 use crate::vim::ex::{CaseOption, ExCommand, Lines};
@@ -150,7 +151,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `:set tabstop` と `:retab {幅}`: 字下げの幅を変え、エディタのタブの幅も変えてもらう
-    pub(super) fn set_tab_width(&mut self, width: usize) {
+    pub(super) fn set_tab_width(&mut self, width: TabWidth) {
         self.vim.settings.shift_width = width;
         self.out.push(Command::SetTabWidth(width));
     }

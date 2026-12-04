@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::config::TabWidth;
 use zz_core::encoding::{LineEnding, TextEncoding};
 use zz_core::syntax::{Language, Languages};
 
@@ -54,6 +55,8 @@ struct TabEntry {
     table: Option<bool>,
     #[serde(default)]
     csv_header_line: usize,
+    /// このタブだけのタブの幅（古いセッションにはない。範囲の外なら設定に従う）
+    tab_width: Option<usize>,
 }
 
 /// 1 つのタブの保存する中身
@@ -254,6 +257,7 @@ fn from_entry(entry: TabEntry, languages: &Languages) -> Option<SavedTab> {
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
             table: to_override(entry.table),
+            tab_width: entry.tab_width.and_then(TabWidth::new),
         },
         csv_header_line: entry.csv_header_line,
     };
@@ -293,6 +297,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry {
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),
         csv_header_line: snapshot.csv_header_line,
+        tab_width: snapshot.options.tab_width.map(TabWidth::get),
     }
 }
 
@@ -318,6 +323,7 @@ mod tests {
                     line_numbers: Override::FollowConfig,
                     invisibles: Override::On,
                     table: Override::On,
+                    tab_width: TabWidth::new(2),
                 },
                 csv_header_line: 3,
             },
@@ -398,6 +404,16 @@ mod tests {
         assert!(back.snapshot.language.is_plain());
         assert_eq!(back.tab.pin, Pin::Unpinned);
         assert_eq!(back.text.as_deref(), Some("x"));
+        assert_eq!(back.snapshot.options.tab_width, None);
+    }
+
+    /// 手で書き換えたなどで範囲の外になったタブの幅は、設定に従う
+    #[test]
+    fn tab_width_out_of_range_follows_the_config() {
+        let entry: TabEntry =
+            serde_json::from_str(r#"{"id":"1","path":null,"text":"x","tab_width":0}"#).unwrap();
+        let back = from_entry(entry, &Languages::builtin()).unwrap();
+        assert_eq!(back.snapshot.options.tab_width, None);
     }
 
     #[test]

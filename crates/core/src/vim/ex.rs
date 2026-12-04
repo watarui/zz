@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use crate::config::TabWidth;
+
 use super::command::{InsertSource, TabRequest, Toggle, VimOption};
 
 /// 読んだ Ex コマンド。行範囲は 0 始まりで、最後の行の次までの半開区間。
@@ -67,7 +69,7 @@ pub enum ExCommand {
     /// `:retab` `:retab 4`（タブを空白に直す。幅を書けばタブの幅も変える）
     Retab {
         lines: Range<usize>,
-        width: Option<usize>,
+        width: Option<TabWidth>,
     },
     /// `:reg` `:di`
     Registers,
@@ -95,7 +97,7 @@ pub enum ExCommand {
     /// `:set ignorecase` `:set smartcase`
     SetCase(CaseOption, Toggle),
     /// `:set tabstop=4`
-    SetTabStop(usize),
+    SetTabStop(TabWidth),
 }
 
 /// 検索で大文字小文字をどう扱うかの設定（Vim の `ignorecase` と `smartcase`）
@@ -387,11 +389,9 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
     }
 }
 
-/// `:retab 4` `:set ts=4` の幅（1〜16）
-fn tab_width(text: &str) -> Option<usize> {
-    text.parse::<usize>()
-        .ok()
-        .filter(|width| (1..=16).contains(width))
+/// `:retab 4` `:set ts=4` の幅
+fn tab_width(text: &str) -> Option<TabWidth> {
+    text.parse::<usize>().ok().and_then(TabWidth::new)
 }
 
 /// `:m` `:t` `:co` の行き先。移した先の上にある行の数（`0` なら先頭）

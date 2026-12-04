@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, Operator, Register, RegisterKind};
@@ -25,7 +26,8 @@ pub(super) fn shift_direction(operator: Operator) -> Option<ShiftDirection> {
 /// 1 行を 1 段字下げする / 戻す。タブで字下げした行はタブ 1 つ、ほかは空白 `width` 個。空行には足さない。
 ///
 /// 字下げしてから戻すと元に戻る（テストで確かめている）。
-fn shift_line(content: &str, direction: ShiftDirection, width: usize) -> String {
+fn shift_line(content: &str, direction: ShiftDirection, width: TabWidth) -> String {
+    let width = width.get();
     let uses_tab = content.starts_with('\t');
     match direction {
         ShiftDirection::Indent if content.is_empty() => String::new(),
@@ -219,7 +221,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         times: usize,
     ) {
         self.vim.mode = Mode::Normal;
-        let width = self.vim.settings.shift_width.max(1);
+        let width = self.vim.settings.shift_width;
         let replacement = (first..=last)
             .map(|line| {
                 (0..times).fold(self.text.line_text(line), |content, _| {
@@ -241,23 +243,26 @@ mod tests {
 
     #[test]
     fn indent_adds_spaces_or_one_tab_but_not_to_empty_lines() {
-        assert_eq!(shift_line("a", ShiftDirection::Indent, 4), "    a");
-        assert_eq!(shift_line("\ta", ShiftDirection::Indent, 4), "\t\ta");
-        assert_eq!(shift_line("", ShiftDirection::Indent, 4), "");
+        let indent = |content| shift_line(content, ShiftDirection::Indent, TabWidth::DEFAULT);
+        assert_eq!(indent("a"), "    a");
+        assert_eq!(indent("\ta"), "\t\ta");
+        assert_eq!(indent(""), "");
     }
 
     #[test]
     fn outdent_removes_up_to_width_spaces_or_one_tab() {
-        assert_eq!(shift_line("      a", ShiftDirection::Outdent, 4), "  a");
-        assert_eq!(shift_line("  a", ShiftDirection::Outdent, 4), "a");
-        assert_eq!(shift_line("\t\ta", ShiftDirection::Outdent, 4), "\ta");
-        assert_eq!(shift_line("a", ShiftDirection::Outdent, 4), "a");
+        let outdent = |content| shift_line(content, ShiftDirection::Outdent, TabWidth::DEFAULT);
+        assert_eq!(outdent("      a"), "  a");
+        assert_eq!(outdent("  a"), "a");
+        assert_eq!(outdent("\t\ta"), "\ta");
+        assert_eq!(outdent("a"), "a");
     }
 
     proptest! {
         /// 字下げしてから戻すと元の行に戻る
         #[test]
-        fn outdent_undoes_indent(content in "[ \ta-zあ]{0,12}", width in 1usize..9) {
+        fn outdent_undoes_indent(content in "[ \ta-zあ]{0,12}", width in 1usize..=16) {
+            let width = TabWidth::new(width).unwrap();
             let indented = shift_line(&content, ShiftDirection::Indent, width);
             prop_assert_eq!(shift_line(&indented, ShiftDirection::Outdent, width), content);
         }

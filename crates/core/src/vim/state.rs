@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crate::config::{ClipboardSync, EscapeSequence};
+use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
 use crate::search::Direction;
 
 use super::command::Prompt;
@@ -23,8 +23,8 @@ pub struct Settings {
     pub escape_sequences: Vec<EscapeSequence>,
     /// 2 文字目を待つ時間（ミリ秒）
     pub escape_timeout_ms: u64,
-    /// `>>` `<<` でずらす幅（`editor.tab_width`）
-    pub shift_width: usize,
+    /// `>>` `<<` でずらす幅と `:retab` のタブの幅（`editor.tab_width`。`:set ts` で変わる）
+    pub shift_width: TabWidth,
     /// レジスタと OS のクリップボードのつなぎ方
     pub clipboard: ClipboardSync,
 }
@@ -34,7 +34,7 @@ impl Default for Settings {
         Self {
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
-            shift_width: 4,
+            shift_width: TabWidth::DEFAULT,
             clipboard: ClipboardSync::Always,
         }
     }

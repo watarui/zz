@@ -1,6 +1,7 @@
 //! 行の移動・写し・印・置換の繰り返しなど、`:` のコマンド
 
 use super::Harness;
+use crate::config::TabWidth;
 use crate::vim::{Command, InsertSource, TabRequest};
 
 fn run(marked: &str, command: &str) -> Harness {
@@ -128,9 +129,15 @@ fn retab_converts_tabs_to_spaces() {
     assert_eq!(run("|\ta\n  \tb", "retab").text.as_str(), "    a\n    b");
     let vim = run("|\ta", "retab 2");
     assert_eq!(vim.text.as_str(), "  a");
-    assert_eq!(vim.others, [Command::SetTabWidth(2)]);
+    assert_eq!(
+        vim.others,
+        [Command::SetTabWidth(TabWidth::new(2).unwrap())]
+    );
     let mut vim = run("|x", "set ts=8");
-    assert_eq!(vim.others, [Command::SetTabWidth(8)]);
+    assert_eq!(
+        vim.others,
+        [Command::SetTabWidth(TabWidth::new(8).unwrap())]
+    );
     vim.keys(">>");
     assert_eq!(vim.text.as_str(), "        x", "ずらす幅も変わる");
     assert_eq!(run("|x", "set ts=0").messages.len(), 1);

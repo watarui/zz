@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::ex::{Matching, SortOptions};
@@ -62,7 +63,8 @@ fn sorted(mut lines: Vec<String>, options: SortOptions) -> Vec<String> {
 }
 
 /// タブを `width` ごとの位置までの空白に直す（列は文字の数で数える）
-fn expand_tabs(line: &str, width: usize) -> String {
+fn expand_tabs(line: &str, width: TabWidth) -> String {
+    let width = width.get();
     let mut result = String::with_capacity(line.len());
     let mut column = 0;
     for ch in line.chars() {
@@ -138,11 +140,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `:retab`。タブを、次のタブの位置までの空白に直す（`width` を書いたら、先に字下げの幅を変える）
-    pub(super) fn retab(&mut self, lines: Range<usize>, width: Option<usize>) {
+    pub(super) fn retab(&mut self, lines: Range<usize>, width: Option<TabWidth>) {
         if let Some(width) = width {
             self.set_tab_width(width);
         }
-        let width = self.vim.settings.shift_width.max(1);
+        let width = self.vim.settings.shift_width;
         let contents = self.line_contents(lines.clone());
         let expanded: Vec<String> = contents
             .iter()
@@ -235,9 +237,10 @@ mod tests {
 
     #[test]
     fn expand_tabs_fills_to_the_next_tab_stop() {
-        assert_eq!(expand_tabs("\ta", 4), "    a");
-        assert_eq!(expand_tabs("ab\tc", 4), "ab  c");
-        assert_eq!(expand_tabs("あ\tc", 4), "あ   c");
+        let four = TabWidth::DEFAULT;
+        assert_eq!(expand_tabs("\ta", four), "    a");
+        assert_eq!(expand_tabs("ab\tc", four), "ab  c");
+        assert_eq!(expand_tabs("あ\tc", four), "あ   c");
     }
 
     proptest! {
@@ -267,8 +270,8 @@ mod tests {
 
         /// タブを直した行にはタブが残らず、タブ以外の文字は順に残る
         #[test]
-        fn expanded_lines_have_no_tabs(line in "[\ta-cあ ]{0,12}", width in 1usize..9) {
-            let expanded = expand_tabs(&line, width);
+        fn expanded_lines_have_no_tabs(line in "[\ta-cあ ]{0,12}", width in 1usize..=16) {
+            let expanded = expand_tabs(&line, TabWidth::new(width).unwrap());
             prop_assert!(!expanded.contains('\t'));
             prop_assert_eq!(expanded.replace(' ', ""), line.replace(['\t', ' '], ""));
         }

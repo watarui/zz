@@ -1,6 +1,6 @@
-//! Vim の `:` コマンドのうち、ファイル・外部コマンド・エディタの設定に触れる依頼を当てる。
+//! Vim の `:` コマンドのうち、ファイル・外部コマンドに触れる依頼を当てる。
 //!
-//! `:sav` `:e!` `:pwd` `:r` `:!` `:{範囲}!` `:norm` `:set ts`。外部コマンドは今のファイルのフォルダで、
+//! `:sav` `:e!` `:pwd` `:r` `:!` `:{範囲}!` `:norm`。外部コマンドは今のファイルのフォルダで、
 //! 裏で動かす（待っている間も打てる）。
 
 use std::ops::Range;
@@ -59,14 +59,6 @@ impl DocumentView {
             .map(std::path::Path::to_path_buf)
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("/"))
-    }
-
-    /// `:set ts=4` `:retab 4`。このタブだけの幅として覚え、設定ファイルを読み直しても保つ（折り返しなどと同じ）
-    pub(super) fn set_tab_width(&mut self, width: usize, cx: &mut Context<Self>) {
-        self.tab_width = Some(width);
-        let tab = super::editor::tab_size(width);
-        self.state
-            .update(cx, |state, cx| state.set_tab_size(tab, cx));
     }
 
     /// `:sav ファイル`

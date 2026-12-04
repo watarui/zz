@@ -1,6 +1,7 @@
 //! そのほかのコマンド
 
 use super::Harness;
+use crate::config::TabWidth;
 use crate::vim::state::{Register, RegisterKind};
 use crate::vim::{Command, Key, ModeKind, Modifier, Settings};
 
@@ -195,7 +196,7 @@ fn indent_lines() {
     let mut vim5 = Harness::with_settings(
         "|a",
         Settings {
-            shift_width: 2,
+            shift_width: TabWidth::new(2).unwrap(),
             ..Settings::default()
         },
     );

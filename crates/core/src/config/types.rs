@@ -115,6 +115,38 @@ impl EscapeSequence {
     }
 }
 
+/// タブの幅（1 以上 16 以下の文字数）。設定の `editor.tab_width`・Vim の `:set ts` `:retab`・セッションから
+/// [`TabWidth::new`] で作る。
+///
+/// 0 を表せないので、字下げの計算で 0 で割らないよう守らなくてよい。範囲を確かめるのも作るときの 1 か所だけ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TabWidth(u8);
+
+impl TabWidth {
+    /// 既定の幅
+    pub const DEFAULT: Self = Self(4);
+
+    /// 1 以上 16 以下なら作る
+    #[must_use]
+    pub fn new(width: usize) -> Option<Self> {
+        u8::try_from(width)
+            .ok()
+            .filter(|width| (1..=16).contains(width))
+            .map(Self)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl Default for TabWidth {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// 空白だけではない文字列（フォント名・プリセット名・コマンドなど）
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NonBlank(String);
@@ -183,6 +215,16 @@ mod tests {
         );
         assert_eq!(EscapeSequence::parse("j"), None);
         assert_eq!(EscapeSequence::parse("jkl"), None);
+    }
+
+    #[test]
+    fn tab_width_is_between_1_and_16() {
+        assert_eq!(TabWidth::new(0), None);
+        assert_eq!(TabWidth::new(1).map(TabWidth::get), Some(1));
+        assert_eq!(TabWidth::new(16).map(TabWidth::get), Some(16));
+        assert_eq!(TabWidth::new(17), None);
+        assert_eq!(TabWidth::new(256 + 4), None, "u8 に切り詰めて 4 にしない");
+        assert_eq!(TabWidth::default().get(), 4);
     }
 
     #[test]

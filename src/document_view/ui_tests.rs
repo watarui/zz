@@ -51,26 +51,24 @@ fn open<'a>(
     open_in(cx, &host, &path, configure)
 }
 
-/// 外界（記憶だけのファイル）の `path` のファイルを開いた画面を、見えないウインドウに出す
-fn open_in<'a>(
-    cx: &'a mut TestAppContext,
-    host: &Arc<MemoryHost>,
-    path: &str,
-    configure: impl FnOnce(&mut AppConfig),
-) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+/// `build` で作った画面を見えないウインドウに出し、前面にして、選んだタブにする
+fn show(
+    cx: &mut TestAppContext,
+    config: AppConfig,
+    build: impl FnOnce(
+        AppConfig,
+        &mut gpui_kit::Window,
+        &mut gpui_kit::Context<DocumentView>,
+    ) -> DocumentView,
+) -> (Entity<DocumentView>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::keymap::bind(cx);
         crate::theme::load(cx);
     });
-    let mut config = AppConfig::default();
-    configure(&mut config);
-    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), std::path::Path::new(path))
-        .expect("the file is in the memory host");
-    let host: Arc<dyn crate::host::Host> = host.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
         crate::theme::apply(&config, window, cx);
-        DocumentView::file(config, host, path, loaded, window, cx)
+        build(config, window, cx)
     });
     // 前面のウインドウにする（前面でないウインドウには、フォーカスが移った知らせが届かない）
     cx.update(|window, _| window.activate_window());
@@ -80,6 +78,37 @@ fn open_in<'a>(
         window.render_frame(cx);
     });
     (view, cx)
+}
+
+/// 外界（記憶だけのファイル）の `path` のファイルを開いた画面を、見えないウインドウに出す
+fn open_in<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    path: &str,
+    configure: impl FnOnce(&mut AppConfig),
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let mut config = AppConfig::default();
+    configure(&mut config);
+    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), std::path::Path::new(path))
+        .expect("the file is in the memory host");
+    let host: Arc<dyn crate::host::Host> = host.clone();
+    show(cx, config, |config, window, cx| {
+        DocumentView::file(config, host, path, loaded, window, cx)
+    })
+}
+
+/// セッションから戻したタブ（付帯情報・テキスト・カーソルの位置）を、見えないウインドウに出す
+fn open_restored<'a>(
+    cx: &'a mut TestAppContext,
+    document: zz_core::app::document::Document,
+    text: &str,
+    cursor: usize,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    let text = text.to_string();
+    show(cx, AppConfig::default(), |config, window, cx| {
+        DocumentView::restored(config, host, document, text, cursor, window, cx)
+    })
 }
 
 /// macOS では Cmd、Linux では Ctrl を付けたキー（アプリのショートカットの修飾キー。`main.rs` の `primary!` と同じ）
@@ -111,25 +140,11 @@ fn open_scratch<'a>(
     host: &Arc<MemoryHost>,
     text: &str,
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::keymap::bind(cx);
-        crate::theme::load(cx);
-    });
-    let config = AppConfig::default();
     let host: Arc<dyn crate::host::Host> = host.clone();
     let text = text.to_string();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::theme::apply(&config, window, cx);
+    show(cx, AppConfig::default(), |config, window, cx| {
         DocumentView::scratch(config, host, text, window, cx)
-    });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.activate(window, cx));
-        window.render_frame(cx);
-    });
-    (view, cx)
+    })
 }
 
 /// キーを 1 つ押す（`cmd-d` `ctrl-alt-w` のような GPUI の書き方。アプリのショートカットを送るときに使う）
@@ -900,11 +915,6 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
     use zz_core::app::document::{Document, DocumentEvent};
     use zz_core::vim::{Toggle, VimOption};
 
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::keymap::bind(cx);
-        crate::theme::load(cx);
-    });
     let config = AppConfig::default();
     // 表にしていたタブの付帯情報
     let mut document = Document::scratch();
@@ -914,23 +924,26 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
         DocumentEvent::SetOption(VimOption::Table, Toggle::On),
         &config,
     );
-    let document = Document::restore(document.snapshot());
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::theme::apply(&config, window, cx);
-        // 3 行目の 2 列目（h）にカーソルがあった
-        let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-        DocumentView::restored(config, host, document, TABLE.to_string(), 14, window, cx)
-    });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.activate(window, cx));
-        window.render_frame(cx);
-    });
+    // 3 行目の 2 列目（h）にカーソルがあった
+    let (view, cx) = open_restored(cx, Document::restore(document.snapshot()), TABLE, 14);
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     assert_eq!(cursor(&view, cx), (2, 1));
     keys(cx, "x");
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
+}
+
+/// `:set ts` で決めたタブの幅は付帯情報に残り、戻したタブでも Insert モードの Tab と `>>` に効く
+#[gpui_kit::test]
+fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
+    use zz_core::app::document::{Document, DocumentEvent};
+    use zz_core::config::TabWidth;
+
+    let mut document = Document::scratch();
+    let two = TabWidth::new(2).unwrap();
+    document.handle(DocumentEvent::SetTabWidth(two), &AppConfig::default());
+    let (view, cx) = open_restored(cx, Document::restore(document.snapshot()), "a\nb\n", 0);
+    keys(cx, ">>ji<tab><esc>");
+    assert_eq!(text(&view, cx), "  a\n  b\n");
 }
 
 #[gpui_kit::test]
