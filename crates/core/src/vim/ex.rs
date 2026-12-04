@@ -187,7 +187,9 @@ impl ExCommand {
             Self::parse_body(trimmed, explicit.clone(), rest, lines).ok_or(ParseError::Unknown)?;
         // 行番号だけ（`:99`）は最後の行へ動く。ほかのコマンドは、最後の行を越える範囲なら何もしない
         // （`:4d` の打ち間違いで最後の行を消さない。Vim の E16 と同じ）
-        let beyond = explicit.is_some_and(|range| range.end > lines.last + 1);
+        // `:m` `:t` の行き先も同じ（`:m+1` を最後の行で）
+        let beyond = explicit.is_some_and(|range| range.end > lines.last + 1)
+            || matches!(command, Self::Move { to, .. } | Self::Copy { to, .. } if to > lines.last + 1);
         if beyond && !matches!(command, Self::Goto(_)) {
             return Err(ParseError::InvalidRange);
         }
@@ -480,7 +482,7 @@ fn tab_width(text: &str) -> Option<TabWidth> {
 fn parse_target(argument: &str, lines: &Lines) -> Option<usize> {
     let (line, rest) = address(argument, lines)?;
     rest.is_empty().then_some(())?;
-    Some(line?.min(lines.last + 1))
+    line
 }
 
 fn parse_set(argument: &str) -> Option<ExCommand> {
@@ -745,6 +747,8 @@ mod tests {
     fn ranges_beyond_the_last_line_are_invalid_except_for_goto() {
         let parse = |input| ExCommand::parse(input, &lines(0, 2));
         assert_eq!(parse("4d"), Err(ParseError::InvalidRange));
+        assert_eq!(parse("m4"), Err(ParseError::InvalidRange));
+        assert_eq!(parse("t4"), Err(ParseError::InvalidRange));
         assert_eq!(parse("2,9s/a/b/"), Err(ParseError::InvalidRange));
         assert_eq!(
             parse("3d"),

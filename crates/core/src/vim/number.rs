@@ -70,6 +70,10 @@ fn number_at(line: &str, at: usize) -> Option<Found> {
     }
     match bytes.get(at) {
         Some(b'-') => {
+            // 16 進数・2 進数に符号はない（`-0x1f` は `0x1f` に足す。Vim と同じ）
+            if number_at(line, at + 1).is_some_and(|found| found.radix != Radix::Decimal) {
+                return None;
+            }
             let digits = digits_from(at + 1, |byte| byte.is_ascii_digit())?;
             Some(Found {
                 range: at..digits.end,
