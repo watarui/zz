@@ -1251,7 +1251,9 @@ fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
+        config.cursor.blinking = zz_core::config::CursorBlinking::Blink;
+    });
     keys(cx, "i");
     assert_eq!(cursor_look(&view, cx), None);
     let (view, cx) = open(cx, "b.txt", "abc\n", |config| {

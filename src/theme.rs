@@ -18,7 +18,7 @@ use crate::debug_log::debug_log;
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla, SharedString, Window, font, px, rgb};
-use zz_core::config::{AppConfig, Appearance, Color, CursorBlinking};
+use zz_core::config::{AppConfig, Appearance, Color, CursorBlinking, FontChoice, FontFamilies};
 
 /// 同梱のテーマ
 const BUNDLED: [&str; 3] = [
@@ -130,25 +130,46 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
             chosen
         })
         .clone();
+    let font_family = config
+        .editor
+        .font_family
+        .as_ref()
+        .map_or(default_font.clone(), |families| {
+            choose_font(families, default_font, cx)
+        });
     Theme::update(cx, |theme| {
         match &file {
             Some(file) => theme.apply_config(file),
             None => theme.mode = mode,
         }
-        overlay(theme, config, default_font);
+        overlay(theme, config, font_family);
     });
 }
 
+/// 設定のフォントの候補から、入っている最初のものを選ぶ（なければ既定の等幅フォント）。
+/// 入っていない名前を渡すと GPUI は文字を並べるときに落ちるので、必ず入っているものにする
+fn choose_font(families: &FontFamilies, default_font: SharedString, cx: &App) -> SharedString {
+    let chosen = match families.choose(installed_fonts(cx)) {
+        FontChoice::Installed(name) => SharedString::from(name.to_string()),
+        FontChoice::Default => default_font,
+    };
+    debug_log!("font_family {families} -> {chosen}");
+    chosen
+}
+
+/// 入っているフォントの名前（一度だけ調べる。macOS では 100 ミリ秒ほどかかる）
+fn installed_fonts(cx: &App) -> &'static [String] {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    NAMES.get_or_init(|| cx.text_system().all_font_names())
+}
+
 /// 設定の値をテーマの上に重ねる
-fn overlay(theme: &mut Theme, config: &AppConfig, default_font: SharedString) {
+fn overlay(theme: &mut Theme, config: &AppConfig, font_family: SharedString) {
     let color = |color: Color| -> Hsla { rgb(color.to_u32()).into() };
     theme.selection = selection_color(config.theme.selection, theme.mode);
 
     let editor = &config.editor;
-    theme.mono_font_family = editor
-        .font_family
-        .as_ref()
-        .map_or(default_font, |name| SharedString::from(name.to_string()));
+    theme.mono_font_family = font_family;
     // 設定の検証で 0 より大きく 200 以下に収まっているので f32 で足りる
     #[expect(clippy::cast_possible_truncation, reason = "文字の大きさは小さい数")]
     let font_size = editor.font_size as f32;

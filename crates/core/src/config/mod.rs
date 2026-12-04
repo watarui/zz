@@ -9,14 +9,17 @@
 //! 決まりごと:
 //! - `window.tabbing`（macOS のウインドウのタブ化）はない。zz は自前のタブバーを使う。
 //! - `editor.font_family` の既定は「指定なし」（エディタ部品の既定のフォント）。
-//!   OS ごとに入っているフォントが違うため。
+//!   OS ごとに入っているフォントが違うため。VS Code と同じくカンマで区切って候補を並べられ、
+//!   入っている最初のものを使う（[`FontFamilies`]）。
 //! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
 
 pub mod edit;
+mod font;
 mod parser;
 mod template;
 mod types;
 
+pub use font::{FontChoice, FontFamilies, FontFamily};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
@@ -103,7 +106,7 @@ impl Default for AiConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorConfig {
     /// `None` ならエディタ部品の既定のフォント
-    pub font_family: Option<NonBlank>,
+    pub font_family: Option<FontFamilies>,
     /// 0 より大きく 200 以下
     pub font_size: f64,
     /// 0.5 以上 5 以下
@@ -327,7 +330,7 @@ impl Default for CursorConfig {
             normal: CursorShape::Block,
             insert: CursorShape::Bar,
             visual: CursorShape::Block,
-            blinking: CursorBlinking::Blink,
+            blinking: CursorBlinking::Expand,
         }
     }
 }

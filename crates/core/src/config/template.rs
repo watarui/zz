@@ -21,7 +21,7 @@ preset = "One"                   # テーマ。設定フォルダの themes/ に
 # csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # CSV / TSV の列の色（開き直すと反映）
 
 [editor]
-# font_family = "Menlo"          # 本文のフォント（省略時は部品の既定の等幅フォント）
+# font_family = "'PlemolJP Console NF', Menlo, monospace"  # 本文のフォント。カンマで区切った候補のうち、入っている最初のもの（省略時は部品の既定の等幅フォント）
 font_size = 14.0                 # 文字の大きさ
 line_height = 1.6                # 行の高さ（文字の大きさの何倍か）
 highlight_current_line = true    # カーソルのある行の背景に色を付ける
@@ -38,7 +38,7 @@ clipboard = "always"             # ヤンク・削除を OS のクリップボ�
 
 [cursor]
 # color = "#ff8800"              # カーソルの色（省略時はテーマの色）
-blinking = "expand"               # 点滅: "blink" / "smooth"（薄くなる）/ "phase" / "expand"（縮む）/ "solid"（点滅しない）
+blinking = "expand"              # 点滅: "blink" / "smooth"（薄くなる）/ "phase" / "expand"（縮む）/ "solid"（点滅しない）
 
 [invisibles]
 show = false                     # 不可視文字を出す（:set list / nolist）

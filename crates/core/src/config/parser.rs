@@ -9,8 +9,8 @@ use std::ops::RangeInclusive;
 use toml::{Table, Value};
 
 use super::{
-    AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, InvisiblesConfig,
-    NonBlank, Palette, ThemeConfig, VimConfig,
+    AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
+    InvisiblesConfig, NonBlank, Palette, ThemeConfig, VimConfig,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -103,7 +103,7 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
         t,
         "editor.font_family",
         &mut editor.font_family,
-        some(non_blank),
+        some(font_families),
     );
     r.field(t, "editor.font_size", &mut editor.font_size, |v| {
         number(v)
@@ -212,6 +212,13 @@ fn non_blank(value: &Value) -> Result<NonBlank, Problem> {
     value
         .as_str()
         .and_then(NonBlank::parse)
+        .ok_or(Problem::Invalid)
+}
+
+fn font_families(value: &Value) -> Result<FontFamilies, Problem> {
+    value
+        .as_str()
+        .and_then(FontFamilies::parse)
         .ok_or(Problem::Invalid)
 }
 
@@ -379,7 +386,7 @@ mod tests {
         let outcome = parse(
             r##"
 [editor]
-font_family = "Menlo"
+font_family = "'PlemolJP Console NF', Menlo, monospace"
 font_size = 15.5
 line_height = 1.2
 tab_width = 2
@@ -406,7 +413,7 @@ mode_colors = false
         assert_eq!(
             config.editor,
             EditorConfig {
-                font_family: Some(name("Menlo")),
+                font_family: FontFamilies::parse("'PlemolJP Console NF', Menlo, monospace"),
                 font_size: 15.5,
                 line_height: 1.2,
                 tab_width: 2,
