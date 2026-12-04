@@ -186,11 +186,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if replacement == '\n' {
             return;
         }
+        // 行単位の選択なら、カーソルは最初の行の行頭（ほかの変換と違う。Vim と同じ）
+        let line_start = self
+            .vim
+            .mode
+            .visual()
+            .filter(|visual| visual.kind == VisualKind::Line)
+            .map(|visual| self.text.line_range(self.text.line(visual.lower())).start);
         self.transform_visual(|text| {
             text.graphemes(true)
                 .map(|grapheme| if grapheme == "\n" { '\n' } else { replacement })
                 .collect()
         });
+        // 選択は最初の行の行頭から置き換えるので、置き換えたあとも行頭の位置は変わらない
+        if let Some(start) = line_start {
+            self.remove_cursor_moves();
+            self.move_cursor(start);
+        }
     }
 
     /// Visual モードの `~` `u` `U`（`gu` `gU` `g~` も）

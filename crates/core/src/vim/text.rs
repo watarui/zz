@@ -567,11 +567,15 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         if trailing > upper {
             return Some(lower..trailing);
         }
+        // ただし行頭からの空白（字下げ）は含めない（字下げした行の `daw` は字下げを残す。Vim と同じ）
         let mut leading = lower;
         while leading > line.start
             && self.word_class(self.previous(leading), big) == CharClass::Blank
         {
             leading = self.previous(leading);
+        }
+        if leading == line.start {
+            leading = lower;
         }
         Some(leading..upper)
     }
