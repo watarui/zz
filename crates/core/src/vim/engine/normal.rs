@@ -6,6 +6,7 @@
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
+use crate::vim::ex::Joining;
 use crate::vim::input::Key;
 use crate::vim::state::{
     CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RepeatPlace, Scope, Visual,
@@ -204,6 +205,31 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             'e' | 'E' => self.apply_motion(Motion::WordEndBackward { big: ch == 'E' }, None),
             '_' => self.apply_motion(Motion::LastNonBlank, None),
+            'J' if self.vim.pending.operator.is_none() => {
+                if let Some(visual) = self.vim.mode.visual() {
+                    self.join_visual(visual, Joining::Raw);
+                } else {
+                    let count = self.take_count().max(2);
+                    self.join_lines(count, None, Joining::Raw);
+                }
+                self.clear_pending();
+            }
+            // `gI` は行頭（字下げの前）から、`gi` は最後に入力を終えた所から入力を始める
+            'I' | 'i'
+                if self.vim.pending.operator.is_none() && self.vim.mode.visual().is_none() =>
+            {
+                let cursor = self.cursor();
+                let line_start = self.text.line_range(self.text.line(cursor)).start;
+                let at = if ch == 'I' {
+                    line_start
+                } else {
+                    self.last_insert_position().unwrap_or(cursor)
+                };
+                let count = self.take_count();
+                self.clear_pending();
+                self.enter_insert(at, OnLeave::Nothing);
+                self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
+            }
             'v' if self.vim.pending.operator.is_none() => {
                 self.reselect_visual();
                 self.clear_pending();
@@ -325,7 +351,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             'J' => {
                 let count = self.take_count().max(2);
-                self.join_lines(count, None);
+                self.join_lines(count, None, Joining::Spaced);
             }
             // 直前の置換をこの行に繰り返す（`:s` と同じ。フラグは引き継がない）。`:s` と同じく `.` では繰り返さない
             '&' => {

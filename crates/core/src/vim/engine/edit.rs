@@ -1,20 +1,30 @@
-//! オペレータを使わない小さな編集（`r` `~` `J`）
+//! オペレータを使わない小さな編集（`r` `~` `J` `gJ`）
 //!
 //! Visual モードの `r` `~` は `visual.rs`、矩形選択では `block.rs`。
 
 use crate::text::TextSource;
+use crate::vim::ex::Joining;
 use crate::vim::state::toggle_case;
 
 use super::Step;
 
-/// `J`: 行をつないだ文字列と、最後につないだ所（行頭からのバイト数。カーソルを置く）。
+/// 行をつないだ文字列と、最後につないだ所（行頭からのバイト数。カーソルを置く）。
 ///
-/// つなぐ行の行頭の空白は消し、空白 1 つでつなぐ。ただし、どちらかが空、前の行が空白で終わる、
+/// `Spaced` なら、つなぐ行の行頭の空白は消し、空白 1 つでつなぐ。ただし、どちらかが空、前の行が空白で終わる、
 /// 次の行が `)` で始まるときは空白を入れない。
-fn join(first: String, rest: impl IntoIterator<Item = String>) -> (String, usize) {
+fn join(
+    first: String,
+    rest: impl IntoIterator<Item = String>,
+    joining: Joining,
+) -> (String, usize) {
     let mut result = first;
     let mut join_point = 0;
     for line in rest {
+        if joining == Joining::Raw {
+            join_point = result.len();
+            result.push_str(&line);
+            continue;
+        }
         let content = line.trim_start_matches([' ', '\t']);
         let needs_space = !content.is_empty()
             && !result.is_empty()
@@ -75,9 +85,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_and_move(cursor..end, toggled, |after| after.clamp_normal(next));
     }
 
-    /// `J`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）。
+    /// `J` `gJ`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）。
     /// つなぐ行がなければ（最後の行）何もせず `false`
-    pub(super) fn join_lines(&mut self, count: usize, from_line: Option<usize>) -> bool {
+    pub(super) fn join_lines(
+        &mut self,
+        count: usize,
+        from_line: Option<usize>,
+        joining: Joining,
+    ) -> bool {
         let first = from_line.unwrap_or_else(|| self.text.line(self.cursor()));
         let last = (first + count - 1).min(self.text.last_line());
         if last <= first {
@@ -86,6 +101,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let (result, join_point) = join(
             self.text.line_text(first),
             (first + 1..=last).map(|line| self.text.line_text(line)),
+            joining,
         );
         let start = self.text.line_range(first).start;
         let range = start..self.text.line_range(last).end;
@@ -105,6 +121,7 @@ mod tests {
         join(
             lines[0].to_string(),
             lines[1..].iter().map(ToString::to_string),
+            Joining::Spaced,
         )
     }
 
@@ -121,6 +138,16 @@ mod tests {
         assert_eq!(join_all(&["a", "   "]), ("a".to_string(), 1));
     }
 
+    #[test]
+    fn raw_joining_keeps_the_lines_as_they_are() {
+        let joined = join(
+            "a ".to_string(),
+            ["  b".to_string(), ")".to_string()],
+            Joining::Raw,
+        );
+        assert_eq!(joined, ("a   b)".to_string(), 5));
+    }
+
     proptest! {
         /// つないだ行は、元の行の中身（行頭の空白を除く）を順に並べ、間に空白を高々 1 つずつ入れたもの
         #[test]
@@ -128,6 +155,7 @@ mod tests {
             let (joined, join_point) = join(
                 lines[0].clone(),
                 lines[1..].iter().cloned(),
+                Joining::Spaced,
             );
             let contents: Vec<&str> = lines[1..]
                 .iter()

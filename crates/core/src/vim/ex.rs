@@ -34,7 +34,10 @@ pub enum ExCommand {
         times: usize,
     },
     /// `:j`
-    Join(Range<usize>),
+    Join {
+        lines: Range<usize>,
+        joining: Joining,
+    },
     /// `:set wrap` `:set nonu` `:set list!`
     Set(VimOption, Toggle),
     Substitute(Substitute),
@@ -311,16 +314,19 @@ impl ExCommand {
             "d" | "delete" => argument.is_empty().then(|| Self::Delete(range())),
             "y" | "yank" => argument.is_empty().then(|| Self::Yank(range())),
             "j" | "join" => {
-                if !argument.is_empty() {
-                    return None;
-                }
+                let joining = match argument {
+                    "" => Joining::Spaced,
+                    "!" => Joining::Raw,
+                    _ => return None,
+                };
                 let range = range();
                 // 1 行だけなら次の行とつなぐ
-                Some(Self::Join(if range.len() > 1 {
+                let lines = if range.len() > 1 {
                     range
                 } else {
                     range.start..(range.start + 2).min(lines.last + 1)
-                }))
+                };
+                Some(Self::Join { lines, joining })
             }
             "sor" | "sort" => {
                 let reverse = after_name.starts_with('!');
@@ -387,6 +393,15 @@ impl ExCommand {
             _ => parse_tabs(name, argument).map(Self::Tabs),
         }
     }
+}
+
+/// 行のつなぎ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joining {
+    /// `J` `:j`: 行頭の空白を消し、空白 1 つでつなぐ
+    Spaced,
+    /// `gJ` `:j!`: そのままつなぐ（空白を足しも消しもしない）
+    Raw,
 }
 
 fn is_space(ch: char) -> bool {

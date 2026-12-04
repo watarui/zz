@@ -14,6 +14,9 @@ use super::motion::Motion;
 /// 飛ぶ前の位置の印の名前
 const CONTEXT_MARK: char = '\'';
 
+/// 最後に Insert モードを抜けた位置の印の名前（`gi` で戻る）
+const INSERT_MARK: char = '^';
+
 /// バッククォートの印は `'` と同じ印（どちらで戻っても同じ位置）
 const fn context_mark(name: char) -> char {
     if name == '`' { CONTEXT_MARK } else { name }
@@ -43,6 +46,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line(at);
         let column = at - self.text.line_range(line).start;
         self.vim.memory.marks.insert(name, Mark { line, column });
+    }
+
+    /// Insert モードを抜けた位置を覚える（`gi` でそこから入力を始める）
+    pub(super) fn remember_insert(&mut self, at: usize) {
+        self.put_mark(INSERT_MARK, at);
+    }
+
+    /// 最後に Insert モードを抜けた位置（行が短くなっていれば行末）
+    pub(super) fn last_insert_position(&self) -> Option<usize> {
+        self.mark_position(INSERT_MARK, MarkJump::Exact)
     }
 
     /// 飛ぶ移動の前の位置を覚える（`''` で戻る）

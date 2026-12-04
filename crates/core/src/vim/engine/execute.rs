@@ -9,6 +9,7 @@ use crate::config::TabWidth;
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
+use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, Substitute};
 use crate::vim::state::{LastSearch, Mode, Operator};
 use crate::vim::text::Column;
@@ -76,7 +77,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let last = lines.end - 1;
                 self.shift_lines(lines.start, last, direction, times, last);
             }
-            ExCommand::Join(lines) => self.join_ex(lines),
+            ExCommand::Join { lines, joining } => self.join_ex(lines, joining),
             ExCommand::Move { lines, to } => self.move_lines(lines, to),
             ExCommand::Copy { lines, to } => self.copy_lines(lines, to),
             ExCommand::Retab { lines, width } => self.retab(lines, width),
@@ -111,9 +112,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// `:j`
-    fn join_ex(&mut self, lines: Range<usize>) {
-        if !self.join_lines(lines.len(), Some(lines.start)) {
+    /// `:j` `:j!`
+    fn join_ex(&mut self, lines: Range<usize>, joining: Joining) {
+        if !self.join_lines(lines.len(), Some(lines.start), joining) {
             // つなぐ行がなくても、その行の同じ列へ動く（Vim と同じ）
             let column = Column::At(self.text.column(self.cursor()));
             let target = self

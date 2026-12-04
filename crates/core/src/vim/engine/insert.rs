@@ -276,6 +276,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードを抜ける前に、入力した文字列を記録し、矩形選択の挿入をほかの行にも入れる。
     /// 矩形の `I` `A` なら、抜けたあとのカーソルの位置（矩形の左上）を返す
     fn leave_insert(&mut self, end: usize) -> Option<usize> {
+        self.remember_insert(end);
         self.record_inserted_text(end);
         self.replicate_block_insert(end)
     }

@@ -6,6 +6,34 @@ use crate::vim::command::Command;
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
+    // `gJ` `:j!`（空白を足しも消しもせずにつなぐ）、`gI`（行頭の 1 列目から入力）、`gi`（最後に入力を終えた所から入力）
+    ("|a\n  b\nc", "gJ", "a|  b\nc"),
+    ("|a \n  b\nc", "gJ", "a |  b\nc"),
+    ("|a\n  b\nc", "3gJ", "a  b|c"),
+    ("|a\n  b\nc", "gJgJ", "a  b|c"),
+    ("a\n|  b", "gJ", "a\n|  b"),
+    ("|a\n\nc", "gJ", "|a\nc"),
+    ("|a\n)\nc", "gJ", "a|)\nc"),
+    ("|a\n  b\nc", "VjgJ", "a|  b\nc"),
+    ("|a\n  b\nc", "vgJ", "a|  b\nc"),
+    ("|a\n  b\nc", "gJu", "|a\n  b\nc"),
+    ("|a\n  b\nc", "gJj.", "a  b\n|c"),
+    ("|a\n  b\nc", ":j!<CR>", "|a  b\nc"),
+    ("|a\n  b\nc", ":%j!<CR>", "|a  bc"),
+    ("|a\n  b\nc", ":1,2j!<CR>", "|a  b\nc"),
+    ("|a\n  b\nc", ":%j<CR>", "|a b c"),
+    ("  a|bc", "gIX<Esc>", "|X  abc"),
+    ("  a|bc", "3gIX<Esc>", "XX|X  abc"),
+    ("  a|bc", "gIX<Esc>j.", "|XX  abc"),
+    ("  a|bc\ndef", "gIX<Esc>j.", "X  abc\n|Xdef"),
+    ("ab|c\ndef", "iX<Esc>jgiY<Esc>", "abX|Yc\ndef"),
+    ("ab|c\ndef", "aX<Esc>jgiY<Esc>", "abcX|Y\ndef"),
+    ("ab|c\ndef", "AX<Esc>jgiY<Esc>", "abcX|Y\ndef"),
+    ("ab|c\ndef", "oX<Esc>gggiY<Esc>", "abc\nX|Y\ndef"),
+    ("ab|c\ndef", "giY<Esc>", "ab|Yc\ndef"),
+    ("ab|c\ndef", "iXY<Esc>0giZ<Esc>", "abXY|Zc\ndef"),
+    ("ab|c\ndef", "ciwXY<Esc>0giZ<Esc>", "XY|Z\ndef"),
+    ("ab|c\ndef", "iX<Esc>j2giY<Esc>", "abXY|Yc\ndef"),
     // 改行で終わらないテキストで足した後ろの空の行は、カーソルがその上にあれば行として数える
     // （`o<Esc>` のあとの `dd` で上の行を消さない）。Ex の 0 行目（`:m0` `:m-2` `:-` を先頭の行で）
     ("  -|7", "o<Esc>j", "  -7\n|"),

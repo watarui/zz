@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
+use crate::vim::ex::Joining;
 use crate::vim::input::{Key, KeyInput, Modifier};
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{Column, VimText};
@@ -120,12 +121,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             '~' => self.change_visual_case(Operator::ToggleCase),
             'u' => self.change_visual_case(Operator::Lowercase),
             'U' => self.change_visual_case(Operator::Uppercase),
-            'J' => {
-                let lower = self.text.line(visual.lower());
-                let upper = self.text.line(visual.upper());
-                self.vim.mode = Mode::Normal;
-                self.join_lines((upper - lower + 1).max(2), Some(lower));
-            }
+            'J' => self.join_visual(visual, Joining::Spaced),
             'n' | 'N' => self.search_again(ch == 'N'),
             _ => {
                 if let Some(prompt) = Prompt::from_key(ch) {
@@ -133,6 +129,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         }
+    }
+
+    /// `J` `gJ`: 選んだ行をつなぐ（1 行だけなら次の行と）
+    pub(super) fn join_visual(&mut self, visual: Visual, joining: Joining) {
+        let lower = self.text.line(visual.lower());
+        let upper = self.text.line(visual.upper());
+        self.vim.mode = Mode::Normal;
+        self.join_lines((upper - lower + 1).max(2), Some(lower), joining);
     }
 
     /// 大文字の `X` `D`（消す）`Y`（ヤンク）`C` `S` `R`（変更）: 選んだ行全体に当てる。矩形の `X` `D` `Y` `C` は
