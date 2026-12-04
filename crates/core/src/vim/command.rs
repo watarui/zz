@@ -252,3 +252,69 @@ impl Reaction {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_symbol_round_trips_through_its_key() {
+        for prompt in [Prompt::SearchForward, Prompt::SearchBackward, Prompt::Ex] {
+            assert_eq!(Prompt::from_key(prompt.symbol()), Some(prompt));
+        }
+        assert_eq!(Prompt::from_key('x'), None);
+    }
+
+    /// 結果を知らせるもの（何行ヤンクした・置換した・レジスタと印の一覧）はエラーの色にしない
+    #[test]
+    fn only_failures_are_errors() {
+        let errors = [
+            Notice::NoPreviousPattern,
+            Notice::NoStringUnderCursor,
+            Notice::PatternNotFound("x".into()),
+            Notice::InvalidPattern("(".into()),
+            Notice::NotAnEditorCommand("zz".into()),
+            Notice::MarkNotSet,
+            Notice::NoPreviousSubstitute,
+        ];
+        let results = [
+            Notice::LinesYanked(2),
+            Notice::FewerLines(3),
+            Notice::Substitutions { count: 1, lines: 1 },
+            Notice::Register(None),
+            Notice::Marks(Vec::new()),
+        ];
+        for notice in errors {
+            assert!(notice.is_error(), "{notice}");
+        }
+        for notice in results {
+            assert!(!notice.is_error(), "{notice}");
+        }
+    }
+
+    /// レジスタと印の中身は、改行やタブを記号にして 1 行に収め、長ければ縮める
+    #[test]
+    fn register_and_marks_are_shown_on_one_line() {
+        assert_eq!(
+            Notice::Register(Some("a\tb\nc".into())).to_string(),
+            "\"\"  a^Ib^Jc"
+        );
+        let long = "x".repeat(61);
+        let shown = Notice::Register(Some(long)).to_string();
+        assert_eq!(shown, format!("\"\"  {}…", "x".repeat(60)));
+        let exactly = "y".repeat(60);
+        assert_eq!(
+            Notice::Register(Some(exactly.clone())).to_string(),
+            format!("\"\"  {exactly}")
+        );
+        assert_eq!(
+            Notice::Marks(vec![
+                ('a', 3, 0, "line\n".into()),
+                ('b', 1, 2, "top".into())
+            ])
+            .to_string(),
+            "a 3:0 line^J   b 1:2 top"
+        );
+        assert_eq!(Notice::Marks(Vec::new()).to_string(), "E283: No marks set");
+    }
+}

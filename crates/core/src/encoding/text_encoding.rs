@@ -45,3 +45,27 @@ impl TextEncoding {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// メニューやステータスバーで見分けられるよう、名前はすべて違う
+    #[test]
+    fn display_names_are_distinct() {
+        let mut names: Vec<&str> = TextEncoding::ALL.map(TextEncoding::display_name).to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), TextEncoding::ALL.len());
+    }
+
+    /// BOM を付けるのは、名前に BOM が付くものと UTF-16 だけ
+    #[test]
+    fn only_bom_and_utf16_encodings_write_a_byte_order_mark() {
+        for encoding in TextEncoding::ALL {
+            let name = encoding.display_name();
+            let expected = name.contains("BOM") || name.starts_with("UTF-16");
+            assert_eq!(!encoding.byte_order_mark().is_empty(), expected, "{name}");
+        }
+    }
+}

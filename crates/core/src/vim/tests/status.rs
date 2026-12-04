@@ -1,0 +1,66 @@
+//! ステータスバーに出すもの（入力途中のキー）と、設定の読み直し
+
+use super::Harness;
+use crate::config::EscapeSequence;
+use crate::vim::{ModeKind, Settings};
+
+/// 打ったところまでのキーが、ステータスバーにそのまま出る（打ち終えたら消える）
+#[test]
+fn pending_keys_show_what_has_been_typed_so_far() {
+    let cases = [
+        ("2", "2"),
+        ("2d", "2d"),
+        ("2d3", "2d3"),
+        ("d", "d"),
+        ("di", "di"),
+        ("ya", "ya"),
+        ("g", "g"),
+        ("gu", "gu"),
+        ("gU", "gU"),
+        ("g~", "g~"),
+        ("f", "f"),
+        ("F", "F"),
+        ("t", "t"),
+        ("T", "T"),
+        ("r", "r"),
+        ("m", "m"),
+        ("'", "'"),
+        ("`", "`"),
+        ("d2f", "d2f"),
+    ];
+    for (keys, expected) in cases {
+        let mut vim = Harness::new("|one two three\nfour\n");
+        vim.keys(keys);
+        assert_eq!(vim.vim.pending_keys(), expected, "{keys}");
+    }
+}
+
+#[test]
+fn pending_keys_clear_when_the_command_completes_or_is_cancelled() {
+    for keys in ["dw", "2dd", "fo", "rx", "ma", "gUw", "2d<Esc>", "di<Esc>"] {
+        let mut vim = Harness::new("|one two three\nfour\n");
+        vim.keys(keys);
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys}");
+    }
+}
+
+/// 設定を読み直すと、次のキーから新しい設定で動く
+#[test]
+fn new_settings_take_effect_on_the_next_key() {
+    let mut vim = Harness::insert("|");
+    vim.vim.set_settings(Settings {
+        escape_sequences: Vec::new(),
+        ..Settings::default()
+    });
+    vim.keys("jk");
+    assert_eq!(vim.mode(), ModeKind::Insert);
+    assert_eq!(vim.marked(), "jk|");
+    vim.vim.set_settings(Settings {
+        escape_sequences: vec![EscapeSequence::new('q', 'q')],
+        ..Settings::default()
+    });
+    vim.keys("qq");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.text.as_str(), "jk");
+}

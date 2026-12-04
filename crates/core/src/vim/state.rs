@@ -467,3 +467,89 @@ pub struct Memory {
     pub last_substitute: Option<super::ex::Substitute>,
     pub case: CaseOptions,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const OPERATORS: [Operator; 8] = [
+        Operator::Delete,
+        Operator::Yank,
+        Operator::Change,
+        Operator::Indent,
+        Operator::Outdent,
+        Operator::Lowercase,
+        Operator::Uppercase,
+        Operator::ToggleCase,
+    ];
+
+    /// オペレータのキーを読み直すと、元のオペレータに戻る（`g` で始まるものは `g` のあとのキーで）
+    #[test]
+    fn operator_keys_round_trip() {
+        for operator in OPERATORS {
+            let key = operator.key();
+            let parsed = match key.strip_prefix('g') {
+                Some(rest) => rest.chars().next().and_then(Operator::from_g_key),
+                None => key.chars().next().and_then(Operator::from_key),
+            };
+            assert_eq!(parsed, Some(operator), "{key}");
+            // 大文字・小文字を変えるものだけ、`guu` の 2 つ目のキーを持つ
+            assert_eq!(operator.case_key().is_some(), key.starts_with('g'), "{key}");
+        }
+    }
+
+    #[test]
+    fn find_keys_round_trip_and_reverse() {
+        for key in ['f', 'F', 't', 'T'] {
+            let find = Find::from_key(key).unwrap();
+            assert_eq!(find.key(), key);
+            assert_eq!(find.reversed().reversed(), find);
+            assert_ne!(find.reversed().key(), key);
+            assert_eq!(find.reversed().stop, find.stop);
+        }
+        assert_eq!(Find::from_key('x'), None);
+    }
+
+    #[test]
+    fn mode_names_are_distinct_and_visual_modes_are_marked() {
+        let modes = [
+            ModeKind::Normal,
+            ModeKind::Insert,
+            ModeKind::Visual,
+            ModeKind::VisualLine,
+            ModeKind::VisualBlock,
+            ModeKind::Command,
+        ];
+        let mut names: Vec<String> = modes.iter().map(ToString::to_string).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), modes.len());
+        let visual: Vec<_> = modes.into_iter().filter(|mode| mode.is_visual()).collect();
+        assert_eq!(
+            visual,
+            [
+                ModeKind::Visual,
+                ModeKind::VisualLine,
+                ModeKind::VisualBlock
+            ]
+        );
+    }
+
+    #[test]
+    fn case_conversion_follows_the_operator() {
+        assert_eq!(Operator::Lowercase.convert_case("AbC"), "abc");
+        assert_eq!(Operator::Uppercase.convert_case("AbC"), "ABC");
+        assert_eq!(Operator::ToggleCase.convert_case("AbC"), "aBc");
+        // 1 文字が 2 文字になる大文字もある
+        assert_eq!(toggle_case("ß"), "SS");
+    }
+
+    proptest! {
+        /// ASCII なら、大文字小文字の入れ替えを 2 回すると元に戻る
+        #[test]
+        fn toggle_case_twice_is_identity_for_ascii(text in "[a-zA-Z0-9 _.-]{0,30}") {
+            prop_assert_eq!(toggle_case(&toggle_case(&text)), text);
+        }
+    }
+}
