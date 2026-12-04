@@ -4,18 +4,23 @@
 //! ここは起きたこと（キー・マウス・テキストの変化）を状態機械に渡し、返った依頼（`Command`）を
 //! エディタコンポーネント（`EditorState`）に当てる解釈器。テキスト本体はエディタコンポーネントが持つ。
 //!
-//! このファイルは [`DocumentView`] の定義・作り方・描き方（全体の流れ）だけを持ち、機能はモジュールに分けている:
+//! このファイルは [`DocumentView`] の定義・作り方・描き方（全体の流れ）だけを持ち、機能はモジュールに分けている。
+//! 機能の状態はそのモジュールの型（[`AiBar`] [`FindBar`] など）が持ち、その型の中で済む処理は型のメソッドにする。
+//! エディタ・フォーカス・知らせなど `DocumentView` 全体に触れる依頼は、型がデータ（`AiEffect` など）で返し、
+//! ここで解釈する:
 //!
 //! | モジュール | 役割 |
 //! | --- | --- |
 //! | `editor` | エディタコンポーネントの用意と、選択・置き換え・スクロールなどの操作 |
-//! | `vim_input` | キーの横取り（`intercept_keystrokes`）→ Vim → 依頼の解釈。クリップボードの読み込み |
+//! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
+//! | `vim_commands` | Vim に起きたことを渡し、返った依頼（`Command`）を当てる解釈器。クリップボードの読み込み |
 //! | `ex_effects` | Ex コマンドの依頼のうち、ファイルや外部コマンドを扱うもの |
 //! | `focus` | Insert モード以外でフォーカスをエディタから外す仕組みと、マウス・メニューのアクションの橋渡し |
 //! | `selection` | Vim の外（マウスなど）で選択が変わったことの見張り |
 //! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映 |
 //! | `saving` | 保存・名前を付けて保存 |
-//! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと知らせ、そこに出すメニューとコマンドライン |
+//! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
+//! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印） |
 //! | `find_bar` `ai_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `grid` | CSV / TSV の表表示 |
@@ -32,6 +37,7 @@ mod focus;
 mod git_menu;
 mod grid;
 mod invisibles;
+mod messages;
 mod multi_cursor;
 mod offsets;
 mod saving;
@@ -44,6 +50,7 @@ mod toggles;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod ui_tests;
+mod vim_commands;
 mod vim_input;
 
 pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
@@ -66,32 +73,33 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui_kit::component::{
-    input::{EditorState, InputEvent, InputState, TextareaState},
+    input::{EditorState, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Styled, Subscription, Task, Window, div, px,
+    ParentElement, Render, Styled, Subscription, Window, div, px,
 };
-use zz_core::app::ai::AiBar;
 use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
-use zz_core::app::find::{FindBar, FindEvent};
+use zz_core::app::find::FindEvent;
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::Language;
 use zz_core::vim::{Event, Toggle, Vim, VimOption};
 
 use crate::rope_text::RopeText;
+use ai_bar::AiBar;
 use command_line::ExUi;
 use cursor::Blink;
 use editor::editor_background;
-use find_bar::FindInputs;
+use find_bar::FindBar;
 use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
+use messages::Messages;
 use selection::SelectionWatch;
-use status_bar::{Messages, StatusBar};
+use status_bar::StatusBar;
 
 /// 画面の外（タブの並び）に知らせること
 pub enum ViewEvent {
@@ -148,14 +156,8 @@ pub struct DocumentView {
 
     /// 検索・置換バー
     find: FindBar,
-    find_inputs: FindInputs,
     /// AI に頼むバー
     ai: AiBar,
-    ai_input: Entity<TextareaState>,
-    /// 書き換えの結果を見せる差分ビューア（見ているときだけ）
-    ai_review: Option<Entity<crate::diff_rows::DiffRows>>,
-    /// 動かしている AI のコマンド（捨てると止まる）
-    ai_running: Option<Task<()>>,
     /// CSV / TSV の表表示（表で見せている間だけ）
     grid: Option<grid::GridPane>,
 
@@ -215,9 +217,9 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let state = editor::new_state(&config, &document, text, window, cx);
-        let (find_inputs, find_subscriptions) = FindInputs::new(window, cx);
+        let (find, find_subscriptions) = FindBar::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
-        let (ai_input, ai_subscription) = ai_bar::create(window, cx);
+        let (ai, ai_subscription) = AiBar::new(window, cx);
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
             .chain(find_subscriptions)
@@ -225,7 +227,7 @@ impl DocumentView {
             .collect();
         let mut this = Self {
             highlighted: document.language().clone(),
-            vim: Vim::new(vim_input::vim_settings(&config)),
+            vim: Vim::new(vim_commands::vim_settings(&config)),
             started: Instant::now(),
             block: Vec::new(),
             command_line,
@@ -240,12 +242,8 @@ impl DocumentView {
             status_bar: StatusBar::Own,
             file_mode: None,
             git: GitStatus::default(),
-            find: FindBar::new(),
-            find_inputs,
-            ai: AiBar::new(),
-            ai_input,
-            ai_review: None,
-            ai_running: None,
+            find,
+            ai,
             grid: None,
             config,
             document,
@@ -314,7 +312,8 @@ impl DocumentView {
         self.send_document(DocumentEvent::TextChanged, window, cx);
         self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {
-            self.mark_invisibles(cx);
+            self.invisibles
+                .mark(&self.state, &self.config.invisibles, cx);
         }
     }
 
@@ -407,8 +406,8 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::telemetry::span("document.render");
         self.schedule_message_clear(cx);
-        let ai_bar = self.render_ai_bar(cx);
-        let find_bar = self.render_find_bar(cx);
+        let ai_bar = self.ai.render(cx);
+        let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let ex_bar = self.render_ex_bar(cx);
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
@@ -448,7 +447,8 @@ impl DocumentView {
         }
         let overlays = [
             self.render_annotations(window, cx),
-            self.render_newline_marks(window, cx),
+            self.invisibles
+                .render_newline_marks(&self.state, &self.config.invisibles, window, cx),
             self.render_selection_corners(window, cx),
             self.render_cursor(window, cx),
         ];

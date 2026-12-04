@@ -1,44 +1,16 @@
-//! Vim のキーの横取りと、Vim の依頼（[`Command`]）の解釈。
+//! Vim のキーの横取り。
 //!
-//! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す。
-//! 返った依頼は、エディタコンポーネントやほかの機能に当てる（effects as data の解釈器）。
+//! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す
+//! （渡したあと、返った依頼を当てるのは `vim_commands`）。
 //! キーをどこへ回すか（[`route`]）と、GPUI のキーの読み替え（[`key_input`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
 
 use gpui_kit::base::input::{Redo, Undo};
-use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
-use zz_core::app::document::{Access, DocumentEvent, Verdict};
-use zz_core::config::{AppConfig, ClipboardSync};
-use zz_core::vim::{
-    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
-};
+use zz_core::app::document::Access;
+use zz_core::vim::{Event, Key, KeyInput, Millis, ModeKind, Modifier};
 
-use super::command_line::ExUi;
-use super::editor::tab_width;
-use super::{DocumentView, ViewEvent};
-use crate::rope_text::RopeText;
-
-/// 設定から Vim の設定を作る
-pub(super) fn vim_settings(config: &AppConfig) -> Settings {
-    Settings {
-        escape_sequences: config.vim.escape_sequences.clone(),
-        escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
-        shift_width: tab_width(config),
-        clipboard: config.vim.clipboard,
-    }
-}
-
-/// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）
-fn viewport(state: &EditorState) -> Viewport {
-    match state.visible_row_range() {
-        Some(rows) if !rows.is_empty() => Viewport {
-            page_lines: rows.len(),
-            visible_lines: Some(rows.start..=rows.end - 1),
-        },
-        _ => Viewport::default(),
-    }
-}
+use super::DocumentView;
 
 /// GPUI のキーを Vim のキーに直す。Vim に渡さないキー（Alt 付き・ファンクションキーなど）は `None`。
 fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
@@ -199,128 +171,6 @@ impl DocumentView {
                 self.send(Event::Key(input), window, cx)
             }
         }
-    }
-
-    /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
-    pub(super) fn send(
-        &mut self,
-        event: Event<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
-        let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.clone());
-        let reaction = {
-            let state = self.state.read(cx);
-            let view = View {
-                text: &RopeText(state.text()),
-                selection: state.selected_range(),
-                viewport: viewport(state),
-            };
-            let mode = self.vim.mode();
-            let _span = crate::telemetry::span("vim.key");
-            let reaction = self.vim.handle(event, &view);
-            log::trace!(
-                "vim {event:?} {mode:?} -> {:?} {reaction:?}",
-                self.vim.mode()
-            );
-            reaction
-        };
-        let Reaction::Handled(commands) = reaction else {
-            return false;
-        };
-        if let Some(before) = before {
-            let verdict = self
-                .document
-                .judge_vim(&commands, before.mode(), self.vim.mode());
-            if verdict == Verdict::Block {
-                self.vim = before;
-                self.notify_edit_blocked();
-                cx.notify();
-                return true;
-            }
-        }
-        for command in commands {
-            self.apply(command, window, cx);
-        }
-        self.expect_current_selection(cx);
-        self.sync_focus(window, cx);
-        self.sync_cursor(cx);
-        cx.notify();
-        true
-    }
-
-    /// Vim の依頼を 1 つ当てる（effects as data の解釈器）
-    fn apply(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
-        match command {
-            Command::MoveCursor(offset) => self.select(offset..offset, cx),
-            Command::Select(range) => self.select(range, cx),
-            // エディタコンポーネントから複数の選択は読み出せないので、生成・変換のために覚えておく
-            Command::SelectBlock(ranges) => {
-                self.block.clone_from(&ranges);
-                self.select_block(ranges, cx);
-            }
-            Command::Replace { range, text } => self.replace(range, &text, window, cx),
-            Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
-            Command::Redo => self.dispatch_to_editor(&Redo, window, cx),
-            Command::OpenCommandLine(prompt) => {
-                self.fill_command_line(window, cx);
-                if prompt == zz_core::vim::Prompt::Ex && self.ex_ui != ExUi::Bar {
-                    self.ex_ui = ExUi::Palette { open: true };
-                    let text = self
-                        .vim
-                        .command_line()
-                        .map_or_else(String::new, |(_, text)| text.to_string());
-                    cx.emit(ViewEvent::ExPalette(text));
-                }
-            }
-            Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
-            Command::CopyToClipboard(text) => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-            }
-            Command::Write => self.save(window, cx),
-            Command::Close => cx.emit(ViewEvent::CloseRequested),
-            Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
-            // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
-            Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
-            Command::SetOption(option, toggle) => {
-                self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
-            }
-            Command::SetTabWidth(width) => self.set_tab_width(width, cx),
-            Command::SaveAs(name) => self.save_as_name(&name, window, cx),
-            Command::Revert => self.revert(window, cx),
-            Command::ShowDirectory => self.show_directory(),
-            Command::Insert {
-                source,
-                at,
-                newline_before,
-            } => self.insert_from(source, at, newline_before, window, cx),
-            Command::RunShell(command) => self.run_shell(command, window, cx),
-            Command::Filter { range, command } => self.filter(range, command, window, cx),
-            Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
-        }
-    }
-
-    /// 今の処理（コピーなど）が終わってからクリップボードを読む
-    pub(super) fn read_clipboard_later(window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| this.read_clipboard(window, cx));
-        });
-    }
-
-    /// OS のクリップボードを読んで Vim に知らせる（ほかでコピーしたものを `p` で貼れるように）。
-    /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったとき・
-    /// このタブでコピーしたとき・マウスでボタンを押したあとに読む
-    pub(super) fn read_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.vim_enabled() || self.config.vim.clipboard == ClipboardSync::Never {
-            return;
-        }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        let text = text.replace("\r\n", "\n");
-        self.send(Event::ClipboardRead(&text), window, cx);
     }
 }
 

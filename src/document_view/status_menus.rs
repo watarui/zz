@@ -18,6 +18,7 @@ use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
+use super::messages::Severity;
 use crate::file;
 use crate::i18n::{t, tf};
 
@@ -42,7 +43,7 @@ impl DocumentView {
 
     pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.notify_message(t("The file has not been saved"), true);
+            self.notify_message(t("The file has not been saved"), Severity::Error);
             cx.notify();
             return;
         };
@@ -64,10 +65,12 @@ impl DocumentView {
                 self.refresh_file_mode();
                 self.notify_message(
                     tf!("Permissions set to {} ({})", mode.octal(), mode.symbolic()),
-                    false,
+                    Severity::Info,
                 );
             }
-            Err(error) => self.notify_message(tf!("Cannot change permissions: {}", error), true),
+            Err(error) => {
+                self.notify_message(tf!("Cannot change permissions: {}", error), Severity::Error);
+            }
         }
     }
 
@@ -119,9 +122,12 @@ impl DocumentView {
                     cx,
                 );
                 self.refresh_file_mode();
-                self.notify_message(tf!("Reopened with {}", encoding.display_name()), false);
+                self.notify_message(
+                    tf!("Reopened with {}", encoding.display_name()),
+                    Severity::Info,
+                );
             }
-            Err(error) => self.notify_message(tf!("Cannot reopen: {}", error), true),
+            Err(error) => self.notify_message(tf!("Cannot reopen: {}", error), Severity::Error),
         }
         cx.notify();
     }

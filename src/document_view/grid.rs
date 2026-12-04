@@ -21,11 +21,13 @@
 //! - `lifecycle`: 表表示に入る・出る（付帯情報と設定に合わせる）
 //! - `commands`: 状態機械に起きたことを渡し、返った依頼を当てる（effects as data の解釈器）
 //! - `input`: キー・マウス・クリップボードを `GridEvent` に直す
-//! - `render`: `DataTable` に描かせる（描くための写し・色・セルの見た目）
+//! - `render`: `DataTable` に描かせる（描くための写しと、その入れ直し・スクロール・表を置く場所）
+//! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除のアクション
 
+mod cells;
 mod commands;
 mod filter;
 mod input;

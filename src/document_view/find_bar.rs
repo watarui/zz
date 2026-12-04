@@ -1,22 +1,26 @@
 //! 検索・置換バー（エディタの上に出す）。
 //!
-//! 状態は `zz-core` の状態機械（[`FindBar`]）。ここは入力欄・ボタンからの入力を [`FindEvent`] にして渡し、
-//! 返った依頼（[`FindCommand`]）をエディタに当てる。
+//! 状態は `zz-core` の状態機械（`zz_core::app::find::FindBar`）。[`FindBar`] がそれと入力欄をまとめて持つ。
+//! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindCommand`]）のうちバーの中で
+//! 済むものは [`FindBar::handle`] が当て、エディタや知らせに触れるものは [`FindEffect`] として
+//! [`DocumentView`] に返す。
+
+use std::ops::Range;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{EditorState, Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement, Styled, Subscription, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{FindCommand, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 
 use super::DocumentView;
@@ -41,13 +45,33 @@ gpui_kit::actions!(
 /// 検索バーのキーの文脈（`Escape` で閉じる）
 pub const CONTEXT: &str = "FindBar";
 
-/// 検索語と置換文字列の入力欄
-pub(super) struct FindInputs {
+/// 検索バーが [`DocumentView`] に頼むこと（effects as data）。
+///
+/// バーの中で済むこと（入力欄に検索語を入れてフォーカスを置く）は [`FindBar::handle`] が済ませ、
+/// エディタ・フォーカスの置き場所・知らせに触れることだけを返す
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum FindEffect {
+    /// 範囲を選んで、見える位置までスクロールする
+    Select(Range<usize>),
+    /// テキストを置き換える（読み取り専用なら止める）
+    Replace {
+        range: Range<usize>,
+        text: String,
+    },
+    /// フォーカスをエディタ側へ戻す
+    FocusEditor,
+    Notify(FindNotice),
+}
+
+/// 検索・置換バー: 状態機械と、検索語・置換文字列の入力欄
+pub(super) struct FindBar {
+    machine: Machine,
     pattern: Entity<InputState>,
     replacement: Entity<InputState>,
 }
 
-impl FindInputs {
+impl FindBar {
+    /// 入力欄を作る（中身が変わったら状態機械に渡し、Enter で次を探す・置き換える）
     pub(super) fn new(
         window: &mut Window,
         cx: &mut Context<DocumentView>,
@@ -89,32 +113,75 @@ impl FindInputs {
                 },
             ),
         ];
-        (
-            Self {
-                pattern,
-                replacement,
-            },
-            subscriptions,
-        )
+        let bar = Self {
+            machine: Machine::new(),
+            pattern,
+            replacement,
+        };
+        (bar, subscriptions)
+    }
+
+    /// 起きたことを状態機械に渡す（テキストと選択はエディタコンポーネントから読む）。
+    /// バーの中で済む依頼は当て、[`DocumentView`] に頼むことを返す
+    pub(super) fn handle(
+        &mut self,
+        event: FindEvent<'_>,
+        editor: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<DocumentView>,
+    ) -> Vec<FindEffect> {
+        let commands = {
+            let state = editor.read(cx);
+            self.machine
+                .handle(event, &RopeText(state.text()), state.selected_range())
+        };
+        let mut effects = Vec::new();
+        for command in commands {
+            match command {
+                FindCommand::FocusField => self.focus_pattern(window, cx),
+                FindCommand::Beep => {}
+                FindCommand::Select(range) => effects.push(FindEffect::Select(range)),
+                FindCommand::Replace { range, text } => {
+                    effects.push(FindEffect::Replace { range, text });
+                }
+                FindCommand::FocusEditor => effects.push(FindEffect::FocusEditor),
+                FindCommand::Notify(notice) => effects.push(FindEffect::Notify(notice)),
+            }
+        }
+        effects
+    }
+
+    /// 検索語の入力欄に今の検索語を入れ、フォーカスを置いて全体を選ぶ
+    fn focus_pattern(&self, window: &mut Window, cx: &mut App) {
+        let pattern = self.machine.pattern().to_string();
+        self.pattern.update(cx, |input, cx| {
+            if input.value() != pattern {
+                input.set_value(pattern, window, cx);
+            }
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
+    /// 検索語の入力欄を、状態機械の検索語にそろえる（選択から検索語を決めたとき）
+    fn fill_pattern(&self, window: &mut Window, cx: &mut App) {
+        let pattern = self.machine.pattern().to_string();
+        self.pattern
+            .update(cx, |input, cx| input.set_value(pattern, window, cx));
     }
 }
 
 impl DocumentView {
-    /// 検索バーに起きたことを渡し、返った依頼を当てる
+    /// 検索バーに起きたことを渡し、返った依頼（選択・置き換え・フォーカス・知らせ）を当てる
     pub(super) fn send_find(
         &mut self,
         event: FindEvent<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let commands = {
-            let state = self.state.read(cx);
-            self.find
-                .handle(event, &RopeText(state.text()), state.selected_range())
-        };
-        for command in commands {
-            match command {
-                FindCommand::Select(range) => {
+        for effect in self.find.handle(event, &self.state, window, cx) {
+            match effect {
+                FindEffect::Select(range) => {
                     self.select(range, cx);
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）
@@ -122,31 +189,15 @@ impl DocumentView {
                     // 表表示なら、見つかった場所のセルへ動く
                     self.grid_follow_editor(window, cx);
                 }
-                FindCommand::Replace { range, text } => {
+                FindEffect::Replace { range, text } => {
                     if self.document.judge_edit() == Verdict::Block {
                         self.notify_edit_blocked();
                     } else {
                         self.replace(range, &text, window, cx);
                     }
                 }
-                FindCommand::FocusField => {
-                    let pattern = self.find.pattern().to_string();
-                    self.find_inputs.pattern.update(cx, |input, cx| {
-                        if input.value() != pattern {
-                            input.set_value(pattern, window, cx);
-                        }
-                        input.focus(window, cx);
-                        input.select_all(window, cx);
-                    });
-                }
-                FindCommand::FocusEditor => self.sync_focus(window, cx),
-                FindCommand::Notify(notice) => {
-                    self.notify_message(
-                        crate::i18n::render(&notice.message()),
-                        notice == FindNotice::NotFound,
-                    );
-                }
-                FindCommand::Beep => {}
+                FindEffect::FocusEditor => self.sync_focus(window, cx),
+                FindEffect::Notify(notice) => self.notify(&notice),
             }
         }
         cx.notify();
@@ -189,17 +240,17 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         self.send_find(FindEvent::UseSelection, window, cx);
-        let pattern = self.find.pattern().to_string();
-        self.find_inputs
-            .pattern
-            .update(cx, |input, cx| input.set_value(pattern, window, cx));
+        self.find.fill_pattern(window, cx);
     }
+}
 
+/// 描き方
+impl FindBar {
     /// 開いていれば検索バー
-    pub(super) fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let panel = self.find.panel()?;
+    pub(super) fn render(&self, cx: &mut Context<DocumentView>) -> Option<AnyElement> {
+        let panel = self.machine.panel()?;
         let theme = cx.theme();
-        let bar = &self.find;
+        let bar = &self.machine;
         let count = match (bar.error(), bar.current()) {
             (Some(_), _) => t("Invalid regular expression").to_string(),
             (None, Some(current)) => format!("{}/{}", current + 1, bar.matches().len()),
@@ -222,7 +273,7 @@ impl DocumentView {
         let find_row = h_flex()
             .gap_1()
             .child(
-                Input::new(&self.find_inputs.pattern)
+                Input::new(&self.pattern)
                     .small()
                     .w(px(320.))
                     .suffix(div().text_xs().text_color(count_color).child(count)),
@@ -297,14 +348,10 @@ impl DocumentView {
         )
     }
 
-    fn render_replace_row(&self, no_matches: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_replace_row(&self, no_matches: bool, cx: &mut Context<DocumentView>) -> AnyElement {
         h_flex()
             .gap_1()
-            .child(
-                Input::new(&self.find_inputs.replacement)
-                    .small()
-                    .w(px(320.)),
-            )
+            .child(Input::new(&self.replacement).small().w(px(320.)))
             .child(
                 Button::new("replace")
                     .ghost()

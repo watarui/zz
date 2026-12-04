@@ -4,13 +4,18 @@
 //! リポジトリ・ブランチ・ファイルの状態・最後のコミットを見せ、`HEAD` と比べられる。
 //! 情報は開いたとき・保存したとき・タブやウインドウを選び直したときに読み直す（`git` は裏で動かす）。
 
+use std::path::{Path, PathBuf};
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu},
 };
-use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Task, div};
+use gpui_kit::{
+    AnyElement, App, Context, FocusHandle, IntoElement as _, ParentElement as _, Styled as _, Task,
+    div,
+};
 use zz_core::git::{GitInfo, Head};
 
 use super::DocumentView;
@@ -29,15 +34,15 @@ pub(super) struct GitStatus {
     reading: Option<Task<()>>,
 }
 
-impl DocumentView {
-    /// git の情報を裏で読み直す。読み終えたら描き直す
-    pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.git.info = None;
-            self.git.reading = None;
+impl GitStatus {
+    /// git の情報を裏で読み直す（`path` がなければ忘れる）。読み終えて変わっていたら描き直す
+    fn refresh(&mut self, path: Option<PathBuf>, cx: &mut Context<DocumentView>) {
+        let Some(path) = path else {
+            self.info = None;
+            self.reading = None;
             return;
         };
-        self.git.reading = Some(cx.spawn(async move |this, cx| {
+        self.reading = Some(cx.spawn(async move |this, cx| {
             let info = crate::git::read(&path).await;
             let _ = this.update(cx, |this, cx| {
                 if this.git.info != info {
@@ -48,11 +53,9 @@ impl DocumentView {
         }));
     }
 
-    pub(super) fn render_git_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.is_listing() {
-            return None;
-        }
-        let info = self.git.info.clone()?;
+    /// ステータスバーの git の表示。押すとメニューを開く（`focus`: メニューのアクションを送る先）
+    fn render(&self, focus: &FocusHandle, cx: &App) -> Option<AnyElement> {
+        let info = self.info.clone()?;
         let theme = cx.theme();
         // 無視されている・追加前のファイルは、管理の外なので薄く出す
         let color = if info.file.in_head() {
@@ -60,7 +63,7 @@ impl DocumentView {
         } else {
             theme.muted_foreground
         };
-        let focus = self.focus.holder.clone();
+        let focus = focus.clone();
         let button = Button::new("git")
             .ghost()
             .xsmall()
@@ -73,6 +76,22 @@ impl DocumentView {
                 git_menu(menu.action_context(focus.clone()), &info)
             });
         Some(div().flex().items_center().child(button).into_any_element())
+    }
+}
+
+impl DocumentView {
+    /// 開いているファイルの git の情報を読み直す
+    pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        let path = self.document.path().map(Path::to_path_buf);
+        self.git.refresh(path, cx);
+    }
+
+    /// git の表示（差分の一覧では出さない）
+    pub(super) fn render_git_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.is_listing() {
+            return None;
+        }
+        self.git.render(&self.focus.holder, cx)
     }
 }
 
@@ -113,4 +132,20 @@ fn shorten(text: &str) -> String {
     let mut short: String = text.chars().take(SUBJECT_MAX - 1).collect();
     short.push('…');
     short
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_subjects_are_cut_with_ellipsis() {
+        assert_eq!(shorten("Fix typo"), "Fix typo");
+        let exact = "a".repeat(SUBJECT_MAX);
+        assert_eq!(shorten(&exact), exact);
+        let long = "あ".repeat(SUBJECT_MAX + 1);
+        let short = shorten(&long);
+        assert_eq!(short.chars().count(), SUBJECT_MAX);
+        assert!(short.ends_with('…'));
+    }
 }

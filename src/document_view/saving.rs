@@ -6,6 +6,7 @@ use gpui_kit::{Context, Window};
 use zz_core::app::document::DocumentEvent;
 
 use super::DocumentView;
+use super::messages::Severity;
 use crate::file;
 use crate::i18n::tf;
 
@@ -47,7 +48,7 @@ impl DocumentView {
         let text = self.state.read(cx).text().to_string();
         match file::save(&path, &text, encoding, line_ending) {
             Ok(()) => {
-                self.notify_message(tf!("Saved {}", path.display()), false);
+                self.notify_message(tf!("Saved {}", path.display()), Severity::Info);
                 let detected = crate::languages::detect_path(&path);
                 self.send_document(
                     DocumentEvent::Saved {
@@ -62,7 +63,7 @@ impl DocumentView {
                 self.refresh_file_mode();
                 self.refresh_git(cx);
             }
-            Err(error) => self.notify_message(tf!("Cannot save: {}", error), true),
+            Err(error) => self.notify_message(tf!("Cannot save: {}", error), Severity::Error),
         }
     }
 }

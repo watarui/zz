@@ -62,6 +62,63 @@ impl Blink {
     pub(super) fn forget(&mut self) {
         self.drawn = None;
     }
+
+    /// 描くモードと位置を合わせる。変わっていたら点滅を始めから数え直し、true を返す（描き直しが要る）
+    fn follow(&mut self, mode: ModeKind, offset: usize) -> bool {
+        let drawn = (mode, offset);
+        if self.drawn == Some(drawn) {
+            return false;
+        }
+        self.drawn = Some(drawn);
+        self.since = Instant::now();
+        true
+    }
+
+    /// 今の見え方と、次に描き直す時（`animate` でなければ、点滅させずに見せたまま）
+    fn frame(&self, blinking: CursorBlinking, animate: bool) -> (CursorFrame, Redraw) {
+        if animate {
+            let since = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
+            cursor::frame(blinking, since)
+        } else {
+            (CursorFrame::VISIBLE, Redraw::Never)
+        }
+    }
+
+    /// 描き直すタイマーを止める（カーソルを描かないとき）
+    fn stop(&mut self) {
+        self.timer = None;
+    }
+
+    /// 次に描き直す時を仕掛ける
+    fn schedule(&mut self, redraw: Redraw, window: &Window, cx: &mut Context<DocumentView>) {
+        match redraw {
+            Redraw::EveryFrame => {
+                self.timer = None;
+                window.request_animation_frame();
+            }
+            Redraw::After(ms) => {
+                let due = Instant::now() + Duration::from_millis(ms);
+                // 同じころに仕掛けたものが残っていれば、それを待つ
+                if self
+                    .timer
+                    .as_ref()
+                    .is_some_and(|(at, _)| *at <= due + Duration::from_millis(5))
+                {
+                    return;
+                }
+                let timer = cx.background_executor().timer(Duration::from_millis(ms));
+                let task = cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.cursor.timer = None;
+                        cx.notify();
+                    });
+                });
+                self.timer = Some((due, task));
+            }
+            Redraw::Never => self.timer = None,
+        }
+    }
 }
 
 impl DocumentView {
@@ -72,13 +129,9 @@ impl DocumentView {
         } else {
             ModeKind::Insert
         };
-        let drawn = (mode, self.shown_cursor(cx));
-        if self.cursor.drawn == Some(drawn) {
-            return;
+        if self.cursor.follow(mode, self.shown_cursor(cx)) {
+            cx.notify();
         }
-        self.cursor.drawn = Some(drawn);
-        self.cursor.since = Instant::now();
-        cx.notify();
     }
 
     /// ここで描くカーソルの形と、点滅させるか。描かない（エディタコンポーネントに任せる・出さない）なら `None`
@@ -108,16 +161,11 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let Some((look, animate)) = self.cursor_look(window, cx) else {
-            self.cursor.timer = None;
+            self.cursor.stop();
             return None;
         };
-        let (frame, redraw) = if animate {
-            let since = u64::try_from(self.cursor.since.elapsed().as_millis()).unwrap_or(u64::MAX);
-            cursor::frame(self.config.cursor.blinking, since)
-        } else {
-            (CursorFrame::VISIBLE, Redraw::Never)
-        };
-        self.schedule_cursor_redraw(redraw, window, cx);
+        let (frame, redraw) = self.cursor.frame(self.config.cursor.blinking, animate);
+        self.cursor.schedule(redraw, window, cx);
 
         let theme = cx.theme();
         let color = theme.caret.opacity(frame.opacity);
@@ -211,38 +259,6 @@ impl DocumentView {
             offset
         }
     }
-
-    /// 次に描き直す時を仕掛ける
-    fn schedule_cursor_redraw(&mut self, redraw: Redraw, window: &Window, cx: &mut Context<Self>) {
-        match redraw {
-            Redraw::EveryFrame => {
-                self.cursor.timer = None;
-                window.request_animation_frame();
-            }
-            Redraw::After(ms) => {
-                let due = Instant::now() + Duration::from_millis(ms);
-                // 同じころに仕掛けたものが残っていれば、それを待つ
-                if self
-                    .cursor
-                    .timer
-                    .as_ref()
-                    .is_some_and(|(at, _)| *at <= due + Duration::from_millis(5))
-                {
-                    return;
-                }
-                let timer = cx.background_executor().timer(Duration::from_millis(ms));
-                let task = cx.spawn(async move |this, cx| {
-                    timer.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.cursor.timer = None;
-                        cx.notify();
-                    });
-                });
-                self.cursor.timer = Some((due, task));
-            }
-            Redraw::Never => self.cursor.timer = None,
-        }
-    }
 }
 
 /// 1 文字（か空白 1 つ）を本文の文字の形にする
@@ -287,5 +303,32 @@ fn hidden_caret_style(cx: &App) -> InputEditorStyle {
         editor_gutter_background: style.editor_gutter_background,
         // 折りたたみは使わない
         fold_icon_renderer: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blink_restarts_only_when_mode_or_position_changes() {
+        let mut blink = Blink::new();
+        assert!(blink.follow(ModeKind::Normal, 3));
+        assert!(!blink.follow(ModeKind::Normal, 3));
+        assert!(blink.follow(ModeKind::Normal, 4));
+        assert!(blink.follow(ModeKind::Insert, 4));
+        blink.forget();
+        assert!(blink.follow(ModeKind::Insert, 4));
+    }
+
+    #[test]
+    fn cursor_stays_visible_without_animation() {
+        let blink = Blink::new();
+        for blinking in [CursorBlinking::Blink, CursorBlinking::Smooth] {
+            assert_eq!(
+                blink.frame(blinking, false),
+                (CursorFrame::VISIBLE, Redraw::Never)
+            );
+        }
     }
 }

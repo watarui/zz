@@ -41,6 +41,31 @@ impl FocusState {
     pub(super) fn mouse_pressed(&self) -> bool {
         self.mouse_pressed
     }
+
+    /// マウスのボタンを押した
+    fn press_mouse(&mut self) {
+        self.mouse_pressed = true;
+    }
+
+    /// マウスのボタンを離した。押していたなら true（離したときの後始末が要る）
+    fn release_mouse(&mut self) -> bool {
+        std::mem::replace(&mut self.mouse_pressed, false)
+    }
+
+    /// メニューのアクションをエディタに回し始める。もう回している最中なら false（戻ってきたものは受け流す）
+    fn start_forwarding(&mut self) -> bool {
+        !std::mem::replace(&mut self.forwarding, true)
+    }
+
+    /// エディタに回し終えた
+    fn finish_forwarding(&mut self) {
+        self.forwarding = false;
+    }
+
+    /// 置き場所か、その内側（このタブの入力欄など）にフォーカスがあるか
+    fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.holder.contains_focused(window, cx) || self.holder.is_focused(window)
+    }
 }
 
 /// 本文の場所に見せているもの
@@ -92,9 +117,8 @@ pub(super) fn focus_target(
 
 impl DocumentView {
     /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
-    pub fn is_active(&self, window: &Window, cx: &gpui_kit::App) -> bool {
-        self.focus.holder.contains_focused(window, cx)
-            || self.focus.holder.is_focused(window)
+    pub fn is_active(&self, window: &Window, cx: &App) -> bool {
+        self.focus.holds_focus(window, cx)
             || self.state.read(cx).focus_handle(cx).is_focused(window)
     }
 
@@ -122,7 +146,7 @@ impl DocumentView {
         };
         // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
         // 離したとき（`mouse_released`）に置き直す
-        if self.focus.mouse_pressed && self.state.read(cx).focus_handle(cx).is_focused(window) {
+        if self.focus.mouse_pressed() && self.state.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
         if !handle.is_focused(window) {
@@ -134,7 +158,7 @@ impl DocumentView {
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
     /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.mouse_pressed = true;
+        self.focus.press_mouse();
         // 表表示では、本文は表の下に隠れている
         let on_text =
             !self.shows_table() && self.state.read(cx).input_bounds().contains(&event.position);
@@ -148,10 +172,9 @@ impl DocumentView {
 
     /// マウスのボタンを離した: ドラッグの間ためていた選択の変化を Vim に伝え、フォーカスを置き直す
     fn mouse_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus.mouse_pressed {
+        if !self.focus.release_mouse() {
             return;
         }
-        self.focus.mouse_pressed = false;
         self.grid_released();
         log::debug!("mouse released");
         self.check_selection(window, cx);
@@ -180,16 +203,15 @@ impl DocumentView {
     /// エディタが処理せずに親へ流すと（選択のないコピーなど）ここに戻ってくるので、
     /// 回している間は受け流す。今の画面を処理している最中に送ると同じ画面に戻って来られないので、後回しにする
     fn forward(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus.forwarding {
+        if !self.focus.start_forwarding() {
             return;
         }
-        self.focus.forwarding = true;
         let action = action.boxed_clone();
         let handle = self.state.read(cx).focus_handle(cx);
         let this = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             handle.dispatch_action(&*action, window, cx);
-            let _ = this.update(cx, |this, _| this.focus.forwarding = false);
+            let _ = this.update(cx, |this, _| this.focus.finish_forwarding());
         });
     }
 

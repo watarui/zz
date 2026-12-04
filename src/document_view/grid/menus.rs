@@ -16,6 +16,7 @@ use super::{
     SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst, SortOldestFirst,
     SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
 };
+use crate::document_view::messages::Severity;
 use crate::i18n::t;
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
@@ -119,7 +120,7 @@ impl MenuTarget {
 impl DocumentView {
     /// 表表示でしか使えない操作を、テキスト表示で呼んだ
     pub(super) fn notify_table_only(&mut self, cx: &mut Context<Self>) {
-        self.notify_message(t("Only available in the table view"), true);
+        self.notify_message(t("Only available in the table view"), Severity::Error);
         cx.notify();
     }
 
@@ -187,7 +188,7 @@ impl DocumentView {
     /// 表で見せるか、テキストで見せるかを切り替える
     fn toggle_table(&mut self, _: &ToggleTable, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.language().delimiter().is_none() {
-            self.notify_message(t("Only CSV / TSV can be shown as a table"), true);
+            self.notify_message(t("Only CSV / TSV can be shown as a table"), Severity::Error);
             cx.notify();
             return;
         }

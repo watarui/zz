@@ -110,7 +110,7 @@ impl DocumentView {
                 self.send(vim::Event::Key(colon), window, cx);
             }
             Command::Notify(notice) => {
-                self.notify_message(crate::i18n::render(&notice.message()), notice.is_error());
+                self.notify(&notice);
             }
         }
     }

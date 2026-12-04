@@ -3,6 +3,7 @@
 //! スペースとタブはエディタコンポーネントが描く。全角スペースと制御文字は範囲の装飾（枠）で示し、
 //! 改行の記号は見えている行の行末に重ねて描く。
 
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::base::input::{
@@ -10,18 +11,25 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::{ActiveTheme, input::EditorState};
 use gpui_kit::{
-    AnyElement, Context, Entity, Hsla, IntoElement as _, SharedString, Styled as _, Task,
-    TextAlign, TextRun, Window, canvas, font, rgb,
+    AnyElement, App, Entity, Hsla, IntoElement as _, SharedString, Styled as _, Task, TextAlign,
+    TextRun, Window, canvas, font, rgb,
 };
+use zz_core::config::InvisiblesConfig;
 use zz_core::layout::invisibles::{self, Invisible};
-
-use super::DocumentView;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
 const MARK_DELAY: Duration = Duration::from_millis(150);
 
 /// 改行の記号
 const NEWLINE_MARK: &str = "↵";
+
+/// 枠で囲む不可視文字（全角スペース・制御文字）の範囲。スペースとタブはエディタコンポーネントが描く
+fn framed_ranges(text: &str, config: &InvisiblesConfig) -> Vec<Range<usize>> {
+    invisibles::ranges(text, config)
+        .filter(|(_, kind)| matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_)))
+        .map(|(range, _)| range)
+        .collect()
+}
 
 /// 重ねて描く不可視文字の状態
 pub(super) struct InvisibleMarks {
@@ -34,7 +42,7 @@ pub(super) struct InvisibleMarks {
 }
 
 impl InvisibleMarks {
-    pub(super) fn new(state: &Entity<EditorState>, cx: &mut Context<DocumentView>) -> Self {
+    pub(super) fn new(state: &Entity<EditorState>, cx: &mut App) -> Self {
         let marks = state.update(cx, |state, cx| {
             state.create_range_decorations_collection(Vec::new(), cx)
         });
@@ -48,46 +56,49 @@ impl InvisibleMarks {
     pub(super) fn is_shown(&self) -> bool {
         self.shown
     }
-}
 
-impl DocumentView {
     /// 不可視文字を表示するかが変わっていたら、枠を調べ直す（か消す）
-    pub(super) fn set_invisibles_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if shown != self.invisibles.shown {
-            self.invisibles.shown = shown;
-            self.mark_invisibles(cx);
+    pub(super) fn set_shown(
+        &mut self,
+        shown: bool,
+        editor: &Entity<EditorState>,
+        config: &InvisiblesConfig,
+        cx: &mut App,
+    ) {
+        if shown != self.shown {
+            self.shown = shown;
+            self.mark(editor, config, cx);
         }
     }
 
     /// エディタコンポーネントが描かない不可視文字（全角スペース・制御文字）を枠で囲む。
     /// テキストを変えるたびに全体を調べ直すので、少し待ってから裏で調べる
-    pub(super) fn mark_invisibles(&mut self, cx: &mut Context<Self>) {
-        if !self.invisibles.shown {
-            self.invisibles.marking = None;
-            self.invisibles.marks.set(Vec::new(), cx);
+    pub(super) fn mark(
+        &mut self,
+        editor: &Entity<EditorState>,
+        config: &InvisiblesConfig,
+        cx: &mut App,
+    ) {
+        if !self.shown {
+            self.marking = None;
+            self.marks.set(Vec::new(), cx);
             return;
         }
-        let config = self.config.invisibles.clone();
+        let config = config.clone();
         let color = config.color.map_or_else(
             || cx.theme().muted_foreground,
             |color| Hsla::from(rgb(color.to_u32())),
         );
-        let state = self.state.clone();
-        self.invisibles.marking = Some(cx.spawn(async move |this, cx| {
+        let editor = editor.clone();
+        let marks = self.marks.clone();
+        self.marking = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(MARK_DELAY).await;
-            let text = cx.update(|cx| state.read(cx).text().to_string());
+            let text = cx.update(|cx| editor.read(cx).text().to_string());
             let ranges = cx
                 .background_executor()
-                .spawn(async move {
-                    invisibles::ranges(&text, &config)
-                        .filter(|(_, kind)| {
-                            matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_))
-                        })
-                        .map(|(range, _)| range)
-                        .collect::<Vec<_>>()
-                })
+                .spawn(async move { framed_ranges(&text, &config) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            cx.update(|cx| {
                 let decorations = ranges
                     .into_iter()
                     .map(|range| {
@@ -96,7 +107,7 @@ impl DocumentView {
                             .with_color(color)
                     })
                     .collect();
-                this.invisibles.marks.set(decorations, cx);
+                marks.set(decorations, cx);
             });
         }));
     }
@@ -107,11 +118,12 @@ impl DocumentView {
     /// エディタコンポーネントが配置した行末の位置（`range_to_bounds`）を読んで、見えている行の行末に記号を重ねる
     pub(super) fn render_newline_marks(
         &self,
+        editor: &Entity<EditorState>,
+        config: &InvisiblesConfig,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Option<AnyElement> {
-        let config = &self.config.invisibles;
-        if !self.invisibles.shown || !config.newline {
+        if !self.shown || !config.newline {
             return None;
         }
         let theme = cx.theme();
@@ -133,7 +145,7 @@ impl DocumentView {
             &[run],
             None,
         );
-        let state = self.state.clone();
+        let state = editor.clone();
         Some(
             canvas(
                 move |_, _, cx| {
@@ -170,5 +182,18 @@ impl DocumentView {
             .size_0()
             .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_full_width_spaces_and_controls_are_framed() {
+        let config = InvisiblesConfig::default();
+        // 半角スペース・タブ・改行はエディタコンポーネントか改行の記号が描くので、枠にしない
+        let text = "a b\tc\u{3000}d\u{7}\n";
+        assert_eq!(framed_ranges(text, &config), [5..8, 9..10]);
     }
 }

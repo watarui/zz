@@ -1,8 +1,9 @@
-//! AI の結果をテキストに当てる計算と、AI の結果の確認に使う差分
+//! AI の結果をテキストに当てる計算と、AI の結果の確認に使う差分。外部コマンドの出力を行として当てる計算
 //!
-//! どれも純粋関数（Functional Core）。AI を動かすのは呼び出し側（Imperative Shell）。
+//! どれも純粋関数（Functional Core）。AI や外部コマンドを動かすのは呼び出し側（Imperative Shell）。
 
 pub mod ai_prompt;
+pub mod command_output;
 pub mod edit;
 pub mod line_diff;
 

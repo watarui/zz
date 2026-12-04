@@ -5,12 +5,12 @@
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{DocumentCommand, DocumentEvent, DocumentNotice};
+use zz_core::app::document::{DocumentCommand, DocumentEvent};
 use zz_core::config::AppConfig;
 use zz_core::vim::Event;
 
 use super::editor::{tab_size, tab_width};
-use super::vim_input::vim_settings;
+use super::vim_commands::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight;
 
@@ -34,7 +34,8 @@ impl DocumentView {
         }
         self.sync_view_options(window, cx);
         // 種類ごとの ON / OFF や色が変わったかもしれない
-        self.mark_invisibles(cx);
+        self.invisibles
+            .mark(&self.state, &self.config.invisibles, cx);
         cx.notify();
     }
 
@@ -65,10 +66,7 @@ impl DocumentView {
                 DocumentCommand::Highlight => self.sync_language(cx),
                 DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
                 DocumentCommand::Notify(notice) => {
-                    self.notify_message(
-                        crate::i18n::render(&notice.message()),
-                        notice == DocumentNotice::EditBlocked,
-                    );
+                    self.notify(&notice);
                 }
             }
         }
@@ -113,7 +111,8 @@ impl DocumentView {
             state.set_line_number(line_numbers, window, cx);
             state.set_show_whitespaces(whitespaces, window, cx);
         });
-        self.set_invisibles_shown(invisibles, cx);
+        self.invisibles
+            .set_shown(invisibles, &self.state, &self.config.invisibles, cx);
         self.sync_table(window, cx);
     }
 }

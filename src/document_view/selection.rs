@@ -21,22 +21,46 @@ pub(super) struct SelectionWatch {
     reported_cursor: usize,
 }
 
+impl SelectionWatch {
+    /// 自分で置いた選択として覚える
+    fn expect(&mut self, selection: Range<usize>) {
+        self.expected = selection;
+    }
+
+    /// 保存しておいたカーソルの位置に戻した（付帯情報にも、もう知らせたものとして覚える）
+    fn restore(&mut self, offset: usize) {
+        self.expected = offset..offset;
+        self.reported_cursor = offset;
+    }
+
+    /// 今のカーソルを見る。最後に知らせた位置から動いていれば、その位置（付帯情報に知らせる）
+    fn cursor_moved(&mut self, cursor: usize) -> Option<usize> {
+        (cursor != std::mem::replace(&mut self.reported_cursor, cursor)).then_some(cursor)
+    }
+
+    /// 今の選択を見る。自分で置いたものと違えば、置いたはずだった範囲（Vim の外で変わった）。
+    /// 見た選択は、次から自分で置いたものとして扱う
+    fn changed_from(&mut self, selection: Range<usize>) -> Option<Range<usize>> {
+        (selection != self.expected).then(|| std::mem::replace(&mut self.expected, selection))
+    }
+}
+
 impl DocumentView {
     /// カーソルを置く（自分で置いたものとして覚える。Vim には知らせない）
     pub(super) fn place_cursor(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.select(offset..offset, cx);
-        self.selection.expected = offset..offset;
+        self.selection.expect(offset..offset);
     }
 
     /// 保存しておいたカーソルの位置に戻す（付帯情報にも、もう知らせたものとして覚える）
     pub(super) fn restore_cursor(&mut self, offset: usize, cx: &mut Context<Self>) {
-        self.place_cursor(offset, cx);
-        self.selection.reported_cursor = offset;
+        self.select(offset..offset, cx);
+        self.selection.restore(offset);
     }
 
     /// 今の選択を、自分で置いたものとして覚える（Vim の外で変わったと取り違えないように）
     pub(super) fn expect_current_selection(&mut self, cx: &App) {
-        self.selection.expected = self.state.read(cx).selected_range();
+        self.selection.expect(self.state.read(cx).selected_range());
     }
 
     /// Vim の外（マウスなど）で選択が変わったら Vim に知らせる
@@ -49,23 +73,55 @@ impl DocumentView {
             let state = self.state.read(cx);
             (state.selected_range(), state.cursor())
         };
-        if cursor != self.selection.reported_cursor {
-            self.selection.reported_cursor = cursor;
+        if let Some(cursor) = self.selection.cursor_moved(cursor) {
             self.send_document(DocumentEvent::CursorMoved(cursor), window, cx);
         }
-        if selection == self.selection.expected {
+        let Some(expected) = self.selection.changed_from(selection.clone()) else {
             return;
-        }
-        log::debug!(
-            "selection changed outside Vim: {:?} -> {selection:?}",
-            self.selection.expected
-        );
-        self.selection.expected = selection;
+        };
+        log::debug!("selection changed outside Vim: {expected:?} -> {selection:?}");
         self.send_find(FindEvent::SelectionChanged, window, cx);
         // 表表示では、エディタの選択は表のカーソルを写したものなので Vim には渡さない
         if self.shows_table() || self.typing_directly() || self.vim.mode() == ModeKind::Command {
             return;
         }
         self.send(Event::SelectionChanged, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_move_is_reported_once() {
+        let mut watch = SelectionWatch::default();
+        assert_eq!(watch.cursor_moved(0), None);
+        assert_eq!(watch.cursor_moved(5), Some(5));
+        assert_eq!(watch.cursor_moved(5), None);
+    }
+
+    #[test]
+    fn selection_placed_by_us_is_not_reported() {
+        let mut watch = SelectionWatch::default();
+        watch.expect(2..4);
+        assert_eq!(watch.changed_from(2..4), None);
+    }
+
+    #[test]
+    fn selection_changed_elsewhere_is_reported_once_with_expected_range() {
+        let mut watch = SelectionWatch::default();
+        watch.expect(2..4);
+        assert_eq!(watch.changed_from(1..6), Some(2..4));
+        // 見た選択は覚えるので、同じ選択のままなら 2 度は知らせない
+        assert_eq!(watch.changed_from(1..6), None);
+    }
+
+    #[test]
+    fn restored_cursor_counts_as_reported() {
+        let mut watch = SelectionWatch::default();
+        watch.restore(7);
+        assert_eq!(watch.cursor_moved(7), None);
+        assert_eq!(watch.changed_from(7..7), None);
     }
 }

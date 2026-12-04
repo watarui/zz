@@ -11,6 +11,7 @@ use gpui_kit::{Context, Window};
 use zz_core::search::occurrence;
 
 use super::DocumentView;
+use super::messages::Severity;
 use crate::i18n::t;
 
 gpui_kit::actions!(
@@ -31,7 +32,7 @@ impl DocumentView {
         if !self.typing_directly() {
             self.notify_message(
                 t("Select Next Occurrence works only in Insert mode or with Vim off"),
-                true,
+                Severity::Error,
             );
             cx.notify();
             return;
@@ -67,7 +68,7 @@ impl DocumentView {
                         .update(cx, |state, cx| state.add_selection(next.clone(), cx));
                     self.occurrences.push(next);
                 }
-                None => self.notify_message(t("No other occurrences"), false),
+                None => self.notify_message(t("No other occurrences"), Severity::Info),
             }
         }
         self.expect_current_selection(cx);

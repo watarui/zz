@@ -7,10 +7,12 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::base::input::RopeExt as _;
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
+use zz_core::transform::command_output::{fit_filter_output, inserted_lines};
 use zz_core::vim::{Event, InsertSource, Key, KeyInput};
 
 use super::DocumentView;
+use super::messages::Severity;
 use crate::i18n::{t, tf};
 use crate::shell_command;
 
@@ -59,7 +61,7 @@ impl DocumentView {
     /// `:e!`
     pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.path().is_none() {
-            self.notify_message(t("The file has not been saved"), true);
+            self.notify_message(t("The file has not been saved"), Severity::Error);
             return;
         }
         self.reopen(self.document.encoding(), window, cx);
@@ -68,7 +70,7 @@ impl DocumentView {
     /// `:pwd`
     pub(super) fn show_directory(&mut self) {
         let directory = crate::paths::abbreviate_home(&self.base_directory());
-        self.notify_message(directory, false);
+        self.notify_message(directory, Severity::Info);
     }
 
     /// `:r ファイル` `:r !コマンド`
@@ -89,7 +91,10 @@ impl DocumentView {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);
                     }
                     Err(error) => {
-                        self.notify_message(tf!("Cannot read {}: {}", name, error), true);
+                        self.notify_message(
+                            tf!("Cannot read {}: {}", name, error),
+                            Severity::Error,
+                        );
                     }
                 }
             }
@@ -116,16 +121,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let body = content.strip_suffix('\n').unwrap_or(content);
-        let text = if newline_before {
-            format!("\n{body}")
-        } else {
-            format!("{body}\n")
-        };
-        self.replace(at..at, &text, window, cx);
+        let insertion = inserted_lines(content, at, newline_before);
+        self.replace(at..at, &insertion.text, window, cx);
         // カーソルは差し込んだ最初の行へ（Vim と同じ）
-        let first = if newline_before { at + 1 } else { at };
-        self.select(first..first, cx);
+        self.select(insertion.cursor..insertion.cursor, cx);
         cx.notify();
     }
 
@@ -140,7 +139,7 @@ impl DocumentView {
             command,
             String::new(),
             |this, output, _, cx| {
-                this.notify_message(output_preview(&output), false);
+                this.notify_message(output_preview(&output), Severity::Info);
                 cx.notify();
             },
             window,
@@ -156,36 +155,22 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = {
-            let text = self.state.read(cx).text();
-            let end = range.end.min(text.len());
-            text.slice(range.start.min(end)..end).to_string()
-        };
+        let input = self.text_in(&range, cx);
         let had_newline = input.ends_with('\n');
         self.spawn_command(
             command,
             input.clone(),
             move |this, output, window, cx| {
                 // 待っている間に変わっていたら当てない
-                let current = {
-                    let text = this.state.read(cx).text();
-                    let end = range.end.min(text.len());
-                    text.slice(range.start.min(end)..end).to_string()
-                };
-                if current != input {
+                if this.text_in(&range, cx) != input {
                     this.notify_message(
                         t("The text changed while waiting, so the result was not applied"),
-                        true,
+                        Severity::Error,
                     );
                     cx.notify();
                     return;
                 }
-                let mut output = output;
-                if had_newline && !output.is_empty() && !output.ends_with('\n') {
-                    output.push('\n');
-                } else if !had_newline {
-                    output = output.strip_suffix('\n').unwrap_or(&output).to_string();
-                }
+                let output = fit_filter_output(output, had_newline);
                 this.replace(range.clone(), &output, window, cx);
                 this.select(range.start..range.start, cx);
                 cx.notify();
@@ -193,6 +178,13 @@ impl DocumentView {
             window,
             cx,
         );
+    }
+
+    /// 範囲の文字列（テキストの外にはみ出す分は切る）
+    fn text_in(&self, range: &Range<usize>, cx: &App) -> String {
+        let text = self.state.read(cx).text();
+        let end = range.end.min(text.len());
+        text.slice(range.start.min(end)..end).to_string()
     }
 
     /// 外部コマンドを裏で動かし、成功したら `done` を呼ぶ。失敗したらステータスバーに出す
@@ -205,14 +197,14 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let directory = self.base_directory();
-        self.notify_message(tf!("Running: {}", command), false);
+        self.notify_message(tf!("Running: {}", command), Severity::Info);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = shell_command::run(&command, &input, &directory).await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(output) => done(this, output, window, cx),
                 Err(error) => {
-                    this.notify_message(format!("{command}: {error}"), true);
+                    this.notify_message(format!("{command}: {error}"), Severity::Error);
                     cx.notify();
                 }
             });
