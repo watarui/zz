@@ -228,6 +228,30 @@ fn paste_in_visual() {
     assert_eq!(vim4.text.as_str(), "one\na\none\n");
 }
 
+/// `P` は文字単位のレジスタをカーソルの前に貼る。カーソルは貼った最後の文字へ
+#[test]
+fn capital_p_puts_characters_before_the_cursor() {
+    let mut vim = Harness::new("a|bc");
+    vim.keys("yllP");
+    assert_eq!(vim.marked(), "ab|bc");
+}
+
+/// 1 行の文字列を選択に貼ると、カーソルは貼った最後の文字へ
+#[test]
+fn paste_characters_over_a_selection_moves_to_the_last_pasted_character() {
+    let mut vim = Harness::new("|abc def ghi");
+    vim.keys("yiwwviwp");
+    assert_eq!(vim.marked(), "abc ab|c ghi");
+}
+
+/// 行単位のレジスタを文字の選択に貼ると、行を分けて間に入れる。カーソルは貼った行の先頭（空白以外）へ
+#[test]
+fn paste_lines_over_characters_splits_the_line() {
+    let mut vim = Harness::new("|  line\nab cd");
+    vim.keys("yyjwvp");
+    assert_eq!(vim.marked(), "  line\nab \n  |line\nd");
+}
+
 /// Visual モードの `P` は、レジスタを変えない（同じものを続けて別の所に貼れる）
 #[test]
 fn paste_in_visual_with_capital_p_keeps_the_register() {

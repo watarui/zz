@@ -26,18 +26,22 @@ pub struct VimText<'a, T: TextSource + ?Sized> {
     cache: RefCell<Option<(usize, String)>>,
 }
 
-/// 単語の移動で使う文字の種類
+/// 単語の移動で使う文字の種類。
+///
+/// 区切り方は Vim（`utf_class`）と同じ: 全角の英数字は英数字と、全角の記号は記号と同じ種類にする。
+/// ただし `々` `〆` `〇` は漢字にする（Vim では記号なので「人々」が 2 つの単語に分かれる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharClass {
+    /// 空白（全角の空白・ノーブレークスペースも）
     Blank,
     Newline,
+    /// 英数字と `_`
     Word,
     Punctuation,
     Hiragana,
+    /// カタカナ（半角も）
     Katakana,
     Kanji,
-    /// 全角の記号（`、` `。` `（` など）
-    Wide,
 }
 
 impl CharClass {
@@ -47,15 +51,14 @@ impl CharClass {
         };
         match ch {
             '\n' => Self::Newline,
-            ' ' | '\t' | '\u{3000}' => Self::Blank,
             '\u{3040}'..='\u{309F}' => Self::Hiragana,
             '\u{30A0}'..='\u{30FF}' | '\u{FF66}'..='\u{FF9F}' => Self::Katakana,
-            '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' | '\u{F900}'..='\u{FAFF}' => {
-                Self::Kanji
-            }
-            '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FF65}' => Self::Wide,
-            _ if ch == '_' || ch.is_alphanumeric() => Self::Word,
+            '\u{4E00}'..='\u{9FFF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{3005}'..='\u{3007}' => Self::Kanji,
             _ if ch.is_whitespace() => Self::Blank,
+            _ if ch == '_' || ch.is_alphanumeric() => Self::Word,
             _ => Self::Punctuation,
         }
     }

@@ -111,6 +111,48 @@ mod motion {
         assert_eq!(vim.marked(), "foo.bar  ba|z\n\nqux");
     }
 
+    /// テキストの端での `w` `e` `b`: 最後の単語の `w` `e` は最後の文字へ、最初の単語の `b` は先頭へ（Vim と同じ）
+    #[test]
+    fn word_motions_stop_at_the_ends_of_the_text() {
+        let mut vim = Harness::new("foo |bar");
+        vim.keys("w");
+        assert_eq!(vim.marked(), "foo ba|r");
+        vim.keys("e");
+        assert_eq!(vim.marked(), "foo ba|r");
+        let mut vim = Harness::new("foo |bar");
+        vim.keys("b");
+        assert_eq!(vim.marked(), "|foo bar");
+        let mut vim = Harness::new("  |foo");
+        vim.keys("b");
+        assert_eq!(vim.marked(), "|  foo", "先頭の空白の上で止まる");
+    }
+
+    /// 行末からの `w` は、次の行の字下げを飛ばして最初の単語へ（空行でだけ止まる）
+    #[test]
+    fn word_forward_skips_the_indent_of_the_next_line() {
+        let mut vim = Harness::new("|foo\n  bar");
+        vim.keys("w");
+        assert_eq!(vim.marked(), "foo\n  |bar");
+    }
+
+    /// `^` は、空白だけの行では最後の空白へ
+    #[test]
+    fn first_non_blank_on_a_blank_line_is_its_last_character() {
+        let mut vim = Harness::new("|a\n   \nb");
+        vim.keys("j^");
+        assert_eq!(vim.marked(), "a\n  | \nb");
+    }
+
+    /// 2 行目より後ろでも、`h` は前の文字（複数バイト）の先頭へ
+    #[test]
+    fn moving_left_over_multibyte_characters_on_a_later_line() {
+        let mut vim = Harness::new("a\nあい|う");
+        vim.keys("h");
+        assert_eq!(vim.marked(), "a\nあ|いう");
+        vim.keys("h");
+        assert_eq!(vim.marked(), "a\n|あいう");
+    }
+
     #[test]
     fn japanese_word_motion() {
         let mut vim = Harness::new("|これはテスト用の文章");
@@ -124,6 +166,41 @@ mod motion {
             "これはテスト用|の文章",
             "1 文字の単語からは次の単語の末尾へ"
         );
+    }
+
+    /// 先頭から `w` で止まる所の文字を、テキストの末尾まで順に集める
+    fn word_starts(text: &str) -> Vec<String> {
+        let buffer = crate::text::Buffer::new(text);
+        let text = crate::vim::text::VimText::new(&buffer);
+        let mut starts = Vec::new();
+        let mut offset = 0;
+        while offset < text.len() {
+            starts.push(text.substring(offset..text.next(offset)));
+            offset = text.word_forward(offset, false);
+        }
+        starts
+    }
+
+    /// 文字の種類（英数字・ひらがな・カタカナ・漢字・記号）が変わる所で単語が切れる
+    #[test]
+    fn words_break_where_the_kind_of_character_changes() {
+        assert_eq!(
+            word_starts("aかbカcｶd漢e、f"),
+            ["a", "か", "b", "カ", "c", "ｶ", "d", "漢", "e", "、", "f"]
+        );
+    }
+
+    /// 全角の英数字は英数字と、全角の記号は記号と、全角の空白・ノーブレークスペースは空白と同じ種類（Vim と同じ）
+    #[test]
+    fn wide_characters_belong_to_the_same_kinds_as_narrow_ones() {
+        assert_eq!(word_starts("ａｂｃabc、!x"), ["ａ", "、", "x"]);
+        assert_eq!(word_starts("あ　い\u{a0}う"), ["あ", "い", "う"]);
+    }
+
+    /// `々` `〆` `〇` は漢字と同じ種類（「人々」を 1 つの単語にする）
+    #[test]
+    fn iteration_mark_belongs_to_kanji() {
+        assert_eq!(word_starts("人々は〇〇"), ["人", "は", "〇"]);
     }
 
     #[test]
