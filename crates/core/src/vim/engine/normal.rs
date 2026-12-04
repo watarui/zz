@@ -320,6 +320,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let count = self.take_count().max(2);
                 self.join_lines(count, None);
             }
+            // 直前の置換をこの行に繰り返す（`:s` と同じ。フラグは引き継がない）。`:s` と同じく `.` では繰り返さない
+            '&' => {
+                let line = self.text.line(self.cursor());
+                self.clear_pending();
+                self.repeat_substitute(line..line + 1, false);
+                self.vim.memory.recording = None;
+            }
             'D' => self.apply_motion(Motion::LineEnd, Some(Operator::Delete)),
             'C' => self.apply_motion(Motion::LineEnd, Some(Operator::Change)),
             'p' | 'P' => {

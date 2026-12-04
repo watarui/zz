@@ -62,8 +62,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let end = self.text.line_range(command.lines.end - 1).end;
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
+        // カーソルは最後に置き換えた行。置き換えで増えた改行（`\r`）の分だけ下へずれる
+        let added: usize = replaced_lines[..=last_changed - command.lines.start]
+            .iter()
+            .map(|line| line.matches('\n').count())
+            .sum();
         self.replace_and_move(start..end, replaced_lines.join("\n"), |after| {
-            after.first_non_blank(last_changed)
+            after.first_non_blank(last_changed + added)
         });
         // 2 行以上に当たったなら 2 か所以上なので、数だけで決まる
         if substitutions > 1 {

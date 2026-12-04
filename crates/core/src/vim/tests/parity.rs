@@ -168,6 +168,16 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|foo bar\nfoo", "*:%s//X/g<CR>", "X bar\n|X"),
     ("|foo bar\nfoo", "/bar<CR>:%s//X<CR>", "|foo X\nfoo"),
     ("|a\nb\na", "/a<CR>:g//d<CR>", "|b"),
+    // `&` は直前の置換をこの行に（フラグは引き継がず、`.` では繰り返さない）
+    ("|foo foo\nfoo foo", ":s/foo/X/g<CR>j&", "X X\n|X foo"),
+    (
+        "|foo foo\nfoo foo\nfoo",
+        ":s/foo/X/<CR>j&j.",
+        "X foo\nX foo\n|foo",
+    ),
+    // 置換で行が増えたら、カーソルは最後に置き換えた行の、増えた最後の行
+    ("|a,b,c", ":s/,/\\r/g<CR>", "a\nb\n|c"),
+    ("|a,b\nc,d\ne", ":%s/,/\\r/g<CR>", "a\nb\nc\n|d\ne"),
     // Visual の大文字の `X` `D` `Y` `C` `S` `R` は行全体に。矩形の `X` `D` `Y` `C` は行末まで
     ("ab|cd\nefgh\nij", "vjD.", "|"),
     ("ab|cd\nefgh\nij", "vjYGp", "abcd\nefgh\nij\n|abcd\nefgh"),
