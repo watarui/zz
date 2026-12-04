@@ -1,0 +1,473 @@
+//! 本物の Vim と比べる差分テスト（普段は動かさない）
+//!
+//! 同じテキスト・カーソルに同じキーを送り、この機械の `vim`（`-u NONE -N -es`）と [`Harness`] の
+//! テキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で打ったキーとして渡す（`:normal` は
+//! 失敗したキーのあとを捨てるので、打ったときと違う）。食い違いは、コマンド・行・語を減らして短くしてから並べる。
+//!
+//! ```sh
+//! cargo test -p zz-core against_vim -- --ignored --nocapture
+//! ZZ_VIM_CASES=5000 ZZ_VIM_SEED=7 cargo test -p zz-core against_vim -- --ignored --nocapture
+//! # 1 つだけ比べる（カーソルは `|`、行は `\n` で区切る）
+//! ZZ_VIM_TEXT='foo\nb|ar' ZZ_VIM_KEYS='dk' cargo test -p zz-core against_vim -- --ignored --nocapture
+//! ```
+//!
+//! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
+//! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
+//! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
+//!   （Vim は 'autoindent' のとき消す）
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::process::{Command as Process, Stdio};
+use std::time::{Duration, Instant};
+
+use super::Harness;
+use crate::text::Buffer;
+use crate::vim::Settings;
+
+/// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        let n = u64::try_from(n).unwrap();
+        usize::try_from(self.next() % n).unwrap()
+    }
+
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// 1 つの例。カーソルは行（0 始まり）と行頭からのバイト数。キーはコマンドごと（短くするときの単位）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Case {
+    lines: Vec<String>,
+    cursor: (usize, usize),
+    commands: Vec<String>,
+}
+
+impl Case {
+    fn text(&self) -> String {
+        self.lines.join("\n")
+    }
+
+    fn offset(&self) -> usize {
+        let (line, column) = self.cursor;
+        self.lines[..line]
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            + column
+    }
+
+    fn marked(&self) -> String {
+        let mut text = self.text();
+        text.insert(self.offset(), '|');
+        text
+    }
+}
+
+/// テキストと、カーソル（行と、行頭からのバイト数）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Outcome {
+    text: String,
+    cursor: (usize, usize),
+}
+
+impl Outcome {
+    fn marked(&self) -> String {
+        let (line, column) = self.cursor;
+        let mut lines: Vec<String> = self.text.split('\n').map(str::to_string).collect();
+        if let Some(text) = lines.get_mut(line)
+            && text.is_char_boundary(column.min(text.len()))
+        {
+            text.insert(column.min(text.len()), '|');
+        }
+        lines.join("\n")
+    }
+}
+
+const WORDS: &[&str] = &[
+    "foo",
+    "bar",
+    "a",
+    "x1",
+    "foo.bar",
+    "(b c)",
+    "{d}",
+    "[e]",
+    "\"q r\"",
+    "'s'",
+    "<i>t</i>",
+    ",",
+    "-",
+    "日本語",
+    "テスト。",
+    "ｆｏｏ",
+    "!?",
+];
+const INDENTS: &[&str] = &["", "", "", "  ", "    "];
+const FIND_TARGETS: &[&str] = &["o", "a", "b", ".", "(", ")", "{", "}", "語", "\"", " "];
+const MOTIONS: &[&str] = &[
+    "h", "l", "j", "k", "w", "W", "b", "B", "e", "E", "0", "^", "$", "G", "gg", "ge", "gE", "%",
+    "{", "}",
+];
+const OBJECTS: &[&str] = &[
+    "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
+    "it", "at", "ip", "ap", "i<", "a<",
+];
+const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
+const TYPED: &[&str] = &["", "Z", "Z Z"];
+/// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
+const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "C-v", "C-r"];
+
+fn line(rng: &mut Rng) -> String {
+    let words: Vec<&str> = (0..rng.below(5)).map(|_| rng.pick(WORDS)).collect();
+    format!("{}{}", rng.pick(INDENTS), words.join(" "))
+}
+
+fn count(rng: &mut Rng) -> &'static str {
+    if rng.chance(20) {
+        rng.pick(&["2", "3"])
+    } else {
+        ""
+    }
+}
+
+fn motion(rng: &mut Rng) -> String {
+    if rng.chance(25) {
+        let find = rng.pick(&["f", "t", "F", "T"]);
+        format!("{find}{}", rng.pick(FIND_TARGETS))
+    } else if rng.chance(10) {
+        rng.pick(&[";", ","]).to_string()
+    } else {
+        rng.pick(MOTIONS).to_string()
+    }
+}
+
+/// Insert モードで打つ文字と、抜ける Esc
+fn typed(rng: &mut Rng) -> String {
+    format!("{}<Esc>", rng.pick(TYPED))
+}
+
+fn operator_command(rng: &mut Rng) -> String {
+    let operator = rng.pick(OPERATORS);
+    let target = match rng.below(3) {
+        0 => motion(rng),
+        1 => rng.pick(OBJECTS).to_string(),
+        // `dd` `>>` `guu` `gUU` `g~~`
+        _ => operator.chars().last().unwrap().to_string(),
+    };
+    let rest = if operator == "c" {
+        typed(rng)
+    } else {
+        String::new()
+    };
+    format!("{}{operator}{target}{rest}", count(rng))
+}
+
+fn visual_command(rng: &mut Rng) -> String {
+    let start = rng.pick(&["v", "V", "<C-v>"]);
+    let moves: String = (0..=rng.below(2)).map(|_| motion(rng)).collect();
+    let mut actions = vec![
+        "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>",
+    ];
+    if start == "<C-v>" {
+        actions.extend(["I", "A"]);
+    }
+    let action = rng.pick(&actions);
+    let rest = if matches!(action, "c" | "I" | "A") {
+        typed(rng)
+    } else {
+        String::new()
+    };
+    format!("{start}{moves}{action}{rest}")
+}
+
+fn command(rng: &mut Rng) -> String {
+    match rng.below(10) {
+        0..=2 => format!("{}{}", count(rng), motion(rng)),
+        3 | 4 => operator_command(rng),
+        5 => {
+            let key = rng.pick(&["x", "X", "D", "J", "~", "p", "P", "Y", "."]);
+            format!("{}{key}", count(rng))
+        }
+        6 => {
+            let key = rng.pick(&["i", "a", "I", "A", "o", "O", "s", "S", "C"]);
+            format!("{key}{}", typed(rng))
+        }
+        7 => format!("{}r{}", count(rng), rng.pick(&["Q", "-"])),
+        8 => visual_command(rng),
+        _ => rng
+            .pick(&["*", "#", "n", "N", "ma", "'a", "`a"])
+            .to_string(),
+    }
+}
+
+fn case(rng: &mut Rng) -> Case {
+    let lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng)).collect();
+    let row = rng.below(lines.len());
+    let starts: Vec<usize> = lines[row].char_indices().map(|(at, _)| at).collect();
+    let column = if starts.is_empty() {
+        0
+    } else {
+        starts[rng.below(starts.len())]
+    };
+    let commands = (0..=rng.below(3)).map(|_| command(rng)).collect();
+    Case {
+        lines,
+        cursor: (row, column),
+        commands,
+    }
+}
+
+/// Vim の文字列（`"…"`）の中身。`<Esc>` などは `\<Esc>` にする
+fn vim_string(keys: &str) -> String {
+    let mut out = String::new();
+    let mut rest = keys;
+    while let Some(ch) = rest.chars().next() {
+        if ch == '<'
+            && let Some(close) = rest.find('>')
+            && SPECIAL_KEYS.contains(&&rest[1..close])
+        {
+            out.push('\\');
+            out.push_str(&rest[..=close]);
+            rest = &rest[close + 1..];
+            continue;
+        }
+        if matches!(ch, '\\' | '"') {
+            out.push('\\');
+        }
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+/// 本物の Vim で動かす。止まった（入力を待った）・読めなかったら `None`
+fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
+    let input = dir.join("in.txt");
+    let output = dir.join("out.txt");
+    let position = dir.join("pos.txt");
+    std::fs::write(&input, case.text() + "\n").ok()?;
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&position);
+    let (line, column) = case.cursor;
+    let keys = vim_string(&case.commands.concat());
+    let mut child = Process::new("vim")
+        .args(["-u", "NONE", "-N", "-es", "-i", "NONE"])
+        .args(["--cmd", "set encoding=utf-8 fileencodings=utf-8"])
+        // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない）
+        .args(["-c", "set autoindent shiftwidth=4 expandtab nojoinspaces"])
+        .arg("-c")
+        .arg(format!("call cursor({}, {})", line + 1, column + 1))
+        .arg("-c")
+        .arg(format!("call feedkeys(\"{keys}\", \"tx\")"))
+        .arg("-c")
+        .arg(format!(
+            "call writefile([line('.') .. ' ' .. col('.')], '{}')",
+            position.display()
+        ))
+        .arg("-c")
+        .arg(format!("wq! {}", output.display()))
+        .args(["-c", "q!"])
+        .arg(&input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    while child.try_wait().ok()?.is_none() {
+        if started.elapsed() > Duration::from_secs(5) {
+            let _ = child.kill();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let text = std::fs::read_to_string(&output).ok()?;
+    let text = text.strip_suffix('\n').unwrap_or(&text).to_string();
+    let position = std::fs::read_to_string(&position).ok()?;
+    let mut numbers = position
+        .split_whitespace()
+        .map(|number| number.parse::<usize>().ok());
+    let (Some(Some(line)), Some(Some(column))) = (numbers.next(), numbers.next()) else {
+        return None;
+    };
+    Some(Outcome {
+        text,
+        cursor: (line - 1, column - 1),
+    })
+}
+
+/// zz の Vim（[`Harness`]）で動かす。落ちたら `None`
+fn run_zz(case: &Case) -> Option<Outcome> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let settings = Settings {
+            escape_sequences: Vec::new(),
+            ..Settings::default()
+        };
+        let mut vim = Harness::with_settings("", settings);
+        vim.text = Buffer::new(case.text());
+        let start = case.offset();
+        vim.selection = start..start;
+        vim.keys(&case.commands.concat());
+        let text = vim.text.as_str().to_string();
+        let offset = vim.selection.start.min(text.len());
+        let before = &text[..offset];
+        let line = before.matches('\n').count();
+        let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+        Outcome {
+            text,
+            cursor: (line, column),
+        }
+    }))
+    .ok()
+}
+
+/// Vim と違えば、両方の結果
+fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
+    let expected = run_vim(case, dir)?;
+    let actual = run_zz(case);
+    (actual.as_ref() != Some(&expected)).then_some((expected, actual))
+}
+
+/// 1 つ小さくした例（コマンド・カーソルのない行・行の最後の語を 1 つ外す）
+fn smaller(case: &Case) -> Vec<Case> {
+    let mut out = Vec::new();
+    if case.commands.len() > 1 {
+        for index in 0..case.commands.len() {
+            let mut smaller = case.clone();
+            smaller.commands.remove(index);
+            out.push(smaller);
+        }
+    }
+    for index in 0..case.lines.len() {
+        if index != case.cursor.0 {
+            let mut smaller = case.clone();
+            smaller.lines.remove(index);
+            if index < smaller.cursor.0 {
+                smaller.cursor.0 -= 1;
+            }
+            out.push(smaller);
+        }
+    }
+    for index in 0..case.lines.len() {
+        let Some(space) = case.lines[index].rfind(' ') else {
+            continue;
+        };
+        let mut smaller = case.clone();
+        smaller.lines[index].truncate(space);
+        let fits = index != case.cursor.0 || case.cursor.1 < space || case.cursor.1 == 0;
+        if fits {
+            out.push(smaller);
+        }
+    }
+    out
+}
+
+fn shrink(mut case: Case, dir: &Path) -> Case {
+    while let Some(next) = smaller(&case)
+        .into_iter()
+        .find(|candidate| differs(candidate, dir).is_some())
+    {
+        case = next;
+    }
+    case
+}
+
+/// 指定した 1 つの例を両方で動かして見せる
+fn compare_one(marked: &str, keys: &str, dir: &Path) {
+    let offset = marked.find('|').unwrap_or(0);
+    let text = marked.replacen('|', "", 1);
+    let before = &text[..offset];
+    let line = before.matches('\n').count();
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+    let case = Case {
+        lines: text.split('\n').map(str::to_string).collect(),
+        cursor: (line, column),
+        commands: vec![keys.to_string()],
+    };
+    let vim = run_vim(&case, dir).map_or_else(|| "（止まった）".to_string(), |vim| vim.marked());
+    let zz = run_zz(&case).map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
+    println!(
+        "keys {keys:?}\n  before {:?}\n  vim    {vim:?}\n  zz     {zz:?}",
+        case.marked()
+    );
+}
+
+fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
+}
+
+#[test]
+#[ignore = "本物の vim が要る（手で動かす）"]
+fn against_vim() {
+    let available = Process::new("vim")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    assert!(available, "vim が見つからない");
+    let dir = std::env::temp_dir().join(format!("zz-against-vim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    if let (Ok(marked), Ok(keys)) = (std::env::var("ZZ_VIM_TEXT"), std::env::var("ZZ_VIM_KEYS")) {
+        compare_one(&marked.replace("\\n", "\n"), &keys, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let cases: usize = setting("ZZ_VIM_CASES", 500);
+    let seed: u64 = setting("ZZ_VIM_SEED", 1);
+    // xorshift の種は 0 にしない
+    let mut rng = Rng(seed.max(1));
+    let mut found: Vec<Case> = Vec::new();
+    let mut failures = 0;
+    for _ in 0..cases {
+        let case = case(&mut rng);
+        if differs(&case, &dir).is_none() {
+            continue;
+        }
+        failures += 1;
+        if found.len() < 40 {
+            let small = shrink(case, &dir);
+            if !found.contains(&small) {
+                found.push(small);
+            }
+        }
+    }
+    let report: Vec<String> = found
+        .iter()
+        .filter_map(|case| {
+            let (vim, zz) = differs(case, &dir)?;
+            let zz = zz.map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
+            Some(format!(
+                "keys {:?}\n  before {:?}\n  vim    {:?}\n  zz     {:?}",
+                case.commands.concat(),
+                case.marked(),
+                vim.marked(),
+                zz
+            ))
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        found.is_empty(),
+        "{failures} / {cases} 件が Vim と違う。短くしたもの:\n{}",
+        report.join("\n")
+    );
+}
