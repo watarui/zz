@@ -139,21 +139,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.join_lines((upper - lower + 1).max(2), Some(lower), joining);
     }
 
-    /// 大文字の `X` `D`（消す）`Y`（ヤンク）`C` `S` `R`（変更）: 選んだ行全体に当てる。矩形の `X` `D` `Y` `C` は
-    /// 矩形の左端から行末まで（Vim と同じ）
+    /// 大文字の `X` `D`（消す）`Y`（ヤンク）`C` `S` `R`（変更）: 選んだ行全体に当てる。矩形では、`D` `C` は
+    /// 矩形の左端から行末まで、`X` `Y` は矩形のまま（`x` `y` と同じ）。`S` `R` は矩形でも行全体（Vim と同じ）
     fn apply_to_visual_lines(&mut self, ch: char, visual: Visual) {
         let operator = match ch {
             'X' | 'D' => Operator::Delete,
             'Y' => Operator::Yank,
             _ => Operator::Change,
         };
-        if visual.kind == VisualKind::Block && matches!(ch, 'X' | 'D' | 'Y' | 'C') {
-            self.vim.memory.desired_column = Some(Column::End);
-        } else {
-            self.vim.mode = Mode::Visual(Visual {
-                kind: VisualKind::Line,
-                ..visual
-            });
+        match (visual.kind, ch) {
+            (VisualKind::Block, 'X' | 'Y') => {}
+            (VisualKind::Block, 'D' | 'C') => {
+                self.vim.memory.desired_column = Some(Column::End);
+            }
+            _ => {
+                self.vim.mode = Mode::Visual(Visual {
+                    kind: VisualKind::Line,
+                    ..visual
+                });
+            }
         }
         self.apply_visual_operator(operator);
     }
