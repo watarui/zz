@@ -3,6 +3,7 @@
 //! タブで開く差分ビューアは [`crate::diff_view`]（カーソルや選択が使える）。こちらはバーの中に埋め込む軽い表示で、
 //! 行は多いことがあるので見えている行だけを描く（`uniform_list`）。長い行は横にスクロールして見る。
 
+use crate::i18n::{t, tf};
 use std::ops::Range;
 
 use gpui_kit::assets::IconName;
@@ -80,13 +81,19 @@ impl DiffRows {
         let theme = cx.theme();
         let counts = self.diff.counts();
         let summary = if self.diff.is_identical() {
-            "違いはありません".to_string()
+            t("No differences").to_string()
         } else {
             format!("+{} −{}", counts.added, counts.removed)
         };
         let (arrow, hint) = match self.diff.direction() {
-            Direction::LeftToRight => (IconName::ArrowRight, "左が変更前。押すと向きを逆にする"),
-            Direction::RightToLeft => (IconName::ArrowLeft, "右が変更前。押すと向きを逆にする"),
+            Direction::LeftToRight => (
+                IconName::ArrowRight,
+                t("The left side is the original. Click to swap sides"),
+            ),
+            Direction::RightToLeft => (
+                IconName::ArrowLeft,
+                t("The right side is the original. Click to swap sides"),
+            ),
         };
         let name = |title: &str| {
             div()
@@ -125,7 +132,7 @@ impl DiffRows {
                     .ghost()
                     .xsmall()
                     .icon(IconName::Rows2)
-                    .tooltip("上下に並べる")
+                    .tooltip(t("Unified View"))
                     .selected(self.diff.layout() == Layout::Unified)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.diff.layout() != Layout::Unified {
@@ -138,7 +145,7 @@ impl DiffRows {
                     .ghost()
                     .xsmall()
                     .icon(IconName::Columns2)
-                    .tooltip("左右に並べる")
+                    .tooltip(t("Split View"))
                     .selected(self.diff.layout() == Layout::Split)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.diff.layout() != Layout::Split {
@@ -151,7 +158,7 @@ impl DiffRows {
                     .ghost()
                     .xsmall()
                     .icon(IconName::ListFilter)
-                    .tooltip("変更箇所だけを出す")
+                    .tooltip(t("Show Changes Only"))
                     .selected(self.diff.scope() == Scope::Changes)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_scope(&ToggleDiffScope, window, cx);
@@ -243,7 +250,7 @@ impl Render for DiffRows {
             div()
                 .p_4()
                 .text_color(theme.muted_foreground)
-                .child("違いはありません")
+                .child(t("No differences"))
                 .into_any_element()
         } else {
             uniform_list(
@@ -465,7 +472,7 @@ fn skipped_row(count: usize, colors: &Colors) -> AnyElement {
         .px_2()
         .bg(colors.skipped)
         .text_color(colors.muted)
-        .child(format!("⋯ {count} 行"))
+        .child(tf!("⋯ {} lines", count))
         .into_any_element()
 }
 

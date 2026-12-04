@@ -207,7 +207,7 @@ impl Workspace {
         Self::palette_command(state, cx)
             .items(rows)
             .filterable(false)
-            .placeholder("Vim のコマンド（w  %s/前/後/g  ls）")
+            .placeholder(crate::i18n::t("Vim command (w  %s/old/new/g  ls)"))
             .on_query(move |_, _, cx| {
                 let _ = refresh.update(cx, |_, cx| cx.notify());
             })

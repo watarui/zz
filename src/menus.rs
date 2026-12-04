@@ -3,6 +3,7 @@
 //! 項目は Action で、選ぶとフォーカスのある画面に届く（キーを押したときと同じ）。
 //! Linux のデスクトップにはアプリのメニューバーがないので、同じ操作はコマンドパレットから呼ぶ。
 
+use crate::i18n::t;
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use std::path::PathBuf;
 
@@ -37,72 +38,69 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
         .collect();
     cx.set_menus([
         Menu::new("zz").items([
-            MenuItem::action("設定…", OpenSettings),
+            MenuItem::action(t("Settings…"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action("zz を終了", Quit),
+            MenuItem::action(t("Quit zz"), Quit),
         ]),
-        Menu::new("ファイル").items([
-            MenuItem::action("新しいタブ", NewTab),
-            MenuItem::action("開く…", OpenFile),
-            MenuItem::submenu(Menu::new("最近使ったファイル").items(recent_items)),
+        Menu::new(t("File")).items([
+            MenuItem::action(t("New Tab"), NewTab),
+            MenuItem::action(t("Open…"), OpenFile),
+            MenuItem::submenu(Menu::new(t("Open Recent")).items(recent_items)),
             MenuItem::separator(),
-            MenuItem::action("保存", Save),
-            MenuItem::action("名前を付けて保存…", SaveAs),
+            MenuItem::action(t("Save"), Save),
+            MenuItem::action(t("Save As…"), SaveAs),
             MenuItem::separator(),
-            MenuItem::submenu(Menu::new("比較").items([
-                MenuItem::action("保存されているファイルと", CompareWithSaved),
-                MenuItem::action("最後のコミット（HEAD）と", CompareWithHead),
-                MenuItem::action("クリップボードと", CompareWithClipboard),
-                MenuItem::action("ファイルを選んで…", CompareWithFile),
+            MenuItem::submenu(Menu::new(t("Compare")).items([
+                MenuItem::action(t("With Saved File"), CompareWithSaved),
+                MenuItem::action(t("With Last Commit (HEAD)"), CompareWithHead),
+                MenuItem::action(t("With Clipboard"), CompareWithClipboard),
+                MenuItem::action(t("With File…"), CompareWithFile),
             ])),
             MenuItem::separator(),
-            MenuItem::action("読み取り専用を切り替え", ToggleReadOnly),
+            MenuItem::action(t("Toggle Read-Only"), ToggleReadOnly),
             MenuItem::separator(),
-            MenuItem::action("タブを閉じる", CloseTab),
+            MenuItem::action(t("Close Tab"), CloseTab),
         ]),
-        Menu::new("編集").items([
-            MenuItem::os_action("取り消す", Undo, OsAction::Undo),
-            MenuItem::os_action("やり直す", Redo, OsAction::Redo),
+        Menu::new(t("Edit")).items([
+            MenuItem::os_action(t("Undo"), Undo, OsAction::Undo),
+            MenuItem::os_action(t("Redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::os_action("カット", Cut, OsAction::Cut),
-            MenuItem::os_action("コピー", Copy, OsAction::Copy),
-            MenuItem::os_action("ペースト", Paste, OsAction::Paste),
-            MenuItem::os_action("すべてを選択", SelectAll, OsAction::SelectAll),
-            MenuItem::action("次の同じ語を選ぶ", SelectNextOccurrence),
+            MenuItem::os_action(t("Cut"), Cut, OsAction::Cut),
+            MenuItem::os_action(t("Copy"), Copy, OsAction::Copy),
+            MenuItem::os_action(t("Paste"), Paste, OsAction::Paste),
+            MenuItem::os_action(t("Select All"), SelectAll, OsAction::SelectAll),
+            MenuItem::action(t("Select Next Occurrence"), SelectNextOccurrence),
             MenuItem::separator(),
-            MenuItem::action("検索", ShowFind),
-            MenuItem::action("置換", ShowReplace),
+            MenuItem::action(t("Find"), ShowFind),
+            MenuItem::action(t("Replace"), ShowReplace),
             MenuItem::separator(),
-            MenuItem::action("AI に頼む", ShowAi),
+            MenuItem::action(t("Ask AI"), ShowAi),
         ]),
-        Menu::new("表示").items([
-            MenuItem::action("コマンドパレット", TogglePalette),
-            MenuItem::action("ファイルを検索", ToggleFileFinder),
-            MenuItem::action("テーマを選ぶ…", SelectTheme),
+        Menu::new(t("View")).items([
+            MenuItem::action(t("Command Palette"), TogglePalette),
+            MenuItem::action(t("Find File"), ToggleFileFinder),
+            MenuItem::action(t("Select Theme…"), SelectTheme),
             MenuItem::separator(),
-            MenuItem::action("Vim を切り替え", ToggleVim),
-            MenuItem::action("折り返しを切り替え", ToggleWrap),
-            MenuItem::action("行番号を切り替え", ToggleLineNumbers),
-            MenuItem::action("不可視文字を切り替え", ToggleInvisibles),
-            MenuItem::action(
-                "表 / 色分けしたテキストを切り替え（CSV / TSV）",
-                ToggleTable,
-            ),
-            MenuItem::action("表の絞り込み", ShowFilter),
+            MenuItem::action(t("Toggle Vim"), ToggleVim),
+            MenuItem::action(t("Toggle Soft Wrap"), ToggleWrap),
+            MenuItem::action(t("Toggle Line Numbers"), ToggleLineNumbers),
+            MenuItem::action(t("Toggle Invisibles"), ToggleInvisibles),
+            MenuItem::action(t("Toggle Table / Colored Text (CSV / TSV)"), ToggleTable),
+            MenuItem::action(t("Filter Table"), ShowFilter),
             MenuItem::separator(),
-            MenuItem::action("差分: 上下 / 左右", ToggleDiffLayout),
-            MenuItem::action("差分: 変更箇所だけ / 全行", ToggleDiffScope),
+            MenuItem::action(t("Diff: Unified / Split"), ToggleDiffLayout),
+            MenuItem::action(t("Diff: Changes Only / All Lines"), ToggleDiffScope),
         ]),
-        Menu::new("タブ").items([
-            MenuItem::action("次のタブ", NextTab),
-            MenuItem::action("前のタブ", PreviousTab),
-            MenuItem::action("ピン留めを切り替え", TogglePin),
+        Menu::new(t("Tab")).items([
+            MenuItem::action(t("Next Tab"), NextTab),
+            MenuItem::action(t("Previous Tab"), PreviousTab),
+            MenuItem::action(t("Toggle Pin"), TogglePin),
             MenuItem::separator(),
-            MenuItem::action("ほかのタブを閉じる", CloseOtherTabs),
-            MenuItem::action("右のタブを閉じる", CloseTabsToRight),
+            MenuItem::action(t("Close Other Tabs"), CloseOtherTabs),
+            MenuItem::action(t("Close Tabs to the Right"), CloseTabsToRight),
             MenuItem::separator(),
-            MenuItem::action("パスをコピー", CopyPath),
-            MenuItem::action("Finder で表示", RevealInFileManager),
+            MenuItem::action(t("Copy Path"), CopyPath),
+            MenuItem::action(t("Reveal in Finder"), RevealInFileManager),
         ]),
     ]);
 }

@@ -3,6 +3,7 @@
 //! ログインシェルで実行する（GUI から起動すると PATH が足りないことがあるため）。
 //! 入力は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。
 
+use crate::i18n::tf;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -22,19 +23,19 @@ pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String,
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("{command} を起動できません: {error}"))?;
+        .map_err(|error| tf!("Cannot start {}: {}", command, error))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(input.as_bytes())
             .await
-            .map_err(|error| format!("入力を渡せません: {error}"))?;
+            .map_err(|error| tf!("Cannot pass the input: {}", error))?;
         // 閉じて入力の終わりを知らせる
         drop(stdin);
     }
     let output = child
         .output()
         .await
-        .map_err(|error| format!("結果を読めません: {error}"))?;
+        .map_err(|error| tf!("Cannot read the result: {}", error))?;
     if output.status.success() {
         // 改行は LF にそろえて持つ
         return Ok(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"));

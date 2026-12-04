@@ -6,6 +6,7 @@
 //! 上下なら画面 1 つ、左右なら 2 つを並べてスクロールをそろえる。
 //! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
 
+use crate::i18n::t;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
@@ -146,17 +147,45 @@ impl DiffView {
         }
     }
 
+    /// 並べ方（上下 / 左右）を選ぶボタン。今の並べ方のものは選ばれた見た目にする
+    fn layout_button(
+        &self,
+        id: &'static str,
+        icon: IconName,
+        tooltip: &'static str,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tooltip)
+            .selected(self.diff.layout() == layout)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.diff.layout() != layout {
+                    this.toggle_layout(&ToggleDiffLayout, window, cx);
+                }
+            }))
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let counts = self.diff.counts();
         let summary = if self.diff.is_identical() {
-            "違いはありません".to_string()
+            t("No differences").to_string()
         } else {
             format!("+{} −{}", counts.added, counts.removed)
         };
         let (arrow, hint) = match self.diff.direction() {
-            Direction::LeftToRight => (IconName::ArrowRight, "左が変更前。押すと向きを逆にする"),
-            Direction::RightToLeft => (IconName::ArrowLeft, "右が変更前。押すと向きを逆にする"),
+            Direction::LeftToRight => (
+                IconName::ArrowRight,
+                t("The left side is the original. Click to swap sides"),
+            ),
+            Direction::RightToLeft => (
+                IconName::ArrowLeft,
+                t("The right side is the original. Click to swap sides"),
+            ),
         };
         let name = |title: &str| {
             div()
@@ -201,43 +230,31 @@ impl DiffView {
                     .ghost()
                     .xsmall()
                     .icon(IconName::TextWrap)
-                    .tooltip("折り返す（上下に並べているとき）")
+                    .tooltip(t("Wrap Lines (Unified Only)"))
                     .selected(wrapped == Some(true))
                     .disabled(wrapped.is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_wrap(window, cx))),
             )
-            .child(
-                Button::new("diff-unified")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Rows2)
-                    .tooltip("上下に並べる")
-                    .selected(self.diff.layout() == Layout::Unified)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.diff.layout() != Layout::Unified {
-                            this.toggle_layout(&ToggleDiffLayout, window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("diff-split")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Columns2)
-                    .tooltip("左右に並べる")
-                    .selected(self.diff.layout() == Layout::Split)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.diff.layout() != Layout::Split {
-                            this.toggle_layout(&ToggleDiffLayout, window, cx);
-                        }
-                    })),
-            )
+            .child(self.layout_button(
+                "diff-unified",
+                IconName::Rows2,
+                t("Unified View"),
+                Layout::Unified,
+                cx,
+            ))
+            .child(self.layout_button(
+                "diff-split",
+                IconName::Columns2,
+                t("Split View"),
+                Layout::Split,
+                cx,
+            ))
             .child(
                 Button::new("diff-scope")
                     .ghost()
                     .xsmall()
                     .icon(IconName::ListFilter)
-                    .tooltip("変更箇所だけを出す")
+                    .tooltip(t("Show Changes Only"))
                     .selected(self.diff.scope() == Scope::Changes)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_scope(&ToggleDiffScope, window, cx);

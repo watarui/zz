@@ -80,6 +80,7 @@ use zz_core::vim::{
 
 use crate::file;
 use crate::highlight;
+use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
 use crate::workspace::{TogglePalette, ToggleVim};
 
@@ -866,7 +867,7 @@ impl DocumentView {
         let text = self.state.read(cx).text().to_string();
         match file::save(&path, &text, encoding, line_ending) {
             Ok(()) => {
-                self.notify_message(format!("{} を保存しました", path.display()), false);
+                self.notify_message(tf!("Saved {}", path.display()), false);
                 let detected = crate::languages::detect_path(&path);
                 self.send_document(
                     DocumentEvent::Saved {
@@ -881,7 +882,7 @@ impl DocumentView {
                 self.refresh_file_mode();
                 self.refresh_git(cx);
             }
-            Err(error) => self.notify_message(format!("保存できません: {error}"), true),
+            Err(error) => self.notify_message(tf!("Cannot save: {}", error), true),
         }
     }
 
@@ -1207,7 +1208,7 @@ impl DocumentView {
             .items_center()
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .tooltip(|window, cx| Tooltip::new("Vim の ON / OFF を切り替え").build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(t("Toggle Vim on / off")).build(window, cx))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx))
             .child(label);
         match color {
@@ -1335,19 +1336,19 @@ fn context_menu(
     read_only: bool,
 ) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
     move |menu, _, _| {
-        menu.menu_with_disabled("取り消す", read_only, Box::new(Undo))
-            .menu_with_disabled("やり直す", read_only, Box::new(Redo))
+        menu.menu_with_disabled(t("Undo"), read_only, Box::new(Undo))
+            .menu_with_disabled(t("Redo"), read_only, Box::new(Redo))
             .separator()
-            .menu_with_disabled("カット", read_only, Box::new(Cut))
-            .menu("コピー", Box::new(Copy))
-            .menu_with_disabled("ペースト", read_only, Box::new(Paste))
-            .menu("すべてを選択", Box::new(SelectAll))
+            .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
+            .menu(t("Copy"), Box::new(Copy))
+            .menu_with_disabled(t("Paste"), read_only, Box::new(Paste))
+            .menu(t("Select All"), Box::new(SelectAll))
             .separator()
-            .menu("検索", Box::new(ShowFind))
-            .menu_with_disabled("置換", read_only, Box::new(ShowReplace))
-            .menu_with_disabled("AI に頼む", read_only, Box::new(ShowAi))
+            .menu(t("Find"), Box::new(ShowFind))
+            .menu_with_disabled(t("Replace"), read_only, Box::new(ShowReplace))
+            .menu_with_disabled(t("Ask AI"), read_only, Box::new(ShowAi))
             .separator()
-            .menu("コマンドパレット…", Box::new(TogglePalette))
+            .menu(t("Command Palette…"), Box::new(TogglePalette))
     }
 }
 

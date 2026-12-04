@@ -52,6 +52,7 @@ use zz_core::text::common_prefix;
 use zz_core::vim::{self, Millis, ModeKind, Toggle, VimOption};
 
 use super::{DocumentView, editor_background, floor_boundary};
+use crate::i18n::{t, tf};
 
 gpui_kit::actions!(
     zz,
@@ -91,23 +92,56 @@ gpui_kit::actions!(
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
 pub const CONTEXT: &str = "CsvTable";
 
-/// 並べ替えの項目 1 つ（日本語の名前・英語の名前・アクション）
+/// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
+/// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
 pub type SortItem = (&'static str, &'static str, Box<dyn gpui_kit::Action>);
 
 /// 並べ替えの項目（メニューとコマンドパレットに、この順で並べる）。`None` は区切り
 pub fn sort_items() -> Vec<Option<SortItem>> {
     vec![
-        Some(("昇順", "Ascending", Box::new(SortAscending))),
-        Some(("降順", "Descending", Box::new(SortDescending))),
+        Some((
+            zz_core::text!("Ascending"),
+            "Ascending",
+            Box::new(SortAscending),
+        )),
+        Some((
+            zz_core::text!("Descending"),
+            "Descending",
+            Box::new(SortDescending),
+        )),
         None,
-        Some(("A から Z", "A to Z", Box::new(SortAToZ))),
-        Some(("Z から A", "Z to A", Box::new(SortZToA))),
-        Some(("小さい順", "Smallest First", Box::new(SortSmallestFirst))),
-        Some(("大きい順", "Largest First", Box::new(SortLargestFirst))),
-        Some(("古い順", "Oldest First", Box::new(SortOldestFirst))),
-        Some(("新しい順", "Newest First", Box::new(SortNewestFirst))),
-        Some(("短い順", "Shortest First", Box::new(SortShortestFirst))),
-        Some(("長い順", "Longest First", Box::new(SortLongestFirst))),
+        Some((zz_core::text!("A to Z"), "A to Z", Box::new(SortAToZ))),
+        Some((zz_core::text!("Z to A"), "Z to A", Box::new(SortZToA))),
+        Some((
+            zz_core::text!("Smallest First"),
+            "Smallest First",
+            Box::new(SortSmallestFirst),
+        )),
+        Some((
+            zz_core::text!("Largest First"),
+            "Largest First",
+            Box::new(SortLargestFirst),
+        )),
+        Some((
+            zz_core::text!("Oldest First"),
+            "Oldest First",
+            Box::new(SortOldestFirst),
+        )),
+        Some((
+            zz_core::text!("Newest First"),
+            "Newest First",
+            Box::new(SortNewestFirst),
+        )),
+        Some((
+            zz_core::text!("Shortest First"),
+            "Shortest First",
+            Box::new(SortShortestFirst),
+        )),
+        Some((
+            zz_core::text!("Longest First"),
+            "Longest First",
+            Box::new(SortLongestFirst),
+        )),
     ]
 }
 
@@ -698,7 +732,7 @@ fn sort_menu(read_only: bool) -> NativeMenu {
     sort_items()
         .into_iter()
         .fold(NativeMenu::new(), |menu, item| match item {
-            Some((label, _, action)) => menu.menu_with_disabled(label, read_only, action),
+            Some((label, _, action)) => menu.menu_with_disabled(t(label), read_only, action),
             None => menu.separator(),
         })
 }
@@ -842,9 +876,9 @@ impl DocumentView {
             pinned: pinned_row(&data.sheet, header_line),
         };
         let filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                "絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b）",
-            )
+            InputState::new(window, cx).placeholder(t(
+                "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)",
+            ))
         });
         let filtered = cx.subscribe_in(
             &filter_input,
@@ -1435,7 +1469,7 @@ impl DocumentView {
     /// 絞り込みの入力欄を開いて、フォーカスを置く
     fn show_filter(&mut self, _: &ShowFilter, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = &mut self.grid else {
-            self.notify_message("表表示のときだけ使えます", true);
+            self.notify_message(t("Only available in the table view"), true);
             cx.notify();
             return;
         };
@@ -1470,7 +1504,7 @@ impl DocumentView {
     /// カーソルのセルと同じ値の行だけにする
     fn filter_by_cell(&mut self, _: &FilterByCell, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = &self.grid else {
-            self.notify_message("表表示のときだけ使えます", true);
+            self.notify_message(t("Only available in the table view"), true);
             cx.notify();
             return;
         };
@@ -1497,8 +1531,8 @@ impl DocumentView {
         };
         let count = match error {
             Some(error) => crate::i18n::render(&error.message()),
-            None if pane.filter.is_empty() => format!("{total} 行"),
-            None => format!("{matched} / {total} 行"),
+            None if pane.filter.is_empty() => tf!("{} rows", total),
+            None => tf!("{} / {} rows", matched, total),
         };
         Some(
             h_flex()
@@ -1520,7 +1554,7 @@ impl DocumentView {
                         .ghost()
                         .xsmall()
                         .icon(IconName::X)
-                        .tooltip("絞り込みを解除")
+                        .tooltip(t("Clear filter"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.hide_filter(&HideFilter, window, cx);
                         })),
@@ -1540,25 +1574,33 @@ impl DocumentView {
         let read_only = self.document.access() == Access::ReadOnly;
         let unfiltered = self.grid.as_ref().is_none_or(|pane| pane.filter.is_empty());
         NativeMenu::new()
-            .menu_with_disabled("カット", read_only, Box::new(Cut))
-            .menu("コピー", Box::new(Copy))
-            .menu_with_disabled("ペースト", read_only, Box::new(Paste))
+            .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
+            .menu(t("Copy"), Box::new(Copy))
+            .menu_with_disabled(t("Paste"), read_only, Box::new(Paste))
             .separator()
-            .menu_with_disabled("上に行を挿入", read_only, Box::new(InsertRowAbove))
-            .menu_with_disabled("下に行を挿入", read_only, Box::new(InsertRowBelow))
-            .menu_with_disabled("行を削除", read_only, Box::new(DeleteRows))
+            .menu_with_disabled(t("Insert Row Above"), read_only, Box::new(InsertRowAbove))
+            .menu_with_disabled(t("Insert Row Below"), read_only, Box::new(InsertRowBelow))
+            .menu_with_disabled(t("Delete Rows"), read_only, Box::new(DeleteRows))
             .separator()
-            .menu_with_disabled("左に列を挿入", read_only, Box::new(InsertColumnLeft))
-            .menu_with_disabled("右に列を挿入", read_only, Box::new(InsertColumnRight))
-            .menu_with_disabled("列を削除", read_only, Box::new(DeleteColumns))
+            .menu_with_disabled(
+                t("Insert Column Left"),
+                read_only,
+                Box::new(InsertColumnLeft),
+            )
+            .menu_with_disabled(
+                t("Insert Column Right"),
+                read_only,
+                Box::new(InsertColumnRight),
+            )
+            .menu_with_disabled(t("Delete Columns"), read_only, Box::new(DeleteColumns))
             .separator()
-            .submenu("この列で並べ替え", sort_menu(read_only))
+            .submenu(t("Sort by This Column"), sort_menu(read_only))
             .separator()
-            .menu("このセルの値で絞り込み", Box::new(FilterByCell))
-            .menu("絞り込み…", Box::new(ShowFilter))
-            .menu_with_disabled("絞り込みを解除", unfiltered, Box::new(HideFilter))
+            .menu(t("Filter by This Cell's Value"), Box::new(FilterByCell))
+            .menu(t("Filter…"), Box::new(ShowFilter))
+            .menu_with_disabled(t("Clear Filter"), unfiltered, Box::new(HideFilter))
             .separator()
-            .menu("色分けしたテキストで表示", Box::new(ToggleTable))
+            .menu(t("Show as Colored Text"), Box::new(ToggleTable))
             .show(position, window, cx);
     }
 
@@ -1570,7 +1612,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         if self.document.language().delimiter().is_none() {
-            self.notify_message("表で表示できるのは CSV / TSV だけです", true);
+            self.notify_message(t("Only CSV / TSV can be shown as a table"), true);
             cx.notify();
             return;
         }
@@ -1584,7 +1626,7 @@ impl DocumentView {
     /// 行・列の挿入と削除（メニューとコマンドパレットから）
     fn grid_do(&mut self, action: GridAction, window: &mut Window, cx: &mut Context<Self>) {
         if self.grid.is_none() {
-            self.notify_message("表表示のときだけ使えます", true);
+            self.notify_message(t("Only available in the table view"), true);
             cx.notify();
             return;
         }

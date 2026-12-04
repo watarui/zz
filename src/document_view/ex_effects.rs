@@ -12,6 +12,7 @@ use gpui_kit::{Context, Window};
 use zz_core::vim::{Event, InsertSource, Key, KeyInput};
 
 use super::DocumentView;
+use crate::i18n::{t, tf};
 use crate::shell_command;
 
 /// `:!` の出力をステータスバーに出すときの長さの上限（文字）
@@ -25,7 +26,7 @@ fn output_preview(output: &str) -> String {
         short.push('…');
         short
     } else if flat.is_empty() {
-        "（出力なし）".to_string()
+        t("(no output)").to_string()
     } else {
         flat
     }
@@ -62,7 +63,7 @@ impl DocumentView {
     /// `:e!`
     pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.path().is_none() {
-            self.notify_message("保存していないファイルです", true);
+            self.notify_message(t("The file has not been saved"), true);
             return;
         }
         self.reopen(self.document.encoding(), window, cx);
@@ -92,7 +93,7 @@ impl DocumentView {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);
                     }
                     Err(error) => {
-                        self.notify_message(format!("{name} を読めません: {error}"), true);
+                        self.notify_message(tf!("Cannot read {}: {}", name, error), true);
                     }
                 }
             }
@@ -177,7 +178,7 @@ impl DocumentView {
                 };
                 if current != input {
                     this.notify_message(
-                        "待っている間にテキストが変わったので、当てませんでした",
+                        t("The text changed while waiting, so the result was not applied"),
                         true,
                     );
                     cx.notify();
@@ -208,7 +209,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let directory = self.base_directory();
-        self.notify_message(format!("実行中: {command}"), false);
+        self.notify_message(tf!("Running: {}", command), false);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = shell_command::run(&command, &input, &directory).await;

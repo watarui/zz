@@ -27,6 +27,7 @@ use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
 use crate::diff_rows::DiffRows;
+use crate::i18n::t;
 
 gpui_kit::actions!(
     zz,
@@ -55,7 +56,9 @@ pub fn create(
         TextareaState::new(window, cx)
             .auto_grow(1, 6)
             .submit_on_enter(true)
-            .placeholder("AI への指示（Enter で実行、Shift+Enter で改行）")
+            .placeholder(t(
+                "Instruction for AI (Enter to run, Shift+Enter for a new line)",
+            ))
     });
     let subscription = cx.subscribe_in(
         &input,
@@ -184,7 +187,7 @@ impl DocumentView {
                 if self.ai_review.is_none() {
                     let diff = Diff::new(
                         Side {
-                            title: "今".to_string(),
+                            title: t("Current").to_string(),
                             text: target.original().to_string(),
                         },
                         Side {
@@ -260,7 +263,7 @@ impl DocumentView {
                 Button::new("ai-run")
                     .ghost()
                     .xsmall()
-                    .label(if running { "取り消し" } else { "実行" })
+                    .label(if running { t("Stop") } else { t("Run") })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if running {
                             this.send_ai(AiEvent::Hide, window, cx);
@@ -275,7 +278,7 @@ impl DocumentView {
                     .ghost()
                     .xsmall()
                     .icon(gpui_kit::assets::IconName::Copy)
-                    .tooltip("指示をコピー")
+                    .tooltip(t("Copy instruction"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let text = this.ai_input.read(cx).value().to_string();
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -292,7 +295,7 @@ impl DocumentView {
             );
         // 待っている・差分・答えは、入力欄と左右の端をそろえて下に並べる
         let detail = self.render_ai_detail(cx).map(|(content, trailing)| {
-            let run_label = if running { "取り消し" } else { "実行" };
+            let run_label = if running { t("Stop") } else { t("Run") };
             h_flex()
                 .gap_2()
                 .items_start()
@@ -341,7 +344,7 @@ impl DocumentView {
                         .ghost()
                         .xsmall()
                         .icon(gpui_kit::assets::IconName::Copy)
-                        .tooltip("答えをコピー")
+                        .tooltip(t("Copy answer"))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                         })
@@ -363,15 +366,15 @@ impl DocumentView {
                 div()
                     .text_sm()
                     .text_color(muted)
-                    .child("AI に問い合わせています…")
+                    .child(t("Asking AI…"))
                     .into_any_element(),
             ),
             Stage::Reviewing { .. } => {
                 let review = self.ai_review.clone()?;
                 let apply_key = if cfg!(target_os = "macos") {
-                    "適用（⌘↩）"
+                    t("Apply (⌘↩)")
                 } else {
-                    "適用（Ctrl+Enter）"
+                    t("Apply (Ctrl+Enter)")
                 };
                 Some(
                     v_flex()
@@ -399,7 +402,7 @@ impl DocumentView {
                                     Button::new("ai-discard")
                                         .ghost()
                                         .xsmall()
-                                        .label("やめる")
+                                        .label(t("Discard"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.send_ai(AiEvent::Discard, window, cx);
                                         })),

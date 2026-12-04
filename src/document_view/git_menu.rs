@@ -14,6 +14,7 @@ use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled
 use zz_core::git::{GitInfo, Head};
 
 use super::DocumentView;
+use crate::i18n::{t, tf};
 use crate::workspace::CompareWithHead;
 
 /// メニューに出すコミットの見出しの長さの上限（文字）
@@ -57,7 +58,7 @@ impl DocumentView {
             .text_color(color)
             .icon(Icon::new(IconName::GitBranch).text_color(color))
             .label(info.head.label().to_string())
-            .tooltip(format!("git: {}", crate::i18n::t(info.file.label())))
+            .tooltip(format!("git: {}", t(info.file.label())))
             .dropdown_menu(move |menu: PopupMenu, _, _| {
                 // 「HEAD と比べる」は Workspace が受ける。このタブにフォーカスを戻してから送る
                 git_menu(menu.action_context(focus.clone()), &info)
@@ -68,32 +69,29 @@ impl DocumentView {
 
 fn git_menu(menu: PopupMenu, info: &GitInfo) -> PopupMenu {
     let head = match &info.head {
-        Head::Branch(name) => format!("ブランチ: {name}"),
-        Head::Detached(hash) => format!("コミット: {hash}（ブランチにいない）"),
+        Head::Branch(name) => tf!("Branch: {}", name),
+        Head::Detached(hash) => tf!("Commit: {} (detached)", hash),
     };
     let menu = menu
-        .label(format!(
-            "リポジトリ: {}",
+        .label(tf!(
+            "Repository: {}",
             crate::paths::abbreviate_home(&info.root)
         ))
         .label(head)
-        .label(format!(
-            "このファイル: {}",
-            crate::i18n::t(info.file.label())
-        ));
+        .label(tf!("This file: {}", t(info.file.label())));
     let menu = match &info.last_commit {
         Some(commit) => menu
             .separator()
-            .label(format!(
-                "最後のコミット: {} {}",
+            .label(tf!(
+                "Last commit: {} {}",
                 commit.hash,
                 shorten(&commit.subject)
             ))
-            .label(format!("{}・{}", commit.author, commit.when)),
+            .label(tf!("{} · {}", commit.author, commit.when)),
         None => menu,
     };
     menu.separator().menu_with_disabled(
-        "HEAD と比べる",
+        t("Compare with HEAD"),
         Box::new(CompareWithHead),
         !info.file.in_head(),
     )

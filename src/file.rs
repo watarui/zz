@@ -1,5 +1,6 @@
 //! ファイルの読み書き（IO はこのファイルに集める）。
 
+use crate::i18n::{t, tf};
 use std::path::{Path, PathBuf};
 
 use zz_core::encoding::{DecodedDocument, EncodeError, FileMode, LineEnding, TextEncoding};
@@ -17,9 +18,9 @@ impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(error) => write!(f, "{error}"),
-            Self::UnknownEncoding => write!(f, "文字コードが分かりません"),
+            Self::UnknownEncoding => f.write_str(t("Unknown encoding")),
             Self::NotEncoding(encoding) => {
-                write!(f, "{} として読めません", encoding.display_name())
+                f.write_str(&tf!("Cannot read as {}", encoding.display_name()))
             }
         }
     }
@@ -40,11 +41,11 @@ impl std::fmt::Display for SaveError {
                 character,
                 encoding,
                 ..
-            }) => write!(
-                f,
-                "「{character}」は {} で表せません",
+            }) => f.write_str(&tf!(
+                "\"{}\" cannot be represented in {}",
+                character,
                 encoding.display_name()
-            ),
+            )),
         }
     }
 }

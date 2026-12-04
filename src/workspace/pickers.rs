@@ -7,6 +7,7 @@
 //!
 //! 候補の並びとプレビューの切り出しは `zz-core` の [`finder`]。ここはディスクとタブから材料を集める。
 
+use crate::i18n::{t, tf};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -183,7 +184,7 @@ impl Workspace {
         let (text, language) = match self.preview_of(files, row, cx) {
             Some((Preview::Text(lines), language)) => (lines.join("\n"), language),
             Some((Preview::Binary, _)) => (
-                "（文字ではないのでプレビューできません）".to_string(),
+                t("(Not text, so there is no preview)").to_string(),
                 PLAIN.to_string(),
             ),
             None => (String::new(), PLAIN.to_string()),
@@ -254,8 +255,11 @@ impl Workspace {
         let result = crate::config_file::set_string("theme", "preset", name);
         if let Some(view) = self.active().cloned() {
             let (text, error) = match result {
-                Ok(()) => (format!("テーマを {name} にしました"), false),
-                Err(error) => (format!("テーマを設定ファイルに書けません: {error}"), true),
+                Ok(()) => (tf!("Theme set to {}", name), false),
+                Err(error) => (
+                    tf!("Cannot write the theme to the settings file: {}", error),
+                    true,
+                ),
             };
             view.update(cx, |view, cx| view.show_message(text, error, cx));
         }
@@ -302,7 +306,7 @@ impl Workspace {
         let preview = cx.entity().downgrade();
         Self::palette_command(state, cx)
             .items(items)
-            .placeholder("ファイルを検索（開いているタブ・最近使ったファイル・同じフォルダ）")
+            .placeholder(t("Search files (open tabs, recent files, same folder)"))
             .max_h(px(LIST_HEIGHT))
             .on_select(move |index, window, cx| {
                 let _ = preview.update(cx, |this, cx| this.preview_file(index.row, window, cx));
@@ -323,7 +327,7 @@ impl Workspace {
         let preview = cx.entity().downgrade();
         Self::palette_command(state, cx)
             .items(items)
-            .placeholder("テーマを選ぶ")
+            .placeholder(t("Select Theme"))
             .on_select(move |index, window, cx| {
                 let _ = preview.update(cx, |this, cx| this.preview_theme(index.row, window, cx));
             })

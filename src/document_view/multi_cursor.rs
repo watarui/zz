@@ -11,6 +11,7 @@ use gpui_kit::{Context, Window};
 use zz_core::search::occurrence;
 
 use super::DocumentView;
+use crate::i18n::t;
 
 gpui_kit::actions!(
     zz,
@@ -29,7 +30,7 @@ impl DocumentView {
     ) {
         if !self.typing_directly() {
             self.notify_message(
-                "次の同じ語を選ぶのは、Insert モードか Vim OFF のときに使えます",
+                t("Select Next Occurrence works only in Insert mode or with Vim off"),
                 true,
             );
             cx.notify();
@@ -66,7 +67,7 @@ impl DocumentView {
                         .update(cx, |state, cx| state.add_selection(next.clone(), cx));
                     self.occurrences.push(next);
                 }
-                None => self.notify_message("ほかに同じ文字列はありません", false),
+                None => self.notify_message(t("No other occurrences"), false),
             }
         }
         self.expected_selection = self.state.read(cx).selected_range();

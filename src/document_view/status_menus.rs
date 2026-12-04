@@ -19,6 +19,7 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
 use crate::file;
+use crate::i18n::{t, tf};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +42,7 @@ impl DocumentView {
 
     pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.notify_message("保存していないファイルです", true);
+            self.notify_message(t("The file has not been saved"), true);
             cx.notify();
             return;
         };
@@ -62,15 +63,11 @@ impl DocumentView {
             Ok(()) => {
                 self.refresh_file_mode();
                 self.notify_message(
-                    format!(
-                        "アクセス権を {} にしました（{}）",
-                        mode.octal(),
-                        mode.symbolic()
-                    ),
+                    tf!("Permissions set to {} ({})", mode.octal(), mode.symbolic()),
                     false,
                 );
             }
-            Err(error) => self.notify_message(format!("アクセス権を変えられません: {error}"), true),
+            Err(error) => self.notify_message(tf!("Cannot change permissions: {}", error), true),
         }
     }
 
@@ -87,9 +84,9 @@ impl DocumentView {
         }
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("{} で開き直しますか？", encoding.display_name()),
-            Some("保存していない変更は失われます。"),
-            &["開き直す", "キャンセル"],
+            &tf!("Reopen with {}?", encoding.display_name()),
+            Some(t("Unsaved changes will be lost.")),
+            &[t("Reopen"), t("Cancel")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -122,12 +119,9 @@ impl DocumentView {
                     cx,
                 );
                 self.refresh_file_mode();
-                self.notify_message(
-                    format!("{} で開き直しました", encoding.display_name()),
-                    false,
-                );
+                self.notify_message(tf!("Reopened with {}", encoding.display_name()), false);
             }
-            Err(error) => self.notify_message(format!("開き直せません: {error}"), true),
+            Err(error) => self.notify_message(tf!("Cannot reopen: {}", error), true),
         }
         cx.notify();
     }
@@ -147,9 +141,9 @@ impl DocumentView {
         // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）
         let read_only = document.access() == Access::ReadOnly;
         let (icon, tooltip) = if read_only {
-            (IconName::Lock, "読み取り専用（押すと編集できるようにする）")
+            (IconName::Lock, t("Read-only (click to make editable)"))
         } else {
-            (IconName::LockOpen, "編集できる（押すと読み取り専用にする）")
+            (IconName::LockOpen, t("Editable (click to make read-only)"))
         };
         items.push(
             status_icon("read-only", icon, tooltip, read_only, cx)
@@ -164,12 +158,12 @@ impl DocumentView {
             let (wrap_icon, tooltip) = if wraps {
                 (
                     IconName::TextWrap,
-                    "ウインドウの幅で折り返す（押すとやめる）",
+                    t("Wrapping at the window width (click to turn off)"),
                 )
             } else {
                 (
                     IconName::ArrowRightToLine,
-                    "折り返さない（押すとウインドウの幅で折り返す）",
+                    t("Not wrapping (click to wrap at the window width)"),
                 )
             };
             items.push(
@@ -280,9 +274,9 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
                 )
             });
             let toggle = if mode.is_executable() {
-                "実行できないようにする"
+                t("Make Non-Executable")
             } else {
-                "実行できるようにする"
+                t("Make Executable")
             };
             presets
                 .fold(menu, PopupMenu::item)
@@ -299,7 +293,7 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
 
 fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
     status_button("language", crate::languages::label(&current))
-        .tooltip("色分けする言語")
+        .tooltip(t("Syntax language"))
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             LanguageChoice::all(&crate::languages::current())
                 .into_iter()
@@ -321,7 +315,7 @@ fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> Any
 
 fn line_ending_menu(current: LineEnding, this: WeakEntity<DocumentView>) -> AnyElement {
     status_button("line-ending", current.display_name())
-        .tooltip("保存する改行コード")
+        .tooltip(t("Line ending for saving"))
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             LineEnding::ALL
                 .into_iter()
@@ -344,7 +338,7 @@ fn encoding_menu(
     this: WeakEntity<DocumentView>,
 ) -> AnyElement {
     status_button("encoding", current.display_name())
-        .tooltip("保存する文字コード")
+        .tooltip(t("Encoding for saving"))
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             let save = TextEncoding::ALL.into_iter().map(|encoding| {
                 document_item(
@@ -354,7 +348,7 @@ fn encoding_menu(
                     DocumentEvent::SetEncoding(encoding),
                 )
             });
-            let menu = save.fold(menu.label("保存する文字コード"), PopupMenu::item);
+            let menu = save.fold(menu.label(t("Encoding for saving")), PopupMenu::item);
             if !is_file {
                 return menu;
             }
@@ -368,7 +362,10 @@ fn encoding_menu(
                         FileAction::Reopen(encoding),
                     )
                 })
-                .fold(menu.separator().label("指定して開き直す"), PopupMenu::item)
+                .fold(
+                    menu.separator().label(t("Reopen with Encoding")),
+                    PopupMenu::item,
+                )
         })
         .into_any_element()
 }

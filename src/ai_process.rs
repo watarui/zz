@@ -3,12 +3,13 @@
 //! 作業フォルダは zz 専用の空のフォルダにし、開いているファイルのフォルダは見せない。
 //! 指示文は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。
 
+use crate::i18n::tf;
 use std::path::PathBuf;
 
 /// `command` に `prompt` を渡して実行し、標準出力を返す。失敗したら利用者に見せる文を返す
 pub async fn run(command: String, prompt: String) -> Result<String, String> {
     let directory =
-        work_directory().map_err(|error| format!("作業フォルダを作れません: {error}"))?;
+        work_directory().map_err(|error| tf!("Cannot create the working folder: {}", error))?;
     crate::shell_command::run(&command, &prompt, &directory).await
 }
 
@@ -21,10 +22,10 @@ pub async fn run_with_file(
     contents: String,
 ) -> Result<String, String> {
     let directory =
-        fresh_directory().map_err(|error| format!("作業フォルダを作れません: {error}"))?;
+        fresh_directory().map_err(|error| tf!("Cannot create the working folder: {}", error))?;
     let result = match std::fs::write(directory.join(&file_name), contents) {
         Ok(()) => crate::shell_command::run(&command, &prompt, &directory).await,
-        Err(error) => Err(format!("テキストを置けません: {error}")),
+        Err(error) => Err(tf!("Cannot write the text: {}", error)),
     };
     let _ = std::fs::remove_dir_all(&directory);
     result

@@ -40,7 +40,7 @@ use zz_core::vim::TabRequest;
 
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::{DocumentView, ViewEvent};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::palette::{self, Compare};
 use crate::pane::Pane;
 
@@ -283,7 +283,7 @@ impl Workspace {
     fn recent_changed(&mut self, cx: &mut Context<Self>) {
         log::debug!("recent files: {}", self.recent.paths().len());
         if let Err(error) = crate::recent_file::save(&self.recent) {
-            eprintln!("最近使ったファイルを保存できません: {error}");
+            log::warn!("cannot save the recent files: {error}");
         }
         // メニューの「最近使ったファイル」を作り直す
         crate::menus::set(cx, self.recent.paths());
@@ -487,14 +487,14 @@ impl Workspace {
             CloseCheck::Confirm(loss) => loss,
         };
         let detail = match loss {
-            Loss::UnsavedChanges => "保存していない変更は失われます。",
-            Loss::ScratchContent => "このスクラッチパッドの中身は失われます。",
+            Loss::UnsavedChanges => t("Unsaved changes will be lost."),
+            Loss::ScratchContent => t("The contents of this scratchpad will be lost."),
         };
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("「{title}」を閉じますか？"),
+            &tf!("Close \"{}\"?", title),
             Some(detail),
-            &["閉じる", "キャンセル"],
+            &[t("Close"), t("Cancel")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -568,14 +568,14 @@ impl Workspace {
             .child(scroll_button(
                 "tabs-left",
                 IconName::ChevronLeft,
-                "左のタブを見る",
+                t("Scroll Tabs Left"),
                 can_left,
                 TAB_SCROLL_STEP,
             ))
             .child(scroll_button(
                 "tabs-right",
                 IconName::ChevronRight,
-                "右のタブを見る",
+                t("Scroll Tabs Right"),
                 can_right,
                 -TAB_SCROLL_STEP,
             ))
@@ -584,7 +584,7 @@ impl Workspace {
                     .ghost()
                     .xsmall()
                     .icon(IconName::Plus)
-                    .tooltip("新しいタブ")
+                    .tooltip(t("New Tab"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open(Open::Scratch, window, cx);
                     })),
@@ -858,7 +858,7 @@ impl Workspace {
             Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
             Err(error) => {
                 if let Some(view) = self.active().cloned() {
-                    let text = format!("{} を開けません: {error}", path.display());
+                    let text = tf!("Cannot open {}: {}", path.display(), error);
                     view.update(cx, |view, cx| view.show_message(text, true, cx));
                 }
             }
@@ -966,23 +966,23 @@ impl Workspace {
         let old = match with {
             Compare::Saved => {
                 let Some(path) = view.read(cx).path().map(Path::to_path_buf) else {
-                    self.tell("保存していないので比べられません", cx);
+                    self.tell(t("Cannot compare: the tab has not been saved"), cx);
                     return;
                 };
                 match crate::file::load(&path) {
                     Ok((_, loaded)) => diff::Side {
-                        title: format!("{}（保存済み）", file_name(&path)),
+                        title: tf!("{} (saved)", file_name(&path)),
                         text: loaded.text,
                     },
                     Err(error) => {
-                        self.tell(&format!("{} を読めません: {error}", path.display()), cx);
+                        self.tell(&tf!("Cannot read {}: {}", path.display(), error), cx);
                         return;
                     }
                 }
             }
             Compare::Head => {
                 let Some(path) = view.read(cx).path().map(Path::to_path_buf) else {
-                    self.tell("保存していないので比べられません", cx);
+                    self.tell(t("Cannot compare: the tab has not been saved"), cx);
                     return;
                 };
                 Self::compare_with_head(path, new, window, cx);
@@ -990,11 +990,11 @@ impl Workspace {
             }
             Compare::Clipboard => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-                    self.tell("クリップボードに文字がありません", cx);
+                    self.tell(t("No text on the clipboard"), cx);
                     return;
                 };
                 diff::Side {
-                    title: "クリップボード".to_string(),
+                    title: t("Clipboard").to_string(),
                     text: text.replace("\r\n", "\n").replace('\r', "\n"),
                 }
             }
@@ -1027,7 +1027,7 @@ impl Workspace {
             let old = crate::git::head_contents(&path).await.and_then(|bytes| {
                 zz_core::encoding::decode(&bytes)
                     .map(|document| document.text)
-                    .map_err(|_| "文字コードが分かりません".to_string())
+                    .map_err(|_| t("Unknown encoding").to_string())
             });
             let _ = this.update_in(cx, |this, window, cx| match old {
                 Ok(text) => {
@@ -1037,7 +1037,7 @@ impl Workspace {
                     };
                     this.open_diff(Diff::new(old, new), window, cx);
                 }
-                Err(error) => this.tell(&format!("HEAD と比べられません: {error}"), cx),
+                Err(error) => this.tell(&tf!("Cannot compare with HEAD: {}", error), cx),
             });
         })
         .detach();
@@ -1066,7 +1066,7 @@ impl Workspace {
                     };
                     this.open_diff(Diff::new(old, new), window, cx);
                 }
-                Err(error) => this.tell(&format!("{} を読めません: {error}", path.display()), cx),
+                Err(error) => this.tell(&tf!("Cannot read {}: {}", path.display(), error), cx),
             });
         })
         .detach();
@@ -1146,7 +1146,7 @@ impl Workspace {
                         .text_color(theme.muted_foreground)
                         .cursor_text()
                         .child(Icon::new(IconName::Search).small())
-                        .child(div().flex_1().child("コマンドを検索"))
+                        .child(div().flex_1().child(t("Search commands")))
                         .child(div().text_xs().child(PALETTE_KEYS))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_palette(window, cx);
@@ -1174,9 +1174,9 @@ const COMMAND_BAR_HEIGHT: Pixels = px(44.);
 
 /// ファイルマネージャで見せる操作の名前
 const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
-    "Finder で表示"
+    zz_core::text!("Reveal in Finder")
 } else {
-    "ファイルマネージャで表示"
+    zz_core::text!("Reveal in File Manager")
 };
 
 impl Workspace {
@@ -1185,14 +1185,14 @@ impl Workspace {
         let pinned = self.selected_pin() == Pin::Pinned;
         let no_path = self.active_path(cx).is_none();
         NativeMenu::new()
-            .menu_with_check("ピン留め", pinned, Box::new(TogglePin))
+            .menu_with_check(t("Pin"), pinned, Box::new(TogglePin))
             .separator()
-            .menu_with_disabled("タブを閉じる", pinned, Box::new(CloseTab))
-            .menu("ほかのタブを閉じる", Box::new(CloseOtherTabs))
-            .menu("右のタブを閉じる", Box::new(CloseTabsToRight))
+            .menu_with_disabled(t("Close Tab"), pinned, Box::new(CloseTab))
+            .menu(t("Close Other Tabs"), Box::new(CloseOtherTabs))
+            .menu(t("Close Tabs to the Right"), Box::new(CloseTabsToRight))
             .separator()
-            .menu_with_disabled("パスをコピー", no_path, Box::new(CopyPath))
-            .menu_with_disabled(REVEAL_LABEL, no_path, Box::new(RevealInFileManager))
+            .menu_with_disabled(t("Copy Path"), no_path, Box::new(CopyPath))
+            .menu_with_disabled(t(REVEAL_LABEL), no_path, Box::new(RevealInFileManager))
             .show(position, window, cx);
     }
 
@@ -1243,12 +1243,9 @@ impl Workspace {
         }
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!(
-                "保存していない変更のあるタブが {} 個あります。閉じますか？",
-                confirm.len()
-            ),
-            Some("保存していない変更やスクラッチパッドの中身は失われます。"),
-            &["閉じる", "キャンセル"],
+            &tf!("{} tabs have unsaved changes. Close them?", confirm.len()),
+            Some(t("Unsaved changes and scratchpad contents will be lost.")),
+            &[t("Close"), t("Cancel")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -1269,7 +1266,7 @@ impl Workspace {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             if let Some(view) = self.active().cloned() {
                 view.update(cx, |view, cx| {
-                    view.show_message(format!("パスをコピーしました: {text}"), false, cx);
+                    view.show_message(tf!("Copied path: {}", text), false, cx);
                 });
             }
         }
@@ -1607,7 +1604,7 @@ impl Workspace {
         });
         Self::palette_command(state, cx)
             .items(items)
-            .placeholder("コマンドを検索")
+            .placeholder(t("Search commands"))
             .into_any_element()
     }
 }
@@ -1661,7 +1658,7 @@ pub(super) fn palette_row(
 
 fn write(session: &Session) {
     if let Err(error) = session::save(session) {
-        eprintln!("セッションを保存できません: {error}");
+        log::warn!("cannot save the session: {error}");
     }
 }
 
@@ -1681,7 +1678,7 @@ fn restore(saved: Option<Session>) -> (Tabs, Vec<(DocumentId, Open)>) {
             (None, Location::File(path)) => match crate::file::load(path) {
                 Ok((_, loaded)) => loaded.text,
                 Err(error) => {
-                    eprintln!("{} を開き直せません: {error}", path.display());
+                    log::warn!("cannot reopen {}: {error}", path.display());
                     continue;
                 }
             },

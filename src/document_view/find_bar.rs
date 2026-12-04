@@ -20,6 +20,7 @@ use zz_core::app::find::{FindCommand, FindEvent, FindNotice, Panel};
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 
 use super::DocumentView;
+use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
 
 gpui_kit::actions!(
@@ -48,8 +49,8 @@ pub struct FindInputs {
 
 impl FindInputs {
     pub fn new(window: &mut Window, cx: &mut Context<DocumentView>) -> (Self, [Subscription; 2]) {
-        let pattern = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
-        let replacement = cx.new(|cx| InputState::new(window, cx).placeholder("置換"));
+        let pattern = cx.new(|cx| InputState::new(window, cx).placeholder(t("Find")));
+        let replacement = cx.new(|cx| InputState::new(window, cx).placeholder(t("Replace")));
         let subscriptions = [
             cx.subscribe_in(
                 &pattern,
@@ -200,9 +201,9 @@ impl DocumentView {
         let theme = cx.theme();
         let bar = &self.find;
         let count = match (bar.error(), bar.current()) {
-            (Some(_), _) => "不正な正規表現".to_string(),
+            (Some(_), _) => t("Invalid regular expression").to_string(),
             (None, Some(current)) => format!("{}/{}", current + 1, bar.matches().len()),
-            (None, None) => format!("{} 件", bar.matches().len()),
+            (None, None) => tf!("{} matches", bar.matches().len()),
         };
         let count_color = if bar.error().is_some() {
             theme.danger
@@ -230,7 +231,7 @@ impl DocumentView {
                 toggle(
                     "case",
                     "Aa",
-                    "大文字小文字を区別",
+                    t("Match case"),
                     bar.case_sensitivity() == CaseSensitivity::Sensitive,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -241,7 +242,7 @@ impl DocumentView {
                 toggle(
                     "regex",
                     ".*",
-                    "正規表現",
+                    t("Regular expression"),
                     bar.syntax() == PatternSyntax::Regex,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -308,7 +309,7 @@ impl DocumentView {
                 Button::new("replace")
                     .ghost()
                     .xsmall()
-                    .label("置換")
+                    .label(t("Replace"))
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_find(FindEvent::ReplaceCurrent, window, cx);
@@ -318,7 +319,7 @@ impl DocumentView {
                 Button::new("replace-all")
                     .ghost()
                     .xsmall()
-                    .label("すべて置換")
+                    .label(t("Replace All"))
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_find(FindEvent::ReplaceAll, window, cx);

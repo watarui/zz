@@ -1,5 +1,6 @@
 //! 設定ファイル（`config.toml`）を読む。中身の解釈は `zz-core` の `config::parse`。
 
+use crate::i18n::{t, tf};
 use zz_core::config::{AppConfig, parse};
 
 /// 読んだ設定と、利用者に知らせること（不正な値・壊れたファイル）
@@ -19,7 +20,7 @@ pub fn load() -> Loaded {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return defaults(Vec::new());
         }
-        Err(error) => return defaults(vec![format!("{} を読めません: {error}", path.display())]),
+        Err(error) => return defaults(vec![tf!("Cannot read {}: {}", path.display(), error)]),
     };
     match parse(&text) {
         Ok(outcome) => Loaded {
@@ -28,8 +29,8 @@ pub fn load() -> Loaded {
                 .warnings
                 .into_iter()
                 .map(|warning| {
-                    format!(
-                        "config.toml の {}: {}",
+                    tf!(
+                        "config.toml: {}: {}",
                         warning.key,
                         crate::i18n::render(&warning.message)
                     )
@@ -43,7 +44,7 @@ pub fn load() -> Loaded {
 /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
 pub fn ensure() -> Result<std::path::PathBuf, String> {
     let path = crate::paths::config_file()
-        .ok_or_else(|| "設定ファイルの場所が分かりません（HOME がありません）".to_string())?;
+        .ok_or_else(|| t("Cannot locate the settings file (HOME is not set)").to_string())?;
     if path.exists() {
         return Ok(path);
     }
@@ -53,7 +54,7 @@ pub fn ensure() -> Result<std::path::PathBuf, String> {
         }
         std::fs::write(&path, zz_core::config::TEMPLATE)
     };
-    write().map_err(|error| format!("{} を作れません: {error}", path.display()))?;
+    write().map_err(|error| tf!("Cannot create {}: {}", path.display(), error))?;
     Ok(path)
 }
 
@@ -62,10 +63,9 @@ pub fn ensure() -> Result<std::path::PathBuf, String> {
 pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), String> {
     let path = ensure()?;
     let text = std::fs::read_to_string(&path)
-        .map_err(|error| format!("{} を読めません: {error}", path.display()))?;
+        .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))?;
     let edited = zz_core::config::edit::set_string(&text, section, key, value);
-    std::fs::write(&path, edited)
-        .map_err(|error| format!("{} に書けません: {error}", path.display()))
+    std::fs::write(&path, edited).map_err(|error| tf!("Cannot write {}: {}", path.display(), error))
 }
 
 /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）

@@ -6,6 +6,7 @@
 //! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
+use crate::i18n::{t, tf};
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
@@ -97,63 +98,63 @@ impl Entry {
 /// 最近使ったファイルは並べない（ファイルの検索で探せる）
 pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let mut entries = vec![
-        action("新しいタブ", "workspace: new tab", NewTab).with_keywords(&["scratch"]),
-        action("ファイルを開く", "workspace: open file", OpenFile),
-        action("ファイルを検索", "file finder: toggle", ToggleFileFinder)
+        action(t("New Tab"), "workspace: new tab", NewTab).with_keywords(&["scratch"]),
+        action(t("Open File"), "workspace: open file", OpenFile),
+        action(t("Find File"), "file finder: toggle", ToggleFileFinder)
             .with_keywords(&["find file open recent"]),
-        action("テーマを選ぶ", "theme selector: toggle", SelectTheme)
+        action(t("Select Theme"), "theme selector: toggle", SelectTheme)
             .with_keywords(&["color scheme"]),
-        action("設定ファイルを開く", "zz: open settings", OpenSettings)
+        action(t("Open Settings File"), "zz: open settings", OpenSettings)
             .with_keywords(&["config preferences"]),
-        action("ログを開く", "zz: open log", OpenLog)
+        action(t("Open Log"), "zz: open log", OpenLog)
             .with_keywords(&["debug performance report telemetry"]),
-        action("保存", "workspace: save", Save).with_keywords(&["write"]),
-        action("名前を付けて保存", "workspace: save as", SaveAs),
-        action("タブを閉じる", "tab: close", CloseTab),
-        action("ほかのタブを閉じる", "tab: close others", CloseOtherTabs),
+        action(t("Save"), "workspace: save", Save).with_keywords(&["write"]),
+        action(t("Save As"), "workspace: save as", SaveAs),
+        action(t("Close Tab"), "tab: close", CloseTab),
+        action(t("Close Other Tabs"), "tab: close others", CloseOtherTabs),
         action(
-            "右のタブを閉じる",
+            t("Close Tabs to the Right"),
             "tab: close to the right",
             CloseTabsToRight,
         ),
-        action("次のタブ", "tab: next", NextTab),
-        action("前のタブ", "tab: previous", PreviousTab),
-        action("タブのピン留めを切り替え", "tab: toggle pin", TogglePin),
-        action("パスをコピー", "file: copy path", CopyPath),
+        action(t("Next Tab"), "tab: next", NextTab),
+        action(t("Previous Tab"), "tab: previous", PreviousTab),
+        action(t("Toggle Tab Pin"), "tab: toggle pin", TogglePin),
+        action(t("Copy Path"), "file: copy path", CopyPath),
         action(
-            "ファイルマネージャ（Finder）で表示",
+            t("Reveal in File Manager (Finder)"),
             "file: reveal in file manager",
             RevealInFileManager,
         )
         .with_keywords(&["finder"]),
-        action("検索", "search: find", ShowFind).with_keywords(&["search"]),
-        action("置換", "search: replace", ShowReplace),
+        action(t("Find"), "search: find", ShowFind).with_keywords(&["search"]),
+        action(t("Replace"), "search: replace", ShowReplace),
         action(
-            "次の同じ語を選ぶ",
+            t("Select Next Occurrence"),
             "editor: select next occurrence",
             SelectNextOccurrence,
         )
         .with_keywords(&["multi cursor"]),
-        action("AI に頼む", "ai: ask", ShowAi).with_keywords(&["claude"]),
-        action("Vim を切り替え", "vim: toggle", ToggleVim),
+        action(t("Ask AI"), "ai: ask", ShowAi).with_keywords(&["claude"]),
+        action(t("Toggle Vim"), "vim: toggle", ToggleVim),
         document(
-            "折り返しを切り替え",
+            t("Toggle Soft Wrap"),
             "editor: toggle soft wrap",
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
         ),
         document(
-            "行番号を切り替え",
+            t("Toggle Line Numbers"),
             "editor: toggle line numbers",
             DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Flip),
         ),
         document(
-            "不可視文字を切り替え",
+            t("Toggle Invisibles"),
             "editor: toggle invisibles",
             DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
         )
         .with_keywords(&["whitespace list"]),
         document(
-            "読み取り専用を切り替え",
+            t("Toggle Read-Only"),
             "editor: toggle read only",
             DocumentEvent::ToggleReadOnly,
         )
@@ -170,53 +171,58 @@ fn table_entries() -> Vec<Entry> {
     let keywords = &["csv tsv table grid"];
     let mut entries = vec![
         action(
-            "表 / 色分けしたテキストを切り替え（CSV / TSV）",
+            t("Toggle Table / Colored Text (CSV / TSV)"),
             "table: toggle",
             ToggleTable,
         )
         .with_keywords(&["csv tsv grid spreadsheet"]),
         action(
-            "表: 上に行を挿入",
+            t("Table: Insert Row Above"),
             "table: insert row above",
             InsertRowAbove,
         )
         .with_keywords(keywords),
         action(
-            "表: 下に行を挿入",
+            t("Table: Insert Row Below"),
             "table: insert row below",
             InsertRowBelow,
         )
         .with_keywords(keywords),
-        action("表: 行を削除", "table: delete rows", DeleteRows).with_keywords(keywords),
+        action(t("Table: Delete Rows"), "table: delete rows", DeleteRows).with_keywords(keywords),
         action(
-            "表: 左に列を挿入",
+            t("Table: Insert Column Left"),
             "table: insert column left",
             InsertColumnLeft,
         )
         .with_keywords(keywords),
         action(
-            "表: 右に列を挿入",
+            t("Table: Insert Column Right"),
             "table: insert column right",
             InsertColumnRight,
         )
         .with_keywords(keywords),
-        action("表: 列を削除", "table: delete columns", DeleteColumns).with_keywords(keywords),
-        action("表: 絞り込み", "table: filter rows", ShowFilter).with_keywords(keywords),
         action(
-            "表: このセルの値で絞り込み",
+            t("Table: Delete Columns"),
+            "table: delete columns",
+            DeleteColumns,
+        )
+        .with_keywords(keywords),
+        action(t("Table: Filter Rows"), "table: filter rows", ShowFilter).with_keywords(keywords),
+        action(
+            t("Table: Filter by Cell Value"),
             "table: filter by cell value",
             FilterByCell,
         )
         .with_keywords(keywords),
-        action("表: 絞り込みを解除", "table: clear filter", HideFilter).with_keywords(keywords),
+        action(t("Table: Clear Filter"), "table: clear filter", HideFilter).with_keywords(keywords),
     ];
     entries.extend(
         sort_items()
             .into_iter()
             .flatten()
-            .map(|(label, english, action)| {
+            .map(|(_, english, action)| {
                 entry(
-                    format!("表: この列で並べ替え（{label}）"),
+                    tf!("Table: Sort by This Column ({})", t(english)),
                     format!("table: sort {}", english.to_lowercase()),
                     Run::Action(action),
                 )
@@ -234,41 +240,41 @@ fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let mut entries = Vec::new();
     entries.extend([
         compare(
-            "比較: 保存されているファイル".into(),
+            t("Compare: Saved File").into(),
             "diff: compare with saved".into(),
             Compare::Saved,
         ),
         compare(
-            "比較: 最後のコミット（HEAD）".into(),
+            t("Compare: Last Commit (HEAD)").into(),
             "git: compare with HEAD".into(),
             Compare::Head,
         ),
         compare(
-            "比較: クリップボード".into(),
+            t("Compare: Clipboard").into(),
             "diff: compare with clipboard".into(),
             Compare::Clipboard,
         ),
         compare(
-            "比較: ファイルを選ぶ".into(),
+            t("Compare: Choose File").into(),
             "diff: compare with file".into(),
             Compare::File,
         ),
     ]);
     entries.extend(others.iter().map(|(id, title)| {
         compare(
-            format!("比較: タブ「{title}」"),
+            tf!("Compare: Tab \"{}\"", title),
             format!("diff: compare with tab \"{title}\""),
             Compare::Tab(*id),
         )
     }));
     entries.extend([
         action(
-            "差分: 上下 / 左右を切り替え",
+            t("Diff: Toggle Unified / Split"),
             "diff: toggle split / unified",
             ToggleDiffLayout,
         ),
         action(
-            "差分: 変更箇所だけ / 全行を切り替え",
+            t("Diff: Toggle Changes Only / All Lines"),
             "diff: toggle changes only / all lines",
             ToggleDiffScope,
         ),
@@ -282,7 +288,7 @@ fn file_entries() -> Vec<Entry> {
         .map(|encoding| {
             let name = encoding.display_name();
             document(
-                format!("保存する文字コード: {name}"),
+                tf!("Save with Encoding: {}", name),
                 format!("encoding: save as {name}"),
                 DocumentEvent::SetEncoding(encoding),
             )
@@ -292,7 +298,7 @@ fn file_entries() -> Vec<Entry> {
     entries.extend(TextEncoding::ALL.map(|encoding| {
         let name = encoding.display_name();
         entry(
-            format!("文字コードを指定して開き直す: {name}"),
+            tf!("Reopen with Encoding: {}", name),
             format!("encoding: reopen as {name}"),
             Run::File(FileAction::Reopen(encoding)),
         )
@@ -300,7 +306,7 @@ fn file_entries() -> Vec<Entry> {
     }));
     entries.push(
         entry(
-            "実行できるかを切り替え",
+            t("Toggle Executable"),
             "permissions: toggle executable",
             Run::File(FileAction::ToggleExecutable),
         )
@@ -308,7 +314,7 @@ fn file_entries() -> Vec<Entry> {
     );
     entries.extend(FileMode::PRESETS.map(|mode| {
         entry(
-            format!("アクセス権: {}  {}", mode.octal(), mode.symbolic()),
+            tf!("Permissions: {}  {}", mode.octal(), mode.symbolic()),
             format!("permissions: set {}", mode.octal()),
             Run::File(FileAction::SetMode(mode)),
         )
@@ -317,7 +323,7 @@ fn file_entries() -> Vec<Entry> {
     entries.extend(LineEnding::ALL.map(|line_ending| {
         let name = line_ending.display_name();
         document(
-            format!("保存する改行コード: {name}"),
+            tf!("Save with Line Ending: {}", name),
             format!("line ending: save as {name}"),
             DocumentEvent::SetLineEnding(line_ending),
         )
@@ -329,7 +335,7 @@ fn file_entries() -> Vec<Entry> {
         let name = choice.label();
         let shown = crate::languages::label(&choice);
         document(
-            format!("言語: {shown}"),
+            tf!("Language: {}", shown),
             format!("language: {name}"),
             DocumentEvent::Choose(choice),
         )

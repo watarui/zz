@@ -79,7 +79,7 @@ pub fn load() -> Option<Session> {
     let file: SessionFile = match serde_json::from_str(&text) {
         Ok(file) => file,
         Err(error) => {
-            eprintln!("{FILE_NAME} を読めません: {error}");
+            log::warn!("cannot read {FILE_NAME}: {error}");
             return None;
         }
     };
