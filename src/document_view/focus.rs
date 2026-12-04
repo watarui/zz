@@ -1,0 +1,300 @@
+//! フォーカスの置き場所と、マウス・メニューのアクションの橋渡し。
+//!
+//! 文字入力を受けるエディタコンポーネントにフォーカスがあると、macOS も Linux（Wayland）もキーを IME に渡す。
+//! Vim の Insert モード以外ではフォーカスを「置き場所」（[`FocusState::holder`]）に移し、日本語入力がオンのままでも
+//! `j` などが変換に取られずに届くようにする。その代わり、エディタコンポーネントにフォーカスがないと効かないもの
+//! （メニューからのコピー・ペースト・元に戻す、ドラッグでの選択）をここで橋渡しする。
+//!
+//! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
+
+use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::{
+    Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
+};
+use zz_core::app::document::Access;
+use zz_core::vim::ModeKind;
+
+use super::DocumentView;
+use super::command_line::ExUi;
+use super::grid::Clip;
+
+/// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
+pub(super) struct FocusState {
+    /// Insert モード以外のときのフォーカスの置き場所
+    pub(super) holder: FocusHandle,
+    /// このタブの上でマウスのボタンを押している（ドラッグで選んでいるかもしれない）
+    mouse_pressed: bool,
+    /// メニューのアクションをエディタに回している最中か（[`DocumentView::forward`]）
+    forwarding: bool,
+}
+
+impl FocusState {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            holder: cx.focus_handle(),
+            mouse_pressed: false,
+            forwarding: false,
+        }
+    }
+
+    pub(super) fn mouse_pressed(&self) -> bool {
+        self.mouse_pressed
+    }
+}
+
+/// 本文の場所に見せているもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Text,
+    /// 表（`editing`: 入力欄でセルを書いている）
+    Table {
+        editing: bool,
+    },
+}
+
+/// フォーカスを置く先
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusTarget {
+    /// エディタコンポーネント（直接打つ）
+    Editor,
+    /// Vim のコマンドラインの入力欄
+    CommandLine,
+    /// 表のセルの入力欄
+    CellEditor,
+    /// フォーカスの置き場所（キーは Vim か表が受ける）
+    Holder,
+    /// 動かさない（`:` をパレットに出している間は、パレットに任せる）
+    Leave,
+}
+
+/// フォーカスを置く先を決める。
+///
+/// - 表表示: コマンドラインを開いていればその入力欄、書いているセルがあればその入力欄、どちらでもなければ置き場所
+/// - テキスト: 直接打つ（`typing_directly`: Vim OFF か Insert モード）ならエディタ、コマンドラインを開いていれば
+///   その入力欄（パレットに出している間は動かさない）、それ以外は置き場所
+pub(super) fn focus_target(
+    surface: Surface,
+    typing_directly: bool,
+    mode: ModeKind,
+    ex_ui: ExUi,
+) -> FocusTarget {
+    let command = mode == ModeKind::Command;
+    match surface {
+        Surface::Table { .. } if command => FocusTarget::CommandLine,
+        Surface::Table { editing: true } => FocusTarget::CellEditor,
+        Surface::Text if typing_directly => FocusTarget::Editor,
+        Surface::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
+        Surface::Text if command => FocusTarget::CommandLine,
+        Surface::Table { editing: false } | Surface::Text => FocusTarget::Holder,
+    }
+}
+
+impl DocumentView {
+    /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
+    pub fn is_active(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        self.focus.holder.contains_focused(window, cx)
+            || self.focus.holder.is_focused(window)
+            || self.state.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// Vim を通さずにエディタコンポーネントへ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
+    pub(super) fn typing_directly(&self) -> bool {
+        !self.vim_enabled() || self.vim.mode() == ModeKind::Insert
+    }
+
+    /// Insert モードではエディタに、コマンドラインを開いていればその入力欄に、
+    /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
+    pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let surface = self
+            .grid
+            .as_ref()
+            .map_or(Surface::Text, |pane| Surface::Table {
+                editing: pane.is_editing(),
+            });
+        let target = focus_target(surface, self.typing_directly(), self.vim.mode(), self.ex_ui);
+        let handle = match (target, &self.grid) {
+            (FocusTarget::Leave, _) => return,
+            (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
+            (FocusTarget::CommandLine, _) => self.command_line.read(cx).focus_handle(cx),
+            (FocusTarget::CellEditor, Some(pane)) => pane.cell_editor_focus(cx),
+            (FocusTarget::CellEditor, None) | (FocusTarget::Holder, _) => self.focus.holder.clone(),
+        };
+        // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
+        // 離したとき（`mouse_released`）に置き直す
+        if self.focus.mouse_pressed && self.state.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        if !handle.is_focused(window) {
+            log::debug!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
+            window.focus(&handle, cx);
+        }
+    }
+
+    /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
+    /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.mouse_pressed = true;
+        // 表表示では、本文は表の下に隠れている
+        let on_text =
+            !self.shows_table() && self.state.read(cx).input_bounds().contains(&event.position);
+        if event.button == MouseButton::Left && event.click_count >= 4 && on_text {
+            let handle = self.state.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| {
+                handle.dispatch_action(&SelectAll, window, cx);
+            });
+        }
+    }
+
+    /// マウスのボタンを離した: ドラッグの間ためていた選択の変化を Vim に伝え、フォーカスを置き直す
+    fn mouse_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.mouse_pressed {
+            return;
+        }
+        self.focus.mouse_pressed = false;
+        self.grid_released();
+        log::debug!("mouse released");
+        self.check_selection(window, cx);
+        // バーのコピーのボタンなどを押したかもしれない
+        self.read_clipboard(window, cx);
+        // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
+        if self.state.read(cx).focus_handle(cx).is_focused(window) {
+            self.sync_focus(window, cx);
+        }
+        self.sync_cursor(cx);
+        cx.notify();
+    }
+
+    /// テキストを変えるアクションをエディタに回す（読み取り専用なら止める）
+    fn forward_edit(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.access() == Access::ReadOnly {
+            self.notify_edit_blocked();
+            cx.notify();
+            return;
+        }
+        self.forward(action, window, cx);
+    }
+
+    /// メニューから来たアクションをエディタに回す。
+    ///
+    /// エディタが処理せずに親へ流すと（選択のないコピーなど）ここに戻ってくるので、
+    /// 回している間は受け流す。今の画面を処理している最中に送ると同じ画面に戻って来られないので、後回しにする
+    fn forward(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.forwarding {
+            return;
+        }
+        self.focus.forwarding = true;
+        let action = action.boxed_clone();
+        let handle = self.state.read(cx).focus_handle(cx);
+        let this = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            handle.dispatch_action(&*action, window, cx);
+            let _ = this.update(cx, |this, _| this.focus.forwarding = false);
+        });
+    }
+
+    /// マウスのボタンを押している間を見張る（ドラッグで選んでいる間は、フォーカスと Vim への知らせを止める）
+    pub(super) fn with_mouse_tracking(element: Div, cx: &mut Context<Self>) -> Div {
+        element
+            .capture_any_mouse_down(cx.listener(Self::mouse_down))
+            .capture_any_mouse_up(cx.listener(|_, _: &MouseUpEvent, window, cx| {
+                // エディタコンポーネントが自分のドラッグを終えてから置き直す
+                let this = cx.entity().downgrade();
+                window.defer(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.mouse_released(window, cx));
+                });
+            }))
+            // ウインドウの外で離したときは、次に動かしたときに気づく
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button.is_none() {
+                    this.mouse_released(window, cx);
+                }
+            }))
+    }
+
+    /// 編集のアクション（メニューやショートカットから来る）を受ける。表表示なら表に、そうでなければエディタに回す
+    pub(super) fn with_edit_actions(element: Div, cx: &mut Context<Self>) -> Div {
+        element
+            // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
+            .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_edit(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_edit(action, w, cx)))
+            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
+            .capture_action(cx.listener(|_, _: &Copy, window, cx| {
+                Self::read_clipboard_later(window, cx);
+            }))
+            .capture_action(cx.listener(|_, _: &Cut, window, cx| {
+                Self::read_clipboard_later(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &Cut, w, cx| {
+                if !this.grid_clipboard(Clip::Cut, w, cx) {
+                    this.forward_edit(action, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &Paste, w, cx| {
+                if !this.grid_clipboard(Clip::Paste, w, cx) {
+                    this.forward_edit(action, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &Copy, w, cx| {
+                if !this.grid_clipboard(Clip::Copy, w, cx) {
+                    this.forward(action, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
+                if !this.grid_clipboard(Clip::SelectAll, w, cx) {
+                    this.forward(action, w, cx);
+                }
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BAR: ExUi = ExUi::Bar;
+    const PALETTE_OPEN: ExUi = ExUi::Palette { open: true };
+    const PALETTE_CLOSED: ExUi = ExUi::Palette { open: false };
+
+    #[test]
+    fn text_focus_follows_vim_mode() {
+        let target = |mode| focus_target(Surface::Text, mode == ModeKind::Insert, mode, BAR);
+        assert_eq!(target(ModeKind::Insert), FocusTarget::Editor);
+        assert_eq!(target(ModeKind::Normal), FocusTarget::Holder);
+        assert_eq!(target(ModeKind::Visual), FocusTarget::Holder);
+        assert_eq!(target(ModeKind::Command), FocusTarget::CommandLine);
+    }
+
+    #[test]
+    fn text_focus_stays_on_editor_without_vim() {
+        for mode in [ModeKind::Normal, ModeKind::Insert, ModeKind::Command] {
+            let target = focus_target(Surface::Text, true, mode, PALETTE_OPEN);
+            assert_eq!(target, FocusTarget::Editor);
+        }
+    }
+
+    #[test]
+    fn command_line_in_palette_keeps_focus_where_it_is() {
+        let target = |ex_ui| focus_target(Surface::Text, false, ModeKind::Command, ex_ui);
+        assert_eq!(target(PALETTE_OPEN), FocusTarget::Leave);
+        assert_eq!(target(PALETTE_CLOSED), FocusTarget::CommandLine);
+        assert_eq!(target(BAR), FocusTarget::CommandLine);
+    }
+
+    #[test]
+    fn table_focus_goes_to_cell_editor_only_while_editing() {
+        let target = |editing, mode| focus_target(Surface::Table { editing }, false, mode, BAR);
+        assert_eq!(target(false, ModeKind::Normal), FocusTarget::Holder);
+        assert_eq!(target(true, ModeKind::Normal), FocusTarget::CellEditor);
+        // Vim OFF でも、表はキーを自分で受ける（エディタには置かない）
+        let plain = focus_target(
+            Surface::Table { editing: false },
+            true,
+            ModeKind::Insert,
+            BAR,
+        );
+        assert_eq!(plain, FocusTarget::Holder);
+        // コマンドラインは、書いているセルより先
+        assert_eq!(target(true, ModeKind::Command), FocusTarget::CommandLine);
+    }
+}

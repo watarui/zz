@@ -14,6 +14,7 @@
 pub mod edit;
 pub mod filter;
 pub mod measure;
+pub mod resume;
 pub mod shown;
 
 use std::borrow::Cow;

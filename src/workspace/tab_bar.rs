@@ -1,0 +1,399 @@
+//! タイトルバー: 左にタブの並び、右端に常に見えるボタンの組。タブの右クリックメニューもここ。
+//!
+//! タブが多くて収まらないときは、タブの並びだけを横にスクロールする（右端のボタンは隠れない）。
+//! スクロールの状態は [`TabBarState`] が持ち、[`Workspace`] のほかの所からは触らない。
+//! タブの操作そのもの（選ぶ・閉じる・動かす）は `Workspace::send` と `request_close` に頼む。
+
+use std::path::PathBuf;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, TitleBar,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    native_menu::NativeMenu,
+    tab::{Tab, TabBar},
+    tooltip::Tooltip,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use zz_core::app::tab_queries;
+use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
+
+use super::actions::{
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, RevealInFileManager, TogglePin,
+};
+use super::{Open, Workspace};
+use crate::i18n::t;
+
+/// タイトルバーの高さ（タブの高さ 32px と下の線 1px）
+pub(super) const TITLE_BAR_HEIGHT: Pixels = px(33.);
+
+/// 左右の矢印で、タブの並びを送る幅
+const SCROLL_STEP: Pixels = px(240.);
+
+/// ファイルマネージャで見せる操作の名前
+const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+    zz_core::text!("Reveal in Finder")
+} else {
+    zz_core::text!("Reveal in File Manager")
+};
+
+/// タブの並びの横スクロール
+pub(super) struct TabBarState {
+    /// 右端の矢印とホイールで送る位置
+    scroll: ScrollHandle,
+    /// 最後に見える位置まで送ったタブ（選んでいるタブが変わったときだけ送るため）
+    revealed: Option<DocumentId>,
+}
+
+impl TabBarState {
+    pub(super) fn new() -> Self {
+        Self {
+            scroll: ScrollHandle::new(),
+            revealed: None,
+        }
+    }
+
+    /// 選んでいるタブが変わっていたら（新しいタブ・設定を開いたときなど）、見える位置まで送る
+    fn reveal(&mut self, selected: DocumentId, index: usize) {
+        if self.revealed != Some(selected) {
+            self.revealed = Some(selected);
+            self.scroll.scroll_to_item(index);
+        }
+    }
+
+    /// 横に送る（正なら左へ戻る）
+    fn scroll_by(&self, step: Pixels) {
+        let offset = self.scroll.offset();
+        let x = scrolled(offset.x, step, self.scroll.max_offset().x);
+        self.scroll.set_offset(Point::new(x, offset.y));
+    }
+
+    /// 左右の矢印が押せるか
+    fn arrows(&self) -> Arrows {
+        arrows(self.scroll.offset().x, self.scroll.max_offset().x)
+    }
+}
+
+/// 左右の矢印が押せるか（まだ送れる向き）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Arrows {
+    left: bool,
+    right: bool,
+}
+
+/// 送ったあとの位置。位置は 0（左端）から `-max`（右端）までの負の値で、その範囲に収める
+fn scrolled(offset: Pixels, step: Pixels, max: Pixels) -> Pixels {
+    (offset + step).min(px(0.)).max(-max)
+}
+
+/// 位置から、左右にまだ送れるかを決める（右端は 1px 未満の端数を送れる扱いにしない）
+fn arrows(offset: Pixels, max: Pixels) -> Arrows {
+    Arrows {
+        left: offset < px(0.),
+        right: -offset < max - px(1.),
+    }
+}
+
+impl Workspace {
+    /// タイトルバー（左にタブ、右端に常に見えるボタンの組）
+    pub(super) fn render_title_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.tabs.selected();
+        let selected_index = tab_queries::position(self.tabs.tabs(), selected).unwrap_or(0);
+        self.tab_bar.reveal(selected, selected_index);
+        TitleBar::new()
+            // タブの高さ（32px）と下の線（1px）に合わせる
+            .h(TITLE_BAR_HEIGHT)
+            // タイトルバーの下の線は消し、タブバーの下の線だけを残す。選んでいるタブはその線を
+            // 自分の地で覆うので、タブと本文がつながって見える（Zed と同じ）
+            .border_b_0()
+            .child(
+                h_flex()
+                    .id("tab-strip")
+                    // gpui-component のタイトルバーの中身は縮まないので、元の幅を 0 にして空いた分だけ広げる
+                    // （タブ全部の幅で押し広げて、右端のボタンを窓の外に出さないため）
+                    .w_0()
+                    .flex_grow(1.)
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    // ホイールで並びが動いたら、左右の矢印の押せる / 押せないを描き直す
+                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                    .child(self.render_tabs(selected_index, cx)),
+            )
+            .child(self.render_tab_tools(cx))
+    }
+
+    /// 右端のボタン: タブの並びを左右に送る・新しいタブ。
+    /// ファイルの検索とコマンドパレットはキー（とパレット・メニュー）から開く。
+    /// 右端に少し空きを残し、そこを掴んでウインドウを動かせるようにする
+    fn render_tab_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let arrows = self.tab_bar.arrows();
+        let scroll_button = |id: &'static str,
+                             icon: IconName,
+                             tooltip: &'static str,
+                             enabled: bool,
+                             step: Pixels| {
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip(tooltip)
+                .disabled(!enabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab_bar.scroll_by(step);
+                    cx.notify();
+                }))
+        };
+        h_flex()
+            .flex_none()
+            .h_full()
+            .gap_0p5()
+            .pl_1()
+            .pr(px(14.))
+            .border_l_1()
+            // タイトルバーの下の線を消したので、タブバーの下の線をここまで延ばす
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(scroll_button(
+                "tabs-left",
+                IconName::ChevronLeft,
+                t("Scroll Tabs Left"),
+                arrows.left,
+                SCROLL_STEP,
+            ))
+            .child(scroll_button(
+                "tabs-right",
+                IconName::ChevronRight,
+                t("Scroll Tabs Right"),
+                arrows.right,
+                -SCROLL_STEP,
+            ))
+            .child(
+                Button::new("new-tab")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .tooltip(t("New Tab"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open(Open::Scratch, window, cx);
+                    })),
+            )
+    }
+
+    fn render_tabs(&self, selected_index: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let pin_color = theme.blue;
+        let unsaved_color = theme.muted_foreground;
+        let drop_target = theme.drop_target;
+        let tabs = self
+            .tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                let pane = self.pane(tab.id)?;
+                let id = tab.id;
+                let label = pane.title(cx);
+                let unsaved = pane.has_unsaved_changes(cx);
+                // ドラッグして別のタブの上に落とすと、その位置へ動かす
+                let dragged = DraggedTab {
+                    id,
+                    label: label.clone(),
+                };
+                // タブの文字は本文より小さくして、上下に余裕を持たせる
+                // 保存していない変更は、名前の右の小さな丸で示す
+                let item = Tab::new()
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .px_1()
+                            .text_size(px(12.5))
+                            .child(label)
+                            .when(unsaved, |this| {
+                                this.child(div().size(px(6.)).rounded_full().bg(unsaved_color))
+                            }),
+                    )
+                    // 右クリックでそのタブを選び、タブの操作のメニューを出す
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.send(TabsEvent::Select(id), window, cx);
+                            this.show_tab_menu(event.position, window, cx);
+                        }),
+                    )
+                    // ホイール（中ボタン）のクリックで閉じる（ピン留めしたタブは閉じない）
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.request_close(id, window, cx);
+                        }),
+                    )
+                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                    .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                        this.send(
+                            TabsEvent::Move {
+                                id: dragged.id,
+                                to: index,
+                            },
+                            window,
+                            cx,
+                        );
+                    }));
+                let item = with_path_tooltip(item, pane.path(cx));
+                // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
+                let item = match tab.pin {
+                    Pin::Pinned => item.prefix(
+                        div()
+                            .pl_3()
+                            .child(Icon::new(IconName::Pin).xsmall().text_color(pin_color)),
+                    ),
+                    Pin::Unpinned => item.suffix(
+                        Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.request_close(id, window, cx);
+                            })),
+                    ),
+                };
+                Some(item)
+            });
+        // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
+        // 上に隙間を残さない（ウインドウを掴むのは右端の空き）
+        TabBar::new("tabs")
+            // 並びの枠の幅に収め、はみ出したタブはタブバーの中で横にスクロールさせる
+            // （収めないと、タブバーがタブ全部の幅になって外側で切れるだけになり、端のタブまで送れない）
+            .w_full()
+            .min_w_0()
+            // タイトルバーの高さいっぱいに広げ、タブを下端にそろえる。
+            // タブバーのほうが低いと、タブバーの下の線とタイトルバーの下端で線が 2 本に見える
+            .h_full()
+            .items_end()
+            .children(tabs)
+            .selected_index(selected_index)
+            .track_scroll(&self.tab_bar.scroll)
+            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                this.send(TabsEvent::SelectIndex(*index), window, cx);
+            }))
+    }
+
+    /// タブを右クリックしたときのメニュー（選んでいるタブが対象）
+    fn show_tab_menu(&self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let pinned = tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned;
+        let no_path = self.active_path(cx).is_none();
+        NativeMenu::new()
+            .menu_with_check(t("Pin"), pinned, Box::new(TogglePin))
+            .separator()
+            .menu_with_disabled(t("Close Tab"), pinned, Box::new(CloseTab))
+            .menu(t("Close Other Tabs"), Box::new(CloseOtherTabs))
+            .menu(t("Close Tabs to the Right"), Box::new(CloseTabsToRight))
+            .separator()
+            .menu_with_disabled(t("Copy Path"), no_path, Box::new(CopyPath))
+            .menu_with_disabled(t(REVEAL_LABEL), no_path, Box::new(RevealInFileManager))
+            .show(position, window, cx);
+    }
+}
+
+/// マウスを載せると、ファイルのフルパス（ホームフォルダの下は `~/…`）を出す。ファイルでないタブには出さない
+fn with_path_tooltip(tab: Tab, path: Option<PathBuf>) -> Tab {
+    let Some(path) = path else {
+        return tab;
+    };
+    let full_path = SharedString::from(crate::paths::abbreviate_home(&path));
+    tab.tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
+}
+
+/// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）
+#[derive(Clone)]
+struct DraggedTab {
+    id: DocumentId,
+    label: String,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_3()
+            .py_1()
+            .text_sm()
+            .bg(theme.tab_active)
+            .border_1()
+            .border_color(theme.border)
+            .rounded_md()
+            .shadow_md()
+            .child(self.label.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrolling_stays_between_both_ends() {
+        // 左端からは左へ戻れない
+        assert_eq!(scrolled(px(0.), px(240.), px(500.)), px(0.));
+        assert_eq!(scrolled(px(0.), px(-240.), px(500.)), px(-240.));
+        // 右端（-max）で止まる
+        assert_eq!(scrolled(px(-400.), px(-240.), px(500.)), px(-500.));
+        assert_eq!(scrolled(px(-100.), px(240.), px(500.)), px(0.));
+    }
+
+    #[test]
+    fn tabs_that_fit_do_not_scroll() {
+        assert_eq!(scrolled(px(0.), px(-240.), px(0.)), px(0.));
+        assert_eq!(
+            arrows(px(0.), px(0.)),
+            Arrows {
+                left: false,
+                right: false
+            }
+        );
+    }
+
+    #[test]
+    fn arrows_follow_the_position() {
+        let at = |offset: f32| arrows(px(offset), px(500.));
+        assert_eq!(
+            at(0.),
+            Arrows {
+                left: false,
+                right: true
+            }
+        );
+        assert_eq!(
+            at(-240.),
+            Arrows {
+                left: true,
+                right: true
+            }
+        );
+        assert_eq!(
+            at(-500.),
+            Arrows {
+                left: true,
+                right: false
+            }
+        );
+        // 端数が残っているだけなら、右へは送れない扱い
+        assert_eq!(
+            at(-499.5),
+            Arrows {
+                left: true,
+                right: false
+            }
+        );
+    }
+}

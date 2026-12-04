@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
-    command::CommandItem,
+    command::{CommandItem, CommandState},
     h_flex,
     input::{Editor, EditorState},
 };
@@ -26,7 +26,8 @@ use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::tabs::TabsEvent;
 use zz_core::config::NonBlank;
 
-use super::{CommandState, PaletteKind, Workspace};
+use super::Workspace;
+use super::palette_host::PaletteKind;
 
 /// プレビューのために読む先頭の大きさ
 const PREVIEW_BYTES: u64 = 64 * 1024;
@@ -120,16 +121,8 @@ impl Workspace {
     /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
     fn finder_candidates(&self, cx: &Context<Self>) -> Vec<Candidate> {
         let tabs: Vec<(_, Option<PathBuf>, String)> = self
-            .tabs
-            .tabs()
-            .iter()
-            .filter_map(|tab| {
-                let pane = self.views.get(&tab.id)?;
-                let path = pane
-                    .document()
-                    .and_then(|view| view.read(cx).path().map(Path::to_path_buf));
-                Some((tab.id, path, pane.title(cx)))
-            })
+            .panes_in_order()
+            .map(|(tab, pane)| (tab.id, pane.path(cx), pane.title(cx)))
             .collect();
         let open: Vec<OpenTab<'_>> = tabs
             .iter()
@@ -140,8 +133,7 @@ impl Workspace {
             })
             .collect();
         let directory = self
-            .active()
-            .and_then(|view| view.read(cx).path()?.parent().map(Path::to_path_buf))
+            .active_folder(cx)
             .map_or_else(Vec::new, |dir| directory_files(&dir));
         finder::candidates(&open, self.recent.paths(), &directory)
     }
@@ -160,7 +152,7 @@ impl Workspace {
             .map_or_else(|| PLAIN.to_string(), preview_language);
         let preview = match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) => {
-                let view = self.views.get(id)?.document()?;
+                let view = self.pane(*id)?.document()?;
                 finder::preview_text(&view.read(cx).text(cx))
             }
             (_, Some(path)) => read_preview(path)?,
@@ -252,16 +244,12 @@ impl Workspace {
             self.config.theme.preset = preset;
         }
         self.push_config(window, cx);
-        let result = crate::config_file::set_string("theme", "preset", name);
-        if let Some(view) = self.active().cloned() {
-            let (text, error) = match result {
-                Ok(()) => (tf!("Theme set to {}", name), false),
-                Err(error) => (
-                    tf!("Cannot write the theme to the settings file: {}", error),
-                    true,
-                ),
-            };
-            view.update(cx, |view, cx| view.show_message(text, error, cx));
+        match crate::config_file::set_string("theme", "preset", name) {
+            Ok(()) => self.inform(tf!("Theme set to {}", name), cx),
+            Err(error) => self.tell(
+                tf!("Cannot write the theme to the settings file: {}", error),
+                cx,
+            ),
         }
     }
 
@@ -335,13 +323,13 @@ impl Workspace {
     }
 }
 
-/// 一覧の下のプレビュー
 /// プレビューの高さ。ステータスバーの少し上で止まるよう、ウインドウの高さに合わせて縮める
 pub(super) fn preview_height(window_height: Pixels, top: Pixels) -> Pixels {
     let room = window_height - top - px(LIST_HEIGHT + SEARCH_HEIGHT + BOTTOM_SPACE);
     room.min(px(PREVIEW_HEIGHT)).max(px(PREVIEW_MIN_HEIGHT))
 }
 
+/// 一覧の下のプレビュー
 pub(super) fn render_preview(files: &Files, height: Pixels, cx: &Context<Workspace>) -> AnyElement {
     let theme = cx.theme();
     div()

@@ -70,7 +70,7 @@ impl DocumentView {
                 None => self.notify_message(t("No other occurrences"), false),
             }
         }
-        self.expected_selection = self.state.read(cx).selected_range();
+        self.expect_current_selection(cx);
         cx.notify();
     }
 }

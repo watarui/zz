@@ -7,7 +7,6 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::base::input::RopeExt as _;
-use gpui_kit::component::input::TabSize;
 use gpui_kit::{Context, Window};
 use zz_core::vim::{Event, InsertSource, Key, KeyInput};
 
@@ -46,10 +45,7 @@ impl DocumentView {
 
     /// `:set ts=4` `:retab 4`
     pub(super) fn set_tab_width(&self, width: usize, cx: &mut Context<Self>) {
-        let tab = TabSize {
-            tab_size: width,
-            hard_tabs: false,
-        };
+        let tab = super::editor::tab_size(width);
         self.state
             .update(cx, |state, cx| state.set_tab_size(tab, cx));
     }

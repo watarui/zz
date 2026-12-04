@@ -1,0 +1,65 @@
+//! ウインドウが受ける Action（キー・メニュー・パレットから送られる）。
+//!
+//! 定義だけを置く。受け口は [`super::Workspace`] の `Render`（と、機能ごとのモジュールの `*_actions`）。
+
+use std::path::PathBuf;
+
+gpui_kit::actions!(
+    zz,
+    [
+        NewTab,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        TogglePin,
+        Save,
+        SaveAs,
+        OpenFile,
+        /// コマンドパレットを開く / 閉じる
+        TogglePalette,
+        /// ファイルの検索（開いているタブ・最近使ったファイル・同じフォルダ）を開く / 閉じる
+        ToggleFileFinder,
+        /// テーマの選択を開く / 閉じる
+        SelectTheme,
+        /// 終了する（開いているものはセッションに書き出してから）
+        Quit,
+        /// 設定ファイルをタブで開く（なければひな形を作る）
+        OpenSettings,
+        /// ログファイルをタブで開く（開く前に、処理時間の集計を書き足す）
+        OpenLog,
+        /// 保存されているファイルと比べる
+        CompareWithSaved,
+        /// 最後のコミット（git の HEAD）と比べる
+        CompareWithHead,
+        /// クリップボードと比べる
+        CompareWithClipboard,
+        /// 選んだファイルと比べる
+        CompareWithFile,
+        /// Vim の操作を ON / OFF にする（すべてのタブ。設定ファイルは書き換えない）
+        ToggleVim,
+        /// 選んでいるタブ以外（ピン留めしたものを除く）を閉じる
+        CloseOtherTabs,
+        /// 選んでいるタブより右（ピン留めしたものを除く）を閉じる
+        CloseTabsToRight,
+        /// 選んでいるタブのファイルのパスをクリップボードに入れる
+        CopyPath,
+        /// 選んでいるタブのファイルを Finder（ファイルマネージャ）で見せる
+        RevealInFileManager,
+        SelectTab1,
+        SelectTab2,
+        SelectTab3,
+        SelectTab4,
+        SelectTab5,
+        SelectTab6,
+        SelectTab7,
+        SelectTab8,
+        SelectLastTab,
+    ]
+);
+
+/// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = zz, no_json)]
+pub struct OpenRecent {
+    pub path: PathBuf,
+}

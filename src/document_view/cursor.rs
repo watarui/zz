@@ -16,14 +16,16 @@ use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Context, Focusable as _, Hsla, IntoElement as _, Pixels,
-    ShapedLine, SharedString, Styled as _, TextAlign, TextRun, Window, canvas, fill, font, point,
-    px, size,
+    ShapedLine, SharedString, Styled as _, Task, TextAlign, TextRun, Window, canvas, fill, font,
+    point, px, size,
 };
 use zz_core::config::CursorBlinking;
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
 use zz_core::vim::ModeKind;
 
-use super::{DocumentView, editor_background, next_char};
+use super::DocumentView;
+use super::editor::editor_background;
+use super::offsets::{last_char_on_line, next_char};
 
 /// 自分で描く縦線のカーソルの幅
 const LINE_WIDTH: Pixels = px(2.);
@@ -37,6 +39,31 @@ pub(super) enum Look {
     Line,
 }
 
+/// カーソルの点滅の状態
+pub(super) struct Blink {
+    /// カーソルを最後に描いたモードと位置（変わったら点滅をやめて見せる）
+    drawn: Option<(ModeKind, usize)>,
+    /// カーソルの位置かモードが最後に変わった時（点滅はここから数える）
+    since: Instant,
+    /// カーソルを次に描き直すタイマー（点滅の切り替わる時刻と、捨てると止まる処理）
+    timer: Option<(Instant, Task<()>)>,
+}
+
+impl Blink {
+    pub(super) fn new() -> Self {
+        Self {
+            drawn: None,
+            since: Instant::now(),
+            timer: None,
+        }
+    }
+
+    /// 最後に描いたものを忘れる（次に合わせるとき、点滅を始めから数え直す）
+    pub(super) fn forget(&mut self) {
+        self.drawn = None;
+    }
+}
+
 impl DocumentView {
     /// カーソルの位置かモードが変わった: 点滅をやめて、しばらく見せたままにする
     pub(super) fn sync_cursor(&mut self, cx: &mut Context<Self>) {
@@ -46,11 +73,11 @@ impl DocumentView {
             ModeKind::Insert
         };
         let drawn = (mode, self.shown_cursor(cx));
-        if self.cursor_drawn == Some(drawn) {
+        if self.cursor.drawn == Some(drawn) {
             return;
         }
-        self.cursor_drawn = Some(drawn);
-        self.cursor_since = Instant::now();
+        self.cursor.drawn = Some(drawn);
+        self.cursor.since = Instant::now();
         cx.notify();
     }
 
@@ -63,7 +90,7 @@ impl DocumentView {
         let mode = self.vim.mode();
         if self.vim_enabled() && (mode == ModeKind::Normal || mode.is_visual()) {
             // ほかの入力欄（検索バーなど）にフォーカスがある間も、位置がわかるように点滅させずに見せる
-            let focused = editor_focused || self.focus.is_focused(window);
+            let focused = editor_focused || self.focus.holder.is_focused(window);
             return Some((Look::Block, focused && window.is_window_active()));
         }
         let custom = matches!(
@@ -81,11 +108,11 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let Some((look, animate)) = self.cursor_look(window, cx) else {
-            self.cursor_timer = None;
+            self.cursor.timer = None;
             return None;
         };
         let (frame, redraw) = if animate {
-            let since = u64::try_from(self.cursor_since.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let since = u64::try_from(self.cursor.since.elapsed().as_millis()).unwrap_or(u64::MAX);
             cursor::frame(self.config.cursor.blinking, since)
         } else {
             (CursorFrame::VISIBLE, Redraw::Never)
@@ -160,18 +187,44 @@ impl DocumentView {
         )
     }
 
+    /// ブロックカーソルを描く位置。
+    ///
+    /// Normal モードで行末より右を押すと、エディタコンポーネントはカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
+    /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く。
+    ///
+    /// Visual モードでは、選択の動く側の端の文字に描く（エディタコンポーネントの選択の端は、その文字の後ろにある）
+    pub(super) fn shown_cursor(&self, cx: &App) -> usize {
+        if self.vim_enabled()
+            && let Some(head) = self.vim.visual_head()
+        {
+            return head;
+        }
+        let state = self.state.read(cx);
+        let offset = state.cursor();
+        let clicking = self.focus.mouse_pressed()
+            && self.vim_enabled()
+            && self.vim.mode() == ModeKind::Normal
+            && state.selected_range().is_empty();
+        if clicking {
+            last_char_on_line(state.text(), offset)
+        } else {
+            offset
+        }
+    }
+
     /// 次に描き直す時を仕掛ける
     fn schedule_cursor_redraw(&mut self, redraw: Redraw, window: &Window, cx: &mut Context<Self>) {
         match redraw {
             Redraw::EveryFrame => {
-                self.cursor_timer = None;
+                self.cursor.timer = None;
                 window.request_animation_frame();
             }
             Redraw::After(ms) => {
                 let due = Instant::now() + Duration::from_millis(ms);
                 // 同じころに仕掛けたものが残っていれば、それを待つ
                 if self
-                    .cursor_timer
+                    .cursor
+                    .timer
                     .as_ref()
                     .is_some_and(|(at, _)| *at <= due + Duration::from_millis(5))
                 {
@@ -181,13 +234,13 @@ impl DocumentView {
                 let task = cx.spawn(async move |this, cx| {
                     timer.await;
                     let _ = this.update(cx, |this, cx| {
-                        this.cursor_timer = None;
+                        this.cursor.timer = None;
                         cx.notify();
                     });
                 });
-                self.cursor_timer = Some((due, task));
+                self.cursor.timer = Some((due, task));
             }
-            Redraw::Never => self.cursor_timer = None,
+            Redraw::Never => self.cursor.timer = None,
         }
     }
 }

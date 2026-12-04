@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use zz_core::app::ai::{AiCommand, AiEvent, Stage};
 use zz_core::app::diff::{Diff, Side};
-use zz_core::app::document::{DocumentNotice, Verdict};
+use zz_core::app::document::Verdict;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
@@ -48,7 +48,7 @@ const REVIEW_HEIGHT: f32 = 320.;
 /// 答えを見せる高さの上限
 const ANSWER_HEIGHT: f32 = 240.;
 
-pub fn create(
+pub(super) fn create(
     window: &mut Window,
     cx: &mut Context<DocumentView>,
 ) -> (Entity<TextareaState>, Subscription) {
@@ -162,7 +162,7 @@ impl DocumentView {
                         self.select(offset..offset, cx);
                     }
                     if self.vim.mode() == ModeKind::Insert {
-                        self.expected_selection = self.state.read(cx).selected_range();
+                        self.expect_current_selection(cx);
                     } else {
                         self.send(Event::Activated, window, cx);
                     }
@@ -228,10 +228,7 @@ impl DocumentView {
 
     fn apply_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.judge_edit() == Verdict::Block {
-            self.notify_message(
-                crate::i18n::render(&DocumentNotice::EditBlocked.message()),
-                true,
-            );
+            self.notify_edit_blocked();
             cx.notify();
             return;
         }

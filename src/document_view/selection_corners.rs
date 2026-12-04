@@ -18,8 +18,9 @@ use gpui_kit::{
 use zz_core::layout::selection::{self, Edge, Paint, Span, Toward};
 use zz_core::vim::ModeKind;
 
+use super::DocumentView;
 use super::cursor::shape;
-use super::{DocumentView, editor_background};
+use super::editor::editor_background;
 
 /// 角の半径（行の高さに対する割合）。Zed と同じくらい
 const RADIUS_RATIO: f32 = 0.15;

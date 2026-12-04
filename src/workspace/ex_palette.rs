@@ -8,11 +8,12 @@
 //! 開いている間、Vim はコマンドラインの状態のまま待つ（`'<,'>` の範囲を保つため）。
 //! 決めたら Vim に渡して実行し、閉じたら Vim のコマンドラインも閉じる。
 
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::{ActiveTheme as _, command::CommandState};
 use gpui_kit::{AnyElement, Context, Entity, IntoElement as _, Window};
 use zz_core::vim::ex_catalog::{self, ExEntry};
 
-use super::{CommandState, Palette, PaletteKind, Workspace};
+use super::Workspace;
+use super::palette_host::{Palette, PaletteKind, entry_action, palette_row};
 use crate::document_view::DocumentView;
 use crate::palette;
 
@@ -93,9 +94,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette.is_some() {
-            self.close_palette(window, cx);
-        }
+        self.dismiss_palette(window, cx);
         let entries = palette::entries(&self.other_documents(cx));
         self.open_palette(
             |_| false,
@@ -186,19 +185,17 @@ impl Workspace {
         let rows = items(&text, &ex.entries)
             .into_iter()
             .map(|item| match item {
-                Item::Run(text) => {
-                    super::palette_row(format!(":{text}"), String::new(), None, muted)
-                }
-                Item::Catalog(entry) => super::palette_row(
+                Item::Run(text) => palette_row(format!(":{text}"), String::new(), None, muted),
+                Item::Catalog(entry) => palette_row(
                     format!(":{}", entry.command),
                     crate::i18n::t(entry.description).to_string(),
                     None,
                     muted,
                 ),
-                Item::Entry(entry) => super::palette_row(
+                Item::Entry(entry) => palette_row(
                     entry.english.clone(),
                     entry.label.clone(),
-                    super::entry_action(entry),
+                    entry_action(entry),
                     muted,
                 ),
             });

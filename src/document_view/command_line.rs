@@ -34,7 +34,16 @@ gpui_kit::actions!(
 /// コマンドラインのキーの文脈
 pub const CONTEXT: &str = "VimCommandLine";
 
-pub fn create(
+/// Vim の `:` の入力をどこに出すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExUi {
+    /// この画面に浮かせたバー（差分ビューアの中など、パレットのない所）
+    Bar,
+    /// タブの並びのパレット（`open` は出している間）
+    Palette { open: bool },
+}
+
+pub(super) fn create(
     window: &mut Window,
     cx: &mut Context<DocumentView>,
 ) -> (Entity<InputState>, Subscription) {
@@ -89,12 +98,12 @@ impl DocumentView {
 
     /// タブの並びのパレットで `:` を受ける（差分ビューアの中では使わず、浮かせたバーに出す）
     pub fn use_ex_palette(&mut self) {
-        self.ex_ui = super::ExUi::Palette { open: false };
+        self.ex_ui = ExUi::Palette { open: false };
     }
 
     /// パレットで決めた Ex コマンドを実行する
     pub fn submit_ex_palette(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.ex_ui = super::ExUi::Palette { open: false };
+        self.ex_ui = ExUi::Palette { open: false };
         if self.vim.command_line().is_some() {
             self.send(Event::CommandLineSubmitted(text), window, cx);
             self.grid_follow_editor_later(window, cx);
@@ -105,7 +114,7 @@ impl DocumentView {
 
     /// パレットを実行せずに閉じた: Vim のコマンドラインも閉じる
     pub fn cancel_ex_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ex_ui = super::ExUi::Palette { open: false };
+        self.ex_ui = ExUi::Palette { open: false };
         if self.vim.command_line().is_some() {
             self.send(Event::CommandLineCancelled, window, cx);
         }
@@ -116,7 +125,7 @@ impl DocumentView {
     /// `:` の入力欄を、コマンドパレットと同じ位置・見た目のバーに浮かせて出す（パレットのない所）
     pub(super) fn render_ex_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (prompt, _) = self.vim.command_line()?;
-        if prompt != Prompt::Ex || self.ex_ui != super::ExUi::Bar {
+        if prompt != Prompt::Ex || self.ex_ui != ExUi::Bar {
             return None;
         }
         let theme = cx.theme();

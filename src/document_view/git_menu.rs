@@ -10,7 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu},
 };
-use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div};
+use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Task, div};
 use zz_core::git::{GitInfo, Head};
 
 use super::DocumentView;
@@ -20,19 +20,28 @@ use crate::workspace::CompareWithHead;
 /// メニューに出すコミットの見出しの長さの上限（文字）
 const SUBJECT_MAX: usize = 60;
 
+/// git の情報と、それを読んでいる途中の処理
+#[derive(Default)]
+pub(super) struct GitStatus {
+    /// git で管理されているファイルなら、その情報（ステータスバーに出す）
+    info: Option<GitInfo>,
+    /// 読んでいる途中（捨てると止まる）
+    reading: Option<Task<()>>,
+}
+
 impl DocumentView {
     /// git の情報を裏で読み直す。読み終えたら描き直す
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.git = None;
-            self.git_reading = None;
+            self.git.info = None;
+            self.git.reading = None;
             return;
         };
-        self.git_reading = Some(cx.spawn(async move |this, cx| {
+        self.git.reading = Some(cx.spawn(async move |this, cx| {
             let info = crate::git::read(&path).await;
             let _ = this.update(cx, |this, cx| {
-                if this.git != info {
-                    this.git = info;
+                if this.git.info != info {
+                    this.git.info = info;
                     cx.notify();
                 }
             });
@@ -43,7 +52,7 @@ impl DocumentView {
         if self.is_listing() {
             return None;
         }
-        let info = self.git.clone()?;
+        let info = self.git.info.clone()?;
         let theme = cx.theme();
         // 無視されている・追加前のファイルは、管理の外なので薄く出す
         let color = if info.file.in_head() {
@@ -51,7 +60,7 @@ impl DocumentView {
         } else {
             theme.muted_foreground
         };
-        let focus = self.focus.clone();
+        let focus = self.focus.holder.clone();
         let button = Button::new("git")
             .ghost()
             .xsmall()

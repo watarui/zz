@@ -1,0 +1,188 @@
+//! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分ビューアを新しいタブで開く。
+//!
+//! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
+//! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`host`）」「知らせる（`tell`）」だけを頼む。
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
+use zz_core::app::diff::{self, Diff};
+use zz_core::app::tabs::{DocumentId, TabsEvent};
+
+use super::Workspace;
+use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
+use crate::diff_view::{DiffEvent, DiffView};
+use crate::document_view::DocumentView;
+use crate::i18n::{t, tf};
+use crate::palette::Compare;
+use crate::pane::Pane;
+
+impl Workspace {
+    /// 比べる操作の受け口
+    pub(super) fn compare_actions(root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(|this, _: &CompareWithSaved, window, cx| {
+            this.compare(Compare::Saved, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CompareWithHead, window, cx| {
+            this.compare(Compare::Head, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CompareWithClipboard, window, cx| {
+            this.compare(Compare::Clipboard, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CompareWithFile, window, cx| {
+            this.compare(Compare::File, window, cx);
+        }))
+    }
+
+    /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く
+    pub(super) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active().cloned() else {
+            return;
+        };
+        let new = side_of(&view, cx);
+        let old = match with {
+            Compare::Saved => saved_path(&view, cx)
+                .and_then(|path| read_side(&path, tf!("{} (saved)", file_name(&path)))),
+            // git から読むのを待ってから開く
+            Compare::Head => {
+                match saved_path(&view, cx) {
+                    Ok(path) => Self::compare_with_head(path, new, window, cx),
+                    Err(message) => self.tell(message, cx),
+                }
+                return;
+            }
+            Compare::Clipboard => cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .map(|text| diff::Side {
+                    title: t("Clipboard").to_string(),
+                    text: text.replace("\r\n", "\n").replace('\r', "\n"),
+                })
+                .ok_or_else(|| t("No text on the clipboard").to_string()),
+            Compare::Tab(id) => {
+                let Some(other) = self.pane(id).and_then(Pane::document) else {
+                    return;
+                };
+                Ok(side_of(other, cx))
+            }
+            // ファイルを選んでもらってから開く
+            Compare::File => {
+                Self::compare_with_chosen_file(new, window, cx);
+                return;
+            }
+        };
+        self.open_diff_or_tell(old, new, window, cx);
+    }
+
+    /// 最後のコミットに入っている中身を git から読んでから差分ビューアを開く
+    fn compare_with_head(
+        path: PathBuf,
+        new: diff::Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let old = crate::git::head_contents(&path)
+                .await
+                .and_then(|bytes| {
+                    zz_core::encoding::decode(&bytes).map_err(|_| t("Unknown encoding").to_string())
+                })
+                .map(|document| diff::Side {
+                    title: format!("{}（HEAD）", file_name(&path)),
+                    text: document.text,
+                })
+                .map_err(|error| tf!("Cannot compare with HEAD: {}", error));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_diff_or_tell(old, new, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 比べるファイルを尋ねてから差分ビューアを開く
+    fn compare_with_chosen_file(new: diff::Side, window: &mut Window, cx: &mut Context<Self>) {
+        Self::ask_for_files(false, window, cx, move |this, paths, window, cx| {
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let old = read_side(&path, file_name(&path));
+            this.open_diff_or_tell(old, new, window, cx);
+        });
+    }
+
+    /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる
+    fn open_diff_or_tell(
+        &mut self,
+        old: Result<diff::Side, String>,
+        new: diff::Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match old {
+            Ok(old) => self.open_diff(Diff::new(old, new), window, cx),
+            Err(message) => self.tell(message, cx),
+        }
+    }
+
+    /// 差分ビューアを新しいタブで開く
+    fn open_diff(&mut self, diff: Diff, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.next_id();
+        let config = self.config.clone();
+        let view = cx.new(|cx| DiffView::new(diff, config, window, cx));
+        let subscriptions = vec![
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &view,
+                window,
+                move |this, _, event: &DiffEvent, window, cx| match event {
+                    DiffEvent::CloseRequested => this.request_close(id, window, cx),
+                },
+            ),
+        ];
+        self.host(id, Pane::Diff(view), subscriptions);
+        self.send(TabsEvent::Open(id), window, cx);
+    }
+
+    /// 比べる相手にできるほかの文書のタブ（ID と名前）
+    pub(super) fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
+        let selected = self.tabs.selected();
+        self.documents()
+            .filter(|(tab, _)| tab.id != selected)
+            .map(|(tab, view)| (tab.id, view.read(cx).title(cx)))
+            .collect()
+    }
+}
+
+/// タブの今の中身（保存前の変更も含む）
+fn side_of(view: &Entity<DocumentView>, cx: &App) -> diff::Side {
+    let view = view.read(cx);
+    diff::Side {
+        title: view.title(cx),
+        text: view.text(cx),
+    }
+}
+
+/// タブのファイルの場所。保存していないタブなら、比べられない理由
+fn saved_path(view: &Entity<DocumentView>, cx: &App) -> Result<PathBuf, String> {
+    view.read(cx)
+        .path()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| t("Cannot compare: the tab has not been saved").to_string())
+}
+
+/// ファイルを読んで、比べる片側にする。読めなければ理由
+fn read_side(path: &Path, title: String) -> Result<diff::Side, String> {
+    crate::file::load(path)
+        .map(|(_, loaded)| diff::Side {
+            title,
+            text: loaded.text,
+        })
+        .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}

@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement, Styled, Subscription, Window, div, px,
 };
-use zz_core::app::document::{DocumentNotice, Verdict};
+use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindCommand, FindEvent, FindNotice, Panel};
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 
@@ -42,13 +42,16 @@ gpui_kit::actions!(
 pub const CONTEXT: &str = "FindBar";
 
 /// 検索語と置換文字列の入力欄
-pub struct FindInputs {
+pub(super) struct FindInputs {
     pattern: Entity<InputState>,
     replacement: Entity<InputState>,
 }
 
 impl FindInputs {
-    pub fn new(window: &mut Window, cx: &mut Context<DocumentView>) -> (Self, [Subscription; 2]) {
+    pub(super) fn new(
+        window: &mut Window,
+        cx: &mut Context<DocumentView>,
+    ) -> (Self, [Subscription; 2]) {
         let pattern = cx.new(|cx| InputState::new(window, cx).placeholder(t("Find")));
         let replacement = cx.new(|cx| InputState::new(window, cx).placeholder(t("Replace")));
         let subscriptions = [
@@ -115,16 +118,13 @@ impl DocumentView {
                     self.select(range, cx);
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）
-                    self.expected_selection = self.state.read(cx).selected_range();
+                    self.expect_current_selection(cx);
                     // 表表示なら、見つかった場所のセルへ動く
                     self.grid_follow_editor(window, cx);
                 }
                 FindCommand::Replace { range, text } => {
                     if self.document.judge_edit() == Verdict::Block {
-                        self.notify_message(
-                            crate::i18n::render(&DocumentNotice::EditBlocked.message()),
-                            true,
-                        );
+                        self.notify_edit_blocked();
                     } else {
                         self.replace(range, &text, window, cx);
                     }
