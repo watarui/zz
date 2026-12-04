@@ -43,6 +43,7 @@ use crate::document_view::{DocumentView, ViewEvent};
 use crate::palette::{self, Compare};
 use crate::pane::Pane;
 
+mod ex_palette;
 mod pickers;
 use crate::session::{self, SavedTab, Session};
 
@@ -302,13 +303,14 @@ impl Workspace {
                 cursor,
             } => DocumentView::restored(config, document, text, cursor, window, cx),
         });
+        view.update(cx, |view, _| view.use_ex_palette());
         let subscriptions = vec![
             // タイトルや未保存の印を描き直す
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &view,
                 window,
-                move |this, _, event: &ViewEvent, window, cx| match event {
+                move |this, emitter, event: &ViewEvent, window, cx| match event {
                     ViewEvent::CloseRequested => this.request_close(id, window, cx),
                     ViewEvent::Tabs(request) => {
                         let request = request.clone();
@@ -320,6 +322,16 @@ impl Workspace {
                         });
                     }
                     ViewEvent::PersistRequested => this.schedule_persist(cx),
+                    ViewEvent::ExPalette(text) => {
+                        let text = text.clone();
+                        let view = emitter.clone();
+                        let this = cx.entity().downgrade();
+                        window.defer(cx, move |window, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.open_ex_palette(view, &text, window, cx);
+                            });
+                        });
+                    }
                 },
             ),
         ];
@@ -1260,6 +1272,8 @@ enum PaletteKind {
     Commands(Vec<palette::Entry>),
     Files(pickers::Files),
     Themes(pickers::Themes),
+    /// Vim の `:`（Ex コマンドとふつうのコマンドをまとめて探す）
+    Ex(ex_palette::Ex),
 }
 
 impl Workspace {
@@ -1311,6 +1325,14 @@ impl Workspace {
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Palette> {
         let palette = self.palette.take();
         debug_log!("palette closed");
+        // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは先に取り出してある）
+        if let Some(Palette {
+            kind: PaletteKind::Ex(ex),
+            ..
+        }) = &palette
+        {
+            ex.cancel(window, cx);
+        }
         // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから閉じる）
         if matches!(
             &palette,
@@ -1328,6 +1350,16 @@ impl Workspace {
 
     /// パレットで選ばれた操作を、タブにフォーカスを戻してから実行する
     fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(
+            &self.palette,
+            Some(Palette {
+                kind: PaletteKind::Ex(_),
+                ..
+            })
+        ) {
+            self.run_ex(row, window, cx);
+            return;
+        }
         let Some(palette) = self.close_palette(window, cx) else {
             return;
         };
@@ -1335,10 +1367,16 @@ impl Workspace {
             PaletteKind::Commands(entries) => entries,
             PaletteKind::Files(files) => return self.run_file(files, row, window, cx),
             PaletteKind::Themes(themes) => return self.run_theme(&themes, row, window, cx),
+            PaletteKind::Ex(_) => return,
         };
         let Some(entry) = entries.into_iter().nth(row) else {
             return;
         };
+        self.run_entry(entry, window, cx);
+    }
+
+    /// パレットの項目を実行する（パレットはもう閉じている）
+    fn run_entry(&mut self, entry: palette::Entry, window: &mut Window, cx: &mut Context<Self>) {
         match entry.run {
             // フォーカスが移ってから送る（タブの中の操作にも届くように）
             palette::Run::Action(action) => {
@@ -1381,6 +1419,7 @@ impl Workspace {
                 )),
                 PALETTE_WIDTH,
             ),
+            PaletteKind::Ex(ex) => (Self::ex_list(&palette.state, ex, cx), None, PALETTE_WIDTH),
             PaletteKind::Themes(themes) => (
                 Self::theme_list(&palette.state, themes, cx),
                 None,

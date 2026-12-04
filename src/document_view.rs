@@ -111,8 +111,19 @@ pub enum ViewEvent {
     CloseRequested,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
     Tabs(zz_core::vim::TabRequest),
+    /// `:` を押した。パレットに `:` 付きで候補を出してほしい（Vim が入れた最初の文字）
+    ExPalette(String),
     /// 保存しておく中身が変わった（スクラッチパッド・セッションを書き出してほしい）
     PersistRequested,
+}
+
+/// Vim の `:` の入力をどこに出すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExUi {
+    /// この画面に浮かせたバー（差分ビューアの中など、パレットのない所）
+    Bar,
+    /// タブの並びのパレット（`open` は出している間）
+    Palette { open: bool },
 }
 
 /// ステータスバーを誰が描くか
@@ -134,6 +145,8 @@ pub struct DocumentView {
     /// Vim のコマンドライン（`/` `?` `:`）の入力欄
     command_line: Entity<gpui_kit::component::input::InputState>,
     message: Option<Message>,
+    /// Vim の `:` の入力をどこに出すか
+    ex_ui: ExUi,
     /// 次の知らせの番号
     message_serial: u64,
     /// 知らせを消すタイマー（どの知らせのためのものか）
@@ -299,6 +312,10 @@ impl DocumentView {
         Self::new(config, document, loaded.text, window, cx)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "フィールドの初期値を並べているだけで、分けると読みにくくなる"
+    )]
     fn new(
         config: AppConfig,
         document: Document,
@@ -380,6 +397,7 @@ impl DocumentView {
             started: Instant::now(),
             command_line,
             message: None,
+            ex_ui: ExUi::Bar,
             message_serial: 0,
             message_timer: None,
             expected_selection: 0..0,
@@ -580,7 +598,17 @@ impl DocumentView {
             Command::Replace { range, text } => self.replace(range, &text, window, cx),
             Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
             Command::Redo => self.dispatch_to_editor(&Redo, window, cx),
-            Command::OpenCommandLine(_) => self.fill_command_line(window, cx),
+            Command::OpenCommandLine(prompt) => {
+                self.fill_command_line(window, cx);
+                if prompt == zz_core::vim::Prompt::Ex && self.ex_ui != ExUi::Bar {
+                    self.ex_ui = ExUi::Palette { open: true };
+                    let text = self
+                        .vim
+                        .command_line()
+                        .map_or_else(String::new, |(_, text)| text.to_string());
+                    cx.emit(ViewEvent::ExPalette(text));
+                }
+            }
             Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
             Command::Write => self.save(window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
@@ -897,6 +925,8 @@ impl DocumentView {
             // 表表示: 書いているセルの入力欄か、フォーカスの置き場所
             (Some(handle), _) => handle,
             _ if self.typing_directly() => self.state.read(cx).focus_handle(cx),
+            // `:` をパレットに出している間は、フォーカスはパレットに任せる
+            (None, ModeKind::Command) if self.ex_ui == (ExUi::Palette { open: true }) => return,
             (None, ModeKind::Command) => self.command_line.read(cx).focus_handle(cx),
             _ => self.focus.clone(),
         };

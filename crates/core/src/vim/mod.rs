@@ -10,6 +10,7 @@
 mod command;
 mod engine;
 mod ex;
+pub mod ex_catalog;
 mod input;
 mod state;
 mod text;

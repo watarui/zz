@@ -87,10 +87,36 @@ impl DocumentView {
         (prompt != Prompt::Ex).then(|| self.command_line_input(prompt, cx).into_any_element())
     }
 
-    /// `:` の入力欄を、コマンドパレットと同じ位置・見た目のバーに浮かせて出す
+    /// タブの並びのパレットで `:` を受ける（差分ビューアの中では使わず、浮かせたバーに出す）
+    pub fn use_ex_palette(&mut self) {
+        self.ex_ui = super::ExUi::Palette { open: false };
+    }
+
+    /// パレットで決めた Ex コマンドを実行する
+    pub fn submit_ex_palette(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ex_ui = super::ExUi::Palette { open: false };
+        if self.vim.command_line().is_some() {
+            self.send(Event::CommandLineSubmitted(text), window, cx);
+            self.grid_follow_editor_later(window, cx);
+        }
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    /// パレットを実行せずに閉じた: Vim のコマンドラインも閉じる
+    pub fn cancel_ex_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ex_ui = super::ExUi::Palette { open: false };
+        if self.vim.command_line().is_some() {
+            self.send(Event::CommandLineCancelled, window, cx);
+        }
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    /// `:` の入力欄を、コマンドパレットと同じ位置・見た目のバーに浮かせて出す（パレットのない所）
     pub(super) fn render_ex_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (prompt, _) = self.vim.command_line()?;
-        if prompt != Prompt::Ex {
+        if prompt != Prompt::Ex || self.ex_ui != super::ExUi::Bar {
             return None;
         }
         let theme = cx.theme();
