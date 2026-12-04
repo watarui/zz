@@ -140,6 +140,26 @@ pub trait ConfigEnum: Sized + Copy + 'static {
     const CHOICES: &[(&str, Self)];
 }
 
+/// Vim のレジスタと OS のクリップボードのつなぎ方（`vim.clipboard`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClipboardSync {
+    /// ヤンクも削除もクリップボードに書き、ほかでコピーしたものを `p` で貼る（Vim の `clipboard=unnamedplus`）
+    #[default]
+    Always,
+    /// ヤンクだけクリップボードに書く。削除した文字列は zz の中だけで覚える
+    Yank,
+    /// クリップボードとやり取りしない（Vim の既定）
+    Never,
+}
+
+impl ConfigEnum for ClipboardSync {
+    const CHOICES: &[(&str, Self)] = &[
+        ("always", Self::Always),
+        ("yank", Self::Yank),
+        ("never", Self::Never),
+    ];
+}
+
 /// 折り返す位置
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WrapPosition {
@@ -206,6 +226,7 @@ pub struct VimConfig {
     pub escape_sequences: Vec<EscapeSequence>,
     /// 1 以上 5000 以下
     pub escape_timeout_ms: u32,
+    pub clipboard: ClipboardSync,
     /// ステータスバーのモード表示をモードごとの色にする
     pub mode_colors: bool,
     pub normal_color: Color,
@@ -233,6 +254,7 @@ impl Default for VimConfig {
             enabled: true,
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
+            clipboard: ClipboardSync::Always,
             mode_colors: true,
             normal_color: Color::rgb(0x45, 0x85, 0xF5),
             insert_color: Color::rgb(0x33, 0xA8, 0x5C),

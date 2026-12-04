@@ -67,7 +67,7 @@ use zz_core::app::document::{
     Location, Snapshot, Verdict,
 };
 use zz_core::app::find::{FindBar, FindEvent};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, ClipboardSync};
 use zz_core::encoding::DecodedDocument;
 use zz_core::layout::invisibles::{self, Invisible};
 use zz_core::syntax::SyntaxLanguage;
@@ -505,8 +505,35 @@ impl DocumentView {
     /// このタブを選んだ: モードに合わせてフォーカスを置く
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_focus(window, cx);
-        // ほかのところ（ターミナルなど）でコミットしたかもしれないので読み直す
+        self.returned(window, cx);
+    }
+
+    /// タブやウインドウに戻ってきた。ほかのところでコミット・コピーしたかもしれないので読み直す
+    pub fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_git(cx);
+        self.read_clipboard(window, cx);
+    }
+
+    /// 今の処理（コピーなど）が終わってからクリップボードを読む
+    fn read_clipboard_later(window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = this.update(cx, |this, cx| this.read_clipboard(window, cx));
+        });
+    }
+
+    /// OS のクリップボードを読んで Vim に知らせる（ほかでコピーしたものを `p` で貼れるように）。
+    /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったとき・
+    /// このタブでコピーしたとき・マウスでボタンを押したあとに読む
+    fn read_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.vim_enabled() || self.config.vim.clipboard == ClipboardSync::Never {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let text = text.replace("\r\n", "\n");
+        self.send(Event::ClipboardRead(&text), window, cx);
     }
 
     fn now(&self) -> Millis {
@@ -992,6 +1019,8 @@ impl DocumentView {
         self.grid_released();
         debug_log!("mouse released");
         self.check_selection(window, cx);
+        // バーのコピーのボタンなどを押したかもしれない
+        self.read_clipboard(window, cx);
         // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
         if self.state.read(cx).focus_handle(cx).is_focused(window) {
             self.sync_focus(window, cx);
@@ -1302,6 +1331,7 @@ fn vim_settings(config: &AppConfig) -> Settings {
         escape_sequences: config.vim.escape_sequences.clone(),
         escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
         shift_width: tab_size(config),
+        clipboard: config.vim.clipboard,
     }
 }
 
@@ -1467,6 +1497,13 @@ impl Render for DocumentView {
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
             .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_edit(action, w, cx)))
             .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_edit(action, w, cx)))
+            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
+            .capture_action(cx.listener(|_, _: &Copy, window, cx| {
+                Self::read_clipboard_later(window, cx);
+            }))
+            .capture_action(cx.listener(|_, _: &Cut, window, cx| {
+                Self::read_clipboard_later(window, cx);
+            }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
                 if !this.grid_clipboard(Clip::Cut, w, cx) {
                     this.forward_edit(action, w, cx);

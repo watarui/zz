@@ -161,6 +161,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         &mut vim.escape_timeout_ms,
         int_in(1..=5000),
     );
+    r.field(t, "vim.clipboard", &mut vim.clipboard, choice);
     r.field(t, "vim.mode_colors", &mut vim.mode_colors, boolean);
     r.field(t, "vim.normal_color", &mut vim.normal_color, color);
     r.field(t, "vim.insert_color", &mut vim.insert_color, color);
@@ -352,6 +353,7 @@ fn message(key: &str, problem: &Problem) -> String {
 mod tests {
     use super::super::{Appearance, CursorShape, WrapPosition};
     use super::*;
+    use crate::config::ClipboardSync;
 
     fn keys(outcome: &ParseOutcome) -> Vec<&str> {
         outcome.warnings.iter().map(|w| w.key.as_str()).collect()
@@ -576,6 +578,19 @@ command_color = "#333333"
     fn 空配列で脱出シーケンスを無効化できる() {
         let outcome = parse("[vim]\nescape_sequences = []").unwrap();
         assert_eq!(outcome.config.vim.escape_sequences, []);
+    }
+
+    #[test]
+    fn クリップボードとのつなぎ方() {
+        assert_eq!(
+            parse("").unwrap().config.vim.clipboard,
+            ClipboardSync::Always
+        );
+        let outcome = parse("[vim]\nclipboard = \"yank\"").unwrap();
+        assert_eq!(outcome.config.vim.clipboard, ClipboardSync::Yank);
+        let outcome = parse("[vim]\nclipboard = \"sometimes\"").unwrap();
+        assert_eq!(outcome.config.vim.clipboard, ClipboardSync::Always);
+        assert_eq!(keys(&outcome), ["vim.clipboard"]);
     }
 
     #[test]

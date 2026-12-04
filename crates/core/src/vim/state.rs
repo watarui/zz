@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crate::config::EscapeSequence;
+use crate::config::{ClipboardSync, EscapeSequence};
 use crate::search::Direction;
 
 use super::command::Prompt;
@@ -25,6 +25,8 @@ pub struct Settings {
     pub escape_timeout_ms: u64,
     /// `>>` `<<` でずらす幅（`editor.tab_width`）
     pub shift_width: usize,
+    /// レジスタと OS のクリップボードのつなぎ方
+    pub clipboard: ClipboardSync,
 }
 
 impl Default for Settings {
@@ -33,6 +35,7 @@ impl Default for Settings {
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
             shift_width: 4,
+            clipboard: ClipboardSync::Always,
         }
     }
 }
@@ -446,6 +449,9 @@ pub struct LastSearch {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Memory {
     pub register: Option<Register>,
+    /// 最後に知っている OS のクリップボードの中身（自分で書いたもの・Shell が知らせたもの）。
+    /// これと違う中身を知らされたら、ほかでコピーされたとみなしてレジスタに入れる
+    pub clipboard: Option<String>,
     /// `;` `,` で繰り返す `f` `t` と文字
     pub last_find: Option<(Find, char)>,
     pub last_change: Option<Change>,

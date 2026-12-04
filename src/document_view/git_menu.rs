@@ -38,11 +38,6 @@ impl DocumentView {
         }));
     }
 
-    /// ウインドウに戻ってきた（ほかのところでコミットしたかもしれない）
-    pub fn refresh_on_return(&mut self, cx: &mut Context<Self>) {
-        self.refresh_git(cx);
-    }
-
     pub(super) fn render_git_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if self.is_listing() {
             return None;

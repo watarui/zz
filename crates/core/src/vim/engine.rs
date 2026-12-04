@@ -10,6 +10,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::config::ClipboardSync;
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchQuery};
 use crate::text::{Buffer, TextSource};
 
@@ -60,6 +61,10 @@ pub fn handle<T: TextSource + ?Sized>(
         }
         Event::SelectionChanged => {
             step.selection_changed();
+            true
+        }
+        Event::ClipboardRead(text) => {
+            step.clipboard_read(text);
             true
         }
     };
@@ -117,6 +122,24 @@ enum Motion {
     Paragraph(Direction),
 }
 
+/// レジスタに入れた文字列の出どころ（`vim.clipboard = "yank"` ではヤンクだけクリップボードに書く）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Yank,
+    /// 削除・変更・Visual モードの貼り付けで置き換えた文字列
+    Delete,
+}
+
+impl Taken {
+    fn of(operator: Operator) -> Self {
+        if operator == Operator::Yank {
+            Self::Yank
+        } else {
+            Self::Delete
+        }
+    }
+}
+
 /// モーションの範囲の扱い
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MotionKind {
@@ -168,12 +191,43 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.out.push(Command::Notify(notice));
     }
 
-    /// ヤンク・削除した文字列をレジスタに入れ、OS のクリップボードにも書いてもらう
-    /// （ほかのアプリや `Cmd-V` で貼れるように。Vim の `clipboard=unnamedplus` と同じ）
-    fn store_register(&mut self, register: Register) {
-        self.out
-            .push(Command::CopyToClipboard(register.text.clone()));
+    /// ヤンク・削除した文字列をレジスタに入れる。設定に合わせて OS のクリップボードにも書いてもらう
+    /// （ほかのアプリや `Cmd-V` で貼れるように）
+    fn store_register(&mut self, register: Register, taken: Taken) {
+        let copy = match self.vim.settings.clipboard {
+            ClipboardSync::Always => true,
+            ClipboardSync::Yank => taken == Taken::Yank,
+            ClipboardSync::Never => false,
+        };
+        if copy {
+            self.out
+                .push(Command::CopyToClipboard(register.text.clone()));
+            self.vim.memory.clipboard = Some(register.text.clone());
+        }
         self.vim.memory.register = Some(register);
+    }
+
+    /// Shell が読んだクリップボードの中身。最後に知っている中身と違えば、ほかでコピーされたものなので、
+    /// `p` で貼れるようレジスタに入れる（末尾が改行なら行単位）
+    fn clipboard_read(&mut self, text: &str) {
+        if self.vim.settings.clipboard == ClipboardSync::Never
+            || self.vim.memory.clipboard.as_deref() == Some(text)
+        {
+            return;
+        }
+        self.vim.memory.clipboard = Some(text.to_string());
+        if text.is_empty() {
+            return;
+        }
+        let kind = if text.ends_with('\n') {
+            RegisterKind::Linewise
+        } else {
+            RegisterKind::Charwise
+        };
+        self.vim.memory.register = Some(Register {
+            text: text.to_string(),
+            kind,
+        });
     }
 
     fn remove_cursor_moves(&mut self) {
@@ -1362,10 +1416,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let removed = self.text.substring(lower..upper);
         if !removed.is_empty() || operator == Operator::Yank {
-            self.store_register(Register {
-                text: removed,
-                kind: RegisterKind::Charwise,
-            });
+            self.store_register(
+                Register {
+                    text: removed,
+                    kind: RegisterKind::Charwise,
+                },
+                Taken::of(operator),
+            );
         }
         let range = lower..upper;
         match operator {
@@ -1404,10 +1461,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !yanked.ends_with('\n') {
             yanked.push('\n');
         }
-        self.store_register(Register {
-            text: yanked,
-            kind: RegisterKind::Linewise,
-        });
+        self.store_register(
+            Register {
+                text: yanked,
+                kind: RegisterKind::Linewise,
+            },
+            Taken::of(operator),
+        );
         match operator {
             Operator::Yank => {
                 self.vim.mode = Mode::Normal;
@@ -1525,18 +1585,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             replacement.pop();
         }
         self.vim.mode = Mode::Normal;
-        self.store_register(Register {
-            text: if linewise_selection && !selected.ends_with('\n') {
-                format!("{selected}\n")
-            } else {
-                selected
+        self.store_register(
+            Register {
+                text: if linewise_selection && !selected.ends_with('\n') {
+                    format!("{selected}\n")
+                } else {
+                    selected
+                },
+                kind: if linewise_selection {
+                    RegisterKind::Linewise
+                } else {
+                    RegisterKind::Charwise
+                },
             },
-            kind: if linewise_selection {
-                RegisterKind::Linewise
-            } else {
-                RegisterKind::Charwise
-            },
-        });
+            Taken::Delete,
+        );
         let target = self.after(range.clone(), &replacement, |after| {
             if linewise_register {
                 let offset = range.start + usize::from(!linewise_selection);
@@ -1782,10 +1845,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .iter()
             .map(|range| self.text.substring(range.clone()))
             .collect();
-        self.store_register(Register {
-            text: pieces.join("\n"),
-            kind: RegisterKind::Blockwise,
-        });
+        self.store_register(
+            Register {
+                text: pieces.join("\n"),
+                kind: RegisterKind::Blockwise,
+            },
+            Taken::of(operator),
+        );
         if operator == Operator::Yank {
             let target = self.text.clamp_normal(top.start);
             self.move_cursor(target);
@@ -2224,10 +2290,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if !yanked.ends_with('\n') {
                     yanked.push('\n');
                 }
-                self.store_register(Register {
-                    text: yanked,
-                    kind: RegisterKind::Linewise,
-                });
+                self.store_register(
+                    Register {
+                        text: yanked,
+                        kind: RegisterKind::Linewise,
+                    },
+                    Taken::Yank,
+                );
                 self.notify(Notice::LinesYanked(lines.len()));
             }
             ExCommand::Sort(lines, options) => self.sort_lines(lines, options),

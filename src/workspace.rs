@@ -168,7 +168,7 @@ impl Workspace {
                 if window.is_window_active()
                     && let Some(view) = this.active().cloned()
                 {
-                    view.update(cx, DocumentView::refresh_on_return);
+                    view.update(cx, |view, cx| view.returned(window, cx));
                 }
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す

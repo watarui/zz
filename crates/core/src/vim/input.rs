@@ -78,6 +78,8 @@ pub enum Event<'a> {
     Activated,
     /// マウスなどで、Vim の外から選択範囲が変わった
     SelectionChanged,
+    /// OS のクリップボードの今の中身（ウインドウに戻ったとき・エディタでコピーしたときに Shell が読む）
+    ClipboardRead(&'a str),
 }
 
 /// 画面に見えている範囲

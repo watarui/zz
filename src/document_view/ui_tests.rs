@@ -1178,6 +1178,27 @@ fn yyでヤンクした行はクリップボードにも入る(cx: &mut TestAppC
     assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
 }
 
+#[gpui_kit::test]
+fn ほかでコピーしたものをpで貼る(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
+    // ウインドウに戻ってきたときに読む
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    keys(cx, "p");
+    assert_eq!(text(&view, cx), "axybc\n");
+}
+
+#[gpui_kit::test]
+fn insertモードでコピーしたものをpで貼る(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    // Insert モードで選んでコピー（エディタ部品がクリップボードに書く）
+    keys(cx, "i");
+    view.update(cx, |view, cx| view.select(1..3, cx));
+    act(cx, Copy);
+    keys(cx, "<esc>0P");
+    assert_eq!(text(&view, cx), "bcabc\n");
+}
+
 // MARK: マウスで本文を押す
 
 #[gpui_kit::test]

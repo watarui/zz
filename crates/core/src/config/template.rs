@@ -34,6 +34,7 @@ enabled = true                   # Vim の操作（ステータスバーのモ�
 mode_colors = true               # モード表示をモードごとの色にする
 escape_sequences = ["jk", "kj"]  # Insert モードから抜ける 2 文字（空の配列で使わない）
 escape_timeout_ms = 200          # 2 文字目を待つ時間（ミリ秒）
+clipboard = "always"             # ヤンク・削除を OS のクリップボードと共有する（"always" / "yank" はヤンクだけ / "never"）
 
 [cursor]
 # color = "#ff8800"              # カーソルの色（省略時はテーマの色）

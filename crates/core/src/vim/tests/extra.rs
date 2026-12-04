@@ -3,8 +3,9 @@
 #![expect(non_snake_case, reason = "テスト名に英字の大文字（コマンド名）を残す")]
 
 use super::Harness;
+use crate::config::ClipboardSync;
 use crate::vim::state::{Register, RegisterKind};
-use crate::vim::{Command, ModeKind, Toggle, VimOption};
+use crate::vim::{Command, Event, ModeKind, Settings, Toggle, VimOption};
 
 /// カーソルのある行と列（1 始まり。列はバイト単位）
 fn position(vim: &Harness) -> (usize, usize) {
@@ -373,4 +374,64 @@ fn ヤンクと削除はクリップボードにも書く() {
     // 動くだけのキーでは書かない
     vim.keys("kl");
     assert_eq!(copied(&vim).len(), 3);
+}
+
+fn with_clipboard(marked: &str, clipboard: ClipboardSync) -> Harness {
+    Harness::with_settings(
+        marked,
+        Settings {
+            clipboard,
+            ..Settings::default()
+        },
+    )
+}
+
+#[test]
+fn yankの設定ではヤンクだけクリップボードに書く() {
+    let mut vim = with_clipboard("|ab\ncd\n", ClipboardSync::Yank);
+    vim.keys("yyjx");
+    assert_eq!(copied(&vim), ["ab\n"]);
+    // 消したものはレジスタにあるので p で貼れる
+    vim.keys("p");
+    assert_eq!(vim.text.as_str(), "ab\ndc\n");
+}
+
+#[test]
+fn neverの設定ではクリップボードとやり取りしない() {
+    let mut vim = with_clipboard("|ab\n", ClipboardSync::Never);
+    vim.keys("yy");
+    assert!(copied(&vim).is_empty());
+    vim.handle(Event::ClipboardRead("x"));
+    vim.keys("p");
+    assert_eq!(vim.text.as_str(), "ab\nab\n");
+}
+
+#[test]
+fn ほかでコピーしたものをpで貼る() {
+    let mut vim = Harness::new("|ab\n");
+    vim.handle(Event::ClipboardRead("xy"));
+    vim.keys("p");
+    assert_eq!(vim.marked(), "ax|yb\n");
+    // 末尾が改行なら行として貼る
+    vim.handle(Event::ClipboardRead("line\n"));
+    vim.keys("p");
+    assert_eq!(vim.marked(), "axyb\n|line\n");
+}
+
+#[test]
+fn 自分で書いた中身を読み直してもレジスタは変えない() {
+    // yank の設定で、yy（クリップボードにも書く）のあと x で消したものは、
+    // クリップボードを読み直してもレジスタに残る
+    let mut vim = with_clipboard("|ab\n", ClipboardSync::Yank);
+    vim.keys("yyx");
+    vim.handle(Event::ClipboardRead("ab\n"));
+    vim.keys("p");
+    assert_eq!(vim.text.as_str(), "ba\n");
+    // 矩形でヤンクしたものは、読み直しても矩形のまま
+    let mut vim = Harness::new("|ab\ncd\n");
+    vim.control('v');
+    vim.keys("jy");
+    vim.handle(Event::ClipboardRead("a\nc"));
+    vim.keys("$p");
+    assert_eq!(vim.text.as_str(), "aba\ncdc\n");
 }
