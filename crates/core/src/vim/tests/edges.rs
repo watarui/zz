@@ -234,6 +234,9 @@ fn visual_commands() {
     let mut vim = Harness::new("|a\nb\nc\nd");
     vim.keys("VjjJ");
     assert_eq!(vim.marked(), "a b| c\nd");
+    let mut vim = Harness::new("a\n|b\nc\nd\ne");
+    vim.keys("VjJ");
+    assert_eq!(vim.marked(), "a\nb| c\nd\ne");
     let mut vim = Harness::new("|a b b");
     vim.keys("/");
     vim.command_line("b");
