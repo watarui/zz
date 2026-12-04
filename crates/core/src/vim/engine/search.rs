@@ -7,10 +7,11 @@ use std::ops::Range;
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
-use crate::vim::state::{CaseOptions, LastSearch};
+use crate::vim::state::{CaseOptions, CommandLine, LastSearch};
 use crate::vim::text::CharClass;
 
 use super::Step;
+use super::motion::MotionKind;
 
 /// 見つからなかったときに知らせるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,13 +58,15 @@ const fn reversed(direction: Direction) -> Direction {
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `/` `?` で入力したパターンで探す。空なら直前のパターンで探す
+    /// `/` `?` で入力したパターンで探す。空なら直前のパターンで探す。
+    /// オペレータのあとなら、開いた位置から見つけた所までに当てる（`d/foo` は排他的。Vim と同じ）
     pub(super) fn search_from_command_line(
         &mut self,
         input: &str,
-        origin: usize,
+        line: &CommandLine,
         direction: Direction,
     ) {
+        let origin = line.origin;
         let pattern = if input.is_empty() {
             self.vim
                 .memory
@@ -82,9 +85,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pattern: pattern.clone(),
             direction,
         });
-        match self.find(&pattern, origin, direction, Quiet::No) {
-            Some(found) => self.move_cursor_or_head(found.start),
-            None => self.restore_cursor(origin),
+        match (
+            self.find(&pattern, origin, direction, Quiet::No),
+            line.operator,
+        ) {
+            (Some(found), Some(operator)) => {
+                self.remove_cursor_moves();
+                self.apply_operator(operator, origin, found.start, MotionKind::Exclusive, false);
+            }
+            (Some(found), None) => self.move_cursor_or_head(found.start),
+            (None, _) => self.restore_cursor(origin),
         }
     }
 

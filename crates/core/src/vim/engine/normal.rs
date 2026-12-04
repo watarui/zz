@@ -100,8 +100,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if self.prefix_or_operator_key(ch, operator) {
             return;
         }
-        if operator.is_some() {
+        if let Some(operator) = operator {
             self.clear_pending();
+            // `d/foo` `c?bar`: 確定したら見つけた所までに当てる
+            if matches!(ch, '/' | '?')
+                && let Some(prompt) = Prompt::from_key(ch)
+            {
+                self.open_command_line(prompt, Some(operator));
+            }
             return;
         }
         match visual {
@@ -323,7 +329,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             '#' => self.search_word_under_cursor(Direction::Backward),
             _ => {
                 if let Some(prompt) = Prompt::from_key(ch) {
-                    self.open_command_line(prompt);
+                    self.open_command_line(prompt, None);
                 }
             }
         }

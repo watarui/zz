@@ -42,6 +42,8 @@ pub struct Harness {
     pub block_selections: Vec<Range<usize>>,
     /// 直前のキーを Vim が受け取ったか
     pub last_handled: bool,
+    /// コマンドライン（`:` `/` `?`）に打っている文字列。画面の側の入力欄の代わり
+    typed_command: String,
 }
 
 impl Harness {
@@ -69,6 +71,7 @@ impl Harness {
             others: Vec::new(),
             block_selections: Vec::new(),
             last_handled: true,
+            typed_command: String::new(),
         }
     }
 
@@ -122,6 +125,10 @@ impl Harness {
 
     pub fn press(&mut self, (key, modifier): (Key, Modifier), interval: u64) {
         self.now += interval;
+        if self.mode() == ModeKind::Command {
+            self.type_in_command_line(key);
+            return;
+        }
         let input = KeyInput {
             key,
             modifier,
@@ -150,6 +157,32 @@ impl Harness {
         let indent = text.indentation(text.line(self.selection.start));
         let at = self.selection.clone();
         self.replace(at, &format!("\n{indent}"));
+    }
+
+    /// コマンドラインのモードで押したキー: 画面の側の入力欄と同じく、文字はためて打つたびに知らせ、
+    /// Enter で送り、Esc（と空での Backspace）で閉じる
+    fn type_in_command_line(&mut self, key: Key) {
+        match key {
+            Key::Char(ch) => {
+                self.typed_command.push(ch);
+                let typed = self.typed_command.clone();
+                self.handle(Event::CommandLineChanged(&typed));
+            }
+            Key::Backspace if !self.typed_command.is_empty() => {
+                self.typed_command.pop();
+                let typed = self.typed_command.clone();
+                self.handle(Event::CommandLineChanged(&typed));
+            }
+            Key::Enter => {
+                let typed = std::mem::take(&mut self.typed_command);
+                self.handle(Event::CommandLineSubmitted(&typed));
+            }
+            Key::Escape | Key::Backspace => {
+                self.typed_command.clear();
+                self.handle(Event::CommandLineCancelled);
+            }
+            _ => {}
+        }
     }
 
     /// コマンドラインに入力して Enter を押す

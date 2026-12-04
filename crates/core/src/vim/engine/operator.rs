@@ -90,7 +90,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         operator: Operator,
         from: usize,
         to: usize,
-        kind: MotionKind,
+        mut kind: MotionKind,
         visual: bool,
     ) {
         self.clear_pending();
@@ -100,18 +100,42 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             recording.operated = true;
         }
-        let (lower, upper) = (from.min(to), from.max(to));
-        let (first_line, last_line) = (self.text.line(lower), self.text.line(upper));
-        if let Some(direction) = shift_direction(operator) {
-            // 排他的なモーションが行頭で終わったら、その行は含めない（`>b` で前の行へ戻ったら前の行だけ。Vim と同じ）
-            let ends_at_line_start = kind == MotionKind::Exclusive
-                && last_line > first_line
-                && upper == self.text.line_range(last_line).start;
-            let last_line = if ends_at_line_start {
-                last_line - 1
+        let (lower, mut upper) = (from.min(to), from.max(to));
+        let (first_line, mut last_line) = (self.text.line(lower), self.text.line(upper));
+        // 排他的なモーションが次の行の行頭で終わったら、前の行の行末で終える（`d/}` は改行を残し、
+        // `>b` で前の行へ戻ったら前の行だけ）。そのうえで始まりより前が空白だけなら行単位にする
+        // （空行の `dw`、行頭からの `d}`）。Vim の `:help exclusive` と `:help exclusive-linewise`
+        if kind == MotionKind::Exclusive
+            && !visual
+            && last_line > first_line
+            && upper == self.text.line_range(last_line).start
+        {
+            last_line -= 1;
+            upper = self.text.line_range(last_line).end;
+            if lower <= self.text.indent_end(first_line) {
+                kind = MotionKind::Linewise;
+            }
+        }
+        // `d` で行をまたぐ文字単位の範囲は、始まりより前と終わりより後ろが空白だけなら行単位（空白だけの行を
+        // 残さない。Vim の `:help d`）
+        if operator == Operator::Delete
+            && !visual
+            && kind != MotionKind::Linewise
+            && last_line > first_line
+            && lower <= self.text.indent_end(first_line)
+        {
+            let after = if kind == MotionKind::Inclusive {
+                self.text.next(upper)
             } else {
-                last_line
+                upper
             };
+            let line_end = self.text.line_range(last_line).end;
+            let rest = self.text.substring(after.min(line_end)..line_end);
+            if rest.trim_matches([' ', '\t']).is_empty() {
+                kind = MotionKind::Linewise;
+            }
+        }
+        if let Some(direction) = shift_direction(operator) {
             self.shift_lines(first_line, last_line, direction, 1);
             return;
         }
@@ -127,7 +151,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             return;
         }
-        let mut upper = upper;
         if kind == MotionKind::Inclusive {
             let next = self.text.next(upper);
             // Visual 以外では、包含モーションでも改行は含めない

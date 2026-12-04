@@ -6,13 +6,14 @@
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
-use crate::vim::state::{CommandLine, Mode};
+use crate::vim::state::{CommandLine, Mode, Operator};
 
 use super::Step;
 use super::search::Quiet;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    pub(super) fn open_command_line(&mut self, prompt: Prompt) {
+    /// `operator` は、オペレータのあとの `/` `?`（`d/foo`）で、確定したら見つけた所までに当てる
+    pub(super) fn open_command_line(&mut self, prompt: Prompt, operator: Option<Operator>) {
         let origin = self.cursor();
         let visual = self.vim.mode.visual();
         self.vim.mode = Mode::CommandLine(CommandLine {
@@ -20,6 +21,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             text: String::new(),
             origin,
             visual,
+            operator,
         });
         self.out.push(Command::OpenCommandLine(prompt));
     }
@@ -49,10 +51,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match line.prompt {
             Prompt::Ex => self.submit_ex(&line, input),
             Prompt::SearchForward => {
-                self.search_from_command_line(input, line.origin, Direction::Forward);
+                self.search_from_command_line(input, &line, Direction::Forward);
             }
             Prompt::SearchBackward => {
-                self.search_from_command_line(input, line.origin, Direction::Backward);
+                self.search_from_command_line(input, &line, Direction::Backward);
             }
         }
     }

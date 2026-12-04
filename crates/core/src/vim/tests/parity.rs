@@ -55,6 +55,48 @@ const CASES: &[(&str, &str, &str)] = &[
     ("a|bc\ndef\nghi\njkl", "vjlc1<Esc>j.", "a1\ng|1"),
     ("a|bc\ndef\nghi\njkl", "<C-v>jlx.", "|\n\nghi\njkl"),
     ("a|bc\ndef\nghi\njkl", "vjy.", "a|bc\ndef\nghi\njkl"),
+    // 排他的なモーションが行頭で終わったら前の行の行末で終え、始まりより前が空白だけなら行単位。
+    // `d` は始まりより前と終わりより後ろが空白だけなら行単位
+    ("a|bc\ndef\n\nx", "d}", "|a\n\nx"),
+    ("a|bc\ndef\n\nx", "c}z<Esc>", "a|z\n\nx"),
+    ("|abc\ndef\n\nx", "d}", "|\nx"),
+    ("  |abc\ndef\n\nx", "c}z<Esc>", "  |z\n\nx"),
+    ("|abc\ndef\n\nx", "y}P", "|abc\ndef\nabc\ndef\n\nx"),
+    ("a\n\nb|c\nd", "d{", "a\n|c\nd"),
+    ("a\n|\n\nb", "d}", "|a"),
+    ("|  \n  abc", "dw", "|\n  abc"),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "d/}<CR>",
+        "fn f() {\n    let x =| \n}",
+    ),
+    (
+        "fn f() {\n    |let x = foo(a, b);\n}",
+        "d/}<CR>",
+        "fn f() {\n|}",
+    ),
+    ("x\n  a\n  b  \nc", "jfadfb", "x\n  |a\n  b  \nc"),
+    // 検索もオペレータのモーションになる
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "d/b<CR>",
+        "fn f() {\n    let x = |b);\n}",
+    ),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "c/b<CR>z<Esc>",
+        "fn f() {\n    let x = |zb);\n}",
+    ),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "d?l<CR>",
+        "fn f() {\n    |foo(a, b);\n}",
+    ),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "d/zzz<CR>",
+        "fn f() {\n    let x = |foo(a, b);\n}",
+    ),
     // 何も変えなかったオペレータも `.` で繰り返す
     ("!? \"|q", "AZ Z<Esc><<.", "|!? \"qZ Z"),
     ("|a", "guu.", "|a"),

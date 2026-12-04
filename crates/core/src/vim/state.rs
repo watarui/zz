@@ -220,6 +220,8 @@ pub struct CommandLine {
     pub origin: usize,
     /// Visual モードから開いたなら、その選択（閉じたら戻る）
     pub visual: Option<Visual>,
+    /// オペレータのあとの `/` `?` なら、そのオペレータ。確定したら見つけた所までに当てる（`d/foo`）
+    pub operator: Option<Operator>,
 }
 
 /// オペレータ

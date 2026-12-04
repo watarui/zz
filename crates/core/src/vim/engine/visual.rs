@@ -128,7 +128,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'n' | 'N' => self.search_again(ch == 'N'),
             _ => {
                 if let Some(prompt) = Prompt::from_key(ch) {
-                    self.open_command_line(prompt);
+                    self.open_command_line(prompt, None);
                 }
             }
         }
