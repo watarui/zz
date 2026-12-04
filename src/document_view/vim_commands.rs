@@ -13,6 +13,7 @@ use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
 use super::command_line::ExUi;
 use super::editor::tab_width;
+use super::saving::AfterSave;
 use super::{DocumentView, ViewEvent};
 use crate::rope_text::RopeText;
 
@@ -77,7 +78,15 @@ impl DocumentView {
                 return true;
             }
         }
-        for command in commands {
+        let mut commands = commands.into_iter().peekable();
+        while let Some(command) = commands.next() {
+            // `:wq` `:x`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
+            // やめたとき・書けなかったときは閉じない（続けて当てると、保存のダイアログと閉じる確認が同時に出て、
+            // 確認で閉じると中身を失う）
+            if command == Command::Write && commands.next_if_eq(&Command::Close).is_some() {
+                self.save_then(AfterSave::Close, window, cx);
+                continue;
+            }
             self.apply(command, window, cx);
         }
         self.expect_current_selection(cx);

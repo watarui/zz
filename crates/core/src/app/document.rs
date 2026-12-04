@@ -157,7 +157,8 @@ pub enum DocumentEvent {
     TextChanged,
     /// カーソルが動いた（UTF-8 のバイトオフセット）
     CursorMoved(usize),
-    /// ファイルを読み込んだ（開いた・文字コードを指定して開き直した）
+    /// ファイルを読み込んだ（開いた・文字コードを指定して開き直した）。
+    /// テキストの置き換えを返し、その結果として次に届く [`Self::TextChanged`] は、保存していない変更にしない
     Loaded {
         path: PathBuf,
         document: DecodedDocument,
@@ -232,6 +233,42 @@ impl std::fmt::Display for DocumentNotice {
     }
 }
 
+/// タブやウィンドウのタイトル。
+///
+/// 空のスクラッチパッドの「Untitled」は画面の言語で見せるので、文字列にせず区別して返す
+/// （ファイル名や本文の行は訳さない。同じ文字列の行を訳してしまわないよう、型で分ける）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Title {
+    /// ファイル名か、スクラッチパッドの最初の空でない行
+    Text(String),
+    /// 空のスクラッチパッド
+    Untitled,
+}
+
+/// 空のスクラッチパッドのタイトル（英語。対訳表のキー）
+const UNTITLED: &str = crate::text!("Untitled");
+
+impl Title {
+    /// 見せる文。`Untitled` は `language` に訳す
+    #[must_use]
+    pub fn render(self, language: crate::i18n::Language) -> String {
+        match self {
+            Self::Text(text) => text,
+            Self::Untitled => crate::i18n::translate(language, UNTITLED).to_string(),
+        }
+    }
+}
+
+/// 英語の文
+impl std::fmt::Display for Title {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(text) => f.write_str(text),
+            Self::Untitled => f.write_str(UNTITLED),
+        }
+    }
+}
+
 /// 読み取り専用のタブで、Vim の操作を通すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -278,6 +315,21 @@ pub struct Document {
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     version: u64,
     csv_header_line: usize,
+    /// 次に届くテキストの変化が何によるものか
+    next_change: ChangeSource,
+}
+
+/// テキストの変化が何によるものか。
+///
+/// エディタコンポーネントは、利用者の編集でも Shell の置き換えでも同じ知らせ（[`DocumentEvent::TextChanged`]）を
+/// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentCommand::Replace`]）を
+/// 頼んだら、次に届く変化はその結果なので、ここに覚えておく
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChangeSource {
+    /// ふつうの編集（保存していない変更になる）
+    Edit,
+    /// ファイルの読み直し。中身はファイルと同じなので、保存していない変更にしない
+    Reload,
 }
 
 impl Default for Document {
@@ -300,6 +352,7 @@ impl Document {
             options: ViewOptions::default(),
             version: 0,
             csv_header_line: 0,
+            next_change: ChangeSource::Edit,
         }
     }
 
@@ -426,10 +479,10 @@ impl Document {
 
     /// タブやウィンドウのタイトル。スクラッチパッドは最初の空でない行（40 文字まで）
     #[must_use]
-    pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> String {
+    pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> Title {
         const LIMIT: usize = 40;
         if let Some(name) = self.path().and_then(Path::file_name) {
-            return name.to_string_lossy().into_owned();
+            return Title::Text(name.to_string_lossy().into_owned());
         }
         // 先頭の 400 バイトほどだけを見る（大きなテキストを読み切らない）
         let first = (0..text.line_count())
@@ -437,15 +490,15 @@ impl Document {
             .map(|line| text.line(line))
             .find(|line| !line.trim().is_empty());
         let Some(line) = first else {
-            return "Untitled".to_string();
+            return Title::Untitled;
         };
         let trimmed = line.trim();
         let mut graphemes = trimmed.graphemes(true);
         let head: String = graphemes.by_ref().take(LIMIT).collect();
         if graphemes.next().is_some() {
-            format!("{head}…")
+            Title::Text(format!("{head}…"))
         } else {
-            head
+            Title::Text(head)
         }
     }
 
@@ -453,9 +506,15 @@ impl Document {
         use DocumentCommand::{Highlight, MoveCursor, Notify, Persist, Replace};
         match event {
             DocumentEvent::TextChanged => {
-                self.changes = Changes::Unsaved;
                 self.version += 1;
-                vec![Highlight, Persist]
+                match std::mem::replace(&mut self.next_change, ChangeSource::Edit) {
+                    ChangeSource::Edit => {
+                        self.changes = Changes::Unsaved;
+                        vec![Highlight, Persist]
+                    }
+                    // 読み込んだときに、ハイライトと書き出しは頼んである
+                    ChangeSource::Reload => vec![Highlight],
+                }
             }
             DocumentEvent::CursorMoved(_) => vec![Persist],
             DocumentEvent::Loaded {
@@ -469,6 +528,8 @@ impl Document {
                 self.line_ending = document.line_ending;
                 self.changes = Changes::Saved;
                 self.version += 1;
+                // 置き換えの結果として届く次の変化は、保存していない変更にしない
+                self.next_change = ChangeSource::Reload;
                 vec![
                     Replace {
                         range: 0..usize::MAX,
@@ -752,6 +813,33 @@ mod tests {
         assert_eq!(document.changes(), Changes::Saved);
     }
 
+    /// 読み直しで頼んだ置き換えのあとに届く最初の変化は、読み直しのもの（保存していない変更にしない）。
+    /// その次の変化からは、ふつうの編集
+    #[test]
+    fn text_change_from_reload_keeps_the_document_saved() {
+        let mut document = from_file(
+            "/tmp/a.txt",
+            &loaded("abc", TextEncoding::Utf8, LineEnding::Lf),
+        );
+        document.handle(DocumentEvent::TextChanged, &config());
+        assert_eq!(document.changes(), Changes::Unsaved);
+        document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from("/tmp/a.txt"),
+                document: loaded("abc", TextEncoding::ShiftJis, LineEnding::Lf),
+                language: language("Plain Text"),
+            },
+            &config(),
+        );
+        let version = document.version();
+        let commands = document.handle(DocumentEvent::TextChanged, &config());
+        assert_eq!(document.changes(), Changes::Saved);
+        assert!(commands.contains(&DocumentCommand::Highlight));
+        assert!(document.version() > version, "テキストは変わった");
+        document.handle(DocumentEvent::TextChanged, &config());
+        assert_eq!(document.changes(), Changes::Unsaved);
+    }
+
     #[test]
     fn detects_language_from_content_without_extension() {
         let document = from_file(
@@ -776,7 +864,7 @@ mod tests {
         );
         assert_eq!(document.language(), &language("TSV"));
         assert_eq!(document.changes(), Changes::Saved);
-        assert_eq!(document.title(&Buffer::new("a\tb")), "x.tsv");
+        assert_eq!(document.title(&Buffer::new("a\tb")).to_string(), "x.tsv");
     }
 
     #[test]
@@ -939,18 +1027,32 @@ mod tests {
     #[test]
     fn scratch_title_is_first_line() {
         let document = Document::scratch();
-        assert_eq!(document.title(&Buffer::new("")), "Untitled");
+        let title = |text: &str| document.title(&Buffer::new(text));
+        assert_eq!(title(""), Title::Untitled);
         assert_eq!(
-            document.title(&Buffer::new("\n  \n  hello world \nnext")),
-            "hello world"
+            title("\n  \n  hello world \nnext"),
+            Title::Text("hello world".to_string())
         );
         assert_eq!(
-            document.title(&Buffer::new("あ".repeat(50))),
-            format!("{}…", "あ".repeat(40))
+            title(&"あ".repeat(50)),
+            Title::Text(format!("{}…", "あ".repeat(40)))
+        );
+        assert_eq!(title(&"あ".repeat(40)), Title::Text("あ".repeat(40)));
+    }
+
+    /// 空のスクラッチパッドのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
+    #[test]
+    fn only_the_untitled_title_is_translated() {
+        use crate::i18n::Language as Ui;
+        let document = Document::scratch();
+        assert_eq!(document.title(&Buffer::new("")).to_string(), "Untitled");
+        assert_eq!(
+            document.title(&Buffer::new("")).render(Ui::Ja),
+            crate::i18n::translate(Ui::Ja, "Untitled")
         );
         assert_eq!(
-            document.title(&Buffer::new("あ".repeat(40))),
-            "あ".repeat(40)
+            document.title(&Buffer::new("Untitled")).render(Ui::Ja),
+            "Untitled"
         );
     }
 

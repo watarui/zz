@@ -18,7 +18,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
     IntoElement as _, ParentElement, StatefulInteractiveElement as _, Styled, Subscription, Task,
     Window, div, px,
 };
@@ -29,7 +29,7 @@ use zz_core::config::AiConfig;
 use zz_core::transform::{Edit, SelectionAfter};
 use zz_core::vim::{Event, ModeKind};
 
-use super::DocumentView;
+use super::{DocumentView, Label};
 use crate::diff_rows::DiffRows;
 use crate::i18n::t;
 
@@ -81,9 +81,6 @@ impl AiBar {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
-                .placeholder(t(
-                    "Instruction for AI (Enter to run, Shift+Enter for a new line)",
-                ))
         });
         let subscription = cx.subscribe_in(
             &input,
@@ -111,7 +108,23 @@ impl AiBar {
             review: None,
             running: None,
         };
+        bar.label_inputs(t, window, cx);
         (bar, subscription)
+    }
+
+    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
+    pub(super) fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+        let placeholder =
+            zz_core::text!("Instruction for AI (Enter to run, Shift+Enter for a new line)");
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(label(placeholder), window, cx);
+        });
+    }
+
+    /// 入力欄の案内（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
+        vec![self.input.read(cx).presentation().placeholder().clone()]
     }
 
     fn is_reviewing(&self) -> bool {

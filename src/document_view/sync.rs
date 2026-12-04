@@ -3,16 +3,15 @@
 //! 付帯情報の状態機械に起きたことを渡し、返った依頼（[`DocumentCommand`]）を当てる。
 //! 言語・折り返し・行番号・不可視文字・表表示は、付帯情報と設定から決めてエディタコンポーネントに合わせる。
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{DocumentCommand, DocumentEvent};
+use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
 use zz_core::config::AppConfig;
 use zz_core::vim::Event;
 
 use super::editor::{tab_size, tab_width};
 use super::vim_commands::vim_settings;
 use super::{DocumentView, ViewEvent};
-use crate::highlight;
+use crate::highlight::{self, ColumnColors};
 
 impl DocumentView {
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
@@ -32,10 +31,14 @@ impl DocumentView {
         {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
         }
+        // 列の色（`theme.csv_palette`）が変わったかもしれない
+        self.sync_language(cx);
         self.sync_view_options(window, cx);
         // 種類ごとの ON / OFF や色が変わったかもしれない
         self.invisibles
             .mark(&self.state, &self.config.invisibles, cx);
+        // 画面の言語（`[ui] language`）が変わったかもしれない
+        self.label_inputs(crate::i18n::t, window, cx);
         cx.notify();
     }
 
@@ -76,29 +79,39 @@ impl DocumentView {
 
     /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したとき・
     /// 定義ファイルを読み直したときなど）。名前が同じでも、定義が新しくなっていれば差し込み直す。
+    /// 列の色の決め手（配色の明るい / 暗い・設定の `theme.csv_palette`）が変わったときも、差し込む言語なら差し込み直す。
     ///
     /// CSV / TSV やルールの言語にしたときはハイライトを差し込む。エディタコンポーネントの Tree-sitter のハイライトは
     /// 外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない（開き直すと付く）
-    fn sync_language(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_language(&mut self, cx: &mut Context<Self>) {
         let language = self.document.language();
-        if language.same_definition(&self.highlighted) {
+        let plugs_in = highlight::plugs_in(language);
+        let colors = ColumnColors::current(&self.config, cx);
+        // 差し込まない言語では列の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の色が消える）
+        let same_colors = !plugs_in || colors == self.column_colors;
+        if language.same_definition(&self.highlighted) && same_colors {
             return;
         }
         self.highlighted = language.clone();
         let name = highlight::editor_language(language);
-        let plugs_in = highlight::plugs_in(language);
-        let dark = cx.theme().mode.is_dark();
-        let palette = self.config.theme.csv_palette.as_ref();
         self.state.update(cx, |state, cx| {
             if plugs_in {
-                state.set_highlighter_factory(highlight::factory(dark, palette), cx);
+                state.set_highlighter_factory(highlight::factory(&colors), cx);
             }
             state.set_highlighter(name, cx);
         });
+        if plugs_in {
+            self.column_colors = colors;
+        }
     }
 
-    /// 折り返し・行番号・不可視文字を付帯情報に合わせる
+    /// 折り返し・行番号・不可視文字・読み取り専用を付帯情報に合わせる
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
+        // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の置き換え
+        // （`replace`。Vim・表・AI・置換・読み直し）は通す。通すかの判断は付帯情報（`judge_vim` `judge_edit`）がする。
+        // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる
+        let read_only = self.document.access() == Access::ReadOnly;
         let wrap = self.document.wraps(&self.config);
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
         let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
@@ -107,6 +120,7 @@ impl DocumentView {
         // エディタコンポーネントはスペースとタブを一緒に描く（片方だけは選べない）
         let whitespaces = invisibles && (kinds.space || kinds.tab);
         self.state.update(cx, |state, cx| {
+            state.set_readonly(read_only, cx);
             state.set_soft_wrap(wrap, window, cx);
             state.set_line_number(line_numbers, window, cx);
             state.set_show_whitespaces(whitespaces, window, cx);

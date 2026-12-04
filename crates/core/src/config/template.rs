@@ -21,7 +21,7 @@ preset = "zz"                    # Theme: the name of a theme file (*.json / *.j
 # background = "#1e1e1e"         # Editor background (defaults to the theme color)
 # foreground = "#d4d4d4"         # Editor text
 # current_line = "#2c313a"       # Background of the cursor line
-# csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # Column colors for CSV / TSV (applied when the file is reopened)
+# csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # Column colors for CSV / TSV
 
 [editor]
 # font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # Editor font: the first installed one of the comma-separated candidates (defaults to the editor's monospace font)

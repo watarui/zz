@@ -55,7 +55,8 @@ impl DocumentView {
     /// `:sav ファイル`
     pub(super) fn save_as_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let path = crate::paths::resolve(name, Some(&self.base_directory()));
-        self.write_to(path, window, cx);
+        // 書けなかったことは、書く関数がステータスバーに知らせる
+        let _saved = self.write_to(path, window, cx);
     }
 
     /// `:e!`

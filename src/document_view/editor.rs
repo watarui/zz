@@ -21,7 +21,7 @@ use zz_core::config::AppConfig;
 
 use super::DocumentView;
 use super::context_menu::context_menu;
-use crate::highlight;
+use crate::highlight::{self, ColumnColors};
 
 /// タブの幅（設定の値）
 pub(super) fn tab_width(config: &AppConfig) -> usize {
@@ -36,15 +36,16 @@ pub(super) fn tab_size(width: usize) -> TabSize {
     }
 }
 
-/// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅は付帯情報と設定から）
+/// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅は付帯情報と設定から。
+/// 列の色は `column_colors`）
 pub(super) fn new_state(
     config: &AppConfig,
     document: &Document,
+    column_colors: &ColumnColors,
     text: String,
     window: &mut Window,
     cx: &mut Context<DocumentView>,
 ) -> Entity<EditorState> {
-    let dark = cx.theme().mode.is_dark();
     let language = document.language();
     let editor_language = highlight::editor_language(language);
     let plugs_in = highlight::plugs_in(language);
@@ -60,8 +61,7 @@ pub(super) fn new_state(
             .default_value(text);
         // 差し込むと Tree-sitter のハイライトが使われなくなるので、列ごとの色かルールの言語のときだけ
         if plugs_in {
-            let palette = config.theme.csv_palette.as_ref();
-            state.set_highlighter_factory(highlight::factory(dark, palette), cx);
+            state.set_highlighter_factory(highlight::factory(column_colors), cx);
         }
         state
     })
@@ -100,6 +100,9 @@ impl DocumentView {
             .pl(self.left_padding(cx))
             .gutter_style(gutter)
             .line_height(relative(line_height))
+            // 描くたびにエディタコンポーネントの読み取り専用を、この値で決め直す（渡さないと編集できるに戻る）。
+            // 止めるのは利用者の編集だけで、Shell の置き換え（`replace`）は通す
+            .readonly(read_only)
             .context_menu(context_menu(read_only))
     }
 

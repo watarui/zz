@@ -73,6 +73,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::{
+    Theme,
     input::{EditorState, InputEvent, InputState},
     v_flex,
 };
@@ -88,6 +89,7 @@ use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::Language;
 use zz_core::vim::{Event, Toggle, Vim, VimOption};
 
+use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
 use ai_bar::AiBar;
@@ -114,6 +116,10 @@ pub enum ViewEvent {
     PersistRequested,
 }
 
+/// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。
+/// 入力欄の案内を入れ直すときに渡す（テストでは目印の文に置き換えて、入れ直されたかを確かめる）
+type Label = fn(&'static str) -> &'static str;
+
 /// タブ 1 つ分の画面。機能ごとの状態は、その機能のモジュールの型にまとめて持つ
 pub struct DocumentView {
     config: AppConfig,
@@ -125,6 +131,8 @@ pub struct DocumentView {
     state: Entity<EditorState>,
     /// エディタコンポーネントのハイライトに設定している言語
     highlighted: Language,
+    /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
+    column_colors: ColumnColors,
 
     vim: Vim,
     /// キーの時刻の起点（`jk` の待ち時間に使う）
@@ -223,17 +231,23 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = editor::new_state(&config, &document, text, window, cx);
+        let column_colors = ColumnColors::current(&config, cx);
+        let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBar::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
         let (ai, ai_subscription) = AiBar::new(window, cx);
+        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる
+        let theme_changed = cx.observe_global_in::<Theme>(window, |this, _, cx| {
+            this.sync_language(cx);
+        });
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
             .chain(find_subscriptions)
-            .chain([command_line_subscription, ai_subscription])
+            .chain([command_line_subscription, ai_subscription, theme_changed])
             .collect();
         let mut this = Self {
             highlighted: document.language().clone(),
+            column_colors,
             vim: Vim::new(vim_commands::vim_settings(&config)),
             started: Instant::now(),
             block: Vec::new(),
@@ -344,6 +358,33 @@ impl DocumentView {
         self.refresh_git(cx);
         self.read_clipboard(window, cx);
     }
+
+    /// 入力欄（検索・置換・AI・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
+    fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+        self.find.label_inputs(label, window, cx);
+        self.ai.label_inputs(label, window, cx);
+        if let Some(grid) = &self.grid {
+            grid.label_inputs(label, window, cx);
+        }
+    }
+}
+
+/// 入力欄の案内をテストで確かめる
+#[cfg(test)]
+impl DocumentView {
+    fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
+        let mut placeholders = self.find.placeholders(cx);
+        placeholders.extend(self.ai.placeholders(cx));
+        if let Some(grid) = &self.grid {
+            placeholders.extend(grid.placeholders(cx));
+        }
+        placeholders
+    }
+
+    /// 案内を目印の文に置き換える（設定を読み直したときに入れ直されるかを確かめる）
+    fn overwrite_placeholders(&self, window: &mut Window, cx: &mut App) {
+        self.label_inputs(|_| "stale", window, cx);
+    }
 }
 
 /// 外から読むもの
@@ -359,7 +400,9 @@ impl DocumentView {
 
     /// タブやウインドウのタイトル
     pub fn title(&self, cx: &App) -> String {
-        self.document.title(&RopeText(self.state.read(cx).text()))
+        self.document
+            .title(&RopeText(self.state.read(cx).text()))
+            .render(crate::i18n::language())
     }
 
     /// 今のテキスト（差分ビューアで比べるときに写す）

@@ -23,7 +23,7 @@ use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 
-use super::DocumentView;
+use super::{DocumentView, Label};
 use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
 
@@ -76,8 +76,8 @@ impl FindBar {
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) -> (Self, [Subscription; 2]) {
-        let pattern = cx.new(|cx| InputState::new(window, cx).placeholder(t("Find")));
-        let replacement = cx.new(|cx| InputState::new(window, cx).placeholder(t("Replace")));
+        let pattern = cx.new(|cx| InputState::new(window, cx));
+        let replacement = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = [
             cx.subscribe_in(
                 &pattern,
@@ -118,7 +118,27 @@ impl FindBar {
             pattern,
             replacement,
         };
+        bar.label_inputs(t, window, cx);
         (bar, subscriptions)
+    }
+
+    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
+    pub(super) fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+        self.pattern.update(cx, |input, cx| {
+            input.set_placeholder(label(zz_core::text!("Find")), window, cx);
+        });
+        self.replacement.update(cx, |input, cx| {
+            input.set_placeholder(label(zz_core::text!("Replace")), window, cx);
+        });
+    }
+
+    /// 入力欄の案内（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
+        [&self.pattern, &self.replacement]
+            .into_iter()
+            .map(|input| input.read(cx).presentation().placeholder().clone())
+            .collect()
     }
 
     /// 起きたことを状態機械に渡す（テキストと選択はエディタコンポーネントから読む）。

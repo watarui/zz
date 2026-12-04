@@ -40,7 +40,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
-use gpui_kit::{App, ElementId, Entity, FocusHandle, Focusable as _, Subscription};
+use gpui_kit::{App, ElementId, Entity, FocusHandle, Focusable as _, Subscription, Window};
 use zz_core::app::grid::Grid;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
@@ -156,6 +156,17 @@ pub(super) struct GridPane {
 }
 
 impl GridPane {
+    /// 絞り込みの入力欄の案内を入れる（設定を読み直して言語が変わったとき）
+    pub(super) fn label_inputs(&self, label: super::Label, window: &mut Window, cx: &mut App) {
+        self.filter.label_inputs(label, window, cx);
+    }
+
+    /// 入力欄の案内（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
+        self.filter.placeholders(cx)
+    }
+
     /// ステータスバーに出すモード
     pub(super) fn mode(&self) -> ModeKind {
         self.grid.mode()
@@ -169,7 +180,7 @@ impl GridPane {
     /// ステータスバーに出す位置（1 始まり）
     pub(super) fn position(&self) -> String {
         let cursor = self.grid.cursor();
-        format!("Row {}, Col {}", cursor.row + 1, cursor.column + 1)
+        crate::i18n::tf!("Row {}, Col {}", cursor.row + 1, cursor.column + 1)
     }
 
     /// 入力欄でセルを書いているか

@@ -94,7 +94,7 @@ impl DocumentView {
         let position = self.grid.as_ref().map_or_else(
             || {
                 let position = self.state.read(cx).cursor_position();
-                format!("Ln {}, Col {}", position.line + 1, position.character + 1)
+                crate::i18n::tf!("Ln {}, Col {}", position.line + 1, position.character + 1)
             },
             GridPane::position,
         );

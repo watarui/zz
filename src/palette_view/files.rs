@@ -174,7 +174,10 @@ impl Files {
             .border_color(theme.border)
             .bg(theme.background)
             .child(
+                // エディタコンポーネントは描くたびに読み取り専用かを入れ直すので、ここでも渡す
+                // （作るときの `set_readonly` だけでは、描いたあとに編集できる状態に戻る）
                 Editor::new(&self.editor)
+                    .readonly(true)
                     .bordered(false)
                     .h(relative(1.))
                     .text_xs(),

@@ -1504,8 +1504,9 @@ fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
     use super::FileAction;
-    // 「あい」の Shift_JIS
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2]));
+    // 「あいa」の Shift_JIS（5 バイト）
+    let host =
+        Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2, b'a']));
     let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -1514,7 +1515,7 @@ fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt());
-    assert_eq!(text(&view, cx), "あい");
+    assert_eq!(text(&view, cx), "あいa");
     assert_eq!(
         view.read_with(cx, |view, _| view.document.encoding()),
         TextEncoding::ShiftJis
@@ -1526,7 +1527,9 @@ fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    assert_eq!(text(&view, cx), "あい");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(text(&view, cx), "あいa");
+    assert!(message(&view, cx).1);
 }
 
 /// `:r ファイル` は、今のファイルのフォルダから読んで次の行に差し込む
@@ -1578,4 +1581,240 @@ fn undo_and_redo_follow_a_character_change(cx: &mut TestAppContext) {
     keys(cx, "gg<c-r>");
     assert_eq!(text(&view, cx), "abc\ndf\n");
     assert_eq!(text_cursor(&view, cx), 5);
+}
+
+// MARK: 開き直したあとの「保存していない」・読み取り専用・保存して閉じる・列の色
+
+/// 文字コードを指定して開き直しても、中身はファイルと同じなので「保存していない」にはしない
+#[gpui_kit::test]
+fn reopening_with_an_encoding_leaves_the_tab_saved(cx: &mut TestAppContext) {
+    use super::FileAction;
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2]));
+    let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_action(FileAction::Reopen(TextEncoding::ShiftJis), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "あい");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    // そのあとの編集は「保存していない」にする
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// `:e!` で変更を捨てて読み直すと、「保存していない」ではなくなる
+#[gpui_kit::test]
+fn revert_discards_changes_and_leaves_the_tab_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// Vim を使わないとき、読み取り専用なら打った文字も貼り付けも入らない
+#[gpui_kit::test]
+fn read_only_blocks_typing_and_pasting_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
+        config.vim.enabled = false;
+    });
+    act(cx, super::ToggleReadOnly);
+    keys(cx, "xyz<enter><bs>");
+    assert_eq!(text(&view, cx), "abc\n");
+    cx.write_to_clipboard(ClipboardItem::new_string("P".to_string()));
+    cx.update(|window, cx| window.press(&clipboard_key("v"), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abc\n");
+    // 戻すと打てる
+    act(cx, super::ToggleReadOnly);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "xabc\n");
+}
+
+/// Insert モードのまま読み取り専用にしても、打った文字は入らない
+#[gpui_kit::test]
+fn read_only_blocks_typing_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "i");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    act(cx, super::ToggleReadOnly);
+    keys(cx, "xyz");
+    assert_eq!(text(&view, cx), "abc\n");
+}
+
+/// 読み取り専用でも、Vim を通さない Shell の置き換え（開き直し）は通す
+#[gpui_kit::test]
+fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        config.vim.enabled = false;
+    });
+    keys(cx, "x");
+    act(cx, super::ToggleReadOnly);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.revert(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abc\n");
+}
+
+/// 画面が閉じたいと知らせた回数を数える
+fn count_close_requests(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> std::rc::Rc<std::cell::Cell<usize>> {
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = count.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event: &super::ViewEvent, _| {
+            if matches!(event, super::ViewEvent::CloseRequested) {
+                counter.set(counter.get() + 1);
+            }
+        })
+        .detach();
+    });
+    count
+}
+
+/// スクラッチパッドを見えないウインドウに出す
+fn open_scratch<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    text: &str,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let config = AppConfig::default();
+    let host: Arc<dyn crate::host::Host> = host.clone();
+    let text = text.to_string();
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        crate::theme::apply(&config, window, cx);
+        DocumentView::scratch(config, host, text, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.activate(window, cx));
+        window.render_frame(cx);
+    });
+    (view, cx)
+}
+
+/// 保存先のあるファイルの `:wq` は、保存して閉じる
+#[gpui_kit::test]
+fn write_quit_saves_and_closes_a_file(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "x:wq<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(closes.get(), 1);
+}
+
+/// 書けないファイルの `:wq` は、保存できないので閉じない
+#[gpui_kit::test]
+fn write_quit_keeps_the_tab_when_saving_fails(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/locked.txt", "abc\n")
+            .with_unwritable("/w/locked.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/locked.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "x:wq<enter>");
+    assert_eq!(host.bytes("/w/locked.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(closes.get(), 0);
+    assert!(message(&view, cx).1);
+    keys(cx, ":x<enter>");
+    assert_eq!(closes.get(), 0);
+}
+
+/// スクラッチパッドの `:wq` は、保存先を選んで保存し終えてから閉じる。選ぶのをやめたら閉じない
+#[gpui_kit::test]
+fn write_quit_on_scratch_closes_after_the_save_dialog(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let closes = count_close_requests(&view, cx);
+    // やめる
+    keys(cx, ":wq<enter>");
+    assert!(cx.did_prompt_for_new_path());
+    assert_eq!(closes.get(), 0, "保存先を選ぶ前には閉じない");
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(closes.get(), 0);
+    // 選ぶ
+    keys(cx, ":x<enter>");
+    cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/memo.txt")));
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(closes.get(), 1);
+}
+
+/// CSV の列の色は、配色（明るい / 暗い）の切り替えと設定の `theme.csv_palette` に付いてくる
+#[gpui_kit::test]
+fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) {
+    use crate::highlight::ColumnColors;
+    use zz_core::config::{Appearance, Color, Palette};
+    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let colors =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.column_colors.clone());
+    let apply = |appearance, cx: &mut VisualTestContext| {
+        let mut config = AppConfig::default();
+        colored(&mut config);
+        config.theme.appearance = appearance;
+        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+        cx.run_until_parked();
+    };
+    apply(Appearance::Light, cx);
+    assert_eq!(colors(cx), ColumnColors::new(false, None));
+    apply(Appearance::Dark, cx);
+    assert_eq!(colors(cx), ColumnColors::new(true, None));
+    // 設定の色
+    let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut config = AppConfig::default();
+            colored(&mut config);
+            config.theme.csv_palette = Some(palette.clone());
+            view.set_config(config, window, cx);
+        });
+    });
+    assert_eq!(colors(cx), ColumnColors::new(true, Some(&palette)));
+    // 編集もできる
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+/// 入力欄の案内（プレースホルダ）は、設定を読み直したときに今の言語で入れ直す
+#[gpui_kit::test]
+fn placeholders_are_set_again_when_the_config_is_reloaded(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let placeholders =
+        |cx: &mut VisualTestContext| view.read_with(cx, super::DocumentView::placeholders);
+    let fresh = placeholders(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.overwrite_placeholders(window, cx);
+        });
+    });
+    assert!(
+        placeholders(cx)
+            .iter()
+            .all(|placeholder| placeholder == "stale")
+    );
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut config = AppConfig::default();
+            table(&mut config);
+            view.set_config(config, window, cx);
+        });
+    });
+    assert_eq!(placeholders(cx), fresh);
 }

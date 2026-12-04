@@ -8,7 +8,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::grid::Event as GridEvent;
@@ -16,6 +16,7 @@ use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
 use super::{DocumentView, FilterByCell, GridData, HideFilter, ShowFilter};
+use crate::document_view::Label;
 use crate::i18n::{t, tf};
 
 /// 絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
@@ -34,11 +35,7 @@ pub(super) struct FilterBar {
 impl FilterBar {
     /// 入力欄を作る（中身が変わったら絞り込み、Enter で表に戻る）
     pub(super) fn new(window: &mut Window, cx: &mut Context<DocumentView>) -> (Self, Subscription) {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t(
-                "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)",
-            ))
-        });
+        let input = cx.new(|cx| InputState::new(window, cx));
         let changed = cx.subscribe_in(
             &input,
             window,
@@ -58,7 +55,29 @@ impl FilterBar {
             input,
             open: false,
         };
+        bar.label_inputs(t, window, cx);
         (bar, changed)
+    }
+
+    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
+    pub(in crate::document_view) fn label_inputs(
+        &self,
+        label: Label,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let placeholder = zz_core::text!(
+            "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)"
+        );
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(label(placeholder), window, cx);
+        });
+    }
+
+    /// 入力欄の案内（テストで確かめる）
+    #[cfg(test)]
+    pub(in crate::document_view) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
+        vec![self.input.read(cx).presentation().placeholder().clone()]
     }
 
     /// 条件で絞り込んでいるか

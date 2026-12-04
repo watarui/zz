@@ -19,8 +19,9 @@ use gpui_kit::base::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
     InputHighlighterFactory, Rope,
 };
-use gpui_kit::{Context, HighlightStyle, Hsla, SharedString, Window, rgb};
-use zz_core::config::Palette;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
+use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
@@ -88,25 +89,52 @@ const PALETTE: [(u32, u32); 12] = [
     (0x1f6feb, 0x61afef), // 青
 ];
 
+/// CSV / TSV の列の色の決め手: 配色が暗いかと、設定の `theme.csv_palette`。
+///
+/// 色はハイライトの作り方（[`factory`]）を作るときに決まるので、これが変わったら作り直して差し込み直す。
+/// 作り直すかを比べられるよう、決め手だけを値として持つ
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnColors {
+    dark: bool,
+    custom: Option<Palette>,
+}
+
+impl ColumnColors {
+    pub fn new(dark: bool, custom: Option<&Palette>) -> Self {
+        Self {
+            dark,
+            custom: custom.cloned(),
+        }
+    }
+
+    /// 今の配色と設定から
+    pub fn current(config: &AppConfig, cx: &App) -> Self {
+        Self::new(cx.theme().mode.is_dark(), config.theme.csv_palette.as_ref())
+    }
+
+    /// 列ごとの色。設定の色がなければ、配色（明るい / 暗い）に合わせた 12 色
+    fn colors(&self) -> Rc<[Hsla]> {
+        match &self.custom {
+            Some(palette) => palette
+                .colors()
+                .iter()
+                .map(|color| Hsla::from(rgb(color.to_u32())))
+                .collect(),
+            None => PALETTE
+                .iter()
+                .map(|&(light, dark)| Hsla::from(rgb(if self.dark { dark } else { light })))
+                .collect(),
+        }
+    }
+}
+
 /// エディタコンポーネントに渡すハイライトの作り方。[`editor_language`] の名前から、列ごとの色かルールの
 /// ハイライトを作る。それ以外の言語では何も返さない。
 ///
 /// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
 /// [`plugs_in`] の言語のエディタにだけ設定する。
-///
-/// `custom` は設定の `theme.csv_palette`。なければ配色（明るい / 暗い）に合わせた 12 色を使う。
-pub fn factory(dark: bool, custom: Option<&Palette>) -> InputHighlighterFactory {
-    let colors: Rc<[Hsla]> = match custom {
-        Some(palette) => palette
-            .colors()
-            .iter()
-            .map(|color| Hsla::from(rgb(color.to_u32())))
-            .collect(),
-        None => PALETTE
-            .iter()
-            .map(|&(light, dark_color)| Hsla::from(rgb(if dark { dark_color } else { light })))
-            .collect(),
-    };
+pub fn factory(column_colors: &ColumnColors) -> InputHighlighterFactory {
+    let colors = column_colors.colors();
     Rc::new(move |language: &str| {
         let name = SharedString::from(language.to_string());
         if let Some(delimiter) = delimiter_for(language) {
