@@ -39,6 +39,10 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
+# 調べるときの dbg! と、書きかけの todo! / unimplemented!（止まる）を残さない
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 # リントを黙らせるときは `#[expect(..., reason = "…")]` にする（要らなくなったら警告で分かり、理由が残る）
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
