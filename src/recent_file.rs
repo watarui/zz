@@ -13,12 +13,12 @@ fn path() -> Option<PathBuf> {
 }
 
 /// 読む。ない・読めないときは空の一覧
-pub fn load() -> Recent {
+pub fn load(limit: usize) -> Recent {
     let paths = path()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str::<Vec<PathBuf>>(&text).ok())
         .unwrap_or_default();
-    Recent::from_saved(paths)
+    Recent::from_saved(paths, limit)
 }
 
 pub fn save(recent: &Recent) -> std::io::Result<()> {

@@ -1,0 +1,333 @@
+//! パレットの部品を使う 2 つの選択: ファイルの検索（Cmd-P）とテーマの選択。
+//!
+//! - ファイルの検索: 開いているタブ・最近使ったファイル・同じフォルダのファイルから探し、右にプレビューを出す。
+//!   選んだファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く。
+//! - テーマの選択: 選んでいる行のテーマを試しに当て、決めたら設定ファイルの `theme.preset` に書く。
+//!   Esc などで閉じたら元のテーマに戻す。
+//!
+//! 候補の並びとプレビューの切り出しは `zz-core` の [`finder`]。ここはディスクとタブから材料を集める。
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, command::CommandItem, h_flex, v_flex,
+};
+use gpui_kit::{
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
+};
+use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
+use zz_core::app::tabs::TabsEvent;
+use zz_core::config::NonBlank;
+
+use super::{CommandState, PaletteKind, Workspace};
+
+/// プレビューのために読む先頭の大きさ
+const PREVIEW_BYTES: u64 = 64 * 1024;
+/// 同じフォルダから拾うファイルの数の上限（大きなフォルダで固まらないように）
+const DIRECTORY_LIMIT: usize = 2000;
+/// 一覧とプレビューの高さ
+const LIST_HEIGHT: f32 = 460.;
+
+/// 開いているファイルの検索
+pub(super) struct Files {
+    candidates: Vec<Candidate>,
+    /// 選んでいる行のプレビュー
+    preview: Option<(usize, Preview)>,
+}
+
+/// 開いているテーマの選択
+pub(super) struct Themes {
+    names: Vec<SharedString>,
+    /// 開いたときに当たっていたテーマ（印を付ける）
+    current: SharedString,
+}
+
+impl Workspace {
+    pub(super) fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(
+            |kind| matches!(kind, PaletteKind::Files(_)),
+            |this, cx| {
+                let mut files = Files {
+                    candidates: this.finder_candidates(cx),
+                    preview: None,
+                };
+                files.preview = this.preview_of(&files, 0, cx);
+                PaletteKind::Files(files)
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn toggle_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(
+            |kind| matches!(kind, PaletteKind::Themes(_)),
+            |_, cx| {
+                PaletteKind::Themes(Themes {
+                    names: crate::theme::names(cx),
+                    current: crate::theme::current(cx),
+                })
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
+    fn finder_candidates(&self, cx: &Context<Self>) -> Vec<Candidate> {
+        let tabs: Vec<(_, Option<PathBuf>, String)> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|tab| {
+                let pane = self.views.get(&tab.id)?;
+                let path = pane
+                    .document()
+                    .and_then(|view| view.read(cx).path().map(Path::to_path_buf));
+                Some((tab.id, path, pane.title(cx)))
+            })
+            .collect();
+        let open: Vec<OpenTab<'_>> = tabs
+            .iter()
+            .map(|(id, path, title)| OpenTab {
+                id: *id,
+                path: path.as_deref(),
+                title,
+            })
+            .collect();
+        let directory = self
+            .active()
+            .and_then(|view| view.read(cx).path()?.parent().map(Path::to_path_buf))
+            .map_or_else(Vec::new, |dir| directory_files(&dir));
+        finder::candidates(&open, self.recent.paths(), &directory)
+    }
+
+    /// 候補のプレビュー。開いているタブは保存前の中身を出す
+    fn preview_of(
+        &self,
+        files: &Files,
+        row: usize,
+        cx: &Context<Self>,
+    ) -> Option<(usize, Preview)> {
+        let candidate = files.candidates.get(row)?;
+        let preview = match (&candidate.source, &candidate.path) {
+            (Source::Tab(id), _) => {
+                let view = self.views.get(id)?.document()?;
+                finder::preview_text(&view.read(cx).text(cx))
+            }
+            (_, Some(path)) => read_preview(path)?,
+            (_, None) => return None,
+        };
+        Some((row, preview))
+    }
+
+    fn preview_file(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(PaletteKind::Files(files)) = self.palette.as_ref().map(|p| &p.kind) else {
+            return;
+        };
+        if files
+            .preview
+            .as_ref()
+            .is_some_and(|(shown, _)| *shown == row)
+        {
+            return;
+        }
+        let preview = self.preview_of(files, row, cx);
+        if let Some(PaletteKind::Files(files)) = self.palette.as_mut().map(|p| &mut p.kind) {
+            files.preview = preview;
+        }
+        cx.notify();
+    }
+
+    /// 選んだファイル: 開いていればそのタブ、なければ新しいタブで開く
+    pub(super) fn run_file(
+        &mut self,
+        files: Files,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(candidate) = files.candidates.into_iter().nth(row) else {
+            return;
+        };
+        match (candidate.source, candidate.path) {
+            (Source::Tab(id), _) => self.send(TabsEvent::Select(id), window, cx),
+            (_, Some(path)) => self.open_path(&path, window, cx),
+            (_, None) => {}
+        }
+    }
+
+    /// 選んでいる行のテーマを試しに当てる（設定はまだ変えない）
+    fn preview_theme(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PaletteKind::Themes(themes)) = self.palette.as_ref().map(|p| &p.kind) else {
+            return;
+        };
+        let Some(name) = themes.names.get(row).and_then(|name| NonBlank::parse(name)) else {
+            return;
+        };
+        let mut config = self.config.clone();
+        config.theme.preset = name;
+        crate::theme::apply(&config, window, cx);
+    }
+
+    /// 選んだテーマを設定ファイルに書く（書いたら設定の読み直しで全体に当たる）
+    pub(super) fn run_theme(
+        &mut self,
+        themes: &Themes,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = themes.names.get(row) else {
+            return;
+        };
+        if let Some(preset) = NonBlank::parse(name) {
+            self.config.theme.preset = preset;
+        }
+        self.push_config(window, cx);
+        let result = crate::config_file::set_string("theme", "preset", name);
+        if let Some(view) = self.active().cloned() {
+            let (text, error) = match result {
+                Ok(()) => (format!("テーマを {name} にしました"), false),
+                Err(error) => (format!("テーマを設定ファイルに書けません: {error}"), true),
+            };
+            view.update(cx, |view, cx| view.show_message(text, error, cx));
+        }
+    }
+
+    pub(super) fn file_list(
+        state: &Entity<CommandState>,
+        files: &Files,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let items = files.candidates.iter().map(|candidate| {
+            let name = candidate.name.clone();
+            let folder = candidate
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|dir| format!("{}/", crate::paths::abbreviate_home(dir)));
+            let (icon, keyword) = match candidate.source {
+                Source::Tab(_) => (IconName::File, "tab"),
+                Source::Recent => (IconName::Clock, "recent"),
+                Source::Directory => (IconName::Folder, "folder"),
+            };
+            CommandItem::new()
+                .label(name.clone())
+                .keywords(folder.clone().into_iter().chain([keyword.to_string()]))
+                .child(move |_, _| {
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(div().flex_shrink_0().child(name.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(folder.clone().unwrap_or_default()),
+                        )
+                        .child(Icon::new(icon).xsmall().text_color(muted).flex_shrink_0())
+                })
+        });
+        let preview = cx.entity().downgrade();
+        Self::palette_command(state, cx)
+            .items(items)
+            .placeholder("ファイルを検索（開いているタブ・最近使ったファイル・同じフォルダ）")
+            .max_h(px(LIST_HEIGHT))
+            .on_select(move |index, _, cx| {
+                let _ = preview.update(cx, |this, cx| this.preview_file(index.row, cx));
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn theme_list(
+        state: &Entity<CommandState>,
+        themes: &Themes,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let items = themes.names.iter().map(|name| {
+            CommandItem::new()
+                .label(name.clone())
+                .checked(*name == themes.current)
+        });
+        let preview = cx.entity().downgrade();
+        Self::palette_command(state, cx)
+            .items(items)
+            .placeholder("テーマを選ぶ")
+            .on_select(move |index, window, cx| {
+                let _ = preview.update(cx, |this, cx| this.preview_theme(index.row, window, cx));
+            })
+            .into_any_element()
+    }
+}
+
+/// 右のプレビュー（行番号つき。色分けはしない）
+pub(super) fn render_preview(files: &Files, cx: &Context<Workspace>) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let body = match &files.preview {
+        Some((_, Preview::Text(lines))) => {
+            let width = lines.len().max(1).to_string().len();
+            v_flex()
+                .children(lines.iter().enumerate().map(|(index, line)| {
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(muted)
+                                .child(format!("{:>width$}", index + 1)),
+                        )
+                        .child(div().whitespace_nowrap().child(line.clone()))
+                }))
+                .into_any_element()
+        }
+        Some((_, Preview::Binary)) => div()
+            .text_color(muted)
+            .child("文字ではないのでプレビューできません")
+            .into_any_element(),
+        None => div().into_any_element(),
+    };
+    div()
+        .id("finder-preview")
+        .w(px(560.))
+        .flex_shrink_0()
+        .h(px(LIST_HEIGHT + 52.))
+        .overflow_hidden()
+        .border_l_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .p_2()
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .child(body)
+        .into_any_element()
+}
+
+/// フォルダの中のファイル（フォルダは除く。多すぎる分は捨てる）
+fn directory_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .take(DIRECTORY_LIMIT)
+        .collect()
+}
+
+/// ファイルの先頭を読んでプレビューにする。読めなければ `None`
+fn read_preview(path: &Path) -> Option<Preview> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(PREVIEW_BYTES).read_to_end(&mut bytes).ok()?;
+    Some(finder::preview(&bytes))
+}

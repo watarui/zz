@@ -2,10 +2,13 @@
 //!
 //! テーマは部品（gpui-component）のテーマファイル（JSON）の形で持つ。1 つのファイルに暗い・明るいの組が入り、
 //! 画面の色と、本文の色分け（エディタの背景・行番号・構文の色）をまとめて決める。
-//! - 同梱: `themes/one.json`（One Dark / One Light。Zed の既定の配色に寄せたもの）
+//! - 同梱: `themes/one.json`（One Dark / One Light。Zed の既定の配色に寄せたもの）、
+//!   `themes/ayu.json`（Ayu Dark / Ayu Mirage / Ayu Light。gpui-component のテーマに Mirage を足したもの）、
+//!   `themes/tokyonight.json`（Tokyo Night / Storm / Moon / Day。gpui-component のテーマに Day を足したもの）
 //! - 利用者のもの: 設定フォルダの `themes/*.json`（部品のテーマファイルをそのまま置ける）
 //!
-//! 設定の `theme.preset` が名前（`One`・`Ayu` など）で、`<名前> Dark` / `<名前> Light` を選ぶ。
+//! 設定の `theme.preset` がテーマの名前（`Ayu Mirage` など）なら、OS の外観にかかわらずそれを使う。
+//! 組の名前（`One`・`Ayu` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -18,7 +21,11 @@ use gpui_kit::{App, Hsla, SharedString, Window, font, px, rgb};
 use zz_core::config::{AppConfig, Appearance, Color};
 
 /// 同梱のテーマ
-const BUNDLED: &str = include_str!("../themes/one.json");
+const BUNDLED: [&str; 3] = [
+    include_str!("../themes/one.json"),
+    include_str!("../themes/ayu.json"),
+    include_str!("../themes/tokyonight.json"),
+];
 
 /// 見つからないときに使う同梱のテーマの名前
 const FALLBACK: &str = "One";
@@ -68,8 +75,10 @@ const SELECTION_ALPHA_LIGHT: f32 = 0.35;
 pub fn load(cx: &mut App) -> Vec<String> {
     let mut problems = Vec::new();
     let registry = ThemeRegistry::global_mut(cx);
-    if let Err(error) = registry.load_themes_from_str(BUNDLED) {
-        problems.push(format!("同梱のテーマを読めません: {error}"));
+    for bundled in BUNDLED {
+        if let Err(error) = registry.load_themes_from_str(bundled) {
+            problems.push(format!("同梱のテーマを読めません: {error}"));
+        }
     }
     let Some(dir) = crate::paths::themes_dir() else {
         return problems;
@@ -188,20 +197,38 @@ fn overlay(theme: &mut Theme, config: &AppConfig, default_font: SharedString) {
     theme.table_hover = gpui_kit::transparent_black();
 }
 
-/// `<名前> Dark` / `<名前> Light`、なければその名前そのもの（外観が合うときだけ）
+/// その名前のテーマ（外観は問わない）、なければ `<名前> Dark` / `<名前> Light`
 fn find(registry: &ThemeRegistry, name: &str, mode: ThemeMode) -> Option<Rc<ThemeFile>> {
     let suffix = if mode.is_dark() { "Dark" } else { "Light" };
     let themes = registry.themes();
     let wanted = format!("{name} {suffix}");
     themes
         .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(&wanted))
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
         .or_else(|| {
             themes
                 .iter()
-                .find(|(key, file)| key.eq_ignore_ascii_case(name) && file.mode == mode)
+                .find(|(key, _)| key.eq_ignore_ascii_case(&wanted))
         })
         .map(|(_, file)| file.clone())
+}
+
+/// 選べるテーマの名前（暗いもの、明るいものの順に、それぞれ名前順）
+pub fn names(cx: &App) -> Vec<SharedString> {
+    let mut themes: Vec<(bool, SharedString)> = ThemeRegistry::global(cx)
+        .themes()
+        .iter()
+        // 部品の既定のテーマ（Default Light など）は出さない
+        .filter(|(_, file)| !file.is_default)
+        .map(|(name, file)| (!file.mode.is_dark(), name.clone()))
+        .collect();
+    themes.sort();
+    themes.into_iter().map(|(_, name)| name).collect()
+}
+
+/// 今当たっているテーマの名前
+pub fn current(cx: &App) -> SharedString {
+    Theme::global(cx).theme_name().clone()
 }
 
 fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {
@@ -220,10 +247,12 @@ mod tests {
 
     #[test]
     fn 同梱のテーマは読めて暗いのと明るいのがある() {
-        let set: gpui_kit::component::ThemeSet = serde_json::from_str(BUNDLED).unwrap();
-        let themes: Vec<_> = set
-            .themes
+        let themes: Vec<_> = BUNDLED
             .iter()
+            .flat_map(|text| {
+                let set: gpui_kit::component::ThemeSet = serde_json::from_str(text).unwrap();
+                set.themes
+            })
             .map(|theme| {
                 (
                     theme.name.to_string(),
@@ -237,6 +266,13 @@ mod tests {
             [
                 ("One Dark".to_string(), ThemeMode::Dark, true),
                 ("One Light".to_string(), ThemeMode::Light, true),
+                ("Ayu Dark".to_string(), ThemeMode::Dark, true),
+                ("Ayu Mirage".to_string(), ThemeMode::Dark, true),
+                ("Ayu Light".to_string(), ThemeMode::Light, true),
+                ("Tokyo Night".to_string(), ThemeMode::Dark, true),
+                ("Tokyo Storm".to_string(), ThemeMode::Dark, true),
+                ("Tokyo Moon".to_string(), ThemeMode::Dark, true),
+                ("Tokyo Day".to_string(), ThemeMode::Light, true),
             ]
         );
     }

@@ -84,6 +84,9 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "csv", &mut config.csv, |r, t, csv| {
         r.field(t, "csv.table", &mut csv.table, boolean);
     });
+    reader.section(&root, "files", &mut config.files, |r, t, files| {
+        r.field(t, "files.recent", &mut files.recent, int_in(1..=1000));
+    });
     reader.section(&root, "ai", &mut config.ai, |r, t, ai| {
         r.field(t, "ai.command", &mut ai.command, non_blank);
     });

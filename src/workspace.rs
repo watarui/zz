@@ -41,6 +41,8 @@ use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::palette::{self, Compare};
 use crate::pane::Pane;
+
+mod pickers;
 use crate::session::{self, SavedTab, Session};
 
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
@@ -62,6 +64,10 @@ gpui_kit::actions!(
         OpenFile,
         /// コマンドパレットを開く / 閉じる
         TogglePalette,
+        /// ファイルの検索（開いているタブ・最近使ったファイル・同じフォルダ）を開く / 閉じる
+        ToggleFileFinder,
+        /// テーマの選択を開く / 閉じる
+        SelectTheme,
         /// 終了する（開いているものはセッションに書き出してから）
         Quit,
         /// 設定ファイルをタブで開く（なければひな形を作る）
@@ -181,6 +187,7 @@ impl Workspace {
             .map(|tab| tab.id.get())
             .max()
             .unwrap_or(0);
+        let recent_limit = recent_limit(&config);
         let mut this = Self {
             config,
             tabs,
@@ -189,7 +196,7 @@ impl Workspace {
             last_id,
             persisting: None,
             palette: None,
-            recent: crate::recent_file::load(),
+            recent: crate::recent_file::load(recent_limit),
             _lifecycle: lifecycle,
             _watching_config: watch_config(window, cx),
         };
@@ -606,9 +613,7 @@ impl Render for Workspace {
             .bg(theme.background)
             // Finder などからファイルを落としたら、それぞれタブで開く
             .on_drop(cx.listener(Self::open_dropped))
-            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
-                this.toggle_palette(window, cx);
-            }))
+            .map(|root| Self::with_palette_actions(root, cx))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open(Open::Scratch, window, cx);
             }))
@@ -788,6 +793,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.config = loaded.config;
+        if self.recent.set_limit(recent_limit(&self.config)) {
+            self.recent_changed(cx);
+        }
         self.push_config(window, cx);
         if let Some(view) = self.active().cloned() {
             let (text, error) = if loaded.problems.is_empty() {
@@ -1002,6 +1010,8 @@ impl Workspace {
 
 /// コマンドパレットの幅
 const PALETTE_WIDTH: Pixels = px(560.);
+/// ファイルの検索は右にプレビューを並べるので広くする
+const FINDER_WIDTH: Pixels = px(1000.);
 
 /// タイトルバーの高さ（部品の値）
 const TITLE_BAR_HEIGHT: Pixels = px(34.);
@@ -1139,25 +1149,60 @@ impl Render for DraggedTab {
     }
 }
 
-/// 開いているコマンドパレット
+/// 開いているパレット（コマンド・ファイルの検索・テーマの選択。検索欄と一覧は同じ部品を使う）
 struct Palette {
     state: Entity<CommandState>,
-    entries: Vec<palette::Entry>,
+    kind: PaletteKind,
+}
+
+enum PaletteKind {
+    Commands(Vec<palette::Entry>),
+    Files(pickers::Files),
+    Themes(pickers::Themes),
 }
 
 impl Workspace {
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if let Some(open) = &self.palette {
+            let again = matches!(open.kind, PaletteKind::Commands(_));
             self.close_palette(window, cx);
-            return;
+            if again {
+                return;
+            }
         }
         let state = cx.new(|cx| CommandState::new(window, cx));
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         self.palette = Some(Palette {
             state,
-            entries: palette::entries(&self.other_documents(cx), self.recent.paths()),
+            kind: PaletteKind::Commands(palette::entries(
+                &self.other_documents(cx),
+                self.recent.paths(),
+            )),
         });
+        cx.notify();
+    }
+
+    /// パレットを開く（開いているものと同じ種類なら閉じる）。`kind` は開くときにだけ作る
+    fn open_palette(
+        &mut self,
+        same: impl Fn(&PaletteKind) -> bool,
+        kind: impl FnOnce(&mut Self, &mut Context<Self>) -> PaletteKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = &self.palette {
+            let again = same(&open.kind);
+            self.close_palette(window, cx);
+            if again {
+                return;
+            }
+        }
+        let kind = kind(self, cx);
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        let focus = state.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.palette = Some(Palette { state, kind });
         cx.notify();
     }
 
@@ -1165,6 +1210,16 @@ impl Workspace {
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Palette> {
         let palette = self.palette.take();
         debug_log!("palette closed");
+        // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから閉じる）
+        if matches!(
+            &palette,
+            Some(Palette {
+                kind: PaletteKind::Themes(_),
+                ..
+            })
+        ) {
+            crate::theme::apply(&self.config, window, cx);
+        }
         self.activate(window, cx);
         cx.notify();
         palette
@@ -1175,7 +1230,12 @@ impl Workspace {
         let Some(palette) = self.close_palette(window, cx) else {
             return;
         };
-        let Some(entry) = palette.entries.into_iter().nth(row) else {
+        let entries = match palette.kind {
+            PaletteKind::Commands(entries) => entries,
+            PaletteKind::Files(files) => return self.run_file(files, row, window, cx),
+            PaletteKind::Themes(themes) => return self.run_theme(&themes, row, window, cx),
+        };
+        let Some(entry) = entries.into_iter().nth(row) else {
             return;
         };
         match entry.run {
@@ -1203,11 +1263,105 @@ impl Workspace {
         }
     }
 
-    fn render_palette(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn render_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let palette = self.palette.as_ref()?;
+        let (command, preview, width) = match &palette.kind {
+            PaletteKind::Commands(entries) => (
+                Self::command_list(&palette.state, entries, cx),
+                None,
+                PALETTE_WIDTH,
+            ),
+            PaletteKind::Files(files) => (
+                Self::file_list(&palette.state, files, cx),
+                Some(pickers::render_preview(files, cx)),
+                FINDER_WIDTH,
+            ),
+            PaletteKind::Themes(themes) => (
+                Self::theme_list(&palette.state, themes, cx),
+                None,
+                PALETTE_WIDTH,
+            ),
+        };
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let items = palette.entries.iter().map(|entry| {
+        // 常に出す入力欄があるときは、その上に重ねて開く
+        let top = if self.config.window.command_bar {
+            PALETTE_TOP
+        } else {
+            px(44.)
+        };
+        let body = h_flex()
+            .items_start()
+            .child(div().flex_1().min_w_0().child(command))
+            .children(preview);
+        // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
+        Some(
+            div()
+                .id("palette-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .flex()
+                .items_start()
+                .justify_center()
+                .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                    this.close_palette(window, cx);
+                }))
+                .child(
+                    div()
+                        .mt(top)
+                        .w(width)
+                        .max_w_full()
+                        .bg(theme.popover)
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_lg()
+                        .overflow_hidden()
+                        // パレットの中を押しても閉じない
+                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                        .child(body),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// パレット（コマンド・ファイルの検索・テーマの選択）を開く操作
+    fn with_palette_actions(root: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+        root.on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
+            this.toggle_palette(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleFileFinder, window, cx| {
+            this.toggle_file_finder(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
+            this.toggle_theme_picker(window, cx);
+        }))
+    }
+
+    /// 選んだ行で決める・Esc で閉じる、をつないだ一覧
+    fn palette_command(state: &Entity<CommandState>, cx: &mut Context<Self>) -> Command {
+        let confirm = cx.entity().downgrade();
+        let cancel = confirm.clone();
+        Command::new(state)
+            .on_confirm(move |index, window, cx| {
+                let _ = confirm.update(cx, |this, cx| this.run_palette(index.row, window, cx));
+            })
+            .on_cancel(move |window, cx| {
+                let _ = cancel.update(cx, |this, cx| {
+                    this.close_palette(window, cx);
+                });
+            })
+    }
+
+    fn command_list(
+        state: &Entity<CommandState>,
+        entries: &[palette::Entry],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let items = entries.iter().map(|entry| {
             let (label, english) = (entry.label.clone(), entry.english.clone());
             // キーの割り当てを右端に出す（Action を送る項目だけ）
             let action: Option<Rc<dyn Action>> = match &entry.run {
@@ -1241,55 +1395,10 @@ impl Workspace {
                         .children(keys.map(|keys| div().flex_shrink_0().child(keys)))
                 })
         });
-        let confirm = cx.entity().downgrade();
-        let cancel = confirm.clone();
-        let command = Command::new(&palette.state)
+        Self::palette_command(state, cx)
             .items(items)
             .placeholder("コマンドを検索")
-            .on_confirm(move |index, window, cx| {
-                let _ = confirm.update(cx, |this, cx| this.run_palette(index.row, window, cx));
-            })
-            .on_cancel(move |window, cx| {
-                let _ = cancel.update(cx, |this, cx| {
-                    this.close_palette(window, cx);
-                });
-            });
-        // 常に出す入力欄があるときは、その上に重ねて開く
-        let top = if self.config.window.command_bar {
-            PALETTE_TOP
-        } else {
-            px(44.)
-        };
-        // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
-        Some(
-            div()
-                .id("palette-backdrop")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                .flex()
-                .items_start()
-                .justify_center()
-                .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    this.close_palette(window, cx);
-                }))
-                .child(
-                    div()
-                        .mt(top)
-                        .w(PALETTE_WIDTH)
-                        .max_w_full()
-                        .bg(theme.popover)
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow_lg()
-                        // パレットの中を押しても閉じない
-                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-                        .child(command),
-                ),
-        )
+            .into_any_element()
     }
 }
 
@@ -1338,6 +1447,11 @@ fn restore(saved: Option<Session>) -> (Tabs, Vec<(DocumentId, Open)>) {
     (Tabs::new(first), vec![(first, Open::Scratch)])
 }
 
+/// 最近使ったファイルを覚えておく数（設定の `files.recent`）
+fn recent_limit(config: &AppConfig) -> usize {
+    usize::try_from(config.files.recent).unwrap_or(Recent::DEFAULT_LIMIT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1384,3 +1498,4 @@ mod tests {
         ));
     }
 }
+

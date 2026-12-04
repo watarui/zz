@@ -7,6 +7,7 @@ pub mod ai;
 pub mod diff;
 pub mod document;
 pub mod find;
+pub mod finder;
 pub mod grid;
 pub mod recent;
 pub mod tabs;

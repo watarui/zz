@@ -51,6 +51,9 @@ control = true                   # 制御文字（枠で囲む）
 [csv]
 table = true                     # CSV / TSV を表で開く（false なら色分けしたテキスト。言語のメニューや :set table / notable でタブごとに変えられる）
 
+[files]
+recent = 100                     # 最近使ったファイルを覚えておく数（1〜1000）
+
 [ai]
 # Cmd-K（Linux は Ctrl-K）で呼ぶコマンド。ログインシェルで実行し、指示とテキストを標準入力で渡す
 command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"

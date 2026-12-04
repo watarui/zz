@@ -43,8 +43,8 @@ use document_view::{
 use workspace::{
     CloseTab, NewTab, NextTab, Open, OpenFile, OpenSettings, PreviousTab, Quit,
     RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3,
-    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePalette, TogglePin,
-    ToggleVim, Workspace,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, ToggleFileFinder, TogglePalette,
+    TogglePin, ToggleVim, Workspace,
 };
 
 /// macOS では Cmd、Linux では Ctrl を付けたキー
@@ -86,6 +86,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("shift-s"), SaveAs, None),
         KeyBinding::new(primary!("o"), OpenFile, None),
         KeyBinding::new(primary!("shift-p"), TogglePalette, None),
+        KeyBinding::new(primary!("p"), ToggleFileFinder, None),
         KeyBinding::new(primary!("shift-]"), NextTab, None),
         KeyBinding::new(primary!("shift-["), PreviousTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),

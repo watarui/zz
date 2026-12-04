@@ -12,6 +12,7 @@
 //!   OS ごとに入っているフォントが違うため。
 //! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
 
+pub mod edit;
 mod parser;
 mod template;
 mod types;
@@ -32,6 +33,7 @@ pub struct AppConfig {
     pub cursor: CursorConfig,
     pub invisibles: InvisiblesConfig,
     pub csv: CsvConfig,
+    pub files: FilesConfig,
     pub ai: AiConfig,
 }
 
@@ -45,6 +47,19 @@ pub struct CsvConfig {
 impl Default for CsvConfig {
     fn default() -> Self {
         Self { table: true }
+    }
+}
+
+/// ファイルの記録
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilesConfig {
+    /// 最近使ったファイルを覚えておく数（1〜1000）
+    pub recent: u32,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self { recent: 100 }
     }
 }
 

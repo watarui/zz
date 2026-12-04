@@ -22,7 +22,10 @@ icon_assets!(
         ListFilter,
         TextWrap,
         ArrowRightToLine,
-        WandSparkles
+        WandSparkles,
+        Clock,
+        Folder,
+        File
     ]
 );
 
@@ -65,6 +68,9 @@ mod tests {
             IconName::TextWrap,
             IconName::ArrowRightToLine,
             IconName::WandSparkles,
+            IconName::Clock,
+            IconName::Folder,
+            IconName::File,
             IconName::ArrowRight,
             IconName::ArrowLeft,
             IconName::Search,

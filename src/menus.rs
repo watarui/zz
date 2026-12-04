@@ -16,13 +16,18 @@ use crate::document_view::{
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
     CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent, OpenSettings, PreviousTab,
-    Quit, RevealInFileManager, Save, SaveAs, TogglePalette, TogglePin, ToggleVim,
+    Quit, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePalette,
+    TogglePin, ToggleVim,
 };
 
 /// `recent` は最近使ったファイル（新しい順）。変わるたびに呼んでメニューを作り直す
+/// メニューバーに並べる最近使ったファイルの数（多く覚えていても、メニューは長くしない。全部はファイルの検索で探せる）
+const MENU_RECENT: usize = 20;
+
 pub fn set(cx: &mut App, recent: &[PathBuf]) {
     let recent_items: Vec<MenuItem> = recent
         .iter()
+        .take(MENU_RECENT)
         .map(|path| {
             MenuItem::action(
                 crate::paths::abbreviate_home(path),
@@ -71,6 +76,8 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
         ]),
         Menu::new("表示").items([
             MenuItem::action("コマンドパレット", TogglePalette),
+            MenuItem::action("ファイルを検索", ToggleFileFinder),
+            MenuItem::action("テーマを選ぶ…", SelectTheme),
             MenuItem::separator(),
             MenuItem::action("Vim を切り替え", ToggleVim),
             MenuItem::action("折り返しを切り替え", ToggleWrap),

@@ -97,7 +97,13 @@ const MARK_DELAY: Duration = Duration::from_millis(150);
 struct Message {
     text: String,
     error: bool,
+    /// 知らせた順の番号（消すタイマーが、あとから出た知らせを消さないように）
+    serial: u64,
 }
+
+/// 知らせを出しておく時間（誤りは読む時間を長めに取る）
+const MESSAGE_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
+const ERROR_DURATION: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// 画面の外（タブの並び）に知らせること
 pub enum ViewEvent {
@@ -126,6 +132,10 @@ pub struct DocumentView {
     /// Vim のコマンドライン（`/` `?` `:`）の入力欄
     command_line: Entity<gpui_kit::component::input::InputState>,
     message: Option<Message>,
+    /// 次の知らせの番号
+    message_serial: u64,
+    /// 知らせを消すタイマー（どの知らせのためのものか）
+    message_timer: Option<(u64, Task<()>)>,
     /// Vim の依頼を当てたあとの選択範囲。これと違えば、Vim の外（マウスなど）で変わった
     expected_selection: Range<usize>,
     /// Vim の矩形選択で最後に選んだ行ごとの範囲（矩形選択のときだけ使う）
@@ -368,6 +378,8 @@ impl DocumentView {
             started: Instant::now(),
             command_line,
             message: None,
+            message_serial: 0,
+            message_timer: None,
             expected_selection: 0..0,
             block: Vec::new(),
             reported_cursor: 0,
@@ -471,10 +483,43 @@ impl DocumentView {
     }
 
     fn notify_message(&mut self, text: impl Into<String>, error: bool) {
+        self.message_serial += 1;
         self.message = Some(Message {
             text: text.into(),
             error,
+            serial: self.message_serial,
         });
+    }
+
+    /// 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
+    fn schedule_message_clear(&mut self, cx: &mut Context<Self>) {
+        let Some(message) = &self.message else {
+            self.message_timer = None;
+            return;
+        };
+        let serial = message.serial;
+        if self
+            .message_timer
+            .as_ref()
+            .is_some_and(|(s, _)| *s == serial)
+        {
+            return;
+        }
+        let duration = if message.error {
+            ERROR_DURATION
+        } else {
+            MESSAGE_DURATION
+        };
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.message.as_ref().is_some_and(|m| m.serial == serial) {
+                    this.message = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.message_timer = Some((serial, task));
     }
 
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
@@ -1277,6 +1322,7 @@ fn context_menu(
 
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.schedule_message_clear(cx);
         let line_end_cursor = self.render_line_end_cursor(window, cx);
         let newline_marks = self.render_newline_marks(window, cx);
         let annotations = self.render_annotations(window, cx);

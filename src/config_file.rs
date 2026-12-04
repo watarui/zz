@@ -50,6 +50,17 @@ pub fn ensure() -> Result<std::path::PathBuf, String> {
     Ok(path)
 }
 
+/// 設定ファイルの `[section]` の `key` を文字列の値に書き換える（なければひな形を作ってから）。
+/// コメントやほかの値はそのまま残す
+pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), String> {
+    let path = ensure()?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("{} を読めません: {error}", path.display()))?;
+    let edited = zz_core::config::edit::set_string(&text, section, key, value);
+    std::fs::write(&path, edited)
+        .map_err(|error| format!("{} に書けません: {error}", path.display()))
+}
+
 /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）
 pub fn modified() -> Option<std::time::SystemTime> {
     let path = crate::paths::config_file()?;

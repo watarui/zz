@@ -708,6 +708,8 @@ fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
     let key = match keystroke.key.as_str() {
         "escape" => Key::Escape,
         "enter" => Key::Enter,
+        // Ctrl-Tab / Ctrl-Shift-Tab はタブの切り替えに割り当てている
+        "tab" if modifiers.control => return None,
         "tab" => Key::Tab,
         "backspace" => Key::Backspace,
         // Shift-Delete はカットに割り当てている
@@ -1721,6 +1723,8 @@ mod tests {
     fn 文字でないキーはシフトを伝える() {
         assert_eq!(input("tab"), Some((Key::Tab, Modifier::None)));
         assert_eq!(input("shift-tab"), Some((Key::Tab, Modifier::Shift)));
+        assert_eq!(input("ctrl-tab"), None);
+        assert_eq!(input("ctrl-shift-tab"), None);
         assert_eq!(input("shift-enter"), Some((Key::Enter, Modifier::Shift)));
         assert_eq!(input("shift-right"), Some((Key::Right, Modifier::Shift)));
         assert_eq!(input("f2"), Some((Key::F2, Modifier::None)));

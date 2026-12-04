@@ -23,7 +23,8 @@ use crate::document_view::{
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
-    PreviousTab, RevealInFileManager, Save, SaveAs, TogglePin, ToggleVim,
+    PreviousTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePin,
+    ToggleVim,
 };
 
 /// パレットで選ばれたときにすること
@@ -100,6 +101,9 @@ pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry
     let mut entries = vec![
         action("新しいタブ", "New Tab", NewTab).with_keywords(&["scratch"]),
         action("ファイルを開く", "Open File", OpenFile),
+        action("ファイルを検索", "Go to File", ToggleFileFinder)
+            .with_keywords(&["find file open recent"]),
+        action("テーマを選ぶ", "Select Theme", SelectTheme).with_keywords(&["color scheme"]),
         action("設定ファイルを開く", "Open Settings", OpenSettings)
             .with_keywords(&["config preferences"]),
         action("保存", "Save", Save).with_keywords(&["write"]),
