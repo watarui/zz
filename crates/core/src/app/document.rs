@@ -17,7 +17,6 @@ use crate::config::AppConfig;
 use crate::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use crate::sheet::Delimiter;
 use crate::syntax::SyntaxLanguage;
-use crate::syntax::cursor_context::CursorContext;
 use crate::text::TextSource;
 use crate::vim::{ModeKind, Toggle, VimOption};
 
@@ -169,12 +168,6 @@ pub enum DocumentEvent {
     /// 折り返し・行番号・不可視文字の表示をこのタブだけ変える
     SetOption(VimOption, Toggle),
     ToggleReadOnly,
-    /// カーソル位置の説明ができた。`version` と `offset` が今と同じときだけ使う
-    CursorContextReady {
-        context: Option<CursorContext>,
-        version: u64,
-        offset: usize,
-    },
     /// CSV / TSV の見出しにする行（0 始まり）
     SetCsvHeaderLine(usize),
 }
@@ -192,8 +185,6 @@ pub enum DocumentCommand {
     Highlight,
     /// スクラッチパッド・セッションを保存する（間引くのは Shell）
     Persist,
-    /// カーソル位置の説明を作り直す（間引くのは Shell）
-    DescribeCursor,
     Notify(DocumentNotice),
 }
 
@@ -237,7 +228,7 @@ pub struct ViewOptions {
 /// 次に起動したときのために保存しておく付帯情報（テキストとカーソルの位置は Shell が別に持つ）。
 ///
 /// 書き出す形式（JSON など）は Shell が決める。ここではどの値を残すかだけを決める。
-/// 版・カーソル位置の説明は作り直せるので残さない。
+/// 版は作り直せるので残さない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub location: Location,
@@ -261,9 +252,7 @@ pub struct Document {
     options: ViewOptions,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     version: u64,
-    cursor: usize,
     csv_header_line: usize,
-    cursor_context: Option<CursorContext>,
 }
 
 impl Default for Document {
@@ -285,9 +274,7 @@ impl Document {
             access: Access::Editable,
             options: ViewOptions::default(),
             version: 0,
-            cursor: 0,
             csv_header_line: 0,
-            cursor_context: None,
         }
     }
 
@@ -387,12 +374,6 @@ impl Document {
         self.csv_header_line
     }
 
-    /// カーソル位置の説明（CSV の列名、JSON / YAML のパス）
-    #[must_use]
-    pub fn cursor_context(&self) -> Option<&CursorContext> {
-        self.cursor_context.as_ref()
-    }
-
     #[must_use]
     pub fn wraps(&self, config: &AppConfig) -> bool {
         self.options.wrap.resolve(config.editor.soft_wrap)
@@ -442,22 +423,6 @@ impl Document {
     }
 
     pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
-        let before = self.context_key();
-        let mut commands = self.react(event, config);
-        if !CursorContext::supports(self.language) {
-            self.cursor_context = None;
-        } else if before != self.context_key() {
-            commands.push(DocumentCommand::DescribeCursor);
-        }
-        commands
-    }
-
-    /// これが変わったらカーソル位置の説明を作り直す
-    fn context_key(&self) -> (u64, usize, SyntaxLanguage) {
-        (self.version, self.cursor, self.language)
-    }
-
-    fn react(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
         use DocumentCommand::{Highlight, MoveCursor, Notify, Persist, Replace};
         match event {
             DocumentEvent::TextChanged => {
@@ -465,10 +430,7 @@ impl Document {
                 self.version += 1;
                 vec![Highlight, Persist]
             }
-            DocumentEvent::CursorMoved(offset) => {
-                self.cursor = offset;
-                vec![Persist]
-            }
+            DocumentEvent::CursorMoved(_) => vec![Persist],
             DocumentEvent::Loaded { path, document } => {
                 self.language = detect(&path, &document.text);
                 self.location = Location::File(path);
@@ -476,7 +438,6 @@ impl Document {
                 self.line_ending = document.line_ending;
                 self.changes = Changes::Saved;
                 self.version += 1;
-                self.cursor = 0;
                 vec![
                     Replace {
                         range: 0..usize::MAX,
@@ -540,16 +501,6 @@ impl Document {
                 };
                 self.access = access;
                 vec![Notify(notice), Persist]
-            }
-            DocumentEvent::CursorContextReady {
-                context,
-                version,
-                offset,
-            } => {
-                if (version, offset) == (self.version, self.cursor) {
-                    self.cursor_context = context;
-                }
-                Vec::new()
             }
             DocumentEvent::SetCsvHeaderLine(line) => {
                 self.csv_header_line = line;
@@ -1026,66 +977,6 @@ mod tests {
         assert_eq!(
             file.close_check(&Buffer::new("")),
             CloseCheck::Confirm(Loss::UnsavedChanges)
-        );
-    }
-
-    #[test]
-    fn csvとtsvはカーソル位置の説明を作らない() {
-        let mut document = Document::from_file(
-            PathBuf::from("/tmp/a.csv"),
-            &loaded("a,b\n1,2", TextEncoding::Utf8, LineEnding::Lf),
-        );
-        assert_eq!(
-            document.handle(DocumentEvent::CursorMoved(4), &config()),
-            [DocumentCommand::Persist]
-        );
-        assert_eq!(document.cursor_context(), None);
-    }
-
-    #[test]
-    fn カーソル位置の説明は今の版と位置のときだけ使う() {
-        let mut document = Document::from_file(
-            PathBuf::from("/tmp/a.json"),
-            &loaded("{\"a\": 1}", TextEncoding::Utf8, LineEnding::Lf),
-        );
-        assert_eq!(
-            document.handle(DocumentEvent::CursorMoved(4), &config()),
-            [DocumentCommand::Persist, DocumentCommand::DescribeCursor]
-        );
-        // 古い版の結果は捨てる
-        document.handle(
-            DocumentEvent::CursorContextReady {
-                context: Some(CursorContext::Path(".old".to_string())),
-                version: 99,
-                offset: 4,
-            },
-            &config(),
-        );
-        assert_eq!(document.cursor_context(), None);
-        document.handle(
-            DocumentEvent::CursorContextReady {
-                context: Some(CursorContext::Path(".a".to_string())),
-                version: 0,
-                offset: 4,
-            },
-            &config(),
-        );
-        assert_eq!(
-            document
-                .cursor_context()
-                .map(ToString::to_string)
-                .as_deref(),
-            Some(".a")
-        );
-        // 説明のない言語にしたら消す
-        document.handle(
-            DocumentEvent::SetLanguage(SyntaxLanguage::PlainText),
-            &config(),
-        );
-        assert_eq!(document.cursor_context(), None);
-        assert_eq!(
-            document.handle(DocumentEvent::CursorMoved(1), &config()),
-            [DocumentCommand::Persist]
         );
     }
 }

@@ -69,7 +69,6 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::layout::invisibles::{self, Invisible};
 use zz_core::syntax::SyntaxLanguage;
-use zz_core::syntax::cursor_context::CursorContext;
 use zz_core::text::TextSource as _;
 use zz_core::vim::{
     Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, Toggle, View,
@@ -91,8 +90,6 @@ pub use find_bar::{
 };
 use grid::Clip;
 
-/// カーソル位置の説明を作るまでの待ち時間（カーソルを動かし続けている間は作らない）
-const DESCRIBE_DELAY: Duration = Duration::from_millis(150);
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
 const MARK_DELAY: Duration = Duration::from_millis(150);
 
@@ -146,8 +143,6 @@ pub struct DocumentView {
     cursor_text: TextDecorationCollection,
     /// ブロックカーソルを最後に描いたモードと位置（同じなら描き直さない）
     cursor_drawn: Option<(ModeKind, usize)>,
-    /// カーソル位置の説明を作る処理（新しく始めたら古いものは捨てる）
-    describing: Option<Task<()>>,
     /// 部品が描かない不可視文字（全角スペース・制御文字）の枠
     invisible_marks: RangeDecorationCollection,
     /// 不可視文字を表示しているか（部品に最後に設定した値）
@@ -380,7 +375,6 @@ impl DocumentView {
             cursor_fill,
             cursor_text,
             cursor_drawn: None,
-            describing: None,
             invisible_marks,
             invisibles_shown: false,
             marking: None,
@@ -615,7 +609,6 @@ impl DocumentView {
                 // ハイライトは部品がやり直す。自動保存はまだない
                 DocumentCommand::Highlight => self.sync_language(cx),
                 DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
-                DocumentCommand::DescribeCursor => self.describe_cursor(cx),
                 DocumentCommand::Notify(notice) => {
                     self.notify_message(notice.to_string(), notice == DocumentNotice::EditBlocked);
                 }
@@ -705,38 +698,6 @@ impl DocumentView {
                     })
                     .collect();
                 this.invisible_marks.set(decorations, cx);
-            });
-        }));
-    }
-
-    /// 少し待ってから、裏でカーソル位置の説明を作る
-    fn describe_cursor(&mut self, cx: &mut Context<Self>) {
-        let language = self.document.language();
-        if !CursorContext::supports(language) {
-            self.describing = None;
-            return;
-        }
-        let version = self.document.version();
-        let offset = self.reported_cursor;
-        let state = self.state.clone();
-        self.describing = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DESCRIBE_DELAY).await;
-            let text = cx.update(|cx| state.read(cx).text().to_string());
-            let context = cx
-                .background_executor()
-                .spawn(async move { CursorContext::describe(&text, language, offset) })
-                .await;
-            // 消えたタブなら何もしない
-            let _ = this.update(cx, |this, cx| {
-                this.document.handle(
-                    DocumentEvent::CursorContextReady {
-                        context,
-                        version,
-                        offset,
-                    },
-                    &this.config,
-                );
-                cx.notify();
             });
         }));
     }
@@ -1456,15 +1417,13 @@ impl DocumentView {
             Some(message) if message.error && self.vim.command_line().is_none() => theme.danger,
             _ => theme.foreground,
         };
-        let mut right = h_flex()
+        let right = h_flex()
             .gap_2()
             .pr_3()
             .items_center()
-            .text_color(theme.muted_foreground);
-        if let Some(context) = self.document.cursor_context() {
-            right = right.child(context.to_string());
-        }
-        let right = right.child(position).children(menus);
+            .text_color(theme.muted_foreground)
+            .child(position)
+            .children(menus);
         let left = match command_line {
             Some(command_line) => h_flex().pl_3().child(command_line).into_any_element(),
             None => h_flex()

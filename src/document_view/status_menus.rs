@@ -6,11 +6,13 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
-use gpui_kit::{AnyElement, App, Context, IntoElement as _, PromptLevel, WeakEntity, Window, px};
+use gpui_kit::{
+    AnyElement, App, Context, IntoElement as _, PromptLevel, Styled as _, WeakEntity, Window, px,
+};
 use zz_core::app::document::{Access, Changes, DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
@@ -27,6 +29,9 @@ pub enum FileAction {
     /// 文字コードを指定して開き直す
     Reopen(TextEncoding),
 }
+
+/// オフの切り替えのアイコンの濃さ
+const OFF_OPACITY: f32 = 0.45;
 
 /// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
 const MENU_HEIGHT: f32 = 360.;
@@ -136,8 +141,7 @@ impl DocumentView {
             (IconName::LockOpen, "編集できる（押すと読み取り専用にする）")
         };
         items.push(
-            status_icon("read-only", icon, tooltip)
-                .selected(read_only)
+            status_icon("read-only", icon, tooltip, read_only, cx)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
                 }))
@@ -152,8 +156,7 @@ impl DocumentView {
                 "折り返さない（押すとウインドウの幅で折り返す）"
             };
             items.push(
-                status_icon("wrap", IconName::TextWrap, tooltip)
-                    .selected(wraps)
+                status_icon("wrap", IconName::TextWrap, tooltip, wraps, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_document(
                             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
@@ -181,8 +184,26 @@ fn status_button(id: &'static str, label: impl Into<gpui_kit::SharedString>) -> 
     Button::new(id).ghost().xsmall().label(label)
 }
 
-fn status_icon(id: &'static str, icon: IconName, tooltip: &'static str) -> Button {
-    Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
+/// 切り替えのアイコン。オンなら地を付けてはっきり、オフなら薄く描いて、ひと目で分かるようにする
+fn status_icon(
+    id: &'static str,
+    icon: IconName,
+    tooltip: &'static str,
+    on: bool,
+    cx: &App,
+) -> Button {
+    let theme = cx.theme();
+    let color = if on {
+        theme.foreground
+    } else {
+        theme.muted_foreground.opacity(OFF_OPACITY)
+    };
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .icon(Icon::new(icon).text_color(color))
+        .selected(on)
+        .tooltip(tooltip)
 }
 
 /// 選ばれたら付帯情報に渡すメニューの項目
