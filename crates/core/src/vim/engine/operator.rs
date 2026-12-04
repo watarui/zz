@@ -8,6 +8,7 @@ use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, OnLeave, Operator, Register, RegisterKind};
+use crate::vim::text::Column;
 
 use super::Step;
 use super::motion::MotionKind;
@@ -72,8 +73,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         let last = (line + lines).min(self.text.last_line());
-        // Vim は最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルはそこと元の位置の前の方）
-        let target = self.text.first_non_blank(last);
+        // Vim は最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルはそこと元の位置の前の方）。
+        // ヤンクだけは動かない（`yy` `Y` のあとのカーソルはそのまま）
+        let target = if operator == Operator::Yank {
+            let column = Column::At(self.text.column(cursor));
+            self.text.clamp_normal(self.text.offset(last, column))
+        } else {
+            self.text.first_non_blank(last)
+        };
         self.apply_operator(operator, cursor, target, MotionKind::Linewise, false);
     }
 

@@ -28,6 +28,10 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\ncd\ne|f", "ygg", "|ab\ncd\nef"),
     ("a\nb|cd", "yk", "|a\nbcd"),
     ("a|b\ncd", "yj", "a|b\ncd"),
+    // `yy` `Y` はカーソルを動かさない
+    ("  a|b", "yy", "  a|b"),
+    ("  a|b\ncd", "2yy", "  a|b\ncd"),
+    ("  a|b", "Y", "  a|b"),
     // オペレータの回数は `G` `gg` の行番号になる。`{count}%` は全体のその割合の行
     ("|a\nb\nc\nd", "2dG", "|c\nd"),
     ("|A\nB\nC\nD", "2guG", "|a\nb\nC\nD"),
