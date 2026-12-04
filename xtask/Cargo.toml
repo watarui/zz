@@ -1,0 +1,9 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "zz の配布物を作る（cargo xtask dist）。標準ライブラリだけで書く"
+
+[lints]
+workspace = true

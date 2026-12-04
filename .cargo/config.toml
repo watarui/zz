@@ -1,0 +1,3 @@
+# `cargo xtask dist` で配布物を作る（xtask/src/main.rs）
+[alias]
+xtask = "run --quiet --package xtask --"

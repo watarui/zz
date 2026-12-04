@@ -65,9 +65,15 @@
         {
           default = rustPlatform.buildRustPackage {
             pname = "zz";
-            version = "0.1.0";
+            # 版は Cargo.toml だけに書く
+            version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
+            # 配布物を作る道具（xtask）は入れない
+            cargoBuildFlags = [
+              "--package"
+              "zz"
+            ];
             nativeBuildInputs = with pkgs; [
               pkg-config
               makeWrapper
