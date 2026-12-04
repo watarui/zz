@@ -150,13 +150,20 @@ impl DocumentView {
         // 表表示では折り返さないので出さない
         if !self.shows_table() {
             let wraps = document.wraps(&self.config);
-            let tooltip = if wraps {
-                "ウインドウの幅で折り返す（押すとやめる）"
+            let (wrap_icon, tooltip) = if wraps {
+                (
+                    IconName::TextWrap,
+                    "ウインドウの幅で折り返す（押すとやめる）",
+                )
             } else {
-                "折り返さない（押すとウインドウの幅で折り返す）"
+                (
+                    IconName::TextAlignJustify,
+                    "折り返さない（押すとウインドウの幅で折り返す）",
+                )
             };
             items.push(
-                status_icon("wrap", IconName::TextWrap, tooltip, wraps, cx)
+                // 折り返すときは折り返しの矢印、折り返さないときは同じ長さの横線 3 本（形でも見分ける）
+                status_icon("wrap", wrap_icon, tooltip, wraps, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_document(
                             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
