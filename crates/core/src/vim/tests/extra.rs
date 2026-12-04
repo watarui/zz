@@ -51,6 +51,33 @@ mod motion {
         assert_eq!(vim4.text.as_str(), "fo", "ge は終点を含む");
     }
 
+    /// `ge` は空行でも止まる（改行は飛ばす）。最初の単語からは、先頭が空白でも先頭へ
+    #[test]
+    fn ge_stops_at_empty_lines_and_at_the_start() {
+        let mut vim = Harness::new("a\n\n|b");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "a\n|\nb");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "|a\n\nb");
+        let mut vim = Harness::new("a\n|b");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "|a\nb", "空行でない行の改行には止まらない");
+        let mut vim = Harness::new("  |a");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "|  a");
+    }
+
+    /// `cw` は、カーソルが単語の最後の文字なら、その 1 文字だけを変える（次の単語まで広げない）
+    #[test]
+    fn cw_on_the_last_character_of_a_word_changes_only_that_character() {
+        let mut vim = Harness::new("|a b");
+        vim.keys("cwX<Esc>");
+        assert_eq!(vim.text.as_str(), "X b");
+        let mut vim = Harness::new("fo|o bar");
+        vim.keys("cwX<Esc>");
+        assert_eq!(vim.text.as_str(), "foX bar");
+    }
+
     #[test]
     fn hml_move_to_visible_lines() {
         let text = (1..=50)

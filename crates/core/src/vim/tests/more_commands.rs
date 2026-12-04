@@ -150,6 +150,25 @@ fn percent_jumps_to_matching_bracket() {
     assert_eq!(vim3.marked(), "|abc");
 }
 
+/// `%` は入れ子の括弧を数えて対応する括弧へ（どの種類の括弧でも、どちら向きでも）
+#[test]
+fn percent_counts_nested_brackets() {
+    let mut vim = Harness::new("|f(a[b{c}d]e)");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "f(a[b{c}d]e|)");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "f|(a[b{c}d]e)");
+    let mut vim = Harness::new("f(a[b{c}d|]e)");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "f(a|[b{c}d]e)");
+    let mut vim = Harness::new("{a{b}|}");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "|{a{b}}");
+    let mut vim = Harness::new("|[[a]]");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "[[a]|]");
+}
+
 #[test]
 fn paragraph_motion() {
     let mut vim = Harness::new("|a\nb\n\nc\nd\n\ne");
