@@ -73,8 +73,8 @@
               makeWrapper
             ];
             buildInputs = buildLibs pkgs;
-            # テストで一時的な git のリポジトリを作る
-            nativeCheckInputs = [ pkgs.git ];
+            # テストは CI（devShell の中の cargo test）で動かす。パッケージを作るときにもう一度コンパイルしない
+            doCheck = false;
             # アプリの一覧に出すための .desktop とアイコン
             postInstall = ''
               install -Dm644 bundle/zz.desktop $out/share/applications/zz.desktop

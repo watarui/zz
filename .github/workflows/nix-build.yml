@@ -1,0 +1,36 @@
+name: Nix build
+
+# Linux 向けのパッケージ（`nix build`）が作れるかを見る。毎回はキャッシュなしで 10 分ほどかかるので、
+# パッケージの作り方に関わるファイルを変えたときと、タグ（v*）のときだけ動かす（タグには paths が効かない）。
+# 手でも動かせる（`gh workflow run "Nix build"`）
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/nix-build.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/nix-build.yml
+
+concurrency:
+  group: nix-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - run: nix build --print-build-logs
+      - run: nix flake check --no-build
