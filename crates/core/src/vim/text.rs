@@ -756,8 +756,32 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         None
     }
 
-    /// `i(` `a{` など。カーソルを囲む括弧の組を、行をまたいで探す。
+    /// `i(` `a{` など。カーソルを囲む括弧の組を、行をまたいで探す。囲む組がなければ、同じ行の
+    /// カーソルの後ろにある最初の組（`foo(|a)` の手前の `f` で `ci(`。`i"` と同じく前へ探す）。
+    /// Vim 9.1 は次の行より後ろも探すが、離れた行を黙って変えないよう、同じ行に限る
     pub fn bracket_object(
+        &self,
+        offset: usize,
+        open: char,
+        close: char,
+        around: bool,
+    ) -> Option<Range<usize>> {
+        self.enclosing_bracket_object(offset, open, close, around)
+            .or_else(|| {
+                let end = self.line_range(self.line(offset)).end;
+                let mut position = offset;
+                while position < end {
+                    if self.char_at(position) == Some(open) {
+                        return self.enclosing_bracket_object(position, open, close, around);
+                    }
+                    position = self.next(position);
+                }
+                None
+            })
+    }
+
+    /// カーソルを囲む括弧の組（[`Self::bracket_object`]）
+    fn enclosing_bracket_object(
         &self,
         offset: usize,
         open: char,
