@@ -101,6 +101,110 @@ fn yank_and_paste_block() {
     assert_eq!(vim3.text.as_str(), "ab   ");
 }
 
+/// 長さのそろわない矩形（短い行・`$`）を貼ると、後ろに文字のある行は右を空白で埋めて、後ろの列をそろえる
+#[test]
+fn put_block_pads_short_pieces_to_keep_the_columns() {
+    let mut vim = block("|ab\nc\nXY\nXY", "j$y");
+    vim.keys("jjP");
+    assert_eq!(vim.text.as_str(), "ab\nc\nabXY\nc XY");
+    // 後ろに文字がなければ、空白を足さない
+    let mut vim = block("|ab\nc\nXY\nXY", "j$y");
+    vim.keys("jj$p");
+    assert_eq!(vim.text.as_str(), "ab\nc\nXYab\nXYc");
+    // 幅は書記素クラスタで数える
+    let mut vim = block("|日本\n語\nXY\nXY", "j$y");
+    vim.keys("jjP");
+    assert_eq!(vim.text.as_str(), "日本\n語\n日本XY\n語 XY");
+}
+
+fn blockwise(text: &str) -> Register {
+    Register {
+        text: text.to_string(),
+        kind: RegisterKind::Blockwise,
+    }
+}
+
+/// 矩形選択の `p`: 1 行の文字列なら、各行の矩形を同じ文字列で置き換える。消した矩形はレジスタへ
+#[test]
+fn put_characters_over_a_block_replaces_each_line() {
+    let mut vim = Harness::new("|TEXT\naaavvaaa\nbbbvvbbb\ncccvvccc");
+    vim.keys("yiwj3l");
+    vim.control('v');
+    vim.keys("ljjp");
+    assert_eq!(vim.marked(), "TEXT\naaa|TEXTaaa\nbbbTEXTbbb\ncccTEXTccc");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.vim.memory.register, Some(blockwise("vv\nvv\nvv")));
+    // 矩形に届かない短い行は、空白で埋めてから入れる
+    let mut vim = Harness::new("|X\nabcd\na\nabcd");
+    vim.keys("ylj2l");
+    vim.control('v');
+    vim.keys("jjp");
+    assert_eq!(vim.text.as_str(), "X\nabXd\na X\nabXd");
+}
+
+/// 矩形選択の `p`: 矩形のレジスタなら矩形ごと入れ替える。高さが違えば、足りない行は下へ入れ、余った行は消すだけ
+#[test]
+fn put_a_block_over_a_block_swaps_them() {
+    let mut vim = block("|ab12\ncd34", "jly");
+    vim.keys("2l");
+    vim.control('v');
+    vim.keys("jlp");
+    assert_eq!(vim.marked(), "ab|ab\ncdcd");
+    assert_eq!(vim.vim.memory.register, Some(blockwise("12\n34")));
+    // レジスタのほうが高い
+    let mut vim = block("|a1\nb2\nc3", "jjy");
+    vim.keys("l");
+    vim.control('v');
+    vim.keys("p");
+    assert_eq!(vim.marked(), "a|a\nbb2\ncc3");
+    // 選択のほうが高い
+    let mut vim = block("|x\nab\ncd\nef", "y");
+    vim.keys("j");
+    vim.control('v');
+    vim.keys("jjp");
+    assert_eq!(vim.marked(), "x\n|xb\nd\nf");
+}
+
+/// 矩形選択の `P` は、レジスタを変えない（同じものを続けて貼れる）
+#[test]
+fn put_over_a_block_with_capital_p_keeps_the_register() {
+    let mut vim = Harness::new("|X\nab\ncd");
+    vim.keys("ylj");
+    vim.control('v');
+    vim.keys("jP");
+    assert_eq!(vim.marked(), "X\n|Xb\nXd");
+    vim.keys("l");
+    vim.control('v');
+    vim.keys("jP");
+    assert_eq!(vim.marked(), "X\nX|X\nXX");
+}
+
+/// 矩形選択の `p` `P` に行単位のレジスタ: 矩形を消し、`p` なら矩形の下、`P` なら上に行として貼る
+#[test]
+fn put_lines_over_a_block_puts_them_below_or_above() {
+    let mut vim = Harness::new("|  line\nab\ncd");
+    vim.keys("yyj");
+    vim.control('v');
+    vim.keys("jp");
+    assert_eq!(vim.marked(), "  line\nb\nd\n  |line");
+    assert_eq!(vim.vim.memory.register, Some(blockwise("a\nc")));
+    let mut vim = Harness::new("|  line\nab\ncd\n");
+    vim.keys("yyj");
+    vim.control('v');
+    vim.keys("jP");
+    assert_eq!(vim.marked(), "  line\n  |line\nb\nd\n");
+}
+
+/// 矩形選択の `p` に複数行の文字列: 矩形を消し、矩形の左上から貼る。カーソルは貼った先頭の文字へ
+#[test]
+fn put_multiline_characters_over_a_block_puts_them_at_the_corner() {
+    let mut vim = Harness::new("|a\nb\nxy\nzw");
+    vim.keys("vjyjj");
+    vim.control('v');
+    vim.keys("jp");
+    assert_eq!(vim.marked(), "a\nb\n|a\nby\nw");
+}
+
 #[test]
 fn insert_at_block_start() {
     let mut vim = block("|abc\ndef\nghi", "jjI// ");

@@ -227,6 +227,34 @@ fn paste_in_visual() {
     assert_eq!(vim4.text.as_str(), "one\na\none\n");
 }
 
+/// Visual モードの `P` は、レジスタを変えない（同じものを続けて別の所に貼れる）
+#[test]
+fn paste_in_visual_with_capital_p_keeps_the_register() {
+    let mut vim = Harness::new("|foo bar baz");
+    vim.keys("yiwwviwPwviwP");
+    assert_eq!(vim.text.as_str(), "foo foo foo");
+    assert_eq!(register(&vim).map(|r| r.text.as_str()), Some("foo"));
+}
+
+/// 行を選んで文字単位のレジスタを貼ると、カーソルは貼った行の先頭（空白以外）へ（行単位で貼ったときと同じ）
+#[test]
+fn paste_characters_over_lines_moves_to_the_line_start() {
+    let mut vim = Harness::new("|ab cd\nxy");
+    vim.keys("y$jVp");
+    assert_eq!(vim.marked(), "ab cd\n|ab cd");
+}
+
+/// 複数行の文字列を貼ると、カーソルは貼った先頭の文字へ（1 行なら最後の文字へ）
+#[test]
+fn paste_multiline_characters_moves_to_the_first_pasted_character() {
+    let mut vim = Harness::new("|a\nb\ncd");
+    vim.keys("vjyGp");
+    assert_eq!(vim.marked(), "a\nb\nc|a\nbd");
+    let mut vim = Harness::new("|a\nb\nxy z");
+    vim.keys("vjyGwviwp");
+    assert_eq!(vim.marked(), "a\nb\nxy |a\nb");
+}
+
 #[test]
 fn dot_repeats() {
     let mut vim = Harness::new("|a b c d");

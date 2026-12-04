@@ -1,6 +1,7 @@
-//! レジスタ・OS のクリップボード・貼り付け（`p` `P`、Visual モードの `p`）
+//! レジスタ・OS のクリップボード・貼り付け（`p` `P`、Visual モードの `p` `P`）
 //!
-//! レジスタは 1 つだけ（名前付きのレジスタはない）。矩形でヤンクしたものの貼り付けは `block.rs`。
+//! レジスタは 1 つだけ（名前付きのレジスタはない）。矩形でヤンクしたものの貼り付けと、矩形選択の上への
+//! 貼り付けは `block.rs`。
 
 use crate::config::ClipboardSync;
 use crate::text::TextSource;
@@ -58,6 +59,21 @@ fn put_replacement(register: Register, selected: &str, linewise_selection: bool)
         replacement.pop();
     }
     replacement
+}
+
+/// Visual モードの `p` と `P` の違い（Vim と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PutOver {
+    /// `p`: 置き換えた文字列をレジスタに入れる。矩形の上に行を貼るなら、矩形の下へ
+    Swap,
+    /// `P`: レジスタを変えない（同じものを続けて別の所に貼れる）。矩形の上に行を貼るなら、矩形の上へ
+    Keep,
+}
+
+impl PutOver {
+    pub(super) fn of(key: char) -> Self {
+        if key == 'P' { Self::Keep } else { Self::Swap }
+    }
 }
 
 /// Visual モードの `p` で選択から消した文字列を入れるレジスタ（行単位なら末尾を改行にそろえる）
@@ -142,17 +158,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let cursor = self.cursor();
         let line = self.text.line(cursor);
         if register.kind == RegisterKind::Linewise {
-            let range = self.text.line_range_with_newline(line);
-            if !after {
-                self.insert_lines(content, range.start, line);
-            } else if range.end > self.text.line_range(line).end {
-                self.insert_lines(content, range.end, line + 1);
-            } else {
-                // 最終行（改行なし）の下に貼る
-                let mut content = content;
-                content.pop();
-                self.insert_lines(format!("\n{content}"), range.end, line + 1);
-            }
+            // 貼った最初の行の先頭（空白以外）へ
+            let (position, content, first_line) = self.lines_insertion(content, line, after);
+            self.replace_and_move(position..position, content, |after| {
+                after.first_non_blank(first_line)
+            });
             return;
         }
         let line_range = self.text.line_range(line);
@@ -162,18 +172,39 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             cursor
         };
         let end = position + content.len();
-        self.replace_and_move(position..position, content, |after| after.previous(end));
-    }
-
-    /// 行単位の貼り付け。貼った最初の行（`cursor_line`）の先頭（空白以外）にカーソルを置く
-    fn insert_lines(&mut self, content: String, position: usize, cursor_line: usize) {
+        // 複数行なら貼った先頭の文字へ、1 行なら貼った最後の文字へ（Vim と同じ）
+        let multiline = content.contains('\n');
         self.replace_and_move(position..position, content, |after| {
-            after.first_non_blank(cursor_line)
+            if multiline {
+                after.clamp_normal(position)
+            } else {
+                after.previous(end)
+            }
         });
     }
 
-    /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換え、消した文字列をレジスタに入れる
-    pub(super) fn put_over_visual(&mut self, visual: Visual) {
+    /// 行単位の内容を `line` 行の下（`below`）か上に貼るときの、入れる位置・入れる文字列・貼った最初の行。
+    /// 最終行（改行なし）の下なら、末尾の改行を前に回す
+    pub(super) fn lines_insertion(
+        &self,
+        content: String,
+        line: usize,
+        below: bool,
+    ) -> (usize, String, usize) {
+        let range = self.text.line_range_with_newline(line);
+        if !below {
+            (range.start, content, line)
+        } else if range.end > self.text.line_range(line).end {
+            (range.end, content, line + 1)
+        } else {
+            let mut content = content;
+            content.pop();
+            (range.end, format!("\n{content}"), line + 1)
+        }
+    }
+
+    /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換える。`p` なら消した文字列をレジスタに入れる
+    pub(super) fn put_over_visual(&mut self, visual: Visual, put: PutOver) {
         let Some(register) = self.vim.memory.register.clone() else {
             return;
         };
@@ -181,18 +212,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let selected = self.text.substring(range.clone());
         let linewise_selection = visual.kind == VisualKind::Line;
         let linewise_register = register.kind == RegisterKind::Linewise;
+        let multiline = register.text.contains('\n');
         let replacement = put_replacement(register, &selected, linewise_selection);
         self.vim.mode = Mode::Normal;
-        self.store_register(
-            replaced_register(selected, linewise_selection),
-            Taken::Delete,
-        );
+        if put == PutOver::Swap {
+            self.store_register(
+                replaced_register(selected, linewise_selection),
+                Taken::Delete,
+            );
+        }
         let start = range.start;
         let end = start + replacement.len();
         self.replace_and_move(range, replacement, |after| {
-            if linewise_register {
+            if linewise_register || linewise_selection {
+                // 行として貼ったら、貼った最初の行の先頭（空白以外）へ
                 let offset = start + usize::from(!linewise_selection);
                 after.first_non_blank(after.line(offset.min(after.len())))
+            } else if multiline {
+                after.clamp_normal(start)
             } else {
                 after.clamp_normal(after.previous(end))
             }

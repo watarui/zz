@@ -15,6 +15,7 @@ use crate::vim::text::VimText;
 
 use super::Step;
 use super::motion::MotionKind;
+use super::register::PutOver;
 
 /// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
 fn visual_selection<T: TextSource + ?Sized>(text: &VimText<'_, T>, visual: Visual) -> Range<usize> {
@@ -111,7 +112,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }),
             'x' => self.apply_visual_operator(Operator::Delete),
             's' => self.apply_visual_operator(Operator::Change),
-            'p' | 'P' => self.put_over_visual(visual),
+            'p' | 'P' => self.put_over_visual(visual, PutOver::of(ch)),
             '~' => self.change_visual_case(Operator::ToggleCase),
             'u' => self.change_visual_case(Operator::Lowercase),
             'U' => self.change_visual_case(Operator::Uppercase),
