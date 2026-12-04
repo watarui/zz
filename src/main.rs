@@ -17,6 +17,9 @@ mod diff_rows;
 mod diff_view;
 mod document_view;
 mod file;
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod list_keys_tests;
 mod menus;
 mod open_urls;
 mod palette;
@@ -77,6 +80,24 @@ const REPLACE: &str = if cfg!(target_os = "macos") {
     "ctrl-h"
 };
 
+/// 一覧（コマンドパレット・ファイルの検索・テーマ・メニュー）で Ctrl-N / Ctrl-P で上下に選ぶ。
+/// 入力欄（文脈 `Input`）にフォーカスがあっても届くよう、その中の文脈にも割り当てる
+fn bind_list_keys(cx: &mut App) {
+    use gpui_kit::base::actions::{SelectDown, SelectUp};
+    for context in [
+        "Command",
+        "Command > Input",
+        "List",
+        "List > Input",
+        "PopupMenu",
+    ] {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-n", SelectDown, Some(context)),
+            KeyBinding::new("ctrl-p", SelectUp, Some(context)),
+        ]);
+    }
+}
+
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(primary!("q"), Quit, None),
@@ -125,6 +146,7 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("shift-f"), ShowFilter, context),
         ]);
     }
+    bind_list_keys(cx);
     // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け。
     // エディタにフォーカスがないとき（Vim の Normal など）にも届くよう、文脈なしにも割り当てる
     {
