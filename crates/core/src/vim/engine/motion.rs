@@ -197,13 +197,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         };
-        // 次の単語がなくテキストの終わりまで来た `w` は、動くが失敗する（マクロが止まる。Vim と同じ。
-        // 空の最後の行に止まったのは次の単語と同じ。オペレータの `dw` は最後の単語を消す）
-        if operator.is_none()
-            && matches!(motion, Motion::WordForward { .. })
-            && target == self.text.content_end()
-            && !self.text.line_range(self.text.line(target)).is_empty()
-        {
+        // 次の単語がなくテキストの終わりまで来た `w` と、最後の文字からの `e` は、動くが失敗する（マクロが止まる。
+        // Vim と同じ。空の最後の行に止まった `w` は次の単語と同じ。オペレータの `dw` は最後の単語を消す）
+        let content_end = self.text.content_end();
+        let ran_out = match motion {
+            Motion::WordForward { .. } => {
+                target == content_end && !self.text.line_range(self.text.line(target)).is_empty()
+            }
+            // 先に単語がなければ、`word_end` は最後の文字（空白のことも）か元の位置を返す
+            Motion::WordEnd { .. } => {
+                target == from || matches!(self.text.class(target), CharClass::Blank)
+            }
+            _ => false,
+        };
+        if operator.is_none() && ran_out {
             self.vim.failed = true;
         }
         if !matches!(motion, Motion::Up | Motion::Down) {
