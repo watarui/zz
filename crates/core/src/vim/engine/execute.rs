@@ -10,6 +10,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError};
 use crate::vim::state::{Mode, Operator};
+use crate::vim::text::Column;
 
 use super::Step;
 use super::register::Taken;
@@ -72,8 +73,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Join(lines) => {
                 if !self.join_lines(lines.len(), Some(lines.start)) {
-                    // つなぐ行がなくても、その行へ動く（Vim と同じ）
-                    let target = self.text.first_non_blank(lines.start);
+                    // つなぐ行がなくても、その行の同じ列へ動く（Vim と同じ）
+                    let column = Column::At(self.text.column(self.cursor()));
+                    let target = self
+                        .text
+                        .clamp_normal(self.text.offset(lines.start, column));
                     self.move_cursor(target);
                     return;
                 }

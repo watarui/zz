@@ -1077,9 +1077,13 @@ mod text_object {
         assert_eq!(vim.marked(), "|foo food foo");
         vim.keys("#");
         assert_eq!(vim.marked(), "foo food |foo");
-        let mut vim2 = Harness::new("| x");
+        // 空白の上なら後ろの単語を探す。行のカーソルから後ろに何もなければ知らせる
+        let mut vim2 = Harness::new("| x x");
         vim2.keys("*");
-        assert_eq!(vim2.messages, vec!["E348: No string under cursor"]);
+        assert_eq!(vim2.marked(), " x |x");
+        let mut vim3 = Harness::new("x |  ");
+        vim3.keys("*");
+        assert_eq!(vim3.messages, vec!["E348: No string under cursor"]);
     }
 
     #[test]

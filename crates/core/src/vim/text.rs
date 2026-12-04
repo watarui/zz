@@ -551,11 +551,42 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         Some((first, end))
     }
 
+    /// `*` `#` で探す文字列（Vim と同じ規則）。カーソルの上か、同じ行のカーソルより後ろの最初の単語
+    /// （記号でも空白でもない文字の並び）。なければ、カーソルの上か後ろの最初の記号の並び。
+    pub fn identifier_at_or_after(&self, offset: usize) -> Option<Range<usize>> {
+        let line = self.line_range(self.line(offset));
+        let first = |accept: fn(CharClass) -> bool| {
+            let mut at = offset;
+            while at < line.end && !accept(self.class(at)) {
+                at = self.next(at);
+            }
+            (at < line.end).then_some(at)
+        };
+        let at = first(|class| {
+            !matches!(
+                class,
+                CharClass::Blank | CharClass::Newline | CharClass::Punctuation
+            )
+        })
+        .or_else(|| first(|class| class == CharClass::Punctuation))?;
+        let class = self.class(at);
+        let mut lower = at;
+        while lower > line.start && self.class(self.previous(lower)) == class {
+            lower = self.previous(lower);
+        }
+        let mut upper = self.next(at);
+        while upper < line.end && self.class(upper) == class {
+            upper = self.next(upper);
+        }
+        Some(lower..upper)
+    }
+
     /// `iw` `aw` `iW` `aW`。行をまたがない。
     pub fn word_object(&self, offset: usize, around: bool, big: bool) -> Option<Range<usize>> {
         let line = self.line_range(self.line(offset));
         if line.is_empty() {
-            return None;
+            // 空の行の `iw` は空の範囲（`ciw` は入力に入る。Vim と同じ）。`aw` は見送る（Vim は次の行まで広げる）
+            return (!around).then_some(line);
         }
         let cursor = offset.min(self.previous(line.end));
         let target = self.word_class(cursor, big);

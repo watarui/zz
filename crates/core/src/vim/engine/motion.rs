@@ -163,6 +163,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// モーションでカーソルを動かす。オペレータ（入力途中のもの、または `explicit`）があれば、その範囲に当てる。
     pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
+        // `d_` `y_` は `dd` `yy` と同じ（ヤンクのあとカーソルが動かないのも同じ。Vim と同じ）
+        if motion == Motion::CurrentLineFirstNonBlank
+            && explicit.is_none()
+            && let Some((operator, _)) = self.vim.pending.operator
+        {
+            self.apply_to_lines(operator);
+            self.clear_pending();
+            return;
+        }
         let operator = explicit.or(self.vim.pending.operator.map(|(operator, _)| operator));
         let count = self.take_count();
         let from = self.cursor();

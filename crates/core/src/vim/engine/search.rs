@@ -8,7 +8,6 @@ use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, Sear
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::state::{CaseOptions, CommandLine, LastSearch};
-use crate::vim::text::CharClass;
 
 use super::Step;
 use super::motion::MotionKind;
@@ -98,14 +97,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// `*` `#`: カーソル下の単語を、単語全体として前後に探す
+    /// `*` `#`: カーソルの上か後ろの単語（[`crate::vim::text::Text::identifier_at_or_after`]）を、
+    /// 単語全体として前後に探す
     pub(super) fn search_word_under_cursor(&mut self, direction: Direction) {
         let cursor = self.cursor();
-        let Some(range) = self
-            .text
-            .word_object(cursor, false, false)
-            .filter(|range| self.text.class(range.start) != CharClass::Blank)
-        else {
+        let Some(range) = self.text.identifier_at_or_after(cursor) else {
             self.notify(Notice::NoStringUnderCursor);
             return;
         };
