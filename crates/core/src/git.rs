@@ -14,7 +14,8 @@ pub struct GitInfo {
     pub root: PathBuf,
     pub head: Head,
     pub file: FileStatus,
-    /// このファイルを最後に変えたコミット（まだコミットされていなければ `None`）
+    /// このファイルを最後に変えたコミット。まだコミットされていなければ `None`
+    /// （追加しただけ・名前を変えただけのファイルも。`None` なら `HEAD` にこの名前のファイルはない）
     pub last_commit: Option<Commit>,
 }
 
@@ -45,6 +46,8 @@ pub enum FileStatus {
     Modified,
     /// 変更をすべてステージした（コミット待ち）
     Staged,
+    /// `git add` した新しいファイル（まだどのコミットにもない）
+    Added,
     /// まだ git に追加していない
     Untracked,
     /// `.gitignore` などで無視されている
@@ -61,15 +64,16 @@ impl FileStatus {
             Self::Unmodified => crate::text!("Unmodified"),
             Self::Modified => crate::text!("Modified"),
             Self::Staged => crate::text!("Staged"),
+            Self::Added => crate::text!("Added"),
             Self::Untracked => crate::text!("Untracked"),
             Self::Ignored => crate::text!("Ignored"),
             Self::Conflicted => crate::text!("Conflicted"),
         }
     }
 
-    /// 最後のコミットに入っているか（`HEAD` と比べられるか）
+    /// git が管理しているか（index にあるか）。追加前・無視されたファイルは管理の外
     #[must_use]
-    pub fn in_head(self) -> bool {
+    pub fn is_tracked(self) -> bool {
         !matches!(self, Self::Untracked | Self::Ignored)
     }
 }
@@ -126,6 +130,8 @@ fn entry_status(line: &str) -> Option<FileStatus> {
             let mut chars = xy.chars();
             let (staged, worktree) = (chars.next()?, chars.next()?);
             Some(match (staged, worktree) {
+                // 追加したあとに書き換えていても、まだどのコミットにもないことのほうを見せる
+                ('A', _) => FileStatus::Added,
                 (_, worktree) if worktree != '.' => FileStatus::Modified,
                 ('.', '.') => FileStatus::Unmodified,
                 _ => FileStatus::Staged,
@@ -176,11 +182,21 @@ mod tests {
         assert_eq!(status(&line(".M")).1, FileStatus::Modified);
         assert_eq!(status(&line("MM")).1, FileStatus::Modified);
         assert_eq!(status(&line("M.")).1, FileStatus::Staged);
-        assert_eq!(status(&line("A.")).1, FileStatus::Staged);
         assert_eq!(
             status("2 R. N... 100644 100644 100644 abc abc R100 b.rs\ta.rs\n").1,
             FileStatus::Staged
         );
+    }
+
+    /// `git add` しただけのファイルは、追加したあとに書き換えていても「追加済み」
+    #[test]
+    fn newly_added_files_are_added_even_if_changed_again() {
+        let line = |xy: &str| format!("1 {xy} N... 000000 100644 100644 000 abc new.rs\n");
+        assert_eq!(status(&line("A.")).1, FileStatus::Added);
+        assert_eq!(status(&line("AM")).1, FileStatus::Added);
+        assert!(FileStatus::Added.is_tracked());
+        assert!(!FileStatus::Untracked.is_tracked());
+        assert!(!FileStatus::Ignored.is_tracked());
     }
 
     #[test]

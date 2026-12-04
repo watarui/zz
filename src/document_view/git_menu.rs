@@ -58,7 +58,7 @@ impl GitStatus {
         let info = self.info.clone()?;
         let theme = cx.theme();
         // 無視されている・追加前のファイルは、管理の外なので薄く出す
-        let color = if info.file.in_head() {
+        let color = if info.file.is_tracked() {
             theme.foreground
         } else {
             theme.muted_foreground
@@ -125,11 +125,10 @@ fn git_menu(menu: PopupMenu, info: &GitInfo) -> PopupMenu {
     )
 }
 
-/// `HEAD` と比べられるか。ファイルの状態（[`FileStatus::in_head`](zz_core::git::FileStatus::in_head)）だけでは、
-/// `git add` しただけでまだコミットしていないファイル（ステージ済み）も `HEAD` にあるように見えるので、
-/// このファイルを変えたコミットがあるかも見る（なければ `HEAD` にこのファイルはない）
+/// `HEAD` と比べられるか: このファイルを変えたコミットがあるか（なければ `HEAD` にこの名前のファイルはない。
+/// 追加しただけのファイルのほか、名前を変えてステージしただけのファイルも）
 fn comparable_with_head(info: &GitInfo) -> bool {
-    info.file.in_head() && info.last_commit.is_some()
+    info.last_commit.is_some()
 }
 
 /// テストから git の情報を決める窓口（画面を出さないテストでは `git` を動かせない）
@@ -194,7 +193,8 @@ mod tests {
     fn files_outside_head_cannot_be_compared_with_head() {
         assert!(!comparable_with_head(&info(FileStatus::Untracked, None)));
         assert!(!comparable_with_head(&info(FileStatus::Ignored, None)));
-        // `git add` しただけのファイルはステージ済みと読めるが、まだどのコミットにもない
+        assert!(!comparable_with_head(&info(FileStatus::Added, None)));
+        // 名前を変えてステージしただけのファイルは、ステージ済みと読めるが、`HEAD` に今の名前のファイルはない
         assert!(!comparable_with_head(&info(FileStatus::Staged, None)));
     }
 

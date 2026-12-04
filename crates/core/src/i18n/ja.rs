@@ -37,6 +37,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "AI: テキストが変わったため適用できませんでした",
     ),
     ("AI: {}", "AI: {}"),
+    ("Added", "追加済み"),
     ("Apply (Ctrl+Enter)", "適用（Ctrl+Enter）"),
     ("Apply (⌘↩)", "適用（⌘↩）"),
     ("Ascending", "昇順"),

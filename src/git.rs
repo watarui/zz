@@ -30,7 +30,7 @@ pub async fn read(path: &Path) -> Option<GitInfo> {
     .await
     .ok()?;
     let (head, file) = parse_status(&status);
-    let last_commit = if file.in_head() {
+    let last_commit = if file.is_tracked() {
         run(
             directory,
             &["log", "-1", "--format=%h%x09%an%x09%ar%x09%s", "--", name],
@@ -103,36 +103,41 @@ mod tests {
             .is_ok_and(|output| output.status.success())
     }
 
+    /// `dir` で git を動かす（利用者の git の設定を読まない）
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "git {args:?}");
+    }
+
     /// 一時フォルダに git のリポジトリを作る（コミットを 1 つ）
     fn repository(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zz-git-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .output()
-                .unwrap()
-                .status;
-            assert!(status.success(), "git {args:?}");
-        };
-        git(&["init", "-q", "-b", "main"]);
+        git(&dir, &["init", "-q", "-b", "main"]);
         std::fs::write(dir.join("a.txt"), "first\n").unwrap();
         std::fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
-        git(&["add", "."]);
-        git(&[
-            "-c",
-            "user.name=Alice",
-            "-c",
-            "user.email=alice@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "最初のコミット",
-        ]);
+        git(&dir, &["add", "."]);
+        git(
+            &dir,
+            &[
+                "-c",
+                "user.name=Alice",
+                "-c",
+                "user.email=alice@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "最初のコミット",
+            ],
+        );
         dir
     }
 
@@ -167,6 +172,10 @@ mod tests {
 
         std::fs::write(dir.join("new.txt"), "").unwrap();
         assert_eq!(read("new.txt").file, FileStatus::Untracked);
+        git(&dir, &["add", "new.txt"]);
+        let added = read("new.txt");
+        assert_eq!(added.file, FileStatus::Added);
+        assert_eq!(added.last_commit, None, "まだどのコミットにもない");
         std::fs::write(dir.join("ignored.txt"), "").unwrap();
         let ignored = read("ignored.txt");
         assert_eq!(ignored.file, FileStatus::Ignored);
