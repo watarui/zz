@@ -197,6 +197,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         };
+        // 次の単語がなくテキストの終わりまで来た `w` は、動くが失敗する（マクロが止まる。Vim と同じ。
+        // 空の最後の行に止まったのは次の単語と同じ。オペレータの `dw` は最後の単語を消す）
+        if operator.is_none()
+            && matches!(motion, Motion::WordForward { .. })
+            && target == self.text.content_end()
+            && !self.text.line_range(self.text.line(target)).is_empty()
+        {
+            self.vim.failed = true;
+        }
         if !matches!(motion, Motion::Up | Motion::Down) {
             self.vim.memory.desired_column = (motion == Motion::LineEnd).then_some(Column::End);
         }
