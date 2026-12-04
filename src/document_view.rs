@@ -109,6 +109,8 @@ const ERROR_DURATION: std::time::Duration = std::time::Duration::from_secs(8);
 pub enum ViewEvent {
     /// `:q` などでタブを閉じたい
     CloseRequested,
+    /// `:ls` `:bn` `:e` など、タブの並びへの頼み
+    Tabs(zz_core::vim::TabRequest),
     /// 保存しておく中身が変わった（スクラッチパッド・セッションを書き出してほしい）
     PersistRequested,
 }
@@ -582,6 +584,7 @@ impl DocumentView {
             Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
             Command::Write => self.save(window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
+            Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
             // 表示のスクロールは、部品がカーソルを見える位置に保つのに任せる
             Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
             Command::SetOption(option, toggle) => {

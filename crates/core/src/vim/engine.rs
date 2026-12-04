@@ -2135,6 +2135,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::NoHighlight => {}
             ExCommand::Write => self.out.push(Command::Write),
             ExCommand::Quit => self.out.push(Command::Close),
+            ExCommand::Tabs(request) => self.out.push(Command::Tabs(request)),
             ExCommand::WriteQuit => self.out.extend([Command::Write, Command::Close]),
             ExCommand::Undo => self.out.push(Command::Undo),
             ExCommand::Redo => self.out.push(Command::Redo),

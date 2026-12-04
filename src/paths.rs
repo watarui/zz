@@ -46,3 +46,16 @@ pub fn abbreviate_home(path: &std::path::Path) -> String {
         None => path.display().to_string(),
     }
 }
+
+/// `:e` に書かれた名前をパスにする。`~/` はホームフォルダ、相対パスは `base`（今のファイルのフォルダ）から
+pub fn resolve(name: &str, base: Option<&std::path::Path>) -> PathBuf {
+    let path = match (name.strip_prefix("~/"), home()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        (None, Some(home)) if name == "~" => home,
+        _ => PathBuf::from(name),
+    };
+    match base {
+        Some(base) if path.is_relative() => base.join(path),
+        _ => path,
+    }
+}

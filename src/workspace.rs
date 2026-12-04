@@ -35,6 +35,7 @@ use zz_core::app::recent::Recent;
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
+use zz_core::vim::TabRequest;
 
 use crate::debug_log::debug_log;
 use crate::diff_view::{DiffEvent, DiffView};
@@ -309,6 +310,15 @@ impl Workspace {
                 window,
                 move |this, _, event: &ViewEvent, window, cx| match event {
                     ViewEvent::CloseRequested => this.request_close(id, window, cx),
+                    ViewEvent::Tabs(request) => {
+                        let request = request.clone();
+                        // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
+                        let this = cx.entity().downgrade();
+                        window.defer(cx, move |window, cx| {
+                            let _ =
+                                this.update(cx, |this, cx| this.tab_request(request, window, cx));
+                        });
+                    }
                     ViewEvent::PersistRequested => this.schedule_persist(cx),
                 },
             ),
@@ -1412,6 +1422,24 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Vim の `:ls` `:bn` `:b 3` `:enew` `:e ファイル`
+    fn tab_request(&mut self, request: TabRequest, window: &mut Window, cx: &mut Context<Self>) {
+        match request {
+            TabRequest::List => self.toggle_file_finder(window, cx),
+            TabRequest::Next => self.send(TabsEvent::SelectNext, window, cx),
+            TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
+            TabRequest::Go(n) => self.select_index(n - 1, window, cx),
+            TabRequest::New => self.open(Open::Scratch, window, cx),
+            TabRequest::Edit(name) => {
+                let base = self
+                    .active()
+                    .and_then(|view| view.read(cx).path()?.parent().map(Path::to_path_buf));
+                let path = crate::paths::resolve(&name, base.as_deref());
+                self.open_path(&path, window, cx);
+            }
+        }
     }
 
     /// パレットの上端。常に出す入力欄があるときは、その上に重ねて開く

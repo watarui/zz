@@ -27,10 +27,29 @@ pub enum Command {
     Write,
     /// `:q`
     Close,
+    /// `:ls` `:bn` `:e ファイル` など、タブの並びへの頼み（Shell がタブの並びに渡す）
+    Tabs(TabRequest),
     /// 表示を行単位でスクロールする（正なら下へ）
     ScrollLines(isize),
     /// `:set`
     SetOption(VimOption, Toggle),
+}
+
+/// タブ（Vim のバッファ）を扱う Ex コマンドの頼み
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabRequest {
+    /// `:ls` `:buffers` `:files`（タブの一覧から選ぶ）
+    List,
+    /// `:bn` `:tabn`
+    Next,
+    /// `:bp` `:bN` `:tabp`
+    Previous,
+    /// `:b 3` `:tabn 3`（1 始まりの何番目のタブ）
+    Go(usize),
+    /// `:enew` `:tabnew`（新しい空のタブ）
+    New,
+    /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）
+    Edit(String),
 }
 
 /// コマンドラインの種類

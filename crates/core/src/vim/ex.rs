@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::command::{Toggle, VimOption};
+use super::command::{TabRequest, Toggle, VimOption};
 
 /// 読んだ Ex コマンド。行範囲は 0 始まりで、最後の行の次までの半開区間。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +41,8 @@ pub enum ExCommand {
     Undo,
     Redo,
     NoHighlight,
+    /// `:ls` `:bn` `:e` など、タブの並びへの頼み
+    Tabs(TabRequest),
 }
 
 /// `:g` で消す行
@@ -109,7 +111,7 @@ impl ExCommand {
 
         match name {
             "w" | "write" => bare(Self::Write),
-            "q" | "quit" | "close" => bare(Self::Quit),
+            "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
             "wq" | "x" | "xit" => bare(Self::WriteQuit),
             "u" | "undo" => argument.is_empty().then_some(Self::Undo),
             "red" | "redo" => argument.is_empty().then_some(Self::Redo),
@@ -183,13 +185,42 @@ impl ExCommand {
                     times: body.chars().count(),
                 })
             }
-            _ => None,
+            _ => parse_tabs(name, argument).map(Self::Tabs),
         }
     }
 }
 
 fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\t'
+}
+
+/// タブ（バッファ）を扱うコマンド: `:ls` `:bn` `:bp` `:b 3` `:enew` `:e ファイル`
+fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
+    let bare = |request: TabRequest| argument.is_empty().then_some(request);
+    let number = || {
+        argument
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > 0)
+            .map(TabRequest::Go)
+    };
+    match name {
+        "ls" | "buffers" | "files" => bare(TabRequest::List),
+        "bn" | "bnext" => bare(TabRequest::Next),
+        "bp" | "bprevious" | "bN" | "bNext" | "tabp" | "tabprevious" | "tabN" | "tabNext" => {
+            bare(TabRequest::Previous)
+        }
+        // `:tabn` だけなら次、`:tabn 3` なら 3 番目
+        "tabn" | "tabnext" if argument.is_empty() => Some(TabRequest::Next),
+        "b" | "buffer" | "tabn" | "tabnext" => number(),
+        "enew" | "tabnew" | "tabe" | "tabedit" | "new" if argument.is_empty() => {
+            Some(TabRequest::New)
+        }
+        "e" | "edit" | "tabe" | "tabedit" | "tabnew" | "new" if !argument.is_empty() => {
+            Some(TabRequest::Edit(argument.to_string()))
+        }
+        _ => None,
+    }
 }
 
 fn parse_set(argument: &str) -> Option<ExCommand> {
@@ -379,6 +410,31 @@ mod tests {
         assert_eq!(parse("'<,'>d"), None, "Visual の選択がなければ不正");
         assert_eq!(parse(""), Some(ExCommand::NoHighlight));
         assert_eq!(parse("foo"), None);
+    }
+
+    #[test]
+    fn タブを扱うコマンド() {
+        let parse = |input| ExCommand::parse(input, &lines(0, 0));
+        let tabs = |request| Some(ExCommand::Tabs(request));
+        assert_eq!(parse("ls"), tabs(TabRequest::List));
+        assert_eq!(parse("buffers"), tabs(TabRequest::List));
+        assert_eq!(parse("bn"), tabs(TabRequest::Next));
+        assert_eq!(parse("tabn"), tabs(TabRequest::Next));
+        assert_eq!(parse("bp"), tabs(TabRequest::Previous));
+        assert_eq!(parse("b 3"), tabs(TabRequest::Go(3)));
+        assert_eq!(parse("tabn 2"), tabs(TabRequest::Go(2)));
+        assert_eq!(parse("b 0"), None);
+        assert_eq!(parse("enew"), tabs(TabRequest::New));
+        assert_eq!(parse("tabnew"), tabs(TabRequest::New));
+        assert_eq!(
+            parse("e ~/memo.txt"),
+            tabs(TabRequest::Edit("~/memo.txt".to_string()))
+        );
+        assert_eq!(
+            parse("tabe a b.md"),
+            tabs(TabRequest::Edit("a b.md".to_string()))
+        );
+        assert_eq!(parse("bd"), Some(ExCommand::Quit));
     }
 
     #[test]
