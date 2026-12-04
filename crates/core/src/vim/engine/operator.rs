@@ -232,7 +232,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     start
                 };
                 self.replace_and_move(delete_start..end, String::new(), |after| {
-                    after.first_non_blank(first.min(after.last_line()))
+                    after.first_non_blank(first.min(after.last_content_line()))
                 });
             }
             Operator::Change => {

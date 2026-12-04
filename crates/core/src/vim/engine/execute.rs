@@ -123,11 +123,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 行番号を解析するための文脈（今の行・最終行・`'<,'>`・印）
     fn ex_lines(&self, visual_lines: Option<Range<usize>>) -> Lines {
-        // テキストが改行で終わるとき、そのあとの空の行は Vim と同じく行として数えない（`:%sort` `:$` など）
-        let mut last = self.text.last_line();
-        if last > 0 && self.text.line_range(last).is_empty() {
-            last -= 1;
-        }
+        let last = self.text.last_content_line();
         Lines {
             current: self.text.line(self.view.selection.start).min(last),
             last,

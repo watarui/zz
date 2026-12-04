@@ -282,3 +282,14 @@ fn normal_runs_keys_on_each_line() {
         }]
     );
 }
+
+/// 最後の行を消しても、カーソルは改行で終わるテキストの後ろの空の行に乗らない（その行は行として数えない）
+#[test]
+fn deleting_the_last_line_keeps_the_cursor_off_the_trailing_empty_line() {
+    assert_eq!(run("a\n|b\nc\n", "g/c/d").marked(), "a\n|b\n");
+    assert_eq!(run("x foo\n|y\n", "v/o/d").marked(), "|x foo\n");
+    assert_eq!(run("a\n|b\n", "d").marked(), "|a\n");
+    let mut vim = Harness::new("a\n|b\n");
+    vim.keys("dd");
+    assert_eq!(vim.marked(), "|a\n");
+}

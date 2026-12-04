@@ -108,6 +108,17 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.source.line_count() - 1
     }
 
+    /// 中身のある最後の行。テキストが改行で終わるとき、そのあとの空の行は Vim と同じく行として数えない
+    /// （`:$` `:%sort` や、行を消したあとのカーソル）
+    pub fn last_content_line(&self) -> usize {
+        let last = self.last_line();
+        if last > 0 && self.line_range(last).is_empty() {
+            last - 1
+        } else {
+            last
+        }
+    }
+
     /// 行の範囲（改行は含まない）
     pub fn line_range(&self, line: usize) -> Range<usize> {
         let start = self.source.line_start(line);
