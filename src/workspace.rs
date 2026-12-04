@@ -1534,9 +1534,9 @@ impl Workspace {
                 _ => None,
             };
             CommandItem::new()
-                .label(entry.label.clone())
+                .label(entry.english.clone())
                 .keywords(entry.search_terms())
-                // 日本語の名前の下に英語の名前を薄く添え、右端にキーの割り当てを出す
+                // 名前の下に日本語の名前を薄く添え、右端にキーの割り当てを出す
                 .child(move |window, _| {
                     let keys = action
                         .as_ref()
@@ -1548,13 +1548,13 @@ impl Workspace {
                         .child(
                             v_flex()
                                 .min_w_0()
-                                .child(div().truncate().child(label.clone()))
+                                .child(div().truncate().child(english.clone()))
                                 .child(
                                     div()
                                         .truncate()
                                         .text_xs()
                                         .text_color(muted)
-                                        .child(english.clone()),
+                                        .child(label.clone()),
                                 ),
                         )
                         .children(keys.map(|keys| div().flex_shrink_0().child(keys)))

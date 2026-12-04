@@ -1,8 +1,9 @@
 //! コマンドパレットに並べる操作。
 //!
 //! メニューバーのない Linux のデスクトップでも困らないよう、すべての操作をここから呼べるようにする。
-//! 項目は「日本語の名前・英語の名前・探すための語・すること」のデータで、選ばれたものを Workspace が実行する。
-//! 英語の名前は日本語の名前の右に添えて出し、英語でも探せるようにする。
+//! 項目は「名前・日本語の名前・探すための語・すること」のデータで、選ばれたものを Workspace が実行する。
+//! 名前は Zed にならって `分類: すること`（`editor: toggle soft wrap`）の小文字の英語にし、主に出す。
+//! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
 use std::path::PathBuf;
@@ -56,8 +57,9 @@ pub enum Compare {
 }
 
 pub struct Entry {
+    /// 日本語の名前（名前に添えて出す。探すときにも一致させる）
     pub label: String,
-    /// 英語の名前（日本語の名前に添えて出す。探すときにも一致させる）
+    /// 主に出す名前（`分類: すること`）
     pub english: String,
     /// 名前に出てこないが、探すときに一致させる語
     pub keywords: Vec<&'static str>,
@@ -65,9 +67,9 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// 探すときに一致させる語（英語の名前を含む）
+    /// 探すときに一致させる語（日本語の名前を含む）
     pub fn search_terms(&self) -> impl Iterator<Item = String> + '_ {
-        std::iter::once(self.english.clone()).chain(self.keywords.iter().map(ToString::to_string))
+        std::iter::once(self.label.clone()).chain(self.keywords.iter().map(ToString::to_string))
     }
 }
 
@@ -99,61 +101,62 @@ impl Entry {
 /// `recent` は最近使ったファイル（新しい順）
 pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry> {
     let mut entries = vec![
-        action("新しいタブ", "New Tab", NewTab).with_keywords(&["scratch"]),
-        action("ファイルを開く", "Open File", OpenFile),
-        action("ファイルを検索", "Go to File", ToggleFileFinder)
+        action("新しいタブ", "workspace: new tab", NewTab).with_keywords(&["scratch"]),
+        action("ファイルを開く", "workspace: open file", OpenFile),
+        action("ファイルを検索", "file finder: toggle", ToggleFileFinder)
             .with_keywords(&["find file open recent"]),
-        action("テーマを選ぶ", "Select Theme", SelectTheme).with_keywords(&["color scheme"]),
-        action("設定ファイルを開く", "Open Settings", OpenSettings)
+        action("テーマを選ぶ", "theme selector: toggle", SelectTheme)
+            .with_keywords(&["color scheme"]),
+        action("設定ファイルを開く", "zz: open settings", OpenSettings)
             .with_keywords(&["config preferences"]),
-        action("保存", "Save", Save).with_keywords(&["write"]),
-        action("名前を付けて保存", "Save As", SaveAs),
-        action("タブを閉じる", "Close Tab", CloseTab),
-        action("ほかのタブを閉じる", "Close Other Tabs", CloseOtherTabs),
+        action("保存", "workspace: save", Save).with_keywords(&["write"]),
+        action("名前を付けて保存", "workspace: save as", SaveAs),
+        action("タブを閉じる", "tab: close", CloseTab),
+        action("ほかのタブを閉じる", "tab: close others", CloseOtherTabs),
         action(
             "右のタブを閉じる",
-            "Close Tabs to the Right",
+            "tab: close to the right",
             CloseTabsToRight,
         ),
-        action("次のタブ", "Next Tab", NextTab),
-        action("前のタブ", "Previous Tab", PreviousTab),
-        action("タブのピン留めを切り替え", "Toggle Pin Tab", TogglePin),
-        action("パスをコピー", "Copy Path", CopyPath),
+        action("次のタブ", "tab: next", NextTab),
+        action("前のタブ", "tab: previous", PreviousTab),
+        action("タブのピン留めを切り替え", "tab: toggle pin", TogglePin),
+        action("パスをコピー", "file: copy path", CopyPath),
         action(
             "ファイルマネージャ（Finder）で表示",
-            "Reveal in File Manager",
+            "file: reveal in file manager",
             RevealInFileManager,
         )
         .with_keywords(&["finder"]),
-        action("検索", "Find", ShowFind).with_keywords(&["search"]),
-        action("置換", "Replace", ShowReplace),
+        action("検索", "search: find", ShowFind).with_keywords(&["search"]),
+        action("置換", "search: replace", ShowReplace),
         action(
             "次の同じ語を選ぶ",
-            "Select Next Occurrence",
+            "editor: select next occurrence",
             SelectNextOccurrence,
         )
         .with_keywords(&["multi cursor"]),
-        action("AI に頼む", "Ask AI", ShowAi).with_keywords(&["claude"]),
-        action("Vim を切り替え", "Toggle Vim Mode", ToggleVim),
+        action("AI に頼む", "ai: ask", ShowAi).with_keywords(&["claude"]),
+        action("Vim を切り替え", "vim: toggle", ToggleVim),
         document(
             "折り返しを切り替え",
-            "Toggle Soft Wrap",
+            "editor: toggle soft wrap",
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
         ),
         document(
             "行番号を切り替え",
-            "Toggle Line Numbers",
+            "editor: toggle line numbers",
             DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Flip),
         ),
         document(
             "不可視文字を切り替え",
-            "Toggle Invisibles",
+            "editor: toggle invisibles",
             DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
         )
         .with_keywords(&["whitespace list"]),
         document(
             "読み取り専用を切り替え",
-            "Toggle Read Only",
+            "editor: toggle read only",
             DocumentEvent::ToggleReadOnly,
         )
         .with_keywords(&["lock"]),
@@ -163,19 +166,19 @@ pub fn entries(others: &[(DocumentId, String)], recent: &[PathBuf]) -> Vec<Entry
         let shown = crate::paths::abbreviate_home(path);
         entry(
             format!("最近使ったファイル: {shown}"),
-            "Open Recent",
+            format!("recent: {shown}"),
             Run::Open(path.clone()),
         )
     }));
     entries.extend(compare_entries(others));
     entries.extend(TextTransform::ALL.map(|transform| {
-        let verb = match transform {
-            TextTransform::Generate(_) => "生成",
-            TextTransform::Convert(_) => "変換",
+        let (verb, category) = match transform {
+            TextTransform::Generate(_) => ("生成", "generate"),
+            TextTransform::Convert(_) => ("変換", "convert"),
         };
         entry(
             format!("{verb}: {}", transform.title()),
-            transform.english_title(),
+            format!("{}: {}", category, transform.english_title().to_lowercase()),
             Run::Transform(transform),
         )
         .with_keywords(&["generate convert transform"])
@@ -190,25 +193,44 @@ fn table_entries() -> Vec<Entry> {
     let mut entries = vec![
         action(
             "表 / 色分けしたテキストを切り替え（CSV / TSV）",
-            "Toggle Table View",
+            "table: toggle",
             ToggleTable,
         )
         .with_keywords(&["csv tsv grid spreadsheet"]),
-        action("表: 上に行を挿入", "Insert Row Above", InsertRowAbove).with_keywords(keywords),
-        action("表: 下に行を挿入", "Insert Row Below", InsertRowBelow).with_keywords(keywords),
-        action("表: 行を削除", "Delete Rows", DeleteRows).with_keywords(keywords),
-        action("表: 左に列を挿入", "Insert Column Left", InsertColumnLeft).with_keywords(keywords),
-        action("表: 右に列を挿入", "Insert Column Right", InsertColumnRight)
-            .with_keywords(keywords),
-        action("表: 列を削除", "Delete Columns", DeleteColumns).with_keywords(keywords),
-        action("表: 絞り込み", "Filter Rows", ShowFilter).with_keywords(keywords),
+        action(
+            "表: 上に行を挿入",
+            "table: insert row above",
+            InsertRowAbove,
+        )
+        .with_keywords(keywords),
+        action(
+            "表: 下に行を挿入",
+            "table: insert row below",
+            InsertRowBelow,
+        )
+        .with_keywords(keywords),
+        action("表: 行を削除", "table: delete rows", DeleteRows).with_keywords(keywords),
+        action(
+            "表: 左に列を挿入",
+            "table: insert column left",
+            InsertColumnLeft,
+        )
+        .with_keywords(keywords),
+        action(
+            "表: 右に列を挿入",
+            "table: insert column right",
+            InsertColumnRight,
+        )
+        .with_keywords(keywords),
+        action("表: 列を削除", "table: delete columns", DeleteColumns).with_keywords(keywords),
+        action("表: 絞り込み", "table: filter rows", ShowFilter).with_keywords(keywords),
         action(
             "表: このセルの値で絞り込み",
-            "Filter Rows by Cell Value",
+            "table: filter by cell value",
             FilterByCell,
         )
         .with_keywords(keywords),
-        action("表: 絞り込みを解除", "Clear Filter", HideFilter).with_keywords(keywords),
+        action("表: 絞り込みを解除", "table: clear filter", HideFilter).with_keywords(keywords),
     ];
     entries.extend(
         sort_items()
@@ -217,7 +239,7 @@ fn table_entries() -> Vec<Entry> {
             .map(|(label, english, action)| {
                 entry(
                     format!("表: この列で並べ替え（{label}）"),
-                    format!("Sort Rows: {english}"),
+                    format!("table: sort {}", english.to_lowercase()),
                     Run::Action(action),
                 )
                 .with_keywords(&["csv tsv table grid sort order"])
@@ -235,36 +257,36 @@ fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     entries.extend([
         compare(
             "比較: 保存されているファイル".into(),
-            "Compare with Saved".into(),
+            "diff: compare with saved".into(),
             Compare::Saved,
         ),
         compare(
             "比較: クリップボード".into(),
-            "Compare with Clipboard".into(),
+            "diff: compare with clipboard".into(),
             Compare::Clipboard,
         ),
         compare(
             "比較: ファイルを選ぶ".into(),
-            "Compare with File".into(),
+            "diff: compare with file".into(),
             Compare::File,
         ),
     ]);
     entries.extend(others.iter().map(|(id, title)| {
         compare(
             format!("比較: タブ「{title}」"),
-            format!("Compare with Tab \"{title}\""),
+            format!("diff: compare with tab \"{title}\""),
             Compare::Tab(*id),
         )
     }));
     entries.extend([
         action(
             "差分: 上下 / 左右を切り替え",
-            "Diff: Toggle Split / Unified",
+            "diff: toggle split / unified",
             ToggleDiffLayout,
         ),
         action(
             "差分: 変更箇所だけ / 全行を切り替え",
-            "Diff: Toggle Changes Only / All Lines",
+            "diff: toggle changes only / all lines",
             ToggleDiffScope,
         ),
     ]);
@@ -278,7 +300,7 @@ fn file_entries() -> Vec<Entry> {
             let name = encoding.display_name();
             document(
                 format!("保存する文字コード: {name}"),
-                format!("Save with Encoding: {name}"),
+                format!("encoding: save as {name}"),
                 DocumentEvent::SetEncoding(encoding),
             )
             .with_keywords(&["charset"])
@@ -288,7 +310,7 @@ fn file_entries() -> Vec<Entry> {
         let name = encoding.display_name();
         entry(
             format!("文字コードを指定して開き直す: {name}"),
-            format!("Reopen with Encoding: {name}"),
+            format!("encoding: reopen as {name}"),
             Run::File(FileAction::Reopen(encoding)),
         )
         .with_keywords(&["charset"])
@@ -296,7 +318,7 @@ fn file_entries() -> Vec<Entry> {
     entries.push(
         entry(
             "実行できるかを切り替え",
-            "Toggle Executable",
+            "permissions: toggle executable",
             Run::File(FileAction::ToggleExecutable),
         )
         .with_keywords(&["chmod permission mode"]),
@@ -304,7 +326,7 @@ fn file_entries() -> Vec<Entry> {
     entries.extend(FileMode::PRESETS.map(|mode| {
         entry(
             format!("アクセス権: {}  {}", mode.octal(), mode.symbolic()),
-            format!("Set Permissions: {}", mode.octal()),
+            format!("permissions: set {}", mode.octal()),
             Run::File(FileAction::SetMode(mode)),
         )
         .with_keywords(&["chmod mode"])
@@ -313,7 +335,7 @@ fn file_entries() -> Vec<Entry> {
         let name = line_ending.display_name();
         document(
             format!("保存する改行コード: {name}"),
-            format!("Save with Line Ending: {name}"),
+            format!("line ending: save as {name}"),
             DocumentEvent::SetLineEnding(line_ending),
         )
         .with_keywords(&["eol newline"])
@@ -322,7 +344,7 @@ fn file_entries() -> Vec<Entry> {
         let name = choice.label();
         document(
             format!("言語: {name}"),
-            format!("Language: {name}"),
+            format!("language: {name}"),
             DocumentEvent::Choose(choice),
         )
         .with_keywords(&["syntax mode"])

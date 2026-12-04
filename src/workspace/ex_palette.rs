@@ -1,7 +1,7 @@
 //! Vim の `:` で開くパレット。
 //!
 //! コマンドパレットと同じ場所に `:` 付きで開き、候補を次の順に並べる。
-//! 1. 打った Ex コマンドをそのまま実行（何か打ったとき）
+//! 1. 打った Ex コマンドをそのまま実行（何か打っていて、一覧の行とそのまま同じでないとき）
 //! 2. Vim の `:` コマンドの一覧（[`ex_catalog`]。打ったコマンド名で絞り込む）
 //! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
 //!
@@ -54,17 +54,23 @@ enum Chosen {
 /// 入力欄の文字（先頭の `:` を除く）から候補を並べる
 fn items<'a>(text: &str, entries: &'a [palette::Entry]) -> Vec<Item<'a>> {
     let mut items = Vec::new();
-    if !text.trim().is_empty() {
+    let catalog = ex_catalog::matching(text);
+    // 一覧にそのまま一致するものがあれば、打ったものを実行する行は要らない（一覧の行を選べばよい）
+    let listed = catalog.iter().any(|entry| {
+        entry.argument.is_none()
+            && (entry.command == text.trim() || entry.aliases.contains(&text.trim()))
+    });
+    if !text.trim().is_empty() && !listed {
         items.push(Item::Run(text.trim().to_string()));
     }
-    items.extend(ex_catalog::matching(text).into_iter().map(Item::Catalog));
+    items.extend(catalog.into_iter().map(Item::Catalog));
     let needle = text.trim().to_lowercase();
     items.extend(
         entries
             .iter()
             .filter(|entry| {
                 needle.is_empty()
-                    || entry.label.to_lowercase().contains(&needle)
+                    || entry.english.to_lowercase().contains(&needle)
                     || entry
                         .search_terms()
                         .any(|term| term.to_lowercase().contains(&needle))
@@ -180,11 +186,11 @@ impl Workspace {
         let text = ex_text(state, cx);
         let rows = items(&text, &ex.entries).into_iter().map(|item| {
             let (title, detail) = match item {
-                Item::Run(text) => (format!(":{text}"), "実行".to_string()),
+                Item::Run(text) => (format!(":{text}"), String::new()),
                 Item::Catalog(entry) => {
                     (format!(":{}", entry.command), entry.description.to_string())
                 }
-                Item::Entry(entry) => (entry.label.clone(), entry.english.clone()),
+                Item::Entry(entry) => (entry.english.clone(), entry.label.clone()),
             };
             CommandItem::new().label(title.clone()).child(move |_, _| {
                 h_flex()
