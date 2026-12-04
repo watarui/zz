@@ -23,7 +23,9 @@ fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
         .zip(after.bytes())
         .take_while(|(a, b)| a == b)
         .count();
-    while !before.is_char_boundary(prefix) || !after.is_char_boundary(prefix) {
+    // 同じ所が文字の途中で終わるなら、その文字の先頭のバイトは両方に同じものがあるので、`after` も
+    // 同じ位置で文字の途中になる（`before` だけ見ればよい）
+    while !before.is_char_boundary(prefix) {
         prefix -= 1;
     }
     let room = before.len().min(after.len()) - prefix;
