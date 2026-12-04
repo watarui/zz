@@ -61,6 +61,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // 当て直すキーは、記録中のマクロや `.` に入れない（再生中と同じ扱い）
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
+        let mut out = Vec::new();
         let tags = replay.track_lines();
         let marked: Vec<u64> = marked
             .iter()
@@ -70,15 +71,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let Some(line) = replay.line_of_tag(tag) else {
                 continue;
             };
-            self.out.push(replay.move_to_line(line));
+            out.push(replay.move_to_line(line));
             let colon = KeyInput::plain(Key::Char(':'), Millis(0));
             let mut commands = replay.run(self.vim, Event::Key(colon));
             commands.extend(replay.run(self.vim, Event::CommandLineSubmitted(command)));
-            self.out.extend(commands.into_iter().filter(|command| {
+            out.extend(commands.into_iter().filter(|command| {
                 !matches!(command, Command::OpenCommandLine(_) | Command::Notify(_))
             }));
         }
         self.vim.macro_depth -= 1;
+        self.out.extend(replay.coalesce(out, false));
         self.vim.memory.last_ex = last_ex;
         self.vim.memory.recording = None;
         self.vim.failed = false;

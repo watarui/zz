@@ -348,3 +348,57 @@ fn m_quote_sets_the_context_mark() {
     vim.keys("jm'k''");
     assert_eq!(vim.marked(), "a\n|b\nc");
 }
+
+/// マクロと `:g` の再生は、テキストの編集を 1 つにまとめて頼む（Vim と同じく `u` 1 回で戻り、
+/// 何千行に当てても、エディタへの編集は 1 回で済む）
+#[test]
+fn replays_ask_for_a_single_edit() {
+    use crate::vim::{Event, Key, KeyInput, Millis, View};
+    let press = |vim: &mut Harness, keys: &str| -> Vec<Command> {
+        let mut last = Vec::new();
+        for ch in keys.chars() {
+            let view = View {
+                text: &vim.text,
+                selection: vim.selection.clone(),
+                viewport: vim.viewport.clone(),
+            };
+            let input = KeyInput::plain(Key::Char(ch), Millis(0));
+            last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
+        }
+        last
+    };
+    let edits = |commands: &[Command]| {
+        commands
+            .iter()
+            .filter(|command| matches!(command, Command::Replace { .. }))
+            .count()
+    };
+    let mut vim = Harness::new("|a1\na2\na3\na4\n");
+    vim.keys("qaxjq");
+    let commands = press(&mut vim, "3@a");
+    assert_eq!(edits(&commands), 1, "{commands:?}");
+    assert_eq!(
+        commands.last(),
+        Some(&Command::MoveCursor(6)),
+        "the cursor ends at the head of the last line"
+    );
+    let mut vim = Harness::new("|xa\nb\nxc\nxd\n");
+    vim.keys(":");
+    let view = View {
+        text: &vim.text,
+        selection: vim.selection.clone(),
+        viewport: vim.viewport.clone(),
+    };
+    let reaction = vim
+        .vim
+        .handle(Event::CommandLineSubmitted("g/x/s/x/Y/"), &view);
+    let commands = reaction.commands();
+    assert_eq!(edits(commands), 1, "{commands:?}");
+    let mut text = "xa\nb\nxc\nxd\n".to_string();
+    for command in commands {
+        if let Command::Replace { range, text: new } = command {
+            text.replace_range(range.clone(), new);
+        }
+    }
+    assert_eq!(text, "Ya\nb\nYc\nYd\n");
+}

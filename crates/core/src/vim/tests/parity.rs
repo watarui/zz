@@ -130,6 +130,7 @@ const CASES: &[(&str, &str, &str)] = &[
     // `Ctrl-A` `Ctrl-X`: カーソルの上か後ろの最初の数。0 で始まる数は 8 進数にせず桁数を保つ（`nrformats=bin,hex`）。
     // Visual では行ごとに、`g Ctrl-A` は連番に
     ("|a 12 b 3", "<C-a>", "a 1|3 b 3"),
+    ("|1\nab 5", "vj<C-a>", "|2\nab 5"),
     ("a 1|2 b 3", "<C-a>", "a 1|3 b 3"),
     ("|a 12 b", "5<C-a>", "a 1|7 b"),
     ("|a 12 b", "20<C-x>", "a -|8 b"),

@@ -78,11 +78,26 @@ impl Buffer {
     }
 
     /// 範囲を置き換える。範囲は末尾と文字の境界に丸める。
+    ///
+    /// 行頭の位置は、置き換えた所の中だけ数え直し、後ろはずらす（マクロや `:g` の再生で何千回も置き換えるので、
+    /// 全体を数え直さない）
     pub fn replace(&mut self, range: Range<usize>, replacement: &str) {
         let end = floor_boundary(&self.text, range.end);
         let start = floor_boundary(&self.text, range.start.min(end));
         self.text.replace_range(start..end, replacement);
-        self.starts = line_starts(&self.text);
+        // 置き換えた範囲の中の改行の次（`start` より後ろで `end` まで）の行頭を、新しい改行の次に入れ替える
+        let first = self.starts.partition_point(|&at| at <= start);
+        let last = self.starts.partition_point(|&at| at <= end);
+        let tail = self.starts.len() - last;
+        let inserted = replacement
+            .match_indices('\n')
+            .map(|(at, _)| start + at + 1);
+        self.starts.splice(first..last, inserted);
+        let shift = replacement.len().wrapping_sub(end - start);
+        let len = self.starts.len();
+        for at in &mut self.starts[len - tail..] {
+            *at = at.wrapping_add(shift);
+        }
     }
 }
 
@@ -404,6 +419,22 @@ mod tests {
             for offset in 0..=expected.len() {
                 prop_assert_eq!(patched.line_of(offset), expected.line_of(offset));
             }
+        }
+    }
+
+    proptest! {
+        /// 置き換えたあとの行頭の位置は、置き換えたテキストを数え直したものと同じ
+        #[test]
+        fn replacing_keeps_line_starts_in_sync(
+            text in "[ab\nあ]{0,16}",
+            start in 0usize..20,
+            length in 0usize..8,
+            replacement in "[x\nい]{0,6}",
+        ) {
+            let mut buffer = Buffer::new(text.as_str());
+            buffer.replace(start..start + length, &replacement);
+            let expected = Buffer::new(buffer.as_str());
+            prop_assert_eq!(buffer, expected);
         }
     }
 

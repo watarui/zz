@@ -147,6 +147,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
+        let mut out = Vec::new();
         let mut played = 0;
         'times: for _ in 0..count {
             for step in &steps {
@@ -159,7 +160,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     MacroStep::Cancelled => replay.run(self.vim, Event::CommandLineCancelled),
                 };
                 // コマンドラインは確定した文字列で当て直すので、入力欄は開かない
-                self.out.extend(
+                out.extend(
                     commands
                         .into_iter()
                         .filter(|command| !matches!(command, Command::OpenCommandLine(_))),
@@ -171,6 +172,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         self.vim.macro_depth -= 1;
+        let visual = self.vim.mode.visual().is_some();
+        self.out.extend(replay.coalesce(out, visual));
         // マクロの中の変更が `.` の直前の変更（`@a` そのものは `.` で繰り返さない。Vim と同じ）
         self.vim.memory.recording = None;
     }

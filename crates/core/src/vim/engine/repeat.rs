@@ -16,6 +16,35 @@ use crate::vim::text::VimText;
 use super::Step;
 use super::insert::untouched_indent;
 
+/// `before` と `after` の違う所: `before` の中の範囲と、そこに入る `after` の文字列（前後の同じ所を除く。文字の境界に合わせる）
+fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
+    let mut prefix = before
+        .bytes()
+        .zip(after.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(prefix) || !after.is_char_boundary(prefix) {
+        prefix -= 1;
+    }
+    let room = before.len().min(after.len()) - prefix;
+    let mut suffix = before
+        .bytes()
+        .rev()
+        .zip(after.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(before.len() - suffix)
+        || !after.is_char_boundary(after.len() - suffix)
+    {
+        suffix -= 1;
+    }
+    (
+        prefix..before.len() - suffix,
+        &after[prefix..after.len() - suffix],
+    )
+}
+
 /// 記録したキーの頭の回数を `count` に差し替える（`3dw` を `5.` で繰り返すと `5dw`）。
 ///
 /// 記録は入力途中のキーがないところから始まり、テキストを変えたものだけが残る。`0` だけでは
@@ -194,6 +223,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 ///
 /// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ
 pub(super) struct Replay {
+    /// 再生を始めたときのテキスト（[`Replay::coalesce`] で比べる）
+    original: String,
     buffer: Buffer,
     selection: Range<usize>,
     viewport: Viewport,
@@ -266,12 +297,66 @@ impl LineTags {
 
 impl Replay {
     pub(super) fn new<T: TextSource + ?Sized>(step: &Step<'_, '_, T>) -> Self {
+        let original = step.text.substring(0..step.text.len());
         Self {
-            buffer: Buffer::new(step.text.substring(0..step.text.len())),
+            buffer: Buffer::new(original.clone()),
+            original,
             selection: step.view.selection.clone(),
             viewport: step.view.viewport.clone(),
             lines: None,
         }
+    }
+
+    /// 再生のあいだに出た依頼を、テキストの編集 1 つ（始めたときと違う所だけ）と、最後のカーソル・選択にまとめる。
+    ///
+    /// Vim と同じく、`@a` や `:g` の変更を `u` 1 回で戻せるようにし、エディタへの編集も 1 回で済ませる
+    /// （何千もの編集を 1 つずつエディタに当てない）。保存・外部コマンド・元に戻すなど、テキストとの順番が
+    /// 大事な依頼が混じっていれば、まとめずにそのまま返す
+    pub(super) fn coalesce(&self, commands: Vec<Command>, visual: bool) -> Vec<Command> {
+        let reorderable = commands.iter().all(|command| {
+            matches!(
+                command,
+                Command::MoveCursor(_)
+                    | Command::Select(_)
+                    | Command::SelectBlock(_)
+                    | Command::Replace { .. }
+                    | Command::Notify(_)
+                    | Command::CopyToClipboard(_)
+                    | Command::ScrollLines(_)
+                    | Command::SetOption(..)
+                    | Command::SetTabWidth(_)
+            )
+        });
+        if !reorderable {
+            return commands;
+        }
+        let mut selection = None;
+        let mut others = Vec::new();
+        for command in commands {
+            match command {
+                Command::Replace { .. } => {}
+                Command::MoveCursor(_) | Command::Select(_) | Command::SelectBlock(_) => {
+                    selection = Some(command);
+                }
+                other => others.push(other),
+            }
+        }
+        let after = self.buffer.as_str();
+        let (range, text) = changed_span(&self.original, after);
+        if !range.is_empty() || !text.is_empty() {
+            others.push(Command::Replace {
+                range,
+                text: text.to_string(),
+            });
+        }
+        // Visual モードで終わったなら最後の選択、でなければ最後のカーソル（編集の後ろに置き直す）
+        let last = if visual {
+            selection
+        } else {
+            Some(Command::MoveCursor(self.selection.start))
+        };
+        others.extend(last);
+        others
     }
 
     /// 行を追い始める。返すのは今の行ごとの名札（行番号の順）
@@ -367,6 +452,16 @@ mod tests {
     }
 
     #[test]
+    fn changed_span_trims_the_common_ends() {
+        assert_eq!(changed_span("abc", "abc"), (3..3, ""));
+        assert_eq!(changed_span("abc", "aXc"), (1..2, "X"));
+        assert_eq!(changed_span("aaa", "aa"), (2..3, ""));
+        assert_eq!(changed_span("", "x"), (0..0, "x"));
+        // 「あ」と「い」は先頭の 2 バイトが同じでも、文字の途中では切らない
+        assert_eq!(changed_span("xあy", "xいy"), (1..4, "い"));
+    }
+
+    #[test]
     fn count_replaces_the_recorded_count() {
         assert_eq!(with_count(&keys("3dw"), 5, Millis(0)), keys("5dw"));
         assert_eq!(with_count(&keys("12x"), 2, Millis(0)), keys("2x"));
@@ -378,6 +473,15 @@ mod tests {
     }
 
     proptest! {
+        /// 違う所を置き換えると、元のテキストが新しいテキストになる
+        #[test]
+        fn changed_span_turns_before_into_after(before in "[ab\nあい]{0,10}", after in "[ab\nあい]{0,10}") {
+            let (range, text) = changed_span(&before, &after);
+            let mut rebuilt = before.clone();
+            rebuilt.replace_range(range, text);
+            prop_assert_eq!(rebuilt, after);
+        }
+
         /// 同じ回数で差し替え直しても変わらない
         #[test]
         fn replacing_the_count_is_idempotent(recorded in "([1-9][0-9]{0,2})?[a-z]{1,4}", count in 1usize..1000) {
