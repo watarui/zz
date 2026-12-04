@@ -1,0 +1,222 @@
+//! 表示の切り替え（折り返し・行番号・不可視文字・読み取り専用）: ショートカット・メニューの Action と `:set`。
+//!
+//! 切り替えたものは付帯情報（このタブだけの上書き）に入り、エディタコンポーネントの表示に反映される。
+
+use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
+use zz_core::config::AppConfig;
+
+use super::super::{DocumentView, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
+use super::{act, keys, message, open, press};
+
+/// 表示の切り替えのショートカット（macOS は Ctrl-Cmd、Linux は Ctrl-Alt。`keymap` と同じ）
+fn toggle_key(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("ctrl-cmd-{key}")
+    } else {
+        format!("ctrl-alt-{key}")
+    }
+}
+
+/// 1 行目が長く、2 行目が短いテキスト（折り返すと 2 行目が下にずれる）
+fn long_first_line() -> String {
+    format!("{}\nend\n", "word ".repeat(400))
+}
+
+fn wraps(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.wraps())
+}
+
+fn shows_line_numbers(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.document.shows_line_numbers(&view.config))
+}
+
+fn shows_invisibles(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.document.shows_invisibles(&view.config))
+}
+
+/// 描き直したあとの、エディタコンポーネントが置いた `offset` の位置
+fn position_of(
+    view: &Entity<DocumentView>,
+    offset: usize,
+    cx: &mut VisualTestContext,
+) -> gpui_kit::Point<Pixels> {
+    cx.update(|window, cx| {
+        gpui_kit::test::TestWindowExt::render_frame(window, cx);
+        view.read(cx)
+            .state
+            .read(cx)
+            .range_to_bounds(&(offset..offset))
+            .expect("the offset is laid out")
+            .origin
+    })
+}
+
+/// 描き直したあとの、本文の左端からテキストの左端までの幅（行番号を出すと広がる）
+fn text_origin(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Pixels {
+    cx.update(|window, cx| {
+        gpui_kit::test::TestWindowExt::render_frame(window, cx);
+        view.read(cx)
+            .state
+            .read(cx)
+            .text_origin_offset()
+            .expect("the editor is laid out")
+    })
+}
+
+// MARK: ショートカット（メニューの Action）
+
+#[gpui_kit::test]
+fn wrap_shortcut_lays_a_long_line_out_on_one_row_and_back(cx: &mut TestAppContext) {
+    let text = long_first_line();
+    let second_line = text.find("end").unwrap_or_default();
+    let (view, cx) = open(cx, "a.txt", &text, |_| {});
+    assert!(wraps(&view, cx));
+    let wrapped = position_of(&view, second_line, cx).y;
+    press(cx, &toggle_key("w"));
+    assert!(!wraps(&view, cx));
+    let unwrapped = position_of(&view, second_line, cx).y;
+    assert!(unwrapped < wrapped, "{unwrapped:?} < {wrapped:?}");
+    press(cx, &toggle_key("w"));
+    assert!(wraps(&view, cx));
+    assert_eq!(position_of(&view, second_line, cx).y, wrapped);
+}
+
+#[gpui_kit::test]
+fn line_numbers_shortcut_hides_and_shows_the_gutter(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    assert!(shows_line_numbers(&view, cx));
+    let with_numbers = text_origin(&view, cx);
+    press(cx, &toggle_key("l"));
+    assert!(!shows_line_numbers(&view, cx));
+    let without = text_origin(&view, cx);
+    assert!(without < with_numbers, "{without:?} < {with_numbers:?}");
+    press(cx, &toggle_key("l"));
+    assert_eq!(text_origin(&view, cx), with_numbers);
+}
+
+#[gpui_kit::test]
+fn invisibles_shortcut_shows_and_hides_invisible_characters(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a b\n", |_| {});
+    assert!(!shows_invisibles(&view, cx));
+    press(cx, &toggle_key("i"));
+    assert!(shows_invisibles(&view, cx));
+    assert!(view.read_with(cx, |view, _| view.invisibles.is_shown()));
+    press(cx, &toggle_key("i"));
+    assert!(!shows_invisibles(&view, cx));
+    assert!(!view.read_with(cx, |view, _| view.invisibles.is_shown()));
+}
+
+/// メニューの Action でも同じ（Vim を使わないとき、エディタにフォーカスがあっても届く）
+#[gpui_kit::test]
+fn menu_actions_toggle_the_view_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", super::without_vim);
+    act(cx, ToggleWrap);
+    act(cx, ToggleLineNumbers);
+    act(cx, ToggleInvisibles);
+    assert!(!wraps(&view, cx));
+    assert!(!shows_line_numbers(&view, cx));
+    assert!(shows_invisibles(&view, cx));
+}
+
+#[gpui_kit::test]
+fn read_only_toggle_tells_which_way_it_switched(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    act(cx, ToggleReadOnly);
+    assert_eq!(
+        message(&view, cx),
+        ("Switched to read-only".to_string(), false)
+    );
+    act(cx, ToggleReadOnly);
+    assert_eq!(
+        message(&view, cx),
+        ("Switched to editable".to_string(), false)
+    );
+}
+
+// MARK: `:set`
+
+#[gpui_kit::test]
+fn set_nowrap_and_set_wrap_choose_wrapping(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, ":set nowrap<enter>");
+    assert!(!wraps(&view, cx));
+    keys(cx, ":set wrap<enter>");
+    assert!(wraps(&view, cx));
+}
+
+#[gpui_kit::test]
+fn set_wrap_with_bang_or_inv_flips_wrapping(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, ":set wrap!<enter>");
+    assert!(!wraps(&view, cx));
+    keys(cx, ":set invwrap<enter>");
+    assert!(wraps(&view, cx));
+}
+
+#[gpui_kit::test]
+fn set_nonu_and_set_number_choose_line_numbers(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    let with_numbers = text_origin(&view, cx);
+    keys(cx, ":set nonu<enter>");
+    assert!(!shows_line_numbers(&view, cx));
+    assert!(text_origin(&view, cx) < with_numbers);
+    keys(cx, ":set number<enter>");
+    assert!(shows_line_numbers(&view, cx));
+    assert_eq!(text_origin(&view, cx), with_numbers);
+}
+
+#[gpui_kit::test]
+fn set_list_and_set_nolist_choose_invisibles(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, ":set list<enter>");
+    assert!(shows_invisibles(&view, cx));
+    keys(cx, ":set nolist<enter>");
+    assert!(!shows_invisibles(&view, cx));
+}
+
+#[gpui_kit::test]
+fn set_with_an_unknown_option_is_reported(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, ":set nowrapx<enter>");
+    let (shown, error) = message(&view, cx);
+    assert!(error, "{shown}");
+    assert!(shown.contains("set nowrapx"), "{shown}");
+    assert!(wraps(&view, cx));
+}
+
+/// このタブで切り替えたものは、設定ファイルを読み直しても保つ
+#[gpui_kit::test]
+fn options_switched_in_the_tab_survive_a_settings_reload(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, ":set nowrap<enter>:set nonu<enter>:set list<enter>");
+    let with_numbers_hidden = text_origin(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_config(AppConfig::default(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!wraps(&view, cx));
+    assert!(!shows_line_numbers(&view, cx));
+    assert!(shows_invisibles(&view, cx));
+    assert_eq!(text_origin(&view, cx), with_numbers_hidden);
+}
+
+/// 切り替えていないものは、読み直した設定ファイルに従う
+#[gpui_kit::test]
+fn options_left_alone_follow_the_reloaded_settings(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut config = AppConfig::default();
+            config.editor.soft_wrap = false;
+            config.editor.line_numbers = false;
+            config.invisibles.show = true;
+            view.set_config(config, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!wraps(&view, cx));
+    assert!(!shows_line_numbers(&view, cx));
+    assert!(shows_invisibles(&view, cx));
+}

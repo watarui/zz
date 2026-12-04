@@ -1,0 +1,127 @@
+//! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D）: 同じ文字列の選択を足していき、打つとまとめて書き換える。
+
+use gpui_kit::{TestAppContext, VisualTestContext};
+use zz_core::vim::ModeKind;
+
+use super::super::SelectNextOccurrence;
+use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
+
+/// 次の同じ語を選ぶ（ショートカット）
+fn select_next(cx: &mut VisualTestContext) {
+    press(cx, &primary("d"));
+}
+
+#[gpui_kit::test]
+fn first_press_selects_the_word_at_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "let total = total + 1\n", without_vim);
+    keys(cx, "<right><right><right><right><right>");
+    select_next(cx);
+    assert_eq!(selected(&view, cx), 4..9);
+}
+
+#[gpui_kit::test]
+fn later_presses_add_the_next_occurrences_and_typing_rewrites_them_all(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo baz foo\n", without_vim);
+    select_next(cx);
+    select_next(cx);
+    select_next(cx);
+    keys(cx, "qux");
+    assert_eq!(text(&view, cx), "qux bar qux baz qux\n");
+}
+
+#[gpui_kit::test]
+fn the_search_wraps_around_to_the_start_of_the_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo x foo x foo\n", without_vim);
+    // 2 つ目の foo から始めて、3 つ目、先頭の foo の順に足す
+    keys(cx, "<right><right><right><right><right><right>");
+    select_next(cx);
+    assert_eq!(selected(&view, cx), 6..9);
+    select_next(cx);
+    select_next(cx);
+    keys(cx, "y");
+    assert_eq!(text(&view, cx), "y x y x y\n");
+}
+
+#[gpui_kit::test]
+fn tells_when_no_other_occurrence_is_left(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar\n", without_vim);
+    select_next(cx);
+    select_next(cx);
+    assert_eq!(
+        message(&view, cx),
+        ("No other occurrences".to_string(), false)
+    );
+    assert_eq!(selected(&view, cx), 0..3);
+}
+
+#[gpui_kit::test]
+fn a_selection_that_is_not_a_word_looks_for_the_same_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a-b a-b\n", without_vim);
+    keys(cx, "<s-right><s-right><s-right>");
+    assert_eq!(selected(&view, cx), 0..3);
+    select_next(cx);
+    keys(cx, "z");
+    assert_eq!(text(&view, cx), "z z\n");
+}
+
+#[gpui_kit::test]
+fn moving_the_cursor_starts_over_from_the_word_there(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo bar\n", without_vim);
+    select_next(cx);
+    assert_eq!(selected(&view, cx), 0..3);
+    // 選択を外して bar へ動く
+    keys(cx, "<right><right>");
+    select_next(cx);
+    assert_eq!(selected(&view, cx), 4..7);
+    select_next(cx);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "foo x foo x\n");
+}
+
+#[gpui_kit::test]
+fn a_cursor_away_from_any_word_selects_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo  bar\n", without_vim);
+    keys(cx, "<right><right><right><right>");
+    select_next(cx);
+    assert_eq!(selected(&view, cx), 4..4);
+}
+
+#[gpui_kit::test]
+fn works_in_vim_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
+    keys(cx, "i");
+    select_next(cx);
+    select_next(cx);
+    keys(cx, "x<esc>");
+    assert_eq!(text(&view, cx), "x bar x\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// Vim の Normal モードでは使えない（Vim は選択を 1 つとして扱うので、足した選択が消える）。メニューから選んでも同じ
+#[gpui_kit::test]
+fn is_refused_in_vim_normal_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
+    act(cx, SelectNextOccurrence);
+    assert_eq!(
+        message(&view, cx),
+        (
+            "Select Next Occurrence works only in Insert mode or with Vim off".to_string(),
+            true
+        )
+    );
+    assert_eq!(selected(&view, cx), 0..0);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// `jk` で Insert モードを抜けると、どの選択の場所でも打った `j` が消える
+#[gpui_kit::test]
+#[ignore = "既知の不具合: Vim は複数のカーソルを知らず、jk の j を消すのは主のカーソルの所だけ（直すには Vim の Command を変える）"]
+fn leaving_insert_mode_with_jk_removes_the_j_at_every_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
+    keys(cx, "i");
+    select_next(cx);
+    select_next(cx);
+    keys(cx, "jk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), " bar \n");
+}

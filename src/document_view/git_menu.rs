@@ -121,8 +121,26 @@ fn git_menu(menu: PopupMenu, info: &GitInfo) -> PopupMenu {
     menu.separator().menu_with_disabled(
         t("Compare with HEAD"),
         Box::new(CompareWithHead),
-        !info.file.in_head(),
+        !comparable_with_head(info),
     )
+}
+
+/// `HEAD` と比べられるか。ファイルの状態（[`FileStatus::in_head`](zz_core::git::FileStatus::in_head)）だけでは、
+/// `git add` しただけでまだコミットしていないファイル（ステージ済み）も `HEAD` にあるように見えるので、
+/// このファイルを変えたコミットがあるかも見る（なければ `HEAD` にこのファイルはない）
+fn comparable_with_head(info: &GitInfo) -> bool {
+    info.file.in_head() && info.last_commit.is_some()
+}
+
+/// テストから git の情報を決める窓口（画面を出さないテストでは `git` を動かせない）
+#[cfg(test)]
+impl DocumentView {
+    pub(super) fn set_git_info(&mut self, info: Option<GitInfo>, cx: &mut Context<Self>) {
+        // 読んでいる途中のものがあれば捨てる（読み終えて上書きしないよう）
+        self.git.reading = None;
+        self.git.info = info;
+        cx.notify();
+    }
 }
 
 fn shorten(text: &str) -> String {
@@ -137,6 +155,48 @@ fn shorten(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zz_core::git::{Commit, FileStatus};
+
+    fn info(file: FileStatus, last_commit: Option<Commit>) -> GitInfo {
+        GitInfo {
+            root: PathBuf::from("/w"),
+            head: Head::Branch("main".to_string()),
+            file,
+            last_commit,
+        }
+    }
+
+    fn commit() -> Commit {
+        Commit {
+            hash: "abc1234".to_string(),
+            author: "Alice".to_string(),
+            when: "2 days ago".to_string(),
+            subject: "Fix typo".to_string(),
+        }
+    }
+
+    #[test]
+    fn committed_files_can_be_compared_with_head() {
+        for file in [
+            FileStatus::Unmodified,
+            FileStatus::Modified,
+            FileStatus::Staged,
+            FileStatus::Conflicted,
+        ] {
+            assert!(
+                comparable_with_head(&info(file, Some(commit()))),
+                "{file:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn files_outside_head_cannot_be_compared_with_head() {
+        assert!(!comparable_with_head(&info(FileStatus::Untracked, None)));
+        assert!(!comparable_with_head(&info(FileStatus::Ignored, None)));
+        // `git add` しただけのファイルはステージ済みと読めるが、まだどのコミットにもない
+        assert!(!comparable_with_head(&info(FileStatus::Staged, None)));
+    }
 
     #[test]
     fn long_subjects_are_cut_with_ellipsis() {

@@ -17,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement, Styled, Subscription, Window, div, px,
+    ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
@@ -44,6 +44,10 @@ gpui_kit::actions!(
 
 /// 検索バーのキーの文脈（`Escape` で閉じる）
 pub const CONTEXT: &str = "FindBar";
+
+/// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
+pub(super) const PATTERN_ID: &str = "find-pattern";
+pub(super) const REPLACEMENT_ID: &str = "find-replacement";
 
 /// 検索バーが [`DocumentView`] に頼むこと（effects as data）。
 ///
@@ -141,6 +145,22 @@ impl FindBar {
             .collect()
     }
 
+    /// 状態機械（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn machine(&self) -> &Machine {
+        &self.machine
+    }
+
+    /// 検索語の入力欄の中身と、そこにフォーカスがあるか（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn pattern_field(&self, window: &Window, cx: &App) -> (String, bool) {
+        let input = self.pattern.read(cx);
+        (
+            input.value().to_string(),
+            gpui_kit::Focusable::focus_handle(input, cx).is_focused(window),
+        )
+    }
+
     /// 起きたことを状態機械に渡す（テキストと選択はエディタコンポーネントから読む）。
     /// バーの中で済む依頼は当て、[`DocumentView`] に頼むことを返す
     pub(super) fn handle(
@@ -210,11 +230,13 @@ impl DocumentView {
                     self.grid_follow_editor(window, cx);
                 }
                 FindEffect::Replace { range, text } => {
+                    // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（置き換えたあとのテキストで探した
+                    // 次の一致を選ぶ・置き換えた数を知らせる）は、置き換えなかったテキストには合わないので当てない
                     if self.document.judge_edit() == Verdict::Block {
                         self.notify_edit_blocked();
-                    } else {
-                        self.replace(range, &text, window, cx);
+                        break;
                     }
+                    self.replace(range, &text, window, cx);
                 }
                 FindEffect::FocusEditor => self.sync_focus(window, cx),
                 FindEffect::Notify(notice) => self.notify(&notice),
@@ -269,18 +291,7 @@ impl FindBar {
     /// 開いていれば検索バー
     pub(super) fn render(&self, cx: &mut Context<DocumentView>) -> Option<AnyElement> {
         let panel = self.machine.panel()?;
-        let theme = cx.theme();
         let bar = &self.machine;
-        let count = match (bar.error(), bar.current()) {
-            (Some(_), _) => t("Invalid regular expression").to_string(),
-            (None, Some(current)) => format!("{}/{}", current + 1, bar.matches().len()),
-            (None, None) => tf!("{} matches", bar.matches().len()),
-        };
-        let count_color = if bar.error().is_some() {
-            theme.danger
-        } else {
-            theme.muted_foreground
-        };
         let no_matches = bar.matches().is_empty();
         let toggle = |id: &'static str, label: &'static str, tooltip: &'static str, on: bool| {
             Button::new(id)
@@ -292,12 +303,7 @@ impl FindBar {
         };
         let find_row = h_flex()
             .gap_1()
-            .child(
-                Input::new(&self.pattern)
-                    .small()
-                    .w(px(320.))
-                    .suffix(div().text_xs().text_color(count_color).child(count)),
-            )
+            .child(self.render_pattern(cx))
             .child(
                 toggle(
                     "case",
@@ -368,10 +374,40 @@ impl FindBar {
         )
     }
 
+    /// 検索語の入力欄。右端に一致の数（正規表現が正しくなければ、そのことを赤で）を出す
+    fn render_pattern(&self, cx: &App) -> impl gpui_kit::IntoElement {
+        let bar = &self.machine;
+        let theme = cx.theme();
+        let count = match (bar.error(), bar.current()) {
+            (Some(_), _) => t("Invalid regular expression").to_string(),
+            (None, Some(current)) => format!("{}/{}", current + 1, bar.matches().len()),
+            (None, None) => tf!("{} matches", bar.matches().len()),
+        };
+        let count_color = if bar.error().is_some() {
+            theme.danger
+        } else {
+            theme.muted_foreground
+        };
+        div()
+            .id(PATTERN_ID)
+            .child(
+                Input::new(&self.pattern)
+                    .small()
+                    .w(px(320.))
+                    .suffix(div().text_xs().text_color(count_color).child(count)),
+            )
+            .test_support()
+    }
+
     fn render_replace_row(&self, no_matches: bool, cx: &mut Context<DocumentView>) -> AnyElement {
         h_flex()
             .gap_1()
-            .child(Input::new(&self.replacement).small().w(px(320.)))
+            .child(
+                div()
+                    .id(REPLACEMENT_ID)
+                    .child(Input::new(&self.replacement).small().w(px(320.)))
+                    .test_support(),
+            )
             .child(
                 Button::new("replace")
                     .ghost()

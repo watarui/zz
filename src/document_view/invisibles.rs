@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::base::input::{
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
 };
 use gpui_kit::component::{ActiveTheme, input::EditorState};
 use gpui_kit::{
@@ -28,6 +28,14 @@ fn framed_ranges(text: &str, config: &InvisiblesConfig) -> Vec<Range<usize>> {
     invisibles::ranges(text, config)
         .filter(|(_, kind)| matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_)))
         .map(|(range, _)| range)
+        .collect()
+}
+
+/// 改行の記号を置く位置: 見えている行（`rows`。折り返す前の行の番号）のうち、改行で終わる行の行末。
+/// 最後の行の後ろには改行がないので置かない
+fn newline_mark_offsets(text: &Rope, rows: Range<usize>) -> Vec<usize> {
+    rows.map(|row| text.line_end_offset(row))
+        .filter(|end| *end < text.len())
         .collect()
 }
 
@@ -55,6 +63,12 @@ impl InvisibleMarks {
 
     pub(super) fn is_shown(&self) -> bool {
         self.shown
+    }
+
+    /// 枠で囲んでいる範囲（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn framed(&self, cx: &App) -> Vec<Range<usize>> {
+        self.marks.get_ranges(cx)
     }
 
     /// 不可視文字を表示するかが変わっていたら、枠を調べ直す（か消す）
@@ -150,12 +164,9 @@ impl InvisibleMarks {
             canvas(
                 move |_, _, cx| {
                     let state = state.read(cx);
-                    let text = state.text();
                     let rows = state.visible_row_range()?;
-                    // 改行で終わる行だけ（最後の行の後ろには改行がない）
-                    let ends: Vec<_> = rows
-                        .map(|row| text.line_end_offset(row))
-                        .filter(|end| *end < text.len())
+                    let ends: Vec<_> = newline_mark_offsets(state.text(), rows)
+                        .into_iter()
                         .filter_map(|end| state.range_to_bounds(&(end..end)))
                         .collect();
                     Some((ends, state.input_bounds()))
@@ -186,6 +197,10 @@ impl InvisibleMarks {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "枠が 1 つだけの期待値をそのまま書く"
+)]
 mod tests {
     use super::*;
 
@@ -195,5 +210,31 @@ mod tests {
         // 半角スペース・タブ・改行はエディタコンポーネントか改行の記号が描くので、枠にしない
         let text = "a b\tc\u{3000}d\u{7}\n";
         assert_eq!(framed_ranges(text, &config), [5..8, 9..10]);
+    }
+
+    #[test]
+    fn kinds_turned_off_in_the_settings_are_not_framed() {
+        let config = InvisiblesConfig {
+            full_width_space: false,
+            ..InvisiblesConfig::default()
+        };
+        assert_eq!(framed_ranges("\u{3000}\u{1b}", &config), [3..4]);
+        let config = InvisiblesConfig {
+            control: false,
+            ..InvisiblesConfig::default()
+        };
+        assert_eq!(framed_ranges("\u{3000}\u{1b}", &config), [0..3]);
+    }
+
+    #[test]
+    fn newline_marks_go_after_lines_that_end_with_a_newline() {
+        let text = Rope::from("ab\n\ncd");
+        // 空の行にも置き、改行のない最後の行には置かない
+        assert_eq!(newline_mark_offsets(&text, 0..3), [2, 3]);
+        // 見えている行だけ
+        assert_eq!(newline_mark_offsets(&text, 1..3), [3]);
+        // 改行で終わるテキストの、そのあとの空の行にも置かない
+        let text = Rope::from("ab\n");
+        assert_eq!(newline_mark_offsets(&text, 0..2), [2]);
     }
 }

@@ -6,7 +6,7 @@
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
 use zz_core::config::AppConfig;
-use zz_core::vim::Event;
+use zz_core::vim::{Event, Settings};
 
 use super::editor::{tab_size, tab_width};
 use super::vim_commands::vim_settings;
@@ -15,9 +15,14 @@ use crate::highlight::{self, ColumnColors};
 
 impl DocumentView {
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
+    /// （`:set ts` でこのタブだけ決めたタブの幅は、設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.set_settings(vim_settings(&config));
-        let tab = tab_size(tab_width(&config));
+        let width = self.tab_width.unwrap_or_else(|| tab_width(&config));
+        self.vim.set_settings(Settings {
+            shift_width: width,
+            ..vim_settings(&config)
+        });
+        let tab = tab_size(width);
         let vim_switched = self.config.vim.enabled != config.vim.enabled;
         self.config = config;
         if vim_switched {

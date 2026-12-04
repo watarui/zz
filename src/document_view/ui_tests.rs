@@ -2,6 +2,18 @@
 //!
 //! 本物のエディタコンポーネントを見えないウインドウに描き、キーやクリックを送って、テキストや状態を確かめる
 //! （状態機械そのものの仕様は `zz-core` のテストにある。ここでは画面とのつなぎ込みを確かめる）。
+//!
+//! このファイルには、どのテストも使う補助関数（開く・キーを打つ・知らせを読むなど）と、表表示などのテストを置く。
+//! 機能ごとのテストは `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
+
+mod context_menu;
+mod ex_commands;
+mod find_bar;
+mod git_menu;
+mod invisibles;
+mod multi_cursor;
+mod status_menus;
+mod toggles;
 
 use std::sync::Arc;
 
@@ -21,6 +33,8 @@ use super::grid::{
 use super::{
     DeleteColumns, DocumentView, FilterByCell, HideFilter, InsertRowBelow, ShowFilter, ToggleTable,
 };
+
+// MARK: どのテストも使う補助関数
 
 /// 3 列 4 行の表
 const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
@@ -89,6 +103,92 @@ fn clipboard_key(action: &str) -> String {
         _ => "shift-delete",
     }
     .to_string()
+}
+
+/// スクラッチパッドを見えないウインドウに出す
+fn open_scratch<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    text: &str,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let config = AppConfig::default();
+    let host: Arc<dyn crate::host::Host> = host.clone();
+    let text = text.to_string();
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        crate::theme::apply(&config, window, cx);
+        DocumentView::scratch(config, host, text, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.activate(window, cx));
+        window.render_frame(cx);
+    });
+    (view, cx)
+}
+
+/// キーを 1 つ押す（`cmd-d` `ctrl-alt-w` のような GPUI の書き方。アプリのショートカットを送るときに使う）
+fn press(cx: &mut VisualTestContext, key: &str) {
+    cx.update(|window, cx| window.press(key, cx));
+    cx.run_until_parked();
+}
+
+/// Vim を使わない設定
+fn without_vim(config: &mut AppConfig) {
+    config.vim.enabled = false;
+}
+
+/// ステータスバーの知らせ（文と、エラーの色か）
+fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, bool) {
+    view.read_with(cx, |view, _| {
+        (
+            view.messages.text().unwrap_or_default().to_string(),
+            view.messages.shows_error(),
+        )
+    })
+}
+
+/// 本文の選択（エディタコンポーネントの選択。複数あるときは、最後に動かしたもの）
+fn selected(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
+    view.read_with(cx, |view, cx| view.state.read(cx).selected_range())
+}
+
+/// 本文のカーソル（バイトオフセット）
+fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| view.state.read(cx).cursor())
+}
+
+/// 開いているファイル（スクラッチパッドなら `None`）
+fn path(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<std::path::PathBuf> {
+    view.read_with(cx, |view, _| view.path().map(std::path::Path::to_path_buf))
+}
+
+fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| view.update(cx, |view, cx| view.save(window, cx)));
+    cx.run_until_parked();
+}
+
+/// 画面が閉じたいと知らせた回数を数える
+fn count_close_requests(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> std::rc::Rc<std::cell::Cell<usize>> {
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = count.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event: &super::ViewEvent, _| {
+            if matches!(event, super::ViewEvent::CloseRequested) {
+                counter.set(counter.get() + 1);
+            }
+        })
+        .detach();
+    });
+    count
 }
 
 /// 表で開く設定（既定）
@@ -1394,21 +1494,6 @@ fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext)
 
 // MARK: ファイルの保存・開き直し・アクセス権（外界は記憶だけの MemoryHost）
 
-/// ステータスバーの知らせ（文と、エラーの色か）
-fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, bool) {
-    view.read_with(cx, |view, _| {
-        (
-            view.messages.text().unwrap_or_default().to_string(),
-            view.messages.shows_error(),
-        )
-    })
-}
-
-fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| view.update(cx, |view, cx| view.save(window, cx)));
-    cx.run_until_parked();
-}
-
 /// 開いたときの改行コード（CRLF）で書き戻す
 #[gpui_kit::test]
 fn saving_writes_back_with_the_original_line_ending(cx: &mut TestAppContext) {
@@ -1550,11 +1635,6 @@ fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
 
 // MARK: 元に戻す / やり直す
 
-/// 本文のカーソル（バイトオフセット）
-fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    view.read_with(cx, |view, cx| view.state.read(cx).cursor())
-}
-
 /// Vim の `u` で元に戻すと、カーソルは変わり始めた所へ動く（エディタコンポーネントは動かさない）
 #[gpui_kit::test]
 fn undo_moves_the_cursor_to_the_change(cx: &mut TestAppContext) {
@@ -1660,51 +1740,6 @@ fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
     cx.update(|window, cx| view.update(cx, |view, cx| view.revert(window, cx)));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "abc\n");
-}
-
-/// 画面が閉じたいと知らせた回数を数える
-fn count_close_requests(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-) -> std::rc::Rc<std::cell::Cell<usize>> {
-    let count = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = count.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(view, move |_, event: &super::ViewEvent, _| {
-            if matches!(event, super::ViewEvent::CloseRequested) {
-                counter.set(counter.get() + 1);
-            }
-        })
-        .detach();
-    });
-    count
-}
-
-/// スクラッチパッドを見えないウインドウに出す
-fn open_scratch<'a>(
-    cx: &'a mut TestAppContext,
-    host: &Arc<MemoryHost>,
-    text: &str,
-) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::keymap::bind(cx);
-        crate::theme::load(cx);
-    });
-    let config = AppConfig::default();
-    let host: Arc<dyn crate::host::Host> = host.clone();
-    let text = text.to_string();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::theme::apply(&config, window, cx);
-        DocumentView::scratch(config, host, text, window, cx)
-    });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.activate(window, cx));
-        window.render_frame(cx);
-    });
-    (view, cx)
 }
 
 /// 保存先のあるファイルの `:wq` は、保存して閉じる

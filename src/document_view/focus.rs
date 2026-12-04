@@ -198,6 +198,28 @@ impl DocumentView {
         self.forward(action, window, cx);
     }
 
+    /// メニューから来た元に戻す / やり直すをエディタに回す。Vim の Insert モード以外では、ショートカット
+    /// （`u` や Cmd-Z）と同じく、変わった所の先頭にカーソルを置いて Vim に知らせる
+    /// （[`DocumentView::undo_or_redo`]。エディタに任せると、戻した文字の後ろ、行末なら改行の上に残る）
+    fn forward_undo(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.typing_directly() || self.document.access() == Access::ReadOnly {
+            self.forward_edit(action, window, cx);
+            return;
+        }
+        // 今の画面を処理している最中なので、後回しにする（`forward` と同じ）
+        if !self.focus.start_forwarding() {
+            return;
+        }
+        let action = action.boxed_clone();
+        let this = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.undo_or_redo(&*action, window, cx);
+                this.focus.finish_forwarding();
+            });
+        });
+    }
+
     /// メニューから来たアクションをエディタに回す。
     ///
     /// エディタが処理せずに親へ流すと（選択のないコピーなど）ここに戻ってくるので、
@@ -238,8 +260,8 @@ impl DocumentView {
     pub(super) fn with_edit_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
-            .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_edit(action, w, cx)))
-            .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_edit(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_undo(action, w, cx)))
+            .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_undo(action, w, cx)))
             // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
             .capture_action(cx.listener(|_, _: &Copy, window, cx| {
                 Self::read_clipboard_later(window, cx);

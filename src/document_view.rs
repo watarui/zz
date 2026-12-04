@@ -143,6 +143,8 @@ pub struct DocumentView {
     command_line: Entity<InputState>,
     /// Vim の `:` の入力をどこに出すか
     ex_ui: ExUi,
+    /// `:set ts` `:retab {幅}` でこのタブだけ決めたタブの幅（設定ファイルを読み直しても保つ。決めていなければ設定の値）
+    tab_width: Option<usize>,
 
     /// フォーカスの置き場所と、マウス・アクションの橋渡しの状態
     focus: FocusState,
@@ -256,6 +258,7 @@ impl DocumentView {
             block: Vec::new(),
             command_line,
             ex_ui: ExUi::Bar,
+            tab_width: None,
             focus: FocusState::new(cx),
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
