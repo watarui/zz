@@ -186,14 +186,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let repeat =
             |start: usize, step: &dyn Fn(usize) -> usize| (0..count).fold(start, |at, _| step(at));
         Some(match motion {
+            // 1 文字ずつ動かし、行の端で止める（行をまたがない）
             Motion::Left => (
-                repeat(from, &|at| {
-                    if at > line_range.start {
-                        text.previous(at)
-                    } else {
-                        at
-                    }
-                }),
+                repeat(from, &|at| text.previous(at).max(line_range.start)),
                 MotionKind::Exclusive,
             ),
             Motion::Right => {
@@ -202,8 +197,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     line_range.end
                 };
-                let target = repeat(from, &|at| if at < limit { text.next(at) } else { at });
-                (target.min(limit), MotionKind::Exclusive)
+                (
+                    repeat(from, &|at| text.next(at).min(limit)),
+                    MotionKind::Exclusive,
+                )
             }
             Motion::Up | Motion::Down => {
                 let column = self
@@ -272,10 +269,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             } => {
                 let forward = find.direction == Direction::Forward;
                 let till = find.stop == FindStop::Before;
+                // `;` `,` で `t` `T` を回数なしで繰り返すときだけ、すぐ隣の文字を飛ばす（カーソルは前の
+                // 行き先の手前にいるので、飛ばさないと同じ場所に止まり続ける）。回数があれば隣も数える（Vim と同じ）
+                let skip_adjacent = till && repeated && count == 1;
                 let mut offset = from;
-                for index in 0..count {
-                    // `;` で `t` を繰り返すときは、すぐ隣の文字は飛ばす（同じ場所に止まり続けないように）
-                    let skip_adjacent = till && (repeated || index > 0);
+                for _ in 0..count {
                     offset = text.find_char(target, offset, forward, skip_adjacent)?;
                 }
                 if till {

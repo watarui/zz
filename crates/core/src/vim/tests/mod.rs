@@ -4,6 +4,7 @@
 //! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
 
 mod block;
+mod edges;
 mod engine;
 mod ex_more;
 mod extra;
