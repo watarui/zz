@@ -338,6 +338,38 @@ fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {
     assert_eq!(wraps(&workspace, cx), [false]);
 }
 
+/// 開いているコマンドパレットに並ぶコマンドの名前
+fn palette_commands(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .palette_view()
+            .map_or_else(Vec::new, |view| view.read(cx).command_names())
+    })
+}
+
+/// パレットには、選んでいるタブで効くコマンドだけを並べる。差分のタブでは文書への操作（折り返し・保存）を
+/// 出さず、文書のタブでは差分の見せ方の切り替えを出さない。タブの操作はどちらにも出す
+#[gpui_kit::test]
+fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    act(cx, TogglePalette);
+    let on_diff = palette_commands(&workspace, cx);
+    press(cx, "escape");
+    act(cx, SelectTab1);
+    act(cx, TogglePalette);
+    let on_document = palette_commands(&workspace, cx);
+    let offers = |names: &[String], name: &str| names.iter().any(|offered| offered == name);
+    assert!(offers(&on_diff, "diff: toggle split / unified"));
+    assert!(!offers(&on_diff, "editor: toggle soft wrap"));
+    assert!(!offers(&on_diff, "workspace: save"));
+    assert!(!offers(&on_diff, "diff: compare with clipboard"));
+    assert!(offers(&on_document, "editor: toggle soft wrap"));
+    assert!(offers(&on_document, "diff: compare with clipboard"));
+    assert!(!offers(&on_document, "diff: toggle split / unified"));
+    assert!(offers(&on_diff, "tab: close") && offers(&on_document, "tab: close"));
+}
+
 /// パレットの「差分: 上下 / 左右」は、選んでいる差分のタブに届く
 #[gpui_kit::test]
 fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext) {

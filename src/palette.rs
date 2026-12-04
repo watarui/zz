@@ -106,11 +106,36 @@ impl Entry {
     }
 }
 
-/// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）
+/// パレットを開いたときに選んでいたタブ。そのタブで効く操作だけを並べる
+/// （選んでも何も起きない行を見せない。Zed のパレットも、今の場所で効く操作だけを出す）
+#[derive(Debug, Clone, Copy)]
+pub enum Scope<'a> {
+    /// 文書のタブ。`others` は比べる相手にできるほかの文書のタブ（ID と名前）
+    Document { others: &'a [(DocumentId, String)] },
+    /// 差分のタブ
+    Diff,
+}
+
+/// パレットに並べる操作（並べる順）。どのタブでも効く操作を先に、選んでいるタブの操作をあとに並べる
 ///
 /// 最近使ったファイルは並べない（ファイルの検索で探せる）
-pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
-    let mut entries = vec![
+pub fn entries(scope: Scope<'_>) -> Vec<Entry> {
+    let mut entries = workspace_entries();
+    match scope {
+        Scope::Document { others } => {
+            entries.extend(document_entries());
+            entries.extend(table_entries());
+            entries.extend(compare_entries(others));
+            entries.extend(file_entries());
+        }
+        Scope::Diff => entries.extend(diff_entries()),
+    }
+    entries
+}
+
+/// どのタブでも効く操作（タブ・設定・アプリ）
+fn workspace_entries() -> Vec<Entry> {
+    vec![
         action(t("New Tab"), "workspace: new tab", NewTab).with_keywords(&["scratch"]),
         action(t("Open File"), "workspace: open file", OpenFile),
         action(t("Find File"), "file finder: toggle", ToggleFileFinder)
@@ -133,8 +158,6 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             OpenSyntaxFolder,
         )
         .with_keywords(&["language highlight plugin toml"]),
-        action(t("Save"), "workspace: save", Save).with_keywords(&["write"]),
-        action(t("Save As"), "workspace: save as", SaveAs),
         action(t("Close Tab"), "tab: close", CloseTab),
         action(t("Close Other Tabs"), "tab: close others", CloseOtherTabs),
         action(
@@ -145,6 +168,15 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
         action(t("Next Tab"), "tab: next", NextTab),
         action(t("Previous Tab"), "tab: previous", PreviousTab),
         action(t("Toggle Tab Pin"), "tab: toggle pin", TogglePin),
+        action(t("Toggle Vim"), "vim: toggle", ToggleVim),
+    ]
+}
+
+/// 文書のタブで効く操作（保存・ファイルの場所・検索・AI・表示の切り替え）
+fn document_entries() -> Vec<Entry> {
+    vec![
+        action(t("Save"), "workspace: save", Save).with_keywords(&["write"]),
+        action(t("Save As"), "workspace: save as", SaveAs),
         action(t("Copy Path"), "file: copy path", CopyPath),
         action(
             t("Reveal in File Manager (Finder)"),
@@ -161,7 +193,6 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
         )
         .with_keywords(&["multi cursor"]),
         action(t("Ask AI"), "ai: ask", ShowAi).with_keywords(&["claude"]),
-        action(t("Toggle Vim"), "vim: toggle", ToggleVim),
         document(
             t("Toggle Soft Wrap"),
             "editor: toggle soft wrap",
@@ -184,11 +215,7 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             DocumentEvent::ToggleReadOnly,
         )
         .with_keywords(&["lock"]),
-    ];
-    entries.extend(table_entries());
-    entries.extend(compare_entries(others));
-    entries.extend(file_entries());
-    entries
+    ]
 }
 
 /// CSV / TSV の表表示
@@ -257,7 +284,7 @@ fn table_entries() -> Vec<Entry> {
     entries
 }
 
-/// 比較と差分ビューア
+/// 選んでいる文書を比べて差分のタブを開く
 fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let compare = |label: String, english: String, with| {
         entry(label, english, Run::Compare(with)).with_keywords(&["diff"])
@@ -292,7 +319,12 @@ fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             Compare::Tab(*id),
         )
     }));
-    entries.extend([
+    entries
+}
+
+/// 差分のタブで効く操作（見せ方の切り替え）
+fn diff_entries() -> Vec<Entry> {
+    vec![
         action(
             t("Diff: Toggle Unified / Split"),
             "diff: toggle split / unified",
@@ -303,8 +335,7 @@ fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             "diff: toggle changes only / all lines",
             ToggleDiffScope,
         ),
-    ]);
-    entries
+    ]
 }
 
 /// 文字コード・アクセス権・改行コード・言語

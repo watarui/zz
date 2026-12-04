@@ -2,7 +2,7 @@
 //!
 //! パレットそのもの（検索欄・一覧・プレビュー）は [`PaletteView`] の Entity で、ウインドウの型を知らない。
 //! ここは開くときに中身のデータを作って渡し、返ったイベントを今のタブへの操作に直す。
-//! - コマンド（このファイル。項目は [`crate::palette`]）
+//! - コマンド（このファイル。項目は [`crate::palette`] で、選んでいるタブで効くものだけを並べる）
 //! - ファイルの検索・テーマの選択（[`super::pickers`]。候補とテーマの名前を集める）
 //! - Vim の `:`（このファイル。`:` を押したタブを覚えておき、決めたら渡す・閉じたら取り消す）
 //!
@@ -12,9 +12,9 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::tabs::TabsEvent;
 
@@ -25,6 +25,7 @@ use crate::document_view::DocumentView;
 use crate::i18n::t;
 use crate::palette;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
+use crate::pane::Pane;
 
 /// タブバーの下に常に出す入力欄の行の高さ
 const COMMAND_BAR_HEIGHT: Pixels = px(44.);
@@ -82,10 +83,20 @@ impl Workspace {
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             Purpose::Commands,
-            |this, _, cx| PaletteContent::Commands(palette::entries(&this.other_documents(cx))),
+            |this, _, cx| PaletteContent::Commands(this.palette_entries(cx)),
             window,
             cx,
         );
+    }
+
+    /// パレットに並べる操作（選んでいるタブで効くものだけ）
+    fn palette_entries(&self, cx: &App) -> Vec<palette::Entry> {
+        let others = self.other_documents(cx);
+        let scope = match self.active_pane() {
+            Some(Pane::Diff(_)) => palette::Scope::Diff,
+            Some(Pane::Document(_)) | None => palette::Scope::Document { others: &others },
+        };
+        palette::entries(scope)
     }
 
     /// `:` のパレットを開く。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）
@@ -101,7 +112,7 @@ impl Workspace {
             Purpose::Ex(view),
             |this, _, cx| PaletteContent::Ex {
                 text,
-                entries: palette::entries(&this.other_documents(cx)),
+                entries: this.palette_entries(cx),
             },
             window,
             cx,

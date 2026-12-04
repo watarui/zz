@@ -253,6 +253,17 @@ impl PaletteView {
         }
     }
 
+    /// コマンドの一覧に並べている名前（ほかの種類なら空）。ウインドウのテストで確かめる
+    #[cfg(test)]
+    pub fn command_names(&self) -> Vec<String> {
+        match &self.content {
+            Content::Commands(entries) => {
+                entries.iter().map(|entry| entry.english.clone()).collect()
+            }
+            Content::Files(_) | Content::Themes(_) | Content::Ex(_) => Vec::new(),
+        }
+    }
+
     /// 選んだ行で決める・取り消して閉じる・選んでいる行が変わる、をつないだ一覧
     fn command(&self, cx: &Context<Self>) -> Command {
         let (confirm, cancel, select) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
