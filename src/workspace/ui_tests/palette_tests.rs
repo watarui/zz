@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext, px};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
 use super::{
@@ -27,6 +27,17 @@ fn theme(cx: &mut VisualTestContext) -> SharedString {
 /// テーマの一覧に並ぶ名前（並べる順）
 fn theme_names(cx: &mut VisualTestContext) -> Vec<SharedString> {
     cx.update(|_, cx| crate::theme::names(cx))
+}
+
+/// 明るさを決めた設定。一覧は暗いテーマが先なので、暗いなら今のテーマは先頭の行、明るいなら先頭でない行
+fn appearance(appearance: Appearance) -> AppConfig {
+    let mut config = AppConfig::default();
+    config.theme.appearance = appearance;
+    config
+}
+
+fn dark_theme() -> AppConfig {
+    appearance(Appearance::Dark)
 }
 
 /// コマンドパレットを開き、`command` を打って実行する
@@ -112,13 +123,11 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
 fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, ""), scratch(2, "")], 1);
-    let (_workspace, cx) = open(cx, &host, Some(saved));
+    let (_workspace, cx) = open_with(cx, &host, Some(saved), dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
-    let first = theme_names(cx).first().cloned();
     press(cx, "down");
-    press(cx, "up");
-    assert_eq!(Some(theme(cx)), first);
+    assert_ne!(theme(cx), configured);
     press(cx, &primary("2"));
     assert_eq!(theme(cx), configured);
 }
@@ -192,14 +201,13 @@ fn the_theme_picker_previews_the_selected_theme_and_escape_restores_the_configur
     cx: &mut TestAppContext,
 ) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, None);
+    let (_workspace, cx) = open_with(cx, &host, None, dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
     let names = theme_names(cx);
+    assert_eq!(names.first(), Some(&configured));
     press(cx, "down");
     assert_eq!(Some(theme(cx)), names.get(1).cloned());
-    press(cx, "up");
-    assert_eq!(Some(theme(cx)), names.first().cloned());
     press(cx, "escape");
     assert_eq!(theme(cx), configured);
 }
@@ -208,15 +216,29 @@ fn the_theme_picker_previews_the_selected_theme_and_escape_restores_the_configur
 #[gpui_kit::test]
 fn choosing_a_theme_keeps_it_applied_and_says_so(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, None);
+    let (workspace, cx) = open_with(cx, &host, None, dark_theme());
     act(cx, SelectTheme);
-    let first = theme_names(cx).first().cloned().unwrap_or_default();
+    let second = theme_names(cx).get(1).cloned().unwrap_or_default();
+    press(cx, "down");
     press(cx, "enter");
-    assert_eq!(theme(cx), first);
+    assert_eq!(theme(cx), second);
     assert_eq!(
         last_told(&workspace, cx),
-        Some(format!("Theme set to {first}"))
+        Some(format!("Theme set to {second}"))
     );
+}
+
+/// テーマの一覧は今のテーマの行から始まるので、開いてすぐ決めてもテーマは変わらない
+/// （先頭の行でない明るいテーマで確かめる）
+#[gpui_kit::test]
+fn choosing_right_after_opening_keeps_the_current_theme(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_with(cx, &host, None, appearance(Appearance::Light));
+    let configured = theme(cx);
+    act(cx, SelectTheme);
+    assert_ne!(theme_names(cx).first(), Some(&configured));
+    press(cx, "enter");
+    assert_eq!(theme(cx), configured);
 }
 
 // ---- ファイルの検索 ----

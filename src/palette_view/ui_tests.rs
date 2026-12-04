@@ -116,6 +116,32 @@ fn themes_preview_while_moving_and_choose_on_enter(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), ["choose Light"]);
 }
 
+fn three_themes_at_light() -> PaletteContent {
+    PaletteContent::Themes {
+        names: vec!["Dark".into(), "Light".into(), "Solarized".into()],
+        current: "Light".into(),
+    }
+}
+
+/// 今のテーマの行を選んだ状態で開くので、開いてすぐ決めてもテーマは変わらない
+#[gpui_kit::test]
+fn themes_open_at_the_current_theme(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, three_themes_at_light());
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose Light"]);
+}
+
+#[gpui_kit::test]
+fn themes_move_from_the_current_theme(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, three_themes_at_light());
+    taken(&events);
+    press(cx, "down");
+    assert_eq!(taken(&events), ["preview Solarized"]);
+    press(cx, "up");
+    press(cx, "up");
+    assert_eq!(taken(&events), ["preview Light", "preview Dark"]);
+}
+
 /// 候補の名前をそのまま中身にする
 struct NamePreviews;
 

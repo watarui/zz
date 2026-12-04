@@ -7,13 +7,13 @@
 //! 検索欄と一覧は 4 種類とも同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
 //! - コマンドの一覧（項目は [`crate::palette`]）と、一覧の 1 行の形 — [`commands`]
 //! - ファイルの検索（一覧の下にプレビュー） — [`files`]
-//! - テーマの選択（選んでいる行を試しに当てる） — [`themes`]
+//! - テーマの選択（今のテーマの行から始め、選んでいる行を試しに当てる） — [`themes`]
 //! - Vim の `:`（候補の計算と選んだものの判断は `zz-core` の `app::ex_palette`） — [`ex`]
 //!
 //! 画面全体を覆う透明な層に載せ、その外を押す・Esc を押すと [`PaletteEvent::Dismissed`] を返す。
 
 use gpui_kit::component::{
-    ActiveTheme as _,
+    ActiveTheme as _, IndexPath,
     command::{Command, CommandState},
     v_flex,
 };
@@ -110,6 +110,9 @@ pub struct PaletteView {
     state: Entity<CommandState>,
     content: Content,
     placement: Placement,
+    /// 開いた直後に選ぶ行（テーマの選択の、今のテーマ）。一覧のコンポーネントは描くときに行を受け取って
+    /// 先頭を選ぶので、最初に描いたあとで選び直す（[`Self::select_initial_row`]）
+    initial_row: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -135,6 +138,7 @@ impl PaletteView {
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         let mut subscriptions = vec![Self::close_on_escape(window.window_handle(), cx)];
+        let mut initial_row = None;
         let content = match content {
             PaletteContent::Commands(entries) => Content::Commands(entries),
             PaletteContent::Files {
@@ -146,7 +150,9 @@ impl PaletteView {
                 Content::Files(files::Files::new(candidates, previews, window, cx))
             }
             PaletteContent::Themes { names, current } => {
-                Content::Themes(themes::Themes::new(names, current))
+                let themes = themes::Themes::new(names, current);
+                initial_row = themes.current_row();
+                Content::Themes(themes)
             }
             PaletteContent::Ex { text, entries } => {
                 state.update(cx, |state, cx| state.set_query(text, window, cx));
@@ -157,8 +163,22 @@ impl PaletteView {
             state,
             content,
             placement,
+            initial_row,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// 開いた直後に選ぶ行があれば、この描画が終わってから選ぶ（一覧のコンポーネントは、この描画で
+    /// 行を受け取る。受け取る前に選んでも、一覧にない行として捨てられる）。先頭の行なら何も起きない
+    fn select_initial_row(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(row) = self.initial_row.take() else {
+            return;
+        };
+        cx.defer_in(window, move |this, window, cx| {
+            this.state.update(cx, |state, cx| {
+                state.set_selected_index(Some(IndexPath::new(row)), window, cx);
+            });
+        });
     }
 
     /// 検索欄は Esc を自分で受けて親に流さないので、このパレットのウインドウの Esc は先に受けて閉じる
@@ -253,6 +273,7 @@ impl PaletteView {
 
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.select_initial_row(window, cx);
         let top = self.placement.top();
         let muted = cx.theme().muted_foreground;
         let command = self.command(cx);
