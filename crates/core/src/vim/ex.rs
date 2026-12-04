@@ -643,6 +643,18 @@ mod tests {
         assert_eq!(parse("foo"), None);
     }
 
+    /// 最後の行を越える範囲は E16。行番号だけなら最後の行へ動く。読めないものは別の誤り
+    #[test]
+    fn ranges_beyond_the_last_line_are_invalid_except_for_goto() {
+        let parse = |input| ExCommand::parse(input, &lines(0, 2));
+        assert_eq!(parse("4d"), Err(ParseError::InvalidRange));
+        assert_eq!(parse("2,9s/a/b/"), Err(ParseError::InvalidRange));
+        assert_eq!(parse("3d"), Ok(ExCommand::Delete(2..3)), "最後の行までならよい");
+        assert_eq!(parse("99"), Ok(ExCommand::Goto(2)));
+        assert_eq!(parse("4foo"), Err(ParseError::Unknown));
+        assert_eq!(parse("'<,'>d"), Err(ParseError::Unknown));
+    }
+
     /// 印（`'a`）の行を範囲に使える。ない印なら読まない
     #[test]
     fn parses_ranges_with_marks() {
