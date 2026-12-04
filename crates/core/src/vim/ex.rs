@@ -27,6 +27,14 @@ pub enum ExCommand {
         pattern: String,
         delete: Matching,
     },
+    /// `:g/pattern/コマンド`（`d` のほか）。一致した行（`:g!` `:v` は一致しない行）ごとに、その行でコマンドを動かす
+    Global {
+        lines: Range<usize>,
+        /// 空なら直前の検索のパターン
+        pattern: String,
+        matching: Matching,
+        command: GlobalCommand,
+    },
     /// `:>` `:<`（`>>` のように重ねると回数）
     Shift {
         lines: Range<usize>,
@@ -111,13 +119,22 @@ pub enum CaseOption {
     SmartCase,
 }
 
-/// `:g` で消す行
+/// `:g` で選ぶ行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Matching {
     /// 一致する行（`:g`）
     Matching,
     /// 一致しない行（`:g!` `:v`）
     NonMatching,
+}
+
+/// `:g` が選んだ行ごとに動かすコマンド
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GlobalCommand {
+    /// `norm キー`（Shell がエディタで押す。[`ExCommand::Normal`] と同じ）
+    Normal(String),
+    /// ほかの Ex コマンド（`s/a/b/` `m0` `t$` `j` `>` …）。行ごとに読み直す（`.` がその行になる）
+    Ex(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,17 +373,33 @@ impl ExCommand {
                     return None;
                 }
                 let (pattern, command) = spec[delimiter.len_utf8()..].split_once(delimiter)?;
-                if !matches!(command.trim_matches(is_space), "d" | "delete") {
-                    return None;
+                let command = command.trim_matches(is_space);
+                let range = explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole));
+                let matching = if invert {
+                    Matching::NonMatching
+                } else {
+                    Matching::Matching
+                };
+                if matches!(command, "d" | "delete") {
+                    return Some(Self::DeleteMatching {
+                        lines: range,
+                        pattern: pattern.to_string(),
+                        delete: matching,
+                    });
                 }
-                Some(Self::DeleteMatching {
-                    lines: explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole)),
+                // コマンドがなければ Vim は一致した行を並べて見せる（`:p`）。zz では読めないコマンドにする。
+                // `:g` の中の `:g` は Vim でも使えない（E147）
+                let command = match Self::parse(command, lines) {
+                    _ if command.is_empty() => return None,
+                    Ok(Self::Normal { keys, .. }) => GlobalCommand::Normal(keys),
+                    Ok(Self::Global { .. } | Self::DeleteMatching { .. }) | Err(_) => return None,
+                    Ok(_) => GlobalCommand::Ex(command.to_string()),
+                };
+                Some(Self::Global {
+                    lines: range,
                     pattern: pattern.to_string(),
-                    delete: if invert {
-                        Matching::NonMatching
-                    } else {
-                        Matching::Matching
-                    },
+                    matching,
+                    command,
                 })
             }
             "set" | "se" => parse_set(argument),
@@ -756,9 +789,51 @@ mod tests {
     #[test]
     fn refuses_commands_it_cannot_run() {
         let parse = |input| ExCommand::parse(input, &lines(0, 3)).ok();
-        for input in ["g/a/p", "g/a/s/x/y/", "e", "edit"] {
+        // `:g` の中の `:g`（E147）と、読めないコマンドを続けた `:g` も読まない
+        for input in [
+            "g/a/p",
+            "g/a/g/b/d",
+            "g/a/v/b/s/x/y/",
+            "g/a/",
+            "g/a/zzz",
+            "e",
+            "edit",
+        ] {
             assert_eq!(parse(input), None, ":{input}");
         }
+    }
+
+    /// `:g` のあとのコマンド。`d` は行をまとめて消し、`norm` は Shell に、ほかは行ごとに読み直す
+    #[test]
+    fn global_takes_any_command_but_another_global() {
+        let parse = |input| ExCommand::parse(input, &lines(0, 3)).ok();
+        let global = |matching, command| {
+            Some(ExCommand::Global {
+                lines: 0..4,
+                pattern: "a".to_string(),
+                matching,
+                command,
+            })
+        };
+        assert_eq!(
+            parse("g/a/s/x/y/"),
+            global(Matching::Matching, GlobalCommand::Ex("s/x/y/".to_string()))
+        );
+        assert_eq!(
+            parse("v/a/ m0"),
+            global(Matching::NonMatching, GlobalCommand::Ex("m0".to_string()))
+        );
+        assert_eq!(
+            parse("g!/a/norm A;"),
+            global(
+                Matching::NonMatching,
+                GlobalCommand::Normal("A;".to_string())
+            )
+        );
+        assert!(matches!(
+            parse("g/a/delete"),
+            Some(ExCommand::DeleteMatching { .. })
+        ));
     }
 
     /// `:` の候補のうち、引数を続けて打たないものは、そのまま実行できる（候補と読み取りが食い違わない）

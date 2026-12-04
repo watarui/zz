@@ -78,7 +78,8 @@ fn number_at(line: &str, at: usize) -> Option<Found> {
                 negative: true,
             })
         }
-        Some(byte) if byte.is_ascii_digit() => {
+        // 数字でなければ `digits_from` が `None` を返す
+        Some(_) => {
             let digits = digits_from(at, |byte| byte.is_ascii_digit())?;
             Some(Found {
                 range: digits.clone(),
@@ -87,7 +88,7 @@ fn number_at(line: &str, at: usize) -> Option<Found> {
                 negative: false,
             })
         }
-        _ => None,
+        None => None,
     }
 }
 
@@ -113,7 +114,8 @@ fn add_decimal(digits: &str, negative: bool, delta: i64) -> String {
     let magnitude = digits.parse::<i128>().unwrap_or(i128::MAX);
     let value = if negative { -magnitude } else { magnitude };
     let result = value.saturating_add(i128::from(delta));
-    let width = if digits.len() > 1 && digits.starts_with('0') {
+    // 0 で始まるなら桁数を保つ（`0` だけなら 1 桁で同じ）
+    let width = if digits.starts_with('0') {
         digits.len()
     } else {
         1

@@ -1,4 +1,4 @@
-//! Vim のマクロ（`q` で記録、`@` で再生）を、本物のエディタコンポーネントで動かす。
+//! Vim のマクロ（`q` で記録、`@` で再生）と `:g`・`:norm` を、本物のエディタコンポーネントで動かす。
 //! Insert モードで打った文字はエディタが入れるので、記録がそれを拾えるか、再生の依頼が当たるかを確かめる。
 
 use std::sync::Arc;
@@ -33,4 +33,22 @@ fn a_macro_with_a_command_line_replays_without_opening_it(cx: &mut TestAppContex
     assert_eq!(text(&view, cx), "a;b\nc;d\ne;f\n");
     let line = view.read_with(cx, |view, _| view.vim.command_line().is_none());
     assert!(line, "the command line stays closed");
+}
+
+/// `:g/x/norm` は一致した行ごとにキーを押す。行を足したり消したりしても、あとの行を見失わない
+/// （期待値は Vim 9.1 で確かめた）
+#[gpui_kit::test]
+fn global_normal_runs_keys_on_each_matching_line(cx: &mut TestAppContext) {
+    for (typed, expected) in [
+        (":g/x/norm A;<enter>", "a\nxb;\nc\nxd;\n"),
+        (":g/x/normal Iy<enter>", "a\nyxb\nc\nyxd\n"),
+        (":g/x/norm dd<enter>", "a\nc\n"),
+        (":g/x/norm yyp<enter>", "a\nxb\nxb\nc\nxd\nxd\n"),
+        (":v/x/norm A!<enter>", "a!\nxb\nc!\nxd\n"),
+    ] {
+        let host = Arc::new(MemoryHost::default());
+        let (view, cx) = open_scratch(cx, &host, "a\nxb\nc\nxd\n");
+        keys(cx, typed);
+        assert_eq!(text(&view, cx), expected, "{typed}");
+    }
 }

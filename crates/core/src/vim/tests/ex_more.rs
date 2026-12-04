@@ -270,14 +270,14 @@ fn normal_runs_keys_on_each_line() {
     assert_eq!(
         run("|a\nb\nc", "%norm A;").others,
         [Command::Normal {
-            lines: 0..3,
+            lines: vec![0, 1, 2],
             keys: "A;".into(),
         }]
     );
     assert_eq!(
         run("a\n|b", "norm! x").others,
         [Command::Normal {
-            lines: 1..2,
+            lines: vec![1],
             keys: "x".into(),
         }]
     );

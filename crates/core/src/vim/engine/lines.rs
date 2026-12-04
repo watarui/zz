@@ -166,13 +166,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_lines(lines.clone(), &sorted, lines.start);
     }
 
-    /// `:g/pattern/d` `:v/pattern/d`
+    /// `:g/pattern/d` `:v/pattern/d`（空のパターンは直前の検索のパターン）
     pub(super) fn delete_matching_lines(
         &mut self,
         lines: Range<usize>,
         pattern: &str,
         delete: Matching,
     ) {
+        let Some(pattern) = self.ex_pattern(pattern) else {
+            return;
+        };
+        let pattern = pattern.as_str();
         let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
             self.notify(Notice::InvalidPattern(pattern.to_string()));
             return;

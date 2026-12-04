@@ -1,0 +1,86 @@
+//! `:g/pattern/コマンド`（`d` のほか）。`:g/x/d` だけは行をまとめて消す（`lines.rs`）
+//!
+//! Vim と同じく、先に一致した行に印を付け、印の残っている行ごとに、カーソルをその行の頭に置いてコマンドを動かす。
+//! コマンドが行を足したり消したりしても、印の付いた行を見失わないよう、写したテキストで行に名札を付けて追う
+//! （[`Replay::track_lines`]）。`norm` は Shell がエディタでキーを押すので、一致した行をまとめて渡す。
+
+use std::ops::Range;
+
+use crate::text::TextSource;
+use crate::vim::command::{Command, Notice};
+use crate::vim::ex::{GlobalCommand, Matching};
+use crate::vim::input::{Event, Key, KeyInput, Millis};
+use crate::vim::state::Mode;
+
+use super::Step;
+use super::repeat::Replay;
+use super::search::vim_query;
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `:g/pattern/コマンド` `:v/pattern/コマンド`（空のパターンは直前の検索のパターン）
+    pub(super) fn global(
+        &mut self,
+        lines: Range<usize>,
+        pattern: &str,
+        matching: Matching,
+        command: GlobalCommand,
+    ) {
+        let Some(pattern) = self.ex_pattern(pattern) else {
+            return;
+        };
+        let pattern = pattern.as_str();
+        let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
+            self.notify(Notice::InvalidPattern(pattern.to_string()));
+            return;
+        };
+        let marked: Vec<usize> = lines
+            .filter(|&line| {
+                let found = query
+                    .regex()
+                    .is_some_and(|regex| regex.is_match(&self.text.line_text(line)));
+                found == (matching == Matching::Matching)
+            })
+            .collect();
+        if marked.is_empty() {
+            self.notify(Notice::PatternNotFound(pattern.to_string()));
+            return;
+        }
+        self.vim.mode = Mode::Normal;
+        match command {
+            GlobalCommand::Normal(keys) => self.out.push(Command::Normal {
+                lines: marked,
+                keys,
+            }),
+            GlobalCommand::Ex(command) => self.global_ex(&marked, &command),
+        }
+    }
+
+    /// 印を付けた行ごとに Ex コマンドを動かす。行ごとの知らせ（置換の数など）は出さない
+    fn global_ex(&mut self, marked: &[usize], command: &str) {
+        let last_ex = self.vim.memory.last_ex.clone();
+        // 当て直すキーは、記録中のマクロや `.` に入れない（再生中と同じ扱い）
+        self.vim.macro_depth += 1;
+        let mut replay = Replay::new(self);
+        let tags = replay.track_lines();
+        let marked: Vec<u64> = marked
+            .iter()
+            .filter_map(|&line| tags.get(line).copied())
+            .collect();
+        for tag in marked {
+            let Some(line) = replay.line_of_tag(tag) else {
+                continue;
+            };
+            self.out.push(replay.move_to_line(line));
+            let colon = KeyInput::plain(Key::Char(':'), Millis(0));
+            let mut commands = replay.run(self.vim, Event::Key(colon));
+            commands.extend(replay.run(self.vim, Event::CommandLineSubmitted(command)));
+            self.out.extend(commands.into_iter().filter(|command| {
+                !matches!(command, Command::OpenCommandLine(_) | Command::Notify(_))
+            }));
+        }
+        self.vim.macro_depth -= 1;
+        self.vim.memory.last_ex = last_ex;
+        self.vim.memory.recording = None;
+        self.vim.failed = false;
+    }
+}

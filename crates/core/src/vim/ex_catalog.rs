@@ -96,13 +96,13 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     with_argument(
         "g",
         &["global"],
-        crate::text!("Delete matching lines (:g/word/d)"),
+        crate::text!("Run a command on matching lines (:g/word/d, :g/word/s/a/b/)"),
         "g/",
     ),
     with_argument(
         "v",
         &["vglobal"],
-        crate::text!("Delete non-matching lines (:v/word/d)"),
+        crate::text!("Run a command on non-matching lines (:v/word/d)"),
         "v/",
     ),
     entry(

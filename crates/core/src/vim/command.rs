@@ -74,9 +74,10 @@ pub enum Command {
         range: Range<usize>,
         command: String,
     },
-    /// `:norm キー`。各行で行頭からキーを押す（行は 0 始まり。押すたびに行数が変わるので Shell が順に当てる）
+    /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（行は 0 始まりの昇順。押すたびに行数が変わるので、
+    /// Shell が増減した行数をあとの行にずらしながら順に当てる）
     Normal {
-        lines: Range<usize>,
+        lines: Vec<usize>,
         keys: String,
     },
 }

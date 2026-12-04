@@ -62,11 +62,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 lines,
                 pattern,
                 delete,
-            } => {
-                if let Some(pattern) = self.ex_pattern(&pattern) {
-                    self.delete_matching_lines(lines, &pattern, delete);
-                }
-            }
+            } => self.delete_matching_lines(lines, &pattern, delete),
+            ExCommand::Global {
+                lines,
+                pattern,
+                matching,
+                command,
+            } => self.global(lines, &pattern, matching, command),
             ExCommand::Shift {
                 lines,
                 direction,
@@ -87,7 +89,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Normal { lines, keys } => {
                 self.vim.mode = Mode::Normal;
-                self.out.push(Command::Normal { lines, keys });
+                self.out.push(Command::Normal {
+                    lines: lines.collect(),
+                    keys,
+                });
             }
             ExCommand::Set(option, toggle) => self.out.push(Command::SetOption(option, toggle)),
             ExCommand::SetCase(option, toggle) => self.set_case(option, toggle),
@@ -143,7 +148,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:s` `:g` のパターン。空なら直前の検索のパターン（なければ E35）。使ったパターンを直前の検索にする
     /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）
-    fn ex_pattern(&mut self, pattern: &str) -> Option<String> {
+    pub(super) fn ex_pattern(&mut self, pattern: &str) -> Option<String> {
         let last = self.vim.memory.last_search.as_ref();
         let pattern = if pattern.is_empty() {
             let Some(search) = last else {

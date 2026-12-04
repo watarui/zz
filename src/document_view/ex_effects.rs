@@ -234,10 +234,10 @@ impl DocumentView {
     }
 
     /// `:norm キー`。各行で `{行}G0` のあとにキーを押し、最後に Esc で抜ける。
-    /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす
+    /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）
     pub(super) fn run_normal(
         &mut self,
-        lines: Range<usize>,
+        lines: Vec<usize>,
         keys: &str,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -6,6 +6,40 @@ use crate::vim::command::Command;
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
+    // `:g/pattern/コマンド`（`d` のほか）。印を付けた行ごとに、その行で動かす（行を動かしても見失わない）
+    ("|a,x\nb,y\na,z", ":g/a/s/,/;/<CR>", "a;x\nb,y\n|a;z"),
+    ("|a,x\nb,y\na,z", ":v/a/s/,/;/<CR>", "a,x\n|b;y\na,z"),
+    (
+        "|a,x,1\nb,y\na,z,2",
+        ":g/a/s/,/;/g<CR>",
+        "a;x;1\nb,y\n|a;z;2",
+    ),
+    (
+        "|foo bar\nbaz\nfoo qux",
+        ":g/foo/s/o/0/<CR>",
+        "f0o bar\nbaz\n|f0o qux",
+    ),
+    ("|a\nb\nc\nd", ":g/^/m0<CR>", "|d\nc\nb\na"),
+    ("|a\nxb\nc\nxd", ":g/x/m0<CR>", "|xd\nxb\na\nc"),
+    ("|a\nxb\nc\nxd", ":g/x/m$<CR>", "a\nc\nxb\n|xd"),
+    ("|a\nxb\nc\nxd", ":g/x/t$<CR>", "a\nxb\nc\nxd\nxb\n|xd"),
+    ("|a\nxb\nc\nxd", ":g/x/t.<CR>", "a\nxb\nxb\nc\nxd\n|xd"),
+    ("|a\nxb\nc\nxd", ":g/x/t0<CR>", "|xd\nxb\na\nxb\nc\nxd"),
+    ("|a\nxb\nc\nxd", ":g/x/><CR>", "a\n    xb\nc\n    |xd"),
+    ("|a\nxb\nc\nxd", ":g/x/j<CR>", "a\nxb c\n|xd"),
+    ("|x1\nx2\nx3\na", ":g/x/j<CR>", "x1 x2\n|x3 a"),
+    ("|x1\nx2\nx3\na", ":g/x/.,+1j<CR>", "x1 x2\n|x3 a"),
+    ("|a\nxb\nc\nxd", ":g/x/-1d<CR>", "xb\n|xd"),
+    ("|a\nxb\nc\nxd", ":g/x/+1d<CR>", "a\nxb\n|xd"),
+    ("|a\nxb\nc\nxd", ":g/x/s/$/;/<CR>", "a\nxb;\nc\n|xd;"),
+    ("|a\nxb\nc\nxd", ":2,3g/x/s/x/Y/<CR>", "a\n|Yb\nc\nxd"),
+    ("|a\nxb\nc\nxd", ":g/x/y<CR>P", "a\nxb\nc\n|xd\nxd"),
+    ("|a\nxb\nc\nxd", ":g/zzz/s/x/Y/<CR>", "|a\nxb\nc\nxd"),
+    ("|a\nxb\nc\nxd", ":g/x/s/zzz/Y/<CR>", "a\nxb\nc\n|xd"),
+    ("|a\nxb\nc\nxd", "/x<CR>:g//s//Y/<CR>", "a\nYb\nc\n|Yd"),
+    ("|a\nxb\nc\nxd", ":g/x/s//Y/<CR>n", "a\nYb\nc\n|Yd"),
+    ("|a\nxb\nc\nxd", ":g/x/s/x/Y/<CR>@:", "a\nYb\nc\n|Yd"),
+    ("|a\nb\nc\nd", ":g/[bc]/d<CR>", "a\n|d"),
     // マクロ（`q` で記録、`@` で再生、`@@` `@:`、`q{A-Z}` で足す）。キーが失敗したら再生を止める（`100@a`）
     ("|a,b\nc,d\ne,f", "qa0f,r;jq@a", "a;b\nc;d\ne|,f"),
     ("|a,b\nc,d\ne,f", "qa0f,r;jq100@a", "a;b\nc;d\ne|;f"),

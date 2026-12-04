@@ -158,14 +158,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Delete lines (accepts a range)",
         "行を消す（範囲を付けられる）",
     ),
-    (
-        "Delete matching lines (:g/word/d)",
-        "一致する行を消す（:g/語/d）",
-    ),
-    (
-        "Delete non-matching lines (:v/word/d)",
-        "一致しない行を消す（:v/語/d）",
-    ),
     ("Descending", "降順"),
     (
         "Diff: Changes Only / All Lines",
@@ -343,6 +335,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Run a command (with a range, filters the lines through it)",
         "コマンドを実行（範囲を付けると行を通して置き換え）",
+    ),
+    (
+        "Run a command on matching lines (:g/word/d, :g/word/s/a/b/)",
+        "一致する行ごとにコマンドを実行（:g/語/d、:g/語/s/a/b/）",
+    ),
+    (
+        "Run a command on non-matching lines (:v/word/d)",
+        "一致しない行ごとにコマンドを実行（:v/語/d）",
     ),
     ("Running: {}", "実行中: {}"),
     ("Save", "保存"),

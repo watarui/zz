@@ -197,6 +197,71 @@ pub(super) struct Replay {
     buffer: Buffer,
     selection: Range<usize>,
     viewport: Viewport,
+    /// 行を追うなら、行ごとの名札（[`Replay::track_lines`]。`:g` が印を付けた行を、編集のあとも見つけるため）
+    lines: Option<LineTags>,
+}
+
+/// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
+/// （Vim が行に付けた印を、行の追加・削除に合わせて動かすのと同じ役目）
+struct LineTags {
+    tags: Vec<u64>,
+    next: u64,
+}
+
+impl LineTags {
+    fn new(count: usize) -> Self {
+        Self {
+            tags: (0..count as u64).collect(),
+            next: count as u64,
+        }
+    }
+
+    fn fresh(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// `buffer`（置き換える前）の `range` を `text` にしたときの名札の付け替え。変わった行のかたまりの中身を比べ、
+    /// 同じ中身の行と、同じ数の行どうしで書き換わった行（`:s` で変えた行）に名札を引き継ぐ。消えた行の名札は
+    /// なくなり、足した行には新しい名札を付ける（`:m$` で動かした行は、消えて足されたことになる）
+    fn replace(&mut self, buffer: &Buffer, range: &Range<usize>, text: &str) {
+        let first = buffer.line_of(range.start);
+        let last = buffer.line_of(range.end);
+        let start = buffer.line_start(first);
+        let end = buffer.line_start(last) + buffer.line(last).len();
+        let whole = buffer.as_str();
+        let (Some(before), Some(head), Some(tail)) = (
+            whole.get(start..end),
+            whole.get(start..range.start),
+            whole.get(range.end..end),
+        ) else {
+            return;
+        };
+        let after = format!("{head}{text}{tail}");
+        let old: Vec<&str> = before.split('\n').collect();
+        let new: Vec<&str> = after.split('\n').collect();
+        let Some(span) = self.tags.get(first..=last).map(<[u64]>::to_vec) else {
+            return;
+        };
+        let mut replaced = Vec::with_capacity(new.len());
+        for op in similar::capture_diff_slices(similar::Algorithm::Myers, &old, &new) {
+            let same_size = op.old_range().len() == op.new_range().len();
+            match op.tag() {
+                similar::DiffTag::Delete => {}
+                similar::DiffTag::Equal => replaced.extend_from_slice(&span[op.old_range()]),
+                similar::DiffTag::Replace if same_size => {
+                    replaced.extend_from_slice(&span[op.old_range()]);
+                }
+                similar::DiffTag::Insert | similar::DiffTag::Replace => {
+                    for _ in op.new_range() {
+                        let tag = self.fresh();
+                        replaced.push(tag);
+                    }
+                }
+            }
+        }
+        self.tags.splice(first..=last, replaced);
+    }
 }
 
 impl Replay {
@@ -205,7 +270,28 @@ impl Replay {
             buffer: Buffer::new(step.text.substring(0..step.text.len())),
             selection: step.view.selection.clone(),
             viewport: step.view.viewport.clone(),
+            lines: None,
         }
+    }
+
+    /// 行を追い始める。返すのは今の行ごとの名札（行番号の順）
+    pub(super) fn track_lines(&mut self) -> Vec<u64> {
+        let tags = LineTags::new(self.buffer.line_count());
+        let current = tags.tags.clone();
+        self.lines = Some(tags);
+        current
+    }
+
+    /// 名札の付いた行の今の行番号（消えていれば `None`）
+    pub(super) fn line_of_tag(&self, tag: u64) -> Option<usize> {
+        self.lines.as_ref()?.tags.iter().position(|&t| t == tag)
+    }
+
+    /// 行の頭へカーソルを動かす依頼（当てたもの）
+    pub(super) fn move_to_line(&mut self, line: usize) -> Command {
+        let command = Command::MoveCursor(self.buffer.line_start(line));
+        self.apply(std::slice::from_ref(&command));
+        command
     }
 
     /// Insert モードで打った文字列を、キーを通さずにまとめて入れる（Insert モードでなければ何もしない）
@@ -256,6 +342,9 @@ impl Replay {
                 Command::MoveCursor(offset) => self.selection = *offset..*offset,
                 Command::Select(range) => self.selection = range.clone(),
                 Command::Replace { range, text } => {
+                    if let Some(lines) = &mut self.lines {
+                        lines.replace(&self.buffer, range, text);
+                    }
                     self.buffer.replace(range.clone(), text);
                     let end = range.start + text.len();
                     self.selection = end..end;

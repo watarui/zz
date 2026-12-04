@@ -26,6 +26,7 @@
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
 //! | `engine/execute.rs` | Ex コマンドの実行（解析は [`super::ex`]） |
+//! | `engine/global.rs` | `:g/pattern/コマンド`（印を付けた行ごとにコマンドを動かす） |
 //! | `engine/lines.rs` | 行をまとめて書き換える Ex コマンド（`:m` `:t` `:sort` `:g` `:retab`） |
 //! | `engine/substitute.rs` | 置換（`:s` `:&`） |
 
@@ -33,6 +34,7 @@ mod block;
 mod command_line;
 mod edit;
 mod execute;
+mod global;
 mod increment;
 mod insert;
 mod lines;
