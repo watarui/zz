@@ -36,9 +36,8 @@ fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
         .take(room)
         .take_while(|(a, b)| a == b)
         .count();
-    while !before.is_char_boundary(before.len() - suffix)
-        || !after.is_char_boundary(after.len() - suffix)
-    {
+    // 後ろも同じく、同じ所の先頭が文字の途中なら両方とも文字の途中
+    while !before.is_char_boundary(before.len() - suffix) {
         suffix -= 1;
     }
     (
@@ -461,6 +460,8 @@ mod tests {
         assert_eq!(changed_span("", "x"), (0..0, "x"));
         // 「あ」と「い」は先頭の 2 バイトが同じでも、文字の途中では切らない
         assert_eq!(changed_span("xあy", "xいy"), (1..4, "い"));
+        // 「é」と「ũ」は最後のバイトが同じでも、文字の途中からは残さない
+        assert_eq!(changed_span("xé", "xũ"), (1..3, "ũ"));
     }
 
     #[test]
@@ -477,7 +478,7 @@ mod tests {
     proptest! {
         /// 違う所を置き換えると、元のテキストが新しいテキストになる
         #[test]
-        fn changed_span_turns_before_into_after(before in "[ab\nあい]{0,10}", after in "[ab\nあい]{0,10}") {
+        fn changed_span_turns_before_into_after(before in "[ab\nあいéũ]{0,10}", after in "[ab\nあいéũ]{0,10}") {
             let (range, text) = changed_span(&before, &after);
             let mut rebuilt = before.clone();
             rebuilt.replace_range(range, text);
