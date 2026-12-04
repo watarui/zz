@@ -23,6 +23,8 @@ pub enum Command {
     OpenCommandLine(Prompt),
     /// ステータスバーに一時的に出す知らせ
     Notify(Notice),
+    /// OS のクリップボードに書く（ヤンク・削除したとき）
+    CopyToClipboard(String),
     /// `:w`
     Write,
     /// `:q`

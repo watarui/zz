@@ -1169,6 +1169,15 @@ fn 表表示では折り返しのボタンを出さない(cx: &mut TestAppContex
     });
 }
 
+// MARK: クリップボード
+
+#[gpui_kit::test]
+fn yyでヤンクした行はクリップボードにも入る(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jyy");
+    assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
+}
+
 // MARK: マウスで本文を押す
 
 #[gpui_kit::test]

@@ -349,3 +349,28 @@ mod ex_command {
         );
     }
 }
+
+/// クリップボードに書いてもらった文字列
+fn copied(vim: &Harness) -> Vec<String> {
+    vim.others
+        .iter()
+        .filter_map(|command| match command {
+            Command::CopyToClipboard(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn ヤンクと削除はクリップボードにも書く() {
+    let mut vim = Harness::new("|ab\ncd\n");
+    vim.keys("yy");
+    assert_eq!(copied(&vim), ["ab\n"]);
+    vim.keys("jx");
+    assert_eq!(copied(&vim), ["ab\n", "c"]);
+    vim.keys("vy");
+    assert_eq!(copied(&vim), ["ab\n", "c", "d"]);
+    // 動くだけのキーでは書かない
+    vim.keys("kl");
+    assert_eq!(copied(&vim).len(), 3);
+}

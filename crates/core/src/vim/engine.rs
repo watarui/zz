@@ -168,6 +168,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.out.push(Command::Notify(notice));
     }
 
+    /// ヤンク・削除した文字列をレジスタに入れ、OS のクリップボードにも書いてもらう
+    /// （ほかのアプリや `Cmd-V` で貼れるように。Vim の `clipboard=unnamedplus` と同じ）
+    fn store_register(&mut self, register: Register) {
+        self.out
+            .push(Command::CopyToClipboard(register.text.clone()));
+        self.vim.memory.register = Some(register);
+    }
+
     fn remove_cursor_moves(&mut self) {
         self.out
             .retain(|command| !matches!(command, Command::MoveCursor(_)));
@@ -1354,7 +1362,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let removed = self.text.substring(lower..upper);
         if !removed.is_empty() || operator == Operator::Yank {
-            self.vim.memory.register = Some(Register {
+            self.store_register(Register {
                 text: removed,
                 kind: RegisterKind::Charwise,
             });
@@ -1396,7 +1404,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !yanked.ends_with('\n') {
             yanked.push('\n');
         }
-        self.vim.memory.register = Some(Register {
+        self.store_register(Register {
             text: yanked,
             kind: RegisterKind::Linewise,
         });
@@ -1517,7 +1525,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             replacement.pop();
         }
         self.vim.mode = Mode::Normal;
-        self.vim.memory.register = Some(Register {
+        self.store_register(Register {
             text: if linewise_selection && !selected.ends_with('\n') {
                 format!("{selected}\n")
             } else {
@@ -1774,7 +1782,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .iter()
             .map(|range| self.text.substring(range.clone()))
             .collect();
-        self.vim.memory.register = Some(Register {
+        self.store_register(Register {
             text: pieces.join("\n"),
             kind: RegisterKind::Blockwise,
         });
@@ -2216,7 +2224,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if !yanked.ends_with('\n') {
                     yanked.push('\n');
                 }
-                self.vim.memory.register = Some(Register {
+                self.store_register(Register {
                     text: yanked,
                     kind: RegisterKind::Linewise,
                 });

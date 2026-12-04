@@ -621,6 +621,9 @@ impl DocumentView {
                 }
             }
             Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
+            Command::CopyToClipboard(text) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+            }
             Command::Write => self.save(window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
             Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
