@@ -18,7 +18,7 @@ use crate::debug_log::debug_log;
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla, SharedString, Window, font, px, rgb};
-use zz_core::config::{AppConfig, Appearance, Color};
+use zz_core::config::{AppConfig, Appearance, Color, CursorBlinking};
 
 /// 同梱のテーマ
 const BUNDLED: [&str; 3] = [
@@ -157,10 +157,12 @@ fn overlay(theme: &mut Theme, config: &AppConfig, default_font: SharedString) {
     if let Some(caret) = config.cursor.color {
         theme.caret = color(caret);
     }
-    theme.cursor_blink = if config.cursor.blink {
-        CursorBlink::default()
-    } else {
+    // 部品が描くカーソル（入力欄・Insert モードの `blink`）の点滅。`smooth` などは部品にないので、
+    // 本文は自分で描き、ほかの入力欄は普通に点滅させる
+    theme.cursor_blink = if config.cursor.blinking == CursorBlinking::Solid {
         CursorBlink::steady()
+    } else {
+        CursorBlink::default()
     };
 
     // 本文の色は色分けのテーマが持つ。共有されているので、写しを作って書き換える

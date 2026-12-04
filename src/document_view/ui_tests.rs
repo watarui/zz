@@ -1193,6 +1193,39 @@ fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "bcabc\n");
 }
 
+// MARK: カーソル
+
+fn cursor_look(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Option<(super::cursor::Look, bool)> {
+    cx.update(|window, cx| view.read(cx).cursor_look(window, cx))
+}
+
+#[gpui_kit::test]
+fn normal_mode_draws_own_block_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    assert_eq!(
+        cursor_look(&view, cx),
+        Some((super::cursor::Look::Block, true))
+    );
+}
+
+#[gpui_kit::test]
+fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "i");
+    assert_eq!(cursor_look(&view, cx), None);
+    let (view, cx) = open(cx, "b.txt", "abc\n", |config| {
+        config.cursor.blinking = zz_core::config::CursorBlinking::Expand;
+    });
+    keys(cx, "i");
+    assert_eq!(
+        cursor_look(&view, cx),
+        Some((super::cursor::Look::Line, true))
+    );
+}
+
 // MARK: マウスで本文を押す
 
 #[gpui_kit::test]

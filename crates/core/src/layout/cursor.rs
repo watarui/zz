@@ -1,0 +1,245 @@
+//! カーソルの点滅（[`CursorBlinking`]）の、経過時間ごとの見え方。
+//!
+//! 時刻は引数で受け取る total function にし、描くのと次に描き直す時を決めるのは画面に任せる。
+//! 動きは VS Code の `editor.cursorBlinking` にそろえた:
+//!
+//! - 打鍵やカーソルの移動のあと [`HOLD_MS`] は点滅させずに見せる（動かしている間は見失わないように）。
+//! - `blink` は [`HALF_CYCLE_MS`] ごとに見える・消えるを切り替える。
+//! - `smooth` / `phase` / `expand` は [`HALF_CYCLE_MS`] かけて消え、同じだけかけて戻る（CSS の
+//!   `alternate`）。行きの最初の 20% は見えたまま、そこから ease-in-out で変わり、
+//!   `smooth` は 60%、`phase` は 90%、`expand` は 80% で消えきる。
+//!   `smooth` と `phase` は濃さ、`expand` は高さ（中央を軸に縮む）が変わる。
+
+use crate::config::CursorBlinking;
+
+/// 打鍵やカーソルの移動のあと、点滅させずに見せる時間（ミリ秒）
+pub const HOLD_MS: u64 = 500;
+
+/// 消える（または戻る）のにかける時間（ミリ秒）
+pub const HALF_CYCLE_MS: u64 = 500;
+
+/// ある時刻のカーソルの見え方。どちらも 0 以上 1 以下
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CursorFrame {
+    /// 濃さ（1 で普通の色、0 で見えない）
+    pub opacity: f32,
+    /// 高さの割合（1 で行の高さ、0 で見えない）。中央を軸に縮める
+    pub scale: f32,
+}
+
+impl CursorFrame {
+    pub const VISIBLE: Self = Self {
+        opacity: 1.0,
+        scale: 1.0,
+    };
+
+    pub const HIDDEN: Self = Self {
+        opacity: 0.0,
+        scale: 1.0,
+    };
+
+    /// 何も描かなくてよいか
+    #[must_use]
+    pub fn is_hidden(self) -> bool {
+        self.opacity <= 0.0 || self.scale <= 0.0
+    }
+}
+
+/// 次に描き直す時
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redraw {
+    /// 毎フレーム（見え方が少しずつ変わっている）
+    EveryFrame,
+    /// 何ミリ秒後か（それまでは見え方が変わらない）
+    After(u64),
+    /// 変わらない
+    Never,
+}
+
+/// 打鍵やカーソルの移動から `since_ms` ミリ秒たったときの見え方と、次に描き直す時
+#[must_use]
+pub fn frame(blinking: CursorBlinking, since_ms: u64) -> (CursorFrame, Redraw) {
+    if blinking == CursorBlinking::Solid {
+        return (CursorFrame::VISIBLE, Redraw::Never);
+    }
+    let Some(t) = since_ms.checked_sub(HOLD_MS) else {
+        return (CursorFrame::VISIBLE, Redraw::After(HOLD_MS - since_ms));
+    };
+    let fade_end = match blinking {
+        CursorBlinking::Blink => {
+            // 見えている時間のあとなので、消えるところから始める
+            let hidden = (t / HALF_CYCLE_MS).is_multiple_of(2);
+            let frame = if hidden {
+                CursorFrame::HIDDEN
+            } else {
+                CursorFrame::VISIBLE
+            };
+            return (frame, Redraw::After(HALF_CYCLE_MS - t % HALF_CYCLE_MS));
+        }
+        CursorBlinking::Smooth => 0.6,
+        CursorBlinking::Phase => 0.9,
+        CursorBlinking::Expand => 0.8,
+        CursorBlinking::Solid => return (CursorFrame::VISIBLE, Redraw::Never),
+    };
+    let value = fade(progress(t), fade_end);
+    let frame = if blinking == CursorBlinking::Expand {
+        CursorFrame {
+            opacity: 1.0,
+            scale: value,
+        }
+    } else {
+        CursorFrame {
+            opacity: value,
+            scale: 1.0,
+        }
+    };
+    (frame, Redraw::EveryFrame)
+}
+
+/// 行き帰りの中の位置（0 で見えている側、1 で消えている側）
+fn progress(t: u64) -> f32 {
+    let at = t % (HALF_CYCLE_MS * 2);
+    let forward = if at < HALF_CYCLE_MS {
+        at
+    } else {
+        HALF_CYCLE_MS * 2 - at
+    };
+    ratio(forward, HALF_CYCLE_MS)
+}
+
+/// 位置 `p` での値。最初の 20% は 1、`end` から先は 0、その間は ease-in-out で下がる
+fn fade(p: f32, end: f32) -> f32 {
+    const START: f32 = 0.2;
+    if p <= START {
+        1.0
+    } else if p >= end {
+        0.0
+    } else {
+        1.0 - ease_in_out((p - START) / (end - START))
+    }
+}
+
+/// CSS の `ease-in-out`（`cubic-bezier(0.42, 0, 0.58, 1)`）。`x` は 0 以上 1 以下
+fn ease_in_out(x: f32) -> f32 {
+    // 曲線のパラメータ s で x(s) = x になるものを二分法で探し、y(s) を返す
+    let bezier = |a: f32, b: f32, s: f32| {
+        let r = 1.0 - s;
+        3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
+    };
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..24 {
+        let mid = f32::midpoint(low, high);
+        if bezier(0.42, 0.58, mid) < x {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    bezier(0.0, 1.0, f32::midpoint(low, high)).clamp(0.0, 1.0)
+}
+
+/// `part / whole`（ミリ秒どうし。1 秒前後の値なので f32 で足りる）
+fn ratio(part: u64, whole: u64) -> f32 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "1 秒前後のミリ秒は f32 で正確に表せる"
+    )]
+    let (part, whole) = (part as f32, whole as f32);
+    part / whole
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const ANIMATED: [CursorBlinking; 3] = [
+        CursorBlinking::Smooth,
+        CursorBlinking::Phase,
+        CursorBlinking::Expand,
+    ];
+
+    #[test]
+    fn stays_visible_right_after_activity() {
+        for blinking in ANIMATED.into_iter().chain([CursorBlinking::Blink]) {
+            assert_eq!(
+                frame(blinking, 0),
+                (CursorFrame::VISIBLE, Redraw::After(HOLD_MS))
+            );
+            assert_eq!(
+                frame(blinking, 300),
+                (CursorFrame::VISIBLE, Redraw::After(200))
+            );
+        }
+    }
+
+    #[test]
+    fn solid_never_changes() {
+        assert_eq!(
+            frame(CursorBlinking::Solid, 12_345),
+            (CursorFrame::VISIBLE, Redraw::Never)
+        );
+    }
+
+    #[test]
+    fn blink_hides_then_shows_every_half_cycle() {
+        let at = |ms| frame(CursorBlinking::Blink, HOLD_MS + ms);
+        assert_eq!(at(0), (CursorFrame::HIDDEN, Redraw::After(500)));
+        assert_eq!(at(499), (CursorFrame::HIDDEN, Redraw::After(1)));
+        assert_eq!(at(500), (CursorFrame::VISIBLE, Redraw::After(500)));
+        assert_eq!(at(1000), (CursorFrame::HIDDEN, Redraw::After(500)));
+    }
+
+    #[test]
+    fn expand_shrinks_to_nothing_and_grows_back() {
+        let scale = |ms| frame(CursorBlinking::Expand, HOLD_MS + ms).0.scale;
+        assert!((scale(0) - 1.0).abs() < f32::EPSILON);
+        assert!(
+            (scale(100) - 1.0).abs() < f32::EPSILON,
+            "最初の 20% は縮まない"
+        );
+        assert!(scale(250) < 1.0 && scale(250) > 0.0);
+        assert!(scale(400).abs() < f32::EPSILON, "80% で消えきる");
+        assert!(scale(500).abs() < f32::EPSILON);
+        assert!((scale(1000) - 1.0).abs() < f32::EPSILON, "帰りで戻る");
+        assert_eq!(
+            frame(CursorBlinking::Expand, HOLD_MS + 250).1,
+            Redraw::EveryFrame
+        );
+        assert!(
+            (frame(CursorBlinking::Expand, HOLD_MS + 250).0.opacity - 1.0).abs() < f32::EPSILON
+        );
+    }
+
+    #[test]
+    fn smooth_fades_earlier_than_phase() {
+        let opacity = |blinking, ms| frame(blinking, HOLD_MS + ms).0.opacity;
+        assert!(opacity(CursorBlinking::Smooth, 300).abs() < f32::EPSILON);
+        assert!(opacity(CursorBlinking::Phase, 300) > 0.0);
+        assert!(opacity(CursorBlinking::Phase, 450).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn ease_in_out_is_symmetric_and_fixed_at_ends() {
+        assert!(ease_in_out(0.0).abs() < 1e-3);
+        assert!((ease_in_out(1.0) - 1.0).abs() < 1e-3);
+        assert!((ease_in_out(0.5) - 0.5).abs() < 1e-3);
+        assert!((ease_in_out(0.25) + ease_in_out(0.75) - 1.0).abs() < 1e-3);
+    }
+
+    proptest! {
+        /// 見え方はいつも 0 以上 1 以下で、帰りは行きをなぞる
+        #[test]
+        fn frames_stay_in_range_and_return_mirrors_fade(since in 0u64..100_000, index in 0usize..3) {
+            let blinking = ANIMATED[index];
+            let (now, _) = frame(blinking, since);
+            prop_assert!((0.0..=1.0).contains(&now.opacity));
+            prop_assert!((0.0..=1.0).contains(&now.scale));
+            let t = since % (HALF_CYCLE_MS * 2);
+            let going = frame(blinking, HOLD_MS + t).0;
+            let coming = frame(blinking, HOLD_MS + (HALF_CYCLE_MS * 2 - t) % (HALF_CYCLE_MS * 2)).0;
+            prop_assert!((going.opacity - coming.opacity).abs() < 1e-4);
+            prop_assert!((going.scale - coming.scale).abs() < 1e-4);
+        }
+    }
+}

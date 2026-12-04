@@ -1,0 +1,236 @@
+//! 本文のカーソルを描く。
+//!
+//! 点滅の見え方（[`CursorBlinking`]）は `zz-core` の [`cursor::frame`]。ここは見え方を受け取って描き、
+//! 次に描き直す時（毎フレームか、何ミリ秒後か）を仕掛ける。
+//!
+//! - Normal モードのブロックカーソルは、いつもここで描く（部品のカーソルは幅 1px の縦線だけ）。
+//!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
+//! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` なら部品に任せる。`smooth` / `phase` / `expand` は
+//!   部品が描けないので、部品のカーソルを透明にしてここで描く。部品は描くたびにテーマから色を設定し直すので、
+//!   部品の配置のあと（`canvas` の prepaint）で毎回透明にする。複数カーソルのときは位置を読めないので部品に任せる。
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::{
+    AnyElement, App, Bounds, ContentMask, Context, Focusable as _, Hsla, IntoElement as _, Pixels,
+    ShapedLine, SharedString, Styled as _, TextAlign, TextRun, Window, canvas, fill, font, point,
+    px, size,
+};
+use zz_core::config::CursorBlinking;
+use zz_core::layout::cursor::{self, CursorFrame, Redraw};
+use zz_core::vim::ModeKind;
+
+use super::{DocumentView, editor_background, next_char};
+
+/// 自分で描く縦線のカーソルの幅
+const LINE_WIDTH: Pixels = px(2.);
+
+/// カーソルの形
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    /// 文字を覆う四角（Normal モード）
+    Block,
+    /// 縦線（Insert モード・Vim OFF）
+    Line,
+}
+
+impl DocumentView {
+    /// カーソルの位置かモードが変わった: 点滅をやめて、しばらく見せたままにする
+    pub(super) fn sync_cursor(&mut self, cx: &mut Context<Self>) {
+        let mode = if self.vim_enabled() {
+            self.vim.mode()
+        } else {
+            ModeKind::Insert
+        };
+        let drawn = (mode, self.shown_cursor(cx));
+        if self.cursor_drawn == Some(drawn) {
+            return;
+        }
+        self.cursor_drawn = Some(drawn);
+        self.cursor_since = Instant::now();
+        cx.notify();
+    }
+
+    /// ここで描くカーソルの形と、点滅させるか。描かない（部品に任せる・出さない）なら `None`
+    pub(super) fn cursor_look(&self, window: &Window, cx: &App) -> Option<(Look, bool)> {
+        if self.shows_table() || !self.is_active(window, cx) {
+            return None;
+        }
+        let editor_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
+        if self.vim_enabled() && self.vim.mode() == ModeKind::Normal {
+            // ほかの入力欄（検索バーなど）にフォーカスがある間も、位置がわかるように点滅させずに見せる
+            let focused = editor_focused || self.focus.is_focused(window);
+            return Some((Look::Block, focused && window.is_window_active()));
+        }
+        let custom = matches!(
+            self.config.cursor.blinking,
+            CursorBlinking::Smooth | CursorBlinking::Phase | CursorBlinking::Expand
+        );
+        (self.typing_directly() && custom && editor_focused && self.occurrences.len() <= 1)
+            .then(|| (Look::Line, window.is_window_active()))
+    }
+
+    /// カーソルを本文に重ねて描く
+    pub(super) fn render_cursor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let Some((look, animate)) = self.cursor_look(window, cx) else {
+            self.cursor_timer = None;
+            return None;
+        };
+        let (frame, redraw) = if animate {
+            let since = u64::try_from(self.cursor_since.elapsed().as_millis()).unwrap_or(u64::MAX);
+            cursor::frame(self.config.cursor.blinking, since)
+        } else {
+            (CursorFrame::VISIBLE, Redraw::Never)
+        };
+        self.schedule_cursor_redraw(redraw, window, cx);
+
+        let theme = cx.theme();
+        let color = theme.caret.opacity(frame.opacity);
+        let offset = self.shown_cursor(cx);
+        let (next, under) = {
+            let text = self.state.read(cx).text();
+            let next = next_char(text, offset);
+            let under = text.slice(offset..next).to_string();
+            (next, under)
+        };
+        // ブロックの中に背景色で描く文字（空白や改行は描かない）
+        let glyph = (look == Look::Block && under.chars().any(|c| !c.is_whitespace())).then(|| {
+            shape(
+                window,
+                &under,
+                editor_background(cx).opacity(frame.opacity),
+                cx,
+            )
+        });
+        let space = shape(window, " ", color, cx).width;
+        let state = self.state.clone();
+        let hidden_caret = (look == Look::Line).then(|| hidden_caret_style(cx));
+        Some(
+            canvas(
+                move |_, _, cx| {
+                    if let Some(style) = hidden_caret {
+                        state.update(cx, |state, _| state.set_editor_style(style));
+                    }
+                    let state = state.read(cx);
+                    let caret = state.range_to_bounds(&(offset..offset))?;
+                    // 文字の幅（全角・タブ）。折り返しの境目などで同じ行にないときは半角の幅
+                    let width = state
+                        .range_to_bounds(&(offset..next))
+                        .filter(|bounds| bounds.top() == caret.top() && bounds.size.width > px(0.))
+                        .map_or(space, |bounds| bounds.size.width);
+                    Some((caret, width, state.input_bounds()))
+                },
+                move |_, layout, window, cx| {
+                    let Some((caret, width, input)) = layout else {
+                        return;
+                    };
+                    if frame.is_hidden() || !input.contains(&caret.origin) {
+                        return;
+                    }
+                    let height = caret.size.height;
+                    let shown = height * frame.scale;
+                    let top = caret.top() + (height - shown) / 2.;
+                    let width = if look == Look::Block {
+                        width
+                    } else {
+                        LINE_WIDTH
+                    };
+                    let block = Bounds::new(point(caret.left(), top), size(width, shown));
+                    window.paint_quad(fill(block, color));
+                    if let Some(glyph) = glyph {
+                        window.with_content_mask(Some(ContentMask { bounds: block }), |window| {
+                            glyph
+                                .paint(caret.origin, height, TextAlign::Left, None, window, cx)
+                                .ok();
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
+    /// 次に描き直す時を仕掛ける
+    fn schedule_cursor_redraw(&mut self, redraw: Redraw, window: &Window, cx: &mut Context<Self>) {
+        match redraw {
+            Redraw::EveryFrame => {
+                self.cursor_timer = None;
+                window.request_animation_frame();
+            }
+            Redraw::After(ms) => {
+                let due = Instant::now() + Duration::from_millis(ms);
+                // 同じころに仕掛けたものが残っていれば、それを待つ
+                if self
+                    .cursor_timer
+                    .as_ref()
+                    .is_some_and(|(at, _)| *at <= due + Duration::from_millis(5))
+                {
+                    return;
+                }
+                let timer = cx.background_executor().timer(Duration::from_millis(ms));
+                let task = cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.cursor_timer = None;
+                        cx.notify();
+                    });
+                });
+                self.cursor_timer = Some((due, task));
+            }
+            Redraw::Never => self.cursor_timer = None,
+        }
+    }
+}
+
+/// 1 文字（か空白 1 つ）を本文の文字の形にする
+fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> ShapedLine {
+    let theme = cx.theme();
+    let run = TextRun {
+        len: text.len(),
+        font: font(theme.mono_font_family.clone()),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(
+        SharedString::from(text.to_string()),
+        theme.mono_font_size,
+        &[run],
+        None,
+    )
+}
+
+/// 部品が描く縦線のカーソルを透明にした見た目（ほかは部品がテーマから作るものと同じ）
+fn hidden_caret_style(cx: &App) -> InputEditorStyle {
+    let theme = cx.theme();
+    let style = &theme.highlight_theme.style;
+    InputEditorStyle {
+        foreground: theme.foreground,
+        muted_foreground: theme.muted_foreground,
+        background: editor_background(cx),
+        border: theme.border,
+        selection: theme.selection,
+        caret: Hsla::transparent_black(),
+        diagnostics: DiagnosticColors {
+            error: style.status.error(cx),
+            warning: style.status.warning(cx),
+            info: style.status.info(cx),
+            hint: style.status.hint(cx),
+        },
+        highlight_styles: theme.highlight_theme.clone(),
+        editor_invisible: style.editor_invisible,
+        editor_active_line: style.editor_active_line,
+        editor_gutter_background: style.editor_gutter_background,
+        // 折りたたみは使わない
+        fold_icon_renderer: None,
+    }
+}

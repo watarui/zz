@@ -282,6 +282,33 @@ impl ConfigEnum for CursorShape {
     ];
 }
 
+/// カーソルの点滅のしかた（`cursor.blinking`。VS Code の `editor.cursorBlinking` と同じ名前）。
+/// 動きそのもの（経過時間ごとの見え方）は [`crate::layout::cursor`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorBlinking {
+    /// 見える・消えるを切り替える
+    #[default]
+    Blink,
+    /// ゆっくり薄くなって消え、また濃くなる
+    Smooth,
+    /// `smooth` より長く見えていて、すばやく薄くなる
+    Phase,
+    /// 上下から縮んで消え、また伸びる
+    Expand,
+    /// 点滅しない
+    Solid,
+}
+
+impl ConfigEnum for CursorBlinking {
+    const CHOICES: &[(&str, Self)] = &[
+        ("blink", Self::Blink),
+        ("smooth", Self::Smooth),
+        ("phase", Self::Phase),
+        ("expand", Self::Expand),
+        ("solid", Self::Solid),
+    ];
+}
+
 /// カーソルの色と形。形は Vim のモードごとに決める（Vim OFF のときは `insert` を使う）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CursorConfig {
@@ -290,7 +317,7 @@ pub struct CursorConfig {
     pub normal: CursorShape,
     pub insert: CursorShape,
     pub visual: CursorShape,
-    pub blink: bool,
+    pub blinking: CursorBlinking,
 }
 
 impl Default for CursorConfig {
@@ -300,7 +327,7 @@ impl Default for CursorConfig {
             normal: CursorShape::Block,
             insert: CursorShape::Bar,
             visual: CursorShape::Block,
-            blink: true,
+            blinking: CursorBlinking::Blink,
         }
     }
 }

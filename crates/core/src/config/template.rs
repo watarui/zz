@@ -38,7 +38,7 @@ clipboard = "always"             # ヤンク・削除を OS のクリップボ�
 
 [cursor]
 # color = "#ff8800"              # カーソルの色（省略時はテーマの色）
-blink = true                     # Insert モードの縦線のカーソルを点滅させる
+blinking = "blink"               # 点滅: "blink" / "smooth"（薄くなる）/ "phase" / "expand"（縮む）/ "solid"（点滅しない）
 
 [invisibles]
 show = false                     # 不可視文字を出す（:set list / nolist）

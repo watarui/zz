@@ -17,6 +17,7 @@
 mod ai_bar;
 mod annotations;
 mod command_line;
+pub(super) mod cursor;
 mod ex_effects;
 mod find_bar;
 mod git_menu;
@@ -43,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{
     Copy, Cut, Paste, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Redo,
-    RopeExt as _, SelectAll, TextDecoration, TextDecorationCollection, Undo,
+    RopeExt as _, SelectAll, Undo,
 };
 use gpui_kit::component::{
     ActiveTheme, h_flex,
@@ -54,11 +55,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    KeystrokeEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, TextAlign,
-    TextRun, Window, canvas, div, fill, font, px, relative, rgb, size,
+    Action, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
+    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeystrokeEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, TextAlign, TextRun, Window,
+    canvas, div, font, px, relative, rgb,
 };
 use zz_core::app::ai::AiBar;
 use zz_core::app::document::{
@@ -164,11 +165,12 @@ pub struct DocumentView {
     /// キーを IME に渡さない。Normal モードで日本語入力がオンのままでも、`j` などが
     /// 変換に取られずに届く。
     focus: FocusHandle,
-    /// ブロックカーソルの背景（塗りつぶし）と文字色
-    cursor_fill: RangeDecorationCollection,
-    cursor_text: TextDecorationCollection,
-    /// ブロックカーソルを最後に描いたモードと位置（同じなら描き直さない）
+    /// カーソルを最後に描いたモードと位置（変わったら点滅をやめて見せる）
     cursor_drawn: Option<(ModeKind, usize)>,
+    /// カーソルの位置かモードが最後に変わった時（点滅はここから数える）
+    cursor_since: Instant,
+    /// カーソルを次に描き直すタイマー（点滅の切り替わる時刻と、捨てると止まる処理）
+    cursor_timer: Option<(Instant, Task<()>)>,
     /// 部品が描かない不可視文字（全角スペース・制御文字）の枠
     invisible_marks: RangeDecorationCollection,
     /// 不可視文字を表示しているか（部品に最後に設定した値）
@@ -279,7 +281,7 @@ impl DocumentView {
             self.send(Event::Activated, window, cx);
         }
         self.cursor_drawn = None;
-        self.sync_block_cursor(cx);
+        self.sync_cursor(cx);
         if self.is_active(window, cx) {
             self.sync_focus(window, cx);
         }
@@ -315,10 +317,6 @@ impl DocumentView {
         Self::new(config, document, loaded.text, window, cx)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "フィールドの初期値を並べているだけで、分けると読みにくくなる"
-    )]
     fn new(
         config: AppConfig,
         document: Document,
@@ -348,13 +346,8 @@ impl DocumentView {
             }
             state
         });
-        // 不可視文字の枠を先に作り、ブロックカーソルの塗りつぶしをその上に重ねる
-        let (invisible_marks, cursor_fill, cursor_text) = state.update(cx, |state, cx| {
-            (
-                state.create_range_decorations_collection(Vec::new(), cx),
-                state.create_range_decorations_collection(Vec::new(), cx),
-                state.create_decorations_collection(Vec::new(), cx),
-            )
+        let invisible_marks = state.update(cx, |state, cx| {
+            state.create_range_decorations_collection(Vec::new(), cx)
         });
 
         let (find_inputs, find_subscriptions) = FindInputs::new(window, cx);
@@ -407,9 +400,9 @@ impl DocumentView {
             block: Vec::new(),
             reported_cursor: 0,
             focus: cx.focus_handle(),
-            cursor_fill,
-            cursor_text,
             cursor_drawn: None,
+            cursor_since: Instant::now(),
+            cursor_timer: None,
             invisible_marks,
             invisibles_shown: false,
             marking: None,
@@ -449,11 +442,9 @@ impl DocumentView {
     /// エディタ部品の状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.check_selection(window, cx);
-        self.sync_block_cursor(cx);
-        // 行末のブロックカーソルは部品の配置から描くので、スクロールなどでも描き直す
-        if self.vim.mode() == ModeKind::Normal || self.invisibles_shown || self.is_listing() {
-            cx.notify();
-        }
+        self.sync_cursor(cx);
+        // カーソルや改行の記号は部品の配置から描くので、スクロールなどでも描き直す
+        cx.notify();
     }
 
     fn vim_enabled(&self) -> bool {
@@ -614,7 +605,7 @@ impl DocumentView {
         }
         self.expected_selection = self.state.read(cx).selected_range();
         self.sync_focus(window, cx);
-        self.sync_block_cursor(cx);
+        self.sync_cursor(cx);
         cx.notify();
         true
     }
@@ -1021,7 +1012,7 @@ impl DocumentView {
         if self.state.read(cx).focus_handle(cx).is_focused(window) {
             self.sync_focus(window, cx);
         }
-        self.sync_block_cursor(cx);
+        self.sync_cursor(cx);
         cx.notify();
     }
 
@@ -1059,58 +1050,11 @@ impl DocumentView {
         handle.dispatch_action(action, window, cx);
     }
 
-    /// Normal モードではカーソルの下の 1 文字を反転して見せる（ブロックカーソル）。
-    ///
-    /// 部品のカーソルは幅 1px の縦線で固定なので、範囲の装飾で背景を塗り、
-    /// 文字色をエディタの背景色にして重ねる。行末（改行の上）には描かない。
-    fn sync_block_cursor(&mut self, cx: &mut Context<Self>) {
-        // Vim OFF のときは Insert と同じく部品の縦線のカーソルだけ
-        let mode = if self.vim_enabled() {
-            self.vim.mode()
-        } else {
-            ModeKind::Insert
-        };
-        let (offset, range) = {
-            let offset = self.shown_cursor(cx);
-            let text = self.state.read(cx).text();
-            let row = text.offset_to_point(offset).row;
-            let on_char = offset < text.line_end_offset(row);
-            (offset, on_char.then(|| offset..next_char(text, offset)))
-        };
-        if self.cursor_drawn == Some((mode, offset)) {
-            return;
-        }
-        self.cursor_drawn = Some((mode, offset));
-
-        let (fill, text) = match (mode, range) {
-            (ModeKind::Normal, Some(range)) => {
-                let theme = cx.theme();
-                (
-                    vec![
-                        RangeDecoration::new(range.clone())
-                            .with_style(RangeDecorationStyle::Fill)
-                            .with_color(theme.caret),
-                    ],
-                    vec![TextDecoration::new(
-                        range,
-                        HighlightStyle {
-                            color: Some(theme.background),
-                            ..HighlightStyle::default()
-                        },
-                    )],
-                )
-            }
-            _ => (Vec::new(), Vec::new()),
-        };
-        self.cursor_fill.set(fill, cx);
-        self.cursor_text.set(text, cx);
-    }
-
     /// ブロックカーソルを描く位置。
     ///
     /// Normal モードで行末より右を押すと、部品はカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
     /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く
-    fn shown_cursor(&self, cx: &gpui_kit::App) -> usize {
+    pub(super) fn shown_cursor(&self, cx: &gpui_kit::App) -> usize {
         let state = self.state.read(cx);
         let offset = state.cursor();
         let clicking = self.mouse_pressed
@@ -1127,63 +1071,6 @@ impl DocumentView {
         } else {
             offset
         }
-    }
-
-    /// Normal モードで、カーソルが行末（空行）にあるときのブロックカーソル。
-    ///
-    /// 部品の範囲の装飾は文字の上にしか描けないので、行末では部品が描いた位置（`range_to_bounds`）に
-    /// 1 文字分の四角を重ねる。部品の配置が決まった後に読むよう、エディタの後ろの `canvas` で描く
-    fn render_line_end_cursor(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.vim_enabled() || self.vim.mode() != ModeKind::Normal {
-            return None;
-        }
-        let offset = {
-            let offset = self.shown_cursor(cx);
-            let text = self.state.read(cx).text();
-            let row = text.offset_to_point(offset).row;
-            (offset >= text.line_end_offset(row)).then_some(offset)?
-        };
-        let theme = cx.theme();
-        let color = theme.caret;
-        let font_size = theme.mono_font_size;
-        let run = TextRun {
-            len: 1,
-            font: font(theme.mono_font_family.clone()),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let width = window
-            .text_system()
-            .shape_line(SharedString::new_static(" "), font_size, &[run], None)
-            .width;
-        let state = self.state.clone();
-        Some(
-            canvas(
-                move |_, _, cx| {
-                    let state = state.read(cx);
-                    let caret = state.range_to_bounds(&(offset..offset))?;
-                    Some((caret, state.input_bounds()))
-                },
-                move |_, bounds, window, _| {
-                    let Some((caret, input)) = bounds else {
-                        return;
-                    };
-                    let block = Bounds::new(caret.origin, size(width, caret.size.height));
-                    if input.contains(&block.origin) {
-                        window.paint_quad(fill(block, color));
-                    }
-                },
-            )
-            .absolute()
-            .size_0()
-            .into_any_element(),
-        )
     }
 
     /// 不可視文字を出しているときの、改行の記号。
@@ -1441,7 +1328,6 @@ fn context_menu(
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.schedule_message_clear(cx);
-        let line_end_cursor = self.render_line_end_cursor(window, cx);
         let newline_marks = self.render_newline_marks(window, cx);
         let annotations = self.render_annotations(window, cx);
         let find_bar = self.render_find_bar(cx);
@@ -1455,7 +1341,7 @@ impl Render for DocumentView {
         let (body, overlays) = if self.shows_table() {
             (self.render_grid(editor, cx), Vec::new())
         } else {
-            let overlays = [annotations, newline_marks, line_end_cursor];
+            let overlays = [annotations, newline_marks, self.render_cursor(window, cx)];
             (
                 Some(editor.into_any_element()),
                 overlays.into_iter().flatten().collect(),

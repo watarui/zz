@@ -174,7 +174,7 @@ fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
     r.field(t, "cursor.normal", &mut cursor.normal, choice);
     r.field(t, "cursor.insert", &mut cursor.insert, choice);
     r.field(t, "cursor.visual", &mut cursor.visual, choice);
-    r.field(t, "cursor.blink", &mut cursor.blink, boolean);
+    r.field(t, "cursor.blinking", &mut cursor.blinking, choice);
 }
 
 fn read_invisibles(r: &mut Reader, t: &Table, invisibles: &mut InvisiblesConfig) {
@@ -351,7 +351,7 @@ fn message(key: &str, problem: &Problem) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Appearance, CursorShape, WrapPosition};
+    use super::super::{Appearance, CursorBlinking, CursorShape, WrapPosition};
     use super::*;
     use crate::config::ClipboardSync;
 
@@ -447,7 +447,7 @@ color = "#ff8800"
 normal = "underline"
 insert = "block"
 visual = "bar"
-blink = false
+blinking = "expand"
 "##,
         )
         .unwrap();
@@ -459,7 +459,7 @@ blink = false
                 normal: CursorShape::Underline,
                 insert: CursorShape::Block,
                 visual: CursorShape::Bar,
-                blink: false,
+                blinking: CursorBlinking::Expand,
             }
         );
         let invalid = parse("[cursor]\ncolor = \"orange\"\nnormal = \"beam\"").unwrap();
