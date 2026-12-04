@@ -220,12 +220,13 @@ mod tests {
     }
 
     proptest! {
-        /// 先頭の `:` は打っても打たなくても同じ候補になる
+        /// 先頭の `:` は 1 つなら打っても打たなくても同じ候補になる（除くのは 1 つだけなので、
+        /// `:` で始まる文字列に足すと 2 つになり、別のものになる）
         #[test]
         fn leading_colon_does_not_change_items(text in query(), terms in terms()) {
+            prop_assume!(!text.starts_with(':'));
             let palette = ExPalette::new(terms.iter().map(SearchTerms::new).collect());
-            let stripped = ex_text(&text).to_string();
-            prop_assert_eq!(palette.items(&format!(":{stripped}")), palette.items(&stripped));
+            prop_assert_eq!(palette.items(&format!(":{text}")), palette.items(&text));
         }
 
         /// ふつうのコマンドの番号は、渡した並びの中にあり、順を保って重ならない

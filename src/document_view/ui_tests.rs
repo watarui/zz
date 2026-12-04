@@ -3,15 +3,17 @@
 //! 本物のエディタコンポーネントを見えないウインドウに描き、キーやクリックを送って、テキストや状態を確かめる
 //! （状態機械そのものの仕様は `zz-core` のテストにある。ここでは画面とのつなぎ込みを確かめる）。
 
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action, ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
-use zz_core::encoding::{DecodedDocument, LineEnding, TextEncoding};
+use zz_core::encoding::{FileMode, TextEncoding};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
+
+use crate::host::memory::MemoryHost;
 
 use super::grid::{
     SortAscending, SortDescending, TABLE_ID, cell_id, column_header_id, row_number_id,
@@ -30,6 +32,18 @@ fn open<'a>(
     text: &str,
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let path = format!("/nonexistent/zz/{name}");
+    let host = Arc::new(MemoryHost::default().with_file(&path, text));
+    open_in(cx, &host, &path, configure)
+}
+
+/// 外界（記憶だけのファイル）の `path` のファイルを開いた画面を、見えないウインドウに出す
+fn open_in<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    path: &str,
+    configure: impl FnOnce(&mut AppConfig),
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::bind_keys(cx);
@@ -37,15 +51,12 @@ fn open<'a>(
     });
     let mut config = AppConfig::default();
     configure(&mut config);
-    let loaded = DecodedDocument {
-        text: text.to_string(),
-        encoding: TextEncoding::Utf8,
-        line_ending: LineEnding::Lf,
-    };
-    let path = PathBuf::from(format!("/nonexistent/zz/{name}"));
+    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), std::path::Path::new(path))
+        .expect("the file is in the memory host");
+    let host: Arc<dyn crate::host::Host> = host.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
         crate::theme::apply(&config, window, cx);
-        DocumentView::file(config, path, loaded, window, cx)
+        DocumentView::file(config, host, path, loaded, window, cx)
     });
     // 前面のウインドウにする（前面でないウインドウには、フォーカスが移った知らせが届かない）
     cx.update(|window, _| window.activate_window());
@@ -764,7 +775,8 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
         crate::theme::apply(&config, window, cx);
         // 3 行目の 2 列目（h）にカーソルがあった
-        DocumentView::restored(config, document, TABLE.to_string(), 14, window, cx)
+        let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+        DocumentView::restored(config, host, document, TABLE.to_string(), 14, window, cx)
     });
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -1355,4 +1367,157 @@ fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext)
     cx.simulate_mouse_up(past_end, gpui_kit::MouseButton::Left, none);
     cx.run_until_parked();
     assert_eq!(placed_and_shown(&view, cx), (2, 2));
+}
+
+// MARK: ファイルの保存・開き直し・アクセス権（外界は記憶だけの MemoryHost）
+
+/// ステータスバーの知らせ（文と、エラーの色か）
+fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, bool) {
+    view.read_with(cx, |view, _| {
+        (
+            view.messages.text().unwrap_or_default().to_string(),
+            view.messages.shows_error(),
+        )
+    })
+}
+
+fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| view.update(cx, |view, cx| view.save(window, cx)));
+    cx.run_until_parked();
+}
+
+/// 開いたときの改行コード（CRLF）で書き戻す
+#[gpui_kit::test]
+fn saving_writes_back_with_the_original_line_ending(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"ab\r\ncd\r\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"b\r\ncd\r\n".to_vec()));
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    let (text, error) = message(&view, cx);
+    assert!(text.starts_with("Saved"), "{text}");
+    assert!(!error);
+}
+
+/// 保存する文字コードを変えると、その文字コードで書く
+#[gpui_kit::test]
+fn saving_after_changing_the_encoding_converts_the_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "あ\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(
+                zz_core::app::document::DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+                window,
+                cx,
+            );
+        });
+    });
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(vec![0x82, 0xA0, b'\n']));
+}
+
+/// 書けなければ、変更は保存していないまま残り、エラーとして知らせる
+#[gpui_kit::test]
+fn failed_save_keeps_the_changes_and_reports_an_error(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/locked.txt", "abc\n")
+            .with_unwritable("/w/locked.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/locked.txt", |_| {});
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/locked.txt"), Some(b"abc\n".to_vec()));
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    let (text, error) = message(&view, cx);
+    assert!(text.starts_with("Cannot save"), "{text}");
+    assert!(error);
+}
+
+/// 表せない文字があれば保存しない（`Shift_JIS` に絵文字）
+#[gpui_kit::test]
+fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "😀\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(
+                zz_core::app::document::DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+                window,
+                cx,
+            );
+        });
+    });
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some("😀\n".as_bytes().to_vec()));
+    assert!(message(&view, cx).1);
+}
+
+#[gpui_kit::test]
+fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
+    use super::FileAction;
+    let host = Arc::new(MemoryHost::default().with_file("/w/run.sh", "echo\n"));
+    let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_mode);
+    assert_eq!(mode(cx), Some(FileMode::from_bits(0o644)));
+    let act_on_file = |action, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(action, window, cx)));
+        cx.run_until_parked();
+    };
+    act_on_file(FileAction::ToggleExecutable, cx);
+    assert_eq!(mode(cx), Some(FileMode::from_bits(0o755)));
+    act_on_file(FileAction::SetMode(FileMode::from_bits(0o600)), cx);
+    assert_eq!(mode(cx), Some(FileMode::from_bits(0o600)));
+    assert_eq!(
+        crate::host::Host::file_mode(host.as_ref(), std::path::Path::new("/w/run.sh")).ok(),
+        Some(FileMode::from_bits(0o600))
+    );
+}
+
+/// 文字コードを指定して開き直す（保存していない変更がなければ確かめない）
+#[gpui_kit::test]
+fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
+    use super::FileAction;
+    // 「あい」の Shift_JIS
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2]));
+    let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_action(FileAction::Reopen(TextEncoding::ShiftJis), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(text(&view, cx), "あい");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.document.encoding()),
+        TextEncoding::ShiftJis
+    );
+    // UTF-16 としては読めない（奇数のバイト数）ので、知らせて元のまま
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_action(FileAction::Reopen(TextEncoding::Utf16Le), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "あい");
+}
+
+/// `:r ファイル` は、今のファイルのフォルダから読んで次の行に差し込む
+#[gpui_kit::test]
+fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "one\ntwo\n")
+            .with_file("/w/other.txt", "inserted\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":r other.txt<enter>");
+    assert_eq!(text(&view, cx), "one\ninserted\ntwo\n");
+    keys(cx, ":r missing.txt<enter>");
+    assert_eq!(text(&view, cx), "one\ninserted\ntwo\n");
+    assert!(message(&view, cx).1);
 }

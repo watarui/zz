@@ -127,8 +127,8 @@ impl Workspace {
     /// 差分ビューアを新しいタブで開く
     fn open_diff(&mut self, diff: Diff, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_id();
-        let config = self.config.clone();
-        let view = cx.new(|cx| DiffView::new(diff, config, window, cx));
+        let (config, host) = (self.config.clone(), self.host.clone());
+        let view = cx.new(|cx| DiffView::new(diff, config, host, window, cx));
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(

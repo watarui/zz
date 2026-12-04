@@ -1,7 +1,8 @@
 //! Shell の外界（ファイル・設定ファイル・データフォルダ）への入口。
 //!
-//! ウインドウ（[`crate::workspace::Workspace`]）は、ファイルを読む・設定を読み書きする・セッションや
-//! 最近使ったファイルを残す、をすべてこの trait 越しに頼む。本物は [`Disk`]（ディスクに読み書きする）。
+//! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::document_view::DocumentView`]）は、
+//! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す、をすべてこの trait 越しに頼む。
+//! 本物は [`Disk`]（ディスクに読み書きする）。
 //! テストでは記憶だけの実装を渡すので、見えないウインドウでタブやパレットを動かしても、
 //! 利用者の設定フォルダやデータフォルダには触らない。
 //!
@@ -13,22 +14,47 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use zz_core::app::recent::Recent;
-use zz_core::encoding::DecodedDocument;
+use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
 
 use crate::config_file::Loaded;
-use crate::file::LoadError;
+use crate::file::{LoadError, SaveError};
 use crate::session::Session;
 
-/// ウインドウが外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
+/// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
     /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError>;
+
+    /// 文字コードを指定して読み直す（判別を間違えたとき）
+    fn load_file_as(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> Result<DecodedDocument, LoadError>;
+
+    /// 文字コード・改行コードを変えて保存する（シンボリックリンクはリンク先に書き、アクセス権は変えない）
+    fn save_file(
+        &self,
+        path: &Path,
+        text: &str,
+        encoding: TextEncoding,
+        line_ending: LineEnding,
+    ) -> Result<(), SaveError>;
+
+    /// ファイルのアクセス権
+    fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
+
+    /// アクセス権を変える
+    fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()>;
 
     /// ファイルの先頭を `limit` バイトまで読む（ファイルの検索のプレビュー）。読めなければ `None`
     fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>>;
 
     /// フォルダの中のファイル（フォルダは除く。並びは決まっていない）を `limit` 個まで。読めなければ空
     fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf>;
+
+    /// フォルダがあるか（外部コマンドを動かす作業フォルダにできるか）
+    fn is_dir(&self, path: &Path) -> bool;
 
     /// 設定ファイルを読む（ないときはデフォルト値）
     fn load_config(&self) -> Loaded;
@@ -60,6 +86,32 @@ impl Host for Disk {
         crate::file::load(path)
     }
 
+    fn load_file_as(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> Result<DecodedDocument, LoadError> {
+        crate::file::load_as(path, encoding)
+    }
+
+    fn save_file(
+        &self,
+        path: &Path,
+        text: &str,
+        encoding: TextEncoding,
+        line_ending: LineEnding,
+    ) -> Result<(), SaveError> {
+        crate::file::save(path, text, encoding, line_ending)
+    }
+
+    fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
+        crate::file::mode(path)
+    }
+
+    fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
+        crate::file::set_mode(path, mode)
+    }
+
     fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
         let file = std::fs::File::open(path).ok()?;
         let mut bytes = Vec::new();
@@ -77,6 +129,10 @@ impl Host for Disk {
             .map(|entry| entry.path())
             .take(limit)
             .collect()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
     }
 
     fn load_config(&self) -> Loaded {
@@ -112,7 +168,7 @@ impl Host for Disk {
 /// 使うのは画面を出さないテスト（今は macOS でだけ動かしている）なので、同じ条件で作る
 #[cfg(all(test, target_os = "macos"))]
 pub mod memory {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::time::SystemTime;
@@ -120,11 +176,11 @@ pub mod memory {
     use zz_core::app::recent::Recent;
     use zz_core::app::tabs::DocumentId;
     use zz_core::config::AppConfig;
-    use zz_core::encoding::{DecodedDocument, LineEnding, TextEncoding};
+    use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
 
     use super::Host;
     use crate::config_file::Loaded;
-    use crate::file::LoadError;
+    use crate::file::{LoadError, SaveError};
     use crate::session::Session;
 
     /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
@@ -136,8 +192,12 @@ pub mod memory {
 
     #[derive(Default)]
     pub struct MemoryHost {
-        /// 読めるファイル（パス → 中身）
-        files: Mutex<HashMap<PathBuf, String>>,
+        /// ファイル（パス → 中身のバイト列）。読み書きは本物と同じく、文字コードと改行コードを変換する
+        files: Mutex<HashMap<PathBuf, Vec<u8>>>,
+        /// アクセス権を変えたファイル（ほかは 0o644）
+        modes: Mutex<HashMap<PathBuf, FileMode>>,
+        /// 書けないファイル（保存すると失敗する）
+        unwritable: Mutex<HashSet<PathBuf>>,
         /// 書き出されたセッション（古い順）
         sessions: Mutex<Vec<SavedSession>>,
         /// 最後に書き出された最近使ったファイル
@@ -156,8 +216,32 @@ pub mod memory {
     impl MemoryHost {
         /// 読めるファイルを置く
         pub fn with_file(self, path: &str, text: &str) -> Self {
-            lock(&self.files).insert(PathBuf::from(path), text.to_string());
+            self.with_bytes(path, text.as_bytes())
+        }
+
+        /// 読めるファイルを、バイト列のまま置く（文字コードの判別を確かめるとき）
+        pub fn with_bytes(self, path: &str, bytes: &[u8]) -> Self {
+            lock(&self.files).insert(PathBuf::from(path), bytes.to_vec());
             self
+        }
+
+        /// 書けないファイルにする（保存すると失敗する）
+        pub fn with_unwritable(self, path: &str) -> Self {
+            lock(&self.unwritable).insert(PathBuf::from(path));
+            self
+        }
+
+        /// ファイルの今の中身（バイト列）
+        pub fn bytes(&self, path: &str) -> Option<Vec<u8>> {
+            lock(&self.files).get(Path::new(path)).cloned()
+        }
+
+        fn exists(&self, path: &Path) -> std::io::Result<()> {
+            if lock(&self.files).contains_key(path) {
+                Ok(())
+            } else {
+                Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+            }
         }
 
         pub fn sessions(&self) -> Vec<SavedSession> {
@@ -175,21 +259,59 @@ pub mod memory {
 
     impl Host for MemoryHost {
         fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
-            let text = lock(&self.files)
-                .get(path)
-                .cloned()
-                .ok_or_else(|| LoadError::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
-            let document = DecodedDocument {
-                text,
-                encoding: TextEncoding::Utf8,
-                line_ending: LineEnding::Lf,
-            };
+            self.exists(path).map_err(LoadError::Io)?;
+            let bytes = lock(&self.files).get(path).cloned().unwrap_or_default();
+            let document =
+                zz_core::encoding::decode(&bytes).map_err(|_| LoadError::UnknownEncoding)?;
             Ok((path.to_path_buf(), document))
+        }
+
+        fn load_file_as(
+            &self,
+            path: &Path,
+            encoding: TextEncoding,
+        ) -> Result<DecodedDocument, LoadError> {
+            self.exists(path).map_err(LoadError::Io)?;
+            let bytes = lock(&self.files).get(path).cloned().unwrap_or_default();
+            zz_core::encoding::decode_as(&bytes, encoding)
+                .map_err(|_| LoadError::NotEncoding(encoding))
+        }
+
+        fn save_file(
+            &self,
+            path: &Path,
+            text: &str,
+            encoding: TextEncoding,
+            line_ending: LineEnding,
+        ) -> Result<(), SaveError> {
+            if lock(&self.unwritable).contains(path) {
+                return Err(SaveError::Io(std::io::Error::from(
+                    std::io::ErrorKind::PermissionDenied,
+                )));
+            }
+            let bytes = zz_core::encoding::encode(text, encoding, line_ending)
+                .map_err(SaveError::Encode)?;
+            lock(&self.files).insert(path.to_path_buf(), bytes);
+            Ok(())
+        }
+
+        fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
+            self.exists(path)?;
+            Ok(lock(&self.modes)
+                .get(path)
+                .copied()
+                .unwrap_or(FileMode::from_bits(0o644)))
+        }
+
+        fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
+            self.exists(path)?;
+            lock(&self.modes).insert(path.to_path_buf(), mode);
+            Ok(())
         }
 
         fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
             let files = lock(&self.files);
-            let bytes = files.get(path)?.as_bytes();
+            let bytes = files.get(path)?.as_slice();
             let end = usize::try_from(limit).map_or(bytes.len(), |limit| limit.min(bytes.len()));
             Some(bytes[..end].to_vec())
         }
@@ -201,6 +323,13 @@ pub mod memory {
                 .take(limit)
                 .cloned()
                 .collect()
+        }
+
+        /// 置いたファイルのどれかが入っているフォルダ（とその上のフォルダ）はある
+        fn is_dir(&self, path: &Path) -> bool {
+            lock(&self.files)
+                .keys()
+                .any(|file| file.ancestors().skip(1).any(|folder| folder == path))
         }
 
         fn load_config(&self) -> Loaded {

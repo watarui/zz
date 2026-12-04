@@ -39,7 +39,7 @@ impl DocumentView {
         self.document
             .path()
             .and_then(std::path::Path::parent)
-            .filter(|folder| folder.is_dir())
+            .filter(|folder| self.host.is_dir(folder))
             .map(std::path::Path::to_path_buf)
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("/"))
@@ -86,7 +86,7 @@ impl DocumentView {
         match source {
             InsertSource::File(name) => {
                 let path = crate::paths::resolve(&name, Some(&directory));
-                match crate::file::load(&path) {
+                match self.host.load_file(&path) {
                     Ok((_, document)) => {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);
                     }

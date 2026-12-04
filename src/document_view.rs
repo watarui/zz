@@ -70,6 +70,7 @@ pub use toggles::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWra
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::{
@@ -88,6 +89,7 @@ use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::Language;
 use zz_core::vim::{Event, Toggle, Vim, VimOption};
 
+use crate::host::Host;
 use crate::rope_text::RopeText;
 use ai_bar::AiBar;
 use command_line::ExUi;
@@ -116,6 +118,8 @@ pub enum ViewEvent {
 /// タブ 1 つ分の画面。機能ごとの状態は、その機能のモジュールの型にまとめて持つ
 pub struct DocumentView {
     config: AppConfig,
+    /// ファイルの読み書きとアクセス権（テストでは記憶だけのもの）
+    host: Arc<dyn Host>,
     /// 付帯情報（ファイル・文字コード・言語・表示の切り替え）
     document: Document,
     /// エディタコンポーネント（テキスト本体と選択を持つ）
@@ -171,16 +175,18 @@ impl DocumentView {
     /// 空のスクラッチパッド
     pub fn scratch(
         config: AppConfig,
+        host: Arc<dyn Host>,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(config, Document::scratch(), text, window, cx)
+        Self::new(config, host, Document::scratch(), text, window, cx)
     }
 
     /// 読み込んだファイル
     pub fn file(
         config: AppConfig,
+        host: Arc<dyn Host>,
         path: PathBuf,
         loaded: DecodedDocument,
         window: &mut Window,
@@ -188,19 +194,20 @@ impl DocumentView {
     ) -> Self {
         let language = crate::languages::detect(&path, &loaded.text);
         let document = Document::from_file(path, &loaded, language);
-        Self::new(config, document, loaded.text, window, cx)
+        Self::new(config, host, document, loaded.text, window, cx)
     }
 
     /// 保存しておいた付帯情報とテキストから戻す
     pub fn restored(
         config: AppConfig,
+        host: Arc<dyn Host>,
         document: Document,
         text: String,
         cursor: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(config, document, text, window, cx);
+        let mut this = Self::new(config, host, document, text, window, cx);
         let cursor = offsets::floor_boundary(this.state.read(cx).text(), cursor);
         this.restore_cursor(cursor, cx);
         this.send(Event::SelectionChanged, window, cx);
@@ -211,6 +218,7 @@ impl DocumentView {
 
     fn new(
         config: AppConfig,
+        host: Arc<dyn Host>,
         document: Document,
         text: String,
         window: &mut Window,
@@ -246,6 +254,7 @@ impl DocumentView {
             ai,
             grid: None,
             config,
+            host,
             document,
             state,
             _subscriptions: subscriptions,

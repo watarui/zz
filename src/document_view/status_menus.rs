@@ -19,7 +19,6 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
 use super::messages::Severity;
-use crate::file;
 use crate::i18n::{t, tf};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
@@ -38,7 +37,10 @@ const MENU_HEIGHT: f32 = 360.;
 impl DocumentView {
     /// 開いているファイルのアクセス権を読み直す（開いたとき・保存したとき）
     pub(super) fn refresh_file_mode(&mut self) {
-        self.file_mode = self.document.path().and_then(|path| file::mode(path).ok());
+        self.file_mode = self
+            .document
+            .path()
+            .and_then(|path| self.host.file_mode(path).ok());
     }
 
     pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,7 +62,7 @@ impl DocumentView {
     }
 
     fn set_file_mode(&mut self, path: &std::path::Path, mode: FileMode) {
-        match file::set_mode(path, mode) {
+        match self.host.set_file_mode(path, mode) {
             Ok(()) => {
                 self.refresh_file_mode();
                 self.notify_message(
@@ -109,7 +111,7 @@ impl DocumentView {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             return;
         };
-        match file::load_as(&path, encoding) {
+        match self.host.load_file_as(&path, encoding) {
             Ok(document) => {
                 let language = crate::languages::detect(&path, &document.text);
                 self.send_document(

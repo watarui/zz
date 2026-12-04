@@ -6,6 +6,8 @@
 //! 上下なら画面 1 つ、左右なら 2 つを並べてスクロールをそろえる。
 //! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
 
+use std::sync::Arc;
+
 use crate::i18n::t;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -21,6 +23,7 @@ use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope};
 use zz_core::config::AppConfig;
 
 use crate::document_view::{DocumentView, ViewEvent};
+use crate::host::Host;
 
 gpui_kit::actions!(
     zz,
@@ -62,6 +65,8 @@ impl Panes {
 pub struct DiffView {
     diff: Diff,
     config: AppConfig,
+    /// 一覧の画面に渡す外界（一覧は保存しないが、画面の作りは文書と同じ）
+    host: Arc<dyn Host>,
     panes: Panes,
     /// 画面からの知らせと、左右のスクロールの連動（画面を入れ替えるたびに付け直す）
     subscriptions: Vec<Subscription>,
@@ -74,11 +79,18 @@ pub struct DiffView {
 impl EventEmitter<DiffEvent> for DiffView {}
 
 impl DiffView {
-    pub fn new(diff: Diff, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (panes, subscriptions) = build(&diff, &config, window, cx);
+    pub fn new(
+        diff: Diff,
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (panes, subscriptions) = build(&diff, &config, &host, window, cx);
         Self {
             diff,
             config,
+            host,
             panes,
             subscriptions,
             awaited: [None; 2],
@@ -111,7 +123,7 @@ impl DiffView {
 
     /// 差分を作り直したあと、画面を入れ替える
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (panes, subscriptions) = build(&self.diff, &self.config, window, cx);
+        let (panes, subscriptions) = build(&self.diff, &self.config, &self.host, window, cx);
         self.panes = panes;
         self.subscriptions = subscriptions;
         self.awaited = [None; 2];
@@ -267,12 +279,13 @@ impl DiffView {
 fn build(
     diff: &Diff,
     config: &AppConfig,
+    host: &Arc<dyn Host>,
     window: &mut Window,
     cx: &mut Context<DiffView>,
 ) -> (Panes, Vec<Subscription>) {
     let mut listing_view = |listing: &zz_core::app::diff::Listing, cx: &mut Context<DiffView>| {
-        let config = config.clone();
-        cx.new(|cx| DocumentView::listing(config, listing, window, cx))
+        let (config, host) = (config.clone(), host.clone());
+        cx.new(|cx| DocumentView::listing(config, host, listing, window, cx))
     };
     let close = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
         cx.subscribe(view, |_, _, event: &ViewEvent, cx| {

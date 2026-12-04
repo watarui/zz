@@ -7,7 +7,6 @@ use zz_core::app::document::DocumentEvent;
 
 use super::DocumentView;
 use super::messages::Severity;
-use crate::file;
 use crate::i18n::tf;
 
 impl DocumentView {
@@ -46,7 +45,7 @@ impl DocumentView {
         let encoding = self.document.encoding();
         let line_ending = self.document.line_ending();
         let text = self.state.read(cx).text().to_string();
-        match file::save(&path, &text, encoding, line_ending) {
+        match self.host.save_file(&path, &text, encoding, line_ending) {
             Ok(()) => {
                 self.notify_message(tf!("Saved {}", path.display()), Severity::Info);
                 let detected = crate::languages::detect_path(&path);

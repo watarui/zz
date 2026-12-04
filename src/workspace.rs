@@ -258,15 +258,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let config = self.config.clone();
+        let (config, host) = (self.config.clone(), self.host.clone());
         let view = cx.new(|cx| match open {
-            Open::Scratch => DocumentView::scratch(config, String::new(), window, cx),
-            Open::File(path, loaded) => DocumentView::file(config, path, loaded, window, cx),
+            Open::Scratch => DocumentView::scratch(config, host, String::new(), window, cx),
+            Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
             Open::Restored {
                 document,
                 text,
                 cursor,
-            } => DocumentView::restored(config, document, text, cursor, window, cx),
+            } => DocumentView::restored(config, host, document, text, cursor, window, cx),
         });
         view.update(cx, |view, _| view.use_ex_palette());
         let subscriptions = vec![

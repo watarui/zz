@@ -123,12 +123,14 @@ impl DocumentView {
     /// 差分の一覧を見せる画面（読み取り専用。保存も復元もしない）
     pub fn listing(
         config: AppConfig,
+        host: std::sync::Arc<dyn crate::host::Host>,
         listing: &Listing,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(
             config,
+            host,
             Document::scratch(),
             listing.text().to_string(),
             window,
