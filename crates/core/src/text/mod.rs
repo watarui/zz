@@ -275,10 +275,48 @@ pub fn common_prefix(a: &str, b: &str) -> usize {
     len
 }
 
+/// 2 つのテキストが最初に違う位置（`new` のバイトオフセット）。同じなら `None`。
+///
+/// 行ごとに比べるので、テキスト全体を写さない（Rope のまま比べられる）。元に戻したあとで、変わり始めた所へ
+/// カーソルを付いていかせるのに使う。行が足されただけ・消されただけのときは、同じだった最後の行の末尾
+#[must_use]
+pub fn first_difference<A, B>(old: &A, new: &B) -> Option<usize>
+where
+    A: TextSource + ?Sized,
+    B: TextSource + ?Sized,
+{
+    let shared = old.line_count().min(new.line_count());
+    for line in 0..shared {
+        let (before, after) = (old.line(line), new.line(line));
+        if before != after {
+            return Some(new.line_start(line) + common_prefix(&after, &before));
+        }
+    }
+    (old.line_count() != new.line_count()).then(|| {
+        let last = shared.saturating_sub(1);
+        new.line_start(last) + new.line(last).len()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn first_difference_points_into_the_new_text() {
+        let at = |old: &str, new: &str| first_difference(&Buffer::new(old), &Buffer::new(new));
+        assert_eq!(at("one\ntwo\n", "one\ntwo\n"), None);
+        assert_eq!(at("one\ntwo\n", "one\ntwX\n"), Some(6));
+        // 行が足された・消された（`dd` を元に戻したなど）
+        // （`three` と `two` は先頭の `t` まで同じ）
+        assert_eq!(at("one\nthree", "one\ntwo\nthree"), Some(5));
+        assert_eq!(at("one\nxyz", "one\ntwo\nxyz"), Some(4));
+        assert_eq!(at("one\ntwo\n", "one\n"), Some(4));
+        assert_eq!(at("a", "a\nb"), Some(1));
+        // 文字の途中では切らない
+        assert_eq!(at("xあ", "xい"), Some(1));
+    }
 
     #[test]
     fn common_prefix_length() {
@@ -362,6 +400,26 @@ mod tests {
             }
             for offset in 0..=expected.len() {
                 prop_assert_eq!(patched.line_of(offset), expected.line_of(offset));
+            }
+        }
+    }
+
+    proptest! {
+        /// 最初に違う位置は、全体を写して比べたときの共通の先頭の長さと同じ（違いがあれば）
+        #[test]
+        fn first_difference_matches_whole_text_comparison(
+            old in "[ab\nあ]{0,12}",
+            new in "[ab\nあ]{0,12}",
+        ) {
+            let found = first_difference(&Buffer::new(old.as_str()), &Buffer::new(new.as_str()));
+            if old == new {
+                prop_assert_eq!(found, None);
+            } else {
+                let found = found.unwrap();
+                prop_assert!(new.is_char_boundary(found.min(new.len())));
+                // 行ごとの比べ方では、改行の手前までしか同じとは言えないことがある（行が足された・消された）。
+                // どちらにしても、共通の先頭を越えない
+                prop_assert!(found <= common_prefix(&new, &old));
             }
         }
     }

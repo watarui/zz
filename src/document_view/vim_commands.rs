@@ -98,8 +98,8 @@ impl DocumentView {
                 self.select_block(ranges, cx);
             }
             Command::Replace { range, text } => self.replace(range, &text, window, cx),
-            Command::Undo => self.dispatch_to_editor(&Undo, window, cx),
-            Command::Redo => self.dispatch_to_editor(&Redo, window, cx),
+            Command::Undo => self.undo_or_redo(&Undo, window, cx),
+            Command::Redo => self.undo_or_redo(&Redo, window, cx),
             Command::OpenCommandLine(prompt) => {
                 self.fill_command_line(window, cx);
                 if prompt == zz_core::vim::Prompt::Ex && self.ex_ui != ExUi::Bar {

@@ -162,11 +162,11 @@ impl DocumentView {
                 true
             }
             KeyRoute::Undo => {
-                self.dispatch_to_editor(&Undo, window, cx);
+                self.undo_or_redo(&Undo, window, cx);
                 true
             }
             KeyRoute::Redo => {
-                self.dispatch_to_editor(&Redo, window, cx);
+                self.undo_or_redo(&Redo, window, cx);
                 true
             }
             KeyRoute::Vim(input) => {

@@ -3,6 +3,9 @@
 //! テキスト本体はエディタコンポーネントが持つ。ここは作り方・描き方と、選択・置き換え・スクロール・アクションの
 //! 送り方をまとめる（Vim や付帯情報の依頼を当てる側は、ここの関数を通してエディタコンポーネントを動かす）。
 
+use zz_core::text::first_difference;
+
+use crate::rope_text::RopeText;
 use std::ops::Range;
 
 use gpui_kit::component::{
@@ -151,6 +154,27 @@ impl DocumentView {
     }
 
     /// エディタコンポーネントにアクションを送る（フォーカスがなくても届く）
+    /// 元に戻す / やり直すをエディタコンポーネントに送り、カーソルを変わり始めた所へ置く（Vim と同じ）。
+    ///
+    /// エディタコンポーネントは元に戻してもカーソルを動かさないので、送る前のテキスト（Rope の写しは安い）と
+    /// 送ったあとのテキストを行ごとに比べて、最初に違う所を求める。置いたことは Vim に知らせ、
+    /// Normal モードで置ける位置（改行の上でない所）に直してもらう
+    pub(super) fn undo_or_redo(
+        &mut self,
+        action: &dyn Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.state.read(cx).text().clone();
+        // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
+        self.dispatch_to_editor(action, window, cx);
+        let changed = first_difference(&RopeText(&before), &RopeText(self.state.read(cx).text()));
+        if let Some(offset) = changed {
+            self.place_cursor(offset, cx);
+            self.send(zz_core::vim::Event::SelectionChanged, window, cx);
+        }
+    }
+
     pub(super) fn dispatch_to_editor(
         &self,
         action: &dyn Action,

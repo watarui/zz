@@ -1544,3 +1544,38 @@ fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "one\ninserted\ntwo\n");
     assert!(message(&view, cx).1);
 }
+
+// MARK: 元に戻す / やり直す
+
+/// 本文のカーソル（バイトオフセット）
+fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| view.state.read(cx).cursor())
+}
+
+/// Vim の `u` で元に戻すと、カーソルは変わり始めた所へ動く（エディタコンポーネントは動かさない）
+#[gpui_kit::test]
+fn undo_moves_the_cursor_to_the_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one\nxyz\nthree\n", |_| {});
+    keys(cx, "jdd");
+    assert_eq!(text(&view, cx), "one\nthree\n");
+    keys(cx, "gg");
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\nxyz\nthree\n");
+    assert_eq!(text_cursor(&view, cx), 4, "消した行の頭");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// `x` を元に戻す・やり直すと、どちらもその文字の位置へ動く
+#[gpui_kit::test]
+fn undo_and_redo_follow_a_character_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jlx");
+    assert_eq!(text(&view, cx), "abc\ndf\n");
+    keys(cx, "gg");
+    keys(cx, "u");
+    assert_eq!(text_cursor(&view, cx), 5);
+    keys(cx, "gg<c-r>");
+    assert_eq!(text(&view, cx), "abc\ndf\n");
+    assert_eq!(text_cursor(&view, cx), 5);
+}
