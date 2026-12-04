@@ -94,6 +94,7 @@ mod tests {
     /// 取り消されて Future が途中で捨てられても、写しを置いたフォルダは消える
     #[test]
     fn cancelled_run_removes_the_copy() {
+        const MARKER: &str = "cancelled-run-marker.csv";
         let directory = ScratchDir::create().unwrap();
         let path = directory.path().to_path_buf();
         std::fs::write(path.join("data.csv"), "secret").unwrap();
@@ -101,7 +102,6 @@ mod tests {
         drop(directory);
         assert!(!path.exists());
         // 実行中に捨てる: 待ち続けるコマンドを動かし、少し待ってから Future ごと捨てる
-        const MARKER: &str = "cancelled-run-marker.csv";
         smol::block_on(smol::future::or(
             async {
                 let _ = run_with_file(
@@ -126,18 +126,17 @@ mod tests {
     /// このプロセスが作って残っている写しのフォルダ
     fn leftovers() -> Vec<PathBuf> {
         let prefix = format!("{}-", std::process::id());
-        std::fs::read_dir(std::env::temp_dir().join("zz-ai-files"))
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.path())
-                    .filter(|path| {
-                        path.file_name()
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| name.starts_with(&prefix))
-                    })
-                    .collect()
+        let Ok(entries) = std::fs::read_dir(std::env::temp_dir().join("zz-ai-files")) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix))
             })
-            .unwrap_or_default()
+            .collect()
     }
 }

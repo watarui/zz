@@ -24,18 +24,27 @@ pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String,
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| tf!("Cannot start {}: {}", command, error))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(input.as_bytes())
-            .await
-            .map_err(|error| tf!("Cannot pass the input: {}", error))?;
+    // 入力を書くのと、結果を読むのを同時に進める。書き終えてから読むと、パイプのバッファ（64 KB ほど）が
+    // 埋まったところで、コマンドは出力を書けず、こちらは入力を書けずに、互いに待ち合って止まる
+    let stdin = child.stdin.take();
+    let write = async move {
+        let Some(mut stdin) = stdin else {
+            return Ok(());
+        };
+        let written = stdin.write_all(input.as_bytes()).await;
         // 閉じて入力の終わりを知らせる
         drop(stdin);
+        written
+    };
+    let (written, output) = smol::future::zip(write, child.output()).await;
+    let output = output.map_err(|error| tf!("Cannot read the result: {}", error))?;
+    match written {
+        // 入力を読み切らずに終わるコマンド（`head` など）では、残りを書けない。結果で判断する
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+            return Err(tf!("Cannot pass the input: {}", error));
+        }
+        _ => {}
     }
-    let output = child
-        .output()
-        .await
-        .map_err(|error| tf!("Cannot read the result: {}", error))?;
     if output.status.success() {
         // 改行は LF にそろえて持つ
         return Ok(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"));
@@ -52,7 +61,7 @@ pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String,
         .or_else(|| last_line(&output.stdout))
         .map_or_else(
             || output.status.to_string(),
-            |line| format!("{line}（{}）", output.status),
+            |line| tf!("{} ({})", line, output.status),
         );
     Err(detail)
 }
@@ -74,7 +83,7 @@ mod tests {
             "",
             Path::new("/"),
         ));
-        assert_eq!(output, Err("two（exit status: 3）".to_string()));
+        assert_eq!(output, Err("two (exit status: 3)".to_string()));
     }
 
     #[test]
@@ -82,7 +91,7 @@ mod tests {
         let output = smol::block_on(run("echo 'Prompt is too long'; exit 1", "", Path::new("/")));
         assert_eq!(
             output,
-            Err("Prompt is too long（exit status: 1）".to_string())
+            Err("Prompt is too long (exit status: 1)".to_string())
         );
     }
 
@@ -90,5 +99,38 @@ mod tests {
     fn runs_in_given_directory() {
         let output = smol::block_on(run("pwd", "", Path::new("/")));
         assert_eq!(output, Ok("/\n".to_string()));
+    }
+
+    /// `run` に時間切れを付ける（止まったままのときに、テストが待ち続けないように）
+    fn run_with_timeout(command: &str, input: &str) -> Result<String, String> {
+        smol::block_on(smol::future::or(
+            run(command, input, Path::new("/")),
+            async {
+                smol::Timer::after(std::time::Duration::from_secs(20)).await;
+                Err("timed out".to_string())
+            },
+        ))
+    }
+
+    /// パイプのバッファ（64 KB ほど）より大きな入力でも、書き込みと読み取りを同時に進めるので止まらない
+    #[test]
+    fn large_input_does_not_deadlock() {
+        let input = "0123456789abcdef\n".repeat(64 * 1024);
+        let output = run_with_timeout("cat", &input);
+        assert!(
+            output.as_ref() == Ok(&input),
+            "{:?}",
+            output.map(|text| text.len())
+        );
+    }
+
+    /// 入力を読み切らずに終わるコマンドでも、成功なら結果を返す
+    #[test]
+    fn command_that_stops_reading_early_still_succeeds() {
+        let input = "line\n".repeat(200_000);
+        assert_eq!(
+            run_with_timeout("head -n 1", &input),
+            Ok("line\n".to_string())
+        );
     }
 }
