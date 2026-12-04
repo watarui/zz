@@ -96,7 +96,7 @@ impl Workspace {
         if self.palette.is_some() {
             self.close_palette(window, cx);
         }
-        let entries = palette::entries(&self.other_documents(cx), self.recent.paths());
+        let entries = palette::entries(&self.other_documents(cx));
         self.open_palette(
             |_| false,
             |_, _, _| PaletteKind::Ex(Ex { view, entries }),

@@ -521,7 +521,8 @@ impl Workspace {
             .child(self.render_tab_tools(cx))
     }
 
-    /// 右端のボタン: タブの並びを左右に送る・新しいタブ・ファイルの検索・コマンドパレット。
+    /// 右端のボタン: タブの並びを左右に送る・新しいタブ。
+    /// ファイルの検索とコマンドパレットはキー（とパレット・メニュー）から開く。
     /// 右端に少し空きを残し、そこを掴んでウインドウを動かせるようにする
     fn render_tab_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let offset = self.tab_scroll.offset().x;
@@ -575,17 +576,6 @@ impl Workspace {
                         this.open(Open::Scratch, window, cx);
                     })),
             )
-            .child(
-                Button::new("file-finder")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::FileSearch)
-                    .tooltip(format!("タブとファイルを検索（{FINDER_KEYS}）"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_file_finder(window, cx);
-                    })),
-            )
-            .children(self.render_command_entry(cx))
     }
 
     /// タブの並びを横に送る（正なら左へ戻る）
@@ -1046,31 +1036,6 @@ const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
 };
 
 impl Workspace {
-    /// タイトルバー右端の、コマンドパレットの入口。
-    ///
-    /// キーを知らない人でも見つけられるように常に置く。既定は小さなアイコンで、
-    /// 設定の `window.command_bar` で入力欄の形（押すとパレットが開く）にできる
-    fn render_command_entry(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.config.window.command_bar {
-            return None;
-        }
-        Some(
-            div()
-                .flex_none()
-                .child(
-                    Button::new("command-palette")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Search)
-                        .tooltip(format!("コマンドパレット（{PALETTE_KEYS}）"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_palette(window, cx);
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// 設定の `window.command_bar` が ON のときの、タブバーの下の入力欄の形の入口。
     ///
     /// パレットの検索欄が開く位置に重ねて置くので、押すとその場で打ち始められる
@@ -1123,13 +1088,6 @@ const PALETTE_WIDTH: Pixels = px(720.);
 
 /// 左右の矢印で、タブの並びを送る幅
 const TAB_SCROLL_STEP: f32 = 240.;
-
-/// ファイルの検索を開くキーの表記
-const FINDER_KEYS: &str = if cfg!(target_os = "macos") {
-    "⌘P"
-} else {
-    "Ctrl+P"
-};
 
 /// タイトルバーの高さ（タブの高さ 32px と下の線 1px）
 const TITLE_BAR_HEIGHT: Pixels = px(33.);
@@ -1295,10 +1253,7 @@ impl Workspace {
         window.focus(&focus, cx);
         self.palette = Some(Palette {
             state,
-            kind: PaletteKind::Commands(palette::entries(
-                &self.other_documents(cx),
-                self.recent.paths(),
-            )),
+            kind: PaletteKind::Commands(palette::entries(&self.other_documents(cx))),
         });
         cx.notify();
     }
@@ -1398,7 +1353,6 @@ impl Workspace {
                 }
             }
             palette::Run::Compare(with) => self.compare(with, window, cx),
-            palette::Run::Open(path) => self.open_path(&path, window, cx),
             palette::Run::File(action) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.file_action(action, window, cx));
