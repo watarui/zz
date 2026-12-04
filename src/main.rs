@@ -36,7 +36,9 @@ mod workspace;
 use std::path::Path;
 
 use gpui_kit::component::TitleBar;
-use gpui_kit::{App, AppContext as _, KeyBinding, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{
+    App, AppContext as _, KeyBinding, WindowBounds, WindowDecorations, WindowOptions, px, size,
+};
 
 use document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FILTER_CONTEXT, FIND_BAR_CONTEXT,
@@ -61,6 +63,20 @@ macro_rules! primary {
             concat!("ctrl-", $key)
         }
     };
+}
+
+/// 主な修飾キーを付けた割り当て。Linux では Ctrl に加えて Super（Cmd キー）でも受ける
+/// （Cmd を Ctrl 系に変換する設定でも、変換しないキーは Super のまま届くため）
+macro_rules! primary_bindings {
+    ($key:literal, $action:expr, $context:expr) => {{
+        // あとに足したほうが表示（パレットのキーの欄）に使われるので、Super を先に足す
+        let mut bindings = Vec::new();
+        if cfg!(target_os = "linux") {
+            bindings.push(KeyBinding::new(concat!("super-", $key), $action, $context));
+        }
+        bindings.push(KeyBinding::new(primary!($key), $action, $context));
+        bindings
+    }};
 }
 
 /// 表示の切り替えに使う修飾キーを付けたキー（macOS は Ctrl-Cmd、Linux は Ctrl-Alt）
@@ -100,52 +116,60 @@ fn bind_list_keys(cx: &mut App) {
 }
 
 fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new(primary!("q"), Quit, None),
-        KeyBinding::new(primary!(","), OpenSettings, None),
-        KeyBinding::new(primary!("t"), NewTab, None),
-        KeyBinding::new(primary!("w"), CloseTab, None),
-        KeyBinding::new(primary!("s"), Save, None),
-        KeyBinding::new(primary!("shift-s"), SaveAs, None),
-        KeyBinding::new(primary!("o"), OpenFile, None),
-        KeyBinding::new(primary!("shift-p"), TogglePalette, None),
-        KeyBinding::new(primary!("p"), ToggleFileFinder, None),
-        KeyBinding::new(primary!("shift-]"), NextTab, None),
-        KeyBinding::new(primary!("shift-["), PreviousTab, None),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
-        // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
-        KeyBinding::new(primary!("alt-p"), TogglePin, None),
-        KeyBinding::new(primary!("alt-r"), RevealInFileManager, None),
-        KeyBinding::new(toggle!("v"), ToggleVim, None),
-        KeyBinding::new(toggle!("w"), ToggleWrap, None),
-        KeyBinding::new(toggle!("l"), ToggleLineNumbers, None),
-        KeyBinding::new(toggle!("i"), ToggleInvisibles, None),
-        KeyBinding::new(toggle!("t"), ToggleTable, None),
-        KeyBinding::new(primary!("1"), SelectTab1, None),
-        KeyBinding::new(primary!("2"), SelectTab2, None),
-        KeyBinding::new(primary!("3"), SelectTab3, None),
-        KeyBinding::new(primary!("4"), SelectTab4, None),
-        KeyBinding::new(primary!("5"), SelectTab5, None),
-        KeyBinding::new(primary!("6"), SelectTab6, None),
-        KeyBinding::new(primary!("7"), SelectTab7, None),
-        KeyBinding::new(primary!("8"), SelectTab8, None),
-        KeyBinding::new(primary!("9"), SelectLastTab, None),
-    ]);
+    cx.bind_keys(
+        [
+            primary_bindings!("q", Quit, None),
+            primary_bindings!(",", OpenSettings, None),
+            primary_bindings!("t", NewTab, None),
+            primary_bindings!("w", CloseTab, None),
+            primary_bindings!("s", Save, None),
+            primary_bindings!("shift-s", SaveAs, None),
+            primary_bindings!("o", OpenFile, None),
+            primary_bindings!("shift-p", TogglePalette, None),
+            primary_bindings!("p", ToggleFileFinder, None),
+            primary_bindings!("shift-]", NextTab, None),
+            primary_bindings!("shift-[", PreviousTab, None),
+            vec![KeyBinding::new("ctrl-tab", NextTab, None)],
+            vec![KeyBinding::new("ctrl-shift-tab", PreviousTab, None)],
+            // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
+            // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
+            primary_bindings!("alt-p", TogglePin, None),
+            primary_bindings!("alt-r", RevealInFileManager, None),
+            vec![KeyBinding::new(toggle!("v"), ToggleVim, None)],
+            vec![KeyBinding::new(toggle!("w"), ToggleWrap, None)],
+            vec![KeyBinding::new(toggle!("l"), ToggleLineNumbers, None)],
+            vec![KeyBinding::new(toggle!("i"), ToggleInvisibles, None)],
+            vec![KeyBinding::new(toggle!("t"), ToggleTable, None)],
+            primary_bindings!("1", SelectTab1, None),
+            primary_bindings!("2", SelectTab2, None),
+            primary_bindings!("3", SelectTab3, None),
+            primary_bindings!("4", SelectTab4, None),
+            primary_bindings!("5", SelectTab5, None),
+            primary_bindings!("6", SelectTab6, None),
+            primary_bindings!("7", SelectTab7, None),
+            primary_bindings!("8", SelectTab8, None),
+            primary_bindings!("9", SelectLastTab, None),
+        ]
+        .into_iter()
+        .flatten(),
+    );
     // エディタ部品にも検索（文脈 `Input`）があるので、同じ文脈にも割り当てて、こちらを優先させる
     for context in [None, Some("Input")] {
-        cx.bind_keys([
-            KeyBinding::new(primary!("f"), ShowFind, context),
-            KeyBinding::new(REPLACE, ShowReplace, context),
-            KeyBinding::new(primary!("g"), FindNext, context),
-            KeyBinding::new(primary!("shift-g"), FindPrevious, context),
-            KeyBinding::new(primary!("e"), UseSelectionForFind, context),
-            KeyBinding::new(primary!("k"), ShowAi, context),
-            KeyBinding::new(primary!("d"), SelectNextOccurrence, context),
-            // 表表示の絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
-            KeyBinding::new(primary!("shift-f"), ShowFilter, context),
-        ]);
+        cx.bind_keys(
+            [
+                primary_bindings!("f", ShowFind, context),
+                vec![KeyBinding::new(REPLACE, ShowReplace, context)],
+                primary_bindings!("g", FindNext, context),
+                primary_bindings!("shift-g", FindPrevious, context),
+                primary_bindings!("e", UseSelectionForFind, context),
+                primary_bindings!("k", ShowAi, context),
+                primary_bindings!("d", SelectNextOccurrence, context),
+                // 表表示の絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
+                primary_bindings!("shift-f", ShowFilter, context),
+            ]
+            .into_iter()
+            .flatten(),
+        );
     }
     bind_list_keys(cx);
     // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け。
@@ -246,6 +270,9 @@ fn main() {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
             app_id: Some("zz".to_string()),
+            // Linux でもタイトルバーは自分で描き（タブを並べる）、デスクトップのタイトルバーを重ねない。
+            // 閉じる・最小化・最大化のボタンは部品のタイトルバーが描く。デスクトップが応じなければ今までどおり
+            window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Client),
             ..TitleBar::window_options()
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {

@@ -20,7 +20,7 @@ use gpui_kit::component::{
     kbd::Kbd,
     native_menu::NativeMenu,
     tab::{Tab, TabBar},
-    v_flex,
+    v_flex, window_border,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -720,7 +720,7 @@ impl Render for Workspace {
         let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);
         let theme = cx.theme();
-        v_flex()
+        let content = v_flex()
             .size_full()
             .relative()
             .bg(theme.background)
@@ -808,7 +808,10 @@ impl Render for Workspace {
             .child(title_bar)
             .children(command_bar)
             .child(div().flex_1().min_h_0().children(active))
-            .children(palette)
+            .children(palette);
+        // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）ので、影とリサイズの縁を付ける。
+        // 枠をデスクトップが描くとき（macOS など）は、包むだけで何もしない
+        window_border().child(content)
     }
 }
 
