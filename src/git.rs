@@ -137,7 +137,8 @@ mod tests {
         assert_eq!(info.head, Head::Branch("main".into()));
         assert_eq!(info.file, FileStatus::Unmodified);
         assert_eq!(
-            info.last_commit.map(|commit| (commit.author, commit.subject)),
+            info.last_commit
+                .map(|commit| (commit.author, commit.subject)),
             Some(("Alice".into(), "最初のコミット".into()))
         );
         assert_eq!(

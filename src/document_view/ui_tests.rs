@@ -1168,3 +1168,31 @@ fn 表表示では折り返しのボタンを出さない(cx: &mut TestAppContex
         assert!(window.try_find("wrap").is_none());
     });
 }
+
+// MARK: マウスで本文を押す
+
+#[gpui_kit::test]
+fn normalモードで行末より右を押している間も行の最後の文字にカーソルを描く(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let past_end = gpui_kit::point(
+        bounds.right() - gpui_kit::px(4.),
+        bounds.top() + gpui_kit::px(4.),
+    );
+    let none = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(past_end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    // 部品は行末（改行の上）に置くが、描くのは Vim が戻す先の `c`
+    let placed_and_shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            (view.state.read(cx).cursor(), view.shown_cursor(cx))
+        })
+    };
+    assert_eq!(placed_and_shown(&view, cx), (3, 2));
+
+    cx.simulate_mouse_up(past_end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(placed_and_shown(&view, cx), (2, 2));
+}

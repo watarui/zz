@@ -1043,9 +1043,8 @@ impl DocumentView {
             ModeKind::Insert
         };
         let (offset, range) = {
-            let state = self.state.read(cx);
-            let offset = state.cursor();
-            let text = state.text();
+            let offset = self.shown_cursor(cx);
+            let text = self.state.read(cx).text();
             let row = text.offset_to_point(offset).row;
             let on_char = offset < text.line_end_offset(row);
             (offset, on_char.then(|| offset..next_char(text, offset)))
@@ -1079,6 +1078,29 @@ impl DocumentView {
         self.cursor_text.set(text, cx);
     }
 
+    /// ブロックカーソルを描く位置。
+    ///
+    /// Normal モードで行末より右を押すと、部品はカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
+    /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く
+    fn shown_cursor(&self, cx: &gpui_kit::App) -> usize {
+        let state = self.state.read(cx);
+        let offset = state.cursor();
+        let clicking = self.mouse_pressed
+            && self.vim_enabled()
+            && self.vim.mode() == ModeKind::Normal
+            && state.selected_range().is_empty();
+        if !clicking {
+            return offset;
+        }
+        let text = state.text();
+        let row = text.offset_to_point(offset).row;
+        if offset > text.line_start_offset(row) && offset >= text.line_end_offset(row) {
+            previous_char(text, offset)
+        } else {
+            offset
+        }
+    }
+
     /// Normal モードで、カーソルが行末（空行）にあるときのブロックカーソル。
     ///
     /// 部品の範囲の装飾は文字の上にしか描けないので、行末では部品が描いた位置（`range_to_bounds`）に
@@ -1092,9 +1114,8 @@ impl DocumentView {
             return None;
         }
         let offset = {
-            let state = self.state.read(cx);
-            let offset = state.cursor();
-            let text = state.text();
+            let offset = self.shown_cursor(cx);
+            let text = self.state.read(cx).text();
             let row = text.offset_to_point(offset).row;
             (offset >= text.line_end_offset(row)).then_some(offset)?
         };
@@ -1348,6 +1369,17 @@ fn floor_boundary(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
         column -= 1;
     }
     start + column
+}
+
+/// `offset` の前の文字の先頭（先頭なら `offset` のまま）
+fn previous_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
+    (1..=4)
+        .filter_map(|back| offset.checked_sub(back))
+        .find(|&start| {
+            text.char_at(start)
+                .is_some_and(|ch| start + ch.len_utf8() == offset)
+        })
+        .unwrap_or(offset)
 }
 
 fn next_char(text: &gpui_kit::base::input::Rope, offset: usize) -> usize {
