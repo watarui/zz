@@ -46,6 +46,7 @@ use crate::pane::Pane;
 mod ex_palette;
 mod pickers;
 use crate::session::{self, SavedTab, Session};
+use crate::user_commands::RunCommand;
 
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
 const PERSIST_DELAY: Duration = Duration::from_millis(500);
@@ -223,6 +224,8 @@ impl Workspace {
         }
         this.remember_open_files(cx);
         crate::menus::set(cx, this.recent.paths());
+        let mut problems = problems.to_vec();
+        problems.extend(crate::user_commands::bind_keys(&this.config.commands, cx));
         if !problems.is_empty()
             && let Some(view) = this.active().cloned()
         {
@@ -740,6 +743,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.send(TabsEvent::SelectPrevious, window, cx);
             }))
+            .on_action(cx.listener(Self::run_command))
             .on_action(cx.listener(|this, _: &TogglePin, window, cx| {
                 let id = this.tabs.selected();
                 this.send(TabsEvent::TogglePin(id), window, cx);
@@ -905,6 +909,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 利用者が設定に書いたコマンドを、選んでいるタブで動かす
+    fn run_command(&mut self, run: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(command) = self.config.commands.get(run.index).cloned() else {
+            return;
+        };
+        if let Some(view) = self.active().cloned() {
+            view.update(cx, |view, cx| view.run_user_command(command, window, cx));
+        }
+    }
+
     fn apply_config(
         &mut self,
         loaded: crate::config_file::Loaded,
@@ -912,15 +926,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.config = loaded.config;
+        let mut problems = loaded.problems;
+        problems.extend(crate::user_commands::bind_keys(&self.config.commands, cx));
         if self.recent.set_limit(recent_limit(&self.config)) {
             self.recent_changed(cx);
         }
         self.push_config(window, cx);
         if let Some(view) = self.active().cloned() {
-            let (text, error) = if loaded.problems.is_empty() {
+            let (text, error) = if problems.is_empty() {
                 ("設定を読み込みました".to_string(), false)
             } else {
-                (loaded.problems.join(" / "), true)
+                (problems.join(" / "), true)
             };
             view.update(cx, |view, cx| view.show_message(text, error, cx));
         }
@@ -1306,7 +1322,10 @@ impl Workspace {
         window.focus(&focus, cx);
         self.palette = Some(Palette {
             state,
-            kind: PaletteKind::Commands(palette::entries(&self.other_documents(cx))),
+            kind: PaletteKind::Commands(palette::entries(
+                &self.other_documents(cx),
+                &self.config.commands,
+            )),
             _watching: None,
         });
         cx.notify();
@@ -1405,11 +1424,6 @@ impl Workspace {
             palette::Run::Document(event) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
-                }
-            }
-            palette::Run::Transform(transform) => {
-                if let Some(view) = self.active().cloned() {
-                    view.update(cx, |view, cx| view.transform(transform, window, cx));
                 }
             }
             palette::Run::Compare(with) => self.compare(with, window, cx),

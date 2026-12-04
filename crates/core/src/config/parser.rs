@@ -9,8 +9,8 @@ use std::ops::RangeInclusive;
 use toml::{Table, Value};
 
 use super::{
-    AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, InvisiblesConfig,
-    NonBlank, Palette, ThemeConfig, VimConfig,
+    AppConfig, Color, CommandInput, CommandOutput, ConfigEnum, CursorConfig, EditorConfig,
+    EscapeSequence, InvisiblesConfig, NonBlank, Palette, ThemeConfig, UserCommand, VimConfig,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -91,6 +91,7 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         r.field(t, "ai.command", &mut ai.command, non_blank);
         r.field(t, "ai.file_command", &mut ai.file_command, non_blank);
     });
+    config.commands = read_commands(&mut reader, &root);
 
     Ok(ParseOutcome {
         config,
@@ -190,6 +191,60 @@ fn read_invisibles(r: &mut Reader, t: &Table, invisibles: &mut InvisiblesConfig)
     );
     r.field(t, "invisibles.control", &mut invisibles.control, boolean);
     r.field(t, "invisibles.color", &mut invisibles.color, some(color));
+}
+
+/// `[[commands]]` を読む。名前かコマンドが読めないものは、警告して飛ばす
+/// （ほかのコマンドは使えるようにする）
+fn read_commands(r: &mut Reader, root: &Table) -> Vec<UserCommand> {
+    let Some(value) = root.get("commands") else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_array() else {
+        r.warn(
+            "commands",
+            "commands は [[commands]] で書いてください".to_string(),
+        );
+        return Vec::new();
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            // 警告に出す番号は 1 始まり
+            let at = format!("commands[{}]", index + 1);
+            let Some(table) = item.as_table() else {
+                r.warn(&at, format!("{at} はテーブルである必要があります"));
+                return None;
+            };
+            let required = |r: &mut Reader, leaf: &str| {
+                let key = format!("{at}.{leaf}");
+                match table.get(leaf).map(non_blank) {
+                    Some(Ok(text)) => Some(text),
+                    Some(Err(problem)) => {
+                        r.warn(&key, message(&key, &problem));
+                        None
+                    }
+                    None => {
+                        r.warn(&key, format!("{key} を書いてください"));
+                        None
+                    }
+                }
+            };
+            let name = required(r, "name");
+            let run = required(r, "run");
+            let mut command = UserCommand {
+                name: name?,
+                run: run?,
+                input: CommandInput::default(),
+                output: CommandOutput::default(),
+                key: None,
+            };
+            r.field_at(table, &at, "input", &mut command.input, choice);
+            r.field_at(table, &at, "output", &mut command.output, choice);
+            r.field_at(table, &at, "key", &mut command.key, some(non_blank));
+            Some(command)
+        })
+        .collect()
 }
 
 /// 値が読めなかった理由（警告の文面になる）
@@ -331,6 +386,18 @@ impl Reader {
             Err(problem) => self.warn(key, message(key, &problem)),
         }
     }
+
+    /// 配列の中のテーブル（`commands[1]` など、`at` で示すもの）の `leaf` を読む
+    fn field_at<T>(
+        &mut self,
+        table: &Table,
+        at: &str,
+        leaf: &str,
+        target: &mut T,
+        read: impl Fn(&Value) -> Result<T, Problem>,
+    ) {
+        self.field(table, &format!("{at}.{leaf}"), target, read);
+    }
 }
 
 fn message(key: &str, problem: &Problem) -> String {
@@ -353,6 +420,7 @@ fn message(key: &str, problem: &Problem) -> String {
 mod tests {
     use super::super::{Appearance, CursorShape, WrapPosition};
     use super::*;
+    use super::{CommandInput, CommandOutput, UserCommand};
     use crate::config::ClipboardSync;
 
     fn keys(outcome: &ParseOutcome) -> Vec<&str> {
@@ -591,6 +659,80 @@ command_color = "#333333"
         let outcome = parse("[vim]\nclipboard = \"sometimes\"").unwrap();
         assert_eq!(outcome.config.vim.clipboard, ClipboardSync::Always);
         assert_eq!(keys(&outcome), ["vim.clipboard"]);
+    }
+
+    #[test]
+    fn 利用者のコマンド() {
+        let outcome = parse(
+            r#"
+[[commands]]
+name = "UUID"
+run = "uuidgen"
+input = "none"
+output = "clipboard"
+key = "secondary-shift-u"
+
+[[commands]]
+name = "Base64"
+run = "base64"
+"#,
+        )
+        .unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert_eq!(
+            outcome.config.commands,
+            [
+                UserCommand {
+                    name: name("UUID"),
+                    run: name("uuidgen"),
+                    input: CommandInput::None,
+                    output: CommandOutput::Clipboard,
+                    key: Some(name("secondary-shift-u")),
+                },
+                UserCommand {
+                    name: name("Base64"),
+                    run: name("base64"),
+                    input: CommandInput::Selection,
+                    output: CommandOutput::Replace,
+                    key: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn 名前かコマンドのないコマンドは飛ばす() {
+        let outcome = parse(
+            r#"
+[[commands]]
+run = "date"
+
+[[commands]]
+name = "ok"
+run = "date"
+output = "somewhere"
+
+[[commands]]
+name = " "
+run = "date"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome
+                .config
+                .commands
+                .iter()
+                .map(|c| (c.name.as_str(), c.output))
+                .collect::<Vec<_>>(),
+            [("ok", CommandOutput::Replace)]
+        );
+        assert_eq!(
+            keys(&outcome),
+            ["commands[1].name", "commands[2].output", "commands[3].name"]
+        );
+        let outcome = parse("commands = 1").unwrap();
+        assert_eq!(keys(&outcome), ["commands"]);
     }
 
     #[test]

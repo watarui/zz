@@ -17,12 +17,27 @@ use crate::shell_command;
 /// `:!` の出力をステータスバーに出すときの長さの上限（文字）
 const OUTPUT_PREVIEW: usize = 200;
 
+/// 外部コマンドの出力を、ステータスバーに出す 1 行にする（改行は ⏎ にし、長ければ切る）
+pub(super) fn output_preview(output: &str) -> String {
+    let flat = output.trim_end().replace('\n', " ⏎ ");
+    if flat.chars().count() > OUTPUT_PREVIEW {
+        let mut short: String = flat.chars().take(OUTPUT_PREVIEW).collect();
+        short.push('…');
+        short
+    } else if flat.is_empty() {
+        "（出力なし）".to_string()
+    } else {
+        flat
+    }
+}
+
 impl DocumentView {
-    /// 相対パスと外部コマンドの基準にするフォルダ（今のファイルのフォルダ、なければホーム）
-    fn base_directory(&self) -> PathBuf {
+    /// 相対パスと外部コマンドの基準にするフォルダ（今のファイルのフォルダ。なければ・消えていればホーム）
+    pub(super) fn base_directory(&self) -> PathBuf {
         self.document
             .path()
             .and_then(std::path::Path::parent)
+            .filter(|folder| folder.is_dir())
             .map(std::path::Path::to_path_buf)
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("/"))
@@ -128,17 +143,7 @@ impl DocumentView {
             command,
             String::new(),
             |this, output, _, cx| {
-                let flat = output.trim_end().replace('\n', " ⏎ ");
-                let shown = if flat.chars().count() > OUTPUT_PREVIEW {
-                    let mut short: String = flat.chars().take(OUTPUT_PREVIEW).collect();
-                    short.push('…');
-                    short
-                } else if flat.is_empty() {
-                    "（出力なし）".to_string()
-                } else {
-                    flat
-                };
-                this.notify_message(shown, false);
+                this.notify_message(output_preview(&output), false);
                 cx.notify();
             },
             window,

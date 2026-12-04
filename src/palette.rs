@@ -8,8 +8,8 @@
 
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::config::UserCommand;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
-use zz_core::transform::text_transform::TextTransform;
 use zz_core::vim::{Toggle, VimOption};
 
 use zz_core::app::tabs::DocumentId;
@@ -20,6 +20,7 @@ use crate::document_view::{
     InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
     ShowFind, ShowReplace, ToggleTable, sort_items,
 };
+use crate::user_commands::RunCommand;
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
     PreviousTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePin,
@@ -32,8 +33,6 @@ pub enum Run {
     Action(Box<dyn Action>),
     /// 選んでいるタブの付帯情報に渡す
     Document(DocumentEvent),
-    /// 選んでいるタブの選択範囲に生成・変換をかける
-    Transform(TextTransform),
     /// 選んでいるタブを比べて差分ビューアを開く
     Compare(Compare),
     /// 選んでいるタブのファイルに触れる操作（アクセス権・開き直し）
@@ -95,10 +94,11 @@ impl Entry {
     }
 }
 
-/// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）
+/// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）、
+/// `commands` は利用者が設定に書いたコマンド
 ///
 /// 最近使ったファイルは並べない（ファイルの検索で探せる）
-pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
+pub fn entries(others: &[(DocumentId, String)], commands: &[UserCommand]) -> Vec<Entry> {
     let mut entries = vec![
         action("新しいタブ", "workspace: new tab", NewTab).with_keywords(&["scratch"]),
         action("ファイルを開く", "workspace: open file", OpenFile),
@@ -162,17 +162,14 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     ];
     entries.extend(table_entries());
     entries.extend(compare_entries(others));
-    entries.extend(TextTransform::ALL.map(|transform| {
-        let (verb, category) = match transform {
-            TextTransform::Generate(_) => ("生成", "generate"),
-            TextTransform::Convert(_) => ("変換", "convert"),
-        };
+    entries.extend(commands.iter().enumerate().map(|(index, command)| {
+        let name = command.name.as_str();
         entry(
-            format!("{verb}: {}", transform.title()),
-            format!("{}: {}", category, transform.english_title().to_lowercase()),
-            Run::Transform(transform),
+            name,
+            format!("command: {}", name.to_lowercase()),
+            Run::Action(Box::new(RunCommand { index })),
         )
-        .with_keywords(&["generate convert transform"])
+        .with_keywords(&["command run shell"])
     }));
     entries.extend(file_entries());
     entries

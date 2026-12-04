@@ -24,10 +24,10 @@ mod grid;
 mod multi_cursor;
 mod status_menus;
 mod toggles;
-mod transform;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod ui_tests;
+mod user_command;
 
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, FILTER_CONTEXT, FilterByCell, HideFilter,
@@ -198,8 +198,6 @@ pub struct DocumentView {
     ai_review: Option<Entity<crate::diff_rows::DiffRows>>,
     /// 動かしている AI のコマンド（捨てると止まる）
     ai_running: Option<Task<()>>,
-    /// 生成してクリップボードにコピーした値（バーに出す）
-    generated: Option<transform::Generated>,
     /// ステータスバーを自分では描かない（差分を左右に並べるとき、外側が 1 本だけ描く）
     status_bar: StatusBar,
     /// 差分の一覧を見せているときの、重ねて描く情報
@@ -428,7 +426,6 @@ impl DocumentView {
             ai_input,
             ai_review: None,
             ai_running: None,
-            generated: None,
             status_bar: StatusBar::Own,
             annotations: None,
             occurrences: Vec::new(),
@@ -1451,7 +1448,6 @@ impl Render for DocumentView {
         let find_bar = self.render_find_bar(cx);
         let filter_bar = self.render_filter_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
-        let generated_bar = self.render_generated_bar(cx);
         let ex_bar = self.render_ex_bar(cx);
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
         let editor = self.render_editor(cx);
@@ -1528,7 +1524,6 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_read_only))
-            .children(generated_bar)
             .children(ai_bar)
             .children(find_bar)
             .children(filter_bar)

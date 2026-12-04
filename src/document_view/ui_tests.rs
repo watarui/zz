@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action, ClipboardItem, Entity, TestAppContext, VisualTestContext};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, CommandInput, CommandOutput, NonBlank, UserCommand};
 use zz_core::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
@@ -1197,6 +1197,72 @@ fn insertモードでコピーしたものをpで貼る(cx: &mut TestAppContext)
     act(cx, Copy);
     keys(cx, "<esc>0P");
     assert_eq!(text(&view, cx), "bcabc\n");
+}
+
+// MARK: 利用者のコマンド
+
+fn user_command(run: &str, input: CommandInput, output: CommandOutput) -> UserCommand {
+    UserCommand {
+        name: NonBlank::from_static("test"),
+        run: NonBlank::parse(run).unwrap(),
+        input,
+        output,
+        key: None,
+    }
+}
+
+/// コマンドを動かした代わりに、行ごとの出力を `fake` で作って当てる
+/// （画面を出さないテストでは本物のプロセスを動かせない。プロセスを動かす部分は `shell_command` のテストで確かめる）
+fn run_command(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    command: &UserCommand,
+    fake: impl Fn(&zz_core::transform::Job) -> String,
+) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let jobs = view.user_command_jobs(command, cx).unwrap();
+            let outputs = jobs.iter().map(&fake).collect();
+            view.command_finished(command, &jobs, outputs, window, cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn 選んでいなければファイル全体をコマンドに通す(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    let command = user_command(
+        "tr a-z A-Z",
+        CommandInput::Selection,
+        CommandOutput::Replace,
+    );
+    run_command(&view, cx, &command, |job| job.stdin.to_uppercase());
+    assert_eq!(text(&view, cx), "ABC\nDEF\n");
+}
+
+#[gpui_kit::test]
+fn 矩形選択では行ごとに番号を渡して動かす(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "<c-v>j");
+    let command = user_command("echo $ZZ_INDEX", CommandInput::None, CommandOutput::Replace);
+    run_command(&view, cx, &command, |job| format!("{}\n", job.index));
+    assert_eq!(text(&view, cx), "1bc\n2ef\n");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.vim.mode()),
+        ModeKind::Normal
+    );
+}
+
+#[gpui_kit::test]
+fn コマンドの結果をクリップボードにコピーしてpで貼る(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    let command = user_command("echo xy", CommandInput::None, CommandOutput::Clipboard);
+    run_command(&view, cx, &command, |_| "xy\n".to_string());
+    assert_eq!(clipboard(cx).as_deref(), Some("xy"));
+    keys(cx, "p");
+    assert_eq!(text(&view, cx), "axybc\n");
 }
 
 // MARK: マウスで本文を押す
