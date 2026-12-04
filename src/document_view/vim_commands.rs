@@ -73,6 +73,11 @@ impl DocumentView {
             if verdict == Verdict::Block {
                 self.vim = before;
                 self.notify_edit_blocked();
+                // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
+                // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
+                if matches!(event, Event::CommandLineSubmitted(_)) {
+                    self.send(Event::CommandLineCancelled, window, cx);
+                }
                 cx.notify();
                 return true;
             }

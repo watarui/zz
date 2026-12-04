@@ -1781,6 +1781,37 @@ fn read_only_blocks_typing_in_insert_mode(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "abc\n");
 }
 
+/// 読み取り専用なら、`:r` と `:{範囲}!` もテキストを変えない（知らせて止める。外部コマンドも動かさない）
+#[gpui_kit::test]
+fn read_only_blocks_ex_commands_that_edit(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "b\na\n")
+            .with_file("/w/other.txt", "inserted\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    act(cx, super::ToggleReadOnly);
+    keys(cx, ":r other.txt<enter>");
+    assert_eq!(text(&view, cx), "b\na\n");
+    assert_eq!(
+        message(&view, cx),
+        ("Cannot edit: the tab is read-only".to_string(), true)
+    );
+    // 止めたら、コマンドラインは閉じて Normal モードに戻る
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    keys(cx, ":%!sort<enter>");
+    keys(cx, ":r !date<enter>");
+    assert_eq!(
+        host.commands(),
+        Vec::<String>::new(),
+        "外部コマンドを動かさない"
+    );
+    assert_eq!(text(&view, cx), "b\na\n");
+    // `:!`（出力を知らせるだけ）は動かす
+    keys(cx, ":!date<enter>");
+    assert_eq!(host.commands(), ["date"]);
+}
+
 /// 読み取り専用でも、Vim を通さない Shell の置き換え（開き直し）は通す
 #[gpui_kit::test]
 fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {

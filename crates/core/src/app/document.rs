@@ -687,16 +687,10 @@ impl Document {
         before: ModeKind,
         after: ModeKind,
     ) -> Verdict {
-        use crate::vim::Command;
         if self.access == Access::Editable {
             return Verdict::Allow;
         }
-        let edits = commands.iter().any(|command| {
-            matches!(
-                command,
-                Command::Replace { .. } | Command::EraseTypedEscape | Command::Undo | Command::Redo
-            )
-        });
+        let edits = commands.iter().any(crate::vim::Command::edits_text);
         let enters_insert = after == ModeKind::Insert && before != ModeKind::Insert;
         if edits || enters_insert {
             Verdict::Block
@@ -1135,9 +1129,29 @@ mod tests {
             document.judge_vim(&[], normal, ModeKind::Insert),
             Verdict::Block
         );
-        // 移動は通す
+        // `:r` と `:{範囲}!` は、外部コマンドを動かす前に止める
+        let read = Command::Insert {
+            source: crate::vim::InsertSource::Shell("date".to_string()),
+            at: 0,
+            newline_before: false,
+        };
+        let filter = Command::Filter {
+            range: 0..1,
+            command: "sort".to_string(),
+        };
+        for command in [read, filter] {
+            assert_eq!(
+                document.judge_vim(&[command], normal, normal),
+                Verdict::Block
+            );
+        }
+        // 移動と、出力を知らせるだけの `:!` は通す
         assert_eq!(
             document.judge_vim(&[Command::MoveCursor(1)], normal, normal),
+            Verdict::Allow
+        );
+        assert_eq!(
+            document.judge_vim(&[Command::RunShell("date".to_string())], normal, normal),
             Verdict::Allow
         );
     }

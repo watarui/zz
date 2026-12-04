@@ -193,6 +193,25 @@ fn an_ordinary_command_from_the_vim_command_palette_runs_and_leaves_the_command_
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc"));
 }
 
+/// 読み取り専用のタブで、`:` のパレットから編集するコマンドを実行すると、止めてパレットを閉じ、Normal モードに戻る
+/// （コマンドラインに残ると、見えない入力欄にキーが取られる）
+#[gpui_kit::test]
+fn an_editing_vim_command_in_a_read_only_tab_is_refused_and_leaves_the_command_line(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    run_from_palette(cx, "editor: toggle read only");
+    press(cx, ":");
+    input(cx, "s/a/z/");
+    press(cx, "enter");
+    assert_eq!(shown(&workspace, cx), None);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("abc"));
+    // Normal モードなので、`:` でまたパレットが開く
+    press(cx, ":");
+    assert_eq!(shown(&workspace, cx), Some(Shown::Ex));
+}
+
 // ---- テーマ ----
 
 /// テーマの一覧で行を移ると、そのテーマを試しに当てる。Esc で閉じると設定のテーマに戻す

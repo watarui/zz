@@ -73,6 +73,42 @@ pub enum Command {
     },
 }
 
+impl Command {
+    /// テキストを変える依頼か（読み取り専用のタブで止めるもの）。
+    ///
+    /// `matches!` で拾わず、すべての依頼を並べる（依頼を足したら、ここで分けるまでコンパイルが通らない）。
+    /// 外部コマンドの結果で変える `:r !` `:{範囲}!` も、コマンドを動かす前に止める
+    #[must_use]
+    pub const fn edits_text(&self) -> bool {
+        match self {
+            Self::Replace { .. }
+            | Self::EraseTypedEscape
+            | Self::Undo
+            | Self::Redo
+            | Self::Insert { .. }
+            | Self::Filter { .. } => true,
+            // `:norm` はキーを 1 つずつ Vim に渡し直すので、編集はそこで止まる
+            Self::Normal { .. }
+            | Self::MoveCursor(_)
+            | Self::Select(_)
+            | Self::SelectBlock(_)
+            | Self::OpenCommandLine(_)
+            | Self::Notify(_)
+            | Self::CopyToClipboard(_)
+            | Self::Write
+            | Self::Close
+            | Self::Tabs(_)
+            | Self::ScrollLines(_)
+            | Self::SetOption(..)
+            | Self::SetTabWidth(_)
+            | Self::SaveAs(_)
+            | Self::Revert
+            | Self::ShowDirectory
+            | Self::RunShell(_) => false,
+        }
+    }
+}
+
 /// `:r` で差し込むもの
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsertSource {
