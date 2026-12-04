@@ -46,9 +46,9 @@ pub trait TextSource {
             let from = start.saturating_sub(line_start).min(content.len());
             let to = end.saturating_sub(line_start).min(content.len());
             result.push_str(content.get(from..to).unwrap_or_default());
-            // 行末の改行が範囲に入っていれば足す
+            // 行末の改行が範囲に入っていれば足す（最後の行の改行は `end` より後ろなので入らない）
             let newline = line_start + content.len();
-            if line < last && (start..end).contains(&newline) {
+            if (start..end).contains(&newline) {
                 result.push('\n');
             }
         }
