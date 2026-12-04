@@ -19,17 +19,15 @@ use crate::vim::ex::ShiftDirection;
 
 /// 矩形選択の列の範囲（0 始まりの文字数、両端を含む）。右端が `None` なら行末まで（`$`）。
 ///
-/// `desired` は上下に動くときに保つ列。短い行へ動いても、動く前の列で矩形の幅を保つ。
+/// 列はカーソルの今の列（短い行へ上下に動いたら、その行の改行の位置。Vim と同じ）。`desired` が行末（`$`）なら
+/// 右端は行末まで。
 fn block_columns<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     visual: Visual,
     desired: Option<Column>,
 ) -> (usize, Option<usize>) {
     let anchor = text.column(visual.anchor);
-    let head = match desired {
-        Some(Column::At(column)) => column,
-        _ => text.column(visual.head),
-    };
+    let head = text.column(visual.head);
     let right = (desired != Some(Column::End)).then(|| anchor.max(head));
     (anchor.min(head), right)
 }
@@ -530,10 +528,15 @@ mod tests {
     fn block_ranges_cut_the_same_columns_from_each_line() {
         let buffer = Buffer::new("abcd\nefgh\nij".to_string());
         let text = VimText::new(&buffer);
-        // 1 行目の b から、上下に動いても保っている 3 文字目まで（3 行目は短いので行末まで）
+        // 1 行目の b から、3 行目の行末（改行の位置。3 文字目）まで。3 行目は短いので行末まで
         assert_eq!(
-            block_ranges(&text, block(1, 11), Some(Column::At(2))),
+            block_ranges(&text, block(1, 12), Some(Column::At(2))),
             [1..3, 6..8, 11..12]
+        );
+        // 上下に動くときに覚えている列ではなく、今の列で決める
+        assert_eq!(
+            block_ranges(&text, block(1, 11), Some(Column::At(3))),
+            [1..2, 6..7, 11..12]
         );
         // `$` のあとは行末まで
         assert_eq!(

@@ -62,10 +62,23 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\nc|def\nxyz", "vkJj", "ab cdef\nxy|z"),
     // 矩形の `>` は空行に空白を足さない
     ("|a\n\nb", "<C-v>jj>", "|    a\n\n    b"),
+    // 矩形で短い行へ上下に動くと、矩形の列はその行の行末（改行の位置）から
+    ("ab\ncde|f", "<C-v>kd", "a|b\ncd"),
+    ("ab\ncde|f", "<C-v>kIX<Esc>", "ab|X\ncdXef"),
+    ("ab|cd\nx\nefgh", "<C-v>jjd", "ab|d\nx\nefh"),
+    (
+        "fn f() {\n    let x = foo(a, |b);\n}",
+        "<C-v>kI// <Esc>",
+        "fn f() {|// \n    let // x = foo(a, b);\n}",
+    ),
     // 中身が行全体の `i{` は行単位（`{` が行末、`}` の前が字下げだけ）。Visual では改行まで選ぶ
     ("f() {\n    a;\n    |b;\n}", "di{", "f() {\n|}"),
     ("f() {\n    a;\n    |b;\n}", "ci{x<Esc>", "f() {\n    |x\n}"),
-    ("f() {\n    a;\n    |b;\n}", "yi{P", "f() {\n    |a;\n    b;\n    a;\n    b;\n}"),
+    (
+        "f() {\n    a;\n    |b;\n}",
+        "yi{P",
+        "f() {\n    |a;\n    b;\n    a;\n    b;\n}",
+    ),
     ("f() {\n    a;\n    |b;\n}", "vi{d", "f() {\n|}"),
     ("{\n  |a\n  }", "di{", "{\n  |}"),
     ("{\n\n|}", "di{", "{\n|}"),

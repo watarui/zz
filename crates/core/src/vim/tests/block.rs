@@ -142,14 +142,14 @@ fn put_characters_over_a_block_replaces_each_line() {
     assert_eq!(vim.text.as_str(), "X\nabXd\na X\nabXd");
 }
 
-/// 矩形選択の `p` で最初の行が矩形に届かないときは、空白で埋めて貼る。カーソルは貼った左上へ
+/// 矩形選択の `p`: 長い行から短い行へ上がった矩形は、短い行の行末（改行の位置）から始まる。カーソルは貼った左上へ
 #[test]
-fn put_over_a_block_pads_a_short_first_line() {
+fn put_over_a_block_moved_up_to_a_short_line_starts_at_its_end() {
     let mut vim = Harness::new("|X\na\nabc");
     vim.keys("ylGll");
     vim.control('v');
     vim.keys("kp");
-    assert_eq!(vim.marked(), "X\na |X\nabX");
+    assert_eq!(vim.marked(), "X\na|X\naX");
 }
 
 /// 矩形選択の `p`: 矩形のレジスタなら矩形ごと入れ替える。高さが違えば、足りない行は下へ入れ、余った行は消すだけ
@@ -276,13 +276,13 @@ fn change_block() {
     assert_eq!(vim.text.as_str(), "xyz = 1\nxyz = 2");
 }
 
-/// 矩形の `r` で最初の行が矩形に届かないときは、その行を変えず、カーソルはその行の最後の文字へ
+/// 矩形の `r`: 短い行へ上がった矩形は、その行の行末から。短い行には置き換える文字がなく、カーソルはその行の最後の文字へ
 #[test]
-fn replace_block_with_a_short_first_line_keeps_the_cursor_there() {
+fn replace_block_moved_up_to_a_short_line_starts_at_its_end() {
     let mut vim = Harness::new("a\nab|c");
     vim.control('v');
     vim.keys("krX");
-    assert_eq!(vim.marked(), "|a\nabX");
+    assert_eq!(vim.marked(), "|a\naXX");
 }
 
 #[test]

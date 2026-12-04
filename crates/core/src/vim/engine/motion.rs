@@ -199,7 +199,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // 残して改行から消す。Vim と同じ）。`$` のあとの上下（列が行末）は、ほかと同じく最後の文字。
             // 改行の上で動かなかったとき（`l`）もそのまま
             Some(visual)
-                if visual.kind == VisualKind::Char
+                if visual.kind != VisualKind::Line
                     && (target == from
                         || matches!(motion, Motion::Up | Motion::Down)
                             && matches!(self.vim.memory.desired_column, Some(Column::At(_)))) =>
