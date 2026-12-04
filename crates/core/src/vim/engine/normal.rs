@@ -100,6 +100,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if self.prefix_or_operator_key(ch, operator) {
             return;
         }
+        // `dn` `cN`: 直前の検索で見つけた所までに当てる
+        if operator.is_some() && matches!(ch, 'n' | 'N') {
+            self.search_again(ch == 'N');
+            self.clear_pending();
+            return;
+        }
         if let Some(operator) = operator {
             self.clear_pending();
             // `d/foo` `c?bar`: 確定したら見つけた所までに当てる

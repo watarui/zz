@@ -132,16 +132,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.search_repeatedly(&search.pattern, from, direction);
     }
 
-    /// `from` から回数分探して、最後に見つけた所へ動く。途中で見つからなければ動かない
+    /// `from` から回数分探して、最後に見つけた所へ動く。途中で見つからなければ動かない。
+    /// オペレータのあと（`dn`）なら、カーソルから見つけた所までに当てる（排他的。Vim と同じ）
     fn search_repeatedly(&mut self, pattern: &str, from: usize, direction: Direction) {
         let mut offset = from;
         for _ in 0..self.take_count() {
             let Some(found) = self.find(pattern, offset, direction, Quiet::No) else {
+                self.clear_pending();
                 return;
             };
             offset = found.start;
         }
-        self.move_cursor_or_head(offset);
+        match self.vim.pending.operator {
+            Some((operator, _)) => {
+                let cursor = self.cursor();
+                self.apply_operator(operator, cursor, offset, MotionKind::Exclusive, false);
+            }
+            None => self.move_cursor_or_head(offset),
+        }
     }
 
     /// `from` の次の位置から（後方なら前の位置から）探す。

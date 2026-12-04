@@ -97,6 +97,17 @@ const CASES: &[(&str, &str, &str)] = &[
         "d/zzz<CR>",
         "fn f() {\n    let x = |foo(a, b);\n}",
     ),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "/a<CR>0dn",
+        "fn f() {\n|a, b);\n}",
+    ),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        "/b<CR>0cnz<Esc>",
+        "fn f() {\n|zb);\n}",
+    ),
+    ("fn f() {\n    let x = |foo(a, b);\n}", "/}<CR>ggdn", "|}"),
     // 何も変えなかったオペレータも `.` で繰り返す
     ("!? \"|q", "AZ Z<Esc><<.", "|!? \"qZ Z"),
     ("|a", "guu.", "|a"),
