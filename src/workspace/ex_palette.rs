@@ -1,6 +1,6 @@
 //! Vim の `:` で開くパレット。
 //!
-//! コマンドパレットと同じ場所に `:` 付きで開き、候補を次の順に並べる。
+//! コマンドパレットと同じ場所に開き（入力欄に `:` は入れない）、候補を次の順に並べる。
 //! 1. 打った Ex コマンドをそのまま実行（何か打っていて、一覧の行とそのまま同じでないとき）
 //! 2. Vim の `:` コマンドの一覧（[`ex_catalog`]。打ったコマンド名で絞り込む）
 //! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
@@ -80,7 +80,7 @@ fn items<'a>(text: &str, entries: &'a [palette::Entry]) -> Vec<Item<'a>> {
     items
 }
 
-/// 入力欄の文字から `:` を除いたもの
+/// 入力欄の文字（癖で `:` を打っても同じに扱う）
 fn ex_text(state: &Entity<CommandState>, cx: &gpui_kit::App) -> String {
     let query = state.read(cx).query(cx);
     query.strip_prefix(':').unwrap_or(&query).to_string()
@@ -106,7 +106,7 @@ impl Workspace {
             cx,
         );
         if let Some(palette) = &self.palette {
-            let query = format!(":{text}");
+            let query = text.to_string();
             palette
                 .state
                 .update(cx, |state, cx| state.set_query(query, window, cx));
@@ -144,7 +144,7 @@ impl Workspace {
             Chosen::Fill(argument) => {
                 let state = state.clone();
                 state.update(cx, |state, cx| {
-                    state.set_query(format!(":{argument}"), window, cx);
+                    state.set_query(argument.to_string(), window, cx);
                 });
             }
             Chosen::Submit(text) => {
@@ -214,7 +214,7 @@ impl Workspace {
         Self::palette_command(state, cx)
             .items(rows)
             .filterable(false)
-            .placeholder(":")
+            .placeholder("Vim のコマンド（w  %s/前/後/g  ls）")
             .on_query(move |_, _, cx| {
                 let _ = refresh.update(cx, |_, cx| cx.notify());
             })
