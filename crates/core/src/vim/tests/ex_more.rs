@@ -293,3 +293,16 @@ fn deleting_the_last_line_keeps_the_cursor_off_the_trailing_empty_line() {
     vim.keys("dd");
     assert_eq!(vim.marked(), "|a\n");
 }
+
+/// 改行で終わらないテキストでは、最後の空の行も中身の行（増えた行・残った行へ動く）
+#[test]
+fn without_a_final_newline_the_last_empty_line_is_a_line() {
+    assert_eq!(run("|", "t.").marked(), "\n|");
+    assert_eq!(run("a\n|b\nc", "g/c/d").marked(), "a\n|b");
+    let mut vim = Harness::new("bar\n\n  x|1");
+    vim.keys("dd");
+    assert_eq!(vim.marked(), "bar\n|");
+    let mut vim = Harness::new("|");
+    vim.keys("yyp");
+    assert_eq!(vim.marked(), "\n|");
+}

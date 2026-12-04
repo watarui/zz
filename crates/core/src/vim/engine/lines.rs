@@ -104,8 +104,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             start..end
         };
         self.remove_cursor_moves();
+        let ended_with_newline = self.text.ends_with_newline();
         self.replace_changed_and_move(range, replacement, |after| {
-            after.first_non_blank(cursor_line.min(after.last_content_line()))
+            after.first_non_blank(cursor_line.min(after.last_line_for_cursor(ended_with_newline)))
         });
     }
 

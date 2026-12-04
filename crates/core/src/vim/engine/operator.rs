@@ -231,8 +231,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     start
                 };
+                let ended_with_newline = self.text.ends_with_newline();
                 self.replace_and_move(delete_start..end, String::new(), |after| {
-                    after.first_non_blank(first.min(after.last_content_line()))
+                    after.first_non_blank(first.min(after.last_line_for_cursor(ended_with_newline)))
                 });
             }
             Operator::Change => {

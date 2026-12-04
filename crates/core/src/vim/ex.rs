@@ -649,7 +649,11 @@ mod tests {
         let parse = |input| ExCommand::parse(input, &lines(0, 2));
         assert_eq!(parse("4d"), Err(ParseError::InvalidRange));
         assert_eq!(parse("2,9s/a/b/"), Err(ParseError::InvalidRange));
-        assert_eq!(parse("3d"), Ok(ExCommand::Delete(2..3)), "最後の行までならよい");
+        assert_eq!(
+            parse("3d"),
+            Ok(ExCommand::Delete(2..3)),
+            "最後の行までならよい"
+        );
         assert_eq!(parse("99"), Ok(ExCommand::Goto(2)));
         assert_eq!(parse("4foo"), Err(ParseError::Unknown));
         assert_eq!(parse("'<,'>d"), Err(ParseError::Unknown));

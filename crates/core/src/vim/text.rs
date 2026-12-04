@@ -109,13 +109,29 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     }
 
     /// 中身のある最後の行。テキストが改行で終わるとき、そのあとの空の行は Vim と同じく行として数えない
-    /// （`:$` `:%sort` や、行を消したあとのカーソル）
+    /// （`:$` `:%sort` など）
     pub fn last_content_line(&self) -> usize {
         let last = self.last_line();
         if last > 0 && self.line_range(last).is_empty() {
             last - 1
         } else {
             last
+        }
+    }
+
+    /// 改行で終わるか（その後ろの空の行は行として数えない）
+    pub fn ends_with_newline(&self) -> bool {
+        self.last_content_line() < self.last_line()
+    }
+
+    /// 行を消したり足したりしたあと（`self` は変えたあとのテキスト）、カーソルを置ける最後の行。
+    /// 元のテキストが改行で終わっていれば（`ended_with_newline`）、後ろの空の行には置かない（Vim と同じ）。
+    /// 改行で終わっていなければ、最後の空の行も中身の行（`""` に `:t.` で増えた行など）
+    pub fn last_line_for_cursor(&self, ended_with_newline: bool) -> usize {
+        if ended_with_newline {
+            self.last_content_line()
+        } else {
+            self.last_line()
         }
     }
 
