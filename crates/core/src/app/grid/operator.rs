@@ -1,0 +1,137 @@
+//! オペレータ（`d` `y` `c`）とレジスタ。Delete・Backspace でセルを空にする（レジスタには入れない）のもここ。
+
+use super::sync::After;
+use super::{Caret, Mode, Notice, Selection, Shape, Step};
+use crate::sheet::{CellPos, edit};
+
+/// これより多い行をヤンク・削除・貼り付けしたら知らせる（Vim の `report` と同じ）
+pub(super) const REPORT: usize = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Operator {
+    Delete,
+    Yank,
+    Change,
+}
+
+impl Operator {
+    pub(super) const fn key(self) -> char {
+        match self {
+            Self::Delete => 'd',
+            Self::Yank => 'y',
+            Self::Change => 'c',
+        }
+    }
+
+    pub(super) const fn from_key(ch: char) -> Option<Self> {
+        match ch {
+            'd' => Some(Self::Delete),
+            'y' => Some(Self::Yank),
+            'c' => Some(Self::Change),
+            _ => None,
+        }
+    }
+}
+
+/// ヤンク・削除したもの。行は生の文字列で持ち、入れ直してもクォートの付け方が変わらないようにする
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum Register {
+    #[default]
+    Empty,
+    /// セルの値（行ごと）
+    Cells(Vec<Vec<String>>),
+    /// 行（生の文字列）
+    Rows(Vec<String>),
+}
+
+impl Step<'_, '_> {
+    /// 範囲をレジスタに入れる。入れた行の数を返す（行ごとでなければ 0）
+    fn store(&mut self, span: Selection) -> usize {
+        let (sheet, text) = (self.view.sheet, self.view.text);
+        let rows = self.visible(span.rect.rows());
+        let (register, lines) = match span.shape {
+            Shape::Rows => {
+                let lines = edit::row_lines(sheet, text, &rows);
+                let count = lines.len();
+                (Register::Rows(lines), count)
+            }
+            Shape::Cells | Shape::Columns | Shape::All => (
+                Register::Cells(edit::values(sheet, text, &rows, &span.rect.columns())),
+                0,
+            ),
+        };
+        self.grid.register = register;
+        lines
+    }
+
+    pub(super) fn operate(&mut self, operator: Operator, span: Selection) {
+        if operator == Operator::Yank {
+            self.yank(span);
+            return;
+        }
+        if !self.editable() {
+            return;
+        }
+        let Selection { rect, shape } = span;
+        let cursor = self.grid.cursor;
+        let rows = self.store(span);
+        self.grid.mode = Mode::Normal;
+        let (sheet, text) = (self.view.sheet, self.view.text);
+        let targets = self.visible(rect.rows());
+        let cleared = || edit::clear(sheet, text, &targets, &rect.columns());
+        match (operator, shape) {
+            // セル 1 つを書き直すときは、テキストに触らずに空の入力欄を開く（確定が 1 回の変更になる）
+            (Operator::Change, _) if rect.area() == 1 => {
+                self.grid.cursor = rect.top_left();
+                self.start_editing(Some(String::new()), Caret::End);
+            }
+            (Operator::Change, _) => {
+                self.replace(cleared(), After::Edit(rect.top_left()));
+            }
+            (_, Shape::Rows) => {
+                if rows > REPORT {
+                    self.notify(Notice::FewerRows(rows));
+                }
+                let after = After::Near(CellPos::new(rect.top(), cursor.column));
+                self.replace(edit::delete_rows(sheet, text, &targets), after);
+            }
+            (_, Shape::Columns) => {
+                let after = After::Cursor(CellPos::new(cursor.row, rect.left()));
+                self.replace(edit::delete_columns(sheet, text, &rect.columns()), after);
+            }
+            (_, Shape::Cells | Shape::All) => {
+                self.replace(cleared(), After::Cursor(rect.top_left()));
+            }
+        }
+    }
+
+    /// `y`: レジスタに入れて、範囲の始まりへ動く（読み取り専用でもできる）
+    fn yank(&mut self, span: Selection) {
+        let Selection { rect, shape } = span;
+        let cursor = self.grid.cursor;
+        let rows = self.store(span);
+        if rows > REPORT {
+            self.notify(Notice::RowsYanked(rows));
+        }
+        self.grid.mode = Mode::Normal;
+        self.grid.cursor = match shape {
+            Shape::Rows => CellPos::new(rect.top(), cursor.column),
+            Shape::Columns => CellPos::new(cursor.row, rect.left()),
+            Shape::Cells => rect.top_left(),
+            Shape::All => cursor,
+        };
+    }
+
+    /// Delete・Backspace: 選んでいるセルを空にする（レジスタには入れない）
+    pub(super) fn clear_target(&mut self) {
+        if !self.editable() {
+            return;
+        }
+        let rect = self.target().rect;
+        self.grid.mode = Mode::Normal;
+        let rows = self.visible(rect.rows());
+        let replacement = edit::clear(self.sheet(), self.view.text, &rows, &rect.columns());
+        // 範囲の左上へ（続けて貼ると、同じ場所に戻る）
+        self.replace(replacement, After::Cursor(rect.top_left()));
+    }
+}
