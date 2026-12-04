@@ -88,7 +88,7 @@ impl Workspace {
                     zz_core::encoding::decode(&bytes).map_err(|_| t("Unknown encoding").to_string())
                 })
                 .map(|document| diff::Side {
-                    title: format!("{}（HEAD）", file_name(&path)),
+                    title: tf!("{} (HEAD)", file_name(&path)),
                     text: document.text,
                 })
                 .map_err(|error| tf!("Cannot compare with HEAD: {}", error));

@@ -913,6 +913,31 @@ fn rule_highlighted_language_renders_and_edits(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "# c\nort = 1\n");
 }
 
+/// 定義ファイルを読み直して設定を当てると、開いているタブは同じ名前の新しい定義で色を付け直す
+#[gpui_kit::test]
+fn reloaded_definition_replaces_the_open_tab_language(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, ".env", "A=1\n", |_| {});
+    let before = view.read_with(cx, |view, _| view.highlighted.clone());
+    assert_eq!(before.name(), "Env");
+    // 読み直した（中身は組み込みと同じでも、別の読み込みで作った定義になる）
+    crate::languages::install(zz_core::syntax::Languages::builtin());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_config(AppConfig::default(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let (document, highlighted) = view.read_with(cx, |view, _| {
+        (view.document.language().clone(), view.highlighted.clone())
+    });
+    assert!(!highlighted.same_definition(&before));
+    assert!(highlighted.same_definition(&document));
+    assert_eq!(highlighted.name(), "Env");
+    // 編集もできる
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "=1\n");
+}
+
 // MARK: 見出しの行の固定
 
 #[gpui_kit::test]

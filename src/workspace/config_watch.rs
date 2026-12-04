@@ -81,7 +81,7 @@ impl Workspace {
         // 置いたばかりのテーマファイルも使えるように読み直す
         let mut problems = loaded.problems;
         problems.extend(crate::theme::load(cx));
-        // 言語の定義ファイルも読み直す（開いているタブの言語は、開き直すか選び直すと新しい定義になる）
+        // 言語の定義ファイルも読み直す（開いているタブは、下の push_config で新しい定義に差し替わる）
         problems.extend(crate::languages::load());
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);

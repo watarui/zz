@@ -478,6 +478,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "[{}] はテーブルである必要があります",
     ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
+    ("{} (HEAD)", "{}（HEAD）"),
     ("{} (saved)", "{}（保存済み）"),
     ("{} / {} rows", "{} / {} 行"),
     ("{} fewer rows", "{} fewer rows"),

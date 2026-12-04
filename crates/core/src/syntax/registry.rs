@@ -92,6 +92,15 @@ impl Language {
         self.0.delimiter()
     }
 
+    /// 同じ読み込みで作った定義か。
+    ///
+    /// 等しさ（`==`）は名前で決めるので、定義ファイルを読み直した言語とも等しい。
+    /// 読み直した定義に差し替えるべきかは、こちらで見分ける
+    #[must_use]
+    pub fn same_definition(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// 組み込みの文法（Tree-sitter）の名前。それ以外の色の付け方なら `None`
     #[must_use]
     pub fn grammar(&self) -> Option<&str> {
@@ -499,6 +508,15 @@ mod tests {
         assert!(!glob_matches("*b", "ba"));
         assert!(!glob_matches("*ab", "aba"));
         assert!(!glob_matches("a*", "ba"));
+    }
+
+    #[test]
+    fn reloaded_definitions_are_equal_but_not_the_same() {
+        let before = Languages::builtin().by_name("Env").unwrap();
+        let after = Languages::builtin().by_name("Env").unwrap();
+        assert_eq!(before, after);
+        assert!(!before.same_definition(&after));
+        assert!(before.same_definition(&before.clone()));
     }
 
     #[test]

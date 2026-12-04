@@ -27,6 +27,11 @@ impl DocumentView {
         self.sync_grid_settings(cx);
         self.state
             .update(cx, |state, cx| state.set_tab_size(tab, cx));
+        // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
+        if let Some(language) = crate::languages::current().by_name(self.document.language().name())
+        {
+            self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
+        }
         self.sync_view_options(window, cx);
         // 種類ごとの ON / OFF や色が変わったかもしれない
         self.mark_invisibles(cx);
@@ -71,13 +76,14 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したときなど）。
+    /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したとき・
+    /// 定義ファイルを読み直したときなど）。名前が同じでも、定義が新しくなっていれば差し込み直す。
     ///
     /// CSV / TSV やルールの言語にしたときはハイライトを差し込む。エディタコンポーネントの Tree-sitter のハイライトは
     /// 外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない（開き直すと付く）
     fn sync_language(&mut self, cx: &mut Context<Self>) {
         let language = self.document.language();
-        if *language == self.highlighted {
+        if language.same_definition(&self.highlighted) {
             return;
         }
         self.highlighted = language.clone();

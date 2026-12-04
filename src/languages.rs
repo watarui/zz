@@ -40,6 +40,12 @@ pub fn load() -> Vec<String> {
     problems
 }
 
+/// 一覧を入れ替える（テストで、定義ファイルを読み直したことにする）
+#[cfg(test)]
+pub fn install(languages: Languages) {
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+}
+
 /// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）
 pub fn detect(path: &Path, text: &str) -> Language {
     current().detect(&path.to_string_lossy(), text)

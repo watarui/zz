@@ -174,6 +174,8 @@ pub enum DocumentEvent {
         detected: Language,
     },
     SetLanguage(Language),
+    /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）
+    DefinitionReloaded(Language),
     /// 言語のメニューから選んだ（言語と、CSV / TSV なら見せ方も変える）
     Choose(LanguageChoice),
     /// 保存するときの文字コードを変える（中身はそのまま）
@@ -500,6 +502,14 @@ impl Document {
                 }
                 self.language = language;
                 vec![Highlight, Persist]
+            }
+            DocumentEvent::DefinitionReloaded(language) => {
+                // 別の言語の定義や、同じ定義なら何もしない（言語は変えず、定義だけを差し替える）
+                if language != self.language || language.same_definition(&self.language) {
+                    return Vec::new();
+                }
+                self.language = language;
+                vec![Highlight]
             }
             DocumentEvent::Choose(choice) => self.choose(choice),
             DocumentEvent::SetEncoding(encoding) => {
@@ -855,6 +865,30 @@ mod tests {
         assert_eq!(document.table(&config), None);
         document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
         assert_eq!(document.table(&config), Some(Delimiter::Tab));
+    }
+
+    #[test]
+    fn reloaded_definition_replaces_the_language_and_highlights_again() {
+        let config = AppConfig::default();
+        let mut document = Document::scratch();
+        document.handle(DocumentEvent::SetLanguage(language("Env")), &config);
+        let reloaded = Languages::builtin().by_name("Env").unwrap();
+        assert_eq!(
+            document.handle(DocumentEvent::DefinitionReloaded(reloaded.clone()), &config),
+            [DocumentCommand::Highlight]
+        );
+        assert!(document.language().same_definition(&reloaded));
+        // 同じ定義をもう一度渡しても、何もしない
+        assert_eq!(
+            document.handle(DocumentEvent::DefinitionReloaded(reloaded), &config),
+            []
+        );
+        // 別の言語の定義では、言語を変えない（言語を変えるのは SetLanguage）
+        assert_eq!(
+            document.handle(DocumentEvent::DefinitionReloaded(language("JSON")), &config),
+            []
+        );
+        assert_eq!(document.language().name(), "Env");
     }
 
     #[test]
