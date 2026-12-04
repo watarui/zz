@@ -447,7 +447,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     let end = if operator.is_none() {
                         text.last_char_start(current)
                     } else {
-                        text.len()
+                        text.content_end()
                     };
                     (end, MotionKind::Exclusive)
                 } else {

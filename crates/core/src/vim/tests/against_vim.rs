@@ -20,7 +20,7 @@
 //!   Vim に 1 行として渡すので、比べても意味がない
 //!
 //! 全角の文字（画面の上で 2 列）の列の数え方も Vim と違う（zz は文字の数）。`ZZ_VIM_WIDE=0` で
-//! 全角の文字を使わない例だけを作る。
+//! 全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -341,6 +341,12 @@ fn vim_string(keys: &str) -> String {
     out
 }
 
+/// `ZZ_VIM_EOL=1` なら、zz にも改行で終わるテキストを渡す（Vim と同じファイルを編集したときの結果を比べる）。
+/// 既定では zz には最後の改行のないテキストを渡し、Vim の書き出した最後の改行を外して比べる
+fn ends_with_newline() -> bool {
+    setting("ZZ_VIM_EOL", 0) != 0
+}
+
 /// 本物の Vim で動かす。止まった（入力を待った）・読めなかったら `None`
 fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
     let input = dir.join("in.txt");
@@ -390,7 +396,12 @@ fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let text = std::fs::read_to_string(&output).ok()?;
-    let text = text.strip_suffix('\n').unwrap_or(&text).to_string();
+    // 改行で終わるファイルとして比べるなら、最後の改行もそのまま比べる
+    let text = if ends_with_newline() {
+        text
+    } else {
+        text.strip_suffix('\n').unwrap_or(&text).to_string()
+    };
     let position = std::fs::read_to_string(&position).ok()?;
     let mut numbers = position
         .split_whitespace()
@@ -416,7 +427,8 @@ fn run_zz(case: &Case) -> Option<Outcome> {
             text: REGISTER.to_string(),
             kind: RegisterKind::Charwise,
         });
-        vim.text = Buffer::new(case.text());
+        let newline = if ends_with_newline() { "\n" } else { "" };
+        vim.text = Buffer::new(case.text() + newline);
         let start = case.offset();
         vim.selection = start..start;
         vim.keys(&case.commands.concat());

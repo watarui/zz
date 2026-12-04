@@ -163,7 +163,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 行番号を解析するための文脈（今の行・最終行・`'<,'>`・印）
     fn ex_lines(&self, visual_lines: Option<Range<usize>>) -> Lines {
-        let last = self.text.last_content_line();
+        let last = self.text.last_line();
         Lines {
             current: self.text.line(self.view.selection.start).min(last),
             last,

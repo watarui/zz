@@ -104,14 +104,11 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.source.line_of(offset)
     }
 
+    /// 最後の行。テキストが改行で終わるとき、その後ろの空の行は行として数えない（Vim のバッファと同じく、
+    /// 最後の改行は最後の行の終わりの印。`Go` `Gdd` `yyGp` `J` が、改行で終わるファイルでも Vim と同じになる）。
+    /// 改行で終わらないテキスト（貼り付けた断片など）は、最後の行がそのまま最後の行
     pub fn last_line(&self) -> usize {
-        self.source.line_count() - 1
-    }
-
-    /// 中身のある最後の行。テキストが改行で終わるとき、そのあとの空の行は Vim と同じく行として数えない
-    /// （`:$` `:%sort` など）
-    pub fn last_content_line(&self) -> usize {
-        let last = self.last_line();
+        let last = self.raw_last_line();
         if last > 0 && self.line_range(last).is_empty() {
             last - 1
         } else {
@@ -119,9 +116,19 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
+    /// 改行で分けただけの最後の行（改行で終わるなら、その後ろの空の行）
+    fn raw_last_line(&self) -> usize {
+        self.source.line_count() - 1
+    }
+
     /// 改行で終わるか（その後ろの空の行は行として数えない）
     pub fn ends_with_newline(&self) -> bool {
-        self.last_content_line() < self.last_line()
+        self.last_line() < self.raw_last_line()
+    }
+
+    /// 中身の終わり。改行で終わるなら最後の改行の位置（`w` `e` `}` はその後ろの空の行へ行かない）
+    pub fn content_end(&self) -> usize {
+        self.line_range(self.last_line()).end
     }
 
     /// 行を消したり足したりしたあと（`self` は変えたあとのテキスト）、カーソルを置ける最後の行。
@@ -129,9 +136,9 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     /// 改行で終わっていなければ、最後の空の行も中身の行（`""` に `:t.` で増えた行など）
     pub fn last_line_for_cursor(&self, ended_with_newline: bool) -> usize {
         if ended_with_newline {
-            self.last_content_line()
-        } else {
             self.last_line()
+        } else {
+            self.raw_last_line()
         }
     }
 
@@ -321,7 +328,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     /// `w`: 次の単語の先頭。空行も単語として止まる。
     pub fn word_forward(&self, offset: usize, big: bool) -> usize {
-        let len = self.len();
+        let len = self.content_end();
         let mut position = offset;
         let start = self.word_class(position, big);
         if !start.is_space() {
@@ -347,7 +354,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     /// `e`: 単語の末尾（少なくとも 1 文字進む）
     pub fn word_end(&self, offset: usize, big: bool) -> usize {
-        let len = self.len();
+        let len = self.content_end();
         let mut position = self.next(offset);
         while position < len && self.word_class(position, big).is_space() {
             position = self.next(position);

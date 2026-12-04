@@ -320,3 +320,23 @@ fn an_empty_pattern_without_a_previous_search_is_an_error() {
         );
     }
 }
+
+/// 改行で終わるテキストの後ろの空の行は行として数えない（Vim のバッファと同じ。値は本物の Vim で確かめた）
+#[test]
+fn the_empty_line_after_the_final_newline_is_not_a_line() {
+    for (keys, expected) in [
+        ("Go", "a\nb\n|\n"),
+        ("GoX<Esc>", "a\nb\n|X\n"),
+        ("Gdd", "|a\n"),
+        ("G", "a\n|b\n"),
+        ("}", "a\n|b\n"),
+        ("yyGp", "a\nb\n|a\n"),
+        ("jJ", "a\n|b\n"),
+        ("jw", "a\n|b\n"),
+        ("ggy}P", "|a\nba\nb\n"),
+    ] {
+        let mut vim = Harness::new("|a\nb\n");
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{keys}");
+    }
+}
