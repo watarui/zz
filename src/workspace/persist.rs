@@ -15,7 +15,8 @@ use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Tabs};
 
 use super::{Open, Workspace};
-use crate::session::{self, SavedTab, Session};
+use crate::host::Host;
+use crate::session::{SavedTab, Session};
 
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
 const PERSIST_DELAY: Duration = Duration::from_millis(500);
@@ -28,15 +29,19 @@ impl Workspace {
         }
         self.persisting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PERSIST_DELAY).await;
-            let Ok(session) = this.update(cx, |this, cx| {
-                this.persisting = None;
+            let Ok((session, host)) = this.update(cx, |this, cx| {
+                // 次の変更で、また予約できるようにする。この処理の `Task` は捨てると取り消されて、
+                // 下の書き出しまでたどり着かない。捨てずに手放す（detach）ので、最後まで走る
+                if let Some(running) = this.persisting.take() {
+                    running.detach();
+                }
                 this.remember_open_files(cx);
-                this.session(cx)
+                (this.session(cx), this.host.clone())
             }) else {
                 return;
             };
             cx.background_executor()
-                .spawn(async move { write(&session) })
+                .spawn(async move { write(host.as_ref(), &session) })
                 .await;
         }));
     }
@@ -44,7 +49,7 @@ impl Workspace {
     /// すぐに書き出す（終了するとき・最後のタブを閉じたとき）
     pub(super) fn persist_now(&mut self, cx: &App) {
         self.persisting = None;
-        write(&self.session(cx));
+        write(self.host.as_ref(), &self.session(cx));
     }
 
     /// 開いているファイルで、最近使ったファイルにまだないものを足す
@@ -77,8 +82,8 @@ impl Workspace {
     }
 }
 
-fn write(session: &Session) {
-    if let Err(error) = session::save(session) {
+fn write(host: &dyn Host, session: &Session) {
+    if let Err(error) = host.save_session(session) {
         log::warn!("cannot save the session: {error}");
     }
 }

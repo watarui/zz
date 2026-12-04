@@ -4,20 +4,26 @@
 //! メニューの作り直しをまとめる。[`super::Workspace`] は「開いた」「上限が変わった」を知らせるだけでよい。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::App;
 use zz_core::app::recent::Recent;
 use zz_core::config::AppConfig;
 
+use crate::host::Host;
+
 pub(super) struct RecentFiles {
     list: Recent,
+    /// 一覧を読み書きする所
+    host: Arc<dyn Host>,
 }
 
 impl RecentFiles {
     /// 保存しておいた一覧を読む（なければ空）
-    pub(super) fn load(config: &AppConfig) -> Self {
+    pub(super) fn load(config: &AppConfig, host: Arc<dyn Host>) -> Self {
         Self {
-            list: crate::recent_file::load(limit(config)),
+            list: host.load_recent(limit(config)),
+            host,
         }
     }
 
@@ -58,7 +64,7 @@ impl RecentFiles {
     /// 変わった: 書き出して、メニューを作り直す（書けなくても続ける）
     fn changed(&self, cx: &mut App) {
         log::debug!("recent files: {}", self.list.paths().len());
-        if let Err(error) = crate::recent_file::save(&self.list) {
+        if let Err(error) = self.host.save_recent(&self.list) {
             log::warn!("cannot save the recent files: {error}");
         }
         self.refresh_menus(cx);

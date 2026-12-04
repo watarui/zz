@@ -3,11 +3,13 @@
 //! 設定ファイルの更新日時を一定の間隔で見て、変わったら読み直す。読み直した設定は、配色・ログ・言語・
 //! メニュー・最近使ったファイルの上限と、開いているすべてのタブに当てる。
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
 
 use super::Workspace;
+use crate::host::Host;
 use crate::i18n::t;
 use crate::pane::Pane;
 
@@ -16,17 +18,21 @@ const CONFIG_POLL: Duration = Duration::from_secs(1);
 
 /// 設定ファイルの更新日時を見続け、変わったら読み直してすべてのタブに反映する。
 /// 返した `Task` を捨てると止まる
-pub(super) fn watch_config(window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
+pub(super) fn watch_config(
+    host: Arc<dyn Host>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
-        let mut last = crate::config_file::modified();
+        let mut last = host.config_modified();
         loop {
             cx.background_executor().timer(CONFIG_POLL).await;
-            let now = crate::config_file::modified();
+            let now = host.config_modified();
             if now == last {
                 continue;
             }
             last = now;
-            let loaded = crate::config_file::load();
+            let loaded = host.load_config();
             let applied =
                 this.update_in(cx, |this, window, cx| this.apply_config(loaded, window, cx));
             if applied.is_err() {

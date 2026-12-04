@@ -22,6 +22,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::component::{ActiveTheme as _, v_flex, window_border};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -38,6 +39,7 @@ use zz_core::encoding::DecodedDocument;
 use zz_core::vim::TabRequest;
 
 use crate::document_view::{DocumentView, ViewEvent};
+use crate::host::Host;
 use crate::i18n::{t, tf};
 use crate::pane::Pane;
 use crate::session::Session;
@@ -52,6 +54,9 @@ mod persist;
 mod pickers;
 mod recent_files;
 mod tab_bar;
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod ui_tests;
 
 pub use actions::*;
 
@@ -61,6 +66,8 @@ use tab_bar::TabBarState;
 
 pub struct Workspace {
     config: AppConfig,
+    /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
+    host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
     tabs: Tabs,
     /// タブごとの画面。`tabs` のタブと 1 対 1（[`Self::host`] で足し、`TabsCommand::Discard` で外す）
@@ -105,11 +112,12 @@ impl Workspace {
         config: AppConfig,
         saved: Option<Session>,
         problems: &[String],
+        host: Arc<dyn Host>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (tabs, opens) = persist::restore(saved, |path| {
-            crate::file::load(path).map(|(_, loaded)| loaded.text)
+            host.load_file(path).map(|(_, loaded)| loaded.text)
         });
         crate::theme::apply(&config, window, cx);
         let last_id = tabs
@@ -124,11 +132,12 @@ impl Workspace {
             last_id,
             tab_bar: TabBarState::new(),
             palette: None,
-            recent: RecentFiles::load(&config),
+            recent: RecentFiles::load(&config, host.clone()),
             persisting: None,
             _lifecycle: Self::lifecycle(window, cx),
-            _watching_config: config_watch::watch_config(window, cx),
+            _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
+            host,
         };
         for (id, open) in opens {
             this.insert_document(id, open, window, cx);
@@ -196,7 +205,7 @@ impl Workspace {
 
     /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        match crate::file::load(path) {
+        match self.host.load_file(path) {
             Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
             Err(error) => self.tell(tf!("Cannot open {}: {}", path.display(), error), cx),
         }
@@ -210,7 +219,7 @@ impl Workspace {
 
     /// 設定ファイルをタブで開く（なければひな形を作る）
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match crate::config_file::ensure() {
+        match self.host.ensure_config() {
             Ok(path) => self.open_path(&path, window, cx),
             Err(message) => self.tell(message, cx),
         }

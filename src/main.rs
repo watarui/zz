@@ -5,6 +5,7 @@
 //! - [`file`] — ファイルの読み書き
 //! - [`session`] — タブの並びとスクラッチパッドの保存・復元
 //! - [`config_file`] — 設定ファイルを読む
+//! - [`host`] — ウインドウが外界（ファイル・設定・データフォルダ）に頼むことの入口（テストでは差し替える）
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 
@@ -17,6 +18,7 @@ mod document_view;
 mod file;
 mod git;
 mod highlight;
+mod host;
 mod i18n;
 mod languages;
 #[cfg(test)]
@@ -37,6 +39,7 @@ mod theme;
 mod workspace;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
@@ -270,9 +273,10 @@ fn main() {
             }
         })
         .detach();
+        let host: Arc<dyn host::Host> = Arc::new(host::Disk);
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
-        let created = config_file::ensure();
-        let mut loaded = config_file::load();
+        let created = host.ensure_config();
+        let mut loaded = host.load_config();
         logger::set_level(loaded.config.log.level);
         i18n::set_language(loaded.config.ui.language);
         if let Err(message) = created {
@@ -295,7 +299,7 @@ fn main() {
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 let mut workspace =
-                    Workspace::new(loaded.config, saved, &loaded.problems, window, cx);
+                    Workspace::new(loaded.config, saved, &loaded.problems, host, window, cx);
                 for open in opens {
                     workspace.open(open, window, cx);
                 }

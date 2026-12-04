@@ -244,7 +244,7 @@ impl Workspace {
             self.config.theme.preset = preset;
         }
         self.push_config(window, cx);
-        match crate::config_file::set_string("theme", "preset", name) {
+        match self.host.set_config_string("theme", "preset", name) {
             Ok(()) => self.inform(tf!("Theme set to {}", name), cx),
             Err(error) => self.tell(
                 tf!("Cannot write the theme to the settings file: {}", error),

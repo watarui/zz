@@ -42,7 +42,7 @@ impl Workspace {
         let new = side_of(&view, cx);
         let old = match with {
             Compare::Saved => saved_path(&view, cx)
-                .and_then(|path| read_side(&path, tf!("{} (saved)", file_name(&path)))),
+                .and_then(|path| self.read_side(&path, tf!("{} (saved)", file_name(&path)))),
             // git から読むのを待ってから開く
             Compare::Head => {
                 match saved_path(&view, cx) {
@@ -105,7 +105,7 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let old = read_side(&path, file_name(&path));
+            let old = this.read_side(&path, file_name(&path));
             this.open_diff_or_tell(old, new, window, cx);
         });
     }
@@ -143,6 +143,17 @@ impl Workspace {
         self.send(TabsEvent::Open(id), window, cx);
     }
 
+    /// ファイルを読んで、比べる片側にする。読めなければ理由
+    fn read_side(&self, path: &Path, title: String) -> Result<diff::Side, String> {
+        self.host
+            .load_file(path)
+            .map(|(_, loaded)| diff::Side {
+                title,
+                text: loaded.text,
+            })
+            .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
+    }
+
     /// 比べる相手にできるほかの文書のタブ（ID と名前）
     pub(super) fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
         let selected = self.tabs.selected();
@@ -168,16 +179,6 @@ fn saved_path(view: &Entity<DocumentView>, cx: &App) -> Result<PathBuf, String> 
         .path()
         .map(Path::to_path_buf)
         .ok_or_else(|| t("Cannot compare: the tab has not been saved").to_string())
-}
-
-/// ファイルを読んで、比べる片側にする。読めなければ理由
-fn read_side(path: &Path, title: String) -> Result<diff::Side, String> {
-    crate::file::load(path)
-        .map(|(_, loaded)| diff::Side {
-            title,
-            text: loaded.text,
-        })
-        .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
 }
 
 fn file_name(path: &Path) -> String {
