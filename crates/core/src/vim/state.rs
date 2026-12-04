@@ -325,6 +325,10 @@ pub enum CharCommand {
     SetMark,
     /// `'`（`Line`）と `` ` ``（`Exact`）
     JumpMark(MarkJump),
+    /// `q`（マクロの記録を始める）
+    Record,
+    /// `@`（マクロを再生する）
+    Play,
 }
 
 /// 印へどう移るか
@@ -451,6 +455,8 @@ impl Pending {
             Some(Prefix::Char(CharCommand::SetMark)) => result.push('m'),
             Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Line))) => result.push('\''),
             Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
+            Some(Prefix::Char(CharCommand::Record)) => result.push('q'),
+            Some(Prefix::Char(CharCommand::Play)) => result.push('@'),
             None => {}
         }
         result
@@ -491,6 +497,32 @@ pub struct Recording {
     pub operated: bool,
 }
 
+/// マクロ（`q` で記録し、`@` で再生する）の 1 歩。
+///
+/// Insert モードで打った文字はエディタが入れて Vim には届かないので、キーではなく、抜けるときに
+/// 入力した文字列として残す（`.` と同じ）。コマンドラインも、打った文字ではなく確定した文字列で残す
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacroStep {
+    /// Normal / Visual モードのキー（Insert モードを抜ける Esc も）
+    Key(KeyInput),
+    /// Insert モードで入力した文字列
+    Typed(String),
+    /// コマンドライン（`:` `/` `?`）で確定した文字列
+    Submitted(String),
+    /// コマンドラインを閉じた
+    Cancelled,
+}
+
+/// 記録中のマクロ
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroRecording {
+    /// 記録先のレジスタ（`a`〜`z`）
+    pub register: char,
+    pub steps: Vec<MacroStep>,
+    /// 記録中に Insert モードに入った位置（抜けるときに入力した文字列を読む）
+    pub insert_start: Option<usize>,
+}
+
 /// 直前の検索
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LastSearch {
@@ -519,6 +551,14 @@ pub struct Memory {
     /// `:&` で繰り返す直前の置換
     pub last_substitute: Option<super::ex::Substitute>,
     pub case: CaseOptions,
+    /// 記録中のマクロ（`qa` 〜 `q`）
+    pub macro_recording: Option<MacroRecording>,
+    /// 記録したマクロ（レジスタの名前 `a`〜`z` ごと）
+    pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
+    /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
+    pub last_macro: Option<char>,
+    /// 直前に確定した Ex コマンド（`@:` で繰り返す）
+    pub last_ex: Option<String>,
 }
 
 #[cfg(test)]

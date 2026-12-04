@@ -306,6 +306,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Read-only (click to make editable)",
         "読み取り専用（押すと編集できるようにする）",
     ),
+    ("Recording @{}", "記録中 @{}"),
     ("Redo", "やり直す"),
     ("Regular expression", "正規表現"),
     ("Reopen", "開き直す"),

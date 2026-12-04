@@ -172,6 +172,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             *start = start.saturating_sub(strip.len()).max(strip.start);
         }
+        self.shift_macro_insert_start(strip.clone());
         self.out.push(Command::BreakLine { strip });
         true
     }
@@ -203,6 +204,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.insert_start = Some(offset);
         }
+        self.record_macro_insert_start(offset);
         self.move_cursor(offset);
     }
 
@@ -277,6 +279,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 矩形の `I` `A` なら、抜けたあとのカーソルの位置（矩形の左上）を返す
     fn leave_insert(&mut self, end: usize) -> Option<usize> {
         self.remember_insert(end);
+        self.record_macro_insert(end);
         self.record_inserted_text(end);
         self.replicate_block_insert(end)
     }

@@ -177,52 +177,66 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(count) = count {
             change.keys = with_count(&change.keys, count, input.at);
         }
-        let mut replay = Replay {
-            buffer: Buffer::new(self.text.substring(0..self.text.len())),
-            selection: self.view.selection.clone(),
-            viewport: self.view.viewport.clone(),
-        };
+        let mut replay = Replay::new(self);
         for key in &change.keys {
             self.out.extend(replay.run(self.vim, Event::Key(*key)));
         }
-        if let Mode::Insert(insert) = &mut self.vim.mode {
+        if matches!(self.vim.mode, Mode::Insert(_)) {
             let inserted = change.inserted.unwrap_or_default();
-            let at = replay.selection.start;
-            // 改行から始まる入力（`o` のすぐあとの Enter）なら、打ったときと同じく、何も打っていない字下げを消して入れる
-            let start = if inserted.starts_with('\n') {
-                let text = VimText::new(&replay.buffer);
-                untouched_indent(&text, &insert.on_leave, at, at).map_or(at, |indent| indent.start)
-            } else {
-                at
-            };
-            // 入力した文字列は、キーを通さずにまとめて入れる（打ったので、自動の字下げはもう消さない）
-            if !inserted.is_empty() {
-                insert.typed();
-            }
-            let commands = vec![
-                Command::Replace {
-                    range: start..at,
-                    text: inserted.clone(),
-                },
-                Command::MoveCursor(start + inserted.len()),
-            ];
-            replay.apply(&commands);
-            self.out.extend(commands);
+            self.out.extend(replay.type_text(self.vim, &inserted));
             let escape = KeyInput::plain(Key::Escape, input.at);
             self.out.extend(replay.run(self.vim, Event::Key(escape)));
         }
     }
 }
 
-/// `.` の繰り返しで、キーごとに依頼を当てていくテキスト（エディタの代わり）
-struct Replay {
+/// `.` とマクロの再生で、キーごとに依頼を当てていくテキスト（エディタの代わり）。
+///
+/// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ
+pub(super) struct Replay {
     buffer: Buffer,
     selection: Range<usize>,
     viewport: Viewport,
 }
 
 impl Replay {
-    fn run(&mut self, vim: &mut Vim, event: Event<'_>) -> Vec<Command> {
+    pub(super) fn new<T: TextSource + ?Sized>(step: &Step<'_, '_, T>) -> Self {
+        Self {
+            buffer: Buffer::new(step.text.substring(0..step.text.len())),
+            selection: step.view.selection.clone(),
+            viewport: step.view.viewport.clone(),
+        }
+    }
+
+    /// Insert モードで打った文字列を、キーを通さずにまとめて入れる（Insert モードでなければ何もしない）
+    pub(super) fn type_text(&mut self, vim: &mut Vim, inserted: &str) -> Vec<Command> {
+        let Mode::Insert(insert) = &mut vim.mode else {
+            return Vec::new();
+        };
+        let at = self.selection.start;
+        // 改行から始まる入力（`o` のすぐあとの Enter）なら、打ったときと同じく、何も打っていない字下げを消して入れる
+        let start = if inserted.starts_with('\n') {
+            let text = VimText::new(&self.buffer);
+            untouched_indent(&text, &insert.on_leave, at, at).map_or(at, |indent| indent.start)
+        } else {
+            at
+        };
+        // 打ったので、自動の字下げはもう消さない
+        if !inserted.is_empty() {
+            insert.typed();
+        }
+        let commands = vec![
+            Command::Replace {
+                range: start..at,
+                text: inserted.to_string(),
+            },
+            Command::MoveCursor(start + inserted.len()),
+        ];
+        self.apply(&commands);
+        commands
+    }
+
+    pub(super) fn run(&mut self, vim: &mut Vim, event: Event<'_>) -> Vec<Command> {
         let view = View {
             text: &self.buffer,
             selection: self.selection.clone(),

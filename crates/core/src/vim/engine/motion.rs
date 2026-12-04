@@ -192,7 +192,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let count = self.take_count();
         let from = self.cursor();
         let Some((mut target, mut kind)) = self.target(motion, from, count, operator) else {
-            // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない
+            // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない（マクロの再生は止める）
+            self.vim.failed = true;
             self.clear_pending();
             return;
         };

@@ -14,6 +14,7 @@ mod invisibles;
 mod multi_cursor;
 mod status_menus;
 mod toggles;
+mod vim_macros;
 
 use std::sync::Arc;
 

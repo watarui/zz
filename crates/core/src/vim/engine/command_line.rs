@@ -49,7 +49,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         match line.prompt {
-            Prompt::Ex => self.submit_ex(&line, input),
+            Prompt::Ex => {
+                self.vim.memory.last_ex = Some(input.to_string());
+                self.submit_ex(&line, input);
+            }
             Prompt::SearchForward => {
                 self.search_from_command_line(input, &line, Direction::Forward);
             }

@@ -21,6 +21,7 @@
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
+//! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`） |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
@@ -35,6 +36,7 @@ mod execute;
 mod increment;
 mod insert;
 mod lines;
+mod macros;
 mod marks;
 mod motion;
 mod normal;
@@ -53,7 +55,7 @@ use crate::text::{Patched, TextSource};
 use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, Key, KeyInput, Modifier, View};
-use super::state::{Mode, Pending, Visual};
+use super::state::{MacroStep, Mode, Pending, Visual};
 use super::text::VimText;
 
 pub(super) fn handle<T: TextSource + ?Sized>(
@@ -61,6 +63,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     event: Event<'_>,
     view: &View<'_, T>,
 ) -> Reaction {
+    vim.failed = false;
     let cursor = vim
         .mode
         .visual()
@@ -78,10 +81,12 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             true
         }
         Event::CommandLineSubmitted(input) => {
+            step.record_macro_step(MacroStep::Submitted(input.to_string()));
             step.submit_command_line(input);
             true
         }
         Event::CommandLineCancelled => {
+            step.record_macro_step(MacroStep::Cancelled);
             step.cancel_command_line();
             true
         }
@@ -142,6 +147,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる
             Mode::Normal | Mode::Visual(_) if control && !uses_control(key) => false,
             Mode::Normal | Mode::Visual(_) => {
+                self.record_macro_step(MacroStep::Key(input));
                 if self.repeat_key(key, control, input) {
                     return true;
                 }
@@ -257,6 +263,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     fn notify(&mut self, notice: Notice) {
+        if notice.is_error() {
+            self.vim.failed = true;
+        }
         self.out.push(Command::Notify(notice));
     }
 

@@ -40,6 +40,10 @@ pub struct Vim {
     mode: Mode,
     pending: Pending,
     memory: Memory,
+    /// 直前の [`Vim::handle`] でキーが失敗した（モーションが動けない・エラーを知らせた）。マクロの再生を止めるのに使う
+    failed: bool,
+    /// 再生中のマクロの深さ（0 なら再生していない）
+    macro_depth: usize,
 }
 
 impl Default for Vim {
@@ -57,6 +61,8 @@ impl Vim {
             mode: Mode::Normal,
             pending: Pending::default(),
             memory: Memory::default(),
+            failed: false,
+            macro_depth: 0,
         }
     }
 
@@ -76,6 +82,15 @@ impl Vim {
     #[must_use]
     pub fn visual_head(&self) -> Option<usize> {
         self.mode.visual().map(|visual| visual.head)
+    }
+
+    /// 記録中のマクロのレジスタ（`qa` のあとなら `a`）。ステータスバーに出す
+    #[must_use]
+    pub fn recording_macro(&self) -> Option<char> {
+        self.memory
+            .macro_recording
+            .as_ref()
+            .map(|recording| recording.register)
     }
 
     /// ステータスバーに出す入力途中のキー（例: `2d`）

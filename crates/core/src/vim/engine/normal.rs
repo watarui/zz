@@ -124,7 +124,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.clear_pending();
     }
 
-    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f`）・`;` `,`・オペレータ。処理したら true。
+    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f` `q` `@`）・`;` `,`・オペレータ。処理したら true。
     fn prefix_or_operator_key(&mut self, ch: char, operator: Option<Operator>) -> bool {
         match ch {
             'g' => self.vim.pending.prefix = Some(Prefix::G),
@@ -136,6 +136,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             'm' if operator.is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::SetMark));
+            }
+            'q' if operator.is_none() => self.macro_q(),
+            '@' if operator.is_none() && self.vim.mode.visual().is_none() => {
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Play));
             }
             '\'' | '`' => {
                 let jump = if ch == '`' {
@@ -252,7 +256,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// `r` `f` `F` `t` `T` `m` `'` `` ` `` のあとの 1 文字
+    /// `r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` のあとの 1 文字
     fn char_command(&mut self, command: CharCommand, key: Key) {
         let ch = match (key, command) {
             (Key::Char(ch), _) => ch,
@@ -279,6 +283,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.jump_to_mark(ch, jump);
                 self.clear_pending();
             }
+            CharCommand::Record => {
+                self.start_macro(ch);
+                self.clear_pending();
+            }
+            CharCommand::Play => self.play_macro(ch),
             CharCommand::Find(find) => {
                 self.vim.memory.last_find = Some((find, ch));
                 self.apply_motion(

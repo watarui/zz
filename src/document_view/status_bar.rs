@@ -48,11 +48,19 @@ impl DocumentView {
     }
 
     /// モード表示の右に出す文字（打ちかけのキーと知らせ）
-    fn status(&self) -> String {
+    pub(super) fn status(&self) -> String {
         let pending = match &self.grid {
             _ if !self.vim_enabled() => String::new(),
             Some(pane) => pane.pending_keys(),
             None => self.vim.pending_keys(),
+        };
+        // マクロを記録している間は、打ちかけのキーの前に出す（Vim の「recording @a」）
+        let pending = match self.vim.recording_macro() {
+            Some(register) if self.vim_enabled() => {
+                let recording = crate::i18n::tf!("Recording @{}", register);
+                format!("{recording} {pending}").trim_end().to_string()
+            }
+            _ => pending,
         };
         status_text(pending, self.messages.text())
     }
