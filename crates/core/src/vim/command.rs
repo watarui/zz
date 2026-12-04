@@ -17,6 +17,13 @@ pub enum Command {
         range: Range<usize>,
         text: String,
     },
+    /// `jk` などで Insert モードを抜けた: 打った 1 文字目を、どのカーソルの前からも 1 文字消す（エディタの
+    /// Backspace と同じ）。そのあと主のカーソルを [`cursor_leaving_insert`](crate::vim::cursor_leaving_insert)
+    /// の位置へ動かし、カーソルを 1 つにする。
+    ///
+    /// 範囲で頼まない（[`Command::Replace`] にしない）のは、複数のカーソル（エディタコンポーネントの複数の選択）で
+    /// 打っていると、どのカーソルの前にも 1 文字目が入っていて、その位置は Shell しか知らないため
+    EraseTypedEscape,
     Undo,
     Redo,
     /// `/` `?` `:` のコマンドラインを開く

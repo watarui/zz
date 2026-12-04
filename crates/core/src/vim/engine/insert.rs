@@ -5,6 +5,7 @@
 
 use crate::search::Direction;
 use crate::text::TextSource;
+use crate::vim::command::Command;
 use crate::vim::input::{Key, KeyInput};
 use crate::vim::state::{BlockInsert, Insert, Mode};
 
@@ -40,9 +41,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // 直前に入力した 1 文字目を消して Normal モードへ
             let previous = self.text.previous(cursor);
             if self.text.char_at(previous) == Some(first) {
+                let block = insert.block.is_some();
                 self.leave_insert(previous);
-                self.replace(previous..cursor, "");
-                self.exit_insert(previous);
+                if block {
+                    // 矩形の挿入をほかの行にも入れた（エディタのカーソルが動いた）ので、打った文字の後ろに戻す。
+                    // ほかの行は下にあるので、この行の位置は変わっていない
+                    self.move_cursor(cursor);
+                }
+                self.vim.mode = Mode::Normal;
+                self.vim.memory.desired_column = None;
+                self.out.push(Command::EraseTypedEscape);
                 return true;
             }
         }
@@ -98,12 +106,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn exit_insert(&mut self, offset: usize) {
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
-        let line_start = self.text.line_range(self.text.line(offset)).start;
-        let target = if offset > line_start {
-            self.text.previous(offset)
-        } else {
-            offset
-        };
+        let target = self.text.cursor_leaving_insert(offset);
         self.move_cursor(target);
     }
 }

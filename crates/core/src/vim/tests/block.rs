@@ -231,6 +231,8 @@ fn exiting_with_jk_still_replicates() {
     let mut vim = block("|a\nb", "jI#");
     vim.keys("jk");
     assert_eq!(vim.text.as_str(), "#a\n#b");
+    // ほかの行に入れたあと、カーソルを打った `j` の後ろに戻してから消してもらう
+    assert_eq!(vim.marked(), "|#a\n#b");
 }
 
 #[test]

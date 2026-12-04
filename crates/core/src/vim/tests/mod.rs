@@ -14,6 +14,7 @@ mod status;
 use std::ops::Range;
 
 use super::state::{Insert, Mode};
+use super::text::VimText;
 use super::{
     Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
     Vim,
@@ -165,7 +166,7 @@ impl Harness {
     fn apply(&mut self, commands: &[Command]) {
         if commands
             .iter()
-            .any(|command| matches!(command, Command::Replace { .. }))
+            .any(|command| matches!(command, Command::Replace { .. } | Command::EraseTypedEscape))
         {
             self.record_history();
         }
@@ -181,6 +182,14 @@ impl Harness {
                     self.block_selections.clone_from(ranges);
                 }
                 Command::Replace { range, text } => self.replace(range.clone(), text),
+                // エディタの Backspace と同じく、カーソルの前の 1 文字を消す（Harness のカーソルは 1 つ）
+                Command::EraseTypedEscape => {
+                    let cursor = self.selection.start;
+                    let previous = VimText::new(&self.text).previous(cursor);
+                    self.replace(previous..cursor, "");
+                    let target = super::cursor_leaving_insert(&self.text, previous);
+                    self.selection = target..target;
+                }
                 Command::Undo => {
                     if let Some((text, selection)) = self.history.pop() {
                         self.redo

@@ -113,15 +113,16 @@ fn is_refused_in_vim_normal_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
-/// `jk` で Insert モードを抜けると、どの選択の場所でも打った `j` が消える
+/// `jk` で Insert モードを抜けると、どの選択の場所でも打った `j` が消え、カーソルは 1 つになる
 #[gpui_kit::test]
-#[ignore = "既知の不具合: Vim は複数のカーソルを知らず、jk の j を消すのは主のカーソルの所だけ（直すには Vim の Command を変える）"]
 fn leaving_insert_mode_with_jk_removes_the_j_at_every_cursor(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
     keys(cx, "i");
     select_next(cx);
     select_next(cx);
-    keys(cx, "jk");
+    keys(cx, "xjk");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
-    assert_eq!(text(&view, cx), " bar \n");
+    assert_eq!(text(&view, cx), "x bar x\n");
+    // Esc で抜けたときと同じく、主のカーソル（最初の選択）で打った `x` の上に 1 つにまとまる
+    assert_eq!(selected(&view, cx), 0..0);
 }

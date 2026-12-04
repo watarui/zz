@@ -670,7 +670,7 @@ impl Document {
         let edits = commands.iter().any(|command| {
             matches!(
                 command,
-                Command::Replace { .. } | Command::Undo | Command::Redo
+                Command::Replace { .. } | Command::EraseTypedEscape | Command::Undo | Command::Redo
             )
         });
         let enters_insert = after == ModeKind::Insert && before != ModeKind::Insert;

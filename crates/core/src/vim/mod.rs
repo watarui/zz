@@ -25,6 +25,13 @@ pub use state::{ModeKind, Settings};
 use crate::text::TextSource;
 use state::{Memory, Mode, Pending};
 
+/// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
+/// Shell が [`Command::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
+#[must_use]
+pub fn cursor_leaving_insert<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
+    text::VimText::new(text).cursor_leaving_insert(offset)
+}
+
 /// Vim の状態機械
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vim {

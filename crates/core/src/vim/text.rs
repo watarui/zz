@@ -231,6 +231,15 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.substring(start..self.indent_end(line))
     }
 
+    /// Insert モードを抜けたときのカーソルの位置: 1 文字左（行頭ならそのまま）
+    pub fn cursor_leaving_insert(&self, offset: usize) -> usize {
+        if offset > self.line_range(self.line(offset)).start {
+            self.previous(offset)
+        } else {
+            offset
+        }
+    }
+
     /// Normal モードでカーソルを置ける位置に丸める（改行の上には置かない）
     pub fn clamp_normal(&self, offset: usize) -> usize {
         let line = self.line(offset);

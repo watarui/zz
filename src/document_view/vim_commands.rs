@@ -4,7 +4,7 @@
 //! 付帯情報・タブの並び）への頼みに直す。`:` コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
 //! 読み取り専用のタブでは、テキストを変える操作を通さず（[`Verdict::Block`]）、Vim を操作の前に戻す。
 
-use gpui_kit::base::input::{Redo, Undo};
+use gpui_kit::base::input::{Backspace, Redo, Undo};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, DocumentEvent, Verdict};
@@ -107,6 +107,16 @@ impl DocumentView {
                 self.select_block(ranges, cx);
             }
             Command::Replace { range, text } => self.replace(range, &text, window, cx),
+            // 打った 1 文字目は、エディタの Backspace で消す（複数のカーソルで打っていれば、どの前からも消える）。
+            // そのあと、消したあとの主のカーソルから Normal モードの位置を決め、カーソルを 1 つにする
+            Command::EraseTypedEscape => {
+                self.dispatch_to_editor(&Backspace, window, cx);
+                let target = {
+                    let state = self.state.read(cx);
+                    zz_core::vim::cursor_leaving_insert(&RopeText(state.text()), state.cursor())
+                };
+                self.select(target..target, cx);
+            }
             Command::Undo => self.undo_or_redo(&Undo, window, cx),
             Command::Redo => self.undo_or_redo(&Redo, window, cx),
             Command::OpenCommandLine(prompt) => {

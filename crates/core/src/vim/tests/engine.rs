@@ -473,7 +473,10 @@ mod mode {
 
 mod escape_sequence {
     use super::Harness;
-    use crate::vim::{ModeKind, Settings};
+    use crate::text::Buffer;
+    use crate::vim::{
+        Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Settings, cursor_leaving_insert,
+    };
 
     #[test]
     fn jk_returns_to_normal() {
@@ -482,6 +485,33 @@ mod escape_sequence {
         assert_eq!(vim.marked(), "ab|xc");
         assert_eq!(vim.mode(), ModeKind::Normal);
         assert!(vim.last_handled);
+    }
+
+    /// 打った `j` は範囲でなく [`Command::EraseTypedEscape`] で消してもらう（複数のカーソルで打っていれば、
+    /// どのカーソルの前にも `j` があり、その位置はエディタしか知らない）
+    #[test]
+    fn jk_asks_the_editor_to_erase_the_j_wherever_it_was_typed() {
+        let mut vim = Harness::insert("ab|c");
+        vim.keys("xj");
+        let k = KeyInput {
+            key: Key::Char('k'),
+            modifier: Modifier::None,
+            at: Millis(vim.now + 10),
+        };
+        let reaction = vim.handle(Event::Key(k));
+        assert_eq!(reaction.commands(), [Command::EraseTypedEscape]);
+        assert_eq!(vim.marked(), "ab|xc");
+    }
+
+    /// Insert モードを抜けたカーソルは 1 文字左。行頭ならそのまま、書記素クラスタ 1 つ分戻る
+    #[test]
+    fn cursor_leaving_insert_steps_back_within_the_line() {
+        let text = Buffer::new("ab\ncd\né\u{301}x".to_string());
+        assert_eq!(cursor_leaving_insert(&text, 2), 1);
+        assert_eq!(cursor_leaving_insert(&text, 3), 3, "行頭");
+        assert_eq!(cursor_leaving_insert(&text, 0), 0);
+        // `é` と結合文字（2 + 2 バイト）を 1 文字として戻る
+        assert_eq!(cursor_leaving_insert(&text, 10), 6);
     }
 
     #[test]

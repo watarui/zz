@@ -646,6 +646,26 @@ fn text_view_is_editable_with_vim(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
+/// `jk` で Insert モードを抜けると、打った `j` を消し、Esc と同じくカーソルを 1 文字左（打った最後の文字）に置く
+#[gpui_kit::test]
+fn leaving_insert_mode_with_jk_erases_the_j(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "lixyjk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "axybc\n");
+    assert_eq!(selected(&view, cx), 2..2);
+}
+
+/// 矩形選択の `I` を `jk` で抜けても、ほかの行に同じ文字列が入り、`j` はどの行にも残らない
+#[gpui_kit::test]
+fn leaving_a_block_insert_with_jk_replicates_without_the_j(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\n", |_| {});
+    keys(cx, "l<c-v>jjI-jk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "a-b\nc-d\ne-f\n");
+    assert_eq!(selected(&view, cx), 1..1);
+}
+
 // MARK: 大きな表・スクロール
 
 /// `rows` 行 `columns` 列の表（セルは `r行-c列`）
