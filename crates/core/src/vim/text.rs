@@ -209,6 +209,16 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
+    /// 行の最後の空白でない文字（`g_`）。空白だけの行と空行なら行頭
+    pub fn last_non_blank(&self, line: usize) -> usize {
+        let range = self.line_range(line);
+        let mut position = self.last_char_start(line);
+        while position > range.start && matches!(self.char_at(position), Some(' ' | '\t')) {
+            position = self.previous(position);
+        }
+        position
+    }
+
     /// 行頭の空白の後ろ。空白だけの行なら最後の文字。
     pub fn first_non_blank(&self, line: usize) -> usize {
         let range = self.line_range(line);
@@ -618,6 +628,13 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             }
         }
         Some(lower..upper)
+    }
+
+    /// `range` が行頭から始まり行末（改行の手前）で終わる。空行 1 行だけ（行頭 = 行末）も含む
+    pub fn is_whole_lines(&self, range: Range<usize>) -> bool {
+        let first = self.line_range(self.line(range.start));
+        let last = self.line_range(self.line(range.end));
+        range.start == first.start && range.end == last.end && range.end < self.len()
     }
 
     /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。

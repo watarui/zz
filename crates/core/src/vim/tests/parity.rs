@@ -62,6 +62,25 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\nc|def\nxyz", "vkJj", "ab cdef\nxy|z"),
     // 矩形の `>` は空行に空白を足さない
     ("|a\n\nb", "<C-v>jj>", "|    a\n\n    b"),
+    // 中身が行全体の `i{` は行単位（`{` が行末、`}` の前が字下げだけ）。Visual では改行まで選ぶ
+    ("f() {\n    a;\n    |b;\n}", "di{", "f() {\n|}"),
+    ("f() {\n    a;\n    |b;\n}", "ci{x<Esc>", "f() {\n    |x\n}"),
+    ("f() {\n    a;\n    |b;\n}", "yi{P", "f() {\n    |a;\n    b;\n    a;\n    b;\n}"),
+    ("f() {\n    a;\n    |b;\n}", "vi{d", "f() {\n|}"),
+    ("{\n  |a\n  }", "di{", "{\n  |}"),
+    ("{\n\n|}", "di{", "{\n|}"),
+    ("{ a\n  |b\n}", "di{", "|{\n}"),
+    // 印はオペレータのモーションにもなる（`'a` は行単位、`` `a `` は文字単位）
+    ("a\nb|cd\ne", "majd'a", "|a"),
+    ("a\nb|cd\ne", "ma0d`a", "a\n|cd\ne"),
+    // `+` `-` `Enter` `_` `g_` `|`
+    ("|a\n  b\nc", "<CR>", "a\n  |b\nc"),
+    ("a\n  b\n|c", "-", "a\n  |b\nc"),
+    ("|a\n  b\nc", "-", "|a\n  b\nc"),
+    ("a\n  |b\nc", "d_", "a\n|c"),
+    ("a b  \nc|", "kg_", "a |b  \nc"),
+    ("  abc|d", "3|", "  |abcd"),
+    ("  abc|d", "d3|", "  |d"),
     // 行単位の Visual の `r` のあとは、最初の行の行頭
     ("ab\nc|d", "Vkr-", "|--\n--"),
     ("  \n | ", "VggrQ", "|QQ\nQQ"),

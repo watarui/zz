@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
-use crate::vim::state::{Find, FindStop, Operator, Visual, VisualKind};
+use crate::vim::state::{Find, FindStop, MarkJump, Operator, Visual, VisualKind};
 use crate::vim::text::{CharClass, Column};
 
 use super::Step;
@@ -57,6 +57,19 @@ pub(super) enum Motion {
     Percent(usize),
     /// `}` `{`
     Paragraph(Direction),
+    /// `+` `Enter`（下）と `-`（上）: 回数分の行の最初の空白でない文字
+    LineFirstNonBlank(Direction),
+    /// `_`: 回数 - 1 行下の最初の空白でない文字（`d_` は `dd`）
+    CurrentLineFirstNonBlank,
+    /// `g_`: 回数 - 1 行下の最後の空白でない文字
+    LastNonBlank,
+    /// `{count}|`: 今の行の `count` 文字目
+    Column,
+    /// `'a`（`Line`）と `` `a ``（`Exact`）
+    Mark {
+        name: char,
+        jump: MarkJump,
+    },
 }
 
 /// モーションの範囲の扱い
@@ -140,6 +153,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'L' => Motion::Screen(ScreenLine::Bottom(count.unwrap_or(1))),
             '}' => Motion::Paragraph(Direction::Forward),
             '{' => Motion::Paragraph(Direction::Backward),
+            '+' => Motion::LineFirstNonBlank(Direction::Forward),
+            '-' => Motion::LineFirstNonBlank(Direction::Backward),
+            '_' => Motion::CurrentLineFirstNonBlank,
+            '|' => Motion::Column,
             _ => return None,
         })
     }
@@ -290,6 +307,40 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ),
             Motion::LineStart => (line_range.start, MotionKind::Exclusive),
             Motion::FirstNonBlank => (text.first_non_blank(line), MotionKind::Exclusive),
+            // 端の行からは失敗する（`j` `k` と同じ）
+            Motion::LineFirstNonBlank(direction) => {
+                let target_line = match direction {
+                    Direction::Forward if line < text.last_line() => {
+                        (line + count).min(text.last_line())
+                    }
+                    Direction::Backward if line > 0 => line.saturating_sub(count),
+                    _ => return None,
+                };
+                (text.first_non_blank(target_line), MotionKind::Linewise)
+            }
+            // 最後の行で回数を付けると失敗する（`$` と同じ）
+            Motion::CurrentLineFirstNonBlank | Motion::LastNonBlank => {
+                if count > 1 && line == text.last_line() {
+                    return None;
+                }
+                let target_line = (line + count - 1).min(text.last_line());
+                if motion == Motion::CurrentLineFirstNonBlank {
+                    (text.first_non_blank(target_line), MotionKind::Linewise)
+                } else {
+                    (text.last_non_blank(target_line), MotionKind::Inclusive)
+                }
+            }
+            Motion::Column => (
+                text.clamp_normal(text.offset(line, Column::At(count - 1))),
+                MotionKind::Exclusive,
+            ),
+            Motion::Mark { name, jump } => (
+                self.mark_position(name, jump)?,
+                match jump {
+                    MarkJump::Line => MotionKind::Linewise,
+                    MarkJump::Exact => MotionKind::Exclusive,
+                },
+            ),
             Motion::LineEnd => {
                 // `3$` は 2 行下の行末。最後の行で回数を付けると失敗する（Vim と同じ）
                 if count > 1 && line == text.last_line() {

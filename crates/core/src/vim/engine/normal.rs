@@ -46,7 +46,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Key::Left | Key::Backspace => 'h',
             Key::Right => 'l',
             Key::Up => 'k',
-            Key::Down | Key::Enter => 'j',
+            Key::Down => 'j',
+            // Enter は `+`（次の行の最初の空白でない文字。Vim と同じ）
+            Key::Enter => '+',
             Key::Char(ch) => ch,
             Key::Escape => return,
         };
@@ -122,7 +124,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'm' if operator.is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::SetMark));
             }
-            '\'' | '`' if operator.is_none() => {
+            '\'' | '`' => {
                 let jump = if ch == '`' {
                     MarkJump::Exact
                 } else {
@@ -182,6 +184,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.apply_motion(Motion::FirstLine(line), None);
             }
             'e' | 'E' => self.apply_motion(Motion::WordEndBackward { big: ch == 'E' }, None),
+            '_' => self.apply_motion(Motion::LastNonBlank, None),
             'v' if self.vim.pending.operator.is_none() => {
                 self.reselect_visual();
                 self.clear_pending();

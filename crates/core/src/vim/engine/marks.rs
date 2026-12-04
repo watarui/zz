@@ -7,6 +7,7 @@ use crate::vim::command::Notice;
 use crate::vim::state::{Mark, MarkJump};
 
 use super::Step;
+use super::motion::Motion;
 
 /// 行の `column` バイト目に一番近い、それより前の文字の頭。行が短くなっていれば行末
 fn char_start_at_or_before(content: &str, column: usize) -> usize {
@@ -29,21 +30,28 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.marks.insert(name, Mark { line, column });
     }
 
-    /// `'a` `` `a ``。印がなければ知らせる（E20）
+    /// `'a` `` `a ``。印がなければ知らせる（E20）。オペレータのあとならその範囲に当てる
+    /// （`d'a` は行単位、`` d`a `` は文字単位。Vim と同じ）
     pub(super) fn jump_to_mark(&mut self, mark: char, jump: MarkJump) {
-        let Some(Mark { line, column }) = self.vim.memory.marks.get(&mark).copied() else {
+        if self.mark_position(mark, jump).is_none() {
             self.notify(Notice::MarkNotSet);
+            self.clear_pending();
             return;
-        };
+        }
+        self.apply_motion(Motion::Mark { name: mark, jump }, None);
+    }
+
+    /// 印の位置。`'a` はその行の最初の空白でない文字、`` `a `` は付けた位置（行が短くなっていれば行末）
+    pub(super) fn mark_position(&self, mark: char, jump: MarkJump) -> Option<usize> {
+        let Mark { line, column } = self.vim.memory.marks.get(&mark).copied()?;
         let line = line.min(self.text.last_line());
-        let target = match jump {
+        Some(match jump {
             MarkJump::Line => self.text.first_non_blank(line),
             MarkJump::Exact => {
                 let content = self.text.line_text(line);
                 self.text.line_range(line).start + char_start_at_or_before(&content, column)
             }
-        };
-        self.move_cursor_or_head(target);
+        })
     }
 
     /// `:marks`: テキストの中にある印を、行番号（1 始まり）と行の中身を添えて知らせる
