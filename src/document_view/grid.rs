@@ -201,6 +201,8 @@ pub(super) struct GridPane {
     filter_open: bool,
     /// 見せる行: 絞り込みの条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
     shown: Shown,
+    /// 表にしたときのセルと、セルの頭からのバイト数（同じセルのままテキストに戻ったら、その位置へ戻す）
+    entry: (CellPos, usize),
     _subscriptions: [Subscription; 3],
 }
 
@@ -805,6 +807,10 @@ impl DocumentView {
             (state.text().to_string(), state.cursor())
         };
         let data = Rc::new(GridData::new(text, delimiter));
+        let entry = {
+            let pos = data.sheet.locate(offset);
+            (pos, offset.saturating_sub(data.sheet.offset_of(pos)))
+        };
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(1)
@@ -880,6 +886,7 @@ impl DocumentView {
             filter_input,
             filter_open: false,
             shown,
+            entry,
             _subscriptions: [blurred, resized, filtered],
         });
         self.grid_event(GridEvent::Opened { offset }, window, cx);
@@ -899,7 +906,19 @@ impl DocumentView {
         let offset = {
             let text = self.state.read(cx).text().to_string();
             let sheet = Sheet::parse(&text, pane.data.sheet.delimiter());
-            sheet.offset_of(sheet.clamp(pane.grid.cursor()))
+            let pos = sheet.clamp(pane.grid.cursor());
+            let start = sheet.offset_of(pos);
+            match (pane.entry, sheet.cell(pos)) {
+                // 入ったときと同じセルなら、セルの中の位置も戻す（セルが短くなっていれば末尾）
+                ((entered, within), Some(cell)) if entered == pos => {
+                    let mut offset = (start + within).min(cell.end);
+                    while !text.is_char_boundary(offset) {
+                        offset -= 1;
+                    }
+                    offset
+                }
+                _ => start,
+            }
         };
         self.select(offset..offset, cx);
         self.expected_selection = offset..offset;

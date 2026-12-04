@@ -383,6 +383,31 @@ fn 表とテキストを切り替える(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 行き来してもセルの中の位置を保つ(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "abc,defg\nhij,klmn\n", colored);
+    // 2 行目の 2 列目の 3 文字目（m）
+    keys(cx, "jfm");
+    act(cx, ToggleTable);
+    assert_eq!(cursor(&view, cx), (1, 1));
+    act(cx, ToggleTable);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "abc,defg\nhij,kln\n");
+}
+
+#[gpui_kit::test]
+fn 大きな表で行き来しても同じ行を見せる(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(400, 3), colored);
+    keys(cx, "300G");
+    act(cx, ToggleTable);
+    assert_eq!(cursor(&view, cx), (299, 0));
+    assert!(shows(cx, 299, 0), "表でもその行が見える");
+    keys(cx, "j");
+    act(cx, ToggleTable);
+    keys(cx, "x");
+    assert!(text(&view, cx).contains("\n300-c0,"), "表で動いた行から続ける");
+}
+
+#[gpui_kit::test]
 fn 表にできるのはcsvとtsvだけ(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TABLE, table);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
