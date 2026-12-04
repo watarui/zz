@@ -28,6 +28,9 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\ncd\ne|f", "ygg", "|ab\ncd\nef"),
     ("a\nb|cd", "yk", "|a\nbcd"),
     ("a|b\ncd", "yj", "a|b\ncd"),
+    // 最後の空行での `e` `E` は戻らない
+    ("a\n|", "e", "a\n|"),
+    ("-\n|", "2E", "-\n|"),
     // `yy` `Y` はカーソルを動かさない
     ("  a|b", "yy", "  a|b"),
     ("  a|b\ncd", "2yy", "  a|b\ncd"),

@@ -315,8 +315,9 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         while position < len && self.word_class(position, big).is_space() {
             position = self.next(position);
         }
+        // この先に単語がなければ最後の文字へ。ただし前へは戻らない（最後の空行にいるときなど）
         if position >= len {
-            return self.previous(len);
+            return self.previous(len).max(offset);
         }
         let current = self.word_class(position, big);
         while self.next(position) < len && self.word_class(self.next(position), big) == current {
