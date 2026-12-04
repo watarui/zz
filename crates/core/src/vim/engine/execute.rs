@@ -182,6 +182,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn goto_line(&mut self, line: usize) {
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
+        let cursor = self.cursor();
+        self.remember_jump(cursor);
         let target = self.text.first_non_blank(line.min(self.text.last_line()));
         self.move_cursor(target);
     }

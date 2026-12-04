@@ -92,7 +92,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.remove_cursor_moves();
                 self.apply_operator(operator, origin, found.start, MotionKind::Exclusive, false);
             }
-            (Some(found), None) => self.move_cursor_or_head(found.start),
+            (Some(found), None) => {
+                self.remember_jump(origin);
+                self.move_cursor_or_head(found.start);
+            }
             (None, _) => self.restore_cursor(origin),
         }
     }
@@ -139,12 +142,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             };
             offset = found.start;
         }
-        match self.vim.pending.operator {
-            Some((operator, _)) => {
-                let cursor = self.cursor();
-                self.apply_operator(operator, cursor, offset, MotionKind::Exclusive, false);
-            }
-            None => self.move_cursor_or_head(offset),
+        if let Some((operator, _)) = self.vim.pending.operator {
+            let cursor = self.cursor();
+            self.apply_operator(operator, cursor, offset, MotionKind::Exclusive, false);
+        } else {
+            let cursor = self.cursor();
+            self.remember_jump(cursor);
+            self.move_cursor_or_head(offset);
         }
     }
 

@@ -1,6 +1,8 @@
 //! 印（`m{a-z}` で付け、`'a` `` `a `` で飛ぶ。`:marks` で一覧）
 //!
 //! 印は行番号と行頭からのバイト数で覚える（テキストを編集しても動かさない）。
+//! 飛ぶ移動（`G` `gg` `%` `{` `}` 検索 `:10` 印へ）の前の位置は印 `'` に覚え、`''`（またはバッククォートを 2 つ）で
+//! 戻る（Vim と同じ）。
 
 use crate::text::TextSource;
 use crate::vim::command::Notice;
@@ -8,6 +10,14 @@ use crate::vim::state::{Mark, MarkJump};
 
 use super::Step;
 use super::motion::Motion;
+
+/// 飛ぶ前の位置の印の名前
+const CONTEXT_MARK: char = '\'';
+
+/// バッククォートの印は `'` と同じ印（どちらで戻っても同じ位置）
+const fn context_mark(name: char) -> char {
+    if name == '`' { CONTEXT_MARK } else { name }
+}
 
 /// 行の `column` バイト目に一番近い、それより前の文字の頭。行が短くなっていれば行末
 fn char_start_at_or_before(content: &str, column: usize) -> usize {
@@ -19,20 +29,31 @@ fn char_start_at_or_before(content: &str, column: usize) -> usize {
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `m{char}`: カーソルの位置に印を付ける（`a`〜`z` だけ）
+    /// `m{char}`: カーソルの位置に印を付ける（`a`〜`z` と、飛ぶ前の位置の `'` `` ` ``）
     pub(super) fn set_mark(&mut self, name: char) {
-        if !name.is_ascii_lowercase() {
+        let name = context_mark(name);
+        if !(name.is_ascii_lowercase() || name == CONTEXT_MARK) {
             return;
         }
         let cursor = self.cursor();
-        let line = self.text.line(cursor);
-        let column = cursor - self.text.line_range(line).start;
+        self.put_mark(name, cursor);
+    }
+
+    fn put_mark(&mut self, name: char, at: usize) {
+        let line = self.text.line(at);
+        let column = at - self.text.line_range(line).start;
         self.vim.memory.marks.insert(name, Mark { line, column });
+    }
+
+    /// 飛ぶ移動の前の位置を覚える（`''` で戻る）
+    pub(super) fn remember_jump(&mut self, from: usize) {
+        self.put_mark(CONTEXT_MARK, from);
     }
 
     /// `'a` `` `a ``。印がなければ知らせる（E20）。オペレータのあとならその範囲に当てる
     /// （`d'a` は行単位、`` d`a `` は文字単位。Vim と同じ）
     pub(super) fn jump_to_mark(&mut self, mark: char, jump: MarkJump) {
+        let mark = context_mark(mark);
         if self.mark_position(mark, jump).is_none() {
             self.notify(Notice::MarkNotSet);
             self.clear_pending();

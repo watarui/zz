@@ -168,6 +168,47 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|foo bar\nfoo", "*:%s//X/g<CR>", "X bar\n|X"),
     ("|foo bar\nfoo", "/bar<CR>:%s//X<CR>", "|foo X\nfoo"),
     ("|a\nb\na", "/a<CR>:g//d<CR>", "|b"),
+    // 飛ぶ移動（`G` 検索 `%` `:4` 印へ）の前の位置へ `''` `` `` `` で戻る（戻るたびに入れ替わる）
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "G''",
+        "fn main() {\n    |let x = foo(a, b);\n    let y = foo(b);\n}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "G''''",
+        "fn main() {\n    let x = foo(a, b);\n    let y = foo(b);\n|}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "/y<CR>``",
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "*``",
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        ":4<CR>``",
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "%``",
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "maG'a``",
+        "fn main() {\n    let x = foo(a, b);\n    let y = foo(b);\n|}",
+    ),
+    (
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+        "m`G``",
+        "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
+    ),
     // `&` は直前の置換をこの行に（フラグは引き継がず、`.` では繰り返さない）
     ("|foo foo\nfoo foo", ":s/foo/X/g<CR>j&", "X X\n|X foo"),
     (

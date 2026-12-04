@@ -72,6 +72,22 @@ pub(super) enum Motion {
     },
 }
 
+impl Motion {
+    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions）
+    const fn is_jump(self) -> bool {
+        matches!(
+            self,
+            Self::FirstLine(_)
+                | Self::LastLine(_)
+                | Self::Screen(_)
+                | Self::MatchingBracket
+                | Self::Percent(_)
+                | Self::Paragraph(_)
+                | Self::Mark { .. }
+        )
+    }
+}
+
 /// モーションの範囲の扱い
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MotionKind {
@@ -182,6 +198,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         if !matches!(motion, Motion::Up | Motion::Down) {
             self.vim.memory.desired_column = (motion == Motion::LineEnd).then_some(Column::End);
+        }
+        if operator.is_none() && motion.is_jump() {
+            self.remember_jump(from);
         }
         if let Some(operator) = operator {
             // `cw` は単語の末尾までを変更する（後ろの空白は残す）
