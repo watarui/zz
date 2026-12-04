@@ -244,7 +244,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 };
                 self.enter_insert(at, OnLeave::Nothing);
             }
-            'I' => self.enter_insert(self.text.first_non_blank(line), OnLeave::Nothing),
+            // 空白だけの行では、最後の空白の後ろに入る（Vim の既定。`cpoptions` の `H` がないとき）
+            'I' => self.enter_insert(self.text.indent_end(line), OnLeave::Nothing),
             'A' => self.enter_insert(line_range.end, OnLeave::Nothing),
             'o' => self.open_line(Direction::Forward),
             'O' => self.open_line(Direction::Backward),

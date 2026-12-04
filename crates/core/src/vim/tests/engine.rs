@@ -141,6 +141,18 @@ mod motion {
         let mut vim = Harness::new("|a\n   \nb");
         vim.keys("j^");
         assert_eq!(vim.marked(), "a\n  | \nb");
+        // オペレータに渡しても、最後の空白は範囲に入らない
+        let mut vim = Harness::new("a\n|   \nb");
+        vim.keys("d^");
+        assert_eq!(vim.marked(), "a\n| \nb");
+    }
+
+    /// `I` は、空白だけの行では最後の空白の後ろに入る（`^` と違い、行末まで進む）
+    #[test]
+    fn insert_at_line_start_on_a_blank_line_goes_after_the_blanks() {
+        let mut vim = Harness::new("a\n|   \nb");
+        vim.keys("Ix<Esc>");
+        assert_eq!(vim.marked(), "a\n   |x\nb");
     }
 
     /// 2 行目より後ろでも、`h` は前の文字（複数バイト）の先頭へ

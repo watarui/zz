@@ -220,7 +220,8 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    fn indent_end(&self, line: usize) -> usize {
+    /// 行頭の空白の後ろ。空白だけの行なら行末（`I` が入る位置。`^` と違い、最後の空白の後ろまで進む）
+    pub fn indent_end(&self, line: usize) -> usize {
         let range = self.line_range(line);
         let indent = self.with_line(line, |content| {
             content.len() - content.trim_start_matches([' ', '\t']).len()
@@ -295,7 +296,8 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             match self.word_class(position, big) {
                 CharClass::Newline => {
                     position = self.next(position);
-                    if self.word_class(position, big) == CharClass::Newline && position < len {
+                    // 末尾も改行と同じ種類なので、ここで len を返しても最後の `len` と同じ
+                    if self.word_class(position, big) == CharClass::Newline {
                         return position;
                     }
                 }
