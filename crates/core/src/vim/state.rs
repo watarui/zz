@@ -142,6 +142,27 @@ pub struct Insert {
     pub pending_escape: Option<(char, Millis)>,
     /// 抜けるときの後始末
     pub on_leave: OnLeave,
+    /// 回数付きで入ったなら、抜けるときに入力した文字列を足す回数と場所
+    pub repeat: Option<InsertRepeat>,
+}
+
+/// 回数付きの入力（`3ix<Esc>` `80i-<Esc>` `3ox<Esc>`）。抜けるときに、入力した文字列を残りの回数だけ足す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InsertRepeat {
+    /// 入力を始めた位置
+    pub start: usize,
+    /// 足す回数（回数より 1 少ない）
+    pub times: usize,
+    pub place: RepeatPlace,
+}
+
+/// 回数付きの入力を足す場所
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatPlace {
+    /// 入力の後ろに続けて（`i` `a` `I` `A`）
+    Inline,
+    /// 下に同じ字下げの行を開いて 1 回ずつ（`o` `O`。何も打っていなければ空行）
+    NewLines,
 }
 
 impl Insert {
@@ -171,6 +192,8 @@ pub enum OnLeave {
 pub struct BlockInsert {
     /// 最初の行で入力を始めた位置
     pub start: usize,
+    /// 抜けたあとのカーソルの位置。`I` `A` は矩形の左上へ戻る（Vim と同じ）。`c` は `None`（打った文字の上）
+    pub leave_at: Option<usize>,
     /// 入力を複製する行（最初の行は含まない。両端を含む）
     pub first_line: usize,
     pub last_line: usize,
@@ -386,6 +409,8 @@ impl Find {
 pub enum Prefix {
     /// `g`
     G,
+    /// `Z`（`ZZ` `ZQ`）
+    Z,
     /// オペレータや Visual モードのあとの `i` / `a`
     TextObject(Scope),
     /// `r` `f` などのあとで、次の 1 文字を待つ
@@ -416,6 +441,7 @@ impl Pending {
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
             Some(Prefix::G) => result.push('g'),
+            Some(Prefix::Z) => result.push('Z'),
             Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
             Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
             Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),

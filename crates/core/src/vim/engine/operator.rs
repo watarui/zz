@@ -8,7 +8,6 @@ use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, OnLeave, Operator, Register, RegisterKind};
-use crate::vim::text::Column;
 
 use super::Step;
 use super::motion::MotionKind;
@@ -66,8 +65,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn apply_to_lines(&mut self, operator: Operator) {
         let lines = self.take_count() - 1;
         let cursor = self.cursor();
-        let line = (self.text.line(cursor) + lines).min(self.text.last_line());
-        let target = self.text.line_range(line).start;
+        let line = self.text.line(cursor);
+        // 最後の行で回数を付けると失敗する（途中の行からなら、最後の行までに縮める。Vim と同じ）
+        if lines > 0 && line == self.text.last_line() {
+            self.clear_pending();
+            return;
+        }
+        let last = (line + lines).min(self.text.last_line());
+        // Vim は最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルはそこと元の位置の前の方）
+        let target = self.text.first_non_blank(last);
         self.apply_operator(operator, cursor, target, MotionKind::Linewise, false);
     }
 
@@ -93,9 +99,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if is_case {
                 let start = self.text.line_range(first_line).start;
                 let end = self.text.line_range(last_line).end;
-                self.convert_case(operator, start..end, start);
+                // カーソルは範囲の先頭の行ではなく、元の位置と行き先の前の方（`gUk` は上の行の同じ列。Vim と同じ）
+                self.convert_case(operator, start..end, lower);
             } else {
-                self.apply_linewise(operator, first_line, last_line, from);
+                self.apply_linewise(operator, first_line, last_line, lower);
             }
             return;
         }
@@ -162,14 +169,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let register = self.linewise_register(first, last);
         self.store_register(register, Taken::of(operator));
         match operator {
+            // ヤンクのあとは `cursor`（元の位置とモーションの先の前の方。`ygg` は 1 行目の先頭の非空白、
+            // `yk` は上の行の同じ列。Vim と同じ）
             Operator::Yank => {
                 self.vim.mode = Mode::Normal;
-                let target = if self.text.line(cursor) == first {
-                    cursor
-                } else {
-                    let column = Column::At(self.text.column(cursor));
-                    self.text.clamp_normal(self.text.offset(first, column))
-                };
+                let target = self.text.clamp_normal(cursor);
                 self.move_cursor(target);
             }
             Operator::Delete => {

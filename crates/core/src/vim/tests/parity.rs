@@ -1,0 +1,81 @@
+//! 本物の Vim と比べる差分テスト（`against_vim`）で見つけた食い違いを直したもの。
+//! 期待値は Vim 9.1（`autoindent` `shiftwidth=4` `expandtab`）で確かめた。
+
+use super::Harness;
+use crate::vim::command::Command;
+
+/// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
+const CASES: &[(&str, &str, &str)] = &[
+    // 端の行から外へ出るモーションは失敗し、オペレータごと取り消す
+    ("|a\nb", "dk", "|a\nb"),
+    ("a\n|b", "dj", "a\n|b"),
+    ("a\n|b", "2dd", "a\n|b"),
+    ("a\n|bcd", "3$", "a\n|bcd"),
+    ("a\nb|cd", "2D", "a\nb|cd"),
+    // 段落の移動は、回数を使い切る前にテキストの端に着いたら失敗する
+    ("|a\n\nb\n\nc\n\nd", "2}", "a\n\nb\n|\nc\n\nd"),
+    ("a\n\nb\n\nc\n\n|d", "3{", "a\n|\nb\n\nc\n\nd"),
+    ("a\n\nb\n\n|c", "3}", "a\n\nb\n\n|c"),
+    // 大文字・小文字のオペレータは、元の位置とモーションの先の前の方に残る
+    ("|aBc\nd", "guu", "|abc\nd"),
+    ("a\n|bc", "gUk", "|A\nBC"),
+    ("|ab\ncd\nef", "2gUU", "|AB\nCD\nef"),
+    // 行単位の Visual のあとは、起点の行の行頭とカーソルの前の方
+    ("a|bc\nde", "Vjy", "|abc\nde"),
+    ("a|bc", "Vy", "|abc"),
+    ("ab\nc|de", "Vky", "a|b\ncde"),
+    // 行単位のヤンクも、元の位置とモーションの先の前の方
+    ("ab\ncd\ne|f", "ygg", "|ab\ncd\nef"),
+    ("a\nb|cd", "yk", "|a\nbcd"),
+    ("a|b\ncd", "yj", "a|b\ncd"),
+    // オペレータの回数は `G` `gg` の行番号になる。`{count}%` は全体のその割合の行
+    ("|a\nb\nc\nd", "2dG", "|c\nd"),
+    ("|A\nB\nC\nD", "2guG", "|a\nb\nC\nD"),
+    ("|a\nb\nc\nd", "50%", "a\n|b\nc\nd"),
+    ("|a\nb\nc\nd", "101%", "|a\nb\nc\nd"),
+    // 矩形の `>` `<` は矩形の左の列からずらす。左の列に届かない行は飛ばす
+    ("a|bcd\nx\nefgh", "<C-v>jj>", "a|    bcd\nx    \ne    fgh"),
+    ("a|      b\nc      d\ne", "<C-v>jj<", "a|  b\nc  d\ne"),
+    ("a|  b\nc      d", "<C-v>j2<", "a|b\ncd"),
+    // 矩形の `I` `A` のあとは矩形の左上。何も打たなければ動かない
+    ("a|bc\ndef", "<C-v>jIX<Esc>", "a|Xbc\ndXef"),
+    ("a|bc\ndef", "<C-v>jAX<Esc>", "a|bXc\ndeXf"),
+    ("a|bc\ndef", "<C-v>jA<Esc>", "a|bc\ndef"),
+    // 自動の字下げを消して抜けても、上下に動くときの列は字下げの後ろ
+    ("  |a\n  b", "O<Esc>j", "\n  |a\n  b"),
+    // 回数付きの挿入は、抜けるときに入力をその回数にする
+    ("a|b", "3ix<Esc>", "axx|xb"),
+    ("a|b", "3ax<Esc>", "abxx|x"),
+    ("a|b", "2Ax<Esc>", "abx|x"),
+    ("  |a\nb", "3ox<Esc>", "  a\n  x\n  x\n  |x\nb"),
+    ("  |a\nb", "3Ox<Esc>", "  x\n  x\n  |x\n  a\nb"),
+    ("  |a\nb", "3o<Esc>", "  a\n\n\n|\nb"),
+    // `.` の回数は元の回数の代わり
+    ("|abcdef", "cwX<Esc>w2.", "|X"),
+    ("|abc def", "s<Esc>2.", "| def"),
+    ("|a", "ix<Esc>3.", "xx|xxa"),
+];
+
+#[test]
+fn behaves_like_vim() {
+    for (before, keys, after) in CASES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+    }
+}
+
+#[test]
+fn zz_writes_and_closes_and_zq_closes_without_writing() {
+    let mut vim = Harness::new("|a");
+    vim.keys("ZZ");
+    assert_eq!(vim.others, vec![Command::Write, Command::Close]);
+    let mut vim = Harness::new("|a");
+    vim.keys("ZQ");
+    assert_eq!(vim.others, vec![Command::Close]);
+    // ほかのキーは `Z` ごと捨てる
+    let mut vim = Harness::new("|ab");
+    vim.keys("Zx");
+    assert_eq!(vim.marked(), "|ab");
+    assert_eq!(vim.others, Vec::new());
+}

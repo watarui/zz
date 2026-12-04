@@ -14,8 +14,8 @@ use crate::vim::state::{
 use crate::vim::text::{Column, VimText};
 
 use super::Step;
-use super::operator::shift_direction;
 use super::register::{PutOver, Taken};
+use crate::vim::ex::ShiftDirection;
 
 /// 矩形選択の列の範囲（0 始まりの文字数、両端を含む）。右端が `None` なら行末まで（`$`）。
 ///
@@ -127,8 +127,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(top) = ranges.first().cloned() else {
             return;
         };
+        // 抜けたら矩形の左上へ戻る（右に打った文字はその位置を動かさない）
+        let leave_at = Some(top.start);
         if edge == BlockEdge::Left {
-            self.begin_block_insert(top.start, first, last, Column::At(left), ShortLines::Skip);
+            self.begin_block_insert(
+                top.start,
+                (first, last),
+                Column::At(left),
+                ShortLines::Skip,
+                leave_at,
+            );
             return;
         }
         let column = right.map(|right| right + 1);
@@ -144,19 +152,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         let column = column.map_or(Column::End, Column::At);
-        self.begin_block_insert(start, first, last, column, ShortLines::Pad);
+        self.begin_block_insert(start, (first, last), column, ShortLines::Pad, leave_at);
     }
 
+    /// 矩形の `first` 行から `last` 行への入力を `start` から始める。1 行だけで戻る位置もなければ、ふつうの入力
     fn begin_block_insert(
         &mut self,
         start: usize,
-        first: usize,
-        last: usize,
+        (first, last): (usize, usize),
         column: Column,
         short_lines: ShortLines,
+        leave_at: Option<usize>,
     ) {
-        let block = (last > first).then_some(BlockInsert {
+        let block = (last > first || leave_at.is_some()).then_some(BlockInsert {
             start,
+            leave_at,
             first_line: first + 1,
             last_line: last,
             column,
@@ -168,7 +178,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
     }
 
-    /// 矩形選択の `d` `x` `y` `c` `s` `>` `<`
+    /// 矩形選択の `d` `x` `y` `c` `s`（`>` `<` は [`Self::shift_block`]）
     pub(super) fn apply_block_operator(&mut self, operator: Operator, visual: Visual) {
         let ranges = self.block_ranges(visual);
         let (left, _) = self.block_columns(visual);
@@ -176,10 +186,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let last = self.text.line(visual.upper());
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
-        if let Some(direction) = shift_direction(operator) {
-            self.shift_lines(first, last, direction, 1);
-            return;
-        }
         let Some(top) = ranges.first().cloned() else {
             return;
         };
@@ -201,12 +207,80 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         self.delete_ranges(&ranges);
         if operator == Operator::Change {
-            self.begin_block_insert(top.start, first, last, Column::At(left), ShortLines::Skip);
+            self.begin_block_insert(
+                top.start,
+                (first, last),
+                Column::At(left),
+                ShortLines::Skip,
+                None,
+            );
         } else {
             // 下の行の編集は上の行の位置を変えないので、最初の行の編集だけを当てて位置を決める
             let target = self.after(top.clone(), "", |after| after.clamp_normal(top.start));
             self.move_cursor(target);
         }
+    }
+
+    /// 矩形選択の `>` `<`: 行全体ではなく、矩形の左端の列から `times` 段ずらす（Vim と同じ）。
+    /// `>` は左端に空白を入れ（左端に届かない短い行は飛ばす）、`<` は左端から続く空白を、ずらす幅まで消す。
+    /// カーソルは矩形の左上
+    pub(super) fn shift_block(&mut self, visual: Visual, direction: ShiftDirection, times: usize) {
+        let (left, _) = self.block_columns(visual);
+        let first = self.text.line(visual.lower());
+        let last = self.text.line(visual.upper());
+        self.vim.mode = Mode::Normal;
+        self.vim.memory.desired_column = None;
+        let tab_width = self.vim.settings.shift_width.get();
+        let width = tab_width * times;
+        let top_left = self.text.offset(first, Column::At(left));
+        // 下の行から書き換えると、上の行の位置がずれない。最初の行の編集は最後に当て、カーソルの位置を決める
+        let mut top_edit = None;
+        for line in (first..=last).rev() {
+            let line_end = self.text.line_range(line).end;
+            if self.text.column(line_end) < left {
+                continue;
+            }
+            let start = self.text.offset(line, Column::At(left));
+            let edit = match direction {
+                ShiftDirection::Indent => (start..start, " ".repeat(width)),
+                ShiftDirection::Outdent => {
+                    let mut removed = 0;
+                    let end = self
+                        .text
+                        .substring(start..line_end)
+                        .chars()
+                        .map_while(|ch| match ch {
+                            ' ' => Some((1, ch)),
+                            '\t' => Some((tab_width, ch)),
+                            _ => None,
+                        })
+                        .take_while(|&(columns, _)| {
+                            let fits = removed < width;
+                            removed += columns;
+                            fits
+                        })
+                        .fold(start, |at, (_, ch)| at + ch.len_utf8());
+                    (start..end, String::new())
+                }
+            };
+            if edit.0.is_empty() && edit.1.is_empty() {
+                continue;
+            }
+            if line == first {
+                top_edit = Some(edit);
+            } else {
+                self.replace(edit.0, edit.1);
+            }
+        }
+        let target = match top_edit {
+            Some((range, text)) => {
+                let target = self.after(range.clone(), &text, |after| after.clamp_normal(top_left));
+                self.replace(range, text);
+                target
+            }
+            None => self.text.clamp_normal(top_left),
+        };
+        self.move_cursor(target);
     }
 
     /// 矩形選択の各行の部分を置き換える（`r` `~` `u` `U`）
@@ -237,16 +311,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードを抜けるときに、矩形選択の `I` `A` `c` で入力した文字列をほかの行にも入れる。
     /// 入力した行より下の行だけを書き換えるので、入力した行の位置はずれない。
-    /// 後始末はここで取り出す（字下げを消すかは、呼ぶ前に決めてある）
-    pub(super) fn replicate_block_insert(&mut self, end: usize) {
+    /// 後始末はここで取り出す（字下げを消すかは、呼ぶ前に決めてある）。抜けたあとのカーソルの位置
+    /// （[`BlockInsert::leave_at`]）を返す
+    pub(super) fn replicate_block_insert(&mut self, end: usize) -> Option<usize> {
         let Mode::Insert(insert) = &mut self.vim.mode else {
-            return;
+            return None;
         };
         let OnLeave::ReplicateBlock(block) = std::mem::take(&mut insert.on_leave) else {
-            return;
+            return None;
         };
-        if end <= block.start || self.text.line(end) != self.text.line(block.start) {
-            return;
+        // 何も打たずに抜けたら、ふつうの Insert と同じくカーソルを 1 文字左へ（Vim と同じ）
+        if end <= block.start {
+            return None;
+        }
+        if self.text.line(end) != self.text.line(block.start) {
+            return block.leave_at;
         }
         let inserted = self.text.substring(block.start..end);
         for line in (block.first_line..=block.last_line.min(self.text.last_line())).rev() {
@@ -267,6 +346,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         }
+        block.leave_at
     }
 
     /// 矩形の行ごとの範囲を消す（下の行から消すと、上の行の位置がずれない）

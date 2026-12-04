@@ -456,19 +456,27 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    /// `}` `{`: 次（前）の段落の区切り（空行）。なければ最終行（先頭行）。
-    pub fn paragraph_boundary(&self, line: usize, forward: bool) -> usize {
+    /// `}` `{` の 1 回分: 次（前）の段落の区切り（空行）。見つからずに端まで来たら `Err(最終行か先頭行)`
+    /// （回数が残っていれば失敗にするため、見つけた区切りと分ける。Vim の `findpar` と同じ）
+    pub fn paragraph_boundary(&self, line: usize, forward: bool) -> Result<usize, usize> {
         let limit = if forward { self.last_line() } else { 0 };
         let step = |line: usize| if forward { line + 1 } else { line - 1 };
+        let empty = |line: usize| self.line_range(line).is_empty();
         let mut current = line;
         // いま空行にいるなら、まず空行を抜ける
-        while current != limit && self.line_range(current).is_empty() {
+        while current != limit && empty(current) {
             current = step(current);
         }
-        while current != limit && !self.line_range(current).is_empty() {
-            current = step(current);
+        if empty(current) {
+            return Err(current);
         }
-        current
+        while current != limit {
+            current = step(current);
+            if empty(current) {
+                return Ok(current);
+            }
+        }
+        Err(current)
     }
 
     // MARK: テキストオブジェクト

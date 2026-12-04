@@ -8,7 +8,8 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
 use crate::vim::input::Key;
 use crate::vim::state::{
-    CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, Scope, Visual, VisualKind,
+    CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RepeatPlace, Scope, Visual,
+    VisualKind,
 };
 
 use super::Step;
@@ -53,6 +54,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(Prefix::G) => {
                 self.vim.pending.prefix = None;
                 self.g_key(ch);
+                return;
+            }
+            Some(Prefix::Z) => {
+                self.z_key(ch);
+                self.clear_pending();
                 return;
             }
             Some(Prefix::TextObject(scope)) => {
@@ -107,6 +113,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn prefix_or_operator_key(&mut self, ch: char, operator: Option<Operator>) -> bool {
         match ch {
             'g' => self.vim.pending.prefix = Some(Prefix::G),
+            'Z' if operator.is_none() && self.vim.mode.visual().is_none() => {
+                self.vim.pending.prefix = Some(Prefix::Z);
+            }
             'r' if operator.is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Replace));
             }
@@ -169,7 +178,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn g_key(&mut self, ch: char) {
         match ch {
             'g' => {
-                let line = self.vim.pending.count.take();
+                let line = self.line_number();
                 self.apply_motion(Motion::FirstLine(line), None);
             }
             'e' | 'E' => self.apply_motion(Motion::WordEndBackward { big: ch == 'E' }, None),
@@ -185,6 +194,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 Some(operator) => self.operator_key(operator),
                 None => self.clear_pending(),
             },
+        }
+    }
+
+    /// `Z` のあとのキー: `ZZ` は書いて閉じる（`:x`）、`ZQ` は閉じる（`:q!`）。ほかのキーは `Z` ごと捨てる
+    /// （Vim と同じく、次のキーは別のコマンドにならない）
+    fn z_key(&mut self, ch: char) {
+        match ch {
+            'Z' => self.out.extend([Command::Write, Command::Close]),
+            'Q' => self.out.push(Command::Close),
+            _ => {}
         }
     }
 
@@ -235,20 +254,29 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line(cursor);
         let line_range = self.text.line_range(line);
         match ch {
-            'i' => self.enter_insert(cursor, OnLeave::Nothing),
-            'a' => {
-                let at = if line_range.is_empty() {
-                    cursor
-                } else {
-                    self.text.next(cursor)
+            // 回数があれば、抜けるときに入力した文字列をその回数にする（`80i-<Esc>`。Vim と同じ）
+            'i' | 'a' | 'I' | 'A' => {
+                let at = match ch {
+                    'i' => cursor,
+                    'a' if line_range.is_empty() => cursor,
+                    'a' => self.text.next(cursor),
+                    // 空白だけの行では、最後の空白の後ろに入る（Vim の既定。`cpoptions` の `H` がないとき）
+                    'I' => self.text.indent_end(line),
+                    _ => line_range.end,
                 };
+                let count = self.take_count();
                 self.enter_insert(at, OnLeave::Nothing);
+                self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
             }
-            // 空白だけの行では、最後の空白の後ろに入る（Vim の既定。`cpoptions` の `H` がないとき）
-            'I' => self.enter_insert(self.text.indent_end(line), OnLeave::Nothing),
-            'A' => self.enter_insert(line_range.end, OnLeave::Nothing),
-            'o' => self.open_line(Direction::Forward),
-            'O' => self.open_line(Direction::Backward),
+            'o' | 'O' => {
+                let count = self.take_count();
+                let direction = if ch == 'o' {
+                    Direction::Forward
+                } else {
+                    Direction::Backward
+                };
+                self.open_line(direction, count);
+            }
             'v' | 'V' => self.set_visual(Visual {
                 kind: if ch == 'v' {
                     VisualKind::Char

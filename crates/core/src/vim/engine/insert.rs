@@ -7,12 +7,14 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::{Key, KeyInput};
-use crate::vim::state::{Insert, Mode, OnLeave, Recording};
-use crate::vim::text::VimText;
+use crate::vim::state::{Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
+use crate::vim::text::{Column, VimText};
 
 use super::Step;
 
@@ -42,7 +44,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn insert_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
         let cursor = self.view.selection.start;
         if key == Key::Escape {
-            let cursor = match self.untouched_auto_indent(cursor, cursor) {
+            let indent = self.untouched_auto_indent(cursor, cursor);
+            let repeat = self.insert_repeat();
+            let cursor = match indent.clone() {
                 Some(indent) => {
                     let start = indent.start;
                     self.replace(indent, "");
@@ -50,8 +54,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 None => cursor,
             };
-            self.leave_insert(cursor);
+            let leave_at = self.leave_insert(cursor);
             self.exit_insert(cursor);
+            if let Some(repeat) = repeat {
+                // 字下げを消したなら何も打っていない（行は空になり、その終わりは行頭）
+                let (typed, line_end) = match &indent {
+                    Some(indent) => (String::new(), indent.start),
+                    None => (
+                        self.text.substring(repeat.start.min(cursor)..cursor),
+                        self.text.line_range(self.text.line(cursor)).end,
+                    ),
+                };
+                self.repeat_insert(repeat, cursor, line_end, &typed);
+            }
+            self.after_leaving_insert(leave_at, indent);
             return true;
         }
         let (Key::Char(ch), false) = (key, control) else {
@@ -76,7 +92,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if self.text.char_at(previous) == Some(first) {
                 let block = matches!(insert.on_leave, OnLeave::ReplicateBlock(_));
                 let indent = self.untouched_auto_indent(previous, cursor);
-                self.leave_insert(previous);
+                let repeat = self.insert_repeat();
+                let leave_at = self.leave_insert(previous);
                 if block {
                     // 矩形の挿入をほかの行にも入れた（エディタのカーソルが動いた）ので、打った文字の後ろに戻す。
                     // ほかの行は下にあるので、この行の位置は変わっていない
@@ -87,9 +104,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.out.push(Command::EraseTypedEscape);
                 // 1 文字目を消したあとの字下げを消す（字下げは 1 文字目の前なので、消しても位置は変わらない）。
                 // 置き換えたあとのカーソルは置き換えた所（行頭）
-                if let Some(indent) = indent {
+                if let Some(indent) = indent.clone() {
                     self.replace(indent, "");
                 }
+                if let Some(repeat) = repeat {
+                    // 位置は 1 文字目（`j`）を消したあとのテキストで
+                    let (typed, line_end) = match &indent {
+                        Some(indent) => (String::new(), indent.start),
+                        None => (
+                            self.text.substring(repeat.start.min(previous)..previous),
+                            self.text.line_range(self.text.line(previous)).end
+                                - (cursor - previous),
+                        ),
+                    };
+                    self.repeat_insert(repeat, previous, line_end, &typed);
+                }
+                self.after_leaving_insert(leave_at, indent);
                 return true;
             }
         }
@@ -146,6 +176,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         true
     }
 
+    /// 今の Insert モードが回数付きなら、抜けるときに足す回数と場所
+    fn insert_repeat(&self) -> Option<InsertRepeat> {
+        match &self.vim.mode {
+            Mode::Insert(insert) => insert.repeat,
+            _ => None,
+        }
+    }
+
     /// 今の Insert モードで、自動で入れた字下げに何も打たずに抜けるなら、消す字下げの範囲（[`untouched_indent`]）
     fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
         let Mode::Insert(Insert { on_leave, .. }) = &self.vim.mode else {
@@ -159,6 +197,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.mode = Mode::Insert(Insert {
             pending_escape: None,
             on_leave,
+            repeat: None,
         });
         self.vim.memory.desired_column = None;
         if let Some(recording) = &mut self.vim.memory.recording {
@@ -167,29 +206,89 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor(offset);
     }
 
-    /// `o`（`Forward`）`O`（`Backward`）: カーソルの行の下 / 上に、同じ字下げの行を足して入力を始める
-    pub(super) fn open_line(&mut self, direction: Direction) {
+    /// `o`（`Forward`）`O`（`Backward`）: カーソルの行の下 / 上に、同じ字下げの行を足して入力を始める。
+    /// 回数があれば、抜けるときに同じ行をその数だけにする
+    pub(super) fn open_line(&mut self, direction: Direction, count: usize) {
         let line = self.text.line(self.cursor());
         let line_range = self.text.line_range(line);
         let indent = self.text.indentation(line);
-        match direction {
+        let at = match direction {
             Direction::Forward => {
                 let at = line_range.end + 1 + indent.len();
                 self.replace(line_range.end..line_range.end, format!("\n{indent}"));
-                self.enter_insert(at, OnLeave::StripAutoIndent);
+                at
             }
             Direction::Backward => {
                 let at = line_range.start + indent.len();
                 self.replace(line_range.start..line_range.start, format!("{indent}\n"));
-                self.enter_insert(at, OnLeave::StripAutoIndent);
+                at
             }
+        };
+        self.enter_insert(at, OnLeave::StripAutoIndent);
+        self.repeat_insert_on_leave(at, count, RepeatPlace::NewLines);
+    }
+
+    /// 回数付きで入ったなら、抜けるときに足す回数と場所を覚える
+    pub(super) fn repeat_insert_on_leave(
+        &mut self,
+        start: usize,
+        count: usize,
+        place: RepeatPlace,
+    ) {
+        if let Mode::Insert(insert) = &mut self.vim.mode
+            && count > 1
+        {
+            insert.repeat = Some(InsertRepeat {
+                start,
+                times: count - 1,
+                place,
+            });
         }
     }
 
-    /// Insert モードを抜ける前に、入力した文字列を記録し、矩形選択の挿入をほかの行にも入れる
-    fn leave_insert(&mut self, end: usize) {
+    /// 回数付きの入力の残りを足す。`end` は入力の終わり、`line_end` はその行の終わり、`typed` は入力した
+    /// 文字列（いずれも抜けるときの編集を当てたあとのテキストで）。足したあとのカーソルの位置へ動く
+    fn repeat_insert(&mut self, repeat: InsertRepeat, end: usize, line_end: usize, typed: &str) {
+        let (at, added) = match repeat.place {
+            RepeatPlace::Inline if typed.is_empty() => return,
+            RepeatPlace::Inline => (end, typed.repeat(repeat.times)),
+            RepeatPlace::NewLines => {
+                let indent = if typed.is_empty() {
+                    String::new()
+                } else {
+                    self.text.indentation(self.text.line(repeat.start))
+                };
+                (line_end, format!("\n{indent}{typed}").repeat(repeat.times))
+            }
+        };
+        // 抜けたあとは足した最後の文字の上（空行を足したなら、最後の空行）
+        let tail = added.graphemes(true).next_back().unwrap_or_default();
+        let last = at + added.len();
+        let target = if tail == "\n" {
+            last
+        } else {
+            last - tail.len()
+        };
+        self.replace(at..at, added);
+        self.move_cursor(target);
+    }
+
+    /// Insert モードを抜ける前に、入力した文字列を記録し、矩形選択の挿入をほかの行にも入れる。
+    /// 矩形の `I` `A` なら、抜けたあとのカーソルの位置（矩形の左上）を返す
+    fn leave_insert(&mut self, end: usize) -> Option<usize> {
         self.record_inserted_text(end);
-        self.replicate_block_insert(end);
+        self.replicate_block_insert(end)
+    }
+
+    /// 抜けたあとの仕上げ。矩形の `I` `A` は矩形の左上へ戻る。自動の字下げを消したなら、上下に動くときの列は
+    /// 消した字下げの後ろのまま（`O<Esc>j` で下の行の字下げの後ろへ。Vim と同じ）
+    fn after_leaving_insert(&mut self, leave_at: Option<usize>, stripped: Option<Range<usize>>) {
+        if let Some(at) = leave_at {
+            self.move_cursor(at);
+        }
+        if let Some(indent) = stripped {
+            self.vim.memory.desired_column = Some(Column::At(self.text.column(indent.end)));
+        }
     }
 
     /// Normal モードに戻り、カーソルを 1 文字左へ（行頭ならそのまま）

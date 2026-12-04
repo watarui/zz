@@ -15,6 +15,7 @@ use crate::vim::text::VimText;
 
 use super::Step;
 use super::motion::MotionKind;
+use super::operator::shift_direction;
 use super::register::PutOver;
 
 /// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
@@ -140,6 +141,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.change_visual_case(operator);
             return;
         }
+        // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）
+        if let Some(direction) = shift_direction(operator) {
+            let times = self.take_count();
+            if visual.kind == VisualKind::Block {
+                self.shift_block(visual, direction, times);
+            } else {
+                self.vim.memory.desired_column = None;
+                let first = self.text.line(visual.lower());
+                let last = self.text.line(visual.upper());
+                self.shift_lines(first, last, direction, times);
+            }
+            return;
+        }
         if visual.kind == VisualKind::Block {
             self.apply_block_operator(operator, visual);
             return;
@@ -150,7 +164,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             MotionKind::Inclusive
         };
         self.vim.mode = Mode::Normal;
-        self.apply_operator(operator, visual.lower(), visual.upper(), kind, true);
+        let start = self.visual_start(visual);
+        self.apply_operator(operator, start, visual.upper(), kind, true);
+    }
+
+    /// 選択に当てたあとのカーソルの位置（選択の先頭）。行単位なら、起点の行の行頭とカーソルの前の方
+    /// （`Vjy` は起点の行の行頭、`Vky` は上の行のカーソルの列。Vim と同じ）
+    fn visual_start(&self, visual: Visual) -> usize {
+        match visual.kind {
+            VisualKind::Line => {
+                let anchor_line = self.text.line_range(self.text.line(visual.anchor)).start;
+                anchor_line.min(visual.head)
+            }
+            VisualKind::Char | VisualKind::Block => visual.lower(),
+        }
     }
 
     /// Visual モードの `r{char}`: 選択した文字を（改行以外）すべて置き換える
@@ -183,7 +210,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let range = self.visual_selection(visual);
         let content = transform(&self.text.substring(range.clone()));
         self.vim.mode = Mode::Normal;
-        let start = range.start;
+        let start = self.visual_start(visual);
         self.replace_and_move(range, content, |after| after.clamp_normal(start));
     }
 

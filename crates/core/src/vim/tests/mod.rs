@@ -11,6 +11,7 @@ mod engine;
 mod ex_more;
 mod extra;
 mod more_commands;
+mod parity;
 mod status;
 
 use std::ops::Range;

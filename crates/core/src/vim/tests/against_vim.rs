@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use super::Harness;
 use crate::text::Buffer;
 use crate::vim::Settings;
+use crate::vim::state::{Register, RegisterKind};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
 struct Rng(u64);
@@ -132,6 +133,8 @@ const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "C-v", "C-r"];
+/// 始めにレジスタに入れておく文字列
+const REGISTER: &str = "R";
 
 fn line(rng: &mut Rng) -> String {
     let words: Vec<&str> = (0..rng.below(5)).map(|_| rng.pick(WORDS)).collect();
@@ -271,6 +274,9 @@ fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
         .args(["--cmd", "set encoding=utf-8 fileencodings=utf-8"])
         // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない）
         .args(["-c", "set autoindent shiftwidth=4 expandtab nojoinspaces"])
+        // レジスタを空にしない（空のレジスタでの Visual の `p` は、Vim では選択を消してから失敗する。
+        // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
+        .args(["-c", &format!("call setreg('\"', '{REGISTER}', 'c')")])
         .arg("-c")
         .arg(format!("call cursor({}, {})", line + 1, column + 1))
         .arg("-c")
@@ -320,6 +326,10 @@ fn run_zz(case: &Case) -> Option<Outcome> {
             ..Settings::default()
         };
         let mut vim = Harness::with_settings("", settings);
+        vim.vim.memory.register = Some(Register {
+            text: REGISTER.to_string(),
+            kind: RegisterKind::Charwise,
+        });
         vim.text = Buffer::new(case.text());
         let start = case.offset();
         vim.selection = start..start;

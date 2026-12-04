@@ -53,6 +53,8 @@ pub(super) enum Motion {
     Screen(ScreenLine),
     /// `%`
     MatchingBracket,
+    /// `{count}%`（ファイルの何割の行か。1〜100）
+    Percent(usize),
     /// `}` `{`
     Paragraph(Direction),
 }
@@ -107,9 +109,19 @@ fn scroll_lines(half: bool, page: usize, count: Option<usize>) -> usize {
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// 行番号として使う回数（`G` `gg` `H` `L` `{count}%`）。オペレータの前の回数も掛ける
+    /// （`2dG` は `d2G` と同じ。Vim と同じ）。どちらもなければ `None`
+    pub(super) fn line_number(&self) -> Option<usize> {
+        let operator = self.vim.pending.operator.and_then(|(_, count)| count);
+        match (operator, self.vim.pending.count) {
+            (None, None) => None,
+            (operator, motion) => Some(operator.unwrap_or(1) * motion.unwrap_or(1)),
+        }
+    }
+
     /// モーションのキー
     pub(super) fn motion_for(&self, ch: char) -> Option<Motion> {
-        let count = self.vim.pending.count;
+        let count = self.line_number();
         Some(match ch {
             'h' => Motion::Left,
             'l' | ' ' => Motion::Right,
@@ -122,7 +134,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             '^' => Motion::FirstNonBlank,
             '$' => Motion::LineEnd,
             'G' => Motion::LastLine(count),
-            '%' => Motion::MatchingBracket,
+            '%' => count.map_or(Motion::MatchingBracket, Motion::Percent),
             'H' => Motion::Screen(ScreenLine::Top(count.unwrap_or(1))),
             'M' => Motion::Screen(ScreenLine::Middle),
             'L' => Motion::Screen(ScreenLine::Bottom(count.unwrap_or(1))),
@@ -203,6 +215,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 )
             }
             Motion::Up | Motion::Down => {
+                // 最初の行の `k`・最後の行の `j` は失敗する（`dj` なども何もしない。Vim と同じ。
+                // 途中の行からなら、回数が多すぎても端の行で止まる）
+                let edge = if motion == Motion::Up {
+                    0
+                } else {
+                    text.last_line()
+                };
+                if line == edge {
+                    return None;
+                }
                 let column = self
                     .vim
                     .memory
@@ -248,6 +270,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Motion::LineStart => (line_range.start, MotionKind::Exclusive),
             Motion::FirstNonBlank => (text.first_non_blank(line), MotionKind::Exclusive),
             Motion::LineEnd => {
+                // `3$` は 2 行下の行末。最後の行で回数を付けると失敗する（Vim と同じ）
+                if count > 1 && line == text.last_line() {
+                    return None;
+                }
                 let target_line = (line + count - 1).min(text.last_line());
                 (text.last_char_start(target_line), MotionKind::Inclusive)
             }
@@ -296,10 +322,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 (text.first_non_blank(target_line), MotionKind::Linewise)
             }
             Motion::MatchingBracket => (text.matching_bracket(from)?, MotionKind::Inclusive),
+            Motion::Percent(percent) => {
+                // 行は切り上げ（`100%` は必ず最終行）。100 を超えると失敗する（Vim と同じ）
+                if percent > 100 {
+                    return None;
+                }
+                let lines = text.last_line() + 1;
+                let target_line = (lines * percent).div_ceil(100).clamp(1, lines) - 1;
+                (text.first_non_blank(target_line), MotionKind::Linewise)
+            }
             Motion::Paragraph(direction) => {
                 let forward = direction == Direction::Forward;
-                let current =
-                    (0..count).fold(line, |line, _| text.paragraph_boundary(line, forward));
+                let mut current = line;
+                for index in 0..count {
+                    current = match text.paragraph_boundary(current, forward) {
+                        Ok(boundary) => boundary,
+                        // 端まで来たら、最後の 1 回だけ端で止まる。回数が残っていれば失敗（Vim と同じ）
+                        Err(edge) if index + 1 == count => edge,
+                        Err(_) => return None,
+                    };
+                }
                 if forward && current == text.last_line() && !text.line_range(current).is_empty() {
                     // 最後の段落なら末尾まで
                     let end = if operator.is_none() {

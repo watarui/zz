@@ -114,7 +114,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `.`: 記録したキーを、テキストに当てながら順に処理し直す。
-    /// 回数を付けたら、元の回数の代わりに使う（入力した文字列はその回数だけ繰り返す）。
+    /// 回数を付けたら、元の回数の代わりに使う（`s<Esc>2.` は `2s`、`ix<Esc>3.` は `3ix<Esc>`。Vim と同じ）。
     ///
     /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す。
     fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) {
@@ -122,11 +122,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         if let Some(count) = count {
-            if let Some(inserted) = &change.inserted {
-                change.inserted = Some(inserted.repeat(count));
-            } else {
-                change.keys = with_count(&change.keys, count, input.at);
-            }
+            change.keys = with_count(&change.keys, count, input.at);
         }
         let mut replay = Replay {
             buffer: Buffer::new(self.text.substring(0..self.text.len())),
