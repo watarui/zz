@@ -8,10 +8,8 @@
 //! 開いている間、Vim はコマンドラインの状態のまま待つ（`'<,'>` の範囲を保つため）。
 //! 決めたら Vim に渡して実行し、閉じたら Vim のコマンドラインも閉じる。
 
-use gpui_kit::component::{ActiveTheme as _, command::CommandItem, h_flex, v_flex};
-use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement as _, ParentElement as _, Styled as _, Window, div,
-};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{AnyElement, Context, Entity, IntoElement as _, Window};
 use zz_core::vim::ex_catalog::{self, ExEntry};
 
 use super::{CommandState, Palette, PaletteKind, Workspace};
@@ -184,31 +182,25 @@ impl Workspace {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let text = ex_text(state, cx);
-        let rows = items(&text, &ex.entries).into_iter().map(|item| {
-            let (title, detail) = match item {
-                Item::Run(text) => (format!(":{text}"), String::new()),
-                Item::Catalog(entry) => {
-                    (format!(":{}", entry.command), entry.description.to_string())
+        let rows = items(&text, &ex.entries)
+            .into_iter()
+            .map(|item| match item {
+                Item::Run(text) => {
+                    super::palette_row(format!(":{text}"), String::new(), None, muted)
                 }
-                Item::Entry(entry) => (entry.english.clone(), entry.label.clone()),
-            };
-            CommandItem::new().label(title.clone()).child(move |_, _| {
-                h_flex()
-                    .w_full()
-                    .gap_4()
-                    .justify_between()
-                    .child(div().flex_shrink_0().child(title.clone()))
-                    .child(
-                        v_flex().min_w_0().child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(detail.clone()),
-                        ),
-                    )
-            })
-        });
+                Item::Catalog(entry) => super::palette_row(
+                    format!(":{}", entry.command),
+                    entry.description.to_string(),
+                    None,
+                    muted,
+                ),
+                Item::Entry(entry) => super::palette_row(
+                    entry.english.clone(),
+                    entry.label.clone(),
+                    super::entry_action(entry),
+                    muted,
+                ),
+            });
         // 打つたびに候補を作り直す（部品の絞り込みは使わない）
         let refresh = cx.entity().downgrade();
         Self::palette_command(state, cx)

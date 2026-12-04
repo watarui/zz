@@ -404,7 +404,10 @@ fn 大きな表で行き来しても同じ行を見せる(cx: &mut TestAppContex
     keys(cx, "j");
     act(cx, ToggleTable);
     keys(cx, "x");
-    assert!(text(&view, cx).contains("\n300-c0,"), "表で動いた行から続ける");
+    assert!(
+        text(&view, cx).contains("\n300-c0,"),
+        "表で動いた行から続ける"
+    );
 }
 
 #[gpui_kit::test]

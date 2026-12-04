@@ -1554,44 +1554,66 @@ impl Workspace {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let items = entries.iter().map(|entry| {
-            let (label, english) = (entry.label.clone(), entry.english.clone());
-            // キーの割り当てを右端に出す（Action を送る項目だけ）
-            let action: Option<Rc<dyn Action>> = match &entry.run {
-                palette::Run::Action(action) => Some(Rc::from(action.boxed_clone())),
-                _ => None,
-            };
-            CommandItem::new()
-                .label(entry.english.clone())
-                .keywords(entry.search_terms())
-                // 名前の下に日本語の名前を薄く添え、右端にキーの割り当てを出す
-                .child(move |window, _| {
-                    let keys = action
-                        .as_ref()
-                        .and_then(|action| Kbd::binding_for_action(action.as_ref(), None, window));
-                    h_flex()
-                        .w_full()
-                        .gap_4()
-                        .justify_between()
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .child(div().truncate().child(english.clone()))
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(label.clone()),
-                                ),
-                        )
-                        .children(keys.map(|keys| div().flex_shrink_0().child(keys)))
-                })
+            palette_row(
+                entry.english.clone(),
+                entry.label.clone(),
+                entry_action(entry),
+                muted,
+            )
+            .keywords(entry.search_terms())
         });
         Self::palette_command(state, cx)
             .items(items)
             .placeholder("コマンドを検索")
             .into_any_element()
     }
+}
+
+/// 項目が送る Action（キーの割り当てを出すため。Action を送る項目だけ）
+pub(super) fn entry_action(entry: &palette::Entry) -> Option<Rc<dyn Action>> {
+    match &entry.run {
+        palette::Run::Action(action) => Some(Rc::from(action.boxed_clone())),
+        _ => None,
+    }
+}
+
+/// パレットの 1 行: 左に名前、そのすぐ右に添え書き（小さく薄く）、右端にキーの割り当て。
+///
+/// 行を 2 段にしないため、添え書きは名前と同じ行に置き、幅が足りなければ添え書きのほうを切る。
+/// 右端はキーの割り当てだけに使う（Zed と同じ）
+pub(super) fn palette_row(
+    title: String,
+    detail: String,
+    action: Option<Rc<dyn Action>>,
+    muted: gpui_kit::Hsla,
+) -> CommandItem {
+    CommandItem::new()
+        .label(title.clone())
+        .child(move |window, _| {
+            let keys = action
+                .as_ref()
+                .and_then(|action| Kbd::binding_for_action(action.as_ref(), None, window));
+            h_flex()
+                .w_full()
+                .gap_4()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_3()
+                        .items_baseline()
+                        .child(div().flex_shrink_0().child(title.clone()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(detail.clone()),
+                        ),
+                )
+                .children(keys.map(|keys| div().flex_shrink_0().child(keys)))
+        })
 }
 
 fn write(session: &Session) {
