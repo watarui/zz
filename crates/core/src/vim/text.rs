@@ -698,8 +698,10 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         if self.char_at(lower) == Some('\n') {
             lower = self.next(lower);
         }
+        // 閉じ括弧の前が字下げだけなら、その字下げと前の改行も含めない。間に行がなければ中身は空
+        // （`{` のすぐ次の行の `    }` では何も消さない。Vim と同じ）
         let close_line = self.line_range(self.line(close_position));
-        if close_line.start > lower && self.indent_end(self.line(close_position)) >= close_position
+        if close_line.start >= lower && self.indent_end(self.line(close_position)) >= close_position
         {
             upper = close_line.start - 1;
         }

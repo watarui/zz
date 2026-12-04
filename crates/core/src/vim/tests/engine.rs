@@ -974,10 +974,13 @@ mod text_object {
         assert_eq!(vim.text.as_str(), "if x {\n}");
     }
 
-    /// 中身が閉じ括弧の前の字下げだけ（間に行がない）なら、その字下げを消す
+    /// 中身が閉じ括弧の前の字下げだけ（間に行がない）なら、中身は空で何も消さない（Vim と同じ）
     #[test]
-    fn inner_braces_of_an_empty_block_take_the_indent_before_the_closing_brace() {
+    fn inner_braces_of_an_empty_block_are_empty() {
         let mut vim = Harness::new("if x {|\n    }");
+        vim.keys("di{");
+        assert_eq!(vim.text.as_str(), "if x {\n    }");
+        let mut vim = Harness::new("if x {|\n}");
         vim.keys("di{");
         assert_eq!(vim.text.as_str(), "if x {\n}");
     }
