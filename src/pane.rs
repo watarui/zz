@@ -31,6 +31,14 @@ impl Pane {
         }
     }
 
+    /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）
+    pub fn path(&self, cx: &App) -> Option<std::path::PathBuf> {
+        match self {
+            Self::Document(view) => view.read(cx).path().map(std::path::Path::to_path_buf),
+            Self::Diff(_) => None,
+        }
+    }
+
     pub fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).has_unsaved_changes(),

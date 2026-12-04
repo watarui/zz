@@ -20,6 +20,7 @@ use gpui_kit::component::{
     kbd::Kbd,
     native_menu::NativeMenu,
     tab::{Tab, TabBar},
+    tooltip::Tooltip,
     v_flex, window_border,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,7 +28,7 @@ use gpui_kit::{
     Action, AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths,
     Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, PathPromptOptions, Pixels, Point, PromptLevel, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
 };
 use zz_core::app::diff::{self, Diff};
 use zz_core::app::document::{CloseCheck, Document, Location, Loss};
@@ -658,6 +659,7 @@ impl Workspace {
                             cx,
                         );
                     }));
+                let item = with_path_tooltip(item, pane.path(cx));
                 // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
                 let item = match tab.pin {
                     Pin::Pinned => item.prefix(
@@ -1681,6 +1683,15 @@ fn restore(saved: Option<Session>) -> (Tabs, Vec<(DocumentId, Open)>) {
 /// 最近使ったファイルを覚えておく数（設定の `files.recent`）
 fn recent_limit(config: &AppConfig) -> usize {
     usize::try_from(config.files.recent).unwrap_or(Recent::DEFAULT_LIMIT)
+}
+
+/// マウスを載せると、ファイルのフルパス（ホームフォルダの下は `~/…`）を出す。ファイルでないタブには出さない
+fn with_path_tooltip(tab: Tab, path: Option<std::path::PathBuf>) -> Tab {
+    let Some(path) = path else {
+        return tab;
+    };
+    let full_path = SharedString::from(crate::paths::abbreviate_home(&path));
+    tab.tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
 }
 
 #[cfg(test)]
