@@ -21,7 +21,7 @@ preset = "One"                   # テーマ。設定フォルダの themes/ に
 # csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # CSV / TSV の列の色（開き直すと反映）
 
 [editor]
-# font_family = "'PlemolJP Console NF', Menlo, monospace"  # 本文のフォント。カンマで区切った候補のうち、入っている最初のもの（省略時は部品の既定の等幅フォント）
+# font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # 本文のフォント。カンマで区切った候補のうち、入っている最初のもの（省略時は部品の既定の等幅フォント）
 font_size = 14.0                 # 文字の大きさ
 line_height = 1.6                # 行の高さ（文字の大きさの何倍か）
 highlight_current_line = true    # カーソルのある行の背景に色を付ける

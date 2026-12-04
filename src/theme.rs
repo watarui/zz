@@ -149,7 +149,10 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
 /// 設定のフォントの候補から、入っている最初のものを選ぶ（なければ既定の等幅フォント）。
 /// 入っていない名前を渡すと GPUI は文字を並べるときに落ちるので、必ず入っているものにする
 fn choose_font(families: &FontFamilies, default_font: SharedString, cx: &App) -> SharedString {
-    let chosen = match families.choose(installed_fonts(cx)) {
+    let sf_mono_loaded = default_font.as_ref() == SF_MONO_FAMILY;
+    let chosen = match families.choose(installed_fonts(sf_mono_loaded, cx)) {
+        // ファイルから読み込んだ SF Mono は `.SF NS Mono` という名前で引く
+        FontChoice::Installed(SF_MONO_ALIAS) if sf_mono_loaded => default_font,
         FontChoice::Installed(name) => SharedString::from(name.to_string()),
         FontChoice::Default => default_font,
     };
@@ -157,10 +160,20 @@ fn choose_font(families: &FontFamilies, default_font: SharedString, cx: &App) ->
     chosen
 }
 
-/// 入っているフォントの名前（一度だけ調べる。macOS では 100 ミリ秒ほどかかる）
-fn installed_fonts(cx: &App) -> &'static [String] {
+/// 設定に書く SF Mono の名前
+const SF_MONO_ALIAS: &str = "SF Mono";
+
+/// 入っているフォントの名前（一度だけ調べる。macOS では 100 ミリ秒ほどかかる）。
+/// SF Mono をファイルから読み込めていて、フォントとしては入っていなければ `SF Mono` も入っていることにする
+fn installed_fonts(sf_mono_loaded: bool, cx: &App) -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
-    NAMES.get_or_init(|| cx.text_system().all_font_names())
+    NAMES.get_or_init(|| {
+        let mut names = cx.text_system().all_font_names();
+        if sf_mono_loaded && !names.iter().any(|name| name == SF_MONO_ALIAS) {
+            names.push(SF_MONO_ALIAS.to_string());
+        }
+        names
+    })
 }
 
 /// 設定の値をテーマの上に重ねる
