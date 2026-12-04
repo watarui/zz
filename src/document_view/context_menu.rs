@@ -9,7 +9,7 @@ use crate::i18n::t;
 use crate::workspace::TogglePalette;
 
 /// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
-/// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`] が受けてエディタコンポーネントへ渡す）
+/// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`](super::DocumentView) が受けてエディタコンポーネントへ渡す）
 pub(super) fn context_menu(
     read_only: bool,
 ) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
