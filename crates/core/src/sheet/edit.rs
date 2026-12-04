@@ -639,6 +639,21 @@ mod tests {
         assert_eq!(super::clear(&sheet, text, &[9], &(0..2)), None);
     }
 
+    /// 末尾の空のセルは、表にある行では書き足した分を落とすが、新しく足す行では貼った形のまま残す
+    #[test]
+    fn trailing_empty_cells_are_kept_only_on_added_rows() {
+        let text = "a,1\n";
+        let sheet = Sheet::parse(text, CSV);
+        let pasted = block(&[&["p", "", ""], &["q", "", ""]]);
+        assert_eq!(
+            apply(
+                text,
+                super::write_rows(&sheet, text, &[0], 0, &pasted).as_ref()
+            ),
+            "p,\nq,,\n"
+        );
+    }
+
     #[test]
     fn writes_value_to_cell() {
         let text = "a,b\nc,d";
