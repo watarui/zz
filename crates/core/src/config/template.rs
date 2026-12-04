@@ -9,7 +9,7 @@ pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映す�
 # 消したキーはデフォルト値になり、不正な値はステータスバーに知らせてデフォルト値のまま動く。
 
 [window]
-command_bar = false              # タイトルバーにコマンドパレットの入力欄を常に出す（false なら小さなアイコンだけ）
+command_bar = false              # タイトルバーにコマンドパレットの入力欄を常に出す
 
 [theme]
 appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
@@ -38,7 +38,7 @@ clipboard = "always"             # ヤンク・削除を OS のクリップボ�
 
 [cursor]
 # color = "#ff8800"              # カーソルの色（省略時はテーマの色）
-blinking = "blink"               # 点滅: "blink" / "smooth"（薄くなる）/ "phase" / "expand"（縮む）/ "solid"（点滅しない）
+blinking = "expand"               # 点滅: "blink" / "smooth"（薄くなる）/ "phase" / "expand"（縮む）/ "solid"（点滅しない）
 
 [invisibles]
 show = false                     # 不可視文字を出す（:set list / nolist）
