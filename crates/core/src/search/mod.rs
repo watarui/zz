@@ -468,6 +468,25 @@ mod tests {
         assert_eq!(replaced.replaced_range, 2..4);
     }
 
+    /// 空の一致（`a*` が `b` の前で）も、その位置なら置き換える
+    #[test]
+    fn replace_at_an_empty_match() {
+        let replaced = replace_at(&regex("a*"), "x", 1..1, "bb").unwrap();
+        assert_eq!(replaced.text, "bxb");
+    }
+
+    #[test]
+    fn invalid_pattern_explains_why() {
+        let error =
+            SearchQuery::new("(", PatternSyntax::Regex, CaseSensitivity::Sensitive).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("Invalid regular expression: (\n"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn empty_match_replaced_right_after_nonempty_match() {
         let query = regex("a*");

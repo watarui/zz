@@ -174,6 +174,17 @@ mod tests {
     }
 
     #[test]
+    fn hidden_when_transparent_or_shrunk() {
+        assert!(CursorFrame::HIDDEN.is_hidden());
+        assert!(!CursorFrame::VISIBLE.is_hidden());
+        let shrunk = CursorFrame {
+            scale: 0.0,
+            ..CursorFrame::VISIBLE
+        };
+        assert!(shrunk.is_hidden());
+    }
+
+    #[test]
     fn solid_never_changes() {
         assert_eq!(
             frame(CursorBlinking::Solid, 12_345),
@@ -198,7 +209,9 @@ mod tests {
             (scale(100) - 1.0).abs() < f32::EPSILON,
             "最初の 20% は縮まない"
         );
-        assert!(scale(250) < 1.0 && scale(250) > 0.0);
+        // 縮み始め（20%）と消えきる所（80%）の真ん中で半分
+        assert!((scale(250) - 0.5).abs() < 1e-3, "{}", scale(250));
+        assert!(scale(175) > 0.5 && scale(175) < 1.0);
         assert!(scale(400).abs() < f32::EPSILON, "80% で消えきる");
         assert!(scale(500).abs() < f32::EPSILON);
         assert!((scale(1000) - 1.0).abs() < f32::EPSILON, "帰りで戻る");

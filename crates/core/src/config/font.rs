@@ -128,6 +128,14 @@ mod tests {
         names.iter().map(ToString::to_string).collect()
     }
 
+    /// 設定ファイルに書く形: 名前は引用符で囲み、`'` を含むなら `"` で囲む
+    #[test]
+    fn writes_the_list_back() {
+        let families = FontFamilies::parse("Cica, \"O'Font\", monospace").unwrap();
+        assert_eq!(families.to_string(), "'Cica', \"O'Font\", monospace");
+        assert_eq!(families.families().len(), 3);
+    }
+
     #[test]
     fn reads_a_css_font_family_list() {
         let families = FontFamilies::parse("'PlemolJP Console NF', \"Cica\", Menlo, monospace");

@@ -123,6 +123,33 @@ mod tests {
         );
     }
 
+    /// 節の最後の行のキーも、次の節の手前までのものとして見つける
+    #[test]
+    fn finds_the_key_on_the_last_line_of_a_section() {
+        let text = "[z]\n[theme]\npreset = \"One\"\n[editor]\n";
+        assert_eq!(
+            set_string(text, "theme", "preset", "x"),
+            "[z]\n[theme]\npreset = \"x\"\n[editor]\n"
+        );
+    }
+
+    /// 文字列の中の `\"` のあとの `#` はコメントでない
+    #[test]
+    fn escaped_quote_does_not_end_the_string() {
+        let text = "[theme]\npreset = \"a\\\"#b\" # note\n";
+        assert_eq!(
+            set_string(text, "theme", "preset", "x"),
+            // コメントの列はそろえたまま
+            "[theme]\npreset = \"x\"     # note\n"
+        );
+    }
+
+    /// 制御文字は `\uXXXX` で書く
+    #[test]
+    fn control_characters_are_escaped() {
+        assert_eq!(quote("a\u{1}"), "\"a\\u0001\"");
+    }
+
     #[test]
     fn commented_out_key_is_added_not_replaced() {
         let text = "[theme]\n# preset = \"One\"\n";

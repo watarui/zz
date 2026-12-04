@@ -398,6 +398,27 @@ mod tests {
         assert_eq!(outcome.warnings, []);
     }
 
+    /// 文字の大きさは 0 より大きく 200 まで
+    #[test]
+    fn font_size_bounds() {
+        let size = |value: &str| {
+            let outcome = parse(&format!("[editor]\nfont_size = {value}\n")).unwrap();
+            (outcome.config.editor.font_size, keys(&outcome).len())
+        };
+        let default = AppConfig::default().editor.font_size;
+        assert_eq!(size("0"), (default, 1));
+        assert_eq!(size("200"), (200.0, 0));
+        assert_eq!(size("200.5"), (default, 1));
+    }
+
+    #[test]
+    fn syntax_error_tells_where() {
+        let error = parse("[editor\n").unwrap_err();
+        let shown = error.to_string();
+        assert!(shown.starts_with("config.toml: "), "{shown}");
+        assert!(shown.ends_with("(line 1, column 8)"), "{shown}");
+    }
+
     #[test]
     fn parses_all_fields() {
         let outcome = parse(

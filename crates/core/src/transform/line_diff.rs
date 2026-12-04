@@ -532,6 +532,19 @@ mod tests {
         let old = "a".repeat(2000);
         let new = "b".repeat(2001);
         assert_eq!(character_changes(&old, &new), CharacterChanges::default());
+        // 上限ちょうどなら比べる
+        let new = "b".repeat(2000);
+        let changes = character_changes(&old, &new);
+        assert_eq!(changes.old, [0..2000]);
+        assert_eq!(changes.new, [0..2000]);
+    }
+
+    /// 続いて変わった所（置き換えのすぐあとの削除など）は 1 つの範囲にまとめる
+    #[test]
+    fn merges_adjacent_changes() {
+        let changes = character_changes("abcd", "x");
+        assert_eq!(changes.old, [0..4]);
+        assert_eq!(changes.new, [0..1]);
     }
 
     #[test]

@@ -227,6 +227,59 @@ mod tests {
     fn empty_rows_have_no_corners() {
         assert_eq!(corners(&[span(5., 5.)], 3.), []);
         assert_eq!(corners(&[], 3.), []);
+        assert_eq!(corners(&[span(0., 10.)], 0.), [], "半径が 0 なら丸めない");
+    }
+
+    /// 1 行ずつ丸めたものを、行の番号をずらしてつなげる
+    fn separately(spans: &[Span], radius: f32) -> Vec<Corner> {
+        let mut out: Vec<Corner> = spans
+            .iter()
+            .enumerate()
+            .flat_map(|(row, span)| {
+                corners(&[*span], radius)
+                    .into_iter()
+                    .map(move |c| Corner { row, ..c })
+            })
+            .collect();
+        out.sort_by(|a, b| a.row.cmp(&b.row).then(a.x.total_cmp(&b.x)));
+        out
+    }
+
+    fn sorted(mut found: Vec<Corner>) -> Vec<Corner> {
+        found.sort_by(|a, b| a.row.cmp(&b.row).then(a.x.total_cmp(&b.x)));
+        found
+    }
+
+    /// 端が 1 点で触れているだけの行や、幅のない隣の行は、ないのと同じ
+    #[test]
+    fn touching_or_empty_neighbors_do_not_change_corners() {
+        for spans in [
+            [span(0., 10.), span(10., 20.)],
+            [span(10., 20.), span(0., 10.)],
+            [span(5., 5.), span(0., 10.)],
+            [span(0., 10.), span(10., 10.)],
+        ] {
+            assert_eq!(
+                sorted(corners(&spans, 3.)),
+                separately(&spans, 3.),
+                "{spans:?}"
+            );
+        }
+    }
+
+    /// 半径は、角から伸びる辺の長さ（行の端どうしの差）の半分まで
+    #[test]
+    fn radius_follows_the_edge_length_anywhere_on_the_line() {
+        let found = corners(&[span(5., 7.)], 3.);
+        assert_eq!(found.len(), 4);
+        assert!(found.iter().all(|c| c.radius == 1.));
+        // 2 行目が右へ 1 だけはみ出す: 1 行目の右下は凹で、半径は半分
+        let found = corners(&[span(0., 49.), span(0., 50.)], 3.);
+        let concave = found
+            .iter()
+            .find(|c| c.paint == Paint::Selection)
+            .map(|c| (c.row, c.x, c.radius));
+        assert_eq!(concave, Some((0, 49., 0.5)));
     }
 
     fn spans() -> impl Strategy<Value = Vec<Span>> {
