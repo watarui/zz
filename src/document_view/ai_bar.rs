@@ -31,6 +31,7 @@ use zz_core::vim::{Event, ModeKind};
 
 use super::{DocumentView, Label};
 use crate::diff_rows::DiffRows;
+use crate::host::{AiJob, Host};
 use crate::i18n::t;
 
 gpui_kit::actions!(
@@ -127,6 +128,12 @@ impl AiBar {
         vec![self.input.read(cx).presentation().placeholder().clone()]
     }
 
+    /// 状態機械の今の段階（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn stage(&self) -> &zz_core::app::ai::Stage {
+        self.machine.stage()
+    }
+
     fn is_reviewing(&self) -> bool {
         matches!(self.machine.stage(), Stage::Reviewing { .. })
     }
@@ -136,6 +143,7 @@ impl AiBar {
         &mut self,
         event: AiEvent<'_>,
         config: &AiConfig,
+        host: &dyn Host,
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) -> Vec<AiEffect> {
@@ -147,7 +155,7 @@ impl AiBar {
                 }
                 AiCommand::Run { prompt, ticket } => {
                     let command = config.command.as_str().to_string();
-                    let job = crate::ai_process::run(command, prompt);
+                    let job = host.run_ai(AiJob::Prompt { command, prompt });
                     self.run(ticket, job, window, cx);
                 }
                 AiCommand::RunWithFile {
@@ -157,8 +165,12 @@ impl AiBar {
                     ticket,
                 } => {
                     let command = config.file_command.as_str().to_string();
-                    let job =
-                        crate::ai_process::run_with_file(command, prompt, file_name, contents);
+                    let job = host.run_ai(AiJob::WithFile {
+                        command,
+                        prompt,
+                        file_name,
+                        contents,
+                    });
                     self.run(ticket, job, window, cx);
                 }
                 AiCommand::Cancel => self.running = None,
@@ -241,7 +253,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for effect in self.ai.handle(event, &self.config.ai, window, cx) {
+        let host = self.host.clone();
+        for effect in self
+            .ai
+            .handle(event, &self.config.ai, host.as_ref(), window, cx)
+        {
             match effect {
                 AiEffect::FocusEditor => self.sync_focus(window, cx),
                 AiEffect::Apply(edit) => self.apply_ai_edit(&edit, window, cx),

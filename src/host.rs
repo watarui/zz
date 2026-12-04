@@ -96,6 +96,23 @@ pub trait Host: Send + Sync {
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
     fn run_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput;
+
+    /// AI のコマンド（設定の `[ai]`）を動かす。返した Future を捨てるとプロセスも止まる
+    fn run_ai(&self, job: AiJob) -> CommandOutput;
+}
+
+/// AI に頼むこと
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiJob {
+    /// 指示文（テキストを含む）を標準入力で渡す
+    Prompt { command: String, prompt: String },
+    /// 大きなテキスト: 写しだけを置いた空のフォルダで動かし、AI にそのファイルを読ませる
+    WithFile {
+        command: String,
+        prompt: String,
+        file_name: String,
+        contents: String,
+    },
 }
 
 /// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由）を待つ Future。画面のスレッドで待つ
@@ -220,6 +237,20 @@ impl Host for Disk {
         let (command, directory) = (command.to_string(), directory.to_path_buf());
         Box::pin(async move { crate::shell_command::run(&command, &input, &directory).await })
     }
+
+    fn run_ai(&self, job: AiJob) -> CommandOutput {
+        match job {
+            AiJob::Prompt { command, prompt } => Box::pin(crate::ai_process::run(command, prompt)),
+            AiJob::WithFile {
+                command,
+                prompt,
+                file_name,
+                contents,
+            } => Box::pin(crate::ai_process::run_with_file(
+                command, prompt, file_name, contents,
+            )),
+        }
+    }
 }
 
 /// テストの環境: ファイルも設定も記憶の中だけに持ち、書き出されたものを覚えておく。
@@ -284,9 +315,11 @@ pub mod memory {
         commands: Mutex<Vec<PendingCommand>>,
     }
 
-    /// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
+    /// 動かすよう頼まれた外部コマンド（AI のコマンドも）と、その結果を渡す口（待っている側が捨てられると送れなくなる）
     struct PendingCommand {
         command: String,
+        /// 標準入力に渡すもの（AI なら指示文）
+        input: String,
         result: smol::channel::Sender<Result<String, String>>,
     }
 
@@ -375,6 +408,29 @@ pub mod memory {
                 .iter()
                 .map(|pending| pending.command.clone())
                 .collect()
+        }
+
+        /// `index` 番目に頼まれた外部コマンドの、標準入力に渡すもの（AI なら指示文）
+        pub fn command_input(&self, index: usize) -> Option<String> {
+            lock(&self.commands)
+                .get(index)
+                .map(|pending| pending.input.clone())
+        }
+
+        /// 外部コマンドを頼まれたことにして、結果を待つ Future を返す
+        fn pending(&self, command: String, input: String) -> super::CommandOutput {
+            let (sender, receiver) = smol::channel::bounded(1);
+            lock(&self.commands).push(PendingCommand {
+                command,
+                input,
+                result: sender,
+            });
+            Box::pin(async move {
+                receiver
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err("the test dropped the command".to_string()))
+            })
         }
 
         /// `index` 番目に頼まれた外部コマンドを終わらせる。待っている側がもういなければ（取り消されていれば）
@@ -588,20 +644,22 @@ pub mod memory {
         fn run_command(
             &self,
             command: &str,
-            _input: String,
+            input: String,
             _directory: &Path,
         ) -> super::CommandOutput {
-            let (sender, receiver) = smol::channel::bounded(1);
-            lock(&self.commands).push(PendingCommand {
-                command: command.to_string(),
-                result: sender,
-            });
-            Box::pin(async move {
-                receiver
-                    .recv()
-                    .await
-                    .unwrap_or_else(|_| Err("the test dropped the command".to_string()))
-            })
+            self.pending(command.to_string(), input)
+        }
+
+        fn run_ai(&self, job: super::AiJob) -> super::CommandOutput {
+            match job {
+                super::AiJob::Prompt { command, prompt } => self.pending(command, prompt),
+                super::AiJob::WithFile {
+                    command,
+                    prompt,
+                    file_name,
+                    ..
+                } => self.pending(format!("{command} ({file_name})"), prompt),
+            }
         }
     }
 }
