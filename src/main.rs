@@ -17,6 +17,7 @@ mod diff_rows;
 mod diff_view;
 mod document_view;
 mod file;
+mod git;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod list_keys_tests;

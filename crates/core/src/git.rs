@@ -1,0 +1,217 @@
+//! git の出力を読んで、ファイルが git でどう扱われているかの型にする。
+//!
+//! `git` を動かすのは Shell。ここは出力の文字列を解析するだけ（Parse, Don't Validate）。
+//! 読むのは次の 2 つ:
+//! - `git status --porcelain=v2 --branch --ignored=matching --untracked-files=all -- <ファイル>`
+//! - `git log -1 --format=%h%x09%an%x09%ar%x09%s -- <ファイル>`
+
+use std::path::PathBuf;
+
+/// git で管理されているファイルの情報（ステータスバーとそのメニューに出す）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitInfo {
+    /// リポジトリの一番上のフォルダ
+    pub root: PathBuf,
+    pub head: Head,
+    pub file: FileStatus,
+    /// このファイルを最後に変えたコミット（まだコミットされていなければ `None`）
+    pub last_commit: Option<Commit>,
+}
+
+/// 今いる場所（ブランチ）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Head {
+    Branch(String),
+    /// ブランチにいない（コミットを直接見ている）。短いハッシュ
+    Detached(String),
+}
+
+impl Head {
+    /// ステータスバーに出す名前
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Branch(name) | Self::Detached(name) => name,
+        }
+    }
+}
+
+/// ファイルの状態
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileStatus {
+    /// 最後のコミットから変わっていない
+    Unmodified,
+    /// まだステージしていない変更がある
+    Modified,
+    /// 変更をすべてステージした（コミット待ち）
+    Staged,
+    /// まだ git に追加していない
+    Untracked,
+    /// `.gitignore` などで無視されている
+    Ignored,
+    /// マージの競合がある
+    Conflicted,
+}
+
+impl FileStatus {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unmodified => "変更なし",
+            Self::Modified => "変更あり",
+            Self::Staged => "ステージ済み",
+            Self::Untracked => "追加前",
+            Self::Ignored => "無視",
+            Self::Conflicted => "競合",
+        }
+    }
+
+    /// 最後のコミットに入っているか（`HEAD` と比べられるか）
+    #[must_use]
+    pub fn in_head(self) -> bool {
+        !matches!(self, Self::Untracked | Self::Ignored)
+    }
+}
+
+/// コミットの要約
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    /// 短いハッシュ
+    pub hash: String,
+    pub author: String,
+    /// いつか（「3 days ago」など。git の言葉のまま）
+    pub when: String,
+    /// 1 行目
+    pub subject: String,
+}
+
+/// `git status --porcelain=v2 --branch` の出力を読む。ファイル 1 つに絞って動かした前提で、
+/// 出てきた最初の項目をそのファイルの状態にする（無視されたフォルダの中なら、フォルダが出る）。
+/// 項目がなければ変更なし（total function）
+#[must_use]
+pub fn parse_status(output: &str) -> (Head, FileStatus) {
+    let mut oid = None;
+    let mut branch = None;
+    let mut file = FileStatus::Unmodified;
+    let mut found = false;
+    for line in output.lines() {
+        if let Some(value) = line.strip_prefix("# branch.oid ") {
+            oid = Some(value);
+        } else if let Some(value) = line.strip_prefix("# branch.head ") {
+            branch = Some(value);
+        } else if !found && let Some(status) = entry_status(line) {
+            file = status;
+            found = true;
+        }
+    }
+    let head = match (branch, oid) {
+        (Some(name), _) if name != "(detached)" => Head::Branch(name.to_string()),
+        (_, Some(oid)) if oid != "(initial)" => Head::Detached(oid.chars().take(7).collect()),
+        _ => Head::Detached("HEAD".to_string()),
+    };
+    (head, file)
+}
+
+/// 項目の行の状態。項目でない行は `None`
+fn entry_status(line: &str) -> Option<FileStatus> {
+    let mut fields = line.split(' ');
+    match fields.next()? {
+        "?" => Some(FileStatus::Untracked),
+        "!" => Some(FileStatus::Ignored),
+        "u" => Some(FileStatus::Conflicted),
+        // 変更（1）と名前の変更・写し（2）。XY の X がステージ、Y が作業中のファイル（`.` は変わっていない）
+        "1" | "2" => {
+            let xy = fields.next()?;
+            let mut chars = xy.chars();
+            let (staged, worktree) = (chars.next()?, chars.next()?);
+            Some(match (staged, worktree) {
+                (_, worktree) if worktree != '.' => FileStatus::Modified,
+                ('.', '.') => FileStatus::Unmodified,
+                _ => FileStatus::Staged,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `git log -1 --format=%h%x09%an%x09%ar%x09%s` の出力を読む。空なら `None`
+#[must_use]
+pub fn parse_last_commit(output: &str) -> Option<Commit> {
+    let line = output.lines().next()?;
+    let mut fields = line.splitn(4, '\t');
+    let hash = fields.next()?.to_string();
+    if hash.is_empty() {
+        return None;
+    }
+    Some(Commit {
+        hash,
+        author: fields.next()?.to_string(),
+        when: fields.next()?.to_string(),
+        subject: fields.next().unwrap_or_default().to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(entries: &str) -> (Head, FileStatus) {
+        parse_status(&format!(
+            "# branch.oid 0123456789abcdef\n# branch.head main\n{entries}"
+        ))
+    }
+
+    #[test]
+    fn 項目がなければ変更なし() {
+        assert_eq!(
+            status(""),
+            (Head::Branch("main".into()), FileStatus::Unmodified)
+        );
+    }
+
+    #[test]
+    fn 作業中の変更とステージを見分ける() {
+        let line = |xy: &str| format!("1 {xy} N... 100644 100644 100644 abc abc src/a.rs\n");
+        assert_eq!(status(&line(".M")).1, FileStatus::Modified);
+        assert_eq!(status(&line("MM")).1, FileStatus::Modified);
+        assert_eq!(status(&line("M.")).1, FileStatus::Staged);
+        assert_eq!(status(&line("A.")).1, FileStatus::Staged);
+        assert_eq!(
+            status("2 R. N... 100644 100644 100644 abc abc R100 b.rs\ta.rs\n").1,
+            FileStatus::Staged
+        );
+    }
+
+    #[test]
+    fn 追加前と無視と競合() {
+        assert_eq!(status("? new.txt\n").1, FileStatus::Untracked);
+        assert_eq!(status("! target/\n").1, FileStatus::Ignored);
+        assert_eq!(
+            status("u UU N... 100644 100644 100644 100644 a b c a.rs\n").1,
+            FileStatus::Conflicted
+        );
+    }
+
+    #[test]
+    fn ブランチにいなければ短いハッシュ() {
+        let (head, _) = parse_status("# branch.oid 0123456789abcdef\n# branch.head (detached)\n");
+        assert_eq!(head, Head::Detached("0123456".into()));
+        // まだコミットのないリポジトリでもブランチ名は分かる
+        let (head, _) = parse_status("# branch.oid (initial)\n# branch.head main\n");
+        assert_eq!(head, Head::Branch("main".into()));
+    }
+
+    #[test]
+    fn 最後のコミットを読む() {
+        assert_eq!(
+            parse_last_commit("abc1234\tAlice\t3 days ago\tfix: タブの色\tと区切り\n"),
+            Some(Commit {
+                hash: "abc1234".into(),
+                author: "Alice".into(),
+                when: "3 days ago".into(),
+                subject: "fix: タブの色\tと区切り".into(),
+            })
+        );
+        assert_eq!(parse_last_commit(""), None);
+    }
+}

@@ -6,7 +6,6 @@
 //! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
-
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
@@ -46,6 +45,8 @@ pub enum Run {
 pub enum Compare {
     /// 保存されているファイル
     Saved,
+    /// 最後のコミット（git の HEAD）
+    Head,
     Clipboard,
     /// 選んだファイル
     File,
@@ -249,6 +250,11 @@ fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             "比較: 保存されているファイル".into(),
             "diff: compare with saved".into(),
             Compare::Saved,
+        ),
+        compare(
+            "比較: 最後のコミット（HEAD）".into(),
+            "git: compare with HEAD".into(),
+            Compare::Head,
         ),
         compare(
             "比較: クリップボード".into(),

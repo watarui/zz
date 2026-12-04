@@ -76,6 +76,8 @@ gpui_kit::actions!(
         OpenSettings,
         /// 保存されているファイルと比べる
         CompareWithSaved,
+        /// 最後のコミット（git の HEAD）と比べる
+        CompareWithHead,
         /// クリップボードと比べる
         CompareWithClipboard,
         /// 選んだファイルと比べる
@@ -126,7 +128,7 @@ pub struct Workspace {
     revealed_tab: std::cell::Cell<Option<DocumentId>>,
     /// 最近使ったファイル（パレットから開き直す）
     recent: Recent,
-    _lifecycle: [Subscription; 4],
+    _lifecycle: [Subscription; 5],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
 }
@@ -160,6 +162,14 @@ impl Workspace {
             // OS の外観（ライト / ダーク）が変わったら合わせる
             cx.observe_window_appearance(window, |this, window, cx| {
                 crate::theme::apply(&this.config, window, cx);
+            }),
+            // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active()
+                    && let Some(view) = this.active().cloned()
+                {
+                    view.update(cx, DocumentView::refresh_on_return);
+                }
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
             cx.on_release(|this, cx| this.persist_now(cx)),
@@ -754,6 +764,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CompareWithSaved, window, cx| {
                 this.compare(Compare::Saved, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &CompareWithHead, window, cx| {
+                this.compare(Compare::Head, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CompareWithClipboard, window, cx| {
                 this.compare(Compare::Clipboard, window, cx);
             }))
@@ -941,6 +954,14 @@ impl Workspace {
                     }
                 }
             }
+            Compare::Head => {
+                let Some(path) = view.read(cx).path().map(Path::to_path_buf) else {
+                    self.tell("保存していないので比べられません", cx);
+                    return;
+                };
+                Self::compare_with_head(path, new, window, cx);
+                return;
+            }
             Compare::Clipboard => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
                     self.tell("クリップボードに文字がありません", cx);
@@ -967,6 +988,33 @@ impl Workspace {
             }
         };
         self.open_diff(Diff::new(old, new), window, cx);
+    }
+
+    /// 最後のコミットに入っている中身を git から読んでから差分ビューアを開く
+    fn compare_with_head(
+        path: PathBuf,
+        new: diff::Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let old = crate::git::head_contents(&path).await.and_then(|bytes| {
+                zz_core::encoding::decode(&bytes)
+                    .map(|document| document.text)
+                    .map_err(|_| "文字コードが分かりません".to_string())
+            });
+            let _ = this.update_in(cx, |this, window, cx| match old {
+                Ok(text) => {
+                    let old = diff::Side {
+                        title: format!("{}（HEAD）", file_name(&path)),
+                        text,
+                    };
+                    this.open_diff(Diff::new(old, new), window, cx);
+                }
+                Err(error) => this.tell(&format!("HEAD と比べられません: {error}"), cx),
+            });
+        })
+        .detach();
     }
 
     /// 比べるファイルを尋ねてから差分ビューアを開く

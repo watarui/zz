@@ -19,6 +19,7 @@ mod annotations;
 mod command_line;
 mod ex_effects;
 mod find_bar;
+mod git_menu;
 mod grid;
 mod multi_cursor;
 mod status_menus;
@@ -186,6 +187,10 @@ pub struct DocumentView {
     mouse_pressed: bool,
     /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
     file_mode: Option<zz_core::encoding::FileMode>,
+    /// git で管理されているファイルなら、その情報（ステータスバーに出す）
+    git: Option<zz_core::git::GitInfo>,
+    /// git の情報を読んでいる途中（捨てると止まる）
+    git_reading: Option<Task<()>>,
     /// AI に頼むバー
     ai: AiBar,
     ai_input: Entity<gpui_kit::component::input::TextareaState>,
@@ -417,6 +422,8 @@ impl DocumentView {
             forwarding: false,
             mouse_pressed: false,
             file_mode: None,
+            git: None,
+            git_reading: None,
             ai: AiBar::new(),
             ai_input,
             ai_review: None,
@@ -481,6 +488,7 @@ impl DocumentView {
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
         self.refresh_file_mode();
+        self.refresh_git(cx);
     }
 
     /// タブやウインドウのタイトル
@@ -495,8 +503,10 @@ impl DocumentView {
     }
 
     /// このタブを選んだ: モードに合わせてフォーカスを置く
-    pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_focus(window, cx);
+        // ほかのところ（ターミナルなど）でコミットしたかもしれないので読み直す
+        self.refresh_git(cx);
     }
 
     fn now(&self) -> Millis {
@@ -839,6 +849,7 @@ impl DocumentView {
                     cx,
                 );
                 self.refresh_file_mode();
+                self.refresh_git(cx);
             }
             Err(error) => self.notify_message(format!("保存できません: {error}"), true),
         }
@@ -1505,6 +1516,7 @@ impl DocumentView {
         );
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
+        let git = self.render_git_menu(cx);
         let mode_badge = self.render_mode_badge(cx);
         let theme = cx.theme();
         let status_color = match &self.message {
@@ -1524,6 +1536,7 @@ impl DocumentView {
                 .items_stretch()
                 .gap_2()
                 .child(mode_badge)
+                .children(git)
                 .child(h_flex().text_color(status_color).child(self.status()))
                 .into_any_element(),
         };

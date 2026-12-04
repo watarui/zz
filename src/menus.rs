@@ -15,9 +15,9 @@ use crate::document_view::{
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
-    CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent, OpenSettings, PreviousTab,
-    Quit, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePalette,
-    TogglePin, ToggleVim,
+    CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent,
+    OpenSettings, PreviousTab, Quit, RevealInFileManager, Save, SaveAs, SelectTheme,
+    ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
 };
 
 /// `recent` は最近使ったファイル（新しい順）。変わるたびに呼んでメニューを作り直す
@@ -51,6 +51,7 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
             MenuItem::separator(),
             MenuItem::submenu(Menu::new("比較").items([
                 MenuItem::action("保存されているファイルと", CompareWithSaved),
+                MenuItem::action("最後のコミット（HEAD）と", CompareWithHead),
                 MenuItem::action("クリップボードと", CompareWithClipboard),
                 MenuItem::action("ファイルを選んで…", CompareWithFile),
             ])),

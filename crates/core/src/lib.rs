@@ -5,6 +5,7 @@
 pub mod app;
 pub mod config;
 pub mod encoding;
+pub mod git;
 pub mod layout;
 pub mod search;
 pub mod sheet;

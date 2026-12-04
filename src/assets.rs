@@ -28,7 +28,8 @@ icon_assets!(
         File,
         FileSearch,
         ChevronLeft,
-        ChevronRight
+        ChevronRight,
+        GitBranch
     ]
 );
 
@@ -77,6 +78,7 @@ mod tests {
             IconName::FileSearch,
             IconName::ChevronLeft,
             IconName::ChevronRight,
+            IconName::GitBranch,
             IconName::ArrowRight,
             IconName::ArrowLeft,
             IconName::Search,
