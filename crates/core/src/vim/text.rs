@@ -554,7 +554,6 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     pub fn tag_object(&self, offset: usize, around: bool) -> Option<Range<usize>> {
         let text = self.substring(0..self.len());
         let mut open_tags: Vec<(String, Range<usize>)> = Vec::new();
-        let mut best: Option<(Range<usize>, Range<usize>)> = None;
         for captures in TAG.captures_iter(&text) {
             let (Some(whole), Some(name)) = (captures.get(0), captures.get(2)) else {
                 continue;
@@ -576,23 +575,16 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             let open = open_tags[index].1.clone();
             open_tags.truncate(index);
             let close = whole.range();
-            if !(open.start <= offset && offset < close.end) {
-                continue;
-            }
-            // 後から閉じる組ほど外側なので、開きタグが後ろにある組が一番内側
-            if best
-                .as_ref()
-                .is_none_or(|(best, _)| open.start > best.start)
-            {
-                best = Some((open, close));
+            // 組は閉じタグの順にでき、内側の組ほど先に閉じる。カーソルを囲む最初の組が一番内側
+            if open.start <= offset && offset < close.end {
+                return Some(if around {
+                    open.start..close.end
+                } else {
+                    open.end..close.start
+                });
             }
         }
-        let (open, close) = best?;
-        Some(if around {
-            open.start..close.end
-        } else {
-            open.end..close.start
-        })
+        None
     }
 
     /// `i(` `a{` など。カーソルを囲む括弧の組を、行をまたいで探す。

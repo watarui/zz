@@ -135,6 +135,21 @@ mod motion {
         vim5.keys("dit");
         assert_eq!(vim5.text.as_str(), "no tags");
     }
+
+    /// カーソルを囲む組だけを使う（後ろの組・カーソルの手前で閉じた組は使わない）。
+    /// 自己終了タグは、同じ名前のタグの中にあっても組にしない
+    #[test]
+    fn tag_objects_use_only_pairs_around_the_cursor() {
+        let mut vim = Harness::new("<a>x|y</a> <b>z</b>");
+        vim.keys("dit");
+        assert_eq!(vim.text.as_str(), "<a></a> <b>z</b>");
+        let mut vim = Harness::new("<p><a>x</a>|y</p>");
+        vim.keys("dit");
+        assert_eq!(vim.text.as_str(), "<p></p>");
+        let mut vim = Harness::new("<a><a/>t|ext</a>");
+        vim.keys("dit");
+        assert_eq!(vim.text.as_str(), "<a></a>");
+    }
 }
 
 mod case_operator {

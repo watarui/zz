@@ -883,6 +883,14 @@ mod text_object {
         assert_eq!(vim3.marked(), "fo|o", "後ろに空白がなければ前の空白を消す");
     }
 
+    /// 空白の上の `aw` は、その空白と後ろの単語
+    #[test]
+    fn around_word_on_blanks_takes_the_next_word_too() {
+        let mut vim = Harness::new("foo |  bar baz");
+        vim.keys("daw");
+        assert_eq!(vim.marked(), "foo| baz");
+    }
+
     #[test]
     fn ciw_and_yiw() {
         let mut vim = Harness::new("say he|llo!");
@@ -933,6 +941,25 @@ mod text_object {
         let mut vim3 = Harness::new("x[1, 2|]");
         vim3.keys("yi]");
         assert_eq!(register_text(&vim3), Some("1, 2"));
+    }
+
+    /// 括弧の組は入れ子を数えて探す（カーソルの前にも後ろにも、別の組があってよい）
+    #[test]
+    fn bracket_objects_skip_nested_pairs() {
+        let mut vim = Harness::new("f(a, (b), |c)");
+        vim.keys("di(");
+        assert_eq!(vim.text.as_str(), "f()");
+        let mut vim = Harness::new("f(|a, (b), c)");
+        vim.keys("di(");
+        assert_eq!(vim.text.as_str(), "f()");
+    }
+
+    /// 閉じ括弧の前に文字があれば、その行の中身も含める（閉じ括弧の行を残すのは、閉じ括弧が行頭にあるときだけ）
+    #[test]
+    fn inner_braces_take_the_text_before_a_closing_brace_after_other_text() {
+        let mut vim = Harness::new("if x {\n    a|\n    b }");
+        vim.keys("di{");
+        assert_eq!(vim.text.as_str(), "if x {\n}");
     }
 
     #[test]
