@@ -135,7 +135,7 @@ impl DocumentView {
 }
 
 /// 選択の表示行ごとの左右の端（テスト用）
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(super) fn selection_spans(
     state: &EditorState,
     range: Range<usize>,
