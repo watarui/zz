@@ -89,6 +89,10 @@ impl Workspace {
         self.open_palette(
             |kind| matches!(kind, PaletteKind::Themes(_)),
             |_, _, cx| {
+                // 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す
+                for problem in crate::theme::load(cx) {
+                    log::warn!("{problem}");
+                }
                 PaletteKind::Themes(Themes {
                     names: crate::theme::names(cx),
                     current: crate::theme::current(cx),

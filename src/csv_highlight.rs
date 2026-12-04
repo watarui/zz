@@ -86,8 +86,9 @@ impl DelimitedHighlighter {
     /// テキスト全体を列に分け直す。
     ///
     /// クォートの中の改行で列がずれるので、編集した行だけでは決まらない。
-    /// 試作では毎回全体を見直す（11 MB でどれくらいかかるかは要確認）。
+    /// 毎回全体を見直す（かかった時間は `csv.tokenize` として記録される。重ければ、編集した場所から後ろだけ見直す）。
     fn retokenize(&mut self, text: &Rope) {
+        let _span = crate::telemetry::span("csv.tokenize");
         self.cells = delimited::tokenize(&text.to_string(), self.delimiter);
     }
 }

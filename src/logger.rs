@@ -1,0 +1,252 @@
+//! ログをファイルに書く。
+//!
+//! 手元で不具合や遅さを調べるためのもので、外へは送らない。`log` crate の受け口（[`log::Log`]）として入れるので、
+//! zz の `log::info!` などに加えて、GPUI や依存 crate が出す警告も同じファイルに残る。
+//!
+//! - 場所: データフォルダの `logs/zz.log`（macOS は `~/Library/Application Support/zz/logs/`、
+//!   Linux は `~/.local/share/zz/logs/`）
+//! - ローテーション: 起動のたびに `zz.log` → `zz.1.log` → … と送り、[`KEEP`] 回分だけ残す
+//!   （落ちたときは 1 つ前のファイルを見ればよい）。1 回の起動で [`MAX_BYTES`] を超えたときも送る
+//! - 細かさ: 既定は `info`。設定の `[log] level` か、環境変数 `ZZ_LOG`（`ZZ_LOG=trace zz`。設定より優先）で変える。
+//!   `trace` は打ったキーも残すので、調べ終わったら戻す
+//! - 行の形: `起動からの秒 細かさ 出どころ: 本文`
+
+use std::fs::File;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use log::{Level, LevelFilter, Log, Metadata, Record};
+use zz_core::config::LogLevel;
+
+/// 残しておく、前の起動のログの数
+const KEEP: u32 = 5;
+
+/// 1 つのファイルの大きさの上限（超えたら次のファイルへ送る）
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// 今のログの名前
+const CURRENT: &str = "zz.log";
+
+/// 環境変数で細かさを決める（設定より優先）
+const LEVEL_ENV: &str = "ZZ_LOG";
+
+/// zz 自身が出すログの出どころ（crate 名）の先頭。ほかの crate のものは警告以上だけ残す
+const OWN_TARGET: &str = "zz";
+
+struct FileLogger {
+    started: Instant,
+    sink: Mutex<Sink>,
+}
+
+/// 書き込み先と、これまでに書いた量
+struct Sink {
+    dir: PathBuf,
+    file: File,
+    written: u64,
+}
+
+/// ログを書いているフォルダ（始めていなければ `None`）
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// 環境変数で細かさが決まっているか（決まっていれば、設定では変えない）
+static FROM_ENV: OnceLock<bool> = OnceLock::new();
+
+/// ログを書き始める（起動のはじめに 1 度だけ呼ぶ）。
+///
+/// 書けない環境（フォルダを作れないなど）では何もしない。エディタとしては動くので、起動は止めない
+pub fn init() {
+    let Some(dir) = crate::paths::log_dir() else {
+        return;
+    };
+    let Ok(file) = rotate_and_open(&dir) else {
+        return;
+    };
+    let logger = FileLogger {
+        started: Instant::now(),
+        sink: Mutex::new(Sink {
+            dir: dir.clone(),
+            file,
+            written: 0,
+        }),
+    };
+    if log::set_boxed_logger(Box::new(logger)).is_err() {
+        return;
+    }
+    let _ = DIR.set(dir);
+    let from_env = level_from_env();
+    let _ = FROM_ENV.set(from_env.is_some());
+    log::set_max_level(filter(from_env.unwrap_or_default()));
+    log_panics();
+    log::info!(
+        "zz {} started on {} (unix time {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs())
+    );
+}
+
+/// 設定の細かさにする（環境変数で決まっていれば変えない）
+pub fn set_level(level: LogLevel) {
+    if FROM_ENV.get().copied() == Some(false) {
+        log::set_max_level(filter(level));
+    }
+}
+
+/// 今のログファイル（書いていなければ `None`）
+pub fn current_file() -> Option<PathBuf> {
+    DIR.get().map(|dir| dir.join(CURRENT))
+}
+
+/// 環境変数の細かさ。`ZZ_LOG=1` のような名前でない値は、いちばん細かい `trace` として扱う
+fn level_from_env() -> Option<LogLevel> {
+    let value = std::env::var(LEVEL_ENV).ok()?;
+    Some(LogLevel::parse(value.trim()).unwrap_or(LogLevel::Trace))
+}
+
+const fn filter(level: LogLevel) -> LevelFilter {
+    match level {
+        LogLevel::Off => LevelFilter::Off,
+        LogLevel::Error => LevelFilter::Error,
+        LogLevel::Warn => LevelFilter::Warn,
+        LogLevel::Info => LevelFilter::Info,
+        LogLevel::Debug => LevelFilter::Debug,
+        LogLevel::Trace => LevelFilter::Trace,
+    }
+}
+
+/// 前の起動までのログを 1 つずつ後ろへ送り、新しいファイルを開く
+fn rotate_and_open(dir: &Path) -> std::io::Result<File> {
+    std::fs::create_dir_all(dir)?;
+    // いちばん古いものは、次の名前に上書きされて消える。ないファイルは飛ばす
+    for index in (0..KEEP).rev() {
+        let _ = std::fs::rename(dir.join(file_name(index)), dir.join(file_name(index + 1)));
+    }
+    File::create(dir.join(CURRENT))
+}
+
+/// `index` 回前のログの名前（0 は今のもの）
+fn file_name(index: u32) -> String {
+    if index == 0 {
+        CURRENT.to_string()
+    } else {
+        format!("zz.{index}.log")
+    }
+}
+
+/// 落ちたときの場所と文をログに残す（そのあとは今までどおり標準エラーにも出る）
+fn log_panics() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        log::logger().flush();
+        previous(info);
+    }));
+}
+
+impl Log for FileLogger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= log::max_level()
+            && (metadata.target().starts_with(OWN_TARGET) || metadata.level() <= Level::Warn)
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format!(
+            "{:>10.3} {:<5} {}: {}\n",
+            self.started.elapsed().as_secs_f64(),
+            record.level(),
+            record.target(),
+            record.args()
+        );
+        // ほかのスレッドがログを書いている途中で落ちても、書けるなら書く
+        let mut sink = match self.sink.lock() {
+            Ok(sink) => sink,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        sink.write(&line);
+    }
+
+    fn flush(&self) {
+        if let Ok(mut sink) = self.sink.lock() {
+            let _ = sink.file.flush();
+        }
+    }
+}
+
+impl Sink {
+    /// 1 行書く。大きくなりすぎていたら、先に次のファイルへ送る。書けなくても何もしない（ログのために止めない）
+    fn write(&mut self, line: &str) {
+        let bytes = line.len() as u64;
+        if self.written + bytes > MAX_BYTES
+            && let Ok(file) = rotate_and_open(&self.dir)
+        {
+            self.file = file;
+            self.written = 0;
+        }
+        if self.file.write_all(line.as_bytes()).is_ok() {
+            self.written += bytes;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// テストごとの空のフォルダ
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zz-logger-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn rotation_shifts_previous_logs_and_keeps_a_limited_number() {
+        let dir = temp_dir("rotate");
+        // 起動を KEEP + 3 回くり返す。毎回、そのときの番号を書く
+        for run in 0..KEEP + 3 {
+            let mut file = rotate_and_open(&dir).unwrap();
+            write!(file, "{run}").unwrap();
+        }
+        let last = KEEP + 2;
+        let read = |index| std::fs::read_to_string(dir.join(file_name(index))).ok();
+        assert_eq!(read(0), Some(last.to_string()));
+        assert_eq!(read(1), Some((last - 1).to_string()));
+        assert_eq!(read(KEEP), Some((last - KEEP).to_string()));
+        // それより古いものは残らない
+        assert_eq!(read(KEEP + 1), None);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP as usize + 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sink_moves_to_a_new_file_when_the_current_one_is_full() {
+        let dir = temp_dir("full");
+        let mut sink = Sink {
+            file: rotate_and_open(&dir).unwrap(),
+            dir: dir.clone(),
+            written: MAX_BYTES - 3,
+        };
+        sink.write("first\n");
+        sink.write("second\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(file_name(0))).unwrap(),
+            "first\nsecond\n"
+        );
+        // それまでのファイルは 1 つ後ろへ送られている
+        assert!(dir.join(file_name(1)).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn file_names_count_back_from_the_current_log() {
+        assert_eq!(file_name(0), "zz.log");
+        assert_eq!(file_name(2), "zz.2.log");
+    }
+}

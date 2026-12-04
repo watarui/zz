@@ -25,6 +25,7 @@ pub use template::TEMPLATE;
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use types::{Color, EscapeSequence, NonBlank, Palette};
 
+use crate::i18n::Language;
 use crate::vim::ModeKind;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -38,6 +39,63 @@ pub struct AppConfig {
     pub csv: CsvConfig,
     pub files: FilesConfig,
     pub ai: AiConfig,
+    pub ui: UiConfig,
+    pub log: LogConfig,
+}
+
+/// 画面に出す言葉
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiConfig {
+    /// メニュー・パレット・知らせの言語（既定は英語）
+    pub language: Language,
+}
+
+impl ConfigEnum for Language {
+    const CHOICES: &[(&str, Self)] = &[("en", Self::En), ("ja", Self::Ja)];
+}
+
+/// ログファイルに書く細かさ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LogConfig {
+    pub level: LogLevel,
+}
+
+/// ログの細かさ（`log.level`）。下のものほど細かく、上のものをすべて含む
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum LogLevel {
+    /// 書かない
+    Off,
+    Error,
+    Warn,
+    /// 起動・ファイルの開閉・遅かった処理など（打った文字やファイルの中身は書かない）
+    #[default]
+    Info,
+    /// 状態の変化（フォーカス・選択・タブ）
+    Debug,
+    /// キーごとの記録。**打った文字が残る**ので、不具合を調べるときだけ使う
+    Trace,
+}
+
+impl ConfigEnum for LogLevel {
+    const CHOICES: &[(&str, Self)] = &[
+        ("off", Self::Off),
+        ("error", Self::Error),
+        ("warn", Self::Warn),
+        ("info", Self::Info),
+        ("debug", Self::Debug),
+        ("trace", Self::Trace),
+    ];
+}
+
+impl LogLevel {
+    /// 設定ファイルや環境変数に書く名前から読む
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::CHOICES
+            .iter()
+            .find(|(choice, _)| choice.eq_ignore_ascii_case(name))
+            .map(|(_, level)| *level)
+    }
 }
 
 /// CSV / TSV の見せ方
@@ -204,7 +262,7 @@ pub struct ThemeConfig {
     pub csv_palette: Option<Palette>,
     /// カーソルのある行の背景色。`None` なら文字色をごく薄くした色
     pub current_line: Option<Color>,
-    /// 選択範囲の色（半透明で文字の下に重ねる）。`None` なら青
+    /// 選択範囲の色（半透明で文字の下に重ねる）。`None` ならテーマの色（テーマになければ青）
     pub selection: Option<Color>,
 }
 
@@ -212,7 +270,7 @@ impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
             appearance: Appearance::System,
-            preset: NonBlank::from_static("One"),
+            preset: NonBlank::from_static("zz"),
             background: None,
             foreground: None,
             csv_palette: None,

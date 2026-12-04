@@ -79,7 +79,6 @@ use zz_core::vim::{
 };
 
 use crate::csv_highlight;
-use crate::debug_log::debug_log;
 use crate::file;
 use crate::rope_text::RopeText;
 use crate::workspace::{TogglePalette, ToggleVim};
@@ -580,8 +579,9 @@ impl DocumentView {
                 viewport: viewport(state),
             };
             let mode = self.vim.mode();
+            let _span = crate::telemetry::span("vim.key");
             let reaction = self.vim.handle(event, &view);
-            debug_log!(
+            log::trace!(
                 "vim {event:?} {mode:?} -> {:?} {reaction:?}",
                 self.vim.mode()
             );
@@ -890,7 +890,7 @@ impl DocumentView {
         if selection == self.expected_selection {
             return;
         }
-        debug_log!(
+        log::debug!(
             "selection changed outside Vim: {:?} -> {selection:?}",
             self.expected_selection
         );
@@ -917,7 +917,7 @@ impl DocumentView {
         // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
         // 日本語の変換中は横取りしない
         let focused = state.focus_handle(cx).is_focused(window) || self.focus.is_focused(window);
-        debug_log!(
+        log::trace!(
             "key {:?} editor={} view={} composing={} vim={}",
             event.keystroke,
             state.focus_handle(cx).is_focused(window),
@@ -978,7 +978,7 @@ impl DocumentView {
             return;
         }
         if !handle.is_focused(window) {
-            debug_log!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
+            log::debug!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
             window.focus(&handle, cx);
         }
     }
@@ -1005,7 +1005,7 @@ impl DocumentView {
         }
         self.mouse_pressed = false;
         self.grid_released();
-        debug_log!("mouse released");
+        log::debug!("mouse released");
         self.check_selection(window, cx);
         // バーのコピーのボタンなどを押したかもしれない
         self.read_clipboard(window, cx);
@@ -1335,6 +1335,7 @@ fn context_menu(
 
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _span = crate::telemetry::span("document.render");
         self.schedule_message_clear(cx);
         let newline_marks = self.render_newline_marks(window, cx);
         let annotations = self.render_annotations(window, cx);

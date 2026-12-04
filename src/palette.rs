@@ -20,9 +20,9 @@ use crate::document_view::{
     ShowFind, ShowReplace, ToggleTable, sort_items,
 };
 use crate::workspace::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
-    PreviousTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePin,
-    ToggleVim,
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
+    OpenSettings, PreviousTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder,
+    TogglePin, ToggleVim,
 };
 
 /// パレットで選ばれたときにすること
@@ -105,6 +105,8 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             .with_keywords(&["color scheme"]),
         action("設定ファイルを開く", "zz: open settings", OpenSettings)
             .with_keywords(&["config preferences"]),
+        action("ログを開く", "zz: open log", OpenLog)
+            .with_keywords(&["debug performance report telemetry"]),
         action("保存", "workspace: save", Save).with_keywords(&["write"]),
         action("名前を付けて保存", "workspace: save as", SaveAs),
         action("タブを閉じる", "tab: close", CloseTab),

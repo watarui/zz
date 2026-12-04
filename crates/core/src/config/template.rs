@@ -8,13 +8,16 @@
 pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映する。
 # 消したキーはデフォルト値になり、不正な値はステータスバーに知らせてデフォルト値のまま動く。
 
+[ui]
+language = "en"                  # メニューや知らせの言語: "en" / "ja"
+
 [window]
 command_bar = false              # タイトルバーにコマンドパレットの入力欄を常に出す
 
 [theme]
 appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
-preset = "One"                   # テーマ。設定フォルダの themes/ に置いたテーマファイルの名前も使える
-# selection = "#3b82f6"          # 選択範囲の色（半透明で重ねる。省略時は青）
+preset = "zz"                    # テーマ。設定フォルダの themes/ に置いたテーマファイル（*.json / *.jsonc）の名前
+# selection = "#3b82f6"          # 選択範囲の色（半透明で重ねる。省略時はテーマの色）
 # background = "#1e1e1e"         # 本文の背景（省略時はテーマの色）
 # foreground = "#d4d4d4"         # 本文の文字
 # current_line = "#2c313a"       # カーソルのある行の背景
@@ -61,6 +64,9 @@ command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
 # 大きなファイル（500 KB を超えるもの）に使うコマンド。写しだけを置いた空のフォルダで実行し、
 # AI にそのファイルを読んで調べてもらう（質問に答えるだけで、書き換えはしない）
 file_command = "claude -p --restricted --tools Read,Grep --allowedTools Read,Grep --strict-mcp-config --no-session-persistence"
+
+[log]
+level = "info"                   # ログ（パレットの "zz: open log" で開く）の細かさ: "off" / "error" / "warn" / "info" / "debug" / "trace"（打ったキーも残る）
 "##;
 
 #[cfg(test)]

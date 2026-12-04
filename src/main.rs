@@ -12,15 +12,16 @@ mod ai_process;
 mod assets;
 mod config_file;
 mod csv_highlight;
-mod debug_log;
 mod diff_rows;
 mod diff_view;
 mod document_view;
 mod file;
 mod git;
+mod i18n;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod list_keys_tests;
+mod logger;
 mod menus;
 mod open_urls;
 mod palette;
@@ -30,6 +31,7 @@ mod recent_file;
 mod rope_text;
 mod session;
 mod shell_command;
+mod telemetry;
 mod theme;
 mod workspace;
 
@@ -227,13 +229,15 @@ fn bind_keys(cx: &mut App) {
 }
 
 fn main() {
+    logger::init();
     // 読めないファイルは知らせて飛ばす
     let opens: Vec<Open> = std::env::args()
         .skip(1)
         .filter_map(|path| match file::load(Path::new(&path)) {
             Ok((path, loaded)) => Some(Open::File(path, loaded)),
             Err(error) => {
-                eprintln!("{path} を開けません: {error}");
+                log::error!("cannot open {path}: {error}");
+                eprintln!("zz: {path}: {error}");
                 None
             }
         })
@@ -250,6 +254,13 @@ fn main() {
         bind_keys(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す
         cx.on_action(|_: &Quit, cx| cx.quit());
+        // 終わるときに、処理時間の集計をログに残す
+        cx.on_app_quit(|_| {
+            telemetry::log_report();
+            log::logger().flush();
+            async {}
+        })
+        .detach();
         // メニューは Workspace が作る（最近使ったファイルを載せるため）
         // ウインドウをすべて閉じたら終わる（macOS でも残らない）
         cx.on_window_closed(|cx, _| {
@@ -261,9 +272,12 @@ fn main() {
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
         let created = config_file::ensure();
         let mut loaded = config_file::load();
+        logger::set_level(loaded.config.log.level);
+        i18n::set_language(loaded.config.ui.language);
         if let Err(message) = created {
             loaded.problems.push(message);
         }
+        loaded.problems.extend(theme::install_bundled());
         loaded.problems.extend(theme::load(cx));
         let saved = session::load();
         let options = WindowOptions {
@@ -288,7 +302,8 @@ fn main() {
         let (window, workspace) = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                eprintln!("ウインドウを開けません: {error}");
+                log::error!("cannot open the window: {error}");
+                eprintln!("zz: {error}");
                 cx.quit();
                 return;
             }

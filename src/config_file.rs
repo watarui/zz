@@ -10,6 +10,7 @@ pub struct Loaded {
 
 /// 設定ファイルを読む。ないときはデフォルト値、壊れていればデフォルト値で知らせる
 pub fn load() -> Loaded {
+    let _span = crate::telemetry::span("config.load");
     let Some(path) = crate::paths::config_file() else {
         return defaults(Vec::new());
     };

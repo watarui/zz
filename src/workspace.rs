@@ -38,9 +38,9 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::TabRequest;
 
-use crate::debug_log::debug_log;
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::{DocumentView, ViewEvent};
+use crate::i18n::t;
 use crate::palette::{self, Compare};
 use crate::pane::Pane;
 
@@ -75,6 +75,8 @@ gpui_kit::actions!(
         Quit,
         /// 設定ファイルをタブで開く（なければひな形を作る）
         OpenSettings,
+        /// ログファイルをタブで開く（開く前に、処理時間の集計を書き足す）
+        OpenLog,
         /// 保存されているファイルと比べる
         CompareWithSaved,
         /// 最後のコミット（git の HEAD）と比べる
@@ -279,7 +281,7 @@ impl Workspace {
 
     /// 最近使ったファイルが変わった: 書き出して、メニューを作り直す
     fn recent_changed(&mut self, cx: &mut Context<Self>) {
-        debug_log!("recent files: {}", self.recent.paths().len());
+        log::debug!("recent files: {}", self.recent.paths().len());
         if let Err(error) = crate::recent_file::save(&self.recent) {
             eprintln!("最近使ったファイルを保存できません: {error}");
         }
@@ -373,7 +375,7 @@ impl Workspace {
 
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.tabs.handle(event);
-        debug_log!("tabs {event:?} -> {commands:?}");
+        log::debug!("tabs {event:?} -> {commands:?}");
         self.apply(commands, window, cx);
         self.schedule_persist(cx);
     }
@@ -863,6 +865,16 @@ impl Workspace {
         }
     }
 
+    /// ログファイルをタブで開く。開く前に、ここまでの処理時間の集計を書き足しておく
+    fn open_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::telemetry::log_report();
+        log::logger().flush();
+        match crate::logger::current_file() {
+            Some(path) => self.open_path(&path, window, cx),
+            None => self.tell(t("Logging is not available"), cx),
+        }
+    }
+
     fn select_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.send(TabsEvent::SelectIndex(index), window, cx);
     }
@@ -914,15 +926,22 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.config = loaded.config;
+        crate::logger::set_level(self.config.log.level);
+        crate::i18n::set_language(self.config.ui.language);
+        // 言語が変わったかもしれないので、メニューを作り直す
+        crate::menus::set(cx, self.recent.paths());
+        // 置いたばかりのテーマファイルも使えるように読み直す
+        let mut problems = loaded.problems;
+        problems.extend(crate::theme::load(cx));
         if self.recent.set_limit(recent_limit(&self.config)) {
             self.recent_changed(cx);
         }
         self.push_config(window, cx);
         if let Some(view) = self.active().cloned() {
-            let (text, error) = if loaded.problems.is_empty() {
-                ("設定を読み込みました".to_string(), false)
+            let (text, error) = if problems.is_empty() {
+                (t("Settings reloaded").to_string(), false)
             } else {
-                (loaded.problems.join(" / "), true)
+                (problems.join(" / "), true)
             };
             view.update(cx, |view, cx| view.show_message(text, error, cx));
         }
@@ -1346,7 +1365,7 @@ impl Workspace {
     /// パレットを閉じて、選んでいるタブにフォーカスを戻す
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Palette> {
         let palette = self.palette.take();
-        debug_log!("palette closed");
+        log::debug!("palette closed");
         // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは先に取り出してある）
         if let Some(Palette {
             kind: PaletteKind::Ex(ex),
@@ -1536,7 +1555,7 @@ impl Workspace {
         }
     }
 
-    /// パレット（コマンド・ファイルの検索・テーマの選択）を開く操作
+    /// パレット（コマンド・ファイルの検索・テーマの選択）とログを開く操作
     fn with_palette_actions(root: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         root.on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
             this.toggle_palette(window, cx);
@@ -1546,6 +1565,9 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
             this.toggle_theme_picker(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenLog, window, cx| {
+            this.open_log(window, cx);
         }))
     }
 

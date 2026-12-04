@@ -91,6 +91,12 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         r.field(t, "ai.command", &mut ai.command, non_blank);
         r.field(t, "ai.file_command", &mut ai.file_command, non_blank);
     });
+    reader.section(&root, "ui", &mut config.ui, |r, t, ui| {
+        r.field(t, "ui.language", &mut ui.language, choice);
+    });
+    reader.section(&root, "log", &mut config.log, |r, t, log| {
+        r.field(t, "log.level", &mut log.level, choice);
+    });
 
     Ok(ParseOutcome {
         config,

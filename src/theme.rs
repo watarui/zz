@@ -2,33 +2,32 @@
 //!
 //! テーマは gpui-component のテーマファイル（JSON）の形で持つ。1 つのファイルに暗い・明るいの組が入り、
 //! 画面の色と、本文の色分け（エディタの背景・行番号・構文の色）をまとめて決める。
-//! - 同梱: `themes/one.json`（One Dark / One Light。Zed の既定の配色に寄せたもの）、
-//!   `themes/ayu.json`（Ayu Dark / Ayu Mirage / Ayu Light。gpui-component のテーマに Mirage を足したもの）、
-//!   `themes/tokyonight.json`（Tokyo Night / Storm / Moon / Day。gpui-component のテーマに Day を足したもの）
-//! - 利用者のもの: 設定フォルダの `themes/*.json`（gpui-component のテーマファイルをそのまま置ける）
+//! `//`・`/* */` のコメントと最後のカンマも書ける（`zz_core::jsonc`）。
 //!
-//! 設定の `theme.preset` がテーマの名前（`Ayu Mirage` など）なら、OS の外観にかかわらずそれを使う。
-//! 組の名前（`One`・`Ayu` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
+//! テーマはすべて設定フォルダの `themes/`（`*.json` / `*.jsonc`）から読む。置けば足せて、消せば外せる。
+//! 同梱するのは `zz`（zz Dark / zz Light）だけで、フォルダにないときに書き出す。
+//! 書き出せない環境でも動くよう、同梱のものは実行ファイルの中からも読む（フォルダのものが後から上書きする）。
+//!
+//! 設定の `theme.preset` がテーマの名前（`zz Dark` など）なら、OS の外観にかかわらずそれを使う。
+//! 組の名前（`zz` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
 
 use std::borrow::Cow;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-use crate::debug_log::debug_log;
+use crate::i18n::tf;
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla, SharedString, Window, font, px, rgb};
 use zz_core::config::{AppConfig, Appearance, Color, CursorBlinking, FontChoice, FontFamilies};
+use zz_core::jsonc;
 
-/// 同梱のテーマ
-const BUNDLED: [&str; 3] = [
-    include_str!("../themes/one.json"),
-    include_str!("../themes/ayu.json"),
-    include_str!("../themes/tokyonight.json"),
-];
+/// 同梱のテーマ（設定フォルダに書き出すときのファイル名と中身）
+const BUNDLED: [(&str, &str); 1] = [("zz.jsonc", include_str!("../themes/zz.jsonc"))];
 
 /// 見つからないときに使う同梱のテーマの名前
-const FALLBACK: &str = "One";
+const FALLBACK: &str = "zz";
 
 /// 設定にフォント名がないときの等幅フォント（最初に決めて覚えておく）。
 /// macOS では SF Mono、使えなければ gpui-component の既定（Menlo など）
@@ -64,20 +63,25 @@ fn system_mono_font(cx: &App) -> Option<SharedString> {
         .then(|| SharedString::new_static(SF_MONO_FAMILY))
 }
 
-/// 設定に書かれていないときの選択範囲の色
+/// 設定にもテーマにも書かれていないときの選択範囲の色
 const DEFAULT_SELECTION: Color = Color::rgb(0x3b, 0x82, 0xf6);
 
-/// テーマの既定の選択色は薄くて見分けにくいので、濃いめに重ねる（文字は上に描かれるので読める）
+/// 設定の選択色・既定の青を重ねる濃さ（文字は上に描かれるので読める）。
+/// テーマファイルが選択色（`selection.background`）を決めているときは、テーマの色をそのまま使う
 const SELECTION_ALPHA_DARK: f32 = 0.45;
 const SELECTION_ALPHA_LIGHT: f32 = 0.35;
 
-/// テーマを読み込む。読めなかったファイルは知らせる文にして返す
+/// テーマを読み込む。読めなかったファイルは知らせる文にして返す。
+///
+/// 何度呼んでもよい（同じ名前のテーマは後から読んだもので置き換わる）。テーマの一覧を開くたびに呼べば、
+/// 置いたばかりのファイルも選べる
 pub fn load(cx: &mut App) -> Vec<String> {
+    let _span = crate::telemetry::span("theme.load");
     let mut problems = Vec::new();
     let registry = ThemeRegistry::global_mut(cx);
-    for bundled in BUNDLED {
-        if let Err(error) = registry.load_themes_from_str(bundled) {
-            problems.push(format!("同梱のテーマを読めません: {error}"));
+    for (name, text) in BUNDLED {
+        if let Err(error) = registry.load_themes_from_str(&jsonc::to_json(text)) {
+            problems.push(tf!("Cannot read the built-in theme {}: {}", name, error));
         }
     }
     let Some(dir) = crate::paths::themes_dir() else {
@@ -89,7 +93,7 @@ pub fn load(cx: &mut App) -> Vec<String> {
     let mut paths: Vec<_> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter(|path| is_theme_file(path))
         .collect();
     paths.sort();
     for path in paths {
@@ -97,14 +101,45 @@ pub fn load(cx: &mut App) -> Vec<String> {
             .map_err(|error| error.to_string())
             .and_then(|text| {
                 registry
-                    .load_themes_from_str(&text)
+                    .load_themes_from_str(&jsonc::to_json(&text))
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = loaded {
-            problems.push(format!("テーマ {} を読めません: {error}", path.display()));
+            log::warn!("theme {} failed to load: {error}", path.display());
+            problems.push(tf!("Cannot read theme {}: {}", path.display(), error));
         }
     }
     problems
+}
+
+/// 同梱のテーマを、設定フォルダにないものだけ書き出す（利用者が書き換えたものは上書きしない）。
+/// 起動のときに 1 度呼ぶ。書けなかったものは知らせる文にして返す
+pub fn install_bundled() -> Vec<String> {
+    crate::paths::themes_dir().map_or_else(Vec::new, |dir| export_bundled(&dir))
+}
+
+fn export_bundled(dir: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, text) in BUNDLED {
+        let path = dir.join(name);
+        if path.exists() {
+            continue;
+        }
+        let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text));
+        if let Err(error) = written {
+            problems.push(tf!("Cannot write {}: {}", path.display(), error));
+        }
+    }
+    problems
+}
+
+/// テーマファイルとして読む拡張子か
+fn is_theme_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
+        })
 }
 
 /// 設定の配色を当てる。`system` なら今のウインドウの外観に合わせる
@@ -126,7 +161,7 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         .get_or_init(|| {
             let chosen =
                 system_mono_font(cx).unwrap_or_else(|| Theme::global(cx).mono_font_family.clone());
-            debug_log!("default mono font: {chosen}");
+            log::debug!("default mono font: {chosen}");
             chosen
         })
         .clone();
@@ -142,7 +177,11 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
             Some(file) => theme.apply_config(file),
             None => theme.mode = mode,
         }
-        overlay(theme, config, font_family);
+        // テーマが選択色を決めているか（決めていなければ、コンポーネントの既定の薄い色になっている）
+        let themed_selection = file
+            .as_ref()
+            .is_some_and(|file| file.colors.selection.is_some());
+        overlay(theme, config, font_family, themed_selection);
     });
 }
 
@@ -156,7 +195,7 @@ fn choose_font(families: &FontFamilies, default_font: SharedString, cx: &App) ->
         FontChoice::Installed(name) => SharedString::from(name.to_string()),
         FontChoice::Default => default_font,
     };
-    debug_log!("font_family {families} -> {chosen}");
+    log::debug!("font_family {families} -> {chosen}");
     chosen
 }
 
@@ -177,9 +216,16 @@ fn installed_fonts(sf_mono_loaded: bool, cx: &App) -> &'static [String] {
 }
 
 /// 設定の値をテーマの上に重ねる
-fn overlay(theme: &mut Theme, config: &AppConfig, font_family: SharedString) {
+fn overlay(
+    theme: &mut Theme,
+    config: &AppConfig,
+    font_family: SharedString,
+    themed_selection: bool,
+) {
     let color = |color: Color| -> Hsla { rgb(color.to_u32()).into() };
-    theme.selection = selection_color(config.theme.selection, theme.mode);
+    if config.theme.selection.is_some() || !themed_selection {
+        theme.selection = selection_color(config.theme.selection, theme.mode);
+    }
 
     let editor = &config.editor;
     theme.mono_font_family = font_family;
@@ -345,8 +391,9 @@ mod tests {
     fn bundled_themes_load_with_dark_and_light() {
         let themes: Vec<_> = BUNDLED
             .iter()
-            .flat_map(|text| {
-                let set: gpui_kit::component::ThemeSet = serde_json::from_str(text).unwrap();
+            .flat_map(|(_, text)| {
+                let set: gpui_kit::component::ThemeSet =
+                    serde_json::from_str(&jsonc::to_json(text)).unwrap();
                 set.themes
             })
             .map(|theme| {
@@ -354,22 +401,68 @@ mod tests {
                     theme.name.to_string(),
                     theme.mode,
                     theme.highlight.is_some(),
+                    theme.colors.selection.is_some(),
                 )
             })
             .collect();
         assert_eq!(
             themes,
             [
-                ("One Dark".to_string(), ThemeMode::Dark, true),
-                ("One Light".to_string(), ThemeMode::Light, true),
-                ("Ayu Dark".to_string(), ThemeMode::Dark, true),
-                ("Ayu Mirage".to_string(), ThemeMode::Dark, true),
-                ("Ayu Light".to_string(), ThemeMode::Light, true),
-                ("Tokyo Night".to_string(), ThemeMode::Dark, true),
-                ("Tokyo Storm".to_string(), ThemeMode::Dark, true),
-                ("Tokyo Moon".to_string(), ThemeMode::Dark, true),
-                ("Tokyo Day".to_string(), ThemeMode::Light, true),
+                ("zz Dark".to_string(), ThemeMode::Dark, true, true),
+                ("zz Light".to_string(), ThemeMode::Light, true, true),
             ]
         );
+    }
+
+    /// リポジトリに置いてある追加のテーマ（同梱はしない）も、設定フォルダに置けば読める形になっている
+    #[test]
+    fn extra_themes_in_the_repository_parse() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("extras/themes");
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            assert!(is_theme_file(&path), "{}", path.display());
+            let text = std::fs::read_to_string(&path).unwrap();
+            let set: gpui_kit::component::ThemeSet =
+                serde_json::from_str(&jsonc::to_json(&text)).unwrap();
+            names.extend(set.themes.iter().map(|theme| theme.name.to_string()));
+        }
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "Ayu Dark",
+                "Ayu Light",
+                "Ayu Mirage",
+                "One Dark",
+                "One Light",
+                "Tokyo Day",
+                "Tokyo Moon",
+                "Tokyo Night",
+                "Tokyo Storm",
+            ]
+        );
+    }
+
+    #[test]
+    fn exports_missing_bundled_themes_without_overwriting() {
+        let dir = std::env::temp_dir().join(format!("zz-theme-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(export_bundled(&dir), Vec::<String>::new());
+        let path = dir.join("zz.jsonc");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), BUNDLED[0].1);
+        // 書き換えたものはそのまま残す
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(export_bundled(&dir), Vec::<String>::new());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn theme_files_are_json_or_jsonc() {
+        assert!(is_theme_file(Path::new("/t/zz.jsonc")));
+        assert!(is_theme_file(Path::new("/t/One.JSON")));
+        assert!(!is_theme_file(Path::new("/t/notes.txt")));
+        assert!(!is_theme_file(Path::new("/t/json")));
     }
 }

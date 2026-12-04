@@ -35,6 +35,11 @@ pub fn data_dir() -> Option<PathBuf> {
     Some(base?.join("zz"))
 }
 
+/// ログを書くフォルダ（データフォルダの `logs`）
+pub fn log_dir() -> Option<PathBuf> {
+    Some(data_dir()?.join("logs"))
+}
+
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
 pub fn abbreviate_home(path: &std::path::Path) -> String {
     match home().and_then(|home| {

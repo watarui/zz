@@ -52,7 +52,6 @@ use zz_core::text::common_prefix;
 use zz_core::vim::{self, Millis, ModeKind, Toggle, VimOption};
 
 use super::{DocumentView, editor_background, floor_boundary};
-use crate::debug_log::debug_log;
 
 gpui_kit::actions!(
     zz,
@@ -162,7 +161,10 @@ struct GridData {
 
 impl GridData {
     fn new(text: String, delimiter: Delimiter) -> Self {
-        let sheet = Sheet::parse(&text, delimiter);
+        let sheet = {
+            let _span = crate::telemetry::span("sheet.parse");
+            Sheet::parse(&text, delimiter)
+        };
         Self { text, sheet }
     }
 }
@@ -905,7 +907,10 @@ impl DocumentView {
         // 表のカーソルがあったセルの先頭から続ける。確定で変わったかもしれないので、今のテキストで位置を決める
         let offset = {
             let text = self.state.read(cx).text().to_string();
-            let sheet = Sheet::parse(&text, pane.data.sheet.delimiter());
+            let sheet = {
+                let _span = crate::telemetry::span("sheet.parse");
+                Sheet::parse(&text, pane.data.sheet.delimiter())
+            };
             let pos = sheet.clamp(pane.grid.cursor());
             let start = sheet.offset_of(pos);
             match (pane.entry, sheet.cell(pos)) {
@@ -978,9 +983,10 @@ impl DocumentView {
                     caret: editor.cursor(),
                 },
             };
+            let _span = crate::telemetry::span("grid.key");
             pane.grid.handle(event, &view)
         };
-        debug_log!(
+        log::trace!(
             "grid {event:?} -> {:?} {:?} {reaction:?}",
             pane.grid.mode(),
             pane.grid.cursor()

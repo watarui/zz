@@ -73,6 +73,7 @@ fn path() -> Option<PathBuf> {
 
 /// 保存しておいたセッションを読む。ない・読めないときは `None`
 pub fn load() -> Option<Session> {
+    let _span = crate::telemetry::span("session.load");
     let text = std::fs::read_to_string(path()?).ok()?;
     let file: SessionFile = match serde_json::from_str(&text) {
         Ok(file) => file,
@@ -89,6 +90,7 @@ pub fn load() -> Option<Session> {
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
 pub fn save(session: &Session) -> std::io::Result<()> {
+    let _span = crate::telemetry::span("session.save");
     let Some(path) = path() else {
         return Ok(());
     };

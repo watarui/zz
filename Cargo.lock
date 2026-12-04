@@ -9621,6 +9621,7 @@ name = "zz"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "log",
  "serde",
  "serde_json",
  "smol",
