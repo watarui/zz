@@ -204,6 +204,19 @@ fn read_file_or_command_output() {
             newline_before: false,
         }]
     );
+    // 行の番号を書けば、その行の下（`:0r` だけが先頭）
+    assert_eq!(
+        insert("|a\nb", "1r x"),
+        [Command::Insert {
+            source: InsertSource::File("x".into()),
+            at: 2,
+            newline_before: false,
+        }]
+    );
+    // ファイル名もコマンドもなければ読めない（空のコマンドを動かさない）
+    for input in ["r", "r !", "r !  "] {
+        assert_eq!(insert("|a", input), [], ":{input}");
+    }
 }
 
 #[test]

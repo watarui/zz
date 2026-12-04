@@ -311,6 +311,14 @@ mod ex_command {
             Some("E486: Pattern not found: ^\\d+$")
         );
         assert_eq!(run("|a,1\nb,\nc,3", "g/,$/d").text.as_str(), "a,1\nc,3");
+        // 区切りの前の空白は飛ばす（Vim と同じ）
+        for input in ["g /drop/d", "g! /keep/d", "v /keep/d"] {
+            assert_eq!(
+                run("|keep 1\ndrop\nkeep 2", input).text.as_str(),
+                "keep 1\nkeep 2",
+                ":{input}"
+            );
+        }
     }
 
     #[test]
@@ -320,6 +328,9 @@ mod ex_command {
         assert_eq!(run("|    a", "<").text.as_str(), "a");
         assert_eq!(run("|a\nb\nc", "j").text.as_str(), "a b\nc");
         assert_eq!(run("|a\nb\nc", "%j").text.as_str(), "a b c");
+        // 最後から 2 行目なら最後の行とつなぎ、最後の行なら何もしない
+        assert_eq!(run("a\n|b\nc", "j").text.as_str(), "a\nb c");
+        assert_eq!(run("a\nb\n|c", "j").text.as_str(), "a\nb\nc");
     }
 
     #[test]

@@ -312,8 +312,10 @@ impl ExCommand {
                     Some(spec) => (spec, true),
                     None => (after_name, name.starts_with('v')),
                 };
+                // 区切りの前の空白は飛ばす（Vim と同じく `:g /word/d` も読む）
+                let spec = spec.trim_start_matches(is_space);
                 let delimiter = spec.chars().next()?;
-                if delimiter.is_alphanumeric() || delimiter == ' ' {
+                if delimiter.is_alphanumeric() {
                     return None;
                 }
                 let (pattern, command) = spec[delimiter.len_utf8()..].split_once(delimiter)?;
@@ -503,10 +505,11 @@ pub enum Occurrences {
 }
 
 impl Substitute {
-    /// `body` は `s` のあとの `/pattern/replacement/flags`
+    /// `body` は `s` のあとの `/pattern/replacement/flags`（前の空白は飛ばす。Vim と同じく `:s /a/b/` も読む）
     pub fn parse(body: &str, lines: Range<usize>) -> Option<Self> {
+        let body = body.trim_start_matches(is_space);
         let delimiter = body.chars().next()?;
-        if delimiter.is_alphanumeric() || delimiter == '\\' || delimiter == ' ' {
+        if delimiter.is_alphanumeric() || delimiter == '\\' {
             return None;
         }
         let mut parts: Vec<String> = Vec::new();
@@ -611,6 +614,37 @@ mod tests {
         assert_eq!(parse("foo"), None);
     }
 
+    /// 元に戻す・やり直す・検索の強調を消す（短い名前でも長い名前でも）。元に戻すに回数は付けられない
+    #[test]
+    fn parses_undo_redo_and_nohlsearch() {
+        let parse = |input| ExCommand::parse(input, &lines(0, 0));
+        for name in ["u", "undo"] {
+            assert_eq!(parse(name), Some(ExCommand::Undo), "{name}");
+        }
+        for name in ["red", "redo"] {
+            assert_eq!(parse(name), Some(ExCommand::Redo), "{name}");
+        }
+        for name in ["noh", "nohlsearch"] {
+            assert_eq!(parse(name), Some(ExCommand::NoHighlight), "{name}");
+        }
+        assert_eq!(parse("u 2"), None);
+    }
+
+    /// `:` の候補のうち、引数を続けて打たないものは、そのまま実行できる（候補と読み取りが食い違わない）
+    #[test]
+    fn every_catalog_entry_without_an_argument_parses() {
+        let entries = crate::vim::ex_catalog::EX_COMMANDS
+            .iter()
+            .filter(|entry| entry.argument.is_none());
+        for entry in entries {
+            assert!(
+                ExCommand::parse(entry.command, &lines(0, 20)).is_some(),
+                "{}",
+                entry.command
+            );
+        }
+    }
+
     #[test]
     fn parses_tab_commands() {
         let parse = |input| ExCommand::parse(input, &lines(0, 0));
@@ -667,5 +701,11 @@ mod tests {
             "パターンは空にできない"
         );
         assert_eq!(Substitute::parse("/a/b/x", 0..1), None, "知らないフラグ");
+        assert_eq!(
+            Substitute::parse(" /a/b/", 0..1).map(|substitute| substitute.pattern),
+            Some("a".to_string()),
+            "区切りの前の空白は飛ばす"
+        );
+        assert_eq!(Substitute::parse("  ", 0..1), None);
     }
 }
