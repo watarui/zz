@@ -28,6 +28,7 @@ mod logger;
 mod menus;
 mod open_urls;
 mod palette;
+mod palette_view;
 mod pane;
 mod paths;
 mod recent_file;

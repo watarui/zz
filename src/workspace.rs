@@ -11,8 +11,8 @@
 //! | [`actions`] | Action の定義 | — |
 //! | [`tab_bar`] | タイトルバー・タブの描画・右クリックメニュー | `tabs`（読むだけ）・`tab_bar` |
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
-//! | [`palette_host`] | パレットの開閉・実行・描画 | `palette`・`config`（読むだけ） |
-//! | [`pickers`] [`ex_palette`] | パレットの中身（ファイルの検索・テーマ・Vim の `:`） | `palette`・`recent`（読むだけ） |
+//! | [`palette_host`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`config`（読むだけ） |
+//! | [`pickers`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`recent` |
@@ -48,7 +48,6 @@ mod actions;
 mod close;
 mod compare;
 mod config_watch;
-mod ex_palette;
 mod palette_host;
 mod persist;
 mod pickers;
@@ -60,7 +59,7 @@ mod ui_tests;
 
 pub use actions::*;
 
-use palette_host::Palette;
+use palette_host::OpenPalette;
 use recent_files::RecentFiles;
 use tab_bar::TabBarState;
 
@@ -77,12 +76,12 @@ pub struct Workspace {
     /// タブの並びの横スクロール
     tab_bar: TabBarState,
     /// 開いているパレット
-    palette: Option<Palette>,
+    palette: Option<OpenPalette>,
     /// 最近使ったファイル（パレットとメニューから開き直す）
     recent: RecentFiles,
     /// セッションの書き出しを待っている処理
     persisting: Option<Task<()>>,
-    _lifecycle: [Subscription; 5],
+    _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
 }
@@ -152,8 +151,7 @@ impl Workspace {
     }
 
     /// ウインドウと一緒に生きる購読
-    fn lifecycle(window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 5] {
-        let weak = cx.entity().downgrade();
+    fn lifecycle(window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 4] {
         [
             // OS の外観（ライト / ダーク）が変わったら合わせる
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -169,17 +167,6 @@ impl Workspace {
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
             cx.on_release(|this, cx| this.persist_now(cx)),
-            // パレットの検索欄は Esc を自分で受けて親に流さないので、開いている間は先に受けて閉じる
-            cx.intercept_keystrokes(move |event, window, cx| {
-                let keystroke = &event.keystroke;
-                if keystroke.key != "escape" || keystroke.modifiers.modified() {
-                    return;
-                }
-                let closed = weak.update(cx, |this, cx| this.dismiss_palette(window, cx));
-                if closed.unwrap_or(false) {
-                    cx.stop_propagation();
-                }
-            }),
             cx.on_app_quit(|this, cx| {
                 this.persist_now(cx);
                 async {}
@@ -581,7 +568,7 @@ impl Render for Workspace {
             window.set_window_title(&format!("{title} — zz"));
         }
         let active = self.active_pane().map(Pane::view);
-        let palette = self.render_palette(window, cx);
+        let palette = self.palette_view();
         let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);
         let content = v_flex()

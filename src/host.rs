@@ -8,6 +8,7 @@
 //! 1 つの trait にまとめたのは、差し替える単位が「本物の環境か、テストの環境か」の 1 つだけだから
 //! （ファイルだけ本物で設定は偽物、という組み合わせは要らない）。
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -22,6 +23,12 @@ use crate::session::Session;
 pub trait Host: Send + Sync {
     /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError>;
+
+    /// ファイルの先頭を `limit` バイトまで読む（ファイルの検索のプレビュー）。読めなければ `None`
+    fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>>;
+
+    /// フォルダの中のファイル（フォルダは除く。並びは決まっていない）を `limit` 個まで。読めなければ空
+    fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf>;
 
     /// 設定ファイルを読む（ないときはデフォルト値）
     fn load_config(&self) -> Loaded;
@@ -51,6 +58,25 @@ pub struct Disk;
 impl Host for Disk {
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
         crate::file::load(path)
+    }
+
+    fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
+        let file = std::fs::File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        file.take(limit).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| entry.path())
+            .take(limit)
+            .collect()
     }
 
     fn load_config(&self) -> Loaded {
@@ -159,6 +185,22 @@ pub mod memory {
                 line_ending: LineEnding::Lf,
             };
             Ok((path.to_path_buf(), document))
+        }
+
+        fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
+            let files = lock(&self.files);
+            let bytes = files.get(path)?.as_bytes();
+            let end = usize::try_from(limit).map_or(bytes.len(), |limit| limit.min(bytes.len()));
+            Some(bytes[..end].to_vec())
+        }
+
+        fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf> {
+            lock(&self.files)
+                .keys()
+                .filter(|path| path.parent() == Some(dir))
+                .take(limit)
+                .cloned()
+                .collect()
         }
 
         fn load_config(&self) -> Loaded {

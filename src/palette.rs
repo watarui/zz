@@ -1,7 +1,8 @@
 //! コマンドパレットに並べる操作。
 //!
 //! メニューバーのない Linux のデスクトップでも困らないよう、すべての操作をここから呼べるようにする。
-//! 項目は「名前・日本語の名前・探すための語・すること」のデータで、選ばれたものを Workspace が実行する。
+//! 項目は「名前・日本語の名前・探すための語・すること」のデータで、パレット（[`crate::palette_view`]）が
+//! 選ばれた項目の「すること」（[`Run`]）をイベントで返し、Workspace が実行する。
 //! 名前は Zed にならって `分類: すること`（`editor: toggle soft wrap`）の小文字の英語にし、主に出す。
 //! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
@@ -36,6 +37,18 @@ pub enum Run {
     Compare(Compare),
     /// 選んでいるタブのファイルに触れる操作（アクセス権・開き直し）
     File(FileAction),
+}
+
+/// パレットは選ばれた項目をイベントで返すので、写しを作れるようにする（Action は `boxed_clone` で写す）
+impl Clone for Run {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Action(action) => Self::Action(action.boxed_clone()),
+            Self::Document(event) => Self::Document(event.clone()),
+            Self::Compare(with) => Self::Compare(*with),
+            Self::File(action) => Self::File(*action),
+        }
+    }
 }
 
 /// 選んでいるタブと比べるもの（変更前として左 / 上に出す）

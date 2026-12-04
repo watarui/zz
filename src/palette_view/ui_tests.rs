@@ -1,0 +1,222 @@
+//! パレットだけを見えないウインドウに出し、キーを送って返るイベントを確かめるテスト。
+//!
+//! ウインドウ（Workspace）を作らないので、パレットが返すデータ（[`PaletteEvent`]）だけを見る。
+//! イベントを受けてからの動き（タブを移る・閉じる・テーマを書く）は `workspace::ui_tests` で確かめる。
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Action as _, App, Entity, TestAppContext, VisualTestContext};
+use zz_core::app::finder::{Candidate, Preview, Source};
+use zz_core::app::tabs::DocumentId;
+
+use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
+use crate::palette::{Entry, Run};
+use crate::workspace::{CloseTab, NewTab};
+
+/// 受け取ったイベント（読みやすい文にしたもの）
+type Events = Rc<RefCell<Vec<String>>>;
+
+fn describe(event: &PaletteEvent) -> String {
+    match event {
+        PaletteEvent::Run(Run::Action(action)) => format!("run {}", action.name()),
+        PaletteEvent::Run(_) => "run".to_string(),
+        PaletteEvent::SelectTab(id) => format!("tab {}", id.get()),
+        PaletteEvent::OpenPath(path) => format!("open {}", path.display()),
+        PaletteEvent::PreviewTheme(name) => format!("preview {name}"),
+        PaletteEvent::ChooseTheme(name) => format!("choose {name}"),
+        PaletteEvent::SubmitEx(text) => format!("ex {text}"),
+        PaletteEvent::Dismissed => "dismissed".to_string(),
+    }
+}
+
+/// パレットを見えないウインドウに出し、返るイベントを集める
+fn open(
+    cx: &mut TestAppContext,
+    content: PaletteContent,
+) -> (Entity<PaletteView>, Events, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::bind_keys(cx);
+    });
+    let (view, cx) =
+        cx.add_window_view(|window, cx| PaletteView::new(content, Placement::Floating, window, cx));
+    cx.update(|window, _| window.activate_window());
+    let events = Events::default();
+    let sink = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event, _| {
+            sink.borrow_mut().push(describe(event));
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    (view, events, cx)
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.update(|window, cx| window.press(keys, cx));
+    cx.run_until_parked();
+}
+
+fn input(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| window.input(text, cx));
+    cx.run_until_parked();
+}
+
+fn taken(events: &Events) -> Vec<String> {
+    events.borrow_mut().drain(..).collect()
+}
+
+fn entry(english: &str, run: Run) -> Entry {
+    Entry {
+        label: String::new(),
+        english: english.to_string(),
+        keywords: Vec::new(),
+        run,
+    }
+}
+
+fn commands() -> Vec<Entry> {
+    vec![
+        entry("tab: close", Run::Action(Box::new(CloseTab))),
+        entry("workspace: new tab", Run::Action(Box::new(NewTab))),
+    ]
+}
+
+#[gpui_kit::test]
+fn enter_runs_the_narrowed_command(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, PaletteContent::Commands(commands()));
+    input(cx, "new tab");
+    press(cx, "enter");
+    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+}
+
+#[gpui_kit::test]
+fn escape_dismisses(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, PaletteContent::Commands(commands()));
+    input(cx, "tab");
+    press(cx, "escape");
+    assert_eq!(taken(&events), ["dismissed"]);
+}
+
+#[gpui_kit::test]
+fn themes_preview_while_moving_and_choose_on_enter(cx: &mut TestAppContext) {
+    let content = PaletteContent::Themes {
+        names: vec!["Dark".into(), "Light".into()],
+        current: "Dark".into(),
+    };
+    let (_, events, cx) = open(cx, content);
+    taken(&events);
+    press(cx, "down");
+    assert_eq!(taken(&events), ["preview Light"]);
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose Light"]);
+}
+
+/// 候補の名前をそのまま中身にする
+struct NamePreviews;
+
+impl PreviewSource for NamePreviews {
+    fn preview(&self, candidate: &Candidate, _: &App) -> Option<Preview> {
+        Some(Preview::Text(vec![format!(
+            "contents of {}",
+            candidate.name
+        )]))
+    }
+}
+
+fn preview_text(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.preview_text(cx).unwrap_or_default())
+}
+
+#[gpui_kit::test]
+fn files_preview_the_selected_candidate_and_open_it(cx: &mut TestAppContext) {
+    let candidates = vec![
+        Candidate {
+            name: "memo".to_string(),
+            path: None,
+            source: Source::Tab(DocumentId::new(3)),
+        },
+        Candidate {
+            name: "b.txt".to_string(),
+            path: Some(PathBuf::from("/w/b.txt")),
+            source: Source::Directory,
+        },
+    ];
+    let content = PaletteContent::Files {
+        candidates,
+        previews: Box::new(NamePreviews),
+    };
+    let (view, events, cx) = open(cx, content);
+    assert_eq!(preview_text(&view, cx), "contents of memo");
+    press(cx, "down");
+    assert_eq!(preview_text(&view, cx), "contents of b.txt");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["open /w/b.txt"]);
+}
+
+#[gpui_kit::test]
+fn files_choose_an_open_tab(cx: &mut TestAppContext) {
+    let candidates = vec![Candidate {
+        name: "memo".to_string(),
+        path: None,
+        source: Source::Tab(DocumentId::new(3)),
+    }];
+    let content = PaletteContent::Files {
+        candidates,
+        previews: Box::new(NamePreviews),
+    };
+    let (_, events, cx) = open(cx, content);
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["tab 3"]);
+}
+
+fn query(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.state.read(cx).query(cx).to_string())
+}
+
+#[gpui_kit::test]
+fn ex_starts_with_the_text_from_vim_and_submits_typed_commands(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: "'<,'>".to_string(),
+        entries: commands(),
+    };
+    let (view, events, cx) = open(cx, content);
+    assert_eq!(query(&view, cx), "'<,'>");
+    input(cx, "sort");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["ex '<,'>sort"]);
+}
+
+#[gpui_kit::test]
+fn ex_fills_commands_that_take_an_argument(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: String::new(),
+        entries: commands(),
+    };
+    let (view, events, cx) = open(cx, content);
+    // 先頭は打ったものをそのまま実行する行、2 行目が引数を打つ `:e`（別名 `edit`）
+    input(cx, "edit");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(taken(&events), Vec::<String>::new());
+    assert_eq!(query(&view, cx), "e ");
+}
+
+#[gpui_kit::test]
+fn ex_runs_ordinary_commands(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: String::new(),
+        entries: commands(),
+    };
+    let (_, events, cx) = open(cx, content);
+    // 先頭は打ったものをそのまま実行する行、そのあと `:enew`（別名 `new`）、そのあとふつうのコマンド
+    input(cx, "new tab");
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+}

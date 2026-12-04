@@ -6,6 +6,7 @@
 pub mod ai;
 pub mod diff;
 pub mod document;
+pub mod ex_palette;
 pub mod find;
 pub mod finder;
 pub mod grid;
