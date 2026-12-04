@@ -62,6 +62,16 @@ mod motion {
         let mut vim = Harness::new("a\n|b");
         vim.keys("ge");
         assert_eq!(vim.marked(), "|a\nb", "空行でない行の改行には止まらない");
+        let mut vim = Harness::new("foo\n  |bar");
+        vim.keys("ge");
+        assert_eq!(vim.marked(), "fo|o\n  bar", "次の行の字下げにも止まらない");
+        let mut vim = Harness::new("foo\n|bar");
+        vim.keys("dge");
+        assert_eq!(
+            vim.marked(),
+            "fo|ar",
+            "オペレータには、前の行の末尾から改行をまたいで渡す"
+        );
         let mut vim = Harness::new("  |a");
         vim.keys("ge");
         assert_eq!(vim.marked(), "|  a");
