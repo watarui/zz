@@ -40,6 +40,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         self.vim.mode = Mode::Normal;
+        // 抜けたら上下に動くときの列は決め直す（`v<Esc>j` は今の列から。Vim と同じ）
+        self.vim.memory.desired_column = None;
         let target = self.text.clamp_normal(visual.head);
         self.move_cursor(target);
     }

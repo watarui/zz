@@ -606,11 +606,18 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         if !around {
             return Some(self.next(open)..close);
         }
+        // 後ろの空白を含める。なければ前の空白を含める（`aw` と違い、字下げも含める。Vim と同じ）
         let mut upper = self.next(close);
         while upper < line.end && self.class(upper) == CharClass::Blank {
             upper = self.next(upper);
         }
-        Some(open..upper)
+        let mut lower = open;
+        if upper == self.next(close) {
+            while lower > line.start && self.class(self.previous(lower)) == CharClass::Blank {
+                lower = self.previous(lower);
+            }
+        }
+        Some(lower..upper)
     }
 
     /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。

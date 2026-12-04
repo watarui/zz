@@ -236,8 +236,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // 下の行から書き換えると、上の行の位置がずれない。最初の行の編集は最後に当て、カーソルの位置を決める
         let mut top_edit = None;
         for line in (first..=last).rev() {
-            let line_end = self.text.line_range(line).end;
-            if self.text.column(line_end) < left {
+            let line_range = self.text.line_range(line);
+            let line_end = line_range.end;
+            // 左の列に届かない行と、空行は飛ばす（空行に空白を足さない。Vim と同じ）
+            if line_range.is_empty() || self.text.column(line_end) < left {
                 continue;
             }
             let start = self.text.offset(line, Column::At(left));

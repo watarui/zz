@@ -50,6 +50,18 @@ const CASES: &[(&str, &str, &str)] = &[
     ("  |foo", "daw", " | "),
     ("  |foo", "yaw", "  |foo"),
     ("  foo |bar", "daw", "  fo|o"),
+    // `a"` は後ろに空白がなければ前の空白を含める（字下げも）
+    ("x = |'abc'", "da'", "x |="),
+    ("x = \"|abc\"", "ya\"", "x =| \"abc\""),
+    ("  \"|abc\"", "da\"", "|"),
+    ("f(\"a\", \"|b\")", "da\"", "f(\"a\",|)"),
+    // テキストを変えたり Visual を抜けたりしたら、上下に動くときの列は今の列から
+    ("abcd|ef\nabc\nabcdef", "jrQj", "abcdef\nabQ\nab|cdef"),
+    ("abcd|ef\nab\nabcdef", "jylPj", "abcdef\nabb\na|bcdef"),
+    ("abcd|ef\nab\nabcdef", "jv<Esc>j", "abcdef\nab\na|bcdef"),
+    ("ab\nc|def\nxyz", "vkJj", "ab cdef\nxy|z"),
+    // 矩形の `>` は空行に空白を足さない
+    ("|a\n\nb", "<C-v>jj>", "|    a\n\n    b"),
     // 行単位の Visual の `r` のあとは、最初の行の行頭
     ("ab\nc|d", "Vkr-", "|--\n--"),
     ("  \n | ", "VggrQ", "|QQ\nQQ"),

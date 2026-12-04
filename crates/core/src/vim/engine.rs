@@ -209,7 +209,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .retain(|command| !matches!(command, Command::MoveCursor(_)));
     }
 
+    /// テキストを変えたら、上下に動くときの列は決め直す（`r` `p` `~` のあとの `j` は今の列から。Vim と同じ）
     fn replace(&mut self, range: Range<usize>, text: impl Into<String>) {
+        self.vim.memory.desired_column = None;
         self.out.push(Command::Replace {
             range,
             text: text.into(),
