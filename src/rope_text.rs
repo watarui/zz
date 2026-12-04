@@ -55,4 +55,3 @@ mod tests {
         assert!(matches!(rope.line(0), Cow::Borrowed(_)));
     }
 }
-

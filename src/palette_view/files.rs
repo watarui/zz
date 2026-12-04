@@ -118,7 +118,7 @@ impl Files {
     }
 
     /// プレビューに出している文字（テストで確かめる）
-    #[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
+    #[cfg(test)]
     pub(super) fn preview_text(&self, cx: &App) -> String {
         self.editor.read(cx).value().to_string()
     }

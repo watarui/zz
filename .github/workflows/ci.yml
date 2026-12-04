@@ -24,7 +24,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # NixOS と同じ開発環境（flake の devShell）で、Linux でも clippy とテストが通るかを見る
+  # NixOS と同じ開発環境（flake の devShell）で、Linux でも clippy とテスト（画面を出さないテストを含む）が通るかを見る
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -37,24 +37,7 @@ jobs:
       - run: nix develop --command cargo clippy --locked --all-targets -- -D warnings
       - run: nix develop --command cargo test --locked
 
-  # 画面を出さないウインドウのテストを Linux でも動かせるか試している（`--cfg zz_ui_tests` で有効になる）。
-  # 通ることを確かめたら、上の linux に入れて continue-on-error を外す
-  linux-ui-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    env:
-      RUSTFLAGS: --cfg zz_ui_tests
-    steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@v16
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # RUSTFLAGS が違うとビルドし直しになるので、上の linux とは別に持ち越す
-          shared-key: linux-ui-tests
-      - run: nix develop --command cargo test --locked -p zz -- ui_tests list_keys
-
-  # macOS では、画面を出さないウインドウのテスト（キー・マウス・配置）も動く
+  # 画面を出さないウインドウのテスト（キー・マウス・配置）は、どちらの OS でも動く
   macos:
     runs-on: macos-latest
     timeout-minutes: 30

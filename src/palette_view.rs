@@ -35,7 +35,6 @@ mod ex;
 mod files;
 mod themes;
 #[cfg(test)]
-#[cfg(any(target_os = "macos", zz_ui_tests))]
 mod ui_tests;
 
 pub use files::PreviewSource;
@@ -226,7 +225,7 @@ impl PaletteView {
     }
 
     /// ファイルの検索のプレビューに出している文字（ほかの種類なら `None`）。ウインドウのテストで確かめる
-    #[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
+    #[cfg(test)]
     pub fn preview_text(&self, cx: &gpui_kit::App) -> Option<String> {
         match &self.content {
             Content::Files(files) => Some(files.preview_text(cx)),

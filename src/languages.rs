@@ -41,7 +41,7 @@ pub fn load() -> Vec<String> {
 }
 
 /// 一覧を入れ替える（画面を出さないテストで、定義ファイルを読み直したことにする）
-#[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
+#[cfg(test)]
 pub fn install(languages: Languages) {
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
 }

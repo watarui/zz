@@ -24,7 +24,6 @@ mod i18n;
 mod keymap;
 mod languages;
 #[cfg(test)]
-#[cfg(any(target_os = "macos", zz_ui_tests))]
 mod list_keys_tests;
 mod logger;
 mod menus;

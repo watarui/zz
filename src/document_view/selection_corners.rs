@@ -152,7 +152,7 @@ fn layout_shapes(
 }
 
 /// 今の選択の表示行ごとの左右の端（テスト用）。角を描けないときは `None`
-#[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
+#[cfg(test)]
 pub(super) fn selection_spans(
     state: &EditorState,
     window: &Window,

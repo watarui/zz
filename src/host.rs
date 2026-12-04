@@ -193,7 +193,7 @@ impl Host for Disk {
 
 /// テストの環境: ファイルも設定も記憶の中だけに持ち、書き出されたものを覚えておく。
 /// 使うのは画面を出さないテスト（今は macOS でだけ動かしている）なので、同じ条件で作る
-#[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
+#[cfg(test)]
 pub mod memory {
     use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
