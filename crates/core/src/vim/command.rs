@@ -212,6 +212,8 @@ pub enum Notice {
     InvalidPattern(String),
     /// E492
     NotAnEditorCommand(String),
+    /// E16（行範囲が最後の行を越える）
+    InvalidRange,
     LinesYanked(usize),
     FewerLines(usize),
     Substitutions {
@@ -251,6 +253,7 @@ impl fmt::Display for Notice {
             Self::PatternNotFound(pattern) => write!(f, "E486: Pattern not found: {pattern}"),
             Self::InvalidPattern(pattern) => write!(f, "E383: Invalid search string: {pattern}"),
             Self::NotAnEditorCommand(input) => write!(f, "E492: Not an editor command: {input}"),
+            Self::InvalidRange => f.write_str("E16: Invalid range"),
             // 1 のときは単数形（Vim と同じ文面）
             Self::LinesYanked(1) => f.write_str("1 line yanked"),
             Self::LinesYanked(count) => write!(f, "{count} lines yanked"),
@@ -337,6 +340,7 @@ mod tests {
             Notice::PatternNotFound("x".into()),
             Notice::InvalidPattern("(".into()),
             Notice::NotAnEditorCommand("zz".into()),
+            Notice::InvalidRange,
             Notice::MarkNotSet,
             Notice::NoPreviousSubstitute,
         ];

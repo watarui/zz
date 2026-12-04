@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
-use crate::vim::ex::{CaseOption, ExCommand, Lines};
+use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError};
 use crate::vim::state::{Mode, Operator};
 
 use super::Step;
@@ -18,10 +18,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `visual_lines` は Visual モードから `:` を開いたときに選んでいた行（`'<,'>`）
     pub(super) fn execute_ex(&mut self, input: &str, visual_lines: Option<Range<usize>>) {
         let lines = self.ex_lines(visual_lines);
-        let Some(command) = ExCommand::parse(input, &lines) else {
-            let input = input.trim_matches([' ', '\t']).to_string();
-            self.notify(Notice::NotAnEditorCommand(input));
-            return;
+        let command = match ExCommand::parse(input, &lines) {
+            Ok(command) => command,
+            Err(ParseError::Unknown) => {
+                let input = input.trim_matches([' ', '\t']).to_string();
+                self.notify(Notice::NotAnEditorCommand(input));
+                return;
+            }
+            Err(ParseError::InvalidRange) => {
+                self.notify(Notice::InvalidRange);
+                return;
+            }
         };
         match command {
             ExCommand::NoHighlight => {}
@@ -58,11 +65,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 direction,
                 times,
             } => {
+                // カーソルは範囲の最後の行（`>>` と違う。Vim と同じ）
                 self.remove_cursor_moves();
-                self.shift_lines(lines.start, lines.end - 1, direction, times);
+                let last = lines.end - 1;
+                self.shift_lines(lines.start, last, direction, times, last);
             }
             ExCommand::Join(lines) => {
-                self.join_lines(lines.len(), Some(lines.start));
+                if !self.join_lines(lines.len(), Some(lines.start)) {
+                    // つなぐ行がなくても、その行へ動く（Vim と同じ）
+                    let target = self.text.first_non_blank(lines.start);
+                    self.move_cursor(target);
+                    return;
+                }
                 // `J` と違い、カーソルはつないだ行の最初の空白でない文字（Vim と同じ）。つなぐのは行末より後ろ
                 // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る）
                 let target = self.text.indent_end(lines.start);

@@ -136,7 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         if let Some(direction) = shift_direction(operator) {
-            self.shift_lines(first_line, last_line, direction, 1);
+            self.shift_lines(first_line, last_line, direction, 1, first_line);
             return;
         }
         let is_case = operator.case_key().is_some();
@@ -245,7 +245,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             Operator::Indent | Operator::Outdent => {
                 if let Some(direction) = shift_direction(operator) {
-                    self.shift_lines(first, last, direction, 1);
+                    self.shift_lines(first, last, direction, 1, first);
                 }
             }
             // apply_operator で処理している
@@ -267,6 +267,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         last: usize,
         direction: ShiftDirection,
         times: usize,
+        cursor_line: usize,
     ) {
         self.vim.mode = Mode::Normal;
         let width = self.vim.settings.shift_width;
@@ -280,7 +281,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .join("\n");
         let start = self.text.line_range(first).start;
         let range = start..self.text.line_range(last).end;
-        self.replace_changed_and_move(range, replacement, |after| after.first_non_blank(first));
+        self.replace_changed_and_move(range, replacement, |after| {
+            after.first_non_blank(cursor_line)
+        });
     }
 }
 

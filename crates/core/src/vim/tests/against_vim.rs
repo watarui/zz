@@ -123,7 +123,26 @@ const INDENTS: &[&str] = &["", "", "", "  ", "    "];
 const FIND_TARGETS: &[&str] = &["o", "a", "b", ".", "(", ")", "{", "}", "語", "\"", " "];
 const MOTIONS: &[&str] = &[
     "h", "l", "j", "k", "w", "W", "b", "B", "e", "E", "0", "^", "$", "G", "gg", "ge", "gE", "%",
-    "{", "}",
+    "{", "}", "+", "-", "_", "g_",
+];
+/// 検索のパターン（Vim の正規表現と Rust の `regex` で意味が同じものだけ。zz の検索は `regex` の書き方）
+const SEARCH_PATTERNS: &[&str] = &["o", "foo", "b", "a", "x1", "bar", "語"];
+const EX_COMMANDS: &[&str] = &[
+    ":s/o/Z/",
+    ":s/o/Z/g",
+    ":%s/a/Z/g",
+    ":d",
+    ":j",
+    ":>",
+    ":<",
+    ":m0",
+    ":t.",
+    ":g/o/d",
+    ":v/o/d",
+    ":2",
+    ":$",
+    ":y",
+    ":2,$>",
 ];
 const OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
@@ -213,9 +232,25 @@ fn command(rng: &mut Rng) -> String {
         }
         7 => format!("{}r{}", count(rng), rng.pick(&["Q", "-"])),
         8 => visual_command(rng),
-        _ => rng
-            .pick(&["*", "#", "n", "N", "ma", "'a", "`a"])
-            .to_string(),
+        _ => match rng.below(3) {
+            0 => {
+                let operator = rng.pick(&["", "", "d", "c"]);
+                let search = format!(
+                    "{operator}{}{}<CR>",
+                    rng.pick(&["/", "?"]),
+                    rng.pick(SEARCH_PATTERNS)
+                );
+                if operator == "c" {
+                    search + &typed(rng)
+                } else {
+                    search
+                }
+            }
+            1 => format!("{}<CR>", rng.pick(EX_COMMANDS)),
+            _ => rng
+                .pick(&["*", "#", "n", "N", "dn", "ma", "'a", "`a", "d'a"])
+                .to_string(),
+        },
     }
 }
 
@@ -272,8 +307,12 @@ fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
     let mut child = Process::new("vim")
         .args(["-u", "NONE", "-N", "-es", "-i", "NONE"])
         .args(["--cmd", "set encoding=utf-8 fileencodings=utf-8"])
-        // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない）
-        .args(["-c", "set autoindent shiftwidth=4 expandtab nojoinspaces"])
+        // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない、
+        // 検索は小文字だけなら大文字と小文字を区別しない）
+        .args([
+            "-c",
+            "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase",
+        ])
         // レジスタを空にしない（空のレジスタでの Visual の `p` は、Vim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
         .args(["-c", &format!("call setreg('\"', '{REGISTER}', 'c')")])

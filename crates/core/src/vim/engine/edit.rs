@@ -75,12 +75,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_and_move(cursor..end, toggled, |after| after.clamp_normal(next));
     }
 
-    /// `J`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）
-    pub(super) fn join_lines(&mut self, count: usize, from_line: Option<usize>) {
+    /// `J`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）。
+    /// つなぐ行がなければ（最後の行）何もせず `false`
+    pub(super) fn join_lines(&mut self, count: usize, from_line: Option<usize>) -> bool {
         let first = from_line.unwrap_or_else(|| self.text.line(self.cursor()));
         let last = (first + count - 1).min(self.text.last_line());
         if last <= first {
-            return;
+            return false;
         }
         let (result, join_point) = join(
             self.text.line_text(first),
@@ -91,6 +92,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_and_move(range, result, |after| {
             after.clamp_normal(start + join_point)
         });
+        true
     }
 }
 

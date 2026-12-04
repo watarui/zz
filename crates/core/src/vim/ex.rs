@@ -135,6 +135,15 @@ pub struct SortOptions {
     pub ignore_case: bool,
 }
 
+/// Ex コマンドを読めなかった理由
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseError {
+    /// 知らないコマンドか、引数が不正
+    Unknown,
+    /// 範囲が最後の行を越える
+    InvalidRange,
+}
+
 /// 行番号の文脈
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lines {
@@ -149,14 +158,33 @@ pub struct Lines {
 }
 
 impl ExCommand {
-    /// 読めなければ `None`
+    /// 読めなければ [`ParseError`]
+    pub fn parse(input: &str, lines: &Lines) -> Result<Self, ParseError> {
+        let trimmed = input.trim_matches(is_space);
+        let (explicit, rest) = parse_range(trimmed, lines).ok_or(ParseError::Unknown)?;
+        let command =
+            Self::parse_body(trimmed, explicit.clone(), rest, lines).ok_or(ParseError::Unknown)?;
+        // 行番号だけ（`:99`）は最後の行へ動く。ほかのコマンドは、最後の行を越える範囲なら何もしない
+        // （`:4d` の打ち間違いで最後の行を消さない。Vim の E16 と同じ）
+        let beyond = explicit.is_some_and(|range| range.end > lines.last + 1);
+        if beyond && !matches!(command, Self::Goto(_)) {
+            return Err(ParseError::InvalidRange);
+        }
+        Ok(command)
+    }
+
+    /// 範囲を読んだあとの残り（`rest`。コマンド名と引数）を読む。範囲は最後の行で切り詰めていない。
+    /// `trimmed` は範囲を含めた入力全体
     #[expect(
         clippy::too_many_lines,
         reason = "コマンド名ごとの分岐を 1 つの match に並べる"
     )]
-    pub fn parse(input: &str, lines: &Lines) -> Option<Self> {
-        let trimmed = input.trim_matches(is_space);
-        let (explicit, rest) = parse_range(trimmed, lines)?;
+    fn parse_body(
+        trimmed: &str,
+        explicit: Option<Range<usize>>,
+        rest: &str,
+        lines: &Lines,
+    ) -> Option<Self> {
         let current = lines
             .visual
             .clone()
@@ -166,7 +194,9 @@ impl ExCommand {
 
         if body.is_empty() {
             // 範囲だけなら、その最後の行へ移動する（`:10` `:$`）
-            return Some(explicit.map_or(Self::NoHighlight, |range| Self::Goto(range.end - 1)));
+            return Some(explicit.map_or(Self::NoHighlight, |range| {
+                Self::Goto((range.end - 1).min(lines.last))
+            }));
         }
         let name_len = body
             .char_indices()
@@ -435,7 +465,7 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
 }
 
 /// 行範囲（`%` `.` `$` `10` `3,8` `'<,'>`）を読み、残りの文字列と一緒に返す。
-/// 範囲がなければ `None` の範囲。不正なら `None`。
+/// 範囲がなければ `None` の範囲。不正なら `None`。最後の行を越える範囲もそのまま返す。
 fn parse_range<'a>(input: &'a str, lines: &Lines) -> Option<(Option<Range<usize>>, &'a str)> {
     if let Some(rest) = input.strip_prefix('%') {
         return Some((Some(0..lines.last + 1), rest));
@@ -448,8 +478,7 @@ fn parse_range<'a>(input: &'a str, lines: &Lines) -> Option<(Option<Range<usize>
         None => (first, rest),
     };
     let (first, last) = (first?, last?);
-    let lower = first.min(last).min(lines.last);
-    let upper = first.max(last).min(lines.last);
+    let (lower, upper) = (first.min(last), first.max(last));
     Some((Some(lower..upper + 1), rest))
 }
 
@@ -602,7 +631,7 @@ mod tests {
 
     #[test]
     fn parses_ranges() {
-        let parse = |input| ExCommand::parse(input, &lines(2, 9));
+        let parse = |input| ExCommand::parse(input, &lines(2, 9)).ok();
         assert_eq!(parse("3,5d"), Some(ExCommand::Delete(2..5)));
         assert_eq!(parse("%y"), Some(ExCommand::Yank(0..10)));
         assert_eq!(parse(".,$d"), Some(ExCommand::Delete(2..10)));
@@ -621,7 +650,7 @@ mod tests {
             marks: vec![('a', 1), ('b', 3)],
             ..lines(0, 9)
         };
-        let parse = |input| ExCommand::parse(input, &with_marks);
+        let parse = |input| ExCommand::parse(input, &with_marks).ok();
         assert_eq!(parse("'ad"), Some(ExCommand::Delete(1..2)));
         assert_eq!(parse("'b,'ad"), Some(ExCommand::Delete(1..4)));
         assert_eq!(parse("'zd"), None);
@@ -630,7 +659,7 @@ mod tests {
     /// 元に戻す・やり直す・検索の強調を消す（短い名前でも長い名前でも）。元に戻すに回数は付けられない
     #[test]
     fn parses_undo_redo_and_nohlsearch() {
-        let parse = |input| ExCommand::parse(input, &lines(0, 0));
+        let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
         for name in ["u", "undo"] {
             assert_eq!(parse(name), Some(ExCommand::Undo), "{name}");
         }
@@ -646,7 +675,7 @@ mod tests {
     /// 動かせないものは読まない（`:g` はパターンが要り、行を消すことしかできない。`:e` はファイル名が要る）
     #[test]
     fn refuses_commands_it_cannot_run() {
-        let parse = |input| ExCommand::parse(input, &lines(0, 3));
+        let parse = |input| ExCommand::parse(input, &lines(0, 3)).ok();
         for input in ["g//d", "g/a/p", "g/a/s/x/y/", "v//d", "e", "edit"] {
             assert_eq!(parse(input), None, ":{input}");
         }
@@ -660,7 +689,7 @@ mod tests {
             .filter(|entry| entry.argument.is_none());
         for entry in entries {
             assert!(
-                ExCommand::parse(entry.command, &lines(0, 20)).is_some(),
+                ExCommand::parse(entry.command, &lines(0, 20)).is_ok(),
                 "{}",
                 entry.command
             );
@@ -669,7 +698,7 @@ mod tests {
 
     #[test]
     fn parses_tab_commands() {
-        let parse = |input| ExCommand::parse(input, &lines(0, 0));
+        let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
         let tabs = |request| Some(ExCommand::Tabs(request));
         assert_eq!(parse("ls"), tabs(TabRequest::List));
         assert_eq!(parse("buffers"), tabs(TabRequest::List));

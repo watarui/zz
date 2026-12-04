@@ -153,7 +153,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.memory.desired_column = None;
                 let first = self.text.line(visual.lower());
                 let last = self.text.line(visual.upper());
-                self.shift_lines(first, last, direction, times);
+                self.shift_lines(first, last, direction, times, first);
             }
             return;
         }
