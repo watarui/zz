@@ -42,6 +42,19 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|ab", ">ge", "|ab"),
     ("a\n|b", ">b", "    |a\nb"),
     ("x a\n|b", ">2b", "    |x a\nb"),
+    // Visual の選択に当てた変更の `.` は、カーソルから同じ大きさを選び直して当てる
+    ("a|bc def ghi", "vd.", "a| def ghi"),
+    ("a|bc\ndef\nghi", "Vd.", "|ghi"),
+    ("a|bc\ndef\nghi", "Vj>.", "        |abc\n        def\nghi"),
+    (
+        "a|bc\ndef\nghi",
+        "V3>j.",
+        "            abc\n            |def\nghi",
+    ),
+    ("a|bc\ndef\nghi\njkl", "Vjc1<Esc>j.", "1\n|1"),
+    ("a|bc\ndef\nghi\njkl", "vjlc1<Esc>j.", "a1\ng|1"),
+    ("a|bc\ndef\nghi\njkl", "<C-v>jlx.", "|\n\nghi\njkl"),
+    ("a|bc\ndef\nghi\njkl", "vjy.", "a|bc\ndef\nghi\njkl"),
     // 何も変えなかったオペレータも `.` で繰り返す
     ("!? \"|q", "AZ Z<Esc><<.", "|!? \"qZ Z"),
     ("|a", "guu.", "|a"),

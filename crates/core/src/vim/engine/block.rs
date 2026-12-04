@@ -60,7 +60,7 @@ fn block_ranges<T: TextSource + ?Sized>(
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 矩形選択の列の範囲（[`block_columns`]）
-    fn block_columns(&self, visual: Visual) -> (usize, Option<usize>) {
+    pub(super) fn block_columns(&self, visual: Visual) -> (usize, Option<usize>) {
         block_columns(&self.text, visual, self.vim.memory.desired_column)
     }
 

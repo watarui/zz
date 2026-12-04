@@ -141,12 +141,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.record_key(key, control, input);
                 let before = self.vim.mode.visual();
+                let selection_keys =
+                    before.map(|visual| self.visual_selection_keys(visual, input.at));
                 self.normal_key(key, control);
                 if let Some(before) = before
                     && self.vim.mode.visual().is_none()
                 {
                     // `gv` と `:'<,'>` のために、抜ける直前の選択を覚えておく
                     self.vim.memory.last_visual = Some(before);
+                    if let Some(keys) = selection_keys {
+                        self.record_visual_selection(keys);
+                    }
                 }
                 self.finish_recording();
                 true

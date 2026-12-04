@@ -1,7 +1,8 @@
 //! `.` の記録と繰り返し
 //!
-//! Normal モードで入力途中のキーがないところからキーを記録し、テキストを変えたら直前の変更として残す。
+//! Normal / Visual モードで入力途中のキーがないところからキーを記録し、テキストを変えたら直前の変更として残す。
 //! Insert モードに入ったなら、抜けるときに入力した文字列も加える。`.` は記録したキーを処理し直す。
+//! Visual モードの選択に当てた変更は、選択を作り直すキーを頭に足して残す（[`Step::record_visual_selection`]）。
 
 use std::ops::Range;
 
@@ -9,7 +10,7 @@ use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Reaction};
 use crate::vim::input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
-use crate::vim::state::{Change, Mode, Recording};
+use crate::vim::state::{Change, Mode, Recording, Visual, VisualKind};
 use crate::vim::text::VimText;
 
 use super::Step;
@@ -49,9 +50,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         is_repeat
     }
 
-    /// 変更を `.` で繰り返せるよう、Normal モードで入力途中のキーがないところからキーを記録する
+    /// 変更を `.` で繰り返せるよう、Normal / Visual モードで入力途中のキーがないところからキーを記録する
     pub(super) fn record_key(&mut self, key: Key, control: bool, input: KeyInput) {
-        if matches!(self.vim.mode, Mode::Normal) && self.vim.pending.is_idle() {
+        if matches!(self.vim.mode, Mode::Normal | Mode::Visual(_)) && self.vim.pending.is_idle() {
             self.vim.memory.recording = Some(Recording::default());
         }
         if let Some(recording) = &mut self.vim.memory.recording {
@@ -64,6 +65,55 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 },
                 at: input.at,
             });
+        }
+    }
+
+    /// Visual モードの選択に当てた変更（`Vj>` `vd` `Vjc` …）を `.` で繰り返せるよう、選択を作り直すキー。Vim と同じく、`.` はカーソルの位置から同じ大きさを選び直す（行単位なら同じ行数、
+    /// 文字単位の 1 行なら同じ文字数、複数行なら同じ行数で最後の行の同じ列まで、矩形なら同じ行数と幅）
+    ///
+    /// オペレータが上下に動くときの列（矩形の `$`）を忘れる前に作るので、キーを処理する前に呼ぶ
+    pub(super) fn visual_selection_keys(&self, visual: Visual, at: Millis) -> Vec<KeyInput> {
+        let key = |ch: char| KeyInput::plain(Key::Char(ch), at);
+        let repeat = |times: usize, ch: char| -> Vec<KeyInput> {
+            if times == 0 {
+                return Vec::new();
+            }
+            times.to_string().chars().chain([ch]).map(key).collect()
+        };
+        let (lower, upper) = (visual.lower(), visual.upper());
+        let lines = self.text.line(upper) - self.text.line(lower);
+        let mut keys = vec![match visual.kind {
+            VisualKind::Char => key('v'),
+            VisualKind::Line => key('V'),
+            VisualKind::Block => KeyInput {
+                key: Key::Char('v'),
+                modifier: Modifier::Control,
+                at,
+            },
+        }];
+        keys.extend(repeat(lines, 'j'));
+        match visual.kind {
+            VisualKind::Line => {}
+            VisualKind::Char if lines == 0 => {
+                let width = self.text.column(upper) - self.text.column(lower);
+                keys.extend(repeat(width, 'l'));
+            }
+            VisualKind::Char => {
+                keys.push(key('0'));
+                keys.extend(repeat(self.text.column(upper), 'l'));
+            }
+            VisualKind::Block => match self.block_columns(visual) {
+                (left, Some(right)) => keys.extend(repeat(right - left, 'l')),
+                (_, None) => keys.push(key('$')),
+            },
+        }
+        keys
+    }
+
+    /// 選択に当てた変更の記録の頭に、選択を作り直すキー（[`Self::visual_selection_keys`]）を足す
+    pub(super) fn record_visual_selection(&mut self, keys: Vec<KeyInput>) {
+        if let Some(recording) = &mut self.vim.memory.recording {
+            recording.keys.splice(0..0, keys);
         }
     }
 
@@ -88,8 +138,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 memory.recording = None;
             }
-            // 入力途中のキーがある間と、Insert モードを抜けるまでは記録を続ける
+            // 入力途中のキーがある間（`V3>` の `3`）と、Insert モードを抜けるまでは記録を続ける
             Mode::Normal | Mode::Insert(_) => {}
+            Mode::Visual(_) if !self.vim.pending.is_idle() => {}
             Mode::Visual(_) | Mode::CommandLine(_) => memory.recording = None,
         }
     }
