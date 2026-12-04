@@ -247,13 +247,14 @@ fn visual_command(rng: &mut Rng) -> String {
     let start = rng.pick(&["v", "V", "<C-v>"]);
     let moves: String = (0..=rng.below(2)).map(|_| motion(rng)).collect();
     let mut actions = vec![
-        "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>",
+        "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "X", "D",
+        "Y", "C", "S",
     ];
     if start == "<C-v>" {
         actions.extend(["I", "A"]);
     }
     let action = rng.pick(&actions);
-    let rest = if matches!(action, "c" | "I" | "A") {
+    let rest = if matches!(action, "c" | "I" | "A" | "C" | "S") {
         typed(rng)
     } else {
         String::new()

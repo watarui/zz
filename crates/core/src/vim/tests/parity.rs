@@ -168,6 +168,21 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|foo bar\nfoo", "*:%s//X/g<CR>", "X bar\n|X"),
     ("|foo bar\nfoo", "/bar<CR>:%s//X<CR>", "|foo X\nfoo"),
     ("|a\nb\na", "/a<CR>:g//d<CR>", "|b"),
+    // Visual の大文字の `X` `D` `Y` `C` `S` `R` は行全体に。矩形の `X` `D` `Y` `C` は行末まで
+    ("ab|cd\nefgh\nij", "vjD.", "|"),
+    ("ab|cd\nefgh\nij", "vjYGp", "abcd\nefgh\nij\n|abcd\nefgh"),
+    ("  ab|cd\n  efgh\nij", "vjC_<Esc>", "  |_\nij"),
+    ("  ab|cd\n  efgh\nij", "vjS<Esc>", "|\nij"),
+    ("ab|cd\nefgh\nij", "vjR_<Esc>", "|_\nij"),
+    ("ab|cd\nefgh\nij", "<C-v>jlX", "a|b\nef\nij"),
+    ("ab|cd\nefgh\nij", "<C-v>j$hD", "a|b\nef\nij"),
+    ("ab|cd\nefgh\nij", "<C-v>jlY$p", "abcd|cd\nefghgh\nij"),
+    ("ab|cd\nefgh\nij", "<C-v>jlS_<Esc>", "|_\nij"),
+    (
+        "fn main() {\n    let |x = foo(a, b);\n    bar(x);\n}",
+        "<C-v>jlC_<Esc>",
+        "fn main() {\n    let |_\n    bar(_\n}",
+    ),
     // 相対の行番号（`+1` `-` `$-1` `'a+1`）
     (
         "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",

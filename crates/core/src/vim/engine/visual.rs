@@ -11,7 +11,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
 use crate::vim::input::{Key, KeyInput, Modifier};
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
-use crate::vim::text::VimText;
+use crate::vim::text::{Column, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -115,6 +115,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }),
             'x' => self.apply_visual_operator(Operator::Delete),
             's' => self.apply_visual_operator(Operator::Change),
+            'X' | 'D' | 'Y' | 'C' | 'S' | 'R' => self.apply_to_visual_lines(ch, visual),
             'p' | 'P' => self.put_over_visual(visual, PutOver::of(ch)),
             '~' => self.change_visual_case(Operator::ToggleCase),
             'u' => self.change_visual_case(Operator::Lowercase),
@@ -132,6 +133,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         }
+    }
+
+    /// 大文字の `X` `D`（消す）`Y`（ヤンク）`C` `S` `R`（変更）: 選んだ行全体に当てる。矩形の `X` `D` `Y` `C` は
+    /// 矩形の左端から行末まで（Vim と同じ）
+    fn apply_to_visual_lines(&mut self, ch: char, visual: Visual) {
+        let operator = match ch {
+            'X' | 'D' => Operator::Delete,
+            'Y' => Operator::Yank,
+            _ => Operator::Change,
+        };
+        if visual.kind == VisualKind::Block && matches!(ch, 'X' | 'D' | 'Y' | 'C') {
+            self.vim.memory.desired_column = Some(Column::End);
+        } else {
+            self.vim.mode = Mode::Visual(Visual {
+                kind: VisualKind::Line,
+                ..visual
+            });
+        }
+        self.apply_visual_operator(operator);
     }
 
     /// 選択範囲にオペレータを当てる（`d` `y` `c` `>` `<` `gu` …）
