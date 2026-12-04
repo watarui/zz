@@ -611,7 +611,8 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             let name = name.as_str().to_lowercase();
             let is_closing = captures.get(1).is_some_and(|m| !m.is_empty());
             let is_self_closing = captures.get(3).is_some_and(|m| !m.is_empty());
-            if is_self_closing || (!is_closing && VOID_ELEMENTS.contains(&name.as_str())) {
+            // 空要素（`<br>` など）は組にならない（開きタグを積まないので、`</br>` と書いてあっても同じ）
+            if is_self_closing || VOID_ELEMENTS.contains(&name.as_str()) {
                 continue;
             }
             if !is_closing {
