@@ -166,7 +166,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn 指示文() {
+    fn builds_prompt() {
         let prompt = build(&Request {
             instruction: " 合計して ",
             input: "a,1\n",
@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn 指示文_ファイル全体で名前も形式もない() {
+    fn builds_prompt_for_whole_file_without_name_or_format() {
         let prompt = build(&Request {
             instruction: "整えて",
             input: "x",
@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn 結果の後始末() {
+    fn cleans_up_output() {
         assert_eq!(clean("```csv\na,1\nb,2\n```\n", "x\n"), "a,1\nb,2\n");
         assert_eq!(clean("\na,1\n\n", "x"), "a,1");
         assert_eq!(clean("<input>\nv\n</input>", "x"), "v");
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn 書き換えか回答かを読み分ける() {
+    fn distinguishes_edit_from_answer() {
         assert_eq!(
             parse("<answer>\n6 日です。\n</answer>\n", "x\n"),
             Response::Answer("6 日です。".to_string())
@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn 閉じタグが開きタグより前なら囲みとみなさない() {
+    fn close_tag_before_open_tag_is_not_enclosure() {
         assert_eq!(
             parse("</answer><answer>", "x"),
             Response::Edit("</answer><answer>".to_string())
@@ -244,7 +244,7 @@ mod tests {
 
     /// AI の設定（`[ai] command`）の既定値
     #[test]
-    fn aiのコマンドの設定() {
+    fn ai_command_config() {
         assert_eq!(
             AppConfig::default().ai.command.as_str(),
             AiConfig::DEFAULT_COMMAND
@@ -272,7 +272,7 @@ mod tests {
     proptest! {
         /// <edit> で囲んでもフェンスで囲んでも、本文が取り出せ、末尾の改行は元のテキストに合わせる
         #[test]
-        fn 書き換えの本文を取り出す(body in body(), newline: bool) {
+        fn extracts_edit_body(body in body(), newline: bool) {
             let original = if newline { "x\n" } else { "x" };
             let expected = if newline { format!("{body}\n") } else { body.clone() };
             prop_assert_eq!(parse(&format!("<edit>\n{body}\n</edit>"), original), Response::Edit(expected.clone()));
@@ -281,7 +281,7 @@ mod tests {
         }
 
         #[test]
-        fn 回答の本文を取り出す(body in body()) {
+        fn extracts_answer_body(body in body()) {
             prop_assert_eq!(
                 parse(&format!("<answer>\n {body} \n</answer>"), "x"),
                 Response::Answer(body.trim().to_string())

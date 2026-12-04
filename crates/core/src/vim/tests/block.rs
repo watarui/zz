@@ -22,7 +22,7 @@ fn selected_texts(vim: &Harness) -> Vec<String> {
 }
 
 #[test]
-fn 矩形に選ぶ() {
+fn select_block() {
     let mut vim = Harness::new("a|bcd\nefgh\nij");
     vim.control('v');
     assert_eq!(vim.mode(), ModeKind::VisualBlock);
@@ -39,7 +39,7 @@ fn 矩形に選ぶ() {
 }
 
 #[test]
-fn テキストビューから戻る選択範囲では解除しない() {
+fn echoed_selection_does_not_exit_block() {
     let mut vim = Harness::new("|\nab\ncd");
     vim.control('v');
     vim.keys("jjl");
@@ -54,7 +54,7 @@ fn テキストビューから戻る選択範囲では解除しない() {
 }
 
 #[test]
-fn モードを切り替える() {
+fn switch_visual_modes() {
     let mut vim = Harness::new("|ab\ncd");
     vim.keys("v");
     vim.control('v');
@@ -67,7 +67,7 @@ fn モードを切り替える() {
 }
 
 #[test]
-fn 矩形を消す() {
+fn delete_block() {
     let mut vim = block("a|bcd\nefgh\nij", "ljjd");
     assert_eq!(vim.text.as_str(), "ad\neh\ni");
     assert_eq!(vim.marked(), "a|d\neh\ni");
@@ -83,7 +83,7 @@ fn 矩形を消す() {
 }
 
 #[test]
-fn 矩形をヤンクして貼る() {
+fn yank_and_paste_block() {
     let mut vim = block("|ab\ncd\nef", "jy");
     assert_eq!(vim.text.as_str(), "ab\ncd\nef");
     assert_eq!(
@@ -102,7 +102,7 @@ fn 矩形をヤンクして貼る() {
 }
 
 #[test]
-fn 先頭に挿入() {
+fn insert_at_block_start() {
     let mut vim = block("|abc\ndef\nghi", "jjI// ");
     vim.keys("<Esc>");
     assert_eq!(vim.text.as_str(), "// abc\n// def\n// ghi");
@@ -113,7 +113,7 @@ fn 先頭に挿入() {
 }
 
 #[test]
-fn 末尾に追加() {
+fn append_at_block_end() {
     let mut vim = block("|ab\nc\nde", "jjlA;");
     vim.keys("<Esc>");
     assert_eq!(vim.text.as_str(), "ab;\nc ;\nde;", "短い行は空白で埋める");
@@ -123,21 +123,21 @@ fn 末尾に追加() {
 }
 
 #[test]
-fn jkで抜けても複製する() {
+fn exiting_with_jk_still_replicates() {
     let mut vim = block("|a\nb", "jI#");
     vim.keys("jk");
     assert_eq!(vim.text.as_str(), "#a\n#b");
 }
 
 #[test]
-fn 矩形を変更() {
+fn change_block() {
     let mut vim = block("|foo = 1\nbar = 2", "jllcxyz");
     vim.keys("<Esc>");
     assert_eq!(vim.text.as_str(), "xyz = 1\nxyz = 2");
 }
 
 #[test]
-fn 矩形の置き換えと大文字() {
+fn replace_and_uppercase_block() {
     let vim = block("|abc\ndef", "jlrX");
     assert_eq!(vim.text.as_str(), "XXc\nXXf");
     let mut vim2 = block("|abc\ndef", "jlU");
@@ -148,13 +148,13 @@ fn 矩形の置き換えと大文字() {
 }
 
 #[test]
-fn 矩形のインデント() {
+fn indent_block() {
     let vim = block("|a\nb\nc", "j>");
     assert_eq!(vim.text.as_str(), "    a\n    b\nc");
 }
 
 #[test]
-fn 反対の角へ() {
+fn move_to_opposite_corner() {
     let mut vim = block("|abc\ndef", "jll");
     vim.keys("O");
     let visual = vim.vim.mode.visual().unwrap();

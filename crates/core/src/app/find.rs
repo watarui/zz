@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn 入力に合わせて最初の一致を選ぶ() {
+    fn selects_first_match_while_typing() {
         let mut h = Harness::new("a1 a2 a3");
         assert_eq!(
             h.send(FindEvent::Show(Panel::Find)),
@@ -448,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn 入力中はカーソルより後ろの一致を選ぶ() {
+    fn typing_selects_match_after_cursor() {
         let mut h = Harness::new("ab ab ab");
         h.select(4..4);
         assert_eq!(
@@ -464,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn 次と前() {
+    fn next_and_previous() {
         let mut h = Harness::new("a1 a2 a3");
         h.send(FindEvent::Show(Panel::Find));
         h.send(FindEvent::PatternChanged("a"));
@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn 見つからなければ知らせる() {
+    fn notifies_when_not_found() {
         let mut h = Harness::new("abc");
         h.send(FindEvent::PatternChanged("x"));
         assert_eq!(
@@ -492,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn 選択中の文字列で開く() {
+    fn opens_with_selected_text() {
         let mut h = Harness::new("x.y x.y");
         h.selection = 0..3;
         h.send(FindEvent::ToggleRegex);
@@ -508,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn 複数行の選択は検索語にしない() {
+    fn multiline_selection_is_not_used_as_pattern() {
         let mut h = Harness::new("ab\ncd");
         h.selection = 1..4;
         h.send(FindEvent::Show(Panel::Find));
@@ -520,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn 置換して次を選ぶ() {
+    fn replace_then_select_next() {
         let mut h = Harness::new("cat cat");
         h.send(FindEvent::Show(Panel::FindAndReplace));
         h.send(FindEvent::PatternChanged("cat"));
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn 一致を選んでいなければ置換せずに次を選ぶ() {
+    fn selects_next_without_replacing_if_no_match_selected() {
         let mut h = Harness::new("cat cat");
         h.send(FindEvent::PatternChanged("cat"));
         h.select(1..1);
@@ -550,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn 正規表現の参照で置換する() {
+    fn replace_with_regex_references() {
         let mut h = Harness::new("a@b");
         h.send(FindEvent::ToggleRegex);
         h.send(FindEvent::PatternChanged(r"(\w)@(\w)"));
@@ -566,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn すべて置換() {
+    fn replace_all_matches() {
         let mut h = Harness::new("a-a-a");
         h.send(FindEvent::PatternChanged("a"));
         h.send(FindEvent::ReplacementChanged("b"));
@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn 不正な正規表現はエラーを持つ() {
+    fn invalid_regex_holds_error() {
         let mut h = Harness::new("a(");
         h.send(FindEvent::ToggleRegex);
         assert_eq!(h.send(FindEvent::PatternChanged("(")), []);
@@ -609,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn 大文字小文字の区別を切り替える() {
+    fn toggle_case_sensitivity() {
         let mut h = Harness::new("A a");
         h.send(FindEvent::PatternChanged("a"));
         assert_eq!(h.bar.matches().len(), 2);
@@ -618,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn 開いている間はテキストが変わると数え直す() {
+    fn recounts_on_text_change_while_open() {
         let mut h = Harness::new("a");
         h.send(FindEvent::Show(Panel::Find));
         h.send(FindEvent::PatternChanged("a"));
@@ -636,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn 範囲はバイトオフセット() {
+    fn ranges_are_byte_offsets() {
         let mut h = Harness::new("あい😀い");
         assert_eq!(
             h.send(FindEvent::PatternChanged("い")),

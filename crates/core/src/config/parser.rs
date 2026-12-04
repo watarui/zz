@@ -368,14 +368,14 @@ mod tests {
     }
 
     #[test]
-    fn 空ならデフォルト() {
+    fn empty_input_gives_default() {
         let outcome = parse("").unwrap();
         assert_eq!(outcome.config, AppConfig::default());
         assert_eq!(outcome.warnings, []);
     }
 
     #[test]
-    fn 全項目を読む() {
+    fn parses_all_fields() {
         let outcome = parse(
             r##"
 [editor]
@@ -439,7 +439,7 @@ mode_colors = false
     }
 
     #[test]
-    fn カーソルの設定() {
+    fn cursor_settings() {
         let outcome = parse(
             r##"
 [cursor]
@@ -472,7 +472,7 @@ blink = false
     }
 
     #[test]
-    fn 行番号と不可視文字の設定() {
+    fn line_number_and_invisibles_settings() {
         assert!(AppConfig::default().editor.line_numbers);
         assert!(!AppConfig::default().invisibles.show);
         let outcome = parse(
@@ -518,7 +518,7 @@ color = "#808080"
     }
 
     #[test]
-    fn モードの色() {
+    fn mode_colors() {
         let outcome = parse(
             r##"
 [vim]
@@ -550,7 +550,7 @@ command_color = "#333333"
     }
 
     #[test]
-    fn 現在行の背景() {
+    fn current_line_background() {
         assert!(AppConfig::default().editor.highlight_current_line);
         assert_eq!(AppConfig::default().theme.current_line, None);
         let outcome = parse(
@@ -566,7 +566,7 @@ command_color = "#333333"
     }
 
     #[test]
-    fn 一部だけ指定すると残りはデフォルト() {
+    fn partial_config_defaults_the_rest() {
         let outcome = parse("[editor]\nfont_size = 18").unwrap();
         let mut expected = AppConfig::default();
         expected.editor.font_size = 18.0;
@@ -575,13 +575,13 @@ command_color = "#333333"
     }
 
     #[test]
-    fn 空配列で脱出シーケンスを無効化できる() {
+    fn empty_array_disables_escape_sequence() {
         let outcome = parse("[vim]\nescape_sequences = []").unwrap();
         assert_eq!(outcome.config.vim.escape_sequences, []);
     }
 
     #[test]
-    fn クリップボードとのつなぎ方() {
+    fn clipboard_integration() {
         assert_eq!(
             parse("").unwrap().config.vim.clipboard,
             ClipboardSync::Always
@@ -594,14 +594,14 @@ command_color = "#333333"
     }
 
     #[test]
-    fn 空のパレットは不正() {
+    fn empty_palette_is_invalid() {
         let outcome = parse("[theme]\ncsv_palette = []").unwrap();
         assert_eq!(outcome.config.theme.csv_palette, None);
         assert_eq!(keys(&outcome), ["theme.csv_palette"]);
     }
 
     #[test]
-    fn 不正な値はデフォルトのまま警告する() {
+    fn invalid_value_keeps_default_and_warns() {
         let outcome = parse(
             r#"
 [editor]
@@ -631,20 +631,20 @@ escape_sequences = ["jkl"]
     }
 
     #[test]
-    fn セクションがテーブルでなければ警告() {
+    fn warns_when_section_is_not_table() {
         let outcome = parse("editor = 1").unwrap();
         assert_eq!(outcome.config, AppConfig::default());
         assert_eq!(keys(&outcome), ["editor"]);
     }
 
     #[test]
-    fn 壊れたtomlは失敗() {
+    fn malformed_toml_fails() {
         let ConfigError::Syntax { line, .. } = parse("[editor\nfont_size = ").unwrap_err();
         assert_eq!(line, 1);
     }
 
     #[test]
-    fn 行と列() {
+    fn offset_to_line_and_column() {
         assert_eq!(line_and_column("ab\ncdé\nf", 7), (2, 4));
         assert_eq!(line_and_column("abc", 0), (1, 1));
     }

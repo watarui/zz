@@ -1670,20 +1670,20 @@ mod tests {
     }
 
     #[test]
-    fn 矢印はシフトを伝える() {
+    fn arrows_pass_shift() {
         assert_eq!(input("left"), Some((Key::Left, Modifier::None)));
         assert_eq!(input("shift-left"), Some((Key::Left, Modifier::Shift)));
         assert_eq!(input("shift-enter"), Some((Key::Enter, Modifier::None)));
     }
 
     #[test]
-    fn ページ送りのキーは1画面のスクロールにする() {
+    fn page_keys_scroll_one_screen() {
         assert_eq!(input("pagedown"), Some((Key::Char('f'), Modifier::Control)));
         assert_eq!(input("pageup"), Some((Key::Char('b'), Modifier::Control)));
     }
 
     #[test]
-    fn コピーやペーストに割り当てたキーは渡さない() {
+    fn keys_bound_to_copy_paste_are_not_passed() {
         assert_eq!(input("ctrl-insert"), None);
         assert_eq!(input("shift-insert"), None);
         assert_eq!(input("shift-delete"), None);

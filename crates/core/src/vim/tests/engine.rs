@@ -54,7 +54,7 @@ mod motion {
     }
 
     #[test]
-    fn 回数付き移動() {
+    fn motion_with_count() {
         let mut vim = Harness::new("|1\n2\n3\n4\n5");
         vim.keys("3j");
         assert_eq!(vim.marked(), "1\n2\n3\n|4\n5");
@@ -63,7 +63,7 @@ mod motion {
     }
 
     #[test]
-    fn 行頭と行末() {
+    fn line_start_and_end() {
         let mut vim = Harness::new("  ab|cd\nxy");
         vim.keys("0");
         assert_eq!(vim.marked(), "|  abcd\nxy");
@@ -76,7 +76,7 @@ mod motion {
     }
 
     #[test]
-    fn ggとG() {
+    fn gg_and_upper_g() {
         let mut vim = Harness::new("a\n  b\nc|c\nd");
         vim.keys("gg");
         assert_eq!(vim.marked(), "|a\n  b\ncc\nd");
@@ -89,7 +89,7 @@ mod motion {
     }
 
     #[test]
-    fn 単語移動() {
+    fn word_motion() {
         let mut vim = Harness::new("|foo.bar  baz\n\nqux");
         vim.keys("w");
         assert_eq!(vim.marked(), "foo|.bar  baz\n\nqux");
@@ -112,7 +112,7 @@ mod motion {
     }
 
     #[test]
-    fn 日本語の単語移動() {
+    fn japanese_word_motion() {
         let mut vim = Harness::new("|これはテスト用の文章");
         vim.keys("w");
         assert_eq!(vim.marked(), "これは|テスト用の文章");
@@ -127,7 +127,7 @@ mod motion {
     }
 
     #[test]
-    fn 絵文字の上を1文字ずつ動く() {
+    fn moves_over_emoji_one_char_at_a_time() {
         let mut vim = Harness::new("|a😀b");
         vim.keys("l");
         assert_eq!(vim.marked(), "a|😀b");
@@ -138,7 +138,7 @@ mod motion {
     }
 
     #[test]
-    fn Commandキー付きは素通し() {
+    fn command_modifier_passes_through() {
         let mut vim = Harness::new("|abc");
         vim.press((Key::Char('s'), Modifier::Platform), 10);
         assert!(!vim.last_handled);
@@ -146,7 +146,7 @@ mod motion {
     }
 
     #[test]
-    fn Normalモードの未定義キーは飲み込む() {
+    fn normal_mode_swallows_unbound_keys() {
         let mut vim = Harness::new("|abc");
         vim.keys("Q");
         assert!(vim.last_handled);
@@ -159,7 +159,7 @@ mod edit {
     use crate::vim::ModeKind;
 
     #[test]
-    fn xで1文字消してpで貼る() {
+    fn x_deletes_char_and_p_pastes() {
         let mut vim = Harness::new("|abc");
         vim.keys("x");
         assert_eq!(vim.marked(), "|bc");
@@ -171,14 +171,14 @@ mod edit {
     }
 
     #[test]
-    fn 行末のxはカーソルを前に寄せる() {
+    fn x_at_line_end_moves_cursor_back() {
         let mut vim = Harness::new("ab|c\nd");
         vim.keys("x");
         assert_eq!(vim.marked(), "a|b\nd");
     }
 
     #[test]
-    fn ddとp() {
+    fn dd_and_p() {
         let mut vim = Harness::new("one\nt|wo\nthree");
         vim.keys("dd");
         assert_eq!(vim.marked(), "one\n|three");
@@ -190,7 +190,7 @@ mod edit {
     }
 
     #[test]
-    fn 最終行のddは前の改行を消す() {
+    fn dd_on_last_line_removes_preceding_newline() {
         let mut vim = Harness::new("a\n  |b");
         vim.keys("dd");
         assert_eq!(vim.marked(), "|a");
@@ -198,7 +198,7 @@ mod edit {
     }
 
     #[test]
-    fn 回数付きdd() {
+    fn dd_with_count() {
         let mut vim = Harness::new("1\n|2\n3\n4");
         vim.keys("2dd");
         assert_eq!(vim.marked(), "1\n|4");
@@ -207,14 +207,14 @@ mod edit {
     }
 
     #[test]
-    fn yyとP() {
+    fn yy_and_upper_p() {
         let mut vim = Harness::new("a|b\ncd");
         vim.keys("yyjP");
         assert_eq!(vim.marked(), "ab\n|ab\ncd");
     }
 
     #[test]
-    fn dwは改行を消さない() {
+    fn dw_keeps_newline() {
         let mut vim = Harness::new("foo |bar\nbaz");
         vim.keys("dw");
         assert_eq!(vim.marked(), "foo| \nbaz");
@@ -224,7 +224,7 @@ mod edit {
     }
 
     #[test]
-    fn cwは単語の末尾まで() {
+    fn cw_changes_to_word_end() {
         let mut vim = Harness::new("|foo bar");
         vim.keys("cwx<Esc>");
         assert_eq!(vim.marked(), "|x bar");
@@ -232,7 +232,7 @@ mod edit {
     }
 
     #[test]
-    fn ccはインデントを残す() {
+    fn cc_keeps_indent() {
         let mut vim = Harness::new("a\n  b|c\nd");
         vim.keys("ccx");
         assert_eq!(vim.marked(), "a\n  x|\nd");
@@ -240,7 +240,7 @@ mod edit {
     }
 
     #[test]
-    fn DとC() {
+    fn upper_d_and_upper_c() {
         let mut vim = Harness::new("ab|cd\ne");
         vim.keys("D");
         assert_eq!(vim.marked(), "a|b\ne");
@@ -251,7 +251,7 @@ mod edit {
 
     /// `d$` と `de` と `d0`（`$` は関数名に使えない）
     #[test]
-    fn d_とdeとd0() {
+    fn d_underscore_de_and_d0() {
         let mut vim = Harness::new("ab|cd ef");
         vim.keys("de");
         assert_eq!(vim.marked(), "ab| ef");
@@ -262,7 +262,7 @@ mod edit {
     }
 
     #[test]
-    fn dGとdgg() {
+    fn d_upper_g_and_dgg() {
         let mut vim = Harness::new("1\n|2\n3");
         vim.keys("dG");
         assert_eq!(vim.marked(), "|1");
@@ -272,7 +272,7 @@ mod edit {
     }
 
     #[test]
-    fn undoとredo() {
+    fn undo_and_redo() {
         let mut vim = Harness::new("|abc");
         vim.keys("xx");
         assert_eq!(vim.text.as_str(), "c");
@@ -283,14 +283,14 @@ mod edit {
     }
 
     #[test]
-    fn 回数付きペースト() {
+    fn paste_with_count() {
         let mut vim = Harness::new("|a\nb");
         vim.keys("yy2p");
         assert_eq!(vim.text.as_str(), "a\na\na\nb");
     }
 
     #[test]
-    fn 最終行の下に行を貼る() {
+    fn paste_line_below_last_line() {
         let mut vim = Harness::new("|a\nb");
         vim.keys("yyGp");
         assert_eq!(vim.marked(), "a\nb\n|a");
@@ -302,7 +302,7 @@ mod mode {
     use crate::vim::{Command, Event, ModeKind, Reaction};
 
     #[test]
-    fn Shiftと矢印でVisualにして選ぶ() {
+    fn shift_arrow_selects_in_visual() {
         let mut vim = Harness::new("a|bcd");
         vim.keys("<S-Right>");
         assert_eq!(vim.mode(), ModeKind::Visual);
@@ -316,7 +316,7 @@ mod mode {
     }
 
     #[test]
-    fn InsertのShiftと矢印は部品に任せる() {
+    fn shift_arrow_in_insert_left_to_editor() {
         let mut vim = Harness::insert("a|bc");
         vim.keys("<S-Right>");
         assert!(!vim.last_handled);
@@ -324,7 +324,7 @@ mod mode {
     }
 
     #[test]
-    fn iとEsc() {
+    fn i_and_esc() {
         let mut vim = Harness::new("ab|c");
         vim.keys("ixy<Esc>");
         assert_eq!(vim.marked(), "abx|yc");
@@ -332,7 +332,7 @@ mod mode {
     }
 
     #[test]
-    fn aとA() {
+    fn a_and_upper_a() {
         let mut vim = Harness::new("a|bc\nd");
         vim.keys("aX<Esc>");
         assert_eq!(vim.marked(), "ab|Xc\nd");
@@ -348,7 +348,7 @@ mod mode {
     }
 
     #[test]
-    fn oとOはインデントを引き継ぐ() {
+    fn o_and_upper_o_keep_indent() {
         let mut vim = Harness::new("  a|b\nc");
         vim.keys("o");
         assert_eq!(vim.marked(), "  ab\n  |\nc");
@@ -358,21 +358,21 @@ mod mode {
     }
 
     #[test]
-    fn 行頭でEscしてもカーソルはそのまま() {
+    fn esc_at_line_start_keeps_cursor() {
         let mut vim = Harness::new("a\n|b");
         vim.keys("i<Esc>");
         assert_eq!(vim.marked(), "a\n|b");
     }
 
     #[test]
-    fn CtrlブラケットでもNormalに戻る() {
+    fn ctrl_bracket_returns_to_normal() {
         let mut vim = Harness::insert("|a");
         vim.control('[');
         assert_eq!(vim.mode(), ModeKind::Normal);
     }
 
     #[test]
-    fn Visualで選択して削除() {
+    fn visual_select_and_delete() {
         let mut vim = Harness::new("a|bcd");
         vim.keys("vl");
         assert_eq!(vim.selected_text(), "bc");
@@ -383,7 +383,7 @@ mod mode {
     }
 
     #[test]
-    fn Visualで逆向きに選択してヤンク() {
+    fn visual_select_backward_and_yank() {
         let mut vim = Harness::new("abc|d");
         vim.keys("vhh");
         assert_eq!(vim.selected_text(), "bcd");
@@ -393,14 +393,14 @@ mod mode {
     }
 
     #[test]
-    fn Visualでoを押すと端が入れ替わる() {
+    fn visual_o_swaps_ends() {
         let mut vim = Harness::new("a|bcd");
         vim.keys("vlol");
         assert_eq!(vim.selected_text(), "c");
     }
 
     #[test]
-    fn VisualLineで行をヤンクして貼る() {
+    fn visual_line_yank_and_paste() {
         let mut vim = Harness::new("a|a\nbb\ncc");
         vim.keys("Vj");
         assert_eq!(vim.selected_text(), "aa\nbb\n");
@@ -411,14 +411,14 @@ mod mode {
     }
 
     #[test]
-    fn VisualLineで削除() {
+    fn visual_line_delete() {
         let mut vim = Harness::new("a\n|b\nc");
         vim.keys("Vd");
         assert_eq!(vim.marked(), "a\n|c");
     }
 
     #[test]
-    fn Visualでcすると選択を消してInsert() {
+    fn visual_c_deletes_selection_and_inserts() {
         let mut vim = Harness::new("|abc");
         vim.keys("vlcX");
         assert_eq!(vim.marked(), "X|c");
@@ -426,7 +426,7 @@ mod mode {
     }
 
     #[test]
-    fn vとVの切り替えとEsc() {
+    fn toggle_v_and_upper_v_and_esc() {
         let mut vim = Harness::new("a|b\ncd");
         vim.keys("vV");
         assert_eq!(vim.mode(), ModeKind::VisualLine);
@@ -439,7 +439,7 @@ mod mode {
     }
 
     #[test]
-    fn マウスで選択するとVisualになる() {
+    fn mouse_selection_enters_visual() {
         let mut vim = Harness::new("|abcd");
         vim.selection = 1..3;
         vim.handle(Event::SelectionChanged);
@@ -450,7 +450,7 @@ mod mode {
     }
 
     #[test]
-    fn クリックで行末の改行に置いたら丸める() {
+    fn click_on_line_end_newline_is_clamped() {
         let mut vim = Harness::new("ab|\ncd");
         let reaction = vim.handle(Event::SelectionChanged);
         assert_eq!(reaction, Reaction::Handled(vec![Command::MoveCursor(1)]));
@@ -462,7 +462,7 @@ mod escape_sequence {
     use crate::vim::{ModeKind, Settings};
 
     #[test]
-    fn jkでNormalに戻る() {
+    fn jk_returns_to_normal() {
         let mut vim = Harness::insert("ab|c");
         vim.keys_with_interval("xjk", 50);
         assert_eq!(vim.marked(), "ab|xc");
@@ -471,7 +471,7 @@ mod escape_sequence {
     }
 
     #[test]
-    fn kjでも戻る() {
+    fn kj_also_returns() {
         let mut vim = Harness::insert("|");
         vim.keys_with_interval("akj", 50);
         assert_eq!(vim.marked(), "|a");
@@ -479,7 +479,7 @@ mod escape_sequence {
     }
 
     #[test]
-    fn タイムアウトを過ぎたら普通の入力() {
+    fn after_timeout_inserts_normally() {
         let mut vim = Harness::insert("|");
         vim.keys_with_interval("j", 0);
         vim.keys_with_interval("k", 201);
@@ -488,7 +488,7 @@ mod escape_sequence {
     }
 
     #[test]
-    fn タイムアウトちょうどなら戻る() {
+    fn exactly_at_timeout_still_returns() {
         let mut vim = Harness::insert("|");
         vim.keys("j");
         vim.keys_with_interval("k", 200);
@@ -497,7 +497,7 @@ mod escape_sequence {
     }
 
     #[test]
-    fn シーケンスにない組み合わせ() {
+    fn keys_not_in_sequence() {
         let mut vim = Harness::insert("|");
         vim.keys("jjk");
         assert_eq!(vim.text.as_str(), "j");
@@ -509,7 +509,7 @@ mod escape_sequence {
     }
 
     #[test]
-    fn 空のシーケンスで無効化() {
+    fn empty_sequence_disables() {
         let settings = Settings {
             escape_sequences: Vec::new(),
             ..Settings::default()
@@ -521,14 +521,14 @@ mod escape_sequence {
     }
 
     #[test]
-    fn 行頭でjkしてもカーソルは行頭() {
+    fn jk_at_line_start_keeps_cursor_at_start() {
         let mut vim = Harness::insert("a\n|b");
         vim.keys("jk");
         assert_eq!(vim.marked(), "a\n|b");
     }
 
     #[test]
-    fn 他の修飾キーが挟まると取り消す() {
+    fn other_modifier_in_between_cancels() {
         let mut vim = Harness::insert("|");
         vim.keys("j");
         vim.control('a');
@@ -542,7 +542,7 @@ mod search {
     use crate::vim::{Command, Event, ModeKind, Prompt, Reaction};
 
     #[test]
-    fn スラッシュ検索とnとN() {
+    fn slash_search_with_n_and_upper_n() {
         let mut vim = Harness::new("|foo bar foo baz foo");
         vim.keys("/");
         assert_eq!(vim.mode(), ModeKind::Command);
@@ -566,7 +566,7 @@ mod search {
     }
 
     #[test]
-    fn はてな検索は後ろ向き() {
+    fn question_search_goes_backward() {
         let mut vim = Harness::new("a1 a2 a|3");
         vim.keys("?");
         vim.command_line(r"a\d");
@@ -578,7 +578,7 @@ mod search {
     }
 
     #[test]
-    fn インクリメンタル検索で一致を選択する() {
+    fn incremental_search_selects_match() {
         let mut vim = Harness::new("|abc abd");
         vim.keys("/");
         let reaction = vim.handle(Event::CommandLineChanged("abd"));
@@ -586,7 +586,7 @@ mod search {
     }
 
     #[test]
-    fn 見つからなければメッセージを出して元の位置() {
+    fn not_found_shows_message_and_stays() {
         let mut vim = Harness::new("a|bc");
         vim.keys("/");
         vim.command_line("zzz");
@@ -595,7 +595,7 @@ mod search {
     }
 
     #[test]
-    fn キャンセルすると元の位置に戻る() {
+    fn cancel_returns_to_original_position() {
         let mut vim = Harness::new("a|bc");
         vim.keys("/");
         vim.handle(Event::CommandLineChanged("c"));
@@ -619,7 +619,7 @@ mod search {
     }
 
     #[test]
-    fn 前回の検索がなければエラー() {
+    fn no_previous_search_is_error() {
         let mut vim = Harness::new("|a");
         vim.keys("n");
         assert_eq!(vim.messages, vec!["E35: No previous regular expression"]);
@@ -632,7 +632,7 @@ mod ex_command {
     use crate::vim::{Command, ModeKind, Prompt};
 
     #[test]
-    fn 全体置換() {
+    fn substitute_whole_file() {
         let mut vim = Harness::new("|a-a\nb\na");
         vim.keys(":");
         vim.command_line("%s/a/X/g");
@@ -642,7 +642,7 @@ mod ex_command {
     }
 
     #[test]
-    fn gなしは各行の最初だけ() {
+    fn without_g_replaces_first_per_line() {
         let mut vim = Harness::new("|a-a\na-a");
         vim.keys(":");
         vim.command_line("%s/a/X/");
@@ -650,7 +650,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 現在行と範囲指定() {
+    fn current_line_and_range() {
         let mut vim = Harness::new("a\n|a\na\na");
         vim.keys(":");
         vim.command_line("s/a/X");
@@ -661,7 +661,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 後方参照と区切り文字() {
+    fn backreferences_and_delimiters() {
         let mut vim = Harness::new("|key=value");
         vim.keys(":");
         vim.command_line(r"s#(\w+)=(\w+)#\2: \1 (&)#");
@@ -669,7 +669,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 区切り文字のエスケープ() {
+    fn escaped_delimiter() {
         let mut vim = Harness::new("|a/b");
         vim.keys(":");
         vim.command_line(r"s/\//-/");
@@ -677,7 +677,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 見つからない置換() {
+    fn substitute_without_match() {
         let mut vim = Harness::new("|abc");
         vim.keys(":");
         vim.command_line("%s/z/y/g");
@@ -686,7 +686,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 行番号へ移動() {
+    fn goto_line_number() {
         let mut vim = Harness::new("|a\n  b\nc");
         vim.keys(":");
         vim.command_line("2");
@@ -694,7 +694,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 保存と閉じる() {
+    fn write_and_quit() {
         let mut vim = Harness::new("|a");
         vim.keys(":");
         vim.command_line("wq");
@@ -709,7 +709,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 未知のコマンド() {
+    fn unknown_command() {
         let mut vim = Harness::new("|a");
         vim.keys(":");
         vim.command_line("foo");
@@ -717,7 +717,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 置換文字列の変換() {
+    fn replacement_string_conversion() {
         assert_eq!(template_from_vim(r"\1-&-\&-$"), r"$1-$0-&-\$");
     }
 }
@@ -727,7 +727,7 @@ mod external_selection {
     use crate::vim::{Event, ModeKind};
 
     #[test]
-    fn 外から選択したらVisualモード() {
+    fn external_selection_enters_visual() {
         let mut vim = Harness::new("ab|cdef");
         vim.selection = 2..4;
         vim.handle(Event::SelectionChanged);
@@ -750,7 +750,7 @@ mod text_object {
     use crate::vim::state::{Operator, Prefix};
 
     #[test]
-    fn diwとdaw() {
+    fn diw_and_daw() {
         let mut vim = Harness::new("foo b|ar baz");
         vim.keys("diw");
         assert_eq!(vim.marked(), "foo | baz");
@@ -763,7 +763,7 @@ mod text_object {
     }
 
     #[test]
-    fn ciwとyiw() {
+    fn ciw_and_yiw() {
         let mut vim = Harness::new("say he|llo!");
         vim.keys("ciwbye<Esc>");
         assert_eq!(vim.text.as_str(), "say bye!");
@@ -774,14 +774,14 @@ mod text_object {
     }
 
     #[test]
-    fn iWは記号を含む() {
+    fn i_upper_w_includes_symbols() {
         let mut vim = Harness::new("x a.b|-c y");
         vim.keys("diW");
         assert_eq!(vim.marked(), "x | y");
     }
 
     #[test]
-    fn 引用符() {
+    fn quote_objects() {
         let mut vim = Harness::new(r#"f("a|bc", 'd')"#);
         vim.keys(r#"ci"X"#);
         assert_eq!(vim.marked(), r#"f("X|", 'd')"#);
@@ -802,7 +802,7 @@ mod text_object {
     }
 
     #[test]
-    fn 括弧() {
+    fn bracket_objects() {
         let mut vim = Harness::new("f(a, (b|), c)");
         vim.keys("di(");
         assert_eq!(vim.text.as_str(), "f(a, (), c)");
@@ -815,7 +815,7 @@ mod text_object {
     }
 
     #[test]
-    fn 複数行の波括弧は括弧の行を残す() {
+    fn multiline_braces_keep_brace_lines() {
         let mut vim = Harness::new("if x {\n    a|\n    b\n}");
         vim.keys("ci{<Esc>");
         assert_eq!(vim.text.as_str(), "if x {\n\n}");
@@ -825,7 +825,7 @@ mod text_object {
     }
 
     #[test]
-    fn 囲む括弧がなければ何もしない() {
+    fn no_enclosing_bracket_does_nothing() {
         let mut vim = Harness::new("a|bc");
         vim.keys("di(");
         assert_eq!(vim.text.as_str(), "abc");
@@ -841,7 +841,7 @@ mod text_object {
     }
 
     #[test]
-    fn Visualでテキストオブジェクトを選ぶ() {
+    fn visual_selects_text_object() {
         let mut vim = Harness::new("foo b|ar baz");
         vim.keys("viw");
         assert_eq!(vim.selected_text(), "bar");
@@ -855,7 +855,7 @@ mod text_object {
     }
 
     #[test]
-    fn WORD移動() {
+    fn upper_word_motion() {
         let mut vim = Harness::new("|a.b c-d  e");
         vim.keys("W");
         assert_eq!(vim.marked(), "a.b |c-d  e");
@@ -871,7 +871,7 @@ mod text_object {
     }
 
     #[test]
-    fn アスタリスクとシャープ() {
+    fn star_and_hash() {
         let mut vim = Harness::new("|foo food foo");
         vim.keys("*");
         assert_eq!(vim.marked(), "foo food |foo", "単語全体で一致するものだけ");
@@ -885,7 +885,7 @@ mod text_object {
     }
 
     #[test]
-    fn 入力途中の表示() {
+    fn pending_keys_display() {
         let mut vim = Harness::new("|a");
         vim.keys("di");
         assert_eq!(vim.vim.pending_keys(), "di");

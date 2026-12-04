@@ -150,7 +150,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn 色文字列() {
+    fn parses_color_string() {
         assert_eq!(Color::parse("#00ffAA"), Some(Color::rgb(0, 0xff, 0xaa)));
         assert_eq!(Color::parse("00ffaa"), None);
         assert_eq!(Color::parse("#fff"), None);
@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn パレットは空にできず列番号で繰り返す() {
+    fn palette_is_non_empty_and_cycles_by_column() {
         assert_eq!(Palette::new(Vec::new()), None);
         let red = Color::rgb(255, 0, 0);
         let blue = Color::rgb(0, 0, 255);
@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn 脱出シーケンスは2文字() {
+    fn escape_sequence_is_two_chars() {
         assert_eq!(
             EscapeSequence::parse("jk"),
             Some(EscapeSequence::new('j', 'k'))
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn 空白だけの文字列は作れない() {
+    fn whitespace_only_string_is_rejected() {
         assert_eq!(NonBlank::parse(" \t"), None);
         assert_eq!(
             NonBlank::parse(" a ").map(|s| s.to_string()),
@@ -197,7 +197,7 @@ mod tests {
     proptest! {
         /// 書き出した色は読み戻すと同じ色になる
         #[test]
-        fn 色は書いて読むと元に戻る(red: u8, green: u8, blue: u8) {
+        fn color_round_trips_through_string(red: u8, green: u8, blue: u8) {
             let color = Color::rgb(red, green, blue);
             prop_assert_eq!(Color::parse(&color.to_string()), Some(color));
         }

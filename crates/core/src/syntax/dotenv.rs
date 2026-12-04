@@ -244,13 +244,13 @@ mod tests {
     }
 
     #[test]
-    fn 空() {
+    fn empty() {
         assert_eq!(tokenize(""), []);
         assert_eq!(tokenize("\n\n"), []);
     }
 
     #[test]
-    fn キーと値とコメント() {
+    fn keys_values_and_comments() {
         use TokenKind::{Comment, Keyword, Operator, Property, String};
         let result = tokens(
             "# DB
@@ -285,7 +285,7 @@ URL=https://x.example/?a=b&c=d#top",
     }
 
     #[test]
-    fn 引用符と変数() {
+    fn quotes_and_variables() {
         let result = tokens(
             "A=\"hello ${USER} \\$HOME\" # c
 B='no $EXPAND'
@@ -320,7 +320,7 @@ C=$HOME/bin:${PATH}",
     }
 
     #[test]
-    fn 複数行の値() {
+    fn multiline_values() {
         let text = "KEY=\"line1\n# not comment\nline3\"\nNEXT=1\n";
         assert_eq!(
             words(text),
@@ -336,14 +336,14 @@ C=$HOME/bin:${PATH}",
     }
 
     #[test]
-    fn 値のないキー() {
+    fn keys_without_values() {
         assert_eq!(words("EMPTY=\nFLAG\n"), ["EMPTY", "=", "FLAG"]);
     }
 
     // ここから下は zz で足したテスト
 
     #[test]
-    fn 範囲はバイトオフセット() {
+    fn ranges_are_byte_offsets() {
         // 「名前」は 6 バイト
         assert_eq!(
             tokenize("K=名前$X"),
@@ -357,7 +357,7 @@ C=$HOME/bin:${PATH}",
     }
 
     #[test]
-    fn 日本語のあとのエスケープ() {
+    fn escape_before_multibyte_char() {
         // `\` のあとの 1 バイトを読み飛ばしても、UTF-8 の続きのバイトは記号と一致しない
         assert_eq!(
             words("A=\"\\あ${B}\"\nC=1"),
@@ -369,7 +369,7 @@ C=$HOME/bin:${PATH}",
         /// 変数（`Type`）以外のトークンは空でなく、文字境界にあり、重ならず昇順に並ぶ。
         /// 変数のトークンは、どれかの文字列のトークンの中にある（上書きして色を変えるため）。
         #[test]
-        fn トークンの並びと変数の位置(text in "[a-zA-Z_0-9あ😀 \t\r\n#=$\\\\\"'{}]{0,60}") {
+        fn token_order_and_variable_positions(text in "[a-zA-Z_0-9あ😀 \t\r\n#=$\\\\\"'{}]{0,60}") {
             let tokens = tokenize(&text);
             for token in &tokens {
                 proptest::prop_assert!(!token.range.is_empty());

@@ -1689,14 +1689,14 @@ mod tests {
     use zz_core::app::tabs;
 
     #[test]
-    fn セッションがなければスクラッチパッド1つ() {
+    fn no_session_gives_one_scratchpad() {
         let (tabs, opens) = restore(None);
         assert_eq!(tabs.tabs().len(), 1);
         assert!(matches!(opens.as_slice(), [(_, Open::Scratch)]));
     }
 
     #[test]
-    fn 読めなくなったファイルのタブは飛ばす() {
+    fn skips_tabs_for_unreadable_files() {
         let mut gone = Document::scratch().snapshot();
         gone.location = Location::File(PathBuf::from("/nonexistent/zz/gone.txt"));
         let tab = |n| tabs::Tab {

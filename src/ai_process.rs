@@ -56,7 +56,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 写しだけを置いたフォルダで動かし_終わったら消す() {
+    fn runs_in_dir_with_copy_only_and_removes_it_after() {
         let output = smol::block_on(run_with_file(
             "ls; wc -l < data.csv; pwd".to_string(),
             String::new(),

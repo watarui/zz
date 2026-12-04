@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn json_を通しても同じに戻る() {
+    fn json_round_trip_preserves_session() {
         let original = saved(Location::File(PathBuf::from("/tmp/a.csv")), Some("a,b"));
         let json = serde_json::to_string(&to_entry(&original)).unwrap();
         let back = from_entry(serde_json::from_str(&json).unwrap()).unwrap();
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn 欠けた値や知らない名前はデフォルトにする() {
+    fn missing_or_unknown_values_fall_back_to_default() {
         let entry: TabEntry =
             serde_json::from_str(r#"{"id":"1","path":null,"text":"x","encoding":"Latin1","wrap":null,"line_numbers":null,"invisibles":null}"#)
                 .unwrap();
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn 読めない_id_のタブは捨てる() {
+    fn tabs_with_unreadable_id_are_dropped() {
         let entry: TabEntry = serde_json::from_str(
             r#"{"id":"zz","path":null,"text":null,"wrap":null,"line_numbers":null,"invisibles":null}"#,
         )

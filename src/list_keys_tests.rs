@@ -21,7 +21,7 @@ impl Render for Palette {
 }
 
 #[gpui_kit::test]
-fn ctrl_nとctrl_pで一覧を上下に選ぶ(cx: &mut TestAppContext) {
+fn ctrl_n_and_ctrl_p_move_list_selection(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::bind_keys(cx);

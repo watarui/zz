@@ -1,7 +1,5 @@
 //! 追加の操作
 
-#![expect(non_snake_case, reason = "テスト名に英字の大文字（コマンド名）を残す")]
-
 use super::Harness;
 use crate::config::ClipboardSync;
 use crate::vim::state::{Register, RegisterKind};
@@ -34,7 +32,7 @@ mod motion {
     use super::*;
 
     #[test]
-    fn geで前の単語の末尾() {
+    fn ge_moves_to_previous_word_end() {
         let mut vim = Harness::new("foo bar ba|z");
         vim.keys("ge");
         assert_eq!(vim.marked(), "foo ba|r baz");
@@ -54,7 +52,7 @@ mod motion {
     }
 
     #[test]
-    fn HMLは見えている行へ() {
+    fn hml_move_to_visible_lines() {
         let text = (1..=50)
             .map(|i| format!("  line{i}"))
             .collect::<Vec<_>>()
@@ -76,7 +74,7 @@ mod motion {
     }
 
     #[test]
-    fn gvで選び直す() {
+    fn gv_reselects() {
         let mut vim = Harness::new("foo |bar baz");
         vim.keys("viw<Esc>");
         assert_eq!(vim.mode(), ModeKind::Normal);
@@ -93,7 +91,7 @@ mod motion {
     }
 
     #[test]
-    fn タグのテキストオブジェクト() {
+    fn tag_text_objects() {
         let mut vim = Harness::new("<div><p>he|llo</p><br></div>");
         vim.keys("dit");
         assert_eq!(vim.text.as_str(), "<div><p></p><br></div>");
@@ -116,7 +114,7 @@ mod case_operator {
     use super::*;
 
     #[test]
-    fn gUとguとg波線() {
+    fn gu_upper_lower_and_g_tilde() {
         let mut vim = Harness::new("foo b|ar baz");
         vim.keys("gUiw");
         assert_eq!(vim.marked(), "foo |BAR baz");
@@ -129,7 +127,7 @@ mod case_operator {
     }
 
     #[test]
-    fn 行単位() {
+    fn linewise_case_change() {
         let mut vim = Harness::new("|abc\ndef\nghi");
         vim.keys("gUU");
         assert_eq!(vim.text.as_str(), "ABC\ndef\nghi");
@@ -142,7 +140,7 @@ mod case_operator {
     }
 
     #[test]
-    fn Visualとドット() {
+    fn visual_and_dot() {
         let mut vim = Harness::new("|ab cd");
         vim.keys("vlgU");
         assert_eq!(vim.text.as_str(), "AB cd");
@@ -160,7 +158,7 @@ mod dot_count {
     use super::*;
 
     #[test]
-    fn 回数付きのドット() {
+    fn dot_with_count() {
         let mut vim = Harness::new("|abcdef");
         vim.keys("x3.");
         assert_eq!(vim.text.as_str(), "ef");
@@ -194,14 +192,14 @@ mod ex_command {
     }
 
     #[test]
-    fn 行へ移動() {
+    fn goto_line() {
         assert_eq!(run("|a\nb\n  c", "$").marked(), "a\nb\n  |c");
         assert_eq!(run("|a\nb\nc", "2").marked(), "a\n|b\nc");
         assert_eq!(run("a\n|b\nc", ".").marked(), "a\n|b\nc");
     }
 
     #[test]
-    fn 行を消す() {
+    fn delete_lines() {
         let mut vim = run("|a\nb\nc\nd", "2,3d");
         assert_eq!(vim.text.as_str(), "a\nd");
         assert_eq!(register(&vim), Some(&linewise("b\nc\n")));
@@ -217,7 +215,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 並べ替え() {
+    fn sort_lines() {
         assert_eq!(run("|b\nc\na", "sort").text.as_str(), "a\nb\nc");
         assert_eq!(run("|b\nc\na", "sort!").text.as_str(), "c\nb\na");
         assert_eq!(
@@ -238,7 +236,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 一致する行を消す() {
+    fn global_delete_matching_lines() {
         let vim = run("|keep 1\ndrop\nkeep 2\ndrop too", "g/drop/d");
         assert_eq!(vim.text.as_str(), "keep 1\nkeep 2");
         assert_eq!(
@@ -264,7 +262,7 @@ mod ex_command {
     }
 
     #[test]
-    fn インデントと連結() {
+    fn indent_and_join() {
         assert_eq!(run("|a\nb\nc", "1,2>").text.as_str(), "    a\n    b\nc");
         assert_eq!(run("|a", ">>").text.as_str(), "        a");
         assert_eq!(run("|    a", "<").text.as_str(), "a");
@@ -273,7 +271,7 @@ mod ex_command {
     }
 
     #[test]
-    fn 表示の設定() {
+    fn display_options() {
         assert!(
             run("|a", "set nowrap")
                 .others
@@ -311,7 +309,7 @@ mod ex_command {
     }
 
     #[test]
-    fn Visualの範囲() {
+    fn visual_range() {
         let mut vim = Harness::new("|c\nb\na\nz");
         vim.keys("Vjj:");
         assert_eq!(vim.mode(), ModeKind::Command);
@@ -342,7 +340,7 @@ mod ex_command {
     }
 
     #[test]
-    fn そのほか() {
+    fn misc_commands() {
         assert!(run("|a", "w!").others.contains(&Command::Write));
         assert_eq!(
             run("|a", "foo").messages,
@@ -363,7 +361,7 @@ fn copied(vim: &Harness) -> Vec<String> {
 }
 
 #[test]
-fn ヤンクと削除はクリップボードにも書く() {
+fn yank_and_delete_write_to_clipboard() {
     let mut vim = Harness::new("|ab\ncd\n");
     vim.keys("yy");
     assert_eq!(copied(&vim), ["ab\n"]);
@@ -387,7 +385,7 @@ fn with_clipboard(marked: &str, clipboard: ClipboardSync) -> Harness {
 }
 
 #[test]
-fn yankの設定ではヤンクだけクリップボードに書く() {
+fn yank_setting_writes_only_yanks_to_clipboard() {
     let mut vim = with_clipboard("|ab\ncd\n", ClipboardSync::Yank);
     vim.keys("yyjx");
     assert_eq!(copied(&vim), ["ab\n"]);
@@ -397,7 +395,7 @@ fn yankの設定ではヤンクだけクリップボードに書く() {
 }
 
 #[test]
-fn neverの設定ではクリップボードとやり取りしない() {
+fn never_setting_does_not_touch_clipboard() {
     let mut vim = with_clipboard("|ab\n", ClipboardSync::Never);
     vim.keys("yy");
     assert_eq!(copied(&vim), Vec::<String>::new());
@@ -407,7 +405,7 @@ fn neverの設定ではクリップボードとやり取りしない() {
 }
 
 #[test]
-fn ほかでコピーしたものをpで貼る() {
+fn p_pastes_text_copied_elsewhere() {
     let mut vim = Harness::new("|ab\n");
     vim.handle(Event::ClipboardRead("xy"));
     vim.keys("p");
@@ -419,7 +417,7 @@ fn ほかでコピーしたものをpで貼る() {
 }
 
 #[test]
-fn 自分で書いた中身を読み直してもレジスタは変えない() {
+fn rereading_own_clipboard_keeps_register() {
     // yank の設定で、yy（クリップボードにも書く）のあと x で消したものは、
     // クリップボードを読み直してもレジスタに残る
     let mut vim = with_clipboard("|ab\n", ClipboardSync::Yank);

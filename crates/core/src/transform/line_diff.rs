@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn 差分() {
+    fn line_diff() {
         assert_eq!(
             lines("a\nb\nc\n", "a\nB\nc\nd\n"),
             [
@@ -436,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn 左右に並べる() {
+    fn side_by_side_rows() {
         let rows = side_by_side(
             "a\n2日(月),出勤\n3日(火)\nz\n",
             "a\n2日(日),出勤\nz\nadd\n",
@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn 上下に並べ直す() {
+    fn rearrange_as_unified() {
         let rows = side_by_side("a\nb\nc\n", "a\nB\nC\nd\n", DEFAULT_CONTEXT);
         let lines = unified(&rows);
         let kinds: Vec<&str> = lines
@@ -508,14 +508,14 @@ mod tests {
     }
 
     #[test]
-    fn 変わった文字をまとめる() {
+    fn groups_changed_characters() {
         let changes = character_changes("abcdef", "abXYef");
         assert_eq!(changes.old, [2..4]);
         assert_eq!(changes.new, [2..4]);
     }
 
     #[test]
-    fn 変わった文字はバイトオフセットで書記素ごと() {
+    fn changed_chars_are_byte_ranges_per_grapheme() {
         // 「👍🏽」は 2 つのコードポイントで 1 つの書記素（8 バイト）。肌の色だけ変えても 1 文字ごと変わったことにする
         let changes = character_changes("a👍🏽b", "a👍🏿b");
         assert_eq!(changes.old, [1..9]);
@@ -526,14 +526,14 @@ mod tests {
     }
 
     #[test]
-    fn 長すぎる行は文字を比べない() {
+    fn skips_char_diff_for_long_lines() {
         let old = "a".repeat(2000);
         let new = "b".repeat(2001);
         assert_eq!(character_changes(&old, &new), CharacterChanges::default());
     }
 
     #[test]
-    fn 変わっていない行は省く() {
+    fn omits_unchanged_lines() {
         let old = (1..=20)
             .map(|n| n.to_string())
             .collect::<Vec<_>>()
@@ -572,7 +572,7 @@ mod tests {
     proptest! {
         /// 差分から両側のテキストを組み立て直せる（差分を当てると変更後のテキストになる）
         #[test]
-        fn 差分から両側を組み立て直せる(old in text(), new in text()) {
+        fn diff_rebuilds_both_sides(old in text(), new in text()) {
             let old_text = join(&old.iter().map(String::as_str).collect::<Vec<_>>());
             let new_text = join(&new.iter().map(String::as_str).collect::<Vec<_>>());
             let diff = lines(&old_text, &new_text);
@@ -610,7 +610,7 @@ mod tests {
 
         /// 省いた行数と残した行数を足すと全行
         #[test]
-        fn 省いた行と残した行で全行(old in text(), new in text(), context in 0usize..4) {
+        fn skipped_plus_kept_lines_cover_all(old in text(), new in text(), context in 0usize..4) {
             let old_text = join(&old.iter().map(String::as_str).collect::<Vec<_>>());
             let new_text = join(&new.iter().map(String::as_str).collect::<Vec<_>>());
             let all = lines(&old_text, &new_text);
@@ -625,7 +625,7 @@ mod tests {
 
         /// 変わった文字を除くと、左右で同じ文字列（共通部分）が残る
         #[test]
-        fn 変わった文字を除くと左右が同じ(old in "[abあ😀\u{301}]{0,12}", new in "[abあ😀\u{301}]{0,12}") {
+        fn removing_changed_chars_makes_sides_equal(old in "[abあ😀\u{301}]{0,12}", new in "[abあ😀\u{301}]{0,12}") {
             let changes = character_changes(&old, &new);
             let without = |text: &str, ranges: &[Range<usize>]| -> String {
                 let mut rest = String::new();

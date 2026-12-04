@@ -468,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn 条件がなければすべての行() {
+    fn empty_query_matches_all_rows() {
         assert!(Filter::parse("").is_empty());
         assert!(Filter::parse("   ").is_empty());
         assert!(Filter::parse("\"\"").is_empty());
@@ -476,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn どこかの列に含む行() {
+    fn matches_rows_containing_term_in_any_column() {
         assert_eq!(rows("tokyo"), [1, 4], "大文字と小文字は区別しない");
         assert_eq!(rows("APPLE"), [3]);
         assert_eq!(rows("0"), [1, 2, 3, 4]);
@@ -484,19 +484,19 @@ mod tests {
     }
 
     #[test]
-    fn 見出しの行は調べない() {
+    fn skips_header_row() {
         assert_eq!(rows("city"), Vec::<usize>::new());
     }
 
     #[test]
-    fn 語を並べるとすべてに合う行() {
+    fn multiple_terms_match_all() {
         assert_eq!(rows("tokyo capital"), [1]);
         assert_eq!(rows("tokyo -capital"), [4]);
         assert_eq!(rows("-tokyo"), [2, 3]);
     }
 
     #[test]
-    fn 空白を含む語はクォートで囲む() {
+    fn quoted_term_may_contain_spaces() {
         assert_eq!(rows("\"new york\""), [3]);
         assert_eq!(rows("new york"), [3]);
         assert_eq!(rows("\"york new\""), Vec::<usize>::new());
@@ -505,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn 列を名前か番号で指す() {
+    fn refers_to_column_by_name_or_number() {
         assert_eq!(rows("city:tokyo"), [1, 4]);
         assert_eq!(rows("1:tokyo"), [1, 4]);
         assert_eq!(rows("3:tokyo"), Vec::<usize>::new());
@@ -514,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn 等しいかどうか() {
+    fn equality_comparison() {
         assert_eq!(rows("city=tokyo"), [1]);
         assert_eq!(rows("city!=tokyo"), [2, 3, 4]);
         assert_eq!(rows("city=\"new york\""), [3]);
@@ -526,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn 数の大小で比べる() {
+    fn compares_numerically() {
         assert_eq!(rows("2>100"), [1, 3]);
         assert_eq!(rows("2>=120"), [1, 3]);
         assert_eq!(rows("2<120"), [2]);
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn 列に当たらなければ語そのものを探す() {
+    fn unknown_column_searches_literal_term() {
         assert_eq!(rows("12:30"), [4]);
         assert_eq!(rows("nocolumn:tokyo"), Vec::<usize>::new());
         assert_eq!(rows(":30"), [4]);
@@ -549,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn 見出しがなければ番号だけで指す() {
+    fn without_header_refers_by_number_only() {
         let sheet = Sheet::parse(TEXT, Delimiter::Comma);
         let filter = Filter::parse("1:tokyo");
         assert_eq!(filter.rows(&sheet, TEXT, None), [1, 4]);
@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn 日本語も探せる() {
+    fn searches_japanese_text() {
         let text = "名前,住所\n山田,東京都\n佐藤,大阪府\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
         let rows = |query: &str| Filter::parse(query).rows(&sheet, text, Some(0));
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn orでどちらかに合う行() {
+    fn or_matches_either() {
         assert_eq!(rows("osaka OR kyoto"), [2]);
         assert_eq!(rows("osaka OR apple"), [2, 3]);
         assert_eq!(rows("osaka | apple"), [2, 3]);
@@ -583,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn スラッシュで囲むと正規表現() {
+    fn slashes_make_regex() {
         assert_eq!(rows("/^tok/"), [1, 4]);
         assert_eq!(rows("/^\\d{3}$/"), [1, 3]);
         assert_eq!(rows("city:/y$/"), [4]);
@@ -605,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn 正しくない正規表現はどの行にも合わず誤りを知らせる() {
+    fn invalid_regex_matches_nothing_and_reports_error() {
         let filter = Filter::parse("tokyo /(/");
         assert_eq!(
             filter.error(),
@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn セルの値から条件を作る() {
+    fn builds_query_from_cell_value() {
         let sheet = Sheet::parse(TEXT, Delimiter::Comma);
         let rows = |column: usize, value: &str| {
             Filter::parse(&Filter::query_for(column, value)).rows(&sheet, TEXT, Some(0))
@@ -638,7 +638,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn どんな文字列も条件として読める(query in "\\PC{0,40}", text in "[a-c,\"\n]{0,40}") {
+        fn any_string_parses_as_query(query in "\\PC{0,40}", text in "[a-c,\"\n]{0,40}") {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let rows = Filter::parse(&query).rows(&sheet, &text, Some(0));
             prop_assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
@@ -646,7 +646,7 @@ mod tests {
         }
 
         #[test]
-        fn 打ち消すと残りの行になる(word in "[a-c]{1,2}", text in "[a-c,\n]{0,40}") {
+        fn negation_gives_remaining_rows(word in "[a-c]{1,2}", text in "[a-c,\n]{0,40}") {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let matched = Filter::parse(&word).rows(&sheet, &text, None);
             let rest = Filter::parse(&format!("-{word}")).rows(&sheet, &text, None);

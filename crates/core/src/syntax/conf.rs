@@ -244,13 +244,13 @@ mod tests {
     }
 
     #[test]
-    fn 空() {
+    fn empty() {
         assert_eq!(tokenize(""), []);
         assert_eq!(tokenize("\n  \n"), []);
     }
 
     #[test]
-    fn sshの設定() {
+    fn ssh_config() {
         let text = "# 会社
 Host bastion *.example.com
   HostName 10.0.0.1
@@ -275,7 +275,7 @@ Match host foo";
     }
 
     #[test]
-    fn apacheの設定() {
+    fn apache_config() {
         let text = "<VirtualHost *:80>
     ServerName example.com
     Options -Indexes
@@ -289,7 +289,7 @@ Match host foo";
     }
 
     #[test]
-    fn nginxの設定() {
+    fn nginx_config() {
         let text = "server {
     listen 80;
     gzip on;
@@ -310,7 +310,7 @@ Match host foo";
     }
 
     #[test]
-    fn iniの設定() {
+    fn ini_config() {
         let text = "; コメント
 [mysqld]
 port = 3306
@@ -325,7 +325,7 @@ user=mysql";
     }
 
     #[test]
-    fn 空白のあとのシャープだけコメント() {
+    fn hash_is_comment_only_after_whitespace() {
         // 空白のあとの # はコメント
         assert_eq!(
             kind_of("#ff0000", "Color #ff0000"),
@@ -337,7 +337,7 @@ user=mysql";
     // ここから下は zz で足したテスト
 
     #[test]
-    fn 範囲はバイトオフセット() {
+    fn ranges_are_byte_offsets() {
         // 「鍵」は 3 バイト
         assert_eq!(
             tokenize("鍵 \"値\"\r\nx 1"),
@@ -353,7 +353,7 @@ user=mysql";
     proptest::proptest! {
         /// トークンは空でなく、文字境界にあり、重ならず昇順に並ぶ
         #[test]
-        fn トークンは重ならず昇順で文字境界にある(text in "[a-zA-Z0-9あ😀 \t\r\n#;=:{}<>\\[\\]\"'.]{0,60}") {
+        fn tokens_are_disjoint_sorted_on_char_boundaries(text in "[a-zA-Z0-9あ😀 \t\r\n#;=:{}<>\\[\\]\"'.]{0,60}") {
             let tokens = tokenize(&text);
             for token in &tokens {
                 proptest::prop_assert!(!token.range.is_empty());
@@ -366,7 +366,7 @@ user=mysql";
 
         /// 行ごとに独立している: 行を足しても前の行のトークンは変わらない
         #[test]
-        fn 行ごとに独立している(
+        fn lines_are_tokenized_independently(
             first in "[a-z#;=\\[\\]<> ]{0,20}",
             second in "[a-z#;=\\[\\]<> ]{0,20}",
         ) {

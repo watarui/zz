@@ -345,7 +345,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn モードの色は設定の色でオフなら付けない() {
+    fn mode_color_uses_config_and_none_when_off() {
         let config = VimConfig::default();
         assert_eq!(
             config.mode_color(ModeKind::VisualLine),

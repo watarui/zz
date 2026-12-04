@@ -424,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn 最初は上下に変更箇所だけ() {
+    fn starts_unified_with_changes_only() {
         let diff = diff("a\nb\n", "a\nc\n");
         assert_eq!(diff.layout(), Layout::Unified);
         assert_eq!(diff.scope(), Scope::Changes);
@@ -440,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn 並べ方を切り替えても行数の数え方は変わらない() {
+    fn toggling_layout_keeps_counts() {
         let mut diff = diff("a\nb\n", "a\nc\nd\n");
         let counts = diff.counts();
         diff.toggle_layout();
@@ -453,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn 全行にすると省いた行がなくなる() {
+    fn all_scope_has_no_skipped_lines() {
         let old = (1..=20).fold(String::new(), |mut text, n| {
             text.push_str(&n.to_string());
             text.push('\n');
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn 向きを逆にすると変更前と変更後が入れ替わり名前の並びは変わらない() {
+    fn reverse_swaps_old_and_new_but_keeps_title_order() {
         let mut diff = diff("a\n", "a\nb\n");
         assert_eq!(diff.direction(), Direction::LeftToRight);
         assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
@@ -497,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn 上下の一覧は行ごとに種類と行番号を持つ() {
+    fn unified_listing_has_kind_and_line_numbers() {
         let diff = diff("a\nbx\n", "a\nby\nc\n");
         let listing = unified(&diff).unwrap();
         assert_eq!(listing.text(), "a\nbx\nby\nc");
@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn 左右の一覧は同じ行数で向きを逆にすると左右が入れ替わらない() {
+    fn split_listings_match_length_and_keep_sides_on_reverse() {
         let mut diff = diff("a\nb\n", "a\nb\nc\n");
         diff.toggle_layout();
         let (left, right) = split(&diff).unwrap();
@@ -546,7 +546,7 @@ mod tests {
     proptest::proptest! {
         /// 一覧のテキストの行と行ごとの情報は 1 対 1 で、変わった文字の範囲はその行の中の文字の境界にある
         #[test]
-        fn 一覧の行と情報は対応する(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", split: bool, all: bool) {
+        fn listing_lines_match_line_info(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", split: bool, all: bool) {
             let mut diff = diff(&old, &new);
             if split { diff.toggle_layout(); }
             if all { diff.toggle_scope(); }
@@ -578,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn 同じなら行がない() {
+    fn identical_has_no_lines() {
         let diff = diff("a\n", "a\n");
         assert!(diff.is_identical());
         assert!(diff.lines().is_empty());

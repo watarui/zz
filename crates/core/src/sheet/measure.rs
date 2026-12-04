@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 全角は2と数える() {
+    fn wide_chars_count_as_two() {
         assert_eq!(display_width("abc"), 3);
         assert_eq!(display_width("日本語"), 6);
         assert_eq!(display_width("aあｱ"), 4, "半角カナは 1");
@@ -163,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn 数として読める値() {
+    fn values_readable_as_numbers() {
         assert_eq!(number("12"), Some(12.));
         assert_eq!(number(" -3.5 "), Some(-3.5));
         assert_eq!(number("1e3"), Some(1000.));
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn 日付として読める値() {
+    fn values_readable_as_dates() {
         let key = |values: [u32; 7]| Some(DateKey(values));
         assert_eq!(date("2026-12-04"), key([2026, 12, 4, 0, 0, 0, 0]));
         assert_eq!(date(" 2026/1/9 "), key([2026, 1, 9, 0, 0, 0, 0]));
@@ -213,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn 列ごとにいちばん広い値の幅を返す() {
+    fn returns_widest_value_width_per_column() {
         let text = "id,名前\n1,\"山田, 太郎\"\n100\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
         assert_eq!(column_widths(&sheet, text, 100), [3, 10]);

@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn 名前と別名の頭で絞り込む() {
+    fn filters_by_name_or_alias_prefix() {
         assert_eq!(matching("").len(), EX_COMMANDS.len());
         assert!(commands("bu").contains(&"ls"), "buffers の頭でも出る");
         assert!(commands("bu").contains(&"b"));
@@ -208,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn 範囲を付けてもコマンド名で選ぶ() {
+    fn matches_command_name_even_with_range() {
         assert!(commands("%s/a/b/").contains(&"s"));
         assert!(commands("'<,'>sort").contains(&"sort"));
         assert_eq!(commands("3,5d"), commands("d"));

@@ -142,7 +142,7 @@ fn cell(row: usize, column: usize) -> gpui_kit::ElementId {
 // MARK: キーで動かす・書く
 
 #[gpui_kit::test]
-fn 表でセルを書き換える(cx: &mut TestAppContext) {
+fn edits_cell_in_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     keys(cx, "jl");
@@ -158,7 +158,7 @@ fn 表でセルを書き換える(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 今の値から書き始める(cx: &mut TestAppContext) {
+fn starts_editing_from_current_value(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "a");
     assert_eq!(draft(&view, cx).as_deref(), Some("a"));
@@ -169,7 +169,7 @@ fn 今の値から書き始める(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn enterとtabで確定して次のセルを続けて書く(cx: &mut TestAppContext) {
+fn enter_and_tab_commit_and_continue_in_next_cell(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "1,2\n3,4\n", table);
     keys(cx, "sx<enter>");
     assert_eq!(text(&view, cx), "x,2\n3,4\n");
@@ -188,7 +188,7 @@ fn enterとtabで確定して次のセルを続けて書く(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn 区切りや改行を含む値はクォートして入れる(cx: &mut TestAppContext) {
+fn quotes_values_with_delimiters_or_newlines(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", table);
     keys(cx, "sp,q<esc>");
     assert_eq!(text(&view, cx), "\"p,q\",b\n");
@@ -197,7 +197,7 @@ fn 区切りや改行を含む値はクォートして入れる(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn jkを続けて打つと確定して抜ける(cx: &mut TestAppContext) {
+fn typing_jk_commits_and_exits(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", table);
     keys(cx, "axjk");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
@@ -205,7 +205,7 @@ fn jkを続けて打つと確定して抜ける(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 行を消して貼り_元に戻してやり直す(cx: &mut TestAppContext) {
+fn delete_paste_undo_redo_rows(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "jldd");
     assert_eq!(text(&view, cx), "a,b,c\ng,h,i\nj,k,l\n");
@@ -224,7 +224,7 @@ fn 行を消して貼り_元に戻してやり直す(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 範囲を選んで空にする(cx: &mut TestAppContext) {
+fn select_range_and_clear(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "vjl");
     assert_eq!(mode(&view, cx), ModeKind::Visual);
@@ -237,7 +237,7 @@ fn 範囲を選んで空にする(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 行を足して書き始める(cx: &mut TestAppContext) {
+fn add_row_and_start_editing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\nc,d\n", table);
     keys(cx, "lo");
     assert_eq!(text(&view, cx), "a,b\n,\nc,d\n");
@@ -248,7 +248,7 @@ fn 行を足して書き始める(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 矢印とshiftで選ぶ(cx: &mut TestAppContext) {
+fn select_with_arrows_and_shift(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "<down><right>");
     assert_eq!(cursor(&view, cx), (1, 1));
@@ -261,7 +261,7 @@ fn 矢印とshiftで選ぶ(cx: &mut TestAppContext) {
 // MARK: Vim を使わないとき
 
 #[gpui_kit::test]
-fn vimを使わないときは打った文字で書き始める(cx: &mut TestAppContext) {
+fn without_vim_typing_starts_editing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, plain_table);
     keys(cx, "<down>x");
     assert_eq!(draft(&view, cx).as_deref(), Some("x"), "中身を置き換える");
@@ -283,7 +283,7 @@ fn vimを使わないときは打った文字で書き始める(cx: &mut TestApp
 // MARK: マウス
 
 #[gpui_kit::test]
-fn セルを押すとそこへ動く(cx: &mut TestAppContext) {
+fn clicking_cell_moves_there(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     assert_eq!(cursor(&view, cx), (2, 1));
@@ -293,7 +293,7 @@ fn セルを押すとそこへ動く(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn ダブルクリックで書き始める(cx: &mut TestAppContext) {
+fn double_click_starts_editing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.double_click(cell(1, 2), cx));
     assert_eq!(cursor(&view, cx), (1, 2));
@@ -310,7 +310,7 @@ fn ダブルクリックで書き始める(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 押したまま動かすと範囲を選ぶ(cx: &mut TestAppContext) {
+fn dragging_selects_range(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.drag_to(cell(0, 1), cell(2, 2), cx));
     assert_eq!(selection(&view, cx), Some((0, 1, 2, 2)));
@@ -320,7 +320,7 @@ fn 押したまま動かすと範囲を選ぶ(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 行番号と列の見出しを押すと行と列を選ぶ(cx: &mut TestAppContext) {
+fn clicking_row_number_or_column_header_selects_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.click(row_number_id(1), cx));
     assert_eq!(mode(&view, cx), ModeKind::VisualLine);
@@ -336,7 +336,7 @@ fn 行番号と列の見出しを押すと行と列を選ぶ(cx: &mut TestAppCon
 // MARK: クリップボード・メニュー
 
 #[gpui_kit::test]
-fn コピーとカットとペースト(cx: &mut TestAppContext) {
+fn copy_cut_and_paste(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "vl");
     act(cx, Cut);
@@ -355,7 +355,7 @@ fn コピーとカットとペースト(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn メニューから行を足す(cx: &mut TestAppContext) {
+fn add_row_from_menu(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\nc,d\n", table);
     act(cx, InsertRowBelow);
     assert_eq!(text(&view, cx), "a,b\n,\nc,d\n");
@@ -365,7 +365,7 @@ fn メニューから行を足す(cx: &mut TestAppContext) {
 // MARK: 表とテキストの切り替え・検索・コマンドライン
 
 #[gpui_kit::test]
-fn 表とテキストを切り替える(cx: &mut TestAppContext) {
+fn toggle_between_table_and_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, colored);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     // テキストで 2 行目の 2 列目へ動いてから、表にする
@@ -383,7 +383,7 @@ fn 表とテキストを切り替える(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 行き来してもセルの中の位置を保つ(cx: &mut TestAppContext) {
+fn toggling_keeps_position_within_cell(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "abc,defg\nhij,klmn\n", colored);
     // 2 行目の 2 列目の 3 文字目（m）
     keys(cx, "jfm");
@@ -395,7 +395,7 @@ fn 行き来してもセルの中の位置を保つ(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 大きな表で行き来しても同じ行を見せる(cx: &mut TestAppContext) {
+fn toggling_large_table_keeps_same_row_visible(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 3), colored);
     keys(cx, "300G");
     act(cx, ToggleTable);
@@ -411,7 +411,7 @@ fn 大きな表で行き来しても同じ行を見せる(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn 表にできるのはcsvとtsvだけ(cx: &mut TestAppContext) {
+fn only_csv_and_tsv_can_be_tables(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TABLE, table);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     act(cx, ToggleTable);
@@ -419,14 +419,14 @@ fn 表にできるのはcsvとtsvだけ(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn tsvも表にする(cx: &mut TestAppContext) {
+fn tsv_is_also_shown_as_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.tsv", "a\tb,c\nd\te\n", table);
     keys(cx, "lsx\ty<esc>");
     assert_eq!(text(&view, cx), "a\t\"x\ty\"\nd\te\n");
 }
 
 #[gpui_kit::test]
-fn 検索で見つかったセルへ動く(cx: &mut TestAppContext) {
+fn search_moves_to_matching_cell(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "/h");
     assert_eq!(cursor(&view, cx), (2, 1), "打つたびに探す");
@@ -437,7 +437,7 @@ fn 検索で見つかったセルへ動く(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn コマンドラインで行へ動く(cx: &mut TestAppContext) {
+fn command_line_moves_to_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, ":");
     assert_eq!(mode(&view, cx), ModeKind::Command);
@@ -452,7 +452,7 @@ fn コマンドラインで行へ動く(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 各行でキーを押す(cx: &mut TestAppContext) {
+fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
     keys(cx, ":%norm A;<enter>");
     assert_eq!(text(&view, cx), "a;\nb;\nc;\n");
@@ -466,7 +466,7 @@ fn 各行でキーを押す(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 行を移して写す(cx: &mut TestAppContext) {
+fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
     keys(cx, ":m$<enter>");
     assert_eq!(text(&view, cx), "b\nc\na\n");
@@ -477,7 +477,7 @@ fn 行を移して写す(cx: &mut TestAppContext) {
 // MARK: 配置
 
 #[gpui_kit::test]
-fn セルが並んで見えている(cx: &mut TestAppContext) {
+fn cells_are_laid_out_in_grid(cx: &mut TestAppContext) {
     let (_view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -505,7 +505,7 @@ fn セルが並んで見えている(cx: &mut TestAppContext) {
 // MARK: テキスト表示（表にしないとき）は今までどおり
 
 #[gpui_kit::test]
-fn テキスト表示ではvimで書ける(cx: &mut TestAppContext) {
+fn text_view_is_editable_with_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", colored);
     keys(cx, "ix<esc>");
     assert_eq!(text(&view, cx), "xa,b\n");
@@ -543,7 +543,7 @@ fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
 }
 
 #[gpui_kit::test]
-fn カーソルが見える位置までスクロールする(cx: &mut TestAppContext) {
+fn scrolls_to_keep_cursor_visible(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 60), table);
     assert!(shows(cx, 0, 0));
     assert!(!shows(cx, 399, 0), "見えている行だけを描く");
@@ -568,7 +568,7 @@ fn カーソルが見える位置までスクロールする(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn 大きな表でも書き換えられる(cx: &mut TestAppContext) {
+fn large_table_is_editable(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 60), table);
     keys(cx, "G$sx<esc>");
     let text = text(&view, cx);
@@ -583,7 +583,7 @@ fn 大きな表でも書き換えられる(cx: &mut TestAppContext) {
 // MARK: 編集できないとき・設定の切り替え
 
 #[gpui_kit::test]
-fn 読み取り専用では書き換えない(cx: &mut TestAppContext) {
+fn read_only_does_not_edit(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     act(cx, super::ToggleReadOnly);
     keys(cx, "sddx");
@@ -596,7 +596,7 @@ fn 読み取り専用では書き換えない(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn vimのonとoffに付いていく(cx: &mut TestAppContext) {
+fn follows_vim_on_and_off(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0));
@@ -613,7 +613,7 @@ fn vimのonとoffに付いていく(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 設定で表をやめるとテキストに戻る(cx: &mut TestAppContext) {
+fn disabling_table_in_config_returns_to_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     cx.update(|window, cx| {
@@ -631,7 +631,7 @@ fn 設定で表をやめるとテキストに戻る(cx: &mut TestAppContext) {
 // MARK: ショートカット・右クリック
 
 #[gpui_kit::test]
-fn 表でもコピーや元に戻すのショートカットが効く(cx: &mut TestAppContext) {
+fn copy_and_undo_shortcuts_work_in_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "vl");
     cx.update(|window, cx| window.press("cmd-c", cx));
@@ -654,7 +654,7 @@ fn 表でもコピーや元に戻すのショートカットが効く(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn 書いている途中のコピーは入力欄のもの(cx: &mut TestAppContext) {
+fn copy_while_editing_copies_from_input(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "a");
     // 入力欄の中身をすべて選んでコピーする（表のセルのコピーにはならない）
@@ -668,7 +668,7 @@ fn 書いている途中のコピーは入力欄のもの(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn 右クリックするとそのセルへ動く(cx: &mut TestAppContext) {
+fn right_click_moves_to_cell(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.right_click(cell(2, 1), cx));
     assert_eq!(cursor(&view, cx), (2, 1));
@@ -681,9 +681,7 @@ fn 右クリックするとそのセルへ動く(cx: &mut TestAppContext) {
 // MARK: 表の外で起きたこと
 
 #[gpui_kit::test]
-fn 検索バーを開いている間も表は書きかけを確定して待つ(
-    cx: &mut TestAppContext,
-) {
+fn table_commits_pending_edit_while_search_bar_open(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "sx");
     // 書いている途中に検索バーを開くと、入力欄からフォーカスが外れて確定する
@@ -701,9 +699,7 @@ fn 検索バーを開いている間も表は書きかけを確定して待つ(
 }
 
 #[gpui_kit::test]
-fn 表は本文の場所いっぱいに出てステータスバーを隠さない(
-    cx: &mut TestAppContext,
-) {
+fn table_fills_body_without_hiding_status_bar(cx: &mut TestAppContext) {
     let (_view, cx) = open(cx, "big.csv", &big(400, 60), table);
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -734,7 +730,7 @@ fn 表は本文の場所いっぱいに出てステータスバーを隠さな�
 }
 
 #[gpui_kit::test]
-fn setでも表とテキストを切り替えられる(cx: &mut TestAppContext) {
+fn set_toggles_table_and_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, colored);
     keys(cx, ":set table<enter>");
     assert!(view.read_with(cx, |view, _| view.shows_table()));
@@ -746,7 +742,7 @@ fn setでも表とテキストを切り替えられる(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn 保存しておいた表表示とカーソルを戻す(cx: &mut TestAppContext) {
+fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
     use zz_core::app::document::{Document, DocumentEvent};
     use zz_core::syntax::SyntaxLanguage;
     use zz_core::vim::{Toggle, VimOption};
@@ -783,7 +779,7 @@ fn 保存しておいた表表示とカーソルを戻す(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn カーソルの列で並べ替える(cx: &mut TestAppContext) {
+fn sorts_by_cursor_column(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "name,n\nb,10\na,9\nc,100\n", table);
     keys(cx, "jl");
     act(cx, SortAscending);
@@ -799,7 +795,7 @@ fn カーソルの列で並べ替える(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 書いているセルの中を押しても書き続けられる(cx: &mut TestAppContext) {
+fn clicking_inside_edited_cell_keeps_editing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.double_click(cell(1, 1), cx));
     assert_eq!(draft(&view, cx).as_deref(), Some("e"));
@@ -817,7 +813,7 @@ fn 書いているセルの中を押しても書き続けられる(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn tabで次のセルへ動く(cx: &mut TestAppContext) {
+fn tab_moves_to_next_cell(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "<tab><tab><tab>");
     assert_eq!(cursor(&view, cx), (1, 0), "行の終わりからは次の行の先頭");
@@ -828,7 +824,7 @@ fn tabで次のセルへ動く(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 短い行のないセルにも書ける(cx: &mut TestAppContext) {
+fn can_write_missing_cells_of_short_rows(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b,c\nd\n", table);
     cx.update(|window, cx| window.double_click(cell(1, 2), cx));
     assert_eq!(draft(&view, cx).as_deref(), Some(""));
@@ -837,7 +833,7 @@ fn 短い行のないセルにも書ける(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 検索を続けると次のセルへ動く(cx: &mut TestAppContext) {
+fn repeated_search_moves_to_next_cell(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "ab,b\nc,ab\nab,d\n", table);
     keys(cx, "/ab");
     let first = cursor(&view, cx);
@@ -854,13 +850,13 @@ fn 検索を続けると次のセルへ動く(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn csvは既定で表で開く(cx: &mut TestAppContext) {
+fn csv_opens_as_table_by_default(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, |_| {});
     assert!(view.read_with(cx, |view, _| view.shows_table()));
 }
 
 #[gpui_kit::test]
-fn 言語のメニューで表と色分けしたテキストを選ぶ(cx: &mut TestAppContext) {
+fn language_menu_chooses_table_or_highlighted_text(cx: &mut TestAppContext) {
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
     use zz_core::syntax::SyntaxLanguage;
 
@@ -892,7 +888,7 @@ fn 言語のメニューで表と色分けしたテキストを選ぶ(cx: &mut T
 // MARK: 見出しの行の固定
 
 #[gpui_kit::test]
-fn 見出しの行はスクロールしても見えている(cx: &mut TestAppContext) {
+fn header_row_stays_visible_when_scrolling(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
     let body = view.read_with(cx, DocumentView::grid_body_rows);
     assert_eq!(body.first(), Some(&1), "1 行目は本体に並べない");
@@ -933,7 +929,7 @@ fn 見出しの行はスクロールしても見えている(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn 固定した見出しの行も動いて書き換えられる(cx: &mut TestAppContext) {
+fn sticky_header_row_is_navigable_and_editable(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.click(cell(0, 1), cx));
     assert_eq!(cursor(&view, cx), (0, 1));
@@ -953,7 +949,7 @@ fn 固定した見出しの行も動いて書き換えられる(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn 行が1つだけの表は見出しの行だけになる(cx: &mut TestAppContext) {
+fn single_row_table_has_only_header_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", table);
     assert_eq!(
         view.read_with(cx, DocumentView::grid_body_rows),
@@ -981,7 +977,7 @@ fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bo
 }
 
 #[gpui_kit::test]
-fn 絞り込むと条件に合う行だけを並べる(cx: &mut TestAppContext) {
+fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.press("cmd-shift-f", cx));
     cx.run_until_parked();
@@ -1028,7 +1024,7 @@ fn 絞り込むと条件に合う行だけを並べる(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn 絞り込みの入力欄に打った文字は表に届かない(cx: &mut TestAppContext) {
+fn filter_input_keys_do_not_reach_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, ShowFilter);
     keys(cx, "city=osaka");
@@ -1045,7 +1041,7 @@ fn 絞り込みの入力欄に打った文字は表に届かない(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn セルの値で絞り込む(cx: &mut TestAppContext) {
+fn filter_by_cell_value(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(4, 1), cx));
     act(cx, FilterByCell);
@@ -1064,7 +1060,7 @@ fn セルの値で絞り込む(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 絞り込んだ先の行までスクロールする(cx: &mut TestAppContext) {
+fn scrolls_to_filtered_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
     keys(cx, "G");
     assert!(shows(cx, 399, 0));
@@ -1081,7 +1077,7 @@ fn 絞り込んだ先の行までスクロールする(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn 列の見出しを右クリックするとその列を選ぶ(cx: &mut TestAppContext) {
+fn right_click_column_header_selects_column(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.right_click(column_header_id(1), cx));
     assert_eq!(selection(&view, cx), Some((0, 1, 3, 1)));
@@ -1091,7 +1087,7 @@ fn 列の見出しを右クリックするとその列を選ぶ(cx: &mut TestApp
 // MARK: 並べ替えの種類・絞り込みの OR と正規表現
 
 #[gpui_kit::test]
-fn 比べ方を選んで並べ替える(cx: &mut TestAppContext) {
+fn sort_with_chosen_comparison(cx: &mut TestAppContext) {
     use super::grid::{SortAToZ, SortLongestFirst, SortNewestFirst};
 
     let table_text = "name,day\nbb,2026-02-01\nA,2025/12/31\nccc,2026-10-01\n";
@@ -1121,7 +1117,7 @@ fn 比べ方を選んで並べ替える(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn 絞り込みにorと正規表現を使う(cx: &mut TestAppContext) {
+fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, ShowFilter);
     keys(cx, "osaka OR kyoto");
@@ -1138,9 +1134,7 @@ fn 絞り込みにorと正規表現を使う(cx: &mut TestAppContext) {
 // MARK: ステータスバー
 
 #[gpui_kit::test]
-fn ステータスバーで読み取り専用と折り返しを切り替える(
-    cx: &mut TestAppContext,
-) {
+fn status_bar_toggles_read_only_and_wrap(cx: &mut TestAppContext) {
     use zz_core::app::document::Access;
 
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
@@ -1160,7 +1154,7 @@ fn ステータスバーで読み取り専用と折り返しを切り替える(
 }
 
 #[gpui_kit::test]
-fn 表表示では折り返しのボタンを出さない(cx: &mut TestAppContext) {
+fn table_view_hides_wrap_button(cx: &mut TestAppContext) {
     let (_view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -1172,14 +1166,14 @@ fn 表表示では折り返しのボタンを出さない(cx: &mut TestAppContex
 // MARK: クリップボード
 
 #[gpui_kit::test]
-fn yyでヤンクした行はクリップボードにも入る(cx: &mut TestAppContext) {
+fn yy_yanked_line_goes_to_clipboard(cx: &mut TestAppContext) {
     let (_view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
     keys(cx, "jyy");
     assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
 }
 
 #[gpui_kit::test]
-fn ほかでコピーしたものをpで貼る(cx: &mut TestAppContext) {
+fn p_pastes_text_copied_elsewhere(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
     // ウインドウに戻ってきたときに読む
@@ -1189,7 +1183,7 @@ fn ほかでコピーしたものをpで貼る(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn insertモードでコピーしたものをpで貼る(cx: &mut TestAppContext) {
+fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     // Insert モードで選んでコピー（エディタ部品がクリップボードに書く）
     keys(cx, "i");
@@ -1202,9 +1196,7 @@ fn insertモードでコピーしたものをpで貼る(cx: &mut TestAppContext)
 // MARK: マウスで本文を押す
 
 #[gpui_kit::test]
-fn normalモードで行末より右を押している間も行の最後の文字にカーソルを描く(
-    cx: &mut TestAppContext,
-) {
+fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
     let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
     let past_end = gpui_kit::point(

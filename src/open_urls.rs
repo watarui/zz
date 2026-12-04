@@ -40,7 +40,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn urlをパスにする() {
+    fn converts_url_to_path() {
         assert_eq!(
             file_path("file:///tmp/a%20b.txt"),
             Some(PathBuf::from("/tmp/a b.txt"))
@@ -56,7 +56,7 @@ mod tests {
     }
 
     #[test]
-    fn ファイルでないものや壊れたものは読まない() {
+    fn ignores_non_file_or_malformed_urls() {
         assert_eq!(file_path("https://example.com/a"), None);
         assert_eq!(file_path("file:///tmp/%2"), None);
         assert_eq!(file_path("file:///tmp/%zz"), None);

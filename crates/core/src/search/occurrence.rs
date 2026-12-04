@@ -64,7 +64,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn カーソルのある語を選ぶ() {
+    fn selects_word_at_cursor() {
         let text = "foo bar_1 日本語。";
         assert_eq!(word_at(text, 1), Some(0..3));
         // 語のすぐ後ろでも選ぶ
@@ -76,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn 次の出現を足していき最後は先頭に戻る() {
+    fn adds_next_occurrence_and_wraps_to_start() {
         let text = "ab ab ab";
         let mut taken: Vec<_> = std::iter::once(3..5).collect();
         let next = next_occurrence(text, "ab", 5, &taken).unwrap();
@@ -89,14 +89,14 @@ mod tests {
     }
 
     #[test]
-    fn 空の文字列は探さない() {
+    fn empty_needle_is_not_searched() {
         assert_eq!(next_occurrence("abc", "", 0, &[]), None);
     }
 
     proptest! {
         /// 見つかった範囲は `needle` と同じ文字列で、選んである範囲と重ならない
         #[test]
-        fn 見つかった範囲は同じ文字列で重ならない(
+        fn found_ranges_match_needle_and_do_not_overlap(
             text in "[ab ]{0,40}",
             needle in "[ab]{1,3}",
             after in 0usize..50,
@@ -114,7 +114,7 @@ mod tests {
 
         /// 語の範囲は文字の境界にあり、元の位置を含む
         #[test]
-        fn 語の範囲は位置を含む(text in "[a-c あ_ .]{0,20}", offset in 0usize..70) {
+        fn word_range_contains_offset(text in "[a-c あ_ .]{0,20}", offset in 0usize..70) {
             if let Some(range) = word_at(&text, offset) {
                 prop_assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
                 prop_assert!(range.start <= offset.min(text.len()) && offset.min(text.len()) <= range.end);

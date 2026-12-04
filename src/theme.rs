@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn タブバーが本文に近すぎるときだけ明るさをずらす() {
+    fn shifts_tab_bar_lightness_only_when_too_close_to_body() {
         // 十分に離れていればテーマのまま
         assert_eq!(tab_bar_color(hsl(0.2), hsl(0.3), ThemeMode::Dark), hsl(0.3));
         // 明るいほうに少しだけ離れていれば、同じ向きに離す
@@ -306,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn 同梱のテーマは読めて暗いのと明るいのがある() {
+    fn bundled_themes_load_with_dark_and_light() {
         let themes: Vec<_> = BUNDLED
             .iter()
             .flat_map(|text| {

@@ -222,7 +222,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 言語の判定_csvなど() {
+    fn detects_csv_and_others() {
         assert_eq!(
             SyntaxLanguage::detect_file_name("data.CSV"),
             SyntaxLanguage::Csv
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn パスから判定() {
+    fn detects_from_path() {
         let cases = [
             ("/Users/me/.ssh/config", SyntaxLanguage::Conf),
             ("/Users/me/.ssh/config.d/work", SyntaxLanguage::Conf),
@@ -269,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn envのファイル名から判定() {
+    fn detects_env_from_file_name() {
         let cases = [
             (".env", SyntaxLanguage::Env),
             (".env.local", SyntaxLanguage::Env),
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn 言語の判定_tree_sitterの言語() {
+    fn detects_tree_sitter_languages() {
         let cases = [
             ("build.sh", SyntaxLanguage::Shell),
             (".zshrc", SyntaxLanguage::Shell),
@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn 中身から判定() {
+    fn detects_from_content() {
         let cases = [
             ("<?xml version=\"1.0\"?>\n<a/>", Some(SyntaxLanguage::Xml)),
             ("\u{FEFF}<?xml version=\"1.0\"?>", Some(SyntaxLanguage::Xml)),
@@ -337,7 +337,7 @@ mod tests {
     // ここから下は zz で足したテスト
 
     #[test]
-    fn エディタ部品に渡す言語名() {
+    fn editor_language_names() {
         assert_eq!(SyntaxLanguage::Shell.editor_language(), "bash");
         assert_eq!(SyntaxLanguage::PlainText.editor_language(), "text");
         assert_eq!(SyntaxLanguage::Csv.editor_language(), "csv");
@@ -353,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn 表示名() {
+    fn display_names() {
         assert_eq!(SyntaxLanguage::PlainText.display_name(), "なし");
         assert_eq!(SyntaxLanguage::Conf.display_name(), "Config");
     }
@@ -361,7 +361,7 @@ mod tests {
     proptest::proptest! {
         /// 拡張子の大文字小文字は問わない
         #[test]
-        fn 拡張子の大文字小文字を問わない(extension in "[a-zA-Z0-9]{0,12}") {
+        fn extension_is_case_insensitive(extension in "[a-zA-Z0-9]{0,12}") {
             proptest::prop_assert_eq!(
                 SyntaxLanguage::detect_extension(&extension),
                 SyntaxLanguage::detect_extension(&extension.to_uppercase())
@@ -370,7 +370,7 @@ mod tests {
 
         /// 置き場所が特別でなければ、パスの判定はファイル名の判定と同じ
         #[test]
-        fn パスの判定はファイル名の判定と同じ(
+        fn path_detection_matches_file_name_detection(
             directory in "(/[a-z]{1,8}){0,3}",
             name in "[.a-zA-Z0-9_-]{1,16}",
         ) {

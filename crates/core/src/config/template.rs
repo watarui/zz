@@ -69,7 +69,7 @@ mod tests {
     use crate::config::{AppConfig, parse};
 
     #[test]
-    fn ひな形はデフォルト値になる() {
+    fn template_yields_default_values() {
         let outcome = parse(TEMPLATE).unwrap();
         assert_eq!(outcome.warnings, []);
         assert_eq!(outcome.config, AppConfig::default());

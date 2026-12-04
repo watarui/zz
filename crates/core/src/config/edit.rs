@@ -115,7 +115,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn 節の中のキーの値だけを置き換えコメントは残す() {
+    fn replaces_only_key_value_in_section_keeping_comments() {
         let text = "[theme]\nappearance = \"system\"\npreset = \"One\"                   # テーマ\n\n[editor]\npreset = \"x\"\n";
         assert_eq!(
             set_string(text, "theme", "preset", "Ayu Mirage"),
@@ -124,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn コメントにしたキーは置き換えずに足す() {
+    fn commented_out_key_is_added_not_replaced() {
         let text = "[theme]\n# preset = \"One\"\n";
         assert_eq!(
             set_string(text, "theme", "preset", "Ayu Dark"),
@@ -133,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn 節がなければ末尾に足す() {
+    fn appends_section_at_end_when_missing() {
         assert_eq!(
             set_string("[editor]\nfont_size = 14.0", "theme", "preset", "One Light"),
             "[editor]\nfont_size = 14.0\n\n[theme]\npreset = \"One Light\"\n"
@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn 文字列の中のシャープはコメントとみなさない() {
+    fn hash_inside_string_is_not_comment() {
         let text = "[theme]\npreset = \"a#b\" # c\n";
         assert_eq!(
             set_string(text, "theme", "preset", "d"),
@@ -156,7 +156,7 @@ mod tests {
     proptest! {
         /// 書き換えたテキストを読むと、そのキーが指定した値になっている
         #[test]
-        fn 書き換えた値が読める(value in "[ -~あ-ん]{0,20}", existing in prop::bool::ANY) {
+        fn edited_value_can_be_parsed(value in "[ -~あ-ん]{0,20}", existing in prop::bool::ANY) {
             let text = if existing {
                 "[window]\ncommand_bar = false\n\n[theme]\npreset = \"One\"  # c\n"
             } else {

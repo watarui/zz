@@ -1739,7 +1739,7 @@ mod tests {
     }
 
     #[test]
-    fn 文字でないキーはシフトを伝える() {
+    fn non_character_keys_pass_shift() {
         assert_eq!(input("tab"), Some((Key::Tab, Modifier::None)));
         assert_eq!(input("shift-tab"), Some((Key::Tab, Modifier::Shift)));
         assert_eq!(input("ctrl-tab"), None);
@@ -1751,13 +1751,13 @@ mod tests {
     }
 
     #[test]
-    fn ctrlと文字は修飾なしの文字で伝える() {
+    fn ctrl_with_char_passes_unmodified_char() {
         assert_eq!(input("ctrl-d"), Some((Key::Char('d'), Modifier::Control)));
         assert_eq!(input("ctrl-["), Some((Key::Char('['), Modifier::Control)));
     }
 
     #[test]
-    fn アプリのショートカットは渡さない() {
+    fn app_shortcuts_are_not_passed() {
         assert_eq!(input("cmd-c"), None);
         assert_eq!(input("alt-x"), None);
         assert_eq!(input("ctrl-insert"), None);
@@ -1766,7 +1766,7 @@ mod tests {
     }
 
     #[test]
-    fn セルは1行に収めて描く() {
+    fn cells_render_on_single_line() {
         assert_eq!(shown("a\nb\tc").as_ref(), "a↵b→c");
         assert_eq!(shown(&"x".repeat(1000)).len(), SHOWN_CHARS);
     }

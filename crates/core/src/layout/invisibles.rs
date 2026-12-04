@@ -114,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn 種類ごとの記号() {
+    fn symbol_per_kind() {
         assert_eq!(symbol_of('\n'), Some('↩'));
         assert_eq!(symbol_of('\t'), Some('→'));
         assert_eq!(symbol_of(' '), Some('·'));
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn 無効にした種類は描かない() {
+    fn disabled_kinds_are_not_drawn() {
         let config = InvisiblesConfig {
             newline: false,
             tab: false,
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn 制御文字の判定() {
+    fn detects_control_characters() {
         assert!(is_control('\u{0}'));
         assert!(is_control('\r'));
         assert!(!is_control('\t'));
@@ -155,7 +155,7 @@ mod tests {
     // ここから下は zz で足したテスト
 
     #[test]
-    fn テキストの中の位置() {
+    fn symbol_offsets_in_text() {
         let config = InvisiblesConfig::default();
         assert_eq!(
             symbols("あ b\t\n", &config).collect::<Vec<_>>(),
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn テキストの中の範囲() {
+    fn symbol_ranges_in_text() {
         let config = InvisiblesConfig {
             space: false,
             ..InvisiblesConfig::default()
@@ -182,7 +182,7 @@ mod tests {
     proptest::proptest! {
         /// 範囲は文字境界にあり、重ならず昇順で、記号の位置と一致する
         #[test]
-        fn 範囲は記号の位置と一致する(text in "[a ã\t\n\u{3000}\u{1}\u{7f}]{0,20}") {
+        fn ranges_match_symbol_offsets(text in "[a ã\t\n\u{3000}\u{1}\u{7f}]{0,20}") {
             let config = InvisiblesConfig::default();
             let ranges: Vec<_> = ranges(&text, &config).collect();
             let offsets: Vec<_> = symbols(&text, &config).map(|(offset, _)| offset).collect();
@@ -201,7 +201,7 @@ mod tests {
 
         /// 制御文字はすべて Control Pictures（U+2400〜U+2421）の記号になる
         #[test]
-        fn 制御文字の記号はcontrol_pictures(ch in proptest::char::range('\u{0}', '\u{7F}')) {
+        fn control_symbols_are_control_pictures(ch in proptest::char::range('\u{0}', '\u{7F}')) {
             if let Some(Invisible::Control(control)) = Invisible::classify(ch) {
                 proptest::prop_assert!(is_control(control));
                 let pictures = '\u{2400}'..='\u{2421}';
@@ -211,7 +211,7 @@ mod tests {
 
         /// 分けた種類と記号の有無は一致する（すべて有効なら、不可視文字のときだけ記号がある）
         #[test]
-        fn 不可視文字のときだけ記号がある(ch in proptest::char::any()) {
+        fn symbol_only_for_invisibles(ch in proptest::char::any()) {
             proptest::prop_assert_eq!(
                 symbol(ch, &InvisiblesConfig::default()).is_some(),
                 Invisible::classify(ch).is_some()

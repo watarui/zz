@@ -610,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn 飛び飛びの行だけを書き換える() {
+    fn rewrites_only_scattered_rows() {
         let text = "a,1\nb,2\nc,3\nd,4\n";
         let sheet = Sheet::parse(text, CSV);
         let run = |replacement: Option<Replacement>| apply(text, replacement.as_ref());
@@ -640,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn セルに値を書く() {
+    fn writes_value_to_cell() {
         let text = "a,b\nc,d";
         let sheet = Sheet::parse(text, CSV);
         assert_eq!(
@@ -657,14 +657,14 @@ mod tests {
     }
 
     #[test]
-    fn 区切りや改行を含む値はクォートして書く() {
+    fn quotes_values_containing_delimiters_or_newlines() {
         assert_eq!(set("a,b", 0, 1, "p,q"), "a,\"p,q\"");
         assert_eq!(set("a,b", 0, 0, "l1\nl2"), "\"l1\nl2\",b");
         assert_eq!(set("a,b", 0, 0, "say \"hi\""), "\"say \"\"hi\"\"\",b");
     }
 
     #[test]
-    fn 値が同じなら変えない() {
+    fn same_value_makes_no_change() {
         let text = "\"abc\",b";
         let sheet = Sheet::parse(text, CSV);
         // いらないクォートが付いていても、値が同じならそのまま
@@ -673,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn 変わったところだけを置き換える() {
+    fn replaces_only_changed_part() {
         let text = "a,hello,c";
         let sheet = Sheet::parse(text, CSV);
         assert_eq!(
@@ -696,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn 行にない列に書くと間を空のセルで埋める() {
+    fn writing_past_row_end_pads_with_empty_cells() {
         assert_eq!(set("a\nb,c,d", 0, 2, "x"), "a,,x\nb,c,d");
         assert_eq!(set("a\nb,c,d", 0, 1, "x"), "a,x\nb,c,d");
         // 空を書いても行は伸びない
@@ -704,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn 値を並べて書く() {
+    fn writes_value_block() {
         let text = "a,b\nc,d";
         let sheet = Sheet::parse(text, CSV);
         let pasted = write(
@@ -717,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn 表からはみ出す分は行を足す() {
+    fn adds_rows_for_overflow() {
         let paste = |text: &str, at: CellPos, values: &[&[&str]]| {
             let sheet = Sheet::parse(text, CSV);
             apply(text, write(&sheet, text, at, &block(values)).as_ref())
@@ -736,12 +736,12 @@ mod tests {
     }
 
     #[test]
-    fn 触らないセルはクォートの付け方もそのまま() {
+    fn untouched_cells_keep_their_quoting() {
         assert_eq!(set("\"x\",y,\"p,q\"", 0, 1, "z"), "\"x\",z,\"p,q\"");
     }
 
     #[test]
-    fn 同じ値で埋める() {
+    fn fills_with_same_value() {
         let text = "a,b,c\nd,e,f\n";
         let sheet = Sheet::parse(text, CSV);
         let filled = fill(&sheet, text, rect(0, 1, 1, 2), "x");
@@ -749,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn 矩形を空にする() {
+    fn clears_rectangle() {
         let text = "a,b,c\nd,e,f\ng,h,i\n";
         let sheet = Sheet::parse(text, CSV);
         let cleared = clear(&sheet, text, rect(0, 1, 1, 2));
@@ -761,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn 最後の行を空にしても行は残る() {
+    fn clearing_last_row_keeps_row() {
         // 改行で終わらないテキストでは、空の行を改行で閉じる
         assert_eq!(set("a\nb", 1, 0, ""), "a\n\n");
         assert_eq!(read("a\n\n", CSV), [vec!["a"], vec![""]]);
@@ -771,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn 行を消す() {
+    fn deletes_rows() {
         let delete = |text: &str, rows: Range<usize>| {
             let sheet = Sheet::parse(text, CSV);
             apply(text, delete_rows(&sheet, text, rows).as_ref())
@@ -789,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn 行を入れる() {
+    fn inserts_rows() {
         let insert = |text: &str, at: usize, new: &[&str]| {
             let sheet = Sheet::parse(text, CSV);
             apply(text, insert_rows(&sheet, text, at, &lines(new)).as_ref())
@@ -809,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn 空の行と行の生の文字列() {
+    fn blank_row_and_raw_row_lines() {
         let text = "\"a,1\",b,c\nd";
         let sheet = Sheet::parse(text, CSV);
         assert_eq!(blank_row(&sheet), ",,");
@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn 列を入れる() {
+    fn inserts_column() {
         let insert = |text: &str, at: usize| {
             let sheet = Sheet::parse(text, CSV);
             apply(text, insert_column(&sheet, text, at).as_ref())
@@ -836,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn 列を消す() {
+    fn deletes_columns() {
         let delete = |text: &str, columns: Range<usize>| {
             let sheet = Sheet::parse(text, CSV);
             apply(text, delete_columns(&sheet, text, &columns).as_ref())
@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn 行を並べ替える() {
+    fn sorts_rows() {
         let sort = |text: &str, rows: Range<usize>, column: usize, order: Order| {
             let sheet = Sheet::parse(text, CSV);
             apply(
@@ -884,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn 比べ方を選んで並べ替える() {
+    fn sorts_with_chosen_comparison() {
         let sort = |text: &str, by: SortBy, order: Order| {
             let sheet = Sheet::parse(text, CSV);
             let rows = 0..sheet.row_count();
@@ -930,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn 二つ目の列で並べてから一つ目の列で並べると両方の順になる() {
+    fn sorting_by_second_then_first_column_orders_by_both() {
         let text = "tokyo,3\nosaka,1\ntokyo,1\nosaka,2\n";
         let sheet = Sheet::parse(text, CSV);
         let by_number = apply(
@@ -960,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    fn 並べ替えは空の値を最後に置き_同じ値の順を保つ() {
+    fn sort_puts_empty_last_and_is_stable() {
         let sort = |text: &str, order: Order| {
             let sheet = Sheet::parse(text, CSV);
             let rows = 0..sheet.row_count();
@@ -986,7 +986,7 @@ mod tests {
     }
 
     #[test]
-    fn 矩形の値を読む() {
+    fn reads_rectangle_values() {
         let text = "a,\"p,q\"\nc";
         let sheet = Sheet::parse(text, CSV);
         assert_eq!(
@@ -996,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn クリップボードはタブ区切り() {
+    fn clipboard_is_tab_separated() {
         assert_eq!(
             to_clipboard(&block(&[&["a", "p,q"], &["l1\nl2", "t\tt"]])),
             "a\tp,q\n\"l1\nl2\"\t\"t\tt\""
@@ -1061,13 +1061,13 @@ mod tests {
 
     proptest! {
         #[test]
-        fn 表を作って読むと同じ値((rows, delimiter, text) in table()) {
+        fn built_table_reads_back_same_values((rows, delimiter, text) in table()) {
             prop_assert_eq!(read(&text, delimiter), rows);
         }
 
         /// 書いたセルは書いた値になり、ほかのセルは変わらない。行ははみ出した分だけ増える
         #[test]
-        fn 書いたセルだけが変わる(
+        fn only_written_cell_changes(
             (rows, delimiter, text) in table(),
             row in 0usize..5,
             column in 0usize..5,
@@ -1093,7 +1093,7 @@ mod tests {
 
         /// 空にした矩形は空になり、ほかのセルも行と列の数も変わらない
         #[test]
-        fn 空にしても形は変わらない(
+        fn clearing_keeps_shape(
             (rows, delimiter, text) in table(),
             a in (0usize..5, 0usize..5),
             b in (0usize..5, 0usize..5),
@@ -1113,7 +1113,7 @@ mod tests {
         }
 
         #[test]
-        fn 行を消すと残りの行は変わらない(
+        fn deleting_rows_keeps_remaining_rows(
             (rows, delimiter, text) in table(),
             start in 0usize..6,
             len in 0usize..4,
@@ -1130,7 +1130,7 @@ mod tests {
         }
 
         #[test]
-        fn 行を入れるとその位置に入る(
+        fn inserted_rows_appear_at_position(
             (rows, delimiter, text) in table(),
             new in prop::collection::vec(prop::collection::vec(cell(), 1..4), 0..3),
             at in 0usize..6,
@@ -1151,7 +1151,7 @@ mod tests {
         }
 
         #[test]
-        fn 行の生の文字列を入れ直すと同じ行が増える((rows, delimiter, text) in table(), row in 0usize..5) {
+        fn reinserting_raw_row_lines_duplicates_row((rows, delimiter, text) in table(), row in 0usize..5) {
             let sheet = Sheet::parse(&text, delimiter);
             let row = row.min(rows.len() - 1);
             let copied = row_lines(&sheet, &text, row..row + 1);
@@ -1162,7 +1162,7 @@ mod tests {
         }
 
         #[test]
-        fn 列を入れるとその位置に空のセルが入る((rows, delimiter, text) in table(), at in 0usize..5) {
+        fn inserting_column_adds_empty_cells_at_position((rows, delimiter, text) in table(), at in 0usize..5) {
             let sheet = Sheet::parse(&text, delimiter);
             let result = check(&text, insert_column(&sheet, &text, at).as_ref())?;
             let mut expected = rows.clone();
@@ -1175,7 +1175,7 @@ mod tests {
         }
 
         #[test]
-        fn 列を消すと残りの列は変わらない(
+        fn deleting_columns_keeps_remaining_columns(
             (rows, delimiter, text) in table(),
             start in 0usize..5,
             len in 0usize..3,
@@ -1200,7 +1200,7 @@ mod tests {
 
         /// 並べ替えても行は増えも減りもせず、その列の値は順に並び、もう一度並べ替えても変わらない
         #[test]
-        fn 並べ替えは行の入れ替えだけ(
+        fn sort_only_permutes_rows(
             (rows, delimiter, text) in table(),
             column in 0usize..3,
             descending in any::<bool>(),
@@ -1228,13 +1228,13 @@ mod tests {
 
         /// コピーして貼ると同じ値
         #[test]
-        fn クリップボードを往復すると同じ値(values in prop::collection::vec(prop::collection::vec(cell(), 1..4), 1..4)) {
+        fn clipboard_round_trip_keeps_values(values in prop::collection::vec(prop::collection::vec(cell(), 1..4), 1..4)) {
             prop_assert_eq!(from_clipboard(&to_clipboard(&values)), values);
         }
 
         /// クォートが閉じていないなど、どんなテキストでも止まらず、置き換えは文字の境目に収まる
         #[test]
-        fn どんなテキストでも置き換えは文字の境目(
+        fn replacement_is_on_char_boundaries_for_any_text(
             text in "[a,\"\nあ😀]{0,16}",
             row in 0usize..4,
             column in 0usize..4,

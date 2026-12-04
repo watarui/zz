@@ -346,29 +346,29 @@ mod tests {
     }
 
     #[test]
-    fn 文字どおりの検索は大文字小文字を区別しない() {
+    fn literal_search_is_case_insensitive() {
         assert_eq!(literal("ab").find_all("ab AB aB"), [0..2, 3..5, 6..8]);
     }
 
     #[test]
-    fn 大文字小文字を区別する() {
+    fn case_sensitive_search() {
         let query =
             SearchQuery::new("ab", PatternSyntax::Literal, CaseSensitivity::Sensitive).unwrap();
         assert_eq!(query.find_all("ab AB aB"), [0..2]);
     }
 
     #[test]
-    fn 正規表現でない場合は記号をそのまま探す() {
+    fn literal_search_matches_symbols_verbatim() {
         assert_eq!(literal("a.b(").find_all("axb( a.b("), [5..9]);
     }
 
     #[test]
-    fn 正規表現() {
+    fn regex_search() {
         assert_eq!(regex(r"^\d+").find_all("12 a\n345 b"), [0..2, 5..8]);
     }
 
     #[test]
-    fn 不正な正規表現は失敗() {
+    fn invalid_regex_fails() {
         let result = SearchQuery::new("(", PatternSyntax::Regex, CaseSensitivity::Insensitive);
         assert!(matches!(
             result,
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn 空のパターンは何にも一致しない() {
+    fn empty_pattern_matches_nothing() {
         assert_eq!(literal("").find_all("abc"), [] as [Range<usize>; 0]);
         assert_eq!(literal("").find_next("abc", 0, Direction::Forward), None);
         // 空のパターンは正規表現でも不正にならない
@@ -385,14 +385,14 @@ mod tests {
     }
 
     #[test]
-    fn 範囲はバイトオフセット() {
+    fn ranges_are_byte_offsets() {
         // 絵文字は UTF-8 で 4 バイト
         assert_eq!(literal("x").find_all("😀x"), [4..5]);
         assert_eq!(literal("い").find_all("あい"), [3..6]);
     }
 
     #[test]
-    fn 次と前を探して端で折り返す() {
+    fn find_next_and_previous_wraps_around() {
         let text = "x--x--x";
         let query = literal("x");
         assert_eq!(query.find_next(text, 1, Direction::Forward), Some(3..4));
@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn 一致している箇所だけ置換する() {
+    fn replace_at_only_replaces_a_match() {
         let query = literal("foo");
         let replaced = replace_at(&query, "$bar", 4..7, "foo foo").unwrap();
         assert_eq!(replaced.text, "foo $bar");
@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn 正規表現の後方参照で置換() {
+    fn replace_with_regex_backreferences() {
         let query = regex(r"(\w+)@(\w+)");
         let replaced = replace_at(&query, "$2 at $1", 0..3, "a@b c@d");
         assert_eq!(replaced.map(|r| r.text).as_deref(), Some("b at a c@d"));
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn すべて置換() {
+    fn replace_all_matches() {
         assert_eq!(
             replace_all(&literal("a"), "\\1$0", "banana"),
             ReplaceAllResult {
@@ -438,7 +438,7 @@ mod tests {
     // ここから下は zz で足したテスト
 
     #[test]
-    fn 正規表現の置換ではバックスラッシュとアンパサンドは参照にならない() {
+    fn backslash_and_ampersand_are_not_references() {
         // `\1` は `1`、`&` はそのまま
         assert_eq!(
             replace_all(&regex("(a)"), r"[\1&\$1$1]", "xa").text,
@@ -447,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn 範囲が文字の途中やテキストの外なら置換しない() {
+    fn no_replace_if_range_splits_char_or_out_of_text() {
         let query = literal("あ");
         assert_eq!(replace_at(&query, "x", 1..3, "あ"), None);
         assert_eq!(replace_at(&query, "x", 3..6, "あ"), None);
@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn 空の一致の置換は空でない一致の直後も置き換える() {
+    fn empty_match_replaced_right_after_nonempty_match() {
         let query = regex("a*");
         assert_eq!(
             replace_all(&query, "X", "baaac"),
@@ -473,14 +473,14 @@ mod tests {
     }
 
     #[test]
-    fn 置換でも大文字小文字の区別と複数行の指定が効く() {
+    fn replace_respects_case_and_multiline_flags() {
         let result = replace_all(&regex("^x"), "-", "x1\nX2\nax");
         assert_eq!(result.text, "-1\n-2\nax");
         assert_eq!(result.count, 2);
     }
 
     #[test]
-    fn クエリはパターンと設定で比べる() {
+    fn queries_compare_by_pattern_and_options() {
         assert_eq!(literal("a"), literal("a"));
         assert_ne!(literal("a"), regex("a"));
         assert_eq!(regex("a").pattern(), "a");
@@ -517,7 +517,7 @@ mod tests {
         proptest! {
             /// 一致は空でなく、文字境界にあり、重ならず昇順に並ぶ
             #[test]
-            fn 一致は重ならず昇順で文字境界にある(query in any_query(), text in TEXT) {
+            fn matches_are_disjoint_sorted_on_char_boundaries(query in any_query(), text in TEXT) {
                 let matches = query.find_all(&text);
                 for range in &matches {
                     prop_assert!(!range.is_empty());
@@ -530,7 +530,7 @@ mod tests {
 
             /// 大文字小文字を区別する文字どおりの検索では、一致した部分はパターンそのもの
             #[test]
-            fn 文字どおりの一致はパターンそのもの(pattern in PATTERN, text in TEXT) {
+            fn literal_match_equals_pattern(pattern in PATTERN, text in TEXT) {
                 for range in sensitive(&pattern).find_all(&text) {
                     prop_assert_eq!(&text[range], pattern.as_str());
                 }
@@ -538,7 +538,7 @@ mod tests {
 
             /// 見つけた一致はどれも `replace_at` で置き換えられる
             #[test]
-            fn 見つけた一致は置き換えられる(query in any_query(), text in TEXT) {
+            fn found_matches_are_replaceable(query in any_query(), text in TEXT) {
                 let replacement = query.replacement(MARKER);
                 for range in query.find_all(&text) {
                     let replaced = query.replace_at(&text, range.clone(), &replacement);
@@ -548,7 +548,7 @@ mod tests {
 
             /// 一致を印に置き換えてから印をパターンに戻すと、元のテキストに戻る
             #[test]
-            fn 置換して戻すと元に戻る(pattern in PATTERN, text in TEXT) {
+            fn replace_round_trip_restores_text(pattern in PATTERN, text in TEXT) {
                 let query = sensitive(&pattern);
                 let forward = query.replace_all(&text, &query.replacement(MARKER));
                 prop_assert_eq!(forward.count, query.find_all(&text).len());
@@ -560,7 +560,7 @@ mod tests {
 
             /// 一致した全体（`$0`）で置き換えても、テキストは変わらない
             #[test]
-            fn 全体の参照で置き換えても変わらない(pattern in "[ab.*+?|()]{1,6}", text in TEXT) {
+            fn replacing_with_whole_match_is_identity(pattern in "[ab.*+?|()]{1,6}", text in TEXT) {
                 let Ok(query) =
                     SearchQuery::new(&pattern, PatternSyntax::Regex, CaseSensitivity::Insensitive)
                 else {
@@ -572,7 +572,7 @@ mod tests {
 
             /// 次の一致は、一致があれば必ず見つかり、一致のどれか
             #[test]
-            fn 次の一致は一致のどれか(
+            fn next_match_is_one_of_all_matches(
                 query in any_query(),
                 text in TEXT,
                 from in 0usize..50,

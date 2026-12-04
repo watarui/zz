@@ -91,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn 単純なcsv() {
+    fn simple_csv() {
         assert_eq!(
             cells("a,b,c\nd,e,f", COMMA),
             [("a", 0), ("b", 1), ("c", 2), ("d", 0), ("e", 1), ("f", 2)]
@@ -99,18 +99,18 @@ mod tests {
     }
 
     #[test]
-    fn 空のセルはトークンを出さない() {
+    fn empty_cells_produce_no_tokens() {
         assert_eq!(cells(",b,,d\n", COMMA), [("b", 1), ("d", 3)]);
         assert_eq!(tokenize("", COMMA), []);
     }
 
     #[test]
-    fn クォート内のカンマ() {
+    fn comma_inside_quotes() {
         assert_eq!(cells("\"a,b\",c", COMMA), [("\"a,b\"", 0), ("c", 1)]);
     }
 
     #[test]
-    fn エスケープされたクォート() {
+    fn escaped_quotes() {
         assert_eq!(
             cells("\"say \"\"hi\"\", ok\",x", COMMA),
             [("\"say \"\"hi\"\", ok\"", 0), ("x", 1)]
@@ -120,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn セル内の改行は同じ列のまま() {
+    fn newline_inside_cell_stays_in_column() {
         assert_eq!(
             cells("a,\"line1\nline2\",c\nd", COMMA),
             [("a", 0), ("\"line1\nline2\"", 1), ("c", 2), ("d", 0)]
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn 閉じていないクォートは末尾まで同じセル() {
+    fn unclosed_quote_extends_cell_to_end() {
         assert_eq!(
             cells("a,\"open\nb,c", COMMA),
             [("a", 0), ("\"open\nb,c", 1)]
@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn セルの途中のクォートは普通の文字() {
+    fn quote_mid_cell_is_plain_char() {
         assert_eq!(
             cells("ab\"c,d\ne", COMMA),
             [("ab\"c", 0), ("d", 1), ("e", 0)]
@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn 絵文字を含むバイト範囲() {
+    fn byte_ranges_with_emoji() {
         assert_eq!(
             tokenize("😀,あ", COMMA),
             [
@@ -175,7 +175,7 @@ mod tests {
         proptest! {
             /// セルは昇順で重ならず、空でなく、範囲が文字境界にある
             #[test]
-            fn セルは昇順で重ならず文字境界にある(text in "[a,\t\"\nあ😀]*", tab: bool) {
+            fn cells_are_sorted_disjoint_on_char_boundaries(text in "[a,\t\"\nあ😀]*", tab: bool) {
                 let delimiter = if tab { TAB } else { COMMA };
                 let cells = tokenize(&text, delimiter);
                 for cell in &cells {
@@ -190,7 +190,7 @@ mod tests {
 
             /// クォートのないテキストでは、セルの中に区切り文字も改行も入らない
             #[test]
-            fn クォートがなければセルに区切りを含まない(text in "[a,\nあ]*") {
+            fn unquoted_cells_contain_no_delimiters(text in "[a,\nあ]*") {
                 for cell in tokenize(&text, COMMA) {
                     prop_assert!(!text[cell.range].contains([',', '\n']));
                 }
@@ -199,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn 範囲と重なるセル() {
+    fn cells_overlapping_range() {
         let text = "aa,bb\ncc,dd";
         let all = tokenize(text, COMMA);
         let pick = |range: Range<usize>| -> Vec<&str> {

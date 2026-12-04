@@ -1,7 +1,5 @@
 //! そのほかのコマンド
 
-#![expect(non_snake_case, reason = "テスト名に英字の大文字（コマンド名）を残す")]
-
 use super::Harness;
 use crate::vim::state::{Register, RegisterKind};
 use crate::vim::{Command, Key, ModeKind, Modifier, Settings};
@@ -19,7 +17,7 @@ fn register(vim: &Harness) -> Option<&Register> {
 }
 
 #[test]
-fn sとS() {
+fn s_and_upper_s() {
     let mut vim = Harness::new("a|bcd");
     vim.keys("sX<Esc>");
     assert_eq!(vim.text.as_str(), "aXcd");
@@ -33,7 +31,7 @@ fn sとS() {
 }
 
 #[test]
-fn rで置き換え() {
+fn r_replaces() {
     let mut vim = Harness::new("a|bcd");
     vim.keys("rX");
     assert_eq!(vim.marked(), "a|Xcd");
@@ -51,7 +49,7 @@ fn rで置き換え() {
 }
 
 #[test]
-fn fFtTとセミコロン() {
+fn f_t_motions_and_semicolon() {
     let mut vim = Harness::new("|a,b,c,d");
     vim.keys("f,");
     assert_eq!(vim.marked(), "a|,b,c,d");
@@ -74,7 +72,7 @@ fn fFtTとセミコロン() {
 }
 
 #[test]
-fn オペレータとf_t() {
+fn operator_with_f_and_t() {
     let mut vim = Harness::new("|foo(bar, baz)");
     vim.keys("dt(");
     assert_eq!(vim.text.as_str(), "(bar, baz)");
@@ -94,7 +92,7 @@ fn オペレータとf_t() {
 }
 
 #[test]
-fn チルダ() {
+fn tilde() {
     let mut vim = Harness::new("|abC d");
     vim.keys("~");
     assert_eq!(vim.marked(), "A|bC d");
@@ -110,7 +108,7 @@ fn チルダ() {
 }
 
 #[test]
-fn Jで行をつなぐ() {
+fn upper_j_joins_lines() {
     let mut vim = Harness::new("a|b\n    cd\nef");
     vim.keys("J");
     assert_eq!(vim.marked(), "ab| cd\nef");
@@ -137,7 +135,7 @@ fn Jで行をつなぐ() {
 }
 
 #[test]
-fn パーセントで対応する括弧() {
+fn percent_jumps_to_matching_bracket() {
     let mut vim = Harness::new("|if (a[1] == b) {");
     vim.keys("%");
     assert_eq!(vim.marked(), "if (a[1] == b|) {", "行内で最初の括弧から");
@@ -152,7 +150,7 @@ fn パーセントで対応する括弧() {
 }
 
 #[test]
-fn 段落移動() {
+fn paragraph_motion() {
     let mut vim = Harness::new("|a\nb\n\nc\nd\n\ne");
     vim.keys("}");
     assert_eq!(vim.marked(), "a\nb\n|\nc\nd\n\ne");
@@ -169,7 +167,7 @@ fn 段落移動() {
 }
 
 #[test]
-fn インデント() {
+fn indent_lines() {
     let mut vim = Harness::new("|a\n  b\n\nc");
     vim.keys(">>");
     assert_eq!(vim.text.as_str(), "    a\n  b\n\nc");
@@ -206,7 +204,7 @@ fn インデント() {
 }
 
 #[test]
-fn Visualで貼り付け() {
+fn paste_in_visual() {
     let mut vim = Harness::new("|foo bar");
     vim.keys("yiwwviwp");
     assert_eq!(vim.text.as_str(), "foo foo");
@@ -230,7 +228,7 @@ fn Visualで貼り付け() {
 }
 
 #[test]
-fn ドットで繰り返す() {
+fn dot_repeats() {
     let mut vim = Harness::new("|a b c d");
     vim.keys("x.");
     assert_eq!(vim.text.as_str(), "b c d");
@@ -255,7 +253,7 @@ fn ドットで繰り返す() {
 }
 
 #[test]
-fn ドットはjkで抜けた入力も繰り返す() {
+fn dot_repeats_insert_exited_with_jk() {
     let mut vim = Harness::new("|a\nb");
     vim.keys("ix<Esc>");
     vim.keys_with_interval("jI-", 10);
@@ -266,14 +264,14 @@ fn ドットはjkで抜けた入力も繰り返す() {
 }
 
 #[test]
-fn 移動やヤンクはドットの対象にしない() {
+fn dot_ignores_motions_and_yanks() {
     let mut vim = Harness::new("|a b c");
     vim.keys("xwyw.");
     assert_eq!(vim.text.as_str(), "  c", "yw ではなく x を繰り返す");
 }
 
 #[test]
-fn ページ移動() {
+fn page_motion() {
     let text = (1..=100)
         .map(|i| format!("line{i}"))
         .collect::<Vec<_>>()

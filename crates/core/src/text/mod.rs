@@ -281,7 +281,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn 先頭から同じ部分の長さ() {
+    fn common_prefix_length() {
         assert_eq!(common_prefix("abc", "abd"), 2);
         assert_eq!(common_prefix("abc", "abc"), 3);
         assert_eq!(common_prefix("abc", "abcd"), 3);
@@ -299,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn バッファの行() {
+    fn buffer_lines() {
         let buffer = Buffer::new("ab\n\ncd\n");
         assert_eq!(buffer.line_count(), 4);
         assert_eq!(buffer.line(0), "ab");
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn 編集を当てた後の行() {
+    fn patched_lines() {
         let buffer = Buffer::new("one\ntwo\nthree\nfour");
         let patched = Patched::new(&buffer, 5..9, "X\nY");
         assert_eq!(whole(&patched), "one\ntX\nYhree\nfour");
@@ -332,7 +332,7 @@ mod tests {
     proptest! {
         /// 同じ部分は両方の文字の境目で終わり、その先の文字は違う
         #[test]
-        fn 先頭から同じ部分は文字の境目で終わる(a in "[abあい😀]{0,8}", b in "[abあい😀]{0,8}") {
+        fn common_prefix_ends_on_char_boundary(a in "[abあい😀]{0,8}", b in "[abあい😀]{0,8}") {
             let len = common_prefix(&a, &b);
             prop_assert!(a.is_char_boundary(len) && b.is_char_boundary(len));
             prop_assert_eq!(&a[..len], &b[..len]);
@@ -341,7 +341,7 @@ mod tests {
 
         /// Patched は、同じ編集を当てた Buffer と同じ行・位置を返す
         #[test]
-        fn 編集を当てた後はバッファと同じ(
+        fn patched_equals_edited_buffer(
             text in arbitrary_text(),
             replacement in arbitrary_text(),
             a in 0usize..40,

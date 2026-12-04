@@ -17,7 +17,7 @@ fn run_on(vim: &mut Harness, command: &str) {
 }
 
 #[test]
-fn 行を移す() {
+fn move_lines() {
     assert_eq!(run("|a\nb\nc\nd", "m$").marked(), "b\nc\nd\n|a");
     assert_eq!(run("a\nb\n|c\nd", "m0").marked(), "|c\na\nb\nd");
     assert_eq!(run("|a\nb\nc\nd", "1,2m3").marked(), "c\na\n|b\nd");
@@ -33,14 +33,14 @@ fn 行を移す() {
 }
 
 #[test]
-fn 行を写す() {
+fn copy_lines() {
     assert_eq!(run("|a\nb", "t.").marked(), "a\n|a\nb");
     assert_eq!(run("a\n|b", "co0").marked(), "|b\na\nb");
     assert_eq!(run("|a\nb\nc", "1,2t$").marked(), "a\nb\nc\na\n|b");
 }
 
 #[test]
-fn 印を付けて移る() {
+fn set_mark_and_jump_to_it() {
     let mut vim = Harness::new("a\n  b|cd\ne");
     vim.keys("mxgg");
     vim.keys("'x");
@@ -52,7 +52,7 @@ fn 印を付けて移る() {
 }
 
 #[test]
-fn 印で範囲を書く() {
+fn marks_as_range() {
     let mut vim = Harness::new("|a\nb\nc\nd");
     vim.keys("jmajmbgg");
     run_on(&mut vim, "'a,'bd");
@@ -60,7 +60,7 @@ fn 印で範囲を書く() {
 }
 
 #[test]
-fn 印の一覧() {
+fn list_marks() {
     let mut vim = Harness::new("|one\ntwo");
     run_on(&mut vim, "marks");
     assert_eq!(vim.messages, ["E283: No marks set"]);
@@ -70,7 +70,7 @@ fn 印の一覧() {
 }
 
 #[test]
-fn レジスタの中身() {
+fn show_register_contents() {
     let mut vim = Harness::new("|ab\ncd");
     run_on(&mut vim, "reg");
     vim.keys("yy");
@@ -79,7 +79,7 @@ fn レジスタの中身() {
 }
 
 #[test]
-fn 置換を繰り返す() {
+fn repeat_substitute() {
     let mut vim = Harness::new("|a a\na a\na a");
     run_on(&mut vim, "s/a/b/g");
     assert_eq!(vim.text.as_str(), "b b\na a\na a");
@@ -102,7 +102,7 @@ fn 置換を繰り返す() {
 }
 
 #[test]
-fn 大文字小文字の設定() {
+fn case_sensitivity_settings() {
     assert_eq!(
         run("|A a", "s/a/b/").text.as_str(),
         "b a",
@@ -124,7 +124,7 @@ fn 大文字小文字の設定() {
 }
 
 #[test]
-fn タブを空白に直す() {
+fn retab_converts_tabs_to_spaces() {
     assert_eq!(run("|\ta\n  \tb", "retab").text.as_str(), "    a\n    b");
     let vim = run("|\ta", "retab 2");
     assert_eq!(vim.text.as_str(), "  a");
@@ -137,7 +137,7 @@ fn タブを空白に直す() {
 }
 
 #[test]
-fn ファイルとタブへの頼み() {
+fn file_and_tab_requests() {
     let cases: [(&str, &[Command]); 7] = [
         ("wa", &[Command::Tabs(TabRequest::WriteAll)]),
         ("qa!", &[Command::Tabs(TabRequest::CloseAll)]),
@@ -159,7 +159,7 @@ fn ファイルとタブへの頼み() {
 }
 
 #[test]
-fn 範囲をコマンドに通す() {
+fn filter_range_through_command() {
     assert_eq!(
         run("|b\na\nc", "1,2!sort").others,
         [Command::Filter {
@@ -170,7 +170,7 @@ fn 範囲をコマンドに通す() {
 }
 
 #[test]
-fn ファイルやコマンドの出力を差し込む() {
+fn read_file_or_command_output() {
     let insert = |marked: &str, input: &str| run(marked, input).others;
     assert_eq!(
         insert("|a\nb", "r memo.txt"),
@@ -200,7 +200,7 @@ fn ファイルやコマンドの出力を差し込む() {
 }
 
 #[test]
-fn 各行でキーを押す() {
+fn normal_runs_keys_on_each_line() {
     assert_eq!(
         run("|a\nb\nc", "%norm A;").others,
         [Command::Normal {

@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn リポジトリの中のファイルの状態を読む() {
+    fn reads_status_of_file_inside_repository() {
         if !has_git() {
             eprintln!("git がないので飛ばす");
             return;
@@ -176,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn リポジトリの外ならなにも出さない() {
+    fn outside_repository_gives_nothing() {
         let dir = std::env::temp_dir().join(format!("zz-no-git-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "").unwrap();

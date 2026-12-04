@@ -558,7 +558,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 桁数は全角を2と数えタブをそろえる() {
+    fn width_counts_fullwidth_as_two_and_aligns_tabs() {
         assert_eq!(columns("abc"), 3);
         assert_eq!(columns("aあ"), 3);
         assert_eq!(columns("a\tb"), 5);
@@ -566,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn タブを空白にして範囲をずらす() {
+    fn expands_tabs_to_spaces_and_shifts_ranges() {
         assert_eq!(
             expand_tabs("a\tbc", &[2..4]),
             ("a   bc".to_string(), vec![4..6])

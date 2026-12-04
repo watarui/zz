@@ -94,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn グループの参照() {
+    fn group_references() {
         assert_eq!(
             expanded(r"(\w+)@(\w+)", "a@b", "$2 at $1 ($0)"),
             "b at a (a@b)"
@@ -102,18 +102,18 @@ mod tests {
     }
 
     #[test]
-    fn バックスラッシュは次の文字をそのまま出す() {
+    fn backslash_escapes_next_char() {
         assert_eq!(expanded("(a)", "a", r"\$1 \\ \1 &"), r"$1 \ 1 &");
         assert_eq!(expanded("(a)", "a", "x\\"), "x");
     }
 
     #[test]
-    fn 数字の続かないドルはそのまま() {
+    fn dollar_without_digits_is_literal() {
         assert_eq!(expanded("a", "a", "$ $x ${0}"), "$ $x ${0}");
     }
 
     #[test]
-    fn 読む桁数はグループの数の桁数まで() {
+    fn reads_digits_up_to_group_count_width() {
         // グループが 1 個なら `$12` は `$1` と `2`
         assert_eq!(expanded("(a)", "a", "$12"), "a2");
         // グループが 12 個なら 2 桁まで読む
@@ -123,13 +123,13 @@ mod tests {
     }
 
     #[test]
-    fn ないグループと一致しなかったグループは空() {
+    fn missing_or_unmatched_group_is_empty() {
         assert_eq!(expanded("(a)", "a", "[$5]"), "[]");
         assert_eq!(expanded("(a)|(b)", "a", "[$2]"), "[]");
     }
 
     #[test]
-    fn 桁数() {
+    fn digit_count_of_numbers() {
         assert_eq!(digit_count(0), 1);
         assert_eq!(digit_count(9), 1);
         assert_eq!(digit_count(10), 2);
@@ -139,7 +139,7 @@ mod tests {
     proptest::proptest! {
         /// `\` と `$` を含まない置換文字列は、そのまま入る
         #[test]
-        fn 記号のない置換文字列はそのまま(text in "[^\\\\$]{0,20}", groups in 0usize..20) {
+        fn replacement_without_symbols_is_literal(text in "[^\\\\$]{0,20}", groups in 0usize..20) {
             proptest::prop_assert_eq!(
                 Replacement::template(&text, groups),
                 if text.is_empty() {

@@ -197,7 +197,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn すべての行を見せる() {
+    fn shows_all_rows() {
         let shown = Shown::all(3);
         assert!(!shown.is_filtered());
         assert_eq!(shown.len(), 3);
@@ -208,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn 選んだ行だけを見せる() {
+    fn shows_only_chosen_rows() {
         let shown = Shown::only([5, 1, 3, 3, 99], 10);
         assert!(shown.is_filtered());
         assert_eq!(shown.within(0..10), [1, 3, 5]);
@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn 隠れた行を飛ばして上下に動く() {
+    fn moves_up_and_down_skipping_hidden_rows() {
         let shown = Shown::only([1, 3, 5, 8], 10);
         assert_eq!(shown.below(1, 1), 3);
         assert_eq!(shown.below(1, 2), 5);
@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn いちばん近い見せる行() {
+    fn nearest_shown_row() {
         let shown = Shown::only([1, 3, 5], 10);
         assert_eq!(shown.nearest(3), Some(3));
         assert_eq!(shown.nearest(4), Some(5), "下を先に探す");
@@ -244,14 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn 行を足して見せる() {
+    fn adds_rows_to_shown() {
         let shown = Shown::only([1, 5], 10).with([3, 5]);
         assert_eq!(shown.within(0..10), [1, 3, 5]);
         assert_eq!(Shown::all(4).with([2]), Shown::all(4));
     }
 
     #[test]
-    fn 固定した行を飛ばして数える() {
+    fn counts_skipping_pinned_row() {
         let shown = Shown::all(4);
         assert_eq!(shown.len_without(Some(0)), 3);
         assert_eq!(shown.nth_without(0, Some(0)), Some(1));
@@ -279,7 +279,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn 番号と行は行き来できる(shown in any_shown(), pinned in prop::option::of(0..30_usize)) {
+        fn index_and_row_round_trip(shown in any_shown(), pinned in prop::option::of(0..30_usize)) {
             for index in 0..shown.len() {
                 let row = shown.nth(index).unwrap();
                 prop_assert_eq!(shown.index_of(row), Some(index));
@@ -293,7 +293,7 @@ mod tests {
         }
 
         #[test]
-        fn 動いた先は見せる行か元の行(shown in any_shown(), row in 0..30_usize, steps in 0..40_usize) {
+        fn moved_target_is_shown_row_or_origin(shown in any_shown(), row in 0..30_usize, steps in 0..40_usize) {
             for target in [shown.below(row, steps), shown.above(row, steps)] {
                 prop_assert!(target == row || shown.contains(target));
             }
@@ -307,7 +307,7 @@ mod tests {
         }
 
         #[test]
-        fn 範囲の中の行は昇順で見せる行だけ(shown in any_shown(), start in 0..30_usize, len in 0..30_usize) {
+        fn rows_within_range_are_ascending_and_shown(shown in any_shown(), start in 0..30_usize, len in 0..30_usize) {
             let rows = shown.within(start..start + len);
             prop_assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
             prop_assert!(rows.iter().all(|&row| shown.contains(row) && (start..start + len).contains(&row)));

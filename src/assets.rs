@@ -58,7 +58,7 @@ mod tests {
     use gpui_kit::assets::IconName;
 
     #[test]
-    fn 画面で使うアイコンはすべて読める() {
+    fn all_icons_used_in_ui_load() {
         for icon in [
             IconName::X,
             IconName::Pin,

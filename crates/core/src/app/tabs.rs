@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn 新しいタブは選んでいるタブの右に開く() {
+    fn new_tab_opens_right_of_selected() {
         let mut tabs = tabs(3);
         assert_eq!(
             tabs.handle(TabsEvent::Open(id(9))),
@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn 番号で選ぶ() {
+    fn select_by_index() {
         let mut tabs = tabs(4);
         assert_eq!(
             tabs.handle(TabsEvent::SelectIndex(2)),
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn 閉じたら右隣を選び最後なら左隣() {
+    fn closing_selects_right_neighbor_or_left_if_last() {
         let mut tabs = tabs(3);
         tabs.handle(TabsEvent::Select(id(2)));
         assert_eq!(
@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn 最後のタブを閉じたらウインドウを閉じる() {
+    fn closing_last_tab_closes_window() {
         let mut tabs = tabs(1);
         assert_eq!(
             tabs.handle(TabsEvent::Close(id(1), CloseMode::Normal)),
@@ -331,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn ピン留めしたタブは左に寄せて普通には閉じない() {
+    fn pinned_tabs_move_left_and_resist_normal_close() {
         let mut tabs = tabs(3);
         tabs.handle(TabsEvent::TogglePin(id(3)));
         assert_eq!(order(&tabs), [3, 1, 2]);
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn 並べ替えはピン留めの境を越えない() {
+    fn reorder_stays_within_pin_boundary() {
         let mut tabs = tabs(4);
         tabs.handle(TabsEvent::TogglePin(id(1)));
         tabs.handle(TabsEvent::Move { id: id(4), to: 0 });
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn 保存した並びから戻す() {
+    fn restore_from_saved_order() {
         let tab = |n, pin| Tab { id: id(n), pin };
         let restored = Tabs::restore(
             &[
@@ -404,7 +404,7 @@ mod tests {
     proptest! {
         /// どんな操作のあとも、タブは 1 つ以上・ID は重ならない・選択は並びの中・ピン留めは左端
         #[test]
-        fn 不変条件を保つ(events in prop::collection::vec(event(), 0..40)) {
+        fn keeps_invariants(events in prop::collection::vec(event(), 0..40)) {
             let mut tabs = Tabs::new(id(1));
             for event in events {
                 tabs.handle(event);

@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn 選択範囲を渡して書き換えを適用する() {
+    fn sends_selection_and_applies_edit() {
         let mut bar = AiBar::new();
         let text = "abc def\n";
         let (ticket, prompt) = run(&mut bar, text, 4..7);
@@ -395,14 +395,14 @@ mod tests {
     }
 
     #[test]
-    fn 選択がなければファイル全体() {
+    fn no_selection_uses_whole_file() {
         let mut bar = AiBar::new();
         let (_, prompt) = run(&mut bar, "x\n", 1..1);
         assert!(prompt.contains("（ファイル全体）"));
     }
 
     #[test]
-    fn 指示が空なら頼まない() {
+    fn empty_instruction_is_not_submitted() {
         let mut bar = AiBar::new();
         bar.handle(AiEvent::Show);
         bar.handle(AiEvent::InstructionChanged("  "));
@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn 質問なら答えを見せる() {
+    fn question_shows_answer() {
         let mut bar = AiBar::new();
         let (ticket, _) = run(&mut bar, "x", 0..0);
         bar.handle(AiEvent::Finished {
@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn 待っている間に閉じたら取り消して古い結果は使わない() {
+    fn hiding_while_waiting_cancels_and_ignores_stale_result() {
         let mut bar = AiBar::new();
         let (ticket, _) = run(&mut bar, "x", 0..0);
         assert_eq!(
@@ -446,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn 失敗したら知らせて書き直せる() {
+    fn failure_notifies_and_allows_retry() {
         let mut bar = AiBar::new();
         let (ticket, _) = run(&mut bar, "x", 0..0);
         let commands = bar.handle(AiEvent::Finished {
@@ -462,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn 同じ結果なら変更なし() {
+    fn identical_result_means_no_change() {
         let mut bar = AiBar::new();
         let (ticket, _) = run(&mut bar, "x", 0..0);
         let commands = bar.handle(AiEvent::Finished {
@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn 頼んだ後にテキストが変わっていたら適用しない() {
+    fn not_applied_if_text_changed_after_request() {
         let mut bar = AiBar::new();
         let (ticket, _) = run(&mut bar, "abc", 0..3);
         bar.handle(AiEvent::Finished {
@@ -489,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn 書き換えを捨てて書き直す() {
+    fn discard_edit_and_rewrite_instruction() {
         let mut bar = AiBar::new();
         let (ticket, _) = run(&mut bar, "abc", 0..3);
         bar.handle(AiEvent::Finished {
@@ -505,7 +505,7 @@ mod tests {
         clippy::panic,
         reason = "依頼の形が違えば、その中身を見せてテストを止める"
     )]
-    fn 大きなテキストはファイルとして渡して調べてもらう() {
+    fn large_text_is_passed_as_file() {
         let mut bar = AiBar::new();
         bar.handle(AiEvent::Show);
         bar.handle(AiEvent::InstructionChanged("何行？"));
@@ -570,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn 作業フォルダに置く名前() {
+    fn work_file_name_in_work_dir() {
         use crate::transform::ai_prompt::work_file_name;
         assert_eq!(work_file_name(Some("a.csv")), "a.csv");
         assert_eq!(work_file_name(Some("../x/b.tsv")), "b.tsv");

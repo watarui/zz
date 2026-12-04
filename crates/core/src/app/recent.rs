@@ -89,7 +89,7 @@ mod tests {
     }
 
     #[test]
-    fn 使ったファイルは先頭に来て重複しない() {
+    fn touched_file_moves_to_front_without_duplicates() {
         let mut recent = Recent::default();
         assert!(recent.touch(&path("/a")));
         assert!(recent.touch(&path("/b")));
@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn 載っていないファイルは末尾に足し順番は崩さない() {
+    fn include_appends_missing_file_keeping_order() {
         let mut recent = Recent::default();
         recent.touch(&path("/a"));
         assert!(recent.include(&path("/b")));
@@ -109,13 +109,13 @@ mod tests {
     }
 
     #[test]
-    fn 保存してあった並びの重複は捨てる() {
+    fn drops_duplicates_from_saved_list() {
         let recent = Recent::from_saved([path("/a"), path("/b"), path("/a")], 10);
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
     }
 
     #[test]
-    fn 上限を減らすと古いものから捨てる() {
+    fn lowering_limit_drops_oldest() {
         let mut recent = Recent::from_saved([path("/a"), path("/b"), path("/c")], 10);
         assert!(recent.set_limit(2));
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
@@ -126,7 +126,7 @@ mod tests {
     proptest! {
         /// どんな順で使っても、重複がなく、数は上限まで、最後に使ったものが先頭
         #[test]
-        fn 重複がなく上限を超えず最後に使ったものが先頭(names in prop::collection::vec(0u8..40, 1..100), limit in 1usize..30) {
+        fn unique_within_limit_and_most_recent_first(names in prop::collection::vec(0u8..40, 1..100), limit in 1usize..30) {
             let mut recent = Recent::new(limit);
             for name in &names {
                 recent.touch(&path(&format!("/{name}")));

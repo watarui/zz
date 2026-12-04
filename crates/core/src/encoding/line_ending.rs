@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 改行コードの判別と正規化() {
+    fn detects_and_normalizes_line_endings() {
         assert_eq!(LineEnding::detect("abc"), None);
         assert_eq!(LineEnding::detect("a\r\nb\nc"), Some(LineEnding::Crlf));
         assert_eq!(LineEnding::detect("a\rb\r\n"), Some(LineEnding::Cr));
@@ -82,7 +82,7 @@ mod tests {
         proptest! {
             /// LF にそろえるのは冪等で、結果に CR は残らない
             #[test]
-            fn 正規化は冪等(text in "[a\r\nあ]*") {
+            fn normalization_is_idempotent(text in "[a\r\nあ]*") {
                 let once = LineEnding::normalize(&text);
                 prop_assert!(!once.contains('\r'));
                 prop_assert_eq!(LineEnding::normalize(&once), once);
@@ -90,7 +90,7 @@ mod tests {
 
             /// LF だけのテキストは、どの改行コードにしてから LF に戻しても元に戻る
             #[test]
-            fn 改行コードを変えて戻すと元に戻る(text in "[a\nあ😀]*") {
+            fn line_ending_conversion_round_trips(text in "[a\nあ😀]*") {
                 for ending in LineEnding::ALL {
                     prop_assert_eq!(LineEnding::normalize(&ending.apply(&text)), text.clone());
                 }

@@ -230,7 +230,7 @@ fn special_key(name: &str) -> Option<(Key, Modifier)> {
 }
 
 #[test]
-fn ハーネスの基本() {
+fn harness_basics() {
     let mut vim = Harness::new("a|bc");
     vim.keys("x");
     assert_eq!(vim.marked(), "a|c");

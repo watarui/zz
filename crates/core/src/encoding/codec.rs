@@ -263,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn 空のデータはutf8とlf() {
+    fn empty_data_is_utf8_and_lf() {
         assert_eq!(decode(&[]), Ok(doc("", TextEncoding::Utf8, LineEnding::Lf)));
     }
 
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn utf8のbomを判別して取り除く() {
+    fn detects_and_strips_utf8_bom() {
         let bytes = [&[0xEF, 0xBB, 0xBF], "名前,年齢\r\n".as_bytes()].concat();
         assert_eq!(
             decode(&bytes),
@@ -285,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn utf8のbomを付けて保存する() {
+    fn saves_with_utf8_bom() {
         assert_eq!(
             encode("a\nb", TextEncoding::Utf8Bom, LineEnding::Crlf),
             Ok(vec![0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A, 0x62])
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn utf16の往復() {
+    fn utf16_round_trip() {
         for encoding in [TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
             let text = "絵文字😀\nline2";
             let bytes = encode(text, encoding, LineEnding::Crlf).unwrap();
@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn shift_jisの往復() {
+    fn shift_jis_round_trip() {
         let text = "日本語のテキスト\nｶﾀｶﾅ,①,髙\n";
         let bytes = encode(text, TextEncoding::ShiftJis, LineEnding::Crlf).unwrap();
         // 「日」= 0x93FA
@@ -315,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn euc_jpの往復() {
+    fn euc_jp_round_trip() {
         let text = "日本語のテキスト\nかな漢字\n";
         let bytes = encode(text, TextEncoding::EucJp, LineEnding::Lf).unwrap();
         // 「日」= 0xC6FC
@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn 短いshift_jisとeuc_jpを取り違えない() {
+    fn short_shift_jis_and_euc_jp_are_not_confused() {
         for text in ["あ", "テスト", "漢字", "ひらがなカタカナ"] {
             for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
                 let bytes = encode(text, encoding, LineEnding::Lf).unwrap();
@@ -337,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn どの文字コードでも読めないと失敗() {
+    fn fails_when_no_encoding_can_decode() {
         // 0xFF は UTF-8 / Shift_JIS / EUC-JP のいずれでも単独では現れない。
         assert_eq!(
             decode(&[0x41, 0xFF, 0xFF, 0x41]),
@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn 文字コードを指定して開き直す() {
+    fn reopens_with_given_encoding() {
         let bytes = encode("テスト", TextEncoding::ShiftJis, LineEnding::Lf).unwrap();
         assert_eq!(
             decode_as(&bytes, TextEncoding::Utf8),
@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn 表せない文字は位置を返して失敗() {
+    fn unrepresentable_char_fails_with_position() {
         assert_eq!(
             encode("ab\n😀", TextEncoding::ShiftJis, LineEnding::Crlf),
             Err(EncodeError::Unrepresentable {
@@ -382,7 +382,7 @@ mod tests {
         proptest! {
             /// Unicode で表せるテキストは、UTF-8 / UTF-16 のどれで保存しても読み戻すと同じになる
             #[test]
-            fn unicode系は往復で元に戻る(text in "\\PC*", ending_index in 0usize..3) {
+            fn unicode_encodings_round_trip(text in "\\PC*", ending_index in 0usize..3) {
                 let text = LineEnding::normalize(&text);
                 let ending = LineEnding::ALL[ending_index];
                 for encoding in [TextEncoding::Utf8Bom, TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
@@ -393,7 +393,7 @@ mod tests {
 
             /// Shift_JIS / EUC-JP で保存できたテキストは、読み戻すと同じになる
             #[test]
-            fn 保存できた日本語は往復で元に戻る(text in "[ぁ-んァ-ヶ一-龠a-z0-9、。\n]*") {
+            fn encodable_japanese_round_trips(text in "[ぁ-んァ-ヶ一-龠a-z0-9、。\n]*") {
                 for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
                     if let Ok(bytes) = encode(&text, encoding, LineEnding::Lf) {
                         prop_assert_eq!(decode_as(&bytes, encoding).unwrap().text, text.clone());
@@ -403,7 +403,7 @@ mod tests {
 
             /// かなと英数字だけなら、Shift_JIS / EUC-JP のどちらでも必ず保存できる
             #[test]
-            fn かなと英数字は必ず保存できる(text in "[ぁ-んァ-ヶa-zA-Z0-9 、。\n]*") {
+            fn kana_and_ascii_alphanumerics_always_encodable(text in "[ぁ-んァ-ヶa-zA-Z0-9 、。\n]*") {
                 for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
                     prop_assert!(encode(&text, encoding, LineEnding::Lf).is_ok());
                 }
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn 奇数バイトのutf16は読めない() {
+    fn odd_length_utf16_cannot_be_decoded() {
         assert_eq!(
             decode(&[0xFF, 0xFE, 0x41]),
             Err(DecodeError::Invalid(TextEncoding::Utf16Le))

@@ -103,7 +103,7 @@ mod tests {
     }
 
     #[test]
-    fn アクセス権を変えて読む() {
+    fn changes_permissions_and_reads_them() {
         let dir = scratch_dir("mode");
         let path = dir.join("a.sh");
         std::fs::write(&path, "echo\n").unwrap();
@@ -115,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn シンボリックリンクに保存するとリンク先に書きアクセス権を保つ() {
+    fn saving_symlink_writes_target_and_keeps_permissions() {
         let dir = scratch_dir("link");
         let target = dir.join("target.txt");
         let link = dir.join("link.txt");
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn 文字コードを指定して読み直す() {
+    fn reloads_with_given_encoding() {
         let dir = scratch_dir("reopen");
         let path = dir.join("a.txt");
         // 「あ」の Shift_JIS

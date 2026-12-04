@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn 開いているタブ_最近_同じフォルダの順で同じファイルは1つ() {
+    fn orders_tabs_recent_then_siblings_without_duplicates() {
         let a = path("/w/a.txt");
         let tabs = [
             OpenTab {
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn 文字でないものはプレビューしない() {
+    fn binary_is_not_previewed() {
         assert_eq!(preview(b"ab\0c"), Preview::Binary);
         assert_eq!(
             preview(b"a\tb\r\nc"),
@@ -166,7 +166,7 @@ mod tests {
     proptest! {
         /// 候補のパスに重複がなく、プレビューの行は上限まで
         #[test]
-        fn 重複がなく行は上限まで(names in prop::collection::vec(0u8..10, 0..30), lines in 0usize..400) {
+        fn no_duplicates_and_preview_lines_capped(names in prop::collection::vec(0u8..10, 0..30), lines in 0usize..400) {
             let paths: Vec<PathBuf> = names.iter().map(|n| path(&format!("/d/{n}"))).collect();
             let found = candidates(&[], &paths, &paths);
             let unique: std::collections::HashSet<_> = found.iter().map(|c| c.path.clone()).collect();

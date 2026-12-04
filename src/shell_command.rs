@@ -61,13 +61,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 標準入力で渡して標準出力を受け取る() {
+    fn passes_stdin_and_receives_stdout() {
         let output = smol::block_on(run("cat", "入力\n", Path::new("/")));
         assert_eq!(output, Ok("入力\n".to_string()));
     }
 
     #[test]
-    fn 失敗したら標準エラーの最後の行を返す() {
+    fn failure_returns_last_line_of_stderr() {
         let output = smol::block_on(run(
             "echo one >&2; echo two >&2; exit 3",
             "",
@@ -77,7 +77,7 @@ mod tests {
     }
 
     #[test]
-    fn 標準エラーが空なら標準出力の最後の行を返す() {
+    fn empty_stderr_returns_last_line_of_stdout() {
         let output = smol::block_on(run("echo 'Prompt is too long'; exit 1", "", Path::new("/")));
         assert_eq!(
             output,
@@ -86,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn 指定したフォルダで動かす() {
+    fn runs_in_given_directory() {
         let output = smol::block_on(run("pwd", "", Path::new("/")));
         assert_eq!(output, Ok("/\n".to_string()));
     }

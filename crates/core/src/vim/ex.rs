@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn 範囲() {
+    fn parses_ranges() {
         let parse = |input| ExCommand::parse(input, &lines(2, 9));
         assert_eq!(parse("3,5d"), Some(ExCommand::Delete(2..5)));
         assert_eq!(parse("%y"), Some(ExCommand::Yank(0..10)));
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn タブを扱うコマンド() {
+    fn parses_tab_commands() {
         let parse = |input| ExCommand::parse(input, &lines(0, 0));
         let tabs = |request| Some(ExCommand::Tabs(request));
         assert_eq!(parse("ls"), tabs(TabRequest::List));
@@ -636,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn 置換文字列をテンプレートに直す() {
+    fn converts_replacement_to_template() {
         assert_eq!(template_from_vim(r"\1-&"), "$1-$0");
         assert_eq!(template_from_vim(r"\&$"), r"&\$");
         assert_eq!(template_from_vim(r"a\nb\t"), "a\nb\t");
@@ -644,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn 置換を読む() {
+    fn parses_substitute() {
         let substitute = Substitute::parse("/a\\/b/c/gI", 0..1);
         assert_eq!(
             substitute,

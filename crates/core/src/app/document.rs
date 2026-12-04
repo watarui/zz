@@ -654,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn テキストが変わると未保存になりバージョンが進む() {
+    fn text_change_marks_unsaved_and_bumps_version() {
         let mut document = Document::scratch();
         let commands = document.handle(DocumentEvent::TextChanged, &config());
         assert_eq!(
@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn スクラッチパッドは文字コードを変えても未保存にしない() {
+    fn scratch_encoding_change_stays_saved() {
         let mut document = Document::scratch();
         document.handle(
             DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
@@ -688,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn ファイルを読み込む() {
+    fn load_file() {
         let mut document = Document::scratch();
         document.handle(DocumentEvent::TextChanged, &config());
         let commands = document.handle(
@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn 拡張子で分からなければ中身から言語を推定する() {
+    fn detects_language_from_content_without_extension() {
         let document = Document::from_file(
             PathBuf::from("/tmp/run"),
             &loaded("#!/bin/bash\necho", TextEncoding::Utf8, LineEnding::Lf),
@@ -722,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn 名前を付けて保存すると言語を推定する() {
+    fn save_as_detects_language() {
         let mut document = Document::scratch();
         document.handle(DocumentEvent::TextChanged, &config());
         document.handle(
@@ -739,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn 表示はタブごとに切り替えて設定の読み直しでも保つ() {
+    fn view_options_are_per_tab_and_survive_config_reload() {
         let mut config = config();
         let mut document = Document::scratch();
         assert!(document.wraps(&config), "既定は設定ファイルの soft_wrap");
@@ -769,7 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn 言語のメニューはcsvとtsvを見せ方ごとに並べる() {
+    fn language_menu_lists_csv_tsv_per_view_mode() {
         let labels: Vec<String> = LanguageChoice::all()
             .into_iter()
             .map(LanguageChoice::label)
@@ -796,7 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn 言語のメニューから言語と見せ方を選ぶ() {
+    fn choose_language_and_view_from_menu() {
         let config = AppConfig::default();
         let mut document = Document::scratch();
         let choose = |document: &mut Document, language, table| {
@@ -829,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn 表で見せるのはcsvとtsvだけ() {
+    fn table_view_only_for_csv_and_tsv() {
         let mut config = AppConfig::default();
         config.csv.table = false;
         let mut document = Document::scratch();
@@ -858,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn 切り替えの法則() {
+    fn toggle_laws() {
         for state in [Override::FollowConfig, Override::On, Override::Off] {
             for config in [true, false] {
                 let flipped = state.apply(Toggle::Flip, config);
@@ -874,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn スクラッチパッドのタイトルは最初の行() {
+    fn scratch_title_is_first_line() {
         let document = Document::scratch();
         assert_eq!(document.title(&Buffer::new("")), "Untitled");
         assert_eq!(
@@ -892,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn 読み取り専用の切り替え() {
+    fn toggle_read_only() {
         let mut document = Document::scratch();
         assert_eq!(
             document.handle(DocumentEvent::ToggleReadOnly, &config()),
@@ -909,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn 読み取り専用では_vim_の編集と挿入モードを止める() {
+    fn read_only_blocks_vim_edits_and_insert_mode() {
         let mut document = Document::scratch();
         let replace = [Command::Replace {
             range: 0..1,
@@ -935,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn 保存した付帯情報から戻す() {
+    fn restore_from_saved_metadata() {
         let mut document = Document::from_file(
             PathBuf::from("/tmp/a.csv"),
             &loaded("a", TextEncoding::ShiftJis, LineEnding::Crlf),
@@ -957,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn 閉じる前に確かめるもの() {
+    fn close_check_conditions() {
         let mut scratch = Document::scratch();
         assert_eq!(
             scratch.close_check(&Buffer::new(" \n\t")),

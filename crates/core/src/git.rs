@@ -162,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn 項目がなければ変更なし() {
+    fn no_entries_means_unmodified() {
         assert_eq!(
             status(""),
             (Head::Branch("main".into()), FileStatus::Unmodified)
@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn 作業中の変更とステージを見分ける() {
+    fn distinguishes_worktree_changes_from_staged() {
         let line = |xy: &str| format!("1 {xy} N... 100644 100644 100644 abc abc src/a.rs\n");
         assert_eq!(status(&line(".M")).1, FileStatus::Modified);
         assert_eq!(status(&line("MM")).1, FileStatus::Modified);
@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn 追加前と無視と競合() {
+    fn untracked_ignored_and_conflicted() {
         assert_eq!(status("? new.txt\n").1, FileStatus::Untracked);
         assert_eq!(status("! target/\n").1, FileStatus::Ignored);
         assert_eq!(
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn ブランチにいなければ短いハッシュ() {
+    fn detached_head_shows_short_hash() {
         let (head, _) = parse_status("# branch.oid 0123456789abcdef\n# branch.head (detached)\n");
         assert_eq!(head, Head::Detached("0123456".into()));
         // まだコミットのないリポジトリでもブランチ名は分かる
@@ -202,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn 最後のコミットを読む() {
+    fn parses_last_commit() {
         assert_eq!(
             parse_last_commit("abc1234\tAlice\t3 days ago\tfix: タブの色\tと区切り\n"),
             Some(Commit {

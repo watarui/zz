@@ -445,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn 行と列に分ける() {
+    fn splits_into_rows_and_columns() {
         assert_eq!(csv("a,b\nc,d"), [["a", "b"], ["c", "d"]]);
         let sheet = Sheet::parse("a,b\nc,d", Delimiter::Comma);
         assert_eq!((sheet.row_count(), sheet.column_count()), (2, 2));
@@ -456,13 +456,13 @@ mod tests {
     }
 
     #[test]
-    fn 空のセルも数える() {
+    fn counts_empty_cells() {
         assert_eq!(csv(",b,,"), [["", "b", "", ""]]);
         assert_eq!(csv("a,\n,b"), [["a", ""], ["", "b"]]);
     }
 
     #[test]
-    fn 末尾の改行の後ろは行にしない() {
+    fn no_row_after_trailing_newline() {
         assert_eq!(csv("a\n"), [["a"]]);
         assert_eq!(csv("a\n\n"), [vec!["a"], vec![""]]);
         assert_eq!(csv("\n"), [[""]]);
@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn 空のテキストは空のセル1つ() {
+    fn empty_text_is_one_empty_cell() {
         let sheet = Sheet::parse("", Delimiter::Comma);
         assert_eq!((sheet.row_count(), sheet.column_count()), (1, 1));
         assert_eq!(sheet.cell(CellPos::default()), Some(0..0));
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn 列の数はいちばん長い行に合わせる() {
+    fn column_count_matches_longest_row() {
         let sheet = Sheet::parse("a\nb,c,d\ne,f", Delimiter::Comma);
         assert_eq!(sheet.column_count(), 3);
         assert_eq!(
@@ -491,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn クォートの中の区切りと改行は同じセル() {
+    fn quoted_delimiters_and_newlines_stay_in_cell() {
         assert_eq!(csv("\"a,b\",c"), [["a,b", "c"]]);
         assert_eq!(
             csv("a,\"l1\nl2\",c\nd"),
@@ -505,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn 閉じていないクォートは末尾まで同じセル() {
+    fn unclosed_quote_extends_cell_to_end() {
         assert_eq!(csv("a,\"open\nb,c"), [["a", "open\nb,c"]]);
         let quotes = |text| Sheet::parse(text, Delimiter::Comma).quotes();
         assert_eq!(quotes("a,\"open\nb,c"), Quotes::Unclosed);
@@ -514,12 +514,12 @@ mod tests {
     }
 
     #[test]
-    fn セルの途中のクォートは普通の文字() {
+    fn quote_mid_cell_is_literal() {
         assert_eq!(csv("ab\"c,d"), [["ab\"c", "d"]]);
     }
 
     #[test]
-    fn tsvはタブで分ける() {
+    fn tsv_splits_on_tabs() {
         assert_eq!(
             values("a\tb,c\t\"x\ty\"", Delimiter::Tab),
             [["a", "b,c", "x\ty"]]
@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn オフセットからセルを引く() {
+    fn locates_cell_from_offset() {
         let sheet = Sheet::parse("ab,c\nd,,e\n", Delimiter::Comma);
         let at = |offset| {
             let pos = sheet.locate(offset);
@@ -544,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn カーソルを置く位置() {
+    fn cursor_offset_for_cell() {
         let sheet = Sheet::parse("ab,c\nd", Delimiter::Comma);
         assert_eq!(sheet.offset_of(CellPos::new(0, 1)), 3);
         assert_eq!(
@@ -560,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn 値を取り出す() {
+    fn extracts_values() {
         assert_eq!(unquote("abc"), "abc");
         assert_eq!(unquote("\"a,b\""), "a,b");
         assert_eq!(unquote("\"a\"\"b\""), "a\"b");
@@ -570,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn 値をセルに書く() {
+    fn quotes_value_for_cell() {
         assert_eq!(quote("abc", Delimiter::Comma), "abc");
         assert_eq!(quote("a,b", Delimiter::Comma), "\"a,b\"");
         assert_eq!(quote("a,b", Delimiter::Tab), "a,b");
@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn 矩形は左上と右下をそろえる() {
+    fn rect_normalizes_corners() {
         let rect = Rect::new(CellPos::new(3, 1), CellPos::new(1, 4));
         assert_eq!(
             (rect.top(), rect.left(), rect.bottom(), rect.right()),
@@ -599,7 +599,7 @@ mod tests {
     proptest! {
         /// セルの範囲を区切りと改行でつなぐと、元のテキストに戻る（末尾の改行はあれば足す）
         #[test]
-        fn つなぐと元のテキストに戻る(text in "[a,\t\"\nあ😀]{0,24}", delimiter in delimiter()) {
+        fn joining_restores_original_text(text in "[a,\t\"\nあ😀]{0,24}", delimiter in delimiter()) {
             let sheet = Sheet::parse(&text, delimiter);
             let mut rebuilt = String::new();
             for row in 0..sheet.row_count() {
@@ -625,7 +625,7 @@ mod tests {
 
         /// 書いた値は、読むと同じ値に戻る。書いたものは 1 つのセルになる
         #[test]
-        fn 書いて読むと元の値(value in "[a,\t\"\n\rあ ]{0,12}", delimiter in delimiter()) {
+        fn write_then_read_round_trips(value in "[a,\t\"\n\rあ ]{0,12}", delimiter in delimiter()) {
             let quoted = quote(&value, delimiter);
             let read = unquote(&quoted);
             prop_assert_eq!(read.as_ref(), value.as_str());
@@ -635,7 +635,7 @@ mod tests {
 
         /// どのオフセットも、そのオフセットを含む（か、すぐ前で終わる）セルに引ける
         #[test]
-        fn オフセットから引いたセルはそのオフセットを含む(text in "[a,\"\nあ]{0,24}", offset in 0usize..40) {
+        fn located_cell_contains_offset(text in "[a,\"\nあ]{0,24}", offset in 0usize..40) {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let offset = offset.min(text.len());
             let pos = sheet.locate(offset);

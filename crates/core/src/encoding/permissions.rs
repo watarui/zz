@@ -104,7 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn 表記() {
+    fn formats_octal_and_symbolic() {
         assert_eq!(mode(0o644).octal(), "644");
         assert_eq!(mode(0o600).octal(), "600");
         assert_eq!(mode(0o7).octal(), "007");
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn 入力を読む() {
+    fn parses_input() {
         assert_eq!(FileMode::parse("644"), Some(mode(0o644)));
         assert_eq!(FileMode::parse(" 0755 "), Some(mode(0o755)));
         assert_eq!(FileMode::parse("2755"), Some(mode(0o2755)));
@@ -132,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn 実行権の切り替え() {
+    fn toggles_executable() {
         assert_eq!(mode(0o644).toggling_executable(), mode(0o755));
         assert_eq!(mode(0o600).toggling_executable(), mode(0o700));
         assert_eq!(mode(0o755).toggling_executable(), mode(0o644));
@@ -149,20 +149,20 @@ mod tests {
     proptest! {
         /// 8 進数の表記は読み戻すと同じ値になる
         #[test]
-        fn 表記は読み戻せる(bits in 0u32..0o10000) {
+        fn octal_form_parses_back(bits in 0u32..0o10000) {
             prop_assert_eq!(FileMode::parse(&mode(bits).octal()), Some(mode(bits)));
         }
 
         /// 実行権のない状態からは、2 回切り替えると元に戻る
         #[test]
-        fn 実行権のない状態から2回切り替えると戻る(bits in 0u32..0o10000) {
+        fn toggling_executable_twice_restores_original(bits in 0u32..0o10000) {
             let start = mode(bits & !0o111);
             prop_assert_eq!(start.toggling_executable().toggling_executable(), start);
         }
 
         /// 記号の表記はいつも 10 文字
         #[test]
-        fn 記号の表記は10文字(bits: u32) {
+        fn symbolic_form_is_ten_chars(bits: u32) {
             prop_assert_eq!(mode(bits).symbolic().chars().count(), 10);
         }
     }
