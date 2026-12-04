@@ -62,6 +62,14 @@ impl Vim {
         self.mode.kind()
     }
 
+    /// Visual モードのカーソル（選択の動く側の端の文字）。Visual モードでなければ `None`。
+    ///
+    /// エディタの選択の端（`cursor`）は文字の後ろや次の行の頭にあるので、画面はこの位置にカーソルを描く
+    #[must_use]
+    pub fn visual_head(&self) -> Option<usize> {
+        self.mode.visual().map(|visual| visual.head)
+    }
+
     /// ステータスバーに出す入力途中のキー（例: `2d`）
     #[must_use]
     pub fn pending_keys(&self) -> String {

@@ -23,6 +23,7 @@ mod find_bar;
 mod git_menu;
 mod grid;
 mod multi_cursor;
+mod selection_corners;
 mod status_menus;
 mod toggles;
 #[cfg(test)]
@@ -1053,8 +1054,15 @@ impl DocumentView {
     /// ブロックカーソルを描く位置。
     ///
     /// Normal モードで行末より右を押すと、部品はカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
-    /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く
+    /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く。
+    ///
+    /// Visual モードでは、選択の動く側の端の文字に描く（部品の選択の端は、その文字の後ろにある）
     pub(super) fn shown_cursor(&self, cx: &gpui_kit::App) -> usize {
+        if self.vim_enabled()
+            && let Some(head) = self.vim.visual_head()
+        {
+            return head;
+        }
         let state = self.state.read(cx);
         let offset = state.cursor();
         let clicking = self.mouse_pressed
@@ -1341,7 +1349,12 @@ impl Render for DocumentView {
         let (body, overlays) = if self.shows_table() {
             (self.render_grid(editor, cx), Vec::new())
         } else {
-            let overlays = [annotations, newline_marks, self.render_cursor(window, cx)];
+            let overlays = [
+                annotations,
+                newline_marks,
+                self.render_selection_corners(window, cx),
+                self.render_cursor(window, cx),
+            ];
             (
                 Some(editor.into_any_element()),
                 overlays.into_iter().flatten().collect(),

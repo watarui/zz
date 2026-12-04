@@ -1212,6 +1212,44 @@ fn normal_mode_draws_own_block_cursor(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn visual_mode_draws_block_cursor_on_the_moving_end(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", |_| {});
+    keys(cx, "lvl");
+    assert_eq!(
+        cursor_look(&view, cx),
+        Some((super::cursor::Look::Block, true))
+    );
+    let shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            (view.state.read(cx).selected_range(), view.shown_cursor(cx))
+        })
+    };
+    // 部品の選択は `c` の後ろまで。カーソルは `c` に描く
+    assert_eq!(shown(&view, cx), (1..3, 2));
+    keys(cx, "o");
+    assert_eq!(shown(&view, cx), (1..3, 1));
+    keys(cx, "<esc>Vj");
+    assert_eq!(shown(&view, cx).1, 6);
+}
+
+#[gpui_kit::test]
+fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n\nij\n", |_| {});
+    keys(cx, "lvjj");
+    let spans = cx.update(|window, cx| {
+        let view = view.read(cx);
+        let state = view.state.read(cx);
+        super::selection_corners::selection_spans(state, state.selected_range(), window, cx)
+    });
+    // `bcd` と改行、`efgh` と改行、空の行の改行
+    assert_eq!(spans.len(), 3, "{spans:?}");
+    assert!(spans[0].left > spans[1].left);
+    assert_eq!(spans[1].left, spans[2].left);
+    assert!(spans[2].right > spans[2].left);
+    assert!(spans[1].right > spans[2].right);
+}
+
+#[gpui_kit::test]
 fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "i");

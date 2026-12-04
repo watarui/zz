@@ -3,8 +3,9 @@
 //! 点滅の見え方（[`CursorBlinking`]）は `zz-core` の [`cursor::frame`]。ここは見え方を受け取って描き、
 //! 次に描き直す時（毎フレームか、何ミリ秒後か）を仕掛ける。
 //!
-//! - Normal モードのブロックカーソルは、いつもここで描く（部品のカーソルは幅 1px の縦線だけ）。
+//! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（部品のカーソルは幅 1px の縦線だけ）。
 //!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
+//!   Visual モードでは選択の動く側の端の文字に描き、選んでいる間もどこにカーソルがあるかわかるようにする。
 //! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` なら部品に任せる。`smooth` / `phase` / `expand` は
 //!   部品が描けないので、部品のカーソルを透明にしてここで描く。部品は描くたびにテーマから色を設定し直すので、
 //!   部品の配置のあと（`canvas` の prepaint）で毎回透明にする。複数カーソルのときは位置を読めないので部品に任せる。
@@ -59,7 +60,8 @@ impl DocumentView {
             return None;
         }
         let editor_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
-        if self.vim_enabled() && self.vim.mode() == ModeKind::Normal {
+        let mode = self.vim.mode();
+        if self.vim_enabled() && (mode == ModeKind::Normal || mode.is_visual()) {
             // ほかの入力欄（検索バーなど）にフォーカスがある間も、位置がわかるように点滅させずに見せる
             let focused = editor_focused || self.focus.is_focused(window);
             return Some((Look::Block, focused && window.is_window_active()));
@@ -191,7 +193,7 @@ impl DocumentView {
 }
 
 /// 1 文字（か空白 1 つ）を本文の文字の形にする
-fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> ShapedLine {
+pub(super) fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> ShapedLine {
     let theme = cx.theme();
     let run = TextRun {
         len: text.len(),

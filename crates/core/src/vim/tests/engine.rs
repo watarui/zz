@@ -393,6 +393,20 @@ mod mode {
     }
 
     #[test]
+    fn visual_head_is_the_moving_end_of_the_selection() {
+        let mut vim = Harness::new("a|bcd\nef");
+        assert_eq!(vim.vim.visual_head(), None);
+        vim.keys("vl");
+        assert_eq!(vim.vim.visual_head(), Some(2));
+        vim.keys("o");
+        assert_eq!(vim.vim.visual_head(), Some(1));
+        vim.keys("<Esc>Vj");
+        assert_eq!(vim.vim.visual_head(), Some(6));
+        vim.keys("<Esc>");
+        assert_eq!(vim.vim.visual_head(), None);
+    }
+
+    #[test]
     fn visual_o_swaps_ends() {
         let mut vim = Harness::new("a|bcd");
         vim.keys("vlol");

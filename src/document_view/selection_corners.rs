@@ -1,0 +1,295 @@
+//! 選択の角を丸く見せる。
+//!
+//! 部品は選択を角ばった形で文字の下に塗り、形を変える口を持たない。そこで部品が塗ったあとに、角の外側へ
+//! 小さな扇形を重ねる（形は `zz-core` の [`selection::corners`]）。凸の角は背景の色で削り、凹の角は選択の色で
+//! 埋める。扇形は行の高さの 15% ほどなので、重ねても文字にはまずかからない。
+//!
+//! 行ごとの選択の左右の端は、部品が配置した位置（`range_to_bounds`）を読んで求める。折り返した行は、
+//! 表示行が変わる位置を二分探索で探す。
+
+use std::ops::Range;
+
+use gpui_kit::base::input::{EditorState, RopeExt as _};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{
+    AnyElement, ContentMask, Context, Hsla, IntoElement as _, PathBuilder, Pixels, Point,
+    Styled as _, Window, canvas, point, px,
+};
+use zz_core::layout::selection::{self, Edge, Paint, Span, Toward};
+use zz_core::vim::ModeKind;
+
+use super::cursor::shape;
+use super::{DocumentView, editor_background};
+
+/// 角の半径（行の高さに対する割合）。Zed と同じくらい
+const RADIUS_RATIO: f32 = 0.15;
+
+/// 選択の 1 つの表示行
+struct Row {
+    span: Span,
+    /// 表示行の上端（ウインドウの座標）
+    top: Pixels,
+    /// 部品が今の行として背景を塗っている行か
+    active: bool,
+}
+
+impl DocumentView {
+    /// 選択の角に重ねる扇形を描く。選択がない・部品が選択を描かないときは `None`
+    pub(super) fn render_selection_corners(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.shows_table() || !window.is_window_active() {
+            return None;
+        }
+        let state = self.state.read(cx);
+        if !state.has_selection_focus(window, cx) {
+            return None;
+        }
+        // 形ごとの範囲。矩形選択は行ごとの範囲を 1 つの形にする。複数の選択（`occurrences`）は丸めない
+        let ranges = if self.vim_enabled() && self.vim.mode() == ModeKind::VisualBlock {
+            self.block.clone()
+        } else if self.occurrences.len() <= 1 {
+            let range = state.selected_range();
+            if range.is_empty() {
+                return None;
+            }
+            vec![range]
+        } else {
+            return None;
+        };
+        if ranges.iter().all(Range::is_empty) {
+            return None;
+        }
+        let block = ranges.len() > 1;
+
+        let theme = cx.theme();
+        let background = editor_background(cx);
+        // 部品は行番号を出しているときだけ今の行に背景を塗る
+        let active_line = theme
+            .highlight_theme
+            .style
+            .editor_active_line
+            .filter(|_| !self.is_listing() && self.document.shows_line_numbers(&self.config));
+        let active_background = active_line.map_or(background, |line| background.blend(line));
+        let selection_color = theme.selection;
+        let space = shape(window, " ", background, cx).width;
+        let state = self.state.clone();
+        Some(
+            canvas(
+                move |_, window, cx| {
+                    let state = state.read(cx);
+                    let input = state.input_bounds();
+                    let line_height = state.range_to_bounds(&(0..0))?.size.height;
+                    let active_row = state.text().offset_to_point(state.cursor()).row;
+                    let layout = Layout {
+                        state,
+                        window,
+                        cx,
+                        space,
+                        visible: (input.top() - line_height)..input.bottom(),
+                    };
+                    let shapes: Vec<Vec<Row>> = if block {
+                        vec![
+                            ranges
+                                .iter()
+                                .filter(|range| !range.is_empty())
+                                .flat_map(|range| layout.rows(range.clone(), active_row))
+                                .collect(),
+                        ]
+                    } else {
+                        ranges
+                            .iter()
+                            .map(|range| layout.rows(range.clone(), active_row))
+                            .collect()
+                    };
+                    Some((shapes, line_height, input))
+                },
+                move |_, layout, window, _| {
+                    let Some((shapes, line_height, input)) = layout else {
+                        return;
+                    };
+                    let radius = line_height * RADIUS_RATIO;
+                    window.with_content_mask(Some(ContentMask { bounds: input }), |window| {
+                        for rows in &shapes {
+                            let spans: Vec<Span> = rows.iter().map(|row| row.span).collect();
+                            for corner in selection::corners(&spans, radius.into()) {
+                                let row = &rows[corner.row];
+                                let color = match corner.paint {
+                                    Paint::Selection => selection_color,
+                                    Paint::Background if row.active => active_background,
+                                    Paint::Background => background,
+                                };
+                                paint_corner(window, row, line_height, corner, color);
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+}
+
+/// 選択の表示行ごとの左右の端（テスト用）
+#[cfg(test)]
+pub(super) fn selection_spans(
+    state: &EditorState,
+    range: Range<usize>,
+    window: &Window,
+    cx: &gpui_kit::App,
+) -> Vec<Span> {
+    let input = state.input_bounds();
+    let layout = Layout {
+        state,
+        window,
+        cx,
+        space: px(5.),
+        visible: (input.top() - px(100.))..input.bottom(),
+    };
+    layout
+        .rows(range, usize::MAX)
+        .into_iter()
+        .map(|row| row.span)
+        .collect()
+}
+
+/// 扇形を 1 つ塗る
+fn paint_corner(
+    window: &mut Window,
+    row: &Row,
+    line_height: Pixels,
+    corner: selection::Corner,
+    color: Hsla,
+) {
+    let radius = px(corner.radius);
+    let (y, dy) = match corner.edge {
+        Edge::Top => (row.top, radius),
+        Edge::Bottom => (row.top + line_height, -radius),
+    };
+    let dx = match corner.toward {
+        Toward::Right => radius,
+        Toward::Left => -radius,
+    };
+    let at = point(px(corner.x), y);
+    let mut path = PathBuilder::fill();
+    path.move_to(at);
+    path.line_to(point(at.x + dx, at.y));
+    path.curve_to(point(at.x, at.y + dy), at);
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// 部品が配置した位置を読む
+struct Layout<'a> {
+    state: &'a EditorState,
+    window: &'a Window,
+    cx: &'a gpui_kit::App,
+    /// 選んだ改行に部品が取る幅
+    space: Pixels,
+    /// 描く表示行の上端の範囲（見えているところと、その 1 行上）
+    visible: Range<Pixels>,
+}
+
+impl Layout<'_> {
+    /// 位置の左上。折り返しの境目では次の表示行の頭
+    fn at(&self, offset: usize) -> Option<Point<Pixels>> {
+        self.state
+            .range_to_bounds(&(offset..offset))
+            .map(|bounds| bounds.origin)
+    }
+
+    /// `range` が見えている表示行ごとに、部品が塗る選択の左右の端
+    fn rows(&self, range: Range<usize>, active_row: usize) -> Vec<Row> {
+        let text = self.state.text();
+        let Some(lines) = self.state.visible_row_range() else {
+            return Vec::new();
+        };
+        let first = text.offset_to_point(range.start).row.max(lines.start);
+        let last = text
+            .offset_to_point(range.end)
+            .row
+            .min(lines.end.saturating_sub(1));
+        let mut rows = Vec::new();
+        for line in first..=last {
+            let (start, end) = (text.line_start_offset(line), text.line_end_offset(line));
+            // 部品は選んだ改行に空白 1 つ分の幅を取る（空の行も）
+            let newline = range.start <= end && range.end > end;
+            let (from, to) = (range.start.max(start), range.end.min(end));
+            if from > to || (from == to && !newline) {
+                continue;
+            }
+            self.line_rows(from, to, newline, line == active_row, &mut rows);
+        }
+        rows
+    }
+
+    /// 1 つの行（`from..to`）を折り返しの表示行に分ける
+    fn line_rows(&self, from: usize, to: usize, newline: bool, active: bool, rows: &mut Vec<Row>) {
+        let Some(end) = self.at(to) else {
+            return;
+        };
+        let mut cursor = from;
+        // 見えているところより上の表示行は飛ばす
+        if self.at(cursor).is_some_and(|at| at.y < self.visible.start) {
+            if end.y < self.visible.start {
+                return;
+            }
+            cursor = self.first(cursor, to, |at| at.y >= self.visible.start);
+        }
+        while let Some(start) = self.at(cursor) {
+            if start.y > self.visible.end {
+                return;
+            }
+            if end.y <= start.y {
+                let right = if newline { end.x + self.space } else { end.x };
+                rows.push(row(start, right, active));
+                return;
+            }
+            // 次の表示行の頭と、この表示行の最後の文字
+            let next = self.first(cursor, to, |at| at.y > start.y);
+            let text = self.state.text();
+            let last = text.floor_char_boundary(next.saturating_sub(1)).max(cursor);
+            let width = text.char_at(last).map_or(px(0.), |ch| {
+                shape(self.window, &ch.to_string(), Hsla::default(), self.cx).width
+            });
+            let right = self.at(last).map_or(start.x, |at| at.x + width);
+            rows.push(row(start, right, active));
+            cursor = next;
+        }
+    }
+
+    /// `lo` より後ろ `hi` まで（文字の境目）で、`found` を満たす最初の位置。
+    /// `found` は位置について単調で、`lo` では満たさず `hi` では満たすこと
+    fn first(&self, mut lo: usize, mut hi: usize, found: impl Fn(Point<Pixels>) -> bool) -> usize {
+        let text = self.state.text();
+        loop {
+            let after = lo + text.char_at(lo).map_or(1, char::len_utf8);
+            if after >= hi {
+                return hi;
+            }
+            let mid = text.floor_char_boundary(lo + (hi - lo) / 2).max(after);
+            if self.at(mid).is_some_and(&found) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+    }
+}
+
+fn row(start: Point<Pixels>, right: Pixels, active: bool) -> Row {
+    Row {
+        span: Span {
+            left: start.x.into(),
+            right: right.into(),
+        },
+        top: start.y,
+        active,
+    }
+}
