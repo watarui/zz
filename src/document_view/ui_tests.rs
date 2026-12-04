@@ -68,6 +68,15 @@ fn open_in<'a>(
     (view, cx)
 }
 
+/// macOS では Cmd、Linux では Ctrl を付けたキー（アプリのショートカットの修飾キー。`main.rs` の `primary!` と同じ）
+fn primary(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("cmd-{key}")
+    } else {
+        format!("ctrl-{key}")
+    }
+}
+
 /// 表で開く設定（既定）
 fn table(config: &mut AppConfig) {
     config.csv.table = true;
@@ -645,21 +654,21 @@ fn disabling_table_in_config_returns_to_text(cx: &mut TestAppContext) {
 fn copy_and_undo_shortcuts_work_in_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "vl");
-    cx.update(|window, cx| window.press("cmd-c", cx));
+    cx.update(|window, cx| window.press(&primary("c"), cx));
     assert_eq!(clipboard(cx).as_deref(), Some("a\tb"));
     keys(cx, "<esc>0jj");
-    cx.update(|window, cx| window.press("cmd-v", cx));
+    cx.update(|window, cx| window.press(&primary("v"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
-    cx.update(|window, cx| window.press("cmd-z", cx));
+    cx.update(|window, cx| window.press(&primary("z"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), TABLE);
-    cx.update(|window, cx| window.press("cmd-shift-z", cx));
+    cx.update(|window, cx| window.press(&primary("shift-z"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
-    cx.update(|window, cx| window.press("cmd-a", cx));
+    cx.update(|window, cx| window.press(&primary("a"), cx));
     assert_eq!(selection(&view, cx), Some((0, 0, 3, 2)));
-    cx.update(|window, cx| window.press("cmd-x", cx));
+    cx.update(|window, cx| window.press(&primary("x"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), ",,\n,,\n,,\n,,\n");
 }
@@ -670,8 +679,8 @@ fn copy_while_editing_copies_from_input(cx: &mut TestAppContext) {
     keys(cx, "a");
     // 入力欄の中身をすべて選んでコピーする（表のセルのコピーにはならない）
     cx.update(|window, cx| {
-        window.press("cmd-a", cx);
-        window.press("cmd-c", cx);
+        window.press(&primary("a"), cx);
+        window.press(&primary("c"), cx);
     });
     assert_eq!(clipboard(cx).as_deref(), Some("a"));
     assert_eq!(selection(&view, cx), None);
@@ -696,7 +705,7 @@ fn table_commits_pending_edit_while_search_bar_open(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "sx");
     // 書いている途中に検索バーを開くと、入力欄からフォーカスが外れて確定する
-    cx.update(|window, cx| window.press("cmd-f", cx));
+    cx.update(|window, cx| window.press(&primary("f"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
     assert_eq!(draft(&view, cx), None);
@@ -1044,7 +1053,7 @@ fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bo
 #[gpui_kit::test]
 fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    cx.update(|window, cx| window.press("cmd-shift-f", cx));
+    cx.update(|window, cx| window.press(&primary("shift-f"), cx));
     cx.run_until_parked();
     assert!(filter_focused(&view, cx));
     keys(cx, "tokyo");
@@ -1078,7 +1087,7 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
         Some("tokyo")
     );
     // 入力欄での Esc で、絞り込みをやめて表に戻る
-    cx.update(|window, cx| window.press("cmd-shift-f", cx));
+    cx.update(|window, cx| window.press(&primary("shift-f"), cx));
     cx.run_until_parked();
     assert!(filter_focused(&view, cx));
     keys(cx, "<esc>");
@@ -1187,11 +1196,11 @@ fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     act(cx, ShowFilter);
     keys(cx, "osaka OR kyoto");
     assert_eq!(body(&view, cx), [2, 4]);
-    cx.update(|window, cx| window.press("cmd-a", cx));
+    cx.update(|window, cx| window.press(&primary("a"), cx));
     keys(cx, "name:/^[ab]/");
     assert_eq!(body(&view, cx), [1, 2]);
     // 正しくない正規表現は、どの行にも合わない
-    cx.update(|window, cx| window.press("cmd-a", cx));
+    cx.update(|window, cx| window.press(&primary("a"), cx));
     keys(cx, "/(/");
     assert_eq!(body(&view, cx), [0usize; 0]);
 }

@@ -54,7 +54,7 @@ mod pickers;
 mod recent_files;
 mod tab_bar;
 #[cfg(test)]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", zz_ui_tests))]
 mod ui_tests;
 
 pub use actions::*;

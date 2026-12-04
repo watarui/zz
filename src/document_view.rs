@@ -48,7 +48,7 @@ mod status_menus;
 mod sync;
 mod toggles;
 #[cfg(test)]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", zz_ui_tests))]
 mod ui_tests;
 mod vim_commands;
 mod vim_input;

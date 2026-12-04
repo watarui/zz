@@ -78,12 +78,12 @@ impl FilterBar {
         }
     }
 
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
     pub(super) fn query(&self) -> &str {
         &self.query
     }
 
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(test, any(target_os = "macos", zz_ui_tests)))]
     pub(super) fn is_focused(&self, window: &Window, cx: &gpui_kit::App) -> bool {
         use gpui_kit::Focusable as _;
         self.input.read(cx).focus_handle(cx).is_focused(window)

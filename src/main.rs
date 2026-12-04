@@ -22,7 +22,7 @@ mod host;
 mod i18n;
 mod languages;
 #[cfg(test)]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", zz_ui_tests))]
 mod list_keys_tests;
 mod logger;
 mod menus;

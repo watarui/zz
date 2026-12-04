@@ -22,8 +22,8 @@ log = "0.4.35"
 smol = "2.0.2"
 
 # 画面を出さずにウインドウを動かすテスト（キーやクリックを送って、状態を確かめる）。
-# Linux ではまだ確かめていないので、macOS でだけ使う（Linux のビルドとテストは今までどおり）
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+# macOS で動かす。Linux では `RUSTFLAGS="--cfg zz_ui_tests"` を付けたときだけ動かす（CI で試している途中）
+[target.'cfg(any(target_os = "macos", zz_ui_tests))'.dev-dependencies]
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
 
 [lints]
@@ -32,6 +32,8 @@ workspace = true
 # リントのレベル（閾値などの細かい設定は .clippy.toml）。どの crate も同じものを使う
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# 画面を出さないテストを Linux でも動かすための cfg（Cargo.toml の dev-dependencies と src のテストのモジュール）
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(zz_ui_tests)"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
