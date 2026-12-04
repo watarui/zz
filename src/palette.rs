@@ -11,6 +11,7 @@ use crate::i18n::{t, tf};
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::i18n::{Language, translate};
 use zz_core::vim::{Toggle, VimOption};
 
 use zz_core::app::tabs::DocumentId;
@@ -66,11 +67,12 @@ pub enum Compare {
 }
 
 pub struct Entry {
-    /// 日本語の名前（名前に添えて出す。探すときにも一致させる）
+    /// 今の言語の名前（名前に添えて出す。探すときにも一致させる）
     pub label: String,
     /// 主に出す名前（`分類: すること`）
     pub english: String,
-    /// 名前に出てこないが、探すときに一致させる語
+    /// 名前に出てこないが、探すときに一致させる語（英語で使っていても日本語の名前で探せるよう、
+    /// 決まった文の名前なら日本語の名前も入れる）
     pub keywords: Vec<&'static str>,
     pub run: Run,
 }
@@ -82,26 +84,58 @@ impl Entry {
     }
 }
 
-fn entry(label: impl Into<String>, english: impl Into<String>, run: Run) -> Entry {
+/// 項目の名前。決まった文（`t("…")`）なら、今の言語にかかわらず日本語の名前でも探せる
+enum Label {
+    Fixed(&'static str),
+    /// 値を差し込んだ文（`tf!`）。今の言語の名前だけで探す
+    Filled(String),
+}
+
+impl From<&'static str> for Label {
+    fn from(label: &'static str) -> Self {
+        Self::Fixed(label)
+    }
+}
+
+impl From<String> for Label {
+    fn from(label: String) -> Self {
+        Self::Filled(label)
+    }
+}
+
+fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry {
+    let (label, keywords) = match label.into() {
+        Label::Fixed(label) => {
+            // 英語で使っているときの名前は英語の文そのものなので、対訳表から日本語の名前を引ける
+            // （日本語で使っているときは、引いても同じ文が返る）
+            let japanese = translate(Language::Ja, label);
+            let keywords = (japanese != label)
+                .then_some(japanese)
+                .into_iter()
+                .collect();
+            (label.to_string(), keywords)
+        }
+        Label::Filled(label) => (label, Vec::new()),
+    };
     Entry {
-        label: label.into(),
+        label,
         english: english.into(),
-        keywords: Vec::new(),
+        keywords,
         run,
     }
 }
 
-fn action(label: &str, english: &str, action: impl Action) -> Entry {
+fn action(label: impl Into<Label>, english: &str, action: impl Action) -> Entry {
     entry(label, english, Run::Action(Box::new(action)))
 }
 
-fn document(label: impl Into<String>, english: impl Into<String>, event: DocumentEvent) -> Entry {
+fn document(label: impl Into<Label>, english: impl Into<String>, event: DocumentEvent) -> Entry {
     entry(label, english, Run::Document(event))
 }
 
 impl Entry {
     fn with_keywords(mut self, keywords: &[&'static str]) -> Self {
-        self.keywords = keywords.to_vec();
+        self.keywords.extend_from_slice(keywords);
         self
     }
 }
@@ -286,7 +320,7 @@ fn table_entries() -> Vec<Entry> {
 
 /// 選んでいる文書を比べて差分のタブを開く
 fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
-    let compare = |label: String, english: String, with| {
+    let compare = |label: Label, english: String, with| {
         entry(label, english, Run::Compare(with)).with_keywords(&["diff"])
     };
     let mut entries = Vec::new();
@@ -314,7 +348,7 @@ fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     ]);
     entries.extend(others.iter().map(|(id, title)| {
         compare(
-            tf!("Compare: Tab \"{}\"", title),
+            tf!("Compare: Tab \"{}\"", title).into(),
             format!("diff: compare with tab \"{title}\""),
             Compare::Tab(*id),
         )

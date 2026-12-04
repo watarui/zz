@@ -94,6 +94,18 @@ fn enter_runs_the_narrowed_command(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
 }
 
+/// 英語で使っていても、決まった名前のコマンドは日本語の名前で探せる
+#[gpui_kit::test]
+fn commands_are_found_by_their_japanese_name_in_english(cx: &mut TestAppContext) {
+    let entries = crate::palette::entries(crate::palette::Scope::Diff);
+    let (_, events, cx) = open(cx, PaletteContent::Commands(entries));
+    let japanese = zz_core::i18n::translate(zz_core::i18n::Language::Ja, "New Tab");
+    assert_ne!(japanese, "New Tab");
+    input(cx, japanese);
+    press(cx, "enter");
+    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+}
+
 #[gpui_kit::test]
 fn escape_dismisses(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, PaletteContent::Commands(commands()));
