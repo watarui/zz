@@ -100,7 +100,12 @@ impl DocumentView {
         .detach();
     }
 
-    fn reopen(&mut self, encoding: TextEncoding, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reopen(
+        &mut self,
+        encoding: TextEncoding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             return;
         };

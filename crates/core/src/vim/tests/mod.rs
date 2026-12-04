@@ -5,6 +5,7 @@
 
 mod block;
 mod engine;
+mod ex_more;
 mod extra;
 mod more_commands;
 

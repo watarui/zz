@@ -18,7 +18,7 @@ mod text;
 #[cfg(test)]
 mod tests;
 
-pub use command::{Command, Notice, Prompt, Reaction, TabRequest, Toggle, VimOption};
+pub use command::{Command, InsertSource, Notice, Prompt, Reaction, TabRequest, Toggle, VimOption};
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
 pub use state::{ModeKind, Settings};
 

@@ -14,13 +14,15 @@ use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchQuery};
 use crate::text::{Buffer, TextSource};
 
 use super::Vim;
-use super::command::{Command, Notice, Prompt, Reaction};
-use super::ex::{ExCommand, Lines, Matching, Occurrences, ShiftDirection, SortOptions, Substitute};
+use super::command::{Command, InsertSource, Notice, Prompt, Reaction, TabRequest, Toggle};
+use super::ex::{
+    CaseOption, ExCommand, Lines, Matching, Occurrences, ShiftDirection, SortOptions, Substitute,
+};
 use super::input::{Event, Key, KeyInput, Modifier, View};
 use super::state::{
-    BlockInsert, Change, CharCommand, CommandLine, Find, FindStop, Insert, LastSearch, Mode,
-    Operator, Pending, Prefix, Recording, Register, RegisterKind, Scope, ShortLines, Visual,
-    VisualKind, toggle_case,
+    BlockInsert, CaseOptions, Change, CharCommand, CommandLine, Find, FindStop, Insert, LastSearch,
+    Mark, MarkJump, Mode, Operator, Pending, Prefix, Recording, Register, RegisterKind, Scope,
+    ShortLines, Visual, VisualKind, toggle_case,
 };
 use super::text::{CharClass, Column, VimText};
 
@@ -517,6 +519,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'r' if operator.is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Replace));
             }
+            'm' if operator.is_none() => {
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::SetMark));
+            }
+            '\'' | '`' if operator.is_none() => {
+                let jump = if ch == '`' {
+                    MarkJump::Exact
+                } else {
+                    MarkJump::Line
+                };
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::JumpMark(jump)));
+            }
             ';' | ',' => match self.vim.memory.last_find {
                 Some((find, target)) => {
                     let find = if ch == ',' { find.reversed() } else { find };
@@ -679,6 +692,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.clear_pending();
             }
+            CharCommand::SetMark => {
+                if ch.is_ascii_lowercase() {
+                    let cursor = self.cursor();
+                    let line = self.text.line(cursor);
+                    let column = cursor - self.text.line_range(line).start;
+                    self.vim.memory.marks.insert(ch, Mark { line, column });
+                }
+                self.clear_pending();
+            }
+            CharCommand::JumpMark(jump) => {
+                self.jump_to_mark(ch, jump);
+                self.clear_pending();
+            }
             CharCommand::Find(find) => {
                 self.vim.memory.last_find = Some((find, ch));
                 self.apply_motion(
@@ -691,6 +717,28 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 );
             }
         }
+    }
+
+    /// `'a` `` `a ``。印がなければ知らせる（E20）
+    fn jump_to_mark(&mut self, mark: char, jump: MarkJump) {
+        let Some(Mark { line, column }) = self.vim.memory.marks.get(&mark).copied() else {
+            self.notify(Notice::MarkNotSet);
+            return;
+        };
+        let line = line.min(self.text.last_line());
+        let target = match jump {
+            MarkJump::Line => self.text.first_non_blank(line),
+            MarkJump::Exact => {
+                // 行が短くなっていれば行末（文字の途中なら、その文字の頭）
+                let content = self.text.line_text(line);
+                let mut column = column.min(content.len());
+                while !content.is_char_boundary(column) {
+                    column -= 1;
+                }
+                self.text.line_range(line).start + column
+            }
+        };
+        self.move_cursor_or_head(target);
     }
 
     fn normal_command(&mut self, ch: char) {
@@ -2038,7 +2086,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Direction::Forward => self.text.next(from).max(from + 1).min(self.text.len()),
             Direction::Backward => from,
         };
-        let Ok(query) = vim_query(pattern, None) else {
+        let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
             if quiet == Quiet::No {
                 self.notify(Notice::InvalidPattern(pattern.to_string()));
             }
@@ -2115,6 +2163,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     // MARK: Ex コマンド
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Ex コマンドごとの分岐を 1 つの match に並べる"
+    )]
     fn execute_ex(&mut self, input: &str, visual_lines: Option<Range<usize>>) {
         // テキストが改行で終わるとき、そのあとの空の行は Vim と同じく行として数えない（`:%sort` `:$` など）
         let mut last = self.text.last_line();
@@ -2125,6 +2177,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             current: self.text.line(self.view.selection.start).min(last),
             last,
             visual: visual_lines,
+            marks: self
+                .vim
+                .memory
+                .marks
+                .iter()
+                .map(|(name, mark)| (*name, mark.line))
+                .collect(),
         };
         let Some(command) = ExCommand::parse(input, &lines) else {
             let input = input.trim_matches([' ', '\t']).to_string();
@@ -2179,8 +2238,159 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Join(lines) => self.join_lines(lines.len(), Some(lines.start)),
             ExCommand::Set(option, toggle) => self.out.push(Command::SetOption(option, toggle)),
-            ExCommand::Substitute(substitute) => self.substitute(&substitute),
+            ExCommand::Substitute(substitute) => {
+                self.substitute(&substitute);
+                // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
+                self.vim.memory.last_substitute = Some(substitute);
+            }
+            ExCommand::WriteQuitAll => self.out.extend([
+                Command::Tabs(TabRequest::WriteAll),
+                Command::Tabs(TabRequest::CloseAll),
+            ]),
+            ExCommand::SaveAs(name) => self.out.push(Command::SaveAs(name)),
+            ExCommand::Revert => {
+                self.vim.mode = Mode::Normal;
+                self.out.push(Command::Revert);
+            }
+            ExCommand::Move { lines, to } => self.move_lines(lines, to),
+            ExCommand::Copy { lines, to } => self.copy_lines(lines, to),
+            ExCommand::Normal { lines, keys } => {
+                self.vim.mode = Mode::Normal;
+                self.out.push(Command::Normal { lines, keys });
+            }
+            ExCommand::Retab { lines, width } => self.retab(lines, width),
+            ExCommand::Registers => {
+                let text = self.vim.memory.register.as_ref().map(|r| r.text.clone());
+                self.notify(Notice::Register(text));
+            }
+            ExCommand::Marks => self.list_marks(),
+            ExCommand::WorkingDirectory => self.out.push(Command::ShowDirectory),
+            ExCommand::Read { to, source } => self.read_into(to, source),
+            ExCommand::Shell(command) => self.out.push(Command::RunShell(command)),
+            ExCommand::Filter { lines, command } => {
+                self.vim.mode = Mode::Normal;
+                let start = self.text.line_range_with_newline(lines.start).start;
+                let end = self.text.line_range_with_newline(lines.end - 1).end;
+                self.out.push(Command::Filter {
+                    range: start..end,
+                    command,
+                });
+            }
+            ExCommand::RepeatSubstitute { lines, keep_flags } => {
+                let Some(previous) = self.vim.memory.last_substitute.clone() else {
+                    self.notify(Notice::NoPreviousSubstitute);
+                    return;
+                };
+                let mut command = Substitute { lines, ..previous };
+                if !keep_flags {
+                    command.occurrences = Occurrences::First;
+                    command.case = None;
+                }
+                self.substitute(&command);
+            }
+            ExCommand::SetCase(option, toggle) => {
+                let case = &mut self.vim.memory.case;
+                let flag = match option {
+                    CaseOption::IgnoreCase => &mut case.ignore_case,
+                    CaseOption::SmartCase => &mut case.smart_case,
+                };
+                *flag = match toggle {
+                    Toggle::On => true,
+                    Toggle::Off => false,
+                    Toggle::Flip => !*flag,
+                };
+            }
+            ExCommand::SetTabStop(width) => {
+                self.vim.settings.shift_width = width;
+                self.out.push(Command::SetTabWidth(width));
+            }
         }
+    }
+
+    /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行へ
+    fn move_lines(&mut self, lines: Range<usize>, to: usize) {
+        let moved = self.line_contents(lines.clone());
+        if to <= lines.start {
+            let mut new_lines = moved;
+            let count = new_lines.len();
+            new_lines.extend(self.line_contents(to..lines.start));
+            self.replace_lines(to..lines.end, &new_lines, to + count - 1);
+        } else {
+            let mut new_lines = self.line_contents(lines.end..to);
+            new_lines.extend(moved);
+            self.replace_lines(lines.start..to, &new_lines, to - 1);
+        }
+    }
+
+    /// `:t` `:co`。カーソルは写した最後の行へ
+    fn copy_lines(&mut self, lines: Range<usize>, to: usize) {
+        let copied = self.line_contents(lines);
+        let count = copied.len();
+        if to == 0 {
+            let mut new_lines = copied;
+            new_lines.extend(self.line_contents(0..1));
+            self.replace_lines(0..1, &new_lines, count - 1);
+        } else {
+            let mut new_lines = self.line_contents(to - 1..to);
+            new_lines.extend(copied);
+            self.replace_lines(to - 1..to, &new_lines, to - 1 + count);
+        }
+    }
+
+    /// `:retab`。タブを、次のタブの位置までの空白に直す
+    fn retab(&mut self, lines: Range<usize>, width: Option<usize>) {
+        if let Some(width) = width {
+            self.vim.settings.shift_width = width;
+            self.out.push(Command::SetTabWidth(width));
+        }
+        let width = self.vim.settings.shift_width.max(1);
+        let contents = self.line_contents(lines.clone());
+        let expanded: Vec<String> = contents
+            .iter()
+            .map(|line| expand_tabs(line, width))
+            .collect();
+        if expanded != contents {
+            let cursor = self
+                .text
+                .line(self.cursor())
+                .clamp(lines.start, lines.end - 1);
+            self.replace_lines(lines, &expanded, cursor);
+        }
+    }
+
+    /// `:marks`
+    fn list_marks(&mut self) {
+        let last = self.text.last_line();
+        let marks = self
+            .vim
+            .memory
+            .marks
+            .iter()
+            .filter(|(_, mark)| mark.line <= last)
+            .map(|(name, mark)| {
+                let text = self.text.line_text(mark.line).trim().to_string();
+                (*name, mark.line + 1, mark.column, text)
+            })
+            .collect();
+        self.notify(Notice::Marks(marks));
+    }
+
+    /// `:r`。`to` 行目の後ろ（行頭）に差し込むよう頼む
+    fn read_into(&mut self, to: usize, source: InsertSource) {
+        self.vim.mode = Mode::Normal;
+        let (at, newline_before) = if to == 0 {
+            (0, false)
+        } else {
+            let line = (to - 1).min(self.text.last_line());
+            let with_newline = self.text.line_range_with_newline(line);
+            let has_newline = with_newline.end > self.text.line_range(line).end;
+            (with_newline.end, !has_newline)
+        };
+        self.out.push(Command::Insert {
+            source,
+            at,
+            newline_before,
+        });
     }
 
     /// 行をまとめて置き換え、指定した行の先頭（空白以外）にカーソルを置く
@@ -2255,7 +2465,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:g/pattern/d`
     fn delete_matching_lines(&mut self, lines: Range<usize>, pattern: &str, delete: Matching) {
-        let Ok(query) = vim_query(pattern, None) else {
+        let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
             self.notify(Notice::InvalidPattern(pattern.to_string()));
             return;
         };
@@ -2278,7 +2488,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:s`
     fn substitute(&mut self, command: &Substitute) {
-        let Ok(query) = vim_query(&command.pattern, command.case) else {
+        let Ok(query) = vim_query(&command.pattern, command.case, self.vim.memory.case) else {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
@@ -2345,15 +2555,18 @@ fn shift_direction(operator: Operator) -> Option<ShiftDirection> {
     }
 }
 
-/// Vim の検索は正規表現。大文字を含むときだけ大文字小文字を区別する（smartcase）。
+/// Vim の検索は正規表現。既定では、大文字を含むときだけ大文字小文字を区別する（ignorecase と smartcase）。
 fn vim_query(
     pattern: &str,
     case: Option<CaseSensitivity>,
+    options: CaseOptions,
 ) -> Result<SearchQuery, crate::search::SearchError> {
-    let case = case.unwrap_or(if pattern.chars().any(char::is_uppercase) {
-        CaseSensitivity::Sensitive
-    } else {
+    let insensitive =
+        options.ignore_case && !(options.smart_case && pattern.chars().any(char::is_uppercase));
+    let case = case.unwrap_or(if insensitive {
         CaseSensitivity::Insensitive
+    } else {
+        CaseSensitivity::Sensitive
     });
     SearchQuery::new(pattern, PatternSyntax::Regex, case)
 }
@@ -2453,4 +2666,21 @@ impl Replay {
             }
         }
     }
+}
+
+/// タブを `width` ごとの位置までの空白に直す（列は文字の数で数える）
+fn expand_tabs(line: &str, width: usize) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut column = 0;
+    for ch in line.chars() {
+        if ch == '\t' {
+            let spaces = width - column % width;
+            result.extend(std::iter::repeat_n(' ', spaces));
+            column += spaces;
+        } else {
+            result.push(ch);
+            column += 1;
+        }
+    }
+    result
 }

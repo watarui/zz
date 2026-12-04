@@ -271,6 +271,42 @@ pub enum Scope {
 pub enum CharCommand {
     Replace,
     Find(Find),
+    /// `m`
+    SetMark,
+    /// `'`（`Line`）と `` ` ``（`Exact`）
+    JumpMark(MarkJump),
+}
+
+/// 印へどう移るか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MarkJump {
+    /// `'a`: その行の最初の空白でない文字
+    Line,
+    /// `` `a ``: 付けた位置そのもの
+    Exact,
+}
+
+/// `m` で付けた位置。行と、行頭からのバイト数で持つ（編集で行がずれても追いかけない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// 検索で大文字小文字をどう扱うか（Vim の `ignorecase` と `smartcase`。既定は両方 ON）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaseOptions {
+    pub ignore_case: bool,
+    pub smart_case: bool,
+}
+
+impl Default for CaseOptions {
+    fn default() -> Self {
+        Self {
+            ignore_case: true,
+            smart_case: true,
+        }
+    }
 }
 
 /// `f` `F` `t` `T` の向きと止まる位置
@@ -359,6 +395,9 @@ impl Pending {
             Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
             Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
             Some(Prefix::Char(CharCommand::Find(find))) => result.push(find.key()),
+            Some(Prefix::Char(CharCommand::SetMark)) => result.push('m'),
+            Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Line))) => result.push('\''),
+            Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
             None => {}
         }
         result
@@ -416,4 +455,9 @@ pub struct Memory {
     /// `j` `k` で保ちたい列
     pub desired_column: Option<Column>,
     pub recording: Option<Recording>,
+    /// `m` で付けた印（`a`〜`z`）
+    pub marks: std::collections::BTreeMap<char, Mark>,
+    /// `:&` で繰り返す直前の置換
+    pub last_substitute: Option<super::ex::Substitute>,
+    pub case: CaseOptions,
 }

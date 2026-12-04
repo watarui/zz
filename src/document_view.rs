@@ -17,6 +17,7 @@
 mod ai_bar;
 mod annotations;
 mod command_line;
+mod ex_effects;
 mod find_bar;
 mod grid;
 mod multi_cursor;
@@ -618,6 +619,18 @@ impl DocumentView {
             Command::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
+            Command::SetTabWidth(width) => self.set_tab_width(width, cx),
+            Command::SaveAs(name) => self.save_as_name(&name, window, cx),
+            Command::Revert => self.revert(window, cx),
+            Command::ShowDirectory => self.show_directory(),
+            Command::Insert {
+                source,
+                at,
+                newline_before,
+            } => self.insert_from(source, at, newline_before, window, cx),
+            Command::RunShell(command) => self.run_shell(command, window, cx),
+            Command::Filter { range, command } => self.filter(range, command, window, cx),
+            Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
         }
     }
 

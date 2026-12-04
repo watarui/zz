@@ -25,6 +25,7 @@ mod paths;
 mod recent_file;
 mod rope_text;
 mod session;
+mod shell_command;
 mod theme;
 mod workspace;
 

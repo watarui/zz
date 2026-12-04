@@ -1478,6 +1478,33 @@ impl Workspace {
                 let path = crate::paths::resolve(&name, base.as_deref());
                 self.open_path(&path, window, cx);
             }
+            TabRequest::WriteAll => self.write_all(window, cx),
+            TabRequest::CloseAll => {
+                let ids = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|tab| tab.pin != Pin::Pinned)
+                    .map(|tab| tab.id)
+                    .collect();
+                self.close_many(ids, window, cx);
+            }
+        }
+    }
+
+    /// `:wa`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）
+    fn write_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let views: Vec<_> = self
+            .views
+            .values()
+            .filter_map(|pane| pane.document().cloned())
+            .collect();
+        for view in views {
+            view.update(cx, |view, cx| {
+                if view.has_unsaved_changes() && view.path().is_some() {
+                    view.save(window, cx);
+                }
+            });
         }
     }
 

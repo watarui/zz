@@ -98,6 +98,56 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         &["set notable"],
         "CSV / TSV を表で出す（notable で色分けしたテキスト）",
     ),
+    entry("wa", &["wall"], "すべてのタブを保存"),
+    entry("qa", &["qall", "quitall"], "すべてのタブを閉じる"),
+    entry("wqa", &["xa", "wqall", "xall"], "すべて保存して閉じる"),
+    with_argument(
+        "sav",
+        &["saveas"],
+        "名前を付けて保存（:sav ~/memo.txt）",
+        "sav ",
+    ),
+    entry("e!", &["edit!"], "変更を捨てて読み直す"),
+    with_argument("m", &["move"], "行を移す（:m0 で先頭、:m$ で最後）", "m"),
+    with_argument(
+        "t",
+        &["co", "copy"],
+        "行を写す（:t. で下に、:t0 で先頭）",
+        "t",
+    ),
+    with_argument(
+        "norm",
+        &["normal"],
+        "各行でキーを押す（:%norm A;）",
+        "norm ",
+    ),
+    entry(
+        "retab",
+        &["ret"],
+        "タブを空白に直す（:retab 2 で幅も変える）",
+    ),
+    entry("reg", &["registers", "di", "display"], "レジスタの中身"),
+    entry("marks", &[], "印の一覧（m で付け、' で移る）"),
+    entry("pwd", &["pw"], "今のファイルのフォルダ"),
+    with_argument(
+        "r",
+        &["read"],
+        "ファイルを読み込む（:r !date でコマンドの出力）",
+        "r ",
+    ),
+    with_argument(
+        "!",
+        &[],
+        "コマンドを実行（範囲を付けると行を通して置き換え）",
+        "!",
+    ),
+    entry("&", &["&&"], "前の置換を繰り返す（&& でフラグも）"),
+    entry(
+        "set ignorecase",
+        &["set ic", "set noic", "set smartcase", "set scs"],
+        "検索で大文字小文字を区別しない（noic で区別）",
+    ),
+    entry("set tabstop=4", &["set ts="], "タブの幅"),
 ];
 
 /// `:` のあとに打った文字（`text`）に合う候補。空なら全部。
@@ -149,7 +199,7 @@ mod tests {
         assert_eq!(matching("").len(), EX_COMMANDS.len());
         assert!(commands("bu").contains(&"ls"), "buffers の頭でも出る");
         assert!(commands("bu").contains(&"b"));
-        assert_eq!(commands("wq"), ["wq"]);
+        assert_eq!(commands("wq"), ["wq", "wqa"]);
         assert!(
             commands("se")
                 .iter()

@@ -423,6 +423,29 @@ fn コマンドラインで行へ動く(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\n,h,i\nj,k,l\n");
 }
 
+#[gpui_kit::test]
+fn 各行でキーを押す(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
+    keys(cx, ":%norm A;<enter>");
+    assert_eq!(text(&view, cx), "a;\nb;\nc;\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    // 行が増えても、次はずれた先の元の行で押す
+    keys(cx, ":%norm yyp<enter>");
+    assert_eq!(text(&view, cx), "a;\na;\nb;\nb;\nc;\nc;\n");
+    // 行が減っても同じ（元の 1〜4 行目をそれぞれ消す）
+    keys(cx, ":1,4norm dd<enter>");
+    assert_eq!(text(&view, cx), "c;\nc;\n");
+}
+
+#[gpui_kit::test]
+fn 行を移して写す(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
+    keys(cx, ":m$<enter>");
+    assert_eq!(text(&view, cx), "b\nc\na\n");
+    keys(cx, ":t0<enter>");
+    assert_eq!(text(&view, cx), "a\nb\nc\na\n");
+}
+
 // MARK: 配置
 
 #[gpui_kit::test]

@@ -1,0 +1,218 @@
+//! 行の移動・写し・印・置換の繰り返しなど、`:` のコマンド
+
+use super::Harness;
+use crate::vim::{Command, InsertSource, TabRequest};
+
+fn run(marked: &str, command: &str) -> Harness {
+    let mut vim = Harness::new(marked);
+    run_on(&mut vim, command);
+    vim
+}
+
+fn run_on(vim: &mut Harness, command: &str) {
+    vim.keys(":");
+    vim.others
+        .retain(|command| !matches!(command, Command::OpenCommandLine(_)));
+    vim.command_line(command);
+}
+
+#[test]
+fn 行を移す() {
+    assert_eq!(run("|a\nb\nc\nd", "m$").marked(), "b\nc\nd\n|a");
+    assert_eq!(run("a\nb\n|c\nd", "m0").marked(), "|c\na\nb\nd");
+    assert_eq!(run("|a\nb\nc\nd", "1,2m3").marked(), "c\na\n|b\nd");
+    assert_eq!(run("a\nb\nc\n|d", "m1").marked(), "a\n|d\nb\nc");
+    assert_eq!(
+        run("|a\nb\n", "m$").text.as_str(),
+        "b\na\n",
+        "末尾の改行は保つ"
+    );
+    let vim = run("|a\nb\nc", "1,3m2");
+    assert_eq!(vim.text.as_str(), "a\nb\nc", "移す行の中へは移せない");
+    assert_eq!(vim.messages.len(), 1);
+}
+
+#[test]
+fn 行を写す() {
+    assert_eq!(run("|a\nb", "t.").marked(), "a\n|a\nb");
+    assert_eq!(run("a\n|b", "co0").marked(), "|b\na\nb");
+    assert_eq!(run("|a\nb\nc", "1,2t$").marked(), "a\nb\nc\na\n|b");
+}
+
+#[test]
+fn 印を付けて移る() {
+    let mut vim = Harness::new("a\n  b|cd\ne");
+    vim.keys("mxgg");
+    vim.keys("'x");
+    assert_eq!(vim.marked(), "a\n  |bcd\ne");
+    vim.keys("gg`x");
+    assert_eq!(vim.marked(), "a\n  b|cd\ne");
+    vim.keys("'q");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
+}
+
+#[test]
+fn 印で範囲を書く() {
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("jmajmbgg");
+    run_on(&mut vim, "'a,'bd");
+    assert_eq!(vim.text.as_str(), "a\nd");
+}
+
+#[test]
+fn 印の一覧() {
+    let mut vim = Harness::new("|one\ntwo");
+    run_on(&mut vim, "marks");
+    assert_eq!(vim.messages, ["E283: No marks set"]);
+    vim.keys("majlmb");
+    run_on(&mut vim, "marks");
+    assert_eq!(vim.messages[1], "a 1:0 one   b 2:1 two");
+}
+
+#[test]
+fn レジスタの中身() {
+    let mut vim = Harness::new("|ab\ncd");
+    run_on(&mut vim, "reg");
+    vim.keys("yy");
+    run_on(&mut vim, "di");
+    assert_eq!(vim.messages, ["Registers: (empty)", "\"\"  ab^J"]);
+}
+
+#[test]
+fn 置換を繰り返す() {
+    let mut vim = Harness::new("|a a\na a\na a");
+    run_on(&mut vim, "s/a/b/g");
+    assert_eq!(vim.text.as_str(), "b b\na a\na a");
+    vim.keys("j");
+    run_on(&mut vim, "&");
+    assert_eq!(
+        vim.text.as_str(),
+        "b b\nb a\na a",
+        ":& はフラグを引き継がない"
+    );
+    vim.keys("j");
+    run_on(&mut vim, "&&");
+    assert_eq!(vim.text.as_str(), "b b\nb a\nb b");
+    let vim = run("|a", "&");
+    assert_eq!(vim.messages, ["E35: No previous substitute"]);
+    let mut vim = Harness::new("|x\nx");
+    run_on(&mut vim, "s/x/y/");
+    run_on(&mut vim, "2s");
+    assert_eq!(vim.text.as_str(), "y\ny", ":s だけでも繰り返す");
+}
+
+#[test]
+fn 大文字小文字の設定() {
+    assert_eq!(
+        run("|A a", "s/a/b/").text.as_str(),
+        "b a",
+        "既定は区別しない"
+    );
+    assert_eq!(
+        run("|a A", "s/A/b/").text.as_str(),
+        "a b",
+        "大文字なら区別する"
+    );
+    let mut vim = Harness::new("|A a");
+    run_on(&mut vim, "set noic");
+    run_on(&mut vim, "s/a/b/");
+    assert_eq!(vim.text.as_str(), "A b");
+    let mut vim = Harness::new("|a A");
+    run_on(&mut vim, "set nosmartcase");
+    run_on(&mut vim, "s/A/b/");
+    assert_eq!(vim.text.as_str(), "b A");
+}
+
+#[test]
+fn タブを空白に直す() {
+    assert_eq!(run("|\ta\n  \tb", "retab").text.as_str(), "    a\n    b");
+    let vim = run("|\ta", "retab 2");
+    assert_eq!(vim.text.as_str(), "  a");
+    assert_eq!(vim.others, [Command::SetTabWidth(2)]);
+    let mut vim = run("|x", "set ts=8");
+    assert_eq!(vim.others, [Command::SetTabWidth(8)]);
+    vim.keys(">>");
+    assert_eq!(vim.text.as_str(), "        x", "ずらす幅も変わる");
+    assert_eq!(run("|x", "set ts=0").messages.len(), 1);
+}
+
+#[test]
+fn ファイルとタブへの頼み() {
+    let cases: [(&str, &[Command]); 7] = [
+        ("wa", &[Command::Tabs(TabRequest::WriteAll)]),
+        ("qa!", &[Command::Tabs(TabRequest::CloseAll)]),
+        (
+            "wqa",
+            &[
+                Command::Tabs(TabRequest::WriteAll),
+                Command::Tabs(TabRequest::CloseAll),
+            ],
+        ),
+        ("sav ~/a.txt", &[Command::SaveAs("~/a.txt".into())]),
+        ("e!", &[Command::Revert]),
+        ("pwd", &[Command::ShowDirectory]),
+        ("!ls -l", &[Command::RunShell("ls -l".into())]),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(run("|a", input).others, expected, ":{input}");
+    }
+}
+
+#[test]
+fn 範囲をコマンドに通す() {
+    assert_eq!(
+        run("|b\na\nc", "1,2!sort").others,
+        [Command::Filter {
+            range: 0..4,
+            command: "sort".into(),
+        }]
+    );
+}
+
+#[test]
+fn ファイルやコマンドの出力を差し込む() {
+    let insert = |marked: &str, input: &str| run(marked, input).others;
+    assert_eq!(
+        insert("|a\nb", "r memo.txt"),
+        [Command::Insert {
+            source: InsertSource::File("memo.txt".into()),
+            at: 2,
+            newline_before: false,
+        }]
+    );
+    assert_eq!(
+        insert("a\n|b", "r !date"),
+        [Command::Insert {
+            source: InsertSource::Shell("date".into()),
+            at: 3,
+            newline_before: true,
+        }],
+        "最後の行に改行がなければ前に足す"
+    );
+    assert_eq!(
+        insert("a\n|b", "0r x"),
+        [Command::Insert {
+            source: InsertSource::File("x".into()),
+            at: 0,
+            newline_before: false,
+        }]
+    );
+}
+
+#[test]
+fn 各行でキーを押す() {
+    assert_eq!(
+        run("|a\nb\nc", "%norm A;").others,
+        [Command::Normal {
+            lines: 0..3,
+            keys: "A;".into(),
+        }]
+    );
+    assert_eq!(
+        run("a\n|b", "norm! x").others,
+        [Command::Normal {
+            lines: 1..2,
+            keys: "x".into(),
+        }]
+    );
+}

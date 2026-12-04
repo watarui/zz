@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::command::{TabRequest, Toggle, VimOption};
+use super::command::{InsertSource, TabRequest, Toggle, VimOption};
 
 /// 読んだ Ex コマンド。行範囲は 0 始まりで、最後の行の次までの半開区間。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,66 @@ pub enum ExCommand {
     NoHighlight,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
     Tabs(TabRequest),
+    /// `:wqa` `:xa`
+    WriteQuitAll,
+    /// `:sav ファイル`
+    SaveAs(String),
+    /// `:e!`
+    Revert,
+    /// `:m {行}`。`to` は移した先の上にある行の数（`:m0` なら 0、`:m$` なら最後の行の数）
+    Move {
+        lines: Range<usize>,
+        to: usize,
+    },
+    /// `:t {行}` `:co {行}`。`to` は [`ExCommand::Move`] と同じ
+    Copy {
+        lines: Range<usize>,
+        to: usize,
+    },
+    /// `:norm キー`
+    Normal {
+        lines: Range<usize>,
+        keys: String,
+    },
+    /// `:retab` `:retab 4`（タブを空白に直す。幅を書けばタブの幅も変える）
+    Retab {
+        lines: Range<usize>,
+        width: Option<usize>,
+    },
+    /// `:reg` `:di`
+    Registers,
+    /// `:marks`
+    Marks,
+    /// `:pwd`
+    WorkingDirectory,
+    /// `:r ファイル` `:r !コマンド`。`to` は差し込む先の上にある行の数（既定はカーソルの行の下）
+    Read {
+        to: usize,
+        source: InsertSource,
+    },
+    /// `:!コマンド`
+    Shell(String),
+    /// `:{範囲}!コマンド`
+    Filter {
+        lines: Range<usize>,
+        command: String,
+    },
+    /// `:&`（`keep_flags` なら `:&&`。前の置換の `g` などを引き継ぐ）
+    RepeatSubstitute {
+        lines: Range<usize>,
+        keep_flags: bool,
+    },
+    /// `:set ignorecase` `:set smartcase`
+    SetCase(CaseOption, Toggle),
+    /// `:set tabstop=4`
+    SetTabStop(usize),
+}
+
+/// 検索で大文字小文字をどう扱うかの設定（Vim の `ignorecase` と `smartcase`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseOption {
+    IgnoreCase,
+    SmartCase,
 }
 
 /// `:g` で消す行
@@ -82,10 +142,16 @@ pub struct Lines {
     pub last: usize,
     /// Visual モードから `:` を押したときの選択行（範囲を省略したときと `'<,'>` に使う）
     pub visual: Option<Range<usize>>,
+    /// `m` で付けた印と、その行（`:'a,'b` に使う）
+    pub marks: Vec<(char, usize)>,
 }
 
 impl ExCommand {
     /// 読めなければ `None`
+    #[expect(
+        clippy::too_many_lines,
+        reason = "コマンド名ごとの分岐を 1 つの match に並べる"
+    )]
     pub fn parse(input: &str, lines: &Lines) -> Option<Self> {
         let trimmed = input.trim_matches(is_space);
         let (explicit, rest) = parse_range(trimmed, lines)?;
@@ -109,7 +175,100 @@ impl ExCommand {
         let bare = |command: Self| (argument.is_empty() || argument == "!").then_some(command);
         let range = || explicit.clone().unwrap_or_else(|| current.clone());
 
+        if let Some(command) = body.strip_prefix('!') {
+            // `:!コマンド`。範囲があれば、その行をコマンドに通して置き換える
+            let command = command.trim_matches(is_space);
+            if command.is_empty() {
+                return None;
+            }
+            return Some(match explicit {
+                Some(lines) => Self::Filter {
+                    lines,
+                    command: command.to_string(),
+                },
+                None => Self::Shell(command.to_string()),
+            });
+        }
+        if let Some(flags) = body.strip_prefix('&') {
+            let keep_flags = match flags.trim_matches(is_space) {
+                "" => false,
+                "&" => true,
+                _ => return None,
+            };
+            return Some(Self::RepeatSubstitute {
+                lines: range(),
+                keep_flags,
+            });
+        }
+        let target = || parse_target(argument, lines);
+        // `:r` の既定はカーソルの行（範囲があればその最後の行）の下
+        let below = || explicit.as_ref().map_or(current.end, |range| range.end);
         match name {
+            "wa" | "wall" => bare(Self::Tabs(TabRequest::WriteAll)),
+            "qa" | "qall" | "quita" | "quitall" => bare(Self::Tabs(TabRequest::CloseAll)),
+            "wqa" | "wqall" | "xa" | "xall" => bare(Self::WriteQuitAll),
+            "sav" | "saveas" => {
+                let name = argument
+                    .strip_prefix('!')
+                    .unwrap_or(argument)
+                    .trim_matches(is_space);
+                (!name.is_empty()).then(|| Self::SaveAs(name.to_string()))
+            }
+            "e" | "edit" if argument == "!" => Some(Self::Revert),
+            "m" | "move" => {
+                let to = target()?;
+                let lines = range();
+                // 移す行の中へは移せない（E134）
+                (to <= lines.start || to >= lines.end).then_some(Self::Move { lines, to })
+            }
+            "t" | "co" | "copy" => Some(Self::Copy {
+                lines: range(),
+                to: target()?,
+            }),
+            "norm" | "normal" => {
+                let keys = after_name.strip_prefix('!').unwrap_or(after_name);
+                let keys = keys.strip_prefix(is_space).unwrap_or(keys);
+                (!keys.is_empty()).then(|| Self::Normal {
+                    lines: range(),
+                    keys: keys.to_string(),
+                })
+            }
+            "ret" | "retab" => {
+                let width = argument
+                    .strip_prefix('!')
+                    .unwrap_or(argument)
+                    .trim_matches(is_space);
+                let width = if width.is_empty() {
+                    None
+                } else {
+                    Some(tab_width(width)?)
+                };
+                Some(Self::Retab {
+                    lines: explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole)),
+                    width,
+                })
+            }
+            "reg" | "registers" | "di" | "display" => Some(Self::Registers),
+            "marks" => Some(Self::Marks),
+            "pw" | "pwd" => bare(Self::WorkingDirectory),
+            "r" | "read" => {
+                let source = match argument.strip_prefix('!') {
+                    Some(command) if !command.trim_matches(is_space).is_empty() => {
+                        InsertSource::Shell(command.trim_matches(is_space).to_string())
+                    }
+                    Some(_) => return None,
+                    None if argument.is_empty() => return None,
+                    None => InsertSource::File(argument.to_string()),
+                };
+                // `:0r` は先頭に差し込む
+                let to =
+                    if trimmed.starts_with('0') && explicit.as_ref().is_some_and(|r| r.end == 1) {
+                        0
+                    } else {
+                        below()
+                    };
+                Some(Self::Read { to, source })
+            }
             "w" | "write" => bare(Self::Write),
             "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
             "wq" | "x" | "xit" => bare(Self::WriteQuit),
@@ -170,6 +329,11 @@ impl ExCommand {
                 })
             }
             "set" | "se" => parse_set(argument),
+            // `:s` だけなら前の置換を繰り返す
+            "s" | "substitute" if argument.is_empty() => Some(Self::RepeatSubstitute {
+                lines: range(),
+                keep_flags: false,
+            }),
             "s" | "substitute" => Substitute::parse(after_name, range()).map(Self::Substitute),
             "" => {
                 // `:>` `:<` `:>>`
@@ -223,7 +387,29 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
     }
 }
 
+/// `:retab 4` `:set ts=4` の幅（1〜16）
+fn tab_width(text: &str) -> Option<usize> {
+    text.parse::<usize>()
+        .ok()
+        .filter(|width| (1..=16).contains(width))
+}
+
+/// `:m` `:t` `:co` の行き先。移した先の上にある行の数（`0` なら先頭）
+fn parse_target(argument: &str, lines: &Lines) -> Option<usize> {
+    if argument == "0" {
+        return Some(0);
+    }
+    let (line, rest) = address(argument, lines)?;
+    rest.is_empty().then_some(())?;
+    Some(line?.min(lines.last) + 1)
+}
+
 fn parse_set(argument: &str) -> Option<ExCommand> {
+    for prefix in ["ts=", "tabstop="] {
+        if let Some(width) = argument.strip_prefix(prefix) {
+            return tab_width(width).map(ExCommand::SetTabStop);
+        }
+    }
     let (name, toggle) = if let Some(name) = argument.strip_suffix('!') {
         (name, Toggle::Flip)
     } else if let Some(name) = argument.strip_prefix("inv") {
@@ -234,6 +420,8 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
         (argument, Toggle::On)
     };
     let option = match name {
+        "ic" | "ignorecase" => return Some(ExCommand::SetCase(CaseOption::IgnoreCase, toggle)),
+        "scs" | "smartcase" => return Some(ExCommand::SetCase(CaseOption::SmartCase, toggle)),
         "wrap" => VimOption::Wrap,
         "nu" | "number" => VimOption::LineNumbers,
         "list" => VimOption::Invisibles,
@@ -275,6 +463,15 @@ fn address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)
     }
     if let Some(rest) = input.strip_prefix("'>") {
         return Some((lines.visual.as_ref().map(|range| range.end - 1), rest));
+    }
+    if let Some(rest) = input.strip_prefix('\'') {
+        let mark = rest.chars().next()?;
+        let line = lines
+            .marks
+            .iter()
+            .find(|(name, _)| *name == mark)
+            .map(|(_, line)| *line);
+        return Some((line, &rest[mark.len_utf8()..]));
     }
     let digits = input.len()
         - input
@@ -392,6 +589,7 @@ mod tests {
 
     fn lines(current: usize, last: usize) -> Lines {
         Lines {
+            marks: Vec::new(),
             current,
             last,
             visual: None,

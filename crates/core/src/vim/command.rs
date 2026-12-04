@@ -33,6 +33,41 @@ pub enum Command {
     ScrollLines(isize),
     /// `:set`
     SetOption(VimOption, Toggle),
+    /// `:set tabstop=4`（エディタのタブの幅）
+    SetTabWidth(usize),
+    /// `:sav ファイル`（名前を付けて保存し、このタブをそのファイルにする）
+    SaveAs(String),
+    /// `:e!`（保存していない変更を捨てて、ファイルを読み直す）
+    Revert,
+    /// `:pwd`（今のファイルのフォルダを知らせる）
+    ShowDirectory,
+    /// `:r ファイル` `:r !コマンド`。読んだもの・出力を `at`（行頭のオフセット）に行として差し込む。
+    /// `newline_before` なら、最後の行に改行がないので前に改行を足す
+    Insert {
+        source: InsertSource,
+        at: usize,
+        newline_before: bool,
+    },
+    /// `:!コマンド`（出力をステータスバーに出す）
+    RunShell(String),
+    /// `:{範囲}!コマンド`（範囲の行を標準入力に渡し、出力で置き換える）
+    Filter {
+        range: Range<usize>,
+        command: String,
+    },
+    /// `:norm キー`。各行で行頭からキーを押す（行は 0 始まり。押すたびに行数が変わるので Shell が順に当てる）
+    Normal {
+        lines: Range<usize>,
+        keys: String,
+    },
+}
+
+/// `:r` で差し込むもの
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InsertSource {
+    File(String),
+    /// コマンドの標準出力
+    Shell(String),
 }
 
 /// タブ（Vim のバッファ）を扱う Ex コマンドの頼み
@@ -50,6 +85,10 @@ pub enum TabRequest {
     New,
     /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）
     Edit(String),
+    /// `:wa`（変更のあるタブをすべて保存）
+    WriteAll,
+    /// `:qa`（すべてのタブを閉じる）
+    CloseAll,
 }
 
 /// コマンドラインの種類
@@ -123,6 +162,14 @@ pub enum Notice {
         count: usize,
         lines: usize,
     },
+    /// E20
+    MarkNotSet,
+    /// E35 と同じく、`:&` で繰り返す置換がない
+    NoPreviousSubstitute,
+    /// `:reg`（名前のないレジスタの中身。空なら `None`）
+    Register(Option<String>),
+    /// `:marks`（印・行（1 始まり）・列（0 始まり）・その行の文字）
+    Marks(Vec<(char, usize, usize, String)>),
 }
 
 impl Notice {
@@ -131,7 +178,11 @@ impl Notice {
     pub const fn is_error(&self) -> bool {
         !matches!(
             self,
-            Self::LinesYanked(_) | Self::FewerLines(_) | Self::Substitutions { .. }
+            Self::LinesYanked(_)
+                | Self::FewerLines(_)
+                | Self::Substitutions { .. }
+                | Self::Register(_)
+                | Self::Marks(_)
         )
     }
 }
@@ -149,7 +200,34 @@ impl fmt::Display for Notice {
             Self::Substitutions { count, lines } => {
                 write!(f, "{count} substitutions on {lines} lines")
             }
+            Self::MarkNotSet => f.write_str("E20: Mark not set"),
+            Self::NoPreviousSubstitute => f.write_str("E35: No previous substitute"),
+            Self::Register(None) => f.write_str("Registers: (empty)"),
+            Self::Register(Some(text)) => write!(f, "\"\"  {}", preview(text)),
+            Self::Marks(marks) if marks.is_empty() => f.write_str("E283: No marks set"),
+            Self::Marks(marks) => {
+                let shown: Vec<String> = marks
+                    .iter()
+                    .map(|(mark, line, column, text)| {
+                        format!("{mark} {line}:{column} {}", preview(text))
+                    })
+                    .collect();
+                f.write_str(&shown.join("   "))
+            }
         }
+    }
+}
+
+/// ステータスバーの 1 行に収まるよう、改行を `^J` にして縮める
+fn preview(text: &str) -> String {
+    const LIMIT: usize = 60;
+    let flat = text.replace('\n', "^J").replace('\t', "^I");
+    if flat.chars().count() > LIMIT {
+        let mut short: String = flat.chars().take(LIMIT).collect();
+        short.push('…');
+        short
+    } else {
+        flat
     }
 }
 
