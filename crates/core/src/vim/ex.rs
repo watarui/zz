@@ -428,14 +428,11 @@ fn tab_width(text: &str) -> Option<TabWidth> {
     text.parse::<usize>().ok().and_then(TabWidth::new)
 }
 
-/// `:m` `:t` `:co` の行き先。移した先の上にある行の数（`0` なら先頭）
+/// `:m` `:t` `:co` の行き先。移した先の上にある行の数（`0` なら先頭。`:m0` `:m-2` など）
 fn parse_target(argument: &str, lines: &Lines) -> Option<usize> {
-    if argument == "0" {
-        return Some(0);
-    }
     let (line, rest) = address(argument, lines)?;
     rest.is_empty().then_some(())?;
-    Some(line?.min(lines.last) + 1)
+    Some(line?.min(lines.last + 1))
 }
 
 fn parse_set(argument: &str) -> Option<ExCommand> {
@@ -478,18 +475,20 @@ fn parse_range<'a>(input: &'a str, lines: &Lines) -> Option<(Option<Range<usize>
         Some(after) => address(after, lines)?,
         None => (first, rest),
     };
-    let (first, last) = (first?, last?);
+    // 0 行目（`:0` `:-` を先頭の行で）は先頭の行（Vim と同じ）
+    let (first, last) = (first?.saturating_sub(1), last?.saturating_sub(1));
     let (lower, upper) = (first.min(last), first.max(last));
     Some((Some(lower..upper + 1), rest))
 }
 
-/// 1 つの行番号（0 始まり）。`'<` `'>` で Visual の選択がなければ値は `None`。
+/// 1 つの行番号。Vim と同じ 1 始まりで、`0` は先頭の行の前（`:m0` の行き先。範囲なら先頭の行）。
+/// `'<` `'>` で Visual の選択がなければ値は `None`。
 /// 後ろに `+2` `-1` `+`（`+1` と同じ）を続けて、そこからずらせる。`+2` だけなら今の行から
-/// （`:.,+1d`）。先頭より前へずれたら値は `None`（読めない範囲にして、何もしない）
+/// （`:.,+1d`）。0 より前へずれたら値は `None`（読めない範囲にして、何もしない）
 fn address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)> {
     let (base, mut rest) = match base_address(input, lines) {
         Some(found) => found,
-        None if input.starts_with(['+', '-']) => (Some(lines.current), input),
+        None if input.starts_with(['+', '-']) => (Some(lines.current + 1), input),
         None => return None,
     };
     let mut line = base;
@@ -521,19 +520,19 @@ fn leading_digits(input: &str) -> usize {
             .len()
 }
 
-/// ずらす前の行番号（`.` `$` `'<` `'>` `'a` `10`）
+/// ずらす前の行番号（`.` `$` `'<` `'>` `'a` `10`）。1 始まり
 fn base_address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)> {
     if let Some(rest) = input.strip_prefix('.') {
-        return Some((Some(lines.current), rest));
+        return Some((Some(lines.current + 1), rest));
     }
     if let Some(rest) = input.strip_prefix('$') {
-        return Some((Some(lines.last), rest));
+        return Some((Some(lines.last + 1), rest));
     }
     if let Some(rest) = input.strip_prefix("'<") {
-        return Some((lines.visual.as_ref().map(|range| range.start), rest));
+        return Some((lines.visual.as_ref().map(|range| range.start + 1), rest));
     }
     if let Some(rest) = input.strip_prefix("'>") {
-        return Some((lines.visual.as_ref().map(|range| range.end - 1), rest));
+        return Some((lines.visual.as_ref().map(|range| range.end), rest));
     }
     if let Some(rest) = input.strip_prefix('\'') {
         let mark = rest.chars().next()?;
@@ -541,12 +540,12 @@ fn base_address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a
             .marks
             .iter()
             .find(|(name, _)| *name == mark)
-            .map(|(_, line)| *line);
+            .map(|(_, line)| *line + 1);
         return Some((line, &rest[mark.len_utf8()..]));
     }
     let digits = leading_digits(input);
     let number: usize = input.get(..digits)?.parse().ok()?;
-    Some((Some(number.saturating_sub(1)), &input[digits..]))
+    Some((Some(number), &input[digits..]))
 }
 
 /// `:[range]s/pattern/replacement/[flags]`

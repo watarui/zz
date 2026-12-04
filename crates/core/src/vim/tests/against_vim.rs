@@ -111,6 +111,9 @@ const WORDS: &[&str] = &[
     "bar",
     "a",
     "x1",
+    "-7",
+    "009",
+    "0x1f",
     "foo.bar",
     "(b c)",
     "{d}",
@@ -162,7 +165,7 @@ const OBJECTS: &[&str] = &[
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
-const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "C-v", "C-r"];
+const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "C-v", "C-r", "C-a", "C-x"];
 /// 始めにレジスタに入れておく文字列
 const REGISTER: &str = "R";
 
@@ -248,7 +251,7 @@ fn visual_command(rng: &mut Rng) -> String {
     let moves: String = (0..=rng.below(2)).map(|_| motion(rng)).collect();
     let mut actions = vec![
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "X", "D",
-        "Y", "C", "S",
+        "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
     ];
     if start == "<C-v>" {
         actions.extend(["I", "A"]);
@@ -267,7 +270,9 @@ fn command(rng: &mut Rng) -> String {
         0..=2 => counted_motion(rng),
         3 | 4 => operator_command(rng),
         5 => {
-            let key = rng.pick(&["x", "X", "D", "J", "~", "p", "P", "Y", "."]);
+            let key = rng.pick(&[
+                "x", "X", "D", "J", "~", "p", "P", "Y", ".", "<C-a>", "<C-x>",
+            ]);
             format!("{}{key}", count(rng))
         }
         6 => {
@@ -361,10 +366,10 @@ fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
         .args(["-u", "NONE", "-N", "-es", "-i", "NONE"])
         .args(["--cmd", "set encoding=utf-8 fileencodings=utf-8"])
         // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない、
-        // 検索は小文字だけなら大文字と小文字を区別しない）
+        // 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
         .args([
             "-c",
-            "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase",
+            "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex",
         ])
         // レジスタを空にしない（空のレジスタでの Visual の `p` は、Vim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）

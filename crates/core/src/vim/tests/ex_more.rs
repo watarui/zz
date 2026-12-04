@@ -340,3 +340,11 @@ fn the_empty_line_after_the_final_newline_is_not_a_line() {
         assert_eq!(vim.marked(), expected, "{keys}");
     }
 }
+
+/// `m'` は飛ぶ前の位置の印を付け直す（`''` でそこへ戻る）
+#[test]
+fn m_quote_sets_the_context_mark() {
+    let mut vim = Harness::new("|a\nb\nc");
+    vim.keys("jm'k''");
+    assert_eq!(vim.marked(), "a\n|b\nc");
+}

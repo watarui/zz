@@ -1,0 +1,93 @@
+//! `Ctrl-A` `Ctrl-X`（数を足す・引く）。Visual モードでは選んだ行ごとに、`g Ctrl-A` は行ごとに増やしながら
+
+use std::ops::Range;
+
+use crate::text::TextSource;
+use crate::vim::number;
+use crate::vim::state::{Mode, Visual, VisualKind};
+
+use super::Step;
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// Normal モードの `Ctrl-A`（`add`）/ `Ctrl-X`: カーソルの上か後ろの最初の数に回数を足す。
+    /// カーソルは新しい数の最後の文字へ（Vim と同じ）。数がなければ何もしない
+    pub(super) fn increment(&mut self, add: bool) {
+        let count = self.take_count();
+        let delta = signed(count, add);
+        let cursor = self.cursor();
+        let line = self.text.line_range(self.text.line(cursor));
+        let content = self.text.substring(line.clone());
+        let Some((range, text)) = number::add(&content, cursor - line.start, delta) else {
+            return;
+        };
+        let start = line.start + range.start;
+        let last = start + text.len() - 1;
+        self.replace(start..line.start + range.end, text);
+        self.move_cursor(last);
+    }
+
+    /// Visual モードの `Ctrl-A` / `Ctrl-X`: 選んだ行ごとに、選んだ範囲の中の最初の数に足す。
+    /// `progressive`（`g Ctrl-A`）なら、数のあった行ごとに 1 倍・2 倍…と増やす（連番を作る）。
+    /// 終わったら Visual を抜け、選択の頭へ（Vim と同じ）
+    pub(super) fn increment_visual(&mut self, visual: Visual, add: bool, progressive: bool) {
+        let count = self.take_count();
+        let step = signed(count, add);
+        let pieces = self.visual_pieces(visual);
+        let mut found = 0;
+        // 後ろの行から置き換えると、前の行の位置がずれない。何倍にするかは前の行から数える
+        let mut edits = Vec::new();
+        for piece in pieces {
+            let content = self.text.substring(piece.clone());
+            let multiple = if progressive { found + 1 } else { 1 };
+            if let Some((range, text)) = number::add(&content, 0, step.saturating_mul(multiple)) {
+                found += 1;
+                edits.push((piece.start + range.start..piece.start + range.end, text));
+            }
+        }
+        let top = visual.lower();
+        let start = match visual.kind {
+            VisualKind::Line => self.text.line_range(self.text.line(top)).start,
+            VisualKind::Char => top,
+            VisualKind::Block => self
+                .block_ranges(visual)
+                .first()
+                .map_or(top, |range| range.start),
+        };
+        self.vim.mode = Mode::Normal;
+        self.vim.memory.desired_column = None;
+        for (range, text) in edits.into_iter().rev() {
+            self.replace(range, text);
+        }
+        self.move_cursor(start);
+    }
+
+    /// Visual モードの選択を行ごとに分けた範囲（改行は含めない）
+    fn visual_pieces(&self, visual: Visual) -> Vec<Range<usize>> {
+        if visual.kind == VisualKind::Block {
+            return self.block_ranges(visual);
+        }
+        let (lower, upper) = (visual.lower(), visual.upper());
+        let (first, last) = (self.text.line(lower), self.text.line(upper));
+        (first..=last)
+            .map(|line| {
+                let range = self.text.line_range(line);
+                if visual.kind == VisualKind::Line {
+                    return range;
+                }
+                let start = if line == first { lower } else { range.start };
+                let end = if line == last {
+                    self.text.next(upper).min(range.end)
+                } else {
+                    range.end
+                };
+                start..end.max(start)
+            })
+            .collect()
+    }
+}
+
+/// 回数に向きの符号を付ける
+fn signed(count: usize, add: bool) -> i64 {
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    if add { count } else { -count }
+}

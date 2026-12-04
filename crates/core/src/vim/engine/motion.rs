@@ -284,7 +284,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     text.last_line()
                 };
-                if line == edge {
+                // 改行で終わらないテキストで足した後ろの空の行（`o<Esc>`）は最後の行より後ろにあるので、
+                // そこからの `j` も失敗にする
+                let beyond = motion == Motion::Down && line > edge;
+                if line == edge || beyond {
                     return None;
                 }
                 let column = self

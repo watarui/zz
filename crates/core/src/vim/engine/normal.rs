@@ -183,6 +183,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.out.extend(std::iter::repeat_n(Command::Redo, count));
             }
             'v' if no_operator => self.toggle_block_visual(),
+            'a' | 'x' if no_operator => match self.vim.mode.visual() {
+                Some(visual) => {
+                    let progressive = self.vim.pending.prefix == Some(Prefix::G);
+                    self.increment_visual(visual, ch == 'a', progressive);
+                }
+                None => self.increment(ch == 'a'),
+            },
             'd' | 'u' | 'f' | 'b' if no_operator => self.scroll_page(ch),
             _ => {}
         }

@@ -22,6 +22,8 @@ pub enum Column {
 
 pub struct VimText<'a, T: TextSource + ?Sized> {
     source: &'a T,
+    /// 改行で終わるテキストの後ろの空の行を行として数えるか（カーソルがその上にあるとき。[`Self::last_line`]）
+    trailing_line: bool,
     /// 直前に読んだ行（行番号と中身）
     cache: RefCell<Option<(usize, String)>>,
 }
@@ -72,8 +74,18 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     pub fn new(source: &'a T) -> Self {
         Self {
             source,
+            trailing_line: false,
             cache: RefCell::new(None),
         }
+    }
+
+    /// カーソルが `cursor` にあるときのテキスト。改行で終わるテキストの後ろの空の行にカーソルがあれば、
+    /// その行も行として数える（[`Self::last_line`]）
+    pub fn at_cursor(source: &'a T, cursor: usize) -> Self {
+        let mut text = Self::new(source);
+        let last = text.raw_last_line();
+        text.trailing_line = last > 0 && text.line(cursor) == last;
+        text
     }
 
     /// 編集を当てた後のテキスト（写しは作らない）
@@ -106,10 +118,14 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     /// 最後の行。テキストが改行で終わるとき、その後ろの空の行は行として数えない（Vim のバッファと同じく、
     /// 最後の改行は最後の行の終わりの印。`Go` `Gdd` `yyGp` `J` が、改行で終わるファイルでも Vim と同じになる）。
-    /// 改行で終わらないテキスト（貼り付けた断片など）は、最後の行がそのまま最後の行
+    /// 改行で終わらないテキスト（貼り付けた断片など）は、最後の行がそのまま最後の行。
+    ///
+    /// ただし、カーソルがその空の行にあれば（[`Self::at_cursor`]。改行で終わらないテキストで `o<Esc>` と
+    /// 行を足したときなど）、利用者が足した行として数える（Vim のバッファにはカーソルの乗る行しかないので、
+    /// そこで `dd` `G` `J` を押したら Vim と同じ結果になる）
     pub fn last_line(&self) -> usize {
         let last = self.raw_last_line();
-        if last > 0 && self.line_range(last).is_empty() {
+        if !self.trailing_line && last > 0 && self.line_range(last).is_empty() {
             last - 1
         } else {
             last

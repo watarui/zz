@@ -15,6 +15,7 @@
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
 //! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
 //! | `engine/edit.rs` | オペレータを使わない小さな編集（`r` `~` `J`） |
+//! | `engine/increment.rs` | 数を足す・引く（`Ctrl-A` `Ctrl-X`。Visual の `g Ctrl-A` で連番） |
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
@@ -31,6 +32,7 @@ mod block;
 mod command_line;
 mod edit;
 mod execute;
+mod increment;
 mod insert;
 mod lines;
 mod marks;
@@ -59,9 +61,13 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     event: Event<'_>,
     view: &View<'_, T>,
 ) -> Reaction {
+    let cursor = vim
+        .mode
+        .visual()
+        .map_or(view.selection.start, |visual| visual.head);
     let mut step = Step {
         vim,
-        text: VimText::new(view.text),
+        text: VimText::at_cursor(view.text, cursor),
         view,
         out: Vec::new(),
     };
@@ -108,11 +114,11 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
 }
 
 /// Normal / Visual モードで Vim が使う Ctrl のキー（`Ctrl-R` やり直す・`Ctrl-V` 矩形選択・
-/// `Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` スクロール）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
+/// `Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` スクロール・`Ctrl-A` `Ctrl-X` 数を足す / 引く）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
 /// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
 fn uses_control(key: Key) -> bool {
     match key {
-        Key::Char(ch) => matches!(ch, 'r' | 'v' | 'd' | 'u' | 'f' | 'b'),
+        Key::Char(ch) => matches!(ch, 'r' | 'v' | 'd' | 'u' | 'f' | 'b' | 'a' | 'x'),
         _ => true,
     }
 }

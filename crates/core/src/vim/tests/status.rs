@@ -67,9 +67,10 @@ fn new_settings_take_effect_on_the_next_key() {
 
 /// Vim が使わない Ctrl のキー（Ctrl-S など）は受け取らず、アプリのショートカットに任せる。
 /// Linux ではアプリのショートカットの修飾キーも Ctrl なので、受け取ると保存などが効かなくなる
+/// （Ctrl-A は Vim が数を足すのに使う。Linux の全選択とぶつかるので、Shell が Linux では渡さない）
 #[test]
 fn unused_control_keys_are_left_to_app_shortcuts() {
-    for ch in ['s', 'w', 't', 'k', 'o', 'q', 'z', 'a', 'e', '1'] {
+    for ch in ['s', 'w', 't', 'k', 'o', 'q', 'z', 'e', '1'] {
         let mut vim = Harness::new("|one two\n");
         vim.keys("2d");
         vim.control(ch);
@@ -78,7 +79,7 @@ fn unused_control_keys_are_left_to_app_shortcuts() {
         assert_eq!(vim.vim.pending_keys(), "2d", "Ctrl-{ch}");
     }
     // Vim が使う Ctrl のキーは受け取る
-    for ch in ['r', 'v', 'd', 'u', 'f', 'b', '['] {
+    for ch in ['r', 'v', 'd', 'u', 'f', 'b', 'a', 'x', '['] {
         let mut vim = Harness::new("|one two\n");
         vim.control(ch);
         assert!(vim.last_handled, "Ctrl-{ch}");
