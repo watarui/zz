@@ -400,7 +400,7 @@ fn yankの設定ではヤンクだけクリップボードに書く() {
 fn neverの設定ではクリップボードとやり取りしない() {
     let mut vim = with_clipboard("|ab\n", ClipboardSync::Never);
     vim.keys("yy");
-    assert!(copied(&vim).is_empty());
+    assert_eq!(copied(&vim), Vec::<String>::new());
     vim.handle(Event::ClipboardRead("x"));
     vim.keys("p");
     assert_eq!(vim.text.as_str(), "ab\nab\n");
