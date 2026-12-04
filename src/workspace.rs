@@ -689,7 +689,7 @@ impl Render for Workspace {
             window.set_window_title(&format!("{title} — zz"));
         }
         let active = self.active_pane().map(Pane::view);
-        let palette = self.render_palette(cx);
+        let palette = self.render_palette(window, cx);
         let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);
         let theme = cx.theme();
@@ -1354,7 +1354,7 @@ impl Workspace {
         }
     }
 
-    fn render_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_palette(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let palette = self.palette.as_ref()?;
         let (command, preview, width) = match &palette.kind {
             PaletteKind::Commands(entries) => (
@@ -1364,7 +1364,11 @@ impl Workspace {
             ),
             PaletteKind::Files(files) => (
                 Self::file_list(&palette.state, files, cx),
-                Some(pickers::render_preview(files, cx)),
+                Some(pickers::render_preview(
+                    files,
+                    pickers::preview_height(window.viewport_size().height, self.palette_top()),
+                    cx,
+                )),
                 PALETTE_WIDTH,
             ),
             PaletteKind::Themes(themes) => (
@@ -1374,12 +1378,7 @@ impl Workspace {
             ),
         };
         let theme = cx.theme();
-        // 常に出す入力欄があるときは、その上に重ねて開く
-        let top = if self.config.window.command_bar {
-            PALETTE_TOP
-        } else {
-            px(44.)
-        };
+        let top = self.palette_top();
         // ファイルの検索は、一覧の下にプレビューを出す（検索欄はコマンドパレットと同じ位置）
         let body = v_flex().child(command).children(preview);
         // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
@@ -1413,6 +1412,15 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// パレットの上端。常に出す入力欄があるときは、その上に重ねて開く
+    fn palette_top(&self) -> Pixels {
+        if self.config.window.command_bar {
+            PALETTE_TOP
+        } else {
+            px(44.)
+        }
     }
 
     /// パレット（コマンド・ファイルの検索・テーマの選択）を開く操作

@@ -1,17 +1,25 @@
-//! Vim のコマンドライン（`/` `?` `:`）の入力欄。ステータスバーの左に出す。
+//! Vim のコマンドライン（`/` `?` `:`）の入力欄。
+//!
+//! - `/` `?`（検索）はステータスバーの左に出す。本文を見ながら打つので、本文に重ねない
+//! - `:`（Ex コマンド）はコマンドパレットと同じ位置に浮かせたバーに出す（視線を動かさずに済む）
 //!
 //! 入力欄（gpui-component の Input）にするので、日本語も入力できる。入力のたびに
 //! Vim に [`Event::CommandLineChanged`] を渡し（インクリメンタルサーチ）、Enter で確定、Escape で閉じる。
 
 use gpui_kit::component::{
-    Sizable as _, h_flex,
+    ActiveTheme as _, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, ParentElement, Styled, Subscription, Window, div,
+    KeyDownEvent, ParentElement, Pixels, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use zz_core::vim::Event;
+use zz_core::vim::{Event, Prompt};
+
+/// `:` のバーの幅と、本文の上端からの位置（コマンドパレットの検索欄と重なる位置）
+const EX_BAR_WIDTH: Pixels = px(720.);
+const EX_BAR_TOP: Pixels = px(11.);
 
 use super::DocumentView;
 
@@ -73,31 +81,69 @@ impl DocumentView {
         }
     }
 
-    /// 開いていればコマンドラインの入力欄（記号と入力欄）
+    /// ステータスバーに出す検索（`/` `?`）の入力欄。`:` は [`Self::render_ex_bar`] に出すので `None`
     pub(super) fn render_command_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (prompt, _) = self.vim.command_line()?;
+        (prompt != Prompt::Ex).then(|| self.command_line_input(prompt, cx).into_any_element())
+    }
+
+    /// `:` の入力欄を、コマンドパレットと同じ位置・見た目のバーに浮かせて出す
+    pub(super) fn render_ex_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (prompt, _) = self.vim.command_line()?;
+        if prompt != Prompt::Ex {
+            return None;
+        }
+        let theme = cx.theme();
+        let bar = h_flex()
+            .w(EX_BAR_WIDTH)
+            .max_w_full()
+            .h(px(40.))
+            .px_3()
+            .gap_2()
+            .rounded_md()
+            .bg(theme.popover)
+            .shadow_lg()
+            .text_sm()
+            .child(self.command_line_input(prompt, cx));
         Some(
-            h_flex()
-                .key_context(CONTEXT)
-                .flex_1()
-                .on_action(cx.listener(Self::cancel_command_line))
-                // 空のまま BackSpace を押したら閉じる（Vim と同じ）
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "backspace"
-                        && this.command_line.read(cx).value().is_empty()
-                    {
-                        this.send(Event::CommandLineCancelled, window, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(div().child(prompt.symbol().to_string()))
-                .child(
-                    Input::new(&self.command_line)
-                        .appearance(false)
-                        .xsmall()
-                        .flex_1(),
-                )
+            div()
+                .absolute()
+                .top(EX_BAR_TOP)
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(bar)
                 .into_any_element(),
         )
+    }
+
+    /// 記号と入力欄
+    fn command_line_input(
+        &self,
+        prompt: Prompt,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        let ex = prompt == Prompt::Ex;
+        h_flex()
+            .key_context(CONTEXT)
+            .flex_1()
+            .on_action(cx.listener(Self::cancel_command_line))
+            // 空のまま BackSpace を押したら閉じる（Vim と同じ）
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "backspace"
+                    && this.command_line.read(cx).value().is_empty()
+                {
+                    this.send(Event::CommandLineCancelled, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(div().child(prompt.symbol().to_string()))
+            .child(
+                Input::new(&self.command_line)
+                    .appearance(false)
+                    .map(|input| if ex { input.small() } else { input.xsmall() })
+                    .flex_1(),
+            )
     }
 }

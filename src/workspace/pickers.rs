@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Window, div, px, relative,
+    ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px, relative,
 };
 use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::tabs::TabsEvent;
@@ -34,8 +34,13 @@ const PREVIEW_BYTES: u64 = 64 * 1024;
 const DIRECTORY_LIMIT: usize = 2000;
 /// 一覧の高さ
 const LIST_HEIGHT: f32 = 300.;
-/// プレビューの高さ
+/// プレビューの高さ（ウインドウが低いときは縮める）
 const PREVIEW_HEIGHT: f32 = 380.;
+const PREVIEW_MIN_HEIGHT: f32 = 80.;
+/// 検索欄と一覧の余白を足した高さ（一覧の高さとは別に取る分）
+const SEARCH_HEIGHT: f32 = 60.;
+/// ステータスバーの高さと、その上に空ける間
+const BOTTOM_SPACE: f32 = 28. + 16.;
 
 /// 開いているファイルの検索
 pub(super) struct Files {
@@ -61,7 +66,9 @@ impl Workspace {
                 let editor = cx.new(|cx| {
                     let mut editor = EditorState::new(window, cx)
                         .language("text")
-                        .line_number(true);
+                        .line_number(true)
+                        // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）
+                        .soft_wrap(false);
                     editor.set_readonly(true, cx);
                     editor
                 });
@@ -307,12 +314,18 @@ impl Workspace {
 }
 
 /// 一覧の下のプレビュー
-pub(super) fn render_preview(files: &Files, cx: &Context<Workspace>) -> AnyElement {
+/// プレビューの高さ。ステータスバーの少し上で止まるよう、ウインドウの高さに合わせて縮める
+pub(super) fn preview_height(window_height: Pixels, top: Pixels) -> Pixels {
+    let room = window_height - top - px(LIST_HEIGHT + SEARCH_HEIGHT + BOTTOM_SPACE);
+    room.min(px(PREVIEW_HEIGHT)).max(px(PREVIEW_MIN_HEIGHT))
+}
+
+pub(super) fn render_preview(files: &Files, height: Pixels, cx: &Context<Workspace>) -> AnyElement {
     let theme = cx.theme();
     div()
         .id("finder-preview")
         .w_full()
-        .h(px(PREVIEW_HEIGHT))
+        .h(height)
         .border_t_1()
         .border_color(theme.border)
         .bg(theme.background)

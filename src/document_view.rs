@@ -1330,6 +1330,7 @@ impl Render for DocumentView {
         let filter_bar = self.render_filter_bar(cx);
         let ai_bar = self.render_ai_bar(cx);
         let generated_bar = self.render_generated_bar(cx);
+        let ex_bar = self.render_ex_bar(cx);
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
         let editor = self.render_editor(cx);
         let editor_background = editor_background(cx);
@@ -1345,7 +1346,7 @@ impl Render for DocumentView {
         };
         let top_margin =
             (!self.shows_table()).then(|| div().h(px(6.)).flex_none().bg(editor_background));
-        Self::with_grid_actions(v_flex().size_full().track_focus(&self.focus), cx)
+        Self::with_grid_actions(v_flex().size_full().relative().track_focus(&self.focus), cx)
             // 表表示のときだけ効くショートカット（コピーなど）のための文脈
             .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT))
             // ドラッグで選んでいる間はフォーカスと Vim への知らせを止める（`sync_focus` `check_selection`）
@@ -1407,6 +1408,7 @@ impl Render for DocumentView {
             .children(body)
             .children(overlays)
             .children(status_bar)
+            .children(ex_bar)
     }
 }
 
