@@ -260,11 +260,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let repeat =
             |start: usize, step: &dyn Fn(usize) -> usize| (0..count).fold(start, |at, _| step(at));
         Some(match motion {
-            // 1 文字ずつ動かし、行の端で止める（行をまたがない）
-            Motion::Left => (
-                repeat(from, &|at| text.previous(at).max(line_range.start)),
-                MotionKind::Exclusive,
-            ),
+            // 1 文字ずつ動かし、行の端で止める（行をまたがない）。1 文字も動けなければ失敗する
+            // （上下に動くときの列を忘れない、マクロが止まる。Vim と同じ）
+            Motion::Left => {
+                let target = repeat(from, &|at| text.previous(at).max(line_range.start));
+                if target == from {
+                    return None;
+                }
+                (target, MotionKind::Exclusive)
+            }
             Motion::Right => {
                 // Visual で改行の上にいるときは、そこから戻らない
                 let limit = if operator.is_none() {
@@ -272,10 +276,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     line_range.end
                 };
-                (
-                    repeat(from, &|at| text.next(at).min(limit)),
-                    MotionKind::Exclusive,
-                )
+                let target = repeat(from, &|at| text.next(at).min(limit));
+                // 最後の文字の `dl`（`x`）は、その文字を消す
+                if target == from && operator.is_none() {
+                    return None;
+                }
+                (target, MotionKind::Exclusive)
             }
             Motion::Up | Motion::Down => {
                 // 最初の行の `k`・最後の行の `j` は失敗する（`dj` なども何もしない。Vim と同じ。
