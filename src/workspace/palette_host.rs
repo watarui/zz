@@ -13,8 +13,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::tabs::TabsEvent;
 
@@ -39,7 +39,7 @@ const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
 /// 開いているパレット
 pub(super) struct OpenPalette {
     pub(super) view: Entity<PaletteView>,
-    purpose: Purpose,
+    pub(super) purpose: Purpose,
     /// パレットからのイベントの購読（閉じると一緒に終わる）
     _events: Subscription,
 }
@@ -270,7 +270,9 @@ impl Workspace {
                         .child(div().text_xs().child(PALETTE_KEYS))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_palette(window, cx);
-                        })),
+                        }))
+                        // 画面を出さないテストで押せるように
+                        .test_support(),
                 )
                 .into_any_element(),
         )

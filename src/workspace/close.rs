@@ -64,12 +64,16 @@ impl Workspace {
                 .is_some_and(|pane| matches!(pane.close_check(cx), CloseCheck::Confirm(_)))
         });
         self.close_all(close, window, cx);
-        if confirm.is_empty() {
-            return;
+        match confirm.as_slice() {
+            [] => {}
+            // 1 つだけなら、そのタブを閉じるときと同じく名前と失うものを出す（「1 tabs」と出さない）
+            [id] => self.request_close(*id, window, cx),
+            _ => {
+                let title = tf!("{} tabs have unsaved changes. Close them?", confirm.len());
+                let detail = t("Unsaved changes and scratchpad contents will be lost.");
+                Self::confirm_then_close(confirm, &title, detail, window, cx);
+            }
         }
-        let title = tf!("{} tabs have unsaved changes. Close them?", confirm.len());
-        let detail = t("Unsaved changes and scratchpad contents will be lost.");
-        Self::confirm_then_close(confirm, &title, detail, window, cx);
     }
 
     /// 確かめて、「閉じる」が選ばれたら閉じる

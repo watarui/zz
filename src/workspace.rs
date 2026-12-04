@@ -389,6 +389,10 @@ impl Workspace {
     fn apply(&mut self, commands: Vec<TabsCommand>, window: &mut Window, cx: &mut Context<Self>) {
         for command in commands {
             match command {
+                // パレットを開いたままタブを移った（キーで選んだ・閉じた）なら、パレットを閉じる。
+                // 開いたままだと、フォーカスは移った先のタブにあるのにパレットが残り、`:` のパレットなら
+                // 前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのままになる
+                TabsCommand::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
                 TabsCommand::Show(_) => self.activate(window, cx),
                 TabsCommand::Discard(id) => {
                     self.panes.remove(&id);

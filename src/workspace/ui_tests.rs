@@ -2,23 +2,45 @@
 //!
 //! 外界には記憶だけの [`MemoryHost`] を渡すので、利用者の設定フォルダやデータフォルダには触らない。
 //! タブの並びの決まりそのものは `zz-core` の `app::tabs` のテストにある。ここでは画面とのつなぎ込みを確かめる。
+//!
+//! 機能ごとのテストは子のモジュールに分ける。どれも、このファイルの「補助」の関数（ウインドウを出す `open`・
+//! Action を送る `act`・キーの `press`・文字の `input`・知らせた文の `told` など）を `super::` から使う。
+//! 子のモジュールのファイル名は `_tests.rs` で終える（対訳表の照合 `catalog_tests` が、テストのファイルとして読み飛ばす）。
+//!
+//! | モジュール | 確かめること |
+//! |---|---|
+//! | このファイル | 起動と復元・開く・閉じる前の確認・パレットの基本・設定の読み直し・セッション・同じファイル |
+//! | [`tabs_tests`] | タブの操作の Action（番号・次 / 前・ピン留め・まとめて閉じる・パスのコピー・開く・落とす・Vim の `:wa` など） |
+//! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・中ボタン・右クリック・並べ替え・左右のスクロール） |
+//! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
+//! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Action, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{Action, ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::AppConfig;
 
+use super::palette_host::Purpose;
 use super::{
     CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, SelectTheme, ToggleFileFinder,
     TogglePalette, TogglePin, Workspace,
 };
+use crate::diff_view::DiffView;
 use crate::host::memory::{MemoryHost, SavedSession};
+use crate::pane::Pane;
 use crate::session::{SavedTab, Session};
+
+mod compare_tests;
+mod palette_tests;
+mod tab_bar_tests;
+mod tabs_tests;
+
+// ---- 補助（子のモジュールからも使う） ----
 
 /// 書き出しを待つ時間より少し長く
 const AFTER_PERSIST: Duration = Duration::from_millis(600);
@@ -52,8 +74,69 @@ fn open_with<'a>(
     (workspace, cx)
 }
 
+/// Vim を ON にして、中身が `abc` のスクラッチパッド 1 つで始める
+fn open_vim<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let session = Session {
+        tabs: vec![scratch(1, "abc")],
+        selected: Some(DocumentId::new(1)),
+    };
+    open_with(cx, host, Some(session), with_vim())
+}
+
+/// Vim を ON にした設定（デフォルトも ON だが、Vim のキーを使うテストでは明示する）
+fn with_vim() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.vim.enabled = true;
+    config
+}
+
+/// Vim を OFF にした設定（デフォルトは ON）
+fn without_vim() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.vim.enabled = false;
+    config
+}
+
+/// Action を送る（キー・メニュー・パレットから送るのと同じ）
 fn act(cx: &mut VisualTestContext, action: impl Action) {
     cx.update(|window, cx| window.dispatch_action(Box::new(action), cx));
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.update(|window, cx| window.press(keys, cx));
+    cx.run_until_parked();
+}
+
+fn input(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| window.input(text, cx));
+    cx.run_until_parked();
+}
+
+/// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`keymap` と同じ）
+fn primary(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("cmd-{key}")
+    } else {
+        format!("ctrl-{key}")
+    }
+}
+
+/// 1 フレーム描く（描くときに決まるもの: ウインドウのタイトル・要素の位置）
+fn render(cx: &mut VisualTestContext) {
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+}
+
+fn open_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str) {
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_path(Path::new(path), window, cx);
+        });
+    });
     cx.run_until_parked();
 }
 
@@ -78,13 +161,60 @@ fn active_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
     workspace.read_with(cx, Workspace::active_path)
 }
 
-fn open_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str) {
-    cx.update(|window, cx| {
-        workspace.update(cx, |workspace, cx| {
-            workspace.open_path(Path::new(path), window, cx);
-        });
-    });
-    cx.run_until_parked();
+/// 選んでいるタブの中身
+fn active_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace.active().map(|view| view.read(cx).text(cx))
+    })
+}
+
+/// 選んでいるタブが差分ビューアなら、その画面
+fn active_diff(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<Entity<DiffView>> {
+    workspace.read_with(cx, |workspace, _| match workspace.active_pane()? {
+        Pane::Diff(view) => Some(view.clone()),
+        Pane::Document(_) => None,
+    })
+}
+
+fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.palette.is_some())
+}
+
+/// 開いているパレットの種類
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+    Commands,
+    Files,
+    Themes,
+    Ex,
+}
+
+fn shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Shown> {
+    workspace.read_with(cx, |workspace, _| {
+        workspace.palette.as_ref().map(|open| match open.purpose {
+            Purpose::Commands => Shown::Commands,
+            Purpose::Files => Shown::Files,
+            Purpose::Themes => Shown::Themes,
+            Purpose::Ex(_) => Shown::Ex,
+        })
+    })
+}
+
+/// ステータスバーで知らせたこと（古い順）
+fn told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, _| workspace.told.borrow().clone())
+}
+
+/// 最後に知らせたこと
+fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    told(workspace, cx).pop()
+}
+
+fn write_clipboard(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_string())));
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）
@@ -114,6 +244,43 @@ fn file(id: u128, path: &str) -> SavedTab {
         cursor: 0,
     }
 }
+
+/// ピン留めしたタブにする
+fn pinned(mut saved: SavedTab) -> SavedTab {
+    saved.tab.pin = Pin::Pinned;
+    saved
+}
+
+/// 保存しておいたセッション（`selected` を選んでいる）
+fn session(tabs: Vec<SavedTab>, selected: u128) -> Session {
+    Session {
+        tabs,
+        selected: Some(DocumentId::new(selected)),
+    }
+}
+
+/// 中身のないスクラッチパッド `1`〜`count` を並べ、`selected` を選んでいるセッション
+fn empty_tabs(count: u128, selected: u128) -> Session {
+    session((1..=count).map(|id| scratch(id, "")).collect(), selected)
+}
+
+/// 設定ファイルが変わったと気づくまで時間を進める
+fn reload_settings(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(super::config_watch::CONFIG_POLL + Duration::from_millis(100));
+    cx.run_until_parked();
+}
+
+fn vim_enabled(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.config.vim.enabled)
+}
+
+fn wait_for_persist(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+}
+
+// ---- 起動と復元・開く ----
 
 #[gpui_kit::test]
 fn starts_with_one_empty_scratchpad_without_a_session(cx: &mut TestAppContext) {
@@ -179,6 +346,8 @@ fn a_file_that_cannot_be_read_does_not_open_a_tab(cx: &mut TestAppContext) {
     assert_eq!(host.recent(), Vec::<PathBuf>::new());
 }
 
+// ---- 閉じる前の確認 ----
+
 #[gpui_kit::test]
 fn empty_scratchpad_closes_without_asking(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -227,32 +396,7 @@ fn pinned_tab_is_not_closed(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [2, 1]);
 }
 
-#[gpui_kit::test]
-fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, None);
-    act(cx, NewTab);
-    act(cx, NewTab);
-    cx.executor().advance_clock(AFTER_PERSIST);
-    cx.run_until_parked();
-    // 続けて変わったぶんは、まとめて 1 回書く
-    assert_eq!(
-        host.sessions().last(),
-        Some(&SavedSession {
-            tabs: vec![1, 2, 3],
-            selected: Some(3),
-        })
-    );
-    let count = host.sessions().len();
-    act(cx, SelectTab1);
-    cx.executor().advance_clock(AFTER_PERSIST);
-    cx.run_until_parked();
-    assert_eq!(host.sessions().len(), count + 1);
-    assert_eq!(
-        host.sessions().last().and_then(|saved| saved.selected),
-        Some(1)
-    );
-}
+// ---- パレット ----
 
 #[gpui_kit::test]
 fn escape_closes_the_palette(cx: &mut TestAppContext) {
@@ -293,27 +437,6 @@ fn choosing_a_theme_writes_it_to_the_settings(cx: &mut TestAppContext) {
     assert_eq!((section.as_str(), key.as_str()), ("theme", "preset"));
     let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     assert_eq!(&current, name);
-}
-
-fn press(cx: &mut VisualTestContext, keys: &str) {
-    cx.update(|window, cx| window.press(keys, cx));
-    cx.run_until_parked();
-}
-
-fn input(cx: &mut VisualTestContext, text: &str) {
-    cx.update(|window, cx| window.input(text, cx));
-    cx.run_until_parked();
-}
-
-fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    workspace.read_with(cx, |workspace, _| workspace.palette.is_some())
-}
-
-/// 選んでいるタブの中身
-fn active_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace.active().map(|view| view.read(cx).text(cx))
-    })
 }
 
 #[gpui_kit::test]
@@ -381,20 +504,6 @@ fn escape_on_the_theme_picker_writes_nothing(cx: &mut TestAppContext) {
     assert_eq!(after, before);
 }
 
-/// Vim を ON にして、中身が `abc` のスクラッチパッド 1 つで始める
-fn open_vim<'a>(
-    cx: &'a mut TestAppContext,
-    host: &Arc<MemoryHost>,
-) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    let mut config = AppConfig::default();
-    config.vim.enabled = true;
-    let session = Session {
-        tabs: vec![scratch(1, "abc")],
-        selected: Some(DocumentId::new(1)),
-    };
-    open_with(cx, host, Some(session), config)
-}
-
 #[gpui_kit::test]
 fn vim_colon_opens_the_palette_and_escape_also_closes_the_command_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -418,6 +527,8 @@ fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
 }
+
+// ---- フォルダ・ファイルマネージャ ----
 
 /// テーマと言語の定義を置くフォルダは、なければ作ってから開く
 #[gpui_kit::test]
@@ -455,29 +566,6 @@ fn reveal_selects_the_file_of_the_selected_tab(cx: &mut TestAppContext) {
 }
 
 // ---- 設定の読み直し ----
-
-/// Vim を OFF にした設定（デフォルトは ON）
-fn without_vim() -> AppConfig {
-    let mut config = AppConfig::default();
-    config.vim.enabled = false;
-    config
-}
-
-/// 設定ファイルが変わったと気づくまで時間を進める
-fn reload_settings(cx: &mut VisualTestContext) {
-    cx.executor()
-        .advance_clock(super::config_watch::CONFIG_POLL + Duration::from_millis(100));
-    cx.run_until_parked();
-}
-
-fn vim_enabled(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    workspace.read_with(cx, |workspace, _| workspace.config.vim.enabled)
-}
-
-/// ステータスバーで知らせたこと（古い順）
-fn told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    workspace.read_with(cx, |workspace, _| workspace.told.borrow().clone())
-}
 
 #[gpui_kit::test]
 fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestAppContext) {
@@ -544,17 +632,39 @@ fn a_syntax_error_on_reload_keeps_the_current_settings(cx: &mut TestAppContext) 
 
 // ---- セッション ----
 
+#[gpui_kit::test]
+fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, None);
+    act(cx, NewTab);
+    act(cx, NewTab);
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    // 続けて変わったぶんは、まとめて 1 回書く
+    assert_eq!(
+        host.sessions().last(),
+        Some(&SavedSession {
+            tabs: vec![1, 2, 3],
+            selected: Some(3),
+        })
+    );
+    let count = host.sessions().len();
+    act(cx, SelectTab1);
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    assert_eq!(host.sessions().len(), count + 1);
+    assert_eq!(
+        host.sessions().last().and_then(|saved| saved.selected),
+        Some(1)
+    );
+}
+
 /// セッションを書き出せなかったと知らせた回数
 fn session_failures(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
     told(workspace, cx)
         .iter()
         .filter(|text| text.contains("session"))
         .count()
-}
-
-fn wait_for_persist(cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(AFTER_PERSIST);
-    cx.run_until_parked();
 }
 
 #[gpui_kit::test]
@@ -670,23 +780,12 @@ fn reopening_an_open_file_selects_its_tab_without_reading_it_again(cx: &mut Test
 
 // ---- アプリのショートカットと Vim ----
 
-/// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`keymap` と同じ）
-fn primary(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("cmd-{key}")
-    } else {
-        format!("ctrl-{key}")
-    }
-}
-
 /// Vim の Normal モードでも、保存などのアプリのショートカットが効く。
 /// Linux では修飾キーが Ctrl なので、Vim が使わない Ctrl のキーまで Vim が受け取ると効かなくなる
 #[gpui_kit::test]
 fn app_shortcuts_work_in_vim_normal_mode(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let mut config = AppConfig::default();
-    config.vim.enabled = true;
-    let (workspace, cx) = open_with(cx, &host, None, config);
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     // Normal モードの `x` で 1 文字消して、保存のショートカット
     input(cx, "x");

@@ -18,7 +18,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, Styled as _, Window, div, px, relative,
+    ParentElement as _, Pixels, Styled as _, TestSupportExt as _, Window, div, px, relative,
 };
 use zz_core::app::finder::{Candidate, Preview, Source};
 
@@ -182,6 +182,8 @@ impl Files {
                     .h(relative(1.))
                     .text_xs(),
             )
+            // 出している / 隠しているかを、画面を出さないテストで確かめられるように
+            .test_support()
             .into_any_element()
     }
 }
@@ -201,4 +203,31 @@ fn preview_language(path: &Path) -> String {
 pub(super) fn preview_height(window_height: Pixels, top: Pixels) -> Pixels {
     let room = window_height - top - px(LIST_HEIGHT + SEARCH_HEIGHT + BOTTOM_SPACE);
     room.min(px(PREVIEW_HEIGHT)).max(px(PREVIEW_MIN_HEIGHT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 一覧の下に取る高さ（検索欄・一覧・ステータスバーの分）
+    const ABOVE_AND_BELOW: f32 = LIST_HEIGHT + SEARCH_HEIGHT + BOTTOM_SPACE;
+
+    #[test]
+    fn the_preview_is_full_height_in_a_tall_window() {
+        assert_eq!(preview_height(px(1080.), px(44.)), px(PREVIEW_HEIGHT));
+    }
+
+    /// 低いウインドウでは、ステータスバーの少し上で止まるよう縮める
+    #[test]
+    fn the_preview_shrinks_to_stop_above_the_status_bar() {
+        let top = px(44.);
+        let window = top + px(ABOVE_AND_BELOW + 200.);
+        assert_eq!(preview_height(window, top), px(200.));
+    }
+
+    /// とても低いウインドウでも、少しは見せる（ステータスバーに重なっても）
+    #[test]
+    fn the_preview_keeps_a_minimum_height() {
+        assert_eq!(preview_height(px(300.), px(44.)), px(PREVIEW_MIN_HEIGHT));
+    }
 }

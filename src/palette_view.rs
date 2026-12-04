@@ -20,7 +20,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, TestSupportExt as _, Window, div, px,
 };
 use std::path::PathBuf;
 use zz_core::app::ex_palette::ExChoice;
@@ -294,6 +294,7 @@ impl Render for PaletteView {
             .on_any_mouse_down(cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Dismissed)))
             .child(
                 div()
+                    .id("palette")
                     .mt(top)
                     .w(WIDTH)
                     .max_w_full()
@@ -304,7 +305,9 @@ impl Render for PaletteView {
                     .overflow_hidden()
                     // パレットの中を押しても閉じない
                     .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-                    .child(body),
+                    .child(body)
+                    // 開く位置を、画面を出さないテストで確かめられるように
+                    .test_support(),
             )
     }
 }

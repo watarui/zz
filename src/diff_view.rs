@@ -20,11 +20,15 @@ use gpui_kit::{
     IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Window, div, px,
 };
 use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope};
+use zz_core::app::document::Override;
 use zz_core::config::AppConfig;
 use zz_core::vim::TabRequest;
 
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::Host;
+
+#[cfg(test)]
+mod ui_tests;
 
 gpui_kit::actions!(
     zz,
@@ -77,6 +81,9 @@ pub struct DiffView {
     awaited: [Option<Awaited>; 2],
     /// 左右に並べているとき、最後にフォーカスがあった側（その側のステータスバーを出す）
     active: Half,
+    /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
+    /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
+    wrap: Override,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -89,7 +96,8 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (panes, subscriptions) = build(&diff, &config, &host, window, cx);
+        let wrap = Override::FollowConfig;
+        let (panes, subscriptions) = build(&diff, &config, &host, wrap, window, cx);
         Self {
             diff,
             config,
@@ -98,6 +106,7 @@ impl DiffView {
             subscriptions,
             awaited: [None; 2],
             active: Half::Left,
+            wrap,
         }
     }
 
@@ -111,14 +120,30 @@ impl DiffView {
             .update(cx, |view, cx| view.activate(window, cx));
     }
 
+    /// 比べている差分（ウインドウの画面を出さないテストで確かめる）
+    #[cfg(test)]
+    pub fn diff(&self) -> &Diff {
+        &self.diff
+    }
+
+    /// 一覧を見せている画面（ウインドウの画面を出さないテストで確かめる）
+    #[cfg(test)]
+    pub fn listing_views(&self) -> Vec<Entity<DocumentView>> {
+        self.views()
+    }
+
+    /// 一覧を見せている画面（上下なら 1 つ、左右なら左・右の順）
+    fn views(&self) -> Vec<Entity<DocumentView>> {
+        match &self.panes {
+            Panes::Unified(view) => vec![view.clone()],
+            Panes::Split { left, right } => vec![left.clone(), right.clone()],
+        }
+    }
+
     /// 設定が変わった
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
         self.config = config;
-        let views = match &self.panes {
-            Panes::Unified(view) => vec![view.clone()],
-            Panes::Split { left, right } => vec![left.clone(), right.clone()],
-        };
-        for view in views {
+        for view in self.views() {
             let config = self.config.clone();
             view.update(cx, |view, cx| view.set_config(config, window, cx));
         }
@@ -126,7 +151,8 @@ impl DiffView {
 
     /// 差分を作り直したあと、画面を入れ替える
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (panes, subscriptions) = build(&self.diff, &self.config, &self.host, window, cx);
+        let (panes, subscriptions) =
+            build(&self.diff, &self.config, &self.host, self.wrap, window, cx);
         self.panes = panes;
         self.subscriptions = subscriptions;
         self.awaited = [None; 2];
@@ -154,10 +180,9 @@ impl DiffView {
     /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Panes::Unified(view) = &self.panes {
-            view.update(cx, |view, cx| {
-                let wrap = !view.wraps();
-                view.set_wrap(wrap, window, cx);
-            });
+            let wrap = !view.read(cx).wraps();
+            self.wrap = if wrap { Override::On } else { Override::Off };
+            view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
             cx.notify();
         }
     }
@@ -278,11 +303,13 @@ impl DiffView {
     }
 }
 
-/// 差分から画面を作る。左右なら折り返しを止めて、スクロールを連動させる
+/// 差分から画面を作る。上下なら選んである折り返し（`wrap`）を当て、左右なら折り返しを止めて、
+/// スクロールを連動させる
 fn build(
     diff: &Diff,
     config: &AppConfig,
     host: &Arc<dyn Host>,
+    wrap: Override,
     window: &mut Window,
     cx: &mut Context<DiffView>,
 ) -> (Panes, Vec<Subscription>) {
@@ -301,6 +328,11 @@ fn build(
     match diff.listings(crate::i18n::language()) {
         Listings::Unified(listing) => {
             let view = listing_view(&listing, cx);
+            // 選んでいなければ、一覧の画面が設定に従う（設定を読み直したら合わせる）
+            if wrap != Override::FollowConfig {
+                let wrap = wrap.resolve(config.editor.soft_wrap);
+                view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
+            }
             let subscriptions = vec![relay(&view, cx)];
             (Panes::Unified(view), subscriptions)
         }
@@ -437,9 +469,11 @@ impl Render for DiffView {
             Panes::Split { left, right } => h_flex()
                 .size_full()
                 .items_stretch()
-                .child(div().flex_1().min_w_0().child(left.clone()))
+                // 左右それぞれの中を、画面を出さないテストで探せるように名前を付ける
+                .child(div().id("diff-left").flex_1().min_w_0().child(left.clone()))
                 .child(
                     div()
+                        .id("diff-right")
                         .flex_1()
                         .min_w_0()
                         .border_l_1()

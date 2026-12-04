@@ -1,0 +1,259 @@
+//! タブバーのマウスの操作（選ぶ・閉じる・中ボタン・右クリック・並べ替え・左右のスクロール）。
+//!
+//! タブの要素は、タブの並び（`tab-strip`）の中で並びの番号（0 始まり）を ID に持つ。
+//! 右クリックのメニュー（OS のメニュー）とパスのツールチップは、画面を出さないテストでは出ないので確かめない。
+
+use std::sync::Arc;
+
+use gpui_kit::test::{ClickOptions, ElementSnapshot, TestWindowExt as _};
+use gpui_kit::{ElementId, MouseButton, TestAppContext, VisualTestContext, px, size};
+
+use super::{
+    act, empty_tabs, open, pinned, render, scratch, selected, session, tab_ids, wait_for_persist,
+};
+use crate::host::memory::MemoryHost;
+use crate::workspace::{SelectLastTab, SelectTab2, TogglePin};
+
+/// タブの並びの `index` 番目（0 始まり）のタブ
+fn tab(cx: &mut VisualTestContext, index: usize) -> ElementSnapshot {
+    cx.update(|window, _| window.within("tab-strip").find(index))
+}
+
+fn click_tab(cx: &mut VisualTestContext, index: usize) {
+    cx.update(|window, cx| window.within("tab-strip").click(index, cx));
+    cx.run_until_parked();
+}
+
+/// タブバーのボタン（`tabs-left` など）・タブの閉じるボタンを押す
+fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update(|window, cx| window.click(id, cx));
+    cx.run_until_parked();
+}
+
+/// タブ `id`（ドキュメントの ID）の閉じるボタン
+fn close_button(id: u64) -> ElementId {
+    ElementId::from(("close", id))
+}
+
+/// ボタンが押せるか（押せないボタンだけが、押せないことを示す）
+fn enabled(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    cx.update(|window, _| window.find(id).disabled() != Some(true))
+}
+
+/// ウインドウを狭くして、タブが収まらないようにする
+fn narrow_window(cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(420.), px(400.)));
+    // 並びの幅が決まってから、矢印の押せる / 押せないを描く
+    render(cx);
+    render(cx);
+}
+
+// ---- 選ぶ ----
+
+#[gpui_kit::test]
+fn clicking_a_tab_selects_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 3)));
+    click_tab(cx, 0);
+    assert_eq!(selected(&workspace, cx), 1);
+    click_tab(cx, 1);
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// タブバーで強調するタブは、選んでいるタブ（キーで選んでも、ピン留めで並びが変わっても）
+#[gpui_kit::test]
+fn the_tab_bar_marks_the_selected_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
+    act(cx, SelectTab2);
+    render(cx);
+    let marked = |cx: &mut VisualTestContext| {
+        (0..3)
+            .map(|index| tab(cx, index).selected())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(cx), [Some(false), Some(true), Some(false)]);
+    act(cx, SelectLastTab);
+    act(cx, TogglePin);
+    render(cx);
+    assert_eq!(marked(cx), [Some(true), Some(false), Some(false)]);
+}
+
+// ---- 閉じる ----
+
+/// 後ろのタブの閉じるボタンは、そのタブだけを閉じる（選んでいるタブは変えない）
+#[gpui_kit::test]
+fn the_close_button_closes_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 3)));
+    render(cx);
+    click(cx, close_button(1));
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(selected(&workspace, cx), 3);
+}
+
+/// 中身のあるタブの閉じるボタンは、閉じる前に確かめる
+#[gpui_kit::test]
+fn the_close_button_asks_before_closing_a_tab_with_content(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "memo"), scratch(2, "")], 2);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    render(cx);
+    click(cx, close_button(1));
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+}
+
+/// ピン留めしたタブには閉じるボタンがない
+#[gpui_kit::test]
+fn a_pinned_tab_has_no_close_button(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![pinned(scratch(1, "")), scratch(2, "")], 2);
+    let (_workspace, cx) = open(cx, &host, Some(saved));
+    render(cx);
+    let found = cx.update(|window, _| [1, 2].map(|id| window.try_find(close_button(id)).is_some()));
+    assert_eq!(found, [false, true]);
+}
+
+/// 中ボタン（ホイール）のクリックで閉じる。ピン留めしたタブは閉じない
+#[gpui_kit::test]
+fn a_middle_click_closes_the_tab_unless_it_is_pinned(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![pinned(scratch(1, "")), scratch(2, ""), scratch(3, "")],
+        3,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    let middle_click = |cx: &mut VisualTestContext, index: usize| {
+        let options = ClickOptions::new().with_button(MouseButton::Middle);
+        cx.update(|window, cx| {
+            window
+                .within("tab-strip")
+                .click_with_options(index, options, cx);
+        });
+        cx.run_until_parked();
+    };
+    middle_click(cx, 1);
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    // 中ボタンでは選ばない
+    assert_eq!(selected(&workspace, cx), 3);
+    middle_click(cx, 0);
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+}
+
+// ---- 右クリック ----
+
+/// 右クリックしたタブを選ぶ（メニューの操作は、選んでいるタブが対象になる）
+#[gpui_kit::test]
+fn right_clicking_a_tab_selects_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 3)));
+    cx.update(|window, cx| window.within("tab-strip").right_click(0usize, cx));
+    cx.run_until_parked();
+    assert_eq!(selected(&workspace, cx), 1);
+}
+
+// ---- 並べ替え ----
+
+/// タブを別のタブの上へドラッグすると、その位置へ動かし、セッションにも残す
+#[gpui_kit::test]
+fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 3)));
+    cx.update(|window, cx| window.within("tab-strip").drag_to(0usize, 2usize, cx));
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2, 3, 1]);
+    assert_eq!(selected(&workspace, cx), 3);
+    wait_for_persist(cx);
+    let saved = host.sessions().pop().map(|saved| saved.tabs);
+    assert_eq!(saved, Some(vec![2, 3, 1]));
+}
+
+/// ピン留めしていないタブを、ピン留めしたタブの間へは動かせない（ピン留めの並びのすぐ右で止まる）
+#[gpui_kit::test]
+fn an_unpinned_tab_dragged_onto_a_pinned_one_stops_after_the_pinned_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![pinned(scratch(1, "")), scratch(2, ""), scratch(3, "")],
+        3,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    cx.update(|window, cx| window.within("tab-strip").drag_to(2usize, 0usize, cx));
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
+}
+
+// ---- 新しいタブ ----
+
+#[gpui_kit::test]
+fn the_new_tab_button_opens_a_scratchpad_and_selects_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(2, 1)));
+    click(cx, "new-tab");
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
+    assert_eq!(selected(&workspace, cx), 3);
+}
+
+// ---- 左右のスクロール ----
+
+/// タブが収まっていれば、左右の矢印は押せない
+#[gpui_kit::test]
+fn the_arrows_are_disabled_while_all_tabs_fit(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(2, 1)));
+    render(cx);
+    assert!(!enabled(cx, "tabs-left"));
+    assert!(!enabled(cx, "tabs-right"));
+}
+
+/// 収まらないタブは、右の矢印で送り、左の矢印で戻す。端ではその向きの矢印を押せない
+#[gpui_kit::test]
+fn the_arrows_scroll_tabs_that_do_not_fit(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
+    narrow_window(cx);
+    assert!(!enabled(cx, "tabs-left"));
+    assert!(enabled(cx, "tabs-right"));
+    let start = tab(cx, 0).bounds().origin.x;
+    click(cx, "tabs-right");
+    render(cx);
+    assert!(tab(cx, 0).bounds().origin.x < start);
+    assert!(enabled(cx, "tabs-left"));
+    // 右の端まで送ると、右の矢印は押せない
+    for _ in 0..20 {
+        if !enabled(cx, "tabs-right") {
+            break;
+        }
+        click(cx, "tabs-right");
+        render(cx);
+    }
+    assert!(!enabled(cx, "tabs-right"));
+    assert!(tab(cx, 19).visible());
+    // 左の端まで戻す
+    for _ in 0..20 {
+        if !enabled(cx, "tabs-left") {
+            break;
+        }
+        click(cx, "tabs-left");
+        render(cx);
+    }
+    assert_eq!(tab(cx, 0).bounds().origin.x, start);
+    assert!(enabled(cx, "tabs-right"));
+}
+
+/// 見えていないタブを（キーなどで）選ぶと、見える位置まで送る
+#[gpui_kit::test]
+fn selecting_a_tab_out_of_view_scrolls_it_into_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
+    narrow_window(cx);
+    assert!(!tab(cx, 19).visible());
+    act(cx, SelectLastTab);
+    render(cx);
+    render(cx);
+    assert!(tab(cx, 19).visible());
+    assert!(!tab(cx, 0).visible());
+}

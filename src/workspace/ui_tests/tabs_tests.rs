@@ -1,0 +1,412 @@
+//! タブの操作（キー・メニュー・パレットから送る Action と、Vim のタブのコマンド）。
+//!
+//! タブの並びの決まり（どこに開く・閉じたらどれを選ぶ）は `zz-core` の `app::tabs` のテストにある。
+//! ここでは、Action とキーが選んでいるタブに届くこと・閉じる前の確認・ファイルを開く入口を確かめる。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{AnyWindowHandle, ExternalPaths, FileDropEvent, TestAppContext, point, px};
+
+use super::{
+    Shown, act, active_path, active_text, empty_tabs, input, last_told, open, open_path, open_with,
+    pinned, press, primary, render, scratch, selected, session, shown, tab_ids, told, with_vim,
+    write_clipboard,
+};
+use crate::host::memory::MemoryHost;
+use crate::workspace::{
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
+    OpenLog, OpenRecent, OpenSettings, SelectTab1, SelectTab2, SelectTab5, TogglePin,
+};
+
+// ---- 選ぶ ----
+
+/// `Cmd-1`〜`Cmd-8`（Linux は Ctrl）はその番号のタブ、`Cmd-9` は最後のタブを選ぶ。ないタブの番号では変えない
+#[gpui_kit::test]
+fn number_shortcuts_select_tabs_by_their_position(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(4, 4)));
+    press(cx, &primary("1"));
+    assert_eq!(selected(&workspace, cx), 1);
+    press(cx, &primary("3"));
+    assert_eq!(selected(&workspace, cx), 3);
+    act(cx, SelectTab2);
+    assert_eq!(selected(&workspace, cx), 2);
+    act(cx, SelectTab5);
+    assert_eq!(selected(&workspace, cx), 2);
+    press(cx, &primary("9"));
+    assert_eq!(selected(&workspace, cx), 4);
+}
+
+/// 次 / 前のタブ（`Ctrl-Tab` / `Ctrl-Shift-Tab`）は、端まで行くと反対の端へ回る
+#[gpui_kit::test]
+fn next_and_previous_tab_wrap_around_the_ends(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 3)));
+    press(cx, "ctrl-tab");
+    assert_eq!(selected(&workspace, cx), 1);
+    press(cx, "ctrl-shift-tab");
+    assert_eq!(selected(&workspace, cx), 3);
+    press(cx, "ctrl-shift-tab");
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// ウインドウのタイトルは、選んでいるタブの名前
+#[gpui_kit::test]
+fn the_window_title_follows_the_selected_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("abc — zz"));
+    open_path(&workspace, cx, "/w/a.txt");
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("a.txt — zz"));
+    act(cx, SelectTab1);
+    write_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("Clipboard ↔ abc — zz"));
+}
+
+// ---- ピン留め ----
+
+/// ピン留めしたタブはピン留めの並びの右端へ、外したタブはピン留めの並びのすぐ右へ移る（選んだまま）
+#[gpui_kit::test]
+fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![
+            pinned(scratch(1, "")),
+            scratch(2, ""),
+            scratch(3, ""),
+            scratch(4, ""),
+        ],
+        4,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, TogglePin);
+    assert_eq!(tab_ids(&workspace, cx), [1, 4, 2, 3]);
+    act(cx, SelectTab1);
+    act(cx, TogglePin);
+    assert_eq!(tab_ids(&workspace, cx), [4, 1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 1);
+}
+
+// ---- まとめて閉じる ----
+
+/// ほかのタブを閉じるとき、失うもののないタブはすぐ閉じ、中身のあるタブは 1 度だけまとめて確かめる
+#[gpui_kit::test]
+fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![
+            scratch(1, ""),
+            scratch(2, "memo"),
+            scratch(3, "note"),
+            scratch(4, ""),
+        ],
+        4,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CloseOtherTabs);
+    assert_eq!(tab_ids(&workspace, cx), [2, 3, 4]);
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "2 tabs have unsaved changes. Close them?".to_string(),
+            "Unsaved changes and scratchpad contents will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [4]);
+}
+
+#[gpui_kit::test]
+fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![
+            scratch(1, ""),
+            scratch(2, "memo"),
+            scratch(3, "note"),
+            scratch(4, ""),
+        ],
+        4,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CloseOtherTabs);
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2, 3, 4]);
+    assert_eq!(selected(&workspace, cx), 4);
+}
+
+/// まとめて閉じるタブのうち中身のあるものが 1 つだけなら、そのタブの名前で確かめる（1 つのタブを閉じるときと同じ）
+#[gpui_kit::test]
+fn closing_others_with_one_tab_to_confirm_names_that_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "memo"), scratch(2, ""), scratch(3, "")], 3);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CloseOtherTabs);
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "Close \"memo\"?".to_string(),
+            "The contents of this scratchpad will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [3]);
+}
+
+#[gpui_kit::test]
+fn closing_tabs_to_the_right_keeps_the_selected_tab_and_those_on_its_left(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(4, 2)));
+    act(cx, CloseTabsToRight);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// 最後のタブを閉じると、空のセッションを書いてからウインドウを閉じる
+#[gpui_kit::test]
+fn closing_the_last_tab_writes_an_empty_session_and_closes_the_window(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, None);
+    act(cx, CloseTab);
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    let saved = host.sessions().pop().expect("the session is written");
+    assert_eq!(saved.tabs, Vec::<u128>::new());
+}
+
+// ---- パス ----
+
+#[gpui_kit::test]
+fn copy_path_puts_the_file_path_on_the_clipboard(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CopyPath);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("/w/a.txt"));
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Copied path: /w/a.txt")
+    );
+}
+
+#[gpui_kit::test]
+fn copy_path_does_nothing_for_a_scratchpad(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
+    act(cx, CopyPath);
+    assert_eq!(cx.read_from_clipboard(), None);
+    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+}
+
+// ---- ファイルを開く ----
+
+/// 「開く」はファイルをいくつでも選ばせ、選んだものをそれぞれ新しいタブで開く
+#[gpui_kit::test]
+fn open_file_asks_for_files_and_opens_each_in_a_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, OpenFile);
+    let mut asked = None;
+    cx.simulate_path_prompt_response(|options| {
+        asked = Some((options.files, options.directories, options.multiple));
+        Some(vec![PathBuf::from("/w/a.txt"), PathBuf::from("/w/b.txt")])
+    });
+    cx.run_until_parked();
+    assert_eq!(asked, Some((true, false, true)));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+}
+
+#[gpui_kit::test]
+fn cancelling_open_file_opens_nothing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, OpenFile);
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+/// 開けないファイルは知らせて飛ばし、残りは開く
+#[gpui_kit::test]
+fn files_that_cannot_be_opened_are_reported_and_the_rest_open(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, OpenFile);
+    cx.simulate_path_prompt_response(|_| {
+        Some(vec![
+            PathBuf::from("/w/missing.txt"),
+            PathBuf::from("/w/a.txt"),
+        ])
+    });
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    let told = told(&workspace, cx);
+    assert!(
+        told.iter()
+            .any(|text| text.starts_with("Cannot open /w/missing.txt: ")),
+        "{told:?}"
+    );
+}
+
+/// Finder などからファイルを落とすと、それぞれ新しいタブで開く
+#[gpui_kit::test]
+fn dropping_files_on_the_window_opens_each_in_a_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    render(cx);
+    let position = point(px(400.), px(300.));
+    let paths = vec![PathBuf::from("/w/a.txt"), PathBuf::from("/w/b.txt")];
+    cx.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(paths.into_iter().collect()),
+    });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+}
+
+/// メニューの「最近使ったファイル」から開く
+#[gpui_kit::test]
+fn a_recent_file_from_the_menu_opens_in_a_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    act(
+        cx,
+        OpenRecent {
+            path: PathBuf::from("/w/a.txt"),
+        },
+    );
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+}
+
+/// 設定ファイル・ログを開けないときは、理由を知らせる
+#[gpui_kit::test]
+fn settings_and_log_that_cannot_be_opened_are_reported(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, OpenSettings);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("no settings file in tests")
+    );
+    // ログを書く場所はアプリを起動したときに決まるので、テストではない
+    act(cx, OpenLog);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Logging is not available")
+    );
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+// ---- Vim のタブのコマンド ----
+
+/// `:wa` は保存先のあるタブの変更をすべて保存する。スクラッチパッドは保存先を尋ねないので除く
+#[gpui_kit::test]
+fn vim_write_all_saves_changed_files_but_not_scratchpads(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n"),
+    );
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![scratch(1, "memo")], 1)),
+        with_vim(),
+    );
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    open_path(&workspace, cx, "/w/b.txt");
+    input(cx, "x");
+    press(cx, ":");
+    input(cx, "wa");
+    press(cx, "enter");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+    assert!(!cx.did_prompt_for_new_path());
+}
+
+/// `:qa` はピン留めしていないタブをすべて閉じる（中身のあるタブは確かめる）
+#[gpui_kit::test]
+fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![
+            pinned(scratch(1, "keep")),
+            scratch(2, "memo"),
+            scratch(3, ""),
+        ],
+        3,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    press(cx, ":");
+    input(cx, "qa");
+    press(cx, "enter");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+/// `:e 名前` は今のファイルのフォルダから開く
+#[gpui_kit::test]
+fn vim_edit_opens_a_file_relative_to_the_current_one(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    press(cx, ":");
+    input(cx, "e b.txt");
+    press(cx, "enter");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+}
+
+/// `:b 番号` はその番号のタブを選び、`:ls` はファイルの検索（開いているタブの一覧）を開く
+#[gpui_kit::test]
+fn vim_buffer_commands_select_and_list_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, Some(empty_tabs(3, 3)), with_vim());
+    press(cx, ":");
+    input(cx, "b 1");
+    press(cx, "enter");
+    assert_eq!(selected(&workspace, cx), 1);
+    press(cx, ":");
+    input(cx, "ls");
+    press(cx, "enter");
+    assert_eq!(shown(&workspace, cx), Some(Shown::Files));
+}
+
+/// 新しいタブは、選んでいるタブのすぐ右に開いて選ぶ
+#[gpui_kit::test]
+fn a_new_tab_opens_right_after_the_selected_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
+    act(cx, NewTab);
+    assert_eq!(tab_ids(&workspace, cx), [1, 4, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 4);
+}

@@ -158,6 +158,79 @@ fn files_preview_the_selected_candidate_and_open_it(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), ["open /w/b.txt"]);
 }
 
+/// `memo`（開いているタブ）と `b.txt`（同じフォルダ）の 2 つを候補にしたファイルの検索
+fn two_files() -> PaletteContent {
+    let candidates = vec![
+        Candidate {
+            name: "memo".to_string(),
+            path: None,
+            source: Source::Tab(DocumentId::new(3)),
+        },
+        Candidate {
+            name: "b.txt".to_string(),
+            path: Some(PathBuf::from("/w/b.txt")),
+            source: Source::Directory,
+        },
+    ];
+    PaletteContent::Files {
+        candidates,
+        previews: Box::new(NamePreviews),
+    }
+}
+
+/// 打って候補を絞ると、残った先頭の候補をプレビューに出す。
+///
+/// ここだけ `cx.simulate_input` で打つ。`window.input`（[`input`]）は 1 文字ごとに描き直すが、その間に
+/// 知らせ（effects）を流さないので、描くときに一覧が先に選び直してしまい、選び直したことの知らせ
+/// （`on_select`）が届かない。本物は知らせを流してから描くので、`simulate_input` の順と同じになる
+#[gpui_kit::test]
+fn files_preview_the_first_candidate_left_after_narrowing(cx: &mut TestAppContext) {
+    let (view, events, cx) = open(cx, two_files());
+    cx.simulate_input("b.t");
+    assert_eq!(preview_text(&view, cx), "contents of b.txt");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["open /w/b.txt"]);
+}
+
+/// 候補が 1 つもなくなったら、前に出していた候補のプレビューを残さない
+#[gpui_kit::test]
+fn files_hide_the_preview_when_nothing_matches(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, two_files());
+    let previewing = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("finder-preview").is_some()
+        })
+    };
+    assert!(previewing(cx));
+    input(cx, "nothing like this");
+    assert!(!previewing(cx));
+}
+
+/// 文字でないファイルは、中身の代わりにプレビューがないことを出す
+#[gpui_kit::test]
+fn files_say_that_a_binary_file_has_no_preview(cx: &mut TestAppContext) {
+    struct BinaryPreviews;
+    impl PreviewSource for BinaryPreviews {
+        fn preview(&self, _: &Candidate, _: &App) -> Option<Preview> {
+            Some(Preview::Binary)
+        }
+    }
+    let content = PaletteContent::Files {
+        candidates: vec![Candidate {
+            name: "image.png".to_string(),
+            path: Some(PathBuf::from("/w/image.png")),
+            source: Source::Directory,
+        }],
+        previews: Box::new(BinaryPreviews),
+    };
+    let (view, _, cx) = open(cx, content);
+    assert_eq!(
+        preview_text(&view, cx),
+        "(Not text, so there is no preview)"
+    );
+}
+
 #[gpui_kit::test]
 fn files_choose_an_open_tab(cx: &mut TestAppContext) {
     let candidates = vec![Candidate {

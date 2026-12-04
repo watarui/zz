@@ -1,0 +1,347 @@
+//! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分のタブを開く。
+//!
+//! 差分ビューアの中の切り替え（並べ方・向き・折り返し）は `diff_view::ui_tests` にある。
+//! ここでは、何と比べるか・比べられないときの知らせ・差分のタブとしての動きを確かめる。
+//!
+//! HEAD との比較は本物の `git` を動かすので、`git` が動けずにすぐ失敗する場合だけを確かめる
+//! （GPUI のテスト用の実行環境は、ほかのスレッドからの起こしを許さないので、本物のプロセスの終わりは待てない）。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::diff::{Layout, Side};
+
+use super::{
+    act, active_diff, file, input, last_told, open, open_path, open_vim, open_with, press,
+    reload_settings, scratch, selected, session, tab_ids, told, wait_for_persist, without_vim,
+    write_clipboard,
+};
+use crate::host::memory::MemoryHost;
+use crate::workspace::{
+    CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
+    TogglePalette, Workspace,
+};
+
+fn side(title: &str, text: &str) -> Side {
+    Side {
+        title: title.to_string(),
+        text: text.to_string(),
+    }
+}
+
+/// 選んでいる差分のタブの、変更前と変更後
+fn compared(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(Side, Side)> {
+    let view = active_diff(workspace, cx)?;
+    Some(view.read_with(cx, |view, _| {
+        (view.diff().old().clone(), view.diff().new_side().clone())
+    }))
+}
+
+/// 比べる相手にできるほかのタブ（ID と名前）
+fn others(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(u128, String)> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .other_documents(cx)
+            .into_iter()
+            .map(|(id, title)| (id.get(), title))
+            .collect()
+    })
+}
+
+/// 中身が `abc` のスクラッチパッドを、クリップボードの `abd` と比べたところ（タブは 1・2、2 が差分）
+fn open_clipboard_diff<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open(cx, host, Some(session(vec![scratch(1, "abc")], 1)));
+    write_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    (workspace, cx)
+}
+
+// ---- 保存されているファイル ----
+
+#[gpui_kit::test]
+fn comparing_with_the_saved_file_shows_unsaved_edits_in_a_new_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    act(cx, CompareWithSaved);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 3);
+    let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(old, side("a.txt (saved)", "alpha\n"));
+    assert_eq!(new, side("a.txt", "xalpha\n"));
+}
+
+/// 差分のタブは、比べたタブのすぐ右に開く
+#[gpui_kit::test]
+fn the_diff_tab_opens_right_after_the_compared_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 2);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CompareWithSaved);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 4, 3]);
+    assert_eq!(selected(&workspace, cx), 4);
+}
+
+#[gpui_kit::test]
+fn a_scratchpad_cannot_be_compared_with_a_saved_file(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
+    act(cx, CompareWithSaved);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Cannot compare: the tab has not been saved")
+    );
+}
+
+#[gpui_kit::test]
+fn a_saved_file_that_is_gone_is_reported_instead_of_compared(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    host.remove_file("/w/a.txt");
+    act(cx, CompareWithSaved);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    let message = last_told(&workspace, cx).unwrap_or_default();
+    assert!(message.starts_with("Cannot read /w/a.txt: "), "{message}");
+}
+
+// ---- 最後のコミット（HEAD） ----
+
+#[gpui_kit::test]
+fn a_scratchpad_cannot_be_compared_with_head(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
+    act(cx, CompareWithHead);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Cannot compare: the tab has not been saved")
+    );
+}
+
+/// git が HEAD を読めなければ、理由を知らせてタブは開かない。
+/// `/w` は記憶の中だけのフォルダで、ディスクにはないので、git はそこで動けずにすぐ失敗する
+#[gpui_kit::test]
+fn a_head_that_git_cannot_read_is_reported_instead_of_compared(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CompareWithHead);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    let message = last_told(&workspace, cx).unwrap_or_default();
+    assert!(
+        message.starts_with("Cannot compare with HEAD: "),
+        "{message}"
+    );
+}
+
+// ---- クリップボード ----
+
+/// クリップボードの改行（CRLF・CR）は LF にそろえて比べる（テキストは LF で持つので、そろえないと全行が違って見える）
+#[gpui_kit::test]
+fn comparing_with_the_clipboard_reads_its_text_with_lf_line_endings(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    write_clipboard(cx, "abd\r\nx\ry");
+    act(cx, CompareWithClipboard);
+    let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(old, side("Clipboard", "abd\nx\ny"));
+    assert_eq!(new, side("abc", "abc"));
+}
+
+#[gpui_kit::test]
+fn an_empty_clipboard_is_reported_instead_of_compared(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    act(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("No text on the clipboard")
+    );
+}
+
+// ---- ほかのタブ ----
+
+/// パレットの「比べる」からほかのタブを選ぶと、そのタブの保存していない中身と比べる
+#[gpui_kit::test]
+fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, TogglePalette);
+    input(cx, "compare with tab");
+    press(cx, "enter");
+    let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(old, side("first memo", "first memo"));
+    assert_eq!(new, side("second memo", "second memo"));
+}
+
+/// 比べる相手に並べるのは、選んでいるタブ以外の文書のタブ（差分のタブは並べない）
+#[gpui_kit::test]
+fn tabs_offered_for_comparison_are_the_other_documents(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    assert_eq!(others(&workspace, cx), [(1, "first memo".to_string())]);
+    write_clipboard(cx, "x");
+    act(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    // 差分のタブを選んでいるときは、文書のタブがどれも相手になる
+    assert_eq!(
+        others(&workspace, cx),
+        [
+            (1, "first memo".to_string()),
+            (2, "second memo".to_string())
+        ]
+    );
+    act(cx, SelectTab1);
+    assert_eq!(others(&workspace, cx), [(2, "second memo".to_string())]);
+}
+
+// ---- 選んだファイル ----
+
+/// 比べるファイルを 1 つだけ尋ね、選んだファイルを変更前にして比べる
+#[gpui_kit::test]
+fn comparing_with_a_chosen_file_asks_for_one_file(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CompareWithFile);
+    assert!(cx.did_prompt_for_paths());
+    let mut asked = None;
+    cx.simulate_path_prompt_response(|options| {
+        asked = Some((options.files, options.directories, options.multiple));
+        Some(vec![PathBuf::from("/w/b.txt")])
+    });
+    cx.run_until_parked();
+    // ファイルを 1 つ（フォルダは選ばせない）
+    assert_eq!(asked, Some((true, false, false)));
+    let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(old, side("b.txt", "beta\n"));
+    assert_eq!(new, side("a.txt", "alpha\n"));
+}
+
+#[gpui_kit::test]
+fn cancelling_the_file_dialog_compares_nothing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CompareWithFile);
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn a_chosen_file_that_cannot_be_read_is_reported_instead_of_compared(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CompareWithFile);
+    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/w/missing.txt")]));
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    let message = last_told(&workspace, cx).unwrap_or_default();
+    assert!(
+        message.starts_with("Cannot read /w/missing.txt: "),
+        "{message}"
+    );
+}
+
+// ---- 差分のタブ ----
+
+/// 差分のタブを選んでいるときは、比べる操作は何もしない（比べるのは文書のタブ）
+#[gpui_kit::test]
+fn nothing_is_compared_while_a_diff_tab_is_selected(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    act(cx, CompareWithClipboard);
+    act(cx, CompareWithSaved);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+}
+
+/// 差分のタブには失うものがないので、確かめずに閉じる
+#[gpui_kit::test]
+fn a_diff_tab_closes_without_asking(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    act(cx, CloseTab);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(selected(&workspace, cx), 1);
+}
+
+/// 差分のタブはセッションに残さない（次に起動したときは開かない）
+#[gpui_kit::test]
+fn diff_tabs_are_left_out_of_the_session(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_clipboard_diff(cx, &host);
+    wait_for_persist(cx);
+    let saved = host.sessions().pop().expect("the session is written");
+    assert_eq!(saved.tabs, [1]);
+}
+
+/// 差分のタブの中で Vim の `:q` を打つと、そのタブを閉じる
+#[gpui_kit::test]
+fn vim_quit_in_a_diff_tab_closes_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    write_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    assert_eq!(selected(&workspace, cx), 2);
+    press(cx, ":");
+    input(cx, "q");
+    press(cx, "enter");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+/// 読み直した設定は、開いている差分のタブにも当たる
+#[gpui_kit::test]
+fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config(""));
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    let wraps = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let view = active_diff(workspace, cx).expect("the diff tab is selected");
+        view.read_with(cx, |view, cx| {
+            view.listing_views()
+                .iter()
+                .map(|listing| listing.read(cx).wraps())
+                .collect::<Vec<_>>()
+        })
+    };
+    // 既定の設定は折り返す
+    assert_eq!(wraps(&workspace, cx), [true]);
+    host.write_config("[editor]\nsoft_wrap = false\n");
+    reload_settings(cx);
+    assert_eq!(wraps(&workspace, cx), [false]);
+}
+
+/// パレットの「差分: 上下 / 左右」は、選んでいる差分のタブに届く
+#[gpui_kit::test]
+fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    act(cx, TogglePalette);
+    input(cx, "diff: toggle split");
+    press(cx, "enter");
+    let view = active_diff(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.diff().layout()),
+        Layout::Split
+    );
+}
