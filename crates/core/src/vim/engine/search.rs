@@ -97,7 +97,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// `*` `#`: カーソルの上か後ろの単語（[`crate::vim::text::Text::identifier_at_or_after`]）を、
+    /// `*` `#`: カーソルの上か後ろの単語（[`crate::vim::text::VimText::identifier_at_or_after`]）を、
     /// 単語全体として前後に探す
     pub(super) fn search_word_under_cursor(&mut self, direction: Direction) {
         let cursor = self.cursor();
