@@ -13,7 +13,7 @@
 //! | `engine/normal.rs` | Normal / Visual モードのキーの振り分け（回数・`g` などの前置き・`r` `f` `m` のあとの 1 文字・Ctrl）と Normal モードのコマンド |
 //! | `engine/motion.rs` | モーション（`hjkl` `w` `e` `f` `%` `H` `M` `L` `gg` `G` `{` `}` …）の行き先とスクロール（`Ctrl-d` など） |
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
-//! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` …） |
+//! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
 //! | `engine/edit.rs` | オペレータを使わない小さな編集（`r` `~` `J`） |
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |

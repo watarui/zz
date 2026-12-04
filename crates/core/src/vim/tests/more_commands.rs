@@ -169,6 +169,62 @@ fn percent_counts_nested_brackets() {
     assert_eq!(vim.marked(), "[[a]|]");
 }
 
+/// `ip` は段落の行（前後の空行は残す）、`ap` は後ろの空行も含める。どちらも行単位
+#[test]
+fn paragraph_objects_take_whole_lines() {
+    let mut vim = Harness::new("a\n\nb|1\nb2\n\nc");
+    vim.keys("dip");
+    assert_eq!(vim.marked(), "a\n\n|\nc");
+    let mut vim = Harness::new("a\n\nb|1\nb2\n\nc");
+    vim.keys("dap");
+    assert_eq!(vim.marked(), "a\n\n|c");
+    let mut vim = Harness::new("a\n\nb|1\nb2\n\nc");
+    vim.keys("yip");
+    assert_eq!(
+        vim.vim.memory.register,
+        Some(Register {
+            text: "b1\nb2\n".to_string(),
+            kind: RegisterKind::Linewise,
+        })
+    );
+    assert_eq!(vim.marked(), "a\n\n|b1\nb2\n\nc", "段落の最初の行へ");
+}
+
+/// 最後の段落で後ろに空行がなければ、`ap` は前の空行を含める
+#[test]
+fn around_the_last_paragraph_takes_the_blank_lines_before_it() {
+    let mut vim = Harness::new("a\n\nb|1\nb2");
+    vim.keys("dap");
+    assert_eq!(vim.marked(), "|a");
+}
+
+/// 空行の上の `ip` は空行のかたまり、`ap` はそれと後ろの段落。後ろに段落がなければ何もしない
+#[test]
+fn paragraph_objects_on_blank_lines() {
+    let mut vim = Harness::new("a\n|\n  \nb\nc\n\nd");
+    vim.keys("dip");
+    assert_eq!(vim.marked(), "a\n|b\nc\n\nd", "空白だけの行も空行");
+    let mut vim = Harness::new("a\n|\n\nb\nc\n\nd");
+    vim.keys("dap");
+    assert_eq!(vim.marked(), "a\n|\nd");
+    let mut vim = Harness::new("a\n|\n");
+    vim.keys("dap");
+    assert_eq!(vim.text.as_str(), "a\n\n");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+}
+
+/// Visual モードの `ip` は段落の行を行単位で選ぶ。`cip` は行単位の変更（最初の行の字下げを残す）
+#[test]
+fn paragraph_objects_in_visual_mode_and_change() {
+    let mut vim = Harness::new("a\n\nb|1\nb2\n\nc");
+    vim.keys("vip");
+    assert_eq!(vim.mode(), ModeKind::VisualLine);
+    assert_eq!(vim.selected_text(), "b1\nb2\n");
+    let mut vim = Harness::new("  b|1\n  b2\n\nc");
+    vim.keys("cipx<Esc>");
+    assert_eq!(vim.text.as_str(), "  x\n\nc");
+}
+
 #[test]
 fn paragraph_motion() {
     let mut vim = Harness::new("|a\nb\n\nc\nd\n\ne");

@@ -471,6 +471,54 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     // MARK: テキストオブジェクト
 
+    /// `ip` `ap`: 段落（空白だけの行で区切った、行のかたまり）の最初と最後の行。
+    ///
+    /// Vim（`current_par`）と同じく、段落の上の `ap` は後ろの空白の行も含め、後ろになければ前の空白の行を
+    /// 含める。空白だけの行の上なら、`ip` はその空白の行のかたまり、`ap` はそれと後ろの段落
+    /// （後ろに段落がなければ `None`）
+    pub fn paragraph_object(&self, offset: usize, around: bool) -> Option<(usize, usize)> {
+        let last = self.last_line();
+        let blank = |line: usize| {
+            self.with_line(line, |content| {
+                content.chars().all(|ch| ch == ' ' || ch == '\t')
+            })
+        };
+        let line = self.line(offset);
+        let on_blank = blank(line);
+        // カーソルの行と同じ種類（空白の行か、段落の行か）の行のかたまり
+        let mut first = line;
+        while first > 0 && blank(first - 1) == on_blank {
+            first -= 1;
+        }
+        let mut end = line;
+        while end < last && blank(end + 1) == on_blank {
+            end += 1;
+        }
+        if !around {
+            return Some((first, end));
+        }
+        if on_blank {
+            if end == last {
+                return None;
+            }
+            end += 1;
+            while end < last && !blank(end + 1) {
+                end += 1;
+            }
+            return Some((first, end));
+        }
+        if end < last {
+            while end < last && blank(end + 1) {
+                end += 1;
+            }
+        } else {
+            while first > 0 && blank(first - 1) {
+                first -= 1;
+            }
+        }
+        Some((first, end))
+    }
+
     /// `iw` `aw` `iW` `aW`。行をまたがない。
     pub fn word_object(&self, offset: usize, around: bool, big: bool) -> Option<Range<usize>> {
         let line = self.line_range(self.line(offset));
