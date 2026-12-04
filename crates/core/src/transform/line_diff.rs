@@ -389,8 +389,10 @@ fn split(text: &str) -> Vec<&str> {
 }
 
 #[cfg(test)]
-// 範囲が 1 つだけの期待値をそのまま書くため
-#[allow(clippy::single_range_in_vec_init)]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "範囲が 1 つだけの期待値をそのまま書く"
+)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
