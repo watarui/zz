@@ -15,6 +15,12 @@
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
 //! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
 //!   （Vim は 'autoindent' のとき消す）
+//! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない
+//! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
+//!   Vim に 1 行として渡すので、比べても意味がない
+//!
+//! 全角の文字（画面の上で 2 列）の列の数え方も Vim と違う（zz は文字の数）。`ZZ_VIM_WIDE=0` で
+//! 全角の文字を使わない例だけを作る。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -155,8 +161,22 @@ const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "C-v", "C-r"];
 /// 始めにレジスタに入れておく文字列
 const REGISTER: &str = "R";
 
-fn line(rng: &mut Rng) -> String {
-    let words: Vec<&str> = (0..rng.below(5)).map(|_| rng.pick(WORDS)).collect();
+/// 画面の上で 2 列になる文字を含む語
+fn is_wide(word: &str) -> bool {
+    !word.is_ascii()
+}
+
+fn line(rng: &mut Rng, wide: bool) -> String {
+    let words: Vec<&str> = (0..rng.below(5))
+        .map(|_| {
+            loop {
+                let word = rng.pick(WORDS);
+                if wide || !is_wide(word) {
+                    break word;
+                }
+            }
+        })
+        .collect();
     format!("{}{}", rng.pick(INDENTS), words.join(" "))
 }
 
@@ -165,6 +185,17 @@ fn count(rng: &mut Rng) -> &'static str {
         rng.pick(&["2", "3"])
     } else {
         ""
+    }
+}
+
+/// 回数とモーション。回数のあとの `0` は回数の桁になるので、`0` には回数を付けない
+fn counted_motion(rng: &mut Rng) -> String {
+    let count = count(rng);
+    let motion = motion(rng);
+    if motion == "0" {
+        motion
+    } else {
+        format!("{count}{motion}")
     }
 }
 
@@ -186,9 +217,13 @@ fn typed(rng: &mut Rng) -> String {
 
 fn operator_command(rng: &mut Rng) -> String {
     let operator = rng.pick(OPERATORS);
+    let mut count = count(rng);
     let target = match rng.below(3) {
         0 => motion(rng),
-        1 => rng.pick(OBJECTS).to_string(),
+        1 => {
+            count = "";
+            rng.pick(OBJECTS).to_string()
+        }
         // `dd` `>>` `guu` `gUU` `g~~`
         _ => operator.chars().last().unwrap().to_string(),
     };
@@ -197,7 +232,10 @@ fn operator_command(rng: &mut Rng) -> String {
     } else {
         String::new()
     };
-    format!("{}{operator}{target}{rest}", count(rng))
+    if target == "0" {
+        count = "";
+    }
+    format!("{count}{operator}{target}{rest}")
 }
 
 fn visual_command(rng: &mut Rng) -> String {
@@ -220,7 +258,7 @@ fn visual_command(rng: &mut Rng) -> String {
 
 fn command(rng: &mut Rng) -> String {
     match rng.below(10) {
-        0..=2 => format!("{}{}", count(rng), motion(rng)),
+        0..=2 => counted_motion(rng),
         3 | 4 => operator_command(rng),
         5 => {
             let key = rng.pick(&["x", "X", "D", "J", "~", "p", "P", "Y", "."]);
@@ -254,8 +292,11 @@ fn command(rng: &mut Rng) -> String {
     }
 }
 
-fn case(rng: &mut Rng) -> Case {
-    let lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng)).collect();
+fn case(rng: &mut Rng, wide: bool) -> Case {
+    let mut lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng, wide)).collect();
+    while lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
     let row = rng.below(lines.len());
     let starts: Vec<usize> = lines[row].char_indices().map(|(at, _)| at).collect();
     let column = if starts.is_empty() {
@@ -424,6 +465,8 @@ fn smaller(case: &Case) -> Vec<Case> {
             out.push(smaller);
         }
     }
+    // 最後の行が空の例は作らない（モジュールの説明）
+    out.retain(|case| !(case.lines.len() > 1 && case.lines.last().is_some_and(String::is_empty)));
     out
 }
 
@@ -482,12 +525,13 @@ fn against_vim() {
     }
     let cases: usize = setting("ZZ_VIM_CASES", 500);
     let seed: u64 = setting("ZZ_VIM_SEED", 1);
+    let wide = setting("ZZ_VIM_WIDE", 1) != 0;
     // xorshift の種は 0 にしない
     let mut rng = Rng(seed.max(1));
     let mut found: Vec<Case> = Vec::new();
     let mut failures = 0;
     for _ in 0..cases {
-        let case = case(&mut rng);
+        let case = case(&mut rng, wide);
         if differs(&case, &dir).is_none() {
             continue;
         }
