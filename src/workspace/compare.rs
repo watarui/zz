@@ -136,6 +136,13 @@ impl Workspace {
                 window,
                 move |this, _, event: &DiffEvent, window, cx| match event {
                     DiffEvent::CloseRequested => this.request_close(id, window, cx),
+                    // 文書のタブと同じく、Vim の処理が終わってから動かす
+                    DiffEvent::Tabs(request) => {
+                        let request = request.clone();
+                        Self::later(window, cx, move |this, window, cx| {
+                            this.tab_request(request, window, cx);
+                        });
+                    }
                 },
             ),
         ];

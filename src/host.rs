@@ -26,6 +26,10 @@ pub trait Host: Send + Sync {
     /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError>;
 
+    /// 同じファイルかを比べるための名前: `.` と `..` を解き、シンボリックリンクをたどった絶対パス。
+    /// 解けなければ（ファイルが消えたなど）`None`。開いたパス（保存先）は変えず、比べるためだけに使う
+    fn canonical_path(&self, path: &Path) -> Option<PathBuf>;
+
     /// 文字コードを指定して読み直す（判別を間違えたとき）
     fn load_file_as(
         &self,
@@ -69,6 +73,9 @@ pub trait Host: Send + Sync {
     /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）
     fn config_modified(&self) -> Option<SystemTime>;
 
+    /// 設定フォルダのテーマと言語の定義ファイルを読み直す（設定を読み直したとき）。返すのは知らせること
+    fn reload_definitions(&self, cx: &mut App) -> Vec<String>;
+
     /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
     fn ensure_config(&self) -> Result<PathBuf, String>;
 
@@ -100,6 +107,10 @@ pub struct Disk;
 impl Host for Disk {
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
         crate::file::load(path)
+    }
+
+    fn canonical_path(&self, path: &Path) -> Option<PathBuf> {
+        std::fs::canonicalize(path).ok()
     }
 
     fn load_file_as(
@@ -170,6 +181,12 @@ impl Host for Disk {
         crate::config_file::modified()
     }
 
+    fn reload_definitions(&self, cx: &mut App) -> Vec<String> {
+        let mut problems = crate::theme::load(cx);
+        problems.extend(crate::languages::load());
+        problems
+    }
+
     fn ensure_config(&self) -> Result<PathBuf, String> {
         crate::config_file::ensure()
     }
@@ -196,13 +213,12 @@ impl Host for Disk {
 #[cfg(test)]
 pub mod memory {
     use std::collections::{HashMap, HashSet};
-    use std::path::{Path, PathBuf};
+    use std::path::{Component, Path, PathBuf};
     use std::sync::Mutex;
-    use std::time::SystemTime;
+    use std::time::{Duration, SystemTime};
 
     use zz_core::app::recent::Recent;
     use zz_core::app::tabs::DocumentId;
-    use zz_core::config::AppConfig;
     use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
 
     use super::{Host, Reveal};
@@ -217,10 +233,20 @@ pub mod memory {
         pub selected: Option<u128>,
     }
 
+    /// 設定ファイル。更新日時の代わりに、書き換えた回数を持つ
+    #[derive(Default)]
+    struct ConfigFile {
+        /// 中身（`None` はファイルがない）
+        text: Option<String>,
+        revision: u64,
+    }
+
     #[derive(Default)]
     pub struct MemoryHost {
         /// ファイル（パス → 中身のバイト列）。読み書きは本物と同じく、文字コードと改行コードを変換する
         files: Mutex<HashMap<PathBuf, Vec<u8>>>,
+        /// シンボリックリンク（リンクのパス → 指す先）。ファイルを読み書きするときはたどる
+        symlinks: Mutex<HashMap<PathBuf, PathBuf>>,
         /// アクセス権を変えたファイル（ほかは 0o644）
         modes: Mutex<HashMap<PathBuf, FileMode>>,
         /// 書けないファイル（保存すると失敗する）
@@ -231,8 +257,12 @@ pub mod memory {
         revealed: Mutex<Vec<(PathBuf, Reveal)>>,
         /// 書き出されたセッション（古い順）
         sessions: Mutex<Vec<SavedSession>>,
+        /// セッションを書き出せない（データフォルダに書けない）
+        session_unwritable: Mutex<bool>,
         /// 最後に書き出された最近使ったファイル
         recent: Mutex<Vec<PathBuf>>,
+        /// 設定ファイル
+        config: Mutex<ConfigFile>,
         /// 設定ファイルへの書き込み（節・キー・値）
         config_writes: Mutex<Vec<(String, String, String)>>,
     }
@@ -242,6 +272,21 @@ pub mod memory {
         mutex
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `.` と `..` を字面の上で解く（`/w/sub/../a.txt` → `/w/a.txt`）
+    fn normalize(path: &Path) -> PathBuf {
+        let mut normalized = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other),
+            }
+        }
+        normalized
     }
 
     impl MemoryHost {
@@ -256,10 +301,39 @@ pub mod memory {
             self
         }
 
+        /// `link` を `target` を指すシンボリックリンクにする
+        pub fn with_symlink(self, link: &str, target: &str) -> Self {
+            lock(&self.symlinks).insert(PathBuf::from(link), PathBuf::from(target));
+            self
+        }
+
         /// 書けないファイルにする（保存すると失敗する）
         pub fn with_unwritable(self, path: &str) -> Self {
             lock(&self.unwritable).insert(PathBuf::from(path));
             self
+        }
+
+        /// 設定ファイルを置く
+        pub fn with_config(self, text: &str) -> Self {
+            self.write_config(text);
+            self
+        }
+
+        /// 設定ファイルを書き換える（利用者がほかのエディタで書き換えた。更新日時も変わる）
+        pub fn write_config(&self, text: &str) {
+            let mut config = lock(&self.config);
+            config.text = Some(text.to_string());
+            config.revision += 1;
+        }
+
+        /// ファイルを消す（ほかのアプリが消した）
+        pub fn remove_file(&self, path: &str) {
+            lock(&self.files).remove(Path::new(path));
+        }
+
+        /// セッションを書き出せるか（データフォルダに書けなくなった・直った）
+        pub fn set_session_writable(&self, writable: bool) {
+            *lock(&self.session_unwritable) = !writable;
         }
 
         /// 作ったフォルダ（作った順）
@@ -274,11 +348,26 @@ pub mod memory {
 
         /// ファイルの今の中身（バイト列）
         pub fn bytes(&self, path: &str) -> Option<Vec<u8>> {
-            lock(&self.files).get(Path::new(path)).cloned()
+            lock(&self.files)
+                .get(&self.resolve(Path::new(path)))
+                .cloned()
+        }
+
+        /// ファイルの本当の場所: `.` と `..` を解き、シンボリックリンクをたどる（輪になっていても止まる）
+        fn resolve(&self, path: &Path) -> PathBuf {
+            let symlinks = lock(&self.symlinks);
+            let mut resolved = normalize(path);
+            for _ in 0..8 {
+                match symlinks.get(&resolved) {
+                    Some(target) => resolved = normalize(target),
+                    None => break,
+                }
+            }
+            resolved
         }
 
         fn exists(&self, path: &Path) -> std::io::Result<()> {
-            if lock(&self.files).contains_key(path) {
+            if lock(&self.files).contains_key(&self.resolve(path)) {
                 Ok(())
             } else {
                 Err(std::io::Error::from(std::io::ErrorKind::NotFound))
@@ -301,10 +390,19 @@ pub mod memory {
     impl Host for MemoryHost {
         fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
             self.exists(path).map_err(LoadError::Io)?;
-            let bytes = lock(&self.files).get(path).cloned().unwrap_or_default();
+            let bytes = lock(&self.files)
+                .get(&self.resolve(path))
+                .cloned()
+                .unwrap_or_default();
             let document =
                 zz_core::encoding::decode(&bytes).map_err(|_| LoadError::UnknownEncoding)?;
+            // 本物と同じく、開いたパスのまま返す（`..` もシンボリックリンクも解かない）
             Ok((path.to_path_buf(), document))
+        }
+
+        fn canonical_path(&self, path: &Path) -> Option<PathBuf> {
+            self.exists(path).ok()?;
+            Some(self.resolve(path))
         }
 
         fn load_file_as(
@@ -313,7 +411,10 @@ pub mod memory {
             encoding: TextEncoding,
         ) -> Result<DecodedDocument, LoadError> {
             self.exists(path).map_err(LoadError::Io)?;
-            let bytes = lock(&self.files).get(path).cloned().unwrap_or_default();
+            let bytes = lock(&self.files)
+                .get(&self.resolve(path))
+                .cloned()
+                .unwrap_or_default();
             zz_core::encoding::decode_as(&bytes, encoding)
                 .map_err(|_| LoadError::NotEncoding(encoding))
         }
@@ -332,27 +433,28 @@ pub mod memory {
             }
             let bytes = zz_core::encoding::encode(text, encoding, line_ending)
                 .map_err(SaveError::Encode)?;
-            lock(&self.files).insert(path.to_path_buf(), bytes);
+            // シンボリックリンクは、リンク先に書く
+            lock(&self.files).insert(self.resolve(path), bytes);
             Ok(())
         }
 
         fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
             self.exists(path)?;
             Ok(lock(&self.modes)
-                .get(path)
+                .get(&self.resolve(path))
                 .copied()
                 .unwrap_or(FileMode::from_bits(0o644)))
         }
 
         fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
             self.exists(path)?;
-            lock(&self.modes).insert(path.to_path_buf(), mode);
+            lock(&self.modes).insert(self.resolve(path), mode);
             Ok(())
         }
 
         fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
             let files = lock(&self.files);
-            let bytes = files.get(path)?.as_slice();
+            let bytes = files.get(&self.resolve(path))?.as_slice();
             let end = usize::try_from(limit).map_or(bytes.len(), |limit| limit.min(bytes.len()));
             Some(bytes[..end].to_vec())
         }
@@ -383,30 +485,47 @@ pub mod memory {
         }
 
         fn load_config(&self) -> Loaded {
-            Loaded {
-                config: AppConfig::default(),
-                problems: Vec::new(),
+            match &lock(&self.config).text {
+                Some(text) => crate::config_file::from_text(text),
+                None => crate::config_file::defaults(),
             }
         }
 
         fn config_modified(&self) -> Option<SystemTime> {
-            None
+            let config = lock(&self.config);
+            config.text.as_ref()?;
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(config.revision))
+        }
+
+        /// 利用者の設定フォルダは読まない（組み込みのテーマと言語だけ）
+        fn reload_definitions(&self, _: &mut gpui_kit::App) -> Vec<String> {
+            Vec::new()
         }
 
         fn ensure_config(&self) -> Result<PathBuf, String> {
             Err("no settings file in tests".to_string())
         }
 
+        /// 本物と同じく、中身を書き換えて更新日時も変える
         fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String> {
             lock(&self.config_writes).push((
                 section.to_string(),
                 key.to_string(),
                 value.to_string(),
             ));
+            let edited = {
+                let config = lock(&self.config);
+                let text = config.text.as_deref().unwrap_or_default();
+                zz_core::config::edit::set_string(text, section, key, value)
+            };
+            self.write_config(&edited);
             Ok(())
         }
 
         fn save_session(&self, session: &Session) -> std::io::Result<()> {
+            if *lock(&self.session_unwritable) {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
             lock(&self.sessions).push(SavedSession {
                 tabs: session
                     .tabs

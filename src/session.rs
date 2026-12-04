@@ -13,6 +13,8 @@ use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::encoding::{LineEnding, TextEncoding};
 use zz_core::syntax::{Language, Languages};
 
+use crate::i18n::tf;
+
 const FILE_NAME: &str = "session.json";
 
 /// 書き出す形式の版（形を変えたら上げる）
@@ -72,18 +74,60 @@ fn path() -> Option<PathBuf> {
     crate::paths::data_dir().map(|dir| dir.join(FILE_NAME))
 }
 
-/// 保存しておいたセッションを読む。ない・読めないときは `None`
-pub fn load() -> Option<Session> {
+/// 読めなかった `session.json`。前回のタブは戻せないが、中身は別の名前で残して知らせる
+#[derive(Debug)]
+pub struct Broken {
+    /// 中身を移して残した場所（移せなかったら `None`）
+    kept: Option<PathBuf>,
+    reason: String,
+}
+
+impl std::fmt::Display for Broken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.kept {
+            Some(kept) => f.write_str(&tf!(
+                "Cannot restore the previous session (kept as {}): {}",
+                kept.display(),
+                self.reason
+            )),
+            None => f.write_str(&tf!("Cannot restore the previous session: {}", self.reason)),
+        }
+    }
+}
+
+/// 保存しておいたセッションを読む。ないときは `Ok(None)`。
+/// 読めなければ、次の書き出しで消えないように `session.json.broken` へ移して `Err` で知らせる
+pub fn load() -> Result<Option<Session>, Broken> {
     let _span = crate::telemetry::span("session.load");
-    let text = std::fs::read_to_string(path()?).ok()?;
-    let file: SessionFile = match serde_json::from_str(&text) {
-        Ok(file) => file,
+    match path() {
+        Some(path) => load_from(&path),
+        None => Ok(None),
+    }
+}
+
+fn load_from(path: &Path) -> Result<Option<Session>, Broken> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            log::warn!("cannot read {FILE_NAME}: {error}");
-            return None;
+            log::warn!("cannot read {}: {error}", path.display());
+            return Err(Broken {
+                kept: None,
+                reason: error.to_string(),
+            });
         }
     };
-    Some(Session {
+    let file: SessionFile = match serde_json::from_slice(&bytes) {
+        Ok(file) => file,
+        Err(error) => {
+            log::warn!("cannot read {}: {error}", path.display());
+            return Err(Broken {
+                kept: keep_broken(path),
+                reason: error.to_string(),
+            });
+        }
+    };
+    Ok(Some(Session {
         selected: file.selected.as_deref().and_then(parse_id),
         tabs: {
             let languages = crate::languages::current();
@@ -92,15 +136,36 @@ pub fn load() -> Option<Session> {
                 .filter_map(|entry| from_entry(entry, &languages))
                 .collect()
         },
-    })
+    }))
+}
+
+/// 読めなかったファイルを隣の `….broken` に移す（前に移したものがあれば置き換える）
+fn keep_broken(path: &Path) -> Option<PathBuf> {
+    let mut name = path.file_name()?.to_os_string();
+    name.push(".broken");
+    let kept = path.with_file_name(name);
+    match std::fs::rename(path, &kept) {
+        Ok(()) => {
+            log::warn!("kept the unreadable session as {}", kept.display());
+            Some(kept)
+        }
+        Err(error) => {
+            log::warn!("cannot keep the unreadable session: {error}");
+            None
+        }
+    }
 }
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
 pub fn save(session: &Session) -> std::io::Result<()> {
     let _span = crate::telemetry::span("session.save");
-    let Some(path) = path() else {
-        return Ok(());
-    };
+    match path() {
+        Some(path) => save_to(&path, session),
+        None => Ok(()),
+    }
+}
+
+fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -110,13 +175,7 @@ pub fn save(session: &Session) -> std::io::Result<()> {
         tabs: session.tabs.iter().map(to_entry).collect(),
     };
     let json = serde_json::to_string(&file).map_err(std::io::Error::other)?;
-    write_atomically(&path, json.as_bytes())
-}
-
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, bytes)?;
-    std::fs::rename(&temporary, path)
+    crate::file::write_replacing(path, json.as_bytes())
 }
 
 fn format_id(id: DocumentId) -> String {
@@ -265,6 +324,56 @@ mod tests {
             text: text.map(str::to_string),
             cursor: 7,
         }
+    }
+
+    /// テストごとの空のフォルダ
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("zz-session-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn written_session_is_read_back() {
+        let dir = scratch_dir("round-trip");
+        let path = dir.join(FILE_NAME);
+        assert!(
+            load_from(&path).unwrap().is_none(),
+            "ないときは何も戻さない"
+        );
+        let session = Session {
+            tabs: vec![saved(Location::Scratch, Some("memo"))],
+            selected: Some(DocumentId::new(0xabc)),
+        };
+        save_to(&path, &session).unwrap();
+        let back = load_from(&path).unwrap().unwrap();
+        assert_eq!(back.selected, session.selected);
+        assert_eq!(back.tabs.len(), 1);
+        assert_eq!(back.tabs[0].text.as_deref(), Some("memo"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unreadable_session_is_kept_aside_and_reported() {
+        let dir = scratch_dir("broken");
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, "{\"version\":1,\"tabs\":[{\"id\":").unwrap();
+        let broken = load_from(&path).err().unwrap();
+        let kept = dir.join("session.json.broken");
+        assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
+        assert!(
+            broken.to_string().contains("session.json.broken"),
+            "{broken}"
+        );
+        // 中身はそのまま残り、次の書き出しで上書きされない
+        assert_eq!(
+            std::fs::read_to_string(&kept).unwrap(),
+            "{\"version\":1,\"tabs\":[{\"id\":"
+        );
+        assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

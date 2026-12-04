@@ -1,21 +1,25 @@
 //! セッション（タブの並びとスクラッチパッド）の書き出しと復元。
 //!
 //! 変わってから少し待って `session.json` に書き出す（[`crate::session`]）。終了するとき・ウインドウを
-//! 閉じるときにも書き出すので、終了の確認はしない。
+//! 閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは [`SessionWriter`] が順に通す。
 //!
 //! 復元（[`restore`]）は、ファイルを読む関数を引数で受ける。保存しておいた並びから何を開くかの判断を、
 //! ディスクなしで確かめられる。
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Tabs};
+use zz_core::encoding::{DecodedDocument, TextEncoding};
 
 use super::{Open, Workspace};
 use crate::host::Host;
+use crate::i18n::tf;
 use crate::session::{SavedTab, Session};
 
 /// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
@@ -29,27 +33,37 @@ impl Workspace {
         }
         self.persisting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PERSIST_DELAY).await;
-            let Ok((session, host)) = this.update(cx, |this, cx| {
+            let Ok((session, ticket, host, writer)) = this.update(cx, |this, cx| {
                 // 次の変更で、また予約できるようにする。この処理の `Task` は捨てると取り消されて、
                 // 下の書き出しまでたどり着かない。捨てずに手放す（detach）ので、最後まで走る
                 if let Some(running) = this.persisting.take() {
                     running.detach();
                 }
                 this.remember_open_files(cx);
-                (this.session(cx), this.host.clone())
+                let ticket = this.session_writer.ticket();
+                let (host, writer) = (this.host.clone(), this.session_writer.clone());
+                (this.session(cx), ticket, host, writer)
             }) else {
                 return;
             };
-            cx.background_executor()
-                .spawn(async move { write(host.as_ref(), &session) })
+            let failure = cx
+                .background_executor()
+                .spawn(async move { writer.write(ticket, host.as_ref(), &session) })
                 .await;
+            if let Some(message) = failure {
+                let _ = this.update(cx, |this, cx| this.tell(message, cx));
+            }
         }));
     }
 
-    /// すぐに書き出す（終了するとき・最後のタブを閉じたとき）
+    /// すぐに書き出す（終了するとき・最後のタブを閉じたとき）。
+    /// 書けなくても知らせる先がない（ウインドウを閉じている）ので、ログに残すだけ
     pub(super) fn persist_now(&mut self, cx: &App) {
         self.persisting = None;
-        write(self.host.as_ref(), &self.session(cx));
+        let ticket = self.session_writer.ticket();
+        let _ = self
+            .session_writer
+            .write(ticket, self.host.as_ref(), &self.session(cx));
     }
 
     /// 開いているファイルで、最近使ったファイルにまだないものを足す
@@ -82,19 +96,85 @@ impl Workspace {
     }
 }
 
-fn write(host: &dyn Host, session: &Session) {
-    if let Err(error) = host.save_session(session) {
-        log::warn!("cannot save the session: {error}");
+/// セッションの書き出しを 1 つずつ、中身を作った順に通す。
+///
+/// 書き出しは裏のスレッド（変わってから少し待って）と前面（終了するとき）の両方から走るので、重なることがある。
+/// 中身を作るときに番号（[`Self::ticket`]）を取り、書くときは前に書いたものより新しい中身だけを書く。
+/// 古い中身で新しい中身を上書きしない。
+/// 書けなかったことは、続けて失敗している間は 1 度だけ知らせる（書ければ、次の失敗でまた知らせる）
+#[derive(Default)]
+pub(super) struct SessionWriter {
+    /// 最後に渡した番号
+    issued: AtomicU64,
+    state: Mutex<WriterState>,
+}
+
+#[derive(Default)]
+struct WriterState {
+    /// 最後に書こうとした中身の番号
+    last: u64,
+    health: Health,
+}
+
+/// 書き出しがうまくいっているか
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Health {
+    #[default]
+    Writing,
+    /// 書けなかったと知らせた（続けて失敗している間は、もう知らせない）
+    Failing,
+}
+
+impl SessionWriter {
+    /// 書き出す中身を作るときに取る番号（あとで取ったものほど大きい）
+    pub(super) fn ticket(&self) -> u64 {
+        self.issued.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// `ticket` を取ったときの中身を書き出す。もっと新しい中身をもう書いていれば何もしない。
+    /// 返すのは、利用者に知らせること（書けなかった最初の 1 度だけ）
+    pub(super) fn write(&self, ticket: u64, host: &dyn Host, session: &Session) -> Option<String> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if ticket <= state.last {
+            log::debug!("skip an older session ({ticket} <= {})", state.last);
+            return None;
+        }
+        state.last = ticket;
+        match host.save_session(session) {
+            Ok(()) => {
+                state.health = Health::Writing;
+                None
+            }
+            Err(error) => {
+                log::warn!("cannot save the session: {error}");
+                let first = state.health == Health::Writing;
+                state.health = Health::Failing;
+                first.then(|| {
+                    tf!(
+                        "Cannot save the session (open tabs and scratchpads): {}",
+                        error
+                    )
+                })
+            }
+        }
     }
 }
 
 /// 保存しておいたセッションからタブを戻す。保存済みのファイルは `read` で開き直し、読めなくなったものは飛ばす。
 /// 1 つも戻せなければ空のスクラッチパッド。
 ///
+/// 開き直すときは、セッションに残した文字コードで読む（`read` に `Some` で渡す）。利用者が「文字コードを指定して
+/// 開き直す」で選んだものを、判別し直して失わないため。その文字コードで読めなければ（外で書き換えられたなど）、
+/// 判別して読む（`None`）。文字コードと改行コードは、読んだものにする（保存済みのファイルなら残したものと同じはず。
+/// 違えば外で書き換えられたので、ファイルに合わせる。合わせないと、次に保存したときに書き換わってしまう）。
+///
 /// 返す並び（[`Tabs`]）のタブと、開くもの（[`Open`]）の ID は 1 対 1 に対応する
 pub(super) fn restore<E: Display>(
     saved: Option<Session>,
-    read: impl Fn(&Path) -> Result<String, E>,
+    read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, E>,
 ) -> (Tabs, Vec<(DocumentId, Open)>) {
     let (saved_tabs, selected) = saved.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
     let mut kept = Vec::new();
@@ -104,22 +184,29 @@ pub(super) fn restore<E: Display>(
         if opens.iter().any(|(id, _)| *id == saved.tab.id) {
             continue;
         }
-        let text = match (saved.text, &saved.snapshot.location) {
+        let mut snapshot = saved.snapshot;
+        let text = match (saved.text, &snapshot.location) {
             (Some(text), _) => text,
-            (None, Location::File(path)) => match read(path) {
-                Ok(text) => text,
-                Err(error) => {
-                    log::warn!("cannot reopen {}: {error}", path.display());
-                    continue;
+            (None, Location::File(path)) => {
+                match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
+                    Ok(loaded) => {
+                        snapshot.encoding = loaded.encoding;
+                        snapshot.line_ending = loaded.line_ending;
+                        loaded.text
+                    }
+                    Err(error) => {
+                        log::warn!("cannot reopen {}: {error}", path.display());
+                        continue;
+                    }
                 }
-            },
+            }
             (None, Location::Scratch) => String::new(),
         };
         kept.push(saved.tab);
         opens.push((
             saved.tab.id,
             Open::Restored {
-                document: Document::restore(saved.snapshot),
+                document: Document::restore(snapshot),
                 text,
                 cursor: saved.cursor,
             },
@@ -167,16 +254,108 @@ mod tests {
     }
 
     /// `/gone/` の下は読めず、ほかはパスを中身として返す
-    fn read(path: &Path) -> Result<String, String> {
+    fn read(path: &Path, encoding: Option<TextEncoding>) -> Result<DecodedDocument, String> {
         if path.starts_with("/gone") {
             Err("no such file".to_string())
         } else {
-            Ok(format!("contents of {}", path.display()))
+            Ok(DecodedDocument {
+                text: format!("contents of {}", path.display()),
+                encoding: encoding.unwrap_or(TextEncoding::Utf8),
+                line_ending: zz_core::encoding::LineEnding::Lf,
+            })
         }
+    }
+
+    /// バイト列のファイル 1 つを、本物と同じく文字コードを指定して（なければ判別して）読む
+    fn read_bytes(
+        bytes: &[u8],
+    ) -> impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, String> {
+        move |_, encoding| {
+            match encoding {
+                Some(encoding) => zz_core::encoding::decode_as(bytes, encoding),
+                None => zz_core::encoding::decode(bytes),
+            }
+            .map_err(|error| format!("{error:?}"))
+        }
+    }
+
+    /// 保存済みのファイルの、残した文字コード・改行コード
+    fn file_as(
+        path: &str,
+        encoding: TextEncoding,
+        line_ending: zz_core::encoding::LineEnding,
+    ) -> SavedTab {
+        let mut saved = file(1, path);
+        saved.snapshot.encoding = encoding;
+        saved.snapshot.line_ending = line_ending;
+        saved
+    }
+
+    /// 戻したドキュメントの文字コード・改行コードと中身
+    fn restored(
+        opens: &[(DocumentId, Open)],
+    ) -> Option<(TextEncoding, zz_core::encoding::LineEnding, &str)> {
+        match opens {
+            [(_, Open::Restored { document, text, .. })] => {
+                Some((document.encoding(), document.line_ending(), text.as_str()))
+            }
+            _ => None,
+        }
+    }
+
+    /// 文字コードを指定して開き直していたファイルは、その文字コードで読み直す（判別し直さない）。
+    /// 改行コードはファイルにあるもの
+    #[test]
+    fn saved_files_are_read_again_with_the_saved_encoding() {
+        use zz_core::encoding::LineEnding;
+        // BOM のない UTF-16LE の「a⏎b」（CRLF）。判別すると UTF-8 になってしまう
+        let bytes = [b'a', 0, b'\r', 0, b'\n', 0, b'b', 0];
+        let session = Session {
+            tabs: vec![file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Lf)],
+            selected: None,
+        };
+        let (_, opens) = restore(Some(session), read_bytes(&bytes));
+        assert_eq!(
+            restored(&opens),
+            Some((TextEncoding::Utf16Le, LineEnding::Crlf, "a\nb"))
+        );
+    }
+
+    /// 残した文字コードで読めなくなっていたら（外で書き換えられた）、判別して読む
+    #[test]
+    fn falls_back_to_detection_when_the_saved_encoding_no_longer_fits() {
+        use zz_core::encoding::LineEnding;
+        // 奇数のバイト数なので UTF-16 では読めない
+        let session = Session {
+            tabs: vec![file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Crlf)],
+            selected: None,
+        };
+        let (_, opens) = restore(Some(session), read_bytes(b"abc\n\n"));
+        assert_eq!(
+            restored(&opens),
+            Some((TextEncoding::Utf8, LineEnding::Lf, "abc\n\n"))
+        );
     }
 
     fn ids(opens: &[(DocumentId, Open)]) -> Vec<u128> {
         opens.iter().map(|(id, _)| id.get()).collect()
+    }
+
+    /// 裏のスレッドの書き出しが、あとから作った中身の書き出し（終了するとき）に遅れても、新しい中身が残る
+    #[test]
+    fn an_older_session_does_not_overwrite_a_newer_one() {
+        let host = crate::host::memory::MemoryHost::default();
+        let writer = SessionWriter::default();
+        let older = writer.ticket();
+        let newer = writer.ticket();
+        let session = |n: u128| Session {
+            tabs: vec![scratch(n, "", 0)],
+            selected: None,
+        };
+        assert_eq!(writer.write(newer, &host, &session(2)), None);
+        assert_eq!(writer.write(older, &host, &session(1)), None);
+        let written: Vec<_> = host.sessions().into_iter().map(|s| s.tabs).collect();
+        assert_eq!(written, [vec![2]]);
     }
 
     #[test]

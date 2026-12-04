@@ -3,28 +3,52 @@
 use crate::i18n::{t, tf};
 use zz_core::config::{AppConfig, parse};
 
-/// 読んだ設定と、利用者に知らせること（不正な値・壊れたファイル）
-pub struct Loaded {
-    pub config: AppConfig,
-    pub problems: Vec<String>,
+/// 設定ファイルを読んだ結果。
+///
+/// 使える設定か、使えない（読めない・構文に誤りがある）かを型で分ける。使えないときに
+/// デフォルト値を返すと、読み直したときに今の設定をすべてデフォルトで上書きしてしまうので、
+/// どう扱うか（起動ならデフォルト値、読み直しなら今の設定のまま）は呼ぶ側に決めさせる
+pub enum Loaded {
+    /// 使える設定（ファイルがなければデフォルト値）。`problems` は不正な値など、
+    /// そのキーだけデフォルト値にして知らせること（設定は大きいので箱に入れる）
+    Usable {
+        config: Box<AppConfig>,
+        problems: Vec<String>,
+    },
+    /// 読めない・構文に誤りがある。中身は 1 つも使わない
+    Unusable { problem: String },
 }
 
-/// 設定ファイルを読む。ないときはデフォルト値、壊れていればデフォルト値で知らせる
+impl Loaded {
+    /// 起動するとき: 使えなければデフォルト値で始めて、そのことを知らせる
+    pub fn or_defaults(self) -> (AppConfig, Vec<String>) {
+        match self {
+            Self::Usable { config, problems } => (*config, problems),
+            Self::Unusable { problem } => (AppConfig::default(), vec![problem]),
+        }
+    }
+}
+
+/// 設定ファイルを読む。ないときはデフォルト値
 pub fn load() -> Loaded {
     let _span = crate::telemetry::span("config.load");
     let Some(path) = crate::paths::config_file() else {
-        return defaults(Vec::new());
+        return defaults();
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return defaults(Vec::new());
-        }
-        Err(error) => return defaults(vec![tf!("Cannot read {}: {}", path.display(), error)]),
-    };
-    match parse(&text) {
-        Ok(outcome) => Loaded {
-            config: outcome.config,
+    match std::fs::read_to_string(&path) {
+        Ok(text) => from_text(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => defaults(),
+        Err(error) => Loaded::Unusable {
+            problem: tf!("Cannot read {}: {}", path.display(), error),
+        },
+    }
+}
+
+/// 設定ファイルの中身を解釈する
+pub fn from_text(text: &str) -> Loaded {
+    match parse(text) {
+        Ok(outcome) => Loaded::Usable {
+            config: Box::new(outcome.config),
             problems: outcome
                 .warnings
                 .into_iter()
@@ -37,7 +61,9 @@ pub fn load() -> Loaded {
                 })
                 .collect(),
         },
-        Err(error) => defaults(vec![error.to_string()]),
+        Err(error) => Loaded::Unusable {
+            problem: error.to_string(),
+        },
     }
 }
 
@@ -76,9 +102,10 @@ pub fn modified() -> Option<std::time::SystemTime> {
         .ok()
 }
 
-fn defaults(problems: Vec<String>) -> Loaded {
-    Loaded {
-        config: AppConfig::default(),
-        problems,
+/// 設定ファイルがないとき
+pub fn defaults() -> Loaded {
+    Loaded::Usable {
+        config: Box::default(),
+        problems: Vec::new(),
     }
 }

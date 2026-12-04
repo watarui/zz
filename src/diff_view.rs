@@ -21,6 +21,7 @@ use gpui_kit::{
 };
 use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope};
 use zz_core::config::AppConfig;
+use zz_core::vim::TabRequest;
 
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::Host;
@@ -38,10 +39,12 @@ gpui_kit::actions!(
 /// 差分ビューアのキーの文脈
 pub const CONTEXT: &str = "DiffView";
 
-/// 差分ビューアから Workspace へ
+/// 差分ビューアから Workspace へ（中の画面の Vim からの頼みを中継する）
 pub enum DiffEvent {
     /// `:q` などでタブを閉じたい
     CloseRequested,
+    /// `:ls` `:bn` `:e` `:wa` `:qa` など、タブの並びへの頼み
+    Tabs(TabRequest),
 }
 
 /// 差分を見せている画面
@@ -287,17 +290,18 @@ fn build(
         let (config, host) = (config.clone(), host.clone());
         cx.new(|cx| DocumentView::listing(config, host, listing, window, cx))
     };
-    let close = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
-        cx.subscribe(view, |_, _, event: &ViewEvent, cx| {
-            if matches!(event, ViewEvent::CloseRequested) {
-                cx.emit(DiffEvent::CloseRequested);
-            }
+    // 一覧は保存せず、`:` はパレットにしないので、残りの知らせ（書き出し・パレット）は来ても捨てる
+    let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
+        cx.subscribe(view, |_, _, event: &ViewEvent, cx| match event {
+            ViewEvent::CloseRequested => cx.emit(DiffEvent::CloseRequested),
+            ViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
+            ViewEvent::PersistRequested | ViewEvent::ExPalette(_) => {}
         })
     };
     match diff.listings(crate::i18n::language()) {
         Listings::Unified(listing) => {
             let view = listing_view(&listing, cx);
-            let subscriptions = vec![close(&view, cx)];
+            let subscriptions = vec![relay(&view, cx)];
             (Panes::Unified(view), subscriptions)
         }
         Listings::Split { left, right } => {
@@ -311,8 +315,8 @@ fn build(
                 });
             }
             let subscriptions = vec![
-                close(&left, cx),
-                close(&right, cx),
+                relay(&left, cx),
+                relay(&right, cx),
                 // モードやカーソルの位置が変わったら、ステータスバーを描き直す
                 cx.observe(&left, |_, _, cx| cx.notify()),
                 cx.observe(&right, |_, _, cx| cx.notify()),

@@ -453,3 +453,249 @@ fn reveal_selects_the_file_of_the_selected_tab(cx: &mut TestAppContext) {
         [(PathBuf::from("/w/a.txt"), crate::host::Reveal::Select)]
     );
 }
+
+// ---- 設定の読み直し ----
+
+/// Vim を OFF にした設定（デフォルトは ON）
+fn without_vim() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.vim.enabled = false;
+    config
+}
+
+/// 設定ファイルが変わったと気づくまで時間を進める
+fn reload_settings(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(super::config_watch::CONFIG_POLL + Duration::from_millis(100));
+    cx.run_until_parked();
+}
+
+fn vim_enabled(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.config.vim.enabled)
+}
+
+/// ステータスバーで知らせたこと（古い順）
+fn told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, _| workspace.told.borrow().clone())
+}
+
+#[gpui_kit::test]
+fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config(""));
+    let session = Session {
+        tabs: vec![scratch(1, "abc")],
+        selected: Some(DocumentId::new(1)),
+    };
+    let (workspace, cx) = open(cx, &host, Some(session));
+    // デフォルトは ON
+    act(cx, super::ToggleVim);
+    assert!(!vim_enabled(&workspace, cx));
+    // 設定ファイルを書き換えた（Vim のことは書いていない）
+    host.write_config("[editor]\n");
+    reload_settings(cx);
+    assert_eq!(
+        told(&workspace, cx).last().map(String::as_str),
+        Some("Settings reloaded")
+    );
+    assert!(!vim_enabled(&workspace, cx));
+    // タブにも当たっている（`x` はそのまま入る）
+    input(cx, "x");
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xabc"));
+}
+
+#[gpui_kit::test]
+fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, super::ToggleVim);
+    // テーマを選ぶと設定ファイルに書くので、少しあとに設定を読み直す
+    act(cx, SelectTheme);
+    press(cx, "enter");
+    reload_settings(cx);
+    assert_eq!(
+        told(&workspace, cx).last().map(String::as_str),
+        Some("Settings reloaded")
+    );
+    assert!(!vim_enabled(&workspace, cx));
+    // テーマは読み直した設定のもの（選んだテーマ）
+    let (_, _, name) = host.config_writes().pop().unwrap();
+    let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
+    assert_eq!(current, name);
+    // もう一度切り替えれば ON に戻る
+    act(cx, super::ToggleVim);
+    assert!(vim_enabled(&workspace, cx));
+}
+
+#[gpui_kit::test]
+fn a_syntax_error_on_reload_keeps_the_current_settings(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config("[vim]\nenabled = false\n"));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    // 書いている途中で、構文の誤りがある（デフォルト値に戻すと Vim が ON になる）
+    host.write_config("[vim]\nenabled = \n");
+    reload_settings(cx);
+    assert!(!vim_enabled(&workspace, cx));
+    let message = told(&workspace, cx).pop().unwrap_or_default();
+    assert!(message.contains("config.toml"), "{message}");
+    // 直せば読み直す
+    host.write_config("[vim]\nenabled = true\n");
+    reload_settings(cx);
+    assert!(vim_enabled(&workspace, cx));
+}
+
+// ---- セッション ----
+
+/// セッションを書き出せなかったと知らせた回数
+fn session_failures(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    told(workspace, cx)
+        .iter()
+        .filter(|text| text.contains("session"))
+        .count()
+}
+
+fn wait_for_persist(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    host.set_session_writable(false);
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert_eq!(
+        session_failures(&workspace, cx),
+        1,
+        "{:?}",
+        told(&workspace, cx)
+    );
+    // 続けて書けなくても、もう知らせない
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert_eq!(
+        session_failures(&workspace, cx),
+        1,
+        "{:?}",
+        told(&workspace, cx)
+    );
+    // 書けるようになってから、また書けなくなったら知らせる
+    host.set_session_writable(true);
+    act(cx, SelectTab1);
+    wait_for_persist(cx);
+    assert_eq!(host.sessions().len(), 1);
+    host.set_session_writable(false);
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert_eq!(
+        session_failures(&workspace, cx),
+        2,
+        "{:?}",
+        told(&workspace, cx)
+    );
+}
+
+// ---- 差分ビューア ----
+
+#[gpui_kit::test]
+fn vim_tab_commands_work_in_the_diff_viewer(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    cx.update(|_, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("abd".into())));
+    act(cx, super::CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 2);
+    press(cx, ":");
+    input(cx, "bn");
+    press(cx, "enter");
+    assert_eq!(selected(&workspace, cx), 1);
+}
+
+// ---- 同じファイル ----
+
+#[gpui_kit::test]
+fn a_file_opened_by_another_name_selects_its_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_symlink("/w/link.txt", "/w/a.txt"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, NewTab);
+    open_path(&workspace, cx, "/w/sub/../a.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 2);
+    act(cx, SelectLastTab);
+    open_path(&workspace, cx, "/w/link.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 2);
+    // 最近使ったファイルにも、別の名前は増えない
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+}
+
+#[gpui_kit::test]
+fn a_symlink_keeps_its_own_path_and_saves_to_the_target(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_symlink("/w/link.txt", "/w/a.txt"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/link.txt");
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/w/link.txt"))
+    );
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    input(cx, "x");
+    act(cx, super::Save);
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"xalpha\n"[..]));
+}
+
+#[gpui_kit::test]
+fn reopening_an_open_file_selects_its_tab_without_reading_it_again(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, NewTab);
+    // ほかのアプリが消した。開いているタブの中身はまだある
+    host.remove_file("/w/a.txt");
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 2);
+    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+}
+
+// ---- アプリのショートカットと Vim ----
+
+/// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`keymap` と同じ）
+fn primary(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("cmd-{key}")
+    } else {
+        format!("ctrl-{key}")
+    }
+}
+
+/// Vim の Normal モードでも、保存などのアプリのショートカットが効く。
+/// Linux では修飾キーが Ctrl なので、Vim が使わない Ctrl のキーまで Vim が受け取ると効かなくなる
+#[gpui_kit::test]
+fn app_shortcuts_work_in_vim_normal_mode(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let mut config = AppConfig::default();
+    config.vim.enabled = true;
+    let (workspace, cx) = open_with(cx, &host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    // Normal モードの `x` で 1 文字消して、保存のショートカット
+    input(cx, "x");
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc\n"));
+    press(cx, &primary("s"));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    // 新しいタブ・タブを閉じる
+    press(cx, &primary("t"));
+    assert_eq!(tab_ids(&workspace, cx).len(), 3);
+    press(cx, &primary("w"));
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+}

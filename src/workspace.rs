@@ -15,7 +15,7 @@
 //! | [`pickers`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
-//! | [`persist`] | セッションの書き出しと復元 | `persisting`・`recent` |
+//! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
 //! タブと画面には、下の小さな入口（`pane` `documents` `active` `send` `host` `tell`）を通して触る。
@@ -31,7 +31,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     Styled as _, Subscription, Task, Window, div,
 };
-use zz_core::app::document::Document;
+use zz_core::app::document::{Document, Override};
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
@@ -63,7 +63,11 @@ use recent_files::RecentFiles;
 use tab_bar::TabBarState;
 
 pub struct Workspace {
+    /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::vim`] を重ねたもの）
     config: AppConfig,
+    /// 実行中に Vim を ON / OFF にしたか（`ToggleVim`）。設定ファイルは書き換えないので、
+    /// 読み直した設定の上に重ねる（`FollowConfig` なら設定ファイルに従う）
+    vim: Override,
     /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
@@ -80,9 +84,14 @@ pub struct Workspace {
     recent: RecentFiles,
     /// セッションの書き出しを待っている処理
     persisting: Option<Task<()>>,
+    /// セッションの書き出しを順に通す（裏のスレッドと終了するときの書き出しが重なっても壊さない）
+    session_writer: Arc<persist::SessionWriter>,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
+    /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
+    #[cfg(test)]
+    told: std::cell::RefCell<Vec<String>>,
 }
 
 /// タブに載せている画面と、その画面からの知らせの購読（画面を外すと購読も終わる）
@@ -114,8 +123,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (tabs, opens) = persist::restore(saved, |path| {
-            host.load_file(path).map(|(_, loaded)| loaded.text)
+        let (tabs, opens) = persist::restore(saved, |path, encoding| match encoding {
+            Some(encoding) => host.load_file_as(path, encoding),
+            None => host.load_file(path).map(|(_, loaded)| loaded),
         });
         crate::theme::apply(&config, window, cx);
         let last_id = tabs
@@ -132,10 +142,14 @@ impl Workspace {
             palette: None,
             recent: RecentFiles::load(&config, host.clone()),
             persisting: None,
+            session_writer: Arc::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
+            vim: Override::FollowConfig,
             host,
+            #[cfg(test)]
+            told: std::cell::RefCell::default(),
         };
         for (id, open) in opens {
             this.insert_document(id, open, window, cx);
@@ -178,19 +192,22 @@ impl Workspace {
     /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
         if let Open::File(path, _) = &open {
-            self.recent.touch(path, cx);
-            if let Some(id) = self.find_file(path, cx) {
-                self.send(TabsEvent::Select(id), window, cx);
+            if self.select_open_file(path, window, cx) {
                 return;
             }
+            self.recent.touch(path, cx);
         }
         let id = self.next_id();
         self.insert_document(id, open, window, cx);
         self.send(TabsEvent::Open(id), window, cx);
     }
 
-    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる
+    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる。
+    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.select_open_file(path, window, cx) {
+            return;
+        }
         match self.host.load_file(path) {
             Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
             Err(error) => self.tell(tf!("Cannot open {}: {}", path.display(), error), cx),
@@ -255,10 +272,31 @@ impl Workspace {
         .detach();
     }
 
-    fn find_file(&self, path: &Path, cx: &App) -> Option<DocumentId> {
-        self.documents()
-            .find(|(_, view)| view.read(cx).path() == Some(path))
-            .map(|(tab, _)| tab.id)
+    /// そのファイルを開いているタブがあれば選び、最近使ったファイルの先頭に出す。選んだら `true`
+    fn select_open_file(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((id, opened)) = self.find_file(path, cx) else {
+            return false;
+        };
+        self.recent.touch(&opened, cx);
+        self.send(TabsEvent::Select(id), window, cx);
+        true
+    }
+
+    /// そのファイルを開いているタブと、そのタブで開いたパス。
+    /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、同じファイルなら見つける
+    fn find_file(&self, path: &Path, cx: &App) -> Option<(DocumentId, PathBuf)> {
+        let canonical = self.host.canonical_path(path);
+        self.documents().find_map(|(tab, view)| {
+            let opened = view.read(cx).path()?;
+            let same = opened == path
+                || canonical.is_some() && self.host.canonical_path(opened) == canonical;
+            same.then(|| (tab.id, opened.to_path_buf()))
+        })
     }
 
     /// 文書の画面を作って載せる（タブの並びには、呼び出し側が足す）
@@ -434,6 +472,8 @@ impl Workspace {
     }
 
     fn show_message(&self, text: String, error: bool, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.told.borrow_mut().push(text.clone());
         if let Some(view) = self.active().cloned() {
             view.update(cx, |view, cx| view.show_message(text, error, cx));
         }

@@ -92,17 +92,22 @@ fn main() {
         let host: Arc<dyn host::Host> = Arc::new(host::Disk);
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
         let created = host.ensure_config();
-        let mut loaded = host.load_config();
-        logger::set_level(loaded.config.log.level);
-        i18n::set_language(loaded.config.ui.language);
+        // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
+        let (config, mut problems) = host.load_config().or_defaults();
+        logger::set_level(config.log.level);
+        i18n::set_language(config.ui.language);
         if let Err(message) = created {
-            loaded.problems.push(message);
+            problems.push(message);
         }
-        loaded.problems.extend(theme::install_bundled());
-        loaded.problems.extend(theme::load(cx));
+        problems.extend(theme::install_bundled());
+        problems.extend(theme::load(cx));
         // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
-        loaded.problems.extend(languages::load());
-        let saved = session::load();
+        problems.extend(languages::load());
+        // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
+        let saved = session::load().unwrap_or_else(|broken| {
+            problems.push(broken.to_string());
+            None
+        });
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
@@ -114,8 +119,7 @@ fn main() {
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
-                let mut workspace =
-                    Workspace::new(loaded.config, saved, &loaded.problems, host, window, cx);
+                let mut workspace = Workspace::new(config, saved, &problems, host, window, cx);
                 for open in opens {
                     workspace.open(open, window, cx);
                 }

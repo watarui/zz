@@ -2,19 +2,23 @@
 //!
 //! 設定ファイルの更新日時を一定の間隔で見て、変わったら読み直す。読み直した設定は、配色・ログ・言語・
 //! メニュー・最近使ったファイルの上限と、開いているすべてのタブに当てる。
+//! 構文の誤りなどで使えない設定は当てず、今の設定のままにして知らせる。
+//! 実行中に切り替えた Vim の ON / OFF は、読み直した設定の上に重ねる。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
+use zz_core::vim::Toggle;
 
 use super::Workspace;
+use crate::config_file::Loaded;
 use crate::host::Host;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::pane::Pane;
 
 /// 設定ファイルが変わったかを見る間隔
-const CONFIG_POLL: Duration = Duration::from_secs(1);
+pub(super) const CONFIG_POLL: Duration = Duration::from_secs(1);
 
 /// 設定ファイルの更新日時を見続け、変わったら読み直してすべてのタブに反映する。
 /// 返した `Task` を捨てると止まる
@@ -60,29 +64,40 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Vim の操作を ON / OFF にする（すべてのタブ。設定ファイルは書き換えない）
+    /// Vim の操作を ON / OFF にする（すべてのタブ。設定ファイルは書き換えない）。
+    /// 切り替えた値は [`Self::vim`] に覚えておき、設定を読み直しても戻さない
     pub(super) fn toggle_vim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.config.vim.enabled = !self.config.vim.enabled;
+        self.vim = self.vim.apply(Toggle::Flip, self.config.vim.enabled);
+        self.config.vim.enabled = self.vim.resolve(self.config.vim.enabled);
         self.push_config(window, cx);
     }
 
-    /// 読み直した設定を当て、結果（問題があればその中身）を選んでいるタブで知らせる
-    fn apply_config(
-        &mut self,
-        loaded: crate::config_file::Loaded,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.config = loaded.config;
+    /// 読み直した設定を当て、結果（問題があればその中身）を選んでいるタブで知らせる。
+    /// 使えない設定（構文の誤りなど）なら、今の設定のままにして知らせるだけにする
+    fn apply_config(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        let (mut config, mut problems) = match loaded {
+            Loaded::Usable { config, problems } => (*config, problems),
+            Loaded::Unusable { problem } => {
+                self.tell(
+                    tf!(
+                        "Settings not reloaded (keeping the current ones): {}",
+                        problem
+                    ),
+                    cx,
+                );
+                return;
+            }
+        };
+        // 実行中に切り替えた Vim の ON / OFF は、読み直した設定の上に重ねる
+        config.vim.enabled = self.vim.resolve(config.vim.enabled);
+        self.config = config;
         crate::logger::set_level(self.config.log.level);
         crate::i18n::set_language(self.config.ui.language);
         // 言語が変わったかもしれないので、メニューを作り直す
         self.recent.refresh_menus(cx);
-        // 置いたばかりのテーマファイルも使えるように読み直す
-        let mut problems = loaded.problems;
-        problems.extend(crate::theme::load(cx));
-        // 言語の定義ファイルも読み直す（開いているタブは、下の push_config で新しい定義に差し替わる）
-        problems.extend(crate::languages::load());
+        // 置いたばかりのテーマファイルも使えるように、テーマと言語の定義ファイルも読み直す
+        // （開いているタブは、下の push_config で新しい定義に差し替わる）
+        problems.extend(self.host.reload_definitions(cx));
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
         if problems.is_empty() {

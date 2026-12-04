@@ -96,9 +96,53 @@ pub fn save(
     std::fs::write(path, bytes).map_err(SaveError::Io)
 }
 
+/// 書き出しごとに違う一時ファイルの名前を作るための通し番号
+static TEMPORARY_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// アプリのデータ（セッション・最近使ったファイル）を書き出す。書きかけのファイルを残さないよう、
+/// 隣の一時ファイルに書いてから置き換える。
+///
+/// 一時ファイルの名前は書き出すたびに変える（プロセスの番号と通し番号）。同じ名前だと、裏のスレッドの書き出しと
+/// 終了するときの書き出しが重なったとき（ほかの zz と重なったときも）、互いの書きかけを置き換えてしまう
+pub fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let serial = TEMPORARY_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.{serial}.tmp", std::process::id()));
+    let temporary = path.with_file_name(name);
+    let written =
+        std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2 つのスレッドが同じファイルへ書き出しを繰り返しても、どの書き出しも成功し、最後は片方の中身がそろって残る
+    #[test]
+    fn overlapping_replacing_writes_do_not_break_each_other() {
+        let dir = scratch_dir("replace");
+        let path = dir.join("session.json");
+        let contents = [vec![b'a'; 64 * 1024], vec![b'b'; 64 * 1024]];
+        std::thread::scope(|scope| {
+            for bytes in &contents {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        write_replacing(path, bytes).unwrap();
+                    }
+                });
+            }
+        });
+        let written = std::fs::read(&path).unwrap();
+        assert!(contents.contains(&written));
+        // 一時ファイルは残らない
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// テストごとの空のフォルダ
     fn scratch_dir(name: &str) -> PathBuf {

@@ -90,6 +90,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Cannot read theme {}: {}", "テーマ {} を読めません: {}"),
     ("Cannot read {}: {}", "{} を読めません: {}"),
     ("Cannot reopen: {}", "開き直せません: {}"),
+    (
+        "Cannot restore the previous session (kept as {}): {}",
+        "前回のタブを戻せません（{} として残しました）: {}",
+    ),
+    (
+        "Cannot restore the previous session: {}",
+        "前回のタブを戻せません: {}",
+    ),
+    (
+        "Cannot save the session (open tabs and scratchpads): {}",
+        "セッション（開いているタブとスクラッチパッド）を保存できません: {}",
+    ),
     ("Cannot save: {}", "保存できません: {}"),
     ("Cannot start {}: {}", "{} を起動できません: {}"),
     ("Cannot write the text: {}", "テキストを置けません: {}"),
@@ -225,6 +237,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "List marks (m sets, ' jumps)",
         "印の一覧（m で付け、' で移る）",
     ),
+    ("Ln {}, Col {}", "{} 行、{} 列"),
     ("Logging is not available", "ログを書けない環境です"),
     ("Longest First", "長い順"),
     ("Make Executable", "実行できるようにする"),
@@ -323,6 +336,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルマネージャ（Finder）で表示",
     ),
     ("Reveal in Finder", "Finder で表示"),
+    ("Row {}, Col {}", "{} 行、{} 列"),
     ("Run", "実行"),
     (
         "Run a command (with a range, filters the lines through it)",
@@ -358,6 +372,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Select Theme", "テーマを選ぶ"),
     ("Select Theme…", "テーマを選ぶ…"),
+    (
+        "Settings not reloaded (keeping the current ones): {}",
+        "設定を読み直しませんでした（今の設定のままです）: {}",
+    ),
     ("Settings reloaded", "設定を読み込みました"),
     ("Settings…", "設定…"),
     ("Shortest First", "短い順"),
@@ -456,6 +474,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Unsaved changes will be lost.",
         "保存していない変更は失われます。",
     ),
+    ("Untitled", "無題"),
     ("Untracked", "追加前"),
     ("View", "表示"),
     (
@@ -486,6 +505,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("config.toml: {}: {}", "config.toml の {}: {}"),
     ("{} (HEAD)", "{}（HEAD）"),
     ("{} (saved)", "{}（保存済み）"),
+    ("{} ({})", "{}（{}）"),
     ("{} / {} rows", "{} / {} 行"),
     ("{} fewer rows", "{} fewer rows"),
     ("{} matches", "{} 件"),
