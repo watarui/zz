@@ -95,6 +95,14 @@ mod tests {
     use super::*;
     use zz_core::git::{FileStatus, Head};
 
+    /// `git` が使えるか（ビルドの環境によってはない）
+    fn has_git() -> bool {
+        std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
     /// 一時フォルダに git のリポジトリを作る（コミットを 1 つ）
     fn repository(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zz-git-{name}-{}", std::process::id()));
@@ -130,6 +138,10 @@ mod tests {
 
     #[test]
     fn リポジトリの中のファイルの状態を読む() {
+        if !has_git() {
+            eprintln!("git がないので飛ばす");
+            return;
+        }
         let dir = repository("status");
         let read = |name: &str| smol::block_on(read(&dir.join(name))).unwrap();
 
