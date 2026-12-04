@@ -108,6 +108,20 @@ const CASES: &[(&str, &str, &str)] = &[
         "fn f() {\n|zb);\n}",
     ),
     ("fn f() {\n    let x = |foo(a, b);\n}", "/}<CR>ggdn", "|}"),
+    // `:g` のあとは最後に消した行の位置、`:j` のあとはつないだ行の最初の空白でない文字
+    (
+        "fn main() {\n    let x = |foo(a, b);\n}",
+        ":v/a/d<CR>",
+        "fn main() {\n    |let x = foo(a, b);",
+    ),
+    ("|a\nb\na\nb\nc", ":g/b/d<CR>", "a\na\n|c"),
+    ("|a\nb\na\nb\nc", ":2,4g/a/d<CR>", "a\nb\n|b\nc"),
+    (
+        "fn f() {\n    let x = |foo(a, b);\n}",
+        ":j<CR>",
+        "fn f() {\n    |let x = foo(a, b); }",
+    ),
+    ("|  \nx\ny", ":1j<CR>", "  |x\ny"),
     // 何も変えなかったオペレータも `.` で繰り返す
     ("!? \"|q", "AZ Z<Esc><<.", "|!? \"qZ Z"),
     ("|a", "guu.", "|a"),

@@ -61,7 +61,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.remove_cursor_moves();
                 self.shift_lines(lines.start, lines.end - 1, direction, times);
             }
-            ExCommand::Join(lines) => self.join_lines(lines.len(), Some(lines.start)),
+            ExCommand::Join(lines) => {
+                self.join_lines(lines.len(), Some(lines.start));
+                // `J` と違い、カーソルはつないだ行の最初の空白でない文字（Vim と同じ）。つなぐのは行末より後ろ
+                // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る）
+                let target = self.text.indent_end(lines.start);
+                self.remove_cursor_moves();
+                self.move_cursor(target);
+            }
             ExCommand::Move { lines, to } => self.move_lines(lines, to),
             ExCommand::Copy { lines, to } => self.copy_lines(lines, to),
             ExCommand::Retab { lines, width } => self.retab(lines, width),

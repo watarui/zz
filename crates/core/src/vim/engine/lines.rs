@@ -178,18 +178,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let contents = self.line_contents(lines.clone());
         let total = contents.len();
-        let kept: Vec<String> = contents
-            .into_iter()
-            .filter(|line| {
-                let matched = query.regex().is_some_and(|regex| regex.is_match(line));
-                matched != (delete == Matching::Matching)
-            })
-            .collect();
+        let mut kept: Vec<String> = Vec::new();
+        // カーソルは最後に消した行の位置（そこへ詰まった次の行。Vim と同じ）
+        let mut cursor_line = lines.start;
+        for line in contents {
+            let matched = query.regex().is_some_and(|regex| regex.is_match(&line));
+            if matched == (delete == Matching::Matching) {
+                cursor_line = lines.start + kept.len();
+            } else {
+                kept.push(line);
+            }
+        }
         if kept.len() == total {
             self.notify(Notice::PatternNotFound(pattern.to_string()));
             return;
         }
-        self.replace_lines(lines.clone(), &kept, lines.start);
+        self.replace_lines(lines, &kept, cursor_line);
         self.notify(Notice::FewerLines(total - kept.len()));
     }
 }
