@@ -2,7 +2,7 @@
 //!
 //! 設計:
 //! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindCommand`] で返す。
-//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を [`Query`] にまとめる。
+//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Query` にまとめる。
 //!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
 //!   （Make Illegal States Unrepresentable）。
 //! - 表示しているかと置換欄を出すかは `bool` 2 つでなく `Option<Panel>`。

@@ -1,6 +1,6 @@
 //! キーの割り当て。
 //!
-//! ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`primary!`]）。Linux で Cmd キーを
+//! ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（`primary!`）。Linux で Cmd キーを
 //! Ctrl 系に割り当て直して使う環境のため、Super でも受け、コピー / ペースト / カットは
 //! `Ctrl-Insert` / `Shift-Insert` / `Shift-Delete` でも受ける。
 //!
