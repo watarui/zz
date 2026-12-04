@@ -528,6 +528,15 @@ pub struct MacroRecording {
 pub struct LastSearch {
     pub pattern: String,
     pub direction: Direction,
+    pub smart_case: SmartCase,
+}
+
+/// smartcase（パターンに大文字があれば大文字小文字を区別する）を使うか。`*` `#` と、そのあとの `n` は
+/// 使わない（カーソルの単語の大文字は、打って選んだものではないため。Vim と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmartCase {
+    Applies,
+    Ignored,
 }
 
 /// モードをまたいで覚えておくもの

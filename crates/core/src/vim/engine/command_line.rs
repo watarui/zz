@@ -6,7 +6,7 @@
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
-use crate::vim::state::{CommandLine, Mode, Operator};
+use crate::vim::state::{CommandLine, Mode, Operator, SmartCase};
 
 use super::Step;
 use super::search::Quiet;
@@ -39,7 +39,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Prompt::SearchBackward => Direction::Backward,
         };
         let selection = self
-            .find(input, origin, direction, Quiet::Yes)
+            .find(input, SmartCase::Applies, origin, direction, Quiet::Yes)
             .unwrap_or(origin..origin);
         self.out.push(Command::Select(selection));
     }

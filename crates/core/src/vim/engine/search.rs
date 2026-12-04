@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
-use crate::vim::state::{CaseOptions, CommandLine, LastSearch};
+use crate::vim::state::{CaseOptions, CommandLine, LastSearch, SmartCase};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -83,9 +83,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.last_search = Some(LastSearch {
             pattern: pattern.clone(),
             direction,
+            smart_case: SmartCase::Applies,
         });
         match (
-            self.find(&pattern, origin, direction, Quiet::No),
+            self.find(&pattern, SmartCase::Applies, origin, direction, Quiet::No),
             line.operator,
         ) {
             (Some(found), Some(operator)) => {
@@ -112,8 +113,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.last_search = Some(LastSearch {
             pattern: pattern.clone(),
             direction,
+            smart_case: SmartCase::Ignored,
         });
-        self.search_repeatedly(&pattern, range.start, direction);
+        self.search_repeatedly(&pattern, SmartCase::Ignored, range.start, direction);
     }
 
     /// `n` `N`（`reverse`）: 直前の検索を同じ向き / 逆向きに繰り返す
@@ -128,15 +130,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             search.direction
         };
         let from = self.cursor();
-        self.search_repeatedly(&search.pattern, from, direction);
+        self.search_repeatedly(&search.pattern, search.smart_case, from, direction);
     }
 
     /// `from` から回数分探して、最後に見つけた所へ動く。途中で見つからなければ動かない。
     /// オペレータのあと（`dn`）なら、カーソルから見つけた所までに当てる（排他的。Vim と同じ）
-    fn search_repeatedly(&mut self, pattern: &str, from: usize, direction: Direction) {
+    fn search_repeatedly(
+        &mut self,
+        pattern: &str,
+        smart_case: SmartCase,
+        from: usize,
+        direction: Direction,
+    ) {
         let mut offset = from;
         for _ in 0..self.take_count() {
-            let Some(found) = self.find(pattern, offset, direction, Quiet::No) else {
+            let Some(found) = self.find(pattern, smart_case, offset, direction, Quiet::No) else {
                 self.clear_pending();
                 return;
             };
@@ -152,12 +160,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
+    /// 大文字小文字の扱い（`:set ic scs`）。smartcase を使わない検索（`*` から）なら外す
+    pub(super) fn case_options(&self, smart_case: SmartCase) -> CaseOptions {
+        match smart_case {
+            SmartCase::Applies => self.vim.memory.case,
+            SmartCase::Ignored => CaseOptions {
+                smart_case: false,
+                ..self.vim.memory.case
+            },
+        }
+    }
+
     /// `from` の次の位置から（後方なら前の位置から）探す。
     ///
     /// 今は検索のたびにテキスト全体を写す（`regex` は連続した文字列を探すため）。
     pub(super) fn find(
         &mut self,
         pattern: &str,
+        smart_case: SmartCase,
         from: usize,
         direction: Direction,
         quiet: Quiet,
@@ -169,7 +189,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Direction::Forward => self.text.next(from).min(self.text.len()),
             Direction::Backward => from,
         };
-        let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
+        let Ok(query) = vim_query(pattern, None, self.case_options(smart_case)) else {
             if quiet == Quiet::No {
                 self.notify(Notice::InvalidPattern(pattern.to_string()));
             }

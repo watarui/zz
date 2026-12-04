@@ -6,7 +6,7 @@ use crate::search::{Replacement, SearchQuery};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::ex::{Occurrences, Substitute};
-use crate::vim::state::Mode;
+use crate::vim::state::{Mode, SmartCase};
 
 use super::Step;
 use super::search::vim_query;
@@ -33,8 +33,9 @@ fn substitute_line(
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `:s`。最後に置き換えた行の先頭（空白以外）にカーソルを置き、2 か所以上なら数を知らせる
-    pub(super) fn substitute(&mut self, command: &Substitute) {
-        let Ok(query) = vim_query(&command.pattern, command.case, self.vim.memory.case) else {
+    pub(super) fn substitute(&mut self, command: &Substitute, smart_case: SmartCase) {
+        let options = self.case_options(smart_case);
+        let Ok(query) = vim_query(&command.pattern, command.case, options) else {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
@@ -90,6 +91,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             command.occurrences = Occurrences::First;
             command.case = None;
         }
-        self.substitute(&command);
+        self.substitute(&command, SmartCase::Applies);
     }
 }

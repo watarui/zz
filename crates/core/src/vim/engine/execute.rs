@@ -11,7 +11,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, Substitute};
-use crate::vim::state::{LastSearch, Mode, Operator};
+use crate::vim::state::{LastSearch, Mode, Operator, SmartCase};
 use crate::vim::text::Column;
 
 use super::Step;
@@ -137,34 +137,35 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:s`。空のパターンは直前の検索のパターン
     fn substitute_with_last_pattern(&mut self, mut substitute: Substitute) {
-        let Some(pattern) = self.ex_pattern(&substitute.pattern) else {
+        let Some((pattern, smart_case)) = self.ex_pattern(&substitute.pattern) else {
             return;
         };
         substitute.pattern = pattern;
-        self.substitute(&substitute);
+        self.substitute(&substitute, smart_case);
         // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
         self.vim.memory.last_substitute = Some(substitute);
     }
 
     /// `:s` `:g` のパターン。空なら直前の検索のパターン（なければ E35）。使ったパターンを直前の検索にする
-    /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）
-    pub(super) fn ex_pattern(&mut self, pattern: &str) -> Option<String> {
+    /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）。直前の検索を使うなら、smartcase の扱いも引き継ぐ
+    pub(super) fn ex_pattern(&mut self, pattern: &str) -> Option<(String, SmartCase)> {
         let last = self.vim.memory.last_search.as_ref();
-        let pattern = if pattern.is_empty() {
+        let (pattern, smart_case) = if pattern.is_empty() {
             let Some(search) = last else {
                 self.notify(Notice::NoPreviousPattern);
                 return None;
             };
-            search.pattern.clone()
+            (search.pattern.clone(), search.smart_case)
         } else {
-            pattern.to_string()
+            (pattern.to_string(), SmartCase::Applies)
         };
         let direction = last.map_or(Direction::Forward, |search| search.direction);
         self.vim.memory.last_search = Some(LastSearch {
             pattern: pattern.clone(),
             direction,
+            smart_case,
         });
-        Some(pattern)
+        Some((pattern, smart_case))
     }
 
     /// 行番号を解析するための文脈（今の行・最終行・`'<,'>`・印）
