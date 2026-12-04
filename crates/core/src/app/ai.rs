@@ -10,8 +10,10 @@
 
 use std::ops::Range;
 
+use crate::i18n::Message;
+
 use crate::transform::ai_prompt::{self, Request, Response, Scope};
-use crate::transform::edit::{Edit, TextChanged, ai_result_edit};
+use crate::transform::edit::{Edit, ai_result_edit};
 
 /// 頼んだ回の番号
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,18 +120,28 @@ impl AiNotice {
     }
 }
 
-impl std::fmt::Display for AiNotice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl AiNotice {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub fn message(&self) -> Message {
         match self {
-            Self::Failed(message) => write!(f, "AI: {message}"),
-            Self::CannotEditLarge => write!(
-                f,
-                "AI: {} KB を超えるテキストは書き換えられません（質問には答えられます）。範囲を選んでから頼んでください",
+            Self::Failed(message) => crate::message!("AI: {}", message),
+            Self::CannotEditLarge => crate::message!(
+                "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
                 MAX_INPUT_BYTES / 1024
             ),
-            Self::NoChange => f.write_str("AI: 変更はありませんでした"),
-            Self::TextChanged => write!(f, "AI: {TextChanged}"),
+            Self::NoChange => Message::new("AI: No changes"),
+            Self::TextChanged => {
+                Message::new("AI: The text has changed, so the result was not applied")
+            }
         }
+    }
+}
+
+/// 英語の文
+impl std::fmt::Display for AiNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message())
     }
 }
 

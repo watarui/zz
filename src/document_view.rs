@@ -596,7 +596,10 @@ impl DocumentView {
                 .judge_vim(&commands, before.mode(), self.vim.mode());
             if verdict == Verdict::Block {
                 self.vim = before;
-                self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+                self.notify_message(
+                    crate::i18n::render(&DocumentNotice::EditBlocked.message()),
+                    true,
+                );
                 cx.notify();
                 return true;
             }
@@ -727,7 +730,10 @@ impl DocumentView {
                 DocumentCommand::Highlight => self.sync_language(cx),
                 DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
                 DocumentCommand::Notify(notice) => {
-                    self.notify_message(notice.to_string(), notice == DocumentNotice::EditBlocked);
+                    self.notify_message(
+                        crate::i18n::render(&notice.message()),
+                        notice == DocumentNotice::EditBlocked,
+                    );
                 }
             }
         }
@@ -946,7 +952,10 @@ impl DocumentView {
         // 元に戻す / やり直すだけエディタコンポーネントに送る
         if modifiers.platform && self.vim.mode() != ModeKind::Insert && keystroke.key == "z" {
             if self.document.access() == Access::ReadOnly {
-                self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+                self.notify_message(
+                    crate::i18n::render(&DocumentNotice::EditBlocked.message()),
+                    true,
+                );
                 return true;
             }
             let action: &dyn Action = if modifiers.shift { &Redo } else { &Undo };
@@ -1020,7 +1029,10 @@ impl DocumentView {
     /// テキストを変えるアクションをエディタに回す（読み取り専用なら止める）
     fn forward_edit(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.access() == Access::ReadOnly {
-            self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+            self.notify_message(
+                crate::i18n::render(&DocumentNotice::EditBlocked.message()),
+                true,
+            );
             cx.notify();
             return;
         }

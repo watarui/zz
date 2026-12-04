@@ -1,0 +1,3 @@
+name = "TSV"
+extensions = ["tsv", "tab"]
+table = "\t"

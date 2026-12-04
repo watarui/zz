@@ -28,6 +28,8 @@ mod template;
 
 use std::ops::Range;
 
+use crate::i18n::Message;
+
 use regex::{Captures, Regex, RegexBuilder};
 
 pub use template::Replacement;
@@ -68,13 +70,22 @@ pub enum SearchError {
     },
 }
 
-impl std::fmt::Display for SearchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl SearchError {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub fn message(&self) -> Message {
         match self {
             Self::InvalidPattern { pattern, reason } => {
-                write!(f, "正規表現が正しくありません: {pattern}\n{reason}")
+                crate::message!("Invalid regular expression: {}\n{}", pattern, reason)
             }
         }
+    }
+}
+
+/// 英語の文
+impl std::fmt::Display for SearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message())
     }
 }
 

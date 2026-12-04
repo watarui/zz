@@ -1,0 +1,4 @@
+name = "PHP"
+extensions = ["php", "phtml"]
+first_line = '^#!.*\bphp\b'
+grammar = "php"

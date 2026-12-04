@@ -1019,7 +1019,10 @@ impl DocumentView {
             Command::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Command::Undo | Command::Redo => {
                 if self.document.access() == Access::ReadOnly {
-                    self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+                    self.notify_message(
+                        crate::i18n::render(&DocumentNotice::EditBlocked.message()),
+                        true,
+                    );
                 } else if command == Command::Undo {
                     self.dispatch_to_editor(&Undo, window, cx);
                 } else {
@@ -1039,7 +1042,9 @@ impl DocumentView {
                 let colon = vim::KeyInput::plain(vim::Key::Char(':'), self.now());
                 self.send(vim::Event::Key(colon), window, cx);
             }
-            Command::Notify(notice) => self.notify_message(notice.to_string(), notice.is_error()),
+            Command::Notify(notice) => {
+                self.notify_message(crate::i18n::render(&notice.message()), notice.is_error());
+            }
         }
     }
 
@@ -1491,7 +1496,7 @@ impl DocumentView {
             theme.muted_foreground
         };
         let count = match error {
-            Some(error) => error.to_string(),
+            Some(error) => crate::i18n::render(&error.message()),
             None if pane.filter.is_empty() => format!("{total} 行"),
             None => format!("{matched} / {total} 行"),
         };

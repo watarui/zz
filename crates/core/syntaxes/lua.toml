@@ -1,0 +1,4 @@
+name = "Lua"
+extensions = ["lua"]
+first_line = '^#!.*\blua\b'
+grammar = "lua"

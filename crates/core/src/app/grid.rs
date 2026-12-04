@@ -12,14 +12,12 @@
 //! キーは 2 通り（[`Keymap`]）。Vim では `hjkl` で動き、`i` `a` で書き始め、`dd` `yy` `p` `v` `V` が使える。
 //! Vim を使わないときは表計算ソフトと同じで、矢印で動き、打った文字でそのまま書き始める。
 
-#[cfg(test)]
-mod tests;
-
 use std::fmt;
 use std::iter;
 use std::ops::Range;
 
 use crate::config::EscapeSequence;
+use crate::i18n::Message;
 use crate::sheet::edit::Sort;
 use crate::sheet::shown::Shown;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet, edit};
@@ -261,17 +259,26 @@ impl Notice {
     }
 }
 
+impl Notice {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub fn message(self) -> Message {
+        match self {
+            Self::ReadOnly => Message::new("Cannot edit: the tab is read-only"),
+            Self::UnclosedQuote => {
+                Message::new("Cannot edit in the table: unclosed \" (fix it in the text view)")
+            }
+            Self::RowsYanked(count) => crate::message!("{} rows yanked", count),
+            Self::FewerRows(count) => crate::message!("{} fewer rows", count),
+            Self::MoreRows(count) => crate::message!("{} more rows", count),
+        }
+    }
+}
+
+/// 英語の文
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ReadOnly => f.write_str("読み取り専用のため編集できません"),
-            Self::UnclosedQuote => f.write_str(
-                "閉じていない \" があるため表では編集できません（テキスト表示で直してください）",
-            ),
-            Self::RowsYanked(count) => write!(f, "{count} rows yanked"),
-            Self::FewerRows(count) => write!(f, "{count} fewer rows"),
-            Self::MoreRows(count) => write!(f, "{count} more rows"),
-        }
+        write!(f, "{}", self.message())
     }
 }
 
@@ -1621,3 +1628,7 @@ impl Step<'_, '_> {
         self.put(&values, self.target().rect);
     }
 }
+
+// ファイルの末尾に置く（対訳表のテストは、`mod tests` より後ろを読まない）
+#[cfg(test)]
+mod tests;

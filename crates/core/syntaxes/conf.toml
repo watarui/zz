@@ -1,0 +1,64 @@
+# "keyword value" configuration files: ssh config, httpd.conf, nginx.conf, my.cnf, *.ini …
+name = "Config"
+extensions = ["conf", "cfg", "cnf", "ini"]
+file_names = ["ssh_config", "sshd_config"]
+paths = [".ssh/config", ".ssh/config.d/*", "ssh_config.d/*", "sshd_config.d/*"]
+
+# A line that starts with # or ; is a comment
+[[rules]]
+match = '^\s*[#;].*'
+scope = "comment"
+
+# [section] (ini)
+[[rules]]
+match = '^\s*\[[^\]]*\]'
+scope = "title"
+
+# <VirtualHost *:80> and </Directory> (Apache)
+[[rules]]
+match = '^\s*</?[A-Za-z][^>#]*>?'
+scope = "title"
+
+# Host and Match (ssh)
+[[rules]]
+match = '^\s*(?i:host|match)\b'
+scope = "title"
+
+# server { and location / { (nginx)
+[[rules]]
+match = '^\s*([A-Za-z_][\w.-]*)(?:\s+[^{#;]*)?(\{)\s*$'
+captures = { 1 = "title", 2 = "punctuation" }
+
+# The first word of any other line is the key
+[[rules]]
+match = '^\s*([A-Za-z_][\w.-]*)'
+captures = { 1 = "property" }
+
+# " #…" after a value is a comment
+[[rules]]
+match = '\s#.*'
+scope = "comment"
+
+[[rules]]
+match = '"[^"]*"'
+scope = "string"
+
+[[rules]]
+match = "'[^']*'"
+scope = "string"
+
+[[rules]]
+match = '\b(?i:yes|no|on|off|true|false|none|any|all|ask|auto|always|never)\b'
+scope = "constant"
+
+[[rules]]
+match = '\b\d+(?:\.\d+)*\b'
+scope = "number"
+
+[[rules]]
+match = '[=:]'
+scope = "operator"
+
+[[rules]]
+match = '[{};]'
+scope = "punctuation"

@@ -5,68 +5,68 @@
 //! ひな形を読むとデフォルト値の設定になることを、テストで確かめる。
 
 /// `config.toml` のひな形
-pub const TEMPLATE: &str = r##"# zz の設定。保存するとすぐ反映する。
-# 消したキーはデフォルト値になり、不正な値はステータスバーに知らせてデフォルト値のまま動く。
+pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file is saved.
+# A removed key falls back to its default; an invalid value is reported in the status bar and the default is used.
 
 [ui]
-language = "en"                  # メニューや知らせの言語: "en" / "ja"
+language = "en"                  # Language of menus and messages: "en" / "ja"
 
 [window]
-command_bar = false              # タイトルバーにコマンドパレットの入力欄を常に出す
+command_bar = false              # Always show the command palette input in the title bar
 
 [theme]
-appearance = "system"            # 配色: "system"（OS に合わせる）/ "dark" / "light"
-preset = "zz"                    # テーマ。設定フォルダの themes/ に置いたテーマファイル（*.json / *.jsonc）の名前
-# selection = "#3b82f6"          # 選択範囲の色（半透明で重ねる。省略時はテーマの色）
-# background = "#1e1e1e"         # 本文の背景（省略時はテーマの色）
-# foreground = "#d4d4d4"         # 本文の文字
-# current_line = "#2c313a"       # カーソルのある行の背景
-# csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # CSV / TSV の列の色（開き直すと反映）
+appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"
+preset = "zz"                    # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder
+# selection = "#3b82f6"          # Selection color (blended translucently; defaults to the theme color)
+# background = "#1e1e1e"         # Editor background (defaults to the theme color)
+# foreground = "#d4d4d4"         # Editor text
+# current_line = "#2c313a"       # Background of the cursor line
+# csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # Column colors for CSV / TSV (applied when the file is reopened)
 
 [editor]
-# font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # 本文のフォント。カンマで区切った候補のうち、入っている最初のもの（省略時はエディタの既定の等幅フォント）
-font_size = 14.0                 # 文字の大きさ
-line_height = 1.6                # 行の高さ（文字の大きさの何倍か）
-highlight_current_line = true    # カーソルのある行の背景に色を付ける
-tab_width = 4                    # タブの幅（1〜16）
-soft_wrap = true                 # 折り返す（:set wrap / nowrap でタブごとに変えられる）
-line_numbers = true              # 行番号（:set number / nonumber）
+# font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # Editor font: the first installed one of the comma-separated candidates (defaults to the editor's monospace font)
+font_size = 14.0                 # Font size
+line_height = 1.6                # Line height (multiple of the font size)
+highlight_current_line = true    # Highlight the background of the cursor line
+tab_width = 4                    # Tab width (1-16)
+soft_wrap = true                 # Wrap lines (per tab: :set wrap / nowrap)
+line_numbers = true              # Line numbers (:set number / nonumber)
 
 [vim]
-enabled = true                   # Vim の操作（ステータスバーのモード表示を押しても切り替わる）
-mode_colors = true               # モード表示をモードごとの色にする
-escape_sequences = ["jk", "kj"]  # Insert モードから抜ける 2 文字（空の配列で使わない）
-escape_timeout_ms = 200          # 2 文字目を待つ時間（ミリ秒）
-clipboard = "always"             # ヤンク・削除を OS のクリップボードと共有する（"always" / "yank" はヤンクだけ / "never"）
+enabled = true                   # Vim keys (also toggled by clicking the mode in the status bar)
+mode_colors = true               # Color the mode indicator per mode
+escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
+escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
+clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
 
 [cursor]
-# color = "#ff8800"              # カーソルの色（省略時はテーマの色）
-blinking = "expand"              # 点滅: "blink" / "smooth"（薄くなる）/ "phase" / "expand"（縮む）/ "solid"（点滅しない）
+# color = "#ff8800"              # Cursor color (defaults to the theme color)
+blinking = "expand"              # Blinking: "blink" / "smooth" (fades) / "phase" / "expand" (shrinks) / "solid" (no blinking)
 
 [invisibles]
-show = false                     # 不可視文字を出す（:set list / nolist）
-newline = true                   # 改行 ↵
-tab = true                       # タブ →（スペースとまとめて切り替わる）
-space = true                     # 半角スペース ·
-full_width_space = true          # 全角スペース（枠で囲む）
-control = true                   # 制御文字（枠で囲む）
-# color = "#808080"              # 枠の色（省略時は文字色を薄くした色）
+show = false                     # Show invisible characters (:set list / nolist)
+newline = true                   # Newline ↵
+tab = true                       # Tab → (toggled together with spaces)
+space = true                     # Space ·
+full_width_space = true          # Full-width space (boxed)
+control = true                   # Control characters (boxed)
+# color = "#808080"              # Box color (defaults to a dimmed text color)
 
 [csv]
-table = true                     # CSV / TSV を表で開く（false なら色分けしたテキスト。言語のメニューや :set table / notable でタブごとに変えられる）
+table = true                     # Open CSV / TSV as a table (false for colored text; per tab: the language menu or :set table / notable)
 
 [files]
-recent = 100                     # 最近使ったファイルを覚えておく数（1〜1000）
+recent = 100                     # How many recent files to remember (1-1000)
 
 [ai]
-# Cmd-K（Linux は Ctrl-K）で呼ぶコマンド。ログインシェルで実行し、指示とテキストを標準入力で渡す
+# Command run by Cmd-K (Ctrl-K on Linux). Runs in a login shell; the instruction and text are passed on stdin
 command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
-# 大きなファイル（500 KB を超えるもの）に使うコマンド。写しだけを置いた空のフォルダで実行し、
-# AI にそのファイルを読んで調べてもらう（質問に答えるだけで、書き換えはしない）
+# Command for large files (over 500 KB). Runs in an empty folder holding only a copy of the file,
+# and the AI reads that file to answer (questions only; no rewriting)
 file_command = "claude -p --restricted --tools Read,Grep --allowedTools Read,Grep --strict-mcp-config --no-session-persistence"
 
 [log]
-level = "info"                   # ログ（パレットの "zz: open log" で開く）の細かさ: "off" / "error" / "warn" / "info" / "debug" / "trace"（打ったキーも残る）
+level = "info"                   # Log verbosity (open it with "zz: open log" in the palette): "off" / "error" / "warn" / "info" / "debug" / "trace" (also records typed keys)
 "##;
 
 #[cfg(test)]

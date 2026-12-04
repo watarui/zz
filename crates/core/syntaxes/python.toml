@@ -1,0 +1,4 @@
+name = "Python"
+extensions = ["py", "pyi", "pyw"]
+first_line = '^#!.*\bpython[0-9.]*\b'
+grammar = "python"

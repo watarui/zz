@@ -54,15 +54,16 @@ pub enum FileStatus {
 }
 
 impl FileStatus {
+    /// 画面に出す名前（英語。Shell が今の言語に訳す）
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Unmodified => "変更なし",
-            Self::Modified => "変更あり",
-            Self::Staged => "ステージ済み",
-            Self::Untracked => "追加前",
-            Self::Ignored => "無視",
-            Self::Conflicted => "競合",
+            Self::Unmodified => crate::text!("Unmodified"),
+            Self::Modified => crate::text!("Modified"),
+            Self::Staged => crate::text!("Staged"),
+            Self::Untracked => crate::text!("Untracked"),
+            Self::Ignored => crate::text!("Ignored"),
+            Self::Conflicted => crate::text!("Conflicted"),
         }
     }
 

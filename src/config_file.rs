@@ -27,7 +27,13 @@ pub fn load() -> Loaded {
             problems: outcome
                 .warnings
                 .into_iter()
-                .map(|warning| format!("config.toml の {}: {}", warning.key, warning.message))
+                .map(|warning| {
+                    format!(
+                        "config.toml の {}: {}",
+                        warning.key,
+                        crate::i18n::render(&warning.message)
+                    )
+                })
                 .collect(),
         },
         Err(error) => defaults(vec![error.to_string()]),

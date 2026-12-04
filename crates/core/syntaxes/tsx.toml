@@ -1,0 +1,3 @@
+name = "TSX"
+extensions = ["tsx"]
+grammar = "tsx"

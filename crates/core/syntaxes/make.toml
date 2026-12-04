@@ -1,0 +1,4 @@
+name = "Makefile"
+extensions = ["mk"]
+file_names = ["Makefile", "makefile", "GNUmakefile"]
+grammar = "make"

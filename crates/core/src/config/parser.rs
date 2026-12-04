@@ -8,6 +8,8 @@ use std::ops::RangeInclusive;
 
 use toml::{Table, Value};
 
+use crate::i18n::Message;
+
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
     InvisiblesConfig, NonBlank, Palette, ThemeConfig, VimConfig,
@@ -42,7 +44,8 @@ impl std::error::Error for ConfigError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigWarning {
     pub key: String,
-    pub message: String,
+    /// 利用者に見せる文（Shell が今の言語にする）
+    pub message: Message,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -305,7 +308,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn warn(&mut self, key: &str, message: String) {
+    fn warn(&mut self, key: &str, message: Message) {
         self.warnings.push(ConfigWarning {
             key: key.to_string(),
             message,
@@ -323,7 +326,7 @@ impl Reader {
         match root.get(name).map(Value::as_table) {
             None => {}
             Some(Some(table)) => read(self, table, target),
-            Some(None) => self.warn(name, format!("[{name}] はテーブルである必要があります")),
+            Some(None) => self.warn(name, crate::message!("[{}] must be a table", name)),
         }
     }
 
@@ -346,18 +349,18 @@ impl Reader {
     }
 }
 
-fn message(key: &str, problem: &Problem) -> String {
+fn message(key: &str, problem: &Problem) -> Message {
     match problem {
-        Problem::Invalid => format!("{key} の値が不正です"),
-        Problem::ExpectedBool => format!("{key} は true / false を指定してください"),
-        Problem::ExpectedStringArray => format!("{key} は文字列の配列を指定してください"),
+        Problem::Invalid => crate::message!("Invalid value for {}", key),
+        Problem::ExpectedBool => crate::message!("{} must be true or false", key),
+        Problem::ExpectedStringArray => crate::message!("{} must be an array of strings", key),
         Problem::ExpectedOneOf(names) => {
             let choices = names
                 .iter()
                 .map(|name| format!("\"{name}\""))
                 .collect::<Vec<_>>()
                 .join(" | ");
-            format!("{key} は {choices} のいずれかを指定してください")
+            crate::message!("{} must be one of {}", key, choices)
         }
     }
 }
@@ -479,8 +482,8 @@ blinking = "expand"
         assert_eq!(invalid.config.cursor, CursorConfig::default());
         assert_eq!(keys(&invalid), ["cursor.color", "cursor.normal"]);
         assert_eq!(
-            invalid.warnings[1].message,
-            "cursor.normal は \"block\" | \"bar\" | \"underline\" のいずれかを指定してください"
+            invalid.warnings[1].message.to_string(),
+            "cursor.normal must be one of \"block\" | \"bar\" | \"underline\""
         );
     }
 

@@ -27,6 +27,7 @@ use std::fmt;
 use regex::{Regex, RegexBuilder};
 
 use super::{CellPos, Sheet, measure};
+use crate::i18n::Message;
 
 /// 正規表現の大きさの上限（打ち間違いで重い正規表現を作らないように）
 const REGEX_SIZE_LIMIT: usize = 1 << 20;
@@ -46,11 +47,22 @@ pub enum FilterError {
     InvalidRegex(String),
 }
 
+impl FilterError {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::InvalidRegex(pattern) => {
+                crate::message!("Invalid regular expression: /{}/", pattern)
+            }
+        }
+    }
+}
+
+/// 英語の文
 impl fmt::Display for FilterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidRegex(pattern) => write!(f, "不正な正規表現: /{pattern}/"),
-        }
+        write!(f, "{}", self.message())
     }
 }
 
@@ -616,7 +628,7 @@ mod tests {
         assert_eq!(Filter::parse("/a/").error(), None);
         assert_eq!(
             FilterError::InvalidRegex("(".to_string()).to_string(),
-            "不正な正規表現: /(/"
+            "Invalid regular expression: /(/"
         );
     }
 

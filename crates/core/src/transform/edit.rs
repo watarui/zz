@@ -7,6 +7,8 @@
 
 use std::ops::Range;
 
+use crate::i18n::Message;
+
 /// テキストの一部の置き換え。`range` は置き換える前のテキストでの範囲。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replacement {
@@ -76,10 +78,22 @@ impl Edit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextChanged;
 
+impl TextChanged {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "ほかのエラー型と同じ呼び方（`error.message()`）にそろえる"
+    )]
+    pub const fn message(self) -> Message {
+        Message::new("The text has changed, so the result was not applied")
+    }
+}
+
+/// 英語の文
 impl std::fmt::Display for TextChanged {
-    /// 利用者に見せる文
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("テキストが変わったため適用できませんでした")
+        write!(f, "{}", self.message())
     }
 }
 
@@ -143,7 +157,7 @@ mod tests {
         assert_eq!(changed, Err(TextChanged));
         assert_eq!(
             TextChanged.to_string(),
-            "テキストが変わったため適用できませんでした"
+            "The text has changed, so the result was not applied"
         );
         assert_eq!(
             ai_result_edit("hello", 3..9, "lo", "x".to_string()),

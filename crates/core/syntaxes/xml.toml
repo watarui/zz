@@ -1,0 +1,44 @@
+# XML. There is no built-in grammar for it, so it is colored by rules.
+name = "XML"
+extensions = ["xml", "plist", "svg", "xsd", "xsl", "xslt", "rss", "atom", "xib", "storyboard", "entitlements", "mobileconfig", "csproj", "fsproj", "vbproj", "props", "targets", "resx", "xaml", "wsdl", "gpx", "kml"]
+first_line = '^\x{FEFF}?<\?xml'
+
+[[rules]]
+begin = '<!--'
+end = '-->'
+scope = "comment"
+
+[[rules]]
+begin = '<!\[CDATA\['
+end = '\]\]>'
+scope = "string"
+
+# <?xml version="1.0"?>
+[[rules]]
+begin = '<\?[A-Za-z_][\w.-]*'
+end = '\?>'
+scope = "preproc"
+inside = [{ match = '"[^"]*"', scope = "string" }]
+
+# <!DOCTYPE …>
+[[rules]]
+begin = '<![A-Za-z]+'
+end = '>'
+scope = "preproc"
+inside = [{ match = '"[^"]*"', scope = "string" }]
+
+# <tag attribute="value"> and </tag>
+[[rules]]
+begin = '</?[A-Za-z_:][\w:.-]*'
+end = '/?>'
+scope = "tag"
+inside = [
+  { match = '"[^"]*"', scope = "string" },
+  { match = "'[^']*'", scope = "string" },
+  { match = '([A-Za-z_:][\w:.-]*)\s*=', captures = { 1 = "attribute" } },
+]
+
+# &amp; &#x20;
+[[rules]]
+match = '&#?\w+;'
+scope = "constant"

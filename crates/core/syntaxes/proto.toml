@@ -1,0 +1,3 @@
+name = "Protocol Buffers"
+extensions = ["proto"]
+grammar = "proto"

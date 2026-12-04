@@ -191,7 +191,7 @@ impl Workspace {
                 }
                 Item::Catalog(entry) => super::palette_row(
                     format!(":{}", entry.command),
-                    entry.description.to_string(),
+                    crate::i18n::t(entry.description).to_string(),
                     None,
                     muted,
                 ),

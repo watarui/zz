@@ -9,6 +9,8 @@
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 
 use std::ops::Range;
+
+use crate::i18n::Message;
 use std::path::{Path, PathBuf};
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -197,13 +199,22 @@ pub enum DocumentNotice {
     EditBlocked,
 }
 
+impl DocumentNotice {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub const fn message(self) -> Message {
+        match self {
+            Self::ReadOnly => Message::new("Switched to read-only"),
+            Self::Editable => Message::new("Switched to editable"),
+            Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
+        }
+    }
+}
+
+/// 英語の文
 impl std::fmt::Display for DocumentNotice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::ReadOnly => "読み取り専用にしました",
-            Self::Editable => "編集できるようにしました",
-            Self::EditBlocked => "読み取り専用のため編集できません",
-        })
+        write!(f, "{}", self.message())
     }
 }
 

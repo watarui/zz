@@ -1,0 +1,497 @@
+//! 言語の定義ファイル（TOML）を読む。
+//!
+//! 1 つのファイルが 1 つの言語。どのファイルに使うか（判定）と、どう色を付けるか（エンジン）を書く。
+//!
+//! ```toml
+//! name = "Env"                     # メニューに出す名前（必須。同じ名前の定義は、後から読んだものが勝つ）
+//!
+//! # --- 判定（どれも省略できる。強い順に paths > file_names > extensions > file_patterns > first_line） ---
+//! paths = [".ssh/config"]          # パスの末尾（`/` 区切り。`*` `?` が使える）
+//! file_names = [".env"]            # ファイル名そのもの
+//! extensions = ["env"]             # 拡張子（大文字小文字は問わない）
+//! file_patterns = [".env.*"]       # ファイル名のパターン（`*` `?`）
+//! first_line = '^#!.*\bbash\b'     # 1 行目に合う正規表現
+//!
+//! # --- エンジン（どれか 1 つ。どれもなければ色を付けない） ---
+//! grammar = "bash"                 # 組み込みの文法（Tree-sitter）の名前
+//! table = ","                      # 区切り文字（"," か "\t"）。列ごとに色を分け、表でも見せられる
+//! [[rules]]                        # 正規表現のルール（上から順。書き方は syntax::rules）
+//! match = '#.*'
+//! scope = "comment"
+//! ```
+//!
+//! Parse, Don't Validate: 文字列のまま持ち回らず、ここで一度だけ読んで検証済みの [`Syntax`] にする
+//! （正規表現はコンパイル済み、色の名前は番号）。おかしな定義は、どこがおかしいかを [`SyntaxError`] で返す。
+
+use std::collections::BTreeMap;
+
+use regex::Regex;
+use toml::{Table, Value};
+
+use super::rules::{BlockRule, MatchRule, Rule, RuleSet, ScopeId};
+use crate::i18n::Message;
+use crate::sheet::Delimiter;
+
+/// 定義ファイルに書けるキー（これ以外は書き間違いとして知らせる）
+const KEYS: [&str; 9] = [
+    "name",
+    "paths",
+    "file_names",
+    "extensions",
+    "file_patterns",
+    "first_line",
+    "grammar",
+    "table",
+    "rules",
+];
+
+/// 定義ファイルを読めなかった理由
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyntaxError {
+    /// TOML として読めない
+    Toml(String),
+    /// `name` がない・空
+    MissingName,
+    /// 知らないキー（書き間違い）
+    UnknownKey(String),
+    /// 値の型や中身がおかしい（キーの場所）
+    Invalid(String),
+    /// 正規表現として読めない（キーの場所と理由）
+    Regex { key: String, reason: String },
+    /// エンジン（`grammar` `table` `rules`）を 2 つ以上書いている
+    SeveralEngines,
+}
+
+impl SyntaxError {
+    /// 利用者に見せる文
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Toml(reason) => crate::message!("Not valid TOML: {}", reason),
+            Self::MissingName => Message::new("\"name\" is missing"),
+            Self::UnknownKey(key) => crate::message!("Unknown key \"{}\"", key),
+            Self::Invalid(key) => crate::message!("\"{}\" has an invalid value", key),
+            Self::Regex { key, reason } => {
+                crate::message!("\"{}\" is not a valid regular expression: {}", key, reason)
+            }
+            Self::SeveralEngines => {
+                Message::new("Only one of \"grammar\", \"table\" and \"rules\" can be used")
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for SyntaxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message())
+    }
+}
+
+impl std::error::Error for SyntaxError {}
+
+/// 色の付け方
+#[derive(Debug, Clone)]
+pub enum Engine {
+    /// 色を付けない
+    Plain,
+    /// 組み込みの文法（エディタコンポーネントの Tree-sitter）の名前
+    Grammar(String),
+    /// 区切り文字で列に分ける（CSV / TSV）
+    Table(Delimiter),
+    /// 正規表現のルール
+    Rules(RuleSet),
+}
+
+/// どのファイルに使うか
+#[derive(Debug, Clone, Default)]
+pub(super) struct Detection {
+    /// パスの末尾のパターン（`/` で分けたもの）
+    pub(super) paths: Vec<Vec<String>>,
+    pub(super) file_names: Vec<String>,
+    /// 小文字にした拡張子
+    pub(super) extensions: Vec<String>,
+    pub(super) file_patterns: Vec<String>,
+    pub(super) first_line: Option<Regex>,
+}
+
+/// 1 つの言語（検証済み）
+#[derive(Debug, Clone)]
+pub struct Syntax {
+    name: String,
+    pub(super) detection: Detection,
+    engine: Engine,
+}
+
+impl Syntax {
+    /// 色を付けない言語（どのファイルにも自動では当たらない）
+    #[must_use]
+    pub fn plain(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            detection: Detection::default(),
+            engine: Engine::Plain,
+        }
+    }
+
+    /// 定義ファイルを読む
+    ///
+    /// # Errors
+    ///
+    /// TOML として読めない・`name` がない・知らないキーがある・値や正規表現がおかしいとき
+    pub fn parse(text: &str) -> Result<Self, SyntaxError> {
+        let table: Table = text
+            .parse()
+            .map_err(|error: toml::de::Error| SyntaxError::Toml(error.message().to_string()))?;
+        if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+            return Err(SyntaxError::UnknownKey(key.clone()));
+        }
+        let name = match table.get("name").map(Value::as_str) {
+            Some(Some(name)) if !name.trim().is_empty() => name.trim().to_string(),
+            _ => return Err(SyntaxError::MissingName),
+        };
+        let detection = Detection {
+            paths: strings(&table, "paths")?
+                .iter()
+                .map(|path| {
+                    path.split('/')
+                        .filter(|part| !part.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .collect(),
+            file_names: strings(&table, "file_names")?,
+            extensions: strings(&table, "extensions")?
+                .iter()
+                .map(|extension| extension.trim_start_matches('.').to_lowercase())
+                .collect(),
+            file_patterns: strings(&table, "file_patterns")?,
+            first_line: match table.get("first_line") {
+                None => None,
+                Some(value) => Some(regex(value, "first_line")?),
+            },
+        };
+        Ok(Self {
+            name,
+            detection,
+            engine: engine(&table)?,
+        })
+    }
+
+    /// メニューに出す名前
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// 正規表現のルール（ルールで色を付ける言語だけ）
+    #[must_use]
+    pub const fn rules(&self) -> Option<&RuleSet> {
+        match &self.engine {
+            Engine::Rules(rules) => Some(rules),
+            _ => None,
+        }
+    }
+
+    /// 区切り文字（CSV / TSV のような、表で見せられる言語だけ）
+    #[must_use]
+    pub const fn delimiter(&self) -> Option<Delimiter> {
+        match &self.engine {
+            Engine::Table(delimiter) => Some(*delimiter),
+            _ => None,
+        }
+    }
+}
+
+fn engine(table: &Table) -> Result<Engine, SyntaxError> {
+    let chosen = ["grammar", "table", "rules"]
+        .iter()
+        .filter(|key| table.contains_key(**key))
+        .count();
+    if chosen > 1 {
+        return Err(SyntaxError::SeveralEngines);
+    }
+    if let Some(value) = table.get("grammar") {
+        return match value.as_str() {
+            Some(name) if !name.trim().is_empty() => Ok(Engine::Grammar(name.trim().to_string())),
+            _ => Err(invalid("grammar")),
+        };
+    }
+    if let Some(value) = table.get("table") {
+        return match value.as_str() {
+            Some(",") => Ok(Engine::Table(Delimiter::Comma)),
+            Some("\t") => Ok(Engine::Table(Delimiter::Tab)),
+            _ => Err(invalid("table")),
+        };
+    }
+    let Some(value) = table.get("rules") else {
+        return Ok(Engine::Plain);
+    };
+    let items = value.as_array().ok_or_else(|| invalid("rules"))?;
+    let mut scopes = Scopes::default();
+    let rules = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| rule(item, &format!("rules[{index}]"), &mut scopes))
+        .collect::<Result<Vec<_>, _>>()?;
+    // 開いたままの範囲はルールの番号（u16）で覚えるので、数に上限を置く
+    if rules.len() > usize::from(u16::MAX) {
+        return Err(invalid("rules"));
+    }
+    Ok(Engine::Rules(RuleSet {
+        rules,
+        scopes: scopes.names,
+    }))
+}
+
+/// 色の名前に番号を振る
+#[derive(Default)]
+struct Scopes {
+    names: Vec<String>,
+    ids: BTreeMap<String, ScopeId>,
+}
+
+impl Scopes {
+    fn id(&mut self, name: &str, key: &str) -> Result<ScopeId, SyntaxError> {
+        if name.trim().is_empty() {
+            return Err(invalid(key));
+        }
+        if let Some(id) = self.ids.get(name) {
+            return Ok(*id);
+        }
+        let id = u16::try_from(self.names.len())
+            .map(ScopeId::new)
+            .map_err(|_| invalid(key))?;
+        self.names.push(name.to_string());
+        self.ids.insert(name.to_string(), id);
+        Ok(id)
+    }
+}
+
+fn rule(value: &Value, key: &str, scopes: &mut Scopes) -> Result<Rule, SyntaxError> {
+    let table = value.as_table().ok_or_else(|| invalid(key))?;
+    let field = |name: &str| format!("{key}.{name}");
+    let is_block = table.contains_key("begin") || table.contains_key("end");
+    let allowed: &[&str] = if is_block {
+        &["begin", "end", "skip", "scope", "inside"]
+    } else {
+        &["match", "scope", "captures"]
+    };
+    if let Some(unknown) = table.keys().find(|name| !allowed.contains(&name.as_str())) {
+        return Err(SyntaxError::UnknownKey(field(unknown)));
+    }
+    if !is_block {
+        return match_rule(table, key, scopes).map(Rule::Match);
+    }
+    let pattern = |name: &str| {
+        table
+            .get(name)
+            .ok_or_else(|| invalid(&field(name)))
+            .and_then(|value| regex(value, &field(name)))
+    };
+    let inside = match table.get("inside") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .ok_or_else(|| invalid(&field("inside")))?
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let key = format!("{key}.inside[{index}]");
+                let table = item.as_table().ok_or_else(|| invalid(&key))?;
+                match_rule(table, &key, scopes)
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    Ok(Rule::Block(BlockRule {
+        begin: pattern("begin")?,
+        end: pattern("end")?,
+        skip: match table.get("skip") {
+            None => None,
+            Some(value) => Some(regex(value, &field("skip"))?),
+        },
+        scope: scope(table, key, scopes)?,
+        inside,
+    }))
+}
+
+fn match_rule(table: &Table, key: &str, scopes: &mut Scopes) -> Result<MatchRule, SyntaxError> {
+    let field = |name: &str| format!("{key}.{name}");
+    if let Some(unknown) = table
+        .keys()
+        .find(|name| !["match", "scope", "captures"].contains(&name.as_str()))
+    {
+        return Err(SyntaxError::UnknownKey(field(unknown)));
+    }
+    let pattern = table.get("match").ok_or_else(|| invalid(&field("match")))?;
+    let regex = regex(pattern, &field("match"))?;
+    let mut captures = Vec::new();
+    if let Some(value) = table.get("captures") {
+        let groups = value
+            .as_table()
+            .ok_or_else(|| invalid(&field("captures")))?;
+        for (group, name) in groups {
+            let key = format!("{key}.captures.{group}");
+            // かっこの組の番号（1 始まり。正規表現にある組だけ）
+            let index = group
+                .parse::<usize>()
+                .ok()
+                .filter(|index| (1..regex.captures_len()).contains(index))
+                .ok_or_else(|| invalid(&key))?;
+            let name = name.as_str().ok_or_else(|| invalid(&key))?;
+            captures.push((index, scopes.id(name, &key)?));
+        }
+        captures.sort_by_key(|(index, _)| *index);
+    }
+    let scope = scope(table, key, scopes)?;
+    // 色がどこにも付かないルールは書き間違い
+    if scope.is_none() && captures.is_empty() {
+        return Err(invalid(&field("scope")));
+    }
+    Ok(MatchRule {
+        regex,
+        scope,
+        captures,
+    })
+}
+
+fn scope(table: &Table, key: &str, scopes: &mut Scopes) -> Result<Option<ScopeId>, SyntaxError> {
+    let key = format!("{key}.scope");
+    match table.get("scope") {
+        None => Ok(None),
+        Some(value) => {
+            let name = value.as_str().ok_or_else(|| invalid(&key))?;
+            scopes.id(name, &key).map(Some)
+        }
+    }
+}
+
+fn invalid(key: &str) -> SyntaxError {
+    SyntaxError::Invalid(key.to_string())
+}
+
+fn regex(value: &Value, key: &str) -> Result<Regex, SyntaxError> {
+    let pattern = value.as_str().ok_or_else(|| invalid(key))?;
+    Regex::new(pattern).map_err(|error| SyntaxError::Regex {
+        key: key.to_string(),
+        reason: error.to_string(),
+    })
+}
+
+/// 文字列の配列（キーがなければ空）
+fn strings(table: &Table, key: &str) -> Result<Vec<String>, SyntaxError> {
+    let Some(value) = table.get(key) else {
+        return Ok(Vec::new());
+    };
+    value
+        .as_array()
+        .ok_or_else(|| invalid(key))?
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| invalid(key))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_detection_and_grammar() {
+        let syntax = Syntax::parse(
+            r#"
+name = " Shell "
+file_names = [".bashrc"]
+extensions = [".SH", "bash"]
+first_line = '^#!.*\bsh\b'
+grammar = "bash"
+"#,
+        )
+        .unwrap();
+        assert_eq!(syntax.name(), "Shell");
+        assert_eq!(syntax.detection.extensions, ["sh", "bash"]);
+        assert!(matches!(syntax.engine(), Engine::Grammar(name) if name == "bash"));
+        assert!(syntax.rules().is_none());
+        assert_eq!(syntax.delimiter(), None);
+    }
+
+    #[test]
+    fn parses_table_and_plain_engines() {
+        let csv = Syntax::parse("name = \"CSV\"\ntable = \",\"\n").unwrap();
+        assert_eq!(csv.delimiter(), Some(Delimiter::Comma));
+        let tsv = Syntax::parse("name = \"TSV\"\ntable = \"\\t\"\n").unwrap();
+        assert_eq!(tsv.delimiter(), Some(Delimiter::Tab));
+        let plain = Syntax::parse("name = \"Notes\"\nextensions = [\"note\"]\n").unwrap();
+        assert!(matches!(plain.engine(), Engine::Plain));
+    }
+
+    #[test]
+    fn reports_what_is_wrong() {
+        let error = |text: &str| Syntax::parse(text).unwrap_err();
+        assert!(matches!(error("name = "), SyntaxError::Toml(_)));
+        assert_eq!(error("extensions = [\"a\"]"), SyntaxError::MissingName);
+        assert_eq!(error("name = \" \""), SyntaxError::MissingName);
+        assert_eq!(
+            error("name = \"A\"\nextention = [\"a\"]"),
+            SyntaxError::UnknownKey("extention".to_string())
+        );
+        assert_eq!(
+            error("name = \"A\"\nextensions = \"a\""),
+            SyntaxError::Invalid("extensions".to_string())
+        );
+        assert_eq!(
+            error("name = \"A\"\ntable = \";\""),
+            SyntaxError::Invalid("table".to_string())
+        );
+        assert_eq!(
+            error("name = \"A\"\ngrammar = \"json\"\ntable = \",\""),
+            SyntaxError::SeveralEngines
+        );
+        assert!(matches!(
+            error("name = \"A\"\nfirst_line = \"(\""),
+            SyntaxError::Regex { key, .. } if key == "first_line"
+        ));
+    }
+
+    #[test]
+    fn reports_rule_mistakes_with_their_location() {
+        let error = |rules: &str| Syntax::parse(&format!("name = \"A\"\n{rules}")).unwrap_err();
+        assert_eq!(
+            error("[[rules]]\nmatch = 'a'\n"),
+            SyntaxError::Invalid("rules[0].scope".to_string())
+        );
+        assert_eq!(
+            error("[[rules]]\nmatch = 'a'\nscope = \"x\"\ncolour = \"y\"\n"),
+            SyntaxError::UnknownKey("rules[0].colour".to_string())
+        );
+        assert_eq!(
+            error("[[rules]]\nbegin = 'a'\nscope = \"x\"\n"),
+            SyntaxError::Invalid("rules[0].end".to_string())
+        );
+        // 正規表現にないかっこの組
+        assert_eq!(
+            error("[[rules]]\nmatch = '(a)'\ncaptures = { 2 = \"x\" }\n"),
+            SyntaxError::Invalid("rules[0].captures.2".to_string())
+        );
+        assert!(matches!(
+            error("[[rules]]\nmatch = 'a'\nscope = \"x\"\n[[rules]]\nmatch = '['\nscope = \"x\"\n"),
+            SyntaxError::Regex { key, .. } if key == "rules[1].match"
+        ));
+    }
+
+    #[test]
+    fn error_messages_are_english() {
+        assert_eq!(
+            SyntaxError::UnknownKey("extention".to_string()).to_string(),
+            "Unknown key \"extention\""
+        );
+    }
+}

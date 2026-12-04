@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use crate::i18n::Language;
 use crate::transform::line_diff::{self, Counts, Row, Side as LineSide, UnifiedLine};
 
 /// 並べ方（GitHub と同じ）
@@ -158,12 +159,13 @@ impl Listing {
         );
     }
 
-    fn push_skipped(&mut self, count: usize) {
-        self.push(LineKind::Skipped, None, None, &format!("⋯ {count} 行"));
+    fn push_skipped(&mut self, count: usize, language: Language) {
+        let text = crate::message!("⋯ {} lines", count).render(language);
+        self.push(LineKind::Skipped, None, None, &text);
     }
 
     /// 上下に並べる: 削除した行の下に追加した行
-    fn unified(lines: &[UnifiedLine]) -> Self {
+    fn unified(lines: &[UnifiedLine], language: Language) -> Self {
         let mut listing = Self::default();
         for line in lines {
             match line {
@@ -172,14 +174,14 @@ impl Listing {
                 }
                 UnifiedLine::Removed(side) => listing.push_removed(side),
                 UnifiedLine::Added(side) => listing.push_added(side),
-                UnifiedLine::Skipped(count) => listing.push_skipped(*count),
+                UnifiedLine::Skipped(count) => listing.push_skipped(*count, language),
             }
         }
         listing
     }
 
     /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す
-    fn split(rows: &[Row]) -> (Self, Self) {
+    fn split(rows: &[Row], language: Language) -> (Self, Self) {
         let (mut old_side, mut new_side) = (Self::default(), Self::default());
         for row in rows {
             match row {
@@ -198,8 +200,8 @@ impl Listing {
                     }
                 }
                 Row::Skipped(count) => {
-                    old_side.push_skipped(*count);
-                    new_side.push_skipped(*count);
+                    old_side.push_skipped(*count, language);
+                    new_side.push_skipped(*count, language);
                 }
             }
         }
@@ -347,13 +349,15 @@ impl Diff {
         &self.lines
     }
 
-    /// エディタに入れる形にした差分。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる
+    /// エディタに入れる形にした差分。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる。
+    ///
+    /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
-    pub fn listings(&self) -> Listings {
+    pub fn listings(&self, language: Language) -> Listings {
         match &self.lines {
-            Lines::Unified(lines) => Listings::Unified(Listing::unified(lines)),
+            Lines::Unified(lines) => Listings::Unified(Listing::unified(lines, language)),
             Lines::Split(rows) => {
-                let (old, new) = Listing::split(rows);
+                let (old, new) = Listing::split(rows, language);
                 match self.direction {
                     Direction::LeftToRight => Listings::Split {
                         left: old,
@@ -410,14 +414,14 @@ mod tests {
     }
 
     fn unified(diff: &Diff) -> Option<Listing> {
-        match diff.listings() {
+        match diff.listings(Language::En) {
             Listings::Unified(listing) => Some(listing),
             Listings::Split { .. } => None,
         }
     }
 
     fn split(diff: &Diff) -> Option<(Listing, Listing)> {
-        match diff.listings() {
+        match diff.listings(Language::En) {
             Listings::Split { left, right } => Some((left, right)),
             Listings::Unified(_) => None,
         }
@@ -550,7 +554,7 @@ mod tests {
             let mut diff = diff(&old, &new);
             if split { diff.toggle_layout(); }
             if all { diff.toggle_scope(); }
-            let listings = match diff.listings() {
+            let listings = match diff.listings(Language::En) {
                 Listings::Unified(listing) => vec![listing],
                 Listings::Split { left, right } => {
                     proptest::prop_assert_eq!(left.lines().len(), right.lines().len());

@@ -1,0 +1,5 @@
+name = "Ruby"
+extensions = ["rb", "rake", "gemspec"]
+file_names = ["Gemfile", "Rakefile"]
+first_line = '^#!.*\bruby\b'
+grammar = "ruby"

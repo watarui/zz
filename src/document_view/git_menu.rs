@@ -57,7 +57,7 @@ impl DocumentView {
             .text_color(color)
             .icon(Icon::new(IconName::GitBranch).text_color(color))
             .label(info.head.label().to_string())
-            .tooltip(format!("git: {}", info.file.label()))
+            .tooltip(format!("git: {}", crate::i18n::t(info.file.label())))
             .dropdown_menu(move |menu: PopupMenu, _, _| {
                 // 「HEAD と比べる」は Workspace が受ける。このタブにフォーカスを戻してから送る
                 git_menu(menu.action_context(focus.clone()), &info)
@@ -77,7 +77,10 @@ fn git_menu(menu: PopupMenu, info: &GitInfo) -> PopupMenu {
             crate::paths::abbreviate_home(&info.root)
         ))
         .label(head)
-        .label(format!("このファイル: {}", info.file.label()));
+        .label(format!(
+            "このファイル: {}",
+            crate::i18n::t(info.file.label())
+        ));
     let menu = match &info.last_commit {
         Some(commit) => menu
             .separator()

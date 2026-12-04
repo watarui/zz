@@ -9,6 +9,8 @@
 
 use std::ops::Range;
 
+use crate::i18n::Message;
+
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
 use crate::text::TextSource;
 
@@ -68,12 +70,21 @@ pub enum FindNotice {
     Replaced(usize),
 }
 
+impl FindNotice {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub fn message(self) -> Message {
+        match self {
+            Self::NotFound => Message::new("Not found"),
+            Self::Replaced(count) => crate::message!("{} replaced", count),
+        }
+    }
+}
+
+/// 英語の文
 impl std::fmt::Display for FindNotice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound => write!(f, "見つかりません"),
-            Self::Replaced(count) => write!(f, "{count} 件置換しました"),
-        }
+        write!(f, "{}", self.message())
     }
 }
 
@@ -581,7 +592,7 @@ mod tests {
                 FindCommand::Notify(FindNotice::Replaced(3)),
             ]
         );
-        assert_eq!(FindNotice::Replaced(3).to_string(), "3 件置換しました");
+        assert_eq!(FindNotice::Replaced(3).to_string(), "3 replaced");
         h.send(FindEvent::PatternChanged("z"));
         assert_eq!(
             h.send(FindEvent::ReplaceAll),

@@ -264,7 +264,7 @@ fn build(
             }
         })
     };
-    match diff.listings() {
+    match diff.listings(crate::i18n::language()) {
         Listings::Unified(listing) => {
             let view = listing_view(&listing, cx);
             let subscriptions = vec![close(&view, cx)];

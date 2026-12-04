@@ -1,0 +1,3 @@
+name = "Go"
+extensions = ["go"]
+grammar = "go"

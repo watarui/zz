@@ -166,7 +166,7 @@ impl DocumentView {
                     }
                 }
                 AiCommand::Notify(notice) => {
-                    self.notify_message(notice.to_string(), notice.is_error());
+                    self.notify_message(crate::i18n::render(&notice.message()), notice.is_error());
                 }
                 AiCommand::Beep => {}
             }
@@ -226,7 +226,10 @@ impl DocumentView {
 
     fn apply_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.judge_edit() == Verdict::Block {
-            self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+            self.notify_message(
+                crate::i18n::render(&DocumentNotice::EditBlocked.message()),
+                true,
+            );
             cx.notify();
             return;
         }

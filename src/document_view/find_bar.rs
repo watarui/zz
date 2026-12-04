@@ -120,7 +120,10 @@ impl DocumentView {
                 }
                 FindCommand::Replace { range, text } => {
                     if self.document.judge_edit() == Verdict::Block {
-                        self.notify_message(DocumentNotice::EditBlocked.to_string(), true);
+                        self.notify_message(
+                            crate::i18n::render(&DocumentNotice::EditBlocked.message()),
+                            true,
+                        );
                     } else {
                         self.replace(range, &text, window, cx);
                     }
@@ -137,7 +140,10 @@ impl DocumentView {
                 }
                 FindCommand::FocusEditor => self.sync_focus(window, cx),
                 FindCommand::Notify(notice) => {
-                    self.notify_message(notice.to_string(), notice == FindNotice::NotFound);
+                    self.notify_message(
+                        crate::i18n::render(&notice.message()),
+                        notice == FindNotice::NotFound,
+                    );
                 }
                 FindCommand::Beep => {}
             }
