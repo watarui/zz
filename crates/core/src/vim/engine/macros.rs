@@ -71,11 +71,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         else {
             return;
         };
-        let typed = if start < end && end <= self.text.len() {
-            self.text.substring(start..end)
-        } else {
-            String::new()
-        };
+        // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
+        let typed = self.text.substring(start..end);
         self.record_macro_step(MacroStep::Typed(typed));
         self.record_macro_step(MacroStep::Key(KeyInput::plain(Key::Escape, Millis(0))));
     }
