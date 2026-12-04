@@ -75,8 +75,12 @@ impl Workspace {
         self.recent.include_all(&paths, cx);
     }
 
-    /// 今の中身（文書のタブだけ。差分ビューアは残さない）。差分ビューアを選んでいたら、近くの文書のタブを選んでおく
+    /// 今の中身（文書のタブだけ。差分ビューアは残さない）。差分ビューアを選んでいたら、近くの文書のタブを選んでおく。
+    ///
+    /// 打っている間も 0.5 秒ごとに、保存していないタブの全文を前面のスレッドで写す。大きなスクラッチパッドで
+    /// 重くならないかを `session.snapshot` のスパンで見る（重ければ、タブの版が変わっていないものの写しを省く）
     fn session(&self, cx: &App) -> Session {
+        let _span = crate::telemetry::span("session.snapshot");
         let is_document = |id| self.pane(id).is_some_and(|pane| pane.document().is_some());
         let tabs = self
             .documents()
