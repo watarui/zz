@@ -134,12 +134,12 @@ fn put_characters_over_a_block_replaces_each_line() {
     assert_eq!(vim.marked(), "TEXT\naaa|TEXTaaa\nbbbTEXTbbb\ncccTEXTccc");
     assert_eq!(vim.mode(), ModeKind::Normal);
     assert_eq!(vim.vim.memory.register, Some(blockwise("vv\nvv\nvv")));
-    // 矩形に届かない短い行は、空白で埋めてから入れる
+    // 矩形に届かない短い行には貼らない（Vim と同じ）
     let mut vim = Harness::new("|X\nabcd\na\nabcd");
     vim.keys("ylj2l");
     vim.control('v');
     vim.keys("jjp");
-    assert_eq!(vim.text.as_str(), "X\nabXd\na X\nabXd");
+    assert_eq!(vim.marked(), "X\nab|Xd\na\nabXd");
 }
 
 /// 矩形選択の `p`: 長い行から短い行へ上がった矩形は、短い行の行末（改行の位置）から始まる。カーソルは貼った左上へ

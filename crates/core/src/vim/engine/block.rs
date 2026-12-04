@@ -402,7 +402,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.put_block_at(&pieces, first, left, &ranges);
             }
             RegisterKind::Charwise if !text.contains('\n') => {
-                self.put_block_at(&vec![text; ranges.len()], first, left, &ranges);
+                // 矩形の左端に届かない短い行には貼らない（Vim と同じ。矩形のレジスタなら空白で埋めて貼る）
+                let pieces: Vec<&str> = (first..=last)
+                    .map(|line| {
+                        let end = self.text.line_range(line).end;
+                        if self.text.column(end) < left {
+                            ""
+                        } else {
+                            text
+                        }
+                    })
+                    .collect();
+                self.put_block_at(&pieces, first, left, &ranges);
             }
             RegisterKind::Charwise => {
                 // 下の行の矩形を消し、最初の行の矩形を貼るものと入れ替える。カーソルは貼った先頭の文字へ

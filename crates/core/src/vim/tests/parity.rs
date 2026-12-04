@@ -144,6 +144,14 @@ const CASES: &[(&str, &str, &str)] = &[
     ("foo.b|ar foo", "*", "foo.|bar foo"),
     ("a |!? b\n!? c", "*", "a !? |b\n!? c"),
     (" |   !?", "*", "    |!?"),
+    // 1 行の文字列を矩形に貼るとき、矩形の左端に届かない短い行には貼らない（矩形のレジスタなら空白で埋める）
+    ("|R\n  ab\n\n  cd", "ylG<C-v>kkp", "R\n  |Rb\n\n  Rd"),
+    ("|R\nab\nx\ncd", "ylGl<C-v>kk$p", "R\na|R\nxR\ncR"),
+    (
+        "PQ\nRS\nTU\n  abc\nx\n  c|de",
+        "gg<C-v>jly4G<C-v>jjp",
+        "PQ\nRS\nTU\n  |PQbc\nx RS\n  de",
+    ),
     // 最後の行を越える範囲は何もしない（行番号だけなら最後の行へ動く）
     ("a\n|b\nc", ":2,5d<CR>", "a\n|b\nc"),
     ("a\n|b\nc", ":4d<CR>", "a\n|b\nc"),
