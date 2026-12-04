@@ -61,65 +61,6 @@ command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
 # 大きなファイル（500 KB を超えるもの）に使うコマンド。写しだけを置いた空のフォルダで実行し、
 # AI にそのファイルを読んで調べてもらう（質問に答えるだけで、書き換えはしない）
 file_command = "claude -p --restricted --tools Read,Grep --allowedTools Read,Grep --strict-mcp-config --no-session-persistence"
-
-# 自分のコマンド。コマンドパレットに並び、キーも割り当てられる。ログインシェルで実行する。
-#   input  = "selection"（選択範囲を標準入力に渡す。選んでいなければファイル全体）/ "none"（何も渡さない）
-#   output = "replace"（渡した範囲を置き換える。"none" なら選択範囲かカーソルの位置に入れる）
-#            / "insert"（選択範囲の後ろに入れる）/ "clipboard"（コピーする）/ "show"（ステータスバーに出す）
-#   key    = "secondary-shift-u" など（secondary は macOS で Cmd、Linux で Ctrl）
-# 矩形選択（Ctrl-v）では行ごとに動かし、環境変数 ZZ_INDEX に 1 からの番号を入れる。
-# 使うものの # を外す。
-#
-# [[commands]]
-# name = "UUID を入れる"
-# run = "uuidgen | tr A-Z a-z"
-# input = "none"
-#
-# [[commands]]
-# name = "UUID をコピー"
-# run = "uuidgen | tr A-Z a-z"
-# input = "none"
-# output = "clipboard"
-#
-# [[commands]]
-# name = "今の日時を入れる"
-# run = "date +%Y-%m-%dT%H:%M:%S%z"
-# input = "none"
-#
-# [[commands]]
-# name = "Unix 時間を入れる"
-# run = "date +%s"
-# input = "none"
-#
-# [[commands]]
-# name = "連番を入れる（矩形選択で行ごとに）"
-# run = "echo $ZZ_INDEX"
-# input = "none"
-#
-# [[commands]]
-# name = "JSON を整形"
-# run = "jq ."
-#
-# [[commands]]
-# name = "JSON を 1 行に"
-# run = "jq -c ."
-#
-# [[commands]]
-# name = "Base64 エンコード"
-# run = "base64 | tr -d '\n'"
-#
-# [[commands]]
-# name = "Base64 デコード"
-# run = "base64 -d"
-#
-# [[commands]]
-# name = "URL エンコード"
-# run = "jq -sRr @uri"
-#
-# [[commands]]
-# name = "文字数を数える"
-# run = "wc -m"
-# output = "show"
 "##;
 
 #[cfg(test)]
@@ -132,28 +73,5 @@ mod tests {
         let outcome = parse(TEMPLATE).unwrap();
         assert_eq!(outcome.warnings, []);
         assert_eq!(outcome.config, AppConfig::default());
-    }
-
-    #[test]
-    fn コマンドの例は外すとそのまま読める() {
-        let mut uncommented = String::from(TEMPLATE);
-        let mut examples = 0;
-        for line in TEMPLATE.lines() {
-            let Some(body) = line.strip_prefix("# ") else {
-                continue;
-            };
-            if body == "[[commands]]" {
-                examples += 1;
-            }
-            // 例より前のコメント（ほかの節のキー）は外さない
-            if examples > 0 && (body == "[[commands]]" || body.contains(" = ")) {
-                uncommented.push_str(body);
-                uncommented.push('\n');
-            }
-        }
-        let outcome = parse(&uncommented).unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert_eq!(outcome.config.commands.len(), examples);
-        assert!(examples > 0);
     }
 }

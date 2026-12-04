@@ -1,4 +1,4 @@
-//! 外部コマンドをログインシェルで動かす（Vim の `:!` `:r !`・利用者のコマンド・AI のコマンド）。
+//! 外部コマンドをログインシェルで動かす（Vim の `:!` `:r !` と AI のコマンド）。
 //!
 //! ログインシェルで実行する（GUI から起動すると PATH が足りないことがあるため）。
 //! 入力は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。
@@ -11,22 +11,11 @@ use smol::io::AsyncWriteExt as _;
 /// `command` を `directory` で動かし、`input` を標準入力に渡して標準出力を返す。
 /// 失敗したら利用者に見せる文（標準エラーの最後の行など）を返す
 pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String, String> {
-    run_with(command, input, directory, &[]).await
-}
-
-/// [`run`] に環境変数（`envs`）を足して動かす
-pub async fn run_with(
-    command: &str,
-    input: &str,
-    directory: &Path,
-    envs: &[(&str, String)],
-) -> Result<String, String> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let mut child = smol::process::Command::new(&shell)
         .arg("-l")
         .arg("-c")
         .arg(command)
-        .envs(envs.iter().map(|(name, value)| (name, value)))
         .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -94,17 +83,6 @@ mod tests {
             output,
             Err("Prompt is too long（exit status: 1）".to_string())
         );
-    }
-
-    #[test]
-    fn 環境変数を渡す() {
-        let output = smol::block_on(run_with(
-            "echo $ZZ_INDEX",
-            "",
-            Path::new("/"),
-            &[("ZZ_INDEX", "3".to_string())],
-        ));
-        assert_eq!(output, Ok("3\n".to_string()));
     }
 
     #[test]

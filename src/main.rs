@@ -31,7 +31,6 @@ mod rope_text;
 mod session;
 mod shell_command;
 mod theme;
-mod user_commands;
 mod workspace;
 
 use std::path::Path;

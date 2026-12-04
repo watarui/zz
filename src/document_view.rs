@@ -27,7 +27,6 @@ mod toggles;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod ui_tests;
-mod user_command;
 
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, FILTER_CONTEXT, FilterByCell, HideFilter,

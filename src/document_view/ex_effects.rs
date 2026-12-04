@@ -18,7 +18,7 @@ use crate::shell_command;
 const OUTPUT_PREVIEW: usize = 200;
 
 /// 外部コマンドの出力を、ステータスバーに出す 1 行にする（改行は ⏎ にし、長ければ切る）
-pub(super) fn output_preview(output: &str) -> String {
+fn output_preview(output: &str) -> String {
     let flat = output.trim_end().replace('\n', " ⏎ ");
     if flat.chars().count() > OUTPUT_PREVIEW {
         let mut short: String = flat.chars().take(OUTPUT_PREVIEW).collect();

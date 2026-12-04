@@ -35,63 +35,6 @@ pub struct AppConfig {
     pub csv: CsvConfig,
     pub files: FilesConfig,
     pub ai: AiConfig,
-    /// 利用者が書いたコマンド（`[[commands]]`。書いた順）
-    pub commands: Vec<UserCommand>,
-}
-
-/// 利用者が書いたコマンド（`[[commands]]` の 1 つ）。
-///
-/// UUID の生成や Base64 などの変換は組み込まず、シェルのコマンドで書いてもらう
-/// （入れたい道具は人ごとに違い、シェルにはすでに揃っているため）。
-/// コマンドパレットに並び、キーも割り当てられる。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserCommand {
-    /// パレットに出す名前
-    pub name: NonBlank,
-    /// ログインシェルで実行するコマンド
-    pub run: NonBlank,
-    pub input: CommandInput,
-    pub output: CommandOutput,
-    /// 割り当てるキー（`secondary-shift-u` など。`secondary` は macOS で Cmd、Linux で Ctrl）。
-    /// 書き方が正しいかは、キーを割り当てる画面の側で確かめる
-    pub key: Option<NonBlank>,
-}
-
-/// コマンドに標準入力で渡すもの
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CommandInput {
-    /// 選択範囲。何も選んでいなければファイル全体
-    #[default]
-    Selection,
-    /// 何も渡さない（生成するコマンド向け）。結果は選択範囲かカーソルの位置に入れる
-    None,
-}
-
-impl ConfigEnum for CommandInput {
-    const CHOICES: &[(&str, Self)] = &[("selection", Self::Selection), ("none", Self::None)];
-}
-
-/// コマンドの標準出力の使い道
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CommandOutput {
-    /// 渡した範囲（`input = "none"` なら選択範囲かカーソルの位置）を置き換える
-    #[default]
-    Replace,
-    /// 選択範囲の後ろ（選んでいなければカーソルの位置）に入れる
-    Insert,
-    /// クリップボードにコピーする
-    Clipboard,
-    /// ステータスバーに出す
-    Show,
-}
-
-impl ConfigEnum for CommandOutput {
-    const CHOICES: &[(&str, Self)] = &[
-        ("replace", Self::Replace),
-        ("insert", Self::Insert),
-        ("clipboard", Self::Clipboard),
-        ("show", Self::Show),
-    ];
 }
 
 /// CSV / TSV の見せ方

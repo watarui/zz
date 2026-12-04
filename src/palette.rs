@@ -8,7 +8,6 @@
 
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
-use zz_core::config::UserCommand;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
 
@@ -20,7 +19,6 @@ use crate::document_view::{
     InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
     ShowFind, ShowReplace, ToggleTable, sort_items,
 };
-use crate::user_commands::RunCommand;
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenSettings,
     PreviousTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePin,
@@ -94,11 +92,10 @@ impl Entry {
     }
 }
 
-/// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）、
-/// `commands` は利用者が設定に書いたコマンド
+/// パレットに並べる操作（並べる順）。`others` は比べる相手にできるほかのタブ（ID と名前）
 ///
 /// 最近使ったファイルは並べない（ファイルの検索で探せる）
-pub fn entries(others: &[(DocumentId, String)], commands: &[UserCommand]) -> Vec<Entry> {
+pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
     let mut entries = vec![
         action("新しいタブ", "workspace: new tab", NewTab).with_keywords(&["scratch"]),
         action("ファイルを開く", "workspace: open file", OpenFile),
@@ -162,15 +159,6 @@ pub fn entries(others: &[(DocumentId, String)], commands: &[UserCommand]) -> Vec
     ];
     entries.extend(table_entries());
     entries.extend(compare_entries(others));
-    entries.extend(commands.iter().enumerate().map(|(index, command)| {
-        let name = command.name.as_str();
-        entry(
-            name,
-            format!("command: {}", name.to_lowercase()),
-            Run::Action(Box::new(RunCommand { index })),
-        )
-        .with_keywords(&["command run shell"])
-    }));
     entries.extend(file_entries());
     entries
 }
