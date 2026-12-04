@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
-use crate::vim::state::{Find, FindStop, Operator};
+use crate::vim::state::{Find, FindStop, Operator, Visual, VisualKind};
 use crate::vim::text::{CharClass, Column};
 
 use super::Step;
@@ -177,7 +177,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         }
-        self.move_cursor_or_head(target);
+        match self.vim.mode.visual() {
+            // 文字単位の Visual で上下に動いて短い行に着いたら、改行の上に置く（`vkd` は上の行の最後の文字を
+            // 残して改行から消す。Vim と同じ）。`$` のあとの上下（列が行末）は、ほかと同じく最後の文字。
+            // 改行の上で動かなかったとき（`l`）もそのまま
+            Some(visual)
+                if visual.kind == VisualKind::Char
+                    && (target == from
+                        || matches!(motion, Motion::Up | Motion::Down)
+                            && matches!(self.vim.memory.desired_column, Some(Column::At(_)))) =>
+            {
+                self.set_visual(Visual {
+                    head: target,
+                    ..visual
+                });
+            }
+            _ => self.move_cursor_or_head(target),
+        }
         self.clear_pending();
     }
 
@@ -204,8 +220,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 MotionKind::Exclusive,
             ),
             Motion::Right => {
+                // Visual で改行の上にいるときは、そこから戻らない
                 let limit = if operator.is_none() {
-                    text.last_char_start(line)
+                    text.last_char_start(line).max(from)
                 } else {
                     line_range.end
                 };

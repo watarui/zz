@@ -28,6 +28,14 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\ncd\ne|f", "ygg", "|ab\ncd\nef"),
     ("a\nb|cd", "yk", "|a\nbcd"),
     ("a|b\ncd", "yj", "a|b\ncd"),
+    // 文字単位の Visual で短い行へ上下に動くと、改行の上に止まる（その行の最後の文字は選ばない）
+    ("ab\ncde|f", "vkd", "a|b"),
+    ("ab\ncde|f", "vkld", "a|b"),
+    ("ab\ncde|f", "vkhd", "|a"),
+    ("ab\ncde|f", "vkcZ<Esc>", "ab|Z"),
+    ("ab\ncde|f", "vkU", "a|b\nCDEF"),
+    ("ab\ncde|f", "vkJ", "ab| cdef"),
+    ("ab|cd\nx\nyz", "vjjd", "a|b"),
     // 最後の空行での `e` `E` は戻らない
     ("a\n|", "e", "a\n|"),
     ("-\n|", "2E", "-\n|"),
