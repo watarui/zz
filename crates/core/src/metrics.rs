@@ -211,6 +211,13 @@ mod tests {
     }
 
     #[test]
+    fn duration_units_change_exactly_at_thousand_and_million() {
+        assert_eq!(format_micros(1_000), "1.0ms");
+        assert_eq!(format_micros(999_999), "999.9ms");
+        assert_eq!(format_micros(1_000_000), "1.00s");
+    }
+
+    #[test]
     fn report_sorts_by_total_and_skips_empty() {
         let fast = histogram(&[10, 20]);
         let slow = histogram(&[5_000]);

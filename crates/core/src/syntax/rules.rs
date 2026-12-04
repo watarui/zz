@@ -457,6 +457,22 @@ scope = "number"
     }
 
     #[test]
+    fn skip_after_the_end_does_not_keep_the_block_open() {
+        let rules = rules(ENV_LIKE);
+        // 閉じたあとに `\y` があっても、文字列は閉じたまま
+        let (spans, state) = rules.highlight_line(r#""x" \y"#, LineState::START);
+        assert_eq!(state, LineState::START);
+        assert_eq!(spans[0].range, 0..3);
+    }
+
+    #[test]
+    fn nested_captures_keep_the_outer_one() {
+        let rules =
+            rules("[[rules]]\nmatch = '((a)b)'\ncaptures = { 1 = \"keyword\", 2 = \"string\" }\n");
+        assert_eq!(painted(&rules, "ab", LineState::START), [("ab", "keyword")]);
+    }
+
+    #[test]
     fn empty_matches_do_not_stall() {
         let rules = rules("[[rules]]\nmatch = 'a*'\nscope = \"keyword\"\n");
         assert_eq!(

@@ -155,6 +155,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn comment_opener_is_not_its_own_closer() {
+        // `/*/` はコメントを閉じない（`/*` の `*` を `*/` の頭として読まない）
+        assert_eq!(to_json("/*/ 1 */2"), format!("{}2", " ".repeat(8)));
+    }
+
+    #[test]
+    fn escaped_quote_does_not_end_a_string_before_a_trailing_comma() {
+        assert_eq!(to_json(r#"["a\"",]"#), r#"["a\"" ]"#);
+        assert_eq!(to_json(r#"["a\",]"]"#), r#"["a\",]"]"#);
+    }
+
     proptest! {
         /// 長さと改行の位置が変わらない（解析器のエラーの位置が元のファイルのまま読める）
         #[test]

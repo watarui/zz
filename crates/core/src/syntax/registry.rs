@@ -467,6 +467,41 @@ mod tests {
     }
 
     #[test]
+    fn language_identity_follows_its_name() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let languages = Languages::builtin();
+        let csv = languages.by_name("CSV").unwrap();
+        assert!(!csv.is_plain());
+        assert_eq!(format!("{csv:?}"), "Language(CSV)");
+        // 名前が同じなら同じハッシュ、違えば（ふつうは）違うハッシュ
+        let hash = |language: &Language| {
+            let mut hasher = DefaultHasher::new();
+            language.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&csv), hash(&languages.by_name("csv").unwrap()));
+        assert_ne!(hash(&csv), hash(&languages.plain()));
+    }
+
+    #[test]
+    fn dot_files_have_no_extension() {
+        assert_eq!(name_of(".json"), "Plain Text");
+        assert_eq!(name_of("a."), "Plain Text");
+        assert_eq!(extension_of("a.JSON"), Some("json".to_string()));
+    }
+
+    #[test]
+    fn glob_backtracks_over_repeated_prefixes() {
+        assert!(glob_matches("*ab", "aab"));
+        assert!(glob_matches("*.txt", "a.b.txt"));
+        assert!(glob_matches("a*b", "ab"));
+        assert!(glob_matches("*a*b", "xaxxb"));
+        assert!(!glob_matches("*b", "ba"));
+        assert!(!glob_matches("*ab", "aba"));
+        assert!(!glob_matches("a*", "ba"));
+    }
+
+    #[test]
     fn glob_matches_whole_names() {
         assert!(glob_matches(".env.*", ".env.local"));
         assert!(!glob_matches(".env.*", ".env"));
