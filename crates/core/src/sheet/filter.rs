@@ -667,4 +667,43 @@ mod tests {
             prop_assert_eq!(all, (0..sheet.row_count()).collect::<Vec<_>>());
         }
     }
+
+    /// スラッシュ・イコールを値に含む表（条件の読み方の境目を確かめる）
+    const PATHS: &str = "Path,Note\n\
+        a/b x c/,one\n\
+        ab,two\n\
+        k=v,three\n";
+
+    fn path_rows(query: &str) -> Vec<usize> {
+        let sheet = Sheet::parse(PATHS, Delimiter::Comma);
+        Filter::parse(query).rows(&sheet, PATHS, Some(0))
+    }
+
+    /// `/` で始まるのは語（か演算子の後ろ）の頭のときだけ。語の途中の `/` はふつうの文字なので、空白で語が切れる
+    #[test]
+    fn slash_inside_a_word_does_not_start_a_regex() {
+        assert_eq!(path_rows("a/b c/"), [1]);
+        assert_eq!(path_rows("a/b"), [1]);
+    }
+
+    /// 閉じた `/…/` のあとに文字が続く語は、正規表現ではなくその文字列を含むかで見る
+    #[test]
+    fn text_after_a_closed_regex_makes_it_plain() {
+        assert_eq!(path_rows("/ab/"), [2]);
+        assert_eq!(path_rows("/ab/x"), Vec::<usize>::new());
+    }
+
+    /// 正規表現の中の `\/` は `/` の文字で、正規表現を閉じない
+    #[test]
+    fn escaped_slash_stays_inside_the_regex() {
+        assert_eq!(path_rows("/a\\/b/"), [1]);
+    }
+
+    /// 演算子になるのは、クォートの外で、列の名前のあとの最初のものだけ（2 つ目からは値の一部）
+    #[test]
+    fn only_the_first_unquoted_operator_after_a_name_splits() {
+        assert_eq!(path_rows("\"k=v\""), [3]);
+        assert_eq!(path_rows("path=k=v"), [3]);
+        assert_eq!(path_rows("path=\"k=v\""), [3]);
+    }
 }

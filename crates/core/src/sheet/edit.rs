@@ -639,6 +639,22 @@ mod tests {
         assert_eq!(super::clear(&sheet, text, &[9], &(0..2)), None);
     }
 
+    /// 空の 1 セルだけをコピーすると空の文字列（改行で閉じるのは、2 行以上で最後の行が空のときだけ）
+    #[test]
+    fn single_empty_cell_copies_as_empty_text() {
+        assert_eq!(to_clipboard(&block(&[&[""]])), "");
+        assert_eq!(to_clipboard(&block(&[&["a"], &[""]])), "a\n\n");
+    }
+
+    /// 前後の同じ部分を削るとき、文字の途中では切らない（先頭のバイトだけ違う文字: é と ũ）
+    #[test]
+    fn minimal_replacement_keeps_whole_characters() {
+        let text = "xé";
+        let replacement = minimal(text, 0..text.len(), "xũ").unwrap();
+        assert_eq!(replacement.range, 1..text.len());
+        assert_eq!(replacement.text, "ũ");
+    }
+
     /// 末尾の空のセルは、表にある行では書き足した分を落とすが、新しく足す行では貼った形のまま残す
     #[test]
     fn trailing_empty_cells_are_kept_only_on_added_rows() {
