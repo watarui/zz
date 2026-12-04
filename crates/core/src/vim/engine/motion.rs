@@ -333,10 +333,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 repeat(from, &|at| text.word_end(at, big)),
                 MotionKind::Inclusive,
             ),
-            Motion::WordEndBackward { big } => (
-                repeat(from, &|at| text.word_end_backward(at, big)),
-                MotionKind::Inclusive,
-            ),
+            // 回数の途中でテキストの先頭に着いたら失敗する。オペレータは何もしない（`d3ge`）が、
+            // カーソルは先頭まで動く（Vim と同じ。`b` は先頭で止まるだけで失敗しない）
+            Motion::WordEndBackward { big } => {
+                let mut at = from;
+                for _ in 0..count {
+                    if at == 0 {
+                        if operator.is_some() {
+                            return None;
+                        }
+                        break;
+                    }
+                    at = text.word_end_backward(at, big);
+                }
+                (at, MotionKind::Inclusive)
+            }
             Motion::LineStart => (line_range.start, MotionKind::Exclusive),
             Motion::FirstNonBlank => (text.first_non_blank(line), MotionKind::Exclusive),
             // 端の行からは失敗する（`j` `k` と同じ）

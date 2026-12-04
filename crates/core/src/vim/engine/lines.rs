@@ -15,6 +15,7 @@ use crate::vim::ex::{Matching, SortOptions};
 use crate::vim::state::Mode;
 
 use super::Step;
+use super::register::Taken;
 use super::search::vim_query;
 
 /// `:sort n`: 行の中の最初の数
@@ -186,18 +187,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let mut kept: Vec<String> = Vec::new();
         // カーソルは最後に消した行の位置（そこへ詰まった次の行。Vim と同じ）
         let mut cursor_line = lines.start;
-        for line in contents {
-            let matched = query.regex().is_some_and(|regex| regex.is_match(&line));
+        // 行ごとの `:d` と同じく、レジスタには最後に消した行が残る（Vim と同じ）
+        let mut last_deleted = None;
+        for (line, content) in lines.clone().zip(contents) {
+            let matched = query.regex().is_some_and(|regex| regex.is_match(&content));
             if matched == (delete == Matching::Matching) {
                 cursor_line = lines.start + kept.len();
+                last_deleted = Some(line);
             } else {
-                kept.push(line);
+                kept.push(content);
             }
         }
-        if kept.len() == total {
+        let Some(last_deleted) = last_deleted else {
             self.notify(Notice::PatternNotFound(pattern.to_string()));
             return;
-        }
+        };
+        let register = self.linewise_register(last_deleted, last_deleted);
+        self.store_register(register, Taken::Delete);
         self.replace_lines(lines, &kept, cursor_line);
         self.notify(Notice::FewerLines(total - kept.len()));
     }

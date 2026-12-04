@@ -77,6 +77,20 @@ mod motion {
         assert_eq!(vim.marked(), "|  a");
     }
 
+    /// 回数の途中で先頭に着いた `ge` は失敗し、オペレータは何もしない（Vim と同じ。`d3ge` で行を消さない）。
+    /// カーソルだけなら先頭まで動く
+    #[test]
+    fn counted_ge_past_the_start_fails_for_operators() {
+        let mut vim = Harness::new("a b c|d");
+        vim.keys("d3ge");
+        assert_eq!(vim.text.as_str(), "a b cd");
+        vim.keys("d2gE");
+        assert_eq!(vim.marked(), "|", "先頭に着いた所で回数が尽きればよい");
+        let mut vim = Harness::new("a b c|d");
+        vim.keys("3ge");
+        assert_eq!(vim.marked(), "|a b cd");
+    }
+
     /// `cw` は、カーソルが単語の最後の文字なら、その 1 文字だけを変える（次の単語まで広げない）
     #[test]
     fn cw_on_the_last_character_of_a_word_changes_only_that_character() {

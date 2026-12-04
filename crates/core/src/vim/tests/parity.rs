@@ -134,6 +134,8 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|-0x1f", "<C-a>", "-0x2|0"),
     ("    |x1", "A<Esc>:m+1<CR>", "    x|1"),
     ("|a\nb", ":t+2<CR>", "|a\nb"),
+    ("|xa\nb\nxc", ":g/x/d<CR>p", "b\n|xc"),
+    ("|a\nxb\nc", ":v/x/d<CR>P", "|c\nxb"),
     ("a 1|2 b 3", "<C-a>", "a 1|3 b 3"),
     ("|a 12 b", "5<C-a>", "a 1|7 b"),
     ("|a 12 b", "20<C-x>", "a -|8 b"),
