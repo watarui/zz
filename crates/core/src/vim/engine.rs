@@ -107,6 +107,16 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     out: Vec<Command>,
 }
 
+/// Normal / Visual モードで Vim が使う Ctrl のキー（`Ctrl-R` やり直す・`Ctrl-V` 矩形選択・
+/// `Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` スクロール）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
+/// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
+fn uses_control(key: Key) -> bool {
+    match key {
+        Key::Char(ch) => matches!(ch, 'r' | 'v' | 'd' | 'u' | 'f' | 'b'),
+        _ => true,
+    }
+}
+
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     // MARK: キーの入口
 
@@ -122,6 +132,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match self.vim.mode {
             Mode::Insert(_) => self.insert_key(key, control, input),
             Mode::CommandLine(_) => false,
+            // Vim が使わない Ctrl のキーは受け取らず、打ちかけのキーも残す。アプリのショートカット
+            // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる
+            Mode::Normal | Mode::Visual(_) if control && !uses_control(key) => false,
             Mode::Normal | Mode::Visual(_) => {
                 if self.repeat_key(key, control, input) {
                     return true;

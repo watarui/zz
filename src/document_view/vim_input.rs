@@ -86,6 +86,15 @@ enum KeyRoute {
     Vim(KeyInput),
 }
 
+/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl。Linux では Super でも受ける。`keymap` と同じ）
+fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.platform
+    } else {
+        modifiers.control || modifiers.platform
+    }
+}
+
 /// キーをどこへ回すかを決める。
 ///
 /// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）
@@ -107,7 +116,7 @@ fn route(
             KeyRoute::Pass
         };
     };
-    if modifiers.platform && mode != ModeKind::Insert && keystroke.key == "z" {
+    if is_primary(modifiers) && mode != ModeKind::Insert && keystroke.key == "z" {
         return match access {
             Access::ReadOnly => KeyRoute::EditBlocked,
             Access::Editable if modifiers.shift => KeyRoute::Redo,
@@ -249,6 +258,19 @@ mod tests {
     fn undo_and_redo_are_sent_to_editor_outside_insert_mode() {
         let normal = Some(ModeKind::Normal);
         assert_eq!(routed("cmd-z", normal, false), KeyRoute::Undo);
+        // アプリのショートカットの修飾キー（Linux は Ctrl）でも同じ
+        let undo = if cfg!(target_os = "macos") {
+            "cmd-z"
+        } else {
+            "ctrl-z"
+        };
+        let redo = if cfg!(target_os = "macos") {
+            "cmd-shift-z"
+        } else {
+            "ctrl-shift-z"
+        };
+        assert_eq!(routed(undo, normal, false), KeyRoute::Undo);
+        assert_eq!(routed(redo, normal, false), KeyRoute::Redo);
         assert_eq!(routed("cmd-shift-z", normal, false), KeyRoute::Redo);
         assert_eq!(
             routed("cmd-z", Some(ModeKind::Visual), true),
