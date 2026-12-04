@@ -1,86 +1,164 @@
-//! CSV / TSV を列ごとに色分けするためのトークナイザ（RFC 4180 準拠）。
+//! CSV / TSV を列ごとに色分けするための列分け（RFC 4180 準拠）。
 //!
 //! - ダブルクォートで囲まれたセルの中の区切り文字・改行は同じセルとして扱う。
 //! - クォート内の `""` はエスケープされた `"` として扱う。
 //! - クォートはセルの先頭にあるときだけ特別な意味を持つ（途中の `"` は普通の文字）。
-//! - 区切り文字そのものには色を付けない。空のセルはトークンを出さない。
+//! - 区切り文字そのものには色を付けない。空のセルは色を付けない。
+//!
+//! 色分けは 1 行ずつ（[`Delimited`]。[`LineScanner`]）。行をまたぐのは「クォートの中の改行」だけなので、
+//! 行頭の状態（[`RecordState`]）は「新しい行の始まり」か「何列目のクォートの中の続きか」で足りる。
+//! 見えている行だけ・編集した行から後ろだけを読めばよく、テキスト全体を読み直さない。
+//!
+//! 区切り・クォート・改行はどれも ASCII なので、バイト単位で見ても UTF-8 の文字の途中で切ることはない。
 
-use std::ops::Range;
+use super::lines::{LineScanner, Scanned};
+use crate::sheet::Delimiter;
 
-pub const COMMA: u8 = b',';
-pub const TAB: u8 = b'\t';
+const QUOTE: u8 = b'"';
 
-/// 1 つのセル。`range` は UTF-8 のバイトオフセット、`column` は 0 始まりの列番号。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cell {
-    pub range: Range<usize>,
-    pub column: usize,
+/// CSV / TSV を 1 行ずつ列に分ける。色の種類は列の番号（0 始まり）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Delimited {
+    delimiter: u8,
 }
 
-/// テキスト全体をセルに分ける。`delimiter` は ASCII の 1 文字（`,` か `\t`）。
-///
-/// 区切り・クォート・改行はどれも ASCII なので、バイト単位で見ても
-/// UTF-8 の文字の途中で切ることはない。
-#[must_use]
-pub fn tokenize(text: &str, delimiter: u8) -> Vec<Cell> {
-    const QUOTE: u8 = b'"';
-    const NEWLINE: u8 = b'\n';
-
-    let bytes = text.as_bytes();
-    let mut cells = Vec::new();
-    let mut cell_start = 0;
-    let mut column = 0;
-    let mut in_quotes = false;
-    let mut offset = 0;
-
-    let mut emit = |start: usize, end: usize, column: usize| {
-        if start < end {
-            cells.push(Cell {
-                range: start..end,
-                column,
-            });
+impl Delimited {
+    #[must_use]
+    pub const fn new(delimiter: Delimiter) -> Self {
+        Self {
+            delimiter: delimiter.byte(),
         }
-    };
-
-    while offset < bytes.len() {
-        let byte = bytes[offset];
-        if in_quotes {
-            if byte == QUOTE {
-                if bytes.get(offset + 1) == Some(&QUOTE) {
-                    // `""` はエスケープ。2 文字目を読み飛ばす。
-                    offset += 1;
-                } else {
-                    in_quotes = false;
-                }
-            }
-        } else if byte == QUOTE && offset == cell_start {
-            in_quotes = true;
-        } else if byte == delimiter {
-            emit(cell_start, offset, column);
-            column += 1;
-            cell_start = offset + 1;
-        } else if byte == NEWLINE {
-            emit(cell_start, offset, column);
-            column = 0;
-            cell_start = offset + 1;
-        }
-        offset += 1;
     }
-    emit(cell_start, bytes.len(), column);
-    cells
 }
 
-/// `cells`（[`tokenize`] の結果）のうち、`range` と重なるものを返す。
-#[must_use]
-pub fn overlapping<'a>(cells: &'a [Cell], range: &Range<usize>) -> &'a [Cell] {
-    let first = cells.partition_point(|cell| cell.range.end <= range.start);
-    let last = first + cells[first..].partition_point(|cell| cell.range.start < range.end);
-    &cells[first..last]
+/// 行頭の状態
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RecordState {
+    /// 新しい行（レコード）の始まり
+    #[default]
+    Start,
+    /// 前の行から、`column` 列目のクォートの中が続いている
+    Quoted { column: usize },
+}
+
+impl LineScanner for Delimited {
+    type State = RecordState;
+    type Mark = usize;
+
+    fn scan(&self, line: &str, state: RecordState) -> Scanned<usize, RecordState> {
+        let bytes = line.as_bytes();
+        let mut marks = Vec::new();
+        let (mut column, mut in_quotes) = match state {
+            RecordState::Start => (0, false),
+            RecordState::Quoted { column } => (column, true),
+        };
+        let mut cell_start = 0;
+        let mut emit = |start: usize, end: usize, column: usize| {
+            if start < end {
+                marks.push((start..end, column));
+            }
+        };
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let byte = bytes[offset];
+            if in_quotes {
+                if byte == QUOTE {
+                    if bytes.get(offset + 1) == Some(&QUOTE) {
+                        // `""` はエスケープ。2 文字目を読み飛ばす
+                        offset += 1;
+                    } else {
+                        in_quotes = false;
+                    }
+                }
+            } else if byte == QUOTE && offset == cell_start {
+                in_quotes = true;
+            } else if byte == self.delimiter {
+                emit(cell_start, offset, column);
+                column += 1;
+                cell_start = offset + 1;
+            }
+            offset += 1;
+        }
+        emit(cell_start, bytes.len(), column);
+        let next = if in_quotes {
+            RecordState::Quoted { column }
+        } else {
+            RecordState::Start
+        };
+        Scanned { marks, next }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use super::*;
+    use crate::syntax::lines::{LineStates, runs};
+    use crate::text::Buffer;
+
+    const COMMA: u8 = b',';
+    const TAB: u8 = b'\t';
+
+    /// 1 つのセル。`range` は UTF-8 のバイトオフセット、`column` は 0 始まりの列番号。
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Cell {
+        range: Range<usize>,
+        column: usize,
+    }
+
+    /// テキスト全体を一度にセルに分ける（正解の基準。1 行ずつの [`Delimited`] と比べる）。
+    /// `delimiter` は ASCII の 1 文字（`,` か `\t`）。
+    ///
+    /// 区切り・クォート・改行はどれも ASCII なので、バイト単位で見ても
+    /// UTF-8 の文字の途中で切ることはない。
+    fn tokenize(text: &str, delimiter: u8) -> Vec<Cell> {
+        const QUOTE: u8 = b'"';
+        const NEWLINE: u8 = b'\n';
+
+        let bytes = text.as_bytes();
+        let mut cells = Vec::new();
+        let mut cell_start = 0;
+        let mut column = 0;
+        let mut in_quotes = false;
+        let mut offset = 0;
+
+        let mut emit = |start: usize, end: usize, column: usize| {
+            if start < end {
+                cells.push(Cell {
+                    range: start..end,
+                    column,
+                });
+            }
+        };
+
+        while offset < bytes.len() {
+            let byte = bytes[offset];
+            if in_quotes {
+                if byte == QUOTE {
+                    if bytes.get(offset + 1) == Some(&QUOTE) {
+                        // `""` はエスケープ。2 文字目を読み飛ばす。
+                        offset += 1;
+                    } else {
+                        in_quotes = false;
+                    }
+                }
+            } else if byte == QUOTE && offset == cell_start {
+                in_quotes = true;
+            } else if byte == delimiter {
+                emit(cell_start, offset, column);
+                column += 1;
+                cell_start = offset + 1;
+            } else if byte == NEWLINE {
+                emit(cell_start, offset, column);
+                column = 0;
+                cell_start = offset + 1;
+            }
+            offset += 1;
+        }
+        emit(cell_start, bytes.len(), column);
+        cells
+    }
 
     /// セルを (セルの文字列, 列番号) にして比べやすくする。
     fn cells(text: &str, delimiter: u8) -> Vec<(&str, usize)> {
@@ -169,7 +247,7 @@ mod tests {
     }
 
     mod properties {
-        use super::super::*;
+        use super::*;
         use proptest::prelude::*;
 
         proptest! {
@@ -198,22 +276,58 @@ mod tests {
         }
     }
 
+    /// 1 行ずつ分けた列の番号（改行以外の各バイトの列。色のない所は `None`）
+    fn columns_by_line(text: &str, delimiter: Delimiter) -> Vec<Option<usize>> {
+        let scanner = Delimited::new(delimiter);
+        let mut columns = vec![None; text.len()];
+        let all = runs(
+            &scanner,
+            &mut LineStates::new(),
+            &Buffer::new(text),
+            &(0..text.len()),
+        );
+        for (range, column) in all {
+            for at in range {
+                columns[at] = column;
+            }
+        }
+        columns
+    }
+
+    /// 全体を一度に分けた列の番号（改行以外の各バイト）
+    fn columns_at_once(text: &str, delimiter: u8) -> Vec<Option<usize>> {
+        let mut columns = vec![None; text.len()];
+        for cell in tokenize(text, delimiter) {
+            for at in cell.range {
+                columns[at] = Some(cell.column);
+            }
+        }
+        // 1 行ずつでは改行に色を付けない（クォートの中の改行も）。比べるときは改行を除く
+        for (at, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                columns[at] = None;
+            }
+        }
+        columns
+    }
+
     #[test]
-    fn cells_overlapping_range() {
-        let text = "aa,bb\ncc,dd";
-        let all = tokenize(text, COMMA);
-        let pick = |range: Range<usize>| -> Vec<&str> {
-            overlapping(&all, &range)
-                .iter()
-                .map(|cell| &text[cell.range.clone()])
-                .collect()
-        };
-        assert_eq!(pick(0..text.len()), ["aa", "bb", "cc", "dd"]);
-        assert_eq!(pick(1..4), ["aa", "bb"]);
-        // 区切りや改行だけの範囲は、どのセルとも重ならない
-        assert_eq!(pick(2..3), [] as [&str; 0]);
-        assert_eq!(pick(5..6), [] as [&str; 0]);
-        assert_eq!(pick(6..7), ["cc"]);
-        assert_eq!(pick(100..200), [] as [&str; 0]);
+    fn line_by_line_continues_quoted_cells_across_lines() {
+        let scanner = Delimited::new(Delimiter::Comma);
+        let first = scanner.scan("a,\"line1", RecordState::Start);
+        assert_eq!(first.marks, [(0..1, 0), (2..8, 1)]);
+        assert_eq!(first.next, RecordState::Quoted { column: 1 });
+        let second = scanner.scan("line2\",c", first.next);
+        assert_eq!(second.marks, [(0..6, 1), (7..8, 2)]);
+        assert_eq!(second.next, RecordState::Start);
+    }
+
+    proptest::proptest! {
+        /// 1 行ずつ分けても、全体を一度に分けたときと、改行以外のどの文字にも同じ列の番号が付く
+        #[test]
+        fn line_by_line_matches_whole_text(text in "[a,\t\"\nあ😀]*", tab: bool) {
+            let (delimiter, byte) = if tab { (Delimiter::Tab, TAB) } else { (Delimiter::Comma, COMMA) };
+            proptest::prop_assert_eq!(columns_by_line(&text, delimiter), columns_at_once(&text, byte));
+        }
     }
 }

@@ -3,12 +3,13 @@
 //! 色の付け方は言語の定義（`zz_core::syntax::Engine`）で決まる:
 //!
 //! - `Grammar` / `Plain`: エディタコンポーネントの Tree-sitter に任せる（ここでは言語名を渡すだけ）
-//! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core` の `syntax::delimited`
-//! - `Rules`: 定義ファイルの正規表現のルール（`syntax::rules`）。色はテーマの `syntax` から名前で引く
+//! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`
+//! - `Rules`: 定義ファイルの正規表現のルール（`zz_core::syntax::rules`）。色はテーマの `syntax` から名前で引く
 //!
-//! `Table` と `Rules` は、エディタコンポーネントのハイライトの差し込み口（`InputHighlighter`）を使う。
-//! エディタコンポーネントは描く範囲の色だけを `styles` で聞いてくるので、大きなファイルでも色を付けるのは
-//! 見えている行だけで済む。
+//! `Table` と `Rules` は、どちらも 1 行ずつ色を付ける（`zz_core::syntax::lines::LineScanner`）ので、
+//! エディタコンポーネントのハイライトの差し込み口（`InputHighlighter`）には同じ [`LineHighlighter`] で載せる。
+//! エディタコンポーネントは描く範囲の色だけを `styles` で聞いてくるので、色を付けるのは見えている行だけ、
+//! 編集されたら覚え書きを編集した行から後ろだけ捨てる。テキスト全体の写しは作らない。
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -21,8 +22,8 @@ use gpui_kit::base::input::{
 use gpui_kit::{Context, HighlightStyle, Hsla, SharedString, Window, rgb};
 use zz_core::config::Palette;
 use zz_core::sheet::Delimiter;
-use zz_core::syntax::delimited::{self, Cell};
-use zz_core::syntax::rules::{LineStates, RuleSet, ScopeId};
+use zz_core::syntax::delimited::Delimited;
+use zz_core::syntax::lines::{LineScanner, LineStates, runs};
 use zz_core::syntax::{Engine, Language};
 use zz_core::text::TextSource;
 
@@ -58,10 +59,10 @@ pub fn plugs_in(language: &Language) -> bool {
 }
 
 /// 言語名が CSV / TSV なら区切り文字を返す
-fn delimiter_for(language: &str) -> Option<u8> {
+fn delimiter_for(language: &str) -> Option<Delimiter> {
     match language {
-        "csv" => Some(delimited::COMMA),
-        "tsv" => Some(delimited::TAB),
+        "csv" => Some(Delimiter::Comma),
+        "tsv" => Some(Delimiter::Tab),
         _ => None,
     }
 }
@@ -107,120 +108,72 @@ pub fn factory(dark: bool, custom: Option<&Palette>) -> InputHighlighterFactory 
             .collect(),
     };
     Rc::new(move |language: &str| {
+        let name = SharedString::from(language.to_string());
         if let Some(delimiter) = delimiter_for(language) {
-            return Some(Box::new(DelimitedHighlighter {
-                language: SharedString::from(language.to_string()),
-                delimiter,
-                colors: colors.clone(),
-                cells: Vec::new(),
-            }) as Box<dyn InputHighlighter>);
+            let colors = colors.clone();
+            let paint =
+                move |column: usize, _: &dyn HighlightStyleResolver| column_style(&colors, column);
+            return Some(Box::new(LineHighlighter::new(
+                name,
+                Delimited::new(delimiter),
+                "highlight.table",
+                paint,
+            )) as Box<dyn InputHighlighter>);
         }
-        let name = language.strip_prefix(RULES_PREFIX)?;
-        let rules = crate::languages::current().by_name(name)?.rules()?.clone();
-        Some(Box::new(RuleHighlighter {
-            language: SharedString::from(language.to_string()),
-            rules,
-            text: Rope::new(),
-            states: RefCell::new(LineStates::new()),
-        }) as Box<dyn InputHighlighter>)
+        let language = crate::languages::current().by_name(language.strip_prefix(RULES_PREFIX)?)?;
+        let rules = language.rules()?.clone();
+        let names = rules.clone();
+        let paint = move |scope, resolver: &dyn HighlightStyleResolver| {
+            resolve_style(resolver, names.scope_name(scope))
+        };
+        Some(
+            Box::new(LineHighlighter::new(name, rules, "highlight.rules", paint))
+                as Box<dyn InputHighlighter>,
+        )
     })
 }
 
-struct DelimitedHighlighter {
+/// 列の色（色は 1 色以上ある。既定は 12 色、設定の `Palette` は空にできない。列の番号で繰り返す）
+fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
+    HighlightStyle {
+        color: colors.get(column % colors.len().max(1)).copied(),
+        ..HighlightStyle::default()
+    }
+}
+
+/// 色の種類を、エディタコンポーネントのスタイルにする関数
+type Paint<M> = Box<dyn Fn(M, &dyn HighlightStyleResolver) -> HighlightStyle>;
+
+/// 1 行ずつ色を付けるもの（[`LineScanner`]）を、エディタコンポーネントの差し込み口に載せる
+struct LineHighlighter<L: LineScanner> {
     language: SharedString,
-    delimiter: u8,
-    /// 列の色（1 色以上。列番号で繰り返す）
-    colors: Rc<[Hsla]>,
-    cells: Vec<Cell>,
-}
-
-impl DelimitedHighlighter {
-    /// テキスト全体を列に分け直す。
-    ///
-    /// クォートの中の改行で列がずれるので、編集した行だけでは決まらない。
-    /// 毎回全体を見直す（かかった時間は `csv.tokenize` として記録される。重ければ、編集した場所から後ろだけ見直す）。
-    fn retokenize(&mut self, text: &Rope) {
-        let _span = crate::telemetry::span("csv.tokenize");
-        self.cells = delimited::tokenize(&text.to_string(), self.delimiter);
-    }
-}
-
-impl InputHighlighter for DelimitedHighlighter {
-    fn language(&self) -> SharedString {
-        self.language.clone()
-    }
-
-    fn update(
-        &mut self,
-        _edit: Option<InputEdit>,
-        text: &Rope,
-        _folding: bool,
-        _window: &mut Window,
-        _cx: &mut Context<EditorState>,
-    ) {
-        self.retokenize(text);
-    }
-
-    fn update_batch(
-        &mut self,
-        edits: &[(InputEdit, Rope)],
-        _folding: bool,
-        _window: &mut Window,
-        _cx: &mut Context<EditorState>,
-    ) {
-        // 最後の編集のあとのテキストだけ見れば足りる
-        if let Some((_, text)) = edits.last() {
-            self.retokenize(text);
-        }
-    }
-
-    fn styles(
-        &self,
-        range: &Range<usize>,
-        _resolver: &dyn HighlightStyleResolver,
-    ) -> Vec<(Range<usize>, HighlightStyle)> {
-        // エディタコンポーネントの約束: `range` を隙間なく覆う、重ならない範囲の並びを返す
-        let mut styles = Vec::new();
-        let mut cursor = range.start;
-        for cell in delimited::overlapping(&self.cells, range) {
-            let start = cell.range.start.max(range.start);
-            let end = cell.range.end.min(range.end);
-            if cursor < start {
-                styles.push((cursor..start, HighlightStyle::default()));
-            }
-            // 色は 1 色以上ある（既定は 12 色、設定の `Palette` は空にできない）
-            let color = self.colors.get(cell.column % self.colors.len().max(1));
-            styles.push((
-                start..end,
-                HighlightStyle {
-                    color: color.copied(),
-                    ..HighlightStyle::default()
-                },
-            ));
-            cursor = end;
-        }
-        if cursor < range.end {
-            styles.push((cursor..range.end, HighlightStyle::default()));
-        }
-        styles
-    }
-
-    fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
-        Vec::new()
-    }
-}
-
-/// 定義ファイルのルールで色を付ける
-struct RuleHighlighter {
-    language: SharedString,
-    rules: RuleSet,
+    scanner: L,
+    paint: Paint<L::Mark>,
+    /// 処理時間を記録する名前（`crate::telemetry`）
+    span: &'static str,
     /// 最後に知らされたテキスト（Rope の写しは安い）
     text: Rope,
     /// 行頭の状態の覚え書き。`styles` は `&self` なので `RefCell` に入れる
-    states: RefCell<LineStates>,
+    states: RefCell<LineStates<L::State>>,
 }
 
-impl RuleHighlighter {
+impl<L: LineScanner> LineHighlighter<L> {
+    fn new(
+        language: SharedString,
+        scanner: L,
+        span: &'static str,
+        paint: impl Fn(L::Mark, &dyn HighlightStyleResolver) -> HighlightStyle + 'static,
+    ) -> Self {
+        Self {
+            language,
+            scanner,
+            paint: Box::new(paint),
+            span,
+            text: Rope::new(),
+            states: RefCell::new(LineStates::new()),
+        }
+    }
+
     /// テキストが変わった。`line` 行目より後ろの、行頭の状態の覚え書きを捨てる
     fn changed(&mut self, text: &Rope, line: usize) {
         self.text = text.clone();
@@ -233,7 +186,7 @@ fn edited_line(edit: &InputEdit, text: &Rope) -> usize {
     RopeText(text).line_of(edit.start_byte)
 }
 
-impl InputHighlighter for RuleHighlighter {
+impl<L: LineScanner + 'static> InputHighlighter for LineHighlighter<L> {
     fn language(&self) -> SharedString {
         self.language.clone()
     }
@@ -273,18 +226,17 @@ impl InputHighlighter for RuleHighlighter {
         range: &Range<usize>,
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        let _span = crate::telemetry::span("highlight.rules");
-        let runs = scope_runs(
-            &self.rules,
+        let _span = crate::telemetry::span(self.span);
+        let runs = runs(
+            &self.scanner,
             &mut self.states.borrow_mut(),
             &RopeText(&self.text),
             range,
         );
         runs.into_iter()
-            .map(|(range, scope)| {
-                let style = scope.map_or_else(HighlightStyle::default, |scope| {
-                    resolve_style(resolver, self.rules.scope_name(scope))
-                });
+            .map(|(range, mark)| {
+                let style =
+                    mark.map_or_else(HighlightStyle::default, |mark| (self.paint)(mark, resolver));
                 (range, style)
             })
             .collect()
@@ -293,49 +245,6 @@ impl InputHighlighter for RuleHighlighter {
     fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
         Vec::new()
     }
-}
-
-/// `range` を隙間なく覆う、重ならない範囲の並び（エディタコンポーネントの約束）。色のない所は `None`。
-///
-/// 色を付けるのは `range` に重なる行だけ。最初の行の行頭の状態は `states` から引き（分かっていなければ、
-/// 分かっている行から順に読んで求める）、あとは行ごとに次の行の状態を受け渡す
-fn scope_runs<T: TextSource + ?Sized>(
-    rules: &RuleSet,
-    states: &mut LineStates,
-    text: &T,
-    range: &Range<usize>,
-) -> Vec<(Range<usize>, Option<ScopeId>)> {
-    let mut runs = Vec::new();
-    if range.is_empty() {
-        return runs;
-    }
-    let mut cursor = range.start;
-    let first = text.line_of(range.start.min(text.len()));
-    let mut state = states.state_at(first, rules, text);
-    for line in first..text.line_count() {
-        let line_start = text.line_start(line);
-        if line_start >= range.end {
-            break;
-        }
-        let (spans, next) = rules.highlight_line(&text.line(line), state);
-        state = next;
-        for span in spans {
-            let start = (line_start + span.range.start).max(cursor);
-            let end = (line_start + span.range.end).min(range.end);
-            if start >= end {
-                continue;
-            }
-            if cursor < start {
-                runs.push((cursor..start, None));
-            }
-            runs.push((start..end, Some(span.scope)));
-            cursor = end;
-        }
-    }
-    if cursor < range.end {
-        runs.push((cursor..range.end, None));
-    }
-    runs
 }
 
 /// 色の名前からスタイルを引く。テーマになければ、名前の末尾の `.xxx` を落として引き直す
@@ -356,6 +265,7 @@ fn resolve_style(resolver: &dyn HighlightStyleResolver, name: &str) -> Highlight
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zz_core::syntax::rules::RuleSet;
     use zz_core::syntax::{Languages, Syntax};
     use zz_core::text::Buffer;
 
@@ -384,7 +294,7 @@ scope = "number"
 
     /// 色の付いた所を (文字列, 色の名前) の並びにする
     fn painted(rules: &RuleSet, range: Range<usize>) -> Vec<(&'static str, String)> {
-        scope_runs(rules, &mut LineStates::new(), &Buffer::new(TEXT), &range)
+        runs(rules, &mut LineStates::new(), &Buffer::new(TEXT), &range)
             .into_iter()
             .filter_map(|(range, scope)| Some((&TEXT[range], rules.scope_name(scope?).to_string())))
             .collect()
@@ -421,7 +331,7 @@ scope = "number"
     fn runs_cover_any_range_without_gaps_or_overlaps() {
         let rules = rules();
         let text = Buffer::new(TEXT);
-        let whole = scope_runs(&rules, &mut LineStates::new(), &text, &(0..TEXT.len()));
+        let whole = runs(&rules, &mut LineStates::new(), &text, &(0..TEXT.len()));
         let scope_at = |offset: usize| {
             whole
                 .iter()
@@ -435,7 +345,7 @@ scope = "number"
         let mut states = LineStates::new();
         for &start in boundaries.iter().rev() {
             for &end in boundaries.iter().filter(|&&end| end >= start) {
-                let runs = scope_runs(&rules, &mut states, &text, &(start..end));
+                let runs = runs(&rules, &mut states, &text, &(start..end));
                 let mut cursor = start;
                 for (range, scope) in &runs {
                     assert_eq!(range.start, cursor, "{start}..{end}: {runs:?}");
@@ -453,7 +363,7 @@ scope = "number"
     fn range_past_the_end_is_still_covered() {
         let rules = rules();
         let text = Buffer::new("12");
-        let runs = scope_runs(&rules, &mut LineStates::new(), &text, &(1..5));
+        let runs = runs(&rules, &mut LineStates::new(), &text, &(1..5));
         assert_eq!(runs.len(), 2, "{runs:?}");
         assert_eq!(runs[0].0, 1..2);
         assert!(runs[0].1.is_some());
@@ -466,13 +376,13 @@ scope = "number"
         let mut states = LineStates::new();
         let before = Buffer::new("/* a\nb\nc 1");
         let last = before.line_start(2)..before.len();
-        let runs = scope_runs(&rules, &mut states, &before, &last);
-        assert_eq!(runs.len(), 1, "コメントの中: {runs:?}");
+        let painted = runs(&rules, &mut states, &before, &last);
+        assert_eq!(painted.len(), 1, "コメントの中: {painted:?}");
         // 1 行目でコメントを閉じる
         let after = Buffer::new("/* a */\nb\nc 1");
         states.invalidate_from(0);
         let last = after.line_start(2)..after.len();
-        let runs = scope_runs(&rules, &mut states, &after, &last);
+        let runs = runs(&rules, &mut states, &after, &last);
         let number = runs.last().and_then(|(_, scope)| *scope).unwrap();
         assert_eq!(rules.scope_name(number), "number");
     }
@@ -513,5 +423,35 @@ scope = "number"
                 || editor_language(language).starts_with(RULES_PREFIX);
             assert_eq!(plugs_in(language), plugged, "{}", language.name());
         }
+    }
+
+    /// 表の色: クォートの中の改行をまたいでも同じ列の色で、列の番号は色の数で繰り返す
+    #[test]
+    fn table_columns_continue_across_quoted_newlines_and_cycle_colors() {
+        let text = Buffer::new("a,\"b\nc\",d");
+        let columns: Vec<_> = runs(
+            &Delimited::new(Delimiter::Comma),
+            &mut LineStates::new(),
+            &text,
+            &(0..text.len()),
+        )
+        .into_iter()
+        .map(|(range, column)| (text.slice(range), column))
+        .collect();
+        assert_eq!(
+            columns,
+            [
+                ("a".to_string(), Some(0)),
+                (",".to_string(), None),
+                ("\"b".to_string(), Some(1)),
+                ("\n".to_string(), None),
+                ("c\"".to_string(), Some(1)),
+                (",".to_string(), None),
+                ("d".to_string(), Some(2)),
+            ]
+        );
+        let colors = [Hsla::red(), Hsla::blue()];
+        assert_eq!(column_style(&colors, 3).color, Some(Hsla::blue()));
+        assert_eq!(column_style(&colors, 4).color, Some(Hsla::red()));
     }
 }

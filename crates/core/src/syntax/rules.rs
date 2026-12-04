@@ -9,7 +9,8 @@
 //! 行の中では、今の位置から先でいちばん手前に合うルールを選ぶ（同じ位置なら先に書いたルール）。
 //!
 //! 行をまたぐのは「開いたままの begin / end」だけなので、行頭の状態（[`LineState`]）が同じなら、
-//! その行の色は行の中身だけで決まる。編集のあとは、状態が前と同じになる行まで読み直せば足りる（[`LineStates`]）。
+//! その行の色は行の中身だけで決まる。そこで [`LineScanner`] を実装し、見えている行だけ・編集した行から後ろだけ
+//! 色を付ける仕組み（[`super::lines`]）に載せる。
 //!
 //! `regex` crate の正規表現（先読み・後読み・後方参照はない。かわりに、入力の長さに比例する時間で必ず終わる）。
 
@@ -17,7 +18,7 @@ use std::ops::Range;
 
 use regex::Regex;
 
-use crate::text::TextSource;
+use super::lines::{LineScanner, Scanned};
 
 /// 色の名前（テーマの `syntax` のキー。`comment` `string` `keyword` など）の番号。
 /// 名前は [`RuleSet::scope_name`] で引く
@@ -297,54 +298,24 @@ fn layer(
     }
 }
 
-/// 各行の行頭の状態の覚え書き。
-///
-/// 見えている行の色を付けるには、その行の行頭の状態が要る。先頭から順に求めて覚えておき、
-/// 編集されたら、その行より後ろを捨てる（[`LineStates::invalidate_from`]）。
-/// 求めるのは頼まれた行までなので、大きなファイルでも、見ていない後ろの行は読まない
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineStates {
-    /// `starts[i]` は `i` 行目の行頭の状態。分かっている行まで（1 つ以上）
-    starts: Vec<LineState>,
-}
+/// 行頭の状態は、前の行から開いたままの begin / end
+impl LineScanner for RuleSet {
+    type State = LineState;
+    type Mark = ScopeId;
 
-impl Default for LineStates {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LineStates {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            starts: vec![LineState::START],
+    fn scan(&self, line: &str, state: LineState) -> Scanned<ScopeId, LineState> {
+        let (spans, next) = self.highlight_line(line, state);
+        Scanned {
+            marks: spans
+                .into_iter()
+                .map(|span| (span.range, span.scope))
+                .collect(),
+            next,
         }
     }
 
-    /// `line` 行目が変わった: その行より後ろの状態を捨てる（その行の行頭の状態は、前の行で決まるので残す）
-    pub fn invalidate_from(&mut self, line: usize) {
-        self.starts.truncate(line + 1);
-    }
-
-    /// `line` 行目の行頭の状態。まだ分かっていなければ、分かっている行から順に読んで求める
-    pub fn state_at<T: TextSource + ?Sized>(
-        &mut self,
-        line: usize,
-        rules: &RuleSet,
-        text: &T,
-    ) -> LineState {
-        if rules.is_stateless() {
-            return LineState::START;
-        }
-        let line = line.min(text.line_count().saturating_sub(1));
-        while self.starts.len() <= line {
-            let known = self.starts.len() - 1;
-            let state = self.starts.last().copied().unwrap_or_default();
-            let (_, next) = rules.highlight_line(&text.line(known), state);
-            self.starts.push(next);
-        }
-        self.starts.get(line).copied().unwrap_or_default()
+    fn is_stateless(&self) -> bool {
+        RuleSet::is_stateless(self)
     }
 }
 
@@ -352,6 +323,7 @@ impl LineStates {
 mod tests {
     use super::*;
     use crate::syntax::definition::Syntax;
+    use crate::syntax::lines::LineStates;
     use crate::text::Buffer;
     use proptest::prelude::*;
 

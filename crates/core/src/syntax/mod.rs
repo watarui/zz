@@ -2,6 +2,7 @@
 
 pub mod definition;
 pub mod delimited;
+pub mod lines;
 pub mod registry;
 pub mod rules;
 
