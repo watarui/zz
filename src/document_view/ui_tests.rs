@@ -46,7 +46,7 @@ fn open_in<'a>(
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::bind_keys(cx);
+        crate::keymap::bind(cx);
         crate::theme::load(cx);
     });
     let mut config = AppConfig::default();
@@ -768,7 +768,7 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::bind_keys(cx);
+        crate::keymap::bind(cx);
         crate::theme::load(cx);
     });
     let config = AppConfig::default();

@@ -41,7 +41,7 @@ fn open_with<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::bind_keys(cx);
+        crate::keymap::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
