@@ -6,7 +6,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
@@ -29,9 +29,6 @@ pub enum FileAction {
     /// 文字コードを指定して開き直す
     Reopen(TextEncoding),
 }
-
-/// オフの切り替えのアイコンの濃さ
-const OFF_OPACITY: f32 = 0.45;
 
 /// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
 const MENU_HEIGHT: f32 = 360.;
@@ -157,12 +154,12 @@ impl DocumentView {
                 )
             } else {
                 (
-                    IconName::TextAlignJustify,
+                    IconName::ArrowRightToLine,
                     "折り返さない（押すとウインドウの幅で折り返す）",
                 )
             };
             items.push(
-                // 折り返すときは折り返しの矢印、折り返さないときは同じ長さの横線 3 本（形でも見分ける）
+                // 折り返すときは折り返しの矢印、折り返さないときは右端の線まで伸びる矢印（形で見分ける）
                 status_icon("wrap", wrap_icon, tooltip, wraps, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_document(
@@ -191,7 +188,8 @@ fn status_button(id: &'static str, label: impl Into<gpui_kit::SharedString>) -> 
     Button::new(id).ghost().xsmall().label(label)
 }
 
-/// 切り替えのアイコン。オンなら地を付けてはっきり、オフなら薄く描いて、ひと目で分かるようにする
+/// 切り替えのアイコン。地の色は変えず（ステータスバーのほかの項目とそろえる）、オンは文字の色ではっきり、
+/// オフはほかの項目と同じ薄い色で描く
 fn status_icon(
     id: &'static str,
     icon: IconName,
@@ -203,13 +201,12 @@ fn status_icon(
     let color = if on {
         theme.foreground
     } else {
-        theme.muted_foreground.opacity(OFF_OPACITY)
+        theme.muted_foreground
     };
     Button::new(id)
         .ghost()
         .xsmall()
         .icon(Icon::new(icon).text_color(color))
-        .selected(on)
         .tooltip(tooltip)
 }
 

@@ -21,6 +21,7 @@ icon_assets!(
         Columns2,
         ListFilter,
         TextWrap,
+        ArrowRightToLine,
         WandSparkles
     ]
 );
@@ -62,6 +63,7 @@ mod tests {
             IconName::Columns2,
             IconName::ListFilter,
             IconName::TextWrap,
+            IconName::ArrowRightToLine,
             IconName::WandSparkles,
             IconName::ArrowRight,
             IconName::ArrowLeft,
