@@ -484,7 +484,45 @@ fn parse_range<'a>(input: &'a str, lines: &Lines) -> Option<(Option<Range<usize>
 }
 
 /// 1 つの行番号（0 始まり）。`'<` `'>` で Visual の選択がなければ値は `None`。
+/// 後ろに `+2` `-1` `+`（`+1` と同じ）を続けて、そこからずらせる。`+2` だけなら今の行から
+/// （`:.,+1d`）。先頭より前へずれたら値は `None`（読めない範囲にして、何もしない）
 fn address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)> {
+    let (base, mut rest) = match base_address(input, lines) {
+        Some(found) => found,
+        None if input.starts_with(['+', '-']) => (Some(lines.current), input),
+        None => return None,
+    };
+    let mut line = base;
+    while let Some(sign) = rest.chars().next().filter(|ch| matches!(ch, '+' | '-')) {
+        let after = &rest[1..];
+        let digits = leading_digits(after);
+        let amount = if digits == 0 {
+            1
+        } else {
+            after[..digits].parse().ok()?
+        };
+        rest = &after[digits..];
+        line = line.and_then(|line| {
+            if sign == '+' {
+                line.checked_add(amount)
+            } else {
+                line.checked_sub(amount)
+            }
+        });
+    }
+    Some((line, rest))
+}
+
+/// 先頭の数字の桁数（バイト数）
+fn leading_digits(input: &str) -> usize {
+    input.len()
+        - input
+            .trim_start_matches(|ch: char| ch.is_ascii_digit())
+            .len()
+}
+
+/// ずらす前の行番号（`.` `$` `'<` `'>` `'a` `10`）
+fn base_address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)> {
     if let Some(rest) = input.strip_prefix('.') {
         return Some((Some(lines.current), rest));
     }
@@ -506,10 +544,7 @@ fn address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)
             .map(|(_, line)| *line);
         return Some((line, &rest[mark.len_utf8()..]));
     }
-    let digits = input.len()
-        - input
-            .trim_start_matches(|ch: char| ch.is_ascii_digit())
-            .len();
+    let digits = leading_digits(input);
     let number: usize = input.get(..digits)?.parse().ok()?;
     Some((Some(number.saturating_sub(1)), &input[digits..]))
 }
@@ -643,6 +678,19 @@ mod tests {
         assert_eq!(parse("'<,'>d"), None, "Visual の選択がなければ不正");
         assert_eq!(parse(""), Some(ExCommand::NoHighlight));
         assert_eq!(parse("foo"), None);
+    }
+
+    /// `.` `$` `'a` や数のあとに `+2` `-1` `+` を続けてずらせる。`+2` だけなら今の行から。先頭より前へは読まない
+    #[test]
+    fn parses_relative_addresses() {
+        let parse = |input| ExCommand::parse(input, &lines(4, 9)).ok();
+        assert_eq!(parse(".,+2d"), Some(ExCommand::Delete(4..7)));
+        assert_eq!(parse("-,+d"), Some(ExCommand::Delete(3..6)));
+        assert_eq!(parse("$-1,$d"), Some(ExCommand::Delete(8..10)));
+        assert_eq!(parse("2+3d"), Some(ExCommand::Delete(4..5)));
+        assert_eq!(parse(".+1-2d"), Some(ExCommand::Delete(3..4)));
+        assert_eq!(parse("+"), Some(ExCommand::Goto(5)));
+        assert_eq!(parse("-9d"), None, "先頭より前");
     }
 
     /// 最後の行を越える範囲は E16。行番号だけなら最後の行へ動く。読めないものは別の誤り

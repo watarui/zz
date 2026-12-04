@@ -168,6 +168,43 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|foo bar\nfoo", "*:%s//X/g<CR>", "X bar\n|X"),
     ("|foo bar\nfoo", "/bar<CR>:%s//X<CR>", "|foo X\nfoo"),
     ("|a\nb\na", "/a<CR>:g//d<CR>", "|b"),
+    // 相対の行番号（`+1` `-` `$-1` `'a+1`）
+    (
+        "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
+        ":.,+1d<CR>",
+        "fn main() {\n    |let z = 3;\n}",
+    ),
+    (
+        "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
+        ":m+1<CR>",
+        "fn main() {\n    let y = 2;\n    |let x = 1;\n    let z = 3;\n}",
+    ),
+    (
+        "fn main() {\n    let x = 1;\n    let y = 2;\n    let |z = 3;\n}",
+        ":m-2<CR>",
+        "fn main() {\n    let x = 1;\n    |let z = 3;\n    let y = 2;\n}",
+    ),
+    (
+        "fn main() {\n    let x = 1;\n    let y = 2;\n    let |z = 3;\n}",
+        ":-<CR>",
+        "fn main() {\n    let x = 1;\n    |let y = 2;\n    let z = 3;\n}",
+    ),
+    (
+        "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
+        ":$-1d<CR>",
+        "fn main() {\n    let x = 1;\n    let y = 2;\n|}",
+    ),
+    (
+        "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
+        ":.,++s/\\d/N/<CR>",
+        "fn main() {\n    let x = N;\n    let y = N;\n    |let z = N;\n}",
+    ),
+    (
+        "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
+        "ma:'a+1d<CR>",
+        "fn main() {\n    let x = 1;\n    |let z = 3;\n}",
+    ),
+    ("a\n|b", ":-5,.d<CR>", "a\n|b"),
     // 最後の行を越える範囲は何もしない（行番号だけなら最後の行へ動く）
     ("a\n|b\nc", ":2,5d<CR>", "a\n|b\nc"),
     ("a\n|b\nc", ":4d<CR>", "a\n|b\nc"),
