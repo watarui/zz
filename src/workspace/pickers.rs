@@ -1,6 +1,6 @@
 //! パレットの部品を使う 2 つの選択: ファイルの検索（Cmd-P）とテーマの選択。
 //!
-//! - ファイルの検索: 開いているタブ・最近使ったファイル・同じフォルダのファイルから探し、右にプレビューを出す。
+//! - ファイルの検索: 開いているタブ・最近使ったファイル・同じフォルダのファイルから探し、一覧の下にプレビュー（色分けつき）を出す。
 //!   選んだファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く。
 //! - テーマの選択: 選んでいる行のテーマを試しに当て、決めたら設定ファイルの `theme.preset` に書く。
 //!   Esc などで閉じたら元のテーマに戻す。
@@ -12,15 +12,19 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, command::CommandItem, h_flex, v_flex,
+    ActiveTheme as _, Icon, Sizable as _,
+    command::CommandItem,
+    h_flex,
+    input::{Editor, EditorState},
 };
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Styled as _, Window, div, px, relative,
 };
 use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::tabs::TabsEvent;
 use zz_core::config::NonBlank;
+use zz_core::syntax::language::SyntaxLanguage as Language;
 
 use super::{CommandState, PaletteKind, Workspace};
 
@@ -28,14 +32,18 @@ use super::{CommandState, PaletteKind, Workspace};
 const PREVIEW_BYTES: u64 = 64 * 1024;
 /// 同じフォルダから拾うファイルの数の上限（大きなフォルダで固まらないように）
 const DIRECTORY_LIMIT: usize = 2000;
-/// 一覧とプレビューの高さ
-const LIST_HEIGHT: f32 = 460.;
+/// 一覧の高さ
+const LIST_HEIGHT: f32 = 300.;
+/// プレビューの高さ
+const PREVIEW_HEIGHT: f32 = 380.;
 
 /// 開いているファイルの検索
 pub(super) struct Files {
     candidates: Vec<Candidate>,
-    /// 選んでいる行のプレビュー
-    preview: Option<(usize, Preview)>,
+    /// プレビューしている行
+    shown: Option<usize>,
+    /// プレビュー（エディタ部品を読み取り専用で使い、言語の色分けをそのまま借りる）
+    editor: Entity<EditorState>,
 }
 
 /// 開いているテーマの選択
@@ -49,12 +57,20 @@ impl Workspace {
     pub(super) fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             |kind| matches!(kind, PaletteKind::Files(_)),
-            |this, cx| {
+            |this, window, cx| {
+                let editor = cx.new(|cx| {
+                    let mut editor = EditorState::new(window, cx)
+                        .language("text")
+                        .line_number(true);
+                    editor.set_readonly(true, cx);
+                    editor
+                });
                 let mut files = Files {
                     candidates: this.finder_candidates(cx),
-                    preview: None,
+                    shown: None,
+                    editor,
                 };
-                files.preview = this.preview_of(&files, 0, cx);
+                this.show_preview(&mut files, 0, window, cx);
                 PaletteKind::Files(files)
             },
             window,
@@ -65,7 +81,7 @@ impl Workspace {
     pub(super) fn toggle_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             |kind| matches!(kind, PaletteKind::Themes(_)),
-            |_, cx| {
+            |_, _, cx| {
                 PaletteKind::Themes(Themes {
                     names: crate::theme::names(cx),
                     current: crate::theme::current(cx),
@@ -105,14 +121,17 @@ impl Workspace {
         finder::candidates(&open, self.recent.paths(), &directory)
     }
 
-    /// 候補のプレビュー。開いているタブは保存前の中身を出す
+    /// 候補のプレビューの中身と言語。開いているタブは保存前の中身を出す
     fn preview_of(
         &self,
         files: &Files,
         row: usize,
         cx: &Context<Self>,
-    ) -> Option<(usize, Preview)> {
+    ) -> Option<(Preview, &'static str)> {
         let candidate = files.candidates.get(row)?;
+        let language = candidate.path.as_deref().map_or("text", |path| {
+            Language::detect_path(&path.to_string_lossy()).editor_language()
+        });
         let preview = match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) => {
                 let view = self.views.get(id)?.document()?;
@@ -121,24 +140,43 @@ impl Workspace {
             (_, Some(path)) => read_preview(path)?,
             (_, None) => return None,
         };
-        Some((row, preview))
+        Some((preview, language))
     }
 
-    fn preview_file(&mut self, row: usize, cx: &mut Context<Self>) {
-        let Some(PaletteKind::Files(files)) = self.palette.as_ref().map(|p| &p.kind) else {
+    /// `row` の候補をプレビューに出す（出している行なら何もしない）
+    fn show_preview(
+        &self,
+        files: &mut Files,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if files.shown == Some(row) {
+            return;
+        }
+        files.shown = Some(row);
+        let (text, language) = match self.preview_of(files, row, cx) {
+            Some((Preview::Text(lines), language)) => (lines.join("\n"), language),
+            Some((Preview::Binary, _)) => (
+                "（文字ではないのでプレビューできません）".to_string(),
+                "text",
+            ),
+            None => (String::new(), "text"),
+        };
+        files.editor.update(cx, |editor, cx| {
+            editor.set_highlighter(language, cx);
+            editor.set_value(text, window, cx);
+        });
+    }
+
+    fn preview_file(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut palette) = self.palette.take() else {
             return;
         };
-        if files
-            .preview
-            .as_ref()
-            .is_some_and(|(shown, _)| *shown == row)
-        {
-            return;
+        if let PaletteKind::Files(files) = &mut palette.kind {
+            self.show_preview(files, row, window, cx);
         }
-        let preview = self.preview_of(files, row, cx);
-        if let Some(PaletteKind::Files(files)) = self.palette.as_mut().map(|p| &mut p.kind) {
-            files.preview = preview;
-        }
+        self.palette = Some(palette);
         cx.notify();
     }
 
@@ -241,8 +279,8 @@ impl Workspace {
             .items(items)
             .placeholder("ファイルを検索（開いているタブ・最近使ったファイル・同じフォルダ）")
             .max_h(px(LIST_HEIGHT))
-            .on_select(move |index, _, cx| {
-                let _ = preview.update(cx, |this, cx| this.preview_file(index.row, cx));
+            .on_select(move |index, window, cx| {
+                let _ = preview.update(cx, |this, cx| this.preview_file(index.row, window, cx));
             })
             .into_any_element()
     }
@@ -268,46 +306,22 @@ impl Workspace {
     }
 }
 
-/// 右のプレビュー（行番号つき。色分けはしない）
+/// 一覧の下のプレビュー
 pub(super) fn render_preview(files: &Files, cx: &Context<Workspace>) -> AnyElement {
     let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let body = match &files.preview {
-        Some((_, Preview::Text(lines))) => {
-            let width = lines.len().max(1).to_string().len();
-            v_flex()
-                .children(lines.iter().enumerate().map(|(index, line)| {
-                    h_flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(muted)
-                                .child(format!("{:>width$}", index + 1)),
-                        )
-                        .child(div().whitespace_nowrap().child(line.clone()))
-                }))
-                .into_any_element()
-        }
-        Some((_, Preview::Binary)) => div()
-            .text_color(muted)
-            .child("文字ではないのでプレビューできません")
-            .into_any_element(),
-        None => div().into_any_element(),
-    };
     div()
         .id("finder-preview")
-        .w(px(560.))
-        .flex_shrink_0()
-        .h(px(LIST_HEIGHT + 52.))
-        .overflow_hidden()
-        .border_l_1()
+        .w_full()
+        .h(px(PREVIEW_HEIGHT))
+        .border_t_1()
         .border_color(theme.border)
         .bg(theme.background)
-        .p_2()
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .child(body)
+        .child(
+            Editor::new(&files.editor)
+                .bordered(false)
+                .h(relative(1.))
+                .text_xs(),
+        )
         .into_any_element()
 }
 

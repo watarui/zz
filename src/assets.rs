@@ -25,7 +25,10 @@ icon_assets!(
         WandSparkles,
         Clock,
         Folder,
-        File
+        File,
+        FileSearch,
+        ChevronLeft,
+        ChevronRight
     ]
 );
 
@@ -71,6 +74,9 @@ mod tests {
             IconName::Clock,
             IconName::Folder,
             IconName::File,
+            IconName::FileSearch,
+            IconName::ChevronLeft,
+            IconName::ChevronRight,
             IconName::ArrowRight,
             IconName::ArrowLeft,
             IconName::Search,

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Icon, Sizable as _, TitleBar,
+    ActiveTheme, Disableable as _, Icon, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     command::{Command, CommandItem, CommandState},
     h_flex,
@@ -26,7 +26,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths,
     Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, PathPromptOptions, Pixels, Point, PromptLevel, Render,
+    ParentElement, PathPromptOptions, Pixels, Point, PromptLevel, Render, ScrollHandle,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
 };
 use zz_core::app::diff::{self, Diff};
@@ -118,6 +118,8 @@ pub struct Workspace {
     persisting: Option<Task<()>>,
     /// 開いているコマンドパレット
     palette: Option<Palette>,
+    /// タブの並びの横スクロール（右端の矢印で送る）
+    tab_scroll: ScrollHandle,
     /// 最近使ったファイル（パレットから開き直す）
     recent: Recent,
     _lifecycle: [Subscription; 4],
@@ -196,6 +198,7 @@ impl Workspace {
             last_id,
             persisting: None,
             palette: None,
+            tab_scroll: ScrollHandle::new(),
             recent: crate::recent_file::load(recent_limit),
             _lifecycle: lifecycle,
             _watching_config: watch_config(window, cx),
@@ -466,30 +469,101 @@ impl Workspace {
         .detach();
     }
 
-    /// タイトルバー（左にタブ、右端にコマンドパレットの入口）
+    /// タイトルバー（左にタブ、右端に常に見えるボタンの組）。
+    ///
+    /// タブが多くて収まらないときは、タブの並びだけを横にスクロールする。右端のボタンは隠れない
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         TitleBar::new()
+            // タブの高さ（32px）と下の線（1px）に合わせる
+            .h(TITLE_BAR_HEIGHT)
             .child(
-                div()
-                    .flex_1()
+                h_flex()
+                    .id("tab-strip")
+                    // 部品のタイトルバーの中身は縮まないので、元の幅を 0 にして空いた分だけ広げる
+                    // （タブ全部の幅で押し広げて、右端のボタンを窓の外に出さないため）
+                    .w_0()
+                    .flex_grow(1.)
                     .min_w_0()
                     .h_full()
+                    .overflow_hidden()
+                    // ホイールで並びが動いたら、左右の矢印の押せる / 押せないを描き直す
+                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                     .child(self.render_tabs(cx)),
+            )
+            .child(self.render_tab_tools(cx))
+    }
+
+    /// 右端のボタン: タブの並びを左右に送る・新しいタブ・ファイルの検索・コマンドパレット。
+    /// 右端に少し空きを残し、そこを掴んでウインドウを動かせるようにする
+    fn render_tab_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let offset = self.tab_scroll.offset().x;
+        let max = self.tab_scroll.max_offset().x;
+        let can_left = offset < px(0.);
+        let can_right = -offset < max - px(1.);
+        let scroll_button =
+            |id: &'static str, icon: IconName, tooltip: &'static str, enabled: bool, step: f32| {
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(tooltip)
+                    .disabled(!enabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scroll_tabs(step);
+                        cx.notify();
+                    }))
+            };
+        h_flex()
+            .flex_none()
+            .h_full()
+            .gap_0p5()
+            .pl_1()
+            .pr(px(14.))
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(scroll_button(
+                "tabs-left",
+                IconName::ChevronLeft,
+                "左のタブを見る",
+                can_left,
+                TAB_SCROLL_STEP,
+            ))
+            .child(scroll_button(
+                "tabs-right",
+                IconName::ChevronRight,
+                "右のタブを見る",
+                can_right,
+                -TAB_SCROLL_STEP,
+            ))
+            .child(
+                Button::new("new-tab")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .tooltip("新しいタブ")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open(Open::Scratch, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("file-finder")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::FileSearch)
+                    .tooltip(format!("タブとファイルを検索（{FINDER_KEYS}）"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_file_finder(window, cx);
+                    })),
             )
             .children(self.render_command_entry(cx))
     }
 
-    fn new_tab_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        h_flex().h(px(33.)).px_1().child(
-            Button::new("new-tab")
-                .ghost()
-                .xsmall()
-                .icon(IconName::Plus)
-                .tooltip("新しいタブ")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open(Open::Scratch, window, cx);
-                })),
-        )
+    /// タブの並びを横に送る（正なら左へ戻る）
+    fn scroll_tabs(&self, step: f32) {
+        let offset = self.tab_scroll.offset();
+        let max = self.tab_scroll.max_offset().x;
+        let x = (offset.x + px(step)).min(px(0.)).max(-max);
+        self.tab_scroll.set_offset(Point::new(x, offset.y));
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -580,16 +654,16 @@ impl Workspace {
             .iter()
             .position(|tab| tab.id == self.tabs.selected())
             .unwrap_or(0);
+        // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
+        // 上に隙間を残さない（ウインドウを掴むのは右端の空き）
         TabBar::new("tabs")
-            .small()
             // タイトルバーの高さいっぱいに広げ、タブを下端にそろえる。
             // タブバーのほうが低いと、タブバーの下の線とタイトルバーの下端で線が 2 本に見える
             .h_full()
             .items_end()
             .children(tabs)
             .selected_index(selected)
-            // タブは下端にそろえているので、ボタンはバーの高さの中で上下の中央に置く
-            .suffix(Self::new_tab_button(cx))
+            .track_scroll(&self.tab_scroll)
             .on_click(cx.listener(|this, index: &usize, window, cx| {
                 this.send(TabsEvent::SelectIndex(*index), window, cx);
             }))
@@ -944,7 +1018,6 @@ impl Workspace {
         Some(
             div()
                 .flex_none()
-                .px_2()
                 .child(
                     Button::new("command-palette")
                         .ghost()
@@ -1008,13 +1081,21 @@ impl Workspace {
     }
 }
 
-/// コマンドパレットの幅
-const PALETTE_WIDTH: Pixels = px(560.);
-/// ファイルの検索は右にプレビューを並べるので広くする
-const FINDER_WIDTH: Pixels = px(1000.);
+/// パレット（コマンド・ファイルの検索・テーマの選択）の幅。どれも検索欄が同じ位置に来るようそろえる
+const PALETTE_WIDTH: Pixels = px(720.);
 
-/// タイトルバーの高さ（部品の値）
-const TITLE_BAR_HEIGHT: Pixels = px(34.);
+/// 左右の矢印で、タブの並びを送る幅
+const TAB_SCROLL_STEP: f32 = 240.;
+
+/// ファイルの検索を開くキーの表記
+const FINDER_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌘P"
+} else {
+    "Ctrl+P"
+};
+
+/// タイトルバーの高さ（タブの高さ 32px と下の線 1px）
+const TITLE_BAR_HEIGHT: Pixels = px(33.);
 
 /// 常に出す入力欄があるときの、パレット（と入力欄）の上端。タイトルバーのすぐ下
 const PALETTE_TOP: Pixels = px(38.);
@@ -1187,7 +1268,7 @@ impl Workspace {
     fn open_palette(
         &mut self,
         same: impl Fn(&PaletteKind) -> bool,
-        kind: impl FnOnce(&mut Self, &mut Context<Self>) -> PaletteKind,
+        kind: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> PaletteKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1198,7 +1279,7 @@ impl Workspace {
                 return;
             }
         }
-        let kind = kind(self, cx);
+        let kind = kind(self, window, cx);
         let state = cx.new(|cx| CommandState::new(window, cx));
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -1274,7 +1355,7 @@ impl Workspace {
             PaletteKind::Files(files) => (
                 Self::file_list(&palette.state, files, cx),
                 Some(pickers::render_preview(files, cx)),
-                FINDER_WIDTH,
+                PALETTE_WIDTH,
             ),
             PaletteKind::Themes(themes) => (
                 Self::theme_list(&palette.state, themes, cx),
@@ -1289,10 +1370,8 @@ impl Workspace {
         } else {
             px(44.)
         };
-        let body = h_flex()
-            .items_start()
-            .child(div().flex_1().min_w_0().child(command))
-            .children(preview);
+        // ファイルの検索は、一覧の下にプレビューを出す（検索欄はコマンドパレットと同じ位置）
+        let body = v_flex().child(command).children(preview);
         // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
         Some(
             div()
@@ -1498,4 +1577,3 @@ mod tests {
         ));
     }
 }
-
