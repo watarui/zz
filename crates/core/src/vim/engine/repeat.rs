@@ -134,8 +134,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         for key in &change.keys {
             self.out.extend(replay.run(self.vim, Event::Key(*key)));
         }
-        if matches!(self.vim.mode, Mode::Insert(_)) {
+        if let Mode::Insert(insert) = &mut self.vim.mode {
             let inserted = change.inserted.unwrap_or_default();
+            // 入力した文字列は、キーを通さずにまとめて入れる（打ったので、自動の字下げはもう消さない）
+            if !inserted.is_empty() {
+                insert.typed();
+            }
             let at = replay.selection.start;
             let commands = vec![
                 Command::Replace {

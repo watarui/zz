@@ -8,7 +8,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
 use crate::vim::input::Key;
 use crate::vim::state::{
-    CharCommand, Find, MarkJump, Mode, Operator, Prefix, Scope, Visual, VisualKind,
+    CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, Scope, Visual, VisualKind,
 };
 
 use super::Step;
@@ -235,17 +235,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line(cursor);
         let line_range = self.text.line_range(line);
         match ch {
-            'i' => self.enter_insert(cursor, None),
+            'i' => self.enter_insert(cursor, OnLeave::Nothing),
             'a' => {
                 let at = if line_range.is_empty() {
                     cursor
                 } else {
                     self.text.next(cursor)
                 };
-                self.enter_insert(at, None);
+                self.enter_insert(at, OnLeave::Nothing);
             }
-            'I' => self.enter_insert(self.text.first_non_blank(line), None),
-            'A' => self.enter_insert(line_range.end, None),
+            'I' => self.enter_insert(self.text.first_non_blank(line), OnLeave::Nothing),
+            'A' => self.enter_insert(line_range.end, OnLeave::Nothing),
             'o' => self.open_line(Direction::Forward),
             'O' => self.open_line(Direction::Backward),
             'v' | 'V' => self.set_visual(Visual {

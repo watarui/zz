@@ -671,6 +671,26 @@ fn leaving_insert_mode_with_jk_erases_the_j(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx), 2..2);
 }
 
+/// `o` で入れた字下げに何も打たずに `jk` で抜けると、`j` と字下げを消し、カーソルは空の行の頭
+#[gpui_kit::test]
+fn leaving_an_untouched_auto_indent_with_jk_removes_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "    abc\nd\n", |_| {});
+    keys(cx, "ojk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "    abc\n\nd\n");
+    assert_eq!(selected(&view, cx), 8..8);
+}
+
+/// Insert モードの Enter でエディタが入れた字下げも、何も打たずに抜けたら消す
+#[gpui_kit::test]
+fn leaving_right_after_enter_removes_the_new_line_indent(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "    abc\n", |_| {});
+    keys(cx, "A<enter>x<esc>");
+    assert_eq!(text(&view, cx), "    abc\n    x\n");
+    keys(cx, "A<enter><esc>");
+    assert_eq!(text(&view, cx), "    abc\n    x\n\n");
+}
+
 /// 矩形選択の `I` を `jk` で抜けても、ほかの行に同じ文字列が入り、`j` はどの行にも残らない
 #[gpui_kit::test]
 fn leaving_a_block_insert_with_jk_replicates_without_the_j(cx: &mut TestAppContext) {

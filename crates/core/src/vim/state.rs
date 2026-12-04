@@ -140,8 +140,30 @@ impl Mode {
 pub struct Insert {
     /// 脱出シーケンス（`jk`）の 1 文字目を入力した直後なら、その文字と時刻
     pub pending_escape: Option<(char, Millis)>,
+    /// 抜けるときの後始末
+    pub on_leave: OnLeave,
+}
+
+impl Insert {
+    /// 文字を打った・カーソルを動かした。自動で入れた字下げは、もう消さない
+    pub fn typed(&mut self) {
+        if self.on_leave == OnLeave::StripAutoIndent {
+            self.on_leave = OnLeave::Nothing;
+        }
+    }
+}
+
+/// Insert モードを抜けるときの後始末。どれか 1 つなので enum にする
+/// （矩形の挿入は字下げを入れず、字下げを入れて始めた入力は矩形の挿入でない）
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum OnLeave {
+    #[default]
+    Nothing,
+    /// 字下げを自動で入れてから（`o` `O` `cc` `S`、Insert モードの Enter）、まだ何も打っていない。
+    /// このまま抜けたら、その行の空白を消す（Vim の 'autoindent' と同じ。空の行に空白を残さない）
+    StripAutoIndent,
     /// 矩形選択の `I` `A` `c` で入った。抜けるときに、入力した文字列をほかの行にも入れる
-    pub block: Option<BlockInsert>,
+    ReplicateBlock(BlockInsert),
 }
 
 /// 矩形選択からの挿入

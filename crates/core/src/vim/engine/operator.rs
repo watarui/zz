@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
-use crate::vim::state::{Mode, Operator, Register, RegisterKind};
+use crate::vim::state::{Mode, OnLeave, Operator, Register, RegisterKind};
 use crate::vim::text::Column;
 
 use super::Step;
@@ -140,7 +140,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if !range.is_empty() {
                     self.replace(range, "");
                 }
-                self.enter_insert(lower, None);
+                self.enter_insert(lower, OnLeave::Nothing);
             }
             // 字下げと大文字・小文字は上で処理している
             Operator::Indent
@@ -193,7 +193,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let content_end = self.text.line_range(last).end;
                 let at = start + indent.len();
                 self.replace(start..content_end, indent);
-                self.enter_insert(at, None);
+                self.enter_insert(at, OnLeave::StripAutoIndent);
             }
             Operator::Indent | Operator::Outdent => {
                 if let Some(direction) = shift_direction(operator) {

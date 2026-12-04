@@ -3,6 +3,7 @@
 //! [`Harness`] がエディタの代わりに依頼を当て、テキストとカーソルで振る舞いを確かめる。
 //! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
 
+mod auto_indent;
 mod block;
 mod edges;
 mod engine;

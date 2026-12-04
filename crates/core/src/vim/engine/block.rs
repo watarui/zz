@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
 use crate::vim::state::{
-    BlockInsert, Mode, Operator, Register, RegisterKind, ShortLines, Visual, VisualKind,
+    BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual, VisualKind,
 };
 use crate::vim::text::{Column, VimText};
 
@@ -162,7 +162,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             column,
             short_lines,
         });
-        self.enter_insert(start, block);
+        self.enter_insert(
+            start,
+            block.map_or(OnLeave::Nothing, OnLeave::ReplicateBlock),
+        );
     }
 
     /// 矩形選択の `d` `x` `y` `c` `s` `>` `<`
@@ -234,11 +237,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードを抜けるときに、矩形選択の `I` `A` `c` で入力した文字列をほかの行にも入れる。
     /// 入力した行より下の行だけを書き換えるので、入力した行の位置はずれない。
+    /// 後始末はここで取り出す（字下げを消すかは、呼ぶ前に決めてある）
     pub(super) fn replicate_block_insert(&mut self, end: usize) {
         let Mode::Insert(insert) = &mut self.vim.mode else {
             return;
         };
-        let Some(block) = insert.block.take() else {
+        let OnLeave::ReplicateBlock(block) = std::mem::take(&mut insert.on_leave) else {
             return;
         };
         if end <= block.start || self.text.line(end) != self.text.line(block.start) {
