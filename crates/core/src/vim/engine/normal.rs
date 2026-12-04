@@ -1,0 +1,302 @@
+//! Normal / Visual モードのキーの振り分けと、Normal モードのコマンド
+//!
+//! 回数・次のキーを待つ前置き（`g` `r` `f` `m` `'` `i` `a`）・オペレータの組み立てをここで受け、
+//! 動きそのものは機能ごとのファイル（モーション・オペレータ・Visual など）に渡す。
+
+use crate::search::Direction;
+use crate::text::TextSource;
+use crate::vim::command::{Command, Prompt};
+use crate::vim::input::Key;
+use crate::vim::state::{
+    CharCommand, Find, MarkJump, Mode, Operator, Prefix, Scope, Visual, VisualKind,
+};
+
+use super::Step;
+use super::motion::Motion;
+
+/// 回数の上限（`99999` まで）
+const MAX_COUNT: usize = 99_999;
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    pub(super) fn normal_key(&mut self, key: Key, control: bool) {
+        if control {
+            self.control_key(key);
+            self.clear_pending();
+            return;
+        }
+        let visual = self.vim.mode.visual();
+        if key == Key::Escape {
+            let waiting_char = matches!(
+                self.vim.pending.prefix,
+                Some(Prefix::Char(_) | Prefix::TextObject(_))
+            );
+            if visual.is_some() && !waiting_char {
+                self.exit_visual();
+            }
+            self.clear_pending();
+            return;
+        }
+        if let Some(Prefix::Char(command)) = self.vim.pending.prefix {
+            self.vim.pending.prefix = None;
+            self.char_command(command, key);
+            return;
+        }
+        let ch = match key {
+            Key::Left | Key::Backspace => 'h',
+            Key::Right => 'l',
+            Key::Up => 'k',
+            Key::Down | Key::Enter => 'j',
+            Key::Char(ch) => ch,
+            Key::Escape => return,
+        };
+        match self.vim.pending.prefix {
+            Some(Prefix::G) => {
+                self.vim.pending.prefix = None;
+                self.g_key(ch);
+                return;
+            }
+            Some(Prefix::TextObject(scope)) => {
+                self.text_object(scope, ch);
+                return;
+            }
+            _ => {}
+        }
+        let operator = self.vim.pending.operator.map(|(operator, _)| operator);
+        if (operator.is_some() || visual.is_some()) && matches!(ch, 'i' | 'a') {
+            let scope = if ch == 'i' {
+                Scope::Inner
+            } else {
+                Scope::Around
+            };
+            self.vim.pending.prefix = Some(Prefix::TextObject(scope));
+            return;
+        }
+        if let Some(digit) = ch.to_digit(10)
+            && (digit > 0 || self.vim.pending.count.is_some())
+        {
+            let count = self.vim.pending.count.unwrap_or(0) * 10 + digit as usize;
+            self.vim.pending.count = Some(count.min(MAX_COUNT));
+            return;
+        }
+        // `guu` `gUU` `g~~`（`gugu` などは `g` の処理で受ける）
+        if let Some(operator) = operator
+            && operator.case_key() == Some(ch)
+        {
+            self.operator_key(operator);
+            return;
+        }
+        if let Some(motion) = self.motion_for(ch) {
+            self.apply_motion(motion, None);
+            return;
+        }
+        if self.prefix_or_operator_key(ch, operator) {
+            return;
+        }
+        if operator.is_some() {
+            self.clear_pending();
+            return;
+        }
+        match visual {
+            Some(visual) => self.visual_command(ch, visual),
+            None => self.normal_command(ch),
+        }
+        self.clear_pending();
+    }
+
+    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f`）・`;` `,`・オペレータ。処理したら true。
+    fn prefix_or_operator_key(&mut self, ch: char, operator: Option<Operator>) -> bool {
+        match ch {
+            'g' => self.vim.pending.prefix = Some(Prefix::G),
+            'r' if operator.is_none() => {
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Replace));
+            }
+            'm' if operator.is_none() => {
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::SetMark));
+            }
+            '\'' | '`' if operator.is_none() => {
+                let jump = if ch == '`' {
+                    MarkJump::Exact
+                } else {
+                    MarkJump::Line
+                };
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::JumpMark(jump)));
+            }
+            ';' | ',' => match self.vim.memory.last_find {
+                Some((find, target)) => {
+                    let find = if ch == ',' { find.reversed() } else { find };
+                    self.apply_motion(
+                        Motion::FindChar {
+                            find,
+                            target,
+                            repeated: true,
+                        },
+                        None,
+                    );
+                }
+                None => self.clear_pending(),
+            },
+            _ => {
+                if let Some(find) = Find::from_key(ch) {
+                    self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Find(find)));
+                } else if let Some(operator) = Operator::from_key(ch) {
+                    self.operator_key(operator);
+                } else {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Ctrl を押したキー
+    fn control_key(&mut self, key: Key) {
+        let Key::Char(ch) = key else {
+            return;
+        };
+        let no_operator = self.vim.pending.operator.is_none();
+        match ch {
+            'r' if matches!(self.vim.mode, Mode::Normal) => {
+                let count = self.take_count();
+                self.out.extend(std::iter::repeat_n(Command::Redo, count));
+            }
+            'v' if no_operator => self.toggle_block_visual(),
+            'd' | 'u' | 'f' | 'b' if no_operator => self.scroll_page(ch),
+            _ => {}
+        }
+    }
+
+    /// `g` のあとのキー
+    fn g_key(&mut self, ch: char) {
+        match ch {
+            'g' => {
+                let line = self.vim.pending.count.take();
+                self.apply_motion(Motion::FirstLine(line), None);
+            }
+            'e' | 'E' => self.apply_motion(Motion::WordEndBackward { big: ch == 'E' }, None),
+            'v' if self.vim.pending.operator.is_none() => {
+                self.reselect_visual();
+                self.clear_pending();
+            }
+            _ => match Operator::from_g_key(ch) {
+                Some(operator) if self.vim.mode.visual().is_some() => {
+                    self.change_visual_case(operator);
+                    self.clear_pending();
+                }
+                Some(operator) => self.operator_key(operator),
+                None => self.clear_pending(),
+            },
+        }
+    }
+
+    /// `r` `f` `F` `t` `T` `m` `'` `` ` `` のあとの 1 文字
+    fn char_command(&mut self, command: CharCommand, key: Key) {
+        let ch = match (key, command) {
+            (Key::Char(ch), _) => ch,
+            (Key::Enter, CharCommand::Replace) => '\n',
+            _ => {
+                self.clear_pending();
+                return;
+            }
+        };
+        match command {
+            CharCommand::Replace => {
+                if self.vim.mode.visual().is_some() {
+                    self.replace_visual(ch);
+                } else {
+                    self.replace_chars(ch);
+                }
+                self.clear_pending();
+            }
+            CharCommand::SetMark => {
+                self.set_mark(ch);
+                self.clear_pending();
+            }
+            CharCommand::JumpMark(jump) => {
+                self.jump_to_mark(ch, jump);
+                self.clear_pending();
+            }
+            CharCommand::Find(find) => {
+                self.vim.memory.last_find = Some((find, ch));
+                self.apply_motion(
+                    Motion::FindChar {
+                        find,
+                        target: ch,
+                        repeated: false,
+                    },
+                    None,
+                );
+            }
+        }
+    }
+
+    /// Normal モードで、モーション・前置き・オペレータのどれでもなかったキー
+    fn normal_command(&mut self, ch: char) {
+        let cursor = self.cursor();
+        let line = self.text.line(cursor);
+        let line_range = self.text.line_range(line);
+        match ch {
+            'i' => self.enter_insert(cursor, None),
+            'a' => {
+                let at = if line_range.is_empty() {
+                    cursor
+                } else {
+                    self.text.next(cursor)
+                };
+                self.enter_insert(at, None);
+            }
+            'I' => self.enter_insert(self.text.first_non_blank(line), None),
+            'A' => self.enter_insert(line_range.end, None),
+            'o' => self.open_line(Direction::Forward),
+            'O' => self.open_line(Direction::Backward),
+            'v' | 'V' => self.set_visual(Visual {
+                kind: if ch == 'v' {
+                    VisualKind::Char
+                } else {
+                    VisualKind::Line
+                },
+                anchor: cursor,
+                head: cursor,
+            }),
+            'x' | 'X' => {
+                if !line_range.is_empty() {
+                    let motion = if ch == 'x' {
+                        Motion::Right
+                    } else {
+                        Motion::Left
+                    };
+                    self.apply_motion(motion, Some(Operator::Delete));
+                }
+            }
+            // カーソル位置の文字（回数分）を消して Insert モードへ
+            's' => self.apply_motion(Motion::Right, Some(Operator::Change)),
+            'S' => self.apply_to_lines(Operator::Change),
+            'Y' => self.apply_to_lines(Operator::Yank),
+            '~' => {
+                let count = self.take_count();
+                self.toggle_case(count);
+            }
+            'J' => {
+                let count = self.take_count().max(2);
+                self.join_lines(count, None);
+            }
+            'D' => self.apply_motion(Motion::LineEnd, Some(Operator::Delete)),
+            'C' => self.apply_motion(Motion::LineEnd, Some(Operator::Change)),
+            'p' | 'P' => {
+                let count = self.take_count();
+                self.put(ch == 'p', count);
+            }
+            'u' => {
+                let count = self.take_count();
+                self.out.extend(std::iter::repeat_n(Command::Undo, count));
+            }
+            'n' | 'N' => self.search_again(ch == 'N'),
+            '*' => self.search_word_under_cursor(Direction::Forward),
+            '#' => self.search_word_under_cursor(Direction::Backward),
+            _ => {
+                if let Some(prompt) = Prompt::from_key(ch) {
+                    self.open_command_line(prompt);
+                }
+            }
+        }
+    }
+}

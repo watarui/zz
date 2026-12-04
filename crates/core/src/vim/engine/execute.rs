@@ -1,0 +1,175 @@
+//! Ex コマンド（`:`）の実行
+//!
+//! 文字列の解析は [`crate::vim::ex`] がして、ここは解析済みの [`ExCommand`] を実行する。
+//! 行をまとめて書き換えるもの（`:m` `:sort` など）は `lines.rs`、置換は `substitute.rs`。
+
+use std::ops::Range;
+
+use crate::text::TextSource;
+use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
+use crate::vim::ex::{CaseOption, ExCommand, Lines};
+use crate::vim::state::{Mode, Operator};
+
+use super::Step;
+use super::register::Taken;
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `visual_lines` は Visual モードから `:` を開いたときに選んでいた行（`'<,'>`）
+    pub(super) fn execute_ex(&mut self, input: &str, visual_lines: Option<Range<usize>>) {
+        let lines = self.ex_lines(visual_lines);
+        let Some(command) = ExCommand::parse(input, &lines) else {
+            let input = input.trim_matches([' ', '\t']).to_string();
+            self.notify(Notice::NotAnEditorCommand(input));
+            return;
+        };
+        match command {
+            ExCommand::NoHighlight => {}
+            ExCommand::Write => self.out.push(Command::Write),
+            ExCommand::Quit => self.out.push(Command::Close),
+            ExCommand::Tabs(request) => self.out.push(Command::Tabs(request)),
+            ExCommand::WriteQuit => self.out.extend([Command::Write, Command::Close]),
+            ExCommand::WriteQuitAll => self.out.extend([
+                Command::Tabs(TabRequest::WriteAll),
+                Command::Tabs(TabRequest::CloseAll),
+            ]),
+            ExCommand::SaveAs(name) => self.out.push(Command::SaveAs(name)),
+            ExCommand::Revert => {
+                self.vim.mode = Mode::Normal;
+                self.out.push(Command::Revert);
+            }
+            ExCommand::Undo => self.out.push(Command::Undo),
+            ExCommand::Redo => self.out.push(Command::Redo),
+            ExCommand::Goto(line) => self.goto_line(line),
+            ExCommand::Delete(lines) => {
+                self.vim.mode = Mode::Normal;
+                let cursor = self.text.line_range(lines.start).start;
+                self.apply_linewise(Operator::Delete, lines.start, lines.end - 1, cursor);
+            }
+            ExCommand::Yank(lines) => self.yank_lines(lines),
+            ExCommand::Sort(lines, options) => self.sort_lines(lines, options),
+            ExCommand::DeleteMatching {
+                lines,
+                pattern,
+                delete,
+            } => self.delete_matching_lines(lines, &pattern, delete),
+            ExCommand::Shift {
+                lines,
+                direction,
+                times,
+            } => {
+                self.remove_cursor_moves();
+                self.shift_lines(lines.start, lines.end - 1, direction, times);
+            }
+            ExCommand::Join(lines) => self.join_lines(lines.len(), Some(lines.start)),
+            ExCommand::Move { lines, to } => self.move_lines(lines, to),
+            ExCommand::Copy { lines, to } => self.copy_lines(lines, to),
+            ExCommand::Retab { lines, width } => self.retab(lines, width),
+            ExCommand::Substitute(substitute) => {
+                self.substitute(&substitute);
+                // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
+                self.vim.memory.last_substitute = Some(substitute);
+            }
+            ExCommand::RepeatSubstitute { lines, keep_flags } => {
+                self.repeat_substitute(lines, keep_flags);
+            }
+            ExCommand::Normal { lines, keys } => {
+                self.vim.mode = Mode::Normal;
+                self.out.push(Command::Normal { lines, keys });
+            }
+            ExCommand::Set(option, toggle) => self.out.push(Command::SetOption(option, toggle)),
+            ExCommand::SetCase(option, toggle) => self.set_case(option, toggle),
+            ExCommand::SetTabStop(width) => self.set_tab_width(width),
+            ExCommand::Registers => {
+                let text = self.vim.memory.register.as_ref().map(|r| r.text.clone());
+                self.notify(Notice::Register(text));
+            }
+            ExCommand::Marks => self.list_marks(),
+            ExCommand::WorkingDirectory => self.out.push(Command::ShowDirectory),
+            ExCommand::Read { to, source } => self.read_into(to, source),
+            ExCommand::Shell(command) => self.out.push(Command::RunShell(command)),
+            ExCommand::Filter { lines, command } => {
+                self.vim.mode = Mode::Normal;
+                let start = self.text.line_range_with_newline(lines.start).start;
+                let end = self.text.line_range_with_newline(lines.end - 1).end;
+                self.out.push(Command::Filter {
+                    range: start..end,
+                    command,
+                });
+            }
+        }
+    }
+
+    /// 行番号を解析するための文脈（今の行・最終行・`'<,'>`・印）
+    fn ex_lines(&self, visual_lines: Option<Range<usize>>) -> Lines {
+        // テキストが改行で終わるとき、そのあとの空の行は Vim と同じく行として数えない（`:%sort` `:$` など）
+        let mut last = self.text.last_line();
+        if last > 0 && self.text.line_range(last).is_empty() {
+            last -= 1;
+        }
+        Lines {
+            current: self.text.line(self.view.selection.start).min(last),
+            last,
+            visual: visual_lines,
+            marks: self
+                .vim
+                .memory
+                .marks
+                .iter()
+                .map(|(name, mark)| (*name, mark.line))
+                .collect(),
+        }
+    }
+
+    /// `:{行番号}`
+    fn goto_line(&mut self, line: usize) {
+        self.vim.mode = Mode::Normal;
+        self.remove_cursor_moves();
+        let target = self.text.first_non_blank(line.min(self.text.last_line()));
+        self.move_cursor(target);
+    }
+
+    /// `:y`
+    fn yank_lines(&mut self, lines: Range<usize>) {
+        let register = self.linewise_register(lines.start, lines.end - 1);
+        self.store_register(register, Taken::Yank);
+        self.notify(Notice::LinesYanked(lines.len()));
+    }
+
+    /// `:set ignorecase` `:set smartcase` など
+    fn set_case(&mut self, option: CaseOption, toggle: Toggle) {
+        let case = &mut self.vim.memory.case;
+        let flag = match option {
+            CaseOption::IgnoreCase => &mut case.ignore_case,
+            CaseOption::SmartCase => &mut case.smart_case,
+        };
+        *flag = match toggle {
+            Toggle::On => true,
+            Toggle::Off => false,
+            Toggle::Flip => !*flag,
+        };
+    }
+
+    /// `:set tabstop` と `:retab {幅}`: 字下げの幅を変え、エディタのタブの幅も変えてもらう
+    pub(super) fn set_tab_width(&mut self, width: usize) {
+        self.vim.settings.shift_width = width;
+        self.out.push(Command::SetTabWidth(width));
+    }
+
+    /// `:r`。`to` 行目の後ろ（行頭）に差し込むよう頼む
+    fn read_into(&mut self, to: usize, source: InsertSource) {
+        self.vim.mode = Mode::Normal;
+        let (at, newline_before) = if to == 0 {
+            (0, false)
+        } else {
+            let line = (to - 1).min(self.text.last_line());
+            let with_newline = self.text.line_range_with_newline(line);
+            let has_newline = with_newline.end > self.text.line_range(line).end;
+            (with_newline.end, !has_newline)
+        };
+        self.out.push(Command::Insert {
+            source,
+            at,
+            newline_before,
+        });
+    }
+}

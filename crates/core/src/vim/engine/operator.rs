@@ -1,0 +1,265 @@
+//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる
+//!
+//! 範囲はモーション・テキストオブジェクト・Visual モードの選択から来る。矩形選択は `block.rs`。
+
+use std::ops::Range;
+
+use crate::text::TextSource;
+use crate::vim::ex::ShiftDirection;
+use crate::vim::state::{Mode, Operator, Register, RegisterKind};
+use crate::vim::text::Column;
+
+use super::Step;
+use super::motion::MotionKind;
+use super::register::Taken;
+
+/// `>` `<` なら字下げの向き
+pub(super) fn shift_direction(operator: Operator) -> Option<ShiftDirection> {
+    match operator {
+        Operator::Indent => Some(ShiftDirection::Indent),
+        Operator::Outdent => Some(ShiftDirection::Outdent),
+        _ => None,
+    }
+}
+
+/// 1 行を 1 段字下げする / 戻す。タブで字下げした行はタブ 1 つ、ほかは空白 `width` 個。空行には足さない。
+///
+/// 字下げしてから戻すと元に戻る（テストで確かめている）。
+fn shift_line(content: &str, direction: ShiftDirection, width: usize) -> String {
+    let uses_tab = content.starts_with('\t');
+    match direction {
+        ShiftDirection::Indent if content.is_empty() => String::new(),
+        ShiftDirection::Indent if uses_tab => format!("\t{content}"),
+        ShiftDirection::Indent => format!("{}{content}", " ".repeat(width)),
+        ShiftDirection::Outdent if uses_tab => content[1..].to_string(),
+        ShiftDirection::Outdent => {
+            let spaces = content
+                .bytes()
+                .take(width)
+                .take_while(|&b| b == b' ')
+                .count();
+            content[spaces..].to_string()
+        }
+    }
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// オペレータのキー。Visual なら選択範囲に、同じオペレータを重ねたら（`dd` `>>` `guu`）行単位で当てる。
+    pub(super) fn operator_key(&mut self, operator: Operator) {
+        if self.vim.mode.visual().is_some() {
+            self.apply_visual_operator(operator);
+            return;
+        }
+        match self.vim.pending.operator {
+            Some((pending, _)) if pending == operator => self.apply_to_lines(operator),
+            None => {
+                let count = self.vim.pending.count.take();
+                self.vim.pending.operator = Some((operator, count));
+            }
+            Some(_) => self.clear_pending(),
+        }
+    }
+
+    /// カーソルの行から回数分の行にオペレータを当てる（`dd` `yy` `>>` `S` `Y`）
+    pub(super) fn apply_to_lines(&mut self, operator: Operator) {
+        let lines = self.take_count() - 1;
+        let cursor = self.cursor();
+        let line = (self.text.line(cursor) + lines).min(self.text.last_line());
+        let target = self.text.line_range(line).start;
+        self.apply_operator(operator, cursor, target, MotionKind::Linewise, false);
+    }
+
+    /// `from` から `to` までにオペレータを当てる。`visual` なら包含の範囲に改行も含める。
+    pub(super) fn apply_operator(
+        &mut self,
+        operator: Operator,
+        from: usize,
+        to: usize,
+        kind: MotionKind,
+        visual: bool,
+    ) {
+        self.clear_pending();
+        self.vim.memory.desired_column = None;
+        let (lower, upper) = (from.min(to), from.max(to));
+        let (first_line, last_line) = (self.text.line(lower), self.text.line(upper));
+        if let Some(direction) = shift_direction(operator) {
+            self.shift_lines(first_line, last_line, direction, 1);
+            return;
+        }
+        let is_case = operator.case_key().is_some();
+        if kind == MotionKind::Linewise {
+            if is_case {
+                let start = self.text.line_range(first_line).start;
+                let end = self.text.line_range(last_line).end;
+                self.convert_case(operator, start..end, start);
+            } else {
+                self.apply_linewise(operator, first_line, last_line, from);
+            }
+            return;
+        }
+        let mut upper = upper;
+        if kind == MotionKind::Inclusive {
+            let next = self.text.next(upper);
+            // Visual 以外では、包含モーションでも改行は含めない
+            upper = if visual {
+                next
+            } else {
+                next.min(self.text.line_range(last_line).end.max(upper))
+            };
+        }
+        if is_case {
+            self.convert_case(operator, lower..upper, lower);
+            return;
+        }
+        let removed = self.text.substring(lower..upper);
+        if !removed.is_empty() || operator == Operator::Yank {
+            self.store_register(
+                Register {
+                    text: removed,
+                    kind: RegisterKind::Charwise,
+                },
+                Taken::of(operator),
+            );
+        }
+        let range = lower..upper;
+        match operator {
+            Operator::Yank => {
+                self.vim.mode = Mode::Normal;
+                let target = self.text.clamp_normal(lower);
+                self.move_cursor(target);
+            }
+            Operator::Delete => {
+                self.vim.mode = Mode::Normal;
+                self.replace_changed_and_move(range, String::new(), |after| {
+                    after.clamp_normal(lower)
+                });
+            }
+            Operator::Change => {
+                if !range.is_empty() {
+                    self.replace(range, "");
+                }
+                self.enter_insert(lower, None);
+            }
+            // 字下げと大文字・小文字は上で処理している
+            Operator::Indent
+            | Operator::Outdent
+            | Operator::Lowercase
+            | Operator::Uppercase
+            | Operator::ToggleCase => {}
+        }
+    }
+
+    /// 行単位で当てる（`dd` `yy` `cc` `:d`）
+    pub(super) fn apply_linewise(
+        &mut self,
+        operator: Operator,
+        first: usize,
+        last: usize,
+        cursor: usize,
+    ) {
+        let register = self.linewise_register(first, last);
+        self.store_register(register, Taken::of(operator));
+        match operator {
+            Operator::Yank => {
+                self.vim.mode = Mode::Normal;
+                let target = if self.text.line(cursor) == first {
+                    cursor
+                } else {
+                    let column = Column::At(self.text.column(cursor));
+                    self.text.clamp_normal(self.text.offset(first, column))
+                };
+                self.move_cursor(target);
+            }
+            Operator::Delete => {
+                self.vim.mode = Mode::Normal;
+                let start = self.text.line_range_with_newline(first).start;
+                let end = self.text.line_range_with_newline(last).end;
+                // 最終行に改行がないときは、前の行の改行を消す
+                let ends_without_newline = self.text.line_range(last).end == end;
+                let delete_start = if ends_without_newline && start > 0 {
+                    start - 1
+                } else {
+                    start
+                };
+                self.replace_and_move(delete_start..end, String::new(), |after| {
+                    after.first_non_blank(first.min(after.last_line()))
+                });
+            }
+            Operator::Change => {
+                let indent = self.text.indentation(first);
+                let start = self.text.line_range(first).start;
+                let content_end = self.text.line_range(last).end;
+                let at = start + indent.len();
+                self.replace(start..content_end, indent);
+                self.enter_insert(at, None);
+            }
+            Operator::Indent | Operator::Outdent => {
+                if let Some(direction) = shift_direction(operator) {
+                    self.shift_lines(first, last, direction, 1);
+                }
+            }
+            // apply_operator で処理している
+            Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase => {}
+        }
+    }
+
+    /// `gu` `gU` `g~`: 範囲の大文字・小文字を変えて、`cursor` にカーソルを置く
+    pub(super) fn convert_case(&mut self, operator: Operator, range: Range<usize>, cursor: usize) {
+        self.vim.mode = Mode::Normal;
+        let converted = operator.convert_case(&self.text.substring(range.clone()));
+        self.replace_changed_and_move(range, converted, |after| after.clamp_normal(cursor));
+    }
+
+    /// `>` `<`: `first` 行から `last` 行までを `times` 段字下げする / 戻す（[`shift_line`]）
+    pub(super) fn shift_lines(
+        &mut self,
+        first: usize,
+        last: usize,
+        direction: ShiftDirection,
+        times: usize,
+    ) {
+        self.vim.mode = Mode::Normal;
+        let width = self.vim.settings.shift_width.max(1);
+        let replacement = (first..=last)
+            .map(|line| {
+                (0..times).fold(self.text.line_text(line), |content, _| {
+                    shift_line(&content, direction, width)
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start = self.text.line_range(first).start;
+        let range = start..self.text.line_range(last).end;
+        self.replace_changed_and_move(range, replacement, |after| after.first_non_blank(first));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn indent_adds_spaces_or_one_tab_but_not_to_empty_lines() {
+        assert_eq!(shift_line("a", ShiftDirection::Indent, 4), "    a");
+        assert_eq!(shift_line("\ta", ShiftDirection::Indent, 4), "\t\ta");
+        assert_eq!(shift_line("", ShiftDirection::Indent, 4), "");
+    }
+
+    #[test]
+    fn outdent_removes_up_to_width_spaces_or_one_tab() {
+        assert_eq!(shift_line("      a", ShiftDirection::Outdent, 4), "  a");
+        assert_eq!(shift_line("  a", ShiftDirection::Outdent, 4), "a");
+        assert_eq!(shift_line("\t\ta", ShiftDirection::Outdent, 4), "\ta");
+        assert_eq!(shift_line("a", ShiftDirection::Outdent, 4), "a");
+    }
+
+    proptest! {
+        /// 字下げしてから戻すと元の行に戻る
+        #[test]
+        fn outdent_undoes_indent(content in "[ \ta-zあ]{0,12}", width in 1usize..9) {
+            let indented = shift_line(&content, ShiftDirection::Indent, width);
+            prop_assert_eq!(shift_line(&indented, ShiftDirection::Outdent, width), content);
+        }
+    }
+}

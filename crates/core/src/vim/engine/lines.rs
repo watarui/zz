@@ -1,0 +1,276 @@
+//! 行をまとめて書き換える Ex コマンド（`:m` `:t` `:sort` `:g` `:retab`）
+//!
+//! どれも新しい行の並びを作り、[`Step::replace_lines`] で 1 つの置き換えにする。
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::text::TextSource;
+use crate::vim::command::Notice;
+use crate::vim::ex::{Matching, SortOptions};
+use crate::vim::state::Mode;
+
+use super::Step;
+use super::search::vim_query;
+
+/// `:sort n`: 行の中の最初の数
+fn first_number(line: &str) -> Option<f64> {
+    static NUMBER: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"-?\d+(\.\d+)?").ok());
+    NUMBER
+        .as_ref()?
+        .find(line)
+        .and_then(|found| found.as_str().parse().ok())
+}
+
+/// `:sort` で並べ替えた行
+fn sorted(mut lines: Vec<String>, options: SortOptions) -> Vec<String> {
+    let key = |line: &str| {
+        if options.ignore_case {
+            line.to_lowercase()
+        } else {
+            line.to_string()
+        }
+    };
+    if options.numeric {
+        // 数のない行は一番前（安定ソートなので、同じ値の行は元の順）
+        lines.sort_by(|a, b| {
+            let (a, b) = (first_number(a), first_number(b));
+            a.unwrap_or(f64::NEG_INFINITY)
+                .total_cmp(&b.unwrap_or(f64::NEG_INFINITY))
+        });
+    } else {
+        lines.sort_by_key(|line| key(line));
+    }
+    if options.reverse {
+        lines.reverse();
+    }
+    if options.unique {
+        let mut seen = HashSet::new();
+        lines.retain(|line| {
+            let identity = if options.numeric {
+                first_number(line).map_or_else(|| "nan".to_string(), |n| n.to_string())
+            } else {
+                key(line)
+            };
+            seen.insert(identity)
+        });
+    }
+    lines
+}
+
+/// タブを `width` ごとの位置までの空白に直す（列は文字の数で数える）
+fn expand_tabs(line: &str, width: usize) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut column = 0;
+    for ch in line.chars() {
+        if ch == '\t' {
+            let spaces = width - column % width;
+            result.extend(std::iter::repeat_n(' ', spaces));
+            column += spaces;
+        } else {
+            result.push(ch);
+            column += 1;
+        }
+    }
+    result
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    fn line_contents(&self, lines: Range<usize>) -> Vec<String> {
+        lines.map(|line| self.text.line_text(line)).collect()
+    }
+
+    /// 行をまとめて置き換え、指定した行の先頭（空白以外）にカーソルを置く
+    fn replace_lines(&mut self, lines: Range<usize>, new_lines: &[String], cursor_line: usize) {
+        self.vim.mode = Mode::Normal;
+        let last = lines.end - 1;
+        let start = self.text.line_range_with_newline(lines.start).start;
+        let end = self.text.line_range_with_newline(last).end;
+        // 範囲の最後の行のあとに改行があるか（最終行でなければある）
+        let ends_with_newline = end > self.text.line_range(last).end;
+        let mut replacement = new_lines.join("\n");
+        if ends_with_newline && !new_lines.is_empty() {
+            replacement.push('\n');
+        }
+        // すべて消して最後の行に改行がなければ、前の行の改行を消す
+        let range = if new_lines.is_empty() && !ends_with_newline && start > 0 {
+            start - 1..end
+        } else {
+            start..end
+        };
+        self.remove_cursor_moves();
+        self.replace_changed_and_move(range, replacement, |after| {
+            after.first_non_blank(cursor_line.min(after.last_line()))
+        });
+    }
+
+    /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行へ
+    pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
+        let moved = self.line_contents(lines.clone());
+        if to <= lines.start {
+            let mut new_lines = moved;
+            let count = new_lines.len();
+            new_lines.extend(self.line_contents(to..lines.start));
+            self.replace_lines(to..lines.end, &new_lines, to + count - 1);
+        } else {
+            let mut new_lines = self.line_contents(lines.end..to);
+            new_lines.extend(moved);
+            self.replace_lines(lines.start..to, &new_lines, to - 1);
+        }
+    }
+
+    /// `:t` `:co`。カーソルは写した最後の行へ
+    pub(super) fn copy_lines(&mut self, lines: Range<usize>, to: usize) {
+        let copied = self.line_contents(lines);
+        let count = copied.len();
+        if to == 0 {
+            let mut new_lines = copied;
+            new_lines.extend(self.line_contents(0..1));
+            self.replace_lines(0..1, &new_lines, count - 1);
+        } else {
+            let mut new_lines = self.line_contents(to - 1..to);
+            new_lines.extend(copied);
+            self.replace_lines(to - 1..to, &new_lines, to - 1 + count);
+        }
+    }
+
+    /// `:retab`。タブを、次のタブの位置までの空白に直す（`width` を書いたら、先に字下げの幅を変える）
+    pub(super) fn retab(&mut self, lines: Range<usize>, width: Option<usize>) {
+        if let Some(width) = width {
+            self.set_tab_width(width);
+        }
+        let width = self.vim.settings.shift_width.max(1);
+        let contents = self.line_contents(lines.clone());
+        let expanded: Vec<String> = contents
+            .iter()
+            .map(|line| expand_tabs(line, width))
+            .collect();
+        if expanded != contents {
+            let cursor = self
+                .text
+                .line(self.cursor())
+                .clamp(lines.start, lines.end - 1);
+            self.replace_lines(lines, &expanded, cursor);
+        }
+    }
+
+    /// `:sort`
+    pub(super) fn sort_lines(&mut self, lines: Range<usize>, options: SortOptions) {
+        let sorted = sorted(self.line_contents(lines.clone()), options);
+        self.replace_lines(lines.clone(), &sorted, lines.start);
+    }
+
+    /// `:g/pattern/d` `:v/pattern/d`
+    pub(super) fn delete_matching_lines(
+        &mut self,
+        lines: Range<usize>,
+        pattern: &str,
+        delete: Matching,
+    ) {
+        let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
+            self.notify(Notice::InvalidPattern(pattern.to_string()));
+            return;
+        };
+        let contents = self.line_contents(lines.clone());
+        let total = contents.len();
+        let kept: Vec<String> = contents
+            .into_iter()
+            .filter(|line| {
+                let matched = query.regex().is_some_and(|regex| regex.is_match(line));
+                matched != (delete == Matching::Matching)
+            })
+            .collect();
+        if kept.len() == total {
+            self.notify(Notice::PatternNotFound(pattern.to_string()));
+            return;
+        }
+        self.replace_lines(lines.clone(), &kept, lines.start);
+        self.notify(Notice::FewerLines(total - kept.len()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// `:sort` に付けるのと同じ文字で指定する（`!` `n` `u` `i`）
+    fn options(flags: &str) -> SortOptions {
+        SortOptions {
+            reverse: flags.contains('!'),
+            numeric: flags.contains('n'),
+            unique: flags.contains('u'),
+            ignore_case: flags.contains('i'),
+        }
+    }
+
+    fn strings(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn first_number_finds_signed_and_decimal_numbers() {
+        assert_eq!(first_number("x-1.5y 3"), Some(-1.5));
+        assert_eq!(first_number("item 42"), Some(42.0));
+        assert_eq!(first_number("none"), None);
+    }
+
+    #[test]
+    fn numeric_sort_puts_lines_without_numbers_first() {
+        let lines = strings(&["b10", "x", "a2", "c-1"]);
+        assert_eq!(
+            sorted(lines, options("n")),
+            strings(&["x", "c-1", "a2", "b10"])
+        );
+    }
+
+    #[test]
+    fn unique_ignoring_case_keeps_the_first_of_equal_lines() {
+        let lines = strings(&["B", "a", "b", "A"]);
+        assert_eq!(sorted(lines, options("ui")), strings(&["a", "B"]));
+    }
+
+    #[test]
+    fn expand_tabs_fills_to_the_next_tab_stop() {
+        assert_eq!(expand_tabs("\ta", 4), "    a");
+        assert_eq!(expand_tabs("ab\tc", 4), "ab  c");
+        assert_eq!(expand_tabs("あ\tc", 4), "あ   c");
+    }
+
+    proptest! {
+        /// 逆順でなければ、重ねて並べ替えても変わらない
+        #[test]
+        fn sorting_is_idempotent(
+            lines in prop::collection::vec("[a-cA-C0-9 -]{0,4}", 0..8),
+            flags in "[nui]{0,3}",
+        ) {
+            let options = options(&flags);
+            let once = sorted(lines, options);
+            prop_assert_eq!(sorted(once.clone(), options), once);
+        }
+
+        /// 重複を除かなければ、並べ替えは行を入れ替えるだけ
+        #[test]
+        fn sorting_without_unique_keeps_every_line(
+            lines in prop::collection::vec("[a-cA-C0-9 -]{0,4}", 0..8),
+            flags in "[!ni]{0,3}",
+        ) {
+            let mut result = sorted(lines.clone(), options(&flags));
+            let mut original = lines;
+            result.sort();
+            original.sort();
+            prop_assert_eq!(result, original);
+        }
+
+        /// タブを直した行にはタブが残らず、タブ以外の文字は順に残る
+        #[test]
+        fn expanded_lines_have_no_tabs(line in "[\ta-cあ ]{0,12}", width in 1usize..9) {
+            let expanded = expand_tabs(&line, width);
+            prop_assert!(!expanded.contains('\t'));
+            prop_assert_eq!(expanded.replace(' ', ""), line.replace(['\t', ' '], ""));
+        }
+    }
+}

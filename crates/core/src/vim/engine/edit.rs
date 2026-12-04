@@ -1,0 +1,142 @@
+//! オペレータを使わない小さな編集（`r` `~` `J`）
+//!
+//! Visual モードの `r` `~` は `visual.rs`、矩形選択では `block.rs`。
+
+use crate::text::TextSource;
+use crate::vim::state::toggle_case;
+
+use super::Step;
+
+/// `J`: 行をつないだ文字列と、最後につないだ所（行頭からのバイト数。カーソルを置く）。
+///
+/// つなぐ行の行頭の空白は消し、空白 1 つでつなぐ。ただし、どちらかが空、前の行が空白で終わる、
+/// 次の行が `)` で始まるときは空白を入れない。
+fn join(first: String, rest: impl IntoIterator<Item = String>) -> (String, usize) {
+    let mut result = first;
+    let mut join_point = 0;
+    for line in rest {
+        let content = line.trim_start_matches([' ', '\t']);
+        let needs_space = !content.is_empty()
+            && !result.is_empty()
+            && !result.ends_with([' ', '\t'])
+            && !content.starts_with(')');
+        join_point = result.len();
+        if needs_space {
+            result.push(' ');
+        }
+        result.push_str(content);
+    }
+    (result, join_point)
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `r{char}`: カーソルから回数分の文字を置き換える。行末を越えるなら何もしない。
+    pub(super) fn replace_chars(&mut self, replacement: char) {
+        let count = self.take_count();
+        let cursor = self.cursor();
+        let line = self.text.line(cursor);
+        let line_end = self.text.line_range(line).end;
+        let mut end = cursor;
+        for _ in 0..count {
+            if end >= line_end {
+                return;
+            }
+            end = self.text.next(end);
+        }
+        if replacement == '\n' {
+            // 改行に置き換えるときは、回数によらず 1 つだけ入れる
+            self.replace_and_move(cursor..end, "\n".to_string(), |after| {
+                after.first_non_blank(line + 1)
+            });
+            return;
+        }
+        let content = replacement.to_string().repeat(count);
+        let target = cursor + content.len() - replacement.len_utf8();
+        self.replace(cursor..end, content);
+        self.move_cursor(target);
+    }
+
+    /// `~`: カーソルから回数分の文字の大文字・小文字を入れ替えて、右へ進む
+    pub(super) fn toggle_case(&mut self, count: usize) {
+        let cursor = self.cursor();
+        let line_range = self.text.line_range(self.text.line(cursor));
+        if line_range.is_empty() {
+            return;
+        }
+        let end = (0..count).fold(cursor, |at, _| {
+            if at < line_range.end {
+                self.text.next(at)
+            } else {
+                at
+            }
+        });
+        let toggled = toggle_case(&self.text.substring(cursor..end));
+        let next = cursor + toggled.len();
+        self.replace_and_move(cursor..end, toggled, |after| after.clamp_normal(next));
+    }
+
+    /// `J`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）
+    pub(super) fn join_lines(&mut self, count: usize, from_line: Option<usize>) {
+        let first = from_line.unwrap_or_else(|| self.text.line(self.cursor()));
+        let last = (first + count - 1).min(self.text.last_line());
+        if last <= first {
+            return;
+        }
+        let (result, join_point) = join(
+            self.text.line_text(first),
+            (first + 1..=last).map(|line| self.text.line_text(line)),
+        );
+        let start = self.text.line_range(first).start;
+        let range = start..self.text.line_range(last).end;
+        self.replace_and_move(range, result, |after| {
+            after.clamp_normal(start + join_point)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn join_all(lines: &[&str]) -> (String, usize) {
+        join(
+            lines[0].to_string(),
+            lines[1..].iter().map(ToString::to_string),
+        )
+    }
+
+    #[test]
+    fn join_puts_one_space_between_lines_and_drops_leading_blanks() {
+        assert_eq!(join_all(&["a", "  b", "\tc"]), ("a b c".to_string(), 3));
+    }
+
+    #[test]
+    fn join_adds_no_space_around_empty_lines_trailing_blanks_or_closing_parens() {
+        assert_eq!(join_all(&["f(x", ")"]), ("f(x)".to_string(), 3));
+        assert_eq!(join_all(&["a ", "b"]), ("a b".to_string(), 2));
+        assert_eq!(join_all(&["", "b"]), ("b".to_string(), 0));
+        assert_eq!(join_all(&["a", "   "]), ("a".to_string(), 1));
+    }
+
+    proptest! {
+        /// つないだ行は、元の行の中身（行頭の空白を除く）を順に並べ、間に空白を高々 1 つずつ入れたもの
+        #[test]
+        fn join_keeps_the_contents_in_order(lines in prop::collection::vec("[ a-z)]{0,6}", 1..6)) {
+            let (joined, join_point) = join(
+                lines[0].clone(),
+                lines[1..].iter().cloned(),
+            );
+            let contents: Vec<&str> = lines[1..]
+                .iter()
+                .map(|line| line.trim_start_matches([' ', '\t']))
+                .collect();
+            let minimum = lines[0].len() + contents.iter().map(|c| c.len()).sum::<usize>();
+            prop_assert!(joined.len() >= minimum);
+            prop_assert!(joined.len() <= minimum + contents.len());
+            prop_assert!(joined.starts_with(&lines[0]));
+            prop_assert!(join_point <= joined.len());
+            prop_assert_eq!(joined.replace(' ', ""), lines.concat().replace(' ', ""));
+        }
+    }
+}

@@ -1,0 +1,92 @@
+//! 印（`m{a-z}` で付け、`'a` `` `a `` で飛ぶ。`:marks` で一覧）
+//!
+//! 印は行番号と行頭からのバイト数で覚える（テキストを編集しても動かさない）。
+
+use crate::text::TextSource;
+use crate::vim::command::Notice;
+use crate::vim::state::{Mark, MarkJump};
+
+use super::Step;
+
+/// 行の `column` バイト目に一番近い、それより前の文字の頭。行が短くなっていれば行末
+fn char_start_at_or_before(content: &str, column: usize) -> usize {
+    let mut column = column.min(content.len());
+    while !content.is_char_boundary(column) {
+        column -= 1;
+    }
+    column
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `m{char}`: カーソルの位置に印を付ける（`a`〜`z` だけ）
+    pub(super) fn set_mark(&mut self, name: char) {
+        if !name.is_ascii_lowercase() {
+            return;
+        }
+        let cursor = self.cursor();
+        let line = self.text.line(cursor);
+        let column = cursor - self.text.line_range(line).start;
+        self.vim.memory.marks.insert(name, Mark { line, column });
+    }
+
+    /// `'a` `` `a ``。印がなければ知らせる（E20）
+    pub(super) fn jump_to_mark(&mut self, mark: char, jump: MarkJump) {
+        let Some(Mark { line, column }) = self.vim.memory.marks.get(&mark).copied() else {
+            self.notify(Notice::MarkNotSet);
+            return;
+        };
+        let line = line.min(self.text.last_line());
+        let target = match jump {
+            MarkJump::Line => self.text.first_non_blank(line),
+            MarkJump::Exact => {
+                let content = self.text.line_text(line);
+                self.text.line_range(line).start + char_start_at_or_before(&content, column)
+            }
+        };
+        self.move_cursor_or_head(target);
+    }
+
+    /// `:marks`: テキストの中にある印を、行番号（1 始まり）と行の中身を添えて知らせる
+    pub(super) fn list_marks(&mut self) {
+        let last = self.text.last_line();
+        let marks = self
+            .vim
+            .memory
+            .marks
+            .iter()
+            .filter(|(_, mark)| mark.line <= last)
+            .map(|(name, mark)| {
+                let text = self.text.line_text(mark.line).trim().to_string();
+                (*name, mark.line + 1, mark.column, text)
+            })
+            .collect();
+        self.notify(Notice::Marks(marks));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn mark_column_moves_back_to_the_start_of_a_character() {
+        // 「あ」は 3 バイト
+        assert_eq!(char_start_at_or_before("aあb", 2), 1);
+        assert_eq!(char_start_at_or_before("aあb", 4), 4);
+        assert_eq!(char_start_at_or_before("ab", 10), 2);
+    }
+
+    proptest! {
+        /// 返す位置は文字の頭で、元の位置と行末を越えない
+        #[test]
+        fn mark_column_is_a_char_boundary_not_after_the_column(
+            content in "[aあ😀]{0,8}",
+            column in 0usize..40,
+        ) {
+            let at = char_start_at_or_before(&content, column);
+            prop_assert!(content.is_char_boundary(at));
+            prop_assert!(at <= column.min(content.len()));
+        }
+    }
+}

@@ -1,0 +1,89 @@
+//! 置換（`:s` と、直前の置換を繰り返す `:&` `:&&`）
+
+use std::ops::Range;
+
+use crate::search::{Replacement, SearchQuery};
+use crate::text::TextSource;
+use crate::vim::command::Notice;
+use crate::vim::ex::{Occurrences, Substitute};
+use crate::vim::state::Mode;
+
+use super::Step;
+use super::search::vim_query;
+
+/// 1 行を置換した結果と、置き換えた数
+fn substitute_line(
+    query: &SearchQuery,
+    content: String,
+    replacement: &Replacement,
+    occurrences: Occurrences,
+) -> (String, usize) {
+    match occurrences {
+        Occurrences::All => {
+            let result = query.replace_all(&content, replacement);
+            (result.text, result.count)
+        }
+        Occurrences::First => query
+            .regex()
+            .and_then(|regex| regex.find(&content))
+            .and_then(|found| query.replace_at(&content, found.range(), replacement))
+            .map_or((content, 0), |replaced| (replaced.text, 1)),
+    }
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `:s`。最後に置き換えた行の先頭（空白以外）にカーソルを置き、2 か所以上なら数を知らせる
+    pub(super) fn substitute(&mut self, command: &Substitute) {
+        let Ok(query) = vim_query(&command.pattern, command.case, self.vim.memory.case) else {
+            self.notify(Notice::InvalidPattern(command.pattern.clone()));
+            return;
+        };
+        let replacement = query.replacement(&command.template);
+        let mut replaced_lines = Vec::new();
+        let mut substitutions = 0;
+        let mut changed_lines = 0;
+        let mut last_changed = None;
+        for line in command.lines.clone() {
+            let content = self.text.line_text(line);
+            let (result, count) =
+                substitute_line(&query, content, &replacement, command.occurrences);
+            if count > 0 {
+                substitutions += count;
+                changed_lines += 1;
+                last_changed = Some(line);
+            }
+            replaced_lines.push(result);
+        }
+        let Some(last_changed) = last_changed else {
+            self.notify(Notice::PatternNotFound(command.pattern.clone()));
+            return;
+        };
+        let start = self.text.line_range(command.lines.start).start;
+        let end = self.text.line_range(command.lines.end - 1).end;
+        self.vim.mode = Mode::Normal;
+        self.remove_cursor_moves();
+        self.replace_and_move(start..end, replaced_lines.join("\n"), |after| {
+            after.first_non_blank(last_changed)
+        });
+        if changed_lines > 1 || substitutions > 1 {
+            self.notify(Notice::Substitutions {
+                count: substitutions,
+                lines: changed_lines,
+            });
+        }
+    }
+
+    /// `:&`（`keep_flags` なら `:&&`）: 直前の置換を `lines` に繰り返す。`:&` はフラグを引き継がない
+    pub(super) fn repeat_substitute(&mut self, lines: Range<usize>, keep_flags: bool) {
+        let Some(previous) = self.vim.memory.last_substitute.clone() else {
+            self.notify(Notice::NoPreviousSubstitute);
+            return;
+        };
+        let mut command = Substitute { lines, ..previous };
+        if !keep_flags {
+            command.occurrences = Occurrences::First;
+            command.case = None;
+        }
+        self.substitute(&command);
+    }
+}

@@ -1,0 +1,237 @@
+//! 検索（`/` `?` の確定、`n` `N` `*` `#`）
+//!
+//! パターンは正規表現（[`crate::search`]）。入力中に探す処理（インクリメンタルサーチ）は `command_line.rs`。
+
+use std::ops::Range;
+
+use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
+use crate::text::TextSource;
+use crate::vim::command::Notice;
+use crate::vim::state::{CaseOptions, LastSearch};
+use crate::vim::text::CharClass;
+
+use super::Step;
+
+/// 見つからなかったときに知らせるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Quiet {
+    Yes,
+    No,
+}
+
+/// Vim の検索は正規表現。`case` を指定しなければ、ignorecase と smartcase に従う
+/// （既定では、大文字を含むときだけ大文字小文字を区別する）。
+pub(super) fn vim_query(
+    pattern: &str,
+    case: Option<CaseSensitivity>,
+    options: CaseOptions,
+) -> Result<SearchQuery, SearchError> {
+    let insensitive =
+        options.ignore_case && !(options.smart_case && pattern.chars().any(char::is_uppercase));
+    let case = case.unwrap_or(if insensitive {
+        CaseSensitivity::Insensitive
+    } else {
+        CaseSensitivity::Sensitive
+    });
+    SearchQuery::new(pattern, PatternSyntax::Regex, case)
+}
+
+/// `*` `#` で探すパターン。英数字の単語だけ単語境界を付ける（日本語の単語に `\b` は効かない）
+fn word_pattern(word: &str) -> String {
+    let escaped = regex::escape(word);
+    let is_ascii_word = word
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    if is_ascii_word {
+        format!(r"\b{escaped}\b")
+    } else {
+        escaped
+    }
+}
+
+const fn reversed(direction: Direction) -> Direction {
+    match direction {
+        Direction::Forward => Direction::Backward,
+        Direction::Backward => Direction::Forward,
+    }
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `/` `?` で入力したパターンで探す。空なら直前のパターンで探す
+    pub(super) fn search_from_command_line(
+        &mut self,
+        input: &str,
+        origin: usize,
+        direction: Direction,
+    ) {
+        let pattern = if input.is_empty() {
+            self.vim
+                .memory
+                .last_search
+                .as_ref()
+                .map(|search| search.pattern.clone())
+        } else {
+            Some(input.to_string())
+        };
+        let Some(pattern) = pattern else {
+            self.restore_cursor(origin);
+            self.notify(Notice::NoPreviousPattern);
+            return;
+        };
+        self.vim.memory.last_search = Some(LastSearch {
+            pattern: pattern.clone(),
+            direction,
+        });
+        match self.find(&pattern, origin, direction, Quiet::No) {
+            Some(found) => self.move_cursor_or_head(found.start),
+            None => self.restore_cursor(origin),
+        }
+    }
+
+    /// `*` `#`: カーソル下の単語を、単語全体として前後に探す
+    pub(super) fn search_word_under_cursor(&mut self, direction: Direction) {
+        let cursor = self.cursor();
+        let Some(range) = self
+            .text
+            .word_object(cursor, false, false)
+            .filter(|range| self.text.class(range.start) != CharClass::Blank)
+        else {
+            self.notify(Notice::NoStringUnderCursor);
+            return;
+        };
+        let pattern = word_pattern(&self.text.substring(range.clone()));
+        self.vim.memory.last_search = Some(LastSearch {
+            pattern: pattern.clone(),
+            direction,
+        });
+        self.search_repeatedly(&pattern, range.start, direction);
+    }
+
+    /// `n` `N`（`reverse`）: 直前の検索を同じ向き / 逆向きに繰り返す
+    pub(super) fn search_again(&mut self, reverse: bool) {
+        let Some(search) = self.vim.memory.last_search.clone() else {
+            self.notify(Notice::NoPreviousPattern);
+            return;
+        };
+        let direction = if reverse {
+            reversed(search.direction)
+        } else {
+            search.direction
+        };
+        let from = self.cursor();
+        self.search_repeatedly(&search.pattern, from, direction);
+    }
+
+    /// `from` から回数分探して、最後に見つけた所へ動く。途中で見つからなければ動かない
+    fn search_repeatedly(&mut self, pattern: &str, from: usize, direction: Direction) {
+        let mut offset = from;
+        for _ in 0..self.take_count() {
+            let Some(found) = self.find(pattern, offset, direction, Quiet::No) else {
+                return;
+            };
+            offset = found.start;
+        }
+        self.move_cursor_or_head(offset);
+    }
+
+    /// `from` の次の位置から（後方なら前の位置から）探す。
+    ///
+    /// 今は検索のたびにテキスト全体を写す（`regex` は連続した文字列を探すため）。
+    pub(super) fn find(
+        &mut self,
+        pattern: &str,
+        from: usize,
+        direction: Direction,
+        quiet: Quiet,
+    ) -> Option<Range<usize>> {
+        if pattern.is_empty() {
+            return None;
+        }
+        let start = match direction {
+            Direction::Forward => self.text.next(from).max(from + 1).min(self.text.len()),
+            Direction::Backward => from,
+        };
+        let Ok(query) = vim_query(pattern, None, self.vim.memory.case) else {
+            if quiet == Quiet::No {
+                self.notify(Notice::InvalidPattern(pattern.to_string()));
+            }
+            return None;
+        };
+        let text = self.text.substring(0..self.text.len());
+        let found = query.find_next(&text, start, direction);
+        if found.is_none() && quiet == Quiet::No {
+            self.notify(Notice::PatternNotFound(pattern.to_string()));
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn case(ignore_case: bool, smart_case: bool) -> CaseOptions {
+        CaseOptions {
+            ignore_case,
+            smart_case,
+        }
+    }
+
+    fn sensitivity(
+        pattern: &str,
+        explicit: Option<CaseSensitivity>,
+        options: CaseOptions,
+    ) -> CaseSensitivity {
+        vim_query(pattern, explicit, options)
+            .unwrap()
+            .case_sensitivity()
+    }
+
+    #[test]
+    fn smartcase_distinguishes_case_only_when_the_pattern_has_an_uppercase_letter() {
+        let options = case(true, true);
+        assert_eq!(
+            sensitivity("abc", None, options),
+            CaseSensitivity::Insensitive
+        );
+        assert_eq!(
+            sensitivity("aBc", None, options),
+            CaseSensitivity::Sensitive
+        );
+    }
+
+    #[test]
+    fn ignorecase_without_smartcase_ignores_uppercase_letters_in_the_pattern() {
+        assert_eq!(
+            sensitivity("aBc", None, case(true, false)),
+            CaseSensitivity::Insensitive
+        );
+        assert_eq!(
+            sensitivity("abc", None, case(false, true)),
+            CaseSensitivity::Sensitive
+        );
+    }
+
+    #[test]
+    fn explicit_case_wins_over_the_options() {
+        assert_eq!(
+            sensitivity("abc", Some(CaseSensitivity::Sensitive), case(true, true)),
+            CaseSensitivity::Sensitive
+        );
+    }
+
+    #[test]
+    fn word_pattern_adds_word_boundaries_only_to_ascii_words() {
+        assert_eq!(word_pattern("foo_1"), r"\bfoo_1\b");
+        assert_eq!(word_pattern("日本"), "日本");
+        assert_eq!(word_pattern("a.b"), r"a\.b");
+    }
+
+    #[test]
+    fn reversing_a_direction_twice_gives_it_back() {
+        for direction in [Direction::Forward, Direction::Backward] {
+            assert_ne!(reversed(direction), direction);
+            assert_eq!(reversed(reversed(direction)), direction);
+        }
+    }
+}

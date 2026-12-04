@@ -1,0 +1,258 @@
+//! レジスタ・OS のクリップボード・貼り付け（`p` `P`、Visual モードの `p`）
+//!
+//! レジスタは 1 つだけ（名前付きのレジスタはない）。矩形でヤンクしたものの貼り付けは `block.rs`。
+
+use crate::config::ClipboardSync;
+use crate::text::TextSource;
+use crate::vim::command::Command;
+use crate::vim::state::{Mode, Operator, Register, RegisterKind, Visual, VisualKind};
+
+use super::Step;
+
+/// レジスタに入れた文字列の出どころ（`vim.clipboard = "yank"` ではヤンクだけクリップボードに書く）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taken {
+    Yank,
+    /// 削除・変更・Visual モードの貼り付けで置き換えた文字列
+    Delete,
+}
+
+impl Taken {
+    pub(super) fn of(operator: Operator) -> Self {
+        if operator == Operator::Yank {
+            Self::Yank
+        } else {
+            Self::Delete
+        }
+    }
+}
+
+/// ほかのアプリでコピーされた文字列をレジスタにするときの形（末尾が改行なら行単位）
+fn register_from_clipboard(text: &str) -> Register {
+    let kind = if text.ends_with('\n') {
+        RegisterKind::Linewise
+    } else {
+        RegisterKind::Charwise
+    };
+    Register {
+        text: text.to_string(),
+        kind,
+    }
+}
+
+/// Visual モードの `p` で選択と入れ替える文字列。
+/// レジスタと選択の一方だけが行単位なら、改行を足して行の区切りを合わせる。
+fn put_replacement(register: Register, selected: &str, linewise_selection: bool) -> String {
+    let linewise_register = register.kind == RegisterKind::Linewise;
+    let mut replacement = register.text;
+    if linewise_register && !linewise_selection {
+        replacement.insert(0, '\n');
+    } else if !linewise_register && linewise_selection {
+        replacement.push('\n');
+    }
+    // 最終行（改行なし）を選んでいたら、末尾の改行は足さない
+    if !selected.ends_with('\n')
+        && replacement.ends_with('\n')
+        && (!linewise_register || linewise_selection)
+    {
+        replacement.pop();
+    }
+    replacement
+}
+
+/// Visual モードの `p` で選択から消した文字列を入れるレジスタ（行単位なら末尾を改行にそろえる）
+fn replaced_register(selected: String, linewise_selection: bool) -> Register {
+    if linewise_selection {
+        let text = if selected.ends_with('\n') {
+            selected
+        } else {
+            format!("{selected}\n")
+        };
+        Register {
+            text,
+            kind: RegisterKind::Linewise,
+        }
+    } else {
+        Register {
+            text: selected,
+            kind: RegisterKind::Charwise,
+        }
+    }
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// ヤンク・削除した文字列をレジスタに入れる。設定に合わせて OS のクリップボードにも書いてもらう
+    /// （ほかのアプリや `Cmd-V` で貼れるように）
+    pub(super) fn store_register(&mut self, register: Register, taken: Taken) {
+        let copy = match self.vim.settings.clipboard {
+            ClipboardSync::Always => true,
+            ClipboardSync::Yank => taken == Taken::Yank,
+            ClipboardSync::Never => false,
+        };
+        if copy {
+            self.out
+                .push(Command::CopyToClipboard(register.text.clone()));
+            self.vim.memory.clipboard = Some(register.text.clone());
+        }
+        self.vim.memory.register = Some(register);
+    }
+
+    /// `first` 行から `last` 行までを行単位のレジスタにする（最終行に改行がなくても末尾を改行にする）
+    pub(super) fn linewise_register(&self, first: usize, last: usize) -> Register {
+        let start = self.text.line_range_with_newline(first).start;
+        let end = self.text.line_range_with_newline(last).end;
+        let mut text = self.text.substring(start..end);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Register {
+            text,
+            kind: RegisterKind::Linewise,
+        }
+    }
+
+    /// Shell が読んだクリップボードの中身。最後に知っている中身と違えば、ほかでコピーされたものなので、
+    /// `p` で貼れるようレジスタに入れる
+    pub(super) fn clipboard_read(&mut self, text: &str) {
+        if self.vim.settings.clipboard == ClipboardSync::Never
+            || self.vim.memory.clipboard.as_deref() == Some(text)
+        {
+            return;
+        }
+        self.vim.memory.clipboard = Some(text.to_string());
+        if text.is_empty() {
+            return;
+        }
+        self.vim.memory.register = Some(register_from_clipboard(text));
+    }
+
+    /// `p`（`after`）`P`: レジスタの内容を回数分貼る。行単位なら行の下 / 上に貼る
+    pub(super) fn put(&mut self, after: bool, count: usize) {
+        let Some(register) = self.vim.memory.register.clone() else {
+            return;
+        };
+        if register.text.is_empty() {
+            return;
+        }
+        if register.kind == RegisterKind::Blockwise {
+            self.put_block(&register.text, after);
+            return;
+        }
+        let content = register.text.repeat(count);
+        let cursor = self.cursor();
+        let line = self.text.line(cursor);
+        if register.kind == RegisterKind::Linewise {
+            let range = self.text.line_range_with_newline(line);
+            if !after {
+                self.insert_lines(content, range.start, line);
+            } else if range.end > self.text.line_range(line).end {
+                self.insert_lines(content, range.end, line + 1);
+            } else {
+                // 最終行（改行なし）の下に貼る
+                let mut content = content;
+                content.pop();
+                self.insert_lines(format!("\n{content}"), range.end, line + 1);
+            }
+            return;
+        }
+        let line_range = self.text.line_range(line);
+        let position = if after && !line_range.is_empty() {
+            self.text.next(cursor)
+        } else {
+            cursor
+        };
+        let end = position + content.len();
+        self.replace_and_move(position..position, content, |after| after.previous(end));
+    }
+
+    /// 行単位の貼り付け。貼った最初の行（`cursor_line`）の先頭（空白以外）にカーソルを置く
+    fn insert_lines(&mut self, content: String, position: usize, cursor_line: usize) {
+        self.replace_and_move(position..position, content, |after| {
+            after.first_non_blank(cursor_line)
+        });
+    }
+
+    /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換え、消した文字列をレジスタに入れる
+    pub(super) fn put_over_visual(&mut self, visual: Visual) {
+        let Some(register) = self.vim.memory.register.clone() else {
+            return;
+        };
+        let range = self.visual_selection(visual);
+        let selected = self.text.substring(range.clone());
+        let linewise_selection = visual.kind == VisualKind::Line;
+        let linewise_register = register.kind == RegisterKind::Linewise;
+        let replacement = put_replacement(register, &selected, linewise_selection);
+        self.vim.mode = Mode::Normal;
+        self.store_register(
+            replaced_register(selected, linewise_selection),
+            Taken::Delete,
+        );
+        let start = range.start;
+        let end = start + replacement.len();
+        self.replace_and_move(range, replacement, |after| {
+            if linewise_register {
+                let offset = start + usize::from(!linewise_selection);
+                after.first_non_blank(after.line(offset.min(after.len())))
+            } else {
+                after.clamp_normal(after.previous(end))
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn register(text: &str, kind: RegisterKind) -> Register {
+        Register {
+            text: text.to_string(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn text_copied_elsewhere_is_linewise_when_it_ends_with_a_newline() {
+        assert_eq!(
+            register_from_clipboard("a\nb\n"),
+            register("a\nb\n", RegisterKind::Linewise)
+        );
+        assert_eq!(
+            register_from_clipboard("a\nb"),
+            register("a\nb", RegisterKind::Charwise)
+        );
+    }
+
+    #[test]
+    fn putting_lines_over_characters_puts_them_on_their_own_lines() {
+        let lines = register("x\n", RegisterKind::Linewise);
+        assert_eq!(put_replacement(lines.clone(), "bc", false), "\nx\n");
+        // 選んだ文字が改行で終わっていても同じ
+        assert_eq!(put_replacement(lines, "c\n", false), "\nx\n");
+    }
+
+    #[test]
+    fn putting_characters_over_lines_ends_them_with_a_newline_unless_on_the_last_line() {
+        let chars = register("x", RegisterKind::Charwise);
+        assert_eq!(put_replacement(chars.clone(), "a\n", true), "x\n");
+        assert_eq!(put_replacement(chars, "a", true), "x");
+        let lines = register("x\n", RegisterKind::Linewise);
+        assert_eq!(put_replacement(lines, "a", true), "x");
+    }
+
+    #[test]
+    fn replaced_lines_go_to_the_register_ending_with_a_newline() {
+        assert_eq!(
+            replaced_register("a".to_string(), true),
+            register("a\n", RegisterKind::Linewise)
+        );
+        assert_eq!(
+            replaced_register("a\n".to_string(), true),
+            register("a\n", RegisterKind::Linewise)
+        );
+        assert_eq!(
+            replaced_register("a".to_string(), false),
+            register("a", RegisterKind::Charwise)
+        );
+    }
+}

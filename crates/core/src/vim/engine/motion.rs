@@ -1,0 +1,415 @@
+//! モーション（カーソルの行き先）とスクロール
+//!
+//! 行き先の計算は [`Step::target`] の 1 つの match に並べる。文字や単語の境界を探す細かい計算は
+//! [`crate::vim::text::VimText`] にある。
+
+use std::ops::RangeInclusive;
+
+use crate::search::Direction;
+use crate::text::TextSource;
+use crate::vim::command::Command;
+use crate::vim::state::{Find, FindStop, Operator};
+use crate::vim::text::{CharClass, Column};
+
+use super::Step;
+
+/// モーション
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Motion {
+    Left,
+    Right,
+    Up,
+    Down,
+    /// `w` `W`
+    WordForward {
+        big: bool,
+    },
+    /// `b` `B`
+    WordBackward {
+        big: bool,
+    },
+    /// `e` `E`
+    WordEnd {
+        big: bool,
+    },
+    /// `ge` `gE`
+    WordEndBackward {
+        big: bool,
+    },
+    LineStart,
+    FirstNonBlank,
+    LineEnd,
+    /// `gg`（行番号なしなら先頭行）
+    FirstLine(Option<usize>),
+    /// `G`（行番号なしなら最終行）
+    LastLine(Option<usize>),
+    /// `f` `F` `t` `T`。`repeated` は `;` `,` による繰り返し
+    FindChar {
+        find: Find,
+        target: char,
+        repeated: bool,
+    },
+    /// `H` `M` `L`
+    Screen(ScreenLine),
+    /// `%`
+    MatchingBracket,
+    /// `}` `{`
+    Paragraph(Direction),
+}
+
+/// モーションの範囲の扱い
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MotionKind {
+    /// 終点の文字を含まない（`w` `h` `l` など）
+    Exclusive,
+    /// 終点の文字を含む（`e` `$`）
+    Inclusive,
+    /// 行単位（`j` `k` `gg` `G`）
+    Linewise,
+}
+
+/// 画面に見えている行のどこへ行くか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScreenLine {
+    /// `H`（上から何行目か。1 始まり）
+    Top(usize),
+    /// `M`
+    Middle,
+    /// `L`（下から何行目か。1 始まり）
+    Bottom(usize),
+}
+
+impl ScreenLine {
+    /// 見えている行（`visible`。両端を含む）のうち、行き先の行。テキストの最終行（`last_line`）より下は数えない。
+    ///
+    /// total function: 見えている行が逆さでも、回数が 0 でも行番号を返す。
+    fn line(self, visible: &RangeInclusive<usize>, last_line: usize) -> usize {
+        let top = (*visible.start()).min(last_line);
+        let bottom = (*visible.end()).min(last_line);
+        match self {
+            Self::Top(number) => (top + number.saturating_sub(1)).min(bottom),
+            Self::Middle => top.midpoint(bottom),
+            Self::Bottom(number) => (bottom + 1).saturating_sub(number).max(top),
+        }
+    }
+}
+
+/// `Ctrl-d` `Ctrl-u`（`half`）と `Ctrl-f` `Ctrl-b` で動かす行数。`page` は 1 画面の行数。
+///
+/// 半画面は回数があればその行数、1 画面は上下 2 行を重ねて残した行数を回数倍する。
+fn scroll_lines(half: bool, page: usize, count: Option<usize>) -> usize {
+    let page = page.max(2);
+    if half {
+        count.unwrap_or((page / 2).max(1))
+    } else {
+        (page - 2).max(1) * count.unwrap_or(1)
+    }
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// モーションのキー
+    pub(super) fn motion_for(&self, ch: char) -> Option<Motion> {
+        let count = self.vim.pending.count;
+        Some(match ch {
+            'h' => Motion::Left,
+            'l' | ' ' => Motion::Right,
+            'k' => Motion::Up,
+            'j' => Motion::Down,
+            'w' | 'W' => Motion::WordForward { big: ch == 'W' },
+            'b' | 'B' => Motion::WordBackward { big: ch == 'B' },
+            'e' | 'E' => Motion::WordEnd { big: ch == 'E' },
+            '0' => Motion::LineStart,
+            '^' => Motion::FirstNonBlank,
+            '$' => Motion::LineEnd,
+            'G' => Motion::LastLine(count),
+            '%' => Motion::MatchingBracket,
+            'H' => Motion::Screen(ScreenLine::Top(count.unwrap_or(1))),
+            'M' => Motion::Screen(ScreenLine::Middle),
+            'L' => Motion::Screen(ScreenLine::Bottom(count.unwrap_or(1))),
+            '}' => Motion::Paragraph(Direction::Forward),
+            '{' => Motion::Paragraph(Direction::Backward),
+            _ => return None,
+        })
+    }
+
+    /// モーションでカーソルを動かす。オペレータ（入力途中のもの、または `explicit`）があれば、その範囲に当てる。
+    pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
+        let operator = explicit.or(self.vim.pending.operator.map(|(operator, _)| operator));
+        let count = self.take_count();
+        let from = self.cursor();
+        let Some((mut target, mut kind)) = self.target(motion, from, count, operator) else {
+            // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない
+            self.clear_pending();
+            return;
+        };
+        if !matches!(motion, Motion::Up | Motion::Down) {
+            self.vim.memory.desired_column = (motion == Motion::LineEnd).then_some(Column::End);
+        }
+        if let Some(operator) = operator {
+            // `cw` は単語の末尾までを変更する（後ろの空白は残す）
+            if operator == Operator::Change
+                && let Motion::WordForward { big } = motion
+                && !matches!(self.text.class(from), CharClass::Blank | CharClass::Newline)
+            {
+                target = if self.text.is_word_end(from, big) {
+                    from
+                } else {
+                    self.text.word_end(from, big)
+                };
+                for _ in 1..count {
+                    target = self.text.word_end(target, big);
+                }
+                kind = MotionKind::Inclusive;
+            }
+            self.apply_operator(operator, from, target, kind, false);
+            self.clear_pending();
+            return;
+        }
+        self.move_cursor_or_head(target);
+        self.clear_pending();
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "モーションごとの行き先を 1 つの match に並べて見比べられるようにする"
+    )]
+    fn target(
+        &mut self,
+        motion: Motion,
+        from: usize,
+        count: usize,
+        operator: Option<Operator>,
+    ) -> Option<(usize, MotionKind)> {
+        let text = &self.text;
+        let line = text.line(from);
+        let line_range = text.line_range(line);
+        let repeat =
+            |start: usize, step: &dyn Fn(usize) -> usize| (0..count).fold(start, |at, _| step(at));
+        Some(match motion {
+            Motion::Left => (
+                repeat(from, &|at| {
+                    if at > line_range.start {
+                        text.previous(at)
+                    } else {
+                        at
+                    }
+                }),
+                MotionKind::Exclusive,
+            ),
+            Motion::Right => {
+                let limit = if operator.is_none() {
+                    text.last_char_start(line)
+                } else {
+                    line_range.end
+                };
+                let target = repeat(from, &|at| if at < limit { text.next(at) } else { at });
+                (target.min(limit), MotionKind::Exclusive)
+            }
+            Motion::Up | Motion::Down => {
+                let column = self
+                    .vim
+                    .memory
+                    .desired_column
+                    .unwrap_or_else(|| Column::At(text.column(from)));
+                self.vim.memory.desired_column = Some(column);
+                let target_line = if motion == Motion::Up {
+                    line.saturating_sub(count)
+                } else {
+                    (line + count).min(text.last_line())
+                };
+                (text.offset(target_line, column), MotionKind::Linewise)
+            }
+            Motion::WordForward { big } => {
+                let mut offset = from;
+                for index in 0..count {
+                    let next = text.word_forward(offset, big);
+                    // オペレータの最後の 1 回で次の行へ進む場合は、行末で止める（`dw` で改行を消さない）
+                    offset = if operator.is_some()
+                        && index == count - 1
+                        && text.line(next) > text.line(offset)
+                    {
+                        let end = text.line_range(text.line(offset)).end;
+                        if end > offset { end } else { next }
+                    } else {
+                        next
+                    };
+                }
+                (offset, MotionKind::Exclusive)
+            }
+            Motion::WordBackward { big } => (
+                repeat(from, &|at| text.word_backward(at, big)),
+                MotionKind::Exclusive,
+            ),
+            Motion::WordEnd { big } => (
+                repeat(from, &|at| text.word_end(at, big)),
+                MotionKind::Inclusive,
+            ),
+            Motion::WordEndBackward { big } => (
+                repeat(from, &|at| text.word_end_backward(at, big)),
+                MotionKind::Inclusive,
+            ),
+            Motion::LineStart => (line_range.start, MotionKind::Exclusive),
+            Motion::FirstNonBlank => (text.first_non_blank(line), MotionKind::Exclusive),
+            Motion::LineEnd => {
+                let target_line = (line + count - 1).min(text.last_line());
+                (text.last_char_start(target_line), MotionKind::Inclusive)
+            }
+            Motion::FirstLine(number) | Motion::LastLine(number) => {
+                let default = if matches!(motion, Motion::FirstLine(_)) {
+                    0
+                } else {
+                    text.last_line()
+                };
+                let target_line = number.map_or(default, |number| {
+                    number.saturating_sub(1).min(text.last_line())
+                });
+                (text.first_non_blank(target_line), MotionKind::Linewise)
+            }
+            Motion::FindChar {
+                find,
+                target,
+                repeated,
+            } => {
+                let forward = find.direction == Direction::Forward;
+                let till = find.stop == FindStop::Before;
+                let mut offset = from;
+                for index in 0..count {
+                    // `;` で `t` を繰り返すときは、すぐ隣の文字は飛ばす（同じ場所に止まり続けないように）
+                    let skip_adjacent = till && (repeated || index > 0);
+                    offset = text.find_char(target, offset, forward, skip_adjacent)?;
+                }
+                if till {
+                    offset = if forward {
+                        text.previous(offset)
+                    } else {
+                        text.next(offset)
+                    };
+                }
+                let kind = if forward {
+                    MotionKind::Inclusive
+                } else {
+                    MotionKind::Exclusive
+                };
+                (offset, kind)
+            }
+            Motion::Screen(screen) => {
+                let visible = self.view.viewport.visible_lines.as_ref()?;
+                let target_line = screen.line(visible, text.last_line());
+                (text.first_non_blank(target_line), MotionKind::Linewise)
+            }
+            Motion::MatchingBracket => (text.matching_bracket(from)?, MotionKind::Inclusive),
+            Motion::Paragraph(direction) => {
+                let forward = direction == Direction::Forward;
+                let current =
+                    (0..count).fold(line, |line, _| text.paragraph_boundary(line, forward));
+                if forward && current == text.last_line() && !text.line_range(current).is_empty() {
+                    // 最後の段落なら末尾まで
+                    let end = if operator.is_none() {
+                        text.last_char_start(current)
+                    } else {
+                        text.len()
+                    };
+                    (end, MotionKind::Exclusive)
+                } else {
+                    (text.line_range(current).start, MotionKind::Exclusive)
+                }
+            }
+        })
+    }
+
+    /// `Ctrl-d` `Ctrl-u`（半画面）、`Ctrl-f` `Ctrl-b`（1 画面）。表示とカーソルを同じ行数だけ動かす。
+    pub(super) fn scroll_page(&mut self, ch: char) {
+        let count = self.vim.pending.count.take();
+        let lines = scroll_lines(
+            matches!(ch, 'd' | 'u'),
+            self.view.viewport.page_lines,
+            count,
+        );
+        let down = matches!(ch, 'd' | 'f');
+        let cursor = self.cursor();
+        let line = self.text.line(cursor);
+        let target_line = if down {
+            (line + lines).min(self.text.last_line())
+        } else {
+            line.saturating_sub(lines)
+        };
+        if target_line == line {
+            return;
+        }
+        let column = self
+            .vim
+            .memory
+            .desired_column
+            .unwrap_or_else(|| Column::At(self.text.column(cursor)));
+        let target = self.text.offset(target_line, column);
+        let signed = isize::try_from(lines).unwrap_or(isize::MAX);
+        self.out
+            .push(Command::ScrollLines(if down { signed } else { -signed }));
+        self.move_cursor_or_head(target);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn screen_lines_count_from_the_top_and_bottom_of_the_visible_lines() {
+        let visible = 10..=19;
+        assert_eq!(ScreenLine::Top(1).line(&visible, 100), 10);
+        assert_eq!(ScreenLine::Top(3).line(&visible, 100), 12);
+        assert_eq!(ScreenLine::Middle.line(&visible, 100), 14);
+        assert_eq!(ScreenLine::Bottom(1).line(&visible, 100), 19);
+        assert_eq!(ScreenLine::Bottom(3).line(&visible, 100), 17);
+        // 回数が見えている行より多ければ反対の端で止まる
+        assert_eq!(ScreenLine::Top(50).line(&visible, 100), 19);
+        assert_eq!(ScreenLine::Bottom(50).line(&visible, 100), 10);
+    }
+
+    #[test]
+    fn screen_lines_ignore_lines_past_the_end_of_the_text() {
+        // テキストが 15 行目で終わるなら、`L` は 15 行目
+        assert_eq!(ScreenLine::Bottom(1).line(&(10..=19), 15), 15);
+        assert_eq!(ScreenLine::Middle.line(&(10..=19), 15), 12);
+    }
+
+    #[test]
+    fn half_page_scrolls_half_a_page_or_the_count() {
+        assert_eq!(scroll_lines(true, 30, None), 15);
+        assert_eq!(scroll_lines(true, 30, Some(4)), 4);
+        assert_eq!(scroll_lines(true, 0, None), 1);
+    }
+
+    #[test]
+    fn full_page_keeps_two_lines_of_context_and_multiplies_by_the_count() {
+        assert_eq!(scroll_lines(false, 30, None), 28);
+        assert_eq!(scroll_lines(false, 30, Some(2)), 56);
+        assert_eq!(scroll_lines(false, 1, None), 1);
+    }
+
+    proptest! {
+        /// `H` `M` `L` の行き先は、見えている行（テキストの中にある分）から出ない
+        #[test]
+        fn screen_line_stays_within_the_visible_lines(
+            start in 0usize..200,
+            height in 0usize..100,
+            last_line in 0usize..300,
+            number in 1usize..150,
+        ) {
+            let visible = start..=start + height;
+            let top = start.min(last_line);
+            let bottom = (start + height).min(last_line);
+            for screen in [ScreenLine::Top(number), ScreenLine::Middle, ScreenLine::Bottom(number)] {
+                let line = screen.line(&visible, last_line);
+                prop_assert!((top..=bottom).contains(&line), "{screen:?} → {line}");
+            }
+        }
+
+        /// 回数を付けなければ、スクロールは少なくとも 1 行動く
+        #[test]
+        fn scrolling_without_a_count_moves_at_least_one_line(page in 0usize..500, half: bool) {
+            prop_assert!(scroll_lines(half, page, None) >= 1);
+        }
+    }
+}

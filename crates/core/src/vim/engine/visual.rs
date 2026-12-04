@@ -1,0 +1,324 @@
+//! Visual モード（文字・行）の選択とコマンド
+//!
+//! Shift + 矢印で選ぶとき、エディタ側で選択が変わったとき（マウスのドラッグなど）もここで扱う。
+//! 矩形選択だけのことは `block.rs`。
+
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::text::TextSource;
+use crate::vim::command::{Command, Prompt};
+use crate::vim::input::{Key, KeyInput, Modifier};
+use crate::vim::state::{Mode, Operator, Visual, VisualKind};
+use crate::vim::text::VimText;
+
+use super::Step;
+use super::motion::MotionKind;
+
+/// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
+fn visual_selection<T: TextSource + ?Sized>(text: &VimText<'_, T>, visual: Visual) -> Range<usize> {
+    let (lower, upper) = (visual.lower(), visual.upper());
+    if visual.kind == VisualKind::Line {
+        let start = text.line_range_with_newline(text.line(lower)).start;
+        let end = text.line_range_with_newline(text.line(upper)).end;
+        return start..end;
+    }
+    lower..text.next(upper).min(text.len())
+}
+
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    pub(super) fn set_visual(&mut self, visual: Visual) {
+        self.vim.mode = Mode::Visual(visual);
+        self.show_visual();
+    }
+
+    pub(super) fn exit_visual(&mut self) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        self.vim.mode = Mode::Normal;
+        let target = self.text.clamp_normal(visual.head);
+        self.move_cursor(target);
+    }
+
+    pub(super) fn visual_selection(&self, visual: Visual) -> Range<usize> {
+        visual_selection(&self.text, visual)
+    }
+
+    /// Visual モードの選択範囲をエディタに出す（矩形選択なら行ごとの範囲）
+    pub(super) fn show_visual(&mut self) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        if visual.kind != VisualKind::Block {
+            let range = self.visual_selection(visual);
+            self.out.push(Command::Select(range));
+            return;
+        }
+        let visible: Vec<Range<usize>> = self
+            .block_ranges(visual)
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect();
+        let ranges = if visible.is_empty() {
+            std::iter::once(visual.head..visual.head).collect()
+        } else {
+            visible
+        };
+        self.out.push(Command::SelectBlock(ranges));
+    }
+
+    /// `gv`: 直前の選択を選び直す
+    pub(super) fn reselect_visual(&mut self) {
+        let Some(last) = self.vim.memory.last_visual else {
+            return;
+        };
+        if let Some(current) = self.vim.mode.visual() {
+            self.vim.memory.last_visual = Some(current);
+        }
+        let len = self.text.len();
+        self.vim.memory.desired_column = None;
+        self.set_visual(Visual {
+            kind: last.kind,
+            anchor: self.text.clamp_normal(last.anchor.min(len)),
+            head: self.text.clamp_normal(last.head.min(len)),
+        });
+    }
+
+    /// Visual モードで、モーション・前置き・オペレータのどれでもなかったキー
+    pub(super) fn visual_command(&mut self, ch: char, visual: Visual) {
+        if visual.kind == VisualKind::Block && self.block_command(ch, visual) {
+            return;
+        }
+        match ch {
+            'v' | 'V' => {
+                let kind = if ch == 'v' {
+                    VisualKind::Char
+                } else {
+                    VisualKind::Line
+                };
+                if visual.kind == kind {
+                    self.exit_visual();
+                } else {
+                    self.set_visual(Visual { kind, ..visual });
+                }
+            }
+            'o' => self.set_visual(Visual {
+                anchor: visual.head,
+                head: visual.anchor,
+                ..visual
+            }),
+            'x' => self.apply_visual_operator(Operator::Delete),
+            's' => self.apply_visual_operator(Operator::Change),
+            'p' | 'P' => self.put_over_visual(visual),
+            '~' => self.change_visual_case(Operator::ToggleCase),
+            'u' => self.change_visual_case(Operator::Lowercase),
+            'U' => self.change_visual_case(Operator::Uppercase),
+            'J' => {
+                let lower = self.text.line(visual.lower());
+                let upper = self.text.line(visual.upper());
+                self.vim.mode = Mode::Normal;
+                self.join_lines((upper - lower + 1).max(2), Some(lower));
+            }
+            'n' | 'N' => self.search_again(ch == 'N'),
+            _ => {
+                if let Some(prompt) = Prompt::from_key(ch) {
+                    self.open_command_line(prompt);
+                }
+            }
+        }
+    }
+
+    /// 選択範囲にオペレータを当てる（`d` `y` `c` `>` `<` `gu` …）
+    pub(super) fn apply_visual_operator(&mut self, operator: Operator) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        if operator.case_key().is_some() {
+            self.change_visual_case(operator);
+            return;
+        }
+        if visual.kind == VisualKind::Block {
+            self.apply_block_operator(operator, visual);
+            return;
+        }
+        let kind = if visual.kind == VisualKind::Line {
+            MotionKind::Linewise
+        } else {
+            MotionKind::Inclusive
+        };
+        self.vim.mode = Mode::Normal;
+        self.apply_operator(operator, visual.lower(), visual.upper(), kind, true);
+    }
+
+    /// Visual モードの `r{char}`: 選択した文字を（改行以外）すべて置き換える
+    pub(super) fn replace_visual(&mut self, replacement: char) {
+        if replacement == '\n' {
+            return;
+        }
+        self.transform_visual(|text| {
+            text.graphemes(true)
+                .map(|grapheme| if grapheme == "\n" { '\n' } else { replacement })
+                .collect()
+        });
+    }
+
+    /// Visual モードの `~` `u` `U`（`gu` `gU` `g~` も）
+    pub(super) fn change_visual_case(&mut self, operator: Operator) {
+        self.transform_visual(|text| operator.convert_case(text));
+    }
+
+    /// 選択した文字列を `transform` で置き換え、Normal モードに戻って選択の先頭にカーソルを置く。
+    /// 矩形選択なら行ごとに置き換える。
+    fn transform_visual(&mut self, transform: impl Fn(&str) -> String) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        if visual.kind == VisualKind::Block {
+            self.transform_block(visual, transform);
+            return;
+        }
+        let range = self.visual_selection(visual);
+        let content = transform(&self.text.substring(range.clone()));
+        self.vim.mode = Mode::Normal;
+        let start = range.start;
+        self.replace_and_move(range, content, |after| after.clamp_normal(start));
+    }
+
+    /// Shift と矢印キー: 普通のエディタと同じく範囲を選ぶ。Normal なら Visual にしてから動かし、
+    /// Visual ならそのまま動かす。Insert ではエディタコンポーネントに任せる（エディタコンポーネントが選ぶ）
+    pub(super) fn shift_arrow(&mut self, input: KeyInput) -> bool {
+        let arrow = matches!(input.key, Key::Left | Key::Right | Key::Up | Key::Down);
+        let plain = KeyInput {
+            modifier: Modifier::None,
+            ..input
+        };
+        match self.vim.mode {
+            Mode::Normal if arrow && self.vim.pending.is_idle() => {
+                self.key(KeyInput {
+                    key: Key::Char('v'),
+                    ..plain
+                });
+                self.key(plain)
+            }
+            Mode::Visual(_) if arrow => self.key(plain),
+            _ => false,
+        }
+    }
+
+    /// エディタ側で選択が変わったとき（マウス・Shift + 矢印など）。
+    /// 選択がなくなれば Normal モードに、ドラッグで選んだら Visual モードにする。
+    pub(super) fn selection_changed(&mut self) {
+        let selection = self.view.selection.clone();
+        let current = self.vim.mode.visual();
+        if matches!(self.vim.mode, Mode::Insert(_) | Mode::CommandLine(_)) {
+            return;
+        }
+        if let Some(visual) = current
+            && visual.kind == VisualKind::Block
+        {
+            // 矩形選択では、エディタからは表示した最初の範囲だけが届く
+            let first = self
+                .block_ranges(visual)
+                .into_iter()
+                .find(|range| !range.is_empty())
+                .unwrap_or(visual.head..visual.head);
+            if selection == first {
+                return;
+            }
+        }
+        if selection.is_empty() {
+            self.vim.mode = Mode::Normal;
+            self.clear_pending();
+            let clamped = self.text.clamp_normal(selection.start);
+            if clamped != selection.start {
+                self.move_cursor(clamped);
+            }
+            return;
+        }
+        if let Some(visual) = current
+            && selection == self.visual_selection(visual)
+        {
+            return;
+        }
+        let mut next = Visual {
+            kind: VisualKind::Char,
+            anchor: selection.start,
+            head: self.text.previous(selection.end),
+        };
+        // 右端はそのままで左端だけ動いた（Shift + ← で広げた）なら、左端を動かす側にする
+        if let Some(visual) = current
+            && visual.kind == VisualKind::Char
+        {
+            let previous = self.visual_selection(visual);
+            if previous.end == selection.end && previous.start != selection.start {
+                next.anchor = self.text.previous(selection.end);
+                next.head = selection.start;
+            }
+        }
+        self.vim.mode = Mode::Visual(next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::Buffer;
+    use proptest::prelude::*;
+
+    fn visual(kind: VisualKind, anchor: usize, head: usize) -> Visual {
+        Visual { kind, anchor, head }
+    }
+
+    #[test]
+    fn charwise_selection_includes_the_character_under_the_head() {
+        let buffer = Buffer::new("abc\nあい\n".to_string());
+        let text = VimText::new(&buffer);
+        assert_eq!(
+            visual_selection(&text, visual(VisualKind::Char, 1, 0)),
+            0..2
+        );
+        // 「い」は 3 バイト
+        assert_eq!(
+            visual_selection(&text, visual(VisualKind::Char, 4, 7)),
+            4..10
+        );
+    }
+
+    #[test]
+    fn linewise_selection_covers_whole_lines_with_their_newlines() {
+        let buffer = Buffer::new("abc\nde\nf".to_string());
+        let text = VimText::new(&buffer);
+        assert_eq!(
+            visual_selection(&text, visual(VisualKind::Line, 5, 1)),
+            0..7
+        );
+        // 最終行に改行がなければ、テキストの末尾まで
+        assert_eq!(
+            visual_selection(&text, visual(VisualKind::Line, 8, 8)),
+            7..8
+        );
+    }
+
+    proptest! {
+        /// 選択範囲は両端の文字を含み、テキストからはみ出さない
+        #[test]
+        fn selection_contains_both_ends(
+            content in "[a-cあ\n]{1,20}",
+            a in any::<prop::sample::Index>(),
+            b in any::<prop::sample::Index>(),
+            linewise: bool,
+        ) {
+            let starts: Vec<usize> = content.char_indices().map(|(at, _)| at).collect();
+            let (anchor, head) = (starts[a.index(starts.len())], starts[b.index(starts.len())]);
+            let buffer = Buffer::new(content.clone());
+            let text = VimText::new(&buffer);
+            let kind = if linewise { VisualKind::Line } else { VisualKind::Char };
+            let range = visual_selection(&text, visual(kind, anchor, head));
+            prop_assert!(range.end <= content.len());
+            prop_assert!(range.start <= anchor.min(head));
+            prop_assert!(range.end > anchor.max(head));
+        }
+    }
+}
