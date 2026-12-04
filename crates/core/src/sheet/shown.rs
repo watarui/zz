@@ -313,4 +313,17 @@ mod tests {
             prop_assert!(rows.iter().all(|&row| shown.contains(row) && (start..start + len).contains(&row)));
         }
     }
+
+    /// 表の外の行（`count` 行目から）は見せない。空かどうか、最初の行
+    #[test]
+    fn only_drops_rows_outside_the_table() {
+        let shown = Shown::only([3, 1, 1], 3);
+        assert_eq!(shown.len(), 1);
+        assert!(!shown.contains(3));
+        assert_eq!(shown.first(), Some(1));
+        assert!(Shown::only([], 5).is_empty());
+        assert!(Shown::all(0).is_empty());
+        assert!(!Shown::all(2).is_empty());
+        assert_eq!(Shown::only([], 5).first(), None);
+    }
 }

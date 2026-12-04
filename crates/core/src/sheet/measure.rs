@@ -224,4 +224,18 @@ mod tests {
         );
         assert_eq!(column_widths(&sheet, text, 0), [0, 0]);
     }
+
+    /// 時刻は 24:00 まで・分は 59 まで・秒は 60（うるう秒）まで。時差のあとに文字が続けば日付ではない
+    #[test]
+    fn time_fields_are_range_checked_and_nothing_may_follow_the_offset() {
+        assert!(date("2026-12-04 24:00").is_some());
+        assert_eq!(date("2026-12-04 25:00"), None);
+        assert!(date("2026-12-04 10:59").is_some());
+        assert_eq!(date("2026-12-04 10:60"), None);
+        assert!(date("2026-12-04 10:00:60").is_some());
+        assert_eq!(date("2026-12-04 10:00:61"), None);
+        assert!(date("2026-12-04T10:00:00+09:00").is_some());
+        assert_eq!(date("2026-12-04T10:00:00+09:00 extra"), None);
+        assert_eq!(date("2026-12-04T10:00:00Z extra"), None);
+    }
 }

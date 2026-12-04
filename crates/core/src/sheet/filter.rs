@@ -706,4 +706,11 @@ mod tests {
         assert_eq!(path_rows("path=k=v"), [3]);
         assert_eq!(path_rows("path=\"k=v\""), [3]);
     }
+
+    /// 表にない列の番号は、どの行にも合わない（最後の列の次の番号も）
+    #[test]
+    fn column_number_past_the_last_column_matches_nothing() {
+        assert_eq!(rows("3=\"\""), [2]);
+        assert_eq!(rows("4=\"\""), Vec::<usize>::new());
+    }
 }
