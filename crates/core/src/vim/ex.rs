@@ -614,6 +614,19 @@ mod tests {
         assert_eq!(parse("foo"), None);
     }
 
+    /// 印（`'a`）の行を範囲に使える。ない印なら読まない
+    #[test]
+    fn parses_ranges_with_marks() {
+        let with_marks = Lines {
+            marks: vec![('a', 1), ('b', 3)],
+            ..lines(0, 9)
+        };
+        let parse = |input| ExCommand::parse(input, &with_marks);
+        assert_eq!(parse("'ad"), Some(ExCommand::Delete(1..2)));
+        assert_eq!(parse("'b,'ad"), Some(ExCommand::Delete(1..4)));
+        assert_eq!(parse("'zd"), None);
+    }
+
     /// 元に戻す・やり直す・検索の強調を消す（短い名前でも長い名前でも）。元に戻すに回数は付けられない
     #[test]
     fn parses_undo_redo_and_nohlsearch() {
@@ -628,6 +641,15 @@ mod tests {
             assert_eq!(parse(name), Some(ExCommand::NoHighlight), "{name}");
         }
         assert_eq!(parse("u 2"), None);
+    }
+
+    /// 動かせないものは読まない（`:g` はパターンが要り、行を消すことしかできない。`:e` はファイル名が要る）
+    #[test]
+    fn refuses_commands_it_cannot_run() {
+        let parse = |input| ExCommand::parse(input, &lines(0, 3));
+        for input in ["g//d", "g/a/p", "g/a/s/x/y/", "v//d", "e", "edit"] {
+            assert_eq!(parse(input), None, ":{input}");
+        }
     }
 
     /// `:` の候補のうち、引数を続けて打たないものは、そのまま実行できる（候補と読み取りが食い違わない）
@@ -702,10 +724,18 @@ mod tests {
         );
         assert_eq!(Substitute::parse("/a/b/x", 0..1), None, "知らないフラグ");
         assert_eq!(
+            Substitute::parse("/a/b/g/", 0..1),
+            None,
+            "フラグのあとの区切りは不正（Vim と同じ）"
+        );
+        assert_eq!(
             Substitute::parse(" /a/b/", 0..1).map(|substitute| substitute.pattern),
             Some("a".to_string()),
             "区切りの前の空白は飛ばす"
         );
         assert_eq!(Substitute::parse("  ", 0..1), None);
+        // 英数字と `\` は区切りにできない（Vim でも `:s1a1b1` は回数の指定、`:s\` は前のパターンを使う別の書き方）
+        assert_eq!(Substitute::parse("1a1b1", 0..1), None);
+        assert_eq!(Substitute::parse(r"\a\b\", 0..1), None);
     }
 }
