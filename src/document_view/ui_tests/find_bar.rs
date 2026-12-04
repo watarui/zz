@@ -6,8 +6,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
 use zz_core::vim::ModeKind;
 
-use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
+use super::super::{DocumentView, ShowFind};
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
 
 /// 置換バーを開くキー（`keymap` と同じ）
@@ -42,9 +42,18 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
     cx.run_until_parked();
 }
 
+/// 検索バーを開く（メニュー・パレットと同じアクション）。
+///
+/// ショートカット（Cmd-F）は使わない。Linux の Vim の Normal / Visual モードでは、Ctrl-F を Vim（1 画面下へ）が
+/// 先に受けるため。ショートカットは `cmd_f_opens_the_bar_even_in_vim_normal_mode`（macOS）と、Vim を切った
+/// `use_selection_for_find_then_find_next_without_the_bar` で確かめる
+fn open_find(cx: &mut VisualTestContext) {
+    act(cx, ShowFind);
+}
+
 /// 検索バーを開いて、検索語を打つ
 fn find(cx: &mut VisualTestContext, pattern: &str) {
-    press(cx, &primary("f"));
+    open_find(cx);
     keys(cx, pattern);
 }
 
@@ -59,9 +68,9 @@ fn find_and_replace(cx: &mut VisualTestContext, pattern: &str, replacement: &str
 // MARK: 探す
 
 #[gpui_kit::test]
-fn primary_f_opens_the_bar_and_typing_selects_the_first_match(cx: &mut TestAppContext) {
+fn opening_the_bar_and_typing_selects_the_first_match(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\nthree two\n", |_| {});
-    press(cx, &primary("f"));
+    open_find(cx);
     assert_eq!(panel(&view, cx), Some(Panel::Find));
     assert_eq!(pattern_field(&view, cx), (String::new(), true));
     keys(cx, "two");
@@ -69,6 +78,17 @@ fn primary_f_opens_the_bar_and_typing_selects_the_first_match(cx: &mut TestAppCo
     assert_eq!(count(&view, cx), (2, Some(0)));
     // 打った文字は本文に入らない（Vim にも届かない）
     assert_eq!(text(&view, cx), "one two\nthree two\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// macOS では、Vim の Normal モードでも Cmd-F で開く（Linux の Ctrl-F は Vim が先に受ける）
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn cmd_f_opens_the_bar_even_in_vim_normal_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
+    press(cx, "cmd-f");
+    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(pattern_field(&view, cx), (String::new(), true));
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
@@ -159,7 +179,7 @@ fn a_pattern_that_is_not_found_is_reported(cx: &mut TestAppContext) {
 fn opening_with_a_selection_searches_for_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two one\n", |_| {});
     keys(cx, "viw");
-    press(cx, &primary("f"));
+    open_find(cx);
     assert_eq!(pattern_field(&view, cx), ("one".to_string(), true));
     assert_eq!(count(&view, cx), (2, Some(0)));
     keys(cx, "<enter>");
@@ -208,7 +228,7 @@ fn the_regex_button_searches_with_a_regular_expression(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn an_invalid_regular_expression_finds_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a(b\n", |_| {});
-    press(cx, &primary("f"));
+    open_find(cx);
     click(cx, "regex");
     click(cx, PATTERN_ID);
     keys(cx, "(");
