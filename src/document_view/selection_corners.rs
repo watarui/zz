@@ -12,7 +12,7 @@ use std::ops::Range;
 use gpui_kit::base::input::{EditorState, RopeExt as _};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, ContentMask, Context, Hsla, IntoElement as _, PathBuilder, Pixels, Point,
+    AnyElement, Bounds, ContentMask, Context, Hsla, IntoElement as _, PathBuilder, Pixels, Point,
     Styled as _, Window, canvas, point, px,
 };
 use zz_core::layout::selection::{self, Edge, Paint, Span, Toward};
@@ -79,32 +79,7 @@ impl DocumentView {
         Some(
             canvas(
                 move |_, window, cx| {
-                    let state = state.read(cx);
-                    let input = state.input_bounds();
-                    let line_height = state.range_to_bounds(&(0..0))?.size.height;
-                    let active_row = state.text().offset_to_point(state.cursor()).row;
-                    let layout = Layout {
-                        state,
-                        window,
-                        cx,
-                        space,
-                        visible: (input.top() - line_height)..input.bottom(),
-                    };
-                    let shapes: Vec<Vec<Row>> = if block {
-                        vec![
-                            ranges
-                                .iter()
-                                .filter(|range| !range.is_empty())
-                                .flat_map(|range| layout.rows(range.clone(), active_row))
-                                .collect(),
-                        ]
-                    } else {
-                        ranges
-                            .iter()
-                            .map(|range| layout.rows(range.clone(), active_row))
-                            .collect()
-                    };
-                    Some((shapes, line_height, input))
+                    layout_shapes(state.read(cx), &ranges, block, space, window, cx)
                 },
                 move |_, layout, window, _| {
                     let Some((shapes, line_height, input)) = layout else {
@@ -134,27 +109,57 @@ impl DocumentView {
     }
 }
 
-/// 選択の表示行ごとの左右の端（テスト用）
-#[cfg(all(test, target_os = "macos"))]
-pub(super) fn selection_spans(
+/// 部品が配置した位置から、形ごとの表示行と行の高さ・本文の枠を求める。
+/// `block` なら `ranges` は矩形選択の行ごとの範囲で、まとめて 1 つの形にする
+fn layout_shapes(
     state: &EditorState,
-    range: Range<usize>,
+    ranges: &[Range<usize>],
+    block: bool,
+    space: Pixels,
     window: &Window,
     cx: &gpui_kit::App,
-) -> Vec<Span> {
+) -> Option<(Vec<Vec<Row>>, Pixels, Bounds<Pixels>)> {
     let input = state.input_bounds();
+    // 見えている最初の行の高さ（スクロールしていると 1 行目は配置されていない）
+    let first = state
+        .text()
+        .line_start_offset(state.visible_row_range()?.start);
+    let line_height = state.range_to_bounds(&(first..first))?.size.height;
+    let active_row = state.text().offset_to_point(state.cursor()).row;
     let layout = Layout {
         state,
         window,
         cx,
-        space: px(5.),
-        visible: (input.top() - px(100.))..input.bottom(),
+        space,
+        visible: (input.top() - line_height)..input.bottom(),
     };
-    layout
-        .rows(range, usize::MAX)
-        .into_iter()
-        .map(|row| row.span)
-        .collect()
+    let shapes = if block {
+        vec![
+            ranges
+                .iter()
+                .filter(|range| !range.is_empty())
+                .flat_map(|range| layout.rows(range.clone(), active_row))
+                .collect(),
+        ]
+    } else {
+        ranges
+            .iter()
+            .map(|range| layout.rows(range.clone(), active_row))
+            .collect()
+    };
+    Some((shapes, line_height, input))
+}
+
+/// 今の選択の表示行ごとの左右の端（テスト用）。角を描けないときは `None`
+#[cfg(all(test, target_os = "macos"))]
+pub(super) fn selection_spans(
+    state: &EditorState,
+    window: &Window,
+    cx: &gpui_kit::App,
+) -> Option<Vec<Span>> {
+    let (shapes, _, _) =
+        layout_shapes(state, &[state.selected_range()], false, px(5.), window, cx)?;
+    Some(shapes.into_iter().flatten().map(|row| row.span).collect())
 }
 
 /// 扇形を 1 つ塗る

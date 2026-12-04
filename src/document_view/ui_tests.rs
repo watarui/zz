@@ -1239,7 +1239,7 @@ fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
     let spans = cx.update(|window, cx| {
         let view = view.read(cx);
         let state = view.state.read(cx);
-        super::selection_corners::selection_spans(state, state.selected_range(), window, cx)
+        super::selection_corners::selection_spans(state, window, cx).unwrap_or_default()
     });
     // `bcd` と改行、`efgh` と改行、空の行の改行
     assert_eq!(spans.len(), 3, "{spans:?}");
@@ -1247,6 +1247,18 @@ fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
     assert_eq!(spans[1].left, spans[2].left);
     assert!(spans[2].right > spans[2].left);
     assert!(spans[1].right > spans[2].right);
+}
+
+#[gpui_kit::test]
+fn selection_rows_are_found_when_scrolled_past_the_first_line(cx: &mut TestAppContext) {
+    let text = "line\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &text, |_| {});
+    keys(cx, "Gkvk");
+    let spans = cx.update(|window, cx| {
+        let state = view.read(cx).state.read(cx);
+        super::selection_corners::selection_spans(state, window, cx)
+    });
+    assert_eq!(spans.map(|spans| spans.len()), Some(2));
 }
 
 #[gpui_kit::test]
