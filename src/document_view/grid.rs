@@ -1678,8 +1678,8 @@ impl DocumentView {
     }
 }
 
-/// テストから状態を見るための窓口
-#[cfg(test)]
+/// テストから状態を見るための窓口（画面を出さないテストは macOS でだけ動かしている）
+#[cfg(all(test, target_os = "macos"))]
 impl DocumentView {
     /// 表のカーソル（行・列）
     pub(super) fn grid_cursor(&self) -> Option<(usize, usize)> {
