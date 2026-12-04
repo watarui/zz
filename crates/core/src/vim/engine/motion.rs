@@ -260,11 +260,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let repeat =
             |start: usize, step: &dyn Fn(usize) -> usize| (0..count).fold(start, |at, _| step(at));
         Some(match motion {
-            // 1 文字ずつ動かし、行の端で止める（行をまたがない）。1 文字も動けなければ失敗する
-            // （上下に動くときの列を忘れない、マクロが止まる。Vim と同じ）
+            // 1 文字ずつ動かし、行の端で止める（行をまたがない）。オペレータなしで 1 文字も動けなければ
+            // 失敗する（上下に動くときの列を忘れない、マクロが止まる。Vim と同じ。行頭の `>h` は行をずらす）
             Motion::Left => {
                 let target = repeat(from, &|at| text.previous(at).max(line_range.start));
-                if target == from {
+                if target == from && operator.is_none() {
                     return None;
                 }
                 (target, MotionKind::Exclusive)
@@ -339,13 +339,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 repeat(from, &|at| text.word_end(at, big)),
                 MotionKind::Inclusive,
             ),
-            // 回数の途中でテキストの先頭に着いたら失敗する。オペレータは何もしない（`d3ge`）が、
-            // カーソルは先頭まで動く（Vim と同じ。`b` は先頭で止まるだけで失敗しない）
+            // 回数の途中で、先頭の単語の終わり（`a b` の `a`）に着いてからさらに戻ろうとすると失敗する。
+            // オペレータは何もしない（`d3ge`）が、カーソルは先頭まで動く。単語や空白をたどる途中で先頭に
+            // 着いたときは、そこで止まって成功（Vim と同じ。`b` は先頭で止まるだけで失敗しない）
             Motion::WordEndBackward { big } => {
+                let stops_at_start = match text.char_at(0) {
+                    Some('\n') => true,
+                    Some(ch) if !ch.is_whitespace() => text.is_word_end(0, big),
+                    _ => false,
+                };
                 let mut at = from;
                 for _ in 0..count {
                     if at == 0 {
-                        if operator.is_some() {
+                        if stops_at_start && operator.is_some() {
                             return None;
                         }
                         break;
