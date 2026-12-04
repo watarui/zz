@@ -50,6 +50,9 @@ fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         "right" => Key::Right,
         "up" => Key::Up,
         "down" => Key::Down,
+        // Vim に Ctrl-Shift-文字のコマンドはない。Linux ではアプリのショートカット（Ctrl-Shift-P のパレット・
+        // Ctrl-Shift-S の名前を付けて保存など）なので、Shift を落として Ctrl-文字として取らない
+        _ if modifier == Modifier::Control && modifiers.shift => return None,
         key => {
             // Ctrl 付きは修飾なしの文字（Ctrl-r なら r）、それ以外は Shift を反映した文字
             let text = if modifier == Modifier::None {
@@ -181,6 +184,14 @@ mod tests {
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
         let keystroke = Keystroke::parse(keys).unwrap();
         key_input(&keystroke, Millis(0)).map(|input| (input.key, input.modifier))
+    }
+
+    /// Ctrl-Shift-文字はアプリのショートカット（Linux の Ctrl-Shift-P のパレットなど）。Ctrl-文字は Vim に渡す
+    #[test]
+    fn ctrl_shift_letters_are_left_to_app_shortcuts() {
+        assert_eq!(input("ctrl-shift-p"), None);
+        assert_eq!(input("ctrl-shift-s"), None);
+        assert_eq!(input("ctrl-r"), Some((Key::Char('r'), Modifier::Control)));
     }
 
     #[test]

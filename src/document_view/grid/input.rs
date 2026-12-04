@@ -48,6 +48,9 @@ fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
         "f2" => Key::F2,
+        // Ctrl-Shift-文字は表（Vim のキー）では使わない。Linux ではアプリのショートカット（Ctrl-Shift-F の絞り込み・
+        // Ctrl-Shift-P のパレットなど）なので、Shift を落として Ctrl-文字として取らない
+        _ if modifiers.control && modifiers.shift => return None,
         key => {
             // Ctrl 付きは修飾なしの文字（Ctrl-d なら d）、それ以外は Shift を反映した文字
             let text = if modifiers.control {
@@ -277,5 +280,13 @@ mod tests {
         assert_eq!(input("ctrl-insert"), None);
         assert_eq!(input("shift-insert"), None);
         assert_eq!(input("shift-delete"), None);
+    }
+
+    /// Ctrl-Shift-文字はアプリのショートカット（Linux の Ctrl-Shift-F の絞り込みなど）。Ctrl-文字は表に渡す
+    #[test]
+    fn ctrl_shift_letters_are_left_to_app_shortcuts() {
+        assert_eq!(input("ctrl-shift-f"), None);
+        assert_eq!(input("ctrl-shift-p"), None);
+        assert_eq!(input("ctrl-f"), Some((Key::Char('f'), Modifier::Control)));
     }
 }

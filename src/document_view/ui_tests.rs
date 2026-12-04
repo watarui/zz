@@ -77,6 +77,20 @@ fn primary(key: &str) -> String {
     }
 }
 
+/// コピー・貼り付け・カットのキー。Linux では Ctrl-C / V / X は Vim のキー（Ctrl-V は矩形選択）なので、
+/// Cmd を Ctrl 系に割り当て直している環境と同じく Ctrl-Insert / Shift-Insert / Shift-Delete を使う
+fn clipboard_key(action: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return primary(action);
+    }
+    match action {
+        "c" => "ctrl-insert",
+        "v" => "shift-insert",
+        _ => "shift-delete",
+    }
+    .to_string()
+}
+
 /// 表で開く設定（既定）
 fn table(config: &mut AppConfig) {
     config.csv.table = true;
@@ -654,10 +668,10 @@ fn disabling_table_in_config_returns_to_text(cx: &mut TestAppContext) {
 fn copy_and_undo_shortcuts_work_in_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "vl");
-    cx.update(|window, cx| window.press(&primary("c"), cx));
+    cx.update(|window, cx| window.press(&clipboard_key("c"), cx));
     assert_eq!(clipboard(cx).as_deref(), Some("a\tb"));
     keys(cx, "<esc>0jj");
-    cx.update(|window, cx| window.press(&primary("v"), cx));
+    cx.update(|window, cx| window.press(&clipboard_key("v"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
     cx.update(|window, cx| window.press(&primary("z"), cx));
@@ -668,7 +682,7 @@ fn copy_and_undo_shortcuts_work_in_table(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
     cx.update(|window, cx| window.press(&primary("a"), cx));
     assert_eq!(selection(&view, cx), Some((0, 0, 3, 2)));
-    cx.update(|window, cx| window.press(&primary("x"), cx));
+    cx.update(|window, cx| window.press(&clipboard_key("x"), cx));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), ",,\n,,\n,,\n,,\n");
 }
