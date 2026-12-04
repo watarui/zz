@@ -1280,6 +1280,8 @@ impl Render for DraggedTab {
 struct Palette {
     state: Entity<CommandState>,
     kind: PaletteKind,
+    /// 一覧の絞り込みが変わったら描き直す（候補が 0 件になったらファイルのプレビューを隠すため）
+    _watching: Option<Subscription>,
 }
 
 enum PaletteKind {
@@ -1305,6 +1307,7 @@ impl Workspace {
         self.palette = Some(Palette {
             state,
             kind: PaletteKind::Commands(palette::entries(&self.other_documents(cx))),
+            _watching: None,
         });
         cx.notify();
     }
@@ -1328,7 +1331,13 @@ impl Workspace {
         let state = cx.new(|cx| CommandState::new(window, cx));
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        self.palette = Some(Palette { state, kind });
+        let watching = matches!(kind, PaletteKind::Files(_))
+            .then(|| cx.observe(&state, |_, _, cx| cx.notify()));
+        self.palette = Some(Palette {
+            state,
+            kind,
+            _watching: watching,
+        });
         cx.notify();
     }
 
@@ -1422,11 +1431,14 @@ impl Workspace {
             ),
             PaletteKind::Files(files) => (
                 Self::file_list(&palette.state, files, cx),
-                Some(pickers::render_preview(
-                    files,
-                    pickers::preview_height(window.viewport_size().height, self.palette_top()),
-                    cx,
-                )),
+                // 候補がないときは、前に選んでいた候補のプレビューを残さない
+                (palette.state.read(cx).matched_count() > 0).then(|| {
+                    pickers::render_preview(
+                        files,
+                        pickers::preview_height(window.viewport_size().height, self.palette_top()),
+                        cx,
+                    )
+                }),
                 PALETTE_WIDTH,
             ),
             PaletteKind::Ex(ex) => (Self::ex_list(&palette.state, ex, cx), None, PALETTE_WIDTH),

@@ -116,6 +116,7 @@ impl Workspace {
         let Some(Palette {
             state,
             kind: PaletteKind::Ex(ex),
+            ..
         }) = &self.palette
         else {
             return;
