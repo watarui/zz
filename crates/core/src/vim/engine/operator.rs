@@ -95,9 +95,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ) {
         self.clear_pending();
         self.vim.memory.desired_column = None;
+        if operator != Operator::Yank
+            && let Some(recording) = &mut self.vim.memory.recording
+        {
+            recording.operated = true;
+        }
         let (lower, upper) = (from.min(to), from.max(to));
         let (first_line, last_line) = (self.text.line(lower), self.text.line(upper));
         if let Some(direction) = shift_direction(operator) {
+            // 排他的なモーションが行頭で終わったら、その行は含めない（`>b` で前の行へ戻ったら前の行だけ。Vim と同じ）
+            let ends_at_line_start = kind == MotionKind::Exclusive
+                && last_line > first_line
+                && upper == self.text.line_range(last_line).start;
+            let last_line = if ends_at_line_start {
+                last_line - 1
+            } else {
+                last_line
+            };
             self.shift_lines(first_line, last_line, direction, 1);
             return;
         }

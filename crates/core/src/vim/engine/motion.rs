@@ -272,6 +272,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 (offset, MotionKind::Exclusive)
             }
+            // テキストの先頭からは戻れないので失敗する（`>b` も何もしない。Vim と同じ）
+            Motion::WordBackward { .. } | Motion::WordEndBackward { .. } if from == 0 => {
+                return None;
+            }
             Motion::WordBackward { big } => (
                 repeat(from, &|at| text.word_backward(at, big)),
                 MotionKind::Exclusive,

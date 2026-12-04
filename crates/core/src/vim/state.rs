@@ -484,6 +484,9 @@ pub struct Recording {
     pub keys: Vec<KeyInput>,
     /// Insert モードに入った位置
     pub insert_start: Option<usize>,
+    /// ヤンク以外のオペレータを当てた。テキストが変わらなくても直前の変更になる
+    /// （字下げのない行の `<<` のあとの `.` は `<<`。Vim と同じ）
+    pub operated: bool,
 }
 
 /// 直前の検索

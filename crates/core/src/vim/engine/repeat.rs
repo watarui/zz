@@ -75,10 +75,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         match self.vim.mode {
             Mode::Normal if self.vim.pending.is_idle() => {
-                let changed = self
-                    .out
-                    .iter()
-                    .any(|command| matches!(command, Command::Replace { .. }));
+                let changed = recording.operated
+                    || self
+                        .out
+                        .iter()
+                        .any(|command| matches!(command, Command::Replace { .. }));
                 if changed {
                     memory.last_change = Some(Change {
                         keys: recording.keys.clone(),
@@ -98,6 +99,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(Recording {
             keys,
             insert_start: Some(start),
+            ..
         }) = self.vim.memory.recording.take()
         else {
             return;
