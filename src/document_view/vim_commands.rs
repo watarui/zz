@@ -4,11 +4,14 @@
 //! 付帯情報・タブの並び）への頼みに直す。`:` コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
 //! 読み取り専用のタブでは、テキストを変える操作を通さず（[`Verdict::Block`]）、Vim を操作の前に戻す。
 
-use gpui_kit::base::input::{Backspace, Redo, Undo};
+use std::ops::Range;
+
+use gpui_kit::base::input::{Backspace, Enter, Redo, Undo};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
 use zz_core::config::{AppConfig, ClipboardSync};
+use zz_core::text::TextSource as _;
 use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
 use super::command_line::ExUi;
@@ -121,6 +124,7 @@ impl DocumentView {
                 };
                 self.select(target..target, cx);
             }
+            Command::BreakLine { strip } => self.break_line(strip, window, cx),
             Command::Undo => self.undo_or_redo(&Undo, window, cx),
             Command::Redo => self.undo_or_redo(&Redo, window, cx),
             Command::OpenCommandLine(prompt) => {
@@ -162,6 +166,34 @@ impl DocumentView {
             Command::Filter { range, command } => self.filter(range, command, window, cx),
             Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
         }
+    }
+
+    /// Insert モードの Enter をエディタに任せ（次の行の字下げはエディタが決める）、改行した行に残った字下げ
+    /// （`strip`。改行した位置より前）を消す。カーソルは新しい行のまま。
+    ///
+    /// 複数のカーソルで打っているときは、どのカーソルにも改行が入る。選択を 1 つにしないよう、そのときは消さない。
+    /// テキストの伸びが、主のカーソルに入った改行と字下げ（新しい行の頭からカーソルまで）より長いことで分かる
+    fn break_line(&mut self, strip: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.state.read(cx).text().len();
+        let enter = Enter {
+            secondary: false,
+            shift: false,
+        };
+        self.dispatch_to_editor(&enter, window, cx);
+        let (grown, cursor, new_line) = {
+            let state = self.state.read(cx);
+            let text = RopeText(state.text());
+            let cursor = state.cursor();
+            let new_line = text.line_start(text.line_of(cursor));
+            (text.len().saturating_sub(before), cursor, new_line)
+        };
+        let only_this_cursor = grown == cursor - new_line + 1;
+        if !only_this_cursor || new_line <= strip.end {
+            return;
+        }
+        self.replace(strip.clone(), "", window, cx);
+        let target = cursor - strip.len();
+        self.select(target..target, cx);
     }
 
     /// 今の処理（コピーなど）が終わってからクリップボードを読む

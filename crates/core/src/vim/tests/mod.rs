@@ -127,12 +127,27 @@ impl Harness {
         };
         let reaction = self.handle(Event::Key(input));
         self.last_handled = matches!(reaction, Reaction::Handled(_));
-        if let (Reaction::PassThrough, Modifier::None, Key::Char(ch)) = (reaction, modifier, key) {
+        match (reaction, modifier, key) {
             // エディタが文字を入力したことにする
-            self.record_history();
-            let at = self.selection.clone();
-            self.replace(at, &ch.to_string());
+            (Reaction::PassThrough, Modifier::None, Key::Char(ch)) => {
+                self.record_history();
+                let at = self.selection.clone();
+                self.replace(at, &ch.to_string());
+            }
+            (Reaction::PassThrough, Modifier::None, Key::Enter) => {
+                self.record_history();
+                self.enter();
+            }
+            _ => {}
         }
+    }
+
+    /// エディタの Enter の代わり: 改行して、カーソルの行の字下げを次の行にも入れる
+    fn enter(&mut self) {
+        let text = VimText::new(&self.text);
+        let indent = text.indentation(text.line(self.selection.start));
+        let at = self.selection.clone();
+        self.replace(at, &format!("\n{indent}"));
     }
 
     /// コマンドラインに入力して Enter を押す
@@ -165,10 +180,13 @@ impl Harness {
     }
 
     fn apply(&mut self, commands: &[Command]) {
-        if commands
-            .iter()
-            .any(|command| matches!(command, Command::Replace { .. } | Command::EraseTypedEscape))
-        {
+        // 元に戻す / やり直すは履歴を動かすので、ここでは積まない
+        if commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Replace { .. } | Command::EraseTypedEscape | Command::BreakLine { .. }
+            )
+        }) {
             self.record_history();
         }
         for command in commands {
@@ -190,6 +208,14 @@ impl Harness {
                     self.replace(previous..cursor, "");
                     let target = super::cursor_leaving_insert(&self.text, previous);
                     self.selection = target..target;
+                }
+                // エディタの Enter のあと、改行した行の字下げを消す（カーソルは新しい行のまま）
+                Command::BreakLine { strip } => {
+                    self.enter();
+                    let cursor = self.selection.start;
+                    self.text.replace(strip.clone(), "");
+                    let cursor = cursor - strip.len();
+                    self.selection = cursor..cursor;
                 }
                 Command::Undo => {
                     if let Some((text, selection)) = self.history.pop() {

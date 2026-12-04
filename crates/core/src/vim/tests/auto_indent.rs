@@ -1,7 +1,8 @@
 //! 自動で入れた字下げの後始末（Vim の 'autoindent' と同じ）。
 //!
 //! `o` `O` `cc` `S` は前の行の字下げを入れて Insert モードに入る。何も打たずに抜けたら、その字下げを消す
-//! （空の行に空白を残さない）。打った・カーソルを動かしたら、もう消さない。
+//! （空の行に空白を残さない）。何も打たずに改行したら、その行の字下げを消して新しい行へ移す。
+//! 打った・カーソルを動かしたら、もう消さない。
 
 use super::Harness;
 use crate::vim::ModeKind;
@@ -70,6 +71,45 @@ fn other_ways_into_insert_mode_leave_blank_lines_alone() {
     assert_eq!(vim.text.as_str(), "a\n    \nb");
     vim.keys("A<Esc>");
     assert_eq!(vim.text.as_str(), "a\n    \nb");
+}
+
+/// 何も打たずに改行したら、改行した行の字下げを消す（字下げは新しい行へ移る）
+#[test]
+fn breaking_an_untouched_auto_indent_moves_it_to_the_new_line() {
+    let mut vim = Harness::new("    a|bc");
+    vim.keys("o<CR>x<Esc>");
+    assert_eq!(vim.marked(), "    abc\n\n    |x");
+    // 続けて改行しても、空の行に空白を残さない
+    let mut vim = Harness::new("    a|bc");
+    vim.keys("o<CR><CR><Esc>");
+    assert_eq!(vim.marked(), "    abc\n\n\n|");
+    // エディタが Enter で入れた字下げも同じ
+    let mut vim = Harness::new("    a|bc");
+    vim.keys("A<CR><CR>x<Esc>");
+    assert_eq!(vim.marked(), "    abc\n\n    |x");
+}
+
+/// 打った行や、字下げのない行の改行はエディタに任せる（Vim は受け取らない）
+#[test]
+fn breaking_a_typed_line_is_left_to_the_editor() {
+    let mut vim = Harness::new("    a|bc");
+    vim.keys("ox");
+    vim.keys("<CR>");
+    assert!(!vim.last_handled);
+    let mut vim = Harness::new("a|bc");
+    vim.keys("o<CR>");
+    assert!(!vim.last_handled);
+    assert_eq!(vim.text.as_str(), "abc\n\n");
+}
+
+/// `.` で繰り返しても、改行した行の字下げを消す
+#[test]
+fn repeating_a_break_after_open_line_also_removes_the_indent() {
+    let mut vim = Harness::new("    a|bc\n    d");
+    vim.keys("o<CR>x<Esc>");
+    assert_eq!(vim.text.as_str(), "    abc\n\n    x\n    d");
+    vim.keys("j.");
+    assert_eq!(vim.text.as_str(), "    abc\n\n    x\n    d\n\n    x");
 }
 
 /// `.` で繰り返しても同じ（何も打たなかった `o` は字下げを消し、打った `o` は残す）

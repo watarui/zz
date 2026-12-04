@@ -113,6 +113,18 @@ fn is_refused_in_vim_normal_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
+/// 字下げだけの行で Enter を押しても、どのカーソルにも改行が入る（前の行の字下げを消すために選択を 1 つにしない）
+#[gpui_kit::test]
+fn enter_on_blank_lines_breaks_at_every_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "  foo\n  foo\n", |_| {});
+    keys(cx, "wi");
+    select_next(cx);
+    select_next(cx);
+    // 1 回目の Enter で選んだ語を改行と字下げに置き換え、2 回目は字下げだけの行で押す
+    keys(cx, "<enter><enter>x<esc>");
+    assert_eq!(text(&view, cx), "  \n  \n  x\n  \n  \n  x\n");
+}
+
 /// `jk` で Insert モードを抜けると、どの選択の場所でも打った `j` が消え、カーソルは 1 つになる
 #[gpui_kit::test]
 fn leaving_insert_mode_with_jk_removes_the_j_at_every_cursor(cx: &mut TestAppContext) {

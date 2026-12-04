@@ -691,6 +691,19 @@ fn leaving_right_after_enter_removes_the_new_line_indent(cx: &mut TestAppContext
     assert_eq!(text(&view, cx), "    abc\n    x\n\n");
 }
 
+/// 自動で入れた字下げに何も打たずに Enter を押すと、その行の字下げを消す（字下げは新しい行へ移り、
+/// 空の行に空白を残さない。Vim と同じ）
+#[gpui_kit::test]
+fn breaking_an_untouched_auto_indent_leaves_no_blanks_on_the_empty_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "    abc\n", |_| {});
+    keys(cx, "o<enter>x<esc>");
+    assert_eq!(text(&view, cx), "    abc\n\n    x\n");
+    // エディタが Enter で入れた字下げも同じ
+    keys(cx, "A<enter><enter>y<esc>");
+    assert_eq!(text(&view, cx), "    abc\n\n    x\n\n    y\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
 /// 矩形選択の `I` を `jk` で抜けても、ほかの行に同じ文字列が入り、`j` はどの行にも残らない
 #[gpui_kit::test]
 fn leaving_a_block_insert_with_jk_replicates_without_the_j(cx: &mut TestAppContext) {

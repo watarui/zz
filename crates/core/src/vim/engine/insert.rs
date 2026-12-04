@@ -2,7 +2,8 @@
 //!
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理だけ。
-//! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す）。
+//! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
+//! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
 use std::ops::Range;
 
@@ -10,9 +11,31 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::{Key, KeyInput};
-use crate::vim::state::{Insert, Mode, OnLeave};
+use crate::vim::state::{Insert, Mode, OnLeave, Recording};
+use crate::vim::text::VimText;
 
 use super::Step;
+
+/// 自動で入れた字下げに何も打たずに抜けるなら、消す字下げの範囲（行頭から `end` まで。`jk` で抜けるなら
+/// `end` は打った `j` の前）。空白だけで、カーソル（`cursor`）が行末にあるときだけ
+/// （Vim と同じく、ほかの行の空白には触らない）。
+///
+/// `.` の繰り返しは写したテキストで同じことを確かめるので、テキストを引数で受ける
+pub(super) fn untouched_indent<T: TextSource + ?Sized>(
+    text: &VimText<'_, T>,
+    on_leave: &OnLeave,
+    end: usize,
+    cursor: usize,
+) -> Option<Range<usize>> {
+    if !matches!(on_leave, OnLeave::StripAutoIndent) {
+        return None;
+    }
+    let line = text.line_range(text.line(cursor));
+    let indent = line.start..end;
+    let blank = text.substring(indent.clone());
+    (cursor == line.end && end > line.start && blank.chars().all(|ch| ch == ' ' || ch == '\t'))
+        .then_some(indent)
+}
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードのキー。エディタコンポーネントに任せるなら false
@@ -31,20 +54,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.exit_insert(cursor);
             return true;
         }
-        let Mode::Insert(insert) = &mut self.vim.mode else {
-            return false;
-        };
         let (Key::Char(ch), false) = (key, control) else {
-            insert.pending_escape = None;
-            match key {
-                // エディタが改行して、次の行に字下げを入れる
-                Key::Enter if !matches!(insert.on_leave, OnLeave::ReplicateBlock(_)) => {
-                    insert.on_leave = OnLeave::StripAutoIndent;
-                }
-                // 字下げを消すだけなら、まだ何も打っていない（Vim と同じ）
-                Key::Backspace => {}
-                _ => insert.typed(),
-            }
+            return self.insert_other_key(key, control, cursor);
+        };
+        let Mode::Insert(insert) = &mut self.vim.mode else {
             return false;
         };
         let settings = &self.vim.settings;
@@ -94,22 +107,51 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         false
     }
 
-    /// 自動で入れた字下げに何も打たずに抜けるなら、消す字下げの範囲（行頭から `end` まで。`jk` で抜けるなら
-    /// `end` は打った `j` の前）。空白だけで、カーソル（`cursor`）が行末にあるときだけ
-    /// （Vim と同じく、ほかの行の空白には触らない）
-    fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
-        let Mode::Insert(Insert {
-            on_leave: OnLeave::StripAutoIndent,
+    /// Insert モードの、文字でないキー（と Ctrl 付きの文字）。ふつうはエディタに任せる（false）。
+    ///
+    /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`Command::BreakLine`]）、
+    /// その行の字下げを消す。字下げは新しい行へ移る（Vim と同じ）
+    fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize) -> bool {
+        let strip = if key == Key::Enter && !control {
+            self.untouched_auto_indent(cursor, cursor)
+        } else {
+            None
+        };
+        let Mode::Insert(insert) = &mut self.vim.mode else {
+            return false;
+        };
+        insert.pending_escape = None;
+        match key {
+            // エディタが改行して、次の行に字下げを入れる
+            Key::Enter if !matches!(insert.on_leave, OnLeave::ReplicateBlock(_)) => {
+                insert.on_leave = OnLeave::StripAutoIndent;
+            }
+            // 字下げを消すだけなら、まだ何も打っていない（Vim と同じ）
+            Key::Backspace => {}
+            _ => insert.typed(),
+        }
+        let Some(strip) = strip else {
+            return false;
+        };
+        // 消す字下げの後ろから入力を始めていたら（`o` の直後）、`.` のために覚えた入力の始まりも一緒にずらす
+        if let Some(Recording {
+            insert_start: Some(start),
             ..
-        }) = self.vim.mode
-        else {
+        }) = &mut self.vim.memory.recording
+            && *start > strip.start
+        {
+            *start = start.saturating_sub(strip.len()).max(strip.start);
+        }
+        self.out.push(Command::BreakLine { strip });
+        true
+    }
+
+    /// 今の Insert モードで、自動で入れた字下げに何も打たずに抜けるなら、消す字下げの範囲（[`untouched_indent`]）
+    fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
+        let Mode::Insert(Insert { on_leave, .. }) = &self.vim.mode else {
             return None;
         };
-        let line = self.text.line_range(self.text.line(cursor));
-        let indent = line.start..end;
-        let blank = self.text.substring(indent.clone());
-        (cursor == line.end && end > line.start && blank.chars().all(|ch| ch == ' ' || ch == '\t'))
-            .then_some(indent)
+        untouched_indent(&self.text, on_leave, end, cursor)
     }
 
     /// `offset` から入力を始める。`on_leave` は抜けるときの後始末

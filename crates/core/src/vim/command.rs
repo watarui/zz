@@ -26,6 +26,14 @@ pub enum Command {
     /// 範囲で頼まない（[`Command::Replace`] にしない）のは、複数のカーソル（エディタコンポーネントの複数の選択）で
     /// 打っていると、どのカーソルの前にも 1 文字目が入っていて、その位置は Shell しか知らないため
     EraseTypedEscape,
+    /// Insert モードの Enter: 改行と次の行の字下げはエディタに任せ（エディタの Enter と同じ）、そのあと改行した行の
+    /// `strip`（自動で入れたまま何も打たなかった字下げ）を消す。カーソルは新しい行に残す（Vim の 'autoindent' と同じ）。
+    ///
+    /// 改行を [`Command::Replace`] で頼まないのは、次の行の字下げの決め方（次の行が深ければそれに合わせる など）と、
+    /// 複数のカーソルへの改行がエディタにあるため。複数のカーソルで打っているときは、選択を 1 つにしないよう字下げを消さない
+    BreakLine {
+        strip: Range<usize>,
+    },
     Undo,
     Redo,
     /// `/` `?` `:` のコマンドラインを開く
@@ -83,6 +91,7 @@ impl Command {
         match self {
             Self::Replace { .. }
             | Self::EraseTypedEscape
+            | Self::BreakLine { .. }
             | Self::Undo
             | Self::Redo
             | Self::Insert { .. }

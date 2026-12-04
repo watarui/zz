@@ -10,8 +10,10 @@ use crate::vim::Vim;
 use crate::vim::command::{Command, Reaction};
 use crate::vim::input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
 use crate::vim::state::{Change, Mode, Recording};
+use crate::vim::text::VimText;
 
 use super::Step;
+use super::insert::untouched_indent;
 
 /// 記録したキーの頭の回数を `count` に差し替える（`3dw` を `5.` で繰り返すと `5dw`）。
 ///
@@ -136,17 +138,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         if let Mode::Insert(insert) = &mut self.vim.mode {
             let inserted = change.inserted.unwrap_or_default();
+            let at = replay.selection.start;
+            // 改行から始まる入力（`o` のすぐあとの Enter）なら、打ったときと同じく、何も打っていない字下げを消して入れる
+            let start = if inserted.starts_with('\n') {
+                let text = VimText::new(&replay.buffer);
+                untouched_indent(&text, &insert.on_leave, at, at).map_or(at, |indent| indent.start)
+            } else {
+                at
+            };
             // 入力した文字列は、キーを通さずにまとめて入れる（打ったので、自動の字下げはもう消さない）
             if !inserted.is_empty() {
                 insert.typed();
             }
-            let at = replay.selection.start;
             let commands = vec![
                 Command::Replace {
-                    range: at..at,
+                    range: start..at,
                     text: inserted.clone(),
                 },
-                Command::MoveCursor(at + inserted.len()),
+                Command::MoveCursor(start + inserted.len()),
             ];
             replay.apply(&commands);
             self.out.extend(commands);
