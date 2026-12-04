@@ -112,6 +112,9 @@ mod tests {
     fn drops_duplicates_from_saved_list() {
         let recent = Recent::from_saved([path("/a"), path("/b"), path("/a")], 10);
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
+        // 多すぎる分は古いもの（後ろ）から捨てる
+        let recent = Recent::from_saved([path("/a"), path("/b"), path("/c")], 2);
+        assert_eq!(recent.paths(), [path("/a"), path("/b")]);
     }
 
     #[test]

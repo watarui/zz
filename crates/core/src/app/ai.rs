@@ -589,4 +589,32 @@ mod tests {
         assert_eq!(work_file_name(Some(".env")), "env");
         assert_eq!(work_file_name(None), "input.txt");
     }
+
+    /// 上限ちょうどの大きさなら、まだ指示文に入れて書き換えも受け取る
+    #[test]
+    fn text_of_exactly_the_limit_is_still_inlined() {
+        let mut bar = AiBar::new();
+        let text = "a".repeat(MAX_INPUT_BYTES);
+        let (ticket, _) = run(&mut bar, &text, 0..0);
+        assert!(matches!(bar.stage(), Stage::Running { target, .. } if target.original() == text));
+        let edited = format!("<edit>{}</edit>", "b".repeat(MAX_INPUT_BYTES));
+        bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok(&edited),
+        });
+        assert!(matches!(bar.stage(), Stage::Reviewing { .. }));
+    }
+
+    #[test]
+    fn notices_say_what_happened() {
+        assert!(!AiNotice::NoChange.is_error());
+        assert!(AiNotice::Failed("x".into()).is_error());
+        assert!(AiNotice::CannotEditLarge.is_error());
+        assert!(AiNotice::TextChanged.is_error());
+        assert_eq!(AiNotice::NoChange.to_string(), "AI: No changes");
+        assert_eq!(
+            AiNotice::CannotEditLarge.to_string(),
+            "AI: Cannot rewrite text over 500 KB (questions still work). Select a range first"
+        );
+    }
 }

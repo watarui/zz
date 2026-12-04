@@ -586,5 +586,29 @@ mod tests {
         let diff = diff("a\n", "a\n");
         assert!(diff.is_identical());
         assert!(diff.lines().is_empty());
+        let changed = super::tests::diff("a\n", "b\n");
+        assert!(!changed.is_identical());
+        assert!(!changed.lines().is_empty());
+    }
+
+    /// 変わっていない行をまとめた所は、まとめた行数を 1 行で見せる
+    #[test]
+    fn skipped_lines_are_shown_as_a_count() {
+        let old = (1..=20)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let new = old.replacen("10\n", "x\n", 1);
+        let diff = diff(&old, &new);
+        let listing = unified(&diff).unwrap();
+        let skipped: Vec<&str> = listing
+            .text()
+            .split('\n')
+            .zip(listing.lines())
+            .filter(|(_, line)| line.kind == LineKind::Skipped)
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(skipped, ["⋯ 6 lines", "⋯ 7 lines"]);
     }
 }

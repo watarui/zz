@@ -1176,6 +1176,69 @@ mod tests {
         assert!(!restored.wraps(&config()));
         assert_eq!(restored.csv_header_line(), 2);
         assert_eq!(restored.language(), &language("CSV"));
+        // 読み込んだときの文字コード・改行コードと、タブごとの表示の切り替えも残る
+        assert_eq!(restored.encoding(), TextEncoding::ShiftJis);
+        assert_eq!(restored.line_ending(), LineEnding::Crlf);
+        assert_ne!(document.options(), ViewOptions::default());
+        assert_eq!(restored.options(), document.options());
+    }
+
+    /// 開いたファイルを保存しても、言語は選び直さない（判定し直すのは、スクラッチパッドを初めて保存したときだけ）
+    #[test]
+    fn saving_a_file_keeps_its_language() {
+        let mut document = from_file(
+            "/tmp/notes",
+            &loaded("plain", TextEncoding::Utf8, LineEnding::Lf),
+        );
+        assert!(document.language().is_plain());
+        let commands = document.handle(
+            DocumentEvent::Saved {
+                path: PathBuf::from("/tmp/notes.tsv"),
+                encoding: TextEncoding::Utf8,
+                line_ending: LineEnding::Lf,
+                detected: language("TSV"),
+            },
+            &config(),
+        );
+        assert!(document.language().is_plain());
+        assert_eq!(commands, [DocumentCommand::Persist]);
+    }
+
+    /// 読み直すたびに版が上がる（色分けなどの作り直しの合図）
+    #[test]
+    fn loading_bumps_the_version() {
+        let mut document = Document::scratch();
+        let before = document.version();
+        document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from("/tmp/x.txt"),
+                document: loaded("a", TextEncoding::Utf8, LineEnding::Lf),
+                language: language("Plain Text"),
+            },
+            &config(),
+        );
+        assert_eq!(document.version(), before + 1);
+    }
+
+    /// スクラッチパッドの題名は先頭の 400 バイトほどだけから探す
+    #[test]
+    fn scratch_title_looks_only_near_the_top() {
+        let document = Document::scratch();
+        let late = format!("{}abc", "\n".repeat(400));
+        assert_eq!(document.title(&Buffer::new(late)), Title::Untitled);
+        let early = format!("{}abc", "\n".repeat(399));
+        assert_eq!(
+            document.title(&Buffer::new(early)),
+            Title::Text("abc".into())
+        );
+    }
+
+    #[test]
+    fn notices_read_in_english() {
+        assert_eq!(
+            DocumentNotice::ReadOnly.to_string(),
+            "Switched to read-only"
+        );
     }
 
     #[test]

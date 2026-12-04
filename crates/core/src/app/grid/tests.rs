@@ -797,7 +797,85 @@ fn unclosed_quote_does_not_edit() {
     );
 }
 
+/// 読み取り専用では、切り取り・貼り付け・メニューの操作も何もしない
+#[test]
+fn read_only_ignores_cut_paste_and_menu_actions() {
+    let mut grid = Harness::new(TABLE);
+    grid.access = Access::ReadOnly;
+    grid.send(Event::Cut);
+    grid.send(Event::Paste("x"));
+    grid.send(Event::Do(Action::DeleteRows));
+    assert_eq!(grid.text, TABLE);
+}
+
+/// 書いているセルをもう一度ダブルクリックしても、書いたものはそのまま
+#[test]
+fn double_clicking_the_cell_being_edited_keeps_the_draft() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jlax");
+    grid.send(Event::DoubleClicked(CellPos::new(1, 1)));
+    assert_eq!(grid.draft(), Some("ex"));
+    assert_eq!(grid.text, TABLE);
+}
+
+/// 2 行までのヤンク・貼り付けは知らせない（3 行から。Vim の 'report' と同じ）
+#[test]
+fn two_rows_are_not_reported() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("2yy");
+    assert_eq!(grid.notices(), []);
+    grid.keys("yy2p");
+    assert_eq!(grid.notices(), []);
+}
+
+/// `d$` `D` は行末まで、ほかのオペレータのあとの `c` は何もしない
+#[test]
+fn clears_to_the_end_of_the_row() {
+    let mut grid = Harness::new("a,b,c\n");
+    grid.keys("ld$");
+    assert_eq!(grid.text, "a,,\n");
+    let mut grid = Harness::new("a,b,c\n");
+    grid.keys("D");
+    assert_eq!(grid.text, ",,\n");
+    let mut grid = Harness::new("a,b,c\n");
+    grid.keys("dc");
+    assert_eq!(grid.text, "a,b,c\n");
+}
+
+/// 設定を変えたら、入力途中のキーは捨てる
+#[test]
+fn changing_settings_clears_pending_keys() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("d");
+    grid.grid.set_settings(Settings::default());
+    grid.keys("j");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (1, 0));
+}
+
+#[test]
+fn notices_read_in_english() {
+    assert!(Notice::ReadOnly.is_error());
+    assert!(Notice::UnclosedQuote.is_error());
+    assert!(!Notice::RowsYanked(3).is_error());
+    assert_eq!(Notice::FewerRows(3).to_string(), "3 fewer rows");
+    assert_eq!(Reaction::PassThrough.commands(), []);
+    assert_eq!(
+        Reaction::Handled(vec![Command::CloseEditor]).commands(),
+        [Command::CloseEditor]
+    );
+}
+
 // MARK: Vim を使わないとき
+
+/// Vim を使わないときは、`jk` で書き終えない（ただの文字）
+#[test]
+fn jk_is_plain_text_without_vim() {
+    let mut grid = Harness::plain(TABLE);
+    grid.quick("xjk");
+    assert_eq!(grid.draft(), Some("xjk"));
+    assert_eq!(grid.text, TABLE);
+}
 
 #[test]
 fn arrows_move_and_shift_arrows_select() {

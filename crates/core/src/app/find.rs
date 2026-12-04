@@ -628,6 +628,20 @@ mod tests {
         assert_eq!(h.bar.matches(), [2..3]);
     }
 
+    /// バーの切り替えと入力は、画面に出すために読み出せる
+    #[test]
+    fn bar_state_can_be_read_back() {
+        let mut h = Harness::new("a");
+        assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Insensitive);
+        assert_eq!(h.bar.syntax(), PatternSyntax::Literal);
+        h.send(FindEvent::ToggleCaseSensitivity);
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::ReplacementChanged("b"));
+        assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Sensitive);
+        assert_eq!(h.bar.syntax(), PatternSyntax::Regex);
+        assert_eq!(h.bar.replacement(), "b");
+    }
+
     #[test]
     fn recounts_on_text_change_while_open() {
         let mut h = Harness::new("a");
