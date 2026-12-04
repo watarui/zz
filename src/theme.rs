@@ -188,6 +188,13 @@ fn overlay(theme: &mut Theme, config: &AppConfig, default_font: SharedString) {
         theme.foreground = color(foreground);
     }
 
+    // タブ: 選んでいるタブは本文と同じ色にしてつなげ、ほかのタブ（タブバー）は本文から一段離す。
+    // テーマのままだと差がほとんどなく、どれを選んでいるか分かりにくい
+    let body = editor_background.unwrap_or(theme.background);
+    theme.tab_active = body;
+    theme.tab_bar = tab_bar_color(body, theme.tab_bar, theme.mode);
+    theme.title_bar = theme.tab_bar;
+
     // 表（CSV / TSV の表表示）: 地は本文と同じ色、見出しと行番号はタブバーの色にして沈ませる。
     // マス目の線は薄くし、行にマウスを載せても色は変えない
     theme.table = editor_background.unwrap_or(theme.background);
@@ -231,6 +238,33 @@ pub fn current(cx: &App) -> SharedString {
     Theme::global(cx).theme_name().clone()
 }
 
+/// タブバーの地が本文の地から、明るさでこれだけは離れるようにする
+const TAB_BAR_CONTRAST_DARK: f32 = 0.06;
+const TAB_BAR_CONTRAST_LIGHT: f32 = 0.07;
+
+/// 選んでいないタブ（タブバー）の地。テーマの色が本文に近すぎるときだけ、明るさをずらす。
+///
+/// ずらす向きはテーマに合わせる（本文より明るいタブバーなら明るく）。同じ色なら、
+/// 暗いテーマでも明るいテーマでも暗くする（明るいテーマで白より明るくはできないため）
+fn tab_bar_color(body: Hsla, bar: Hsla, mode: ThemeMode) -> Hsla {
+    let contrast = if mode.is_dark() {
+        TAB_BAR_CONTRAST_DARK
+    } else {
+        TAB_BAR_CONTRAST_LIGHT
+    };
+    let diff = bar.l - body.l;
+    if diff.abs() >= contrast {
+        return bar;
+    }
+    let lighter = diff > 0. && body.l + contrast <= 1.;
+    let l = if lighter {
+        body.l + contrast
+    } else {
+        (body.l - contrast).max(0.)
+    };
+    Hsla { l, a: 1., ..body }
+}
+
 fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {
     let alpha = if mode.is_dark() {
         SELECTION_ALPHA_DARK
@@ -244,6 +278,32 @@ fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hsl(l: f32) -> Hsla {
+        Hsla {
+            h: 0.6,
+            s: 0.2,
+            l,
+            a: 1.,
+        }
+    }
+
+    #[test]
+    fn タブバーが本文に近すぎるときだけ明るさをずらす() {
+        // 十分に離れていればテーマのまま
+        assert_eq!(tab_bar_color(hsl(0.2), hsl(0.3), ThemeMode::Dark), hsl(0.3));
+        // 明るいほうに少しだけ離れていれば、同じ向きに離す
+        let bar = tab_bar_color(hsl(0.2), hsl(0.22), ThemeMode::Dark);
+        assert!((bar.l - 0.26).abs() < 1e-6);
+        // 同じ色なら暗くする
+        let bar = tab_bar_color(hsl(0.2), hsl(0.2), ThemeMode::Dark);
+        assert!((bar.l - 0.14).abs() < 1e-6);
+        let bar = tab_bar_color(hsl(0.98), hsl(0.98), ThemeMode::Light);
+        assert!((bar.l - 0.91).abs() < 1e-6);
+        // 白に近い本文で明るくできなければ暗くする
+        let bar = tab_bar_color(hsl(0.99), hsl(1.0), ThemeMode::Light);
+        assert!((bar.l - 0.92).abs() < 1e-6);
+    }
 
     #[test]
     fn 同梱のテーマは読めて暗いのと明るいのがある() {

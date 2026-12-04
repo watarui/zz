@@ -501,7 +501,10 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::panic, reason = "依頼の形が違えば、その中身を見せてテストを止める")]
+    #[expect(
+        clippy::panic,
+        reason = "依頼の形が違えば、その中身を見せてテストを止める"
+    )]
     fn 大きなテキストはファイルとして渡して調べてもらう() {
         let mut bar = AiBar::new();
         bar.handle(AiEvent::Show);

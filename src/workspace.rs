@@ -501,6 +501,9 @@ impl Workspace {
         TitleBar::new()
             // タブの高さ（32px）と下の線（1px）に合わせる
             .h(TITLE_BAR_HEIGHT)
+            // タイトルバーの下の線は消し、タブバーの下の線だけを残す。選んでいるタブはその線を
+            // 自分の地で覆うので、タブと本文がつながって見える（Zed と同じ）
+            .border_b_0()
             .child(
                 h_flex()
                     .id("tab-strip")
@@ -545,6 +548,8 @@ impl Workspace {
             .pl_1()
             .pr(px(14.))
             .border_l_1()
+            // タイトルバーの下の線を消したので、タブバーの下の線をここまで延ばす
+            .border_b_1()
             .border_color(cx.theme().border)
             .child(scroll_button(
                 "tabs-left",
