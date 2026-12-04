@@ -933,6 +933,8 @@ impl Workspace {
         // 置いたばかりのテーマファイルも使えるように読み直す
         let mut problems = loaded.problems;
         problems.extend(crate::theme::load(cx));
+        // 言語の定義ファイルも読み直す（開いているタブの言語は、開き直すか選び直すと新しい定義になる）
+        problems.extend(crate::languages::load());
         if self.recent.set_limit(recent_limit(&self.config)) {
             self.recent_changed(cx);
         }

@@ -1,0 +1,8 @@
+# ワークフローで使う Action の版を月に 1 度見る。
+# Rust の依存は見ない（GPUI の版を固定しているので、上げるときは手でまとめて上げる。脆弱性は quality.yml の audit が見る）
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

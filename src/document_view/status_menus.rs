@@ -111,7 +111,16 @@ impl DocumentView {
         };
         match file::load_as(&path, encoding) {
             Ok(document) => {
-                self.send_document(DocumentEvent::Loaded { path, document }, window, cx);
+                let language = crate::languages::detect(&path, &document.text);
+                self.send_document(
+                    DocumentEvent::Loaded {
+                        path,
+                        document,
+                        language,
+                    },
+                    window,
+                    cx,
+                );
                 self.refresh_file_mode();
                 self.notify_message(
                     format!("{} で開き直しました", encoding.display_name()),
@@ -289,14 +298,14 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
 }
 
 fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("language", current.label())
+    status_button("language", crate::languages::label(&current))
         .tooltip("色分けする言語")
         .dropdown_menu(move |menu: PopupMenu, _, _| {
-            LanguageChoice::all()
+            LanguageChoice::all(&crate::languages::current())
                 .into_iter()
                 .map(|choice| {
                     document_item(
-                        choice.label(),
+                        crate::languages::label(&choice),
                         choice == current,
                         &this,
                         DocumentEvent::Choose(choice),

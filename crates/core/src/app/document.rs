@@ -18,7 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::config::AppConfig;
 use crate::encoding::{DecodedDocument, LineEnding, TextEncoding};
 use crate::sheet::Delimiter;
-use crate::syntax::SyntaxLanguage;
+use crate::syntax::{Language, Languages};
 use crate::text::TextSource;
 use crate::vim::{ModeKind, Toggle, VimOption};
 
@@ -82,10 +82,10 @@ impl Override {
 ///
 /// CSV / TSV は、表で見せるもの（`CSV`）と、列ごとに色を分けたテキストで見せるもの（`CSV (Color)`）の
 /// 2 つを並べる。言語と見せ方をまとめて選べるようにするため。ほかの言語に見せ方の区別はないので、
-/// 作れる組み合わせを [`LanguageChoice::ALL`] と [`LanguageChoice::of`] だけに限る（フィールドは公開しない）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// 作れる組み合わせを [`LanguageChoice::all`] と [`LanguageChoice::of`] だけに限る（フィールドは公開しない）
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LanguageChoice {
-    language: SyntaxLanguage,
+    language: Language,
     layout: Layout,
 }
 
@@ -100,42 +100,49 @@ enum Layout {
 }
 
 impl LanguageChoice {
-    /// メニューに並べる順
+    /// メニューに並べる順（言語の一覧は Shell が持つので、引数で受け取る）
     #[must_use]
-    pub fn all() -> Vec<Self> {
-        SyntaxLanguage::ALL
-            .into_iter()
+    pub fn all(languages: &Languages) -> Vec<Self> {
+        languages
+            .all()
+            .iter()
             .flat_map(|language| {
-                let layouts: &[Layout] = if Delimiter::of(language).is_some() {
+                let layouts: &[Layout] = if language.delimiter().is_some() {
                     &[Layout::Table, Layout::Colored]
                 } else {
                     &[Layout::Text]
                 };
-                layouts.iter().map(move |&layout| Self { language, layout })
+                layouts.iter().map(move |&layout| Self {
+                    language: language.clone(),
+                    layout,
+                })
             })
             .collect()
     }
 
     /// 今の言語と見せ方に当たる項目（`table` は表で見せているか）
     #[must_use]
-    pub const fn of(language: SyntaxLanguage, table: bool) -> Self {
-        let layout = match (Delimiter::of(language), table) {
+    pub fn of(language: &Language, table: bool) -> Self {
+        let layout = match (language.delimiter(), table) {
             (None, _) => Layout::Text,
             (Some(_), true) => Layout::Table,
             (Some(_), false) => Layout::Colored,
         };
-        Self { language, layout }
+        Self {
+            language: language.clone(),
+            layout,
+        }
     }
 
     #[must_use]
-    pub const fn language(self) -> SyntaxLanguage {
-        self.language
+    pub const fn language(&self) -> &Language {
+        &self.language
     }
 
-    /// メニューとステータスバーに出す名前
+    /// メニューとステータスバーに出す名前（英語。プレーンテキストの名前は Shell が訳す）
     #[must_use]
-    pub fn label(self) -> String {
-        let name = self.language.display_name();
+    pub fn label(&self) -> String {
+        let name = self.language.name();
         match self.layout {
             Layout::Text | Layout::Table => name.to_string(),
             Layout::Colored => format!("{name} (Color)"),
@@ -154,14 +161,19 @@ pub enum DocumentEvent {
     Loaded {
         path: PathBuf,
         document: DecodedDocument,
+        /// パスと中身から Shell が判定した言語（言語の一覧は Shell が持つ）
+        language: Language,
     },
     /// ファイルに保存した
     Saved {
         path: PathBuf,
         encoding: TextEncoding,
         line_ending: LineEnding,
+        /// 保存先のパスから Shell が判定した言語。
+        /// スクラッチパッドを保存して、言語がプレーンテキストのときだけ使う
+        detected: Language,
     },
-    SetLanguage(SyntaxLanguage),
+    SetLanguage(Language),
     /// 言語のメニューから選んだ（言語と、CSV / TSV なら見せ方も変える）
     Choose(LanguageChoice),
     /// 保存するときの文字コードを変える（中身はそのまま）
@@ -245,7 +257,7 @@ pub struct Snapshot {
     pub location: Location,
     pub encoding: TextEncoding,
     pub line_ending: LineEnding,
-    pub language: SyntaxLanguage,
+    pub language: Language,
     pub changes: Changes,
     pub access: Access,
     pub options: ViewOptions,
@@ -257,7 +269,7 @@ pub struct Document {
     location: Location,
     encoding: TextEncoding,
     line_ending: LineEnding,
-    language: SyntaxLanguage,
+    language: Language,
     changes: Changes,
     access: Access,
     options: ViewOptions,
@@ -280,7 +292,7 @@ impl Document {
             location: Location::Scratch,
             encoding: TextEncoding::Utf8,
             line_ending: LineEnding::Lf,
-            language: SyntaxLanguage::PlainText,
+            language: Language::default(),
             changes: Changes::Saved,
             access: Access::Editable,
             options: ViewOptions::default(),
@@ -312,7 +324,7 @@ impl Document {
             location: self.location.clone(),
             encoding: self.encoding,
             line_ending: self.line_ending,
-            language: self.language,
+            language: self.language.clone(),
             changes: self.changes,
             access: self.access,
             options: self.options,
@@ -320,11 +332,11 @@ impl Document {
         }
     }
 
-    /// ファイルから読み込んだドキュメント。言語はパスから、分からなければ中身から推定する
+    /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語
     #[must_use]
-    pub fn from_file(path: PathBuf, document: &DecodedDocument) -> Self {
+    pub fn from_file(path: PathBuf, document: &DecodedDocument, language: Language) -> Self {
         Self {
-            language: detect(&path, &document.text),
+            language,
             encoding: document.encoding,
             line_ending: document.line_ending,
             location: Location::File(path),
@@ -356,8 +368,8 @@ impl Document {
     }
 
     #[must_use]
-    pub fn language(&self) -> SyntaxLanguage {
-        self.language
+    pub const fn language(&self) -> &Language {
+        &self.language
     }
 
     #[must_use]
@@ -405,7 +417,9 @@ impl Document {
     /// 表で見せるなら、その区切り文字。CSV / TSV でなければ、設定にかかわらずテキストで見せる
     #[must_use]
     pub fn table(&self, config: &AppConfig) -> Option<Delimiter> {
-        Delimiter::of(self.language).filter(|_| self.options.table.resolve(config.csv.table))
+        self.language
+            .delimiter()
+            .filter(|_| self.options.table.resolve(config.csv.table))
     }
 
     /// タブやウィンドウのタイトル。スクラッチパッドは最初の空でない行（40 文字まで）
@@ -442,8 +456,12 @@ impl Document {
                 vec![Highlight, Persist]
             }
             DocumentEvent::CursorMoved(_) => vec![Persist],
-            DocumentEvent::Loaded { path, document } => {
-                self.language = detect(&path, &document.text);
+            DocumentEvent::Loaded {
+                path,
+                document,
+                language,
+            } => {
+                self.language = language;
                 self.location = Location::File(path);
                 self.encoding = document.encoding;
                 self.line_ending = document.line_ending;
@@ -463,16 +481,15 @@ impl Document {
                 path,
                 encoding,
                 line_ending,
+                detected,
             } => {
                 let was_scratch = self.location == Location::Scratch;
                 self.location = Location::File(path);
                 self.encoding = encoding;
                 self.line_ending = line_ending;
                 self.changes = Changes::Saved;
-                if was_scratch && self.language == SyntaxLanguage::PlainText {
-                    self.language = self.path().map_or(SyntaxLanguage::PlainText, |path| {
-                        SyntaxLanguage::detect_path(&path.to_string_lossy())
-                    });
+                if was_scratch && self.language.is_plain() {
+                    self.language = detected;
                     return vec![Highlight, Persist];
                 }
                 vec![Persist]
@@ -527,7 +544,7 @@ impl Document {
             Layout::Table => Override::On,
             Layout::Colored => Override::Off,
         };
-        if (choice.language, table) == (self.language, self.options.table) {
+        if choice.language == self.language && table == self.options.table {
             return Vec::new();
         }
         let highlight = (choice.language != self.language).then_some(DocumentCommand::Highlight);
@@ -636,16 +653,6 @@ pub enum CloseCheck {
     Confirm(Loss),
 }
 
-/// パスから言語を推定し、分からなければ中身から推定する
-fn detect(path: &Path, text: &str) -> SyntaxLanguage {
-    match SyntaxLanguage::detect_path(&path.to_string_lossy()) {
-        SyntaxLanguage::PlainText => {
-            SyntaxLanguage::detect_content(text).unwrap_or(SyntaxLanguage::PlainText)
-        }
-        language => language,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +661,17 @@ mod tests {
 
     fn config() -> AppConfig {
         AppConfig::default()
+    }
+
+    /// 組み込みの言語を名前で引く
+    fn language(name: &str) -> Language {
+        Languages::builtin().by_name(name).unwrap()
+    }
+
+    /// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルのドキュメントを作る
+    fn from_file(path: &str, document: &DecodedDocument) -> Document {
+        let language = Languages::builtin().detect(path, &document.text);
+        Document::from_file(PathBuf::from(path), document, language)
     }
 
     fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedDocument {
@@ -685,8 +703,8 @@ mod tests {
         );
         assert_eq!(document.encoding(), TextEncoding::ShiftJis);
         assert_eq!(document.changes(), Changes::Saved);
-        let mut file = Document::from_file(
-            PathBuf::from("/tmp/a.csv"),
+        let mut file = from_file(
+            "/tmp/a.csv",
             &loaded("", TextEncoding::Utf8, LineEnding::Lf),
         );
         file.handle(DocumentEvent::SetLineEnding(LineEnding::Crlf), &config());
@@ -706,6 +724,7 @@ mod tests {
             DocumentEvent::Loaded {
                 path: PathBuf::from("/tmp/x.csv"),
                 document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
+                language: language("CSV"),
             },
             &config(),
         );
@@ -717,7 +736,7 @@ mod tests {
             })
         );
         assert!(commands.contains(&DocumentCommand::Highlight));
-        assert_eq!(document.language(), SyntaxLanguage::Csv);
+        assert_eq!(document.language(), &language("CSV"));
         assert_eq!(document.encoding(), TextEncoding::Utf8Bom);
         assert_eq!(document.line_ending(), LineEnding::Crlf);
         assert_eq!(document.changes(), Changes::Saved);
@@ -725,11 +744,11 @@ mod tests {
 
     #[test]
     fn detects_language_from_content_without_extension() {
-        let document = Document::from_file(
-            PathBuf::from("/tmp/run"),
+        let document = from_file(
+            "/tmp/run",
             &loaded("#!/bin/bash\necho", TextEncoding::Utf8, LineEnding::Lf),
         );
-        assert_eq!(document.language(), SyntaxLanguage::Shell);
+        assert_eq!(document.language(), &language("Shell"));
     }
 
     #[test]
@@ -741,10 +760,11 @@ mod tests {
                 path: PathBuf::from("/tmp/x.tsv"),
                 encoding: TextEncoding::Utf8,
                 line_ending: LineEnding::Lf,
+                detected: language("TSV"),
             },
             &config(),
         );
-        assert_eq!(document.language(), SyntaxLanguage::Tsv);
+        assert_eq!(document.language(), &language("TSV"));
         assert_eq!(document.changes(), Changes::Saved);
         assert_eq!(document.title(&Buffer::new("a\tb")), "x.tsv");
     }
@@ -781,8 +801,9 @@ mod tests {
 
     #[test]
     fn language_menu_lists_csv_tsv_per_view_mode() {
-        let labels: Vec<String> = LanguageChoice::all()
-            .into_iter()
+        let languages = Languages::builtin();
+        let labels: Vec<String> = LanguageChoice::all(&languages)
+            .iter()
             .map(LanguageChoice::label)
             .collect();
         let at = labels.iter().position(|label| label == "CSV").unwrap();
@@ -790,17 +811,14 @@ mod tests {
             labels[at..at + 4],
             ["CSV", "CSV (Color)", "TSV", "TSV (Color)"]
         );
-        assert_eq!(labels.len(), SyntaxLanguage::ALL.len() + 2);
-        assert_eq!(LanguageChoice::of(SyntaxLanguage::Csv, true).label(), "CSV");
+        assert_eq!(labels.len(), languages.all().len() + 2);
+        assert_eq!(LanguageChoice::of(&language("CSV"), true).label(), "CSV");
         assert_eq!(
-            LanguageChoice::of(SyntaxLanguage::Csv, false).label(),
+            LanguageChoice::of(&language("CSV"), false).label(),
             "CSV (Color)"
         );
-        assert_eq!(
-            LanguageChoice::of(SyntaxLanguage::Json, true).label(),
-            "JSON"
-        );
-        for choice in LanguageChoice::all() {
+        assert_eq!(LanguageChoice::of(&language("JSON"), true).label(), "JSON");
+        for choice in LanguageChoice::all(&languages) {
             let table = choice.layout == Layout::Table;
             assert_eq!(LanguageChoice::of(choice.language(), table), choice);
         }
@@ -810,32 +828,32 @@ mod tests {
     fn choose_language_and_view_from_menu() {
         let config = AppConfig::default();
         let mut document = Document::scratch();
-        let choose = |document: &mut Document, language, table| {
+        let choose = |document: &mut Document, name: &str, table| {
             document.handle(
-                DocumentEvent::Choose(LanguageChoice::of(language, table)),
+                DocumentEvent::Choose(LanguageChoice::of(&language(name), table)),
                 &config,
             )
         };
-        let commands = choose(&mut document, SyntaxLanguage::Csv, false);
-        assert_eq!(document.language(), SyntaxLanguage::Csv);
+        let commands = choose(&mut document, "CSV", false);
+        assert_eq!(document.language(), &language("CSV"));
         assert_eq!(
             document.table(&config),
             None,
             "CSV (Color) はテキストで見せる"
         );
         assert!(commands.contains(&DocumentCommand::Highlight));
-        let commands = choose(&mut document, SyntaxLanguage::Csv, true);
+        let commands = choose(&mut document, "CSV", true);
         assert_eq!(document.table(&config), Some(Delimiter::Comma));
         assert!(
             !commands.contains(&DocumentCommand::Highlight),
             "言語は同じ"
         );
         assert!(commands.contains(&DocumentCommand::Persist));
-        assert_eq!(choose(&mut document, SyntaxLanguage::Csv, true), []);
+        assert_eq!(choose(&mut document, "CSV", true), []);
         // ほかの言語にしても、表にするかの切り替えは覚えておく
-        choose(&mut document, SyntaxLanguage::Json, false);
+        choose(&mut document, "JSON", false);
         assert_eq!(document.table(&config), None);
-        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Tsv), &config);
+        document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
         assert_eq!(document.table(&config), Some(Delimiter::Tab));
     }
 
@@ -846,7 +864,7 @@ mod tests {
         let mut document = Document::scratch();
         let flip = DocumentEvent::SetOption(VimOption::Table, Toggle::Flip);
         assert_eq!(document.table(&config), None);
-        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Csv), &config);
+        document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
         assert_eq!(
             document.table(&config),
             None,
@@ -854,15 +872,15 @@ mod tests {
         );
         document.handle(flip.clone(), &config);
         assert_eq!(document.table(&config), Some(Delimiter::Comma));
-        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Tsv), &config);
+        document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
         assert_eq!(document.table(&config), Some(Delimiter::Tab));
         // CSV / TSV でなければ、表にする設定でもテキストで見せる
-        document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Json), &config);
+        document.handle(DocumentEvent::SetLanguage(language("JSON")), &config);
         assert_eq!(document.table(&config), None);
         // 設定ファイルで表にしていても、このタブで切り替えたものを保つ
         config.csv.table = true;
         let mut other = Document::scratch();
-        other.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Csv), &config);
+        other.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
         assert_eq!(other.table(&config), Some(Delimiter::Comma));
         other.handle(flip, &config);
         assert_eq!(other.table(&config), None);
@@ -947,8 +965,8 @@ mod tests {
 
     #[test]
     fn restore_from_saved_metadata() {
-        let mut document = Document::from_file(
-            PathBuf::from("/tmp/a.csv"),
+        let mut document = from_file(
+            "/tmp/a.csv",
             &loaded("a", TextEncoding::ShiftJis, LineEnding::Crlf),
         );
         document.handle(DocumentEvent::TextChanged, &config());
@@ -964,7 +982,7 @@ mod tests {
         assert_eq!(restored.access(), Access::ReadOnly);
         assert!(!restored.wraps(&config()));
         assert_eq!(restored.csv_header_line(), 2);
-        assert_eq!(restored.language(), SyntaxLanguage::Csv);
+        assert_eq!(restored.language(), &language("CSV"));
     }
 
     #[test]
@@ -979,8 +997,8 @@ mod tests {
             scratch.close_check(&Buffer::new("\nmemo")),
             CloseCheck::Confirm(Loss::ScratchContent)
         );
-        let mut file = Document::from_file(
-            PathBuf::from("/tmp/a.txt"),
+        let mut file = from_file(
+            "/tmp/a.txt",
             &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
         );
         assert_eq!(file.close_check(&Buffer::new("x")), CloseCheck::Close);

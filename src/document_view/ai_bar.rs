@@ -23,7 +23,6 @@ use gpui_kit::{
 use zz_core::app::ai::{AiCommand, AiEvent, Stage};
 use zz_core::app::diff::{Diff, Side};
 use zz_core::app::document::{DocumentNotice, Verdict};
-use zz_core::syntax::SyntaxLanguage;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
@@ -210,8 +209,8 @@ impl DocumentView {
             .path()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned());
-        let language = self.document.language();
-        let format = (language != SyntaxLanguage::PlainText).then(|| language.display_name());
+        let language = self.document.language().clone();
+        let format = (!language.is_plain()).then(|| language.name());
         self.send_ai(
             AiEvent::Submit {
                 text: &text,

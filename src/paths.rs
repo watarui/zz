@@ -24,6 +24,11 @@ pub fn themes_dir() -> Option<PathBuf> {
     Some(config_file()?.parent()?.join("themes"))
 }
 
+/// 利用者の言語の定義ファイルを置くフォルダ（設定ファイルの隣の `syntax`）
+pub fn syntax_dir() -> Option<PathBuf> {
+    Some(config_file()?.parent()?.join("syntax"))
+}
+
 /// スクラッチパッドやタブの並びを保存するフォルダ。
 /// macOS は `~/Library/Application Support/zz`、Linux は `$XDG_DATA_HOME/zz`（なければ `~/.local/share/zz`）
 pub fn data_dir() -> Option<PathBuf> {

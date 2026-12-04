@@ -744,7 +744,6 @@ fn set_toggles_table_and_text(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
     use zz_core::app::document::{Document, DocumentEvent};
-    use zz_core::syntax::SyntaxLanguage;
     use zz_core::vim::{Toggle, VimOption};
 
     cx.update(|cx| {
@@ -755,7 +754,8 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
     let config = AppConfig::default();
     // 表にしていたタブの付帯情報
     let mut document = Document::scratch();
-    document.handle(DocumentEvent::SetLanguage(SyntaxLanguage::Csv), &config);
+    let csv = crate::languages::current().by_name("CSV").unwrap();
+    document.handle(DocumentEvent::SetLanguage(csv), &config);
     document.handle(
         DocumentEvent::SetOption(VimOption::Table, Toggle::On),
         &config,
@@ -858,11 +858,11 @@ fn csv_opens_as_table_by_default(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn language_menu_chooses_table_or_highlighted_text(cx: &mut TestAppContext) {
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
-    use zz_core::syntax::SyntaxLanguage;
 
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    let choose = |cx: &mut VisualTestContext, language, table| {
-        let choice = LanguageChoice::of(language, table);
+    let choose = |cx: &mut VisualTestContext, language: &str, table| {
+        let language = crate::languages::current().by_name(language).unwrap();
+        let choice = LanguageChoice::of(&language, table);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.send_document(DocumentEvent::Choose(choice), window, cx);
@@ -871,18 +871,46 @@ fn language_menu_chooses_table_or_highlighted_text(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     // CSV (Color)
-    choose(cx, SyntaxLanguage::Csv, false);
+    choose(cx, "CSV", false);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     keys(cx, "x");
     assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
     // CSV
-    choose(cx, SyntaxLanguage::Csv, true);
+    choose(cx, "CSV", true);
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     // TSV にすると、タブで区切った表になる
-    choose(cx, SyntaxLanguage::Tsv, true);
+    choose(cx, "TSV", true);
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     keys(cx, "ggsx<esc>");
     assert_eq!(text(&view, cx), "x\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+/// 定義ファイルのルールで色を付ける言語（Config）でも、描けて、編集できる
+#[gpui_kit::test]
+fn rule_highlighted_language_renders_and_edits(cx: &mut TestAppContext) {
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+
+    let (view, cx) = open(cx, "my.conf", "# c\nport = 1\n", |_| {});
+    assert_eq!(
+        view.read_with(cx, |view, _| view.document.language().name().to_string()),
+        "Config"
+    );
+    keys(cx, "x");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), " c\nport = 1\n");
+    // 言語のメニューでルールの言語に切り替えても同じ
+    let (view, cx) = open(cx, "a.txt", "# c\nport = 1\n", |_| {});
+    let config = crate::languages::current().by_name("Config").unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let choice = LanguageChoice::of(&config, false);
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    keys(cx, "jx");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "# c\nort = 1\n");
 }
 
 // MARK: 見出しの行の固定

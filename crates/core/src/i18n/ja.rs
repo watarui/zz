@@ -36,6 +36,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "読み取り専用のため編集できません",
     ),
     (
+        "Cannot read syntax {}: {}",
+        "言語の定義 {} を読めません: {}",
+    ),
+    (
         "Cannot read the built-in theme {}: {}",
         "同梱のテーマ {} を読めません: {}",
     ),

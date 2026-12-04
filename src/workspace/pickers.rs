@@ -24,7 +24,6 @@ use gpui_kit::{
 use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::tabs::TabsEvent;
 use zz_core::config::NonBlank;
-use zz_core::syntax::language::SyntaxLanguage as Language;
 
 use super::{CommandState, PaletteKind, Workspace};
 
@@ -41,6 +40,20 @@ const PREVIEW_MIN_HEIGHT: f32 = 80.;
 const SEARCH_HEIGHT: f32 = 60.;
 /// ステータスバーの高さと、その上に空ける間
 const BOTTOM_SPACE: f32 = 28. + 16.;
+
+/// エディタコンポーネントに渡す、色を付けない言語の名前
+const PLAIN: &str = "text";
+
+/// プレビューのエディタコンポーネントに渡す言語名。
+///
+/// プレビューは 1 つのエディタコンポーネントを使い回す。ハイライトを差し込むと Tree-sitter の色が
+/// 使えなくなるので、Tree-sitter の文法がある言語だけ色を付け、ほか（表・ルールの言語）は色なしで見せる
+fn preview_language(path: &Path) -> String {
+    crate::languages::detect_path(path)
+        .grammar()
+        .unwrap_or(PLAIN)
+        .to_string()
+}
 
 /// 開いているファイルの検索
 pub(super) struct Files {
@@ -65,7 +78,7 @@ impl Workspace {
             |this, window, cx| {
                 let editor = cx.new(|cx| {
                     let mut editor = EditorState::new(window, cx)
-                        .language("text")
+                        .language(PLAIN)
                         .line_number(true)
                         // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）
                         .soft_wrap(false);
@@ -138,11 +151,12 @@ impl Workspace {
         files: &Files,
         row: usize,
         cx: &Context<Self>,
-    ) -> Option<(Preview, &'static str)> {
+    ) -> Option<(Preview, String)> {
         let candidate = files.candidates.get(row)?;
-        let language = candidate.path.as_deref().map_or("text", |path| {
-            Language::detect_path(&path.to_string_lossy()).editor_language()
-        });
+        let language = candidate
+            .path
+            .as_deref()
+            .map_or_else(|| PLAIN.to_string(), preview_language);
         let preview = match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) => {
                 let view = self.views.get(id)?.document()?;
@@ -170,9 +184,9 @@ impl Workspace {
             Some((Preview::Text(lines), language)) => (lines.join("\n"), language),
             Some((Preview::Binary, _)) => (
                 "（文字ではないのでプレビューできません）".to_string(),
-                "text",
+                PLAIN.to_string(),
             ),
-            None => (String::new(), "text"),
+            None => (String::new(), PLAIN.to_string()),
         };
         files.editor.update(cx, |editor, cx| {
             editor.set_highlighter(language, cx);

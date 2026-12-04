@@ -1,0 +1,169 @@
+//! 言語の一覧（組み込み + 設定フォルダの `syntax/*.toml`）。
+//!
+//! 一覧はプロセスに 1 つ。どのファイルにどの言語を当てるかの判定・言語のメニュー・ハイライトの差し込み口が
+//! 同じ一覧を見るよう、引数で持ち回らずにここに置く。Core は一覧を持たず、判定した結果（`Language`）だけを
+//! 引数で受け取る。
+//!
+//! 設定を読み直すと一覧も作り直す（[`load`]）。作り直しても、開いているタブが持つ `Language` はそのまま使える
+//! （定義への参照を自分で持っている）。
+
+use std::path::Path;
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+
+use zz_core::app::document::LanguageChoice;
+use zz_core::syntax::{Language, Languages, Syntax};
+
+use crate::i18n::{render, t, tf};
+
+/// 今の一覧。[`load`] を呼ぶまでは組み込みの言語だけ
+static CURRENT: LazyLock<RwLock<Arc<Languages>>> =
+    LazyLock::new(|| RwLock::new(Arc::new(Languages::builtin())));
+
+/// 今の言語の一覧（写すのは安い）
+pub fn current() -> Arc<Languages> {
+    // 書く側は一覧を丸ごと入れ替えるだけなので、途中で止まっても中身は壊れない。毒されていてもそのまま読む
+    CURRENT
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// 言語の定義を読み込む。読めなかったファイルは知らせる文にして返す。
+///
+/// 何度呼んでもよい（毎回、組み込みの言語から作り直す。消した定義ファイルの言語は一覧から消える）
+pub fn load() -> Vec<String> {
+    let _span = crate::telemetry::span("languages.load");
+    let mut languages = Languages::builtin();
+    let problems =
+        crate::paths::syntax_dir().map_or_else(Vec::new, |dir| add_from_dir(&mut languages, &dir));
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+    problems
+}
+
+/// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）
+pub fn detect(path: &Path, text: &str) -> Language {
+    current().detect(&path.to_string_lossy(), text)
+}
+
+/// パスだけから言語を決める（中身を読んでいないとき）
+pub fn detect_path(path: &Path) -> Language {
+    current().detect_path(&path.to_string_lossy())
+}
+
+/// メニューとステータスバーに出す名前（プレーンテキストだけ、今の言語に訳す。ほかは固有の名前）
+pub fn label(choice: &LanguageChoice) -> String {
+    if choice.language().is_plain() {
+        t(zz_core::syntax::PLAIN_NAME).to_string()
+    } else {
+        choice.label()
+    }
+}
+
+/// フォルダの `*.toml` を名前順に読んで足す。読めなかったファイルは知らせる文にして返す。
+/// フォルダがなければ何もしない
+fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| is_definition_file(path))
+        .collect();
+    paths.sort();
+    let mut problems = Vec::new();
+    for path in paths {
+        let parsed = std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| Syntax::parse(&text).map_err(|error| render(&error.message())));
+        match parsed {
+            Ok(syntax) => languages.add(syntax),
+            Err(error) => {
+                log::warn!("syntax {} failed to load: {error}", path.display());
+                problems.push(tf!("Cannot read syntax {}: {}", path.display(), error));
+            }
+        }
+    }
+    problems
+}
+
+fn is_definition_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 空の一時フォルダ（テストごとに別の名前）
+    fn temporary_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("zz-languages-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const LOG: &str = r#"
+name = "Log"
+extensions = ["log"]
+
+[[rules]]
+match = "ERROR"
+scope = "keyword"
+"#;
+
+    #[test]
+    fn readable_definitions_are_added_and_broken_ones_are_reported() {
+        let dir = temporary_dir("mixed");
+        std::fs::write(dir.join("log.toml"), LOG).unwrap();
+        std::fs::write(dir.join("broken.toml"), "name = ").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a definition").unwrap();
+        let mut languages = Languages::builtin();
+        let before = languages.all().len();
+        let problems = add_from_dir(&mut languages, &dir);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("broken.toml"), "{problems:?}");
+        assert_eq!(languages.all().len(), before + 1);
+        let log = languages.by_name("Log").unwrap();
+        assert!(log.rules().is_some());
+        assert_eq!(languages.detect_path("/var/log/app.log"), log);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn user_definition_replaces_builtin_of_same_name() {
+        let dir = temporary_dir("override");
+        std::fs::write(
+            dir.join("json.toml"),
+            "name = \"JSON\"\nextensions = [\"json\"]\n\n[[rules]]\nmatch = \"true\"\nscope = \"keyword\"\n",
+        )
+        .unwrap();
+        let mut languages = Languages::builtin();
+        let before = languages.all().len();
+        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<String>::new());
+        assert_eq!(languages.all().len(), before);
+        let json = languages.detect_path("/tmp/a.json");
+        assert_eq!(json.name(), "JSON");
+        assert!(json.rules().is_some(), "利用者の定義（ルール）に置き換わる");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_folder_is_not_a_problem() {
+        let dir = temporary_dir("missing").join("nowhere");
+        let mut languages = Languages::builtin();
+        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn only_plain_text_label_is_translated() {
+        let languages = Languages::builtin();
+        let csv = languages.by_name("CSV").unwrap();
+        assert_eq!(label(&LanguageChoice::of(&csv, false)), "CSV (Color)");
+        let plain = label(&LanguageChoice::of(&languages.plain(), false));
+        assert_eq!(plain, t(zz_core::syntax::PLAIN_NAME));
+    }
+}

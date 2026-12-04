@@ -2,6 +2,7 @@
 //!
 //! 何を残すかは `zz-core` の [`Snapshot`] が決め、ここは JSON との相互変換と読み書きだけをする。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
+//! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した定義・昔の書き方）は、パスから決め直す。
 //! テキストはスクラッチパッドと保存していないファイルだけ残し、保存済みのファイルは開き直す。
 
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::encoding::{LineEnding, TextEncoding};
-use zz_core::syntax::SyntaxLanguage;
+use zz_core::syntax::{Language, Languages};
 
 const FILE_NAME: &str = "session.json";
 
@@ -84,7 +85,13 @@ pub fn load() -> Option<Session> {
     };
     Some(Session {
         selected: file.selected.as_deref().and_then(parse_id),
-        tabs: file.tabs.into_iter().filter_map(from_entry).collect(),
+        tabs: {
+            let languages = crate::languages::current();
+            file.tabs
+                .into_iter()
+                .filter_map(|entry| from_entry(entry, &languages))
+                .collect()
+        },
     })
 }
 
@@ -143,8 +150,26 @@ fn from_override(value: Override) -> Option<bool> {
     }
 }
 
-fn from_entry(entry: TabEntry) -> Option<SavedTab> {
+/// 保存しておいた名前から言語を決める。
+///
+/// 一覧にある名前（大文字小文字は問わない）ならその言語。なければ（定義ファイルを消した、名前を変えた、
+/// 昔の書き方だった）、ファイルならパスから決め直し、スクラッチパッドならプレーンテキスト
+fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Language {
+    // 昔の書き方でのプレーンテキスト（利用者が選んでいたかもしれないので、パスから決め直さない）
+    if name == "PlainText" {
+        return languages.plain();
+    }
+    languages.by_name(name).unwrap_or_else(|| {
+        path.map_or_else(
+            || languages.plain(),
+            |path| languages.detect_path(&path.to_string_lossy()),
+        )
+    })
+}
+
+fn from_entry(entry: TabEntry, languages: &Languages) -> Option<SavedTab> {
     let id = parse_id(&entry.id)?;
+    let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
         Some(path) => Location::File(path),
         None => Location::Scratch,
@@ -154,7 +179,7 @@ fn from_entry(entry: TabEntry) -> Option<SavedTab> {
         location,
         encoding: by_name(&TextEncoding::ALL, &entry.encoding).unwrap_or(TextEncoding::Utf8),
         line_ending: by_name(&LineEnding::ALL, &entry.line_ending).unwrap_or(LineEnding::Lf),
-        language: by_name(&SyntaxLanguage::ALL, &entry.language).unwrap_or_default(),
+        language,
         changes: if entry.unsaved {
             Changes::Unsaved
         } else {
@@ -199,7 +224,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry {
         },
         text: saved.text.clone(),
         cursor: saved.cursor,
-        language: format!("{:?}", snapshot.language),
+        language: snapshot.language.name().to_string(),
         encoding: format!("{:?}", snapshot.encoding),
         line_ending: format!("{:?}", snapshot.line_ending),
         unsaved: snapshot.changes == Changes::Unsaved,
@@ -226,7 +251,7 @@ mod tests {
                 location,
                 encoding: TextEncoding::ShiftJis,
                 line_ending: LineEnding::Crlf,
-                language: SyntaxLanguage::Csv,
+                language: Languages::builtin().by_name("CSV").unwrap(),
                 changes: Changes::Unsaved,
                 access: Access::ReadOnly,
                 options: ViewOptions {
@@ -246,7 +271,7 @@ mod tests {
     fn json_round_trip_preserves_session() {
         let original = saved(Location::File(PathBuf::from("/tmp/a.csv")), Some("a,b"));
         let json = serde_json::to_string(&to_entry(&original)).unwrap();
-        let back = from_entry(serde_json::from_str(&json).unwrap()).unwrap();
+        let back = from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin()).unwrap();
         assert_eq!(back.tab, original.tab);
         assert_eq!(back.snapshot, original.snapshot);
         assert_eq!(back.text, original.text);
@@ -258,10 +283,10 @@ mod tests {
         let entry: TabEntry =
             serde_json::from_str(r#"{"id":"1","path":null,"text":"x","encoding":"Latin1","wrap":null,"line_numbers":null,"invisibles":null}"#)
                 .unwrap();
-        let back = from_entry(entry).unwrap();
+        let back = from_entry(entry, &Languages::builtin()).unwrap();
         assert_eq!(back.snapshot.location, Location::Scratch);
         assert_eq!(back.snapshot.encoding, TextEncoding::Utf8);
-        assert_eq!(back.snapshot.language, SyntaxLanguage::PlainText);
+        assert!(back.snapshot.language.is_plain());
         assert_eq!(back.tab.pin, Pin::Unpinned);
         assert_eq!(back.text.as_deref(), Some("x"));
     }
@@ -272,6 +297,30 @@ mod tests {
             r#"{"id":"zz","path":null,"text":null,"wrap":null,"line_numbers":null,"invisibles":null}"#,
         )
         .unwrap();
-        assert!(from_entry(entry).is_none());
+        assert!(from_entry(entry, &Languages::builtin()).is_none());
+    }
+
+    #[test]
+    fn language_is_restored_by_name_or_detected_again_from_path() {
+        let languages = Languages::builtin();
+        let name = |saved: &str, path: Option<&str>| {
+            language_of(saved, path.map(Path::new), &languages)
+                .name()
+                .to_string()
+        };
+        assert_eq!(name("JSON", Some("/tmp/a.txt")), "JSON", "選んだ言語を保つ");
+        // 昔の書き方（大文字小文字が違うだけのものは、そのまま見つかる）
+        assert_eq!(name("Csv", None), "CSV");
+        assert_eq!(name("TypeScript", None), "TypeScript");
+        assert!(languages.by_name("PlainText").is_none());
+        assert_eq!(
+            name("PlainText", Some("/tmp/a.json")),
+            languages.plain().name()
+        );
+        // 見つからない名前は、パスから決め直す
+        assert_eq!(name("Conf", Some("/etc/my.cnf")), "Config");
+        assert_eq!(name("Gone", Some("/tmp/a.json")), "JSON");
+        assert_eq!(name("Gone", None), languages.plain().name());
+        assert_eq!(name("", None), languages.plain().name());
     }
 }

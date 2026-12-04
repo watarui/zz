@@ -7,7 +7,7 @@
 //! エディタコンポーネントの外から足しているもの:
 //! - Vim のキーの横取り: `intercept_keystrokes` でエディタコンポーネントより先にキーを受け取る（日本語の変換中は横取りしない）。
 //!   Insert モード以外ではフォーカスをエディタから外し、キーが IME に渡らないようにする
-//! - CSV / TSV の列ごとの色: エディタコンポーネントのハイライトの差し込み口（`csv_highlight`）
+//! - CSV / TSV の列ごとの色と、定義ファイルのルールの色: エディタコンポーネントのハイライトの差し込み口（`highlight`）
 //! - ブロックカーソル: エディタコンポーネントの範囲の装飾（塗りつぶし）と文字色の装飾を重ねる
 //! - 不可視文字: スペースとタブはエディタコンポーネントが描く。全角スペースと制御文字は範囲の装飾（枠）で示す。
 //!   改行の記号はまだ描かない
@@ -71,15 +71,15 @@ use zz_core::app::find::{FindBar, FindEvent};
 use zz_core::config::{AppConfig, ClipboardSync};
 use zz_core::encoding::DecodedDocument;
 use zz_core::layout::invisibles::{self, Invisible};
-use zz_core::syntax::SyntaxLanguage;
+use zz_core::syntax::Language;
 use zz_core::text::TextSource as _;
 use zz_core::vim::{
     Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, Toggle, View,
     Viewport, Vim, VimOption,
 };
 
-use crate::csv_highlight;
 use crate::file;
+use crate::highlight;
 use crate::rope_text::RopeText;
 use crate::workspace::{TogglePalette, ToggleVim};
 
@@ -178,7 +178,7 @@ pub struct DocumentView {
     /// 不可視文字の枠を調べ直す処理（新しく始めたら古いものは捨てる）
     marking: Option<Task<()>>,
     /// エディタコンポーネントのハイライトに設定している言語
-    highlighted: SyntaxLanguage,
+    highlighted: Language,
     /// 検索・置換バー
     find: FindBar,
     find_inputs: FindInputs,
@@ -313,7 +313,8 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let document = Document::from_file(path, &loaded);
+        let language = crate::languages::detect(&path, &loaded.text);
+        let document = Document::from_file(path, &loaded, language);
         Self::new(config, document, loaded.text, window, cx)
     }
 
@@ -325,14 +326,15 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let dark = cx.theme().mode.is_dark();
-        let language_kind = document.language();
-        let language = document.language().editor_language();
+        let language = document.language().clone();
+        let editor_language = highlight::editor_language(&language);
+        let plugs_in = highlight::plugs_in(&language);
         let wrap = document.wraps(&config);
         let line_numbers = document.shows_line_numbers(&config);
         let tab_size = tab_size(&config);
         let state = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
-                .language(language)
+                .language(editor_language)
                 .line_number(line_numbers)
                 .tab_size(TabSize {
                     tab_size,
@@ -340,9 +342,10 @@ impl DocumentView {
                 })
                 .soft_wrap(wrap)
                 .default_value(text);
-            if csv_highlight::delimiter_for(language).is_some() {
+            // 差し込むと Tree-sitter のハイライトが使われなくなるので、列ごとの色かルールの言語のときだけ
+            if plugs_in {
                 let palette = config.theme.csv_palette.as_ref();
-                state.set_highlighter_factory(csv_highlight::factory(dark, palette), cx);
+                state.set_highlighter_factory(highlight::factory(dark, palette), cx);
             }
             state
         });
@@ -406,7 +409,7 @@ impl DocumentView {
             invisible_marks,
             invisibles_shown: false,
             marking: None,
-            highlighted: language_kind,
+            highlighted: language,
             find: FindBar::new(),
             find_inputs,
             forwarding: false,
@@ -743,20 +746,21 @@ impl DocumentView {
 
     /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したときなど）。
     ///
-    /// CSV / TSV にしたときは列の色分けを差し込む。エディタコンポーネントの Tree-sitter のハイライトは外から作り直せないので、
-    /// CSV / TSV から別の言語にしたときは色が付かない（開き直すと付く）
+    /// CSV / TSV やルールの言語にしたときはハイライトを差し込む。エディタコンポーネントの Tree-sitter のハイライトは
+    /// 外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない（開き直すと付く）
     fn sync_language(&mut self, cx: &mut Context<Self>) {
         let language = self.document.language();
-        if language == self.highlighted {
+        if *language == self.highlighted {
             return;
         }
-        self.highlighted = language;
-        let name = language.editor_language();
+        self.highlighted = language.clone();
+        let name = highlight::editor_language(language);
+        let plugs_in = highlight::plugs_in(language);
         let dark = cx.theme().mode.is_dark();
         let palette = self.config.theme.csv_palette.as_ref();
         self.state.update(cx, |state, cx| {
-            if csv_highlight::delimiter_for(name).is_some() {
-                state.set_highlighter_factory(csv_highlight::factory(dark, palette), cx);
+            if plugs_in {
+                state.set_highlighter_factory(highlight::factory(dark, palette), cx);
             }
             state.set_highlighter(name, cx);
         });
@@ -863,11 +867,13 @@ impl DocumentView {
         match file::save(&path, &text, encoding, line_ending) {
             Ok(()) => {
                 self.notify_message(format!("{} を保存しました", path.display()), false);
+                let detected = crate::languages::detect_path(&path);
                 self.send_document(
                     DocumentEvent::Saved {
                         path,
                         encoding,
                         line_ending,
+                        detected,
                     },
                     window,
                     cx,

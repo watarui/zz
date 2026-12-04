@@ -11,13 +11,14 @@
 mod ai_process;
 mod assets;
 mod config_file;
-mod csv_highlight;
 mod diff_rows;
 mod diff_view;
 mod document_view;
 mod file;
 mod git;
+mod highlight;
 mod i18n;
+mod languages;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod list_keys_tests;
@@ -279,6 +280,8 @@ fn main() {
         }
         loaded.problems.extend(theme::install_bundled());
         loaded.problems.extend(theme::load(cx));
+        // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
+        loaded.problems.extend(languages::load());
         let saved = session::load();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),

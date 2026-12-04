@@ -1569,7 +1569,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Delimiter::of(self.document.language()).is_none() {
+        if self.document.language().delimiter().is_none() {
             self.notify_message("表で表示できるのは CSV / TSV だけです", true);
             cx.notify();
             return;

@@ -1,0 +1,95 @@
+name: Quality
+
+# 毎回の push では重い確認。週に 1 度と、手で動かしたとき（`gh workflow run Quality`）に動かす。
+# どれも「落ちたら直す」ものではなく、「テストが足りているか」「依存に問題がないか」を知るためのもの。
+# 結果は実行のサマリーと成果物で見る。
+on:
+  workflow_dispatch:
+    inputs:
+      mutants_file:
+        description: "ミューテーションテストをかけるファイル（glob。例: crates/core/src/sheet/*.rs）。空なら zz-core 全体"
+        required: false
+        default: ""
+  schedule:
+    # 毎週月曜 03:00（日本時間）
+    - cron: "0 18 * * 0"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 依存 crate に報告済みの脆弱性がないか（RustSec の記録と Cargo.lock を比べる）
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  # ロジック（zz-core）のテストが、どの行を通っているか。数字はサマリーに、行ごとの結果は成果物に出す
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Coverage of zz-core
+        run: |
+          cargo llvm-cov --locked -p zz-core --html
+          {
+            echo '## zz-core coverage'
+            echo '```'
+            cargo llvm-cov report -p zz-core --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: target/llvm-cov/html
+          retention-days: 14
+
+  # ミューテーションテスト: ロジックをわざと壊して（`<` を `<=` にする、戻り値を固定するなど）、テストが気づくかを見る。
+  # 気づかれなかった変更（missed）が、テストの足りない所。全体は時間がかかるので 4 つに分けて並べる
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - name: Mutation tests of zz-core
+        env:
+          MUTANTS_FILE: ${{ inputs.mutants_file }}
+        run: |
+          set -- --package zz-core --shard "${{ matrix.shard }}/4" --no-shuffle
+          if [ -n "$MUTANTS_FILE" ]; then set -- "$@" --file "$MUTANTS_FILE"; fi
+          # 気づかれなかった変更があると 2、時間切れがあると 3 で終わる。知るためのものなので、実行は失敗にしない
+          cargo mutants "$@" || { code=$?; test "$code" -eq 2 || test "$code" -eq 3; }
+          {
+            echo "## Missed mutants (shard ${{ matrix.shard }})"
+            echo '```'
+            cat mutants.out/missed.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out
+          retention-days: 14

@@ -323,10 +323,13 @@ fn file_entries() -> Vec<Entry> {
         )
         .with_keywords(&["eol newline"])
     }));
-    entries.extend(LanguageChoice::all().into_iter().map(|choice| {
+    let languages = crate::languages::current();
+    entries.extend(LanguageChoice::all(&languages).into_iter().map(|choice| {
+        // 英語の名前でも探せるよう、訳すのは日本語の側だけ
         let name = choice.label();
+        let shown = crate::languages::label(&choice);
         document(
-            format!("言語: {name}"),
+            format!("言語: {shown}"),
             format!("language: {name}"),
             DocumentEvent::Choose(choice),
         )

@@ -1,36 +1,70 @@
 name: Release
 
-# v0.1.0 のようなタグを push すると、配布物を作って GitHub Release に添付する。
-# - macOS（Apple Silicon）: dmg（`cargo xtask dist`）
-# - Linux（NixOS）: flake のパッケージで入れる（`nix build` が通ることは nix-build.yml がタグでも確かめる）
+# macOS（Apple Silicon）の配布物（dmg）を `cargo xtask dist` で作る。
+# - タグ（v0.1.0 など）を push したとき: テストしてから作り、GitHub Release に添付する
+# - 配布物の作り方に関わるファイルを main に push したとき・手で動かしたとき: 作れることを確かめ、
+#   できた dmg を実行の成果物として残す（リリースはしない）
+#
+# Linux（NixOS）は flake のパッケージで入れる（`nix build`。nix-build.yml がタグでも確かめる）
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths:
+      - xtask/**
+      - bundle/**
+      - .cargo/config.toml
+      - .github/workflows/release.yml
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  dmg:
     # Apple Silicon のランナー
     runs-on: macos-latest
     timeout-minutes: 40
+    permissions:
+      # タグのときに Release を作る
+      contents: write
+    env:
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       # タグと Cargo.toml の版がずれたまま出さない
       - name: Check that the tag matches Cargo.toml
+        if: env.IS_TAG == 'true'
         run: |
-          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "zz") | .version')"
+          version="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "zz") | .version')"
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != Cargo.toml v$version" >&2; exit 1; }
       - name: Test
-        run: cargo test
+        if: env.IS_TAG == 'true'
+        run: cargo test --locked
       - name: Build dmg
         id: dist
-        run: echo "path=$(cargo xtask dist)" >> "$GITHUB_OUTPUT"
+        run: |
+          dmg="$(cargo xtask dist)"
+          shasum -a 256 "$dmg" | sed "s|  .*/|  |" > "$dmg.sha256"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zz-macos-dmg
+          path: |
+            ${{ steps.dist.outputs.dmg }}
+            ${{ steps.dist.outputs.dmg }}.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish release
+        if: env.IS_TAG == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "${{ steps.dist.outputs.path }}" \
+          gh release create "$GITHUB_REF_NAME" \
+            "${{ steps.dist.outputs.dmg }}" "${{ steps.dist.outputs.dmg }}.sha256" \
             --title "zz $GITHUB_REF_NAME" --generate-notes
