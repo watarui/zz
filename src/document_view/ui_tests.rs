@@ -1818,3 +1818,38 @@ fn placeholders_are_set_again_when_the_config_is_reloaded(cx: &mut TestAppContex
     });
     assert_eq!(placeholders(cx), fresh);
 }
+
+// MARK: 外部コマンド
+
+/// `:r !` で外部コマンドを動かし、その結果をテストが渡す（外部コマンドは記憶だけの外界が受ける）
+#[gpui_kit::test]
+fn read_command_inserts_the_command_output(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":r !echo hi<enter>");
+    assert_eq!(host.commands(), ["echo hi"]);
+    assert!(host.finish_command(0, Ok("hi\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "one\nhi\n");
+    // 失敗はエラーとして知らせ、テキストは変えない
+    keys(cx, ":r !nope<enter>");
+    assert!(host.finish_command(1, Err("not found".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "one\nhi\n");
+    let (shown, error) = message(&view, cx);
+    assert!(error && shown.contains("not found"), "{shown}");
+}
+
+/// 次のコマンドを動かすと、前のコマンドは止まり、その結果は当たらない
+#[gpui_kit::test]
+fn a_new_command_replaces_the_running_one(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":r !first<enter>");
+    keys(cx, ":r !second<enter>");
+    // 前のコマンドを待っていた側は、もういない（捨てられて、プロセスも止まる）
+    assert!(!host.finish_command(0, Ok("first\n".to_string())));
+    assert!(host.finish_command(1, Ok("second\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "one\nsecond\n");
+}

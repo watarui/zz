@@ -9,8 +9,10 @@
 //! 1 つの trait にまとめたのは、差し替える単位が「本物の環境か、テストの環境か」の 1 つだけだから
 //! （ファイルだけ本物で設定は偽物、という組み合わせは要らない）。
 
+use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::SystemTime;
 
 use gpui_kit::App;
@@ -90,7 +92,14 @@ pub trait Host: Send + Sync {
 
     /// 最近使ったファイルを書き出す
     fn save_recent(&self, recent: &Recent) -> std::io::Result<()>;
+
+    /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
+    /// 返した Future を捨てるとプロセスも止まる
+    fn run_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput;
 }
+
+/// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由）を待つ Future。画面のスレッドで待つ
+pub type CommandOutput = Pin<Box<dyn Future<Output = Result<String, String>>>>;
 
 /// ファイルマネージャでの見せ方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,10 +215,16 @@ impl Host for Disk {
     fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
         crate::recent_file::save(recent)
     }
+
+    fn run_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput {
+        let (command, directory) = (command.to_string(), directory.to_path_buf());
+        Box::pin(async move { crate::shell_command::run(&command, &input, &directory).await })
+    }
 }
 
 /// テストの環境: ファイルも設定も記憶の中だけに持ち、書き出されたものを覚えておく。
-/// 使うのは画面を出さないテスト（今は macOS でだけ動かしている）なので、同じ条件で作る
+/// 外部コマンドは動かさず、結果はテストが渡す（[`memory::MemoryHost::finish_command`]。GPUI のテスト用の
+/// 実行環境は、ほかのスレッドからの起こしを許さないので、本物のプロセスは待てない）
 #[cfg(test)]
 pub mod memory {
     use std::collections::{HashMap, HashSet};
@@ -265,6 +280,14 @@ pub mod memory {
         config: Mutex<ConfigFile>,
         /// 設定ファイルへの書き込み（節・キー・値）
         config_writes: Mutex<Vec<(String, String, String)>>,
+        /// 動かすよう頼まれた外部コマンド（古い順）
+        commands: Mutex<Vec<PendingCommand>>,
+    }
+
+    /// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
+    struct PendingCommand {
+        command: String,
+        result: smol::channel::Sender<Result<String, String>>,
     }
 
     /// 毒されたロックでも中身を使う（テストの途中で落ちたスレッドがあっても、続きの確かめを止めない）
@@ -344,6 +367,22 @@ pub mod memory {
         /// ファイルマネージャで見せたもの（見せた順）
         pub fn revealed(&self) -> Vec<(PathBuf, Reveal)> {
             lock(&self.revealed).clone()
+        }
+
+        /// 動かすよう頼まれた外部コマンド（古い順）
+        pub fn commands(&self) -> Vec<String> {
+            lock(&self.commands)
+                .iter()
+                .map(|pending| pending.command.clone())
+                .collect()
+        }
+
+        /// `index` 番目に頼まれた外部コマンドを終わらせる。待っている側がもういなければ（取り消されていれば）
+        /// `false`
+        pub fn finish_command(&self, index: usize, result: Result<String, String>) -> bool {
+            lock(&self.commands)
+                .get(index)
+                .is_some_and(|pending| pending.result.try_send(result).is_ok())
         }
 
         /// ファイルの今の中身（バイト列）
@@ -544,6 +583,25 @@ pub mod memory {
         fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
             *lock(&self.recent) = recent.paths().to_vec();
             Ok(())
+        }
+
+        fn run_command(
+            &self,
+            command: &str,
+            _input: String,
+            _directory: &Path,
+        ) -> super::CommandOutput {
+            let (sender, receiver) = smol::channel::bounded(1);
+            lock(&self.commands).push(PendingCommand {
+                command: command.to_string(),
+                result: sender,
+            });
+            Box::pin(async move {
+                receiver
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err("the test dropped the command".to_string()))
+            })
         }
     }
 }

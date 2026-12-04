@@ -80,7 +80,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window, div, px,
+    ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
 use zz_core::app::find::FindEvent;
@@ -169,6 +169,9 @@ pub struct DocumentView {
     find: FindBar,
     /// AI に頼むバー
     ai: AiBar,
+    /// Vim の `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
+    /// 次のコマンドを動かしたとき）
+    running_command: Option<Task<()>>,
     /// CSV / TSV の表表示（表で見せている間だけ）
     grid: Option<grid::GridPane>,
 
@@ -265,6 +268,7 @@ impl DocumentView {
             git: GitStatus::default(),
             find,
             ai,
+            running_command: None,
             grid: None,
             config,
             host,

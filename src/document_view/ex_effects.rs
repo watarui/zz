@@ -14,7 +14,6 @@ use zz_core::vim::{Event, InsertSource, Key, KeyInput};
 use super::DocumentView;
 use super::messages::Severity;
 use crate::i18n::{t, tf};
-use crate::shell_command;
 
 /// `:!` の出力をステータスバーに出すときの長さの上限（文字）
 const OUTPUT_PREVIEW: usize = 200;
@@ -200,17 +199,23 @@ impl DocumentView {
         let directory = self.base_directory();
         self.notify_message(tf!("Running: {}", command), Severity::Info);
         cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = shell_command::run(&command, &input, &directory).await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(output) => done(this, output, window, cx),
-                Err(error) => {
-                    this.notify_message(format!("{command}: {error}"), Severity::Error);
-                    cx.notify();
+        let job = self.host.run_command(&command, input, &directory);
+        // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
+        // 前のコマンドの結果が、あとから当たることもない
+        self.running_command = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない
+                this.running_command = None;
+                match result {
+                    Ok(output) => done(this, output, window, cx),
+                    Err(error) => {
+                        this.notify_message(format!("{command}: {error}"), Severity::Error);
+                        cx.notify();
+                    }
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     /// `:norm キー`。各行で `{行}G0` のあとにキーを押し、最後に Esc で抜ける。
