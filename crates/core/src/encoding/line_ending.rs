@@ -52,10 +52,7 @@ impl LineEnding {
     /// LF をこの改行コードに置き換える。
     #[must_use]
     pub fn apply(self, text: &str) -> String {
-        match self {
-            Self::Lf => text.to_string(),
-            _ => text.replace('\n', self.as_str()),
-        }
+        text.replace('\n', self.as_str())
     }
 }
 
@@ -73,6 +70,13 @@ mod tests {
         assert_eq!(LineEnding::normalize("a\r\nb\rc\n\r\r\n"), "a\nb\nc\n\n\n");
         assert_eq!(LineEnding::Cr.apply("a\nb\n"), "a\rb\r");
         assert_eq!(LineEnding::Crlf.apply("a\n\nb"), "a\r\n\r\nb");
+        assert_eq!(LineEnding::Lf.apply("a\nb"), "a\nb");
+    }
+
+    #[test]
+    fn display_names() {
+        let names: Vec<&str> = LineEnding::ALL.iter().map(|e| e.display_name()).collect();
+        assert_eq!(names, ["LF", "CRLF", "CR"]);
     }
 
     mod properties {

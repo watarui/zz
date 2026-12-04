@@ -431,6 +431,14 @@ impl Default for InvisiblesConfig {
 mod tests {
     use super::*;
 
+    /// 環境変数の `ZZ_LOG` に書く名前（大文字・小文字は問わない）
+    #[test]
+    fn log_level_names() {
+        assert_eq!(LogLevel::parse("trace"), Some(LogLevel::Trace));
+        assert_eq!(LogLevel::parse("DEBUG"), Some(LogLevel::Debug));
+        assert_eq!(LogLevel::parse("loud"), None);
+    }
+
     #[test]
     fn mode_color_uses_config_and_none_when_off() {
         let config = VimConfig::default();

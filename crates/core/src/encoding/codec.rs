@@ -262,6 +262,49 @@ mod tests {
         }
     }
 
+    /// Shift_JIS のバイト列の形: 1 バイト（ASCII・半角カナ）と、決まった範囲の 2 バイト
+    #[test]
+    fn shift_jis_byte_structure() {
+        let valid = |bytes: &[u8]| japanese::is_valid(bytes, TextEncoding::ShiftJis);
+        assert!(valid(b"abc"));
+        assert!(valid(&[0x82, 0xA0])); // あ
+        assert!(valid(&[0xB1])); // 半角カナ
+        assert!(valid(&[0x81, 0x40, b'a', 0xFC, 0xFC]));
+        assert!(!valid(&[0x82]), "2 バイト目がない");
+        assert!(!valid(&[0x82, 0x20]), "2 バイト目が範囲の外");
+        assert!(!valid(&[b'a', 0x82, 0x20]));
+        for lone in [0x80, 0xA0, 0xFD] {
+            assert!(!valid(&[lone]), "{lone:#x}");
+        }
+        assert!(!japanese::is_valid(b"abc", TextEncoding::Utf8));
+    }
+
+    /// EUC-JP のバイト列の形: ASCII、2 バイト、半角カナ（0x8E）、補助漢字（0x8F の 3 バイト）
+    #[test]
+    fn euc_jp_byte_structure() {
+        let valid = |bytes: &[u8]| japanese::is_valid(bytes, TextEncoding::EucJp);
+        assert!(valid(b"abc"));
+        assert!(valid(&[b'a', 0xA4, 0xA2, b'b'])); // あ
+        assert!(valid(&[b'a', 0x8E, 0xB1, b'b'])); // 半角カナ
+        assert!(valid(&[b'a', 0x8F, 0xA1, 0xA2, b'b'])); // 補助漢字
+        for invalid in [
+            &[0xA4][..],
+            &[b'a', 0xA4, 0x20],
+            &[0x8E],
+            &[0x8E, 0xA0],
+            &[0x8E, 0xB1, 0x80],
+            &[0x8F, 0xA1],
+            &[0x8F, 0xA1, 0x20],
+            &[0x8F, 0x20, 0xA1],
+            &[0x8F, 0xA1, 0xA1, 0x80],
+            &[0xA4, 0xA2, 0x80],
+            &[0x80],
+            &[0xFF],
+        ] {
+            assert!(!valid(invalid), "{invalid:x?}");
+        }
+    }
+
     #[test]
     fn empty_data_is_utf8_and_lf() {
         assert_eq!(decode(&[]), Ok(doc("", TextEncoding::Utf8, LineEnding::Lf)));

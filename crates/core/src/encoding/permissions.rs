@@ -39,11 +39,8 @@ impl FileMode {
     /// `644` のような 8 進数の表記（特殊ビットがあれば 4 桁）。[`FileMode::parse`] で読み戻せる
     #[must_use]
     pub fn octal(self) -> String {
-        if self.0 > 0o777 {
-            format!("{:04o}", self.0)
-        } else {
-            format!("{:03o}", self.0)
-        }
+        // 最小の桁数が 3 なので、特殊ビットがあればそのまま 4 桁になる
+        format!("{:03o}", self.0)
     }
 
     /// `-rw-r--r--` のような表記
@@ -109,6 +106,9 @@ mod tests {
         assert_eq!(mode(0o600).octal(), "600");
         assert_eq!(mode(0o7).octal(), "007");
         assert_eq!(mode(0o4755).octal(), "4755");
+        assert_eq!(mode(0o777).octal(), "777");
+        assert_eq!(mode(0o1000).to_string(), "1000");
+        assert_eq!(mode(0o644).bits(), 0o644);
         assert_eq!(
             mode(0o100_644).octal(),
             "644",

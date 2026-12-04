@@ -395,9 +395,12 @@ mod tests {
             prop_assert_eq!(whole(&patched), expected.as_str());
             prop_assert_eq!(patched.len(), expected.len());
             prop_assert_eq!(patched.line_count(), expected.line_count());
-            for line in 0..expected.line_count() {
+            // 範囲の外の行は最後の行に丸める
+            for line in 0..expected.line_count() + 2 {
                 prop_assert_eq!(patched.line_start(line), expected.line_start(line));
+                prop_assert_eq!(patched.line(line), expected.line(line));
             }
+            prop_assert_eq!(patched.is_empty(), expected.as_str().is_empty());
             for offset in 0..=expected.len() {
                 prop_assert_eq!(patched.line_of(offset), expected.line_of(offset));
             }

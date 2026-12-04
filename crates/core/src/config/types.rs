@@ -189,6 +189,11 @@ mod tests {
         assert_eq!(Color::parse("#+12345"), None);
         assert_eq!(Color::parse("#ff0080"), Some(Color::rgb(255, 0, 128)));
         assert_eq!(Color::rgb(0x12, 0x34, 0x56).to_u32(), 0x0012_3456);
+        let color = Color::rgb(0x12, 0x34, 0x56);
+        assert_eq!(
+            (color.red(), color.green(), color.blue()),
+            (0x12, 0x34, 0x56)
+        );
     }
 
     #[test]
@@ -201,6 +206,7 @@ mod tests {
             [0, 1, 2, 3].map(|column| palette.color_for(column)),
             [red, blue, red, blue]
         );
+        assert_eq!(palette.colors(), [red, blue]);
     }
 
     #[test]

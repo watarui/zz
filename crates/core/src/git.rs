@@ -216,6 +216,23 @@ mod tests {
         // まだコミットのないリポジトリでもブランチ名は分かる
         let (head, _) = parse_status("# branch.oid (initial)\n# branch.head main\n");
         assert_eq!(head, Head::Branch("main".into()));
+        // コミットのないまま切り離されたら、ハッシュの代わりに HEAD
+        let (head, _) = parse_status("# branch.oid (initial)\n# branch.head (detached)\n");
+        assert_eq!(head, Head::Detached("HEAD".into()));
+    }
+
+    #[test]
+    fn labels_for_the_status_bar() {
+        assert_eq!(Head::Branch("main".into()).label(), "main");
+        assert_eq!(Head::Detached("0123456".into()).label(), "0123456");
+        assert_eq!(FileStatus::Modified.label(), "Modified");
+        assert_eq!(FileStatus::Unmodified.label(), "Unmodified");
+    }
+
+    #[test]
+    fn unchanged_entry_is_unmodified() {
+        let entry = "1 .. N... 100644 100644 100644 abc abc a.rs\n";
+        assert_eq!(status(entry).1, FileStatus::Unmodified);
     }
 
     #[test]
