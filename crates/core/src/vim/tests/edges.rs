@@ -2,7 +2,7 @@
 //! ミューテーションテストで、テストのなかった分岐から見つけたもの
 
 use super::Harness;
-use crate::vim::Command;
+use crate::vim::{Command, ModeKind};
 
 /// 空の行で `dw` を打つと、その行の改行を消す（次の行の頭まで）
 #[test]
@@ -131,4 +131,134 @@ fn angle_bracket_text_object() {
     let mut vim = Harness::new("x <a|bc> y");
     vim.keys("da>");
     assert_eq!(vim.marked(), "x | y");
+}
+
+/// オペレータのあとの `r` `m` `Z` `Ctrl-V` `gv` はオペレータごと取り消す（次のキーは新しいコマンド）
+#[test]
+fn keys_that_cannot_follow_an_operator_cancel_it() {
+    for keys in ["drx", "dmx"] {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        assert_eq!(vim.marked(), "|bc", "{keys}");
+    }
+    let mut vim = Harness::new("|abc");
+    vim.keys("dZZ");
+    assert_eq!(vim.others, Vec::new(), "書いて閉じない");
+    let mut vim = Harness::new("|abc");
+    vim.keys("d<C-v>");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    vim.keys("x");
+    assert_eq!(vim.marked(), "|bc");
+    let mut vim = Harness::new("a|bc");
+    vim.keys("vl<Esc>dgv");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+}
+
+/// Visual モードで `f` のあとの Esc は `f` だけを取り消し、選択は続ける
+#[test]
+fn escape_while_waiting_for_a_character_keeps_visual_mode() {
+    let mut vim = Harness::new("a|bc");
+    vim.keys("vf<Esc>");
+    assert_eq!(vim.mode(), ModeKind::Visual);
+    vim.keys("<Esc>");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+}
+
+/// Visual モードでは `Ctrl-R`（やり直す）は効かない
+#[test]
+fn redo_only_in_normal_mode() {
+    let mut vim = Harness::new("|ab");
+    vim.keys("xu");
+    vim.keys("v<C-r>");
+    assert_eq!(vim.text.as_str(), "ab");
+}
+
+/// 空の行の `a` は行頭に入る（次の行へ進まない）。何も打たずに抜けたら 1 文字左（回数があっても）
+#[test]
+fn append_on_an_empty_line_and_without_typing() {
+    let mut vim = Harness::new("|\nb");
+    vim.keys("ax<Esc>");
+    assert_eq!(vim.marked(), "|x\nb");
+    let mut vim = Harness::new("a|bc");
+    vim.keys("3a<Esc>");
+    assert_eq!(vim.marked(), "a|bc");
+}
+
+/// `jk` で抜けても、回数付きの `o` は同じ行を足す
+#[test]
+fn counted_open_line_left_with_jk() {
+    let mut vim = Harness::new("a|b\ncd");
+    vim.keys("3oxjk");
+    assert_eq!(vim.marked(), "ab\nx\nx\n|x\ncd");
+    let mut vim = Harness::new("a|b");
+    vim.keys("3ixjk");
+    assert_eq!(vim.marked(), "axx|xb");
+}
+
+/// `ge` は単語の、`gE` は空白で区切った語の終わりへ戻る
+#[test]
+fn ge_and_upper_ge() {
+    let mut vim = Harness::new("x a-|b");
+    vim.keys("ge");
+    assert_eq!(vim.marked(), "x a|-b");
+    let mut vim = Harness::new("x a-|b");
+    vim.keys("gE");
+    assert_eq!(vim.marked(), "|x a-b");
+}
+
+/// `Y` は行をヤンクする（`yy` と同じ）
+#[test]
+fn upper_y_yanks_the_line() {
+    let mut vim = Harness::new("|ab\ncd");
+    vim.keys("Yjp");
+    assert_eq!(vim.marked(), "ab\ncd\n|ab");
+}
+
+/// `.` は記録した位置の動き（`A` で行末へ）も繰り返す
+#[test]
+fn repeat_moves_like_the_recorded_keys() {
+    let mut vim = Harness::new("|ab\ncd");
+    vim.keys("Ax<Esc>j0.");
+    assert_eq!(vim.marked(), "abx\ncd|x");
+    let mut vim = Harness::new("|ab cd\nef gh");
+    vim.keys("cwX<Esc>j0.");
+    assert_eq!(vim.marked(), "X cd\n|X gh");
+}
+
+/// Visual モードの `s`（消して入力）・`J`（選んだ行をつなぐ）・`n` `N`（選択を次の一致まで広げる）
+#[test]
+fn visual_commands() {
+    let mut vim = Harness::new("a|bcd");
+    vim.keys("vls<Esc>");
+    assert_eq!(vim.marked(), "|ad");
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("VjjJ");
+    assert_eq!(vim.marked(), "a b| c\nd");
+    let mut vim = Harness::new("|a b b");
+    vim.keys("/");
+    vim.command_line("b");
+    vim.keys("0vnd");
+    assert_eq!(vim.marked(), "| b");
+    let mut vim = Harness::new("|a b b");
+    vim.keys("/");
+    vim.command_line("b");
+    vim.keys("$vNd");
+    assert_eq!(vim.marked(), "a| ");
+}
+
+/// 入力途中のキーがあるときの Shift + 矢印はエディタに任せる（Visual にしない）
+#[test]
+fn shift_arrow_with_a_pending_key_is_left_to_the_editor() {
+    let mut vim = Harness::new("|abc");
+    vim.keys("d<S-Right>");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert!(!vim.last_handled);
+}
+
+/// 矩形の `<` は、タブを 1 段として消す
+#[test]
+fn block_outdent_removes_a_tab_as_one_step() {
+    let mut vim = Harness::new("a|\t\tb\nc\t\td");
+    vim.keys("<C-v>j<");
+    assert_eq!(vim.marked(), "a|\tb\nc\td");
 }

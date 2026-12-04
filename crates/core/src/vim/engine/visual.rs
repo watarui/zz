@@ -139,6 +139,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         if operator.case_key().is_some() {
             self.change_visual_case(operator);
+            self.clear_pending();
             return;
         }
         // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）

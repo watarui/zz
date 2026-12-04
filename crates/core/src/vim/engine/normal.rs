@@ -186,11 +186,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.reselect_visual();
                 self.clear_pending();
             }
+            // Visual モードなら選択に当てる（`operator_key` が振り分ける）
             _ => match Operator::from_g_key(ch) {
-                Some(operator) if self.vim.mode.visual().is_some() => {
-                    self.change_visual_case(operator);
-                    self.clear_pending();
-                }
                 Some(operator) => self.operator_key(operator),
                 None => self.clear_pending(),
             },
