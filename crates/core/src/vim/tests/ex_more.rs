@@ -306,3 +306,17 @@ fn without_a_final_newline_the_last_empty_line_is_a_line() {
     vim.keys("yyp");
     assert_eq!(vim.marked(), "\n|");
 }
+
+/// 直前の検索がないときの空のパターンは E35（テキストは変えない）
+#[test]
+fn an_empty_pattern_without_a_previous_search_is_an_error() {
+    for command in ["s//x/", "g//d"] {
+        let vim = run("|a", command);
+        assert_eq!(vim.text.as_str(), "a", ":{command}");
+        assert_eq!(
+            vim.messages,
+            vec!["E35: No previous regular expression"],
+            ":{command}"
+        );
+    }
+}

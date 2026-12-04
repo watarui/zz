@@ -160,6 +160,14 @@ const CASES: &[(&str, &str, &str)] = &[
         "ab\nc\nx|ababyz\nxc c yz",
     ),
     ("|ab\nc\nxyz", "<C-v>j$y2j3p", "ab\nc\nx|abababyz\n c c c"),
+    // `:s` `:g` のパターンは直前の検索になる（`n` で探せる）。空のパターンは直前の検索のパターン
+    ("a o\n|o b o", ":s/o/Z/<CR>n", "a o\nZ b |o"),
+    ("a o\n|o b o", ":s/o/Z/g<CR>N", "a |o\nZ b Z"),
+    ("foo\nbar\n|o", ":%s/o/Z/<CR>n", "fZ|o\nbar\nZ"),
+    ("a\n|b\nc", "?a<CR>:s/c/Z/<CR>n", "a\nb\n|c"),
+    ("|foo bar\nfoo", "*:%s//X/g<CR>", "X bar\n|X"),
+    ("|foo bar\nfoo", "/bar<CR>:%s//X<CR>", "|foo X\nfoo"),
+    ("|a\nb\na", "/a<CR>:g//d<CR>", "|b"),
     // 最後の行を越える範囲は何もしない（行番号だけなら最後の行へ動く）
     ("a\n|b\nc", ":2,5d<CR>", "a\n|b\nc"),
     ("a\n|b\nc", ":4d<CR>", "a\n|b\nc"),

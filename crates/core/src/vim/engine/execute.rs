@@ -6,10 +6,11 @@
 use std::ops::Range;
 
 use crate::config::TabWidth;
+use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
-use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError};
-use crate::vim::state::{Mode, Operator};
+use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, Substitute};
+use crate::vim::state::{LastSearch, Mode, Operator};
 use crate::vim::text::Column;
 
 use super::Step;
@@ -60,7 +61,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 lines,
                 pattern,
                 delete,
-            } => self.delete_matching_lines(lines, &pattern, delete),
+            } => {
+                if let Some(pattern) = self.ex_pattern(&pattern) {
+                    self.delete_matching_lines(lines, &pattern, delete);
+                }
+            }
             ExCommand::Shift {
                 lines,
                 direction,
@@ -71,30 +76,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let last = lines.end - 1;
                 self.shift_lines(lines.start, last, direction, times, last);
             }
-            ExCommand::Join(lines) => {
-                if !self.join_lines(lines.len(), Some(lines.start)) {
-                    // つなぐ行がなくても、その行の同じ列へ動く（Vim と同じ）
-                    let column = Column::At(self.text.column(self.cursor()));
-                    let target = self
-                        .text
-                        .clamp_normal(self.text.offset(lines.start, column));
-                    self.move_cursor(target);
-                    return;
-                }
-                // `J` と違い、カーソルはつないだ行の最初の空白でない文字（Vim と同じ）。つなぐのは行末より後ろ
-                // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る）
-                let target = self.text.indent_end(lines.start);
-                self.remove_cursor_moves();
-                self.move_cursor(target);
-            }
+            ExCommand::Join(lines) => self.join_ex(lines),
             ExCommand::Move { lines, to } => self.move_lines(lines, to),
             ExCommand::Copy { lines, to } => self.copy_lines(lines, to),
             ExCommand::Retab { lines, width } => self.retab(lines, width),
-            ExCommand::Substitute(substitute) => {
-                self.substitute(&substitute);
-                // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
-                self.vim.memory.last_substitute = Some(substitute);
-            }
+            ExCommand::Substitute(substitute) => self.substitute_with_last_pattern(substitute),
             ExCommand::RepeatSubstitute { lines, keep_flags } => {
                 self.repeat_substitute(lines, keep_flags);
             }
@@ -123,6 +109,56 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 });
             }
         }
+    }
+
+    /// `:j`
+    fn join_ex(&mut self, lines: Range<usize>) {
+        if !self.join_lines(lines.len(), Some(lines.start)) {
+            // つなぐ行がなくても、その行の同じ列へ動く（Vim と同じ）
+            let column = Column::At(self.text.column(self.cursor()));
+            let target = self
+                .text
+                .clamp_normal(self.text.offset(lines.start, column));
+            self.move_cursor(target);
+            return;
+        }
+        // `J` と違い、カーソルはつないだ行の最初の空白でない文字（Vim と同じ）。つなぐのは行末より後ろ
+        // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る）
+        let target = self.text.indent_end(lines.start);
+        self.remove_cursor_moves();
+        self.move_cursor(target);
+    }
+
+    /// `:s`。空のパターンは直前の検索のパターン
+    fn substitute_with_last_pattern(&mut self, mut substitute: Substitute) {
+        let Some(pattern) = self.ex_pattern(&substitute.pattern) else {
+            return;
+        };
+        substitute.pattern = pattern;
+        self.substitute(&substitute);
+        // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
+        self.vim.memory.last_substitute = Some(substitute);
+    }
+
+    /// `:s` `:g` のパターン。空なら直前の検索のパターン（なければ E35）。使ったパターンを直前の検索にする
+    /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）
+    fn ex_pattern(&mut self, pattern: &str) -> Option<String> {
+        let last = self.vim.memory.last_search.as_ref();
+        let pattern = if pattern.is_empty() {
+            let Some(search) = last else {
+                self.notify(Notice::NoPreviousPattern);
+                return None;
+            };
+            search.pattern.clone()
+        } else {
+            pattern.to_string()
+        };
+        let direction = last.map_or(Direction::Forward, |search| search.direction);
+        self.vim.memory.last_search = Some(LastSearch {
+            pattern: pattern.clone(),
+            direction,
+        });
+        Some(pattern)
     }
 
     /// 行番号を解析するための文脈（今の行・最終行・`'<,'>`・印）

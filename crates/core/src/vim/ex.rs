@@ -23,6 +23,7 @@ pub enum ExCommand {
     /// `:g/pattern/d`（`keep` が [`Matching::NonMatching`] なら一致した行を消す。`:g!` `:v` は逆）
     DeleteMatching {
         lines: Range<usize>,
+        /// 空なら直前の検索のパターン
         pattern: String,
         delete: Matching,
     },
@@ -349,7 +350,7 @@ impl ExCommand {
                     return None;
                 }
                 let (pattern, command) = spec[delimiter.len_utf8()..].split_once(delimiter)?;
-                if pattern.is_empty() || !matches!(command.trim_matches(is_space), "d" | "delete") {
+                if !matches!(command.trim_matches(is_space), "d" | "delete") {
                     return None;
                 }
                 Some(Self::DeleteMatching {
@@ -517,6 +518,7 @@ fn address<'a>(input: &'a str, lines: &Lines) -> Option<(Option<usize>, &'a str)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Substitute {
     pub lines: Range<usize>,
+    /// 空なら直前の検索のパターン（`*` のあとの `:%s//new/g`）
     pub pattern: String,
     /// [`crate::search::SearchQuery::replacement`] に渡すテンプレート（Vim の `\1` `&` を `$1` `$0` に直したもの）
     pub template: String,
@@ -564,7 +566,7 @@ impl Substitute {
         }
         parts.push(current);
         let mut parts = parts.into_iter();
-        let pattern = parts.next().filter(|pattern| !pattern.is_empty())?;
+        let pattern = parts.next()?;
         let template = template_from_vim(&parts.next().unwrap_or_default());
         let flags = parts.next().unwrap_or_default();
         if !flags.chars().all(|ch| "giI".contains(ch)) {
@@ -688,11 +690,11 @@ mod tests {
         assert_eq!(parse("u 2"), None);
     }
 
-    /// 動かせないものは読まない（`:g` はパターンが要り、行を消すことしかできない。`:e` はファイル名が要る）
+    /// 動かせないものは読まない（`:g` は行を消すことしかできない。`:e` はファイル名が要る）
     #[test]
     fn refuses_commands_it_cannot_run() {
         let parse = |input| ExCommand::parse(input, &lines(0, 3)).ok();
-        for input in ["g//d", "g/a/p", "g/a/s/x/y/", "v//d", "e", "edit"] {
+        for input in ["g/a/p", "g/a/s/x/y/", "e", "edit"] {
             assert_eq!(parse(input), None, ":{input}");
         }
     }
@@ -763,9 +765,9 @@ mod tests {
             })
         );
         assert_eq!(
-            Substitute::parse("//c/", 0..1),
-            None,
-            "パターンは空にできない"
+            Substitute::parse("//c/", 0..1).map(|substitute| substitute.pattern),
+            Some(String::new()),
+            "空のパターンは直前の検索のパターン（実行するときに決める）"
         );
         assert_eq!(Substitute::parse("/a/b/x", 0..1), None, "知らないフラグ");
         assert_eq!(
