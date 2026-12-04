@@ -185,11 +185,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         else {
             return;
         };
-        let inserted = if end > start && end <= self.text.len() {
-            self.text.substring(start..end)
-        } else {
-            String::new()
-        };
+        // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
+        let inserted = self.text.substring(start..end);
         self.vim.memory.last_change = Some(Change {
             keys,
             inserted: Some(inserted),
