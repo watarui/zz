@@ -418,3 +418,38 @@ fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
 }
+
+/// テーマと言語の定義を置くフォルダは、なければ作ってから開く
+#[gpui_kit::test]
+fn plugin_folders_are_created_before_opening(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, None);
+    act(cx, super::OpenThemesFolder);
+    act(cx, super::OpenSyntaxFolder);
+    let folders = host.created_folders();
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    assert!(folders[0].ends_with("zz/themes"), "{folders:?}");
+    assert!(folders[1].ends_with("zz/syntax"), "{folders:?}");
+    assert_eq!(
+        host.revealed(),
+        folders
+            .into_iter()
+            .map(|folder| (folder, crate::host::Reveal::Open))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// 「Finder で表示」は、選んでいるタブのファイルを親のフォルダで選ぶ（スクラッチパッドでは何もしない）
+#[gpui_kit::test]
+fn reveal_selects_the_file_of_the_selected_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, super::RevealInFileManager);
+    assert_eq!(host.revealed(), []);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, super::RevealInFileManager);
+    assert_eq!(
+        host.revealed(),
+        [(PathBuf::from("/w/a.txt"), crate::host::Reveal::Select)]
+    );
+}

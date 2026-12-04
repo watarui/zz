@@ -27,6 +27,10 @@ gpui_kit::actions!(
         OpenSettings,
         /// ログファイルをタブで開く（開く前に、処理時間の集計を書き足す）
         OpenLog,
+        /// テーマファイルを置くフォルダ（設定フォルダの `themes`）をファイルマネージャで開く
+        OpenThemesFolder,
+        /// 言語の定義ファイルを置くフォルダ（設定フォルダの `syntax`）をファイルマネージャで開く
+        OpenSyntaxFolder,
         /// 保存されているファイルと比べる
         CompareWithSaved,
         /// 最後のコミット（git の HEAD）と比べる

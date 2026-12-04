@@ -13,6 +13,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use gpui_kit::App;
 use zz_core::app::recent::Recent;
 use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
 
@@ -56,6 +57,12 @@ pub trait Host: Send + Sync {
     /// フォルダがあるか（外部コマンドを動かす作業フォルダにできるか）
     fn is_dir(&self, path: &Path) -> bool;
 
+    /// フォルダを作る（途中のフォルダも。あれば何もしない）
+    fn create_dir(&self, path: &Path) -> std::io::Result<()>;
+
+    /// ファイルマネージャで見せる。`Reveal::Open` はフォルダを開き、`Reveal::Select` は親のフォルダで選ぶ
+    fn reveal(&self, path: &Path, how: Reveal, cx: &App);
+
     /// 設定ファイルを読む（ないときはデフォルト値）
     fn load_config(&self) -> Loaded;
 
@@ -76,6 +83,15 @@ pub trait Host: Send + Sync {
 
     /// 最近使ったファイルを書き出す
     fn save_recent(&self, recent: &Recent) -> std::io::Result<()>;
+}
+
+/// ファイルマネージャでの見せ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reveal {
+    /// フォルダ（かファイル）を、OS の既定のアプリで開く
+    Open,
+    /// 親のフォルダを開いて、それを選ぶ
+    Select,
 }
 
 /// 本物の環境: ディスクと、設定フォルダ・データフォルダ
@@ -135,6 +151,17 @@ impl Host for Disk {
         path.is_dir()
     }
 
+    fn create_dir(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(path)
+    }
+
+    fn reveal(&self, path: &Path, how: Reveal, cx: &App) {
+        match how {
+            Reveal::Open => cx.open_with_system(path),
+            Reveal::Select => cx.reveal_path(path),
+        }
+    }
+
     fn load_config(&self) -> Loaded {
         crate::config_file::load()
     }
@@ -178,7 +205,7 @@ pub mod memory {
     use zz_core::config::AppConfig;
     use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
 
-    use super::Host;
+    use super::{Host, Reveal};
     use crate::config_file::Loaded;
     use crate::file::{LoadError, SaveError};
     use crate::session::Session;
@@ -198,6 +225,10 @@ pub mod memory {
         modes: Mutex<HashMap<PathBuf, FileMode>>,
         /// 書けないファイル（保存すると失敗する）
         unwritable: Mutex<HashSet<PathBuf>>,
+        /// 作ったフォルダ
+        folders: Mutex<Vec<PathBuf>>,
+        /// ファイルマネージャで見せたもの
+        revealed: Mutex<Vec<(PathBuf, Reveal)>>,
         /// 書き出されたセッション（古い順）
         sessions: Mutex<Vec<SavedSession>>,
         /// 最後に書き出された最近使ったファイル
@@ -229,6 +260,16 @@ pub mod memory {
         pub fn with_unwritable(self, path: &str) -> Self {
             lock(&self.unwritable).insert(PathBuf::from(path));
             self
+        }
+
+        /// 作ったフォルダ（作った順）
+        pub fn created_folders(&self) -> Vec<PathBuf> {
+            lock(&self.folders).clone()
+        }
+
+        /// ファイルマネージャで見せたもの（見せた順）
+        pub fn revealed(&self) -> Vec<(PathBuf, Reveal)> {
+            lock(&self.revealed).clone()
         }
 
         /// ファイルの今の中身（バイト列）
@@ -330,6 +371,15 @@ pub mod memory {
             lock(&self.files)
                 .keys()
                 .any(|file| file.ancestors().skip(1).any(|folder| folder == path))
+        }
+
+        fn create_dir(&self, path: &Path) -> std::io::Result<()> {
+            lock(&self.folders).push(path.to_path_buf());
+            Ok(())
+        }
+
+        fn reveal(&self, path: &Path, how: Reveal, _: &gpui_kit::App) {
+            lock(&self.revealed).push((path.to_path_buf(), how));
         }
 
         fn load_config(&self) -> Loaded {

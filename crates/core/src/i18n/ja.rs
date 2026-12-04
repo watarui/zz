@@ -71,6 +71,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot locate the settings file (HOME is not set)",
         "設定ファイルの場所が分かりません（HOME がありません）",
     ),
+    (
+        "Cannot locate the settings folder (HOME is not set)",
+        "設定フォルダの場所が分かりません（HOME がありません）",
+    ),
     ("Cannot open {}: {}", "{} を開けません: {}"),
     ("Cannot pass the input: {}", "入力を渡せません: {}"),
     ("Cannot read as {}", "{} として読めません"),
@@ -265,6 +269,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Open Log", "ログを開く"),
     ("Open Recent", "最近使ったファイル"),
     ("Open Settings File", "設定ファイルを開く"),
+    ("Open Syntax Folder", "言語の定義のフォルダを開く"),
+    ("Open Themes Folder", "テーマのフォルダを開く"),
     (
         "Open a file (:e ~/memo.txt)",
         "ファイルを開く（:e ~/memo.txt）",

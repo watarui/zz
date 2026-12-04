@@ -17,8 +17,8 @@ use crate::document_view::{
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
     CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent,
-    OpenSettings, PreviousTab, Quit, RevealInFileManager, Save, SaveAs, SelectTheme,
-    ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
+    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, RevealInFileManager, Save,
+    SaveAs, SelectTheme, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
 };
 
 /// `recent` は最近使ったファイル（新しい順）。変わるたびに呼んでメニューを作り直す
@@ -39,6 +39,8 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
     cx.set_menus([
         Menu::new("zz").items([
             MenuItem::action(t("Settings…"), OpenSettings),
+            MenuItem::action(t("Open Themes Folder"), OpenThemesFolder),
+            MenuItem::action(t("Open Syntax Folder"), OpenSyntaxFolder),
             MenuItem::separator(),
             MenuItem::action(t("Quit zz"), Quit),
         ]),

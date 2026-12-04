@@ -23,8 +23,8 @@ use crate::document_view::{
 };
 use crate::workspace::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenSettings, PreviousTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder,
-    TogglePin, ToggleVim,
+    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, RevealInFileManager, Save,
+    SaveAs, SelectTheme, ToggleFileFinder, TogglePin, ToggleVim,
 };
 
 /// パレットで選ばれたときにすること
@@ -121,6 +121,18 @@ pub fn entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
             .with_keywords(&["config preferences"]),
         action(t("Open Log"), "zz: open log", OpenLog)
             .with_keywords(&["debug performance report telemetry"]),
+        action(
+            t("Open Themes Folder"),
+            "zz: open themes folder",
+            OpenThemesFolder,
+        )
+        .with_keywords(&["color scheme plugin jsonc"]),
+        action(
+            t("Open Syntax Folder"),
+            "zz: open syntax folder",
+            OpenSyntaxFolder,
+        )
+        .with_keywords(&["language highlight plugin toml"]),
         action(t("Save"), "workspace: save", Save).with_keywords(&["write"]),
         action(t("Save As"), "workspace: save as", SaveAs),
         action(t("Close Tab"), "tab: close", CloseTab),

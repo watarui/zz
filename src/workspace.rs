@@ -39,7 +39,7 @@ use zz_core::encoding::DecodedDocument;
 use zz_core::vim::TabRequest;
 
 use crate::document_view::{DocumentView, ViewEvent};
-use crate::host::Host;
+use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
 use crate::pane::Pane;
 use crate::session::Session;
@@ -219,6 +219,18 @@ impl Workspace {
         match crate::logger::current_file() {
             Some(path) => self.open_path(&path, window, cx),
             None => self.tell(t("Logging is not available"), cx),
+        }
+    }
+
+    /// 設定フォルダの中のフォルダ（テーマ・言語の定義）を、なければ作ってファイルマネージャで開く
+    fn open_folder(&self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        let Some(dir) = dir else {
+            self.tell(t("Cannot locate the settings folder (HOME is not set)"), cx);
+            return;
+        };
+        match self.host.create_dir(&dir) {
+            Ok(()) => self.host.reveal(&dir, Reveal::Open, cx),
+            Err(error) => self.tell(tf!("Cannot create {}: {}", dir.display(), error), cx),
         }
     }
 
@@ -464,7 +476,7 @@ impl Workspace {
 
     fn reveal_in_file_manager(&self, cx: &mut Context<Self>) {
         if let Some(path) = self.active_path(cx) {
-            cx.reveal_path(&path);
+            self.host.reveal(&path, Reveal::Select, cx);
         }
     }
 
@@ -551,6 +563,12 @@ impl Workspace {
                 this.open_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
+                this.open_folder(crate::paths::themes_dir(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSyntaxFolder, _, cx| {
+                this.open_folder(crate::paths::syntax_dir(), cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
                 this.toggle_vim(window, cx);
             }))
