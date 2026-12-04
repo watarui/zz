@@ -39,12 +39,20 @@ pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String,
         // 改行は LF にそろえて持つ
         return Ok(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"));
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let detail = stderr
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map_or_else(|| output.status.to_string(), str::to_string);
+    // 理由は標準エラーの最後の行。空なら標準出力の最後の行（`claude -p` はエラーも標準出力に出す）
+    let last_line = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map(str::to_string)
+    };
+    let detail = last_line(&output.stderr)
+        .or_else(|| last_line(&output.stdout))
+        .map_or_else(
+            || output.status.to_string(),
+            |line| format!("{line}（{}）", output.status),
+        );
     Err(detail)
 }
 
@@ -65,7 +73,16 @@ mod tests {
             "",
             Path::new("/"),
         ));
-        assert_eq!(output, Err("two".to_string()));
+        assert_eq!(output, Err("two（exit status: 3）".to_string()));
+    }
+
+    #[test]
+    fn 標準エラーが空なら標準出力の最後の行を返す() {
+        let output = smol::block_on(run("echo 'Prompt is too long'; exit 1", "", Path::new("/")));
+        assert_eq!(
+            output,
+            Err("Prompt is too long（exit status: 1）".to_string())
+        );
     }
 
     #[test]

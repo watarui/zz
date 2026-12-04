@@ -96,6 +96,8 @@ pub enum AiCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AiNotice {
     Failed(String),
+    /// 渡すテキストが大きすぎる（バイト数）。モデルが一度に読める量を超えるので、実行しない
+    TooLarge(usize),
     /// 書き換えた結果が元と同じだった
     NoChange,
     TextChanged,
@@ -112,11 +114,21 @@ impl std::fmt::Display for AiNotice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Failed(message) => write!(f, "AI: {message}"),
+            Self::TooLarge(bytes) => write!(
+                f,
+                "AI: 大きすぎて渡せません（{} KB。上限は {} KB）。範囲を選んでから頼んでください",
+                bytes / 1024,
+                MAX_INPUT_BYTES / 1024
+            ),
             Self::NoChange => f.write_str("AI: 変更はありませんでした"),
             Self::TextChanged => write!(f, "AI: {TextChanged}"),
         }
     }
 }
+
+/// AI に渡せるテキストの上限（バイト）。モデルが一度に読める量（約 20 万トークン）に収まる目安。
+/// 超えると外部コマンドは理由を出さずに失敗することがあるので、渡す前に止める
+pub const MAX_INPUT_BYTES: usize = 500 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct AiBar {
@@ -206,6 +218,12 @@ impl AiBar {
             Some(selected) if !selected.is_empty() => (selection, Scope::Selection),
             _ => (0..text.len(), Scope::WholeDocument),
         };
+        if range.len() > MAX_INPUT_BYTES {
+            return vec![
+                AiCommand::Notify(AiNotice::TooLarge(range.len())),
+                AiCommand::FocusInstruction,
+            ];
+        }
         let original = text.get(range.clone()).unwrap_or_default().to_string();
         let prompt = ai_prompt::build(&Request {
             instruction: &self.instruction,
@@ -455,5 +473,35 @@ mod tests {
         });
         bar.handle(AiEvent::Discard);
         assert_eq!(bar.stage(), &Stage::Editing);
+    }
+
+    #[test]
+    fn 大きすぎるテキストは渡さない() {
+        let mut bar = AiBar::new();
+        bar.handle(AiEvent::Show);
+        bar.handle(AiEvent::InstructionChanged("何行？"));
+        let text = "a,b\n".repeat(MAX_INPUT_BYTES / 4 + 1);
+        let commands = bar.handle(AiEvent::Submit {
+            text: &text,
+            selection: 0..0,
+            file_name: None,
+            format: None,
+        });
+        assert_eq!(
+            commands,
+            [
+                AiCommand::Notify(AiNotice::TooLarge(text.len())),
+                AiCommand::FocusInstruction
+            ]
+        );
+        assert_eq!(bar.stage(), &Stage::Editing);
+        // 選択した範囲なら渡せる
+        let commands = bar.handle(AiEvent::Submit {
+            text: &text,
+            selection: 0..8,
+            file_name: None,
+            format: None,
+        });
+        assert!(matches!(commands.as_slice(), [AiCommand::Run { .. }]));
     }
 }
