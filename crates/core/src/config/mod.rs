@@ -75,6 +75,9 @@ pub struct WindowConfig {
 pub struct AiConfig {
     /// ログインシェルで実行する。指示と対象のテキストを標準入力に渡し、標準出力を結果として使う
     pub command: NonBlank,
+    /// 大きなテキスト（[`crate::app::ai::MAX_INPUT_BYTES`] を超えるもの）に使うコマンド。
+    /// テキストの写しだけを置いた空のフォルダで実行し、AI にそのファイルを読んで調べてもらう
+    pub file_command: NonBlank,
 }
 
 impl AiConfig {
@@ -82,12 +85,17 @@ impl AiConfig {
     /// ツール（ファイルの読み書き・コマンド実行）と MCP サーバーを使わせず、やり取りを `~/.claude` に残さない
     pub const DEFAULT_COMMAND: &str =
         "claude -p --tools '' --strict-mcp-config --no-session-persistence";
+
+    /// 既定の大きなテキスト向けのコマンド: 読むツール（Read・Grep）だけを使わせ、
+    /// `--restricted` でファイルのツールを作業フォルダ（写しだけを置いた空のフォルダ）に閉じ込める
+    pub const DEFAULT_FILE_COMMAND: &str = "claude -p --restricted --tools Read,Grep --allowedTools Read,Grep --strict-mcp-config --no-session-persistence";
 }
 
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
             command: NonBlank::from_static(Self::DEFAULT_COMMAND),
+            file_command: NonBlank::from_static(Self::DEFAULT_FILE_COMMAND),
         }
     }
 }

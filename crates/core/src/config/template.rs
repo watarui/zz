@@ -57,6 +57,9 @@ recent = 100                     # 最近使ったファイルを覚えておく
 [ai]
 # Cmd-K（Linux は Ctrl-K）で呼ぶコマンド。ログインシェルで実行し、指示とテキストを標準入力で渡す
 command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
+# 大きなファイル（500 KB を超えるもの）に使うコマンド。写しだけを置いた空のフォルダで実行し、
+# AI にそのファイルを読んで調べてもらう（質問に答えるだけで、書き換えはしない）
+file_command = "claude -p --restricted --tools Read,Grep --allowedTools Read,Grep --strict-mcp-config --no-session-persistence"
 "##;
 
 #[cfg(test)]

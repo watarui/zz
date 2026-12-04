@@ -128,6 +128,27 @@ impl DocumentView {
                         });
                     }));
                 }
+                AiCommand::RunWithFile {
+                    prompt,
+                    file_name,
+                    contents,
+                    ticket,
+                } => {
+                    let command = self.config.ai.file_command.as_str().to_string();
+                    self.ai_running = Some(cx.spawn_in(window, async move |this, cx| {
+                        let result =
+                            crate::ai_process::run_with_file(command, prompt, file_name, contents)
+                                .await;
+                        let output = match &result {
+                            Ok(output) => Ok(output.as_str()),
+                            Err(message) => Err(message.as_str()),
+                        };
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.ai_running = None;
+                            this.send_ai(AiEvent::Finished { ticket, output }, window, cx);
+                        });
+                    }));
+                }
                 AiCommand::Cancel => self.ai_running = None,
                 AiCommand::Apply(edit) => {
                     let text = self.text(cx);

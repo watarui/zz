@@ -84,6 +84,14 @@ pub enum AiCommand {
         prompt: String,
         ticket: Ticket,
     },
+    /// 大きなテキスト: 空のフォルダに `contents` を `file_name` として置き、そこで大きなテキスト向けのコマンドを
+    /// 実行する（`prompt` は標準入力に渡す）。ほかのファイルが見えないよう、フォルダは毎回新しく作る
+    RunWithFile {
+        prompt: String,
+        file_name: String,
+        contents: String,
+        ticket: Ticket,
+    },
     /// 実行中のものを止める
     Cancel,
     /// テキストを書き換える
@@ -96,8 +104,8 @@ pub enum AiCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AiNotice {
     Failed(String),
-    /// 渡すテキストが大きすぎる（バイト数）。モデルが一度に読める量を超えるので、実行しない
-    TooLarge(usize),
+    /// 大きなテキスト（ファイルとして渡したもの）は書き換えられない
+    CannotEditLarge,
     /// 書き換えた結果が元と同じだった
     NoChange,
     TextChanged,
@@ -114,10 +122,9 @@ impl std::fmt::Display for AiNotice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Failed(message) => write!(f, "AI: {message}"),
-            Self::TooLarge(bytes) => write!(
+            Self::CannotEditLarge => write!(
                 f,
-                "AI: 大きすぎて渡せません（{} KB。上限は {} KB）。範囲を選んでから頼んでください",
-                bytes / 1024,
+                "AI: {} KB を超えるテキストは書き換えられません（質問には答えられます）。範囲を選んでから頼んでください",
                 MAX_INPUT_BYTES / 1024
             ),
             Self::NoChange => f.write_str("AI: 変更はありませんでした"),
@@ -126,8 +133,8 @@ impl std::fmt::Display for AiNotice {
     }
 }
 
-/// AI に渡せるテキストの上限（バイト）。モデルが一度に読める量（約 20 万トークン）に収まる目安。
-/// 超えると外部コマンドは理由を出さずに失敗することがあるので、渡す前に止める
+/// 指示文に入れて渡すテキストの上限（バイト）。モデルが一度に読める量（約 20 万トークン）に収まる目安。
+/// 超えたら、テキストをファイルとして置いて AI に読んで調べてもらう（[`AiCommand::RunWithFile`]）
 pub const MAX_INPUT_BYTES: usize = 500 * 1024;
 
 #[derive(Debug, Clone)]
@@ -218,27 +225,37 @@ impl AiBar {
             Some(selected) if !selected.is_empty() => (selection, Scope::Selection),
             _ => (0..text.len(), Scope::WholeDocument),
         };
-        if range.len() > MAX_INPUT_BYTES {
-            return vec![
-                AiCommand::Notify(AiNotice::TooLarge(range.len())),
-                AiCommand::FocusInstruction,
-            ];
-        }
         let original = text.get(range.clone()).unwrap_or_default().to_string();
-        let prompt = ai_prompt::build(&Request {
-            instruction: &self.instruction,
-            input: &original,
-            file_name,
-            format,
-            scope,
-        });
         self.last_ticket += 1;
         let ticket = Ticket(self.last_ticket);
+        let command = if original.len() > MAX_INPUT_BYTES {
+            AiCommand::RunWithFile {
+                prompt: ai_prompt::build_for_file(
+                    &self.instruction,
+                    &ai_prompt::work_file_name(file_name),
+                    format,
+                ),
+                file_name: ai_prompt::work_file_name(file_name),
+                contents: original.clone(),
+                ticket,
+            }
+        } else {
+            AiCommand::Run {
+                prompt: ai_prompt::build(&Request {
+                    instruction: &self.instruction,
+                    input: &original,
+                    file_name,
+                    format,
+                    scope,
+                }),
+                ticket,
+            }
+        };
         self.stage = Stage::Running {
             target: Target { range, original },
             ticket,
         };
-        vec![AiCommand::Run { prompt, ticket }]
+        vec![command]
     }
 
     fn finish(&mut self, ticket: Ticket, output: Result<&str, &str>) -> Vec<AiCommand> {
@@ -267,6 +284,14 @@ impl AiBar {
             Response::Answer(answer) => {
                 self.stage = Stage::Answered(answer);
                 vec![AiCommand::FocusInstruction]
+            }
+            // ファイルとして渡した大きなテキストは、全文を返してもらえないので書き換えない
+            Response::Edit(_) if target.original.len() > MAX_INPUT_BYTES => {
+                self.stage = Stage::Editing;
+                vec![
+                    AiCommand::Notify(AiNotice::CannotEditLarge),
+                    AiCommand::FocusInstruction,
+                ]
             }
             Response::Edit(replacement) if replacement == target.original => {
                 self.stage = Stage::Editing;
@@ -476,7 +501,8 @@ mod tests {
     }
 
     #[test]
-    fn 大きすぎるテキストは渡さない() {
+    #[expect(clippy::panic, reason = "依頼の形が違えば、その中身を見せてテストを止める")]
+    fn 大きなテキストはファイルとして渡して調べてもらう() {
         let mut bar = AiBar::new();
         bar.handle(AiEvent::Show);
         bar.handle(AiEvent::InstructionChanged("何行？"));
@@ -484,18 +510,53 @@ mod tests {
         let commands = bar.handle(AiEvent::Submit {
             text: &text,
             selection: 0..0,
+            file_name: Some("data.csv"),
+            format: Some("CSV"),
+        });
+        let [
+            AiCommand::RunWithFile {
+                prompt,
+                file_name,
+                contents,
+                ticket,
+            },
+        ] = commands.as_slice()
+        else {
+            panic!("{commands:?}");
+        };
+        assert_eq!(file_name, "data.csv");
+        assert_eq!(contents, &text);
+        assert!(prompt.contains("./data.csv"));
+        assert!(!prompt.contains("a,b\na,b"), "テキストは指示文に入れない");
+        // 答えは受け取る
+        let ticket = *ticket;
+        bar.handle(AiEvent::Finished {
+            ticket,
+            output: Ok("<answer>131073 行です</answer>"),
+        });
+        assert_eq!(bar.stage(), &Stage::Answered("131073 行です".into()));
+        // 書き換えは受け取らない
+        let commands = bar.handle(AiEvent::Submit {
+            text: &text,
+            selection: 0..0,
             file_name: None,
             format: None,
+        });
+        let [AiCommand::RunWithFile { ticket, .. }] = commands.as_slice() else {
+            panic!("{commands:?}");
+        };
+        let commands = bar.handle(AiEvent::Finished {
+            ticket: *ticket,
+            output: Ok("<edit>x</edit>"),
         });
         assert_eq!(
             commands,
             [
-                AiCommand::Notify(AiNotice::TooLarge(text.len())),
+                AiCommand::Notify(AiNotice::CannotEditLarge),
                 AiCommand::FocusInstruction
             ]
         );
-        assert_eq!(bar.stage(), &Stage::Editing);
-        // 選択した範囲なら渡せる
+        // 選択した範囲が小さければ、これまでどおり指示文に入れる
         let commands = bar.handle(AiEvent::Submit {
             text: &text,
             selection: 0..8,
@@ -503,5 +564,14 @@ mod tests {
             format: None,
         });
         assert!(matches!(commands.as_slice(), [AiCommand::Run { .. }]));
+    }
+
+    #[test]
+    fn 作業フォルダに置く名前() {
+        use crate::transform::ai_prompt::work_file_name;
+        assert_eq!(work_file_name(Some("a.csv")), "a.csv");
+        assert_eq!(work_file_name(Some("../x/b.tsv")), "b.tsv");
+        assert_eq!(work_file_name(Some(".env")), "env");
+        assert_eq!(work_file_name(None), "input.txt");
     }
 }

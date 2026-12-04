@@ -70,6 +70,41 @@ pub fn build(request: &Request) -> String {
         .join("\n")
 }
 
+/// 大きなテキストを、作業フォルダに置いたファイル（`file_name`）として渡すときの指示文。
+///
+/// テキストは渡さず、そのファイルだけを読んで答えてもらう。書き換えは頼まない（結果を全文で返せないため）
+#[must_use]
+pub fn build_for_file(instruction: &str, file_name: &str, format: Option<&str>) -> String {
+    let format = format.map(|format| format!("形式: {format}"));
+    [
+        format!(
+            "あなたはテキストエディタに組み込まれたアシスタントです。ユーザーが開いているテキスト（ファイル全体）は大きいので、作業フォルダの ./{file_name} に置きました。"
+        ),
+        format!(
+            "必ず ./{file_name} だけを読んで調べてください。ほかのファイルやフォルダは見ないでください。ほかの場所にある同じ名前のファイルは、ユーザーが開いているものと中身が違います。"
+        ),
+        "指示に答えだけを返してください。答えは日本語で簡潔に、<answer> と </answer> で囲んで出力してください。タグの外には何も書かないでください。".to_string(),
+        "テキストの書き換えはできません。書き換えを求められたら、できない理由を <answer> の中で短く伝えてください。".to_string(),
+        String::new(),
+        format!("指示: {}", instruction.trim()),
+        format!("ファイル: ./{file_name}"),
+    ]
+    .into_iter()
+    .chain(format)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// 作業フォルダに置くファイルの名前。開いているファイルの名前（パスの区切りは除く）、なければ `input.txt`
+#[must_use]
+pub fn work_file_name(file_name: Option<&str>) -> String {
+    file_name
+        .and_then(|name| name.rsplit(['/', '\\']).next())
+        .map(|name| name.trim_start_matches('.'))
+        .filter(|name| !name.trim().is_empty())
+        .map_or_else(|| "input.txt".to_string(), str::to_string)
+}
+
 /// `<edit>` か `<answer>` を読む。どちらのタグもなければ書き換えとして扱う（total function）。
 #[must_use]
 pub fn parse(output: &str, original: &str) -> Response {
