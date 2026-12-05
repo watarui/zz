@@ -8,7 +8,7 @@ use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
 use zz_core::config::AppConfig;
 use zz_core::vim::Event;
 
-use super::editor::tab_size;
+use super::editor::{TextChange, tab_size};
 use super::vim_commands::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight::{self, ColumnColors};
@@ -61,7 +61,11 @@ impl DocumentView {
     ) {
         for command in self.document.handle(event, &self.config) {
             match command {
-                DocumentCommand::Replace { range, text } => self.replace(range, &text, window, cx),
+                // 付帯情報が置き換えを頼むのは、ファイルを読み直したときだけ（読み取り専用でも通す）
+                DocumentCommand::Replace { range, text } => {
+                    let change = TextChange::Reload { range, text: &text };
+                    self.change_text(change, window, cx);
+                }
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
                 DocumentCommand::Highlight => self.sync_language(cx),
@@ -107,8 +111,8 @@ impl DocumentView {
     /// （エディタコンポーネントは、同じ値なら作り直さない）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
-        // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の置き換え
-        // （`replace`。Vim・表・AI・置換・読み直し）は通す。通すかの判断は付帯情報（`judge_vim` `judge_edit`）がする。
+        // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
+        // （`change_text`。Vim・表・AI・置換・`:r`・読み直し）は通す。それを止めるのは `change_text`（読み直しは通す）。
         // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる
         let read_only = self.document.access() == Access::ReadOnly;
         let wrap = self.document.wraps(&self.config);

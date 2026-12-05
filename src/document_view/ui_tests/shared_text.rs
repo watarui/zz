@@ -9,6 +9,7 @@ use super::{open_scratch, text};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press};
 
+use super::super::editor::TextChange;
 use super::super::{DocumentView, ShowFind};
 
 fn lent(view: &gpui_kit::Entity<DocumentView>, cx: &mut gpui_kit::VisualTestContext) -> Arc<str> {
@@ -44,12 +45,13 @@ fn a_copy_lent_right_after_a_replacement_has_the_new_text(cx: &mut TestAppContex
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let before = view.text(cx);
-            view.replace(1..2, "X", window, cx);
+            let replace = |range, text| TextChange::Replace { range, text };
+            view.change_text(replace(1..2, "X"), window, cx);
             assert_eq!(&*view.text(cx), "aXc");
             // 長さの変わらない置き換えでも
-            view.replace(0..1, "Y", window, cx);
+            view.change_text(replace(0..1, "Y"), window, cx);
             assert_eq!(&*view.text(cx), "YXc");
-            view.dispatch_to_editor(&Undo, window, cx);
+            view.change_text(TextChange::Action(&Undo), window, cx);
             assert_ne!(&*view.text(cx), "YXc");
             assert!(!Arc::ptr_eq(&before, &view.text(cx)));
         });
@@ -71,7 +73,13 @@ fn the_find_bar_and_saving_see_the_latest_version(cx: &mut TestAppContext) {
     assert_eq!(matches(&view, cx), 1);
     let lent_before = lent(&view, cx);
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.replace(0..0, "two ", window, cx));
+        view.update(cx, |view, cx| {
+            let change = TextChange::Replace {
+                range: 0..0,
+                text: "two ",
+            };
+            view.change_text(change, window, cx);
+        });
     });
     cx.run_until_parked();
     assert_eq!(matches(&view, cx), 2, "{}", super::summary(&view, cx));

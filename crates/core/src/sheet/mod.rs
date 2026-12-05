@@ -11,6 +11,7 @@
 //!   空のテキストは、空のセル 1 つの行が 1 行。
 //! - 行ごとにセルの数が違ってもよい。列の数は、いちばん長い行に合わせる。
 
+pub mod dimensions;
 pub mod edit;
 pub mod filter;
 pub mod found;

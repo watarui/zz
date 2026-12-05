@@ -1,7 +1,13 @@
-//! 外部コマンドの出力や読んだファイルを、テキストに行として当てる計算（`:r` と `:{範囲}!`）。
+//! 外部コマンドの出力や読んだファイルを、テキストに行として当てる計算（`:r` `:{範囲}!` `:!`）。
 //!
 //! 外部コマンドを動かす・ファイルを読むのは Shell。ここは受け取った文字列を、行の形を崩さずに
-//! 差し込む・置き換えるための文字列に直す total function だけを置く。
+//! 差し込む・置き換えるための文字列に直す・待っている間に変わったテキストにまだ当てられるかを決める・
+//! ステータスバーに出す 1 行にする、の total function だけを置く。
+
+use crate::text::{TextSource, first_difference, line_end};
+
+/// `:!` の出力をステータスバーに出すときの長さの上限（文字）
+pub const OUTPUT_PREVIEW: usize = 200;
 
 /// `:r` で差し込むもの: 差し込む文字列と、差し込んだあとのカーソルの位置
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +37,39 @@ pub fn inserted_lines(content: &str, at: usize, newline_before: bool) -> Inserti
     }
 }
 
+/// `:r !` の出力を、待っている間に変わったテキスト（`now`）の `at` に、まだ行として差し込めるか
+/// （`before` はコマンドを動かしたときのテキスト）。
+///
+/// 差し込む位置より前が変わっていなければ、`at` は同じ行の境目を指したまま。最後の行（改行で終わらない）の
+/// 後ろに差し込むとき（`newline_before`）は、その行の後ろに文字が足されていないことも要る（行の途中に入れない）
+#[must_use]
+pub fn still_insertable<A, B>(before: &A, now: &B, at: usize, newline_before: bool) -> bool
+where
+    A: TextSource + ?Sized,
+    B: TextSource + ?Sized,
+{
+    let unchanged_before = first_difference(before, now).is_none_or(|changed| changed >= at);
+    let at_line_end = !newline_before || line_end(now, now.line_of(at)) == at;
+    unchanged_before && at_line_end
+}
+
+/// 外部コマンドの出力を、ステータスバーに出す 1 行にする（改行は ⏎ にし、[`OUTPUT_PREVIEW`] 文字より長ければ
+/// 切って … を付ける）。空白しかなければ `None`（Shell が「出力なし」と出す）
+#[must_use]
+pub fn output_preview(output: &str) -> Option<String> {
+    let flat = output.trim_end().replace('\n', " ⏎ ");
+    if flat.is_empty() {
+        return None;
+    }
+    if flat.chars().count() > OUTPUT_PREVIEW {
+        let mut short: String = flat.chars().take(OUTPUT_PREVIEW).collect();
+        short.push('…');
+        Some(short)
+    } else {
+        Some(flat)
+    }
+}
+
 /// `:{範囲}!` の出力を、置き換える範囲の末尾に合わせる。
 ///
 /// 範囲が改行で終わっていた（`had_newline`）なら、空でない出力の末尾に改行を補う。
@@ -54,7 +93,65 @@ pub fn fit_filter_output(output: String, had_newline: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::Buffer;
     use proptest::prelude::*;
+
+    #[test]
+    fn output_preview_puts_the_lines_on_one_line() {
+        assert_eq!(
+            output_preview("a.txt\nb.txt\n").as_deref(),
+            Some("a.txt ⏎ b.txt")
+        );
+    }
+
+    #[test]
+    fn output_preview_cuts_long_output_with_an_ellipsis() {
+        let preview = output_preview(&"あ".repeat(OUTPUT_PREVIEW + 1)).unwrap_or_default();
+        assert_eq!(preview.chars().count(), OUTPUT_PREVIEW + 1);
+        assert!(preview.ends_with('…'));
+        let exact = "x".repeat(OUTPUT_PREVIEW);
+        assert_eq!(output_preview(&exact), Some(exact));
+    }
+
+    #[test]
+    fn output_preview_of_blank_output_is_none() {
+        assert_eq!(output_preview(""), None);
+        assert_eq!(output_preview("\n\n"), None);
+        assert_eq!(output_preview(" \n"), None);
+    }
+
+    /// `one\ntwo\n` の 2 行目の頭（4）に差し込むよう頼んだあとで変わったテキスト
+    fn insertable_at_line_start(now: &str) -> bool {
+        still_insertable(&Buffer::new("one\ntwo\n"), &Buffer::new(now), 4, false)
+    }
+
+    #[test]
+    fn changes_after_the_insertion_point_keep_it() {
+        assert!(insertable_at_line_start("one\ntwo\n"));
+        assert!(insertable_at_line_start("one\nwo\n"));
+        assert!(insertable_at_line_start("one\ntwo\nthree\n"));
+        assert!(insertable_at_line_start("one\n"));
+    }
+
+    #[test]
+    fn changes_before_the_insertion_point_lose_it() {
+        assert!(!insertable_at_line_start("ne\ntwo\n"));
+        assert!(!insertable_at_line_start("zero\none\ntwo\n"));
+        // 行をつないだ（差し込む行の境目がなくなった）
+        assert!(!insertable_at_line_start("one two\n"));
+        assert!(!insertable_at_line_start(""));
+    }
+
+    #[test]
+    fn inserting_after_the_last_line_needs_nothing_added_to_that_line() {
+        let insertable =
+            |now: &str| still_insertable(&Buffer::new("one"), &Buffer::new(now), 3, true);
+        assert!(insertable("one"));
+        // 改行と次の行を足しただけなら、その前（`one` の後ろ）に差し込める
+        assert!(insertable("one\nmore"));
+        assert!(!insertable("onex"));
+        assert!(!insertable("on"));
+    }
 
     #[test]
     fn lines_are_inserted_before_the_line_at_cursor() {
@@ -132,6 +229,28 @@ mod tests {
             prop_assert!(fitted.is_empty() || fitted.ends_with('\n'));
             prop_assert!(fitted.starts_with(&output));
             prop_assert_eq!(fit_filter_output(fitted.clone(), true), fitted);
+        }
+
+        /// 出力の 1 行は改行を含まず、長さの上限（と …）に収まる
+        #[test]
+        fn output_preview_is_one_short_line(output in "[a あ\n]{0,300}") {
+            if let Some(preview) = output_preview(&output) {
+                prop_assert!(!preview.contains('\n'));
+                prop_assert!(preview.chars().count() <= OUTPUT_PREVIEW + 1);
+            } else {
+                prop_assert!(output.trim_end().is_empty());
+            }
+        }
+
+        /// テキストが変わらなければ、どの行の境目にも差し込める
+        #[test]
+        fn an_unchanged_text_stays_insertable_at_every_line_boundary(text in "[a\nあ]{0,12}") {
+            let buffer = Buffer::new(text.as_str());
+            for line in 0..buffer.line_count() {
+                let start = buffer.line_start(line);
+                prop_assert!(still_insertable(&buffer, &buffer, start, false));
+            }
+            prop_assert!(still_insertable(&buffer, &buffer, text.len(), true));
         }
 
         /// 改行で終わらない範囲への出力は、改行を 1 つ戻せば元の出力になる

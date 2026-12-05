@@ -5,16 +5,16 @@ use std::rc::Rc;
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
-use zz_core::app::document::Access;
 use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, FindRequest, Reaction, View};
 use zz_core::search::Direction;
 use zz_core::sheet::CellPos;
-use zz_core::text::common_prefix;
+use zz_core::text::{common_prefix, floor_char_boundary};
 use zz_core::vim;
 
 use super::{DocumentView, GridData};
-use crate::document_view::offsets::floor_boundary;
+use crate::document_view::editor::TextChange;
+use crate::rope_text::RopeText;
 
 impl DocumentView {
     /// 表か、表のセルの入力欄にフォーカスがあるか
@@ -81,20 +81,21 @@ impl DocumentView {
     fn apply_grid(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::Replace(replacement) => {
-                self.replace(replacement.range, &replacement.text, window, cx);
+                let change = TextChange::Replace {
+                    range: replacement.range,
+                    text: &replacement.text,
+                };
+                self.change_text(change, window, cx);
             }
             Command::OpenEditor { text, caret } => self.open_cell_editor(text, caret, window, cx),
             // フォーカスは、表の状態を合わせるとき（`grid_changed`）に表へ戻す
             Command::CloseEditor => {}
             Command::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            Command::Undo | Command::Redo => {
-                if self.document.access() == Access::ReadOnly {
-                    self.notify_edit_blocked();
-                } else if command == Command::Undo {
-                    self.dispatch_to_editor(&Undo, window, cx);
-                } else {
-                    self.dispatch_to_editor(&Redo, window, cx);
-                }
+            Command::Undo => {
+                self.change_text(TextChange::Action(&Undo), window, cx);
+            }
+            Command::Redo => {
+                self.change_text(TextChange::Action(&Redo), window, cx);
             }
             Command::Find(request) => {
                 let event = match request {
@@ -163,7 +164,7 @@ impl DocumentView {
             if sheet.locate(state.cursor()) == cursor {
                 return;
             }
-            floor_boundary(state.text(), sheet.offset_of(cursor))
+            floor_char_boundary(&RopeText(state.text()), sheet.offset_of(cursor))
         };
         self.place_cursor(offset, cx);
     }

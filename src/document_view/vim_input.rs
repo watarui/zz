@@ -7,7 +7,6 @@
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
-use zz_core::app::document::Access;
 use zz_core::vim::{Event, Key, KeyInput, Millis, ModeKind, Modifier};
 
 use super::DocumentView;
@@ -82,8 +81,6 @@ enum KeyRoute {
     /// 元に戻す / やり直すをエディタコンポーネントに送る
     Undo,
     Redo,
-    /// 読み取り専用なので止めて、知らせる
-    EditBlocked,
     /// Vim に渡す
     Vim(KeyInput),
 }
@@ -97,6 +94,19 @@ fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
     }
 }
 
+/// エディタコンポーネントに文字として入るキーか（修飾キーなし、または Shift だけで印字できる文字を打つ）。
+/// 改行・タブなどの制御文字はエディタコンポーネントのアクションになり、修飾キーとの組み合わせはショートカットに任せる
+/// （macOS の Option との組み合わせで打つ記号も、ショートカットのことがあるので含めない）
+fn types_text(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    let shortcut = modifiers.control || modifiers.alt || modifiers.platform || modifiers.function;
+    !shortcut
+        && keystroke
+            .key_char
+            .as_deref()
+            .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control))
+}
+
 /// キーをどこへ回すかを決める。
 ///
 /// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）
@@ -106,7 +116,6 @@ fn route(
     keystroke: &Keystroke,
     vim: Option<ModeKind>,
     has_selection: bool,
-    access: Access,
     at: Millis,
 ) -> KeyRoute {
     let modifiers = keystroke.modifiers;
@@ -122,11 +131,12 @@ fn route(
     if cfg!(not(target_os = "macos")) && modifiers.control && keystroke.key == "a" {
         return KeyRoute::Pass;
     }
+    // 読み取り専用なら、元に戻す / やり直すは `change_text` が止める
     if is_primary(modifiers) && !mode.types_text() && keystroke.key == "z" {
-        return match access {
-            Access::ReadOnly => KeyRoute::EditBlocked,
-            Access::Editable if modifiers.shift => KeyRoute::Redo,
-            Access::Editable => KeyRoute::Undo,
+        return if modifiers.shift {
+            KeyRoute::Redo
+        } else {
+            KeyRoute::Undo
         };
     }
     key_input(keystroke, at).map_or(KeyRoute::Pass, KeyRoute::Vim)
@@ -165,15 +175,10 @@ impl DocumentView {
         let vim = self.vim_enabled().then(|| self.vim.mode());
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
-        let access = self.document.access();
-        match route(&event.keystroke, vim, has_selection, access, self.now()) {
+        let handled = match route(&event.keystroke, vim, has_selection, self.now()) {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
                 self.select(cursor..cursor, cx);
-                true
-            }
-            KeyRoute::EditBlocked => {
-                self.notify_edit_blocked();
                 true
             }
             KeyRoute::Undo => {
@@ -188,7 +193,18 @@ impl DocumentView {
                 self.clear_message();
                 self.send(Event::Key(input), window, cx)
             }
+        };
+        if handled {
+            return true;
         }
+        // 残りはエディタコンポーネントに届く。読み取り専用なら打った文字は黙って捨てられるので、止めて知らせる
+        // （Backspace・改行などのアクションは `with_ignored_edit_notice`、貼り付けなどは `with_edit_actions` が知らせる）
+        if types_text(&event.keystroke) && self.refuses_direct_edits(window, cx) {
+            self.notify_edit_blocked();
+            cx.notify();
+            return true;
+        }
+        false
     }
 }
 
@@ -238,9 +254,37 @@ mod tests {
         assert_eq!(input("alt-x"), None);
     }
 
+    /// 本物のキーと同じく、打つ文字（`key_char`）を付けたキー
+    fn typed(keys: &'static str) -> Keystroke {
+        Keystroke::parse(keys).unwrap().with_simulated_ime()
+    }
+
+    #[test]
+    fn only_printable_characters_count_as_typing() {
+        for keys in ["x", "shift-x", "space", "1", "shift-/"] {
+            assert!(types_text(&typed(keys)), "{keys}");
+        }
+        for keys in [
+            "enter",
+            "tab",
+            "backspace",
+            "escape",
+            "left",
+            "ctrl-x",
+            "cmd-v",
+            "f5",
+        ] {
+            assert!(!types_text(&typed(keys)), "{keys}");
+        }
+        // macOS の Option との組み合わせ（記号が付いても、ショートカットに任せる）
+        let mut option = typed("alt-x");
+        option.key_char = Some("≈".to_string());
+        assert!(!types_text(&option));
+    }
+
     fn routed(keys: &'static str, vim: Option<ModeKind>, has_selection: bool) -> KeyRoute {
         let keystroke = Keystroke::parse(keys).unwrap();
-        route(&keystroke, vim, has_selection, Access::Editable, Millis(0))
+        route(&keystroke, vim, has_selection, Millis(0))
     }
 
     #[test]
@@ -305,13 +349,5 @@ mod tests {
         } else {
             assert_eq!(routed, KeyRoute::Pass);
         }
-    }
-
-    #[test]
-    fn undo_is_blocked_when_read_only() {
-        let keystroke = Keystroke::parse("cmd-z").unwrap();
-        let normal = Some(ModeKind::Normal);
-        let blocked = route(&keystroke, normal, false, Access::ReadOnly, Millis(0));
-        assert_eq!(blocked, KeyRoute::EditBlocked);
     }
 }

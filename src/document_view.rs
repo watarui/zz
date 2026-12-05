@@ -11,7 +11,7 @@
 //!
 //! | モジュール | 役割 |
 //! | --- | --- |
-//! | `editor` | エディタコンポーネントの用意と、選択・置き換え・スクロールなどの操作 |
+//! | `editor` | エディタコンポーネントの用意と、選択・スクロールなどの操作。テキストを変える唯一の入口（`change_text`。読み取り専用の判定） |
 //! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
 //! | `vim_commands` | Vim に起きたことを渡し、返った依頼（`Command`）を当てる解釈器。クリップボードの読み込み |
 //! | `ex_effects` | Ex コマンドの依頼のうち、ファイルや外部コマンドを扱うもの |
@@ -39,7 +39,6 @@ mod grid;
 mod invisibles;
 mod messages;
 mod multi_cursor;
-mod offsets;
 mod saving;
 mod search_marks;
 mod selection;
@@ -226,7 +225,8 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(config, host, document, text.into(), window, cx);
-        let cursor = offsets::floor_boundary(this.state.read(cx).text(), cursor);
+        let cursor =
+            zz_core::text::floor_char_boundary(&RopeText(this.state.read(cx).text()), cursor);
         this.restore_cursor(cursor, cx);
         this.send(Event::SelectionChanged, window, cx);
         // 表で開いたなら、戻したカーソルのセルから始める
@@ -544,6 +544,7 @@ impl Render for DocumentView {
             .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT));
         let root = Self::with_mouse_tracking(root, cx);
         let root = Self::with_edit_actions(root, cx);
+        let root = self.with_ignored_edit_notice(root, cx);
         let root = Self::with_grid_actions(root, cx);
         Self::with_feature_actions(root, cx)
             .children(ai_bar)

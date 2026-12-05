@@ -12,7 +12,7 @@ use gpui_kit::{
     Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
 };
-use zz_core::app::document::Access;
+use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -191,9 +191,7 @@ impl DocumentView {
 
     /// テキストを変えるアクションをエディタに回す（読み取り専用なら止める）
     fn forward_edit(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.document.access() == Access::ReadOnly {
-            self.notify_edit_blocked();
-            cx.notify();
+        if self.admit_edit(cx) == Verdict::Block {
             return;
         }
         self.forward(action, window, cx);
@@ -203,8 +201,11 @@ impl DocumentView {
     /// （`u` や Cmd-Z）と同じく、変わった所の先頭にカーソルを置いて Vim に知らせる
     /// （[`DocumentView::undo_or_redo`]。エディタに任せると、戻した文字の後ろ、行末なら改行の上に残る）
     fn forward_undo(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.typing_directly() || self.document.access() == Access::ReadOnly {
+        if self.typing_directly() {
             self.forward_edit(action, window, cx);
+            return;
+        }
+        if self.admit_edit(cx) == Verdict::Block {
             return;
         }
         // 今の画面を処理している最中なので、後回しにする（`forward` と同じ）

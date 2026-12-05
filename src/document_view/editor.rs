@@ -2,21 +2,33 @@
 //!
 //! テキスト本体はエディタコンポーネントが持つ。ここは作り方・描き方と、選択・置き換え・スクロール・アクションの
 //! 送り方をまとめる（Vim や付帯情報の依頼を当てる側は、ここの関数を通してエディタコンポーネントを動かす）。
+//!
+//! Shell がテキストを変えるのは [`DocumentView::change_text`] だけで、読み取り専用のタブで止めるかもそこで決める
+//! （[`DocumentView::admit_edit`]）。Vim・検索バー・AI・表は、それぞれの状態機械を操作の前に戻すために前もって
+//! 止めるが、待っている間に読み取り専用になった外部コマンドの結果のように前もって止められないものも、ここで止まる。
+//!
+//! 利用者がエディタコンポーネントに直接する編集（Vim を使わないときや Insert モードの打鍵・Backspace・改行）は、
+//! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
+//! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
 
 use zz_core::text::{TextSource as _, first_difference};
 
 use crate::rope_text::RopeText;
 use std::ops::Range;
 
+use gpui_kit::base::input::{
+    Backspace, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
+    DeleteToPreviousWordStart, Enter, Indent, IndentInline, Outdent, OutdentInline,
+};
 use gpui_kit::component::{
     ActiveTheme,
     input::{Editor, EditorState, GutterStyle, TabSize},
 };
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, Focusable as _, Hsla, IntoElement, SharedString,
-    Styled, Window, px, relative,
+    Action, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, SharedString, Styled, WeakEntity, Window, px, relative,
 };
-use zz_core::app::document::{Access, Document};
+use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::vim::ScreenPosition;
 
@@ -32,6 +44,38 @@ pub(super) const SCROLL_MARGIN: usize = 3;
 /// 見えている行数 `rows` の画面で、カーソルの上下に残す行数
 pub(super) fn scroll_margin(rows: usize) -> usize {
     SCROLL_MARGIN.min(rows / 2)
+}
+
+/// エディタコンポーネントにフォーカスがあり、利用者の編集を受けない（読み取り専用の）とき true
+fn refuses_direct_edits(state: &Entity<EditorState>, window: &Window, cx: &App) -> bool {
+    let editor = state.read(cx);
+    !editor.is_editable() && editor.focus_handle(cx).is_focused(window)
+}
+
+/// エディタコンポーネントが受けずに流してきたアクション `A` が、捨てられた編集なら知らせる。
+///
+/// このタブを借りる `cx.listener` にしないのは、[`DocumentView::change_text`] がこのタブを更新している最中に
+/// エディタコンポーネントへアクションを送るから（エディタコンポーネントが受けなければ、ここに戻ってくる）。
+/// 判定はエディタコンポーネントだけを読み、知らせはあとで出す
+fn notice_ignored<A: Action>(
+    element: Div,
+    state: &Entity<EditorState>,
+    view: &WeakEntity<DocumentView>,
+) -> Div {
+    let state = state.clone();
+    let view = view.clone();
+    element.on_action(move |_: &A, window, cx| {
+        if !refuses_direct_edits(&state, window, cx) {
+            return;
+        }
+        let view = view.clone();
+        window.defer(cx, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.notify_edit_blocked();
+                cx.notify();
+            });
+        });
+    })
 }
 
 /// 画面に全部見えている段の数（端で欠けた段は数えない）。まだ描いていなければ `None`
@@ -100,6 +144,27 @@ pub(super) fn editor_background(cx: &App) -> Hsla {
         .unwrap_or(theme.background)
 }
 
+/// Shell がテキストを変える頼み（[`DocumentView::change_text`] に渡す）
+pub(super) enum TextChange<'a> {
+    /// 利用者の編集: 範囲を置き換える（範囲はテキストの長さで切る）
+    Replace { range: Range<usize>, text: &'a str },
+    /// 利用者の編集: テキストを変えるアクション（Backspace・改行・字下げ・元に戻す・やり直す）を、
+    /// その場でエディタコンポーネントに送る（フォーカスがなくても届く）
+    Action(&'a dyn Action),
+    /// ファイルを読み直した中身で置き換える。利用者の編集ではないので、読み取り専用のタブでも通す
+    Reload { range: Range<usize>, text: &'a str },
+}
+
+impl TextChange<'_> {
+    /// 利用者の編集か（読み取り専用のタブで止めるもの）
+    const fn is_edit(&self) -> bool {
+        match self {
+            Self::Replace { .. } | Self::Action(_) => true,
+            Self::Reload { .. } => false,
+        }
+    }
+}
+
 impl DocumentView {
     /// エディタ本体
     pub(super) fn render_editor(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -124,25 +189,82 @@ impl DocumentView {
             .gutter_style(gutter)
             .line_height(relative(line_height))
             // 描くたびにエディタコンポーネントの読み取り専用を、この値で決め直す（渡さないと編集できるに戻る）。
-            // 止めるのは利用者の編集だけで、Shell の置き換え（`replace`）は通す
+            // 止めるのは利用者がエディタコンポーネントで直にする編集だけ。Shell の編集は `change_text` が止める
             .readonly(read_only)
             .context_menu(context_menu(read_only))
     }
 
-    pub(super) fn replace(
-        &self,
-        range: Range<usize>,
-        text: &str,
+    /// テキストを変える（Shell がテキストを変える入口はここだけ）。読み取り専用のタブでは、利用者の編集を当てずに
+    /// 知らせて [`Verdict::Block`] を返す。ファイルの読み直しは編集ではないので通す
+    pub(super) fn change_text(
+        &mut self,
+        change: TextChange<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Verdict {
+        if change.is_edit() && self.admit_edit(cx) == Verdict::Block {
+            return Verdict::Block;
+        }
+        // 版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない
         self.forget_text_copy();
-        self.state.update(cx, |state, cx| {
-            let len = state.text().len();
-            let range = range.start.min(len)..range.end.min(len);
-            state.set_selected_range(range, cx);
-            state.replace(text.to_string(), window, cx);
-        });
+        match change {
+            TextChange::Replace { range, text } | TextChange::Reload { range, text } => {
+                self.state.update(cx, |state, cx| {
+                    let len = state.text().len();
+                    let range = range.start.min(len)..range.end.min(len);
+                    state.set_selected_range(range, cx);
+                    state.replace(text.to_string(), window, cx);
+                });
+            }
+            TextChange::Action(action) => {
+                // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
+                let handle = self.state.read(cx).focus_handle(cx);
+                handle.dispatch_action(action, window, cx);
+            }
+        }
+        Verdict::Allow
+    }
+
+    /// 利用者の編集を通すか。止めたら知らせる（Shell の読み取り専用の判定はここだけ。Vim と表は、状態機械を
+    /// 操作の前に戻すために Core の側でも前もって止める）。
+    ///
+    /// テキストを変えるのは [`Self::change_text`] だが、メニューの編集（あとでエディタコンポーネントに回す）と
+    /// AI の書き換え（止めるならバーを閉じない）は、状態を動かす前にここで尋ねる
+    pub(super) fn admit_edit(&mut self, cx: &mut Context<Self>) -> Verdict {
+        let verdict = self.document.judge_edit();
+        if verdict == Verdict::Block {
+            self.notify_edit_blocked();
+            cx.notify();
+        }
+        verdict
+    }
+
+    /// 利用者がエディタコンポーネントに直接する編集を、エディタコンポーネントが捨てるか
+    /// （エディタコンポーネントにフォーカスがあり、読み取り専用のとき）
+    pub(super) fn refuses_direct_edits(&self, window: &Window, cx: &App) -> bool {
+        refuses_direct_edits(&self.state, window, cx)
+    }
+
+    /// 読み取り専用のエディタコンポーネントが受けなかった編集のアクション（Backspace・Delete・改行・字下げ。
+    /// ショートカットから来る）を受けて、止めたと知らせる。
+    ///
+    /// 読み取り専用のエディタコンポーネントは編集のアクションを受けず、親（このタブの画面）へ流す。
+    /// 切り取り・貼り付け・元に戻すは [`DocumentView::with_edit_actions`] が受けて知らせるので、ここでは受け手の
+    /// ないものだけを受ける
+    pub(super) fn with_ignored_edit_notice(&self, element: Div, cx: &Context<Self>) -> Div {
+        let state = &self.state;
+        let view = &cx.entity().downgrade();
+        let element = notice_ignored::<Backspace>(element, state, view);
+        let element = notice_ignored::<Delete>(element, state, view);
+        let element = notice_ignored::<DeleteToBeginningOfLine>(element, state, view);
+        let element = notice_ignored::<DeleteToEndOfLine>(element, state, view);
+        let element = notice_ignored::<DeleteToPreviousWordStart>(element, state, view);
+        let element = notice_ignored::<DeleteToNextWordEnd>(element, state, view);
+        let element = notice_ignored::<Enter>(element, state, view);
+        let element = notice_ignored::<IndentInline>(element, state, view);
+        let element = notice_ignored::<OutdentInline>(element, state, view);
+        let element = notice_ignored::<Indent>(element, state, view);
+        notice_ignored::<Outdent>(element, state, view)
     }
 
     /// 矩形選択: 行ごとの範囲をすべて選ぶ（エディタコンポーネントの複数の選択）。最初の範囲を選び直してから足す
@@ -210,7 +332,6 @@ impl DocumentView {
             .update(cx, |state, cx| state.set_selected_range(range, cx));
     }
 
-    /// エディタコンポーネントにアクションを送る（フォーカスがなくても届く）
     /// 元に戻す / やり直すをエディタコンポーネントに送り、カーソルを変わり始めた所へ置く（Vim と同じ）。
     ///
     /// エディタコンポーネントは元に戻してもカーソルを動かさないので、送る前のテキスト（Rope の写しは安い）と
@@ -223,24 +344,13 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let before = self.state.read(cx).text().clone();
-        // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
-        self.dispatch_to_editor(action, window, cx);
+        if self.change_text(TextChange::Action(action), window, cx) == Verdict::Block {
+            return;
+        }
         let changed = first_difference(&RopeText(&before), &RopeText(self.state.read(cx).text()));
         if let Some(offset) = changed {
             self.place_cursor(offset, cx);
             self.send(zz_core::vim::Event::SelectionChanged, window, cx);
         }
-    }
-
-    /// 送るのはテキストを変えるアクション（元に戻す・Backspace など）なので、全文の写しを捨てる
-    pub(super) fn dispatch_to_editor(
-        &self,
-        action: &dyn Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forget_text_copy();
-        let handle = self.state.read(cx).focus_handle(cx);
-        handle.dispatch_action(action, window, cx);
     }
 }

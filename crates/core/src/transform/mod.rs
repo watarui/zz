@@ -6,6 +6,7 @@ pub mod ai_prompt;
 pub mod command_output;
 pub mod edit;
 pub mod line_diff;
+pub mod typing;
 
 pub use edit::{Edit, Replacement, SelectionAfter, TextChanged, ai_result_edit};
 
