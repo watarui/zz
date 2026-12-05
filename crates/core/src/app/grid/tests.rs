@@ -1486,6 +1486,17 @@ fn markdown_copy_of_the_whole_table_starts_below_a_later_header_row() {
     );
 }
 
+/// 見出しの行が表の外（表の行のすぐ下）にあたるときは、見出しの行がないのと同じ: 範囲の最初の行を見出しにする
+#[test]
+fn markdown_copy_ignores_a_header_row_just_past_the_last_row() {
+    let mut grid = Harness::new("name,price\n");
+    grid.header_rows = 2;
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | price |\n| ---- | ----- |\n"
+    );
+}
+
 #[test]
 fn markdown_copy_skips_rows_hidden_by_the_filter() {
     let mut grid = filtered("tokyo");
