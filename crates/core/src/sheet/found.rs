@@ -464,4 +464,29 @@ mod tests {
             }
         }
     }
+
+    /// 一致を含むセルの数と、1 つもないかどうか
+    #[test]
+    fn counts_the_cells_containing_a_match() {
+        let sheet = Sheet::parse(TABLE, Delimiter::Comma);
+        let shown = Shown::all(sheet.row_count());
+        let viewport = Viewport {
+            shown: &shown,
+            pinned: Some(0),
+            body: 0..3,
+            columns: 0..2,
+        };
+        let found = |ranges: &[Range<usize>]| {
+            let matches = Matches {
+                ranges,
+                current: None,
+            };
+            found_cells(&sheet, &viewport, matches)
+        };
+        // ann の tokyo と cid の tokyo
+        let two = found(&[14..19, 34..39]);
+        assert_eq!((two.len(), two.is_empty()), (2, false));
+        let none = found(&[]);
+        assert_eq!((none.len(), none.is_empty()), (0, true));
+    }
 }
