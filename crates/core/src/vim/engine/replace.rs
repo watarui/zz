@@ -310,12 +310,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let start = self.start_offset(replace.start);
         if let Some(range) = erased(&self.text, cursor, start, erase) {
             self.step_back(cursor, range.start);
-            // 入力の始まりより左の列まで消したら、入力の始まりもそこへ。比べるのは列だけで、下の行でも動く
-            // （改行のあとの自動の字下げを消したら、次の Backspace は前の行とつながない）。Backspace では
-            // 動かさない。どちらも Neovim と同じ
+            // 入力の始まりの列か、それより左の列まで消したら、入力の始まりもそこへ。比べるのは列だけで、
+            // 下の行でも動く（改行のあとの行頭や自動の字下げの終わりまで消したら、次の Backspace は前の行と
+            // つながず、字下げも戻さない）。Backspace では動かさない。どれも Neovim と同じ
             let moved = self.replace_start(range.start);
             if let Mode::Replace(replace) = &mut self.vim.mode
-                && moved.column < replace.start.column
+                && moved.column <= replace.start.column
             {
                 replace.start = moved;
             }

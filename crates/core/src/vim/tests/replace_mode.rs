@@ -82,6 +82,8 @@ fn an_untouched_auto_indent_is_removed() {
         ("  ab|cd", "R<CR><CR><Esc>", "  ab\n\n | cd"),
         ("  ab|cd", "R<CR><CR>y<Esc>", "  ab\n\n  |yd"),
         ("  a|b", "R<CR><BS><CR><Esc>", "  a\n\n|b"),
+        // 打った空白は残す
+        ("    a|b", "R<CR> <Esc>", "    a\n    | "),
     ]);
 }
 
@@ -103,6 +105,8 @@ fn backspace_after_enter_joins_the_lines_again() {
         ("ab|  cd", "R<CR><BS><BS><Esc>", "|ab  cd"),
         ("ab|  cd", "R<CR>x<BS><BS><Esc>", "a|b  cd"),
         ("  ab|cd", "Rx<CR><CR>y<BS><BS><BS><Esc>", "  abx\n|d"),
+        // 何も打たない字下げの行で改行して消した字下げは、もう戻さない。その前の改行で消した空白は戻す
+        ("    ab|  cd", "R<CR><CR><BS><BS><BS><Esc>", "    a|b  cd"),
     ]);
 }
 
@@ -190,6 +194,8 @@ fn macros_replay_the_replace() {
     check(&[
         ("|abc\nabc", "qaRxy<Esc>j0q@a", "xyc\nx|yc"),
         ("|abc\nabc", "qaRx<CR>y<Esc>j0q@a", "x\nyc\nx\n|yc"),
+        // 回数付きの置換で打ち直したあとも、マクロを記録できる
+        ("|abcdef", "3Rx<Esc>qa~q@a", "xxXD|ef"),
     ]);
 }
 
@@ -201,6 +207,8 @@ fn jk_leaves_and_restores_what_j_overwrote() {
         ("ab|c", "Rxjk", "ab|x"),
         ("|abcdef", "2Rxjk", "x|xcdef"),
         ("    a|b", "Rx<CR>jk", "    ax\n|"),
+        // `j` のあとのほかの文字は、そのまま打つ
+        ("|abc", "Rjx<Esc>", "j|xc"),
     ]);
     let mut vim = Harness::new("|abc");
     vim.keys_with_interval("Rjk", 300);
@@ -297,6 +305,13 @@ fn only_ctrl_w_and_ctrl_u_move_the_start() {
         ("  's' a| 009", "R<CR><C-w><BS><Esc>", "  's' |a\n009"),
         ("  ab|  cd", "R<CR><C-u><BS><Esc>", "  a|b\ncd"),
         ("  ab|  cd", "R<CR><BS><BS><Esc>", "  a|b  cd"),
+        // 入力の始まりと同じ列まで消したときも動く
+        ("|abc", "Rx<CR>yz<C-u><BS><Esc>", "|x\nbc"),
+        ("|abc", "Rx<CR>yz<C-w><BS><Esc>", "|x\nbc"),
+        ("|abc", "Rx<CR>yz<C-u>q<BS><BS><Esc>", "|x\nbc"),
+        ("|abc", "R<CR>yz<C-u><BS><Esc>", "|\nabc"),
+        // 字下げの中の Backspace も、動いた入力の始まりより左は戻さない
+        ("    |abc", "R<CR>yz<C-u><BS><Esc>", "    \n|    abc"),
     ]);
 }
 
