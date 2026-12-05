@@ -94,6 +94,19 @@ fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
     }
 }
 
+/// エディタコンポーネントに文字として入るキーか（修飾キーなし、または Shift だけで印字できる文字を打つ）。
+/// 改行・タブなどの制御文字はエディタコンポーネントのアクションになり、修飾キーとの組み合わせはショートカットに任せる
+/// （macOS の Option との組み合わせで打つ記号も、ショートカットのことがあるので含めない）
+fn types_text(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    let shortcut = modifiers.control || modifiers.alt || modifiers.platform || modifiers.function;
+    !shortcut
+        && keystroke
+            .key_char
+            .as_deref()
+            .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control))
+}
+
 /// キーをどこへ回すかを決める。
 ///
 /// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）
@@ -162,7 +175,7 @@ impl DocumentView {
         let vim = self.vim_enabled().then(|| self.vim.mode());
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
-        match route(&event.keystroke, vim, has_selection, self.now()) {
+        let handled = match route(&event.keystroke, vim, has_selection, self.now()) {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
                 self.select(cursor..cursor, cx);
@@ -180,7 +193,18 @@ impl DocumentView {
                 self.clear_message();
                 self.send(Event::Key(input), window, cx)
             }
+        };
+        if handled {
+            return true;
         }
+        // 残りはエディタコンポーネントに届く。読み取り専用なら打った文字は黙って捨てられるので、止めて知らせる
+        // （Backspace・改行などのアクションは `with_ignored_edit_notice`、貼り付けなどは `with_edit_actions` が知らせる）
+        if types_text(&event.keystroke) && self.refuses_direct_edits(window, cx) {
+            self.notify_edit_blocked();
+            cx.notify();
+            return true;
+        }
+        false
     }
 }
 
@@ -228,6 +252,34 @@ mod tests {
         assert_eq!(input("shift-insert"), None);
         assert_eq!(input("shift-delete"), None);
         assert_eq!(input("alt-x"), None);
+    }
+
+    /// 本物のキーと同じく、打つ文字（`key_char`）を付けたキー
+    fn typed(keys: &'static str) -> Keystroke {
+        Keystroke::parse(keys).unwrap().with_simulated_ime()
+    }
+
+    #[test]
+    fn only_printable_characters_count_as_typing() {
+        for keys in ["x", "shift-x", "space", "1", "shift-/"] {
+            assert!(types_text(&typed(keys)), "{keys}");
+        }
+        for keys in [
+            "enter",
+            "tab",
+            "backspace",
+            "escape",
+            "left",
+            "ctrl-x",
+            "cmd-v",
+            "f5",
+        ] {
+            assert!(!types_text(&typed(keys)), "{keys}");
+        }
+        // macOS の Option との組み合わせ（記号が付いても、ショートカットに任せる）
+        let mut option = typed("alt-x");
+        option.key_char = Some("≈".to_string());
+        assert!(!types_text(&option));
     }
 
     fn routed(keys: &'static str, vim: Option<ModeKind>, has_selection: bool) -> KeyRoute {

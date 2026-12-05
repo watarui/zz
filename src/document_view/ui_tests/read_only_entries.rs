@@ -11,7 +11,7 @@ use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard_key, keys, press, primary, summary};
+use crate::test_support::{act, clipboard_key, input, keys, press, primary, summary};
 
 use super::super::find_bar::REPLACEMENT_ID;
 use super::super::{DeleteRows, InsertRowBelow, ToggleReadOnly};
@@ -32,7 +32,7 @@ struct Entry {
     before: fn(&MemoryHost, &mut VisualTestContext),
     /// 読み取り専用にしたあとですること
     after: fn(&MemoryHost, &mut VisualTestContext),
-    /// 止めたことを知らせるか（エディタコンポーネントが自分で打った文字を捨てるときは知らせない）
+    /// 止めたことを知らせるか（日本語入力で確定した文字は、エディタコンポーネントが黙って捨てるので知らせない）
     notifies: bool,
 }
 
@@ -108,7 +108,7 @@ const ENTRIES: &[Entry] = &[
         configure: with_vim,
         before: |_, cx| keys(cx, "i"),
         after: |_, cx| keys(cx, "xyz"),
-        notifies: false,
+        notifies: true,
     },
     Entry {
         name: "vim u",
@@ -321,7 +321,34 @@ const ENTRIES: &[Entry] = &[
         configure: without_vim,
         before: |_, cx| set_clipboard(cx, "Z"),
         after: |_, cx| press(cx, &clipboard_key("v")),
-        notifies: false,
+        notifies: true,
+    },
+    Entry {
+        name: "paste from the menu without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| set_clipboard(cx, "Z"),
+        after: |_, cx| act(cx, Paste),
+        notifies: true,
+    },
+    Entry {
+        name: "cut shortcut without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| keys(cx, "<s-right>"),
+        after: |_, cx| press(cx, &clipboard_key("x")),
+        notifies: true,
+    },
+    Entry {
+        name: "undo shortcut without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| keys(cx, "x"),
+        after: |_, cx| press(cx, &primary("z")),
+        notifies: true,
     },
     Entry {
         name: "typing without vim",
@@ -329,7 +356,53 @@ const ENTRIES: &[Entry] = &[
         text: "cat cat\n",
         configure: without_vim,
         before: nothing,
-        after: |_, cx| keys(cx, "xyz<enter><bs>"),
+        after: |_, cx| keys(cx, "xyz"),
+        notifies: true,
+    },
+    Entry {
+        name: "enter without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "<enter>"),
+        notifies: true,
+    },
+    Entry {
+        name: "tab without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "<tab>"),
+        notifies: true,
+    },
+    Entry {
+        name: "backspace without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| keys(cx, "<right>"),
+        after: |_, cx| keys(cx, "<bs>"),
+        notifies: true,
+    },
+    Entry {
+        name: "delete without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "<del>"),
+        notifies: true,
+    },
+    Entry {
+        name: "committed ime text without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: nothing,
+        after: |_, cx| input(cx, "ねこ"),
+        // 日本語入力で確定した文字はキーとして届かず、エディタコンポーネントに直に渡って黙って捨てられる
         notifies: false,
     },
 ];

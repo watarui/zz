@@ -6,19 +6,27 @@
 //! Shell がテキストを変えるのは [`DocumentView::change_text`] だけで、読み取り専用のタブで止めるかもそこで決める
 //! （[`DocumentView::admit_edit`]）。Vim・検索バー・AI・表は、それぞれの状態機械を操作の前に戻すために前もって
 //! 止めるが、待っている間に読み取り専用になった外部コマンドの結果のように前もって止められないものも、ここで止まる。
+//!
+//! 利用者がエディタコンポーネントに直接する編集（Vim を使わないときや Insert モードの打鍵・Backspace・改行）は、
+//! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
+//! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
 
 use zz_core::text::{TextSource as _, first_difference};
 
 use crate::rope_text::RopeText;
 use std::ops::Range;
 
+use gpui_kit::base::input::{
+    Backspace, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
+    DeleteToPreviousWordStart, Enter, Indent, IndentInline, Outdent, OutdentInline,
+};
 use gpui_kit::component::{
     ActiveTheme,
     input::{Editor, EditorState, GutterStyle, TabSize},
 };
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, Focusable as _, Hsla, IntoElement, SharedString,
-    Styled, Window, px, relative,
+    Action, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, SharedString, Styled, WeakEntity, Window, px, relative,
 };
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
@@ -36,6 +44,38 @@ pub(super) const SCROLL_MARGIN: usize = 3;
 /// 見えている行数 `rows` の画面で、カーソルの上下に残す行数
 pub(super) fn scroll_margin(rows: usize) -> usize {
     SCROLL_MARGIN.min(rows / 2)
+}
+
+/// エディタコンポーネントにフォーカスがあり、利用者の編集を受けない（読み取り専用の）とき true
+fn refuses_direct_edits(state: &Entity<EditorState>, window: &Window, cx: &App) -> bool {
+    let editor = state.read(cx);
+    !editor.is_editable() && editor.focus_handle(cx).is_focused(window)
+}
+
+/// エディタコンポーネントが受けずに流してきたアクション `A` が、捨てられた編集なら知らせる。
+///
+/// このタブを借りる `cx.listener` にしないのは、[`DocumentView::change_text`] がこのタブを更新している最中に
+/// エディタコンポーネントへアクションを送るから（エディタコンポーネントが受けなければ、ここに戻ってくる）。
+/// 判定はエディタコンポーネントだけを読み、知らせはあとで出す
+fn notice_ignored<A: Action>(
+    element: Div,
+    state: &Entity<EditorState>,
+    view: &WeakEntity<DocumentView>,
+) -> Div {
+    let state = state.clone();
+    let view = view.clone();
+    element.on_action(move |_: &A, window, cx| {
+        if !refuses_direct_edits(&state, window, cx) {
+            return;
+        }
+        let view = view.clone();
+        window.defer(cx, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.notify_edit_blocked();
+                cx.notify();
+            });
+        });
+    })
 }
 
 /// 画面に全部見えている段の数（端で欠けた段は数えない）。まだ描いていなければ `None`
@@ -197,6 +237,34 @@ impl DocumentView {
             cx.notify();
         }
         verdict
+    }
+
+    /// 利用者がエディタコンポーネントに直接する編集を、エディタコンポーネントが捨てるか
+    /// （エディタコンポーネントにフォーカスがあり、読み取り専用のとき）
+    pub(super) fn refuses_direct_edits(&self, window: &Window, cx: &App) -> bool {
+        refuses_direct_edits(&self.state, window, cx)
+    }
+
+    /// 読み取り専用のエディタコンポーネントが受けなかった編集のアクション（Backspace・Delete・改行・字下げ。
+    /// ショートカットから来る）を受けて、止めたと知らせる。
+    ///
+    /// 読み取り専用のエディタコンポーネントは編集のアクションを受けず、親（このタブの画面）へ流す。
+    /// 切り取り・貼り付け・元に戻すは [`DocumentView::with_edit_actions`] が受けて知らせるので、ここでは受け手の
+    /// ないものだけを受ける
+    pub(super) fn with_ignored_edit_notice(&self, element: Div, cx: &Context<Self>) -> Div {
+        let state = &self.state;
+        let view = &cx.entity().downgrade();
+        let element = notice_ignored::<Backspace>(element, state, view);
+        let element = notice_ignored::<Delete>(element, state, view);
+        let element = notice_ignored::<DeleteToBeginningOfLine>(element, state, view);
+        let element = notice_ignored::<DeleteToEndOfLine>(element, state, view);
+        let element = notice_ignored::<DeleteToPreviousWordStart>(element, state, view);
+        let element = notice_ignored::<DeleteToNextWordEnd>(element, state, view);
+        let element = notice_ignored::<Enter>(element, state, view);
+        let element = notice_ignored::<IndentInline>(element, state, view);
+        let element = notice_ignored::<OutdentInline>(element, state, view);
+        let element = notice_ignored::<Indent>(element, state, view);
+        notice_ignored::<Outdent>(element, state, view)
     }
 
     /// 矩形選択: 行ごとの範囲をすべて選ぶ（エディタコンポーネントの複数の選択）。最初の範囲を選び直してから足す

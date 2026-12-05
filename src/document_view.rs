@@ -544,6 +544,7 @@ impl Render for DocumentView {
             .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT));
         let root = Self::with_mouse_tracking(root, cx);
         let root = Self::with_edit_actions(root, cx);
+        let root = self.with_ignored_edit_notice(root, cx);
         let root = Self::with_grid_actions(root, cx);
         Self::with_feature_actions(root, cx)
             .children(ai_bar)
