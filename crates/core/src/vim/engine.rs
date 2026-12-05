@@ -19,6 +19,7 @@
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
+//! | `engine/replace.rs` | 置換モード（`R`。打った文字で上書きし、Backspace で戻す） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
@@ -45,6 +46,7 @@ mod normal;
 mod operator;
 mod register;
 mod repeat;
+mod replace;
 mod search;
 mod substitute;
 mod text_object;
@@ -152,6 +154,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         match self.vim.mode {
             Mode::Insert(_) => self.insert_key(key, control, input),
+            // 受け取ったキーだけ `.` とマクロに記録する（矢印などエディタに任せたキーは、Insert モードと同じく残さない）
+            Mode::Replace(_) => {
+                match self.replace_takes(key, control) {
+                    replace::Taking::Pass => return false,
+                    // テキストの先頭での Backspace は何もしない。`.` にも残さない（Vim と同じ）
+                    replace::Taking::Nothing => return true,
+                    replace::Taking::Key => {}
+                }
+                self.record_macro_step(MacroStep::Key(input));
+                self.record_key(key, control, input);
+                self.replace_key(key, control, input);
+                self.finish_recording();
+                true
+            }
             Mode::CommandLine(_) => false,
             // Vim が使わない Ctrl のキーは受け取らず、打ちかけのキーも残す。アプリのショートカット
             // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる

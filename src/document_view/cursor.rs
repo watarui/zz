@@ -6,6 +6,7 @@
 //! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（エディタコンポーネントのカーソルは幅 1px の縦線だけ）。
 //!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
 //!   Visual モードでは選択の動く側の端の文字に描き、選んでいる間もどこにカーソルがあるかわかるようにする。
+//! - 置換モードの下線（Neovim の既定の 'guicursor'）は、エディタコンポーネントが描けないので、いつもここで描く。
 //! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` ならエディタコンポーネントに任せる。`smooth` / `phase` / `expand` は
 //!   エディタコンポーネントが描けないので、エディタコンポーネントのカーソルを透明にしてここで描く。エディタコンポーネントは描くたびにテーマから色を設定し直すので、
 //!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする。複数カーソルのときは位置を読めないのでエディタコンポーネントに任せる。
@@ -27,8 +28,11 @@ use super::DocumentView;
 use super::editor::editor_background;
 use super::offsets::{last_char_on_line, next_char};
 
-/// 自分で描く縦線のカーソルの幅
+/// 自分で描く縦線のカーソルの幅（下線の太さの下限）
 const LINE_WIDTH: Pixels = px(2.);
+
+/// 下線のカーソルの太さ（行の高さに対する割合。Neovim の既定の `hor20`）
+const UNDERLINE_RATIO: f32 = 0.2;
 
 /// カーソルの形
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +41,8 @@ pub(super) enum Look {
     Block,
     /// 縦線（Insert モード・Vim OFF）
     Line,
+    /// 下線（置換モード）
+    Underline,
 }
 
 /// カーソルの点滅の状態
@@ -146,6 +152,9 @@ impl DocumentView {
             let focused = editor_focused || self.focus.holder.is_focused(window);
             return Some((Look::Block, focused && window.is_window_active()));
         }
+        if self.vim_enabled() && mode == ModeKind::Replace {
+            return editor_focused.then(|| (Look::Underline, window.is_window_active()));
+        }
         let custom = matches!(
             self.config.cursor.blinking,
             CursorBlinking::Smooth | CursorBlinking::Phase | CursorBlinking::Expand
@@ -187,7 +196,7 @@ impl DocumentView {
         });
         let space = shape(window, " ", color, cx).width;
         let state = self.state.clone();
-        let hidden_caret = (look == Look::Line).then(|| hidden_caret_style(cx));
+        let hidden_caret = (look != Look::Block).then(|| hidden_caret_style(cx));
         Some(
             canvas(
                 move |_, _, cx| {
@@ -213,12 +222,24 @@ impl DocumentView {
                     let height = caret.size.height;
                     let shown = height * frame.scale;
                     let top = caret.top() + (height - shown) / 2.;
-                    let width = if look == Look::Block {
-                        width
-                    } else {
-                        LINE_WIDTH
+                    let block = match look {
+                        Look::Block => Bounds::new(point(caret.left(), top), size(width, shown)),
+                        Look::Line => {
+                            Bounds::new(point(caret.left(), top), size(LINE_WIDTH, shown))
+                        }
+                        Look::Underline => {
+                            let thick = shown * UNDERLINE_RATIO;
+                            let thick = if thick < LINE_WIDTH {
+                                LINE_WIDTH
+                            } else {
+                                thick
+                            };
+                            Bounds::new(
+                                point(caret.left(), caret.bottom() - thick),
+                                size(width, thick),
+                            )
+                        }
                     };
-                    let block = Bounds::new(point(caret.left(), top), size(width, shown));
                     window.paint_quad(fill(block, color));
                     if let Some(glyph) = glyph {
                         window.with_content_mask(Some(ContentMask { bounds: block }), |window| {

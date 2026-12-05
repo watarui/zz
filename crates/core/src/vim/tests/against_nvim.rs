@@ -33,6 +33,10 @@
 //! - 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp` など）: Neovim は行末を越えた列を矩形の右端に
 //!   使う。zz は貼ったテキストとカーソルが違ってよいとした（落ちないことと UTF-8 の境目を壊さないことは
 //!   `vim/tests/edges.rs` で確かめる）
+//! - 置換モード（`R`）の 2 つの癖（[`replace_quirk`]）: `r` のあとの `R` で消すキーと、回数付きの `R` で
+//!   改行・行をまたいで消すキー
+//!
+//! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
 //! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P` の前に `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS の
 //! クリップボードなので比べない。番号付きのレジスタ（`"1`）は zz にないので作らない。
@@ -51,7 +55,7 @@ use std::time::{Duration, Instant};
 use super::Harness;
 use crate::text::Buffer;
 use crate::vim::Settings;
-use crate::vim::state::{Register, RegisterKind, VisualKind};
+use crate::vim::state::{Mode, Register, RegisterKind, Replace, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
@@ -187,7 +191,13 @@ const OBJECTS: &[&str] = &[
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
-const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x"];
+const SPECIAL_KEYS: &[&str] = &[
+    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u",
+];
+/// 置換モード（`R`）で打つもの（`j` `k` は入れない。`jk` で抜けるのは zz の設定）
+const REPLACED: &[&str] = &[
+    "Z", "Z Z", "語", "<BS>", "<BS>", "<CR>", "<Tab>", "<C-w>", "<C-u>",
+];
 /// 始めにレジスタに入れておく文字列
 const REGISTER: &str = "R";
 
@@ -255,6 +265,12 @@ fn typed(rng: &mut Rng) -> String {
     format!("{}<Esc>", rng.pick(TYPED))
 }
 
+/// 置換モード（`R`）: 打つもの 0〜3 つと Esc
+fn replace_command(rng: &mut Rng) -> String {
+    let typed: String = (0..rng.below(4)).map(|_| rng.pick(REPLACED)).collect();
+    format!("{}R{typed}<Esc>", count(rng))
+}
+
 fn operator_command(rng: &mut Rng) -> String {
     let register = register(rng);
     let operator = rng.pick(OPERATORS);
@@ -299,7 +315,7 @@ fn visual_command(rng: &mut Rng) -> String {
 }
 
 fn command(rng: &mut Rng) -> String {
-    match rng.below(10) {
+    match rng.below(11) {
         0..=2 => counted_motion(rng),
         3 | 4 => operator_command(rng),
         5 => {
@@ -319,6 +335,7 @@ fn command(rng: &mut Rng) -> String {
         }
         7 => format!("{}r{}", count(rng), rng.pick(&["Q", "-"])),
         8 => visual_command(rng),
+        9 => replace_command(rng),
         _ => match rng.below(3) {
             0 => {
                 let operator = rng.pick(&["", "", "d", "c"]);
@@ -490,8 +507,11 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
         let start = case.offset();
         vim.selection = start..start;
         let mut known = false;
+        // `r` を打ったか（Neovim はそのあとの `R` まで replace stack を残す。[`replace_quirk`]）
+        let mut replaced_char = false;
         for key in key_tokens(&case.commands.concat()) {
-            known |= known_difference(&vim, key);
+            known |= known_difference(&vim, key, replaced_char);
+            replaced_char |= key == "r" && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
             vim.keys(key);
         }
         let text = vim.text.as_str().to_string();
@@ -528,8 +548,12 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 }
 
 /// 次に `key` を打つと、違ってよいと決めた操作になる: 矩形選択の `p` `P` で、矩形が行末を越える（`$` で
-/// 選んだか、矩形の右端に届かない行がある）。`rp` の `p` なども数えるが、外しすぎても困らない
-fn known_difference(vim: &Harness, key: &str) -> bool {
+/// 選んだか、矩形の右端に届かない行がある）。`rp` の `p` なども数えるが、外しすぎても困らない。
+/// 置換モードは [`replace_quirk`]（`replaced_char` はそれまでに `r` を打ったか）
+fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
+    if let Mode::Replace(replace) = &vim.vim.mode {
+        return replace_quirk(vim, replace, key, replaced_char);
+    }
     let Some(visual) = vim.vim.mode.visual() else {
         return false;
     };
@@ -545,6 +569,18 @@ fn known_difference(vim: &Harness, key: &str) -> bool {
         let range = text.line_range(line);
         vim.text.as_str()[range].chars().count() <= right
     })
+}
+
+/// 置換モードで、違ってよいと決めたもの（roadmap の 2 章の一覧 2）になるキー:
+/// - `r` のあとの `R` で消すキー（Neovim は `r` の replace stack を、あいだに別の変更があっても残していて、
+///   打っていない文字を変える）
+/// - 回数付きの `R` で、改行と、行頭から前の行へ動く消すキー（Neovim は打ち直すときだけ結果が変わる）
+fn replace_quirk(vim: &Harness, replace: &Replace, key: &str, replaced_char: bool) -> bool {
+    let erases = matches!(key, "<BS>" | "<C-w>" | "<C-u>");
+    let text = VimText::new(&vim.text);
+    let cursor = vim.selection.start;
+    let at_line_start = text.line_range(text.line(cursor)).start == cursor;
+    (erases && replaced_char) || (replace.count > 1 && (key == "<CR>" || erases && at_line_start))
 }
 
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果

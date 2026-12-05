@@ -43,8 +43,8 @@ fn searching_again_shows_it_again() {
     let cases = [
         ("n", "b"),
         ("N", "b"),
-        ("*", r"\bb\b"),
-        ("#", r"\bb\b"),
+        ("*", r"(?-u:\b)b(?-u:\b)"),
+        ("#", r"(?-u:\b)b(?-u:\b)"),
         ("/<CR>", "b"),
         ("/zzz<CR>", "zzz"),
         (":s//x/<CR>", "b"),

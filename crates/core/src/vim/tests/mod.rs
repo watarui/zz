@@ -15,6 +15,7 @@ mod insert_erase;
 mod more_commands;
 mod parity;
 mod registers;
+mod replace_mode;
 mod screen;
 mod status;
 mod visual_end;

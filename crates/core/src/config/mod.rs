@@ -299,6 +299,7 @@ pub struct VimConfig {
     pub insert_color: Color,
     pub visual_color: Color,
     pub command_color: Color,
+    pub replace_color: Color,
 }
 
 impl VimConfig {
@@ -310,6 +311,7 @@ impl VimConfig {
             ModeKind::Insert => self.insert_color,
             ModeKind::Visual | ModeKind::VisualLine | ModeKind::VisualBlock => self.visual_color,
             ModeKind::Command => self.command_color,
+            ModeKind::Replace => self.replace_color,
         })
     }
 }
@@ -326,6 +328,7 @@ impl Default for VimConfig {
             insert_color: Color::rgb(0x33, 0xA8, 0x5C),
             visual_color: Color::rgb(0xED, 0x85, 0x21),
             command_color: Color::rgb(0x9E, 0x61, 0xE6),
+            replace_color: Color::rgb(0xE0, 0x4B, 0x4B),
         }
     }
 }
@@ -455,6 +458,10 @@ mod tests {
         assert_eq!(
             config.mode_color(ModeKind::Command),
             Some(config.command_color)
+        );
+        assert_eq!(
+            config.mode_color(ModeKind::Replace),
+            Some(config.replace_color)
         );
         let plain = VimConfig {
             mode_colors: false,

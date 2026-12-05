@@ -33,6 +33,16 @@ pub(super) fn untouched_indent<T: TextSource + ?Sized>(
     if !matches!(on_leave, OnLeave::StripAutoIndent) {
         return None;
     }
+    blank_indent(text, end, cursor)
+}
+
+/// 行頭から `end` までが空白だけで、カーソル（`cursor`）が行末にあるなら、その空白の範囲
+/// （自動で入れた字下げに何も打たずに抜けたとき・改行したときに消す。Insert と置換モードで使う）
+pub(super) fn blank_indent<T: TextSource + ?Sized>(
+    text: &VimText<'_, T>,
+    end: usize,
+    cursor: usize,
+) -> Option<Range<usize>> {
     let line = text.line_range(text.line(cursor));
     let indent = line.start..end;
     let blank = text.substring(indent.clone());

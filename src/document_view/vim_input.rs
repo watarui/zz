@@ -100,7 +100,7 @@ fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
 /// キーをどこへ回すかを決める。
 ///
 /// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）
-/// - Vim ON: Insert モード以外ではエディタにフォーカスがなく、エディタコンポーネントのショートカットが効かないので、
+/// - Vim ON: Insert・置換モード以外ではエディタにフォーカスがなく、エディタコンポーネントのショートカットが効かないので、
 ///   元に戻す / やり直すだけエディタコンポーネントに送る。ほかは Vim のキーに直せるものを Vim に渡す
 fn route(
     keystroke: &Keystroke,
@@ -122,7 +122,7 @@ fn route(
     if cfg!(not(target_os = "macos")) && modifiers.control && keystroke.key == "a" {
         return KeyRoute::Pass;
     }
-    if is_primary(modifiers) && mode != ModeKind::Insert && keystroke.key == "z" {
+    if is_primary(modifiers) && !mode.types_text() && keystroke.key == "z" {
         return match access {
             Access::ReadOnly => KeyRoute::EditBlocked,
             Access::Editable if modifiers.shift => KeyRoute::Redo,

@@ -36,8 +36,10 @@ fn word_pattern(word: &str) -> String {
     let is_ascii_word = word
         .chars()
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    // 境目は ASCII の語の文字かどうかで決める（Unicode の `\b` では、漢字やかなも語の文字なので `zzは` の
+    // `zz` が見つからない。Vim も漢字と英字は別の語として分ける）
     if is_ascii_word {
-        format!(r"\b{escaped}\b")
+        format!(r"(?-u:\b){escaped}(?-u:\b)")
     } else {
         escaped
     }
@@ -92,7 +94,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             (Some(found), None) => {
                 self.remember_jump(origin);
-                self.move_cursor_or_head(found.start);
+                self.move_found(found.start);
             }
             (None, _) => self.restore_cursor(origin),
         }
@@ -157,8 +159,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             let cursor = self.cursor();
             self.remember_jump(cursor);
-            self.move_cursor_or_head(offset);
+            self.move_found(offset);
         }
+    }
+
+    /// 見つけた所へ動く。上下に動くときの列は決め直す（`:2` などで覚えた列を忘れる。Vim と同じ）
+    fn move_found(&mut self, offset: usize) {
+        self.vim.memory.desired_column = None;
+        self.move_cursor_or_head(offset);
     }
 
     /// 大文字小文字の扱い（`:set ic scs`）。smartcase を使わない検索（`*` から）なら外す
@@ -255,7 +263,7 @@ mod tests {
 
     #[test]
     fn word_pattern_adds_word_boundaries_only_to_ascii_words() {
-        assert_eq!(word_pattern("foo_1"), r"\bfoo_1\b");
+        assert_eq!(word_pattern("foo_1"), r"(?-u:\b)foo_1(?-u:\b)");
         assert_eq!(word_pattern("日本"), "日本");
         assert_eq!(word_pattern("a.b"), r"a\.b");
     }

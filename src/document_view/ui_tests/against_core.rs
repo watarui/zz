@@ -132,6 +132,15 @@ const COMMANDS: &[&str] = &[
     "Oup<esc>",
     "sQ<esc>",
     "Sline<esc>",
+    // 置換モード
+    "Rxy<esc>",
+    "2Rab<esc>",
+    "Rx<bs><bs>y<esc>",
+    "Ra<enter>b<esc>",
+    "R<tab>z<esc>",
+    "Rxyz<c-w><esc>",
+    "Rab<c-u>c<esc>",
+    "Rあ<enter><bs><esc>",
     "ccre<esc>",
     ".",
     "xp",
@@ -229,6 +238,8 @@ fn core(
             &command
                 .replace("<esc>", "<Esc>")
                 .replace("<enter>", "<CR>")
+                .replace("<bs>", "<BS>")
+                .replace("<tab>", "<Tab>")
                 .replace("<c-", "<C-"),
         );
     }
