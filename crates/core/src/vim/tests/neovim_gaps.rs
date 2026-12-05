@@ -8,6 +8,7 @@ use proptest::prelude::*;
 
 use super::Harness;
 use crate::vim::ex::expand_previous_replacement;
+use crate::vim::state::Operator;
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {
@@ -132,5 +133,76 @@ proptest! {
         vim.keys(&format!(":s/a/{first}/<CR>:%s/b/{second}/g<CR>:&&<CR>&"));
         prop_assert!(vim.selection.end <= vim.text.as_str().len());
         prop_assert!(vim.text.as_str().is_char_boundary(vim.selection.end));
+    }
+}
+
+// MARK: 大文字・小文字のオペレータ
+
+/// `gU` `gu` `g~` `~` と Visual の `U` `u` `~` も、`:s` の `\U` `\L` と同じ 1 文字どうしの対応
+/// （`ß` は `ẞ`。2 文字になる対応は使わない）
+#[test]
+fn case_operators_map_one_character_to_one_character() {
+    check(&[
+        ("|ßtraße", "gUiw", "|ẞTRAẞE"),
+        ("|ẞX", "guiw", "|ßx"),
+        ("|ßx", "~", "ẞ|x"),
+        ("|ßx", "vlU", "|ẞX"),
+        ("|ẞX", "vlu", "|ßx"),
+        ("|ßx", "vl~", "|ẞX"),
+        ("|İa", "g~~", "|iA"),
+        ("|ß\nß", "<C-v>jU", "|ẞ\nẞ"),
+        ("|ß\nß", "<C-v>j~", "|ẞ\nẞ"),
+        ("|ŉ ﬀ ᾳ ᾀ", "gU$", "|ŉ ﬀ ᾼ ᾈ"),
+        ("|ᾈ", "gul", "|ᾀ"),
+        ("|ᾈ", "~", "|ᾀ"),
+    ]);
+}
+
+/// 大文字にも小文字にもなる文字（`ǅ` などの titlecase）: 大文字にできるものは小文字として扱い、`gu` は変えない
+/// （Neovim の `swapchar`）
+#[test]
+fn titlecase_letters_count_as_lowercase() {
+    check(&[
+        ("|ǅa ǈB", "gu$", "|ǅa ǈb"),
+        ("|ǅa ǈB", "gU$", "|ǄA ǇB"),
+        ("|ǅa ǈB", "g~$", "|ǄA Ǉb"),
+    ]);
+}
+
+/// 書記素の最初の文字だけを変え、結合文字はそのまま。`~` の回数は書記素で数える
+#[test]
+fn case_operators_change_only_the_first_character_of_each_grapheme() {
+    check(&[
+        (
+            "|\u{3b1}\u{345}b E\u{301}x",
+            "gUiW",
+            "|\u{391}\u{345}B E\u{301}x",
+        ),
+        (
+            "|\u{3b1}\u{345}b E\u{301}x",
+            "3~",
+            "\u{391}\u{345}B |E\u{301}x",
+        ),
+        (
+            "|\u{3b1}\u{345}b E\u{301}x",
+            "g~2W",
+            "|\u{391}\u{345}B e\u{301}X",
+        ),
+    ]);
+}
+
+proptest! {
+    /// 大文字・小文字のオペレータは文字を 1 つずつ置き換えるだけで、文字の数も書記素の区切りも変えない
+    /// （行の長さとカーソルの列がずれない）
+    #[test]
+    fn case_operators_keep_the_number_of_characters(
+        text in "[a-zA-ZßẞİǅǈᾳᾈŉﬀΣσ\u{345}\u{301} ]{0,12}",
+    ) {
+        use unicode_segmentation::UnicodeSegmentation;
+        for operator in [Operator::Uppercase, Operator::Lowercase, Operator::ToggleCase] {
+            let converted = operator.convert_case(&text);
+            prop_assert_eq!(converted.chars().count(), text.chars().count());
+            prop_assert_eq!(converted.graphemes(true).count(), text.graphemes(true).count());
+        }
     }
 }

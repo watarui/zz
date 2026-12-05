@@ -178,8 +178,9 @@ impl Casing {
 /// 1 文字の大文字（Neovim と同じく、Unicode の 1 文字どうしの対応。`ß` は `ẞ`）。
 ///
 /// Rust の `char::to_uppercase` は 2 文字以上になる対応（`ß` → `SS`）も返すので、そのときは Neovim と同じ
-/// 1 文字を表で補い、なければ変えない（`ŉ` `ﬀ`）
-fn upper(ch: char) -> char {
+/// 1 文字を表で補い、なければ変えない（`ŉ` `ﬀ`）。Vim の大文字・小文字のオペレータ（`gU` `~` など）も
+/// この表を使う（`:s` の `\U` と同じ結果にするため）
+pub(crate) fn upper(ch: char) -> char {
     match ch {
         'ß' => 'ẞ',
         // ギリシャ文字の下書きのイオタ付き（`ᾀ` → `ᾈ`、`ᾳ` → `ᾼ`）
@@ -192,7 +193,7 @@ fn upper(ch: char) -> char {
 }
 
 /// 1 文字の小文字（[`upper`] と同じく 1 文字どうし。`İ` は `i`）
-fn lower(ch: char) -> char {
+pub(crate) fn lower(ch: char) -> char {
     match ch {
         'İ' => 'i',
         _ => single(ch.to_lowercase()).unwrap_or(ch),

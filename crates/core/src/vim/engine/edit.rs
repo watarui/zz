@@ -5,7 +5,7 @@
 use crate::text::TextSource;
 use crate::vim::comments;
 use crate::vim::ex::Joining;
-use crate::vim::state::toggle_case;
+use crate::vim::state::Operator;
 
 use super::Step;
 
@@ -92,7 +92,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 at
             }
         });
-        let toggled = toggle_case(&self.text.substring(cursor..end));
+        let toggled = Operator::ToggleCase.convert_case(&self.text.substring(cursor..end));
         let next = cursor + toggled.len();
         self.replace_and_move(cursor..end, toggled, |after| after.clamp_normal(next));
     }
