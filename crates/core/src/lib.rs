@@ -20,4 +20,6 @@ pub mod transform;
 pub mod vim;
 
 #[cfg(test)]
+mod layering_tests;
+#[cfg(test)]
 mod robustness_tests;
