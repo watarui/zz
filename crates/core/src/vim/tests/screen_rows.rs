@@ -616,3 +616,20 @@ fn the_end_of_the_last_row_is_the_newline_position_only_when_asked() {
         Some((9, DisplayColumn::At(5)))
     );
 }
+
+/// 文字単位の Visual で回数分を動き切れなかった `gj` `gk` も、動かす側を動けるだけ動かす。
+/// `$` のあとなら、着いた行の改行の位置まで選ぶ（Neovim と同じ）
+#[test]
+fn a_partial_screen_row_move_in_charwise_visual_moves_the_head() {
+    for (text, keys, expected) in [
+        ("a|bc\nde\nfgh", "v9gjd", "a|h"),
+        ("abc\nde\nf|gh", "v9gkd", "a|h"),
+        ("abc\nde\nf|gh", "v$9gkd", "abc|h"),
+        ("a|bc\nde\nfgh", "v$9gjd", "|a"),
+    ] {
+        let mut vim = Harness::new(text);
+        vim.wrap = Some(Box::new(FixedWidth(20)));
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
+    }
+}
