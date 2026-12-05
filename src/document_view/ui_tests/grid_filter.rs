@@ -106,7 +106,7 @@ fn single_row_table_has_only_header_row(cx: &mut TestAppContext) {
 
 // MARK: 絞り込み
 
-fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| view.read(cx).grid_filter_focused(window, cx))
 }
 

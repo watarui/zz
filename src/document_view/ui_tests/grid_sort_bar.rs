@@ -323,7 +323,7 @@ fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut Tes
     assert_eq!(body(&view, cx), [1, 3, 5]);
     assert_eq!(text(&view, cx), PEOPLE);
     // フォーカスは表に戻る（絞り込みの入力欄ではない）
-    assert!(!super::filter_focused(&view, cx));
+    assert!(!super::grid_filter::filter_focused(&view, cx));
     keys(cx, "jj");
     assert_eq!(cursor(&view, cx), (3, 0), "隠れた行を飛ばして動く");
 }
