@@ -26,6 +26,7 @@ mod read_only_entries;
 mod replace_mode;
 mod search_line;
 mod search_marks;
+mod selection_summary;
 mod shared_text;
 mod status_menus;
 mod toggles;
