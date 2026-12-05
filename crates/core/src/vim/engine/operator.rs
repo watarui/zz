@@ -8,7 +8,7 @@ use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, OnLeave, Operator, Register, RegisterKind};
-use crate::vim::text::{Column, VimText};
+use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -19,15 +19,20 @@ use super::register::Taken;
 pub(super) enum Landing {
     /// 最初の空白でない文字（Ex の `:d` `:>`。Neovim と同じ）
     FirstNonBlank,
-    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）
-    Kept(Column),
+    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）。見た目の列を `tab_width` で数える
+    Kept {
+        column: DisplayColumn,
+        tab_width: usize,
+    },
 }
 
 impl Landing {
     pub(super) fn on<T: TextSource + ?Sized>(self, text: &VimText<'_, T>, line: usize) -> usize {
         match self {
             Self::FirstNonBlank => text.first_non_blank(line),
-            Self::Kept(column) => text.clamp_normal(text.offset(line, column)),
+            Self::Kept { column, tab_width } => {
+                text.clamp_normal(text.display_offset(line, column, tab_width))
+            }
         }
     }
 }
@@ -112,7 +117,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         visual: bool,
     ) {
         self.clear_pending();
-        let landing = Landing::Kept(self.kept_column(self.cursor()));
+        let landing = self.kept_landing(self.cursor());
         self.vim.memory.desired_column = None;
         if operator != Operator::Yank
             && let Some(recording) = &mut self.vim.memory.recording

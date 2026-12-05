@@ -16,6 +16,8 @@ regex = "1.13.2"
 similar = "2.7.0"
 # 差分: 行の中の「変わった文字」を書記素（見た目の 1 文字）単位で比べる
 unicode-segmentation = "1.13.3"
+# Vim の保ちたい列（Neovim の `curswant`）を見た目の列で数える（全角は 2。曖昧な幅は 1 = Neovim の既定の `ambiwidth=single`）
+unicode-width = "0.2.3"
 
 [features]
 # Shell のテストが、エディタの代わりの道具（`vim::harness::Harness`）を使うため。製品には入れない

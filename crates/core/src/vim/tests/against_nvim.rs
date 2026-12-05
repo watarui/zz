@@ -1,7 +1,6 @@
 //! Neovim と比べる差分テスト（普段は動かさない）
-//!//! zz の Vim は Neovim の既定（`Y` は `y$`、`nostartofline`、`formatoptions` の `j`、`smarttab`、`&` は `:&&`）に
-//! 合わせている。zz の設定で決まるもの（字下げの幅など。Neovim と既定が同じものも、はっきりさせるために書く）は
-//! [`ZZ_DEFAULTS`] で Neovim の側を合わせる。filetype は決めない（`comments` などを既定のままにする）。zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
+//!
+//! zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
 //! `nvim --clean --headless` と [`Harness`] のテキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で
 //! 打ったキーとして渡す（`:normal` は失敗したキーのあとを捨てるので、打ったときと違う）。食い違いは、
 //! コマンド・行・語を減らして短くしてから並べる。
@@ -28,10 +27,18 @@
 //! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
 //!   Neovim に 1 行として渡すので、比べても意味がない
-//! - Neovim だけの既定のキーの割り当て（`&` の `:&&`、Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
+//! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
 //!
-//! 全角の文字（画面の上で 2 列）の列の数え方も Neovim と違う（zz は文字の数）。`ZZ_VIM_WIDE=0` で
-//! 全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
+//! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたら比べない（[`known_difference`]）:
+//! - 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp` など）: Neovim は行末を越えた列を矩形の右端に
+//!   使う。zz は貼ったテキストとカーソルが違ってよいとした（落ちないことと UTF-8 の境目を壊さないことは
+//!   `vim/tests/edges.rs` で確かめる）
+//!
+//! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
+//! 変わる。zz は入れた文字列を繰り返す）。
+//!
+//! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
+//! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -41,7 +48,8 @@ use std::time::{Duration, Instant};
 use super::Harness;
 use crate::text::Buffer;
 use crate::vim::Settings;
-use crate::vim::state::{Register, RegisterKind};
+use crate::vim::state::{Register, RegisterKind, VisualKind};
+use crate::vim::text::{DisplayColumn, VimText};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
 struct Rng(u64);
@@ -440,6 +448,11 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
 
 /// zz の Vim（[`Harness`]）で動かす。落ちたら `None`
 fn run_zz(case: &Case) -> Option<Outcome> {
+    run_zz_noting(case).map(|(outcome, _)| outcome)
+}
+
+/// zz で動かす。落ちたら `None`。違ってよいと決めた操作（[`known_difference`]）をしたかも返す
+fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
     catch_unwind(AssertUnwindSafe(|| {
         let settings = Settings {
             escape_sequences: Vec::new(),
@@ -454,24 +467,72 @@ fn run_zz(case: &Case) -> Option<Outcome> {
         vim.text = Buffer::new(case.text() + newline);
         let start = case.offset();
         vim.selection = start..start;
-        vim.keys(&case.commands.concat());
+        let mut known = false;
+        for key in key_tokens(&case.commands.concat()) {
+            known |= known_difference(&vim, key);
+            vim.keys(key);
+        }
         let text = vim.text.as_str().to_string();
         let offset = vim.selection.start.min(text.len());
         let before = &text[..offset];
         let line = before.matches('\n').count();
         let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
-        Outcome {
+        let outcome = Outcome {
             text,
             cursor: (line, column),
-        }
+        };
+        (outcome, known)
     }))
     .ok()
 }
 
-/// Vim と違えば、両方の結果
+/// キーを 1 つずつに分ける（`<Esc>` などは 1 つ）
+fn key_tokens(keys: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = keys;
+    while let Some(ch) = rest.chars().next() {
+        let length = if ch == '<'
+            && let Some(close) = rest.find('>')
+            && SPECIAL_KEYS.contains(&&rest[1..close])
+        {
+            close + 1
+        } else {
+            ch.len_utf8()
+        };
+        out.push(&rest[..length]);
+        rest = &rest[length..];
+    }
+    out
+}
+
+/// 次に `key` を打つと、違ってよいと決めた操作になる: 矩形選択の `p` `P` で、矩形が行末を越える（`$` で
+/// 選んだか、矩形の右端に届かない行がある）。`rp` の `p` なども数えるが、外しすぎても困らない
+fn known_difference(vim: &Harness, key: &str) -> bool {
+    let Some(visual) = vim.vim.mode.visual() else {
+        return false;
+    };
+    if visual.kind != VisualKind::Block || !matches!(key, "p" | "P") {
+        return false;
+    }
+    if vim.vim.memory.desired_column == Some(DisplayColumn::End) {
+        return true;
+    }
+    let text = VimText::new(&vim.text);
+    let right = text.column(visual.anchor).max(text.column(visual.head));
+    (text.line(visual.lower())..=text.line(visual.upper())).any(|line| {
+        let range = text.line_range(line);
+        vim.text.as_str()[range].chars().count() <= right
+    })
+}
+
+/// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
     let expected = run_nvim(case, dir)?;
-    let actual = run_zz(case);
+    let actual = run_zz_noting(case);
+    if actual.as_ref().is_some_and(|(_, known)| *known) {
+        return None;
+    }
+    let actual = actual.map(|(outcome, _)| outcome);
     (actual.as_ref() != Some(&expected)).then_some((expected, actual))
 }
 

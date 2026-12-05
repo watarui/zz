@@ -132,7 +132,7 @@ fn skip_offset(rest: &str) -> Option<&str> {
 }
 
 /// 全角で描かれる文字か（かな・漢字・ハングル・全角英数・絵文字）。幅の見積もり用のおおまかな判定
-pub(crate) const fn is_wide(ch: char) -> bool {
+const fn is_wide(ch: char) -> bool {
     matches!(
         ch as u32,
         0x1100..=0x115F

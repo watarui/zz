@@ -123,7 +123,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）
     pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
-        let landing = Landing::Kept(self.kept_column(self.cursor()));
+        let landing = self.kept_landing(self.cursor());
         let moved = self.line_contents(lines.clone());
         if to <= lines.start {
             let mut new_lines = moved;
@@ -139,7 +139,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:t` `:co`。カーソルは写した最後の行の、保っていた列へ（Neovim と同じ）
     pub(super) fn copy_lines(&mut self, lines: Range<usize>, to: usize) {
-        let landing = Landing::Kept(self.kept_column(self.cursor()));
+        let landing = self.kept_landing(self.cursor());
         let copied = self.line_contents(lines);
         let count = copied.len();
         if to == 0 {

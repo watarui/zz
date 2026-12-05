@@ -58,7 +58,7 @@ use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, Key, KeyInput, Modifier, View};
 use super::state::{MacroStep, Mode, Pending, Visual};
-use super::text::{Column, VimText};
+use super::text::{DisplayColumn, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
     vim: &mut Vim,
@@ -192,11 +192,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 行を移るときに保つ列（Neovim の `curswant`）。`j` `k` `$` のあとはその列、ほかは `from` の列
-    fn kept_column(&self, from: usize) -> Column {
+    fn kept_column(&self, from: usize) -> DisplayColumn {
         self.vim
             .memory
             .desired_column
-            .unwrap_or_else(|| Column::At(self.text.column(from)))
+            .unwrap_or_else(|| DisplayColumn::At(self.text.display_column(from, self.tab_width())))
+    }
+
+    /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]）
+    fn kept_landing(&self, from: usize) -> operator::Landing {
+        operator::Landing::Kept {
+            column: self.kept_column(from),
+            tab_width: self.tab_width(),
+        }
+    }
+
+    /// タブの幅（見た目の列を数えるのに使う。zz は字下げの幅と同じ。`:set ts` は両方を変える）
+    fn tab_width(&self) -> usize {
+        self.vim.settings.shift_width.get()
     }
 
     fn clear_pending(&mut self) {

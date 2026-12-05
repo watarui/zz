@@ -20,6 +20,27 @@ pub enum Column {
     End,
 }
 
+/// 行を移るときに保つ列（Neovim の `curswant`）。[`Column`] と違い、見た目の列で数える（[`grapheme_width`]）。
+/// `$` のあとは行末を保つ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayColumn {
+    /// 行頭からの見た目の列（0 始まり）
+    At(usize),
+    /// 行末
+    End,
+}
+
+/// 書記素 1 つの見た目の幅。`column` 列目から始まるタブは次の `tab_width` の倍数の列まで、ほかは
+/// `unicode-width`（全角は 2、曖昧な幅は 1。Neovim の既定の `ambiwidth=single`）。幅のない文字も 1 列にする
+/// （列に当たらない文字を作らない）
+pub fn grapheme_width(grapheme: &str, column: usize, tab_width: usize) -> usize {
+    if grapheme == "\t" {
+        tab_width - column % tab_width
+    } else {
+        unicode_width::UnicodeWidthStr::width(grapheme).max(1)
+    }
+}
+
 pub struct VimText<'a, T: TextSource + ?Sized> {
     source: &'a T,
     /// 改行で終わるテキストの後ろの空の行を行として数えるか（カーソルがその上にあるとき。[`Self::last_line`]）
@@ -289,7 +310,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         range.start + indent
     }
 
-    /// 行頭から `offset` までの見た目の幅（全角は 2、タブは次の `tab_width` の倍数まで。Vim の表示の列）
+    /// 行頭から `offset` までの見た目の幅（Vim の表示の列。[`grapheme_width`]）
     pub fn display_column(&self, offset: usize, tab_width: usize) -> usize {
         let line = self.line(offset);
         let start = self.source.line_start(line);
@@ -297,11 +318,27 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             let before = content
                 .get(..offset.saturating_sub(start).min(content.len()))
                 .unwrap_or_default();
-            before.chars().fold(0, |column, ch| match ch {
-                '\t' => (column / tab_width + 1) * tab_width,
-                ch if crate::sheet::measure::is_wide(ch) => column + 2,
-                _ => column + 1,
+            before.graphemes(true).fold(0, |column, grapheme| {
+                column + grapheme_width(grapheme, column, tab_width)
             })
+        })
+    }
+
+    /// 行の見た目の列 `column` にかかる文字の先頭（Neovim の `coladvance`）。行が短ければ行末
+    pub fn display_offset(&self, line: usize, column: DisplayColumn, tab_width: usize) -> usize {
+        let range = self.line_range(line);
+        let DisplayColumn::At(column) = column else {
+            return range.end;
+        };
+        self.with_line(line, |content| {
+            let mut start = 0;
+            for (at, grapheme) in content.grapheme_indices(true) {
+                start += grapheme_width(grapheme, start, tab_width);
+                if column < start {
+                    return range.start + at;
+                }
+            }
+            range.end
         })
     }
 

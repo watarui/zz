@@ -580,6 +580,79 @@ const CASES: &[(&str, &str, &str)] = &[
     ("abcdefgh\nab\nabcd", "$Gkk", "abcdefg|h\nab\nabcd"),
     ("abcdefgh\nab\nabcd", "llll:3<CR>kk", "abcd|efgh\nab\nabcd"),
     ("abcdefgh\nab\nabcd", "llll50%kk", "abcd|efgh\nab\nabcd"),
+    // 保つ列は見た目の列（全角は 2 列、タブは字下げの幅の倍数まで）。全角の途中にかかれば、その文字の頭へ
+    (
+        "ab|cdef\n日本語です\nabcdef",
+        "j",
+        "abcdef\n日|本語です\nabcdef",
+    ),
+    (
+        "ab|cdef\n日本語です\nabcdef",
+        "jj",
+        "abcdef\n日本語です\nab|cdef",
+    ),
+    (
+        "ab|cdef\n日本語です\nabcdef",
+        "jjk",
+        "abcdef\n日|本語です\nabcdef",
+    ),
+    (
+        "ab|cdef\n日本語です\nabcdef",
+        "Gk",
+        "abcdef\n日|本語です\nabcdef",
+    ),
+    ("ab|cdef\n日本語です\nabcdef", "jdd", "abcdef\nab|cdef"),
+    (
+        "ab|cdef\n日本語です\nabcdef",
+        "j$k",
+        "abcde|f\n日本語です\nabcdef",
+    ),
+    (
+        "日本|語です\nabcdefgh\nあいう",
+        "j",
+        "日本語です\nabcd|efgh\nあいう",
+    ),
+    (
+        "日本|語です\nabcdefgh\nあいう",
+        "jjk",
+        "日本語です\nabcd|efgh\nあいう",
+    ),
+    (
+        "日本|語です\nabcdefgh\nあいう",
+        "G",
+        "日本語です\nabcdefgh\nあい|う",
+    ),
+    (
+        "日本|語です\nabcdefgh\nあいう",
+        ":3<CR>",
+        "日本語です\nabcdefgh\nあい|う",
+    ),
+    ("日本|語です\nabcdefgh\nあいう", "dd", "abcd|efgh\nあいう"),
+    (
+        "abc 日本|語\nabcdefghijk\nx\nあいうえおか",
+        "jjj",
+        "abc 日本語\nabcdefghijk\nx\nあいうえ|おか",
+    ),
+    (
+        "abc 日本|語\nabcdefghijk\nx\nあいうえおか",
+        "jddk",
+        "|abc 日本語\nx\nあいうえおか",
+    ),
+    (
+        "a\tb|cd\n日本語です\nabcdefghij",
+        "j",
+        "a\tbcd\n日本|語です\nabcdefghij",
+    ),
+    (
+        "abcdef|ghij\n\tx\nab\tcdefgh",
+        "j",
+        "abcdefghij\n\t|x\nab\tcdefgh",
+    ),
+    (
+        "abcdef|ghij\n\tx\nab\tcdefgh",
+        "jj",
+        "abcdefghij\n\tx\nab\tcd|efgh",
+    ),
     // 行単位の `d` `>` `<`（Visual も）のあとは元の列。そのあとの移動は着いた列から
     (
         "    abc def\n  gh|ij kl\n        mnop",

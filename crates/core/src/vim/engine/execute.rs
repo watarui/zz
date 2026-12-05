@@ -213,9 +213,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.remember_jump(cursor);
         let column = self.kept_column(cursor);
         self.vim.memory.desired_column = Some(column);
-        let target = self
-            .text
-            .clamp_normal(self.text.offset(line.min(self.text.last_line()), column));
+        let line = line.min(self.text.last_line());
+        let target =
+            self.text
+                .clamp_normal(self.text.display_offset(line, column, self.tab_width()));
         self.move_cursor(target);
     }
 

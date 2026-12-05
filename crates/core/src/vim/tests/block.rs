@@ -1,5 +1,7 @@
 //! 矩形選択
 
+use proptest::prelude::*;
+
 use super::Harness;
 use crate::text::TextSource;
 use crate::vim::state::{Register, RegisterKind};
@@ -313,4 +315,64 @@ fn move_to_opposite_corner() {
     vim.keys("o");
     let visual = vim.vim.mode.visual().unwrap();
     assert_eq!(visual.head, 2);
+}
+
+proptest! {
+    /// 矩形選択の `p` `P` で矩形が行末を越えても（`$`・短い行・全角・タブ）、落ちず、カーソルは文字の頭にある。
+    /// 貼ったあとの中身は Neovim と違ってよいと決めた（差分テストでも比べない）
+    #[test]
+    fn block_put_beyond_line_ends_keeps_the_text_whole(
+        content in "[ab日\t \n]{1,24}",
+        start in any::<prop::sample::Index>(),
+        moves in prop::collection::vec(
+            prop::sample::select(vec!["j", "k", "l", "h", "$", "w", "e", "G", "gg", "0"]),
+            0..6,
+        ),
+        register in "[xあ\t\n]{0,6}",
+        kind in prop::sample::select(vec![
+            RegisterKind::Charwise,
+            RegisterKind::Linewise,
+            RegisterKind::Blockwise,
+        ]),
+        put in prop::sample::select(vec!["p", "P", "2p", "\"_p"]),
+    ) {
+        // Normal で置ける所（改行の上は空の行だけ）
+        let starts: Vec<usize> = content
+            .char_indices()
+            .filter(|&(at, ch)| ch != '\n' || at == 0 || content[..at].ends_with('\n'))
+            .map(|(at, _)| at)
+            .collect();
+        prop_assume!(!starts.is_empty());
+        let at = starts[start.index(starts.len())];
+        let mut vim = Harness::new(&format!("{}|{}", &content[..at], &content[at..]));
+        let text = if kind == RegisterKind::Linewise && !register.ends_with('\n') {
+            format!("{register}\n")
+        } else {
+            register
+        };
+        vim.vim.memory.register = Some(Register { text, kind });
+        vim.control('v');
+        vim.keys(&moves.concat());
+        vim.keys(put);
+        let cursor = vim.selection.start;
+        prop_assert!(cursor <= vim.text.as_str().len());
+        prop_assert!(vim.text.as_str().is_char_boundary(cursor));
+    }
+}
+
+/// 行末を越える矩形に全角を貼っても、全角を割らない
+#[test]
+fn block_put_with_wide_characters_past_short_lines() {
+    for keys in ["jj$p", "jjp", "jjlP", "j$jp"] {
+        let mut vim = Harness::new("日本|語\nx\n日本語です");
+        vim.vim.memory.register = Some(blockwise("あい\nう"));
+        vim.control('v');
+        vim.keys(keys);
+        let text = vim.text.as_str();
+        assert!(
+            text.is_char_boundary(vim.selection.start),
+            "{keys:?}: {text:?}"
+        );
+        assert!(text.contains('あ'), "{keys:?}: {text:?}");
+    }
 }

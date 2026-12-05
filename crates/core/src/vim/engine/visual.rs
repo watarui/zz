@@ -12,11 +12,11 @@ use crate::vim::command::{Command, Prompt};
 use crate::vim::ex::Joining;
 use crate::vim::input::{Key, KeyInput, Modifier};
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
-use crate::vim::text::{Column, VimText};
+use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
-use super::operator::{Landing, shift_direction};
+use super::operator::shift_direction;
 use super::register::PutOver;
 
 /// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
@@ -150,7 +150,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match (visual.kind, ch) {
             (VisualKind::Block, 'X' | 'Y') => {}
             (VisualKind::Block, 'D' | 'C') => {
-                self.vim.memory.desired_column = Some(Column::End);
+                self.vim.memory.desired_column = Some(DisplayColumn::End);
             }
             _ => {
                 self.vim.mode = Mode::Visual(Visual {
@@ -178,7 +178,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if visual.kind == VisualKind::Block {
                 self.shift_block(visual, direction, times);
             } else {
-                let landing = Landing::Kept(self.kept_column(visual.head));
+                let landing = self.kept_landing(visual.head);
                 self.vim.memory.desired_column = None;
                 let first = self.text.line(visual.lower());
                 let last = self.text.line(visual.upper());

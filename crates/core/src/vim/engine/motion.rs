@@ -9,7 +9,7 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::state::{Find, FindStop, MarkJump, Operator, Visual, VisualKind};
-use crate::vim::text::{CharClass, Column};
+use crate::vim::text::{CharClass, Column, DisplayColumn};
 
 use super::Step;
 
@@ -233,7 +233,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         // オペレータがあれば、保ちたい列は `apply_operator` が行単位の `d` `>` `<` のあとの列に使ってから忘れる
         if operator.is_none() && !motion.keeps_column() {
-            self.vim.memory.desired_column = (motion == Motion::LineEnd).then_some(Column::End);
+            self.vim.memory.desired_column =
+                (motion == Motion::LineEnd).then_some(DisplayColumn::End);
         }
         if operator.is_none() && motion.is_jump() {
             self.remember_jump(from);
@@ -266,7 +267,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if visual.kind != VisualKind::Line
                     && (target == from
                         || motion.keeps_column()
-                            && matches!(self.vim.memory.desired_column, Some(Column::At(_)))) =>
+                            && matches!(
+                                self.vim.memory.desired_column,
+                                Some(DisplayColumn::At(_))
+                            )) =>
             {
                 self.set_visual(Visual {
                     head: target,
@@ -338,7 +342,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     (line + count).min(text.last_line())
                 };
-                (text.offset(target_line, column), MotionKind::Linewise)
+                (
+                    text.display_offset(target_line, column, self.tab_width()),
+                    MotionKind::Linewise,
+                )
             }
             Motion::WordForward { big } => {
                 let mut offset = from;
@@ -445,7 +452,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     number.saturating_sub(1).min(text.last_line())
                 });
                 (
-                    text.offset(target_line, self.kept_column(from)),
+                    text.display_offset(target_line, self.kept_column(from), self.tab_width()),
                     MotionKind::Linewise,
                 )
             }
@@ -481,7 +488,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let visible = self.view.viewport.visible_lines.as_ref()?;
                 let target_line = screen.line(visible, text.last_line());
                 (
-                    text.offset(target_line, self.kept_column(from)),
+                    text.display_offset(target_line, self.kept_column(from), self.tab_width()),
                     MotionKind::Linewise,
                 )
             }
@@ -494,7 +501,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let lines = text.last_line() + 1;
                 let target_line = (lines * percent).div_ceil(100).clamp(1, lines) - 1;
                 (
-                    text.offset(target_line, self.kept_column(from)),
+                    text.display_offset(target_line, self.kept_column(from), self.tab_width()),
                     MotionKind::Linewise,
                 )
             }
@@ -543,7 +550,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if target_line == line {
             return;
         }
-        let target = self.text.offset(target_line, self.kept_column(cursor));
+        let target =
+            self.text
+                .display_offset(target_line, self.kept_column(cursor), self.tab_width());
         let signed = isize::try_from(lines).unwrap_or(isize::MAX);
         self.out
             .push(Command::ScrollLines(if down { signed } else { -signed }));

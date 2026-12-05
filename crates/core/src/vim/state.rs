@@ -14,7 +14,7 @@ use crate::search::Direction;
 
 use super::command::Prompt;
 use super::input::{KeyInput, Millis};
-use super::text::Column;
+use super::text::{Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,8 +552,8 @@ pub struct Memory {
     pub last_search: Option<LastSearch>,
     /// 直前の Visual モードの選択（`gv` と `:'<,'>` で使う）
     pub last_visual: Option<Visual>,
-    /// `j` `k` で保ちたい列
-    pub desired_column: Option<Column>,
+    /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
+    pub desired_column: Option<DisplayColumn>,
     pub recording: Option<Recording>,
     /// `m` で付けた印（`a`〜`z`）
     pub marks: std::collections::BTreeMap<char, Mark>,

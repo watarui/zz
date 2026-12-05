@@ -11,7 +11,7 @@ use crate::text::TextSource;
 use crate::vim::state::{
     BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual, VisualKind,
 };
-use crate::vim::text::{Column, VimText};
+use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
 use super::register::{PutOver, Taken};
@@ -24,11 +24,11 @@ use crate::vim::ex::ShiftDirection;
 fn block_columns<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     visual: Visual,
-    desired: Option<Column>,
+    desired: Option<DisplayColumn>,
 ) -> (usize, Option<usize>) {
     let anchor = text.column(visual.anchor);
     let head = text.column(visual.head);
-    let right = (desired != Some(Column::End)).then(|| anchor.max(head));
+    let right = (desired != Some(DisplayColumn::End)).then(|| anchor.max(head));
     (anchor.min(head), right)
 }
 
@@ -36,7 +36,7 @@ fn block_columns<T: TextSource + ?Sized>(
 fn block_ranges<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     visual: Visual,
-    desired: Option<Column>,
+    desired: Option<DisplayColumn>,
 ) -> Vec<Range<usize>> {
     let first = text.line(visual.lower());
     let last = text.line(visual.upper());
@@ -557,17 +557,17 @@ mod tests {
         let text = VimText::new(&buffer);
         // 1 行目の b から、3 行目の行末（改行の位置。3 文字目）まで。3 行目は短いので行末まで
         assert_eq!(
-            block_ranges(&text, block(1, 12), Some(Column::At(2))),
+            block_ranges(&text, block(1, 12), Some(DisplayColumn::At(2))),
             [1..3, 6..8, 11..12]
         );
         // 上下に動くときに覚えている列ではなく、今の列で決める
         assert_eq!(
-            block_ranges(&text, block(1, 11), Some(Column::At(3))),
+            block_ranges(&text, block(1, 11), Some(DisplayColumn::At(3))),
             [1..2, 6..7, 11..12]
         );
         // `$` のあとは行末まで
         assert_eq!(
-            block_ranges(&text, block(1, 11), Some(Column::End)),
+            block_ranges(&text, block(1, 11), Some(DisplayColumn::End)),
             [1..4, 6..9, 11..12]
         );
     }
@@ -593,7 +593,7 @@ mod tests {
             let (anchor, head) = (starts[a.index(starts.len())], starts[b.index(starts.len())]);
             let buffer = Buffer::new(content.clone());
             let text = VimText::new(&buffer);
-            let desired = to_end.then_some(Column::End);
+            let desired = to_end.then_some(DisplayColumn::End);
             let ranges = block_ranges(&text, block(anchor, head), desired);
             let first = text.line(anchor.min(head));
             let last = text.line(anchor.max(head));

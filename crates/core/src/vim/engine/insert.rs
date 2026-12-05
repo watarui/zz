@@ -15,7 +15,7 @@ use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::{Key, KeyInput};
 use crate::vim::state::{Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
-use crate::vim::text::{Column, VimText};
+use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
 
@@ -337,7 +337,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor(at);
         }
         if let Some(indent) = stripped {
-            self.vim.memory.desired_column = Some(Column::At(self.text.column(indent.end)));
+            self.vim.memory.desired_column = Some(DisplayColumn::At(
+                self.text.display_column(indent.end, self.tab_width()),
+            ));
         }
     }
 
