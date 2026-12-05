@@ -7,6 +7,8 @@
 //!
 //! 分け、ありえない組み合わせ（Visual でないのに両端がある、など）を作れないようにした。
 
+use std::ops::Range;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
@@ -250,10 +252,13 @@ pub struct CommandLine {
 
 /// コマンドラインを開いてから入力を変えたか。開いた直前は直前の検索を強調表示したままにし、
 /// 打ち始めたら入力中のパターンを強調表示する（空にしたら何も強調表示しない。Neovim の 'incsearch' と同じ）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Typing {
     NotYet,
-    Started,
+    /// 打ち始めた。検索（`/` `?`）なら、入力中のパターンで飛ぶ先（見つからなければ `None`。強調表示で濃くする）
+    Started {
+        target: Option<Range<usize>>,
+    },
 }
 
 /// オペレータ
