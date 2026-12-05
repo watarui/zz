@@ -91,6 +91,7 @@ impl<S: Copy + Default> LineStates<S> {
     }
 
     /// 覚えている行の数（テストで、後ろの行を読んでいないことを確かめる）
+    #[cfg(test)]
     #[must_use]
     pub fn known_lines(&self) -> usize {
         self.starts.len()

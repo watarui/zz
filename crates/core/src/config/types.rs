@@ -78,7 +78,7 @@ impl fmt::Display for Color {
 
 /// 1 色以上の色の並び（CSV / TSV の列の色）。
 ///
-/// 空にできないので、[`Palette::color_for`] はどの列番号にも色を返す total function になる。
+/// 空にできないので、列番号を色の数で割った余りで引けば、どの列番号にも色がある。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette(Vec<Color>);
 
@@ -87,12 +87,6 @@ impl Palette {
     #[must_use]
     pub fn new(colors: Vec<Color>) -> Option<Self> {
         (!colors.is_empty()).then_some(Self(colors))
-    }
-
-    /// 列番号（0 始まり）の色。色の数を超えたら先頭から繰り返す。
-    #[must_use]
-    pub fn color_for(&self, column: usize) -> Color {
-        self.0[column % self.0.len()]
     }
 
     #[must_use]
@@ -217,15 +211,11 @@ mod tests {
     }
 
     #[test]
-    fn palette_is_non_empty_and_cycles_by_column() {
+    fn palette_is_non_empty() {
         assert_eq!(Palette::new(Vec::new()), None);
         let red = Color::rgb(255, 0, 0);
         let blue = Color::rgb(0, 0, 255);
         let palette = Palette::new(vec![red, blue]).unwrap();
-        assert_eq!(
-            [0, 1, 2, 3].map(|column| palette.color_for(column)),
-            [red, blue, red, blue]
-        );
         assert_eq!(palette.colors(), [red, blue]);
     }
 
