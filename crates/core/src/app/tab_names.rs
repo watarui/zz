@@ -34,7 +34,8 @@ pub fn distinguishing_parents(paths: &[Option<&Path>]) -> Vec<Option<String>> {
             }
             let own = ancestors(path);
             // 同じ深さまで取った親フォルダが、自分（と同じパス）のほかにないところまで。
-            // 同じパスのタブどうし（見分けようがない）は、全部を添える
+            // 同じパスのタブどうし（見分けようがない）は互いを数えないので、ほかのパスと違いが出る深さで止まる
+            // （同じパスのタブしかなければ、いちばん近い親フォルダ 1 つ）。添えるものは互いに同じになる
             let depth = (1..=own.len())
                 .find(|&depth| {
                     let same =
@@ -126,6 +127,24 @@ mod tests {
         assert_eq!(
             parents(&[Some("/mod.rs"), Some("/a/mod.rs"), Some("/a/a/mod.rs")]),
             ["/", "/a", "a/a"]
+        );
+    }
+
+    /// 同じパスのタブどうしは見分けようがないので、同じものを添える（ほかのパスと違いが出る深さまで。
+    /// 同じパスしかなければ、いちばん近い親フォルダ）
+    #[test]
+    fn tabs_of_the_same_path_get_the_same_parent() {
+        assert_eq!(
+            parents(&[Some("/w/a/mod.rs"), Some("/w/a/mod.rs")]),
+            ["a", "a"]
+        );
+        assert_eq!(
+            parents(&[
+                Some("/x/a/mod.rs"),
+                Some("/x/a/mod.rs"),
+                Some("/y/a/mod.rs")
+            ]),
+            ["x/a", "x/a", "y/a"]
         );
     }
 

@@ -101,8 +101,8 @@ pub struct Workspace {
     session_writer: Arc<persist::SessionWriter>,
     /// 起動の種類。差分ビューアとして呼ばれたなら、セッションを戻さず、書き出しもしない
     launch: Launch,
-    /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。差分ビューアとして呼ばれたときは、
-    /// 引数を開き終えたあとにもう一度知らせる（[`Self::open_arguments`]）
+    /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
+    /// タブでもう一度知らせる（[`Self::open_arguments`]。開いたタブを選ぶと、始めの知らせが見えなくなるため）
     startup_problems: Vec<String>,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理

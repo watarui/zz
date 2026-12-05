@@ -5,12 +5,18 @@
 use std::sync::Arc;
 
 use gpui_kit::base::input::Undo;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AppContext as _, Entity, EntityInputHandler as _, Focusable as _, TestAppContext,
+    VisualTestContext,
+};
+use zz_core::vim::ModeKind;
 
-use super::super::{DocumentView, SendChat, StopChat, ToggleReadOnly};
-use super::{TABLE, colored, keys, open_in, show, table, text};
+use super::super::{
+    DocumentView, SelectNextOccurrence, SendChat, ShowFind, StopChat, ToggleReadOnly,
+};
+use super::{TABLE, colored, keys, open_in, selected, show, table, text, text_cursor};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, summary};
+use crate::test_support::{act, render, summary};
 
 const QUESTION: &str = "## You\n\nhello\n";
 const REPLIED: &str = "## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\n";
@@ -222,4 +228,294 @@ fn a_new_chat_is_a_markdown_scratchpad_ready_to_type(cx: &mut TestAppContext) {
     });
     keys(cx, "ihello<esc>");
     assert_eq!(text(&view, cx), "## You\n\nhello");
+}
+
+// MARK: 返事が届いたときに、利用者がしていることを邪魔しない
+
+/// `text` のファイルを開いて送る（返事はまだ）
+fn send<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    configure: impl FnOnce(&mut zz_core::config::AppConfig),
+) -> (
+    Arc<MemoryHost>,
+    Entity<DocumentView>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/chat.md", text));
+    let (view, cx) = open_in(cx, &host, "/w/chat.md", |config| {
+        colored(config);
+        configure(config);
+    });
+    act(cx, SendChat);
+    (host, view, cx)
+}
+
+/// 返事 `hi!` が届く
+fn reply(host: &MemoryHost, cx: &mut VisualTestContext) {
+    assert!(host.finish_command(0, Ok("hi!".to_string())));
+    cx.run_until_parked();
+}
+
+/// `text` の末尾に足される返事
+fn replied(text: &str) -> String {
+    format!("{text}\n## AI\n\nhi!\n\n## You\n\n")
+}
+
+fn vim_mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
+    view.read_with(cx, |view, _| view.vim.mode())
+}
+
+/// 日本語入力の変換を始める（未確定の文字 `text` を置く）
+fn compose(view: &Entity<DocumentView>, cx: &mut VisualTestContext, text: &str) {
+    let state = view.read_with(cx, |view, _| view.state.clone());
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(state.read_with(cx, |state, _| state.is_composing()));
+}
+
+/// 変換を確定する（未確定の文字が `text` になる）
+fn commit(view: &Entity<DocumentView>, cx: &mut VisualTestContext, text: &str) {
+    let state = view.read_with(cx, |view, _| view.state.clone());
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_text_in_range(None, text, window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// 検索バーの欄で打っている間に返事が届いても、フォーカスは欄に残り、続けて打った字は欄に入る
+/// （本文に Normal モードのコマンドとして当たらない）
+#[gpui_kit::test]
+fn reply_leaves_the_focus_in_the_find_field(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, QUESTION, |_| {});
+    act(cx, ShowFind);
+    keys(cx, "he");
+    reply(&host, cx);
+    assert_eq!(text(&view, cx), REPLIED);
+    let field = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).find.pattern_field(window, cx))
+    };
+    assert_eq!(field(cx), ("he".to_string(), true));
+    keys(cx, "lx");
+    assert_eq!(field(cx), ("helx".to_string(), true));
+    assert_eq!(text(&view, cx), REPLIED, "{}", summary(&view, cx));
+}
+
+/// `:` のコマンドラインを打っている途中に返事が届いても、打ちかけは残り、続きを打てる
+#[gpui_kit::test]
+fn reply_keeps_the_command_line_being_typed(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, QUESTION, |_| {});
+    keys(cx, "jj:s/hel");
+    reply(&host, cx);
+    assert_eq!(vim_mode(&view, cx), ModeKind::Command);
+    keys(cx, "lo/bye<enter>");
+    assert_eq!(
+        text(&view, cx),
+        REPLIED.replace("hello", "bye"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// オペレータのあとの移動を待っている間（`d` のあと）に返事が届いても、待ちは残る
+#[gpui_kit::test]
+fn reply_keeps_a_pending_operator(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello world\n", |_| {});
+    keys(cx, "d");
+    reply(&host, cx);
+    keys(cx, "w");
+    assert_eq!(
+        text(&view, cx),
+        replied("world\n"),
+        "{}",
+        summary(&view, cx)
+    );
+    assert_eq!(text_cursor(&view, cx), 0);
+}
+
+/// Visual モードで選んでいる間に返事が届いても、Visual モードと選択は残る
+#[gpui_kit::test]
+fn reply_keeps_visual_mode_and_its_selection(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello world\n", |_| {});
+    keys(cx, "wve");
+    let selection = selected(&view, cx);
+    reply(&host, cx);
+    assert_eq!(vim_mode(&view, cx), ModeKind::Visual);
+    assert_eq!(selected(&view, cx), selection, "{}", summary(&view, cx));
+    keys(cx, "d");
+    assert_eq!(
+        text(&view, cx),
+        replied("hello \n"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// Insert モードで打っている間に返事が届いても、Insert モードのまま、打っている所に続きが入る
+#[gpui_kit::test]
+fn reply_keeps_insert_mode_and_the_typing_position(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello world\n", |_| {});
+    keys(cx, "wibig ");
+    reply(&host, cx);
+    assert_eq!(vim_mode(&view, cx), ModeKind::Insert);
+    let on_editor = cx.update(|window, cx| {
+        let view = view.read(cx);
+        view.state.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(on_editor);
+    keys(cx, "blue ");
+    assert_eq!(
+        text(&view, cx),
+        replied("hello big blue world\n"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// 送ってからカーソルを動かしただけ（テキストは同じ）でも、カーソルは動かさない
+#[gpui_kit::test]
+fn reply_does_not_move_a_cursor_moved_while_waiting(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello world\n", |_| {});
+    keys(cx, "w");
+    reply(&host, cx);
+    assert_eq!(text_cursor(&view, cx), 6, "{}", summary(&view, cx));
+}
+
+// MARK: 日本語入力の変換中
+
+/// 変換中（未確定の文字がある間）に返事が届いたら、変換が終わるまで持っておき、終わってから末尾に足す
+/// （未確定の文字を返事で置き換えない）。持っている間は、待ちの知らせを出したまま
+#[gpui_kit::test]
+fn reply_waits_for_the_composition_to_end(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello\n", |_| {});
+    keys(cx, "i");
+    compose(&view, cx, "あ");
+    reply(&host, cx);
+    assert_eq!(text(&view, cx), "あhello\n", "{}", summary(&view, cx));
+    assert_eq!(status(&view, cx), "Asking AI…");
+
+    commit(&view, cx, "亜");
+    assert_eq!(
+        text(&view, cx),
+        replied("亜hello\n"),
+        "{}",
+        summary(&view, cx)
+    );
+    assert_eq!(status(&view, cx), "");
+    assert_eq!(vim_mode(&view, cx), ModeKind::Insert);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), replied("亜xhello\n"));
+}
+
+/// 変換中に届いた返事を持っている間に止めたら、返事は捨てる
+#[gpui_kit::test]
+fn stopping_drops_the_reply_held_during_a_composition(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello\n", |_| {});
+    keys(cx, "i");
+    compose(&view, cx, "あ");
+    reply(&host, cx);
+    act(cx, StopChat);
+    assert_eq!(status(&view, cx), "AI: Stopped waiting for the reply");
+    commit(&view, cx, "亜");
+    assert_eq!(text(&view, cx), "亜hello\n");
+}
+
+// MARK: 画面と選択を動かさない
+
+/// 200 行
+fn many_lines() -> String {
+    let lines: Vec<_> = (1..=200).map(|number| format!("l{number}")).collect();
+    lines.join("\n") + "\n"
+}
+
+/// 待っている間に編集していたら、返事が届いても画面のスクロールは動かない
+#[gpui_kit::test]
+fn reply_does_not_scroll_the_text_being_edited(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, &many_lines(), |_| {});
+    // カーソルの行を画面の下の端に置く（末尾へ行って戻ると、上の端に来てしまう位置）
+    keys(cx, "50Gzbix<esc>");
+    let scroll = |cx: &mut VisualTestContext| {
+        render(cx);
+        view.read_with(cx, |view, cx| view.state.read(cx).scroll_offset())
+    };
+    let (before, cursor) = (scroll(cx), text_cursor(&view, cx));
+    assert!(before.y < gpui_kit::px(0.), "{before:?}");
+    reply(&host, cx);
+    assert!(text(&view, cx).ends_with("## You\n\n"));
+    assert_eq!(text_cursor(&view, cx), cursor);
+    assert_eq!(scroll(cx), before, "{}", summary(&view, cx));
+}
+
+/// 待っている間に「次の同じ語を選ぶ」で選択を足していたら、返事が届いても選択は 1 つにならない
+#[gpui_kit::test]
+fn reply_keeps_the_added_selections(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "foo bar foo baz foo\n", |config| {
+        config.vim.enabled = false;
+    });
+    act(cx, SelectNextOccurrence);
+    act(cx, SelectNextOccurrence);
+    act(cx, SelectNextOccurrence);
+    reply(&host, cx);
+    keys(cx, "qux");
+    assert_eq!(
+        text(&view, cx),
+        replied("qux bar qux baz qux\n"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// 待っている間に矩形選択（Visual ブロック）をしていたら、返事が届いても行ごとの選択は残る
+#[gpui_kit::test]
+fn reply_keeps_a_block_selection(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "abc\nabc\nabc\n", |_| {});
+    keys(cx, "<c-v>jj");
+    reply(&host, cx);
+    keys(cx, "d");
+    assert_eq!(
+        text(&view, cx),
+        replied("bc\nbc\nbc\n"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// 待っている間に編集してから、カーソルの見えない所までスクロールして読んでいても、返事が届いて画面は動かない
+#[gpui_kit::test]
+fn reply_does_not_scroll_back_to_the_cursor(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, &many_lines(), |config| {
+        config.vim.enabled = false;
+    });
+    keys(cx, "x");
+    render(cx);
+    view.update(cx, |view, cx| view.scroll_lines(100, cx));
+    let scroll = |cx: &mut VisualTestContext| {
+        render(cx);
+        view.read_with(cx, |view, cx| view.state.read(cx).scroll_offset())
+    };
+    let before = scroll(cx);
+    assert!(before.y < gpui_kit::px(0.), "{before:?}");
+    reply(&host, cx);
+    assert!(text(&view, cx).ends_with("## You\n\n"));
+    assert_eq!(text_cursor(&view, cx), 1);
+    assert_eq!(scroll(cx), before);
+}
+
+/// 後ろ向きに選んでいた（動く側の端が前にある）選択は、返事が届いても向きが残る（続けて伸ばせる）
+#[gpui_kit::test]
+fn reply_keeps_the_direction_of_the_selection(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello world\n", |config| {
+        config.vim.enabled = false;
+    });
+    keys(cx, "<right><right><right><s-left>");
+    assert_eq!(selected(&view, cx), 2..3);
+    reply(&host, cx);
+    keys(cx, "<s-left>");
+    assert_eq!(selected(&view, cx), 1..3, "{}", summary(&view, cx));
 }

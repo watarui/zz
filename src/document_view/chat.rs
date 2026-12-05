@@ -8,14 +8,19 @@
 //! - 送る（[`SendChat`]）: 表表示と読み取り専用のタブでは断る。待っている間は、もう一度送っても断る
 //! - 待っている間はステータスバーに出す（[`DocumentView::chat_status`]）
 //! - 返事は 1 回の置き換えで末尾に足す（「元に戻す」1 回で消える）
+//! - 返事を足すときは、利用者がしていることを邪魔しない: フォーカス・Vim のモードと打ちかけのキー・選択は
+//!   そのまま。カーソルを末尾へ移すのは、送ってから何もしていないときだけ（[`DocumentView::chat_editing`]）
+//! - 日本語入力の変換中に届いた返事は、変換が終わってから足す（[`DocumentView::resume_chat`]）
 
 use std::sync::Arc;
 
-use gpui_kit::{Context, Task, Window};
-use zz_core::app::ai_chat::{Chat, ChatCommand, ChatEvent, ChatNotice, ChatTicket, CursorAfter};
+use gpui_kit::{App, Context, Focusable as _, Task, Window};
+use zz_core::app::ai_chat::{
+    Chat, ChatCommand, ChatEvent, ChatNotice, ChatTicket, CursorAfter, Editing, Screen,
+};
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::config::AppConfig;
-use zz_core::vim::Event;
+use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
 use super::editor::TextChange;
@@ -88,7 +93,50 @@ impl DocumentView {
             return;
         }
         let text = self.text(cx);
-        self.handle_chat(ChatEvent::Send { text: &text }, window, cx);
+        let selection = self.state.read(cx).selected_range();
+        let send = ChatEvent::Send {
+            text: &text,
+            selection,
+        };
+        self.handle_chat(send, window, cx);
+    }
+
+    /// 利用者が今していること（返事を足すときに、邪魔をしないために見る）。
+    ///
+    /// 打ちかけのものがないのは、このタブの入力欄（検索・AI・コマンドライン）にフォーカスがなく、表表示でなく、
+    /// エディタに直接打つ（Vim OFF か Insert モード）か、Normal モードでキーの途中でないとき。
+    /// このタブを選んでいない（フォーカスがほかのタブやパレットにある）ときも、本文で何かの途中でなければ含める
+    fn chat_editing(&self, window: &Window, cx: &App) -> Editing {
+        let state = self.state.read(cx);
+        if state.is_composing() {
+            return Editing::Composing;
+        }
+        let on_text =
+            self.focus.holder.is_focused(window) || state.focus_handle(cx).is_focused(window);
+        let in_a_field = self.is_active(window, cx) && !on_text;
+        let settled = self.typing_directly()
+            || (self.vim.mode() == ModeKind::Normal && self.vim.pending_keys().is_empty());
+        if in_a_field || self.shows_table() || !settled {
+            Editing::Busy
+        } else {
+            Editing::Idle
+        }
+    }
+
+    /// 変換中に届いた返事を持っていて、変換が終わっていたら足す（エディタコンポーネントの状態が変わるたびに呼ぶ）
+    pub(super) fn resume_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chat.machine.holds_reply() || self.state.read(cx).is_composing() {
+            return;
+        }
+        // 版はテキストの変化の知らせが届いてから上がるので、版ごとの写し（`Self::text`）は古いかもしれない。
+        // 変換のあとに 1 回だけのことなので、エディタコンポーネントから写す
+        let text = self.state.read(cx).text().to_string();
+        let screen = Screen {
+            text: &text,
+            selection: self.state.read(cx).selected_range(),
+            editing: self.chat_editing(window, cx),
+        };
+        self.handle_chat(ChatEvent::Resumed { screen }, window, cx);
     }
 
     pub(super) fn stop_chat(&mut self, _: &StopChat, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,17 +175,25 @@ impl DocumentView {
                 // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない
                 this.chat.running = None;
                 let text = this.text(cx);
+                let screen = Screen {
+                    text: &text,
+                    selection: this.state.read(cx).selected_range(),
+                    editing: this.chat_editing(window, cx),
+                };
                 let finished = ChatEvent::Finished {
                     ticket,
                     output,
-                    text: &text,
+                    screen,
                 };
                 this.handle_chat(finished, window, cx);
             });
         }));
     }
 
-    /// 返事をテキストの末尾に足す（1 回の置き換え）。カーソルは、末尾へ移すか、今の所に置き直す
+    /// 返事をテキストの末尾に足す（1 回の置き換え）。カーソルは、末尾へ移すか、今の所に置き直す。
+    ///
+    /// フォーカスと Vim のモード・打ちかけのキーには触れない（Vim には、末尾へ移したときに選択が変わったと
+    /// 知らせるだけ。Normal モードで置ける位置に直してもらう）
     fn append_reply(
         &mut self,
         reply: &str,
@@ -145,9 +201,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (end, selection) = {
+        let (end, selection, reversed, scroll) = {
             let state = self.state.read(cx);
-            (state.text().len(), state.selected_range())
+            let reversed = state.is_selection_reversed();
+            let scroll = state.scroll_offset();
+            (state.text().len(), state.selected_range(), reversed, scroll)
         };
         let change = TextChange::Replace {
             range: end..end,
@@ -156,15 +214,29 @@ impl DocumentView {
         if self.change_text(change, window, cx) == Verdict::Block {
             return;
         }
-        let after = end + reply.len();
         match cursor {
-            CursorAfter::End => self.select(after..after, cx),
-            CursorAfter::Keep => self.select(selection, cx),
-        }
-        if self.vim.mode().types_text() {
-            self.expect_current_selection(cx);
-        } else {
-            self.send(Event::Activated, window, cx);
+            CursorAfter::End => {
+                self.place_cursor(end + reply.len(), cx);
+                if !self.typing_directly() {
+                    self.send(Event::SelectionChanged, window, cx);
+                }
+            }
+            // 足すために末尾へ動かした選択を、向きも含めて置き直す。「次の同じ語を選ぶ」で足していた選択も
+            // 選び直す（エディタコンポーネントには、選択を動かさずに範囲を置き換える口がない）。画面は、
+            // 末尾へ行って戻るとカーソルの見える所へ動いてしまうので、足す前のスクロールに戻す
+            CursorAfter::Keep => {
+                let added = self.occurrences.len() > 1 && self.occurrences.contains(&selection);
+                if added {
+                    self.select_block(self.occurrences.clone(), cx);
+                } else {
+                    self.state.update(cx, |state, cx| {
+                        state.set_selected_range_with_direction(selection, reversed, cx);
+                    });
+                }
+                self.state
+                    .update(cx, |state, cx| state.set_scroll_offset(scroll, cx));
+                self.expect_current_selection(cx);
+            }
         }
     }
 }

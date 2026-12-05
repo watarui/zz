@@ -380,6 +380,7 @@ impl DocumentView {
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resume_chat(window, cx);
         self.check_selection(window, cx);
         self.sync_cursor(cx);
         // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す

@@ -446,6 +446,53 @@ fn plus_line_takes_the_name_as_written(cx: &mut TestAppContext) {
     );
 }
 
+// ---- ふつうの起動で開けなかったもの・起動のときの問題 ----
+
+/// 開けなかったファイルのあとに開けたファイルがあっても、知らせは選んでいるタブ（最後に開いたもの）に出る
+#[gpui_kit::test]
+fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let arguments = ["/w/gone.txt", "/w/a.txt", "/w/missing.txt"];
+    let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert!(
+        failures[0].starts_with("Cannot open /w/gone.txt: "),
+        "{failures:?}"
+    );
+    // 2 つの失敗をまとめて出す
+    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+}
+
+/// 起動のときの問題（設定ファイルの誤りなど）も、引数のファイルを開いたあとに、選んでいるタブで見える
+#[gpui_kit::test]
+fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let shared: Arc<dyn crate::host::Host> = host.clone();
+    let problems = ["config.toml: bad value".to_string()];
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let config = AppConfig::default();
+        Workspace::new(config, None, Launch::Normal, &problems, shared, window, cx)
+    });
+    cx.run_until_parked();
+    let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/gone.txt"]);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        shown_message(&workspace, cx),
+        Some(format!("config.toml: bad value / {}", failures.join(" / ")))
+    );
+    // あとから開いたもの（起動の引数ではない）には、起動のときの問題を繰り返さない
+    let later = open_arguments(&workspace, cx, &["/w/missing.txt"]);
+    assert_eq!(shown_message(&workspace, cx), later.first().cloned());
+}
+
 // ---- 見える所 ----
 
 /// 選んでいるタブの、見えている行

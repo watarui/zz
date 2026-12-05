@@ -2,6 +2,9 @@
 //!
 //! チャットはふつうのテキスト（Markdown）で、会話の状態を別に持たない。送るたびにテキストの全体を渡すので、
 //! 過去の発言を書き直して送り直せる。どれも純粋関数。プロセスを動かすのは画面側（Imperative Shell）の仕事。
+//!
+//! 見出し（`## You` / `## AI`）は読む人と AI のための目印で、厳密な構造ではない。発言や返事の中に同じ行が
+//! 出てきても区別しない（エスケープもしない）。AI には全体をそのまま渡し、どう読むかは任せる。
 
 /// 利用者の発言の見出し（返事のあとに、次の入力用として足す）
 pub const USER_HEADING: &str = "## You";
@@ -55,13 +58,26 @@ pub(crate) fn reply_suffix(text: &str, output: &str) -> Option<String> {
     ))
 }
 
-/// 返事の本文（前後の空白を除く。頼んでいないのに AI の見出しから始めていたら、それも除く）
+/// 返事の本文（前後の空行を除く。頼んでいないのに AI の見出しから始めていたら、それも除く）。
+/// 行の中の字下げは残す（字下げのコードブロックから始まる返事を壊さない）
 fn reply_body(output: &str) -> &str {
-    let reply = output.trim();
-    match reply.strip_prefix(AI_HEADING) {
-        Some(rest) if rest.is_empty() || rest.starts_with('\n') => rest.trim_start(),
+    let reply = trim_blank_lines(output);
+    match reply.trim_start().strip_prefix(AI_HEADING) {
+        Some(rest) if rest.is_empty() || rest.starts_with('\n') => trim_blank_lines(rest),
         _ => reply,
     }
+}
+
+/// 前後の空行（空白だけの行）を除く。最初の行の字下げは残し、最後の行の後ろの空白は除く
+fn trim_blank_lines(text: &str) -> &str {
+    let text = text.trim_end();
+    // 最初の空白でない字のある行の頭から
+    let blank = text.len() - text.trim_start().len();
+    let start = text
+        .get(..blank)
+        .and_then(|leading| leading.rfind('\n'))
+        .map_or(0, |newline| newline + 1);
+    text.get(start..).unwrap_or(text)
 }
 
 #[cfg(test)]
@@ -107,6 +123,21 @@ mod tests {
         assert_eq!(reply_body("## AI"), "");
         // 見出しに似ているだけの本文は残す
         assert_eq!(reply_body("## AI tools\n\nhi"), "## AI tools\n\nhi");
+    }
+
+    /// 落とすのは前後の空行だけ。1 行目の字下げ（字下げのコードブロックなど）は残す
+    #[test]
+    fn indentation_of_the_first_line_is_kept() {
+        assert_eq!(
+            reply_body("\n  \n    code\n    more\n\n"),
+            "    code\n    more"
+        );
+        assert_eq!(reply_body("    code"), "    code");
+        assert_eq!(reply_body("## AI\n\n    code\n"), "    code");
+        assert_eq!(
+            reply_suffix("q\n", "    code\n").as_deref(),
+            Some("\n## AI\n\n    code\n\n## You\n\n")
+        );
     }
 
     #[test]

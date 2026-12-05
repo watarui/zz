@@ -712,6 +712,28 @@ fn close_check_conditions() {
     );
 }
 
+/// 何も書いていない新しいチャット（利用者の発言の見出しだけ）は、空のスクラッチパッドと同じく確かめずに閉じる。
+/// 書き足したもの・返事のあとの会話は確かめる
+#[test]
+fn untouched_new_chat_closes_without_asking() {
+    let scratch = Document::scratch();
+    let check = |text: &str| scratch.close_check(&Buffer::new(text));
+    let new_chat = crate::transform::ai_chat::new_chat();
+    assert_eq!(check(&new_chat), CloseCheck::Close);
+    assert_eq!(check("## You\n"), CloseCheck::Close);
+    let confirm = CloseCheck::Confirm(Loss::ScratchContent);
+    assert_eq!(check(&format!("{new_chat}hello")), confirm);
+    assert_eq!(check("## You\n\nq\n\n## AI\n\na\n\n## You\n\n"), confirm);
+    assert_eq!(check("## You and me\n"), confirm);
+    // ファイルは、見出しだけでも未保存なら確かめる
+    let mut file = from_file("/tmp/a.md", &loaded("", TextEncoding::Utf8, LineEnding::Lf));
+    file.handle(DocumentEvent::TextChanged, &config());
+    assert_eq!(
+        file.close_check(&Buffer::new(&new_chat)),
+        CloseCheck::Confirm(Loss::UnsavedChanges)
+    );
+}
+
 /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
 #[test]
 fn a_restored_document_takes_the_mixed_record_made_from_the_file() {

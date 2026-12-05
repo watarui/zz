@@ -112,6 +112,14 @@ impl Hosted {
         }
     }
 
+    /// 開いているファイルの名前（パスを写さずに読む）
+    pub(super) fn file_name<'a>(&'a self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
+        match self {
+            Self::Shown { pane, .. } => pane.file_name(cx),
+            Self::Deferred(deferred) => deferred.path()?.file_name(),
+        }
+    }
+
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
             Self::Shown { pane, .. } => pane.has_unsaved_changes(cx),

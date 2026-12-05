@@ -143,7 +143,16 @@ impl Workspace {
     /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
     /// スクラッチパッドと差分のタブには添えない）
     pub(super) fn tab_parents(&self, cx: &gpui_kit::App) -> Vec<Option<String>> {
-        let tabs = self.tabs.tabs().iter();
+        let tabs = self.tabs.tabs();
+        // 描くたびに呼ばれる。同じ名前のファイルが 1 組もなければ（ふつうはこちら）、パスを写さずに終える
+        let mut names = tabs
+            .iter()
+            .filter_map(|tab| self.panes.get(&tab.id)?.file_name(cx));
+        let mut seen = std::collections::HashSet::new();
+        if names.all(|name| seen.insert(name)) {
+            return vec![None; tabs.len()];
+        }
+        let tabs = tabs.iter();
         let paths: Vec<_> = tabs.map(|tab| self.panes.get(&tab.id)?.path(cx)).collect();
         let paths: Vec<_> = paths.iter().map(Option::as_deref).collect();
         tab_names::distinguishing_parents(&paths)
