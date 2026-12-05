@@ -298,3 +298,43 @@ fn shift_with_a_key_other_than_an_arrow_is_not_taken_in_visual() {
     assert!(vim.last_handled);
     assert_eq!(head_marked(&vim), "ab\nc|d");
 }
+
+/// 文のモーションと文のテキストオブジェクトの端（どれも Neovim の結果）:
+/// 終わりの記号だけの行、nroff のマクロの行、回数が残ったとき、閉じ括弧の続き
+#[test]
+fn sentence_motions_and_objects_at_the_edges() {
+    check(&[
+        // 終わりの記号だけ・回数が残る
+        ("|.", "d2)", "|"),
+        (".| ", "(", ".| "),
+        ("|b?", "2)", "b|?"),
+        ("|!)", "d2(", "|"),
+        ("|a\"", "2)", "|a\""),
+        ("]|\"", "d2)", "]|\""),
+        // 閉じ括弧の続き
+        ("?)|  ", "d2)", "?|)"),
+        ("a. aa?]|]", "d(", "a. |]"),
+        ("|.]", "vasd", "|."),
+        // マクロの行（`.H` は 1 文字のマクロ）
+        ("\n|.H", "visd", "|H"),
+        ("|\n.H", "d2as", "|.H"),
+        ("]\n|.H x", "vlisd", "|H x"),
+        ("\n.H xab\n.H| x !", "vlisd", "\n.H xa|x !"),
+    ]);
+}
+
+/// Visual の選択を、前へ文で広げる（動かす側が選択の前にある）。どれも Neovim の結果
+#[test]
+fn sentence_objects_extend_a_visual_selection_backward() {
+    check(&[
+        ("|\n.", "vasd", "|"),
+        ("|\n]", "vhasd", "|"),
+        (". \n.P|P'?", "vkisd", ".|'?"),
+        ("] \n.|sh \n", "vhhisd", "]|h \n"),
+        ("\n.|Pa", "vbisd", "|a"),
+        ("\n\n!|!", "vkasd", "|"),
+        (".  '|ab", "vhisd", ".|b"),
+        ("\n a|b", "v(isd", "\n|"),
+        ("\n.|'b", "vhhisd", "|b"),
+    ]);
+}
