@@ -338,3 +338,14 @@ fn sentence_objects_extend_a_visual_selection_backward() {
         ("\n.|'b", "vhhisd", "|b"),
     ]);
 }
+
+// MARK: テキストオブジェクト（括弧の内側）
+
+/// 選択が括弧の中身をもう覆っていたら、`i(` は選択を縮めない（Neovim は外側の組へ広げ、なければ何もしない）
+#[test]
+fn inner_block_does_not_shrink_a_selection_that_covers_it() {
+    check(&[
+        ("x (a|bc) y", "va(i(d", "x | y"),
+        ("x (a|bc) y", "vi(i(d", "x (|) y"),
+    ]);
+}
