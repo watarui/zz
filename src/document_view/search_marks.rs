@@ -9,8 +9,9 @@
 //!
 //! 1 行がとても長いテキスト（改行のない JSON など）では、見えている行 = ほぼ全文になり、一致が上限まで増える。
 //! エディタコンポーネントは塗る範囲 1 つごとに見えている行の折り返しの段をすべてなめるので、10 MB の 1 行では
-//! 1 回の描画が秒の単位になる。求めた行が [`LONG_SPAN`] より長いときは、見えているバイトの範囲にかかる一致だけを
-//! 塗る（[`LongLine`]。一致を求めるのは、その前後 1 画面分まで）。
+//! 1 回の描画が秒の単位になる。求める行に [`LONG_LINE`] より長い行があるときは、見えている行ごとに、見えている
+//! バイトの範囲にかかる一致だけを塗る（[`LongLine`]。一致を求めるのは、その前後 1 画面分まで）。折り返さずに横へ
+//! スクロールしているときは、見えている桁の一致になる。
 //!
 //! 範囲の装飾は四角くしか塗れないので、選択の角（`selection_corners`）と同じく、塗ったあとに角へ小さな扇形を
 //! 重ねて丸く見せる。
@@ -24,11 +25,12 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{
-    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder,
+    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder, Pixels,
     Styled as _, WeakEntity, Window, canvas, point, px,
 };
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::search::marks::{Mark, MarkKind};
+use zz_core::text::TextSource as _;
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
@@ -45,9 +47,8 @@ pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;
 /// 1 度に塗る一致の数の上限（見えている行の前後 1 画面分なので、ふつうは届かない）
 const LIMIT: usize = 10_000;
 
-/// 一致を求める行（見えている行の前後 1 画面分）がこのバイト数より長ければ、見えているバイトの範囲だけを塗る。
-/// ふつうのテキストの 3 画面分（数百行）は届かない長さ
-const LONG_SPAN: usize = 64 * 1024;
+/// 一致を求める行（見えている行の前後 1 画面分）にこのバイト数より長い行があれば、見えているバイトの範囲だけを塗る
+const LONG_LINE: usize = 64 * 1024;
 
 /// 一致を塗る色
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,8 +98,8 @@ pub(super) struct SearchMarks {
 struct Drawn {
     /// 一致を求めた行（見えている行の前後 1 画面分）
     lines: Range<usize>,
-    /// 求めた行が長いとき、その中で一致を求めたバイトの範囲（見えている所の前後 1 画面分）
-    window: Option<Range<usize>>,
+    /// 求めた行に長い行があるとき、一致を求めた行と、その中のバイトの範囲（見えている所の前後 1 画面分）
+    sought: Option<Vec<(usize, Range<usize>)>>,
     /// Vim の検索なら、求めた一致とそのときのパターン・テキストの版（カーソルが動いても求め直さない）
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
     marks: Vec<Mark>,
@@ -111,60 +112,136 @@ fn padded(rows: &Range<usize>) -> Range<usize> {
     rows.start.saturating_sub(page)..rows.end.saturating_add(page)
 }
 
-/// 見えているバイトの範囲（本文の左上の文字から、右下の文字の次まで。エディタコンポーネントが最後に配置したもの）。
+/// 本文の左端の x（行番号の欄の右）。
 ///
-/// 左上は、見えている最初の行の行頭の x（行番号の欄の右）で読む。横にスクロールしていて行頭が枠の外なら、
-/// 右上（最初の表示行の右端）から 1 画面分のバイト数だけ手前にする（広めに取る）
-fn visible_bytes(state: &EditorState) -> Option<Range<usize>> {
+/// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外で、
+/// 長い行では x が大きすぎて引き算が合わないので、枠の左端から右へ、行番号の欄を抜ける所を二分して探す
+fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
+    if state.scroll_offset().x == px(0.) {
+        let first = state.text().line_start_offset(row);
+        return Some(state.range_to_bounds(&(first..first))?.left());
+    }
     let input = state.input_bounds();
+    let in_gutter = |x| {
+        state
+            .hit_test(point(x, input.top()))
+            .is_some_and(|hit| matches!(hit.area, InputHitArea::Gutter { .. }))
+    };
+    let (mut gutter, mut text) = (input.left(), input.right());
+    if !in_gutter(gutter) {
+        return Some(gutter);
+    }
+    while text - gutter > px(0.5) {
+        let middle = gutter + (text - gutter) * 0.5;
+        if in_gutter(middle) {
+            gutter = middle;
+        } else {
+            text = middle;
+        }
+    }
+    Some(text)
+}
+
+/// 見えている行ごとの、見えているバイトの範囲（エディタコンポーネントが最後に配置したもの）。
+///
+/// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
+/// 折り返していなければ（横にスクロールしていても）見えている桁の範囲になる。左端は本文の左端（行番号の欄の右）で
+/// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）
+fn visible_bytes(state: &EditorState) -> Option<Vec<(usize, Range<usize>)>> {
+    let input = state.input_bounds();
+    let rows = state.visible_row_range()?;
     let at = |x, y| match state.hit_test(point(x, y))?.area {
         InputHitArea::Text { offset, .. } => Some(offset),
         _ => None,
     };
-    let first = state
-        .text()
-        .line_start_offset(state.visible_row_range()?.start);
-    let left = state.range_to_bounds(&(first..first))?.left();
+    let left = text_left(state, rows.start)?;
     let right = input.right() - px(1.);
-    let end = at(right, input.bottom() - px(1.))?;
-    let start = at(left.max(input.left()), input.top()).or_else(|| {
-        let top_right = at(right, input.top())?;
-        Some(top_right.saturating_sub(end.saturating_sub(top_right)))
-    })?;
-    (start <= end).then_some(start..end.saturating_add(1))
+    let shown = rows
+        .filter_map(|row| {
+            let bounds = state.row_bounds(row)?;
+            let top = bounds.top().max(input.top());
+            let bottom = bounds.bottom().min(input.bottom()) - px(1.);
+            if bottom < top {
+                return None;
+            }
+            let (start, end) = (at(left, top)?, at(right, bottom)?);
+            (start <= end).then_some((row, start..end.saturating_add(1)))
+        })
+        .collect();
+    Some(shown)
 }
 
-/// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（バイト）
+/// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）
 struct LongLine {
-    /// 一致を求める範囲: 見えている所の前後に 1 画面分ずつ足したもの（少しのスクロールでは求め直さない）
-    window: Range<usize>,
-    /// 塗る範囲: 見えている所
-    shown: Range<usize>,
+    /// 一致を求める範囲: 行と、その中のバイトの範囲（見えている所の前後に 1 画面分ずつ足したもの。
+    /// 少しのスクロールでは求め直さない）
+    sought: Vec<(usize, Range<usize>)>,
+    /// 塗る範囲: 見えている所（`sought` と同じ並び）
+    shown: Vec<Range<usize>>,
 }
 
 impl LongLine {
-    /// 求める行（`lines`）が長いときの範囲。見えている所が `drawn`（前に一致を求めた範囲）の中にあれば、求める範囲は
-    /// それをそのまま使う。ふつうの長さなら `None`（行の中の一致をすべて塗る）。見えている位置を読めないときも `None`
+    /// 求める行（`lines`）に [`LONG_LINE`] より長い行があるときの範囲。見えている所が `drawn`（前に一致を求めた範囲）の
+    /// 中にあれば、求める範囲はそれをそのまま使う。どの行もふつうの長さなら `None`（行の中の一致をすべて塗る）。
+    /// 見えている位置を読めないときも `None`
     fn new(
         state: &EditorState,
         text: &RopeText,
         lines: &Range<usize>,
-        drawn: Option<&Range<usize>>,
+        drawn: Option<&[(usize, Range<usize>)]>,
     ) -> Option<Self> {
-        let span = zz_core::search::marks::line_span(text, lines.clone())?;
-        if span.len() <= LONG_SPAN {
+        let line = |row: usize| zz_core::search::marks::line_span(text, row..row.saturating_add(1));
+        let end = lines.end.min(text.line_count());
+        if !(lines.start..end).any(|row| line(row).is_some_and(|span| span.len() > LONG_LINE)) {
             return None;
         }
-        let shown = visible_bytes(state)?;
-        let window = drawn
-            .filter(|drawn| drawn.start <= shown.start && shown.end <= drawn.end)
-            .cloned()
-            .unwrap_or_else(|| {
-                let page = shown.len().max(1);
-                shown.start.saturating_sub(page)..shown.end.saturating_add(page)
-            });
-        Some(Self { window, shown })
+        let visible = visible_bytes(state)?;
+        let kept = drawn.filter(|drawn| {
+            drawn.len() == visible.len()
+                && drawn.iter().zip(&visible).all(|(drawn, shown)| {
+                    drawn.0 == shown.0
+                        && drawn.1.start <= shown.1.start
+                        && shown.1.end <= drawn.1.end
+                })
+        });
+        let sought = kept.map_or_else(
+            || {
+                let padded = |(row, shown): &(usize, Range<usize>)| {
+                    let page = shown.len().max(1);
+                    let span = line(*row)?;
+                    let start = shown.start.saturating_sub(page).max(span.start);
+                    let end = shown.end.saturating_add(page).min(span.end);
+                    Some((*row, start..end))
+                };
+                visible.iter().filter_map(padded).collect()
+            },
+            <[_]>::to_vec,
+        );
+        let shown = visible.into_iter().map(|(_, shown)| shown).collect();
+        Some(Self { sought, shown })
     }
+}
+
+/// 行ごとに求めた一致をつなぐ: 前の一致に重なるもの（行をまたぐ一致を、次の行でも見つけたとき）を除き、
+/// 多くても `limit` 個
+fn joined<T>(
+    found: impl IntoIterator<Item = T>,
+    range: impl Fn(&T) -> &Range<usize>,
+    limit: usize,
+) -> Vec<T> {
+    let mut joined: Vec<T> = Vec::new();
+    for item in found {
+        if joined.len() >= limit {
+            break;
+        }
+        if joined
+            .last()
+            .is_none_or(|last| range(last).end <= range(&item).start)
+        {
+            joined.push(item);
+        }
+    }
+    joined
 }
 
 /// 一致（重ならず昇順）のうち、`bytes` にかかるもの
@@ -233,11 +310,11 @@ impl SearchMarks {
             state,
             &text,
             &lines,
-            drawn.as_ref().and_then(|drawn| drawn.window.as_ref()),
+            drawn.as_ref().and_then(|drawn| drawn.sought.as_deref()),
         );
-        let (window, shown) = match long {
-            Some(long) => (Some(long.window), long.shown),
-            None => (None, 0..usize::MAX),
+        let (sought, shown) = match long {
+            Some(long) => (Some(long.sought), long.shown),
+            None => (None, std::iter::once(0..usize::MAX).collect()),
         };
         let (vim, marks) = match source {
             Source::Vim { highlight, cursor } => {
@@ -250,23 +327,45 @@ impl SearchMarks {
                     .filter(|_| {
                         drawn
                             .as_ref()
-                            .is_some_and(|drawn| drawn.lines == lines && drawn.window == window)
+                            .is_some_and(|drawn| drawn.lines == lines && drawn.sought == sought)
                     });
                 let ranges = if let Some((_, _, ranges)) = cached {
                     ranges.clone()
                 } else {
                     let _span = crate::telemetry::span("vim.search_marks");
-                    let within = window.clone().unwrap_or(0..usize::MAX);
-                    highlight.ranges_within(&text, lines.clone(), &within, LIMIT)
+                    match &sought {
+                        // 行ごとに、行の先頭から探す。次の行まで読むので、行をまたぐ一致も見つかる
+                        Some(sought) => joined(
+                            sought.iter().flat_map(|(row, bytes)| {
+                                let rows = *row..row.saturating_add(2);
+                                highlight.ranges_within(&text, rows, bytes, LIMIT)
+                            }),
+                            |range| range,
+                            LIMIT,
+                        ),
+                        None => highlight.ranges(&text, lines.clone(), LIMIT),
+                    }
                 };
-                let marks = highlight.marks(touching(&ranges, &shown), *cursor);
+                let painted = joined(
+                    shown
+                        .iter()
+                        .flat_map(|bytes| touching(&ranges, bytes).iter().cloned()),
+                    |range| range,
+                    LIMIT,
+                );
+                let marks = highlight.marks(&painted, *cursor);
                 (Some((highlight.clone(), version, ranges)), marks)
             }
-            Source::Bar => (None, bar.marks(&text, lines.clone(), &shown, LIMIT)),
+            Source::Bar => {
+                let found = shown
+                    .iter()
+                    .flat_map(|bytes| bar.marks(&text, lines.clone(), bytes, LIMIT));
+                (None, joined(found, |mark| &mark.range, LIMIT))
+            }
         };
         let next = Drawn {
             lines,
-            window,
+            sought,
             vim,
             marks,
             colors,
@@ -512,6 +611,22 @@ mod tests {
     use zz_core::layout::selection::Toward;
 
     use super::*;
+
+    /// 行ごとに求めた一致をつなぐと、前の一致に重なるもの（次の行でもう 1 度見つけた、行をまたぐ一致）は入れず、
+    /// 上限の数で止める
+    #[test]
+    fn joining_drops_overlapping_ranges_and_stops_at_the_limit() {
+        fn same(range: &Range<usize>) -> &Range<usize> {
+            range
+        }
+        let found = [0..3, 5..9, 8..10, 9..12, 12..12, 20..21];
+        assert_eq!(
+            joined(found.clone(), same, 10),
+            [0..3, 5..9, 9..12, 12..12, 20..21]
+        );
+        assert_eq!(joined(found, same, 2), [0..3, 5..9]);
+        assert_eq!(joined(Vec::new(), same, 2), Vec::<Range<usize>>::new());
+    }
 
     #[test]
     fn padding_adds_a_page_on_each_side() {
