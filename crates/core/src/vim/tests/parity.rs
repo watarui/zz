@@ -420,8 +420,8 @@ const CASES: &[(&str, &str, &str)] = &[
         "m`G``",
         "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
     ),
-    // `&` は直前の置換をこの行に（フラグは引き継がず、`.` では繰り返さない）
-    ("|foo foo\nfoo foo", ":s/foo/X/g<CR>j&", "X X\n|X foo"),
+    // `&` は直前の置換をこの行に（Neovim と同じく `:&&` でフラグも引き継ぐ。`.` では繰り返さない）
+    ("|foo foo\nfoo foo", ":s/foo/X/g<CR>j&", "X X\n|X X"),
     (
         "|foo foo\nfoo foo\nfoo",
         ":s/foo/X/<CR>j&j.",

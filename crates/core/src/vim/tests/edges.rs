@@ -206,12 +206,12 @@ fn ge_and_upper_ge() {
     assert_eq!(vim.marked(), "|x a-b");
 }
 
-/// `Y` は行をヤンクする（`yy` と同じ）
+/// `Y` はカーソルから行末までをヤンクする（Neovim と同じく `y$`。Vim の `yy` ではない）
 #[test]
-fn upper_y_yanks_the_line() {
+fn upper_y_yanks_to_the_end_of_the_line() {
     let mut vim = Harness::new("|ab\ncd");
     vim.keys("Yjp");
-    assert_eq!(vim.marked(), "ab\ncd\n|ab");
+    assert_eq!(vim.marked(), "ab\nca|bd");
 }
 
 /// `.` は記録した位置の動き（`A` で行末へ）も繰り返す

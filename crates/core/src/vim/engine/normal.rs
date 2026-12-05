@@ -353,7 +353,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // カーソル位置の文字（回数分）を消して Insert モードへ
             's' => self.apply_motion(Motion::Right, Some(Operator::Change)),
             'S' => self.apply_to_lines(Operator::Change),
-            'Y' => self.apply_to_lines(Operator::Yank),
+            // Neovim と同じく `y$`（Vim の `yy` ではない）
+            'Y' => self.apply_motion(Motion::LineEnd, Some(Operator::Yank)),
             '~' => {
                 let count = self.take_count();
                 self.toggle_case(count);
@@ -362,11 +363,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let count = self.take_count().max(2);
                 self.join_lines(count, None, Joining::Spaced);
             }
-            // 直前の置換をこの行に繰り返す（`:s` と同じ。フラグは引き継がない）。`:s` と同じく `.` では繰り返さない
+            // 直前の置換をこの行に繰り返す（Neovim と同じく `:&&`。フラグも引き継ぐ）。`:s` と同じく `.` では繰り返さない
             '&' => {
                 let line = self.text.line(self.cursor());
                 self.clear_pending();
-                self.repeat_substitute(line..line + 1, false);
+                self.repeat_substitute(line..line + 1, true);
                 self.vim.memory.recording = None;
             }
             'D' => self.apply_motion(Motion::LineEnd, Some(Operator::Delete)),
