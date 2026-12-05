@@ -144,6 +144,35 @@ fn write_quit_on_a_read_only_tab_neither_saves_nor_closes_without_a_bang(cx: &mu
     assert_eq!(closes.get(), 2);
 }
 
+/// 置換モードのまま読み取り専用にすると、打った文字は上書きせず（Vim を通るので止まる）、保存もしない。
+/// Esc で抜けたあとの `:w` `:wq` `:x` `ZZ` も書かず、`:wq!` は書いて閉じる
+#[gpui_kit::test]
+fn read_only_set_during_replace_mode_blocks_typing_and_saving(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "abc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.vim.mode());
+    keys(cx, "Rx");
+    act(cx, ToggleReadOnly);
+    keys(cx, "yz");
+    assert_eq!(text(&view, cx), "xbc\n");
+    assert_eq!(mode(cx), zz_core::vim::ModeKind::Replace);
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    keys(cx, "<esc>");
+    assert_eq!(mode(cx), zz_core::vim::ModeKind::Normal);
+    let closes = count_close_requests(&view, cx);
+    for command in [":w<enter>", ":wq<enter>", ":x<enter>", "ZZ"] {
+        keys(cx, command);
+        assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()), "{command}");
+        assert_eq!(closes.get(), 0, "{command}");
+        assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    }
+    keys(cx, ":wq!<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"xbc\n".to_vec()));
+    assert_eq!(closes.get(), 1);
+}
+
 /// 読み取り専用で変更がなければ、`:x` `ZZ` は書かずに閉じる（書くものがない。Vim の `:x` と同じ）
 #[gpui_kit::test]
 fn write_quit_on_an_unchanged_read_only_tab_closes_without_writing(cx: &mut TestAppContext) {
