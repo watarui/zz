@@ -262,6 +262,8 @@ impl DocumentView {
             .on_action(cx.listener(Self::hide_sort))
             .on_action(cx.listener(Self::copy_as_markdown))
             .on_action(cx.listener(Self::use_row_as_header))
+            .on_action(cx.listener(Self::fit_column_widths))
+            .on_action(cx.listener(Self::reset_column_widths))
             .on_action(cx.listener(|this, _: &NoHeaderRow, window, cx| {
                 this.set_header_row(None, window, cx);
             }))

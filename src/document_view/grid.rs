@@ -26,6 +26,7 @@
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
+//! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
 //! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行のアクション
 
 mod cells;
@@ -37,6 +38,7 @@ mod menus;
 mod metrics;
 mod render;
 mod sort_bar;
+mod widths;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -105,6 +107,10 @@ gpui_kit::actions!(
         UseRowAsHeader,
         /// 見出しの行を持たない表として扱う（どの行も本文として並べ替え・絞り込む）
         NoHeaderRow,
+        /// すべての列の幅を、中身が見える幅にする
+        FitColumnWidths,
+        /// すべての列の幅を、表を開いたときの幅に戻す
+        ResetColumnWidths,
     ]
 );
 

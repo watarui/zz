@@ -25,10 +25,10 @@ use crate::actions::{
 };
 use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ShowSort, ToggleTable,
-    UseRowAsHeader, sort_items,
+    CopyAsMarkdown, DeleteColumns, DeleteRows, FileAction, FilterByCell, FitColumnWidths,
+    HideFilter, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    ResetColumnWidths, SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ShowSort,
+    ToggleTable, UseRowAsHeader, sort_items,
 };
 
 /// パレットで選ばれたときにすること
@@ -531,6 +531,18 @@ const TABLE: &[Item] = &[
         "table: no header row",
         &["csv tsv table grid heading title unfreeze unpin headerless"],
         boxed::<NoHeaderRow>,
+    ),
+    action(
+        zz_core::text!("Table: Fit Column Widths"),
+        "table: fit column widths",
+        &["csv tsv table grid autofit auto size resize content"],
+        boxed::<FitColumnWidths>,
+    ),
+    action(
+        zz_core::text!("Table: Reset Column Widths"),
+        "table: reset column widths",
+        &["csv tsv table grid default size resize"],
+        boxed::<ResetColumnWidths>,
     ),
 ];
 

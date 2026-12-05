@@ -550,11 +550,13 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table: Delete Rows", "表: 行を削除"),
     ("Table: Filter Rows", "表: 絞り込み"),
     ("Table: Filter by Cell Value", "表: このセルの値で絞り込み"),
+    ("Table: Fit Column Widths", "表: 列の幅を中身に合わせる"),
     ("Table: Insert Column Left", "表: 左に列を挿入"),
     ("Table: Insert Column Right", "表: 右に列を挿入"),
     ("Table: Insert Row Above", "表: 上に行を挿入"),
     ("Table: Insert Row Below", "表: 下に行を挿入"),
     ("Table: No Header Row", "表: 見出しの行なし"),
+    ("Table: Reset Column Widths", "表: 列の幅を初めの幅に戻す"),
     (
         "Table: Sort by This Column ({})",
         "表: この列で並べ替え（{}）",

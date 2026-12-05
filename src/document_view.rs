@@ -67,9 +67,9 @@ pub use find_bar::{
 };
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, CopyAsMarkdown, DeleteColumns, DeleteRows, FILTER_CONTEXT,
-    FilterByCell, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
-    InsertRowBelow, NoHeaderRow, SORT_CONTEXT, ShowFilter, ShowSort, ToggleTable, UseRowAsHeader,
-    sort_items,
+    FilterByCell, FitColumnWidths, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
+    InsertRowAbove, InsertRowBelow, NoHeaderRow, ResetColumnWidths, SORT_CONTEXT, ShowFilter,
+    ShowSort, ToggleTable, UseRowAsHeader, sort_items,
 };
 pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;
