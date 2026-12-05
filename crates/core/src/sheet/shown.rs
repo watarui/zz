@@ -34,12 +34,6 @@ impl Shown {
         Self(Rows::Only(rows))
     }
 
-    /// 行を隠しているか（絞り込んでいるか）
-    #[must_use]
-    pub const fn is_filtered(&self) -> bool {
-        matches!(self.0, Rows::Only(_))
-    }
-
     /// 見せる行の数
     #[must_use]
     pub fn len(&self) -> usize {
@@ -199,7 +193,6 @@ mod tests {
     #[test]
     fn shows_all_rows() {
         let shown = Shown::all(3);
-        assert!(!shown.is_filtered());
         assert_eq!(shown.len(), 3);
         assert!(shown.contains(2));
         assert!(!shown.contains(3));
@@ -210,7 +203,6 @@ mod tests {
     #[test]
     fn shows_only_chosen_rows() {
         let shown = Shown::only([5, 1, 3, 3, 99], 10);
-        assert!(shown.is_filtered());
         assert_eq!(shown.within(0..10), [1, 3, 5]);
         assert_eq!(shown.index_of(3), Some(1));
         assert_eq!(shown.index_of(2), None);
