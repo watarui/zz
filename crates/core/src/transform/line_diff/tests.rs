@@ -674,3 +674,86 @@ proptest! {
         }
     }
 }
+
+/// 行の多い CSV（100 万行・50 MB ほど）の差分で、どの段にどれだけかかるかを測る（落とさない。時間を並べるだけ）。
+///
+/// ```sh
+/// cargo test --release -p zz-core -- --ignored --nocapture --exact \
+///     transform::line_diff::tests::measure_line_diff_stages
+/// ```
+#[test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_line_diff_stages() {
+    use std::fmt::Write as _;
+    let mut old = String::from("id,name,city,a,b,c,d,e,f,g\n");
+    let mut row = 0;
+    while old.len() < 50 * 1024 * 1024 {
+        let _ = writeln!(
+            old,
+            "{row},name {},city {},{},{},{},{},{},{},fox {}",
+            row % 97,
+            row % 13,
+            row * 7 % 1000,
+            row * 11 % 1000,
+            row * 13 % 1000,
+            row * 17 % 1000,
+            row * 19 % 1000,
+            row * 23 % 1000,
+            row % 5,
+        );
+        row += 1;
+    }
+    // 1000 行ごとに 1 行を変え、5000 行ごとに 1 行を足した版
+    let mut new = String::with_capacity(old.len() + 4096);
+    for (index, line) in old.lines().enumerate() {
+        if index % 1000 == 500 {
+            new.push_str(&line.replace("name", "NAME"));
+        } else {
+            new.push_str(line);
+        }
+        new.push('\n');
+        if index % 5000 == 2500 {
+            new.push_str("added,row,0,\"\"\n");
+        }
+    }
+    eprintln!("{} bytes, {} lines", old.len(), old.lines().count());
+    let timed = |label: &str, started: Instant| {
+        eprintln!(
+            "{label:<44} {:>9.2} ms",
+            started.elapsed().as_secs_f64() * 1000.
+        );
+    };
+
+    let started = Instant::now();
+    let (old_lines, new_lines) = (split(&old), split(&new));
+    timed("split into lines (both sides)", started);
+    let started = Instant::now();
+    let old_keys = keys(&old, &old_lines, false);
+    let new_keys = keys(&new, &new_lines, false);
+    timed("keys (both sides)", started);
+    let started = Instant::now();
+    let (old_ids, new_ids) = number(&old_keys, &new_keys);
+    timed("number the lines", started);
+    let started = Instant::now();
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, None);
+    timed("Myers on the numbers", started);
+    eprintln!("{} ops", ops.len());
+
+    let started = Instant::now();
+    let diff = lines(&old, &new, None);
+    timed("lines() as a whole", started);
+    let started = Instant::now();
+    let kept = hunks(diff.changes, DEFAULT_CONTEXT);
+    timed("hunks (changes only)", started);
+    eprintln!("{} hunks", kept.len());
+    let started = Instant::now();
+    let some = side_by_side(&old, &new, DEFAULT_CONTEXT, None);
+    timed("side_by_side (changes only) as a whole", started);
+    let started = Instant::now();
+    let all = side_by_side(&old, &new, usize::MAX, None);
+    timed("side_by_side (all lines) as a whole", started);
+    let started = Instant::now();
+    let expanded = expand(&some.rows, &old);
+    timed("expand (changes only -> all lines)", started);
+    assert_eq!(expanded.len(), all.rows.len());
+}
