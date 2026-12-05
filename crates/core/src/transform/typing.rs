@@ -167,4 +167,17 @@ mod tests {
             }
         }
     }
+
+    /// カーソルがちょうど `start` にいても（消す字下げが残っていなくても）、空白は入れる
+    #[test]
+    fn an_indent_backspace_at_the_start_still_fills() {
+        assert_eq!(
+            after_indent_backspace(1, 3, 3, 2),
+            Some(Fixup {
+                range: 3..3,
+                text: "  ".to_string(),
+                cursor: 5,
+            })
+        );
+    }
 }
