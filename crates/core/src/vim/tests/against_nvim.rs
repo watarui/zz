@@ -35,6 +35,9 @@
 //!   `vim/tests/edges.rs` で確かめる）
 //! - 置換モード（`R`）の 2 つの癖（[`replace_quirk`]）: `r` のあとの `R` で消すキーと、回数付きの `R` で
 //!   改行・行をまたいで消すキー
+//! - 消すものがない `c`（空の範囲の `c`: 空の行の `C` `ciw` など。1 行だけの空の矩形の `c` `s` `C`）は、
+//!   レジスタを変えない（[`changed_nothing`]）。Neovim は空にする（`d` は変えない）。「1 行の中で消すものが
+//!   なければ、`d` でも `c` でもレジスタを変えない」の 1 つの規則にした。違いが見えるのは、あとで貼ったとき
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
@@ -54,9 +57,9 @@ use std::time::{Duration, Instant};
 
 use super::Harness;
 use crate::text::Buffer;
-use crate::vim::Settings;
-use crate::vim::state::{Mode, Register, RegisterKind, Replace, VisualKind};
+use crate::vim::state::{Mode, Operator, Register, RegisterKind, Registers, Replace, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
+use crate::vim::{Key, Settings};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
 struct Rng(u64);
@@ -544,7 +547,15 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
         for key in key_tokens(&case.commands.concat()) {
             known |= known_difference(&vim, key, replaced_char);
             replaced_char |= key == "r" && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
+            let before = may_change(&vim, key).then(|| {
+                (
+                    vim.text.as_str().to_string(),
+                    vim.vim.memory.registers.clone(),
+                )
+            });
             vim.keys(key);
+            known |= before
+                .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
         let text = vim.text.as_str().to_string();
         let offset = vim.selection.start.min(text.len());
@@ -613,6 +624,35 @@ fn replace_quirk(vim: &Harness, replace: &Replace, key: &str, replaced_char: boo
     let cursor = vim.selection.start;
     let at_line_start = text.line_range(text.line(cursor)).start == cursor;
     (erases && replaced_char) || (replace.count > 1 && (key == "<CR>" || erases && at_line_start))
+}
+
+/// 次に `key` を打つと `c` をするかもしれない: オペレータの `c` の続きのキー・`c` `s` `C` そのもの・`.`
+/// （消すものがなかったかは、打ったあとに [`changed_nothing`] で確かめる）
+fn may_change(vim: &Harness, key: &str) -> bool {
+    if !matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_)) {
+        return false;
+    }
+    let pending = &vim.vim.pending;
+    matches!(pending.operator, Some((Operator::Change, _)))
+        || (pending.prefix.is_none() && matches!(key, "c" | "s" | "C" | "."))
+}
+
+/// 打った `key` が、消すものがない `c` だった（違ってよいと決めた操作。モジュールの説明）: レジスタを変えずに、
+/// テキストを変えないまま Insert モードに入った。`.` は入力まで繰り返して抜けるので、繰り返したのが `c` で、
+/// レジスタが変わらなかったこと（`"_c` も数えるが、外しすぎても困らない）
+fn changed_nothing(vim: &Harness, key: &str, text: &str, registers: &Registers) -> bool {
+    if vim.vim.memory.registers != *registers {
+        return false;
+    }
+    if key == "." {
+        return vim.vim.memory.last_change.as_ref().is_some_and(|change| {
+            change
+                .keys
+                .iter()
+                .any(|input| matches!(input.key, Key::Char('c' | 's' | 'C')))
+        });
+    }
+    matches!(vim.vim.mode, Mode::Insert(_)) && vim.text.as_str() == text
 }
 
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
@@ -697,6 +737,42 @@ fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(default)
+}
+
+/// 比べないのは、消すものがない `c` をした例だけ（Neovim は要らない）
+#[test]
+fn only_changes_with_nothing_to_delete_are_skipped() {
+    // 2 行目（空の行）から始める
+    let skipped = |keys: &str| {
+        let case = Case {
+            lines: vec!["ab".to_string(), String::new(), "cd".to_string()],
+            cursor: (1, 0),
+            commands: vec![keys.to_string()],
+        };
+        run_zz_noting(&case).is_some_and(|(_, known)| known)
+    };
+    for keys in [
+        "CZ<Esc>p",
+        "ciwZ<Esc>p",
+        "<C-v>cZ<Esc>p",
+        "<C-v>sZ<Esc>p",
+        "<C-v>CZ<Esc>p",
+        "kclZ<Esc>j.p",
+    ] {
+        assert!(skipped(keys), "{keys}");
+    }
+    // 消したものがある `c`・行単位の `c`・2 行以上の矩形・Insert モードに入るほかのキーは比べる
+    for keys in [
+        "kclZ<Esc>p",
+        "kclZ<Esc>.p",
+        "ccZ<Esc>p",
+        "SZ<Esc>p",
+        "<C-v>jcZ<Esc>p",
+        "iZ<Esc>p",
+        "AZ<Esc>.p",
+    ] {
+        assert!(!skipped(keys), "{keys}");
+    }
 }
 
 #[test]
