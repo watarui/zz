@@ -35,6 +35,14 @@ line_numbers = true              # Line numbers (:set number / nonumber)
 [vim]
 enabled = true                   # Vim keys (also toggled by clicking the mode in the status bar)
 mode_colors = true               # Color the mode indicator per mode
+# Mode indicator colors, per mode (default to the theme: "vim.normal.background" and so on in the theme file).
+# The text color is picked to stay readable on it
+# normal_color = "#a8c1da"
+# insert_color = "#b4c4a6"
+# visual_color = "#d4b8a1"
+# visual_line_color = "#d9b4aa"
+# visual_block_color = "#d7c9aa"
+# command_color = "#d1b3ca"
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")

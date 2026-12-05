@@ -1,7 +1,8 @@
 // zz — the built-in theme: matte black ink and unbleached paper, with a single red.
 //
 // Color is rationed. Text is told apart by tone, weight and slant; red marks only
-// literal values (numbers, constants, escapes) and errors.
+// literal values (numbers, constants, escapes) and errors. The one exception is the Vim
+// mode indicator in the status bar: a matte pastel per mode, so the mode is seen at a glance.
 //
 // This file is recreated when missing, so to make your own theme, copy it under another
 // name, change "name" (the set) and each theme's "name", and pick it with "Select Theme".
@@ -56,6 +57,13 @@
         "tab.active.foreground": "#f0ede6",
         "status_bar.background": "#1c1c1c",
         "status_bar.border": "#2c2c2c",
+        // Vim mode indicator at the left of the status bar (config.toml can override each one)
+        "vim.normal.background": "#a8c1da",
+        "vim.insert.background": "#b4c4a6",
+        "vim.visual.background": "#d4b8a1",
+        "vim.visual_line.background": "#d9b4aa",
+        "vim.visual_block.background": "#d7c9aa",
+        "vim.command.background": "#d1b3ca",
         "drop_target.background": "#d2cec61f",
         "base.red": "#c9463d",
         "base.green": "#8f9f80",
@@ -172,6 +180,13 @@
         "tab.active.foreground": "#000000",
         "status_bar.background": "#e9e6e0",
         "status_bar.border": "#d3d0c9",
+        // Vim mode indicator at the left of the status bar (config.toml can override each one)
+        "vim.normal.background": "#9ab4d0",
+        "vim.insert.background": "#a5b898",
+        "vim.visual.background": "#c9ab91",
+        "vim.visual_line.background": "#cea79b",
+        "vim.visual_block.background": "#cbbd9a",
+        "vim.command.background": "#c5a6bf",
         "drop_target.background": "#1c1c1c1a",
         "base.red": "#b8281f",
         "base.green": "#5f7350",

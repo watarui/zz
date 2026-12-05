@@ -15,6 +15,7 @@
 
 pub mod edit;
 mod font;
+pub mod mode_colors;
 mod parser;
 mod template;
 mod types;
@@ -26,7 +27,7 @@ pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
 use crate::i18n::Language;
-use crate::vim::ModeKind;
+use mode_colors::{Badge, PerMode, TextColors};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppConfig {
@@ -295,22 +296,22 @@ pub struct VimConfig {
     pub clipboard: ClipboardSync,
     /// ステータスバーのモード表示をモードごとの色にする
     pub mode_colors: bool,
-    pub normal_color: Color,
-    pub insert_color: Color,
-    pub visual_color: Color,
-    pub command_color: Color,
+    /// モード表示の地の色（`normal_color` など。書いたモードだけ `Some`。書かなければテーマの色）
+    pub colors: PerMode<Option<Color>>,
 }
 
 impl VimConfig {
-    /// ステータスバーのモード表示の色。`mode_colors` が OFF なら `None`（色を付けない）
+    /// ステータスバーのモード表示を描く色。`mode_colors` が OFF なら `None`（色を付けない）。
+    /// 決め方は [`mode_colors`] の先頭
     #[must_use]
-    pub fn mode_color(&self, mode: ModeKind) -> Option<Color> {
-        self.mode_colors.then_some(match mode {
-            ModeKind::Normal => self.normal_color,
-            ModeKind::Insert => self.insert_color,
-            ModeKind::Visual | ModeKind::VisualLine | ModeKind::VisualBlock => self.visual_color,
-            ModeKind::Command => self.command_color,
-        })
+    pub fn mode_badges(
+        &self,
+        theme: &PerMode<Option<Color>>,
+        built_in: &PerMode<Color>,
+        text: TextColors,
+    ) -> Option<PerMode<Badge>> {
+        self.mode_colors
+            .then(|| mode_colors::badges(&self.colors, theme, built_in, text))
     }
 }
 
@@ -322,10 +323,7 @@ impl Default for VimConfig {
             escape_timeout_ms: 200,
             clipboard: ClipboardSync::Always,
             mode_colors: true,
-            normal_color: Color::rgb(0x45, 0x85, 0xF5),
-            insert_color: Color::rgb(0x33, 0xA8, 0x5C),
-            visual_color: Color::rgb(0xED, 0x85, 0x21),
-            command_color: Color::rgb(0x9E, 0x61, 0xE6),
+            colors: PerMode::default(),
         }
     }
 }
@@ -446,20 +444,35 @@ mod tests {
     }
 
     #[test]
-    fn mode_color_uses_config_and_none_when_off() {
-        let config = VimConfig::default();
-        assert_eq!(
-            config.mode_color(ModeKind::VisualLine),
-            Some(config.visual_color)
-        );
-        assert_eq!(
-            config.mode_color(ModeKind::Command),
-            Some(config.command_color)
-        );
-        let plain = VimConfig {
-            mode_colors: false,
+    fn mode_badges_use_config_colors_and_none_when_off() {
+        let text = TextColors {
+            surface: Color::rgb(0x1c, 0x1c, 0x1c),
+            foreground: Color::rgb(0xd2, 0xce, 0xc6),
+        };
+        let theme = PerMode {
+            insert: Some(Color::rgb(0x11, 0x22, 0x33)),
+            ..PerMode::default()
+        };
+        let config = VimConfig {
+            colors: PerMode {
+                visual_line: Some(Color::rgb(0xaa, 0xbb, 0xcc)),
+                ..PerMode::default()
+            },
             ..VimConfig::default()
         };
-        assert_eq!(plain.mode_color(ModeKind::Normal), None);
+        let badges = config
+            .mode_badges(&theme, &mode_colors::BUILT_IN_DARK, text)
+            .unwrap();
+        assert_eq!(badges.visual_line.background, Color::rgb(0xaa, 0xbb, 0xcc));
+        assert_eq!(badges.insert.background, Color::rgb(0x11, 0x22, 0x33));
+        assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
+        let plain = VimConfig {
+            mode_colors: false,
+            ..config
+        };
+        assert_eq!(
+            plain.mode_badges(&theme, &mode_colors::BUILT_IN_DARK, text),
+            None
+        );
     }
 }

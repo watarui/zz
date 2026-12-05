@@ -647,6 +647,28 @@ fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn reloaded_mode_colors_reach_the_mode_indicator(cx: &mut TestAppContext) {
+    use zz_core::config::Color;
+    use zz_core::vim::ModeKind;
+    let host = Arc::new(MemoryHost::default().with_config(""));
+    let (_workspace, cx) = open(cx, &host, None);
+    let background = |mode, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::theme::mode_badge(mode, cx).map(|badge| badge.background))
+    };
+    let normal = background(ModeKind::Normal, cx);
+    assert!(normal.is_some());
+    // 書いたモードだけ変わる
+    host.write_config("[vim]\ninsert_color = \"#203050\"\n");
+    reload_settings(cx);
+    assert_eq!(background(ModeKind::Insert, cx), Color::parse("#203050"));
+    assert_eq!(background(ModeKind::Normal, cx), normal);
+    // 色を付けない
+    host.write_config("[vim]\nmode_colors = false\n");
+    reload_settings(cx);
+    assert_eq!(background(ModeKind::Normal, cx), None);
+}
+
+#[gpui_kit::test]
 fn a_syntax_error_on_reload_keeps_the_current_settings(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config("[vim]\nenabled = false\n"));
     let (workspace, cx) = open_with(cx, &host, None, without_vim());

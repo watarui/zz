@@ -47,6 +47,26 @@ impl Color {
     pub const fn to_u32(self) -> u32 {
         (self.red as u32) << 16 | (self.green as u32) << 8 | self.blue as u32
     }
+
+    /// 2 色のコントラスト比（WCAG 2.x の定義。1 = 同じ明るさ、21 = 黒と白。順番は問わない）
+    #[must_use]
+    pub fn contrast_ratio(self, other: Self) -> f64 {
+        let (a, b) = (self.relative_luminance(), other.relative_luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// 相対輝度（WCAG 2.x の定義。0 = 黒、1 = 白）
+    fn relative_luminance(self) -> f64 {
+        let linear = |channel: u8| {
+            let value = f64::from(channel) / 255.0;
+            if value <= 0.040_45 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(self.red) + 0.7152 * linear(self.green) + 0.0722 * linear(self.blue)
+    }
 }
 
 /// `#rrggbb`（小文字）で書く。[`Color::parse`] で読み戻せる。
@@ -242,12 +262,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn contrast_ratio_follows_wcag() {
+        let black = Color::rgb(0, 0, 0);
+        let white = Color::rgb(0xff, 0xff, 0xff);
+        assert!((black.contrast_ratio(white) - 21.0).abs() < 1e-9);
+        assert!((white.contrast_ratio(white) - 1.0).abs() < 1e-9);
+        // WCAG の例でよく使われる組（#777777 は白に対して 4.48 で、AA の 4.5 に届かない）
+        let gray = Color::rgb(0x77, 0x77, 0x77);
+        assert!((gray.contrast_ratio(white) - 4.48).abs() < 0.01);
+    }
+
     proptest! {
         /// 書き出した色は読み戻すと同じ色になる
         #[test]
         fn color_round_trips_through_string(red: u8, green: u8, blue: u8) {
             let color = Color::rgb(red, green, blue);
             prop_assert_eq!(Color::parse(&color.to_string()), Some(color));
+        }
+
+        /// コントラスト比は順番によらず、1 から 21 の間
+        #[test]
+        fn contrast_ratio_is_symmetric_and_bounded(a: (u8, u8, u8), b: (u8, u8, u8)) {
+            let (a, b) = (Color::rgb(a.0, a.1, a.2), Color::rgb(b.0, b.1, b.2));
+            let ratio = a.contrast_ratio(b);
+            prop_assert!((ratio - b.contrast_ratio(a)).abs() < 1e-12);
+            prop_assert!((1.0..=21.0 + 1e-9).contains(&ratio));
         }
     }
 }
