@@ -54,6 +54,12 @@ pub trait TextSource {
         }
         result
     }
+
+    /// 全体の文字列。全体を 1 つの文字列で持っている実装（[`Buffer`] や、Shell の版ごとの写し）は
+    /// 写さずに貸す。持っていなければ [`Self::slice`] で写す
+    fn whole(&self) -> Cow<'_, str> {
+        Cow::Owned(self.slice(0..self.len()))
+    }
 }
 
 /// `String` と行頭の位置を持つテキスト
@@ -153,6 +159,10 @@ impl TextSource for Buffer {
         let end = floor_boundary(&self.text, range.end);
         let start = floor_boundary(&self.text, range.start.min(end));
         self.text[start..end].to_string()
+    }
+
+    fn whole(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.text)
     }
 }
 
@@ -366,6 +376,15 @@ mod tests {
         assert_eq!(Buffer::new("").line_count(), 1);
     }
 
+    /// 全体を持っている Buffer は写さずに貸し、持っていない Patched は写す
+    #[test]
+    fn whole_borrows_only_what_is_held_as_one_string() {
+        let buffer = Buffer::new("ab\ncd");
+        assert!(matches!(buffer.whole(), Cow::Borrowed("ab\ncd")));
+        let patched = Patched::new(&buffer, 1..4, "X");
+        assert!(matches!(patched.whole(), Cow::Owned(text) if text == "aXd"));
+    }
+
     #[test]
     fn patched_lines() {
         let buffer = Buffer::new("one\ntwo\nthree\nfour");
@@ -408,6 +427,7 @@ mod tests {
             let mut expected = base.clone();
             expected.replace(start..end, &replacement);
             prop_assert_eq!(whole(&patched), expected.as_str());
+            prop_assert_eq!(patched.whole(), expected.as_str());
             prop_assert_eq!(patched.len(), expected.len());
             prop_assert_eq!(patched.line_count(), expected.line_count());
             // 範囲の外の行は最後の行に丸める

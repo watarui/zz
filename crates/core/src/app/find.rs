@@ -7,6 +7,7 @@
 //!   （Make Illegal States Unrepresentable）。
 //! - 表示しているかと置換欄を出すかは `bool` 2 つでなく `Option<Panel>`。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::i18n::Message;
@@ -394,8 +395,9 @@ fn build(pattern: &str, syntax: PatternSyntax, case: CaseSensitivity) -> Query {
     }
 }
 
-fn whole<T: TextSource + ?Sized>(text: &T) -> String {
-    text.slice(0..text.len())
+/// 全体を 1 つの文字列で（全体を持っているテキストなら写さずに借りる）
+fn whole<T: TextSource + ?Sized>(text: &T) -> Cow<'_, str> {
+    text.whole()
 }
 
 /// 選択が空でなく 1 行に収まっていれば、その文字列
