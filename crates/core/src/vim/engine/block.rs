@@ -176,7 +176,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
     }
 
-    /// 矩形選択の `d` `x` `y` `c` `s`（`>` `<` は [`Self::shift_block`]）
+    /// 矩形選択の `d` `x` `y` `c` `s`（`>` `<` は [`Self::shift_block`]）。
+    /// 1 行だけの空の矩形（空の行）の `d` は、消すものがないのでレジスタを変えない（文字単位の `D` `x` と同じ。
+    /// 2 行以上の矩形と、`y` `c` `s` は空でもレジスタに入れる。Neovim と同じ）
     pub(super) fn apply_block_operator(&mut self, operator: Operator, visual: Visual) {
         let ranges = self.block_ranges(visual);
         let (left, _) = self.block_columns(visual);
@@ -187,18 +189,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(top) = ranges.first().cloned() else {
             return;
         };
-        let pieces: Vec<String> = ranges
-            .iter()
-            .map(|range| self.text.substring(range.clone()))
-            .collect();
-        self.store_register(
-            Register {
-                text: pieces.join("\n"),
-                kind: RegisterKind::Blockwise,
-            },
-            Taken::of(operator),
-            ranges.clone(),
-        );
+        let nothing_to_delete = operator == Operator::Delete && ranges.len() == 1 && top.is_empty();
+        if !nothing_to_delete {
+            let pieces: Vec<String> = ranges
+                .iter()
+                .map(|range| self.text.substring(range.clone()))
+                .collect();
+            self.store_register(
+                Register {
+                    text: pieces.join("\n"),
+                    kind: RegisterKind::Blockwise,
+                },
+                Taken::of(operator),
+                ranges.clone(),
+            );
+        }
         if operator == Operator::Yank {
             let target = self.text.clamp_normal(top.start);
             self.move_cursor(target);

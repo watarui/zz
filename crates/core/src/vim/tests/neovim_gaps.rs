@@ -1,5 +1,5 @@
 //! 前に Neovim と黙って違うことをしていた 4 つ: `:s` の置換文字列の `~`、大文字・小文字のオペレータの対応、
-//! 空の行から始まる矩形の `C`、空の行の矩形の `d`。期待値はすべて Neovim（`nvim --clean --headless`。
+//! 最後の行が空になる矩形の `C`、空の行の矩形の `d`。期待値はすべて Neovim（`nvim --clean --headless`。
 //! `ignorecase smartcase`）で確かめた。パターンは zz の書き方（`regex` crate）
 //!
 //! `marked` の `|` はカーソル。
@@ -8,12 +8,27 @@ use proptest::prelude::*;
 
 use super::Harness;
 use crate::vim::ex::expand_previous_replacement;
-use crate::vim::state::Operator;
+use crate::vim::state::{Operator, Register, RegisterKind};
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {
     for &(text, keys, expected) in cases {
         let mut vim = Harness::new(text);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
+    }
+}
+
+/// 名前のないレジスタに `R` を入れてから（Neovim の差分テストと同じ）
+fn check_with_register(cases: &[(&str, &str, &str)]) {
+    for &(text, keys, expected) in cases {
+        let mut vim = Harness::new(text);
+        let register = Register {
+            text: "R".to_string(),
+            kind: RegisterKind::Charwise,
+        };
+        vim.vim.memory.registers.unnamed = Some(register.clone());
+        vim.vim.memory.registers.yanked = Some(register);
         vim.keys(keys);
         assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
     }
@@ -221,5 +236,40 @@ fn block_change_inserts_into_a_last_line_that_became_empty() {
         ("x\n|\na", "<C-v>jCZ<Esc>", "x\n|Z\nZ"),
         // 改行で終わるテキストでは、最後の改行の後ろには入れない
         ("|\na\n", "<C-v>jCZ<Esc>", "|Z\nZ\n"),
+    ]);
+}
+
+// MARK: 空の行の矩形の `d`
+
+/// 1 行だけの空の行の矩形の `d` `D` `x` `X` は、レジスタを変えない
+#[test]
+fn deleting_an_empty_one_line_block_keeps_the_register() {
+    check(&[
+        ("|ab\n\ncd", "ylj<C-v>dp", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>Dp", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>xp", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>Xp", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "\"aylj<C-v>\"ad\"ap", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>d.p", "ab\n|a\ncd"),
+    ]);
+    check_with_register(&[
+        ("|", "<C-v>Dp", "|R"),
+        ("|", "<C-v>d2P", "R|R"),
+        ("|", "<C-v>xp", "|R"),
+        ("a\n|\nb", "<C-v>Dp", "a\n|R\nb"),
+    ]);
+}
+
+/// 消すものがないときにレジスタを変えないのは、1 行の中の `d` だけ（文字単位の `D` `x` `d0` と同じ）。
+/// 行単位の `dd` と、2 行以上の矩形は、空でもレジスタに入れる。`c` `s` は矩形なら空でも入れる（Neovim と同じ）
+#[test]
+fn other_empty_deletes_follow_neovim() {
+    check(&[
+        ("|ab\n\ncd", "yljDp", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "yljxp", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "yljd0p", "ab\n|a\ncd"),
+        ("|ab\n\ncd", "yljddP", "ab\n|\ncd"),
+        ("|ab\n\n\ncd", "ylj<C-v>jdp", "ab\n|\n\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>sZ<Esc>p", "ab\n|Z\ncd"),
     ]);
 }
