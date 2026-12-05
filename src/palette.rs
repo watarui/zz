@@ -26,8 +26,9 @@ use crate::actions::{
 use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence,
-    ShowAi, ShowFilter, ShowFind, ShowReplace, ShowSort, ToggleTable, sort_items,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ShowSort, ToggleTable,
+    UseRowAsHeader, sort_items,
 };
 
 /// パレットで選ばれたときにすること
@@ -518,6 +519,18 @@ const TABLE: &[Item] = &[
         "table: copy as markdown",
         &["csv tsv table grid clipboard md"],
         boxed::<CopyAsMarkdown>,
+    ),
+    action(
+        zz_core::text!("Table: Use This Row as Header"),
+        "table: use this row as header",
+        &["csv tsv table grid heading title freeze pin first row"],
+        boxed::<UseRowAsHeader>,
+    ),
+    action(
+        zz_core::text!("Table: No Header Row"),
+        "table: no header row",
+        &["csv tsv table grid heading title unfreeze unpin headerless"],
+        boxed::<NoHeaderRow>,
     ),
 ];
 

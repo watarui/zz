@@ -66,7 +66,8 @@ struct TabEntry<'a> {
     invisibles: Option<bool>,
     /// CSV / TSV を表で見せるか
     table: Option<bool>,
-    csv_header_line: usize,
+    /// CSV / TSV の見出しにする行（0 始まり）。見出しなしなら `None`
+    csv_header_line: Option<usize>,
     /// このタブだけのタブの幅（範囲の外なら設定に従う）
     tab_width: Option<usize>,
 }

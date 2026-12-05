@@ -45,8 +45,8 @@ impl DocumentView {
                 text: &pane.data.text,
                 shown: &pane.shown,
                 page_rows: pane.table.read(cx).visible_range().rows().len().max(1),
-                // 見出しの行（固定して描いている行）までは、並べ替えで動かさない
-                header_rows: pane.header_line + 1,
+                // 見出しの行（固定して描いている行）までは、並べ替えで動かさない。見出しなしならすべて並べ替える
+                header_rows: pane.header_line.map_or(0, |line| line + 1),
                 access: self.document.access(),
                 draft: Draft {
                     text: &draft,

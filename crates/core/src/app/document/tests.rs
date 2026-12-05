@@ -611,13 +611,13 @@ fn restore_from_saved_metadata() {
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::Off),
         &config(),
     );
-    document.handle(DocumentEvent::SetCsvHeaderLine(2), &config());
+    document.handle(DocumentEvent::SetCsvHeaderLine(Some(2)), &config());
     let restored = Document::restore(document.snapshot());
     assert_eq!(restored.snapshot(), document.snapshot());
     assert_eq!(restored.changes(), Changes::Unsaved);
     assert_eq!(restored.access(), Access::ReadOnly);
     assert!(!restored.wraps(&config()));
-    assert_eq!(restored.csv_header_line(), 2);
+    assert_eq!(restored.csv_header_line(), Some(2));
     assert_eq!(restored.language(), &language("CSV"));
     // 読み込んだときの文字コード・改行コードと、タブごとの表示の切り替えも残る
     assert_eq!(restored.encoding(), TextEncoding::ShiftJis);
@@ -729,4 +729,26 @@ fn a_restored_document_takes_the_mixed_record_made_from_the_file() {
         restored.line_ending_status(),
         LineEndingStatus::Mixed(LineEnding::Crlf)
     );
+}
+
+/// 見出しの行はふつう 1 行目。変えたときだけ残してもらう（同じ値なら何も頼まない）。見出しなしにもできる
+#[test]
+fn csv_header_line_starts_at_the_first_row_and_persists_only_when_changed() {
+    let mut document = from_file(
+        "/tmp/a.csv",
+        &loaded("a", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    assert_eq!(document.csv_header_line(), Some(0));
+    let same = document.handle(DocumentEvent::SetCsvHeaderLine(Some(0)), &config());
+    assert_eq!(same, []);
+    let none = document.handle(DocumentEvent::SetCsvHeaderLine(None), &config());
+    assert_eq!(none, [DocumentCommand::Persist]);
+    assert_eq!(document.csv_header_line(), None);
+    assert_eq!(
+        Document::restore(document.snapshot()).csv_header_line(),
+        None
+    );
+    let third = document.handle(DocumentEvent::SetCsvHeaderLine(Some(2)), &config());
+    assert_eq!(third, [DocumentCommand::Persist]);
+    assert_eq!(document.csv_header_line(), Some(2));
 }

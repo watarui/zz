@@ -330,6 +330,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Next Tab", "次のタブ"),
     ("Next change", "次の変更へ"),
     ("Next tab", "次のタブ"),
+    ("No Header Row", "見出しの行なし"),
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
     ("No newline at the end", "最後に改行がありません"),
@@ -553,11 +554,13 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table: Insert Column Right", "表: 右に列を挿入"),
     ("Table: Insert Row Above", "表: 上に行を挿入"),
     ("Table: Insert Row Below", "表: 下に行を挿入"),
+    ("Table: No Header Row", "表: 見出しの行なし"),
     (
         "Table: Sort by This Column ({})",
         "表: この列で並べ替え（{}）",
     ),
     ("Table: Sort…", "表: 並べ替え…"),
+    ("Table: Use This Row as Header", "表: この行を見出しにする"),
     ("Tag", "タグ"),
     (
         "The contents of this scratchpad will be lost.",
@@ -631,6 +634,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Untitled", "無題"),
     ("Untracked", "追加前"),
     ("Up one display row", "表示の 1 段上へ"),
+    ("Use This Row as Header", "この行を見出しにする"),
     ("View", "表示"),
     (
         "Vim command (w  %s/old/new/g  ls)",
