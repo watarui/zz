@@ -119,7 +119,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("  -|7", "o<Esc>dd", "  |-7"),
     ("  -|7", "o<Esc>J", "  -7\n|"),
     ("  -|7", "o<Esc>w", "  -7\n|"),
-    ("'|s'", ":-<CR>", "|'s'"),
+    ("'|s'", ":-<CR>", "'|s'"),
     ("{d}\n|\nfoo", ":m-2<CR>", "|\n{d}\nfoo"),
     ("{d}\n|\nfoo", ":m0<CR>", "|\n{d}\nfoo"),
     ("{d}\n|\nfoo", ":t-2<CR>", "|\n{d}\n\nfoo"),
@@ -139,13 +139,13 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ba|r {d}", "di{", "bar {|}"),
     ("f|oo(a, (b)) x", "ca(Z<Esc>", "foo|Z x"),
     ("|x (a) (b)", "di(.", "x (|) (b)"),
-    ("    bar| foo , (b c)", "<i(", "|bar foo , (b c)"),
+    ("    bar| foo , (b c)", "<i(", "bar foo| , (b c)"),
     ("a|b [", "di[", "a|b ["),
     ("|abcd\nx", "$jlk", "abc|d\nx"),
     ("ab|cd\nx", "jhk", "ab|cd\nx"),
     ("|abcd\nxy", "lljlk", "ab|cd\nxy"),
     ("a|b", "qalxq@a", "|a"),
-    ("|foo", "3>h", "    |foo"),
+    ("|foo", "3>h", "|    foo"),
     (" | ", "2dge", "|"),
     ("ab c|d", "d3ge", "|"),
     ("|Foo x foo", "*", "Foo x |foo"),
@@ -167,7 +167,7 @@ const CASES: &[(&str, &str, &str)] = &[
     (
         "|a\nb\nc\nd\ne\nf\ng",
         "jjVj>jj.",
-        "a\nb\n    c\n    d\n    |e\n    f\ng",
+        "a\nb\n    c\n    d\n|    e\n    f\ng",
     ),
     ("ab|cdefgh", "vld.", "ab|gh"),
     (
@@ -236,7 +236,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("a|bc", "Vy", "|abc"),
     ("ab\nc|de", "Vky", "a|b\ncde"),
     // 行単位のヤンクも、元の位置とモーションの先の前の方
-    ("ab\ncd\ne|f", "ygg", "|ab\ncd\nef"),
+    ("ab\ncd\ne|f", "ygg", "a|b\ncd\nef"),
     ("a\nb|cd", "yk", "|a\nbcd"),
     ("a|b\ncd", "yj", "a|b\ncd"),
     // 文字単位の Visual で短い行へ上下に動くと、改行の上に止まる（その行の最後の文字は選ばない）
@@ -251,16 +251,16 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|ab", ">b", "|ab"),
     ("| ", ">B", "| "),
     ("|ab", ">ge", "|ab"),
-    ("a\n|b", ">b", "    |a\nb"),
-    ("x a\n|b", ">2b", "    |x a\nb"),
+    ("a\n|b", ">b", "|    a\nb"),
+    ("x a\n|b", ">2b", "|    x a\nb"),
     // Visual の選択に当てた変更の `.` は、カーソルから同じ大きさを選び直して当てる
     ("a|bc def ghi", "vd.", "a| def ghi"),
-    ("a|bc\ndef\nghi", "Vd.", "|ghi"),
-    ("a|bc\ndef\nghi", "Vj>.", "        |abc\n        def\nghi"),
+    ("a|bc\ndef\nghi", "Vd.", "g|hi"),
+    ("a|bc\ndef\nghi", "Vj>.", " |       abc\n        def\nghi"),
     (
         "a|bc\ndef\nghi",
         "V3>j.",
-        "            abc\n            |def\nghi",
+        "            abc\n |           def\nghi",
     ),
     ("a|bc\ndef\nghi\njkl", "Vjc1<Esc>j.", "1\n|1"),
     ("a|bc\ndef\nghi\njkl", "vjlc1<Esc>j.", "a1\ng|1"),
@@ -341,7 +341,7 @@ const CASES: &[(&str, &str, &str)] = &[
     // `_` にオペレータを当てると、同じオペレータを重ねたのと同じ（`y_` はカーソルを動かさない）
     ("bar {d} b|ar", "y_", "bar {d} b|ar"),
     ("bar {d} b|ar\nx\ny", "d2_", "|y"),
-    ("  a|b\n  x", ">2_", "      |ab\n      x"),
+    ("  a|b\n  x", ">2_", "   |   ab\n      x"),
     ("ab|c\nx", "2y_P", "|abc\nx\nabc\nx"),
     // 空の行の `iw` は空の範囲
     ("a\n|\nb", "ciwX<Esc>", "a\n|X\nb"),
@@ -356,11 +356,11 @@ const CASES: &[(&str, &str, &str)] = &[
     ("a |!? b\n!? c", "*", "a !? |b\n!? c"),
     (" |   !?", "*", "    |!?"),
     // 1 行の文字列を矩形に貼るとき、矩形の左端に届かない短い行には貼らない（矩形のレジスタなら空白で埋める）
-    ("|R\n  ab\n\n  cd", "ylG<C-v>kkp", "R\n  |Rb\n\n  Rd"),
+    ("|R\n  ab\n\n  cd", "ylG^<C-v>kkp", "R\n  |Rb\n\n  Rd"),
     ("|R\nab\nx\ncd", "ylGl<C-v>kk$p", "R\na|R\nxR\ncR"),
     (
         "PQ\nRS\nTU\n  abc\nx\n  c|de",
-        "gg<C-v>jly4G<C-v>jjp",
+        "gg0<C-v>jly4G^<C-v>jjp",
         "PQ\nRS\nTU\n  |PQbc\nx RS\n  de",
     ),
     // 回数付きの矩形の `p` は、矩形を横に並べる（短い行は矩形の幅まで空白で埋める）
@@ -454,17 +454,17 @@ const CASES: &[(&str, &str, &str)] = &[
     (
         "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
         ":m+1<CR>",
-        "fn main() {\n    let y = 2;\n    |let x = 1;\n    let z = 3;\n}",
+        "fn main() {\n    let y = 2;\n    let |x = 1;\n    let z = 3;\n}",
     ),
     (
         "fn main() {\n    let x = 1;\n    let y = 2;\n    let |z = 3;\n}",
         ":m-2<CR>",
-        "fn main() {\n    let x = 1;\n    |let z = 3;\n    let y = 2;\n}",
+        "fn main() {\n    let x = 1;\n    let |z = 3;\n    let y = 2;\n}",
     ),
     (
         "fn main() {\n    let x = 1;\n    let y = 2;\n    let |z = 3;\n}",
         ":-<CR>",
-        "fn main() {\n    let x = 1;\n    |let y = 2;\n    let z = 3;\n}",
+        "fn main() {\n    let x = 1;\n    let |y = 2;\n    let z = 3;\n}",
     ),
     (
         "fn main() {\n    let |x = 1;\n    let y = 2;\n    let z = 3;\n}",
@@ -491,7 +491,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("a\n|b\nc", ":1,2><CR>", "    a\n    |b\nc"),
     ("a\n|b\nc", ":2,3<<CR>", "a\nb\n|c"),
     // 何も変えなかったオペレータも `.` で繰り返す
-    ("!? \"|q", "AZ Z<Esc><<.", "|!? \"qZ Z"),
+    ("!? \"|q", "AZ Z<Esc><<.", "!? \"qZ |Z"),
     ("|a", "guu.", "|a"),
     ("|ab", "d0ix<Esc>.", "|xxab"),
     // 後ろに空白のない `aw` は前の空白を含めるが、字下げは含めない
@@ -574,6 +574,67 @@ const CASES: &[(&str, &str, &str)] = &[
     ("  |a\nb", "3ox<Esc>", "  a\n  x\n  x\n  |x\nb"),
     ("  |a\nb", "3Ox<Esc>", "  x\n  x\n  |x\n  a\nb"),
     ("  |a\nb", "3o<Esc>", "  a\n\n\n|\nb"),
+    // 行を移る `G` `gg` `{N}%` `:{N}` は列を保ち、短い行で丸めても次の移動で元の列へ戻る（Neovim の既定
+    // `nostartofline`。`$` のあとは行末）
+    ("abcdefgh\nab\nabcd", "llllGkk", "abcd|efgh\nab\nabcd"),
+    ("abcdefgh\nab\nabcd", "$Gkk", "abcdefg|h\nab\nabcd"),
+    ("abcdefgh\nab\nabcd", "llll:3<CR>kk", "abcd|efgh\nab\nabcd"),
+    ("abcdefgh\nab\nabcd", "llll50%kk", "abcd|efgh\nab\nabcd"),
+    // 行単位の `d` `>` `<`（Visual も）のあとは元の列。そのあとの移動は着いた列から
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        "dd",
+        "    abc def\n    |    mnop",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        "$dd",
+        "    abc def\n        mno|p",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        "kJdd",
+        "        mno|p",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        "Vjd",
+        "    |abc def",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        "V<",
+        "    abc def\nghij| kl\n        mnop",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        "$>>",
+        "    abc def\n      ghij k|l\n        mnop",
+    ),
+    ("abcdef\nabc|def\nab", "ddk", "a|bcdef\nab"),
+    ("ab\nabcdefghij", "$>>j", "    ab\nabcde|fghij"),
+    // Ex の `:d` `:>` は最初の空白でない文字へ
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        ":d<CR>",
+        "    abc def\n        |mnop",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        ":><CR>",
+        "    abc def\n      |ghij kl\n        mnop",
+    ),
+    // `:t` `:m` は列を保つ
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        ":t.<CR>",
+        "    abc def\n  ghij kl\n  gh|ij kl\n        mnop",
+    ),
+    (
+        "    abc def\n  gh|ij kl\n        mnop",
+        ":m0<CR>",
+        "  gh|ij kl\n    abc def\n        mnop",
+    ),
     // `.` の回数は元の回数の代わり
     ("|abcdef", "cwX<Esc>w2.", "|X"),
     ("|abc def", "s<Esc>2.", "| def"),

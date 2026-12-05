@@ -20,7 +20,6 @@
 //!
 //! | Neovim の既定 | zz の今の仕様 | 差分テストでの扱い |
 //! | --- | --- | --- |
-//! | `nostartofline`（`dd` `>>` `G` `gg` などで列を保つ） | 行の最初の空白でない文字へ動く | `set startofline` |
 //! | `formatoptions` に `j`（`J` でコメントの記号を消す） | 消さない | `set formatoptions-=j` |
 //! | `smarttab` | エディタコンポーネントの Tab | `set nosmarttab` |
 //!
@@ -379,7 +378,7 @@ const ZZ_DEFAULTS: &str =
     "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
 
 /// Neovim の既定のうち、zz の今の仕様と違うもの（モジュールの説明の表）を zz に合わせる
-const ZZ_SPEC: &str = "set startofline formatoptions-=j nosmarttab";
+const ZZ_SPEC: &str = "set formatoptions-=j nosmarttab";
 
 /// Neovim で動かす。止まった（入力を待った）・読めなかったら `None`
 fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {

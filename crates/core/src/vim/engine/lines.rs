@@ -15,6 +15,7 @@ use crate::vim::ex::{Matching, SortOptions};
 use crate::vim::state::Mode;
 
 use super::Step;
+use super::operator::Landing;
 use super::register::Taken;
 use super::search::vim_query;
 
@@ -86,8 +87,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         lines.map(|line| self.text.line_text(line)).collect()
     }
 
-    /// 行をまとめて置き換え、指定した行の先頭（空白以外）にカーソルを置く
-    fn replace_lines(&mut self, lines: Range<usize>, new_lines: &[String], cursor_line: usize) {
+    /// 行をまとめて置き換え、`cursor_line` 行の `landing` にカーソルを置く
+    fn replace_lines(
+        &mut self,
+        lines: Range<usize>,
+        new_lines: &[String],
+        cursor_line: usize,
+        landing: Landing,
+    ) {
         self.vim.mode = Mode::Normal;
         let last = lines.end - 1;
         let start = self.text.line_range_with_newline(lines.start).start;
@@ -107,37 +114,42 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.remove_cursor_moves();
         let ended_with_newline = self.text.ends_with_newline();
         self.replace_changed_and_move(range, replacement, |after| {
-            after.first_non_blank(cursor_line.min(after.last_line_for_cursor(ended_with_newline)))
+            landing.on(
+                after,
+                cursor_line.min(after.last_line_for_cursor(ended_with_newline)),
+            )
         });
     }
 
-    /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行へ
+    /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）
     pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
+        let landing = Landing::Kept(self.kept_column(self.cursor()));
         let moved = self.line_contents(lines.clone());
         if to <= lines.start {
             let mut new_lines = moved;
             let count = new_lines.len();
             new_lines.extend(self.line_contents(to..lines.start));
-            self.replace_lines(to..lines.end, &new_lines, to + count - 1);
+            self.replace_lines(to..lines.end, &new_lines, to + count - 1, landing);
         } else {
             let mut new_lines = self.line_contents(lines.end..to);
             new_lines.extend(moved);
-            self.replace_lines(lines.start..to, &new_lines, to - 1);
+            self.replace_lines(lines.start..to, &new_lines, to - 1, landing);
         }
     }
 
-    /// `:t` `:co`。カーソルは写した最後の行へ
+    /// `:t` `:co`。カーソルは写した最後の行の、保っていた列へ（Neovim と同じ）
     pub(super) fn copy_lines(&mut self, lines: Range<usize>, to: usize) {
+        let landing = Landing::Kept(self.kept_column(self.cursor()));
         let copied = self.line_contents(lines);
         let count = copied.len();
         if to == 0 {
             let mut new_lines = copied;
             new_lines.extend(self.line_contents(0..1));
-            self.replace_lines(0..1, &new_lines, count - 1);
+            self.replace_lines(0..1, &new_lines, count - 1, landing);
         } else {
             let mut new_lines = self.line_contents(to - 1..to);
             new_lines.extend(copied);
-            self.replace_lines(to - 1..to, &new_lines, to - 1 + count);
+            self.replace_lines(to - 1..to, &new_lines, to - 1 + count, landing);
         }
     }
 
@@ -157,14 +169,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .text
                 .line(self.cursor())
                 .clamp(lines.start, lines.end - 1);
-            self.replace_lines(lines, &expanded, cursor);
+            self.replace_lines(lines, &expanded, cursor, Landing::FirstNonBlank);
         }
     }
 
     /// `:sort`
     pub(super) fn sort_lines(&mut self, lines: Range<usize>, options: SortOptions) {
         let sorted = sorted(self.line_contents(lines.clone()), options);
-        self.replace_lines(lines.clone(), &sorted, lines.start);
+        self.replace_lines(lines.clone(), &sorted, lines.start, Landing::FirstNonBlank);
     }
 
     /// `:g/pattern/d` `:v/pattern/d`（空のパターンは直前の検索のパターン）
@@ -204,7 +216,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let register = self.linewise_register(last_deleted, last_deleted);
         self.store_register(register, Taken::Delete);
-        self.replace_lines(lines, &kept, cursor_line);
+        self.replace_lines(lines, &kept, cursor_line, Landing::FirstNonBlank);
         self.notify(Notice::FewerLines(total - kept.len()));
     }
 }

@@ -82,10 +82,11 @@ mod motion {
         assert_eq!(vim.marked(), "|a\n  b\ncc\nd");
         vim.keys("G");
         assert_eq!(vim.marked(), "a\n  b\ncc\n|d");
+        // 列を保つ（Neovim の既定 `nostartofline`）。短い行で丸めても、保ちたい列は覚えている
         vim.keys("2G");
-        assert_eq!(vim.marked(), "a\n  |b\ncc\nd");
+        assert_eq!(vim.marked(), "a\n | b\ncc\nd");
         vim.keys("3gg");
-        assert_eq!(vim.marked(), "a\n  b\n|cc\nd");
+        assert_eq!(vim.marked(), "a\n  b\nc|c\nd");
     }
 
     #[test]
@@ -270,7 +271,8 @@ mod edit {
     fn dd_and_p() {
         let mut vim = Harness::new("one\nt|wo\nthree");
         vim.keys("dd");
-        assert_eq!(vim.marked(), "one\n|three");
+        // 列を保つ（Neovim の既定 `nostartofline`）
+        assert_eq!(vim.marked(), "one\nt|hree");
         assert_eq!(vim.vim.memory.register, Some(linewise("two\n")));
         vim.keys("p");
         assert_eq!(vim.marked(), "one\nthree\n|two");
@@ -850,7 +852,8 @@ mod ex_command {
         let mut vim = Harness::new("|a\n  b\nc");
         vim.keys(":");
         vim.command_line("2");
-        assert_eq!(vim.marked(), "a\n  |b\nc");
+        // 列を保つ（Neovim の既定 `nostartofline`）
+        assert_eq!(vim.marked(), "a\n|  b\nc");
     }
 
     #[test]

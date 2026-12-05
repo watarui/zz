@@ -8,11 +8,29 @@ use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, OnLeave, Operator, Register, RegisterKind};
-use crate::vim::text::Column;
+use crate::vim::text::{Column, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
 use super::register::Taken;
+
+/// 行単位の `d` `>` `<` のあとにカーソルを置く列
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Landing {
+    /// 最初の空白でない文字（Ex の `:d` `:>`。Neovim と同じ）
+    FirstNonBlank,
+    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）
+    Kept(Column),
+}
+
+impl Landing {
+    pub(super) fn on<T: TextSource + ?Sized>(self, text: &VimText<'_, T>, line: usize) -> usize {
+        match self {
+            Self::FirstNonBlank => text.first_non_blank(line),
+            Self::Kept(column) => text.clamp_normal(text.offset(line, column)),
+        }
+    }
+}
 
 /// `>` `<` なら字下げの向き
 pub(super) fn shift_direction(operator: Operator) -> Option<ShiftDirection> {
@@ -94,6 +112,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         visual: bool,
     ) {
         self.clear_pending();
+        let landing = Landing::Kept(self.kept_column(self.cursor()));
         self.vim.memory.desired_column = None;
         if operator != Operator::Yank
             && let Some(recording) = &mut self.vim.memory.recording
@@ -136,7 +155,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         if let Some(direction) = shift_direction(operator) {
-            self.shift_lines(first_line, last_line, direction, 1, first_line);
+            self.shift_lines(first_line, last_line, direction, 1, first_line, landing);
             return;
         }
         let is_case = operator.case_key().is_some();
@@ -147,7 +166,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 // カーソルは範囲の先頭の行ではなく、元の位置と行き先の前の方（`gUk` は上の行の同じ列。Vim と同じ）
                 self.convert_case(operator, start..end, lower);
             } else {
-                self.apply_linewise(operator, first_line, last_line, lower);
+                self.apply_linewise(operator, first_line, last_line, lower, landing);
             }
             return;
         }
@@ -202,19 +221,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 行単位で当てる（`dd` `yy` `cc` `:d`）
+    /// 行単位で当てる（`dd` `yy` `cc` `:d`）。行単位の `d` のあとのカーソルは `landing`
     pub(super) fn apply_linewise(
         &mut self,
         operator: Operator,
         first: usize,
         last: usize,
         cursor: usize,
+        landing: Landing,
     ) {
         let register = self.linewise_register(first, last);
         self.store_register(register, Taken::of(operator));
         match operator {
-            // ヤンクのあとは `cursor`（元の位置とモーションの先の前の方。`ygg` は 1 行目の先頭の非空白、
-            // `yk` は上の行の同じ列。Vim と同じ）
+            // ヤンクのあとは `cursor`（元の位置とモーションの先の前の方。`ygg` は 1 行目の保ちたい列、
+            // `yk` は上の行の同じ列。Neovim と同じ）
             Operator::Yank => {
                 self.vim.mode = Mode::Normal;
                 let target = self.text.clamp_normal(cursor);
@@ -233,7 +253,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 };
                 let ended_with_newline = self.text.ends_with_newline();
                 self.replace_and_move(delete_start..end, String::new(), |after| {
-                    after.first_non_blank(first.min(after.last_line_for_cursor(ended_with_newline)))
+                    landing.on(
+                        after,
+                        first.min(after.last_line_for_cursor(ended_with_newline)),
+                    )
                 });
             }
             Operator::Change => {
@@ -246,7 +269,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             Operator::Indent | Operator::Outdent => {
                 if let Some(direction) = shift_direction(operator) {
-                    self.shift_lines(first, last, direction, 1, first);
+                    self.shift_lines(first, last, direction, 1, first, landing);
                 }
             }
             // apply_operator で処理している
@@ -261,7 +284,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_changed_and_move(range, converted, |after| after.clamp_normal(cursor));
     }
 
-    /// `>` `<`: `first` 行から `last` 行までを `times` 段字下げする / 戻す（[`shift_line`]）
+    /// `>` `<`: `first` 行から `last` 行までを `times` 段字下げする / 戻す（[`shift_line`]）。カーソルは `cursor_line` 行の `landing`
     pub(super) fn shift_lines(
         &mut self,
         first: usize,
@@ -269,6 +292,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         direction: ShiftDirection,
         times: usize,
         cursor_line: usize,
+        landing: Landing,
     ) {
         self.vim.mode = Mode::Normal;
         let width = self.vim.settings.shift_width;
@@ -282,9 +306,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .join("\n");
         let start = self.text.line_range(first).start;
         let range = start..self.text.line_range(last).end;
-        self.replace_changed_and_move(range, replacement, |after| {
-            after.first_non_blank(cursor_line)
-        });
+        self.replace_changed_and_move(range, replacement, |after| landing.on(after, cursor_line));
     }
 }
 

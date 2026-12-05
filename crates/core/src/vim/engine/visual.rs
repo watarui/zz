@@ -16,7 +16,7 @@ use crate::vim::text::{Column, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
-use super::operator::shift_direction;
+use super::operator::{Landing, shift_direction};
 use super::register::PutOver;
 
 /// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
@@ -178,10 +178,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if visual.kind == VisualKind::Block {
                 self.shift_block(visual, direction, times);
             } else {
+                let landing = Landing::Kept(self.kept_column(visual.head));
                 self.vim.memory.desired_column = None;
                 let first = self.text.line(visual.lower());
                 let last = self.text.line(visual.upper());
-                self.shift_lines(first, last, direction, times, first);
+                self.shift_lines(first, last, direction, times, first, landing);
             }
             return;
         }
@@ -194,6 +195,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             MotionKind::Inclusive
         };
+        // 行単位の `d` のあとは、動く側の端で保っていた列へ（Normal に戻すと、カーソルが選択の端でなくなる）
+        self.vim.memory.desired_column = Some(self.kept_column(visual.head));
         self.vim.mode = Mode::Normal;
         let start = self.visual_start(visual);
         self.apply_operator(operator, start, visual.upper(), kind, true);

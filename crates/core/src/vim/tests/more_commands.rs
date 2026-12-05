@@ -263,7 +263,11 @@ fn indent_lines() {
     let mut vim = Harness::new("|a\n  b\n\nc");
     vim.keys(">>");
     assert_eq!(vim.text.as_str(), "    a\n  b\n\nc");
-    assert_eq!(vim.marked(), "    |a\n  b\n\nc");
+    assert_eq!(
+        vim.marked(),
+        "|    a\n  b\n\nc",
+        "列を保つ（Neovim の既定 `nostartofline`）"
+    );
     vim.keys("3>>");
     assert_eq!(
         vim.text.as_str(),

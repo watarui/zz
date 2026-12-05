@@ -58,7 +58,7 @@ use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, Key, KeyInput, Modifier, View};
 use super::state::{MacroStep, Mode, Pending, Visual};
-use super::text::VimText;
+use super::text::{Column, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
     vim: &mut Vim,
@@ -189,6 +189,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .mode
             .visual()
             .map_or(self.view.selection.start, |visual| visual.head)
+    }
+
+    /// 行を移るときに保つ列（Neovim の `curswant`）。`j` `k` `$` のあとはその列、ほかは `from` の列
+    fn kept_column(&self, from: usize) -> Column {
+        self.vim
+            .memory
+            .desired_column
+            .unwrap_or_else(|| Column::At(self.text.column(from)))
     }
 
     fn clear_pending(&mut self) {

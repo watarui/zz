@@ -86,6 +86,20 @@ impl Motion {
                 | Self::Mark { .. }
         )
     }
+
+    /// 行を移っても列を保つ移動（Neovim の `curswant`）。`G` `gg` `H` `M` `L` `{N}%` は既定の `nostartofline` で
+    /// 列を保つ。保ちたい列は次の移動まで覚えておく
+    const fn keeps_column(self) -> bool {
+        matches!(
+            self,
+            Self::Up
+                | Self::Down
+                | Self::FirstLine(_)
+                | Self::LastLine(_)
+                | Self::Screen(_)
+                | Self::Percent(_)
+        )
+    }
 }
 
 /// モーションの範囲の扱い
@@ -191,6 +205,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let operator = explicit.or(self.vim.pending.operator.map(|(operator, _)| operator));
         let count = self.take_count();
         let from = self.cursor();
+        // 列を保つ移動は、保ちたい列を覚える（`j` で短い行を通っても、`G` で丸めても、次の移動で元の列へ戻る）
+        if motion.keeps_column() {
+            self.vim.memory.desired_column = Some(self.kept_column(from));
+        }
         let Some((mut target, mut kind)) = self.target(motion, from, count, operator) else {
             // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない（マクロの再生は止める）
             self.vim.failed = true;
@@ -213,7 +231,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if operator.is_none() && ran_out {
             self.vim.failed = true;
         }
-        if !matches!(motion, Motion::Up | Motion::Down) {
+        // オペレータがあれば、保ちたい列は `apply_operator` が行単位の `d` `>` `<` のあとの列に使ってから忘れる
+        if operator.is_none() && !motion.keeps_column() {
             self.vim.memory.desired_column = (motion == Motion::LineEnd).then_some(Column::End);
         }
         if operator.is_none() && motion.is_jump() {
@@ -246,7 +265,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(visual)
                 if visual.kind != VisualKind::Line
                     && (target == from
-                        || matches!(motion, Motion::Up | Motion::Down)
+                        || motion.keeps_column()
                             && matches!(self.vim.memory.desired_column, Some(Column::At(_)))) =>
             {
                 self.set_visual(Visual {
@@ -313,12 +332,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if line == edge || beyond {
                     return None;
                 }
-                let column = self
-                    .vim
-                    .memory
-                    .desired_column
-                    .unwrap_or_else(|| Column::At(text.column(from)));
-                self.vim.memory.desired_column = Some(column);
+                let column = self.kept_column(from);
                 let target_line = if motion == Motion::Up {
                     line.saturating_sub(count)
                 } else {
@@ -420,6 +434,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let target_line = (line + count - 1).min(text.last_line());
                 (text.last_char_start(target_line), MotionKind::Inclusive)
             }
+            // `G` `gg` `H` `M` `L` `{N}%` は列を保つ（Neovim の既定 `nostartofline`）
             Motion::FirstLine(number) | Motion::LastLine(number) => {
                 let default = if matches!(motion, Motion::FirstLine(_)) {
                     0
@@ -429,7 +444,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let target_line = number.map_or(default, |number| {
                     number.saturating_sub(1).min(text.last_line())
                 });
-                (text.first_non_blank(target_line), MotionKind::Linewise)
+                (
+                    text.offset(target_line, self.kept_column(from)),
+                    MotionKind::Linewise,
+                )
             }
             Motion::FindChar {
                 find,
@@ -462,7 +480,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Motion::Screen(screen) => {
                 let visible = self.view.viewport.visible_lines.as_ref()?;
                 let target_line = screen.line(visible, text.last_line());
-                (text.first_non_blank(target_line), MotionKind::Linewise)
+                (
+                    text.offset(target_line, self.kept_column(from)),
+                    MotionKind::Linewise,
+                )
             }
             Motion::MatchingBracket => (text.matching_bracket(from)?, MotionKind::Inclusive),
             Motion::Percent(percent) => {
@@ -472,7 +493,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 let lines = text.last_line() + 1;
                 let target_line = (lines * percent).div_ceil(100).clamp(1, lines) - 1;
-                (text.first_non_blank(target_line), MotionKind::Linewise)
+                (
+                    text.offset(target_line, self.kept_column(from)),
+                    MotionKind::Linewise,
+                )
             }
             Motion::Paragraph(direction) => {
                 let forward = direction == Direction::Forward;
@@ -519,12 +543,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if target_line == line {
             return;
         }
-        let column = self
-            .vim
-            .memory
-            .desired_column
-            .unwrap_or_else(|| Column::At(self.text.column(cursor)));
-        let target = self.text.offset(target_line, column);
+        let target = self.text.offset(target_line, self.kept_column(cursor));
         let signed = isize::try_from(lines).unwrap_or(isize::MAX);
         self.out
             .push(Command::ScrollLines(if down { signed } else { -signed }));

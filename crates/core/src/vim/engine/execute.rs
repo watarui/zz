@@ -10,11 +10,12 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
 use crate::vim::ex::Joining;
-use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, Substitute};
+use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
 use crate::vim::state::{LastSearch, Mode, Operator, SmartCase};
 use crate::vim::text::Column;
 
 use super::Step;
+use super::operator::Landing;
 use super::register::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -51,11 +52,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::Undo => self.out.push(Command::Undo),
             ExCommand::Redo => self.out.push(Command::Redo),
             ExCommand::Goto(line) => self.goto_line(line),
-            ExCommand::Delete(lines) => {
-                self.vim.mode = Mode::Normal;
-                let cursor = self.text.line_range(lines.start).start;
-                self.apply_linewise(Operator::Delete, lines.start, lines.end - 1, cursor);
-            }
+            ExCommand::Delete(lines) => self.delete_lines(lines),
             ExCommand::Yank(lines) => self.yank_lines(lines),
             ExCommand::Sort(lines, options) => self.sort_lines(lines, options),
             ExCommand::DeleteMatching {
@@ -73,12 +70,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 lines,
                 direction,
                 times,
-            } => {
-                // カーソルは範囲の最後の行（`>>` と違う。Vim と同じ）
-                self.remove_cursor_moves();
-                let last = lines.end - 1;
-                self.shift_lines(lines.start, last, direction, times, last);
-            }
+            } => self.shift_ex(lines, direction, times),
             ExCommand::Join { lines, joining } => self.join_ex(lines, joining),
             ExCommand::Move { lines, to } => self.move_lines(lines, to),
             ExCommand::Copy { lines, to } => self.copy_lines(lines, to),
@@ -185,13 +177,45 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// `:{行番号}`
+    /// `:d`。カーソルは最初の空白でない文字へ（Normal の `dd` と違い、列を保たない。Neovim と同じ）
+    fn delete_lines(&mut self, lines: Range<usize>) {
+        self.vim.mode = Mode::Normal;
+        let cursor = self.text.line_range(lines.start).start;
+        let last = lines.end - 1;
+        self.apply_linewise(
+            Operator::Delete,
+            lines.start,
+            last,
+            cursor,
+            Landing::FirstNonBlank,
+        );
+    }
+
+    /// `:>` `:<`。カーソルは範囲の最後の行の最初の空白でない文字（`>>` と違う。Neovim と同じ）
+    fn shift_ex(&mut self, lines: Range<usize>, direction: ShiftDirection, times: usize) {
+        self.remove_cursor_moves();
+        let last = lines.end - 1;
+        self.shift_lines(
+            lines.start,
+            last,
+            direction,
+            times,
+            last,
+            Landing::FirstNonBlank,
+        );
+    }
+
+    /// `:{行番号}`。列を保つ（Neovim の既定 `nostartofline`）
     fn goto_line(&mut self, line: usize) {
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
         let cursor = self.cursor();
         self.remember_jump(cursor);
-        let target = self.text.first_non_blank(line.min(self.text.last_line()));
+        let column = self.kept_column(cursor);
+        self.vim.memory.desired_column = Some(column);
+        let target = self
+            .text
+            .clamp_normal(self.text.offset(line.min(self.text.last_line()), column));
         self.move_cursor(target);
     }
 

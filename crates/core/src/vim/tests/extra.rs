@@ -111,7 +111,11 @@ mod motion {
         let mut vim = Harness::new(&format!("|{text}"));
         vim.viewport.visible_lines = Some(10..=29);
         vim.keys("L");
-        assert_eq!(position(&vim), (30, 3));
+        assert_eq!(
+            position(&vim),
+            (30, 1),
+            "列を保つ（Neovim の既定 `nostartofline`）"
+        );
         vim.keys("H");
         assert_eq!(line(&vim), 11);
         vim.keys("M");
@@ -259,7 +263,8 @@ mod ex_command {
 
     #[test]
     fn goto_line() {
-        assert_eq!(run("|a\nb\n  c", "$").marked(), "a\nb\n  |c");
+        // 列を保つ（Neovim の既定 `nostartofline`）
+        assert_eq!(run("|a\nb\n  c", "$").marked(), "a\nb\n|  c");
         assert_eq!(run("|a\nb\nc", "2").marked(), "a\n|b\nc");
         assert_eq!(run("a\n|b\nc", ".").marked(), "a\n|b\nc");
     }
