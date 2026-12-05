@@ -8,8 +8,9 @@ use std::ops::RangeInclusive;
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
+use crate::vim::input::Wrap;
 use crate::vim::state::{Find, FindStop, MarkJump, Operator, Visual, VisualKind};
-use crate::vim::text::{CharClass, Column, DisplayColumn};
+use crate::vim::text::{CharClass, Column, DisplayColumn, ScreenMove};
 
 use super::Step;
 
@@ -20,6 +21,9 @@ pub(super) enum Motion {
     Right,
     Up,
     Down,
+    /// `gj` `gk`: 折り返した段（画面の見た目の行）で上下に動く。折り返さないなら `g_key` が [`Self::Up`]
+    /// [`Self::Down`] にする（Neovim の `nowrap` と同じ）
+    ScreenRow(Direction),
     /// `w` `W`
     WordForward {
         big: bool,
@@ -100,6 +104,7 @@ impl Motion {
             self,
             Self::Up
                 | Self::Down
+                | Self::ScreenRow(_)
                 | Self::FirstLine(_)
                 | Self::LastLine(_)
                 | Self::Screen(_)
@@ -237,6 +242,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some((mut target, mut kind)) = self.target(motion, from, count, operator) else {
             // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない（マクロの再生は止める）
             self.vim.failed = true;
+            // ただし段の `gj` `gk` は、回数分を動き切れなくても動けるだけ動く（オペレータは当てない。Neovim と同じ）
+            if let Motion::ScreenRow(direction) = motion
+                && let Some(moved) = self.screen_move(direction, from, count, operator)
+            {
+                self.vim.memory.desired_column = Some(moved.column);
+                match self.vim.mode.visual() {
+                    Some(visual) if visual.kind != VisualKind::Line => self.set_visual(Visual {
+                        head: moved.offset,
+                        ..visual
+                    }),
+                    _ => self.move_cursor_or_head(moved.offset),
+                }
+            }
             self.clear_pending();
             return;
         };
@@ -332,14 +350,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let text = &self.text;
         let line = text.line(from);
         let line_range = text.line_range(line);
-        // 文字・矩形の Visual では、改行の位置（行の最後の文字の後ろ）にも置ける（Neovim と同じ。`v$d` `vld` は
-        // 改行まで消して次の行とつなぐ）
-        let past_end = operator.is_none()
-            && self
-                .vim
-                .mode
-                .visual()
-                .is_some_and(|visual| visual.kind != VisualKind::Line);
+        let past_end = self.past_end(operator);
         let repeat =
             |start: usize, step: &dyn Fn(usize) -> usize| (0..count).fold(start, |at, _| step(at));
         Some(match motion {
@@ -390,6 +401,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     text.display_offset(target_line, column, self.tab_width()),
                     MotionKind::Linewise,
                 )
+            }
+            // 回数分を動き切れなければ失敗（動けるだけ動くのは `move_by` の失敗の分岐）。オペレータは排他的な
+            // 文字単位、`$` のあとは包含（Neovim と同じ）
+            Motion::ScreenRow(direction) => {
+                let moved = self.screen_move(direction, from, count, operator)?;
+                if !moved.complete {
+                    return None;
+                }
+                self.vim.memory.desired_column = Some(moved.column);
+                let kind = if moved.column == DisplayColumn::End {
+                    MotionKind::Inclusive
+                } else {
+                    MotionKind::Exclusive
+                };
+                (moved.offset, kind)
             }
             Motion::WordForward { big } => {
                 let mut offset = from;
@@ -589,6 +615,40 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         })
+    }
+
+    /// 文字・矩形の Visual では、改行の位置（行の最後の文字の後ろ）にも置ける（Neovim と同じ。`v$d` `vld` は
+    /// 改行まで消して次の行とつなぐ）
+    fn past_end(&self, operator: Option<Operator>) -> bool {
+        operator.is_none()
+            && self
+                .vim
+                .mode
+                .visual()
+                .is_some_and(|visual| visual.kind != VisualKind::Line)
+    }
+
+    /// `gj` `gk` の行き先（[`crate::vim::text::VimText::screen_move`]）。回数分を動き切れなくても、動けた所まで返す
+    fn screen_move(
+        &self,
+        direction: Direction,
+        from: usize,
+        count: usize,
+        operator: Option<Operator>,
+    ) -> Option<ScreenMove> {
+        let rows = match self.view.wrap {
+            Wrap::On(rows) => Some(rows),
+            Wrap::Off => None,
+        };
+        self.text.screen_move(
+            rows,
+            from,
+            self.kept_column(from),
+            count,
+            direction == Direction::Forward,
+            self.past_end(operator),
+            self.tab_width(),
+        )
     }
 
     /// `Ctrl-E`（`down`）`Ctrl-Y`: 表示を回数分（既定は 1 行）スクロールする。カーソルは、見える所（エディタが

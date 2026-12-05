@@ -11,8 +11,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{Patched, TextSource};
 
+mod screen;
 mod sentence;
 
+pub use screen::ScreenMove;
 pub use sentence::SentenceObject;
 
 /// [`VimText::offset`] に渡す列。`$` のあとは行末を保つ。

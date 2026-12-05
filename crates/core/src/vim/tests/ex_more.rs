@@ -378,7 +378,7 @@ fn m_quote_sets_the_context_mark() {
 /// 何千行に当てても、エディタへの編集は 1 回で済む）
 #[test]
 fn replays_ask_for_a_single_edit() {
-    use crate::vim::{Event, Key, KeyInput, Millis, View};
+    use crate::vim::{Event, Key, KeyInput, Millis, View, Wrap};
     let press = |vim: &mut Harness, keys: &str| -> Vec<Command> {
         let mut last = Vec::new();
         for ch in keys.chars() {
@@ -387,6 +387,7 @@ fn replays_ask_for_a_single_edit() {
                 selection: vim.selection.clone(),
                 viewport: vim.viewport.clone(),
                 changes: &[],
+                wrap: Wrap::Off,
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
             last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
@@ -415,6 +416,7 @@ fn replays_ask_for_a_single_edit() {
         selection: vim.selection.clone(),
         viewport: vim.viewport.clone(),
         changes: &[],
+        wrap: Wrap::Off,
     };
     let reaction = vim
         .vim

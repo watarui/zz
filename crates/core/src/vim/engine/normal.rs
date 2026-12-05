@@ -7,7 +7,7 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Overwrite, Prompt, ScreenPosition, TabRequest};
 use crate::vim::ex::Joining;
-use crate::vim::input::Key;
+use crate::vim::input::{Key, Wrap};
 use crate::vim::state::{
     CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RegisterName, RepeatPlace, Scope,
     Visual, VisualKind,
@@ -235,6 +235,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             'e' | 'E' => self.apply_motion(Motion::WordEndBackward { big: ch == 'E' }, None),
             '_' => self.apply_motion(Motion::LastNonBlank, None),
+            // `gj` `gk`: 折り返していれば段で、折り返さないなら `j` `k` と同じ（Neovim の `nowrap` と同じ）
+            'j' | 'k' => {
+                let motion = match (self.view.wrap, ch) {
+                    (Wrap::Off, 'j') => Motion::Down,
+                    (Wrap::Off, _) => Motion::Up,
+                    (Wrap::On(_), 'j') => Motion::ScreenRow(Direction::Forward),
+                    (Wrap::On(_), _) => Motion::ScreenRow(Direction::Backward),
+                };
+                self.apply_motion(motion, None);
+            }
             'J' if self.vim.pending.operator.is_none() => {
                 if let Some(visual) = self.vim.mode.visual() {
                     self.join_visual(visual, Joining::Raw);

@@ -18,6 +18,7 @@ mod parity;
 mod registers;
 mod replace_mode;
 mod screen;
+mod screen_rows;
 mod sentence;
 mod status;
 mod substitute_case;
