@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 
 use super::super::{DocumentView, ToggleWrap};
-use super::{act, keys, open_scratch, summary};
+use super::{act, keys, open_scratch, summary, text};
 use crate::host::memory::MemoryHost;
 
 /// 長い 1 行目（`word ` の繰り返し。`indent` 個の空白で始める）と、短い 2・3 行目
@@ -49,10 +49,6 @@ fn x_of(view: &Entity<DocumentView>, offset: usize, cx: &mut VisualTestContext) 
             .origin
             .x
     })
-}
-
-fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, DocumentView::text).to_string()
 }
 
 /// 折り返した長い行の中を、段ごとに同じ x で上下に動く。回数・次の行へ・次の行から戻る

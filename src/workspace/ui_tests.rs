@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::AppConfig;
@@ -38,7 +38,7 @@ use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::pane::Pane;
 use crate::session::{SavedTab, Session};
-use crate::test_support::{act, input, press, primary, render};
+use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod clipboard_keys_tests;
 mod compare_tests;
@@ -195,10 +195,6 @@ fn told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String
 /// 最後に知らせたこと
 fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     told(workspace, cx).pop()
-}
-
-fn write_clipboard(cx: &mut VisualTestContext, text: &str) {
-    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_string())));
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）

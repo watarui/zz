@@ -1,10 +1,11 @@
 //! 画面を出さないテスト（`ui_tests`）が共通に使う補助関数。
 //!
-//! キーを押す・文字を打つ・アクションを送る・描く、と、失敗したときに読む状態の要約。
+//! キーを押す・文字を打つ・アクションを送る・要素を押す・クリップボードを読み書きする・描く、と、
+//! 失敗したときに読む状態の要約。
 //! 画面ごとの開き方や読み方は、それぞれの `ui_tests` に置く。
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Action, Entity, VisualTestContext};
+use gpui_kit::{Action, ClipboardItem, ElementId, Entity, VisualTestContext};
 
 use crate::document_view::DocumentView;
 
@@ -76,6 +77,23 @@ pub fn keys(cx: &mut VisualTestContext, keys: &str) {
 pub fn act(cx: &mut VisualTestContext, action: impl Action) {
     cx.update(|window, cx| window.dispatch_action(Box::new(action), cx));
     cx.run_until_parked();
+}
+
+/// ID の付いた要素（ボタン・入力欄など）を押す
+pub fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update(|window, cx| window.click(id, cx));
+    cx.run_until_parked();
+}
+
+/// クリップボードのテキスト
+pub fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// クリップボードにテキストを置く
+pub fn set_clipboard(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
 }
 
 /// 1 フレーム描く（描くときに決まるもの: ウインドウのタイトル・要素の位置・見えている行）

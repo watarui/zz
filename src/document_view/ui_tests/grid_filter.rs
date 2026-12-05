@@ -1,0 +1,266 @@
+//! 表表示の見出しの行の固定・絞り込み・並べ替え。
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+
+use super::super::grid::{SortAscending, SortDescending, column_header_id, row_number_id};
+use super::super::{DocumentView, FilterByCell, HideFilter, ShowFilter};
+use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
+use crate::test_support::{act, keys, primary};
+
+// MARK: 並べ替え
+
+#[gpui_kit::test]
+fn sorts_by_cursor_column(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "name,n\nb,10\na,9\nc,100\n", table);
+    keys(cx, "jl");
+    act(cx, SortAscending);
+    assert_eq!(
+        text(&view, cx),
+        "name,n\na,9\nb,10\nc,100\n",
+        "見出しの行は動かさない"
+    );
+    act(cx, SortDescending);
+    assert_eq!(text(&view, cx), "name,n\nc,100\nb,10\na,9\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "name,n\na,9\nb,10\nc,100\n");
+}
+
+// MARK: 見出しの行の固定
+
+#[gpui_kit::test]
+fn header_row_stays_visible_when_scrolling(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
+    let body = view.read_with(cx, DocumentView::grid_body_rows);
+    assert_eq!(body.first(), Some(&1), "1 行目は本体に並べない");
+    assert_eq!(body.len(), 399);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        // 上から、列の番号・固定した 1 行目・2 行目
+        let number = window.find(column_header_id(0)).bounds();
+        let head = window.find(cell(0, 0)).bounds();
+        let first = window.find(cell(1, 0)).bounds();
+        assert!(number.origin.y + number.size.height <= head.origin.y);
+        assert!(head.origin.y + head.size.height <= first.origin.y);
+        assert_eq!(
+            (number.origin.x, head.origin.x),
+            (first.origin.x, first.origin.x)
+        );
+        assert_eq!(
+            (number.size.width, head.size.width),
+            (first.size.width, first.size.width),
+            "見出しとセルの幅がそろう"
+        );
+        assert_eq!(head.size.height, first.size.height, "行の高さもそろう");
+        // 行番号も同じ行に並ぶ
+        let row_number = window.find(row_number_id(0)).bounds();
+        assert_eq!(row_number.origin.y, head.origin.y);
+        assert_eq!(row_number.origin.x + row_number.size.width, head.origin.x);
+    });
+    let top = cx.update(|window, _| window.find(cell(0, 0)).bounds());
+    keys(cx, "G");
+    assert_eq!(cursor(&view, cx), (399, 0));
+    assert!(shows(cx, 399, 0));
+    assert!(shows(cx, 0, 0), "1 行目は固定したまま");
+    assert!(!shows(cx, 1, 0));
+    assert_eq!(cx.update(|window, _| window.find(cell(0, 0)).bounds()), top);
+    // 右へスクロールすると、見出しも一緒に動く
+    keys(cx, "$");
+    assert!(shows(cx, 0, 5) && shows(cx, 399, 5));
+}
+
+#[gpui_kit::test]
+fn sticky_header_row_is_navigable_and_editable(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| window.click(cell(0, 1), cx));
+    assert_eq!(cursor(&view, cx), (0, 1));
+    keys(cx, "sname<esc>");
+    assert_eq!(text(&view, cx), "a,name,c\nd,e,f\ng,h,i\nj,k,l\n");
+    // 下の行と行き来できる
+    keys(cx, "j");
+    assert_eq!(cursor(&view, cx), (1, 1));
+    keys(cx, "k");
+    assert_eq!(cursor(&view, cx), (0, 1));
+    cx.update(|window, cx| window.double_click(cell(0, 2), cx));
+    assert_eq!(draft(&view, cx).as_deref(), Some("c"));
+    // 行番号を押すと、その行を選ぶ
+    keys(cx, "<esc>");
+    cx.update(|window, cx| window.click(row_number_id(0), cx));
+    assert_eq!(selection(&view, cx), Some((0, 0, 0, 2)));
+}
+
+#[gpui_kit::test]
+fn single_row_table_has_only_header_row(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "a,b\n", table);
+    assert_eq!(
+        view.read_with(cx, DocumentView::grid_body_rows),
+        [0usize; 0]
+    );
+    assert!(shows(cx, 0, 0));
+    // 行を足すと、本体に並ぶ
+    keys(cx, "ox<esc>");
+    assert_eq!(text(&view, cx), "a,b\nx,\n");
+    assert_eq!(view.read_with(cx, DocumentView::grid_body_rows), [1]);
+    assert!(shows(cx, 1, 0));
+}
+
+// MARK: 絞り込み
+
+fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).grid_filter_focused(window, cx))
+}
+
+#[gpui_kit::test]
+fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    cx.update(|window, cx| window.press(&primary("shift-f"), cx));
+    cx.run_until_parked();
+    assert!(filter_focused(&view, cx));
+    keys(cx, "tokyo");
+    assert_eq!(body(&view, cx), [1, 3, 5]);
+    assert!(shows(cx, 0, 0), "見出しの行は残る");
+    assert!(shows(cx, 3, 0) && !shows(cx, 2, 0));
+    // 並んだ行は、すき間なく詰めて描く
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let first = window.find(cell(1, 0)).bounds();
+        let second = window.find(cell(3, 0)).bounds();
+        let gap = second.origin.y - (first.origin.y + first.size.height);
+        assert!(gap <= gpui_kit::px(2.), "{gap:?}");
+    });
+    // Enter で表に戻る。条件はそのまま
+    keys(cx, "<enter>");
+    assert!(!filter_focused(&view, cx));
+    keys(cx, "jj");
+    assert_eq!(cursor(&view, cx), (3, 0), "隠れた行を飛ばす");
+    keys(cx, "dd");
+    assert_eq!(
+        text(&view, cx),
+        "name,city\nann,tokyo\nbob,osaka\ndan,kyoto\neve,tokyo\n"
+    );
+    assert_eq!(body(&view, cx), [1, 4]);
+    assert_eq!(cursor(&view, cx), (4, 0));
+    // 表での Esc は、絞り込みをやめない
+    keys(cx, "<esc>");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("tokyo")
+    );
+    // 入力欄での Esc で、絞り込みをやめて表に戻る
+    cx.update(|window, cx| window.press(&primary("shift-f"), cx));
+    cx.run_until_parked();
+    assert!(filter_focused(&view, cx));
+    keys(cx, "<esc>");
+    assert!(!filter_focused(&view, cx));
+    assert_eq!(body(&view, cx), [1, 2, 3, 4]);
+    keys(cx, "k");
+    assert_eq!(cursor(&view, cx), (3, 0));
+}
+
+#[gpui_kit::test]
+fn filter_input_keys_do_not_reach_table(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowFilter);
+    keys(cx, "city=osaka");
+    assert_eq!(text(&view, cx), PEOPLE);
+    assert_eq!(body(&view, cx), [2]);
+    // 書きかけのセルは、入力欄を開くと確定する
+    keys(cx, "<enter>jsx");
+    act(cx, ShowFilter);
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(
+        text(&view, cx),
+        "name,city\nann,tokyo\nx,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n"
+    );
+}
+
+#[gpui_kit::test]
+fn filter_by_cell_value(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    cx.update(|window, cx| window.click(cell(4, 1), cx));
+    act(cx, FilterByCell);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("2=\"kyoto\"")
+    );
+    assert_eq!(body(&view, cx), [4]);
+    assert_eq!(cursor(&view, cx), (4, 1));
+    act(cx, HideFilter);
+    assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("")
+    );
+}
+
+#[gpui_kit::test]
+fn scrolls_to_filtered_row(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
+    keys(cx, "G");
+    assert!(shows(cx, 399, 0));
+    act(cx, ShowFilter);
+    keys(cx, "r39");
+    // 39 行目と 390〜399 行目が残り、カーソルのある行が見えている
+    assert_eq!(body(&view, cx).len(), 11);
+    assert_eq!(cursor(&view, cx), (399, 0));
+    assert!(shows(cx, 39, 0) && shows(cx, 399, 0));
+    // 条件を消すと、カーソルのある行が見えるところへ戻る
+    keys(cx, "<esc>");
+    assert_eq!(body(&view, cx).len(), 399);
+    assert!(shows(cx, 399, 0));
+}
+
+#[gpui_kit::test]
+fn right_click_column_header_selects_column(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| window.right_click(column_header_id(1), cx));
+    assert_eq!(selection(&view, cx), Some((0, 1, 3, 1)));
+    assert_eq!(cursor(&view, cx), (0, 1));
+}
+
+// MARK: 並べ替えの種類・絞り込みの OR と正規表現
+
+#[gpui_kit::test]
+fn sort_with_chosen_comparison(cx: &mut TestAppContext) {
+    use super::super::grid::{SortAToZ, SortLongestFirst, SortNewestFirst};
+
+    let table_text = "name,day\nbb,2026-02-01\nA,2025/12/31\nccc,2026-10-01\n";
+    let (view, cx) = open(cx, "a.csv", table_text, table);
+    keys(cx, "jl");
+    act(cx, SortNewestFirst);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nccc,2026-10-01\nbb,2026-02-01\nA,2025/12/31\n"
+    );
+    keys(cx, "h");
+    act(cx, SortAToZ);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nA,2025/12/31\nbb,2026-02-01\nccc,2026-10-01\n"
+    );
+    act(cx, SortLongestFirst);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nccc,2026-10-01\nbb,2026-02-01\nA,2025/12/31\n"
+    );
+    act(cx, SortAscending);
+    assert_eq!(
+        text(&view, cx),
+        "name,day\nA,2025/12/31\nbb,2026-02-01\nccc,2026-10-01\n"
+    );
+}
+
+#[gpui_kit::test]
+fn filter_with_or_and_regex(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowFilter);
+    keys(cx, "osaka OR kyoto");
+    assert_eq!(body(&view, cx), [2, 4]);
+    cx.update(|window, cx| window.press(&primary("a"), cx));
+    keys(cx, "name:/^[ab]/");
+    assert_eq!(body(&view, cx), [1, 2]);
+    // 正しくない正規表現は、どの行にも合わない
+    cx.update(|window, cx| window.press(&primary("a"), cx));
+    keys(cx, "/(/");
+    assert_eq!(body(&view, cx), [0usize; 0]);
+}

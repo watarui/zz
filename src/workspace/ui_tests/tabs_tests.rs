@@ -10,8 +10,8 @@ use gpui_kit::{AnyWindowHandle, ExternalPaths, FileDropEvent, TestAppContext, po
 
 use super::{
     Shown, act, active_path, active_text, empty_tabs, input, last_told, open, open_path, open_with,
-    pinned, press, primary, render, scratch, selected, session, shown, tab_ids, told, with_vim,
-    write_clipboard,
+    pinned, press, primary, render, scratch, selected, session, set_clipboard, shown, tab_ids,
+    told, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -62,7 +62,7 @@ fn the_window_title_follows_the_selected_tab(cx: &mut TestAppContext) {
     render(cx);
     assert_eq!(cx.window_title().as_deref(), Some("a.txt — zz"));
     act(cx, SelectTab1);
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     render(cx);
     assert_eq!(cx.window_title().as_deref(), Some("Clipboard ↔ abc — zz"));

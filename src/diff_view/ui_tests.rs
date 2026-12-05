@@ -17,7 +17,7 @@ use super::{
     DiffView, Half, NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope,
 };
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard_key, keys, press};
+use crate::test_support::{act, click, clipboard, clipboard_key, keys, press};
 
 // ---- 補助 ----
 
@@ -58,11 +58,6 @@ fn open_with<'a>(
     });
     cx.run_until_parked();
     (view, cx)
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    cx.update(|window, cx| window.click(id, cx));
-    cx.run_until_parked();
 }
 
 /// 今の並べ方・どこまで出すか・向き
@@ -581,10 +576,6 @@ fn cursor_lines(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<Stri
             })
             .collect()
     })
-}
-
-fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
-    cx.read_from_clipboard().and_then(|item| item.text())
 }
 
 #[gpui_kit::test]

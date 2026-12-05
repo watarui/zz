@@ -18,7 +18,7 @@ use zz_core::search::marks::MarkKind::{self, Current, Match};
 use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 use super::super::{DocumentView, ShowFind};
 use super::{act, keys, open, selected, summary, text, without_vim};
-use crate::test_support::render;
+use crate::test_support::{click, render};
 
 /// 描いてから、塗っている一致と種類を読む
 fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(Range<usize>, MarkKind)> {
@@ -32,11 +32,6 @@ fn kinds<const N: usize>(
     kinds: [MarkKind; N],
 ) -> Vec<(Range<usize>, MarkKind)> {
     ranges.into_iter().zip(kinds).collect()
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    cx.update(|window, cx| gpui_kit::test::TestWindowExt::click(window, id, cx));
-    cx.run_until_parked();
 }
 
 const TEXT: &str = "foo bar foo\nbaz foo\n";

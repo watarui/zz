@@ -1,0 +1,238 @@
+//! ファイルの保存・開き直し・アクセス権・読み直し・保存して閉じる。
+//!
+//! 外界は記憶だけの `MemoryHost`。
+
+use std::sync::Arc;
+
+use gpui_kit::{TestAppContext, VisualTestContext};
+use zz_core::encoding::{FileMode, TextEncoding};
+
+use super::{count_close_requests, message, open_in, open_scratch, save, text};
+use crate::host::memory::MemoryHost;
+use crate::test_support::keys;
+
+// MARK: ファイルの保存・開き直し・アクセス権（外界は記憶だけの MemoryHost）
+
+/// 開いたときの改行コード（CRLF）で書き戻す
+#[gpui_kit::test]
+fn saving_writes_back_with_the_original_line_ending(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"ab\r\ncd\r\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"b\r\ncd\r\n".to_vec()));
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    let (text, error) = message(&view, cx);
+    assert!(text.starts_with("Saved"), "{text}");
+    assert!(!error);
+}
+
+/// 保存する文字コードを変えると、その文字コードで書く
+#[gpui_kit::test]
+fn saving_after_changing_the_encoding_converts_the_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "あ\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(
+                zz_core::app::document::DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+                window,
+                cx,
+            );
+        });
+    });
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(vec![0x82, 0xA0, b'\n']));
+}
+
+/// 書けなければ、変更は保存していないまま残り、エラーとして知らせる
+#[gpui_kit::test]
+fn failed_save_keeps_the_changes_and_reports_an_error(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/locked.txt", "abc\n")
+            .with_unwritable("/w/locked.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/locked.txt", |_| {});
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/locked.txt"), Some(b"abc\n".to_vec()));
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    let (text, error) = message(&view, cx);
+    assert!(text.starts_with("Cannot save"), "{text}");
+    assert!(error);
+}
+
+/// 表せない文字があれば保存しない（`Shift_JIS` に絵文字）
+#[gpui_kit::test]
+fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "😀\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(
+                zz_core::app::document::DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+                window,
+                cx,
+            );
+        });
+    });
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some("😀\n".as_bytes().to_vec()));
+    assert!(message(&view, cx).1);
+}
+
+#[gpui_kit::test]
+fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
+    use super::super::FileAction;
+    let host = Arc::new(MemoryHost::default().with_file("/w/run.sh", "echo\n"));
+    let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_mode);
+    assert_eq!(mode(cx), Some(FileMode::from_bits(0o644)));
+    let act_on_file = |action, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(action, window, cx)));
+        cx.run_until_parked();
+    };
+    act_on_file(FileAction::ToggleExecutable, cx);
+    assert_eq!(mode(cx), Some(FileMode::from_bits(0o755)));
+    act_on_file(FileAction::SetMode(FileMode::from_bits(0o600)), cx);
+    assert_eq!(mode(cx), Some(FileMode::from_bits(0o600)));
+    assert_eq!(
+        crate::host::Host::file_mode(host.as_ref(), std::path::Path::new("/w/run.sh")).ok(),
+        Some(FileMode::from_bits(0o600))
+    );
+}
+
+/// 文字コードを指定して開き直す（保存していない変更がなければ確かめない）
+#[gpui_kit::test]
+fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
+    use super::super::FileAction;
+    // 「あいa」の Shift_JIS（5 バイト）
+    let host =
+        Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2, b'a']));
+    let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_action(FileAction::Reopen(TextEncoding::ShiftJis), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(text(&view, cx), "あいa");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.document.encoding()),
+        TextEncoding::ShiftJis
+    );
+    // UTF-16 としては読めない（奇数のバイト数）ので、知らせて元のまま
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_action(FileAction::Reopen(TextEncoding::Utf16Le), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(text(&view, cx), "あいa");
+    assert!(message(&view, cx).1);
+}
+
+/// `:r ファイル` は、今のファイルのフォルダから読んで次の行に差し込む
+#[gpui_kit::test]
+fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "one\ntwo\n")
+            .with_file("/w/other.txt", "inserted\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":r other.txt<enter>");
+    assert_eq!(text(&view, cx), "one\ninserted\ntwo\n");
+    keys(cx, ":r missing.txt<enter>");
+    assert_eq!(text(&view, cx), "one\ninserted\ntwo\n");
+    assert!(message(&view, cx).1);
+}
+
+// MARK: 開き直したあとの「保存していない」・保存して閉じる
+
+/// 文字コードを指定して開き直しても、中身はファイルと同じなので「保存していない」にはしない
+#[gpui_kit::test]
+fn reopening_with_an_encoding_leaves_the_tab_saved(cx: &mut TestAppContext) {
+    use super::super::FileAction;
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2]));
+    let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_action(FileAction::Reopen(TextEncoding::ShiftJis), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "あい");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    // そのあとの編集は「保存していない」にする
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// `:e!` で変更を捨てて読み直すと、「保存していない」ではなくなる
+#[gpui_kit::test]
+fn revert_discards_changes_and_leaves_the_tab_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, "x");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// 保存先のあるファイルの `:wq` は、保存して閉じる
+#[gpui_kit::test]
+fn write_quit_saves_and_closes_a_file(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "x:wq<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(closes.get(), 1);
+}
+
+/// 書けないファイルの `:wq` は、保存できないので閉じない
+#[gpui_kit::test]
+fn write_quit_keeps_the_tab_when_saving_fails(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/locked.txt", "abc\n")
+            .with_unwritable("/w/locked.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/locked.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "x:wq<enter>");
+    assert_eq!(host.bytes("/w/locked.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(closes.get(), 0);
+    assert!(message(&view, cx).1);
+    keys(cx, ":x<enter>");
+    assert_eq!(closes.get(), 0);
+}
+
+/// スクラッチパッドの `:wq` は、保存先を選んで保存し終えてから閉じる。選ぶのをやめたら閉じない
+#[gpui_kit::test]
+fn write_quit_on_scratch_closes_after_the_save_dialog(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let closes = count_close_requests(&view, cx);
+    // やめる
+    keys(cx, ":wq<enter>");
+    assert!(cx.did_prompt_for_new_path());
+    assert_eq!(closes.get(), 0, "保存先を選ぶ前には閉じない");
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(closes.get(), 0);
+    // 選ぶ
+    keys(cx, ":x<enter>");
+    cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/memo.txt")));
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(closes.get(), 1);
+}

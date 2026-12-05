@@ -13,6 +13,7 @@ use super::{
 };
 use crate::actions::{SelectLastTab, SelectTab2, TogglePin};
 use crate::host::memory::MemoryHost;
+use crate::test_support::click;
 
 /// タブの並びの `index` 番目（0 始まり）のタブ
 fn tab(cx: &mut VisualTestContext, index: usize) -> ElementSnapshot {
@@ -21,13 +22,6 @@ fn tab(cx: &mut VisualTestContext, index: usize) -> ElementSnapshot {
 
 fn click_tab(cx: &mut VisualTestContext, index: usize) {
     cx.update(|window, cx| window.within("tab-strip").click(index, cx));
-    cx.run_until_parked();
-}
-
-/// タブバーのボタン（`tabs-left` など）・タブの閉じるボタンを押す
-fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
-    let id = id.into();
-    cx.update(|window, cx| window.click(id, cx));
     cx.run_until_parked();
 }
 

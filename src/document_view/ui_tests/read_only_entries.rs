@@ -7,17 +7,21 @@
 use std::sync::Arc;
 
 use gpui_kit::base::input::{Cut, Paste, Undo};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ClipboardItem, Keystroke, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
+use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard_key, input, keys, press, primary, summary};
+use crate::test_support::{
+    act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
+};
 
 use super::super::find_bar::REPLACEMENT_ID;
 use super::super::grid::ShowSort;
 use super::super::{DeleteRows, InsertRowBelow, ToggleReadOnly};
-use super::{ask_ai, message, open_in, plain_table, table, text, without_vim};
+use super::{ask_ai, message, mode, open, open_in, plain_table, table, text, without_vim};
 
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
@@ -54,16 +58,6 @@ fn replace_with_bar(cx: &mut VisualTestContext, button: &'static str) {
     click(cx, REPLACEMENT_ID);
     keys(cx, "dog");
     click(cx, button);
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    use gpui_kit::test::TestWindowExt as _;
-    cx.update(|window, cx| window.click(id, cx));
-    cx.run_until_parked();
-}
-
-fn set_clipboard(cx: &mut VisualTestContext, text: &str) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
 }
 
 /// 0 番目の外部コマンド（AI も）を `output` で終わらせる。読み取り専用で動かさなかったなら何もしない
@@ -533,4 +527,81 @@ fn menu_undo_right_after_leaving_read_only_does_not_lease_the_tab_twice(cx: &mut
     assert_eq!(text(&view, cx), "at cat\n", "{}", summary(&view, cx));
     act(cx, Undo);
     assert_eq!(text(&view, cx), "cat cat\n", "{}", summary(&view, cx));
+}
+
+// MARK: 入口ごとの個別のテスト
+
+/// Vim を使わないとき、読み取り専用なら打った文字も貼り付けも入らない
+#[gpui_kit::test]
+fn read_only_blocks_typing_and_pasting_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
+        config.vim.enabled = false;
+    });
+    act(cx, super::super::ToggleReadOnly);
+    keys(cx, "xyz<enter><bs>");
+    assert_eq!(text(&view, cx), "abc\n");
+    cx.write_to_clipboard(ClipboardItem::new_string("P".to_string()));
+    cx.update(|window, cx| window.press(&clipboard_key("v"), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abc\n");
+    // 戻すと打てる
+    act(cx, super::super::ToggleReadOnly);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "xabc\n");
+}
+
+/// Insert モードのまま読み取り専用にしても、打った文字は入らない
+#[gpui_kit::test]
+fn read_only_blocks_typing_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "i");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    act(cx, super::super::ToggleReadOnly);
+    keys(cx, "xyz");
+    assert_eq!(text(&view, cx), "abc\n");
+}
+
+/// 読み取り専用なら、`:r` と `:{範囲}!` もテキストを変えない（知らせて止める。外部コマンドも動かさない）
+#[gpui_kit::test]
+fn read_only_blocks_ex_commands_that_edit(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "b\na\n")
+            .with_file("/w/other.txt", "inserted\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    act(cx, super::super::ToggleReadOnly);
+    keys(cx, ":r other.txt<enter>");
+    assert_eq!(text(&view, cx), "b\na\n");
+    assert_eq!(
+        message(&view, cx),
+        ("Cannot edit: the tab is read-only".to_string(), true)
+    );
+    // 止めたら、コマンドラインは閉じて Normal モードに戻る
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    keys(cx, ":%!sort<enter>");
+    keys(cx, ":r !date<enter>");
+    assert_eq!(
+        host.commands(),
+        Vec::<String>::new(),
+        "外部コマンドを動かさない"
+    );
+    assert_eq!(text(&view, cx), "b\na\n");
+    // `:!`（出力を知らせるだけ）は動かす
+    keys(cx, ":!date<enter>");
+    assert_eq!(host.commands(), ["date"]);
+}
+
+/// 読み取り専用でも、Vim を通さない Shell の置き換え（開き直し）は通す
+#[gpui_kit::test]
+fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        config.vim.enabled = false;
+    });
+    keys(cx, "x");
+    act(cx, super::super::ToggleReadOnly);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.revert(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abc\n");
 }

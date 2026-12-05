@@ -13,8 +13,8 @@ use zz_core::app::diff::{Layout, Side};
 
 use super::{
     act, active_diff, file, input, last_told, open, open_path, open_vim, open_with, press,
-    reload_settings, scratch, selected, session, tab_ids, told, wait_for_persist, without_vim,
-    write_clipboard,
+    reload_settings, scratch, selected, session, set_clipboard, tab_ids, told, wait_for_persist,
+    without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
@@ -55,7 +55,7 @@ fn open_clipboard_diff<'a>(
     host: &Arc<MemoryHost>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let (workspace, cx) = open(cx, host, Some(session(vec![scratch(1, "abc")], 1)));
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     (workspace, cx)
@@ -148,7 +148,7 @@ fn a_head_that_git_cannot_read_is_reported_instead_of_compared(cx: &mut TestAppC
 fn comparing_with_the_clipboard_reads_its_text_with_lf_line_endings(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
-    write_clipboard(cx, "abd\r\nx\ry");
+    set_clipboard(cx, "abd\r\nx\ry");
     act(cx, CompareWithClipboard);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(old, side("Clipboard", "abd\nx\ny"));
@@ -190,7 +190,7 @@ fn tabs_offered_for_comparison_are_the_other_documents(cx: &mut TestAppContext) 
     let saved = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
     let (workspace, cx) = open(cx, &host, Some(saved));
     assert_eq!(others(&workspace, cx), [(1, "first memo".to_string())]);
-    write_clipboard(cx, "x");
+    set_clipboard(cx, "x");
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     // 差分のタブを選んでいるときは、文書のタブがどれも相手になる
@@ -291,7 +291,7 @@ fn diff_tabs_are_left_out_of_the_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
     let (workspace, cx) = open(cx, &host, Some(saved));
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     let diff = selected(&workspace, cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, diff]);
@@ -306,7 +306,7 @@ fn diff_tabs_are_left_out_of_the_session(cx: &mut TestAppContext) {
 fn vim_quit_in_a_diff_tab_closes_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_vim(cx, &host);
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     assert_eq!(selected(&workspace, cx), 2);
     press(cx, ":");
@@ -396,7 +396,7 @@ fn dispatch(cx: &mut VisualTestContext, action: impl gpui_kit::Action) {
 fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
@@ -417,7 +417,7 @@ fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
 fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     // 強い参照を残さない（残すと、閉じても差分ビューアが捨てられない）
     let view = active_diff(&workspace, cx)
@@ -440,7 +440,7 @@ fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext
 fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
-    write_clipboard(cx, "abd");
+    set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     let view = active_diff(&workspace, cx).expect("the diff tab is selected");
     dispatch(cx, SelectTab1);
