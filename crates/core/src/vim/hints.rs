@@ -7,13 +7,24 @@
 //! 表のキーは、エンジンが実際に受け付けるものだけを書く。食い違いはテストが見つける（表の各キーを
 //! その待ちで実際に打ち、受け付けることを確かめる。逆に、表にない ASCII の 1 文字を総当たりで打ち、
 //! 受け付けないことも確かめる。オペレータのあとだけは、代表的なモーションに絞っているので逆向きは見ない）。
+//!
+//! レジスタ（`"`）・印（`'` とバッククォート）・マクロ（`@`）の待ちでは、表の前に、中身のあるものを中身つきで並べる
+//! （[`Vim::key_hints`]。[`ContentHint`]）。覚えているものとテキストを読むだけで、中身は先頭の数十文字しか
+//! 取り出さない（大きなレジスタやとても長い 1 行を写さない）。
 
 use std::time::Duration;
 
+use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_width::UnicodeWidthStr as _;
+
 use crate::search::Direction;
+use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
-use super::state::{CharCommand, Mode, Operator, Pending, Prefix};
+use super::input::{Key, KeyInput, Modifier};
+use super::state::{
+    CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, Register,
+};
 
 /// 続きのキーを待ち始めてから案内を出すまでの間。すぐ次を打つ人には見えない
 pub const KEY_HINT_DELAY: Duration = Duration::from_millis(600);
@@ -27,9 +38,33 @@ pub struct KeyHint {
     pub description: &'static str,
 }
 
+/// 中身つきの 1 行: 中身のあるレジスタ・置いてある印・記録したマクロ
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentHint {
+    /// 打つキー（レジスタ・印の名前）
+    pub key: char,
+    /// 中身の先頭（[`PREVIEW_WIDTH`] 桁まで。改行は `↵`、タブは `→`）。印は `行番号: その行の先頭`
+    pub text: String,
+}
+
+/// 中身つきの行の上限。これより多ければ、最後の 1 行を残りの件数（[`KeyHints::more`]）に使う。
+/// いちばん長い表（レジスタの 6 行）と合わせても 20 行に収まる
+pub const CONTENT_ROWS: usize = 14;
+
+/// 中身の先頭として出す表示幅（半角を 1、全角を 2 と数える。切り詰めの `…` を含む）
+pub const PREVIEW_WIDTH: usize = 30;
+
+/// 印の行の先頭として読むバイト数（行頭の空白を除いても [`PREVIEW_WIDTH`] 桁に足りるだけ。
+/// とても長い 1 行の全体は取り出さない）
+const LINE_HEAD_BYTES: usize = 256;
+
 /// 1 つの待ちで出す案内
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyHints {
+    /// 中身つきの行（表より前に出す。レジスタ・印・マクロの待ちで、中身のあるものがあるときだけ）
+    pub contents: Vec<ContentHint>,
+    /// 中身があるのに [`Self::contents`] に出し切れなかった件数
+    pub more: usize,
     pub entries: Vec<KeyHint>,
     /// 一覧のあとに添える一言（英語。一覧が代表的なものだけのとき）
     pub note: Option<&'static str>,
@@ -78,6 +113,198 @@ impl Vim {
     pub fn waiting(&self) -> Option<Waiting> {
         waiting(&self.mode, &self.pending)
     }
+
+    /// 今の待ちで出す案内。レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで表の前に並べる
+    /// （なければ表だけ）。印の行は `text` から先頭だけを読む。OS のクリップボードは、覚えている中身だけ
+    #[must_use]
+    pub fn key_hints<T: TextSource + ?Sized>(&self, text: &T) -> Option<KeyHints> {
+        let waiting = self.waiting()?;
+        let sources = sources(waiting, &self.memory);
+        // 多すぎるときは、最後の 1 行を残りの件数に使う
+        let shown = if sources.len() > CONTENT_ROWS {
+            CONTENT_ROWS - 1
+        } else {
+            sources.len()
+        };
+        let more = sources.len() - shown;
+        let contents = sources
+            .into_iter()
+            .take(shown)
+            .map(|(key, source)| ContentHint {
+                key,
+                text: source.preview(text),
+            })
+            .collect();
+        Some(KeyHints {
+            contents,
+            more,
+            ..waiting.hints()
+        })
+    }
+}
+
+/// 中身つきの行の出どころ（文字列にするのは、出す行だけ）
+enum Source<'a> {
+    Register(&'a Register),
+    Mark(Mark),
+    Macro(&'a [MacroStep]),
+    /// 直前の Ex コマンド（`@:`）
+    Ex(&'a str),
+}
+
+/// 待ちで中身つきで出すもの（キーと出どころ）。出す順に並べる
+fn sources(waiting: Waiting, memory: &Memory) -> Vec<(char, Source<'_>)> {
+    match waiting {
+        Waiting::Register => {
+            let registers = &memory.registers;
+            let named = registers
+                .named
+                .iter()
+                .map(|(name, register)| (*name, register));
+            [('"', &registers.unnamed), ('0', &registers.yanked)]
+                .into_iter()
+                .filter_map(|(key, register)| Some((key, register.as_ref()?)))
+                .chain(named)
+                .chain(registers.clipboard.as_ref().map(|register| ('+', register)))
+                .filter(|(_, register)| !register.text.is_empty())
+                .map(|(key, register)| (key, Source::Register(register)))
+                .collect()
+        }
+        Waiting::JumpMark => memory
+            .marks
+            .iter()
+            .map(|(name, mark)| (*name, Source::Mark(*mark)))
+            .collect(),
+        Waiting::Play => {
+            let macros = memory
+                .macros
+                .iter()
+                .filter(|(_, steps)| !steps.is_empty())
+                .map(|(name, steps)| (*name, Source::Macro(steps)));
+            let ex = memory.last_ex.as_deref().map(|ex| (':', Source::Ex(ex)));
+            macros.chain(ex).collect()
+        }
+        Waiting::G(_)
+        | Waiting::Close
+        | Waiting::Scroll
+        | Waiting::Operator(_)
+        | Waiting::TextObject
+        | Waiting::SetMark
+        | Waiting::Record
+        | Waiting::Bracket(_) => Vec::new(),
+    }
+}
+
+impl Source<'_> {
+    fn preview<T: TextSource + ?Sized>(&self, text: &T) -> String {
+        match self {
+            Self::Register(register) => preview(&register.text),
+            Self::Mark(mark) => {
+                // 飛ぶときと同じく、なくなった行の印は最後の行
+                let line = mark.line.min(text.line_count().saturating_sub(1));
+                format!(
+                    "{}: {}",
+                    line + 1,
+                    preview(line_head(text, line).trim_start())
+                )
+            }
+            Self::Macro(steps) => preview(&typed_keys(steps)),
+            Self::Ex(command) => preview(command),
+        }
+    }
+}
+
+/// 行の先頭（[`LINE_HEAD_BYTES`] バイトまで）。行の全体は取り出さない
+fn line_head<T: TextSource + ?Sized>(text: &T, line: usize) -> String {
+    let start = text.line_start(line);
+    let end = line_end(text, line).max(start);
+    let limit = start.saturating_add(LINE_HEAD_BYTES).min(end);
+    text.slice(start..floor_char_boundary(text, limit).max(start))
+}
+
+/// マクロの歩を、打ったキーの並びとして書く（先頭の [`PREVIEW_WIDTH`] 桁に足りる分だけ）
+fn typed_keys(steps: &[MacroStep]) -> String {
+    let mut keys = String::new();
+    for step in steps {
+        // 1 文字は 1 バイト以上なので、これだけあれば切り詰めたあとの幅に足りる
+        if keys.len() > PREVIEW_WIDTH * 4 {
+            break;
+        }
+        match step {
+            MacroStep::Key(input) => push_key(&mut keys, *input),
+            MacroStep::Typed(text) => keys.extend(text.chars().take(PREVIEW_WIDTH + 1)),
+            MacroStep::Submitted(text) => {
+                keys.extend(text.chars().take(PREVIEW_WIDTH + 1));
+                keys.push_str("<CR>");
+            }
+            MacroStep::Cancelled => keys.push_str("<Esc>"),
+        }
+    }
+    keys
+}
+
+/// キーを Vim の書き方で足す（`x` `<Esc>` `<C-r>` `<S-Left>`）
+fn push_key(keys: &mut String, input: KeyInput) {
+    let prefix = match input.modifier {
+        Modifier::None => "",
+        Modifier::Control => "C-",
+        Modifier::Platform => "D-",
+        Modifier::Shift => "S-",
+    };
+    let name = match input.key {
+        Key::Char(ch) if prefix.is_empty() => {
+            keys.push(ch);
+            return;
+        }
+        Key::Char(ch) => {
+            keys.push('<');
+            keys.push_str(prefix);
+            keys.push(ch);
+            keys.push('>');
+            return;
+        }
+        Key::Escape => "Esc",
+        Key::Enter => "CR",
+        Key::Backspace => "BS",
+        Key::Tab => "Tab",
+        Key::Left => "Left",
+        Key::Right => "Right",
+        Key::Up => "Up",
+        Key::Down => "Down",
+    };
+    keys.push('<');
+    keys.push_str(prefix);
+    keys.push_str(name);
+    keys.push('>');
+}
+
+/// 中身の先頭を 1 行で見せる形にする: 改行は `↵`、タブは `→`、ほかの制御文字は `·` に置き換え、
+/// 表示幅が [`PREVIEW_WIDTH`] を超えるなら末尾を `…` にして収める（書記素クラスタの途中では切らない）。
+/// 読むのは先頭の要る分だけ（大きなレジスタの全体を数えない）
+fn preview(text: &str) -> String {
+    let mut shown = String::new();
+    let mut used = 0;
+    // `…`（幅 1）を足しても収まる所までの長さ
+    let mut fits_with_ellipsis = 0;
+    for grapheme in text.graphemes(true) {
+        let grapheme = match grapheme {
+            "\n" | "\r\n" => "↵",
+            "\t" => "→",
+            other if other.chars().all(char::is_control) => "·",
+            other => other,
+        };
+        used += grapheme.width();
+        if used > PREVIEW_WIDTH {
+            shown.truncate(fits_with_ellipsis);
+            shown.push('…');
+            return shown;
+        }
+        shown.push_str(grapheme);
+        if used < PREVIEW_WIDTH {
+            fits_with_ellipsis = shown.len();
+        }
+    }
+    shown
 }
 
 fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
@@ -226,10 +453,12 @@ const fn line_key(operator: Operator) -> KeyHint {
 }
 
 impl Waiting {
-    /// この待ちで打てる次のキー
+    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_hints`] が足す）
     #[must_use]
     pub fn hints(self) -> KeyHints {
         let listed = |parts: &[&[KeyHint]]| KeyHints {
+            contents: Vec::new(),
+            more: 0,
             entries: parts.concat(),
             note: None,
         };
@@ -246,6 +475,8 @@ impl Waiting {
             Self::Close => listed(&[CLOSE]),
             Self::Scroll => listed(&[SCROLL]),
             Self::Operator(operator) => KeyHints {
+                contents: Vec::new(),
+                more: 0,
                 entries: [&[line_key(operator)], OPERATOR_TARGETS].concat(),
                 note: Some(crate::text!("Any other motion or text object works too")),
             },
