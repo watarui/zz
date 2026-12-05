@@ -47,7 +47,8 @@ use gpui_kit::{App, ElementId, Entity, FocusHandle, Focusable as _, Subscription
 use zz_core::app::grid::Grid;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
-use zz_core::sheet::{CellPos, Delimiter, Sheet};
+use zz_core::sheet::summary::{self, CellSummary};
+use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -133,7 +134,7 @@ fn pinned_row(sheet: &Sheet, header_line: usize) -> Option<usize> {
 }
 
 /// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
-struct GridData {
+pub(super) struct GridData {
     text: Arc<str>,
     sheet: Sheet,
 }
@@ -142,6 +143,36 @@ impl GridData {
     fn new(text: Arc<str>, delimiter: Delimiter) -> Self {
         let sheet = parse_sheet(&text, delimiter);
         Self { text, sheet }
+    }
+}
+
+/// 選んでいるセル: 表・選択の矩形・画面に並べている行（絞り込みで隠れた行は数えない。コピーと同じ）。
+///
+/// 同じ表（同じ索引）・同じ矩形・同じ行の並びなら等しい。要約を描くたびに数え直さないための鍵にする
+#[derive(Clone)]
+pub(super) struct SelectedCells {
+    data: Rc<GridData>,
+    rect: Rect,
+    shown: Shown,
+}
+
+impl PartialEq for SelectedCells {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.data, &other.data) && self.rect == other.rect && self.shown == other.shown
+    }
+}
+
+impl SelectedCells {
+    /// セルの値を読んで、個数・合計を数える
+    pub(super) fn summarize(&self) -> CellSummary {
+        let GridData { text, sheet } = &*self.data;
+        let columns = self.rect.columns();
+        let rows = self.shown.within(self.rect.rows());
+        summary::summarize(rows.into_iter().flat_map(|row| {
+            columns
+                .clone()
+                .map(move |column| sheet.value(text, CellPos::new(row, column)))
+        }))
     }
 }
 
@@ -195,6 +226,16 @@ impl GridPane {
     pub(super) fn position(&self) -> String {
         let cursor = self.grid.cursor();
         crate::i18n::tf!("Row {}, Col {}", cursor.row + 1, cursor.column + 1)
+    }
+
+    /// 選んでいるセル（選んでいなければ `None`）。ステータスバーの要約が数える
+    pub(super) fn selected_cells(&self) -> Option<SelectedCells> {
+        let rect = self.grid.selection(&self.data.sheet)?.rect;
+        Some(SelectedCells {
+            data: self.data.clone(),
+            rect,
+            shown: self.displayed(),
+        })
     }
 
     /// 入力欄でセルを書いているか
