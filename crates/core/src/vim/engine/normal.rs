@@ -151,7 +151,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'Z' if operator.is_none() && self.vim.mode.visual().is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Z);
             }
-            'z' if operator.is_none() => self.vim.pending.prefix = Some(Prefix::Scroll),
+            // オペレータのあと（`dzt`）も次のキーまで読み、打ちかけごと捨てる
+            'z' => self.vim.pending.prefix = Some(Prefix::Scroll),
             'r' if operator.is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Replace));
             }
@@ -313,8 +314,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `z` のあとのキー: `zt` `zz` `zb` はカーソルの行を画面の上・真ん中・下へ（回数があれば、その行へ動いてから。
-    /// 列は保つ）。ほかのキーは `z` ごと捨てる
+    /// 列は保つ）。ほかのキーと、オペレータのあと（`dzt`）は `z` ごと捨てる
     fn scroll_key(&mut self, ch: char) {
+        if self.vim.pending.operator.is_some() {
+            return;
+        }
         let position = match ch {
             't' => ScreenPosition::Top,
             'z' => ScreenPosition::Center,
