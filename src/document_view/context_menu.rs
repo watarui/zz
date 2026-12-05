@@ -5,8 +5,8 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Action, App, Window};
 
 use super::{ShowAi, ShowFind, ShowReplace};
+use crate::actions::TogglePalette;
 use crate::i18n::t;
-use crate::workspace::TogglePalette;
 
 /// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
 /// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`](super::DocumentView) が受けてエディタコンポーネントへ渡す）。

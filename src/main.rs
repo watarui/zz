@@ -2,6 +2,7 @@
 //!
 //! - [`workspace`] — ウインドウ（タイトルバーのタブ）
 //! - [`document_view`] — タブ 1 つ分の画面（エディタ・Vim・ステータスバー）
+//! - [`actions`] — ウインドウが受ける Action（タブの画面・メニュー・キーの割り当てからも送る）
 //! - [`mod@file`] — ファイルの読み書き
 //! - [`session`] — タブの並びとスクラッチパッドの保存・復元
 //! - [`config_file`] — 設定ファイルを読む
@@ -10,6 +11,7 @@
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 
+mod actions;
 mod ai_process;
 mod assets;
 mod config_file;
@@ -50,7 +52,8 @@ use std::sync::Arc;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
-use workspace::{Quit, Workspace};
+use actions::Quit;
+use workspace::Workspace;
 
 fn main() {
     telemetry::started();

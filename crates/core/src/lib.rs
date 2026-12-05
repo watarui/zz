@@ -11,6 +11,7 @@ pub mod i18n;
 pub mod jsonc;
 pub mod layout;
 pub mod metrics;
+mod mode;
 pub mod search;
 pub mod sheet;
 pub mod syntax;
@@ -18,5 +19,7 @@ pub mod text;
 pub mod transform;
 pub mod vim;
 
+#[cfg(test)]
+mod layering_tests;
 #[cfg(test)]
 mod robustness_tests;

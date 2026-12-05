@@ -10,7 +10,7 @@
 //! 利用者が地の色だけを変えても、文字が読めなくならないようにするため。
 
 use super::Color;
-use crate::vim::ModeKind;
+use crate::mode::ModeKind;
 
 /// 色を分けるモード（設定とテーマファイルを読むときに順に回す）
 pub const MODES: [ModeKind; 7] = [

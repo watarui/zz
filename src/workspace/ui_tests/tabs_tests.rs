@@ -13,11 +13,11 @@ use super::{
     pinned, press, primary, render, scratch, selected, session, shown, tab_ids, told, with_vim,
     write_clipboard,
 };
-use crate::host::memory::MemoryHost;
-use crate::workspace::{
+use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
     OpenLog, OpenRecent, OpenSettings, SelectTab1, SelectTab2, SelectTab5, TogglePin,
 };
+use crate::host::memory::MemoryHost;
 
 // ---- 選ぶ ----
 

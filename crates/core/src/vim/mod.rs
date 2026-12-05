@@ -23,13 +23,16 @@ pub mod harness;
 #[cfg(test)]
 mod tests;
 
+/// 今のモード（[`Vim::mode`]）。定義は設定（`config`）からも使えるよう Vim より下の層にあり、
+/// 外からは Vim のモードとしてこの名前で使う
+pub use crate::mode::ModeKind;
 pub use command::{
     Command, InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
     VimOption,
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
-pub use state::{ModeKind, Settings};
+pub use state::Settings;
 
 use crate::search::Direction;
 use crate::text::TextSource;

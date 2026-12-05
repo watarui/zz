@@ -9,16 +9,16 @@ use std::path::PathBuf;
 
 use gpui_kit::{App, Menu, MenuItem, OsAction};
 
-use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{
-    SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ToggleInvisibles,
-    ToggleLineNumbers, ToggleReadOnly, ToggleTable, ToggleWrap,
-};
-use crate::workspace::{
+use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
     CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent,
     OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, RevealInFileManager, Save,
     SaveAs, SelectTheme, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
+};
+use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
+use crate::document_view::{
+    SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ToggleInvisibles,
+    ToggleLineNumbers, ToggleReadOnly, ToggleTable, ToggleWrap,
 };
 
 /// `recent` は最近使ったファイル（新しい順）。変わるたびに呼んでメニューを作り直す

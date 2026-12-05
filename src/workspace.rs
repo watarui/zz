@@ -5,10 +5,10 @@
 //!
 //! このファイルは全体の流れ（作る・開く・状態機械とのやり取り・描画・Action の受け口）だけを持ち、
 //! 機能はモジュールに分ける。どれも `impl Workspace` を足す形で、触るフィールドを絞っている。
+//! Action の定義は、タブの画面やメニューからも送るので中立の [`crate::actions`] に置く。
 //!
 //! | モジュール | 役割 | 触るフィールド |
 //! |---|---|---|
-//! | [`actions`] | Action の定義 | — |
 //! | [`tab_bar`] | タイトルバー・タブの描画・右クリックメニュー | `tabs`（読むだけ）・`tab_bar` |
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_host`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`config`（読むだけ） |
@@ -38,13 +38,19 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::{Overwrite, TabRequest};
 
+// 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
+use crate::actions::{
+    self, CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
+    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, RevealInFileManager,
+    Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5,
+    SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
+};
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
 use crate::pane::Pane;
 use crate::session::Session;
 
-mod actions;
 mod close;
 mod compare;
 mod config_watch;
@@ -56,8 +62,6 @@ mod recent_files;
 mod tab_bar;
 #[cfg(test)]
 mod ui_tests;
-
-pub use actions::*;
 
 use hosted::{Deferred, Hosted};
 use palette_host::OpenPalette;

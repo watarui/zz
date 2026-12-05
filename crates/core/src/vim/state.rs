@@ -7,9 +7,8 @@
 //!
 //! 分け、ありえない組み合わせ（Visual でないのに両端がある、など）を作れないようにした。
 
-use std::fmt;
-
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
+use crate::mode::ModeKind;
 use crate::search::{CaseSensitivity, Direction};
 
 use super::command::Prompt;
@@ -37,51 +36,6 @@ impl Default for Settings {
             shift_width: TabWidth::DEFAULT,
             clipboard: ClipboardSync::Always,
         }
-    }
-}
-
-/// ステータスバーに出すモード
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ModeKind {
-    Normal,
-    Insert,
-    Visual,
-    VisualLine,
-    VisualBlock,
-    Command,
-    /// 置換モード（`R`）
-    Replace,
-}
-
-impl ModeKind {
-    #[must_use]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Normal => "NORMAL",
-            Self::Insert => "INSERT",
-            Self::Replace => "REPLACE",
-            Self::Visual => "VISUAL",
-            Self::VisualLine => "VISUAL LINE",
-            Self::VisualBlock => "VISUAL BLOCK",
-            Self::Command => "COMMAND",
-        }
-    }
-
-    #[must_use]
-    pub const fn is_visual(self) -> bool {
-        matches!(self, Self::Visual | Self::VisualLine | Self::VisualBlock)
-    }
-
-    /// 文字を打つモード（Insert と Replace）。エディタにフォーカスを置き、日本語入力を使えるようにする
-    #[must_use]
-    pub const fn types_text(self) -> bool {
-        matches!(self, Self::Insert | Self::Replace)
-    }
-}
-
-impl fmt::Display for ModeKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.display_name())
     }
 }
 

@@ -15,9 +15,10 @@ use super::{
     Shown, act, active_text, input, last_told, open, open_path, open_vim, open_with, press,
     primary, render, scratch, selected, session, shown, tab_ids, with_vim, without_vim,
 };
+use crate::actions::{CloseTab, SelectTheme, ToggleFileFinder, TogglePalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
-use crate::workspace::{CloseTab, SelectTheme, ToggleFileFinder, TogglePalette, Workspace};
+use crate::workspace::Workspace;
 
 /// 今当たっているテーマの名前
 fn theme(cx: &mut VisualTestContext) -> SharedString {

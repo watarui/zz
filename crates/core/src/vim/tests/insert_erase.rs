@@ -4,7 +4,7 @@
 use proptest::prelude::*;
 
 use super::Harness;
-use crate::vim::state::ModeKind;
+use crate::vim::ModeKind;
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[

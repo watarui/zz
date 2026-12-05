@@ -17,8 +17,8 @@ use gpui_kit::{
 use zz_core::git::{GitInfo, Head};
 
 use super::DocumentView;
+use crate::actions::CompareWithHead;
 use crate::i18n::{t, tf};
-use crate::workspace::CompareWithHead;
 
 /// メニューに出すコミットの見出しの長さの上限（文字）
 const SUBJECT_MAX: usize = 60;

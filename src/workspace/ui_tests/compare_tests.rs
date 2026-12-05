@@ -16,11 +16,12 @@ use super::{
     reload_settings, scratch, selected, session, tab_ids, told, wait_for_persist, without_vim,
     write_clipboard,
 };
-use crate::host::memory::MemoryHost;
-use crate::workspace::{
+use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
-    TogglePalette, Workspace,
+    TogglePalette,
 };
+use crate::host::memory::MemoryHost;
+use crate::workspace::Workspace;
 
 fn side(title: &str, text: &str) -> Side {
     Side {

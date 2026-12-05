@@ -11,8 +11,8 @@ use gpui_kit::{ElementId, MouseButton, TestAppContext, VisualTestContext, px, si
 use super::{
     act, empty_tabs, open, pinned, render, scratch, selected, session, tab_ids, wait_for_persist,
 };
+use crate::actions::{SelectLastTab, SelectTab2, TogglePin};
 use crate::host::memory::MemoryHost;
-use crate::workspace::{SelectLastTab, SelectTab2, TogglePin};
 
 /// タブの並びの `index` 番目（0 始まり）のタブ
 fn tab(cx: &mut VisualTestContext, index: usize) -> ElementSnapshot {
