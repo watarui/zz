@@ -29,7 +29,7 @@
 //! | `sync.rs` | テキストとの同期（置き換えを頼む・当たったあとにすること・外で起きた変化に付いていく） |
 //! | `operator.rs` | `d` `y` `c` とレジスタ、Delete でセルを空にする |
 //! | `paste.rs` | 値を書き込む貼り付け（`p` `P`・Visual の `p`・クリップボードから） |
-//! | `clipboard.rs` | システムのクリップボード（コピー・カット・貼り付け） |
+//! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`Action`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の見出しを押す・ドラッグする・ダブルクリックする |
 
@@ -197,6 +197,8 @@ pub enum Event<'a> {
     EditorBlurred,
     /// アプリのショートカットやメニューから
     Copy,
+    /// Markdown の表としてコピーする（テキストは変えないので、読み取り専用のタブでも使える）
+    CopyMarkdown,
     Cut,
     /// クリップボードの文字列を貼る
     Paste(&'a str),
@@ -488,6 +490,7 @@ impl Step<'_, '_> {
             Event::ColumnPressed { column, extend } => self.column_pressed(column, extend),
             Event::EditorBlurred => self.finish_editing(),
             Event::Copy => self.copy(),
+            Event::CopyMarkdown => self.copy_markdown(),
             Event::Cut => self.cut(),
             Event::Paste(text) => self.paste_clipboard(text),
             Event::SelectAll => self.select_all(),

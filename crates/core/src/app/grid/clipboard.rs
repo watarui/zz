@@ -2,7 +2,7 @@
 //! 書いている途中は入力欄に任せる。
 
 use super::{Command, Step};
-use crate::sheet::edit;
+use crate::sheet::{Rect, edit, markdown};
 
 impl Step<'_, '_> {
     /// 選んでいる範囲（なければカーソルのセル）の見えている行を、タブ区切りで置く
@@ -14,6 +14,48 @@ impl Step<'_, '_> {
         let rows = self.visible(rect.rows());
         let values = edit::values(self.sheet(), self.view.text, &rows, &rect.columns());
         self.out.push(Command::Copy(edit::to_clipboard(&values)));
+    }
+
+    /// Markdown の表として置く。範囲は、2 つ以上のセルを選んでいればその矩形、そうでなければ表のすべて
+    /// （見出しの行より上の行は入れない）。絞り込みで隠れている行は入れない。
+    ///
+    /// 見出しは、表の見出しの行の、範囲の列（範囲に見出しの行が入っていても重ねない）。表に見出しの行が
+    /// なければ、範囲の最初の行を見出しにする。テキストを変えないので、読み取り専用かどうかは見ない
+    pub(super) fn copy_markdown(&mut self) {
+        if self.editing() {
+            return;
+        }
+        let (sheet, text) = (self.view.sheet, self.view.text);
+        let pinned = self
+            .view
+            .header_rows
+            .checked_sub(1)
+            .filter(|&row| row < sheet.row_count());
+        let selected = self
+            .grid
+            .selection(sheet)
+            .map(|selection| selection.rect)
+            .filter(|rect| *rect != Rect::cell(rect.top_left()));
+        let (range, columns) = selected.map_or_else(
+            || {
+                let first = pinned.map_or(0, |row| row + 1);
+                (first..sheet.row_count(), 0..sheet.column_count())
+            },
+            |rect| (rect.rows(), rect.columns()),
+        );
+        let mut rows = self.visible(range);
+        rows.retain(|&row| Some(row) != pinned);
+        let (header, body) = match (pinned, rows.split_first()) {
+            (Some(row), _) => (Some(row), rows.as_slice()),
+            (None, Some((&first, rest))) => (Some(first), rest),
+            (None, None) => (None, rows.as_slice()),
+        };
+        let header = header
+            .and_then(|row| edit::values(sheet, text, &[row], &columns).pop())
+            .unwrap_or_default();
+        let body = edit::values(sheet, text, body, &columns);
+        self.out
+            .push(Command::Copy(markdown::to_markdown(&header, &body)));
     }
 
     pub(super) fn cut(&mut self) {
