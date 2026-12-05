@@ -177,8 +177,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 矩形選択の `d` `x` `y` `c` `s`（`>` `<` は [`Self::shift_block`]）。
-    /// 1 行だけの空の矩形（空の行）の `d` は、消すものがないのでレジスタを変えない（文字単位の `D` `x` と同じ。
-    /// 2 行以上の矩形と、`y` `c` `s` は空でもレジスタに入れる。Neovim と同じ）
+    /// 1 行だけの空の矩形（空の行）の `d` `c` `s` `C` は、消すものがないのでレジスタを変えない（文字単位の
+    /// `D` `x` と空の範囲の `c` と同じ。`d` は Neovim と同じで、`c` は Neovim と違える zz の決めごと）。
+    /// 2 行以上の矩形と `y` は、空でもレジスタに入れる（Neovim と同じ）
     pub(super) fn apply_block_operator(&mut self, operator: Operator, visual: Visual) {
         let ranges = self.block_ranges(visual);
         let (left, _) = self.block_columns(visual);
@@ -189,7 +190,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(top) = ranges.first().cloned() else {
             return;
         };
-        let nothing_to_delete = operator == Operator::Delete && ranges.len() == 1 && top.is_empty();
+        let nothing_to_delete = matches!(operator, Operator::Delete | Operator::Change)
+            && ranges.len() == 1
+            && top.is_empty();
         if !nothing_to_delete {
             let pieces: Vec<String> = ranges
                 .iter()

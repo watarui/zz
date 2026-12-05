@@ -2,7 +2,7 @@
 //!
 //! 今のファイルのフォルダ。スクラッチパッドと、フォルダが消えていたときはホームフォルダ、ホームフォルダも
 //! 決まっていなければ `/`。ホームフォルダは [`Host`](crate::host::Host) 越しに読むので、テストでは
-//! [`MemoryHost`] に置いたものを使う（利用者の `$HOME` には左右されない）。
+//! [`MemoryHost`] に置いたものを使う（利用者の `$HOME` には左右されない）。`:sav ~/…` などの `~` も同じホームフォルダ。
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::{keys, message, open_in, open_scratch};
+use super::{keys, message, open_in, open_scratch, path, text};
 use crate::host::memory::MemoryHost;
 
 const HOME: &str = "/home/u";
@@ -73,6 +73,26 @@ fn without_a_home_folder_the_root_folder_is_the_base(cx: &mut TestAppContext) {
     assert_eq!(save_dialog_folder(&view, cx), Path::new("/"));
     keys(cx, ":sav memo.txt<enter>");
     assert_eq!(host.bytes("/memo.txt"), Some(b"memo\n".to_vec()));
+}
+
+/// `:sav ~/…` `:r ~/…` の `~` はホームフォルダ（今のファイルのフォルダではない）
+#[gpui_kit::test]
+fn the_tilde_in_a_file_name_is_the_home_folder(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/sub/a.txt", "abc\n")
+            .with_file("/home/u/notes/part.txt", "part\n")
+            .with_home(HOME),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/sub/a.txt", |_| {});
+    keys(cx, ":r ~/notes/part.txt<enter>");
+    assert_eq!(text(&view, cx), "abc\npart\n");
+    keys(cx, ":sav ~/notes/b.txt<enter>");
+    assert_eq!(
+        host.bytes("/home/u/notes/b.txt"),
+        Some(b"abc\npart\n".to_vec())
+    );
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/notes/b.txt")));
 }
 
 /// ファイルのフォルダがホームフォルダの下なら、`:pwd` は `~/` から見せる

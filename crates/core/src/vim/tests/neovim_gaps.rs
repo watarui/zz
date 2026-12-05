@@ -1,6 +1,7 @@
 //! 前に Neovim と黙って違うことをしていた 4 つ: `:s` の置換文字列の `~`、大文字・小文字のオペレータの対応、
 //! 最後の行が空になる矩形の `C`、空の行の矩形の `d`。期待値はすべて Neovim（`nvim --clean --headless`。
-//! `ignorecase smartcase`）で確かめた。パターンは zz の書き方（`regex` crate）
+//! `ignorecase smartcase`）で確かめた（空の行の矩形の `c` だけは zz の決めごとで、Neovim と違える）。
+//! パターンは zz の書き方（`regex` crate）
 //!
 //! `marked` の `|` はカーソル。
 
@@ -261,7 +262,8 @@ fn deleting_an_empty_one_line_block_keeps_the_register() {
 }
 
 /// 消すものがないときにレジスタを変えないのは、1 行の中の `d` だけ（文字単位の `D` `x` `d0` と同じ）。
-/// 行単位の `dd` と、2 行以上の矩形は、空でもレジスタに入れる。`c` `s` は矩形なら空でも入れる（Neovim と同じ）
+/// 行単位の `dd` と、2 行以上の矩形の `d` `c` は、空でもレジスタに入れる。`y` は 1 行だけの空の矩形でも入れる
+/// （Neovim と同じ。1 行の中の `c` は下の [`changing_an_empty_one_line_block_keeps_the_register`]）
 #[test]
 fn other_empty_deletes_follow_neovim() {
     check(&[
@@ -270,6 +272,31 @@ fn other_empty_deletes_follow_neovim() {
         ("|ab\n\ncd", "yljd0p", "ab\n|a\ncd"),
         ("|ab\n\ncd", "yljddP", "ab\n|\ncd"),
         ("|ab\n\n\ncd", "ylj<C-v>jdp", "ab\n|\n\ncd"),
-        ("|ab\n\ncd", "ylj<C-v>sZ<Esc>p", "ab\n|Z\ncd"),
+        ("|ab\n\n\ncd", "ylj<C-v>jcZ<Esc>p", "ab\n|Z\nZ\ncd"),
+        ("|ab\n\n\ncd", "ylj<C-v>yp", "ab\n|\n\ncd"),
+    ]);
+}
+
+// MARK: 空の行の矩形の `c`（zz の決めごと）
+
+/// 1 行だけの空の矩形（空の行）の `c` `s` `C` も、`d` と同じくレジスタを変えない。
+/// **Neovim と違える**（Neovim は空の矩形を入れる）。「1 行の中で消すものがなければ、`d` でも `c` でも
+/// レジスタを変えない」の 1 つの規則にする（文字単位の空の範囲の `c` と同じ。差分テストの先頭に書いた）
+#[test]
+fn changing_an_empty_one_line_block_keeps_the_register() {
+    check(&[
+        ("|ab\n\ncd", "ylj<C-v>cZ<Esc>p", "ab\nZ|a\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>sZ<Esc>p", "ab\nZ|a\ncd"),
+        ("|ab\n\ncd", "ylj<C-v>CZ<Esc>p", "ab\nZ|a\ncd"),
+        ("|ab\n\ncd", "\"aylj<C-v>\"acZ<Esc>\"ap", "ab\nZ|a\ncd"),
+        // `.` で繰り返しても同じ
+        ("|ab\n\n\ncd", "ylj<C-v>cZ<Esc>j.p", "ab\nZ\nZ|a\ncd"),
+        // 文字単位の空の範囲の `c` と同じ
+        ("|ab\n\ncd", "yljCZ<Esc>p", "ab\nZ|a\ncd"),
+    ]);
+    check_with_register(&[
+        ("|", "<C-v>cZ<Esc>p", "Z|R"),
+        ("|", "<C-v>CZ<Esc>p", "Z|R"),
+        ("a\n|\nb", "<C-v>sZ<Esc>p", "a\nZ|R\nb"),
     ]);
 }

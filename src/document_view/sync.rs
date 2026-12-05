@@ -61,9 +61,13 @@ impl DocumentView {
     ) {
         for command in self.document.handle(event, &self.config) {
             match command {
-                // 付帯情報が置き換えを頼むのは、ファイルを読み直したときだけ（読み取り専用でも通す）
-                DocumentCommand::Replace { range, text } => {
-                    let change = TextChange::Reload { range, text: &text };
+                // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）
+                DocumentCommand::Reload { text } => {
+                    let all = 0..self.state.read(cx).text().len();
+                    let change = TextChange::Reload {
+                        range: all,
+                        text: &text,
+                    };
                     self.change_text(change, window, cx);
                 }
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),

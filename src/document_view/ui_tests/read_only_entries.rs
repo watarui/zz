@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use gpui_kit::base::input::{Cut, Paste, Undo};
-use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
+use gpui_kit::{ClipboardItem, Keystroke, TestAppContext, VisualTestContext};
+use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 
 use crate::host::memory::MemoryHost;
@@ -474,4 +475,50 @@ fn no_entry_changes_the_text_of_a_read_only_tab(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// 読み取り専用を解いてから次に描くまでの間に `u` を打っても、元に戻す。
+///
+/// エディタコンポーネントは最後に描いたときに読み取り専用なら元に戻すを受けない。それでも `u` が届くのは
+/// 描き直したあと: GPUI はキーを配る前に、描き直しの要るウインドウを描く（読み取り専用を解くと描き直しが要る）
+#[gpui_kit::test]
+fn undo_key_right_after_leaving_read_only_undoes(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "cat cat\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", with_vim);
+    keys(cx, "x");
+    // 読み取り専用にして描く
+    act(cx, ToggleReadOnly);
+    // 読み取り専用を解き、描かないうちに `u` を送る。テスト用の環境は 1 回の更新ごとに描き直すので、
+    // 1 回の更新の中で両方をする（`act` と `keys` は、それぞれのあとに描く）
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+        });
+        window.dispatch_keystroke(Keystroke::parse("u").expect("a key"), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "cat cat\n", "{}", summary(&view, cx));
+}
+
+/// 読み取り専用を解いてから次に描くまでの間にメニューの元に戻すが届いても、このタブを二重に借りない（落ちない）。
+///
+/// メニューのアクションはキーと違い、描き直さずに配られる。このタブは元に戻すをエディタコンポーネントに送る
+/// 間（[`DocumentView::change_text`]）このタブを借りていて、読み取り専用で描いたエディタコンポーネントは受けずに
+/// このタブの画面へ流す。流れてきたものは受け流す（元に戻さない）。次に描いたあとは元に戻せる
+#[gpui_kit::test]
+fn menu_undo_right_after_leaving_read_only_does_not_lease_the_tab_twice(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "cat cat\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", with_vim);
+    keys(cx, "x");
+    act(cx, ToggleReadOnly);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+        });
+        window.dispatch_action(Box::new(Undo), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "at cat\n", "{}", summary(&view, cx));
+    act(cx, Undo);
+    assert_eq!(text(&view, cx), "cat cat\n", "{}", summary(&view, cx));
 }

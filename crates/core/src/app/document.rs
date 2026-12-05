@@ -9,8 +9,6 @@
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 
-use std::ops::Range;
-
 use crate::i18n::Message;
 use std::path::{Path, PathBuf};
 
@@ -200,9 +198,8 @@ pub enum DocumentEvent {
 /// ドキュメントが Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentCommand {
-    /// テキストを置き換える
-    Replace {
-        range: Range<usize>,
+    /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
+    Reload {
         text: String,
     },
     MoveCursor(usize),
@@ -363,7 +360,7 @@ pub struct Document {
 /// テキストの変化が何によるものか。
 ///
 /// エディタコンポーネントは、利用者の編集でも Shell の置き換えでも同じ知らせ（[`DocumentEvent::TextChanged`]）を
-/// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentCommand::Replace`]）を
+/// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentCommand::Reload`]）を
 /// 頼んだら、次に届く変化はその結果なので、ここに覚えておく
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChangeSource {
@@ -720,8 +717,7 @@ impl Document {
         // 置き換えの結果として届く次の変化は、保存していない変更にしない
         self.next_change = ChangeSource::Reload;
         vec![
-            DocumentCommand::Replace {
-                range: 0..usize::MAX,
+            DocumentCommand::Reload {
                 text: document.text,
             },
             DocumentCommand::MoveCursor(0),
@@ -939,6 +935,35 @@ mod tests {
         assert_eq!(restored.line_endings(), split);
     }
 
+    /// セッションから戻した CSV / TSV も、セルの中の改行を言語の区切り文字で見分けて、行の区切りと
+    /// セルの中の改行をそれぞれの既定で保存する（区切り文字は付帯情報に残さず、戻すときに言語から作り直す）
+    #[test]
+    fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
+        let split = LineEndings {
+            line: LineEnding::Crlf,
+            in_cell: LineEnding::Lf,
+        };
+        for (path, saved, text) in [
+            ("/tmp/a.csv", "a,\"x\ny\"\r\nb,c\r\n", "a,\"x\ny\"\nb,c\n"),
+            (
+                "/tmp/a.tsv",
+                "a\t\"x\ny\"\r\nb\tc\r\n",
+                "a\t\"x\ny\"\nb\tc\n",
+            ),
+        ] {
+            let file = from_file(path, &decoded(saved));
+            assert_eq!(file.line_endings(), split, "{path}");
+            let restored = Document::restore(file.snapshot());
+            let save = restored.save_line_endings(text);
+            assert_eq!(save.apply(text), saved, "{path}");
+            // 既定だけで書けたので、混在の記録は持たない
+            assert_eq!(restored.after_save(text, &save), None, "{path}");
+            // すべて CRLF で書いたなら、セルの中の改行が既定と違うので記録を持つ
+            let all_crlf = SaveLineEndings::Uniform(LineEnding::Crlf);
+            assert!(restored.after_save(text, &all_crlf).is_some(), "{path}");
+        }
+    }
+
     /// 保存したあとの記録を受け取る（既定だけで書けるようになったら記録はなくなる）
     #[test]
     fn saving_replaces_the_mixed_record() {
@@ -1023,8 +1048,7 @@ mod tests {
         );
         assert_eq!(
             commands.first(),
-            Some(&DocumentCommand::Replace {
-                range: 0..usize::MAX,
+            Some(&DocumentCommand::Reload {
                 text: "a,b\n".to_string()
             })
         );

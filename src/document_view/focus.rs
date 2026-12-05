@@ -7,10 +7,13 @@
 //!
 //! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{
     Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, WeakEntity, Window,
 };
 use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
@@ -27,6 +30,9 @@ pub(super) struct FocusState {
     mouse_pressed: bool,
     /// メニューのアクションをエディタに回している最中か（[`DocumentView::forward`]）
     forwarding: bool,
+    /// このタブを更新しながら、エディタコンポーネントにアクションを送っている最中か（[`Self::send_to_editor`]）。
+    /// 元に戻す / やり直すの受け手（[`undo_listener`]）がこのタブを借りずに読めるよう、共有の `Cell` にする
+    sending: Rc<Cell<bool>>,
 }
 
 impl FocusState {
@@ -35,7 +41,17 @@ impl FocusState {
             holder: cx.focus_handle(),
             mouse_pressed: false,
             forwarding: false,
+            sending: Rc::default(),
         }
+    }
+
+    /// このタブを更新しながら、エディタコンポーネントにアクションを送る（[`DocumentView::change_text`]）。
+    /// 送っている間に、エディタコンポーネントが受けずに流してきた元に戻す / やり直すは受け流す（[`undo_listener`]）
+    pub(super) fn send_to_editor<R>(&self, send: impl FnOnce() -> R) -> R {
+        let sending = self.sending.replace(true);
+        let result = send();
+        self.sending.set(sending);
+        result
     }
 
     pub(super) fn mouse_pressed(&self) -> bool {
@@ -259,11 +275,13 @@ impl DocumentView {
     }
 
     /// 編集のアクション（メニューやショートカットから来る）を受ける。表表示なら表に、そうでなければエディタに回す
-    pub(super) fn with_edit_actions(element: Div, cx: &mut Context<Self>) -> Div {
+    pub(super) fn with_edit_actions(&self, element: Div, cx: &mut Context<Self>) -> Div {
+        let view = cx.entity().downgrade();
+        let sending = &self.focus.sending;
         element
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
-            .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_undo(action, w, cx)))
-            .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_undo(action, w, cx)))
+            .on_action(undo_listener::<Undo>(view.clone(), sending.clone()))
+            .on_action(undo_listener::<Redo>(view, sending.clone()))
             // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す。
             // 差分の一覧では、省略の行・空き行を除いて自分で写す（エディタコンポーネントには回さない）
             .capture_action(cx.listener(|this, _: &Copy, window, cx| {
@@ -295,6 +313,24 @@ impl DocumentView {
                     this.forward(action, w, cx);
                 }
             }))
+    }
+}
+
+/// メニューから来た元に戻す / やり直すを受ける（[`DocumentView::forward_undo`]）。
+///
+/// このタブを借りる `cx.listener` にしないのは、[`DocumentView::change_text`] がこのタブを更新しながら
+/// エディタコンポーネントに元に戻すを送るから。エディタコンポーネントは最後に描いたときに読み取り専用なら
+/// 受けずにここへ流す（読み取り専用を解いてから次に描くまでの間。キーは GPUI が描いてから配るので、
+/// 起きるのはメニューのアクションが続けて届いたとき）。流れてきたものは受け流す（元に戻さない。描いたあとは受ける）
+fn undo_listener<A: Action>(
+    view: WeakEntity<DocumentView>,
+    sending: Rc<Cell<bool>>,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    move |action, window, cx| {
+        if sending.get() {
+            return;
+        }
+        let _ = view.update(cx, |this, cx| this.forward_undo(action, window, cx));
     }
 }
 

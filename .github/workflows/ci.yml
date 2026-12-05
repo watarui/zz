@@ -12,11 +12,6 @@ on:
     tags: ["v*"]
   pull_request:
 
-# 続けて動かしたら、古い実行は止める
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
