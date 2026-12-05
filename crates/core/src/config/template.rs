@@ -48,6 +48,7 @@ mode_colors = true               # Color the mode indicator per mode
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
+key_hints = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
 
 [cursor]
 # color = "#ff8800"              # Cursor color (defaults to the theme color)

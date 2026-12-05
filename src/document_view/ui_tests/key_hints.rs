@@ -1,0 +1,290 @@
+//! キーの案内: 続きのキーを待ったまま間が空いたときだけ、ステータスバーのすぐ上に帯で出る。
+//!
+//! 待ちの種類と一覧の中身は `zz-core` のテストで確かめている。ここでは画面とのつなぎ込み
+//! （間を待つタイマー・次のキーや Esc で消えること・出さない場面・描く場所）を確かめる。
+
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::vim::{KEY_HINT_DELAY, ModeKind};
+
+use super::super::key_hints::BAND_ID;
+use super::super::status_bar::MODE_BADGE_ID;
+use super::super::{DocumentView, ShowFind};
+use super::{TABLE, act, keys, mode, open, table, text, without_vim};
+use crate::test_support::render;
+
+const TEXT: &str = "first line\nsecond \"quoted\" line\nthird line\n";
+
+/// 時計を進める（タイマーが切れていれば、その先まで動かす）
+fn wait(cx: &mut VisualTestContext, duration: Duration) {
+    cx.executor().advance_clock(duration);
+    cx.run_until_parked();
+}
+
+/// 案内が出るだけの間を空ける
+fn pause(cx: &mut VisualTestContext) {
+    wait(cx, KEY_HINT_DELAY + Duration::from_millis(1));
+}
+
+/// 出している案内（キーと説明）
+fn hints(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Option<Vec<(&'static str, &'static str)>> {
+    view.read_with(cx, |view, _| {
+        view.shown_key_hints().map(|hints| {
+            let entries = hints.entries.iter();
+            entries.map(|hint| (hint.keys, hint.description)).collect()
+        })
+    })
+}
+
+/// 帯を描いているか
+fn drawn(cx: &mut VisualTestContext) -> bool {
+    render(cx);
+    cx.update(|window, _| window.try_find(BAND_ID).is_some())
+}
+
+#[gpui_kit::test]
+fn pausing_after_g_shows_the_keys_that_can_follow(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    keys(cx, "g");
+    assert!(!drawn(cx), "打った直後は出さない");
+    // 間が空く少し前までは出ない
+    wait(cx, KEY_HINT_DELAY * 9 / 10);
+    assert!(!drawn(cx));
+    wait(cx, KEY_HINT_DELAY / 5);
+    let shown = hints(&view, cx).expect("the hints are shown");
+    assert!(shown.contains(&("g", "Go to the first line")), "{shown:?}");
+    assert!(shown.contains(&("u", "Make lowercase")), "{shown:?}");
+    assert!(drawn(cx));
+}
+
+#[gpui_kit::test]
+fn typing_the_next_key_right_away_never_shows_the_hints(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "jg");
+    wait(cx, KEY_HINT_DELAY / 2);
+    keys(cx, "g");
+    assert_eq!(super::text_cursor(&view, cx), 0);
+    // 待ちが終わったあとは、いくら待っても出ない（掛けたタイマーは取り消されている）
+    pause(cx);
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+}
+
+#[gpui_kit::test]
+fn the_next_key_hides_the_hints(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "jg");
+    pause(cx);
+    assert!(drawn(cx));
+    keys(cx, "g");
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(super::text_cursor(&view, cx), 0);
+}
+
+#[gpui_kit::test]
+fn escape_hides_the_hints(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "d");
+    pause(cx);
+    assert!(drawn(cx));
+    keys(cx, "<esc>");
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    pause(cx);
+    assert!(!drawn(cx));
+    assert_eq!(text(&view, cx), TEXT);
+}
+
+/// 待ちが続いても、キーを打つたびに間を数え直す（`d` のあとの回数、`d` のあとの `i`）
+#[gpui_kit::test]
+fn each_key_restarts_the_pause(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "d");
+    wait(cx, KEY_HINT_DELAY / 2);
+    keys(cx, "2");
+    wait(cx, KEY_HINT_DELAY / 2 + Duration::from_millis(10));
+    assert!(!drawn(cx), "`2` を打ってからは、まだ間が空いていない");
+    pause(cx);
+    let operator = hints(&view, cx).expect("the hints are shown");
+    assert!(operator.contains(&("d", "The whole line")), "{operator:?}");
+    // 待ちが変わったら、前の案内を消して、間が空いてから次の案内を出す
+    keys(cx, "i");
+    assert!(!drawn(cx));
+    pause(cx);
+    let objects = hints(&view, cx).expect("the hints are shown");
+    assert!(objects.contains(&("w", "Word")), "{objects:?}");
+    assert!(!objects.contains(&("d", "The whole line")), "{objects:?}");
+}
+
+#[gpui_kit::test]
+fn the_operator_hints_end_with_a_note(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "y");
+    pause(cx);
+    let note = view.read_with(cx, |view, _| {
+        view.shown_key_hints().and_then(|hints| hints.note)
+    });
+    assert_eq!(note, Some("Any other motion or text object works too"));
+}
+
+#[gpui_kit::test]
+fn the_hints_are_shown_in_visual_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "jwvi");
+    pause(cx);
+    let shown = hints(&view, cx).expect("the hints are shown");
+    assert!(shown.contains(&("\" ' `", "Quoted string")), "{shown:?}");
+    keys(cx, "\"");
+    assert!(!drawn(cx));
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    // 選んだだけ（待ちがない）なら出ない
+    pause(cx);
+    assert!(!drawn(cx));
+}
+
+#[gpui_kit::test]
+fn nothing_is_shown_while_typing_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "ig");
+    pause(cx);
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    assert!(text(&view, cx).starts_with("gfirst"));
+}
+
+#[gpui_kit::test]
+fn nothing_is_shown_in_the_command_line_or_search(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    for prompt in ["/", ":"] {
+        keys(cx, prompt);
+        assert_eq!(mode(&view, cx), ModeKind::Command);
+        keys(cx, "g");
+        pause(cx);
+        assert_eq!(hints(&view, cx), None, "{prompt}");
+        assert!(!drawn(cx), "{prompt}");
+        keys(cx, "<esc>");
+    }
+}
+
+/// 次の 1 文字なら何でもよい待ち（`f` `r`）と、回数だけのときは案内するものがない
+#[gpui_kit::test]
+fn nothing_is_shown_when_any_character_can_follow(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    for prefix in ["f", "r", "3"] {
+        keys(cx, prefix);
+        pause(cx);
+        assert_eq!(hints(&view, cx), None, "{prefix}");
+        assert!(!drawn(cx), "{prefix}");
+        keys(cx, "<esc>");
+    }
+}
+
+#[gpui_kit::test]
+fn the_setting_turns_the_hints_off(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |config| {
+        config.vim.key_hints = false;
+    });
+    keys(cx, "g");
+    pause(cx);
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    // キーはふつうに効く
+    keys(cx, "jgg");
+    assert_eq!(super::text_cursor(&view, cx), 0);
+}
+
+#[gpui_kit::test]
+fn nothing_is_shown_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, without_vim);
+    keys(cx, "g");
+    pause(cx);
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+}
+
+/// 表表示は表のキーで動くので、本文の Vim の案内は出さない
+#[gpui_kit::test]
+fn nothing_is_shown_in_the_table_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "g");
+    pause(cx);
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+}
+
+/// フォーカスがほかへ移ったら（検索バーを開いた）消える
+#[gpui_kit::test]
+fn moving_the_focus_away_hides_the_hints(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "g");
+    pause(cx);
+    assert!(drawn(cx));
+    act(cx, ShowFind);
+    assert!(!drawn(cx));
+    assert_eq!(hints(&view, cx), None);
+}
+
+/// 帯はステータスバーのすぐ上に、ウインドウの幅いっぱいに重ねる（本文を動かさない）
+#[gpui_kit::test]
+fn the_band_sits_just_above_the_status_bar(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    render(cx);
+    let editor_before = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    keys(cx, "g");
+    pause(cx);
+    render(cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
+        let bottom = band.origin.y + band.size.height;
+        assert!(
+            (bottom - status_top).abs() <= gpui_kit::px(1.),
+            "{band:?} {status_top:?}"
+        );
+        assert_eq!(band.origin.x, gpui_kit::px(0.));
+        assert_eq!(band.size.width, window.viewport_size().width);
+        assert!(band.size.height > gpui_kit::px(0.));
+        assert!(band.origin.y > gpui_kit::px(0.), "{band:?}");
+    });
+    let editor_after = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    assert_eq!(
+        editor_before, editor_after,
+        "本文の見えている行は変わらない"
+    );
+}
+
+/// 帯の中は段組み: 幅があれば横に並べ、狭ければ段を増やす（はみ出さない）
+#[gpui_kit::test]
+fn the_entries_flow_into_as_many_columns_as_fit(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "g");
+    pause(cx);
+    let count = hints(&view, cx).expect("the hints are shown").len();
+    let band = |cx: &mut VisualTestContext| {
+        render(cx);
+        cx.update(|window, _| {
+            let band = window.find(BAND_ID).bounds();
+            assert_eq!(band.size.width, window.viewport_size().width);
+            band.size.height
+        })
+    };
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
+    let wide = band(cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(800.)));
+    let narrow = band(cx);
+    assert!(wide < narrow, "{wide:?} {narrow:?}");
+    // 広ければ 1 行に 1 つではない（1 つの高さは 16 px より大きい）
+    assert!(count >= 12, "{count}");
+    assert!(wide < gpui_kit::px(16. * 12.), "{wide:?}");
+    // 狭くても、案内は出たまま（待ちは変わっていない）
+    assert_eq!(hints(&view, cx).map(|shown| shown.len()), Some(count));
+}

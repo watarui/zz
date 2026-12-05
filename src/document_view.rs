@@ -22,6 +22,7 @@
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印） |
+//! | `key_hints` | キーの案内（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `ai_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `grid` | CSV / TSV の表表示 |
@@ -38,6 +39,7 @@ mod focus;
 mod git_menu;
 mod grid;
 mod invisibles;
+mod key_hints;
 mod messages;
 mod multi_cursor;
 mod saving;
@@ -103,6 +105,7 @@ use find_bar::FindBar;
 use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
+use key_hints::KeyHintBand;
 use messages::Messages;
 use search_marks::SearchMarks;
 use selection::SelectionWatch;
@@ -171,6 +174,8 @@ pub struct DocumentView {
 
     /// ステータスバーに出す知らせ
     messages: Messages,
+    /// キーの案内（続きのキーを待ったまま間が空いたら出す帯）
+    key_hints: KeyHintBand,
     /// ステータスバーを誰が描くか
     status_bar: StatusBar,
     /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
@@ -280,6 +285,7 @@ impl DocumentView {
             annotations: None,
             occurrences: Vec::new(),
             messages: Messages::default(),
+            key_hints: KeyHintBand::default(),
             status_bar: StatusBar::Own,
             file_mode: None,
             git: GitStatus::default(),
@@ -545,6 +551,7 @@ impl Render for DocumentView {
         let ex_bar = self.render_ex_bar(cx);
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
+        let key_hints = self.render_key_hints(window, cx);
         let root = v_flex()
             .size_full()
             .relative()
@@ -563,6 +570,7 @@ impl Render for DocumentView {
             .children(top_margin)
             .children(body)
             .children(overlays)
+            .children(key_hints)
             .children(status_bar)
             .children(ex_bar)
     }

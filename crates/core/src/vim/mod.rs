@@ -13,6 +13,7 @@ mod engine;
 mod ex;
 pub mod ex_catalog;
 mod highlight;
+mod hints;
 mod input;
 mod number;
 mod state;
@@ -31,6 +32,7 @@ pub use command::{
     VimOption,
 };
 pub use highlight::SearchHighlight;
+pub use hints::{KEY_HINT_DELAY, KeyHint, KeyHints, Place, Waiting};
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use state::Settings;
