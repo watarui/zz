@@ -385,7 +385,7 @@ proptest::proptest! {
         before_finishing: bool,
         coarse: bool,
     ) {
-        use crate::transform::line_diff::{DEFAULT_CONTEXT, side_by_side};
+        use crate::transform::line_diff::{DEFAULT_CONTEXT, Unit, side_by_side};
         let deadline = coarse.then(past);
         let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
         diff.toggle_layout();
@@ -395,7 +395,7 @@ proptest::proptest! {
         let job = diff.toggle_scope();
         proptest::prop_assert_eq!(diff.status(), Status::Computing);
         proptest::prop_assert!(diff.finish(job.run(deadline)));
-        let all = side_by_side(&old, &new, usize::MAX, deadline);
+        let all = side_by_side(&old, &new, usize::MAX, deadline, Unit::Grapheme);
         proptest::prop_assert_eq!(diff.lines(), Lines::Split(&all.rows));
         proptest::prop_assert_eq!(diff.status(), Status::Ready(all.precision));
         proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&all.rows));
@@ -403,7 +403,7 @@ proptest::proptest! {
 
         let job = diff.toggle_scope();
         proptest::prop_assert!(diff.finish(job.run(deadline)));
-        let changes = side_by_side(&old, &new, DEFAULT_CONTEXT, deadline);
+        let changes = side_by_side(&old, &new, DEFAULT_CONTEXT, deadline, Unit::Grapheme);
         proptest::prop_assert_eq!(diff.lines(), Lines::Split(&changes.rows));
         proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&changes.rows));
     }
@@ -438,4 +438,264 @@ fn skipped_lines_are_shown_as_a_count() {
         .map(|(text, _)| text)
         .collect();
     assert_eq!(skipped, ["⋯ 6 lines", "⋯ 7 lines"]);
+}
+
+// セルごとに比べる（CSV / TSV どうし）
+
+/// 1 行ずつのテキストを比べて、変更前の行・変更後の行の変わった所（行の中の文字列）を返す
+fn changed_parts(old: &str, new: &str, granularity: Granularity) -> (Vec<String>, Vec<String>) {
+    let (mut diff, job) = Diff::with_granularity(side("前", old), side("後", new), granularity);
+    finish(&mut diff, job);
+    let listing = unified(&diff).unwrap();
+    let parts = |kind: LineKind| -> Vec<String> {
+        listing
+            .lines()
+            .iter()
+            .filter(|line| line.kind == kind)
+            .flat_map(|line| &line.highlights)
+            .map(|range| listing.text()[range.clone()].to_string())
+            .collect()
+    };
+    (parts(LineKind::Removed), parts(LineKind::Added))
+}
+
+fn parts(old: &[&str], new: &[&str]) -> (Vec<String>, Vec<String>) {
+    let owned = |parts: &[&str]| parts.iter().map(ToString::to_string).collect();
+    (owned(old), owned(new))
+}
+
+const CSV: Granularity = Granularity::Cells(Delimiter::Comma);
+const TSV: Granularity = Granularity::Cells(Delimiter::Tab);
+
+/// セルごとに比べるのは、比べる 2 つがどちらも同じ区切り文字の文書のときだけ
+#[test]
+fn cells_are_compared_only_between_documents_with_the_same_delimiter() {
+    let (comma, tab) = (Some(Delimiter::Comma), Some(Delimiter::Tab));
+    assert_eq!(Granularity::between(comma, comma), CSV);
+    assert_eq!(Granularity::between(tab, tab), TSV);
+    for (old, new) in [
+        (comma, tab),
+        (tab, comma),
+        (comma, None),
+        (None, tab),
+        (None, None),
+    ] {
+        assert_eq!(Granularity::between(old, new), Granularity::Characters);
+    }
+}
+
+/// CSV どうしでは、変わったセルを丸ごと、足したセルを区切り文字ごと。ふつうの比べ方（文字ごと）は今までどおり
+#[test]
+fn csv_lines_are_compared_by_cells() {
+    let (old, new) = (
+        "id,name,city\n1,alice,tokyo\n",
+        "id,name,city\n1,alike,tokyo\n",
+    );
+    assert_eq!(changed_parts(old, new, CSV), parts(&["alice"], &["alike"]));
+    assert_eq!(
+        changed_parts(old, new, Granularity::Characters),
+        parts(&["c"], &["k"])
+    );
+    // 列を途中に足した行: 足したセルと区切り文字だけ（後ろのセルは変わっていない）
+    assert_eq!(
+        changed_parts("1,alice,tokyo\n", "1,alice,30,tokyo\n", CSV),
+        parts(&[], &["30,"])
+    );
+    // 列を消した行
+    assert_eq!(
+        changed_parts("1,alice,30,tokyo\n", "1,alice,tokyo\n", CSV),
+        parts(&["30,"], &[])
+    );
+    // 全角・行末の空のセル（続けて変わったセルは、あいだの区切り文字ごと）
+    assert_eq!(
+        changed_parts("1,東京,\n", "1,大阪,済\n", CSV),
+        parts(&["東京,"], &["大阪,済"])
+    );
+}
+
+/// `Diff::new` は文字ごとに比べる
+#[test]
+fn a_plain_diff_compares_by_characters() {
+    let (old, new) = ("1,alice,tokyo\n", "1,alike,tokyo\n");
+    let (mut plain, job) = Diff::new(side("前", old), side("後", new));
+    finish(&mut plain, job);
+    let (mut characters, job) =
+        Diff::with_granularity(side("前", old), side("後", new), Granularity::Characters);
+    finish(&mut characters, job);
+    assert_eq!(plain.lines(), characters.lines());
+    let listing = unified(&plain).unwrap();
+    let marked: Vec<&str> = listing.lines()[0]
+        .highlights
+        .iter()
+        .map(|range| &listing.text()[range.clone()])
+        .collect();
+    assert_eq!(marked, ["c"]);
+}
+
+/// クォートの中の区切り文字と `""` は、セルの中身（表の読み方と同じ）
+#[test]
+fn quoted_delimiters_and_escaped_quotes_stay_inside_a_cell() {
+    assert_eq!(
+        changed_parts("1,\"a,b\",x\n", "1,\"a,c\",x\n", CSV),
+        parts(&["\"a,b\""], &["\"a,c\""])
+    );
+    assert_eq!(
+        changed_parts(
+            "1,\"say \"\"hi\"\", ok\",x\n",
+            "1,\"say \"\"yo\"\", ok\",x\n",
+            CSV
+        ),
+        parts(&["\"say \"\"hi\"\", ok\""], &["\"say \"\"yo\"\", ok\""])
+    );
+    // クォートの中の区切り文字は、足した列にならない
+    assert_eq!(
+        changed_parts("\"a,b\",x\n", "\"a,b\",y,x\n", CSV),
+        parts(&[], &["y,"])
+    );
+}
+
+/// TSV はタブで分ける（`,` はセルの中身）
+#[test]
+fn tsv_lines_are_compared_by_tab_separated_cells() {
+    assert_eq!(
+        changed_parts("1\ta,b\ttokyo\n", "1\ta,c\tosaka\tx\n", TSV),
+        parts(&["a,b\ttokyo"], &["a,c\tosaka\tx"])
+    );
+    assert_eq!(
+        changed_parts("1\ta,b\ttokyo\n", "1\ta,b\t30\ttokyo\n", TSV),
+        parts(&[], &["30\t"])
+    );
+}
+
+/// クォートが行の中で閉じない行（セルの中の改行）のある対は、その対だけ文字ごとに比べる
+#[test]
+fn a_pair_with_an_unclosed_quote_falls_back_to_characters() {
+    let (old, new) = ("1,\"abc\n2,xyz,p\n", "1,\"abd\n2,xyw,p\n");
+    assert_eq!(
+        changed_parts(old, new, CSV),
+        parts(&["c", "xyz"], &["d", "xyw"])
+    );
+    // 片方だけ閉じていなくても
+    assert_eq!(
+        changed_parts("1,\"abc\"\n", "1,\"abd\n", CSV),
+        parts(&["c\""], &["d"])
+    );
+}
+
+/// 範囲・並べ方・向きを切り替えても、セルごとのまま
+#[test]
+fn toggling_keeps_comparing_by_cells() {
+    let (old, new) = ("1,alice,tokyo\n", "1,alike,osaka\n");
+    let (mut diff, job) = Diff::with_granularity(side("前", old), side("後", new), CSV);
+    finish(&mut diff, job);
+    let pairs = |side: &LineSide| -> Vec<(usize, usize)> {
+        side.highlights
+            .iter()
+            .map(|range| (range.start, range.end))
+            .collect()
+    };
+    // 変わった所（始まりと終わり）を、行ごとに
+    let highlights = |diff: &Diff| -> Vec<Vec<(usize, usize)>> {
+        match diff.lines() {
+            Lines::Unified(lines) => lines
+                .iter()
+                .filter_map(|line| match line {
+                    UnifiedLine::Removed(side) | UnifiedLine::Added(side) => Some(pairs(side)),
+                    _ => None,
+                })
+                .collect(),
+            Lines::Split(rows) => rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Changed(pair) => pair.left().map(pairs),
+                    _ => None,
+                })
+                .collect(),
+        }
+    };
+    assert_eq!(highlights(&diff), [[(2, 13)], [(2, 13)]]);
+    let job = diff.toggle_scope();
+    finish(&mut diff, job);
+    assert_eq!(highlights(&diff), [[(2, 13)], [(2, 13)]]);
+    diff.toggle_layout();
+    assert_eq!(highlights(&diff), [[(2, 13)]]);
+    let job = diff.reverse();
+    finish(&mut diff, job);
+    assert_eq!(highlights(&diff), [[(2, 13)]]);
+}
+
+proptest::proptest! {
+    /// 1 行をセルに分けた結果は、表の索引（テキスト全体を読んだもの）のその行のセルと同じ。
+    /// セルの中に改行のないテキストで確かめる（クォートがすべて閉じていて、表の行とテキストの行が合う）
+    #[test]
+    fn splitting_a_line_agrees_with_the_sheet(text in "[ab\",\t\n]{0,24}", tab: bool) {
+        use crate::sheet::{CellPos, Quotes, Sheet};
+        let delimiter = if tab { Delimiter::Tab } else { Delimiter::Comma };
+        let sheet = Sheet::parse(&text, delimiter);
+        let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).split('\n').collect();
+        if sheet.quotes() == Quotes::Closed && sheet.row_count() == lines.len() {
+            for (row, line) in lines.iter().enumerate() {
+                let start = sheet.row_start(row).unwrap();
+                let expected: Vec<Range<usize>> = (0..sheet.row_len(row))
+                    .map(|column| {
+                        let cell = sheet.cell(CellPos::new(row, column)).unwrap();
+                        cell.start - start..cell.end - start
+                    })
+                    .collect();
+                proptest::prop_assert_eq!(sheet::line_cells(line, delimiter), Some(expected));
+            }
+        }
+    }
+
+    /// セルに分けた範囲は、区切り文字 1 つをはさんで行を覆う。クォートが閉じない行は分けない
+    #[test]
+    fn cells_of_a_line_cover_it_with_single_delimiters(line in "[ab\"あ,\t]{0,16}", tab: bool) {
+        let delimiter = if tab { Delimiter::Tab } else { Delimiter::Comma };
+        if let Some(cells) = sheet::line_cells(&line, delimiter) {
+            let joined: Vec<&str> = cells.iter().map(|cell| &line[cell.clone()]).collect();
+            proptest::prop_assert_eq!(joined.join(delimiter.as_str()), line.clone());
+            proptest::prop_assert_eq!(cells.first().map(|cell| cell.start), Some(0));
+            for pair in cells.windows(2) {
+                proptest::prop_assert_eq!(pair[0].end + 1, pair[1].start);
+            }
+        } else {
+            proptest::prop_assert_eq!(
+                crate::sheet::Sheet::parse(&line, delimiter).quotes(),
+                crate::sheet::Quotes::Unclosed
+            );
+        }
+    }
+
+    /// CSV どうしの差分でも、変わった所の範囲は一覧の行の中に収まり、昇順で重ならず、文字の境目にある
+    /// （クォートが閉じない行で文字ごとに戻る対も含む）
+    #[test]
+    fn cell_highlights_stay_inside_their_lines(
+        old in "[ab\"あ,\n]{0,24}",
+        new in "[ab\"あ,\n]{0,24}",
+        split: bool,
+    ) {
+        let (mut diff, job) = Diff::with_granularity(side("前", &old), side("後", &new), CSV);
+        finish(&mut diff, job);
+        if split {
+            diff.toggle_layout();
+        }
+        let listings = match diff.listings(Language::En).unwrap() {
+            Listings::Unified(listing) => vec![listing],
+            Listings::Split { left, right } => vec![left, right],
+        };
+        for listing in listings {
+            let text = listing.text();
+            let mut start = 0;
+            for (line, info) in text.split('\n').zip(listing.lines()) {
+                let end = start + line.len();
+                let mut from = start;
+                for range in &info.highlights {
+                    proptest::prop_assert!(from <= range.start && range.start < range.end && range.end <= end);
+                    proptest::prop_assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
+                    from = range.end;
+                }
+                start = end + 1;
+            }
+        }
+    }
 }

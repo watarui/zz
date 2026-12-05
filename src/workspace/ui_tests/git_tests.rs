@@ -139,6 +139,22 @@ fn comparing_with_head_opens_the_committed_text_in_a_new_tab(cx: &mut TestAppCon
     assert_eq!(new, side("a.txt", "xalpha\n"));
 }
 
+/// CSV のファイルを HEAD と比べると、変わったセルを丸ごと強調する（HEAD の中身も同じパスの CSV）
+#[gpui_kit::test]
+fn comparing_a_csv_file_with_head_highlights_whole_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.csv", "id,name\n1,alike\n")
+            .with_git_status("/w/a.csv", info("main", FileStatus::Modified))
+            .with_git_head("/w/a.csv", b"id,name\n1,alice\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.csv");
+    act(cx, CompareWithHead);
+    cx.run_until_parked();
+    assert_eq!(super::diff_highlights(&workspace, cx), ["alice", "alike"]);
+}
+
 /// HEAD の中身も、ファイルを開くときと同じく文字コードを判別し、改行を LF にそろえて比べる
 #[gpui_kit::test]
 fn head_contents_are_decoded_like_a_file(cx: &mut TestAppContext) {

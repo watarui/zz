@@ -10,17 +10,19 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{Layout, Side};
+use zz_core::app::tabs::DocumentId;
 
 use super::{
-    act, active_diff, file, input, last_told, open, open_path, open_vim, open_with, press,
-    reload_settings, scratch, selected, session, set_clipboard, tab_ids, told, wait_for_persist,
-    without_vim,
+    act, active_diff, diff_highlights, file, input, last_told, open, open_path, open_vim,
+    open_with, press, reload_settings, scratch, selected, session, set_clipboard, tab_ids, told,
+    wait_for_persist, without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
     TogglePalette,
 };
 use crate::host::memory::MemoryHost;
+use crate::palette::Compare;
 use crate::workspace::Workspace;
 
 fn side(title: &str, text: &str) -> Side {
@@ -462,4 +464,137 @@ fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppCon
             .is_some_and(|view| view.read(cx).is_active(window, cx))
     });
     assert!(document);
+}
+
+// ---- CSV / TSV どうしは、行の中の変わった所をセルごとに ----
+
+const OLD_CSV: &str = "id,name,city\n1,alice,tokyo\n";
+const NEW_CSV: &str = "id,name,city\n1,alike,tokyo\n";
+
+/// 2 つのファイルを開き、`new`（選んでいるタブ）を `old` のタブと比べたときに強調する文字列
+fn highlights_between_tabs(
+    cx: &mut TestAppContext,
+    (old, old_text): (&str, &str),
+    (new, new_text): (&str, &str),
+) -> Vec<String> {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file(old, old_text)
+            .with_file(new, new_text),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, old);
+    open_path(&workspace, cx, new);
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.compare(Compare::Tab(DocumentId::new(2)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    diff_highlights(&workspace, cx)
+}
+
+/// CSV のタブどうしを比べると、変わったセルを丸ごと強調する
+#[gpui_kit::test]
+fn comparing_csv_tabs_highlights_whole_cells(cx: &mut TestAppContext) {
+    assert_eq!(
+        highlights_between_tabs(cx, ("/w/old.csv", OLD_CSV), ("/w/new.csv", NEW_CSV)),
+        ["alice", "alike"]
+    );
+}
+
+/// 列を足した行は、足したセルと区切り文字だけを強調する（後ろのセルは強調しない）
+#[gpui_kit::test]
+fn comparing_csv_tabs_highlights_only_an_added_column(cx: &mut TestAppContext) {
+    assert_eq!(
+        highlights_between_tabs(
+            cx,
+            ("/w/old.csv", "id,name,city\n1,alice,tokyo\n"),
+            ("/w/new.csv", "id,name,age,city\n1,alice,30,tokyo\n"),
+        ),
+        ["age,", "30,"]
+    );
+}
+
+/// TSV のタブどうしも、セル（タブ区切り）ごと
+#[gpui_kit::test]
+fn comparing_tsv_tabs_highlights_whole_cells(cx: &mut TestAppContext) {
+    assert_eq!(
+        highlights_between_tabs(
+            cx,
+            ("/w/old.tsv", "id\tname\n1\talice\n"),
+            ("/w/new.tsv", "id\tname\n1\talike\n"),
+        ),
+        ["alice", "alike"]
+    );
+}
+
+/// ふつうのテキストどうしは、今までどおり文字ごと（中身が CSV の形でも）
+#[gpui_kit::test]
+fn comparing_text_tabs_highlights_characters(cx: &mut TestAppContext) {
+    assert_eq!(
+        highlights_between_tabs(cx, ("/w/old.txt", OLD_CSV), ("/w/new.txt", NEW_CSV)),
+        ["c", "k"]
+    );
+}
+
+/// 片方がふつうのテキストなら、文字ごと
+#[gpui_kit::test]
+fn comparing_a_csv_tab_with_a_text_tab_highlights_characters(cx: &mut TestAppContext) {
+    assert_eq!(
+        highlights_between_tabs(cx, ("/w/old.txt", OLD_CSV), ("/w/new.csv", NEW_CSV)),
+        ["c", "k"]
+    );
+}
+
+/// 区切り文字が違う 2 つも、文字ごと
+#[gpui_kit::test]
+fn comparing_a_csv_tab_with_a_tsv_tab_highlights_characters(cx: &mut TestAppContext) {
+    assert_eq!(
+        highlights_between_tabs(cx, ("/w/old.tsv", OLD_CSV), ("/w/new.csv", NEW_CSV)),
+        ["c", "k"]
+    );
+}
+
+/// 保存されているファイルとの比較: CSV のタブなら、相手も同じファイルなのでセルごと
+#[gpui_kit::test]
+fn comparing_a_csv_tab_with_its_saved_file_highlights_whole_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", OLD_CSV));
+    let mut config = without_vim();
+    // テキストで開いて、先頭に 1 文字打つ
+    config.csv.table = false;
+    let (workspace, cx) = open_with(cx, &host, None, config);
+    open_path(&workspace, cx, "/w/a.csv");
+    input(cx, "x");
+    act(cx, CompareWithSaved);
+    cx.run_until_parked();
+    assert_eq!(diff_highlights(&workspace, cx), ["id", "xid"]);
+}
+
+/// 選んだファイルとの比較: どちらも CSV ならセルごと
+#[gpui_kit::test]
+fn comparing_a_csv_tab_with_a_chosen_csv_file_highlights_whole_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/old.csv", OLD_CSV)
+            .with_file("/w/new.csv", NEW_CSV),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/new.csv");
+    act(cx, CompareWithFile);
+    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/w/old.csv")]));
+    cx.run_until_parked();
+    assert_eq!(diff_highlights(&workspace, cx), ["alice", "alike"]);
+}
+
+/// クリップボードには言語がないので、CSV のタブと比べても文字ごと
+#[gpui_kit::test]
+fn comparing_a_csv_tab_with_the_clipboard_highlights_characters(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/new.csv", NEW_CSV));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/new.csv");
+    set_clipboard(cx, OLD_CSV);
+    act(cx, CompareWithClipboard);
+    cx.run_until_parked();
+    assert_eq!(diff_highlights(&workspace, cx), ["c", "k"]);
 }

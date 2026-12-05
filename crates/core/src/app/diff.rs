@@ -3,6 +3,7 @@
 //! 計算は [`crate::transform::line_diff`]。大きなテキストでは時間がかかるので、計算は [`Job`] に切り出し、
 //! 呼ぶ側が好きな所（裏のスレッドなど）で [`Job::run`] して、結果（[`Computed`]）を [`Diff::finish`] で受け取る。
 //! 向きや範囲を切り替えると新しい [`Job`] を返し、それより前に頼んだ計算の結果は受け取らない（世代で見分ける）。
+//! 対になった 2 行の中の変わった所は、ふつうは文字ごとに、CSV / TSV どうしならセルごとに比べる（[`Granularity`]）。
 //! 並べ方（上下 / 左右）の切り替えは、持っている左右の行（[`Row`]）から組み直す（差分は取り直さない）。
 //! 範囲（変更箇所だけ / 全行）の切り替えも差分は取り直さない: 比べた結果はいつも変更箇所だけの行で持ち、
 //! 全行は、省いた所を変更前のテキストから戻して作る（行の数だけかかるので、これも [`Job`] の中でする）。
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::i18n::Language;
+use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
     self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, Version,
 };
@@ -52,6 +54,28 @@ pub enum Direction {
     RightToLeft,
 }
 
+/// 対になった 2 行（変更前の行と変更後の行）の中で、変わった所を比べる細かさ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Granularity {
+    /// 文字（書記素）ごと
+    Characters,
+    /// セルごと（CSV / TSV どうし）。変わったセルを丸ごと、足した・消したセルを区切り文字ごと、変わった所にする。
+    /// クォートが行の中で閉じない行（セルの中の改行）のある対は、文字ごとに比べる
+    Cells(Delimiter),
+}
+
+impl Granularity {
+    /// 比べる 2 つの文書の区切り文字（CSV / TSV でなければ `None`）から決める。
+    /// セルごとに比べるのは、両方が同じ区切り文字のときだけ
+    #[must_use]
+    pub fn between(old: Option<Delimiter>, new: Option<Delimiter>) -> Self {
+        match (old, new) {
+            (Some(old), Some(new)) if old == new => Self::Cells(old),
+            _ => Self::Characters,
+        }
+    }
+}
+
 /// 比べるテキストの片方
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Side {
@@ -78,6 +102,7 @@ pub struct Job {
     old: Arc<str>,
     new: Arc<str>,
     scope: Scope,
+    granularity: Granularity,
     /// もう比べてあれば、その結果（範囲を切り替えただけなら、差分は取り直さない）
     compared: Option<Compared>,
 }
@@ -88,8 +113,21 @@ impl Job {
     #[must_use]
     pub fn run(self, deadline: Option<Instant>) -> Computed {
         let compared = self.compared.unwrap_or_else(|| {
-            let SideBySide { rows, precision } =
-                line_diff::side_by_side(&self.old, &self.new, line_diff::DEFAULT_CONTEXT, deadline);
+            let cells;
+            let unit = match self.granularity {
+                Granularity::Characters => line_diff::Unit::Grapheme,
+                Granularity::Cells(delimiter) => {
+                    cells = move |line: &str| sheet::line_cells(line, delimiter);
+                    line_diff::Unit::Cell(&cells)
+                }
+            };
+            let SideBySide { rows, precision } = line_diff::side_by_side(
+                &self.old,
+                &self.new,
+                line_diff::DEFAULT_CONTEXT,
+                deadline,
+                unit,
+            );
             Compared {
                 counts: line_diff::counts(&rows),
                 identical: self.old == self.new,
@@ -189,7 +227,7 @@ pub struct LineInfo {
     pub old: Option<usize>,
     /// 変更後の行番号（1 始まり）
     pub new: Option<usize>,
-    /// 変わった文字の範囲（[`Listing::text`] のバイトオフセット）
+    /// 変わった文字（セルごとに比べたなら、セル）の範囲（[`Listing::text`] のバイトオフセット）
     pub highlights: Vec<Range<usize>>,
 }
 
@@ -383,6 +421,7 @@ pub struct Diff {
     direction: Direction,
     layout: Layout,
     scope: Scope,
+    granularity: Granularity,
     /// 最後に頼んだ計算の世代（これと違う結果は古いので受け取らない）
     generation: u64,
     state: State,
@@ -390,14 +429,20 @@ pub struct Diff {
 
 impl Diff {
     /// `old`（変更前）と `new`（変更後）を比べる。最初は上下に、変更箇所だけを出す。
-    /// 計算中の状態で作り、計算する [`Job`] を返す
+    /// 計算中の状態で作り、計算する [`Job`] を返す。行の中の変わった所は、文字ごとに比べる
     pub fn new(old: Side, new: Side) -> (Self, Job) {
+        Self::with_granularity(old, new, Granularity::Characters)
+    }
+
+    /// [`Diff::new`] と同じ。行の中の変わった所を比べる細かさを決めて作る
+    pub fn with_granularity(old: Side, new: Side, granularity: Granularity) -> (Self, Job) {
         let mut diff = Self {
             old,
             new,
             direction: Direction::LeftToRight,
             layout: Layout::Unified,
             scope: Scope::Changes,
+            granularity,
             generation: 0,
             state: State::Computing(None),
         };
@@ -414,6 +459,7 @@ impl Diff {
             old: self.old.text.clone(),
             new: self.new.text.clone(),
             scope: self.scope,
+            granularity: self.granularity,
             compared,
         }
     }

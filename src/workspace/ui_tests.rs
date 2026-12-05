@@ -180,6 +180,28 @@ fn active_diff(
     })
 }
 
+/// 選んでいる差分のタブの一覧で、変わった所として強調する文字列（一覧の行の順。差分のタブでなければ空）
+fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    let Some(view) = active_diff(workspace, cx) else {
+        return Vec::new();
+    };
+    view.read_with(cx, |view, cx| {
+        view.listing_views()
+            .iter()
+            .flat_map(|listing| {
+                let listing = listing.read(cx);
+                let text = listing.text(cx);
+                let lines = listing.listing_lines().unwrap_or_default();
+                lines
+                    .iter()
+                    .flat_map(|line| &line.highlights)
+                    .map(|range| text[range.clone()].to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    })
+}
+
 fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     workspace.read_with(cx, |workspace, _| workspace.palette.is_some())
 }
