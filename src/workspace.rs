@@ -44,9 +44,9 @@ use zz_core::vim::{Overwrite, TabRequest};
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
 use crate::actions::{
     self, CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, ReopenClosedTab,
-    RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3,
-    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
+    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit,
+    ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
 };
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::{Host, Reveal};
@@ -185,6 +185,13 @@ impl Workspace {
 
     /// ウインドウと一緒に生きる購読
     fn lifecycle(window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 4] {
+        // ウインドウを閉じようとしたとき（OS の閉じるボタンなど）。失うものがあれば確かめてから
+        // （[`Self::may_close_window`]。ふつうの起動ではいつでも閉じてよい）
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.may_close_window(window, cx))
+                .unwrap_or(true)
+        });
         [
             // OS の外観（ライト / ダーク）が変わったら合わせる
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -754,6 +761,13 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
                 this.cycle_tab_style(cx);
+            }))
+            // 終了。閉じてよければ、アプリの受け口（終了する）に渡す。確かめるときは、答えを待って
+            // ウインドウを閉じる（ウインドウがなくなればアプリは終わる）
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.may_close_window(window, cx) {
+                    cx.propagate();
+                }
             }))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
             .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| {

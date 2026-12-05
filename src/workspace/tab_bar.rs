@@ -156,6 +156,8 @@ impl Workspace {
             // タイトルバーの下の線は消し、タブバーの下の線だけを残す。選んでいるタブはその線を
             // 自分の地で覆うので、タブと本文がつながって見える（Zed と同じ）
             .border_b_0()
+            // Linux で自分で描く閉じるボタン。失うものがあれば確かめてから閉じる
+            .on_close_window(cx.listener(|this, _, window, cx| this.close_window(window, cx)))
             .child(
                 h_flex()
                     .id("tab-strip")

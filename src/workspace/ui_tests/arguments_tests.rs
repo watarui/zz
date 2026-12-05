@@ -6,17 +6,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::Side;
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, active_diff, active_path, file, last_told, open, open_arguments, open_launched, open_with,
-    scratch, selected, session, tab_ids, wait_for_persist, without_vim,
+    act, active_diff, active_path, active_text, file, input, last_told, open, open_arguments,
+    open_launched, open_with, scratch, selected, session, tab_ids, wait_for_persist, without_vim,
 };
-use crate::actions::{CloseTab, NewTab};
+use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -392,4 +392,126 @@ fn a_far_line_is_scrolled_into_view(cx: &mut TestAppContext) {
     open_arguments(&workspace, cx, &["/w/long.txt:1500"]);
     let rows = visible_rows(&workspace, cx);
     assert!(rows.contains(&1499), "{rows:?}");
+}
+
+// ---- --diff のウインドウを閉じる前の確認 ----
+
+/// `--diff` に c.txt を添えて起動し、c.txt（選んでいるタブ）に 1 文字打つ
+fn diff_with_an_edited_file<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_launched(cx, host, None, without_vim(), Launch::DiffOnly);
+    open_arguments(
+        &workspace,
+        cx,
+        &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt"],
+    );
+    input(cx, "x");
+    (workspace, cx)
+}
+
+/// 差分ビューアとして呼ばれたウインドウはセッションに残さないので、未保存の変更があれば閉じる前に確かめる。
+/// 取り消せば残り、閉じると答えれば閉じる
+#[gpui_kit::test]
+fn closing_a_diff_window_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = diff_with_an_edited_file(cx, &host);
+    assert!(!cx.simulate_close(), "the window must not close yet");
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "Close \"c.txt\"?".to_string(),
+            "Unsaved changes will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(
+        active_text(&workspace, cx).as_deref(),
+        Some("xone\ntwo words\nthree\n")
+    );
+    // もう一度閉じようとして、閉じると答える
+    assert!(!cx.simulate_close());
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    assert_eq!(host.sessions().len(), 0);
+}
+
+/// 終了（Quit）も同じ。新しいタブに書いたスクラッチパッドも失うものに数える
+#[gpui_kit::test]
+fn quitting_a_diff_window_with_unsaved_tabs_asks_first(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = diff_with_an_edited_file(cx, &host);
+    act(cx, NewTab);
+    input(cx, "memo");
+    act(cx, Quit);
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "2 tabs have unsaved changes. Close them?".to_string(),
+            "Unsaved changes and scratchpad contents will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tab_ids(&workspace, cx), [2, 3, 4]);
+    act(cx, Quit);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// 失うものがなければ（差分だけ・開いただけのファイル）、確かめずに閉じる
+#[gpui_kit::test]
+fn a_diff_window_with_nothing_to_lose_closes_without_asking(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (_workspace, cx, _) = launch(
+        cx,
+        &host,
+        None,
+        &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt"],
+    );
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
+}
+
+/// Linux ではタイトルバーの閉じるボタンを自分で描く（OS の「閉じてよいか」を通らない）ので、その受け口でも確かめる。
+/// 画面を出さないテストのウインドウには閉じるボタンが描かれないので、ボタンの受け口を直に呼ぶ
+#[gpui_kit::test]
+fn the_title_bar_close_button_of_a_diff_window_asks_first(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = diff_with_an_edited_file(cx, &host);
+    let close = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| workspace.update(cx, |this, cx| this.close_window(window, cx)));
+        cx.run_until_parked();
+    };
+    close(cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    close(cx);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// ふつうの起動は今までどおり: 未保存の変更はセッションに残るので、確かめずに閉じる
+#[gpui_kit::test]
+fn a_normal_window_with_unsaved_changes_closes_without_asking(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_arguments(&workspace, cx, &["/w/c.txt"]);
+    input(cx, "x");
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
 }
