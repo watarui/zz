@@ -775,7 +775,6 @@ mod search {
 
 mod ex_command {
     use super::Harness;
-    use crate::vim::ex::template_from_vim;
     use crate::vim::{Command, ModeKind, Prompt};
 
     #[test]
@@ -882,7 +881,9 @@ mod ex_command {
 
     #[test]
     fn replacement_string_conversion() {
-        assert_eq!(template_from_vim(r"\1-&-\&-$"), r"$1-$0-&-\$");
+        let mut vim = Harness::new("|ab$");
+        vim.keys(":s/(a)(b)/\\2-&-\\&-$/<CR>");
+        assert_eq!(vim.text.as_str(), "b-ab-&-$$");
     }
 }
 

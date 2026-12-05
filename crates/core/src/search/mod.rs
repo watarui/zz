@@ -32,7 +32,7 @@ use crate::i18n::Message;
 
 use regex::{Captures, Regex, RegexBuilder};
 
-pub use template::Replacement;
+pub use template::{CaseChange, Replacement, ReplacementPiece};
 
 /// パターンの読み方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

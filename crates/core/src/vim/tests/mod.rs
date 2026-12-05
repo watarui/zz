@@ -18,6 +18,7 @@ mod registers;
 mod replace_mode;
 mod screen;
 mod status;
+mod substitute_case;
 mod visual_end;
 
 pub use super::harness::Harness;
