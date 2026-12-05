@@ -26,7 +26,8 @@
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
-//! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除・Markdown の表としてのコピーのアクション
+//! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
+//! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行のアクション
 
 mod cells;
 mod commands;
@@ -37,6 +38,7 @@ mod menus;
 mod metrics;
 mod render;
 mod sort_bar;
+mod widths;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -101,6 +103,14 @@ gpui_kit::actions!(
         HideSort,
         /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
         CopyAsMarkdown,
+        /// カーソルのある行を見出しの行にする（列の番号の下に固定し、並べ替えで動かさない）
+        UseRowAsHeader,
+        /// 見出しの行を持たない表として扱う（どの行も本文として並べ替え・絞り込む）
+        NoHeaderRow,
+        /// すべての列の幅を、中身が見える幅にする
+        FitColumnWidths,
+        /// すべての列の幅を、表を開いたときの幅に戻す
+        ResetColumnWidths,
     ]
 );
 
@@ -131,9 +141,9 @@ fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {
     Sheet::parse(text, delimiter)
 }
 
-/// 固定して描く見出しの行（表にその行がなければ固定しない）
-fn pinned_row(sheet: &Sheet, header_line: usize) -> Option<usize> {
-    (header_line < sheet.row_count()).then_some(header_line)
+/// 固定して描く見出しの行（見出しなしの表と、表にその行がないときは固定しない）
+fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
+    header_line.filter(|&line| line < sheet.row_count())
 }
 
 /// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
@@ -187,8 +197,8 @@ pub(super) struct GridPane {
     /// セルの入力欄
     editor: Entity<TextareaState>,
     drag: Option<Drag>,
-    /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）
-    header_line: usize,
+    /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）。`None` は見出しなし
+    header_line: Option<usize>,
     /// 絞り込みの条件と入力欄
     filter: FilterBar,
     /// 並べ替えの入力欄

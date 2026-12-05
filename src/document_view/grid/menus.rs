@@ -1,5 +1,5 @@
 //! 表の右クリックメニューと、メニュー・コマンドパレットから呼ぶアクション（並べ替え・行と列の挿入と削除・
-//! Markdown の表としてのコピー）。
+//! Markdown の表としてのコピー・見出しの行）。
 
 use gpui_kit::base::input::{Copy, Cut, Paste};
 use gpui_kit::component::native_menu::NativeMenu;
@@ -13,9 +13,10 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ShowSort,
-    SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
-    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, ShowFilter,
+    ShowSort, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
+    UseRowAsHeader,
 };
 use crate::document_view::messages::Severity;
 use crate::i18n::t;
@@ -145,6 +146,8 @@ impl DocumentView {
             .grid
             .as_ref()
             .is_none_or(|pane| !pane.filter.is_filtering());
+        let cursor_row = self.grid.as_ref().map(|pane| pane.grid.cursor().row);
+        let header = self.document.csv_header_line();
         NativeMenu::new()
             .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
             .menu(t("Copy"), Box::new(Copy))
@@ -173,6 +176,14 @@ impl DocumentView {
             .menu(t("Filter by This Cell's Value"), Box::new(FilterByCell))
             .menu(t("Filter…"), Box::new(ShowFilter))
             .menu_with_disabled(t("Clear Filter"), unfiltered, Box::new(HideFilter))
+            .separator()
+            // もうそうなっている項目は押せなくして、今の扱いが分かるようにする
+            .menu_with_disabled(
+                t("Use This Row as Header"),
+                header.is_some() && header == cursor_row,
+                Box::new(UseRowAsHeader),
+            )
+            .menu_with_disabled(t("No Header Row"), header.is_none(), Box::new(NoHeaderRow))
             .separator()
             .menu(t("Show as Colored Text"), Box::new(ToggleTable))
             .show(position, window, cx);
@@ -216,6 +227,30 @@ impl DocumentView {
         self.grid_event(GridEvent::CopyMarkdown, window, cx);
     }
 
+    /// 見出しの行を決める（`None` は見出しなし）。テキストは変えないので、読み取り専用のタブでも使える。
+    /// 固定する行と、並べ替えで動かさない行・絞り込みや並べ替えで列を名前で指すときの名前が変わる
+    fn set_header_row(&mut self, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.is_none() {
+            self.notify_table_only(cx);
+            return;
+        }
+        self.send_document(DocumentEvent::SetCsvHeaderLine(line), window, cx);
+        // 見せる行（固定した行は絞り込んでも見せる）を決め直してから、カーソルを見える行に合わせる
+        self.sync_grid_view(cx);
+        self.grid_event(GridEvent::Filtered, window, cx);
+    }
+
+    /// カーソルのある行を見出しの行にする
+    fn use_row_as_header(
+        &mut self,
+        _: &UseRowAsHeader,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self.grid.as_ref().map_or(0, |pane| pane.grid.cursor().row);
+        self.set_header_row(Some(row), window, cx);
+    }
+
     /// 表のアクションを受ける（画面のいちばん外側の要素に付ける）
     pub(in crate::document_view) fn with_grid_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
@@ -226,6 +261,12 @@ impl DocumentView {
             .on_action(cx.listener(Self::show_sort))
             .on_action(cx.listener(Self::hide_sort))
             .on_action(cx.listener(Self::copy_as_markdown))
+            .on_action(cx.listener(Self::use_row_as_header))
+            .on_action(cx.listener(Self::fit_column_widths))
+            .on_action(cx.listener(Self::reset_column_widths))
+            .on_action(cx.listener(|this, _: &NoHeaderRow, window, cx| {
+                this.set_header_row(None, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &InsertRowAbove, window, cx| {
                 this.grid_do(GridAction::InsertRowAbove, window, cx);
             }))

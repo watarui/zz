@@ -20,7 +20,7 @@ use zz_core::sheet::{CellPos, measure, sort};
 
 use super::input::Clip;
 use super::menus::MenuTarget;
-use super::metrics::{CELL_PADDING, MIN_COLUMN, fitted_width, row_height, shown};
+use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, fitted_width, row_height, shown};
 use super::render::GridDelegate;
 use super::{cell_id, column_header_id, row_number_id};
 use crate::document_view::editor::editor_background;
@@ -355,7 +355,7 @@ impl TableDelegate for GridDelegate {
         if col_ix == 0 {
             column.fixed_left().resizable(false)
         } else {
-            column.min_width(px(24.)).max_width(px(2000.))
+            column.min_width(px(24.)).max_width(px(MAX_FITTED))
         }
     }
 

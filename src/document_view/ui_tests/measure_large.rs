@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::Side;
 
-use super::super::grid::SortAscending;
+use super::super::grid::{
+    FitColumnWidths, NoHeaderRow, ResetColumnWidths, SortAscending, UseRowAsHeader,
+};
 use super::super::{
     DocumentView, HideFilter, HideFind, ShowFilter, ShowFind, ToggleInvisibles, ToggleTable,
     ToggleWrap,
@@ -326,6 +328,19 @@ fn measure_table(cx: &mut TestAppContext, text: &str) {
     key(cx, "table: filtered: edit a cell (s x <esc>)", "sx<esc>");
     key(cx, "table: u", "u");
     timed(cx, "table: filter bar close", |cx| act(cx, HideFilter));
+    timed(cx, "table: fit column widths", |cx| {
+        act(cx, FitColumnWidths);
+    });
+    key(cx, "table: j (fitted widths)", "j");
+    timed(cx, "table: reset column widths", |cx| {
+        act(cx, ResetColumnWidths);
+    });
+    timed(cx, "table: no header row", |cx| act(cx, NoHeaderRow));
+    key(cx, "table: j (no header row)", "j");
+    key(cx, "table: gg (no header row)", "gg");
+    timed(cx, "table: use this row as header", |cx| {
+        act(cx, UseRowAsHeader);
+    });
     key(cx, "table: go to a number column (gg, j, 3l)", "ggj3l");
     timed(cx, "table: sort ascending", |cx| act(cx, SortAscending));
     key(cx, "table: u (after sorting)", "u");

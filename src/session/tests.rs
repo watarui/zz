@@ -25,7 +25,7 @@ fn saved(location: Location, text: Option<&str>) -> SavedTab {
                 table: Override::On,
                 tab_width: TabWidth::new(2),
             },
-            csv_header_line: 3,
+            csv_header_line: Some(3),
         },
         text: text.map(Arc::from),
         cursor: 7,
@@ -77,7 +77,7 @@ mod round_trip {
             any::<bool>(),
             any::<bool>(),
             options(),
-            any::<usize>(),
+            proptest::option::of(any::<usize>()),
         )
             .prop_map(
                 |(

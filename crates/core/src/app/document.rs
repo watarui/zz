@@ -192,8 +192,8 @@ pub enum DocumentEvent {
     /// タブの幅をこのタブだけ変える（Vim の `:set ts` `:retab {幅}`）
     SetTabWidth(TabWidth),
     ToggleReadOnly,
-    /// CSV / TSV の見出しにする行（0 始まり）
-    SetCsvHeaderLine(usize),
+    /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし（どの行も本文として並べ替え・絞り込む）
+    SetCsvHeaderLine(Option<usize>),
 }
 
 /// ドキュメントが Shell にしてほしいこと
@@ -325,7 +325,7 @@ pub struct Snapshot {
     pub changes: Changes,
     pub access: Access,
     pub options: ViewOptions,
-    pub csv_header_line: usize,
+    pub csv_header_line: Option<usize>,
 }
 
 /// ステータスバーに出す改行コードの状態
@@ -355,7 +355,8 @@ pub struct Document {
     options: ViewOptions,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     version: u64,
-    csv_header_line: usize,
+    /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
+    csv_header_line: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
     next_change: ChangeSource,
 }
@@ -394,7 +395,7 @@ impl Document {
             access: Access::Editable,
             options: ViewOptions::default(),
             version: 0,
-            csv_header_line: 0,
+            csv_header_line: Some(0),
             next_change: ChangeSource::Edit,
         }
     }
@@ -532,8 +533,9 @@ impl Document {
         self.version
     }
 
+    /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
     #[must_use]
-    pub fn csv_header_line(&self) -> usize {
+    pub fn csv_header_line(&self) -> Option<usize> {
         self.csv_header_line
     }
 
@@ -694,8 +696,11 @@ impl Document {
                 vec![Notify(notice), Persist]
             }
             DocumentEvent::SetCsvHeaderLine(line) => {
+                if self.csv_header_line == line {
+                    return Vec::new();
+                }
                 self.csv_header_line = line;
-                Vec::new()
+                vec![Persist]
             }
         }
     }
