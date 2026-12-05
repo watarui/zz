@@ -16,8 +16,8 @@ use crate::vim::state::Mode;
 
 use super::Step;
 use super::operator::Landing;
-use super::register::Taken;
 use super::search::vim_query;
+use crate::vim::state::Taken;
 
 /// `:sort n`: 行の中の最初の数
 fn first_number(line: &str) -> Option<f64> {

@@ -15,8 +15,9 @@ use crate::vim::state::{
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
-use super::register::{PutOver, Taken};
+use super::register::PutOver;
 use crate::vim::ex::ShiftDirection;
+use crate::vim::state::Taken;
 
 /// 矩形選択の列の範囲（0 始まりの文字数、両端を含む）。右端が `None` なら行末まで（`$`）。
 ///
