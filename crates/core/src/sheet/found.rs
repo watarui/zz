@@ -72,17 +72,6 @@ impl Found {
         self.cells.get(&pos).copied()
     }
 
-    /// 一致を含むセルの数
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.cells.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.cells.is_empty()
-    }
-
     /// 一致を含むセル（順不同）
     pub fn iter(&self) -> impl Iterator<Item = (CellPos, Hit)> + '_ {
         self.cells.iter().map(|(&pos, &hit)| (pos, hit))
@@ -258,7 +247,7 @@ mod tests {
                 current: Some(0),
             },
         );
-        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(found.iter().count(), 0, "{found:?}");
     }
 
     #[test]
@@ -465,7 +454,7 @@ mod tests {
         }
     }
 
-    /// 一致を含むセルの数と、1 つもないかどうか
+    /// 一致を含むセルは、セルごとに 1 つ（一致がなければ 1 つもない）
     #[test]
     fn counts_the_cells_containing_a_match() {
         let sheet = Sheet::parse(TABLE, Delimiter::Comma);
@@ -485,8 +474,8 @@ mod tests {
         };
         // ann の tokyo と cid の tokyo
         let two = found(&[14..19, 34..39]);
-        assert_eq!((two.len(), two.is_empty()), (2, false));
+        assert_eq!(two.iter().count(), 2);
         let none = found(&[]);
-        assert_eq!((none.len(), none.is_empty()), (0, true));
+        assert_eq!(none.iter().count(), 0);
     }
 }

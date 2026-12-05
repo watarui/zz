@@ -47,16 +47,6 @@ impl ClosedTabs {
         paths.append(&mut moved);
         self.paths = paths;
     }
-
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.paths.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.paths.is_empty()
-    }
 }
 
 #[cfg(test)]
@@ -73,14 +63,18 @@ mod tests {
         std::iter::from_fn(|| closed.pop_unopened(|_| false)).collect()
     }
 
+    /// 覚えている数（写しから取り出せるだけ取り出して数える。元は変えない）
+    fn count(closed: &ClosedTabs) -> usize {
+        drain(&mut closed.clone()).len()
+    }
+
     #[test]
     fn the_last_closed_tab_comes_out_first() {
         let mut closed = ClosedTabs::default();
-        assert!(closed.is_empty());
+        assert_eq!(count(&closed), 0);
         closed.push(&path("/a"));
         closed.push(&path("/b"));
-        assert!(!closed.is_empty());
-        assert_eq!(closed.len(), 2);
+        assert_eq!(count(&closed), 2);
         assert_eq!(closed.pop_unopened(|_| false), Some(path("/b")));
         assert_eq!(closed.pop_unopened(|_| false), Some(path("/a")));
         assert_eq!(closed.pop_unopened(|_| false), None);
@@ -104,7 +98,7 @@ mod tests {
         let open = |candidate: &Path| candidate != path("/a");
         assert_eq!(closed.pop_unopened(open), Some(path("/a")));
         // 飛ばしたものは残らない
-        assert!(closed.is_empty());
+        assert_eq!(count(&closed), 0);
     }
 
     #[test]
@@ -126,7 +120,7 @@ mod tests {
         let mut closed = ClosedTabs::default();
         closed.push(&path("/a"));
         assert_eq!(closed.pop_unopened(|_| true), None);
-        assert!(closed.is_empty());
+        assert_eq!(count(&closed), 0);
     }
 
     #[test]
@@ -135,7 +129,7 @@ mod tests {
         for index in 0..=ClosedTabs::LIMIT {
             closed.push(&path(&format!("/{index}")));
         }
-        assert_eq!(closed.len(), ClosedTabs::LIMIT);
+        assert_eq!(count(&closed), ClosedTabs::LIMIT);
         let all = drain(&mut closed);
         assert_eq!(all.first(), Some(&path(&format!("/{}", ClosedTabs::LIMIT))));
         assert_eq!(all.last(), Some(&path("/1")));
@@ -177,7 +171,7 @@ mod tests {
             let mut closed = ClosedTabs::default();
             for name in &names {
                 closed.push(&path(&format!("/{name}")));
-                prop_assert!(closed.len() <= ClosedTabs::LIMIT);
+                prop_assert!(count(&closed) <= ClosedTabs::LIMIT);
             }
             let all = drain(&mut closed);
             let unique: std::collections::HashSet<_> = all.iter().collect();

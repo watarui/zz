@@ -42,7 +42,8 @@ impl Step<'_, '_> {
             .map(|selection| selection.rect);
         let (range, columns) = selected.map_or_else(
             || {
-                let first = pinned.map_or(0, |row| row + 1);
+                // 見出しの行は、すぐ下で除く
+                let first = pinned.unwrap_or(0);
                 (first..sheet.row_count(), 0..sheet.column_count())
             },
             |rect| (rect.rows(), rect.columns()),

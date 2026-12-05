@@ -10,8 +10,8 @@
 //! - セルの中の `|` は `\|`、改行は `<br>` にする。ほかはそのまま（`\` も足さず、前後の空白も削らない）。
 //! - 本文の空でないセルがすべて数として読める列は、右に寄せる（`---:`）。数の読み方は表の右寄せと同じ
 //!   （[`number`]）。空でないセルが 1 つもない列は寄せない。
-//! - 列の幅を見た目の幅（全角は 2。`display_width`）でそろえて空白で埋める（プレーンテキストに貼っても
-//!   読めるように）。
+//! - 列の幅を見た目の幅（全角は 2。書記素クラスタごとに数える [`display_width`]）でそろえて空白で埋める
+//!   （プレーンテキストに貼っても読めるように）。結合文字やつながった絵文字を含むセルでも桁がそろう。
 //! - 行の長さが足りない行は空のセルで埋める。最後は改行で終わる。
 //!
 //! どんな値でも表を返す（total function）。見出しも本文も空なら、空の見出し 1 列の表にする。
@@ -22,12 +22,13 @@
 //!   ある行は列がずれうる。
 //! - セルの中の文字どおりの `<br>` や HTML のタグはエスケープしない（Markdown を描く側では、改行やタグとして
 //!   働く）。`|` と改行のほかに、Markdown として意味を持つ字（`*` `_` `` ` `` など）も足さない。
-//! - 幅の数え方はおおまかな判定（全角かどうか）。結合文字や絵文字を含むセルでは、空白の数が見た目と
-//!   合わないことがある（表としての意味は変わらない）。
+//! - 幅は Unicode の幅の表で決める。フォントや端末がその表と違う幅で描く字（一部の記号や新しい絵文字）
+//!   では、空白の数が見た目と合わないことがある（表としての意味は変わらない）。
 
 use std::iter;
 
-use super::measure::{display_width, number};
+use super::measure::number;
+use crate::text::shorten::display_width;
 
 /// 区切りの行の `-` の、いちばん短い長さ
 const MIN_WIDTH: usize = 3;
@@ -240,6 +241,41 @@ mod tests {
              | 山田太郎 |   1 |\n\
              | a        |  20 |\n"
         );
+    }
+
+    /// 結合文字・つながった絵文字・全角を含むセルでも、列の `|` の桁がそろう（書記素クラスタごとに数える）
+    #[test]
+    fn aligns_columns_with_combining_marks_and_emoji() {
+        let family = "👨\u{200d}👩\u{200d}👧";
+        let table = markdown(
+            &["name", "mark"],
+            &[
+                &["cafe\u{301}", "👍🏽"],
+                &["全角の名前", family],
+                &["plain", "x"],
+            ],
+        );
+        assert_eq!(
+            table,
+            format!(
+                "| name       | mark |\n\
+                 | ---------- | ---- |\n\
+                 | cafe\u{301}       | 👍🏽   |\n\
+                 | 全角の名前 | {family}   |\n\
+                 | plain      | x    |\n"
+            )
+        );
+        // どの行も、`|` が同じ桁にある
+        let bars = |line: &str| -> Vec<usize> {
+            line.match_indices('|')
+                .map(|(at, _)| display_width(&line[..at]))
+                .collect()
+        };
+        let lines: Vec<&str> = table.lines().collect();
+        for line in &lines {
+            assert_eq!(bars(line), bars(lines[0]), "{line:?}");
+        }
+        assert_eq!(bars(lines[0]), [0, 13, 20]);
     }
 
     #[test]
