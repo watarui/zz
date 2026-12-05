@@ -72,6 +72,7 @@ recent = 100                     # How many recent files to remember (1-1000)
 
 [ai]
 # Command run by Cmd-K (Ctrl-K on Linux). Runs with $SHELL -c; the instruction and text are passed on stdin
+# The palette's "ai: send chat" uses it too: the whole text of the tab is passed to this command
 command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
 # Command for large files (over 500 KB). Runs in an empty folder holding only a copy of the file,
 # and the AI reads that file to answer (questions only; no rewriting)
