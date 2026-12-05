@@ -81,6 +81,22 @@ fn cut_key_cuts_the_visual_selection_in_the_app_window(cx: &mut TestAppContext) 
     assert_eq!(active_text(&workspace, cx).as_deref(), Some(" def\n"));
 }
 
+/// 切り取ったあとは Normal に戻っている（続けて打った `$p` は Normal の `p`）
+#[gpui_kit::test]
+fn cut_key_in_visual_returns_to_normal_in_the_app_window(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc def\n"));
+    let (workspace, cx) = open_in_root(cx, &host, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    set_clipboard(cx, "old");
+    input(cx, "v");
+    input(cx, "l");
+    input(cx, "l");
+    press(cx, &clipboard_key("x"));
+    input(cx, "$");
+    input(cx, "p");
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some(" defabc\n"));
+}
+
 #[gpui_kit::test]
 fn paste_key_pastes_once_in_the_app_window(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
