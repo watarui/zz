@@ -13,8 +13,8 @@ use gpui_kit::component::{
     input::{Editor, EditorState, GutterStyle, TabSize},
 };
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, Focusable as _, Hsla, IntoElement, Styled,
-    Window, px, relative,
+    Action, App, AppContext as _, Context, Entity, Focusable as _, Hsla, IntoElement, SharedString,
+    Styled, Window, px, relative,
 };
 use zz_core::app::document::{Access, Document};
 use zz_core::config::{AppConfig, TabWidth};
@@ -37,7 +37,7 @@ pub(super) fn new_state(
     config: &AppConfig,
     document: &Document,
     column_colors: &ColumnColors,
-    text: String,
+    text: SharedString,
     window: &mut Window,
     cx: &mut Context<DocumentView>,
 ) -> Entity<EditorState> {
@@ -109,6 +109,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.forget_text_copy();
         self.state.update(cx, |state, cx| {
             let len = state.text().len();
             let range = range.start.min(len)..range.end.min(len);
@@ -174,12 +175,14 @@ impl DocumentView {
         }
     }
 
+    /// 送るのはテキストを変えるアクション（元に戻す・Backspace など）なので、全文の写しを捨てる
     pub(super) fn dispatch_to_editor(
         &self,
         action: &dyn Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.forget_text_copy();
         let handle = self.state.read(cx).focus_handle(cx);
         handle.dispatch_action(action, window, cx);
     }

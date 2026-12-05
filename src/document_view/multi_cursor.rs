@@ -37,10 +37,7 @@ impl DocumentView {
             cx.notify();
             return;
         }
-        let (text, selection) = {
-            let state = self.state.read(cx);
-            (state.text().to_string(), state.selected_range())
-        };
+        let (text, selection) = (self.text(cx), self.state.read(cx).selected_range());
         // 足してきた範囲のどれかが今の選択なら続き。そうでなければ今の選択から始め直す
         if !self.occurrences.contains(&selection) {
             self.occurrences.clear();

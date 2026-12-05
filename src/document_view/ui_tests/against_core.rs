@@ -255,7 +255,7 @@ fn compare(
         keys(cx, command);
     }
     let shell = Outcome {
-        text: view.read_with(cx, DocumentView::text),
+        text: view.read_with(cx, DocumentView::text).to_string(),
         cursor: text_cursor(&view, cx),
         mode: mode(&view, cx),
     };

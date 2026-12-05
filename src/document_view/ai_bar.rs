@@ -10,6 +10,8 @@
 //! - 書き換えは差分ビューアで見せる。質問の答えはそのまま見せる
 //! - Escape で閉じる（待っていれば取り消す）
 
+use std::sync::Arc;
+
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -214,11 +216,11 @@ impl AiBar {
                     let diff = Diff::new(
                         Side {
                             title: t("Current").to_string(),
-                            text: target.original().to_string(),
+                            text: Arc::from(target.original()),
                         },
                         Side {
                             title: "AI".to_string(),
-                            text: replacement.clone(),
+                            text: Arc::from(replacement.as_str()),
                         },
                     );
                     drop(span);
@@ -286,10 +288,7 @@ impl DocumentView {
     }
 
     fn submit_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (text, selection) = {
-            let state = self.state.read(cx);
-            (state.text().to_string(), state.selected_range())
-        };
+        let (text, selection) = (self.text(cx), self.state.read(cx).selected_range());
         let file_name = self
             .document
             .path()

@@ -8,8 +8,8 @@
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::{App, Context};
@@ -79,8 +79,9 @@ impl Workspace {
 
     /// 今の中身（文書のタブだけ。差分ビューアは残さない）。差分ビューアを選んでいたら、近くの文書のタブを選んでおく。
     ///
-    /// 打っている間も 0.5 秒ごとに、保存していないタブの全文を前面のスレッドで写す。大きなスクラッチパッドで
-    /// 重くならないかを `session.snapshot` のスパンで見る（重ければ、タブの版が変わっていないものの写しを省く）
+    /// 保存していないタブの全文は、タブが版ごとに持つ写し（[`DocumentView::text`](crate::document_view::DocumentView::text)）を
+    /// 借りる。前に書き出したときから版が変わっていないタブは、そのときの写し（同じ `Arc`）をそのまま渡すので写さない。
+    /// 打っている間に写すのは、打っているタブの新しい版の 1 回だけ（`session.snapshot` のスパンで測る）
     fn session(&self, cx: &App) -> Session {
         let _span = crate::telemetry::span("session.snapshot");
         let is_document = |id| self.pane(id).is_some_and(|pane| pane.document().is_some());
@@ -216,7 +217,7 @@ pub(super) fn restore<E: Display>(
                         );
                         snapshot.line_endings = judged.defaults;
                         original = judged.original;
-                        loaded.text
+                        Arc::from(loaded.text)
                     }
                     Err(error) => {
                         log::warn!("cannot reopen {}: {error}", path.display());
@@ -224,7 +225,7 @@ pub(super) fn restore<E: Display>(
                     }
                 }
             }
-            (None, Location::Scratch) => String::new(),
+            (None, Location::Scratch) => Arc::from(""),
         };
         kept.push(saved.tab);
         let mut document = Document::restore(snapshot);
@@ -286,7 +287,7 @@ mod tests {
         SavedTab {
             tab: tab(n),
             snapshot: Document::scratch().snapshot(),
-            text: Some(text.to_string()),
+            text: Some(text.into()),
             cursor,
         }
     }
@@ -346,11 +347,9 @@ mod tests {
         opens: &[(DocumentId, Open)],
     ) -> Option<(TextEncoding, zz_core::encoding::LineEnding, &str)> {
         match opens {
-            [(_, Open::Restored { document, text, .. })] => Some((
-                document.encoding(),
-                document.line_endings().line,
-                text.as_str(),
-            )),
+            [(_, Open::Restored { document, text, .. })] => {
+                Some((document.encoding(), document.line_endings().line, &**text))
+            }
             _ => None,
         }
     }
@@ -428,7 +427,7 @@ mod tests {
         assert_eq!(tabs.selected(), DocumentId::new(2));
         assert!(matches!(
             opens.as_slice(),
-            [(_, Open::Restored { text, cursor: 2, .. })] if text == "memo"
+            [(_, Open::Restored { text, cursor: 2, .. })] if &**text == "memo"
         ));
     }
 
@@ -441,14 +440,14 @@ mod tests {
         let (_, opens) = restore(Some(session), read);
         assert!(matches!(
             opens.as_slice(),
-            [(_, Open::Restored { text, .. })] if text == "contents of /here/a.txt"
+            [(_, Open::Restored { text, .. })] if &**text == "contents of /here/a.txt"
         ));
     }
 
     #[test]
     fn unsaved_text_wins_over_the_file_on_disk() {
         let mut edited = file(1, "/gone/a.txt");
-        edited.text = Some("edited".to_string());
+        edited.text = Some("edited".into());
         let session = Session {
             tabs: vec![edited],
             selected: None,
@@ -456,7 +455,7 @@ mod tests {
         let (_, opens) = restore(Some(session), read);
         assert!(matches!(
             opens.as_slice(),
-            [(_, Open::Restored { text, .. })] if text == "edited"
+            [(_, Open::Restored { text, .. })] if &**text == "edited"
         ));
     }
 
@@ -480,7 +479,7 @@ mod tests {
     fn an_unsaved_tab_gets_its_record_back_only_if_it_had_one() {
         let unsaved = |mixed: bool| {
             let mut saved = file_as("/w/a.txt", TextEncoding::Utf8, LineEnding::Crlf);
-            saved.text = Some("edited\n".to_string());
+            saved.text = Some("edited\n".into());
             saved.snapshot.mixed_line_endings = mixed;
             Session {
                 tabs: vec![saved],
@@ -532,7 +531,7 @@ mod tests {
         assert_eq!(tabs.tabs(), [tab(1)]);
         assert!(matches!(
             opens.as_slice(),
-            [(_, Open::Restored { text, .. })] if text == "first"
+            [(_, Open::Restored { text, .. })] if &**text == "first"
         ));
     }
 

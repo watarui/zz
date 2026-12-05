@@ -68,10 +68,7 @@ impl DocumentView {
         if self.vim_enabled() {
             self.send(vim::Event::Activated, window, cx);
         }
-        let (text, offset) = {
-            let state = self.state.read(cx);
-            (state.text().to_string(), state.cursor())
-        };
+        let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
         let data = Rc::new(GridData::new(text, delimiter));
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -139,7 +136,7 @@ impl DocumentView {
         };
         // 表のカーソルがあったセルから続ける。確定で変わったかもしれないので、今のテキストで位置を決める
         let offset = {
-            let text = self.state.read(cx).text().to_string();
+            let text = self.text(cx);
             let sheet = parse_sheet(&text, pane.data.sheet.delimiter());
             pane.entry.resume(&sheet, &text, pane.grid.cursor())
         };

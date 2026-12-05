@@ -132,7 +132,7 @@ impl DocumentView {
             config,
             host,
             Document::scratch(),
-            listing.text().to_string(),
+            listing.text().into(),
             window,
             cx,
         );

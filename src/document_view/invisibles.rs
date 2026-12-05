@@ -12,10 +12,12 @@ use gpui_kit::base::input::{
 use gpui_kit::component::{ActiveTheme, input::EditorState};
 use gpui_kit::{
     AnyElement, App, Entity, Hsla, IntoElement as _, SharedString, Styled as _, Task, TextAlign,
-    TextRun, Window, canvas, font, rgb,
+    TextRun, WeakEntity, Window, canvas, font, rgb,
 };
 use zz_core::config::InvisiblesConfig;
 use zz_core::layout::invisibles::{self, Invisible};
+
+use super::DocumentView;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
 const MARK_DELAY: Duration = Duration::from_millis(150);
@@ -75,21 +77,21 @@ impl InvisibleMarks {
     pub(super) fn set_shown(
         &mut self,
         shown: bool,
-        editor: &Entity<EditorState>,
+        view: WeakEntity<DocumentView>,
         config: &InvisiblesConfig,
         cx: &mut App,
     ) {
         if shown != self.shown {
             self.shown = shown;
-            self.mark(editor, config, cx);
+            self.mark(view, config, cx);
         }
     }
 
     /// エディタコンポーネントが描かない不可視文字（全角スペース・制御文字）を枠で囲む。
-    /// テキストを変えるたびに全体を調べ直すので、少し待ってから裏で調べる
+    /// テキストを変えるたびに全体を調べ直すので、少し待ってから裏で調べる。全文はタブの版の写しを借りる
     pub(super) fn mark(
         &mut self,
-        editor: &Entity<EditorState>,
+        view: WeakEntity<DocumentView>,
         config: &InvisiblesConfig,
         cx: &mut App,
     ) {
@@ -103,11 +105,13 @@ impl InvisibleMarks {
             || cx.theme().muted_foreground,
             |color| Hsla::from(rgb(color.to_u32())),
         );
-        let editor = editor.clone();
         let marks = self.marks.clone();
         self.marking = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(MARK_DELAY).await;
-            let text = cx.update(|cx| editor.read(cx).text().to_string());
+            let Some(text) = cx.update(|cx| view.upgrade().map(|view| view.read(cx).text(cx)))
+            else {
+                return;
+            };
             let ranges = cx
                 .background_executor()
                 .spawn(async move { framed_ranges(&text, &config) })

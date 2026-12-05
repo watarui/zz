@@ -6,6 +6,7 @@
 //! 入力は切り替えだけで、外にしてほしいことはないので、`Command` は返さない。
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::i18n::Language;
 use crate::transform::line_diff::{self, Counts, Row, Side as LineSide, UnifiedLine};
@@ -42,7 +43,8 @@ pub enum Direction {
 pub struct Side {
     /// タブなどに出す名前
     pub title: String,
-    pub text: String,
+    /// 全文（タブの版ごとの写しをそのまま共有する。写さない）
+    pub text: Arc<str>,
 }
 
 /// 描く行。並べ方ごとに行の形が違うので sum type にした
@@ -419,7 +421,7 @@ impl Diff {
 fn empty() -> Side {
     Side {
         title: String::new(),
-        text: String::new(),
+        text: Arc::from(""),
     }
 }
 
@@ -430,7 +432,7 @@ mod tests {
     fn side(title: &str, text: &str) -> Side {
         Side {
             title: title.to_string(),
-            text: text.to_string(),
+            text: Arc::from(text),
         }
     }
 
@@ -476,7 +478,7 @@ mod tests {
         assert_eq!(diff.layout(), Layout::Split);
         assert!(matches!(diff.lines(), Lines::Split(_)));
         assert_eq!(diff.counts(), counts);
-        assert_eq!(diff.old().text, "a\nb\n");
+        assert_eq!(&*diff.old().text, "a\nb\n");
         diff.toggle_layout();
         assert_eq!(diff.layout(), Layout::Unified);
     }

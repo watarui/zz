@@ -14,6 +14,7 @@ mod git_menu;
 mod invisibles;
 mod measure;
 mod multi_cursor;
+mod shared_text;
 mod status_menus;
 mod toggles;
 mod vim_macros;
@@ -109,7 +110,7 @@ fn open_restored<'a>(
     cursor: usize,
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-    let text = text.to_string();
+    let text = std::sync::Arc::from(text);
     show(cx, AppConfig::default(), |config, window, cx| {
         DocumentView::restored(config, host, document, text, cursor, window, cx)
     })
@@ -198,7 +199,7 @@ fn plain_table(config: &mut AppConfig) {
 }
 
 fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, DocumentView::text)
+    view.read_with(cx, DocumentView::text).to_string()
 }
 
 fn cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, usize) {

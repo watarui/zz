@@ -107,7 +107,7 @@ pub enum Open {
     /// 保存しておいたタブ
     Restored {
         document: Document,
-        text: String,
+        text: Arc<str>,
         cursor: usize,
     },
 }

@@ -43,6 +43,7 @@ mod offsets;
 mod saving;
 mod selection;
 mod selection_corners;
+mod shared_text;
 mod status_bar;
 mod status_menus;
 mod sync;
@@ -80,7 +81,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Styled, Subscription, Task, Window, div, px,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
 };
 use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
 use zz_core::app::find::FindEvent;
@@ -102,6 +103,7 @@ use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use messages::Messages;
 use selection::SelectionWatch;
+use shared_text::TextCopy;
 use status_bar::StatusBar;
 
 /// 画面の外（タブの並び）に知らせること
@@ -129,6 +131,8 @@ pub struct DocumentView {
     document: Document,
     /// エディタコンポーネント（テキスト本体と選択を持つ）
     state: Entity<EditorState>,
+    /// 今の版の全文の写し（[`Self::text`] で貸す。同じ版を何度も写さない）
+    text_copy: TextCopy,
     /// エディタコンポーネントのハイライトに設定している言語
     highlighted: Language,
     /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -190,7 +194,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(config, host, Document::scratch(), text, window, cx)
+        Self::new(config, host, Document::scratch(), text.into(), window, cx)
     }
 
     /// 読み込んだファイル
@@ -204,20 +208,20 @@ impl DocumentView {
     ) -> Self {
         let language = crate::languages::detect(&path, &loaded.text);
         let document = Document::from_file(path, &loaded, language);
-        Self::new(config, host, document, loaded.text, window, cx)
+        Self::new(config, host, document, loaded.text.into(), window, cx)
     }
 
-    /// 保存しておいた付帯情報とテキストから戻す
+    /// 保存しておいた付帯情報とテキストから戻す（テキストはセッションから読んだものを写さずに渡す）
     pub fn restored(
         config: AppConfig,
         host: Arc<dyn Host>,
         document: Document,
-        text: String,
+        text: Arc<str>,
         cursor: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(config, host, document, text, window, cx);
+        let mut this = Self::new(config, host, document, text.into(), window, cx);
         let cursor = offsets::floor_boundary(this.state.read(cx).text(), cursor);
         this.restore_cursor(cursor, cx);
         this.send(Event::SelectionChanged, window, cx);
@@ -230,7 +234,7 @@ impl DocumentView {
         config: AppConfig,
         host: Arc<dyn Host>,
         document: Document,
-        text: String,
+        text: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -250,6 +254,7 @@ impl DocumentView {
             .chain([command_line_subscription, ai_subscription, theme_changed])
             .collect();
         let mut this = Self {
+            text_copy: TextCopy::default(),
             highlighted: document.language().clone(),
             column_colors,
             vim: Vim::new(vim_commands::vim_settings(&config, &document)),
@@ -334,13 +339,16 @@ impl DocumentView {
 impl DocumentView {
     /// テキストが変わった
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 先に付帯情報に知らせて版を上げる。そのあとで全文を借りる表の索引・検索バー・不可視文字が、
+        // 新しい版の写しを 1 つだけ作って共有する
+        self.text_copy.forget();
+        self.send_document(DocumentEvent::TextChanged, window, cx);
         self.grid_text_changed(window, cx);
         self.occurrences.clear();
-        self.send_document(DocumentEvent::TextChanged, window, cx);
         self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {
-            self.invisibles
-                .mark(&self.state, &self.config.invisibles, cx);
+            let view = cx.entity().downgrade();
+            self.invisibles.mark(view, &self.config.invisibles, cx);
         }
     }
 
@@ -445,9 +453,17 @@ impl DocumentView {
             .render(crate::i18n::language())
     }
 
-    /// 今のテキスト（差分ビューアで比べるときに写す）
-    pub fn text(&self, cx: &App) -> String {
-        self.state.read(cx).text().to_string()
+    /// 今の版の全文。版が同じなら前と同じ写し（同じ `Arc`）を貸すので、何度呼んでも写すのは版ごとに 1 回。
+    /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分・AI）は、ここから借りる
+    pub fn text(&self, cx: &App) -> Arc<str> {
+        self.text_copy
+            .get(self.document.version(), self.state.read(cx).text())
+    }
+
+    /// 写しを捨てる。Shell がエディタのテキストを変えたら呼ぶ（版は変化の知らせが届いてから上がるので、
+    /// それまでに借りる人に古い写しを貸さない）
+    fn forget_text_copy(&self) {
+        self.text_copy.forget();
     }
 
     /// 保存していない変更があるか（タブの印に使う）
@@ -462,14 +478,14 @@ impl DocumentView {
     }
 
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
-    /// テキストはスクラッチパッドと保存していないファイルだけ
-    pub fn saved_parts(&self, cx: &App) -> (Snapshot, Option<String>, usize) {
+    /// テキストはスクラッチパッドと保存していないファイルだけ。前に書き出したときから版が変わっていなければ、
+    /// そのときの写し（同じ `Arc`）を貸すので写さない
+    pub fn saved_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
         let snapshot = self.document.snapshot();
-        let state = self.state.read(cx);
         let keep_text =
             snapshot.location == Location::Scratch || snapshot.changes == Changes::Unsaved;
-        let text = keep_text.then(|| state.text().to_string());
-        (snapshot, text, state.cursor())
+        let text = keep_text.then(|| self.text(cx));
+        (snapshot, text, self.state.read(cx).cursor())
     }
 
     /// エディタコンポーネントの状態（差分ビューアが左右のスクロールをそろえるのに使う）

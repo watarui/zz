@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn estimated_widths_stay_within_range_and_start_with_row_numbers() {
         let text = format!("a,{}\nb,c\n", "x".repeat(500));
-        let data = GridData::new(text, Delimiter::Comma);
+        let data = GridData::new(text.into(), Delimiter::Comma);
         let font_size = px(14.);
         let widths = estimate_widths(&data, font_size);
         assert_eq!(widths.len(), 3);
@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn fitted_width_shows_whole_content() {
         let text = format!("a,{}\n", "x".repeat(500));
-        let data = GridData::new(text, Delimiter::Comma);
+        let data = GridData::new(text.into(), Delimiter::Comma);
         let font_size = px(14.);
         assert!(fitted_width(&data, 1, font_size) > cells(500, font_size));
         assert!(fitted_width(&data, 0, font_size) > cells(2, font_size));

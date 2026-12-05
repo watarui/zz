@@ -26,7 +26,7 @@ use crate::workspace::{
 fn side(title: &str, text: &str) -> Side {
     Side {
         title: title.to_string(),
-        text: text.to_string(),
+        text: text.into(),
     }
 }
 

@@ -86,11 +86,11 @@ fn measure_large_csv(cx: &mut TestAppContext) {
         Diff::new(
             Side {
                 title: "old.csv".to_string(),
-                text: old,
+                text: old.into(),
             },
             Side {
                 title: "new.csv".to_string(),
-                text: new,
+                text: new.into(),
             },
         )
     };

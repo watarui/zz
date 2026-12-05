@@ -37,6 +37,7 @@ mod metrics;
 mod render;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
@@ -123,14 +124,14 @@ fn pinned_row(sheet: &Sheet, header_line: usize) -> Option<usize> {
     (header_line < sheet.row_count()).then_some(header_line)
 }
 
-/// 表の索引と、それを作ったテキスト
+/// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
 struct GridData {
-    text: String,
+    text: Arc<str>,
     sheet: Sheet,
 }
 
 impl GridData {
-    fn new(text: String, delimiter: Delimiter) -> Self {
+    fn new(text: Arc<str>, delimiter: Delimiter) -> Self {
         let sheet = parse_sheet(&text, delimiter);
         Self { text, sheet }
     }

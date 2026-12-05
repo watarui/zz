@@ -174,10 +174,13 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.grid.is_none() {
+            return;
+        }
+        let text = self.text(cx);
         let Some(pane) = &mut self.grid else {
             return;
         };
-        let text = self.state.read(cx).text().to_string();
         // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
         // （エディタコンポーネントは、元に戻してもカーソルを変えた場所へ動かさない）
         let offset = common_prefix(&pane.data.text, &text);

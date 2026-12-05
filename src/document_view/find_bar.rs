@@ -23,9 +23,9 @@ use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 
+use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Label};
 use crate::i18n::{t, tf};
-use crate::rope_text::RopeText;
 
 gpui_kit::actions!(
     zz,
@@ -161,19 +161,22 @@ impl FindBar {
         )
     }
 
-    /// 起きたことを状態機械に渡す（テキストと選択はエディタコンポーネントから読む）。
+    /// 起きたことを状態機械に渡す（テキストと選択はエディタコンポーネントから読む。全体を 1 つの文字列で探すときは、
+    /// `text`（タブの写しと今の版）から版の写しを借りる）。
     /// バーの中で済む依頼は当て、[`DocumentView`] に頼むことを返す
     pub(super) fn handle(
         &mut self,
         event: FindEvent<'_>,
         editor: &Entity<EditorState>,
+        text: (&TextCopy, u64),
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) -> Vec<FindEffect> {
         let commands = {
             let state = editor.read(cx);
-            self.machine
-                .handle(event, &RopeText(state.text()), state.selected_range())
+            let (copy, version) = text;
+            let source = SharedSource::new(state.text(), copy, version);
+            self.machine.handle(event, &source, state.selected_range())
         };
         let mut effects = Vec::new();
         for command in commands {
@@ -219,7 +222,8 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for effect in self.find.handle(event, &self.state, window, cx) {
+        let text = (&self.text_copy, self.document.version());
+        for effect in self.find.handle(event, &self.state, text, window, cx) {
             match effect {
                 FindEffect::Select(range) => {
                     self.select(range, cx);

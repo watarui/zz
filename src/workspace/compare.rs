@@ -56,7 +56,7 @@ impl Workspace {
                 .and_then(|item| item.text())
                 .map(|text| diff::Side {
                     title: t("Clipboard").to_string(),
-                    text: text.replace("\r\n", "\n").replace('\r', "\n"),
+                    text: text.replace("\r\n", "\n").replace('\r', "\n").into(),
                 })
                 .ok_or_else(|| t("No text on the clipboard").to_string()),
             Compare::Tab(id) => {
@@ -89,7 +89,7 @@ impl Workspace {
                 })
                 .map(|document| diff::Side {
                     title: tf!("{} (HEAD)", file_name(&path)),
-                    text: document.text,
+                    text: document.text.into(),
                 })
                 .map_err(|error| tf!("Cannot compare with HEAD: {}", error));
             let _ = this.update_in(cx, |this, window, cx| {
@@ -162,7 +162,7 @@ impl Workspace {
             .load_file(path)
             .map(|(_, loaded)| diff::Side {
                 title,
-                text: loaded.text,
+                text: loaded.text.into(),
             })
             .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
     }

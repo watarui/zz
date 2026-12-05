@@ -20,7 +20,7 @@ use crate::test_support::act;
 fn side(title: &str, text: &str) -> Side {
     Side {
         title: title.to_string(),
-        text: text.to_string(),
+        text: text.into(),
     }
 }
 
@@ -72,7 +72,7 @@ fn shown(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |view, cx| {
         view.views()
             .iter()
-            .map(|listing| listing.read(cx).text(cx))
+            .map(|listing| listing.read(cx).text(cx).to_string())
             .collect()
     })
 }

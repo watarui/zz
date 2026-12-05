@@ -6,6 +6,7 @@
 //! テキストはスクラッチパッドと保存していないファイルだけ残し、保存済みのファイルは開き直す。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
@@ -75,8 +76,8 @@ struct TabEntry {
 pub struct SavedTab {
     pub tab: Tab,
     pub snapshot: Snapshot,
-    /// `None` なら保存済みのファイルなので開き直す
-    pub text: Option<String>,
+    /// `None` なら保存済みのファイルなので開き直す。タブの版の写しを共有する（書き出しのたびに写さない）
+    pub text: Option<Arc<str>>,
     pub cursor: usize,
 }
 
@@ -296,7 +297,7 @@ fn from_entry(entry: TabEntry, languages: &Languages) -> Option<SavedTab> {
             },
         },
         snapshot,
-        text: entry.text,
+        text: entry.text.as_deref().map(Arc::from),
         cursor: entry.cursor,
     })
 }
@@ -310,7 +311,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry {
             Location::Scratch => None,
             Location::File(path) => Some(path.clone()),
         },
-        text: saved.text.clone(),
+        text: saved.text.as_deref().map(str::to_string),
         cursor: saved.cursor,
         language: snapshot.language.name().to_string(),
         encoding: format!("{:?}", snapshot.encoding),
@@ -358,7 +359,7 @@ mod tests {
                 },
                 csv_header_line: 3,
             },
-            text: text.map(str::to_string),
+            text: text.map(Arc::from),
             cursor: 7,
         }
     }

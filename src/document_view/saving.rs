@@ -87,7 +87,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> bool {
         let encoding = self.document.encoding();
-        let text = self.state.read(cx).text().to_string();
+        let text = self.text(cx);
         // 変わっていない行は、読み込んだときの改行コードのまま書く
         let line_endings = self.document.save_line_endings(&text);
         match self.host.save_file(&path, &text, encoding, &line_endings) {

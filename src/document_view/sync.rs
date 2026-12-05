@@ -33,8 +33,8 @@ impl DocumentView {
         self.sync_language(cx);
         self.sync_view_options(window, cx);
         // 種類ごとの ON / OFF や色が変わったかもしれない
-        self.invisibles
-            .mark(&self.state, &self.config.invisibles, cx);
+        let view = cx.entity().downgrade();
+        self.invisibles.mark(view, &self.config.invisibles, cx);
         // 画面の言語（`[ui] language`）が変わったかもしれない
         self.label_inputs(crate::i18n::t, window, cx);
         cx.notify();
@@ -126,8 +126,9 @@ impl DocumentView {
             state.set_line_number(line_numbers, window, cx);
             state.set_show_whitespaces(whitespaces, window, cx);
         });
+        let view = cx.entity().downgrade();
         self.invisibles
-            .set_shown(invisibles, &self.state, &self.config.invisibles, cx);
+            .set_shown(invisibles, view, &self.config.invisibles, cx);
         self.sync_table(window, cx);
     }
 }

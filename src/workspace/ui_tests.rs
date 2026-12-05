@@ -135,7 +135,9 @@ fn active_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
 /// 選んでいるタブの中身
 fn active_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
-        workspace.active().map(|view| view.read(cx).text(cx))
+        workspace
+            .active()
+            .map(|view| view.read(cx).text(cx).to_string())
     })
 }
 
@@ -196,7 +198,7 @@ fn scratch(id: u128, text: &str) -> SavedTab {
             pin: Pin::Unpinned,
         },
         snapshot: Document::scratch().snapshot(),
-        text: Some(text.to_string()),
+        text: Some(text.into()),
         cursor: 0,
     }
 }
@@ -706,6 +708,40 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     // 本文はセッションにあるので、ファイルは最初に開いたときの 1 回しか読まない
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// 書き出すたびに、変わっていないタブの本文は前に書き出したときの写し（同じ `Arc`）を渡し、写さない。
+/// 変わったタブだけ新しい版の本文になり、そのセッションから戻すとどのタブの本文も戻る
+#[gpui_kit::test]
+fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "one\n"), scratch(2, "two\n")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    input(cx, "a");
+    wait_for_persist(cx);
+    let first = host.last_session().expect("the session is written");
+    input(cx, "b");
+    wait_for_persist(cx);
+    let second = host.last_session().expect("the session is written");
+    let text = |session: &Session, index: usize| session.tabs[index].text.clone().unwrap();
+    assert_eq!(&*text(&first, 0), "aone\n");
+    assert_eq!(&*text(&second, 0), "abone\n");
+    assert!(
+        Arc::ptr_eq(&text(&first, 1), &text(&second, 1)),
+        "変わっていないタブを写した"
+    );
+    // 書き出したものと、タブが今貸す写しも同じ
+    let lent = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .documents()
+            .find(|(tab, _)| tab.id == DocumentId::new(2))
+            .map(|(_, view)| view.read(cx).text(cx))
+    });
+    assert!(lent.is_some_and(|lent| Arc::ptr_eq(&lent, &text(&second, 1))));
+    let (workspace, cx) = open_with(cx, &host, Some(second), without_vim());
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("abone\n"));
+    act(cx, SelectLastTab);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("two\n"));
 }
 
 /// セッションを書き出せなかったと知らせた回数
