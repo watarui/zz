@@ -60,6 +60,11 @@ impl Workspace {
                 })
                 .ok_or_else(|| t("No text on the clipboard").to_string()),
             Compare::Tab(id) => {
+                // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
+                if let Err(message) = self.realize(id, window, cx) {
+                    self.tell(message, cx);
+                    return;
+                }
                 let Some(other) = self.pane(id).and_then(Pane::document) else {
                     return;
                 };
@@ -167,12 +172,12 @@ impl Workspace {
             .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
     }
 
-    /// 比べる相手にできるほかの文書のタブ（ID と名前）
+    /// 比べる相手にできるほかの文書のタブ（ID と名前。まだ画面を作っていないタブも）
     pub(super) fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
         let selected = self.tabs.selected();
-        self.documents()
-            .filter(|(tab, _)| tab.id != selected)
-            .map(|(tab, view)| (tab.id, view.read(cx).title(cx)))
+        self.hosted_in_order()
+            .filter(|(tab, hosted)| tab.id != selected && hosted.is_document())
+            .map(|(tab, hosted)| (tab.id, hosted.title(cx)))
             .collect()
     }
 }

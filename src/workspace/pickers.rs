@@ -32,16 +32,25 @@ const DIRECTORY_LIMIT: usize = 2000;
 /// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭
 struct FilePreviews {
     host: Arc<dyn Host>,
-    documents: HashMap<DocumentId, Entity<DocumentView>>,
+    tabs: HashMap<DocumentId, TabText>,
+}
+
+/// タブの中身のありか
+pub(super) enum TabText {
+    /// 画面を作ってある
+    View(Entity<DocumentView>),
+    /// まだ画面を作っていないタブの、保存しておいた本文
+    Saved(Arc<str>),
 }
 
 impl PreviewSource for FilePreviews {
     fn preview(&self, candidate: &Candidate, cx: &App) -> Option<Preview> {
         match (&candidate.source, &candidate.path) {
-            (Source::Tab(id), _) => {
-                let view = self.documents.get(id)?;
-                Some(finder::preview_text(&view.read(cx).text(cx)))
-            }
+            (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
+                TabText::View(view) => Some(finder::preview_text(&view.read(cx).text(cx))),
+                TabText::Saved(text) => Some(finder::preview_text(text)),
+            },
+            // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）
             (_, Some(path)) => self
                 .host
                 .read_head(path, PREVIEW_BYTES)
@@ -61,9 +70,9 @@ impl Workspace {
                     candidates: this.finder_candidates(cx),
                     previews: Box::new(FilePreviews {
                         host: this.host.clone(),
-                        documents: this
-                            .documents()
-                            .map(|(tab, view)| (tab.id, view.clone()))
+                        tabs: this
+                            .hosted_in_order()
+                            .filter_map(|(tab, hosted)| Some((tab.id, hosted.tab_text()?)))
                             .collect(),
                     }),
                 }
@@ -94,8 +103,8 @@ impl Workspace {
     /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
     fn finder_candidates(&self, cx: &App) -> Vec<Candidate> {
         let tabs: Vec<(_, Option<PathBuf>, String)> = self
-            .panes_in_order()
-            .map(|(tab, pane)| (tab.id, pane.path(cx), pane.title(cx)))
+            .hosted_in_order()
+            .map(|(tab, hosted)| (tab.id, hosted.path(cx), hosted.title(cx)))
             .collect();
         let open: Vec<OpenTab<'_>> = tabs
             .iter()

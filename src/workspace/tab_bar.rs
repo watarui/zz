@@ -197,10 +197,10 @@ impl Workspace {
             .iter()
             .enumerate()
             .filter_map(|(index, tab)| {
-                let pane = self.pane(tab.id)?;
+                let hosted = self.panes.get(&tab.id)?;
                 let id = tab.id;
-                let label = pane.title(cx);
-                let unsaved = pane.has_unsaved_changes(cx);
+                let label = hosted.title(cx);
+                let unsaved = hosted.has_unsaved_changes(cx);
                 // ドラッグして別のタブの上に落とすと、その位置へ動かす
                 let dragged = DraggedTab {
                     id,
@@ -248,7 +248,7 @@ impl Workspace {
                             cx,
                         );
                     }));
-                let item = with_path_tooltip(item, pane.path(cx));
+                let item = with_path_tooltip(item, hosted.path(cx));
                 // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
                 let item = match tab.pin {
                     Pin::Pinned => item.prefix(

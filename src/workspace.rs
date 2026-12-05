@@ -33,7 +33,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Document, Override};
 use zz_core::app::tab_queries::Others;
-use zz_core::app::tabs::{DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
+use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::TabRequest;
@@ -48,6 +48,7 @@ mod actions;
 mod close;
 mod compare;
 mod config_watch;
+mod hosted;
 mod palette_host;
 mod persist;
 mod pickers;
@@ -58,6 +59,7 @@ mod ui_tests;
 
 pub use actions::*;
 
+use hosted::{Deferred, Hosted};
 use palette_host::OpenPalette;
 use recent_files::RecentFiles;
 use tab_bar::TabBarState;
@@ -72,7 +74,8 @@ pub struct Workspace {
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
     tabs: Tabs,
-    /// タブごとの画面。`tabs` のタブと 1 対 1（[`Self::host`] で足し、`TabsCommand::Discard` で外す）
+    /// タブごとの画面（まだ作っていないタブは保存しておいた中身）。`tabs` のタブと 1 対 1
+    /// （[`Self::host`] で足し、`TabsCommand::Discard` で外す）
     panes: HashMap<DocumentId, Hosted>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
@@ -94,12 +97,6 @@ pub struct Workspace {
     told: std::cell::RefCell<Vec<String>>,
 }
 
-/// タブに載せている画面と、その画面からの知らせの購読（画面を外すと購読も終わる）
-struct Hosted {
-    pane: Pane,
-    _subscriptions: Vec<Subscription>,
-}
-
 /// 開くもの
 pub enum Open {
     Scratch,
@@ -114,6 +111,7 @@ pub enum Open {
 
 impl Workspace {
     /// 保存しておいたセッションがあれば戻し、なければ空のスクラッチパッドで始める。
+    /// 戻すときは、選んでいるタブだけファイルを読んで画面を作る（ほかは選ばれたときに）。
     /// `problems` は選んでいるタブのステータスバーに出す
     pub fn new(
         config: AppConfig,
@@ -123,12 +121,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // 読み込みから、タブの画面をすべて作り終えるまで
+        // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::telemetry::span("session.restore");
-        let (tabs, opens) = persist::restore(saved, |path, encoding| match encoding {
-            Some(encoding) => host.load_file_as(path, encoding),
-            None => host.load_file(path).map(|(_, loaded)| loaded),
-        });
+        let (tabs, restored) = persist::restore(saved);
         crate::theme::apply(&config, window, cx);
         let last_id = tabs
             .tabs()
@@ -153,9 +148,15 @@ impl Workspace {
             #[cfg(test)]
             told: std::cell::RefCell::default(),
         };
-        for (id, open) in opens {
-            this.insert_document(id, open, window, cx);
+        for saved in restored {
+            let id = saved.tab.id;
+            this.panes
+                .insert(id, Hosted::Deferred(Deferred::new(saved)));
         }
+        if this.panes.is_empty() {
+            this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
+        }
+        this.realize_selected(window, cx);
         drop(restoring);
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
@@ -318,14 +319,75 @@ impl Workspace {
 
     /// そのファイルを開いているタブと、そのタブで開いたパス。
     /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、同じファイルなら見つける
+    /// まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
     fn find_file(&self, path: &Path, cx: &App) -> Option<(DocumentId, PathBuf)> {
         let canonical = self.host.canonical_path(path);
-        self.documents().find_map(|(tab, view)| {
-            let opened = view.read(cx).path()?;
+        self.hosted_in_order().find_map(|(tab, hosted)| {
+            let opened = hosted.path(cx)?;
             let same = opened == path
-                || canonical.is_some() && self.host.canonical_path(opened) == canonical;
-            same.then(|| (tab.id, opened.to_path_buf()))
+                || canonical.is_some() && self.host.canonical_path(&opened) == canonical;
+            same.then_some((tab.id, opened))
         })
+    }
+
+    /// まだ画面を作っていないタブなら、読み込んで画面を作る（選ばずに）。読めなければ知らせる文を返し、
+    /// タブはそのまま残す（選ばれたときに、もう一度読んでみる）
+    fn realize(
+        &mut self,
+        id: DocumentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let deferred = match self.panes.remove(&id) {
+            Some(Hosted::Deferred(deferred)) => deferred,
+            Some(shown) => {
+                self.panes.insert(id, shown);
+                return Ok(());
+            }
+            None => return Ok(()),
+        };
+        let saved = deferred.into_saved();
+        let host = self.host.clone();
+        let opened = persist::open_saved(saved.clone(), |path, encoding| match encoding {
+            Some(encoding) => host.load_file_as(path, encoding),
+            None => host.load_file(path).map(|(_, loaded)| loaded),
+        });
+        match opened {
+            Ok(open) => {
+                self.insert_document(id, open, window, cx);
+                Ok(())
+            }
+            Err(message) => {
+                self.panes
+                    .insert(id, Hosted::Deferred(Deferred::new(saved)));
+                Err(message)
+            }
+        }
+    }
+
+    /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
+    /// （最後のタブなら空のスクラッチパッドを開いてから）、次に選ばれたタブで知らせる
+    fn realize_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut failures = Vec::new();
+        loop {
+            let id = self.tabs.selected();
+            let Err(message) = self.realize(id, window, cx) else {
+                break;
+            };
+            failures.push(message);
+            if self.tabs.tabs().len() == 1 {
+                let scratch = self.next_id();
+                self.insert_document(scratch, Open::Scratch, window, cx);
+                self.tabs.handle(TabsEvent::Open(scratch));
+            }
+            // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
+            self.panes.remove(&id);
+            self.tabs.handle(TabsEvent::Close(id, CloseMode::Force));
+        }
+        if !failures.is_empty() {
+            self.schedule_persist(cx);
+            self.tell(failures.join(" / "), cx);
+        }
     }
 
     /// 文書の画面を作って載せる（タブの並びには、呼び出し側が足す）
@@ -397,13 +459,7 @@ impl Workspace {
 
     /// 画面をタブに載せる
     fn host(&mut self, id: DocumentId, pane: Pane, subscriptions: Vec<Subscription>) {
-        self.panes.insert(
-            id,
-            Hosted {
-                pane,
-                _subscriptions: subscriptions,
-            },
-        );
+        self.panes.insert(id, Hosted::shown(pane, subscriptions));
     }
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
@@ -441,24 +497,31 @@ impl Workspace {
         self.send(TabsEvent::SelectIndex(index), window, cx);
     }
 
+    /// 作ってある画面（まだ作っていないタブは `None`）
     fn pane(&self, id: DocumentId) -> Option<&Pane> {
-        self.panes.get(&id).map(|hosted| &hosted.pane)
+        self.panes.get(&id)?.pane()
     }
 
-    /// すべての画面（順は決まっていない）
+    /// 作ってあるすべての画面（順は決まっていない）
     fn all_panes(&self) -> impl Iterator<Item = &Pane> {
-        self.panes.values().map(|hosted| &hosted.pane)
+        self.panes.values().filter_map(Hosted::pane)
     }
 
-    /// 画面のあるタブ（並びの順）
-    fn panes_in_order(&self) -> impl Iterator<Item = (Tab, &Pane)> {
+    /// すべてのタブに載せているもの（並びの順。まだ画面を作っていないタブも）
+    fn hosted_in_order(&self) -> impl Iterator<Item = (Tab, &Hosted)> {
         self.tabs
             .tabs()
             .iter()
-            .filter_map(|tab| Some((*tab, self.pane(tab.id)?)))
+            .filter_map(|tab| Some((*tab, self.panes.get(&tab.id)?)))
     }
 
-    /// 文書のタブ（並びの順。差分ビューアは除く）
+    /// 画面を作ってあるタブ（並びの順）
+    fn panes_in_order(&self) -> impl Iterator<Item = (Tab, &Pane)> {
+        self.hosted_in_order()
+            .filter_map(|(tab, hosted)| Some((tab, hosted.pane()?)))
+    }
+
+    /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く）
     fn documents(&self) -> impl Iterator<Item = (Tab, &Entity<DocumentView>)> {
         self.panes_in_order()
             .filter_map(|(tab, pane)| Some((tab, pane.document()?)))
@@ -487,8 +550,9 @@ impl Workspace {
             .map(Path::to_path_buf)
     }
 
-    /// 選んでいるタブにフォーカスを置く
-    fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
+    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.realize_selected(window, cx);
         if let Some(pane) = self.active_pane() {
             pane.activate(window, cx);
         }
@@ -526,8 +590,23 @@ impl Workspace {
         }
     }
 
-    /// `:wa`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）
+    /// `:wa`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）。
+    /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）
     fn write_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let deferred: Vec<DocumentId> = self
+            .hosted_in_order()
+            .filter(|(_, hosted)| {
+                hosted.pane().is_none()
+                    && hosted.has_unsaved_changes(cx)
+                    && hosted.path(cx).is_some()
+            })
+            .map(|(tab, _)| tab.id)
+            .collect();
+        for id in deferred {
+            if let Err(message) = self.realize(id, window, cx) {
+                self.tell(message, cx);
+            }
+        }
         let views: Vec<_> = self.documents().map(|(_, view)| view.clone()).collect();
         for view in views {
             view.update(cx, |view, cx| {

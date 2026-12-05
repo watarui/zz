@@ -156,6 +156,9 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
     let (workspace, cx) = open(cx, &host, Some(saved));
+    // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
+    act(cx, crate::workspace::SelectTab1);
+    act(cx, crate::workspace::SelectLastTab);
     assert_eq!(wraps(&workspace, cx), [true, true]);
     run_from_palette(cx, "editor: toggle soft wrap");
     assert_eq!(wraps(&workspace, cx), [true, false]);

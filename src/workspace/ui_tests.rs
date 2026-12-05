@@ -275,12 +275,22 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
         selected: Some(DocumentId::new(7)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
-    assert_eq!(tab_ids(&workspace, cx), [4, 7]);
+    // 選ぶまで読まないので、消えたファイルのタブもまだある
+    assert_eq!(tab_ids(&workspace, cx), [4, 7, 9]);
     assert_eq!(selected(&workspace, cx), 7);
     assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
     // 新しいタブの ID は、戻したタブの ID とぶつからない
     act(cx, NewTab);
-    assert_eq!(tab_ids(&workspace, cx), [4, 7, 8]);
+    assert_eq!(tab_ids(&workspace, cx), [4, 7, 10, 9]);
+    // 選ぶと読めないので閉じ、次に選ばれたタブで知らせる
+    act(cx, SelectLastTab);
+    assert_eq!(tab_ids(&workspace, cx), [4, 7, 10]);
+    assert_eq!(selected(&workspace, cx), 10);
+    assert!(
+        told(&workspace, cx)
+            .iter()
+            .any(|text| text.contains("/w/gone.txt"))
+    );
 }
 
 /// 起動のときに渡されたファイルを開く
@@ -717,6 +727,9 @@ fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, "one\n"), scratch(2, "two\n")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    // 選んでいないタブは画面を作っていないので、選んで作ってから元のタブに戻って打つ
+    act(cx, SelectLastTab);
+    act(cx, SelectTab1);
     input(cx, "a");
     wait_for_persist(cx);
     let first = host.last_session().expect("the session is written");

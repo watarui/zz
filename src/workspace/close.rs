@@ -19,13 +19,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.pane(id) else {
+        let Some(hosted) = self.panes.get(&id) else {
             return;
         };
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
             return;
         }
-        let loss = match pane.close_check(cx) {
+        let loss = match hosted.close_check(cx) {
             CloseCheck::Close => {
                 self.close_all(vec![id], window, cx);
                 return;
@@ -36,7 +36,7 @@ impl Workspace {
             Loss::UnsavedChanges => t("Unsaved changes will be lost."),
             Loss::ScratchContent => t("The contents of this scratchpad will be lost."),
         };
-        let title = tf!("Close \"{}\"?", pane.title(cx));
+        let title = tf!("Close \"{}\"?", hosted.title(cx));
         Self::confirm_then_close(vec![id], &title, detail, window, cx);
     }
 
@@ -60,8 +60,9 @@ impl Workspace {
     /// まとめて閉じる。失うものがあるタブがあれば、1 回だけ確かめる
     fn close_many(&mut self, ids: Vec<DocumentId>, window: &mut Window, cx: &mut Context<Self>) {
         let (confirm, close): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
-            self.pane(*id)
-                .is_some_and(|pane| matches!(pane.close_check(cx), CloseCheck::Confirm(_)))
+            self.panes
+                .get(id)
+                .is_some_and(|hosted| matches!(hosted.close_check(cx), CloseCheck::Confirm(_)))
         });
         self.close_all(close, window, cx);
         match confirm.as_slice() {

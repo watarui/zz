@@ -1,0 +1,202 @@
+//! タブに載せているもの: 作った画面か、まだ作っていないタブ。
+//!
+//! セッションから戻すとき、選んでいるタブのほかは画面を作らず、ファイルも読まない（[`Hosted::Deferred`]）。
+//! 保存しておいた中身（[`SavedTab`]）をそのまま持ち、選ばれたときに読み込んで画面を作る。
+//! それまでは、タブの名前・未保存の印・閉じる前の確認・セッションの書き出しを、持っている中身から答える
+//! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても何も失わない）。
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{App, Subscription};
+use zz_core::app::document::{Changes, CloseCheck, Document, Location, Title};
+use zz_core::app::tabs::Tab;
+use zz_core::text::Buffer;
+
+use crate::pane::Pane;
+use crate::session::SavedTab;
+
+/// タブに載せているもの
+pub(super) enum Hosted {
+    /// 画面を作ってある。画面からの知らせの購読も持つ（画面を外すと購読も終わる）
+    Shown {
+        pane: Pane,
+        _subscriptions: Vec<Subscription>,
+    },
+    /// セッションから戻したが、まだ選ばれていないので画面を作っていない
+    Deferred(Deferred),
+}
+
+/// まだ画面を作っていないタブの、保存しておいた中身
+pub(super) struct Deferred {
+    saved: SavedTab,
+    /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
+    title: Title,
+}
+
+impl Deferred {
+    pub(super) fn new(saved: SavedTab) -> Self {
+        let head = saved.text.as_deref().map_or("", title_head);
+        let title = document(&saved).title(&Buffer::new(head));
+        Self { saved, title }
+    }
+
+    /// 画面を作るために中身を渡す
+    pub(super) fn into_saved(self) -> SavedTab {
+        self.saved
+    }
+
+    pub(super) fn path(&self) -> Option<&Path> {
+        match &self.saved.snapshot.location {
+            Location::File(path) => Some(path),
+            Location::Scratch => None,
+        }
+    }
+
+    pub(super) fn has_unsaved_changes(&self) -> bool {
+        self.saved.snapshot.changes == Changes::Unsaved
+    }
+}
+
+/// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）
+fn document(saved: &SavedTab) -> Document {
+    Document::restore(saved.snapshot.clone())
+}
+
+/// タブの名前に要る先頭（[`Document::title`] は先頭の 400 バイトほどで始まる行だけを見る）
+fn title_head(text: &str) -> &str {
+    const LOOKED_AT: usize = 400;
+    let from = (LOOKED_AT..=text.len().max(LOOKED_AT))
+        .find(|&at| text.is_char_boundary(at))
+        .unwrap_or(text.len())
+        .min(text.len());
+    let end = text[from..].find('\n').map_or(text.len(), |at| from + at);
+    &text[..end]
+}
+
+impl Hosted {
+    pub(super) fn shown(pane: Pane, subscriptions: Vec<Subscription>) -> Self {
+        Self::Shown {
+            pane,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// 作ってある画面
+    pub(super) fn pane(&self) -> Option<&Pane> {
+        match self {
+            Self::Shown { pane, .. } => Some(pane),
+            Self::Deferred(_) => None,
+        }
+    }
+
+    /// 文書のタブか（差分ビューアでない）。まだ作っていないタブは文書
+    pub(super) fn is_document(&self) -> bool {
+        self.pane().is_none_or(|pane| pane.document().is_some())
+    }
+
+    pub(super) fn title(&self, cx: &App) -> String {
+        match self {
+            Self::Shown { pane, .. } => pane.title(cx),
+            Self::Deferred(deferred) => deferred.title.clone().render(crate::i18n::language()),
+        }
+    }
+
+    /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）
+    pub(super) fn path(&self, cx: &App) -> Option<PathBuf> {
+        match self {
+            Self::Shown { pane, .. } => pane.path(cx),
+            Self::Deferred(deferred) => deferred.path().map(Path::to_path_buf),
+        }
+    }
+
+    pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
+        match self {
+            Self::Shown { pane, .. } => pane.has_unsaved_changes(cx),
+            Self::Deferred(deferred) => deferred.has_unsaved_changes(),
+        }
+    }
+
+    pub(super) fn close_check(&self, cx: &App) -> CloseCheck {
+        match self {
+            Self::Shown { pane, .. } => pane.close_check(cx),
+            Self::Deferred(deferred) => {
+                let text = deferred.saved.text.as_deref().unwrap_or_default();
+                document(&deferred.saved).close_check(&Buffer::new(text))
+            }
+        }
+    }
+
+    /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）
+    pub(super) fn tab_text(&self) -> Option<super::pickers::TabText> {
+        match self {
+            Self::Shown { pane, .. } => pane.document().cloned().map(super::pickers::TabText::View),
+            Self::Deferred(deferred) => deferred
+                .saved
+                .text
+                .clone()
+                .map(super::pickers::TabText::Saved),
+        }
+    }
+
+    /// セッションに残す中身（差分ビューアは残さない）。並び・ピン留めは今の `tab` にする。
+    /// まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）
+    pub(super) fn saved(&self, tab: Tab, cx: &App) -> Option<SavedTab> {
+        match self {
+            Self::Shown { pane, .. } => {
+                let (snapshot, text, cursor) = pane.document()?.read(cx).saved_parts(cx);
+                Some(SavedTab {
+                    tab,
+                    snapshot,
+                    text,
+                    cursor,
+                })
+            }
+            Self::Deferred(deferred) => Some(SavedTab {
+                tab,
+                ..deferred.saved.clone()
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use zz_core::app::tabs::{DocumentId, Pin};
+
+    use super::*;
+
+    fn saved(location: Location, text: Option<&str>) -> SavedTab {
+        let mut snapshot = Document::scratch().snapshot();
+        snapshot.location = location;
+        SavedTab {
+            tab: Tab {
+                id: DocumentId::new(1),
+                pin: Pin::Unpinned,
+            },
+            snapshot,
+            text: text.map(Arc::from),
+            cursor: 3,
+        }
+    }
+
+    #[test]
+    fn the_title_of_a_deferred_tab_is_decided_like_a_shown_one() {
+        let file = Deferred::new(saved(Location::File(PathBuf::from("/w/a.txt")), None));
+        assert_eq!(file.title, Title::Text("a.txt".to_string()));
+        let scratch = Deferred::new(saved(Location::Scratch, Some("\n  memo  \nrest")));
+        assert_eq!(scratch.title, Title::Text("memo".to_string()));
+        let blank = Deferred::new(saved(Location::Scratch, Some(" \n")));
+        assert_eq!(blank.title, Title::Untitled);
+    }
+
+    #[test]
+    fn the_title_head_keeps_every_line_the_title_looks_at() {
+        let long = format!("{}\nsecond", "あ".repeat(200));
+        assert_eq!(title_head(&long), "あ".repeat(200));
+        assert_eq!(title_head("short\nlines"), "short\nlines");
+        let text = format!("{}x\nafter\nmore", " \n".repeat(200));
+        assert_eq!(title_head(&text), format!("{}x", " \n".repeat(200)));
+    }
+}
