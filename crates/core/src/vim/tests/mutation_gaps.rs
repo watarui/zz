@@ -224,3 +224,29 @@ fn last_non_blank_stays_on_a_blank_only_line() {
         ("a\n |  x", "g_", "a\n   |x"),
     ]);
 }
+
+// MARK: マクロの記録・Ex の番地
+
+/// 記録中のマクロのレジスタ（ステータスバーに出す）
+#[test]
+fn the_register_being_recorded_is_reported() {
+    let mut vim = Harness::new("|a");
+    assert_eq!(vim.vim.recording_macro(), None);
+    vim.keys("qb");
+    assert_eq!(vim.vim.recording_macro(), Some('b'));
+    vim.keys("q");
+    assert_eq!(vim.vim.recording_macro(), None);
+}
+
+/// `'<` `'>` は選んでいた行（1 行目から始まらない選択でも）
+#[test]
+fn visual_marks_address_the_selected_lines() {
+    let mut vim = Harness::new("a\n|b\nc\nd");
+    vim.keys("Vj:");
+    vim.command_line("'<,'>d");
+    assert_eq!(vim.text.as_str(), "a\nd");
+    let mut vim = Harness::new("a\n|b\nc\nd");
+    vim.keys("Vj:");
+    vim.command_line("'<d");
+    assert_eq!(vim.text.as_str(), "a\nc\nd");
+}
