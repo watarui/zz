@@ -335,6 +335,12 @@ const WORKSPACE: &[Item] = &[
         boxed::<TogglePin>,
     ),
     action(
+        zz_core::text!("Cycle Tab Bar Style"),
+        "tab bar: cycle style",
+        &["full flexible minimal shorten names width"],
+        boxed::<crate::actions::CycleTabStyle>,
+    ),
+    action(
         zz_core::text!("Toggle Vim"),
         "vim: toggle",
         &[],

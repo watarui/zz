@@ -50,6 +50,7 @@ mod reopen_tests;
 mod session_tests;
 mod settings_tests;
 mod tab_bar_tests;
+mod tab_style_tests;
 mod tabs_tests;
 mod vim_keys_tests;
 
