@@ -439,7 +439,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Syntax language", "色分けする言語"),
     ("Tab", "タブ"),
     ("Tab width", "タブの幅"),
-    ("Tab: Reopen Closed", "タブ: 閉じたタブを開き直す"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
     ("Table: Delete Columns", "表: 列を削除"),
     ("Table: Delete Rows", "表: 行を削除"),

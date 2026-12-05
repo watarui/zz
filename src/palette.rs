@@ -311,7 +311,7 @@ const WORKSPACE: &[Item] = &[
         boxed::<CloseTabsToRight>,
     ),
     action(
-        zz_core::text!("Tab: Reopen Closed"),
+        zz_core::text!("Reopen Closed Tab"),
         "tab: reopen closed",
         &[],
         boxed::<ReopenClosedTab>,
