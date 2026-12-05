@@ -1,18 +1,26 @@
 //! 表を `DataTable` に描かせる: 描くための写し（[`GridDelegate`]）と、その入れ直し・スクロール・表を置く場所。
 //!
 //! セルの見た目（色・見出し・行番号・セル）と `DataTable` への答え方は `cells`。
+//!
+//! 検索の一致を含むセル（検索バーを開いているときに塗る）も、ここで求めて写しに入れる。どのセルが一致を含むかは
+//! Core（`zz_core::sheet::found`）が決め、ここでは表が配置した見えている行と列の前後 1 画面分だけを渡す
+//! （10 MB の表で一致が多くても、手間は見えている所の広さで決まる）。テキスト表示の検索の強調
+//! （`search_marks`）と同じく、描く前に前の配置の見えている所で求め、表がこの描画で配置したあとにもう 1 度確かめて、
+//! スクロールで求めた範囲から出ていたら求め直して、もう 1 度描く。
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
 };
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels,
-    ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, div,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, canvas, div,
 };
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
+use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
 use zz_core::sheet::shown::Shown;
 
 use super::cells::Colors;
@@ -38,6 +46,8 @@ pub(super) struct GridDelegate {
     pub(super) rows: Shown,
     /// 見出しの行（列名が書いてある行）。列の番号の下に固定して描き、スクロールする本体には並べない
     pub(super) pinned: Option<usize>,
+    /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
+    pub(super) found: Found,
 }
 
 impl GridDelegate {
@@ -59,6 +69,7 @@ impl GridDelegate {
             editing: None,
             editor,
             pinned,
+            found: Found::default(),
         }
     }
 
@@ -186,12 +197,74 @@ impl DocumentView {
         });
     }
 
+    /// 検索の一致を含むセルを、表が最後に配置した見えている行と列の前後 1 画面分で求め直し、描くための写しに入れる。
+    /// 検索バーを閉じていれば消す。検索バーを開いていれば true
+    fn refresh_found_cells(&self, cx: &mut App) -> bool {
+        let Some(pane) = &self.grid else {
+            return false;
+        };
+        let matches = self.find.open_matches();
+        let found = matches.map_or_else(Found::default, |(ranges, current)| {
+            let table = pane.table.read(cx);
+            let visible = table.visible_range();
+            let delegate = table.delegate();
+            // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
+            // そのままセルの列（`CellPos::column`）になる
+            let viewport = Viewport {
+                shown: &delegate.rows,
+                pinned: delegate.pinned,
+                body: padded(visible.rows()),
+                columns: padded(visible.cols()),
+            };
+            let _span = crate::telemetry::span("grid.found");
+            found_cells(&delegate.data.sheet, &viewport, Matches { ranges, current })
+        });
+        pane.table
+            .update(cx, |table, _| table.delegate_mut().found = found);
+        matches.is_some()
+    }
+
+    /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
+    fn found_cells_cover_view(&self, cx: &App) -> bool {
+        self.grid.as_ref().is_none_or(|pane| {
+            let table = pane.table.read(cx);
+            let visible = table.visible_range();
+            table
+                .delegate()
+                .found
+                .covers(visible.rows(), visible.cols())
+        })
+    }
+
+    /// 表がこの描画で配置したあと（`canvas` の prepaint）に、見えている所が求めた範囲から出ていたら
+    /// （スクロール・列の幅の変更）求め直して、もう 1 度描く
+    fn watch_found_cells(cx: &Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            move |_, window, cx| {
+                let refreshed = view
+                    .update(cx, |this, cx| {
+                        !this.found_cells_cover_view(cx) && this.refresh_found_cells(cx)
+                    })
+                    .unwrap_or(false);
+                if refreshed {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
+
     /// 表表示なら、本文の場所に出すもの（下に隠したエディタと、その上の表）
     pub(in crate::document_view) fn render_grid(
         &self,
         editor: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let searching = self.refresh_found_cells(cx);
         let pane = self.grid.as_ref()?;
         let theme = cx.theme();
         let colors = Colors::new(cx);
@@ -227,7 +300,71 @@ impl DocumentView {
                         .text_color(colors.foreground)
                         .child(table),
                 )
+                // 表のあとに置いて、表が配置したあとに確かめる
+                .children(searching.then(|| Self::watch_found_cells(cx)))
                 .into_any_element(),
         )
+    }
+}
+
+/// 見えている範囲に前後 1 画面分ずつ足した範囲（少しのスクロールでは求め直さない）
+fn padded(range: &Range<usize>) -> Range<usize> {
+    let page = range.len().max(1);
+    range.start.saturating_sub(page)..range.end.saturating_add(page)
+}
+
+/// テストから検索の一致のセルを見るための窓口
+#[cfg(test)]
+impl DocumentView {
+    /// 検索の一致で塗るセル（行・列と、選んでいる一致か）。行と列の順
+    pub(in crate::document_view) fn grid_found_cells(
+        &self,
+        cx: &App,
+    ) -> Vec<(usize, usize, zz_core::sheet::found::Hit)> {
+        let Some(pane) = &self.grid else {
+            return Vec::new();
+        };
+        let mut cells: Vec<_> = pane
+            .table
+            .read(cx)
+            .delegate()
+            .found
+            .iter()
+            .map(|(pos, hit)| (pos.row, pos.column, hit))
+            .collect();
+        cells.sort_unstable_by_key(|&(row, column, _)| (row, column));
+        cells
+    }
+
+    /// セルに重ねて塗る検索の一致の色（塗らなければ `None`）
+    pub(in crate::document_view) fn grid_found_color(
+        &self,
+        pos: CellPos,
+        cx: &App,
+    ) -> Option<gpui_kit::Hsla> {
+        let pane = self.grid.as_ref()?;
+        let colors = super::cells::Colors::new(cx);
+        pane.table.read(cx).delegate().found_color(pos, &colors)
+    }
+
+    /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と列
+    pub(in crate::document_view) fn grid_visible(&self, cx: &App) -> (Range<usize>, Range<usize>) {
+        self.grid.as_ref().map_or((0..0, 0..0), |pane| {
+            let table = pane.table.read(cx);
+            let visible = table.visible_range();
+            (visible.rows().clone(), visible.cols().clone())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn padding_adds_a_page_on_each_side() {
+        assert_eq!(padded(&(10..30)), 0..50);
+        assert_eq!(padded(&(30..50)), 10..70);
+        assert_eq!(padded(&(0..0)), 0..1);
     }
 }
