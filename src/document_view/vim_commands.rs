@@ -103,8 +103,10 @@ impl DocumentView {
             // `:wq` `:x`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
             // やめたとき・書けなかったときは閉じない（続けて当てると、保存のダイアログと閉じる確認が同時に出て、
             // 確認で閉じると中身を失う）
-            if command == Command::Write && commands.next_if_eq(&Command::Close).is_some() {
-                self.save_then(AfterSave::Close, window, cx);
+            if let Command::Write(overwrite) = command
+                && commands.next_if_eq(&Command::Close).is_some()
+            {
+                self.save_then(AfterSave::Close, overwrite, window, cx);
                 continue;
             }
             self.apply(command, window, cx);
@@ -164,7 +166,7 @@ impl DocumentView {
                 let text = self.listing_copy(text, &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             }
-            Command::Write => self.save(window, cx),
+            Command::Write(overwrite) => self.write(overwrite, window, cx),
             Command::Close => cx.emit(ViewEvent::CloseRequested),
             Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
             // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
@@ -182,7 +184,9 @@ impl DocumentView {
             Command::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
-            Command::SaveAs(name) => self.save_as_name(&name, window, cx),
+            Command::SaveAs { name, overwrite } => {
+                self.save_as_name(&name, overwrite, window, cx);
+            }
             Command::Revert => self.revert(window, cx),
             Command::ShowDirectory => self.show_directory(),
             Command::Insert {

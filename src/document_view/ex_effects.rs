@@ -10,7 +10,7 @@ use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::{App, Context, Window};
 use zz_core::text::first_difference;
 use zz_core::transform::command_output::{fit_filter_output, inserted_lines};
-use zz_core::vim::{Event, InsertSource, Key, KeyInput};
+use zz_core::vim::{Event, InsertSource, Key, KeyInput, Overwrite};
 
 use super::DocumentView;
 use super::messages::Severity;
@@ -61,11 +61,17 @@ impl DocumentView {
             .unwrap_or_else(|| PathBuf::from("/"))
     }
 
-    /// `:sav ファイル`
-    pub(super) fn save_as_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// `:sav ファイル` `:sav! ファイル`
+    pub(super) fn save_as_name(
+        &mut self,
+        name: &str,
+        overwrite: Overwrite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = crate::paths::resolve(name, Some(&self.base_directory()));
         // 書けなかったことは、書く関数がステータスバーに知らせる
-        let _saved = self.write_to(path, window, cx);
+        let _saved = self.write_to(path, overwrite, window, cx);
     }
 
     /// `:e!`

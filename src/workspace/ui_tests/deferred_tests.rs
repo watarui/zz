@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::Changes;
+use zz_core::app::document::{Access, Changes};
 use zz_core::app::tabs::DocumentId;
 use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
 
 use super::{
     act, active_diff, active_path, active_text, file, input, open, open_arguments, open_path,
-    open_with, pinned, press, scratch, selected, session, tab_ids, told, wait_for_persist,
+    open_with, pinned, press, primary, scratch, selected, session, tab_ids, told, wait_for_persist,
     with_vim, without_vim,
 };
 use crate::host::memory::MemoryHost;
@@ -339,5 +339,91 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
             .active()
             .map(|view| view.read(cx).text(cx).to_string())),
         Some("eta\n".to_string())
+    );
+}
+
+/// 書き換えて保存していない、読み取り専用のファイルのタブ
+fn read_only_edited(id: u128, path: &str, text: &str) -> SavedTab {
+    let mut saved = file(id, path);
+    saved.snapshot.changes = Changes::Unsaved;
+    saved.snapshot.access = Access::ReadOnly;
+    saved.text = Some(text.into());
+    saved
+}
+
+/// 選んでいるタブの画面の要約（ステータスバーの知らせも入る）
+fn active_summary(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .active()
+            .map_or_else(String::new, |view| view.read(cx).summary(cx))
+    })
+}
+
+/// 戻した読み取り専用のタブに保存していない変更があっても、保存のショートカットではファイルに書かない
+#[gpui_kit::test]
+fn saving_a_restored_read_only_tab_does_not_overwrite_its_file(cx: &mut TestAppContext) {
+    for config in [with_vim(), without_vim()] {
+        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "on disk\n"));
+        let saved = session(vec![read_only_edited(1, "/w/a.txt", "unsaved\n")], 1);
+        let (workspace, cx) = open_with(cx, &host, Some(saved), config);
+        assert_eq!(active_text(&workspace, cx).as_deref(), Some("unsaved\n"));
+        press(cx, &primary("s"));
+        assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"on disk\n"[..]));
+        assert_eq!(labels(&workspace, cx), [("a.txt".to_string(), true)]);
+        let summary = active_summary(&workspace, cx);
+        assert!(
+            summary.contains("Cannot save: the tab is read-only"),
+            "{summary}"
+        );
+    }
+}
+
+/// `:wa` は読み取り専用のタブ（まだ作っていないタブも）を書かずに飛ばし、飛ばしたタブを知らせる。`:wa!` なら書く
+#[gpui_kit::test]
+fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "a on disk\n")
+            .with_file("/w/b.txt", "b on disk\n")
+            .with_file("/w/c.txt", "c on disk\n"),
+    );
+    let mut editable = file(2, "/w/b.txt");
+    editable.snapshot.changes = Changes::Unsaved;
+    editable.text = Some("b unsaved\n".into());
+    let saved = session(
+        vec![
+            read_only_edited(1, "/w/a.txt", "a unsaved\n"),
+            editable,
+            read_only_edited(3, "/w/c.txt", "c unsaved\n"),
+        ],
+        3,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let write_all = |cx: &mut VisualTestContext, command: &str| {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+    };
+    write_all(cx, "wa");
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"b unsaved\n"[..]));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"a on disk\n"[..]));
+    assert_eq!(host.bytes("/w/c.txt").as_deref(), Some(&b"c on disk\n"[..]));
+    // 書かない読み取り専用のタブは、画面も作らない
+    assert_eq!(created(&workspace, cx), [2, 3]);
+    assert_eq!(
+        told(&workspace, cx).last().map(String::as_str),
+        Some("Read-only tabs were not saved: a.txt, c.txt")
+    );
+    write_all(cx, "wa!");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"a unsaved\n"[..]));
+    assert_eq!(host.bytes("/w/c.txt").as_deref(), Some(&b"c unsaved\n"[..]));
+    assert_eq!(
+        labels(&workspace, cx),
+        [
+            ("a.txt".to_string(), false),
+            ("b.txt".to_string(), false),
+            ("c.txt".to_string(), false),
+        ]
     );
 }

@@ -2,7 +2,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
-use crate::vim::{Command, Event, InsertSource, Prompt, TabRequest};
+use crate::vim::{Command, Event, InsertSource, Overwrite, Prompt, TabRequest};
 
 fn run(marked: &str, command: &str) -> Harness {
     let mut vim = Harness::new(marked);
@@ -204,17 +204,21 @@ fn retab_converts_tabs_to_spaces() {
 
 #[test]
 fn file_and_tab_requests() {
-    let cases: [(&str, &[Command]); 7] = [
-        ("wa", &[Command::Tabs(TabRequest::WriteAll)]),
-        ("qa!", &[Command::Tabs(TabRequest::CloseAll)]),
-        (
-            "wqa",
-            &[
-                Command::Tabs(TabRequest::WriteAll),
-                Command::Tabs(TabRequest::CloseAll),
-            ],
-        ),
-        ("sav ~/a.txt", &[Command::SaveAs("~/a.txt".into())]),
+    let write_all = |overwrite| Command::Tabs(TabRequest::WriteAll(overwrite));
+    let save_as = |name: &str, overwrite| Command::SaveAs {
+        name: name.into(),
+        overwrite,
+    };
+    let close_all = || Command::Tabs(TabRequest::CloseAll);
+    let cases: [(&str, &[Command]); 11] = [
+        ("wa", &[write_all(Overwrite::Guarded)]),
+        ("wa!", &[write_all(Overwrite::Forced)]),
+        ("qa!", &[close_all()]),
+        ("wqa", &[write_all(Overwrite::Guarded), close_all()]),
+        ("xa!", &[write_all(Overwrite::Forced), close_all()]),
+        ("sav ~/a.txt", &[save_as("~/a.txt", Overwrite::Guarded)]),
+        ("sav! ~/a.txt", &[save_as("~/a.txt", Overwrite::Forced)]),
+        ("sav!", &[]),
         ("e!", &[Command::Revert]),
         ("pwd", &[Command::ShowDirectory]),
         ("!ls -l", &[Command::RunShell("ls -l".into())]),

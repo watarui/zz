@@ -1,17 +1,21 @@
 //! Vim の `:` コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
-//! （`:sav` `:e!` `:pwd` `:!` `:{範囲}!` `:r !` `:set ts`）。
+//! （`:sav` `:e!` `:pwd` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::document::Access;
 use zz_core::config::AppConfig;
 
-use super::super::DocumentView;
-use super::{keys, message, open_in, open_scratch, path, text, text_cursor};
+use super::super::{DocumentView, ToggleReadOnly};
+use super::{
+    count_close_requests, keys, message, open_in, open_scratch, path, save, text, text_cursor,
+};
 use crate::host::memory::MemoryHost;
+use crate::test_support::act;
 
 /// ホームフォルダ（スクラッチパッドの相対パスと外部コマンドの基準）
 fn home() -> PathBuf {
@@ -63,6 +67,159 @@ fn saveas_on_a_scratchpad_turns_it_into_that_file(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/memo.txt"), Some(b"memo\n".to_vec()));
     assert_eq!(path(&view, cx), Some(PathBuf::from("/w/memo.txt")));
     assert_eq!(view.read_with(cx, DocumentView::title), "memo.txt");
+}
+
+// MARK: 読み取り専用のタブの保存
+
+const SAVE_BLOCKED: &str = "Cannot save: the tab is read-only";
+
+fn access(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Access {
+    view.read_with(cx, |view, _| view.document.access())
+}
+
+fn unsaved(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.has_unsaved_changes())
+}
+
+/// 書き換えてから読み取り専用にしたタブを開く（`/w/a.txt` の中身は `abc`、タブは `bc`）
+fn edited_read_only(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<MemoryHost>,
+    Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    let host = host_with("/w/a.txt", "abc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    act(cx, ToggleReadOnly);
+    (host, view, cx)
+}
+
+/// 読み取り専用のタブは、保存（Cmd-S・メニュー・パレット）でも `:w` でも、自分のファイルに書かない
+#[gpui_kit::test]
+fn saving_a_read_only_tab_does_not_overwrite_its_file(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_read_only(cx);
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    assert!(
+        unsaved(&view, cx),
+        "書いていないので、保存していない変更のまま"
+    );
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    // 読み取り専用を解けば書ける
+    act(cx, ToggleReadOnly);
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+}
+
+/// `:w!` は読み取り専用でも書く（Neovim と同じ）。タブは読み取り専用のまま
+#[gpui_kit::test]
+fn write_with_a_bang_overwrites_the_file_of_a_read_only_tab(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_read_only(cx);
+    keys(cx, ":w!<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert!(!unsaved(&view, cx));
+    assert_eq!(access(&view, cx), Access::ReadOnly);
+}
+
+/// 読み取り専用で変更があれば、`:wq` `:x` `ZZ` は書かず、閉じもしない。`:wq!` `:x!` は書いて閉じる
+#[gpui_kit::test]
+fn write_quit_on_a_read_only_tab_neither_saves_nor_closes_without_a_bang(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_read_only(cx);
+    let closes = count_close_requests(&view, cx);
+    for command in [":wq<enter>", ":x<enter>", "ZZ"] {
+        keys(cx, command);
+        assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()), "{command}");
+        assert_eq!(closes.get(), 0, "{command}");
+        assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    }
+    keys(cx, ":wq!<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(closes.get(), 1);
+    keys(cx, ":x!<enter>");
+    assert_eq!(closes.get(), 2);
+}
+
+/// 読み取り専用で変更がなければ、`:x` `ZZ` は書かずに閉じる（書くものがない。Vim の `:x` と同じ）
+#[gpui_kit::test]
+fn write_quit_on_an_unchanged_read_only_tab_closes_without_writing(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "abc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    act(cx, ToggleReadOnly);
+    let closes = count_close_requests(&view, cx);
+    // ほかのアプリが消した。書いたらファイルができる
+    host.remove_file("/w/a.txt");
+    keys(cx, "ZZ");
+    assert_eq!(closes.get(), 1);
+    keys(cx, ":x<enter>");
+    assert_eq!(closes.get(), 2);
+    assert_eq!(host.bytes("/w/a.txt"), None);
+}
+
+/// 読み取り専用のタブも、`:sav` で別のファイルには書ける（タブはそのファイルの読み取り専用のタブになる）。
+/// 自分のファイルへの `:sav` は上書きなので止め、`:sav!` なら書く
+#[gpui_kit::test]
+fn saveas_from_a_read_only_tab_writes_other_files_but_not_its_own(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_read_only(cx);
+    keys(cx, ":sav ./a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    keys(cx, ":sav b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(access(&view, cx), Access::ReadOnly);
+    // 新しいファイルが自分のファイルになる
+    act(cx, ToggleReadOnly);
+    keys(cx, "x");
+    act(cx, ToggleReadOnly);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    keys(cx, ":sav! b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"c\n".to_vec()));
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+}
+
+/// 名前を付けて保存（ダイアログ）も、別のファイルには書き、自分のファイル（シンボリックリンク越しも）には書かない
+#[gpui_kit::test]
+fn save_as_dialog_from_a_read_only_tab_refuses_its_own_file(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_symlink("/w/link.txt", "/w/a.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    act(cx, ToggleReadOnly);
+    let save_as = |cx: &mut VisualTestContext, to: &str| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+        let to = PathBuf::from(to);
+        cx.simulate_new_path_selection(move |_| Some(to));
+        cx.run_until_parked();
+    };
+    save_as(cx, "/w/a.txt");
+    save_as(cx, "/w/link.txt");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
+    save_as(cx, "/w/b.txt");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/b.txt")));
+}
+
+/// 読み取り専用のスクラッチパッドも、保存先を選べば書ける（自分のファイルはまだない）
+#[gpui_kit::test]
+fn saving_a_read_only_scratchpad_writes_where_chosen(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    act(cx, ToggleReadOnly);
+    save(&view, cx);
+    cx.simulate_new_path_selection(|_| Some(PathBuf::from("/w/memo.txt")));
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/memo.txt")));
 }
 
 // MARK: `:e!`

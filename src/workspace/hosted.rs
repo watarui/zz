@@ -8,9 +8,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Subscription};
-use zz_core::app::document::{Changes, CloseCheck, Document, Location, Title};
+use zz_core::app::document::{
+    Changes, CloseCheck, Document, Location, Title, Verdict, WriteTarget,
+};
 use zz_core::app::tabs::Tab;
 use zz_core::text::Buffer;
+use zz_core::vim::Overwrite;
 
 use crate::pane::Pane;
 use crate::session::SavedTab;
@@ -113,6 +116,19 @@ impl Hosted {
         match self {
             Self::Shown { pane, .. } => pane.has_unsaved_changes(cx),
             Self::Deferred(deferred) => deferred.has_unsaved_changes(),
+        }
+    }
+
+    /// `:wa` で自分のファイルに書くのを通すか（読み取り専用なら、`!` がなければ止める）。
+    /// まだ作っていないタブは、持っている中身から答える（書くと決まったタブだけ画面を作る）
+    pub(super) fn judge_overwrite(&self, overwrite: Overwrite, cx: &App) -> Verdict {
+        match self {
+            Self::Shown { pane, .. } => pane.document().map_or(Verdict::Allow, |view| {
+                view.read(cx).judge_overwrite(overwrite)
+            }),
+            Self::Deferred(deferred) => {
+                document(&deferred.saved).judge_write(WriteTarget::OwnFile, overwrite)
+            }
         }
     }
 

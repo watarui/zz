@@ -3,7 +3,7 @@
 use super::Harness;
 use crate::config::ClipboardSync;
 use crate::vim::state::{Register, RegisterKind};
-use crate::vim::{Command, Event, ModeKind, Settings, Toggle, VimOption};
+use crate::vim::{Command, Event, ModeKind, Overwrite, Settings, Toggle, VimOption};
 
 /// カーソルのある行と列（1 始まり。列はバイト単位）
 fn position(vim: &Harness) -> (usize, usize) {
@@ -433,7 +433,21 @@ mod ex_command {
 
     #[test]
     fn misc_commands() {
-        assert!(run("|a", "w!").others.contains(&Command::Write));
+        assert!(
+            run("|a", "w")
+                .others
+                .ends_with(&[Command::Write(Overwrite::Guarded)])
+        );
+        assert!(
+            run("|a", "w!")
+                .others
+                .ends_with(&[Command::Write(Overwrite::Forced)])
+        );
+        assert!(
+            run("|a", "x!")
+                .others
+                .ends_with(&[Command::Write(Overwrite::Forced), Command::Close])
+        );
         assert_eq!(
             run("|a", "foo").messages,
             vec!["E492: Not an editor command: foo".to_string()]

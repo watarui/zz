@@ -31,12 +31,12 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     Styled as _, Subscription, Task, Window, div,
 };
-use zz_core::app::document::{Document, Override};
+use zz_core::app::document::{Document, Override, Verdict};
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
-use zz_core::vim::TabRequest;
+use zz_core::vim::{Overwrite, TabRequest};
 
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::{Host, Reveal};
@@ -590,30 +590,39 @@ impl Workspace {
         }
     }
 
-    /// `:wa`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）。
+    /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）。
+    /// 読み取り専用のタブは、`!` がなければ書かずに飛ばし、飛ばしたタブを知らせる（Vim と同じく書かない）。
     /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）
-    fn write_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let deferred: Vec<DocumentId> = self
-            .hosted_in_order()
-            .filter(|(_, hosted)| {
-                hosted.pane().is_none()
-                    && hosted.has_unsaved_changes(cx)
-                    && hosted.path(cx).is_some()
-            })
-            .map(|(tab, _)| tab.id)
-            .collect();
-        for id in deferred {
+    fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
+        let mut writes = Vec::new();
+        let mut skipped = Vec::new();
+        for (tab, hosted) in self.hosted_in_order() {
+            if !hosted.has_unsaved_changes(cx) || hosted.path(cx).is_none() {
+                continue;
+            }
+            match hosted.judge_overwrite(overwrite, cx) {
+                Verdict::Allow => writes.push(tab.id),
+                Verdict::Block => skipped.push(hosted.title(cx)),
+            }
+        }
+        for &id in &writes {
             if let Err(message) = self.realize(id, window, cx) {
                 self.tell(message, cx);
             }
         }
-        let views: Vec<_> = self.documents().map(|(_, view)| view.clone()).collect();
+        let views: Vec<_> = self
+            .documents()
+            .filter(|(tab, _)| writes.contains(&tab.id))
+            .map(|(_, view)| view.clone())
+            .collect();
         for view in views {
-            view.update(cx, |view, cx| {
-                if view.has_unsaved_changes() && view.path().is_some() {
-                    view.save(window, cx);
-                }
-            });
+            view.update(cx, |view, cx| view.write(overwrite, window, cx));
+        }
+        if !skipped.is_empty() {
+            self.tell(
+                tf!("Read-only tabs were not saved: {}", skipped.join(", ")),
+                cx,
+            );
         }
     }
 
@@ -643,7 +652,7 @@ impl Workspace {
                 let path = crate::paths::resolve(&name, self.active_folder(cx).as_deref());
                 self.open_path(&path, window, cx);
             }
-            TabRequest::WriteAll => self.write_all(window, cx),
+            TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),
         }
     }

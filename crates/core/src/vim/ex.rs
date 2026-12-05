@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use crate::config::TabWidth;
 
-use super::command::{InsertSource, TabRequest, Toggle, VimOption};
+use super::command::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
 /// 読んだ Ex コマンド。行範囲は 0 始まりで、最後の行の次までの半開区間。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,9 +49,11 @@ pub enum ExCommand {
     /// `:set wrap` `:set nonu` `:set list!`
     Set(VimOption, Toggle),
     Substitute(Substitute),
-    Write,
+    /// `:w` `:w!`
+    Write(Overwrite),
     Quit,
-    WriteQuit,
+    /// `:wq` `:x` `:wq!` `:x!`
+    WriteQuit(Overwrite),
     Undo,
     Redo,
     /// `:nohlsearch`: 検索の強調表示を消す（次に探すまで）
@@ -60,10 +62,13 @@ pub enum ExCommand {
     Nothing,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
     Tabs(TabRequest),
-    /// `:wqa` `:xa`
-    WriteQuitAll,
-    /// `:sav ファイル`
-    SaveAs(String),
+    /// `:wqa` `:xa` `:wqa!` `:xa!`
+    WriteQuitAll(Overwrite),
+    /// `:sav ファイル` `:sav! ファイル`
+    SaveAs {
+        name: String,
+        overwrite: Overwrite,
+    },
     /// `:e!`
     Revert,
     /// `:m {行}`。`to` は移した先の上にある行の数（`:m0` なら 0、`:m$` なら最後の行の数）
@@ -231,6 +236,12 @@ impl ExCommand {
         let (name, after_name) = body.split_at(name_len);
         let argument = after_name.trim_matches(is_space);
         let bare = |command: Self| (argument.is_empty() || argument == "!").then_some(command);
+        // 書くコマンドの `!` は、読み取り専用のタブのファイルにも書く（`:w!` `:wq!` `:wa!`）
+        let overwrite = || match argument {
+            "" => Some(Overwrite::Guarded),
+            "!" => Some(Overwrite::Forced),
+            _ => None,
+        };
         let range = || explicit.clone().unwrap_or_else(|| current.clone());
 
         if let Some(command) = body.strip_prefix('!') {
@@ -262,15 +273,21 @@ impl ExCommand {
         // `:r` の既定はカーソルの行（範囲があればその最後の行）の下
         let below = || explicit.as_ref().map_or(current.end, |range| range.end);
         match name {
-            "wa" | "wall" => bare(Self::Tabs(TabRequest::WriteAll)),
+            "wa" | "wall" => {
+                overwrite().map(|overwrite| Self::Tabs(TabRequest::WriteAll(overwrite)))
+            }
             "qa" | "qall" | "quita" | "quitall" => bare(Self::Tabs(TabRequest::CloseAll)),
-            "wqa" | "wqall" | "xa" | "xall" => bare(Self::WriteQuitAll),
+            "wqa" | "wqall" | "xa" | "xall" => overwrite().map(Self::WriteQuitAll),
             "sav" | "saveas" => {
-                let name = argument
-                    .strip_prefix('!')
-                    .unwrap_or(argument)
-                    .trim_matches(is_space);
-                (!name.is_empty()).then(|| Self::SaveAs(name.to_string()))
+                let (name, overwrite) = match argument.strip_prefix('!') {
+                    Some(name) => (name, Overwrite::Forced),
+                    None => (argument, Overwrite::Guarded),
+                };
+                let name = name.trim_matches(is_space);
+                (!name.is_empty()).then(|| Self::SaveAs {
+                    name: name.to_string(),
+                    overwrite,
+                })
             }
             "e" | "edit" if argument == "!" => Some(Self::Revert),
             "m" | "move" => {
@@ -329,9 +346,9 @@ impl ExCommand {
                     };
                 Some(Self::Read { to, source })
             }
-            "w" | "write" => bare(Self::Write),
+            "w" | "write" => overwrite().map(Self::Write),
             "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
-            "wq" | "x" | "xit" => bare(Self::WriteQuit),
+            "wq" | "x" | "xit" => overwrite().map(Self::WriteQuit),
             "u" | "undo" => argument.is_empty().then_some(Self::Undo),
             "red" | "redo" => argument.is_empty().then_some(Self::Redo),
             name if abbreviates(name, "noh", "nohlsearch") => {

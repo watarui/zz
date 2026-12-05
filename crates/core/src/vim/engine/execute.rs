@@ -41,15 +41,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     search.highlight = Highlight::Hidden;
                 }
             }
-            ExCommand::Write => self.out.push(Command::Write),
+            ExCommand::Write(overwrite) => self.out.push(Command::Write(overwrite)),
             ExCommand::Quit => self.out.push(Command::Close),
             ExCommand::Tabs(request) => self.out.push(Command::Tabs(request)),
-            ExCommand::WriteQuit => self.out.extend([Command::Write, Command::Close]),
-            ExCommand::WriteQuitAll => self.out.extend([
-                Command::Tabs(TabRequest::WriteAll),
+            ExCommand::WriteQuit(overwrite) => {
+                self.out.extend([Command::Write(overwrite), Command::Close]);
+            }
+            ExCommand::WriteQuitAll(overwrite) => self.out.extend([
+                Command::Tabs(TabRequest::WriteAll(overwrite)),
                 Command::Tabs(TabRequest::CloseAll),
             ]),
-            ExCommand::SaveAs(name) => self.out.push(Command::SaveAs(name)),
+            ExCommand::SaveAs { name, overwrite } => {
+                self.out.push(Command::SaveAs { name, overwrite });
+            }
             ExCommand::Revert => {
                 self.vim.mode = Mode::Normal;
                 self.out.push(Command::Revert);
