@@ -177,6 +177,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
     r.field(t, "vim.insert_color", &mut vim.insert_color, color);
     r.field(t, "vim.visual_color", &mut vim.visual_color, color);
     r.field(t, "vim.command_color", &mut vim.command_color, color);
+    r.field(t, "vim.replace_color", &mut vim.replace_color, color);
 }
 
 fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
@@ -572,6 +573,7 @@ normal_color = "#000000"
 insert_color = "#111111"
 visual_color = "#222222"
 command_color = "#333333"
+replace_color = "#444444"
 "##,
         )
         .unwrap();
@@ -582,9 +584,10 @@ command_color = "#333333"
                 vim.normal_color,
                 vim.insert_color,
                 vim.visual_color,
-                vim.command_color
+                vim.command_color,
+                vim.replace_color
             ],
-            ["#000000", "#111111", "#222222", "#333333"].map(color)
+            ["#000000", "#111111", "#222222", "#333333", "#444444"].map(color)
         );
         assert!(vim.mode_colors);
         let invalid = parse("[vim]\ninsert_color = \"green\"").unwrap();

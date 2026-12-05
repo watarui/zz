@@ -790,8 +790,9 @@ impl Document {
             return Verdict::Allow;
         }
         let edits = commands.iter().any(crate::vim::Command::edits_text);
-        let enters_insert = after == ModeKind::Insert && before != ModeKind::Insert;
-        if edits || enters_insert {
+        // Insert・置換モードに入るのも止める（入ってから打つ文字は Vim を通らない・止める前に上書きが始まる）
+        let enters_typing = after.types_text() && !before.types_text();
+        if edits || enters_typing {
             Verdict::Block
         } else {
             Verdict::Allow
@@ -1391,6 +1392,10 @@ mod tests {
         );
         assert_eq!(
             document.judge_vim(&[], normal, ModeKind::Insert),
+            Verdict::Block
+        );
+        assert_eq!(
+            document.judge_vim(&[], normal, ModeKind::Replace),
             Verdict::Block
         );
         // `:r` と `:{範囲}!` は、外部コマンドを動かす前に止める

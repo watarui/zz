@@ -1090,6 +1090,34 @@ mod text_object {
         assert_eq!(vim3.messages, vec!["E348: No string under cursor"]);
     }
 
+    /// 探して動いたら、上下に動くときの列は決め直す（`:2` で保った列を使わない。Neovim で確かめた）
+    #[test]
+    fn searching_forgets_the_kept_column() {
+        for (keys, expected) in [
+            (":2<CR>*k", "  |'s' 's'\n  foo"),
+            (":2<CR>#k", "  |'s' 's'\n  foo"),
+            (":2<CR>/o<CR>k", "  '|s' 's'\n  foo"),
+        ] {
+            let mut vim = Harness::new("  's' 's'\n  fo|o");
+            vim.keys(keys);
+            assert_eq!(vim.marked(), expected, "{keys}");
+        }
+    }
+
+    /// 英字の語は、隣が漢字やかなでも語の境目（Neovim と同じ。`zzは` の `zz` も見つける）
+    #[test]
+    fn star_finds_an_ascii_word_next_to_japanese() {
+        let mut vim = Harness::new("zzは z|z zzの");
+        vim.keys("*");
+        assert_eq!(vim.marked(), "zzは zz |zzの");
+        let mut vim = Harness::new("zzは z|z zzの");
+        vim.keys("#");
+        assert_eq!(vim.marked(), "|zzは zz zzの");
+        let mut vim = Harness::new("z_|z 日z_z");
+        vim.keys("*");
+        assert_eq!(vim.marked(), "z_z 日|z_z");
+    }
+
     #[test]
     fn pending_keys_display() {
         let mut vim = Harness::new("|a");

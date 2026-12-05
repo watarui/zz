@@ -49,6 +49,8 @@ pub enum ModeKind {
     VisualLine,
     VisualBlock,
     Command,
+    /// 置換モード（`R`）
+    Replace,
 }
 
 impl ModeKind {
@@ -57,6 +59,7 @@ impl ModeKind {
         match self {
             Self::Normal => "NORMAL",
             Self::Insert => "INSERT",
+            Self::Replace => "REPLACE",
             Self::Visual => "VISUAL",
             Self::VisualLine => "VISUAL LINE",
             Self::VisualBlock => "VISUAL BLOCK",
@@ -67,6 +70,12 @@ impl ModeKind {
     #[must_use]
     pub const fn is_visual(self) -> bool {
         matches!(self, Self::Visual | Self::VisualLine | Self::VisualBlock)
+    }
+
+    /// 文字を打つモード（Insert と Replace）。エディタにフォーカスを置き、日本語入力を使えるようにする
+    #[must_use]
+    pub const fn types_text(self) -> bool {
+        matches!(self, Self::Insert | Self::Replace)
     }
 }
 
@@ -109,6 +118,7 @@ impl Visual {
 pub enum Mode {
     Normal,
     Insert(Insert),
+    Replace(Replace),
     Visual(Visual),
     CommandLine(CommandLine),
 }
@@ -118,6 +128,7 @@ impl Mode {
         match self {
             Self::Normal => ModeKind::Normal,
             Self::Insert(_) => ModeKind::Insert,
+            Self::Replace(_) => ModeKind::Replace,
             Self::Visual(visual) => match visual.kind {
                 VisualKind::Char => ModeKind::Visual,
                 VisualKind::Line => ModeKind::VisualLine,
@@ -147,6 +158,58 @@ pub struct Insert {
     pub on_leave: OnLeave,
     /// 回数付きで入ったなら、抜けるときに入力した文字列を足す回数と場所
     pub repeat: Option<InsertRepeat>,
+}
+
+/// 置換モード（`R`）の状態。打った文字はエディタに任せず、Vim がカーソルの文字を上書きする
+/// （行末では足す。改行は上書きしない）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replace {
+    /// Backspace で戻すもの（Vim の replace stack）。打った 1 文字ごとに、上書きした元の文字か、足したか
+    pub stack: Vec<Replaced>,
+    /// 入力を始めた位置（Vim の `Insstart`）。`Ctrl-W` `Ctrl-U` はここで 1 度止まり、この行の行頭の Backspace は
+    /// 前の行とつながない
+    pub start: ReplaceStart,
+    /// Vim が最後に置いたカーソル。エディタのカーソルが違えば（矢印・マウス・日本語入力の確定・元に戻す）、
+    /// 外で動いた: 戻すものを捨て、そこから入力を始め直す
+    pub cursor: usize,
+    /// 脱出シーケンス（`jk`）の 1 文字目を打った直後なら、その文字と時刻
+    pub pending_escape: Option<(char, Millis)>,
+    /// 回数（`3R`）。抜けるときに、打ったキーを残りの回数だけ打ち直す
+    pub count: usize,
+    /// 打ったキー（回数の分だけ打ち直す）
+    pub keys: Vec<KeyInput>,
+    /// Enter で入れた字下げのあとに何も打っていないか
+    pub indent: AutoIndent,
+}
+
+/// 置換モードで入力を始めた位置（Vim の `Insstart`）。行と、行頭からのバイト数で持つ。入力の始まりより前へ
+/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` でこの列より左まで戻ったとき（下の行
+/// でも）と、始めた行の行頭から前の行へ移ったとき（前の行の行末へ）だけ動く。Backspace で前へ戻っても
+/// 動かない（Neovim と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReplaceStart {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// 置換モードで打った 1 文字が何を変えたか
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replaced {
+    /// 行末に足した文字（字下げと Tab の 2 つ目からの空白も）。Backspace で消す
+    Added,
+    /// 上書きした元の文字。Backspace で戻す
+    Char(String),
+    /// Enter で入れた改行。改行の後ろから消した空白（Backspace で行をつないだら戻す）
+    LineBreak { removed: String },
+}
+
+/// 自動で入れた字下げに何か打ったか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoIndent {
+    /// 入れていないか、もう何か打った
+    Kept,
+    /// 入れてから何も打っていない。このまま抜けるか改行したら、その行の空白を消す（Vim の 'autoindent'）
+    Untouched,
 }
 
 /// 回数付きの入力（`3ix<Esc>` `80i-<Esc>` `3ox<Esc>`）。抜けるときに、入力した文字列を残りの回数だけ足す
@@ -912,6 +975,7 @@ mod tests {
             ModeKind::VisualLine,
             ModeKind::VisualBlock,
             ModeKind::Command,
+            ModeKind::Replace,
         ];
         let mut names: Vec<String> = modes.iter().map(ToString::to_string).collect();
         names.sort();
@@ -926,6 +990,8 @@ mod tests {
                 ModeKind::VisualBlock
             ]
         );
+        let typing: Vec<_> = modes.into_iter().filter(|mode| mode.types_text()).collect();
+        assert_eq!(typing, [ModeKind::Insert, ModeKind::Replace]);
     }
 
     #[test]

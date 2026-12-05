@@ -168,8 +168,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 memory.recording = None;
             }
-            // 入力途中のキーがある間（`V3>` の `3`）と、Insert モードを抜けるまでは記録を続ける
-            Mode::Normal | Mode::Insert(_) => {}
+            // 入力途中のキーがある間（`V3>` の `3`）と、Insert・置換モードを抜けるまでは記録を続ける
+            Mode::Normal | Mode::Insert(_) | Mode::Replace(_) => {}
             Mode::Visual(_) if !self.vim.pending.is_idle() => {}
             Mode::Visual(_) | Mode::CommandLine(_) => memory.recording = None,
         }
@@ -420,7 +420,8 @@ impl Replay {
         commands
     }
 
-    fn apply(&mut self, commands: &[Command]) {
+    /// 依頼をテキストとカーソルに当てる
+    pub(super) fn apply(&mut self, commands: &[Command]) {
         for command in commands {
             match command {
                 Command::MoveCursor(offset) => self.selection = *offset..*offset,

@@ -29,7 +29,7 @@ use zz_core::app::diff::Side;
 use zz_core::app::document::Verdict;
 use zz_core::config::AiConfig;
 use zz_core::transform::{Edit, SelectionAfter};
-use zz_core::vim::{Event, ModeKind};
+use zz_core::vim::Event;
 
 use super::{DocumentView, Label};
 use crate::diff_rows::DiffRows;
@@ -276,7 +276,7 @@ impl DocumentView {
         if let SelectionAfter::Cursor(offset) = edit.selection {
             self.select(offset..offset, cx);
         }
-        if self.vim.mode() == ModeKind::Insert {
+        if self.vim.mode().types_text() {
             self.expect_current_selection(cx);
         } else {
             self.send(Event::Activated, window, cx);
