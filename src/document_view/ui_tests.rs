@@ -7,6 +7,7 @@
 //! 機能ごとのテストは `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
 
 mod against_core;
+mod base_folder;
 mod column_colors;
 mod context_menu;
 mod ex_commands;

@@ -3,8 +3,7 @@
 //! 差分ビューアの中の切り替え（並べ方・向き・折り返し）は `diff_view::ui_tests` にある。
 //! ここでは、何と比べるか・比べられないときの知らせ・差分のタブとしての動きを確かめる。
 //!
-//! HEAD との比較は本物の `git` を動かすので、`git` が動けずにすぐ失敗する場合だけを確かめる
-//! （GPUI のテスト用の実行環境は、ほかのスレッドからの起こしを許さないので、本物のプロセスの終わりは待てない）。
+//! HEAD との比較で開くところは `git_tests` にある（`HEAD` の中身は `MemoryHost` から渡す）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -126,8 +125,7 @@ fn a_scratchpad_cannot_be_compared_with_head(cx: &mut TestAppContext) {
     );
 }
 
-/// git が HEAD を読めなければ、理由を知らせてタブは開かない。
-/// `/w` は記憶の中だけのフォルダで、ディスクにはないので、git はそこで動けずにすぐ失敗する
+/// git が HEAD を読めなければ（`HEAD` にないファイル）、理由を知らせてタブは開かない
 #[gpui_kit::test]
 fn a_head_that_git_cannot_read_is_reported_instead_of_compared(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));

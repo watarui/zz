@@ -50,14 +50,15 @@ fn output_preview(output: &str) -> String {
 }
 
 impl DocumentView {
-    /// 相対パスと外部コマンドの基準にするフォルダ（今のファイルのフォルダ。なければ・消えていればホーム）
+    /// 相対パス・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルのフォルダ。
+    /// なければ・消えていればホーム、ホームも決まっていなければ `/`）
     pub(super) fn base_directory(&self) -> PathBuf {
         self.document
             .path()
             .and_then(std::path::Path::parent)
             .filter(|folder| self.host.is_dir(folder))
             .map(std::path::Path::to_path_buf)
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(|| self.host.home_dir())
             .unwrap_or_else(|| PathBuf::from("/"))
     }
 
@@ -85,7 +86,8 @@ impl DocumentView {
 
     /// `:pwd`
     pub(super) fn show_directory(&mut self) {
-        let directory = crate::paths::abbreviate_home(&self.base_directory());
+        let directory =
+            crate::paths::abbreviate(&self.base_directory(), self.host.home_dir().as_deref());
         self.notify_message(directory, Severity::Info);
     }
 

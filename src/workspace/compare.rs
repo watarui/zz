@@ -46,7 +46,7 @@ impl Workspace {
             // git から読むのを待ってから開く
             Compare::Head => {
                 match saved_path(&view, cx) {
-                    Ok(path) => Self::compare_with_head(path, new, window, cx),
+                    Ok(path) => self.compare_with_head(path, new, window, cx),
                     Err(message) => self.tell(message, cx),
                 }
                 return;
@@ -79,15 +79,17 @@ impl Workspace {
         self.open_diff_or_tell(old, new, window, cx);
     }
 
-    /// 最後のコミットに入っている中身を git から読んでから差分ビューアを開く
+    /// 最後のコミットに入っている中身を git から（[`Host`](crate::host::Host) 越しに）読んでから差分ビューアを開く
     fn compare_with_head(
+        &self,
         path: PathBuf,
         new: diff::Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let head = self.host.git_head_contents(&path);
         cx.spawn_in(window, async move |this, cx| {
-            let old = crate::git::head_contents(&path)
+            let old = head
                 .await
                 .and_then(|bytes| {
                     zz_core::encoding::decode(&bytes).map_err(|_| t("Unknown encoding").to_string())

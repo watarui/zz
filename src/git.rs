@@ -1,6 +1,7 @@
 //! ファイルが git でどう扱われているかを `git` コマンドで調べる（読むだけ。リポジトリは変えない）。
 //!
 //! 出力の解析は `zz_core::git`。ここは `git` を動かして文字列を受け取るだけ。
+//! 画面からは [`Host`](crate::host::Host) の `git_status` / `git_head_contents` 越しに呼ぶ（本物の `Disk` がここを呼ぶ）。
 //! `GIT_OPTIONAL_LOCKS=0` で、ほかの git の操作とぶつからないようにする（index のロックを取らない）。
 
 use crate::i18n::{t, tf};
