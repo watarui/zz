@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::TextSource;
+use super::{TextSource, floor_char_boundary};
 
 /// 範囲にかかっている行の数と、範囲の中の文字の数
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -21,7 +21,10 @@ pub struct TextSummary {
 
 /// `range` の行数と文字数を数える。
 ///
-/// 範囲はテキストの末尾に丸め、文字の境界にない端は行の中で手前の境界に寄せる（total function）
+/// 範囲はテキストの末尾に丸め、文字の境界にない端は手前の境界に寄せる（total function）。
+///
+/// 範囲の分を 1 回写してから数える（[`TextSource::slice`]）。行ごとに読むと、実物のテキスト（Rope）では 1 行ごとに
+/// 位置を引き直すぶん何倍も遅く、長い行の一部を選んだだけでも行を丸ごと写すことがある
 #[must_use]
 pub fn summarize<T: TextSource + ?Sized>(source: &T, range: Range<usize>) -> TextSummary {
     let end = range.end.min(source.len());
@@ -29,34 +32,15 @@ pub fn summarize<T: TextSource + ?Sized>(source: &T, range: Range<usize>) -> Tex
     if start == end {
         return TextSummary::default();
     }
-    let first = source.line_of(start);
-    let last = match source.line_of(end) {
-        // 終わりが行頭ちょうどなら、その行には 1 文字もかかっていない
-        last if last > first && source.line_start(last) == end => last - 1,
-        last => last,
-    };
-    let characters = (first..=last)
-        .map(|line| {
-            let line_start = source.line_start(line);
-            let content = source.line(line);
-            let from = floor(&content, start.saturating_sub(line_start));
-            let to = floor(&content, end.saturating_sub(line_start));
-            content.get(from..to).map_or(0, graphemes)
-        })
-        .sum();
+    let text = source.slice(floor_char_boundary(source, start)..floor_char_boundary(source, end));
+    let (lines, characters) = text.split('\n').fold((0, 0), |(lines, characters), line| {
+        (lines + 1, characters + graphemes(line))
+    });
     TextSummary {
-        lines: last - first + 1,
+        // 終わりが行頭ちょうど（改行の直後）なら、その行には 1 文字もかかっていない
+        lines: lines - usize::from(text.ends_with('\n')),
         characters,
     }
-}
-
-/// 行の中のオフセットを、行の長さと手前の文字の境界に丸める
-fn floor(line: &str, offset: usize) -> usize {
-    let mut offset = offset.min(line.len());
-    while !line.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }
 
 /// 書記素クラスタの数。ASCII だけの行（ほとんどの行）は 1 バイトが 1 文字なので、分けずに長さで答える
