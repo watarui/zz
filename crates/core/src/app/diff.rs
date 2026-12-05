@@ -17,7 +17,7 @@ use crate::transform::line_diff::{
 };
 
 /// 行の差分にかける時間の上限。過ぎたら粗い差分にする（[`Precision::Coarse`]）
-pub const TIME_LIMIT: Duration = Duration::from_secs(2);
+pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// 並べ方（GitHub と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -16,7 +16,8 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
+use similar::algorithms::IdentifyDistinct;
+use similar::{Algorithm, DiffTag, capture_diff_deadline, capture_diff_slices_deadline};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// 変更の前後に残す、変わっていない行の数
@@ -92,9 +93,24 @@ pub fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff {
     let new_lines = split(new);
     let old_texts: Vec<&str> = old_lines.iter().map(|line| line_text(old, line)).collect();
     let new_texts: Vec<&str> = new_lines.iter().map(|line| line_text(new, line)).collect();
+    // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
+    let ids = IdentifyDistinct::<u32>::new(
+        &old_texts[..],
+        0..old_texts.len(),
+        &new_texts[..],
+        0..new_texts.len(),
+    );
+    let ops = capture_diff_deadline(
+        Algorithm::Myers,
+        ids.old_lookup(),
+        ids.old_range(),
+        ids.new_lookup(),
+        ids.new_range(),
+        deadline,
+    );
     let mut removed = vec![false; old_lines.len()];
     let mut inserted = vec![false; new_lines.len()];
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, deadline) {
+    for op in ops {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
             removed[old_range].fill(true);
@@ -823,6 +839,26 @@ mod tests {
             }).collect();
             let expected = if old_text == new_text { String::new() } else { new_text.clone() };
             prop_assert_eq!(join(&applied), expected);
+        }
+
+        /// 行に番号を振ってから比べても、行の文字列をそのまま比べたときと同じ差分になる
+        #[test]
+        fn numbering_lines_keeps_the_diff(old in "[ab\n]{0,16}", new in "[ab\n]{0,16}") {
+            let old_texts: Vec<&str> = split(&old).iter().map(|line| line_text(&old, line)).collect();
+            let new_texts: Vec<&str> = split(&new).iter().map(|line| line_text(&new, line)).collect();
+            let by_text = capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, None);
+            let mut removed = vec![false; old_texts.len()];
+            let mut inserted = vec![false; new_texts.len()];
+            for op in by_text {
+                let (tag, old_range, new_range) = op.as_tag_tuple();
+                if matches!(tag, DiffTag::Delete | DiffTag::Replace) { removed[old_range].fill(true); }
+                if matches!(tag, DiffTag::Insert | DiffTag::Replace) { inserted[new_range].fill(true); }
+            }
+            let changes = lines(&old, &new, None).changes;
+            let removed_by_ids: Vec<bool> = (1..=old_texts.len()).map(|n| changes.iter().any(|c| matches!(c, LineChange::Removed { old, .. } if *old == n))).collect();
+            let inserted_by_ids: Vec<bool> = (1..=new_texts.len()).map(|n| changes.iter().any(|c| matches!(c, LineChange::Added { new, .. } if *new == n))).collect();
+            prop_assert_eq!(removed_by_ids, removed);
+            prop_assert_eq!(inserted_by_ids, inserted);
         }
 
         /// 改行で終わらないテキストでも、行の範囲から両側を組み立て直せる
