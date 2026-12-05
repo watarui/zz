@@ -870,6 +870,9 @@ pub struct Memory {
     pub unsettled_jump: Option<Mark>,
     /// `:&` で繰り返す直前の置換
     pub last_substitute: Option<super::ex::Substitute>,
+    /// 前の置換文字列（`:s` の置換文字列の `~`）。`~` を広げたあとの、Vim の書き方のままの文字列。
+    /// まだなければ空（`~` は何も入れない。Neovim と同じ）
+    pub previous_replacement: String,
     pub case: CaseOptions,
     /// 記録中のマクロ（`qa` 〜 `q`）
     pub macro_recording: Option<MacroRecording>,
