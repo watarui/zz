@@ -39,6 +39,14 @@ impl Pane {
         }
     }
 
+    /// 開いているファイルの名前（パスを写さずに読む。スクラッチパッド・差分ビューアなら `None`）
+    pub fn file_name<'a>(&self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
+        match self {
+            Self::Document(view) => view.read(cx).path()?.file_name(),
+            Self::Diff(_) => None,
+        }
+    }
+
     pub fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).has_unsaved_changes(),
