@@ -1,0 +1,87 @@
+//! 起動のときに渡された引数（[`Request`]）を開く: ファイル・位置付きのファイル・2 つのファイルの差分。
+//!
+//! 引数の読み方は `zz_core::cli`。ここは「その名前のファイルがあるか」を [`Host`](crate::host::Host) に
+//! 尋ねて候補を選び、タブを開く。
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{Context, Window};
+use zz_core::cli::{self, Place, Position, Request};
+
+use super::{Open, Workspace};
+use crate::i18n::tf;
+use crate::pane::Pane;
+
+impl Workspace {
+    /// 起動のときに渡されたものを順に開く（セッションを戻したあとに呼ぶ）。戻したタブで開いているファイルは、
+    /// 読み直さずにそのタブを選ぶ。開けなかったものは、選んでいるタブで知らせ、文面を返す（端末にも出すため）
+    pub fn open_arguments(
+        &mut self,
+        requests: &[Request],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        for request in requests {
+            let opened = match request {
+                Request::Open { path, place } => {
+                    let (path, position) = self.resolve(path, *place, cx);
+                    self.open_argument(&path, position, window, cx)
+                }
+                Request::Diff { old, new } => self.compare_files(old, new, window, cx),
+            };
+            if let Err(message) = opened {
+                log::error!("{message}");
+                self.tell(message.clone(), cx);
+                failures.push(message);
+            }
+        }
+        failures
+    }
+
+    /// 引数の名前を、開くファイルとカーソルの位置にする。その名前のファイルがあれば名前のまま。
+    /// なくて、末尾の `:行` `:行:列` を取った名前のファイルがあれば、位置付き
+    fn resolve(
+        &self,
+        path: &Path,
+        place: Place,
+        cx: &Context<Self>,
+    ) -> (PathBuf, Option<Position>) {
+        match place {
+            Place::Line(line) => (path.to_path_buf(), Some(Position { line, column: 1 })),
+            Place::FromName => cli::candidates(path)
+                .into_iter()
+                // ディスクから消えていても、タブで開いていれば「ある」
+                .find(|(path, _)| {
+                    self.host.canonical_path(path).is_some() || self.find_file(path, cx).is_some()
+                })
+                .unwrap_or_else(|| (path.to_path_buf(), None)),
+        }
+    }
+
+    /// ファイルをタブで開き（開いていればそのタブを選び）、位置があればカーソルを置く。読めなければ理由
+    fn open_argument(
+        &mut self,
+        path: &Path,
+        position: Option<Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.select_open_file(path, window, cx) {
+            let (path, loaded) = self
+                .host
+                .load_file(path)
+                .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
+            self.open(Open::File(path, loaded), window, cx);
+        }
+        let view = self
+            .find_file(path, cx)
+            .and_then(|(id, _)| self.pane(id))
+            .and_then(Pane::document)
+            .cloned();
+        if let (Some(view), Some(position)) = (view, position) {
+            view.update(cx, |view, cx| view.go_to_position(position, window, cx));
+        }
+        Ok(())
+    }
+}

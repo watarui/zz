@@ -1,6 +1,7 @@
 //! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分ビューアを新しいタブで開く。
 //!
 //! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
+//! コマンドラインからは、タブを通さずに 2 つのファイルを比べる（`compare_files`）。
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`host`）」「知らせる（`tell`）」だけを頼む。
 
 use std::path::{Path, PathBuf};
@@ -115,6 +116,27 @@ impl Workspace {
             let old = this.read_side(&path, file_name(&path));
             this.open_diff_or_tell(old, new, window, cx);
         });
+    }
+
+    /// 2 つのファイル（`old` が変更前、`new` が変更後）を比べて差分ビューアを開く。読めなければ理由。
+    /// 名前が同じなら（`a/x.txt` と `b/x.txt`）、見分けられるように渡されたパスをそのまま見出しにする
+    pub(super) fn compare_files(
+        &mut self,
+        old: &Path,
+        new: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (old_title, new_title) = match (file_name(old), file_name(new)) {
+            (old_name, new_name) if old_name == new_name => {
+                (old.display().to_string(), new.display().to_string())
+            }
+            names => names,
+        };
+        let old = self.read_side(old, old_title)?;
+        let new = self.read_side(new, new_title)?;
+        self.open_diff(old, new, window, cx);
+        Ok(())
     }
 
     /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる

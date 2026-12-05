@@ -465,6 +465,24 @@ impl DocumentView {
         self.config.vim.enabled
     }
 
+    /// 行・列（1 始まり）にカーソルを置く。範囲の外は端に丸める
+    pub fn go_to_position(
+        &mut self,
+        position: zz_core::cli::Position,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = zz_core::cli::offset_at(&RopeText(self.state.read(cx).text()), position);
+        self.place_cursor(offset, cx);
+        // Normal モードなら、置ける位置（行の最後の文字）に直してもらう。Vim が OFF なら行の終わりに置ける
+        if !self.typing_directly() {
+            self.send(Event::SelectionChanged, window, cx);
+        }
+        // 表で開いたなら、置いたカーソルのセルへ
+        self.grid_follow_editor(window, cx);
+        cx.notify();
+    }
+
     /// 開いているファイル（スクラッチパッドなら `None`）
     pub fn path(&self) -> Option<&std::path::Path> {
         self.document.path()
