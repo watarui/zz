@@ -7,6 +7,9 @@
 //! 選んでいないタブの名前をどこまで出すかは、タブバーのスタイル（設定の `window.tab_style`）で決まる。
 //! 名前の切り詰め方は Core（[`TabStyle::label`]）が決め、ここは決まった名前を描くだけ。
 //! パレットで切り替えたスタイルは [`TabBarState`] が覚える（このウインドウの間だけ。設定ファイルは書き換えない）。
+//! 同じファイル名のタブが 2 つ以上あるときは、名前の後ろに、違いが分かる最小の親フォルダを控えめな色で添える
+//! （`mod.rs — a`。どこまで添えるかは Core の [`tab_names::distinguishing_parents`]）。切り詰めるのは名前だけで、
+//! 添えた親フォルダは切り詰めず、スタイルの幅にも数えない（見分けるためのものなので、短くすると意味がなくなる）。
 //! マウスを載せてもタブの幅は変えない（並びが動くと、押そうとしたタブがずれる）。全部の名前はツールチップで読む。
 
 use gpui_kit::assets::IconName;
@@ -24,8 +27,8 @@ use gpui_kit::{
     ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use zz_core::app::tab_queries;
 use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
+use zz_core::app::{tab_names, tab_queries};
 use zz_core::config::TabStyle;
 
 use super::actions::{
@@ -137,6 +140,15 @@ impl Workspace {
             .into_owned()
     }
 
+    /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
+    /// スクラッチパッドと差分のタブには添えない）
+    pub(super) fn tab_parents(&self, cx: &gpui_kit::App) -> Vec<Option<String>> {
+        let tabs = self.tabs.tabs().iter();
+        let paths: Vec<_> = tabs.map(|tab| self.panes.get(&tab.id)?.path(cx)).collect();
+        let paths: Vec<_> = paths.iter().map(Option::as_deref).collect();
+        tab_names::distinguishing_parents(&paths)
+    }
+
     /// タブバーに出ている名前の並び
     #[cfg(test)]
     pub(super) fn tab_labels(&self, cx: &gpui_kit::App) -> Vec<String> {
@@ -237,91 +249,98 @@ impl Workspace {
         let pin_color = theme.blue;
         let unsaved_color = theme.muted_foreground;
         let drop_target = theme.drop_target;
-        let tabs = self
-            .tabs
-            .tabs()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, tab)| {
-                let hosted = self.panes.get(&tab.id)?;
-                let id = tab.id;
-                let title = hosted.title(cx);
-                let label = self.tab_label(id, &title);
-                let shortened = label != title;
-                let unsaved = hosted.has_unsaved_changes(cx);
-                // ドラッグして別のタブの上に落とすと、その位置へ動かす
-                let dragged = DraggedTab {
-                    id,
-                    label: title.clone(),
-                };
-                // タブの文字は本文より小さくして、上下に余裕を持たせる
-                // 保存していない変更は、名前の右の小さな丸で示す
-                let item = Tab::new()
-                    .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .px_1()
-                            .text_size(px(12.5))
-                            .child(label)
-                            .when(unsaved, |this| {
-                                this.child(div().size(px(6.)).rounded_full().bg(unsaved_color))
+        let parents = self.tab_parents(cx);
+        let tabs =
+            self.tabs
+                .tabs()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tab)| {
+                    let hosted = self.panes.get(&tab.id)?;
+                    // 同じ名前のタブを見分ける親フォルダ（名前の後ろに控えめな色で）
+                    let parent =
+                        parents.get(index).cloned().flatten().map(|parent| {
+                            div().text_color(unsaved_color).child(format!("— {parent}"))
+                        });
+                    let id = tab.id;
+                    let title = hosted.title(cx);
+                    let label = self.tab_label(id, &title);
+                    let shortened = label != title;
+                    let unsaved = hosted.has_unsaved_changes(cx);
+                    // ドラッグして別のタブの上に落とすと、その位置へ動かす
+                    let dragged = DraggedTab {
+                        id,
+                        label: title.clone(),
+                    };
+                    // タブの文字は本文より小さくして、上下に余裕を持たせる
+                    // 保存していない変更は、名前の右の小さな丸で示す
+                    let item = Tab::new()
+                        .child(
+                            h_flex()
+                                .gap(px(6.))
+                                .px_1()
+                                .text_size(px(12.5))
+                                .child(label)
+                                .children(parent)
+                                .when(unsaved, |this| {
+                                    this.child(div().size(px(6.)).rounded_full().bg(unsaved_color))
+                                }),
+                        )
+                        // 右クリックでそのタブを選び、タブの操作のメニューを出す
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.send(TabsEvent::Select(id), window, cx);
+                                this.show_tab_menu(event.position, window, cx);
                             }),
-                    )
-                    // 右クリックでそのタブを選び、タブの操作のメニューを出す
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.send(TabsEvent::Select(id), window, cx);
-                            this.show_tab_menu(event.position, window, cx);
-                        }),
-                    )
-                    // ホイール（中ボタン）のクリックで閉じる（ピン留めしたタブは閉じない）
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.request_close(id, window, cx);
-                        }),
-                    )
-                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-                    .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                        this.send(
-                            TabsEvent::Move {
-                                id: dragged.id,
-                                to: index,
-                            },
-                            window,
-                            cx,
-                        );
-                    }));
-                // 名前を切り詰めたファイルでないタブ（スクラッチパッド・差分）は、ツールチップで全部の名前を出す
-                let full_name = hosted
-                    .path(cx)
-                    .map(|path| crate::paths::abbreviate_home(&path))
-                    .or_else(|| shortened.then_some(title));
-                let item = with_tooltip(item, full_name);
-                // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
-                let item = match tab.pin {
-                    Pin::Pinned => item.prefix(
-                        div()
-                            .pl_3()
-                            .child(Icon::new(IconName::Pin).xsmall().text_color(pin_color)),
-                    ),
-                    Pin::Unpinned => item.suffix(
-                        Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        )
+                        // ホイール（中ボタン）のクリックで閉じる（ピン留めしたタブは閉じない）
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
                                 this.request_close(id, window, cx);
-                            })),
-                    ),
-                };
-                Some(item)
-            });
+                            }),
+                        )
+                        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                        .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
+                        .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                            this.send(
+                                TabsEvent::Move {
+                                    id: dragged.id,
+                                    to: index,
+                                },
+                                window,
+                                cx,
+                            );
+                        }));
+                    // 名前を切り詰めたファイルでないタブ（スクラッチパッド・差分）は、ツールチップで全部の名前を出す
+                    let full_name = hosted
+                        .path(cx)
+                        .map(|path| crate::paths::abbreviate_home(&path))
+                        .or_else(|| shortened.then_some(title));
+                    let item = with_tooltip(item, full_name);
+                    // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
+                    let item = match tab.pin {
+                        Pin::Pinned => item.prefix(
+                            div()
+                                .pl_3()
+                                .child(Icon::new(IconName::Pin).xsmall().text_color(pin_color)),
+                        ),
+                        Pin::Unpinned => item.suffix(
+                            Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::X)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.request_close(id, window, cx);
+                                })),
+                        ),
+                    };
+                    Some(item)
+                });
         // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
         // 上に隙間を残さない（ウインドウを掴むのは右端の空き）
         TabBar::new("tabs")

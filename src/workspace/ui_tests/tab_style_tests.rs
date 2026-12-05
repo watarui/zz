@@ -193,3 +193,70 @@ fn a_style_written_to_the_settings_wins_over_the_one_chosen_at_runtime(cx: &mut 
     act(cx, CycleTabStyle);
     assert_eq!(labels(&workspace, cx)[0], LONG);
 }
+
+// ---- 同じ名前のタブの見分け ----
+
+/// 名前に添える親フォルダの並び
+fn parents(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Option<String>> {
+    workspace.read_with(cx, Workspace::tab_parents)
+}
+
+/// 同じ名前のファイル 2 つ・ほかのファイル・スクラッチパッド（`selected` を選んでいる）
+fn same_names(selected: u128) -> (Arc<MemoryHost>, Session) {
+    let host = MemoryHost::default()
+        .with_file("/w/src/a/mod.rs", "")
+        .with_file("/w/src/b/mod.rs", "")
+        .with_file("/w/src/lib.rs", "");
+    let tabs = vec![
+        file(1, "/w/src/a/mod.rs"),
+        file(2, "/w/src/b/mod.rs"),
+        file(3, "/w/src/lib.rs"),
+        scratch(4, "mod.rs"),
+    ];
+    (Arc::new(host), session(tabs, selected))
+}
+
+/// 同じファイル名のタブには、違いが分かる親フォルダを添える。名前が 1 つだけのタブとスクラッチパッドには添えない
+#[gpui_kit::test]
+fn tabs_of_the_same_file_name_show_their_parent_folders(cx: &mut TestAppContext) {
+    let (host, session) = same_names(3);
+    let (workspace, cx) = open(cx, &host, Some(session));
+    assert_eq!(
+        labels(&workspace, cx),
+        ["mod.rs", "mod.rs", "lib.rs", "mod.rs"]
+    );
+    let a = Some("a".to_string());
+    let b = Some("b".to_string());
+    assert_eq!(parents(&workspace, cx), [a, b, None, None]);
+    // 添えた分だけタブが広い（同じ名前のスクラッチパッドのタブより）
+    assert!(tab_width(cx, 0) > tab_width(cx, 3));
+    // 片方を閉じたら、残ったほうには添えない
+    act(cx, SelectTab2);
+    act(cx, crate::actions::CloseTab);
+    assert_eq!(parents(&workspace, cx), [None, None, None]);
+    assert_eq!(tab_width(cx, 0), tab_width(cx, 2));
+}
+
+/// 切り詰めるのは名前だけ。添えた親フォルダはスタイルの幅に数えず、そのまま出す
+#[gpui_kit::test]
+fn the_parent_folder_stays_when_the_name_is_shortened(cx: &mut TestAppContext) {
+    let host = MemoryHost::default()
+        .with_file("/w/first/very-long-file-name.rs", "")
+        .with_file("/w/second/very-long-file-name.rs", "")
+        .with_file("/w/a.md", "");
+    let tabs = vec![
+        file(1, "/w/first/very-long-file-name.rs"),
+        file(2, "/w/second/very-long-file-name.rs"),
+        file(3, "/w/a.md"),
+    ];
+    let (workspace, cx) = open_with(
+        cx,
+        &Arc::new(host),
+        Some(session(tabs, 3)),
+        with_style(TabStyle::Minimal),
+    );
+    assert_eq!(labels(&workspace, cx), ["very….rs", "very….rs", "a.md"]);
+    let first = Some("first".to_string());
+    let second = Some("second".to_string());
+    assert_eq!(parents(&workspace, cx), [first, second, None]);
+}
