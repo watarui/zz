@@ -53,10 +53,98 @@ impl TextSource for RopeText<'_> {
     }
 }
 
+/// 2 つの Rope が最初に違う位置（`new` のバイトオフセット。文字の途中なら手前の境界）。同じなら `None`。
+///
+/// 結果は行ごとに比べる `zz_core::text::first_difference` と同じ。こちらは塊をそのまま比べるので、
+/// 末尾の近くで違う大きなテキストでも、行の数だけ Rope を引かない（元に戻すたびに呼ぶ）
+pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
+    let mut old_chunks = old.chunks().map(str::as_bytes);
+    let mut new_chunks = new.chunks().map(str::as_bytes);
+    let (mut before, mut after): (&[u8], &[u8]) = (&[], &[]);
+    let mut offset = 0;
+    loop {
+        if before.is_empty() {
+            before = old_chunks
+                .find(|chunk| !chunk.is_empty())
+                .unwrap_or_default();
+        }
+        if after.is_empty() {
+            after = new_chunks
+                .find(|chunk| !chunk.is_empty())
+                .unwrap_or_default();
+        }
+        let shared = before.len().min(after.len());
+        if shared == 0 {
+            // どちらかが尽きた。両方なら同じ。片方だけなら、短いほうの末尾から違う
+            return (before.len() != after.len()).then_some(offset);
+        }
+        let (before_head, before_rest) = before.split_at_checked(shared)?;
+        let (after_head, after_rest) = after.split_at_checked(shared)?;
+        if before_head != after_head {
+            let same = before_head
+                .iter()
+                .zip(after_head)
+                .take_while(|(old, new)| old == new)
+                .count();
+            return Some(floor_char_boundary(&RopeText(new), offset + same));
+        }
+        (before, after) = (before_rest, after_rest);
+        offset += shared;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use zz_core::text::Buffer;
+
+    /// 最初に違う位置は、行ごとに比べたとき（Core の `first_difference`）と同じ
+    /// （同じ・行の途中・行が足された / 消された・片方がもう片方の前半・文字の途中・塊をまたぐ長いテキスト）
+    #[test]
+    fn first_difference_matches_the_line_by_line_one() {
+        let long = "あいう\n".repeat(3_000);
+        let cases = [
+            ("", ""),
+            ("", "a"),
+            ("a", ""),
+            ("one\ntwo\n", "one\ntwo\n"),
+            ("one\ntwo\n", "one\ntwX\n"),
+            ("one\nthree", "one\ntwo\nthree"),
+            ("one\ntwo\n", "one\n"),
+            ("one\n", "one\ntwo\n"),
+            ("a", "a\nb"),
+            ("a\nb", "a"),
+            ("ab\n", "ab"),
+            ("xあ", "xい"),
+            ("xあ", "xあい"),
+        ];
+        let cases = cases.map(|(old, new)| (old.to_string(), new.to_string()));
+        let long_cases = [
+            (long.clone(), long.clone()),
+            (long.clone(), format!("{long}x")),
+            (format!("{long}あ"), format!("{long}い")),
+            (format!("{long}a{long}"), format!("{long}b{long}")),
+            (format!("x{long}"), long.clone()),
+            (
+                long.clone(),
+                long.replacen("あいう\nあ", "あいう\nい", 2_000),
+            ),
+        ];
+        for (old, new) in cases.into_iter().chain(long_cases) {
+            let expected = zz_core::text::first_difference(
+                &Buffer::new(old.as_str()),
+                &Buffer::new(new.as_str()),
+            );
+            let found = first_difference(&Rope::from(old.as_str()), &Rope::from(new.as_str()));
+            // 長い文字列を失敗の文に並べない
+            assert!(
+                found == expected,
+                "{found:?} != {expected:?} ({} bytes, {} bytes)",
+                old.len(),
+                new.len()
+            );
+        }
+    }
 
     /// どの行も、`String` に写して読んだときと同じ（塊をまたぐ長い行も）
     #[test]

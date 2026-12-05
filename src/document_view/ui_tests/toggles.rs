@@ -2,12 +2,15 @@
 //!
 //! 切り替えたものは付帯情報（このタブだけの上書き）に入り、エディタコンポーネントの表示に反映される。
 
+use std::sync::Arc;
+
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::{DocumentView, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
 use super::{TABLE, act, keys, message, open, press, table};
+use crate::host::memory::MemoryHost;
 
 /// 表示の切り替えのショートカット（macOS は Ctrl-Cmd、Linux は Ctrl-Alt。`keymap` と同じ）
 fn toggle_key(key: &str) -> String {
@@ -80,6 +83,38 @@ fn wrap_shortcut_lays_a_long_line_out_on_one_row_and_back(cx: &mut TestAppContex
     press(cx, &toggle_key("w"));
     assert!(wraps(&view, cx));
     assert_eq!(position_of(&view, second_line, cx).y, wrapped);
+}
+
+/// 最初に描く前に決めた折り返し（差分の一覧の切り替え・設定と違う向きの `set_wrap`）は、最初の描画から効く。
+/// 開いたままの設定の折り返しと同じ配置になる
+#[gpui_kit::test]
+fn wrapping_chosen_before_the_first_draw_is_laid_out_from_the_start(cx: &mut TestAppContext) {
+    let text = long_first_line();
+    let second_line = text.find("end").unwrap_or_default();
+    // 設定のとおりに開いたときの、2 行目の位置（折り返す / 折り返さない）
+    let mut expected = Vec::new();
+    for soft_wrap in [true, false] {
+        let (view, cx) = open(cx, "a.txt", &text, |config| {
+            config.editor.soft_wrap = soft_wrap;
+        });
+        assert_eq!(wraps(&view, cx), soft_wrap);
+        expected.push(position_of(&view, second_line, cx).y);
+    }
+    assert!(expected[1] < expected[0], "{expected:?}");
+    // 設定と逆の向きを、描く前に決める
+    for (soft_wrap, expected) in [(false, expected[0]), (true, expected[1])] {
+        let mut config = AppConfig::default();
+        config.editor.soft_wrap = soft_wrap;
+        let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+        let text = text.clone();
+        let (view, cx) = super::show(cx, config, |config, window, cx| {
+            let mut view = DocumentView::scratch(config, host, text, window, cx);
+            view.set_wrap(!soft_wrap, window, cx);
+            view
+        });
+        assert_eq!(wraps(&view, cx), !soft_wrap);
+        assert_eq!(position_of(&view, second_line, cx).y, expected);
+    }
 }
 
 /// CSV は既定で折り返さない（`csv.soft_wrap`）。ショートカットで折り返せる。設定で既定を折り返しにもできる

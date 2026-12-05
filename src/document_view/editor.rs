@@ -11,7 +11,7 @@
 //! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
 //! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
 
-use zz_core::text::{TextSource as _, first_difference};
+use zz_core::text::TextSource as _;
 
 use crate::rope_text::RopeText;
 use std::ops::Range;
@@ -343,7 +343,7 @@ impl DocumentView {
     /// 元に戻す / やり直すをエディタコンポーネントに送り、カーソルを変わり始めた所へ置く（Vim と同じ）。
     ///
     /// エディタコンポーネントは元に戻してもカーソルを動かさないので、送る前のテキスト（Rope の写しは安い）と
-    /// 送ったあとのテキストを行ごとに比べて、最初に違う所を求める。置いたことは Vim に知らせ、
+    /// 送ったあとのテキストを比べて、最初に違う所を求める。置いたことは Vim に知らせ、
     /// Normal モードで置ける位置（改行の上でない所）に直してもらう
     pub(super) fn undo_or_redo(
         &mut self,
@@ -355,7 +355,7 @@ impl DocumentView {
         if self.change_text(TextChange::Action(action), window, cx) == Verdict::Block {
             return;
         }
-        let changed = first_difference(&RopeText(&before), &RopeText(self.state.read(cx).text()));
+        let changed = crate::rope_text::first_difference(&before, self.state.read(cx).text());
         if let Some(offset) = changed {
             self.place_cursor(offset, cx);
             self.send(zz_core::vim::Event::SelectionChanged, window, cx);
