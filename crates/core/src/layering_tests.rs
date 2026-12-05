@@ -16,8 +16,8 @@ const LAYERS: &[&[&str]] = &[
     &[
         "text", "encoding", "i18n", "mode", "jsonc", "metrics", "env_path",
     ],
-    // 設定の解析・検索・git の読み方
-    &["config", "search", "git"],
+    // 設定の解析・検索・git の読み方・コマンドラインの引数の読み方
+    &["config", "search", "git", "cli"],
     // テキストの変換（AI の結果の当て方・差分）・表示の計算（設定を読む）
     &["transform", "layout"],
     // CSV / TSV の索引（検索と変換を使う）

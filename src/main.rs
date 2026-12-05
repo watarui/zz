@@ -10,6 +10,7 @@
 //! - [`host`] — ウインドウが外界（ファイル・設定・データフォルダ）に頼むことの入口（テストでは差し替える）
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
+//! 引数の読み方（`--diff` `--help` `パス:行:列` など）は `zz_core::cli`。
 
 mod actions;
 mod ai_process;
@@ -46,20 +47,46 @@ mod test_support;
 mod theme;
 mod workspace;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::io::Write as _;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
+use zz_core::cli::{self, Invocation, Launch, Request};
+
 use actions::Quit;
 use workspace::Workspace;
 
-fn main() {
+/// 使い方の誤りの終了コード（`diff` `grep` などと同じく 2）
+const USAGE_ERROR: u8 = 2;
+
+fn main() -> ExitCode {
+    // `--help` `--version` と使い方の誤りは、ウインドウもログも作らずに終わる
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // 書けなくても（`zz --help | head -1` で読み手が先に閉じたなど）落とさない
+    match cli::parse(&arguments) {
+        Ok(Invocation::Help) => {
+            let _ = write!(std::io::stdout(), "{}", cli::USAGE);
+        }
+        Ok(Invocation::Version) => {
+            let _ = writeln!(std::io::stdout(), "zz {}", env!("CARGO_PKG_VERSION"));
+        }
+        Ok(Invocation::Run(requests)) => run(requests),
+        Err(error) => {
+            let _ = write!(std::io::stderr(), "zz: {error}\n\n{}", cli::USAGE);
+            return ExitCode::from(USAGE_ERROR);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// ウインドウを出す。`requests` は、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）
+fn run(requests: Vec<Request>) {
     telemetry::started();
     logger::init();
-    // 起動引数のファイルは、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）
-    let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 
     // Finder の「このアプリで開く」などで渡されたファイル。起動の途中でも届くので、ためておいてウインドウで開く
     let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();
@@ -103,10 +130,15 @@ fn main() {
         // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
         problems.extend(languages::load());
         // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
-        let saved = session::load().unwrap_or_else(|broken| {
-            problems.push(broken.to_string());
-            None
-        });
+        // 差分ビューアとして呼ばれたときは、セッションを読まない（[`Launch::DiffOnly`]）
+        let launch = Launch::of(&requests);
+        let saved = match launch {
+            Launch::Normal => session::load().unwrap_or_else(|broken| {
+                problems.push(broken.to_string());
+                None
+            }),
+            Launch::DiffOnly => None,
+        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
@@ -118,9 +150,10 @@ fn main() {
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
-                let mut workspace = Workspace::new(config, saved, &problems, host, window, cx);
+                let mut workspace =
+                    Workspace::new(config, saved, launch, &problems, host, window, cx);
                 // 読めないファイルは知らせて飛ばす
-                for failure in workspace.open_arguments(&arguments, window, cx) {
+                for failure in workspace.open_arguments(&requests, window, cx) {
                     eprintln!("zz: {failure}");
                 }
                 workspace

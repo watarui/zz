@@ -13,6 +13,7 @@
 //! | [`tabs_tests`] | タブの操作の Action（番号・次 / 前・ピン留め・まとめて閉じる・パスのコピー・開く・落とす・Vim の `:wa` など） |
 //! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・中ボタン・右クリック・並べ替え・左右のスクロール） |
 //! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
+//! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ） |
 //! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
@@ -29,6 +30,7 @@ use std::time::Duration;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::cli::Launch;
 use zz_core::config::AppConfig;
 
 use super::Workspace;
@@ -40,6 +42,7 @@ use crate::pane::Pane;
 use crate::session::{SavedTab, Session};
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
+mod arguments_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod deferred_tests;
@@ -75,14 +78,25 @@ fn open_with<'a>(
     saved: Option<Session>,
     config: AppConfig,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_launched(cx, host, saved, config, Launch::Normal)
+}
+
+/// 起動の種類も指定してウインドウを見えない画面に出す
+fn open_launched<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    saved: Option<Session>,
+    config: AppConfig,
+    launch: Launch,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::keymap::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
-    let (workspace, cx) =
-        cx.add_window_view(|window, cx| Workspace::new(config, saved, &[], host, window, cx));
+    let (workspace, cx) = cx
+        .add_window_view(|window, cx| Workspace::new(config, saved, launch, &[], host, window, cx));
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace, cx)
@@ -301,16 +315,20 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     );
 }
 
-/// 起動のときに渡されたファイルを開く
+/// 起動のときに渡された引数（コマンドラインに書いたまま）を開く
 fn open_arguments(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
-    paths: &[&str],
+    arguments: &[&str],
 ) -> Vec<String> {
-    let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let arguments: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
+    let parsed = zz_core::cli::parse(&arguments).expect("the arguments are valid");
+    let zz_core::cli::Invocation::Run(requests) = parsed else {
+        unreachable!("the arguments open a window: {arguments:?}");
+    };
     let failures = cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.open_arguments(&paths, window, cx)
+            workspace.open_arguments(&requests, window, cx)
         })
     });
     cx.run_until_parked();

@@ -13,6 +13,7 @@
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_host`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`config`（読むだけ） |
 //! | [`pickers`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
+//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く | （入口を通す） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
@@ -35,6 +36,7 @@ use zz_core::app::closed::ClosedTabs;
 use zz_core::app::document::{Document, Override, Verdict};
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
+use zz_core::cli::Launch;
 use zz_core::config::AppConfig;
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::{Overwrite, TabRequest};
@@ -52,6 +54,7 @@ use crate::i18n::{t, tf};
 use crate::pane::Pane;
 use crate::session::Session;
 
+mod arguments;
 mod close;
 mod compare;
 mod config_watch;
@@ -96,6 +99,8 @@ pub struct Workspace {
     persisting: Option<Task<()>>,
     /// セッションの書き出しを順に通す（裏のスレッドと終了するときの書き出しが重なっても壊さない）
     session_writer: Arc<persist::SessionWriter>,
+    /// 起動の種類。差分ビューアとして呼ばれたなら、セッションを戻さず、書き出しもしない
+    launch: Launch,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -123,6 +128,7 @@ impl Workspace {
     pub fn new(
         config: AppConfig,
         saved: Option<Session>,
+        launch: Launch,
         problems: &[String],
         host: Arc<dyn Host>,
         window: &mut Window,
@@ -130,6 +136,7 @@ impl Workspace {
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::telemetry::span("session.restore");
+        let saved = saved.filter(|_| launch == Launch::Normal);
         let (tabs, restored) = persist::restore(saved);
         crate::theme::apply(&config, window, cx);
         let last_id = tabs
@@ -148,6 +155,7 @@ impl Workspace {
             closed: ClosedTabs::default(),
             persisting: None,
             session_writer: Arc::default(),
+            launch,
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
@@ -224,32 +232,6 @@ impl Workspace {
             Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
             Err(error) => self.tell(tf!("Cannot open {}: {}", path.display(), error), cx),
         }
-    }
-
-    /// 起動のときに渡されたファイルを開く（セッションを戻したあとに呼ぶ）。戻したタブで開いていれば、読み直さずに
-    /// そのタブを選ぶ。読めなかったものは、選んでいるタブで知らせ、文面を返す（端末にも出すため）
-    pub fn open_arguments(
-        &mut self,
-        paths: &[PathBuf],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let mut failures = Vec::new();
-        for path in paths {
-            if self.select_open_file(path, window, cx) {
-                continue;
-            }
-            match self.host.load_file(path) {
-                Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
-                Err(error) => {
-                    log::error!("cannot open {}: {error}", path.display());
-                    let message = format!("{}: {error}", path.display());
-                    self.tell(tf!("Cannot open {}: {}", path.display(), error), cx);
-                    failures.push(message);
-                }
-            }
-        }
-        failures
     }
 
     fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
