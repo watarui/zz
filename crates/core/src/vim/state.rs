@@ -746,8 +746,9 @@ impl Registers {
     }
 
     /// Shell が読んだ OS のクリップボードの中身。最後に知っている中身と違えば `"+` に入れ、
-    /// `sync`（クリップボードとつなぐ設定）なら、`p` で貼れるよう名前のないレジスタにも入れる
-    pub fn clipboard_read(&mut self, text: &str, sync: bool) {
+    /// クリップボードとつなぐ設定（`sync` が [`ClipboardSync::Never`] 以外）なら、`p` で貼れるよう
+    /// 名前のないレジスタにも入れる
+    pub fn clipboard_read(&mut self, text: &str, sync: ClipboardSync) {
         if self
             .clipboard
             .as_ref()
@@ -760,7 +761,7 @@ impl Registers {
             return;
         }
         let register = Register::from_clipboard(text);
-        if sync {
+        if sync != ClipboardSync::Never {
             self.unnamed = Some(register.clone());
         }
         self.clipboard = Some(register);
