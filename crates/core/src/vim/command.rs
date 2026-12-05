@@ -59,8 +59,8 @@ pub enum Command {
         text: String,
         from: Vec<Range<usize>>,
     },
-    /// `:w`
-    Write,
+    /// `:w` `:w!`
+    Write(Overwrite),
     /// `:q`
     Close,
     /// `:ls` `:bn` `:e ファイル` など、タブの並びへの頼み（Shell がタブの並びに渡す）
@@ -77,7 +77,10 @@ pub enum Command {
     /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
     SetTabWidth(TabWidth),
     /// `:sav ファイル`（名前を付けて保存し、このタブをそのファイルにする）
-    SaveAs(String),
+    SaveAs {
+        name: String,
+        overwrite: Overwrite,
+    },
     /// `:e!`（保存していない変更を捨てて、ファイルを読み直す）
     Revert,
     /// `:pwd`（今のファイルのフォルダを知らせる）
@@ -129,7 +132,7 @@ impl Command {
             | Self::OpenCommandLine(_)
             | Self::Notify(_)
             | Self::CopyToClipboard { .. }
-            | Self::Write
+            | Self::Write(_)
             | Self::Close
             | Self::Tabs(_)
             | Self::ScrollLines(_)
@@ -137,12 +140,21 @@ impl Command {
             | Self::OpenFindBar
             | Self::SetOption(..)
             | Self::SetTabWidth(_)
-            | Self::SaveAs(_)
+            | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory
             | Self::RunShell(_) => false,
         }
     }
+}
+
+/// 読み取り専用のタブのファイルにも書くか（Vim の `:w!` `:wq!` `:wa!` `:sav!` の `!`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Overwrite {
+    /// 読み取り専用のタブのファイルには書かない
+    Guarded,
+    /// `!` を付けた: 読み取り専用のタブのファイルにも書く
+    Forced,
 }
 
 /// カーソルの行を画面のどこに置くか（`zt` `zz` `zb`）
@@ -176,8 +188,8 @@ pub enum TabRequest {
     New,
     /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）
     Edit(String),
-    /// `:wa`（変更のあるタブをすべて保存）
-    WriteAll,
+    /// `:wa` `:wa!`（変更のあるタブをすべて保存）
+    WriteAll(Overwrite),
     /// `:qa`（すべてのタブを閉じる）
     CloseAll,
 }

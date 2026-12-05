@@ -2,7 +2,7 @@
 //! 期待値は Vim 9.1（`autoindent` `shiftwidth=4` `expandtab`）で確かめた。
 
 use super::Harness;
-use crate::vim::command::Command;
+use crate::vim::command::{Command, Overwrite};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
@@ -779,7 +779,10 @@ fn behaves_like_vim() {
 fn zz_writes_and_closes_and_zq_closes_without_writing() {
     let mut vim = Harness::new("|a");
     vim.keys("ZZ");
-    assert_eq!(vim.others, vec![Command::Write, Command::Close]);
+    assert_eq!(
+        vim.others,
+        vec![Command::Write(Overwrite::Guarded), Command::Close]
+    );
     let mut vim = Harness::new("|a");
     vim.keys("ZQ");
     assert_eq!(vim.others, vec![Command::Close]);

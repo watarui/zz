@@ -24,7 +24,7 @@ use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::TextSource;
-use crate::vim::{ModeKind, Toggle, VimOption};
+use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +220,8 @@ pub enum DocumentNotice {
     Editable,
     /// 読み取り専用のタブを編集しようとした
     EditBlocked,
+    /// 読み取り専用のタブのファイルに書こうとした（保存・`:w`）
+    SaveBlocked,
 }
 
 impl DocumentNotice {
@@ -230,6 +232,7 @@ impl DocumentNotice {
             Self::ReadOnly => Message::new("Switched to read-only"),
             Self::Editable => Message::new("Switched to editable"),
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
+            Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
         }
     }
 }
@@ -283,6 +286,15 @@ pub enum Verdict {
     Allow,
     /// 通さない。Shell は Vim の状態を操作の前に戻し、[`DocumentNotice::EditBlocked`] を知らせる
     Block,
+}
+
+/// ファイルに書く先
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteTarget {
+    /// このタブのファイル（別の名前で指していても同じファイルなら）。保存・`:w`・`:wa`
+    OwnFile,
+    /// 別のファイル（名前を付けて保存・`:sav`）。スクラッチパッドの保存も
+    OtherFile,
 }
 
 /// 表示の切り替え
@@ -793,6 +805,18 @@ impl Document {
         match self.access {
             Access::Editable => Verdict::Allow,
             Access::ReadOnly => Verdict::Block,
+        }
+    }
+
+    /// 読み取り専用のタブで、ファイルに書くのを通すか。止めるのはこのタブのファイルへの上書きだけで、
+    /// 別のファイルへの名前を付けて保存と、`!` を付けたもの（`:w!`）は通す（Vim と同じ）
+    #[must_use]
+    pub fn judge_write(&self, target: WriteTarget, overwrite: Overwrite) -> Verdict {
+        match (self.access, target, overwrite) {
+            (Access::ReadOnly, WriteTarget::OwnFile, Overwrite::Guarded) => Verdict::Block,
+            (Access::Editable, ..) | (_, WriteTarget::OtherFile, _) | (_, _, Overwrite::Forced) => {
+                Verdict::Allow
+            }
         }
     }
 
@@ -1323,6 +1347,34 @@ mod tests {
         assert_eq!(document.judge_edit(), Verdict::Allow);
     }
 
+    /// 読み取り専用で止めるのは、自分のファイルへの `!` のない書き込みだけ
+    #[test]
+    fn read_only_blocks_only_unforced_writes_to_its_own_file() {
+        use Overwrite::{Forced, Guarded};
+        use WriteTarget::{OtherFile, OwnFile};
+        let mut document = Document::scratch();
+        let cases = [
+            (OwnFile, Guarded),
+            (OwnFile, Forced),
+            (OtherFile, Guarded),
+            (OtherFile, Forced),
+        ];
+        for (target, overwrite) in cases {
+            assert_eq!(document.judge_write(target, overwrite), Verdict::Allow);
+        }
+        document.handle(DocumentEvent::ToggleReadOnly, &config());
+        let verdicts = cases.map(|(target, overwrite)| document.judge_write(target, overwrite));
+        assert_eq!(
+            verdicts,
+            [
+                Verdict::Block,
+                Verdict::Allow,
+                Verdict::Allow,
+                Verdict::Allow
+            ]
+        );
+    }
+
     #[test]
     fn read_only_blocks_vim_edits_and_insert_mode() {
         let mut document = Document::scratch();
@@ -1455,6 +1507,10 @@ mod tests {
         assert_eq!(
             DocumentNotice::ReadOnly.to_string(),
             "Switched to read-only"
+        );
+        assert_eq!(
+            DocumentNotice::SaveBlocked.to_string(),
+            "Cannot save: the tab is read-only"
         );
     }
 

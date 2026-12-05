@@ -24,7 +24,8 @@ pub mod harness;
 mod tests;
 
 pub use command::{
-    Command, InsertSource, Notice, Prompt, Reaction, ScreenPosition, TabRequest, Toggle, VimOption,
+    Command, InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
+    VimOption,
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};

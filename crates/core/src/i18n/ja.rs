@@ -103,6 +103,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot save the session (open tabs and scratchpads): {}",
         "セッション（開いているタブとスクラッチパッド）を保存できません: {}",
     ),
+    (
+        "Cannot save: the tab is read-only",
+        "読み取り専用のため保存できません",
+    ),
     ("Cannot save: {}", "保存できません: {}"),
     ("Cannot start {}: {}", "{} を起動できません: {}"),
     ("Cannot write the text: {}", "テキストを置けません: {}"),
@@ -305,6 +309,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Read-only (click to make editable)",
         "読み取り専用（押すと編集できるようにする）",
+    ),
+    (
+        "Read-only tabs were not saved: {}",
+        "読み取り専用のタブは保存していません: {}",
     ),
     ("Recording @{}", "記録中 @{}"),
     ("Redo", "やり直す"),

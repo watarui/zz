@@ -5,7 +5,7 @@
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Command, Prompt, ScreenPosition, TabRequest};
+use crate::vim::command::{Command, Overwrite, Prompt, ScreenPosition, TabRequest};
 use crate::vim::ex::Joining;
 use crate::vim::input::Key;
 use crate::vim::state::{
@@ -294,7 +294,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// （Vim と同じく、次のキーは別のコマンドにならない）
     fn z_key(&mut self, ch: char) {
         match ch {
-            'Z' => self.out.extend([Command::Write, Command::Close]),
+            'Z' => self
+                .out
+                .extend([Command::Write(Overwrite::Guarded), Command::Close]),
             'Q' => self.out.push(Command::Close),
             _ => {}
         }

@@ -866,7 +866,7 @@ mod ex_command {
             vim.others,
             vec![
                 Command::OpenCommandLine(Prompt::Ex),
-                Command::Write,
+                Command::Write(crate::vim::Overwrite::Guarded),
                 Command::Close
             ]
         );
