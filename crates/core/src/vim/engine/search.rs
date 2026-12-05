@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
-use crate::vim::state::{CaseOptions, CommandLine, LastSearch, SmartCase};
+use crate::vim::state::{CaseOptions, CommandLine, Highlight, LastSearch, SmartCase};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -26,13 +26,7 @@ pub(super) fn vim_query(
     case: Option<CaseSensitivity>,
     options: CaseOptions,
 ) -> Result<SearchQuery, SearchError> {
-    let insensitive =
-        options.ignore_case && !(options.smart_case && pattern.chars().any(char::is_uppercase));
-    let case = case.unwrap_or(if insensitive {
-        CaseSensitivity::Insensitive
-    } else {
-        CaseSensitivity::Sensitive
-    });
+    let case = case.unwrap_or_else(|| options.sensitivity(pattern));
     SearchQuery::new(pattern, PatternSyntax::Regex, case)
 }
 
@@ -42,8 +36,10 @@ fn word_pattern(word: &str) -> String {
     let is_ascii_word = word
         .chars()
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    // 境目は ASCII の語の文字かどうかで決める（Unicode の `\b` では、漢字やかなも語の文字なので `zzは` の
+    // `zz` が見つからない。Vim も漢字と英字は別の語として分ける）
     if is_ascii_word {
-        format!(r"\b{escaped}\b")
+        format!(r"(?-u:\b){escaped}(?-u:\b)")
     } else {
         escaped
     }
@@ -84,6 +80,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pattern: pattern.clone(),
             direction,
             smart_case: SmartCase::Applies,
+            highlight: Highlight::Shown,
         });
         match (
             self.find(&pattern, SmartCase::Applies, origin, direction, Quiet::No),
@@ -97,7 +94,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             (Some(found), None) => {
                 self.remember_jump(origin);
-                self.move_cursor_or_head(found.start);
+                self.move_found(found.start);
             }
             (None, _) => self.restore_cursor(origin),
         }
@@ -116,16 +113,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pattern: pattern.clone(),
             direction,
             smart_case: SmartCase::Ignored,
+            highlight: Highlight::Shown,
         });
         self.search_repeatedly(&pattern, SmartCase::Ignored, range.start, direction);
     }
 
     /// `n` `N`（`reverse`）: 直前の検索を同じ向き / 逆向きに繰り返す
     pub(super) fn search_again(&mut self, reverse: bool) {
-        let Some(search) = self.vim.memory.last_search.clone() else {
+        let Some(search) = self.vim.memory.last_search.as_mut() else {
             self.notify(Notice::NoPreviousPattern);
             return;
         };
+        // `:noh` で消していても、探し直したらまた出す
+        search.highlight = Highlight::Shown;
+        let search = search.clone();
         let direction = if reverse {
             reversed(search.direction)
         } else {
@@ -158,19 +159,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             let cursor = self.cursor();
             self.remember_jump(cursor);
-            self.move_cursor_or_head(offset);
+            self.move_found(offset);
         }
+    }
+
+    /// 見つけた所へ動く。上下に動くときの列は決め直す（`:2` などで覚えた列を忘れる。Vim と同じ）
+    fn move_found(&mut self, offset: usize) {
+        self.vim.memory.desired_column = None;
+        self.move_cursor_or_head(offset);
     }
 
     /// 大文字小文字の扱い（`:set ic scs`）。smartcase を使わない検索（`*` から）なら外す
     pub(super) fn case_options(&self, smart_case: SmartCase) -> CaseOptions {
-        match smart_case {
-            SmartCase::Applies => self.vim.memory.case,
-            SmartCase::Ignored => CaseOptions {
-                smart_case: false,
-                ..self.vim.memory.case
-            },
-        }
+        self.vim.memory.case.applying(smart_case)
     }
 
     /// `from` の次の位置から（後方なら前の位置から）探す。
@@ -262,7 +263,7 @@ mod tests {
 
     #[test]
     fn word_pattern_adds_word_boundaries_only_to_ascii_words() {
-        assert_eq!(word_pattern("foo_1"), r"\bfoo_1\b");
+        assert_eq!(word_pattern("foo_1"), r"(?-u:\b)foo_1(?-u:\b)");
         assert_eq!(word_pattern("日本"), "日本");
         assert_eq!(word_pattern("a.b"), r"a\.b");
     }

@@ -96,8 +96,9 @@ pub(super) enum FocusTarget {
 /// フォーカスを置く先を決める。
 ///
 /// - 表表示: コマンドラインを開いていればその入力欄、書いているセルがあればその入力欄、どちらでもなければ置き場所
-/// - テキスト: 直接打つ（`typing_directly`: Vim OFF か Insert モード）ならエディタ、コマンドラインを開いていれば
-///   その入力欄（パレットに出している間は動かさない）、それ以外は置き場所
+/// - テキスト: 直接打つ（`typing_directly`: Vim OFF か Insert モード）か置換モードならエディタ（置換モードの文字は
+///   Vim が上書きするが、日本語入力の変換にはエディタのフォーカスが要る）、コマンドラインを開いていればその入力欄
+///   （パレットに出している間は動かさない）、それ以外は置き場所
 pub(super) fn focus_target(
     surface: Surface,
     typing_directly: bool,
@@ -108,7 +109,7 @@ pub(super) fn focus_target(
     match surface {
         Surface::Table { .. } if command => FocusTarget::CommandLine,
         Surface::Table { editing: true } => FocusTarget::CellEditor,
-        Surface::Text if typing_directly => FocusTarget::Editor,
+        Surface::Text if typing_directly || mode == ModeKind::Replace => FocusTarget::Editor,
         Surface::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
         Surface::Text if command => FocusTarget::CommandLine,
         Surface::Table { editing: false } | Surface::Text => FocusTarget::Holder,
@@ -127,7 +128,7 @@ impl DocumentView {
         !self.vim_enabled() || self.vim.mode() == ModeKind::Insert
     }
 
-    /// Insert モードではエディタに、コマンドラインを開いていればその入力欄に、
+    /// Insert・置換モードではエディタに、コマンドラインを開いていればその入力欄に、
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let surface = self
@@ -308,6 +309,7 @@ mod tests {
     fn text_focus_follows_vim_mode() {
         let target = |mode| focus_target(Surface::Text, mode == ModeKind::Insert, mode, BAR);
         assert_eq!(target(ModeKind::Insert), FocusTarget::Editor);
+        assert_eq!(target(ModeKind::Replace), FocusTarget::Editor);
         assert_eq!(target(ModeKind::Normal), FocusTarget::Holder);
         assert_eq!(target(ModeKind::Visual), FocusTarget::Holder);
         assert_eq!(target(ModeKind::Command), FocusTarget::CommandLine);

@@ -573,10 +573,11 @@ color = "#808080"
 [vim]
 normal_color = "#000000"
 insert_color = "#111111"
-visual_color = "#222222"
-visual_line_color = "#333333"
-visual_block_color = "#444444"
-command_color = "#555555"
+replace_color = "#222222"
+visual_color = "#333333"
+visual_line_color = "#444444"
+visual_block_color = "#555555"
+command_color = "#666666"
 "##,
         )
         .unwrap();
@@ -585,7 +586,7 @@ command_color = "#555555"
         assert_eq!(
             MODES.map(|mode| vim.colors.get(mode)),
             [
-                "#000000", "#111111", "#222222", "#333333", "#444444", "#555555"
+                "#000000", "#111111", "#222222", "#333333", "#444444", "#555555", "#666666"
             ]
             .map(|hex| Some(color(hex)))
         );

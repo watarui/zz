@@ -15,6 +15,8 @@ mod invisibles;
 mod measure;
 mod mode_badge;
 mod multi_cursor;
+mod replace_mode;
+mod search_marks;
 mod shared_text;
 mod status_menus;
 mod toggles;

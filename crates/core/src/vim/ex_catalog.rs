@@ -277,6 +277,15 @@ mod tests {
         );
     }
 
+    /// `:noh` から `:nohlsearch` までのどの長さで打っても、検索の強調を消す候補が出る
+    #[test]
+    fn every_abbreviation_of_nohlsearch_offers_it() {
+        for end in 1..="nohlsearch".len() {
+            let typed = &"nohlsearch"[..end];
+            assert!(commands(typed).contains(&"noh"), "{typed}");
+        }
+    }
+
     #[test]
     fn matches_command_name_even_with_range() {
         assert!(commands("%s/a/b/").contains(&"s"));

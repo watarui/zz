@@ -27,6 +27,7 @@ fn badge_takes_the_color_of_each_vim_mode(cx: &mut TestAppContext) {
     for (typed, expected) in [
         ("", ModeKind::Normal),
         ("i", ModeKind::Insert),
+        ("<esc>R", ModeKind::Replace),
         ("<esc>v", ModeKind::Visual),
         ("<esc>V", ModeKind::VisualLine),
         ("<esc><c-v>", ModeKind::VisualBlock),
@@ -42,7 +43,7 @@ fn badge_takes_the_color_of_each_vim_mode(cx: &mut TestAppContext) {
     // 既定のテーマ（zz）では、どのモードも違う色
     seen.sort_by_key(|badge| badge.map(|badge| badge.background.to_u32()));
     seen.dedup();
-    assert_eq!(seen.len(), 6);
+    assert_eq!(seen.len(), 7);
 }
 
 #[gpui_kit::test]

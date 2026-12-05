@@ -60,6 +60,7 @@
         // Vim mode indicator at the left of the status bar (config.toml can override each one)
         "vim.normal.background": "#a8c1da",
         "vim.insert.background": "#b4c4a6",
+        "vim.replace.background": "#d8b2ba",
         "vim.visual.background": "#d4b8a1",
         "vim.visual_line.background": "#d9b4aa",
         "vim.visual_block.background": "#d7c9aa",
@@ -183,6 +184,7 @@
         // Vim mode indicator at the left of the status bar (config.toml can override each one)
         "vim.normal.background": "#9ab4d0",
         "vim.insert.background": "#a5b898",
+        "vim.replace.background": "#cea5ad",
         "vim.visual.background": "#c9ab91",
         "vim.visual_line.background": "#cea79b",
         "vim.visual_block.background": "#cbbd9a",

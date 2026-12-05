@@ -81,8 +81,12 @@ impl DocumentView {
         };
         log::debug!("selection changed outside Vim: {expected:?} -> {selection:?}");
         self.send_find(FindEvent::SelectionChanged, window, cx);
-        // 表表示では、エディタの選択は表のカーソルを写したものなので Vim には渡さない
-        if self.shows_table() || self.typing_directly() || self.vim.mode() == ModeKind::Command {
+        // 表表示では、エディタの選択は表のカーソルを写したものなので Vim には渡さない。置換モードは、次のキーで
+        // カーソルが動いたのに気づく
+        if self.shows_table()
+            || self.typing_directly()
+            || matches!(self.vim.mode(), ModeKind::Command | ModeKind::Replace)
+        {
             return;
         }
         self.send(Event::SelectionChanged, window, cx);

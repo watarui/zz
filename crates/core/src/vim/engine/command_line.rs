@@ -6,7 +6,7 @@
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
-use crate::vim::state::{CommandLine, Mode, Operator, SmartCase};
+use crate::vim::state::{CommandLine, Mode, Operator, SmartCase, Typing};
 
 use super::Step;
 use super::search::Quiet;
@@ -22,6 +22,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             origin,
             visual,
             operator,
+            typing: Typing::NotYet,
         });
         self.out.push(Command::OpenCommandLine(prompt));
     }
@@ -32,6 +33,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         input.clone_into(&mut line.text);
+        line.typing = Typing::Started;
         let (prompt, origin) = (line.prompt, line.origin);
         let direction = match prompt {
             Prompt::Ex => return,

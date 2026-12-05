@@ -13,9 +13,10 @@ use super::Color;
 use crate::vim::ModeKind;
 
 /// 色を分けるモード（設定とテーマファイルを読むときに順に回す）
-pub const MODES: [ModeKind; 6] = [
+pub const MODES: [ModeKind; 7] = [
     ModeKind::Normal,
     ModeKind::Insert,
+    ModeKind::Replace,
     ModeKind::Visual,
     ModeKind::VisualLine,
     ModeKind::VisualBlock,
@@ -28,6 +29,7 @@ pub const fn key(mode: ModeKind) -> &'static str {
     match mode {
         ModeKind::Normal => "normal",
         ModeKind::Insert => "insert",
+        ModeKind::Replace => "replace",
         ModeKind::Visual => "visual",
         ModeKind::VisualLine => "visual_line",
         ModeKind::VisualBlock => "visual_block",
@@ -40,6 +42,7 @@ pub const fn key(mode: ModeKind) -> &'static str {
 pub struct PerMode<T> {
     pub normal: T,
     pub insert: T,
+    pub replace: T,
     pub visual: T,
     pub visual_line: T,
     pub visual_block: T,
@@ -53,6 +56,7 @@ impl<T: Copy> PerMode<T> {
         match mode {
             ModeKind::Normal => self.normal,
             ModeKind::Insert => self.insert,
+            ModeKind::Replace => self.replace,
             ModeKind::Visual => self.visual,
             ModeKind::VisualLine => self.visual_line,
             ModeKind::VisualBlock => self.visual_block,
@@ -65,6 +69,7 @@ impl<T: Copy> PerMode<T> {
         match mode {
             ModeKind::Normal => &mut self.normal,
             ModeKind::Insert => &mut self.insert,
+            ModeKind::Replace => &mut self.replace,
             ModeKind::Visual => &mut self.visual,
             ModeKind::VisualLine => &mut self.visual_line,
             ModeKind::VisualBlock => &mut self.visual_block,
@@ -78,6 +83,7 @@ impl<T: Copy> PerMode<T> {
         PerMode {
             normal: f(ModeKind::Normal, self.normal),
             insert: f(ModeKind::Insert, self.insert),
+            replace: f(ModeKind::Replace, self.replace),
             visual: f(ModeKind::Visual, self.visual),
             visual_line: f(ModeKind::VisualLine, self.visual_line),
             visual_block: f(ModeKind::VisualBlock, self.visual_block),
@@ -90,6 +96,7 @@ impl<T: Copy> PerMode<T> {
 pub const BUILT_IN_DARK: PerMode<Color> = PerMode {
     normal: Color::rgb(0xa8, 0xc1, 0xda),
     insert: Color::rgb(0xb4, 0xc4, 0xa6),
+    replace: Color::rgb(0xd8, 0xb2, 0xba),
     visual: Color::rgb(0xd4, 0xb8, 0xa1),
     visual_line: Color::rgb(0xd9, 0xb4, 0xaa),
     visual_block: Color::rgb(0xd7, 0xc9, 0xaa),
@@ -100,6 +107,7 @@ pub const BUILT_IN_DARK: PerMode<Color> = PerMode {
 pub const BUILT_IN_LIGHT: PerMode<Color> = PerMode {
     normal: Color::rgb(0x9a, 0xb4, 0xd0),
     insert: Color::rgb(0xa5, 0xb8, 0x98),
+    replace: Color::rgb(0xce, 0xa5, 0xad),
     visual: Color::rgb(0xc9, 0xab, 0x91),
     visual_line: Color::rgb(0xce, 0xa7, 0x9b),
     visual_block: Color::rgb(0xcb, 0xbd, 0x9a),
@@ -186,6 +194,7 @@ mod tests {
             [
                 "normal",
                 "insert",
+                "replace",
                 "visual",
                 "visual_line",
                 "visual_block",
@@ -196,7 +205,7 @@ mod tests {
         for (index, mode) in (1..).zip(MODES) {
             *slots.get_mut(mode) = index;
         }
-        assert_eq!(MODES.map(|mode| slots.get(mode)), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(MODES.map(|mode| slots.get(mode)), [1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]

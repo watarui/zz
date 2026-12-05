@@ -54,7 +54,10 @@ pub enum ExCommand {
     WriteQuit,
     Undo,
     Redo,
+    /// `:nohlsearch`: 検索の強調表示を消す（次に探すまで）
     NoHighlight,
+    /// 何もしない（空の `:`）
+    Nothing,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
     Tabs(TabRequest),
     /// `:wqa` `:xa`
@@ -217,7 +220,7 @@ impl ExCommand {
 
         if body.is_empty() {
             // 範囲だけなら、その最後の行へ移動する（`:10` `:$`）
-            return Some(explicit.map_or(Self::NoHighlight, |range| {
+            return Some(explicit.map_or(Self::Nothing, |range| {
                 Self::Goto((range.end - 1).min(lines.last))
             }));
         }
@@ -331,7 +334,9 @@ impl ExCommand {
             "wq" | "x" | "xit" => bare(Self::WriteQuit),
             "u" | "undo" => argument.is_empty().then_some(Self::Undo),
             "red" | "redo" => argument.is_empty().then_some(Self::Redo),
-            "noh" | "nohlsearch" => Some(Self::NoHighlight),
+            name if abbreviates(name, "noh", "nohlsearch") => {
+                argument.is_empty().then_some(Self::NoHighlight)
+            }
             "d" | "delete" => argument.is_empty().then(|| Self::Delete(range())),
             "y" | "yank" => argument.is_empty().then(|| Self::Yank(range())),
             "j" | "join" => {
@@ -439,6 +444,11 @@ pub enum Joining {
     Spaced,
     /// `gJ` `:j!`: そのままつなぐ（空白を足しも消しもしない）
     Raw,
+}
+
+/// `name` がコマンドの名前を縮めたものか（`short` 以上の長さで、`full` の頭と同じ。`:nohl` は `:nohlsearch`）
+fn abbreviates(name: &str, short: &str, full: &str) -> bool {
+    name.starts_with(short) && full.starts_with(name)
 }
 
 fn is_space(ch: char) -> bool {
@@ -727,7 +737,7 @@ mod tests {
         assert_eq!(parse("$"), Some(ExCommand::Goto(9)));
         assert_eq!(parse("5,3d"), Some(ExCommand::Delete(2..5)), "逆順でもよい");
         assert_eq!(parse("'<,'>d"), None, "Visual の選択がなければ不正");
-        assert_eq!(parse(""), Some(ExCommand::NoHighlight));
+        assert_eq!(parse(""), Some(ExCommand::Nothing));
         assert_eq!(parse("foo"), None);
     }
 
@@ -785,8 +795,13 @@ mod tests {
         for name in ["red", "redo"] {
             assert_eq!(parse(name), Some(ExCommand::Redo), "{name}");
         }
-        for name in ["noh", "nohlsearch"] {
+        // `:noh` から `:nohlsearch` までのどの長さでも
+        for end in "noh".len()..="nohlsearch".len() {
+            let name = &"nohlsearch"[..end];
             assert_eq!(parse(name), Some(ExCommand::NoHighlight), "{name}");
+        }
+        for name in ["no", "nohx", "nohlsearchx", "noh 1"] {
+            assert_eq!(parse(name), None, "{name}");
         }
         assert_eq!(parse("u 2"), None);
     }

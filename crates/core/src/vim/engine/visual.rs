@@ -286,7 +286,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn selection_changed(&mut self) {
         let selection = self.view.selection.clone();
         let current = self.vim.mode.visual();
-        if matches!(self.vim.mode, Mode::Insert(_) | Mode::CommandLine(_)) {
+        if matches!(
+            self.vim.mode,
+            Mode::Insert(_) | Mode::Replace(_) | Mode::CommandLine(_)
+        ) {
             return;
         }
         if let Some(visual) = current

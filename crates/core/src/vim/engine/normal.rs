@@ -391,6 +391,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.enter_insert(at, OnLeave::Nothing);
                 self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
             }
+            'R' => {
+                let count = self.take_count();
+                self.enter_replace(count);
+            }
             'o' | 'O' => {
                 let count = self.take_count();
                 let direction = if ch == 'o' {

@@ -39,6 +39,7 @@ mode_colors = true               # Color the mode indicator per mode
 # The text color is picked to stay readable on it
 # normal_color = "#a8c1da"
 # insert_color = "#b4c4a6"
+# replace_color = "#d8b2ba"
 # visual_color = "#d4b8a1"
 # visual_line_color = "#d9b4aa"
 # visual_block_color = "#d7c9aa"
