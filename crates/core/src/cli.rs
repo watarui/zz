@@ -23,7 +23,9 @@ Arguments:
   +LINE FILE        Open the file with the cursor at the line
 
 Options:
-      --diff OLD NEW   Compare two files in a diff tab
+      --diff OLD NEW   Compare two files in a diff tab. The window shows only
+                       the diff: the tabs of the last session are not restored
+                       (and the session is left untouched)
   -h, --help           Print this help and exit
   -V, --version        Print the version and exit
   --                   Treat every following argument as a file
@@ -51,6 +53,30 @@ pub enum Request {
     Open { path: PathBuf, place: Place },
     /// 2 つのファイルを比べた差分のタブを開く（`old` が変更前、`new` が変更後）
     Diff { old: PathBuf, new: PathBuf },
+}
+
+/// 起動の種類（前回のセッションをどう扱うか）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Launch {
+    /// 前回のタブを戻し、変わったら書き出す
+    Normal,
+    /// 差分ビューアとして呼ばれた（`--diff` が 1 つでもある）: セッションを戻さず、書き出しもしない。
+    /// ふつうに起動している zz と同時に動くので、そのセッションとスクラッチパッドを上書きしないため
+    DiffOnly,
+}
+
+impl Launch {
+    #[must_use]
+    pub fn of(requests: &[Request]) -> Self {
+        if requests
+            .iter()
+            .any(|request| matches!(request, Request::Diff { .. }))
+        {
+            Self::DiffOnly
+        } else {
+            Self::Normal
+        }
+    }
 }
 
 /// 開いたファイルのどこにカーソルを置くか
@@ -440,6 +466,19 @@ mod tests {
         for word in ["--diff", "--help", "-h", "--version", "-V", "--", "+LINE"] {
             assert!(USAGE.contains(word), "{word}");
         }
+    }
+
+    #[test]
+    fn a_launch_with_any_diff_is_diff_only() {
+        let launch = |list: &[&str]| match parse(&args(list)) {
+            Ok(Invocation::Run(requests)) => Some(Launch::of(&requests)),
+            _ => None,
+        };
+        assert_eq!(launch(&[]), Some(Launch::Normal));
+        assert_eq!(launch(&["a", "+3", "b:2"]), Some(Launch::Normal));
+        assert_eq!(launch(&["--", "--diff", "a", "b"]), Some(Launch::Normal));
+        assert_eq!(launch(&["--diff", "a", "b"]), Some(Launch::DiffOnly));
+        assert_eq!(launch(&["c", "--diff", "a", "b"]), Some(Launch::DiffOnly));
     }
 
     // ---- candidates ----

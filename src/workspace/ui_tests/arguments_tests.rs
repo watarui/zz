@@ -9,11 +9,16 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::Side;
 
+use zz_core::cli::{Invocation, Launch};
+use zz_core::config::AppConfig;
+
 use super::{
-    active_diff, active_path, file, last_told, open, open_arguments, open_with, scratch, selected,
-    session, tab_ids, without_vim,
+    act, active_diff, active_path, file, last_told, open, open_arguments, open_launched, open_with,
+    scratch, selected, session, tab_ids, wait_for_persist, without_vim,
 };
+use crate::actions::{CloseTab, NewTab};
 use crate::host::memory::MemoryHost;
+use crate::session::Session;
 use crate::workspace::Workspace;
 
 const TEXT: &str = "one\ntwo words\nthree\n";
@@ -44,18 +49,50 @@ fn side(title: &str, text: &str) -> Side {
 
 // ---- --diff ----
 
-#[gpui_kit::test]
-fn diff_opens_a_diff_tab_with_the_first_file_as_old_and_the_second_as_new(cx: &mut TestAppContext) {
-    let host = Arc::new(
+/// 本物の起動と同じ順で始める: 引数から起動の種類を決め、保存されていたセッションを渡してウインドウを作り、
+/// 引数を開く。開けなかったものの文面も返す
+fn launch<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    saved: Option<Session>,
+    arguments: &[&str],
+) -> (Entity<Workspace>, &'a mut VisualTestContext, Vec<String>) {
+    let list: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
+    let kind = match zz_core::cli::parse(&list) {
+        Ok(Invocation::Run(requests)) => Launch::of(&requests),
+        other => unreachable!("the arguments open a window: {other:?}"),
+    };
+    let (workspace, cx) = open_launched(cx, host, saved, AppConfig::default(), kind);
+    let failures = open_arguments(&workspace, cx, arguments);
+    (workspace, cx, failures)
+}
+
+/// 終了するときの書き出しを呼ぶ
+fn quit(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    wait_for_persist(cx);
+    workspace.update(cx, |workspace, cx| workspace.persist_now(cx));
+    cx.run_until_parked();
+}
+
+fn two_files() -> Arc<MemoryHost> {
+    Arc::new(
         MemoryHost::default()
             .with_file("/w/old.txt", "alpha\nbeta\n")
-            .with_file("/w/new.txt", "alpha\ngamma\n"),
-    );
-    let (workspace, cx) = open(cx, &host, None);
-    let failures = open_arguments(&workspace, cx, &["--diff", "/w/old.txt", "/w/new.txt"]);
+            .with_file("/w/new.txt", "alpha\ngamma\n")
+            .with_file("/w/c.txt", TEXT),
+    )
+}
+
+#[gpui_kit::test]
+fn diff_opens_only_a_diff_tab_with_the_first_file_as_old_and_the_second_as_new(
+    cx: &mut TestAppContext,
+) {
+    let host = two_files();
+    let (workspace, cx, failures) =
+        launch(cx, &host, None, &["--diff", "/w/old.txt", "/w/new.txt"]);
     assert_eq!(failures, Vec::<String>::new());
-    // 始めのスクラッチパッドの右に、差分のタブだけが開く（2 つのファイルのタブは開かない）
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 差分のタブだけ（始めの空のスクラッチパッドも、2 つのファイルのタブもない）
+    assert_eq!(tab_ids(&workspace, cx), [2]);
     assert_eq!(selected(&workspace, cx), 2);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(old, side("old.txt", "alpha\nbeta\n"));
@@ -70,64 +107,98 @@ fn diff_titles_two_files_of_the_same_name_by_their_paths(cx: &mut TestAppContext
             .with_file("/a/x.txt", "1\n")
             .with_file("/b/x.txt", "2\n"),
     );
-    let (workspace, cx) = open(cx, &host, None);
-    open_arguments(&workspace, cx, &["--diff", "/a/x.txt", "/b/x.txt"]);
+    let (workspace, cx, _) = launch(cx, &host, None, &["--diff", "/a/x.txt", "/b/x.txt"]);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(old, side("/a/x.txt", "1\n"));
     assert_eq!(new, side("/b/x.txt", "2\n"));
 }
 
-/// 今の動きのまま: 前回のタブを戻したうえで、差分のタブを足す
+/// 差分ビューアとして呼ばれたウインドウは、保存されていたセッションのタブを戻さない
 #[gpui_kit::test]
-fn diff_is_added_to_the_restored_tabs(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/old.txt", "a\n")
-            .with_file("/w/new.txt", "b\n"),
+fn diff_does_not_restore_the_saved_session(cx: &mut TestAppContext) {
+    let host = two_files();
+    let saved = session(vec![scratch(1, "memo"), file(2, "/w/c.txt")], 1);
+    let (workspace, cx, _) = launch(
+        cx,
+        &host,
+        Some(saved),
+        &["--diff", "/w/old.txt", "/w/new.txt"],
     );
-    let saved = session(vec![scratch(1, "memo"), scratch(2, "")], 1);
-    let (workspace, cx) = open(cx, &host, Some(saved));
-    open_arguments(&workspace, cx, &["--diff", "/w/old.txt", "/w/new.txt"]);
-    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
-    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(tab_ids(&workspace, cx), [2]);
     assert!(compared(&workspace, cx).is_some());
+    assert_eq!(host.loads(std::path::Path::new("/w/c.txt")), 0);
 }
 
+/// 差分ビューアとして呼ばれたウインドウは、セッションを書き出さない（変わったとき・終了するとき・
+/// 最後のタブを閉じたとき）。ふつうに起動している zz のタブとスクラッチパッドを上書きしないため
+#[gpui_kit::test]
+fn diff_never_writes_the_session(cx: &mut TestAppContext) {
+    let host = two_files();
+    let saved = session(vec![scratch(1, "memo")], 1);
+    let (workspace, cx, _) = launch(
+        cx,
+        &host,
+        Some(saved),
+        &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt"],
+    );
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    act(cx, NewTab);
+    quit(&workspace, cx);
+    assert_eq!(host.sessions().len(), 0);
+    for _ in 0..3 {
+        act(cx, CloseTab);
+    }
+    cx.run_until_parked();
+    assert_eq!(host.sessions().len(), 0);
+}
+
+/// `--diff` のないふつうの起動は今までどおり: セッションを戻したうえで開き、書き出す
+#[gpui_kit::test]
+fn a_launch_without_diff_restores_and_writes_the_session(cx: &mut TestAppContext) {
+    let host = two_files();
+    let saved = session(vec![scratch(1, "memo")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/c.txt:2"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    quit(&workspace, cx);
+    let written = host.last_session().expect("the session is written");
+    assert_eq!(written.tabs.len(), 2);
+}
+
+/// 差分が開けなかったら、始めの空のスクラッチパッドを残して、そこで知らせる
 #[gpui_kit::test]
 fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/old.txt", "a\n"));
-    let (workspace, cx) = open(cx, &host, None);
-    for arguments in [
-        ["--diff", "/w/old.txt", "/w/gone.txt"],
-        ["--diff", "/w/gone.txt", "/w/old.txt"],
-    ] {
-        let failures = open_arguments(&workspace, cx, &arguments);
-        assert_eq!(tab_ids(&workspace, cx), [1]);
-        assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(
-            failures[0].starts_with("Cannot read /w/gone.txt: "),
-            "{failures:?}"
-        );
-        assert_eq!(last_told(&workspace, cx), failures.first().cloned());
-    }
+    let host = two_files();
+    let (workspace, cx, failures) =
+        launch(cx, &host, None, &["--diff", "/w/old.txt", "/w/gone.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].starts_with("Cannot read /w/gone.txt: "),
+        "{failures:?}"
+    );
+    assert_eq!(last_told(&workspace, cx), failures.first().cloned());
+    // 変更前が読めないときも
+    let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/old.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(
+        failures
+            .first()
+            .is_some_and(|text| text.starts_with("Cannot read /w/gone.txt: ")),
+        "{failures:?}"
+    );
 }
 
 /// 差分のあとに書いたファイルも開く（引数の順に開き、最後に開いたものを選ぶ）
 #[gpui_kit::test]
 fn diff_and_files_open_in_the_order_given(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/old.txt", "a\n")
-            .with_file("/w/new.txt", "b\n")
-            .with_file("/w/c.txt", TEXT),
-    );
-    let (workspace, cx) = open(cx, &host, None);
-    open_arguments(
-        &workspace,
+    let host = two_files();
+    let (workspace, cx, _) = launch(
         cx,
+        &host,
+        None,
         &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt:2"],
     );
-    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
     assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/c.txt")));
     assert_eq!(cursor(&workspace, cx), Some(4));
 }

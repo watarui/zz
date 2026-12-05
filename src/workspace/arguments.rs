@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
-use zz_core::cli::{self, Place, Position, Request};
+use zz_core::app::tabs::{CloseMode, TabsEvent};
+use zz_core::cli::{self, Launch, Place, Position, Request};
 
 use super::{Open, Workspace};
 use crate::i18n::tf;
@@ -22,6 +23,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<String> {
         let mut failures = Vec::new();
+        // 差分ビューアとして呼ばれたなら、始めの空のスクラッチパッドは、差分が開けたら閉じる（差分だけを出す）
+        let blank = (self.launch == Launch::DiffOnly).then(|| self.tabs.selected());
         for request in requests {
             let opened = match request {
                 Request::Open { path, place } => {
@@ -35,6 +38,9 @@ impl Workspace {
                 self.tell(message.clone(), cx);
                 failures.push(message);
             }
+        }
+        if let Some(blank) = blank.filter(|_| self.tabs.tabs().len() > 1) {
+            self.send(TabsEvent::Close(blank, CloseMode::Normal), window, cx);
         }
         failures
     }

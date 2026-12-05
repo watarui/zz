@@ -28,7 +28,17 @@ fn open_in_root<'a>(
     let built = Rc::new(RefCell::new(None));
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let workspace = cx.new(|cx| Workspace::new(config, None, &[], host, window, cx));
+        let workspace = cx.new(|cx| {
+            Workspace::new(
+                config,
+                None,
+                zz_core::cli::Launch::Normal,
+                &[],
+                host,
+                window,
+                cx,
+            )
+        });
         *slot.borrow_mut() = Some(workspace.clone());
         gpui_kit::base::Root::new(workspace, window, cx)
     });

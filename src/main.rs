@@ -55,7 +55,7 @@ use std::sync::Arc;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
-use zz_core::cli::{self, Invocation, Request};
+use zz_core::cli::{self, Invocation, Launch, Request};
 
 use actions::Quit;
 use workspace::Workspace;
@@ -130,10 +130,15 @@ fn run(requests: Vec<Request>) {
         // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
         problems.extend(languages::load());
         // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
-        let saved = session::load().unwrap_or_else(|broken| {
-            problems.push(broken.to_string());
-            None
-        });
+        // 差分ビューアとして呼ばれたときは、セッションを読まない（[`Launch::DiffOnly`]）
+        let launch = Launch::of(&requests);
+        let saved = match launch {
+            Launch::Normal => session::load().unwrap_or_else(|broken| {
+                problems.push(broken.to_string());
+                None
+            }),
+            Launch::DiffOnly => None,
+        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
@@ -145,7 +150,8 @@ fn run(requests: Vec<Request>) {
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
-                let mut workspace = Workspace::new(config, saved, &problems, host, window, cx);
+                let mut workspace =
+                    Workspace::new(config, saved, launch, &problems, host, window, cx);
                 // 読めないファイルは知らせて飛ばす
                 for failure in workspace.open_arguments(&requests, window, cx) {
                     eprintln!("zz: {failure}");

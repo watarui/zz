@@ -30,6 +30,7 @@ use std::time::Duration;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::cli::Launch;
 use zz_core::config::AppConfig;
 
 use super::Workspace;
@@ -77,14 +78,25 @@ fn open_with<'a>(
     saved: Option<Session>,
     config: AppConfig,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_launched(cx, host, saved, config, Launch::Normal)
+}
+
+/// 起動の種類も指定してウインドウを見えない画面に出す
+fn open_launched<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    saved: Option<Session>,
+    config: AppConfig,
+    launch: Launch,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::keymap::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
-    let (workspace, cx) =
-        cx.add_window_view(|window, cx| Workspace::new(config, saved, &[], host, window, cx));
+    let (workspace, cx) = cx
+        .add_window_view(|window, cx| Workspace::new(config, saved, launch, &[], host, window, cx));
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace, cx)
