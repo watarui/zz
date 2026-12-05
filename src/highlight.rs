@@ -3,7 +3,8 @@
 //! 色の付け方は言語の定義（`zz_core::syntax::Engine`）で決まる:
 //!
 //! - `Grammar` / `Plain`: エディタコンポーネントの Tree-sitter に任せる（ここでは言語名を渡すだけ）
-//! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`
+//! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`、色は設定・テーマファイル・組み込みの
+//!   順に決める（[`ColumnColors`]）
 //! - `Rules`: 定義ファイルの正規表現のルール（`zz_core::syntax::rules`）。色はテーマの `syntax` から名前で引く
 //!
 //! `Table` と `Rules` は、どちらも 1 行ずつ色を付ける（`zz_core::syntax::lines::LineScanner`）ので、
@@ -68,13 +69,14 @@ fn delimiter_for(language: &str) -> Option<Delimiter> {
     }
 }
 
-/// 列の色（12 色）。(ライト, ダーク)。
+/// テーマファイルに列の色（`csv.columns`）がないときの 12 色。(ライト, ダーク)。
+/// 同梱の zz Light / zz Dark に書いた色と同じ（`crate::theme` のテストで確かめている）。
 /// 色相を 30° ずつずらし、隣の列とは色相が 150° 離れるよう並べている。
 #[expect(
     clippy::unreadable_literal,
     reason = "色コードは #rrggbb と同じ並びで書くほうが読みやすい"
 )]
-const PALETTE: [(u32, u32); 12] = [
+const BUILT_IN: [(u32, u32); 12] = [
     (0xc0392b, 0xe06c75), // 赤
     (0x00876b, 0x4ec9a0), // 青緑
     (0xad1f8a, 0xe27ad0), // 赤紫
@@ -89,42 +91,60 @@ const PALETTE: [(u32, u32); 12] = [
     (0x1f6feb, 0x61afef), // 青
 ];
 
-/// CSV / TSV の列の色の決め手: 配色が暗いかと、設定の `theme.csv_palette`。
+/// CSV / TSV の列の色（1 色以上。列の番号で繰り返す）。
 ///
+/// 設定の `theme.csv_palette`、今の配色のテーマファイルの `csv.columns`（[`crate::theme::csv_columns`]）、
+/// 組み込みの 12 色（配色の明るい / 暗いに合わせる）の順に、あるものを使う。
 /// 色はハイライトの作り方（[`factory`]）を作るときに決まるので、これが変わったら作り直して差し込み直す。
-/// 作り直すかを比べられるよう、決め手だけを値として持つ
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ColumnColors {
-    dark: bool,
-    custom: Option<Palette>,
-}
+/// 作り直すかを比べられるよう、決めた色を値として持つ（同じ暗い配色どうしでテーマを替えても気づける）
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnColors(Rc<[Hsla]>);
 
 impl ColumnColors {
-    pub fn new(dark: bool, custom: Option<&Palette>) -> Self {
-        Self {
-            dark,
-            custom: custom.cloned(),
+    /// 今の配色と設定から
+    pub fn current(config: &AppConfig, cx: &App) -> Self {
+        Self::choose(
+            config.theme.csv_palette.as_ref(),
+            crate::theme::csv_columns(cx),
+            cx.theme().mode.is_dark(),
+        )
+    }
+
+    /// 設定の色、テーマの色（1 色以上）、組み込みの色の順に、あるものを使う
+    fn choose(custom: Option<&Palette>, themed: Option<Rc<[Hsla]>>, dark: bool) -> Self {
+        match (custom, themed) {
+            (Some(palette), _) => Self::from(palette),
+            (None, Some(themed)) => Self(themed),
+            (None, None) => Self::built_in(dark),
         }
     }
 
-    /// 今の配色と設定から
-    pub fn current(config: &AppConfig, cx: &App) -> Self {
-        Self::new(cx.theme().mode.is_dark(), config.theme.csv_palette.as_ref())
+    /// 列ごとの色（1 色以上）
+    pub(crate) fn colors(&self) -> Rc<[Hsla]> {
+        self.0.clone()
     }
 
-    /// 列ごとの色。設定の色がなければ、配色（明るい / 暗い）に合わせた 12 色
-    fn colors(&self) -> Rc<[Hsla]> {
-        match &self.custom {
-            Some(palette) => palette
+    /// テーマファイルに列の色がないときの 12 色（配色が暗いか明るいかで選ぶ）
+    pub(crate) fn built_in(dark: bool) -> Self {
+        Self(
+            BUILT_IN
+                .iter()
+                .map(|&(light, dark_color)| Hsla::from(rgb(if dark { dark_color } else { light })))
+                .collect(),
+        )
+    }
+}
+
+/// 設定の `theme.csv_palette` の色
+impl From<&Palette> for ColumnColors {
+    fn from(palette: &Palette) -> Self {
+        Self(
+            palette
                 .colors()
                 .iter()
                 .map(|color| Hsla::from(rgb(color.to_u32())))
                 .collect(),
-            None => PALETTE
-                .iter()
-                .map(|&(light, dark)| Hsla::from(rgb(if self.dark { dark } else { light })))
-                .collect(),
-        }
+        )
     }
 }
 
@@ -161,7 +181,7 @@ pub fn factory(column_colors: &ColumnColors) -> InputHighlighterFactory {
     })
 }
 
-/// 列の色（色は 1 色以上ある。既定は 12 色、設定の `Palette` は空にできない。列の番号で繰り返す）
+/// 列の色（色は 1 色以上ある（[`ColumnColors`]）。列の番号で繰り返す）
 fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
     HighlightStyle {
         color: colors.get(column % colors.len().max(1)).copied(),
@@ -481,5 +501,33 @@ scope = "number"
         let colors = [Hsla::red(), Hsla::blue()];
         assert_eq!(column_style(&colors, 3).color, Some(Hsla::blue()));
         assert_eq!(column_style(&colors, 4).color, Some(Hsla::red()));
+    }
+
+    /// 列の色は、設定の `csv_palette`、テーマファイルの色、組み込みの色の順に、あるものを使う
+    #[test]
+    fn column_colors_prefer_the_config_then_the_theme_then_the_built_in_ones() {
+        use zz_core::config::Color;
+        let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
+        let themed: Rc<[Hsla]> = Rc::from([Hsla::red(), Hsla::blue()]);
+        let configured = ColumnColors::choose(Some(&palette), Some(themed.clone()), true);
+        assert_eq!(configured, ColumnColors::from(&palette));
+        assert_eq!(configured.0[..], [Hsla::from(rgb(0x0011_2233))]);
+        assert_eq!(
+            ColumnColors::choose(None, Some(themed.clone()), true),
+            ColumnColors(themed.clone())
+        );
+        // テーマの色は、配色の明るい / 暗いにかかわらずそのまま使う
+        assert_eq!(
+            ColumnColors::choose(None, Some(themed.clone()), false),
+            ColumnColors(themed)
+        );
+        // テーマに色がなければ、配色に合わせた組み込みの 12 色
+        let dark = ColumnColors::choose(None, None, true);
+        let light = ColumnColors::choose(None, None, false);
+        assert_eq!(dark, ColumnColors::built_in(true));
+        assert_eq!(light, ColumnColors::built_in(false));
+        assert_eq!((dark.0.len(), light.0.len()), (12, 12));
+        assert_eq!(dark.0[0], Hsla::from(rgb(0x00e0_6c75)));
+        assert_eq!(light.0[0], Hsla::from(rgb(0x00c0_392b)));
     }
 }

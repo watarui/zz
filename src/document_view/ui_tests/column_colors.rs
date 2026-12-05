@@ -1,0 +1,98 @@
+//! CSV / TSV の列の色: 当てたテーマファイルの `csv.columns` で色を付け、設定の `theme.csv_palette` が上書きし、
+//! どちらもなければ組み込みの色。テーマや設定が変わったら、色分けを差し込み直す。
+//!
+//! 色の読み方と決め方は `crate::theme` と `crate::highlight` のテストで確かめている。ここでは画面とのつなぎ込み
+//! （テーマを当てた知らせ・設定の読み直しで、開いているタブの色が替わること）を確かめる。
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::config::{AppConfig, Color, NonBlank, Palette};
+
+use super::super::DocumentView;
+use super::{TABLE, colored, keys, open, text};
+use crate::highlight::ColumnColors;
+
+/// 列の色を 2 色だけ書いた、暗い配色のテーマ
+const THEME: &str = r##"{
+  "name": "Columns",
+  "themes": [{
+    "name": "Columns Dark",
+    "mode": "dark",
+    // gpui-component が読む本文の色と並べて書ける（gpui-component は知らないキーを読み捨てる。
+    // `syntax` はないと読めない）
+    "highlight": {
+      "editor.background": "#101010",
+      "csv.columns": ["#112233", "#445566"],
+      "syntax": {},
+    },
+  }],
+}"##;
+
+/// 色分けで開いたタブが、今差し込んでいる列の色
+fn column_colors(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ColumnColors {
+    view.read_with(cx, |view, _| view.column_colors.clone())
+}
+
+/// 色分けで開く設定に、`preset` のテーマと `palette` の色
+fn config_with(preset: &str, palette: Option<&Palette>) -> AppConfig {
+    let mut config = AppConfig::default();
+    colored(&mut config);
+    config.theme.preset = NonBlank::parse(preset).unwrap();
+    config.theme.csv_palette = palette.cloned();
+    config
+}
+
+/// 配色を当てる（開いているタブは、配色が変わった知らせで色を付け直す）
+fn apply_theme(preset: &str, cx: &mut VisualTestContext) {
+    let config = config_with(preset, None);
+    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    cx.run_until_parked();
+}
+
+/// 設定を読み直したときと同じに、タブに設定を渡す
+fn set_config(
+    view: &Entity<DocumentView>,
+    preset: &str,
+    palette: Option<&Palette>,
+    cx: &mut VisualTestContext,
+) {
+    let config = config_with(preset, palette);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+    cx.run_until_parked();
+}
+
+fn palette(colors: &[&str]) -> Palette {
+    Palette::new(
+        colors
+            .iter()
+            .map(|text| Color::parse(text).unwrap())
+            .collect(),
+    )
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn column_colors_come_from_the_theme_and_the_config_overrides_them(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    cx.update(|_, cx| assert_eq!(crate::theme::register(THEME, cx), Ok(())));
+    // テーマファイルの列の色（同じ #rrggbb を設定に書いたときと同じ色になる）
+    apply_theme("Columns Dark", cx);
+    let themed = ColumnColors::from(&palette(&["#112233", "#445566"]));
+    assert_eq!(column_colors(&view, cx), themed);
+
+    // 設定の `csv_palette` がテーマの色より優先し、消せばテーマの色に戻る
+    let configured = palette(&["#778899"]);
+    set_config(&view, "Columns Dark", Some(&configured), cx);
+    assert_eq!(column_colors(&view, cx), ColumnColors::from(&configured));
+    set_config(&view, "Columns Dark", None, cx);
+    assert_eq!(column_colors(&view, cx), themed);
+
+    // 列の色を書いていないテーマ（同じ暗い配色）に替えると、組み込みの暗い配色の色に差し込み直す
+    apply_theme("One Dark", cx);
+    assert_eq!(column_colors(&view, cx), ColumnColors::built_in(true));
+    apply_theme("Columns Dark", cx);
+    assert_eq!(column_colors(&view, cx), themed);
+
+    // 色を差し込み直しても、編集はそのままできる
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+}
