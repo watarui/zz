@@ -9,9 +9,9 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::Workspace;
-use super::{active_text, open_path, with_vim, write_clipboard};
+use super::{active_text, open_path, with_vim};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{clipboard_key, input, press};
+use crate::test_support::{clipboard, clipboard_key, input, press, set_clipboard};
 
 /// 本物のアプリ（`gpui_kit::open_window`）と同じく、ワークスペースを `Root` で包んで見えない画面に出す
 fn open_in_root<'a>(
@@ -41,16 +41,12 @@ fn open_in_root<'a>(
     (workspace, cx)
 }
 
-fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
-}
-
 #[gpui_kit::test]
 fn copy_key_copies_the_visual_selection_in_the_app_window(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc def\n"));
     let (workspace, cx) = open_in_root(cx, &host, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    write_clipboard(cx, "old");
+    set_clipboard(cx, "old");
     input(cx, "v");
     input(cx, "l");
     input(cx, "l");
@@ -64,7 +60,7 @@ fn copy_key_copies_the_visual_line_selection_in_the_app_window(cx: &mut TestAppC
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\ndef\n"));
     let (workspace, cx) = open_in_root(cx, &host, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    write_clipboard(cx, "old");
+    set_clipboard(cx, "old");
     input(cx, "j");
     input(cx, "V");
     press(cx, &clipboard_key("c"));
@@ -76,7 +72,7 @@ fn cut_key_cuts_the_visual_selection_in_the_app_window(cx: &mut TestAppContext) 
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc def\n"));
     let (workspace, cx) = open_in_root(cx, &host, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    write_clipboard(cx, "old");
+    set_clipboard(cx, "old");
     input(cx, "v");
     input(cx, "l");
     input(cx, "l");
@@ -90,7 +86,7 @@ fn paste_key_pastes_once_in_the_app_window(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     let (workspace, cx) = open_in_root(cx, &host, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    write_clipboard(cx, "xy");
+    set_clipboard(cx, "xy");
     press(cx, &clipboard_key("v"));
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("xyabc\n"));
     input(cx, "A");

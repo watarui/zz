@@ -9,6 +9,7 @@ use zz_core::vim::ModeKind;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::super::{DocumentView, ShowFind};
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
+use crate::test_support::click;
 
 /// 置換バーを開くキー（`keymap` と同じ）
 fn replace_key() -> &'static str {
@@ -35,11 +36,6 @@ fn count(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, Opt
 /// 検索語の入力欄の中身と、そこにフォーカスがあるか
 fn pattern_field(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, bool) {
     cx.update(|window, cx| view.read(cx).find.pattern_field(window, cx))
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    cx.update(|window, cx| window.click(id, cx));
-    cx.run_until_parked();
 }
 
 /// 検索バーを開く（メニュー・パレットと同じアクション）。

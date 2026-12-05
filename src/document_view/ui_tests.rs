@@ -44,7 +44,7 @@ use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard_key, keys, press, primary, summary};
+use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, summary};
 
 use super::grid::{
     SortAscending, SortDescending, TABLE_ID, cell_id, column_header_id, row_number_id,
@@ -233,10 +233,6 @@ fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Stri
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
     view.read_with(cx, |view, _| view.shown_mode())
-}
-
-fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
-    cx.read_from_clipboard().and_then(|item| item.text())
 }
 
 fn cell(row: usize, column: usize) -> gpui_kit::ElementId {

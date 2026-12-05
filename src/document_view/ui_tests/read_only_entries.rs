@@ -7,12 +7,14 @@
 use std::sync::Arc;
 
 use gpui_kit::base::input::{Cut, Paste, Undo};
-use gpui_kit::{ClipboardItem, Keystroke, TestAppContext, VisualTestContext};
+use gpui_kit::{Keystroke, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard_key, input, keys, press, primary, summary};
+use crate::test_support::{
+    act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
+};
 
 use super::super::find_bar::REPLACEMENT_ID;
 use super::super::grid::ShowSort;
@@ -54,16 +56,6 @@ fn replace_with_bar(cx: &mut VisualTestContext, button: &'static str) {
     click(cx, REPLACEMENT_ID);
     keys(cx, "dog");
     click(cx, button);
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    use gpui_kit::test::TestWindowExt as _;
-    cx.update(|window, cx| window.click(id, cx));
-    cx.run_until_parked();
-}
-
-fn set_clipboard(cx: &mut VisualTestContext, text: &str) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
 }
 
 /// 0 番目の外部コマンド（AI も）を `output` で終わらせる。読み取り専用で動かさなかったなら何もしない
