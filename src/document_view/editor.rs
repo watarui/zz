@@ -3,7 +3,7 @@
 //! テキスト本体はエディタコンポーネントが持つ。ここは作り方・描き方と、選択・置き換え・スクロール・アクションの
 //! 送り方をまとめる（Vim や付帯情報の依頼を当てる側は、ここの関数を通してエディタコンポーネントを動かす）。
 
-use zz_core::text::first_difference;
+use zz_core::text::{TextSource as _, first_difference};
 
 use crate::rope_text::RopeText;
 use std::ops::Range;
@@ -18,10 +18,36 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Access, Document};
 use zz_core::config::{AppConfig, TabWidth};
+use zz_core::vim::ScreenPosition;
 
 use super::DocumentView;
 use super::context_menu::context_menu;
 use crate::highlight::{self, ColumnColors};
+
+/// カーソルの上下に残す行数（Vim の 'scrolloff'）。エディタコンポーネントはカーソルを動かすたびにこの行数を空けて
+/// スクロールするので、Vim の `zt` `Ctrl-E` なども同じ行数を空ける（[`zz_core::vim::Viewport::scroll_margin`]）。
+/// 画面が低ければ、エディタコンポーネントと同じく半分までに抑える
+pub(super) const SCROLL_MARGIN: usize = 3;
+
+/// 見えている行数 `rows` の画面で、カーソルの上下に残す行数
+pub(super) fn scroll_margin(rows: usize) -> usize {
+    SCROLL_MARGIN.min(rows / 2)
+}
+
+/// 画面に全部見えている段の数（端で欠けた段は数えない）。まだ描いていなければ `None`
+pub(super) fn screen_rows(state: &EditorState) -> Option<usize> {
+    let line_height = f64::from(f32::from(state.line_height()?));
+    let height = f64::from(f32::from(state.text_bounds()?.size.height));
+    if line_height <= 0.0 {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "画面の高さを行の高さで割った段の数は小さい正の数"
+    )]
+    Some(((height / line_height).floor().max(1.0)) as usize)
+}
 
 /// エディタコンポーネントに渡すタブの設定（タブはいつもスペースにする）
 pub(super) fn tab_size(width: TabWidth) -> TabSize {
@@ -54,6 +80,7 @@ pub(super) fn new_state(
             .line_number(line_numbers)
             .tab_size(tab)
             .soft_wrap(wrap)
+            .cursor_surrounding_lines(Some(SCROLL_MARGIN))
             .default_value(text);
         // 差し込むと Tree-sitter のハイライトが使われなくなるので、列ごとの色かルールの言語のときだけ
         if plugs_in {
@@ -144,6 +171,36 @@ impl DocumentView {
             let delta = line_height * lines as f32;
             offset.y -= delta;
             state.set_scroll_offset(offset, cx);
+        });
+    }
+
+    /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`）。上下に [`scroll_margin`] の行を空ける。
+    /// 折り返した行は、行全体（折り返した段をすべて）を 1 つとして置く
+    pub(super) fn scroll_cursor_to(&self, position: ScreenPosition, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let (Some(line_height), Some(screen)) = (state.line_height(), screen_rows(state))
+            else {
+                return;
+            };
+            let line_height = f64::from(f32::from(line_height));
+            let text = RopeText(state.text());
+            let line = text.line_of(state.cursor());
+            let display = state.display_map();
+            let rows = display
+                .buffer_line_to_display_row_range(line)
+                .unwrap_or_else(|| {
+                    let row = display.buffer_line_to_display_row(line);
+                    row..row + 1
+                });
+            let margin = scroll_margin(screen);
+            let top = match position {
+                ScreenPosition::Top => rows.start.saturating_sub(margin),
+                ScreenPosition::Center => (rows.start + rows.end).saturating_sub(screen) / 2,
+                ScreenPosition::Bottom => (rows.end + margin).saturating_sub(screen),
+            };
+            #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+            let y = -(top as f64) * line_height;
+            state.set_scroll_y_f64(y, cx);
         });
     }
 

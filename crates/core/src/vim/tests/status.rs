@@ -70,7 +70,7 @@ fn new_settings_take_effect_on_the_next_key() {
 /// （Ctrl-A は Vim が数を足すのに使う。Linux の全選択とぶつかるので、Shell が Linux では渡さない）
 #[test]
 fn unused_control_keys_are_left_to_app_shortcuts() {
-    for ch in ['s', 'w', 't', 'k', 'o', 'q', 'z', 'e', '1'] {
+    for ch in ['s', 'w', 't', 'k', 'o', 'q', 'z', 'g', '1'] {
         let mut vim = Harness::new("|one two\n");
         vim.keys("2d");
         vim.control(ch);
@@ -79,7 +79,7 @@ fn unused_control_keys_are_left_to_app_shortcuts() {
         assert_eq!(vim.vim.pending_keys(), "2d", "Ctrl-{ch}");
     }
     // Vim が使う Ctrl のキーは受け取る
-    for ch in ['r', 'v', 'd', 'u', 'f', 'b', 'a', 'x', '['] {
+    for ch in ['r', 'v', 'd', 'u', 'f', 'b', 'e', 'y', 'a', 'x', '['] {
         let mut vim = Harness::new("|one two\n");
         vim.control(ch);
         assert!(vim.last_handled, "Ctrl-{ch}");

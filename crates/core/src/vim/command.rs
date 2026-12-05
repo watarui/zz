@@ -67,6 +67,11 @@ pub enum Command {
     Tabs(TabRequest),
     /// 表示を行単位でスクロールする（正なら下へ）
     ScrollLines(isize),
+    /// `zt` `zz` `zb`: カーソルの行が画面の上・真ん中・下に来るようにスクロールする（エディタがカーソルの上下に
+    /// 残す行（[`super::Viewport::scroll_margin`]）の分は空ける。Vim の 'scrolloff' と同じ）
+    ScrollCursorTo(ScreenPosition),
+    /// `g/`: 検索バーを開く
+    OpenFindBar,
     /// `:set`
     SetOption(VimOption, Toggle),
     /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
@@ -128,6 +133,8 @@ impl Command {
             | Self::Close
             | Self::Tabs(_)
             | Self::ScrollLines(_)
+            | Self::ScrollCursorTo(_)
+            | Self::OpenFindBar
             | Self::SetOption(..)
             | Self::SetTabWidth(_)
             | Self::SaveAs(_)
@@ -136,6 +143,14 @@ impl Command {
             | Self::RunShell(_) => false,
         }
     }
+}
+
+/// カーソルの行を画面のどこに置くか（`zt` `zz` `zb`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScreenPosition {
+    Top,
+    Center,
+    Bottom,
 }
 
 /// `:r` で差し込むもの
@@ -244,8 +259,12 @@ pub enum Notice {
     MarkNotSet,
     /// E35 と同じく、`:&` で繰り返す置換がない
     NoPreviousSubstitute,
-    /// `:reg`（名前のないレジスタの中身。空なら `None`）
-    Register(Option<String>),
+    /// E353（貼るレジスタが空。レジスタの名前）
+    NothingInRegister(char),
+    /// E354（zz が持たないレジスタ。`"1` `"-` `".` など）
+    InvalidRegister(char),
+    /// `:reg`（レジスタの名前と中身。空のレジスタは並べない）
+    Registers(Vec<(char, String)>),
     /// `:marks`（印・行（1 始まり）・列（0 始まり）・その行の文字）
     Marks(Vec<(char, usize, usize, String)>),
 }
@@ -259,7 +278,7 @@ impl Notice {
             Self::LinesYanked(_)
                 | Self::FewerLines(_)
                 | Self::Substitutions { .. }
-                | Self::Register(_)
+                | Self::Registers(_)
                 | Self::Marks(_)
         )
     }
@@ -290,8 +309,16 @@ impl fmt::Display for Notice {
             }
             Self::MarkNotSet => f.write_str("E20: Mark not set"),
             Self::NoPreviousSubstitute => f.write_str("E35: No previous substitute"),
-            Self::Register(None) => f.write_str("Registers: (empty)"),
-            Self::Register(Some(text)) => write!(f, "\"\"  {}", preview(text)),
+            Self::NothingInRegister(name) => write!(f, "E353: Nothing in register {name}"),
+            Self::InvalidRegister(name) => write!(f, "E354: Invalid register name: '{name}'"),
+            Self::Registers(registers) if registers.is_empty() => f.write_str("Registers: (empty)"),
+            Self::Registers(registers) => {
+                let shown: Vec<String> = registers
+                    .iter()
+                    .map(|(name, text)| format!("\"{name}  {}", preview(text)))
+                    .collect();
+                f.write_str(&shown.join("   "))
+            }
             Self::Marks(marks) if marks.is_empty() => f.write_str("E283: No marks set"),
             Self::Marks(marks) => {
                 let shown: Vec<String> = marks
@@ -363,12 +390,14 @@ mod tests {
             Notice::InvalidRange,
             Notice::MarkNotSet,
             Notice::NoPreviousSubstitute,
+            Notice::NothingInRegister('a'),
+            Notice::InvalidRegister('1'),
         ];
         let results = [
             Notice::LinesYanked(2),
             Notice::FewerLines(3),
             Notice::Substitutions { count: 1, lines: 1 },
-            Notice::Register(None),
+            Notice::Registers(Vec::new()),
             Notice::Marks(Vec::new()),
         ];
         for notice in errors {
@@ -382,17 +411,28 @@ mod tests {
     /// レジスタと印の中身は、改行やタブを記号にして 1 行に収め、長ければ縮める
     #[test]
     fn register_and_marks_are_shown_on_one_line() {
-        assert_eq!(
-            Notice::Register(Some("a\tb\nc".into())).to_string(),
-            "\"\"  a^Ib^Jc"
-        );
+        let one = |text: &str| Notice::Registers(vec![('"', text.to_string())]).to_string();
+        assert_eq!(one("a\tb\nc"), "\"\"  a^Ib^Jc");
         let long = "x".repeat(61);
-        let shown = Notice::Register(Some(long)).to_string();
-        assert_eq!(shown, format!("\"\"  {}…", "x".repeat(60)));
+        assert_eq!(one(&long), format!("\"\"  {}…", "x".repeat(60)));
         let exactly = "y".repeat(60);
+        assert_eq!(one(&exactly), format!("\"\"  {exactly}"));
         assert_eq!(
-            Notice::Register(Some(exactly.clone())).to_string(),
-            format!("\"\"  {exactly}")
+            Notice::Registers(vec![
+                ('"', "a".into()),
+                ('0', "b".into()),
+                ('a', "c\n".into())
+            ])
+            .to_string(),
+            "\"\"  a   \"0  b   \"a  c^J"
+        );
+        assert_eq!(
+            Notice::Registers(Vec::new()).to_string(),
+            "Registers: (empty)"
+        );
+        assert_eq!(
+            Notice::NothingInRegister('a').to_string(),
+            "E353: Nothing in register a"
         );
         assert_eq!(
             Notice::Marks(vec![

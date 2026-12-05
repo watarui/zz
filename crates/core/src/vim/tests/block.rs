@@ -74,7 +74,7 @@ fn delete_block() {
     assert_eq!(vim.text.as_str(), "ad\neh\ni");
     assert_eq!(vim.marked(), "a|d\neh\ni");
     assert_eq!(
-        vim.vim.memory.register,
+        vim.vim.memory.registers.unnamed,
         Some(Register {
             text: "bc\nfg\nj".to_string(),
             kind: RegisterKind::Blockwise,
@@ -89,7 +89,12 @@ fn yank_and_paste_block() {
     let mut vim = block("|ab\ncd\nef", "jy");
     assert_eq!(vim.text.as_str(), "ab\ncd\nef");
     assert_eq!(
-        vim.vim.memory.register.as_ref().map(|r| r.text.as_str()),
+        vim.vim
+            .memory
+            .registers
+            .unnamed
+            .as_ref()
+            .map(|r| r.text.as_str()),
         Some("a\nc")
     );
     vim.keys("$p");
@@ -135,7 +140,10 @@ fn put_characters_over_a_block_replaces_each_line() {
     vim.keys("ljjp");
     assert_eq!(vim.marked(), "TEXT\naaa|TEXTaaa\nbbbTEXTbbb\ncccTEXTccc");
     assert_eq!(vim.mode(), ModeKind::Normal);
-    assert_eq!(vim.vim.memory.register, Some(blockwise("vv\nvv\nvv")));
+    assert_eq!(
+        vim.vim.memory.registers.unnamed,
+        Some(blockwise("vv\nvv\nvv"))
+    );
     // 矩形に届かない短い行には貼らない（Vim と同じ）
     let mut vim = Harness::new("|X\nabcd\na\nabcd");
     vim.keys("ylj2l");
@@ -162,7 +170,7 @@ fn put_a_block_over_a_block_swaps_them() {
     vim.control('v');
     vim.keys("jlp");
     assert_eq!(vim.marked(), "ab|ab\ncdcd");
-    assert_eq!(vim.vim.memory.register, Some(blockwise("12\n34")));
+    assert_eq!(vim.vim.memory.registers.unnamed, Some(blockwise("12\n34")));
     // レジスタのほうが高い
     let mut vim = block("|a1\nb2\nc3", "jjy");
     vim.keys("l");
@@ -199,7 +207,7 @@ fn put_lines_over_a_block_puts_them_below_or_above() {
     vim.control('v');
     vim.keys("jp");
     assert_eq!(vim.marked(), "  line\nb\nd\n  |line");
-    assert_eq!(vim.vim.memory.register, Some(blockwise("a\nc")));
+    assert_eq!(vim.vim.memory.registers.unnamed, Some(blockwise("a\nc")));
     let mut vim = Harness::new("|  line\nab\ncd\n");
     vim.keys("yyj");
     vim.control('v');
@@ -350,7 +358,7 @@ proptest! {
         } else {
             register
         };
-        vim.vim.memory.register = Some(Register { text, kind });
+        vim.vim.memory.registers.unnamed = Some(Register { text, kind });
         vim.control('v');
         vim.keys(&moves.concat());
         vim.keys(put);
@@ -365,7 +373,7 @@ proptest! {
 fn block_put_with_wide_characters_past_short_lines() {
     for keys in ["jj$p", "jjp", "jjlP", "j$jp"] {
         let mut vim = Harness::new("日本|語\nx\n日本語です");
-        vim.vim.memory.register = Some(blockwise("あい\nう"));
+        vim.vim.memory.registers.unnamed = Some(blockwise("あい\nう"));
         vim.control('v');
         vim.keys(keys);
         let text = vim.text.as_str();

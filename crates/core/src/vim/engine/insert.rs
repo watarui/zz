@@ -2,7 +2,7 @@
 //!
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
-//! （Neovim の既定の `smarttab`）だけ。
+//! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）だけ。
 //! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
 //! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
@@ -15,7 +15,7 @@ use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::{Key, KeyInput};
 use crate::vim::state::{Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
-use crate::vim::text::{DisplayColumn, VimText};
+use crate::vim::text::{CharClass, DisplayColumn, VimText};
 
 use super::Step;
 
@@ -38,6 +38,55 @@ pub(super) fn untouched_indent<T: TextSource + ?Sized>(
     let blank = text.substring(indent.clone());
     (cursor == line.end && end > line.start && blank.chars().all(|ch| ch == ' ' || ch == '\t'))
         .then_some(indent)
+}
+
+/// Insert の `Ctrl-W` と `Ctrl-U` で消すもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Erase {
+    /// `Ctrl-W`: カーソルの前の空白と、その前の 1 語（文字の種類が変わる所まで）
+    Word,
+    /// `Ctrl-U`: 行頭まで（字下げの後ろにいれば字下げは残す。Neovim の 'autoindent' のとき）
+    Line,
+}
+
+/// Insert の `Ctrl-W` / `Ctrl-U` で消す範囲（Neovim の `ins_bs` と同じ。'backspace' は既定の `indent,eol,start`）。
+///
+/// - 行頭なら、前の行の改行を消す（行をつなぐ）。テキストの先頭では何も消さない（`None`）
+/// - 1 文字ずつ前へ消していき、入力を始めた位置（`start`）に着いたら 1 度止まる（もう 1 度押せばその先も消す）
+pub(super) fn erased<T: TextSource + ?Sized>(
+    text: &VimText<'_, T>,
+    cursor: usize,
+    start: Option<usize>,
+    erase: Erase,
+) -> Option<Range<usize>> {
+    let line = text.line(cursor);
+    let line_start = text.line_range(line).start;
+    if cursor == line_start {
+        return (cursor > 0).then(|| text.previous(cursor)..cursor);
+    }
+    let min = match erase {
+        Erase::Line if text.indent_end(line) < cursor => text.indent_end(line),
+        _ => line_start,
+    };
+    // `Word` は、空白を消している間は `None`、語に入ったらその文字の種類
+    let mut word: Option<CharClass> = None;
+    let mut at = cursor;
+    loop {
+        let previous = text.previous(at);
+        if erase == Erase::Word {
+            let class = text.class(previous);
+            match word {
+                None if class != CharClass::Blank => word = Some(class),
+                Some(current) if class != current => break,
+                _ => {}
+            }
+        }
+        at = previous;
+        if at <= min || Some(at) == start {
+            break;
+        }
+    }
+    (at < cursor).then_some(at..cursor)
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -129,6 +178,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .iter()
             .any(|sequence| sequence.first() == ch);
         if let Mode::Insert(insert) = &mut self.vim.mode {
+            // 矢印で動いたあとは、打ち始めた所が新しい入力の始まり（Vim と同じ）
+            insert.start.get_or_insert(cursor);
             // 脱出シーケンスの 1 文字目かもしれない文字は、続けて抜けたら消えるので、まだ打ったことにしない
             if !starts_sequence || insert.pending_escape.is_some() {
                 insert.typed();
@@ -159,7 +210,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             // 字下げを消すだけなら、まだ何も打っていない（Vim と同じ）
             Key::Backspace => {}
+            // 矢印で動いたら、入力の始まりは次に打った所（`Ctrl-W` がそこで止まる）
+            Key::Left | Key::Right | Key::Up | Key::Down => {
+                insert.start = None;
+                insert.typed();
+            }
             _ => insert.typed(),
+        }
+        if control && let Key::Char(ch @ ('w' | 'u')) = key {
+            let erase = if ch == 'w' { Erase::Word } else { Erase::Line };
+            self.erase_before_cursor(cursor, erase);
+            return true;
         }
         // Tab と、字下げの中の Backspace は `smarttab`（Neovim の既定）。選択があればエディタに任せる
         // （選んだ行をずらす・選んだところを消す）
@@ -177,17 +238,60 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return false;
         };
         // 消す字下げの後ろから入力を始めていたら（`o` の直後）、`.` のために覚えた入力の始まりも一緒にずらす
+        self.shift_insert_starts(&strip);
+        self.out.push(Command::BreakLine { strip });
+        true
+    }
+
+    /// Insert の `Ctrl-W` `Ctrl-U`（[`erased`]）。選択があるとき・消すものがないときは何もしない
+    /// （どちらもキーは受け取る。Linux の Ctrl-W でタブを閉じない）。
+    ///
+    /// 入力を始める前の文字まで消したら、入力の始まりも消した所へずらす（`.` が繰り返すのは、そのあと打った
+    /// 文字列だけ。Vim はキーを打ち直すので、消すところから繰り返す）
+    fn erase_before_cursor(&mut self, cursor: usize, erase: Erase) {
+        if !self.view.selection.is_empty() {
+            return;
+        }
+        let start = match &self.vim.mode {
+            Mode::Insert(insert) => insert.start,
+            _ => None,
+        };
+        let Some(range) = erased(&self.text, cursor, start, erase) else {
+            return;
+        };
+        self.shift_insert_starts(&range);
+        if let Mode::Insert(insert) = &mut self.vim.mode
+            && let Some(start) = &mut insert.start
+        {
+            *start = (*start).min(range.start);
+        }
+        self.replace(range, "");
+    }
+
+    /// 入力の始まりより前を消した（`removed`）: `.` とマクロの記録・回数付きの入力・矩形の挿入で覚えた
+    /// 入力の始まりを、消したあとのテキストの位置へずらす（消した中にあれば消した所へ）
+    fn shift_insert_starts(&mut self, removed: &Range<usize>) {
+        let shift = |start: &mut usize| {
+            if *start > removed.start {
+                *start = start.saturating_sub(removed.len()).max(removed.start);
+            }
+        };
         if let Some(Recording {
             insert_start: Some(start),
             ..
         }) = &mut self.vim.memory.recording
-            && *start > strip.start
         {
-            *start = start.saturating_sub(strip.len()).max(strip.start);
+            shift(start);
         }
-        self.shift_macro_insert_start(strip.clone());
-        self.out.push(Command::BreakLine { strip });
-        true
+        if let Mode::Insert(insert) = &mut self.vim.mode {
+            if let Some(repeat) = &mut insert.repeat {
+                shift(&mut repeat.start);
+            }
+            if let OnLeave::ReplicateBlock(block) = &mut insert.on_leave {
+                shift(&mut block.start);
+            }
+        }
+        self.shift_macro_insert_start(removed.clone());
     }
 
     /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`Command::InsertTab`]）
@@ -243,6 +347,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn enter_insert(&mut self, offset: usize, on_leave: OnLeave) {
         self.vim.mode = Mode::Insert(Insert {
             pending_escape: None,
+            start: Some(offset),
             on_leave,
             repeat: None,
         });

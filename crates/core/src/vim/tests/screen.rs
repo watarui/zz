@@ -1,0 +1,170 @@
+//! タブの移動（`gt` `gT` `{N}gt`）・検索バー（`g/`）・画面のスクロール（`zt` `zz` `zb` `Ctrl-E` `Ctrl-Y`）。
+//! カーソルの行は Neovim（`nvim --clean --headless`。画面は 22 行、'scrolloff' は 0）で確かめた。
+
+use super::Harness;
+use crate::vim::command::{Command, ScreenPosition, TabRequest};
+use crate::vim::input::Viewport;
+
+/// `l1`〜`l100` の 100 行。カーソルは `line` 行目（0 始まり）の先頭、見えているのは `top` 行目からの 22 行
+fn hundred_lines(line: usize, top: usize, margin: usize) -> Harness {
+    let lines: Vec<String> = (1..=100).map(|number| format!("l{number}")).collect();
+    let mut text = lines.join("\n");
+    let at = lines[..line]
+        .iter()
+        .map(|line| line.len() + 1)
+        .sum::<usize>();
+    text.insert(at, '|');
+    let mut vim = Harness::new(&text);
+    vim.viewport = Viewport {
+        visible_lines: Some(top..=top + 21),
+        page_lines: 22,
+        scroll_margin: margin,
+    };
+    vim
+}
+
+/// カーソルの行（0 始まり）
+fn cursor_line(vim: &Harness) -> usize {
+    vim.text.as_str()[..vim.selection.start]
+        .matches('\n')
+        .count()
+}
+
+#[test]
+fn gt_and_capital_gt_switch_tabs() {
+    let cases: &[(&str, &[TabRequest])] = &[
+        ("gt", &[TabRequest::Next]),
+        ("gT", &[TabRequest::Previous]),
+        ("3gt", &[TabRequest::Go(2)]),
+        ("1gt", &[TabRequest::Go(0)]),
+        // `{N}gT` は N 個前へ（端では反対へ回るのはタブの並びが決める）
+        (
+            "3gT",
+            &[
+                TabRequest::Previous,
+                TabRequest::Previous,
+                TabRequest::Previous,
+            ],
+        ),
+    ];
+    for (keys, requests) in cases {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        assert_eq!(vim.others, expected, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+    }
+    // オペレータのあと・Visual では何もしない（打ちかけのキーごと捨てる）
+    for keys in ["dgt", "vgt", "vgT"] {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        assert_eq!(vim.others, Vec::new(), "{keys}");
+        assert_eq!(vim.marked(), "|abc", "{keys}");
+    }
+}
+
+#[test]
+fn g_slash_opens_the_find_bar_only_in_normal_mode() {
+    let mut vim = Harness::new("|abc");
+    vim.keys("g/");
+    assert_eq!(vim.others, [Command::OpenFindBar]);
+    // Vim の `/` はコマンドラインのまま
+    let mut vim = Harness::new("|abc");
+    vim.keys("/");
+    assert_eq!(
+        vim.others,
+        [Command::OpenCommandLine(crate::vim::Prompt::SearchForward)]
+    );
+    for keys in ["vg/", "dg/"] {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        assert!(!vim.others.contains(&Command::OpenFindBar), "{keys}");
+    }
+}
+
+#[test]
+fn z_keys_scroll_the_cursor_line_to_the_top_middle_and_bottom() {
+    for (keys, position) in [
+        ("zt", ScreenPosition::Top),
+        ("zz", ScreenPosition::Center),
+        ("zb", ScreenPosition::Bottom),
+    ] {
+        let mut vim = hundred_lines(49, 30, 0);
+        vim.keys(keys);
+        assert_eq!(vim.others, [Command::ScrollCursorTo(position)], "{keys}");
+        assert_eq!(cursor_line(&vim), 49, "{keys}");
+    }
+    // 回数があれば、その行へ動いてから（`10zt` は 10 行目を一番上に）
+    let mut vim = hundred_lines(49, 30, 0);
+    vim.keys("10zt");
+    assert_eq!(cursor_line(&vim), 9);
+    assert_eq!(vim.others, [Command::ScrollCursorTo(ScreenPosition::Top)]);
+    // `z` のあとのほかのキーは `z` ごと捨てる（`zx` で文字を消さない）
+    let mut vim = Harness::new("|abc");
+    vim.keys("zx");
+    assert_eq!(vim.marked(), "|abc");
+    assert_eq!(vim.others, Vec::new());
+    // Visual でも使える
+    let mut vim = Harness::new("|abc");
+    vim.keys("vzz");
+    assert_eq!(
+        vim.others,
+        [Command::ScrollCursorTo(ScreenPosition::Center)]
+    );
+}
+
+#[test]
+fn ctrl_e_and_ctrl_y_scroll_and_keep_the_cursor_on_the_screen() {
+    // （カーソルの行, 見えている一番上の行, キー, スクロールした行数, そのあとのカーソルの行）
+    let cases = [
+        (0, 0, "<C-e>", 1, 1),
+        (0, 0, "3<C-e>", 3, 3),
+        (4, 0, "3<C-e>", 3, 4),
+        (29, 8, "<C-y>", -1, 28),
+        (49, 49, "<C-y>", -1, 49),
+        (49, 28, "<C-e>", 1, 49),
+    ];
+    for (line, top, keys, scrolled, after) in cases {
+        let mut vim = hundred_lines(line, top, 0);
+        vim.keys(keys);
+        assert_eq!(
+            vim.others,
+            [Command::ScrollLines(scrolled)],
+            "{keys} at {line}"
+        );
+        assert_eq!(cursor_line(&vim), after, "{keys} at {line}");
+    }
+    // エディタがカーソルの上下に残す行の分だけ、内側へ動かす
+    let mut vim = hundred_lines(0, 0, 3);
+    vim.keys("<C-e>");
+    assert_eq!(cursor_line(&vim), 4);
+    let mut vim = hundred_lines(29, 8, 3);
+    vim.keys("<C-y>");
+    assert_eq!(cursor_line(&vim), 25);
+    // 最後の行が見えていれば、下には残さない
+    let mut vim = hundred_lines(99, 80, 3);
+    vim.keys("<C-y>");
+    assert_eq!(cursor_line(&vim), 99);
+    // 先頭より上・最後の行より下へはスクロールしない
+    let mut vim = hundred_lines(0, 0, 0);
+    vim.keys("<C-y>");
+    assert_eq!(vim.others, Vec::new());
+    let mut vim = hundred_lines(99, 99, 0);
+    vim.keys("<C-e>");
+    assert_eq!(vim.others, Vec::new());
+}
+
+/// 動かしたカーソルは列を保つ（短い行を通っても戻る）
+#[test]
+fn ctrl_e_keeps_the_column() {
+    let mut vim = Harness::new("abc|def\nx\nabcdef\nabcdef");
+    vim.viewport = Viewport {
+        visible_lines: Some(0..=1),
+        page_lines: 2,
+        scroll_margin: 0,
+    };
+    vim.keys("<C-e>");
+    assert_eq!(vim.marked(), "abcdef\n|x\nabcdef\nabcdef");
+    vim.keys("j");
+    assert_eq!(vim.marked(), "abcdef\nx\nabc|def\nabcdef");
+}

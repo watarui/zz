@@ -27,7 +27,8 @@ fn linewise(text: &str) -> Register {
 fn register_text(vim: &Harness) -> Option<&str> {
     vim.vim
         .memory
-        .register
+        .registers
+        .unnamed
         .as_ref()
         .map(|register| register.text.as_str())
 }
@@ -257,7 +258,7 @@ mod edit {
         assert_eq!(vim.marked(), "b|ac");
         vim.keys("2x");
         assert_eq!(vim.marked(), "|b");
-        assert_eq!(vim.vim.memory.register, Some(charwise("ac")));
+        assert_eq!(vim.vim.memory.registers.unnamed, Some(charwise("ac")));
     }
 
     #[test]
@@ -273,7 +274,7 @@ mod edit {
         vim.keys("dd");
         // 列を保つ（Neovim の既定 `nostartofline`）
         assert_eq!(vim.marked(), "one\nt|hree");
-        assert_eq!(vim.vim.memory.register, Some(linewise("two\n")));
+        assert_eq!(vim.vim.memory.registers.unnamed, Some(linewise("two\n")));
         vim.keys("p");
         assert_eq!(vim.marked(), "one\nthree\n|two");
         vim.keys("ggP");
@@ -285,7 +286,7 @@ mod edit {
         let mut vim = Harness::new("a\n  |b");
         vim.keys("dd");
         assert_eq!(vim.marked(), "|a");
-        assert_eq!(vim.vim.memory.register, Some(linewise("  b\n")));
+        assert_eq!(vim.vim.memory.registers.unnamed, Some(linewise("  b\n")));
     }
 
     #[test]
@@ -470,7 +471,7 @@ mod mode {
         vim.keys("d");
         assert_eq!(vim.marked(), "a|d");
         assert_eq!(vim.mode(), ModeKind::Normal);
-        assert_eq!(vim.vim.memory.register, Some(charwise("bc")));
+        assert_eq!(vim.vim.memory.registers.unnamed, Some(charwise("bc")));
     }
 
     #[test]
@@ -510,7 +511,7 @@ mod mode {
         vim.keys("Vj");
         assert_eq!(vim.selected_text(), "aa\nbb\n");
         vim.keys("y");
-        assert_eq!(vim.vim.memory.register, Some(linewise("aa\nbb\n")));
+        assert_eq!(vim.vim.memory.registers.unnamed, Some(linewise("aa\nbb\n")));
         vim.keys("Gp");
         assert_eq!(vim.text.as_str(), "aa\nbb\ncc\naa\nbb");
     }
@@ -940,7 +941,7 @@ mod text_object {
         assert_eq!(vim.text.as_str(), "say bye!");
         let mut vim2 = Harness::new("a.b|cd.e");
         vim2.keys("yiw");
-        assert_eq!(vim2.vim.memory.register, Some(charwise("bcd")));
+        assert_eq!(vim2.vim.memory.registers.unnamed, Some(charwise("bcd")));
         assert_eq!(vim2.marked(), "a.|bcd.e");
     }
 

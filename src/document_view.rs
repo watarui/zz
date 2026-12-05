@@ -402,6 +402,18 @@ impl DocumentView {
 
 /// 外から読むもの
 impl DocumentView {
+    /// テストが読む、Vim のモード（Vim を使わないときも状態機械のモード）
+    #[cfg(test)]
+    pub fn vim_mode(&self) -> zz_core::vim::ModeKind {
+        self.vim.mode()
+    }
+
+    /// テストが読む、検索バーの出し方（閉じていれば `None`）
+    #[cfg(test)]
+    pub fn find_panel(&self) -> Option<zz_core::app::find::Panel> {
+        self.find.machine().panel()
+    }
+
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
     #[cfg(test)]
     pub fn summary(&self, cx: &App) -> String {

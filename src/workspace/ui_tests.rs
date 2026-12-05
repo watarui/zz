@@ -14,6 +14,7 @@
 //! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・中ボタン・右クリック・並べ替え・左右のスクロール） |
 //! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
 //! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
+//! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
 
 use std::path::{Path, PathBuf};
@@ -43,6 +44,7 @@ mod measure_tests;
 mod palette_tests;
 mod tab_bar_tests;
 mod tabs_tests;
+mod vim_keys_tests;
 
 // ---- 補助（子のモジュールからも使う） ----
 

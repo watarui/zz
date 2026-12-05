@@ -140,6 +140,9 @@ impl Mode {
 pub struct Insert {
     /// 脱出シーケンス（`jk`）の 1 文字目を入力した直後なら、その文字と時刻
     pub pending_escape: Option<(char, Millis)>,
+    /// 入力を始めた位置（Insert の `Ctrl-W` `Ctrl-U` が 1 度止まる所。Vim の `Insstart`）。矢印で動いたら、
+    /// 次に文字を打った位置に置き直す（それまでは `None`）
+    pub start: Option<usize>,
     /// 抜けるときの後始末
     pub on_leave: OnLeave,
     /// 回数付きで入ったなら、抜けるときに入力した文字列を足す回数と場所
@@ -329,6 +332,8 @@ pub enum CharCommand {
     Record,
     /// `@`（マクロを再生する）
     Play,
+    /// `"`（次のコマンドのレジスタを選ぶ）
+    Register,
 }
 
 /// 印へどう移るか
@@ -417,6 +422,8 @@ pub enum Prefix {
     G,
     /// `Z`（`ZZ` `ZQ`）
     Z,
+    /// `z`（`zz` `zt` `zb`）
+    Scroll,
     /// オペレータや Visual モードのあとの `i` / `a`
     TextObject(Scope),
     /// `r` `f` などのあとで、次の 1 文字を待つ
@@ -425,9 +432,11 @@ pub enum Prefix {
     Bracket(Direction),
 }
 
-/// 入力途中のキー（`2d3` `dg` `di` など）
+/// 入力途中のキー（`2d3` `dg` `di` `"a2` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pending {
+    /// `"a` などで選んだレジスタ（オペレータ・`p` `P` が使う）
+    pub register: Option<RegisterName>,
     pub count: Option<usize>,
     /// オペレータと、その前に入力した回数
     pub operator: Option<(Operator, Option<usize>)>,
@@ -442,6 +451,10 @@ impl Pending {
     /// ステータスバーに出す入力途中のキー（例: `2d`）
     pub fn describe(&self) -> String {
         let mut result = String::new();
+        if let Some(register) = self.register {
+            result.push('"');
+            result.push(register.key());
+        }
         if let Some((operator, count)) = self.operator {
             result.extend(count.map(|count| count.to_string()));
             result.push_str(operator.key());
@@ -450,6 +463,7 @@ impl Pending {
         match self.prefix {
             Some(Prefix::G) => result.push('g'),
             Some(Prefix::Z) => result.push('Z'),
+            Some(Prefix::Scroll) => result.push('z'),
             Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
             Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
             Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
@@ -459,6 +473,7 @@ impl Pending {
             Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
             Some(Prefix::Char(CharCommand::Record)) => result.push('q'),
             Some(Prefix::Char(CharCommand::Play)) => result.push('@'),
+            Some(Prefix::Char(CharCommand::Register)) => result.push('"'),
             Some(Prefix::Bracket(Direction::Forward)) => result.push(']'),
             Some(Prefix::Bracket(Direction::Backward)) => result.push('['),
             None => {}
@@ -481,6 +496,233 @@ pub enum RegisterKind {
 pub struct Register {
     pub text: String,
     pub kind: RegisterKind,
+}
+
+impl Register {
+    /// ほかのアプリでコピーされた文字列をレジスタにするときの形（末尾が改行なら行単位）
+    #[must_use]
+    pub fn from_clipboard(text: &str) -> Self {
+        let kind = if text.ends_with('\n') {
+            RegisterKind::Linewise
+        } else {
+            RegisterKind::Charwise
+        };
+        Self {
+            text: text.to_string(),
+            kind,
+        }
+    }
+
+    /// `"A` などで後ろに足す（Vim と同じ）。どちらかが行単位なら、行単位にして行の区切りをそろえる
+    /// （文字単位の `foo` に行単位の `bar` を足すと `foo\nbar\n`）。矩形なら行として並べる
+    #[must_use]
+    pub fn appended(self, more: Self) -> Self {
+        let lines = |mut text: String| {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text
+        };
+        match (self.kind, more.kind) {
+            (RegisterKind::Linewise, _) | (_, RegisterKind::Linewise) => Self {
+                text: lines(self.text) + &lines(more.text),
+                kind: RegisterKind::Linewise,
+            },
+            (RegisterKind::Blockwise, _) | (_, RegisterKind::Blockwise) => Self {
+                text: format!("{}\n{}", self.text, more.text),
+                kind: RegisterKind::Blockwise,
+            },
+            (RegisterKind::Charwise, RegisterKind::Charwise) => Self {
+                text: self.text + &more.text,
+                kind: RegisterKind::Charwise,
+            },
+        }
+    }
+}
+
+/// レジスタの名前（`"` のあとの 1 文字）。
+///
+/// 番号のレジスタ（`"1`〜`"9`）・小さな削除（`"-`）・読むだけのレジスタ（`".` `":` `"/` `"%` `"#` `"=`）は
+/// 持たない（[`RegisterName::Unsupported`]。貼らずに E354 を知らせる。別のものを貼らない）。
+/// Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく `"` ごと捨てる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RegisterName {
+    /// `""`（名前のないレジスタ。前置きなしと同じ）
+    Unnamed,
+    /// `"a`〜`"z`
+    Named(char),
+    /// `"A`〜`"Z`: 小文字のレジスタの後ろに足す（読むときは小文字と同じ）。中身は小文字
+    Append(char),
+    /// `"0`: 最後に名前を付けずにヤンクしたもの
+    Yanked,
+    /// `"_`: 何も覚えない（名前のないレジスタも変えない）
+    BlackHole,
+    /// `"+` `"*`: OS のクリップボード（zz は 1 つだけなので `*` も同じ）
+    Clipboard,
+    /// Vim にはあるが zz が持たないレジスタ（`"1` `"-` `".` など）。貼るときは E354 を知らせて何もしない。
+    /// 書くときは E354 を知らせて、名前のないレジスタに書く（消したものを失わない）
+    Unsupported(char),
+}
+
+impl RegisterName {
+    #[must_use]
+    pub const fn parse(ch: char) -> Option<Self> {
+        Some(match ch {
+            '"' => Self::Unnamed,
+            'a'..='z' => Self::Named(ch),
+            'A'..='Z' => Self::Append(ch.to_ascii_lowercase()),
+            '0' => Self::Yanked,
+            '_' => Self::BlackHole,
+            '+' | '*' => Self::Clipboard,
+            '1'..='9' | '-' | '.' | ':' | '/' | '%' | '#' | '=' => Self::Unsupported(ch),
+            _ => return None,
+        })
+    }
+
+    /// 打つキー（[`Self::parse`] で同じ名前に戻る。`"*` は `"+`）
+    #[must_use]
+    pub const fn key(self) -> char {
+        match self {
+            Self::Unnamed => '"',
+            Self::Named(letter) => letter,
+            Self::Append(letter) => letter.to_ascii_uppercase(),
+            Self::Yanked => '0',
+            Self::BlackHole => '_',
+            Self::Clipboard => '+',
+            Self::Unsupported(key) => key,
+        }
+    }
+}
+
+/// レジスタの中身。
+///
+/// 名前のないレジスタ（`""`）は、Vim と同じく最後に書いたレジスタの中身（`"ayy` のあとの `p` は `a` を貼る）。
+/// `"_` 以外のどの名前に書いても、名前のないレジスタも同じ中身になる
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Registers {
+    pub unnamed: Option<Register>,
+    /// `"0`
+    pub yanked: Option<Register>,
+    /// `"a`〜`"z`
+    pub named: std::collections::BTreeMap<char, Register>,
+    /// `"+`: OS のクリップボードの、最後に知っている中身（自分で書いたもの・Shell が知らせたもの）。
+    /// これと違う中身を知らされたら、ほかでコピーされたとみなして名前のないレジスタにも入れる
+    pub clipboard: Option<Register>,
+}
+
+impl Registers {
+    /// `name`（`None` は前置きなし）のレジスタの中身。`"_` は何も持たない
+    #[must_use]
+    pub fn get(&self, name: Option<RegisterName>) -> Option<&Register> {
+        match name {
+            None | Some(RegisterName::Unnamed) => self.unnamed.as_ref(),
+            Some(RegisterName::Named(letter) | RegisterName::Append(letter)) => {
+                self.named.get(&letter)
+            }
+            Some(RegisterName::Yanked) => self.yanked.as_ref(),
+            Some(RegisterName::BlackHole | RegisterName::Unsupported(_)) => None,
+            Some(RegisterName::Clipboard) => self.clipboard.as_ref(),
+        }
+    }
+
+    /// ヤンク（`yank`）・削除した `register` を `name` に書く（Vim と同じ）:
+    /// - 前置きなし・`""`: 名前のないレジスタに。ヤンクなら `"0` にも。`sync` なら OS のクリップボードにも
+    /// - `"a`: `a` と名前のないレジスタに（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
+    /// - `"0`: `"0` と名前のないレジスタに
+    /// - `"+`: クリップボードと名前のないレジスタに（`sync` に関わらず）
+    /// - `"_`: どこにも書かない
+    /// - zz が持たない名前（`"1` など）: 前置きなしと同じ
+    ///
+    /// OS のクリップボードに書くなら、その中身を返す
+    pub fn write(
+        &mut self,
+        name: Option<RegisterName>,
+        register: Register,
+        yank: bool,
+        sync: bool,
+    ) -> Option<Register> {
+        let mut copied = None;
+        let stored = match name {
+            Some(RegisterName::BlackHole) => return None,
+            None | Some(RegisterName::Unnamed | RegisterName::Unsupported(_)) => {
+                if yank {
+                    self.yanked = Some(register.clone());
+                }
+                if sync {
+                    copied = Some(register.clone());
+                }
+                register
+            }
+            Some(RegisterName::Named(letter)) => {
+                self.named.insert(letter, register.clone());
+                register
+            }
+            Some(RegisterName::Append(letter)) => {
+                let joined = match self.named.remove(&letter) {
+                    Some(old) => old.appended(register),
+                    None => register,
+                };
+                self.named.insert(letter, joined.clone());
+                joined
+            }
+            Some(RegisterName::Yanked) => {
+                self.yanked = Some(register.clone());
+                register
+            }
+            Some(RegisterName::Clipboard) => {
+                copied = Some(register.clone());
+                register
+            }
+        };
+        if let Some(copied) = &copied {
+            self.clipboard = Some(copied.clone());
+        }
+        self.unnamed = Some(stored);
+        copied
+    }
+
+    /// Shell が読んだ OS のクリップボードの中身。最後に知っている中身と違えば `"+` に入れ、
+    /// `sync`（クリップボードとつなぐ設定）なら、`p` で貼れるよう名前のないレジスタにも入れる
+    pub fn clipboard_read(&mut self, text: &str, sync: bool) {
+        if self
+            .clipboard
+            .as_ref()
+            .is_some_and(|known| known.text == text)
+        {
+            return;
+        }
+        if text.is_empty() {
+            self.clipboard = None;
+            return;
+        }
+        let register = Register::from_clipboard(text);
+        if sync {
+            self.unnamed = Some(register.clone());
+        }
+        self.clipboard = Some(register);
+    }
+
+    /// `:reg` に並べる中身（`""` `"0` `"a`〜`"z` `"+` の順。空のものは出さない）。
+    /// `names` が空でなければ、そこに書いた名前だけ（`:reg a0`）
+    #[must_use]
+    pub fn listing(&self, names: &str) -> Vec<(char, String)> {
+        let wanted = |key: char| names.is_empty() || names.contains(key);
+        let mut shown = Vec::new();
+        let mut add = |key: char, register: Option<&Register>| {
+            if let Some(register) = register
+                && wanted(key)
+            {
+                shown.push((key, register.text.clone()));
+            }
+        };
+        add('"', self.unnamed.as_ref());
+        add('0', self.yanked.as_ref());
+        for (letter, register) in &self.named {
+            add(*letter, Some(register));
+        }
+        add('+', self.clipboard.as_ref());
+        shown
+    }
 }
 
 /// `.` で繰り返す直前の変更。Normal モードで押したキーと、続けて Insert モードで入力した文字列。
@@ -546,10 +788,7 @@ pub enum SmartCase {
 /// モードをまたいで覚えておくもの
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Memory {
-    pub register: Option<Register>,
-    /// 最後に知っている OS のクリップボードの中身（自分で書いたもの・Shell が知らせたもの）。
-    /// これと違う中身を知らされたら、ほかでコピーされたとみなしてレジスタに入れる
-    pub clipboard: Option<String>,
+    pub registers: Registers,
     /// `;` `,` で繰り返す `f` `t` と文字
     pub last_find: Option<(Find, char)>,
     pub last_change: Option<Change>,

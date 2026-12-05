@@ -18,6 +18,7 @@ mod shared_text;
 mod status_menus;
 mod toggles;
 mod vim_macros;
+mod vim_scroll;
 
 use std::sync::Arc;
 

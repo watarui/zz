@@ -91,6 +91,9 @@ pub struct Viewport {
     pub visible_lines: Option<RangeInclusive<usize>>,
     /// 1 画面の行数（`Ctrl-d` `Ctrl-f` で使う）
     pub page_lines: usize,
+    /// エディタがカーソルの上下に残す行数（Vim の 'scrolloff'）。`Ctrl-E` `Ctrl-Y` でカーソルをこれより端へ置かない
+    /// （置くとエディタが見える所へスクロールし直す）
+    pub scroll_margin: usize,
 }
 
 impl Default for Viewport {
@@ -98,6 +101,7 @@ impl Default for Viewport {
         Self {
             visible_lines: None,
             page_lines: 30,
+            scroll_margin: 0,
         }
     }
 }

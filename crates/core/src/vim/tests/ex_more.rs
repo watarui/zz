@@ -76,7 +76,20 @@ fn show_register_contents() {
     run_on(&mut vim, "reg");
     vim.keys("yy");
     run_on(&mut vim, "di");
-    assert_eq!(vim.messages, ["Registers: (empty)", "\"\"  ab^J"]);
+    // 名前を付けないヤンクは `"0` と（クリップボードとつなぐ既定の設定では）`"+` にも入る
+    vim.keys("j\"bdd");
+    run_on(&mut vim, "registers");
+    // 名前を書けば、そのレジスタだけ
+    run_on(&mut vim, "reg b0");
+    assert_eq!(
+        vim.messages,
+        [
+            "Registers: (empty)",
+            "\"\"  ab^J   \"0  ab^J   \"+  ab^J",
+            "\"\"  cd^J   \"0  ab^J   \"b  cd^J   \"+  ab^J",
+            "\"0  ab^J   \"b  cd^J",
+        ]
+    );
 }
 
 #[test]

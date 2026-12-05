@@ -1,0 +1,273 @@
+//! キーの表（モード × キー → 起きること）を、macOS と Linux の両方で固定する。
+//!
+//! 「操作 → Vim のキー（OS 共通）/ macOS / Linux」の表（設計メモの Vim の章）と同じものを、ここで表駆動の
+//! テストにする。キーの割り当ては「アプリ（`keymap`）」「Vim（`vim_input` と Core の `uses_control`）」
+//! 「エディタコンポーネント」の 3 か所で決まるので、組み合わせた結果をウインドウ全体で確かめる。
+//!
+//! どの行も、3 つの保存済みのファイルのタブ（真ん中を選んでいる）で始める。中身を変えていないファイルなので、
+//! タブを閉じても確認は出ない。
+
+use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::find::Panel;
+use zz_core::vim::ModeKind;
+
+use super::{active_text, file, open_with, selected, session, tab_ids};
+use crate::document_view::DocumentView;
+use crate::host::memory::MemoryHost;
+use crate::test_support::{keys as keys_in, press, primary};
+use crate::workspace::Workspace;
+
+/// 真ん中（選んでいる）のタブの中身
+const MIDDLE: &str = "abc def\nghi\n";
+
+/// 行の始めのモード（Vim を使うなら、そこへ入るキー）
+#[derive(Debug, Clone, Copy)]
+enum Start {
+    Normal,
+    /// `A`（1 行目の行末）で入る
+    Insert,
+    /// `v`（1 行目の先頭）で入る
+    Visual,
+    /// Vim を使わない
+    NoVim,
+}
+
+/// 押すキー
+#[derive(Debug, Clone, Copy)]
+enum Keys {
+    /// OS に依存しない書き方（`test_support::keys`。`<c-w>` は macOS でも Linux でも Ctrl-W）
+    Plain(&'static str),
+    /// アプリのショートカットの修飾キー（macOS は Cmd、Linux は Ctrl）を付けた 1 つのキー
+    Primary(&'static str),
+}
+
+/// 起きること
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outcome {
+    /// タブ・本文・モード・カーソルの行・検索バーがそのまま
+    Nothing,
+    /// 選んでいるタブを閉じた
+    ClosedTab,
+    /// この番号（1 始まり）のタブを選んだ
+    SelectedTab(u128),
+    /// 本文がこうなり、このモードにいる
+    Text(&'static str, ModeKind),
+    /// このモードになった（本文はそのまま）
+    Mode(ModeKind),
+    /// カーソルがこの行（0 始まり）へ動いた（本文とモードはそのまま。Vim の画面送り）
+    Line(usize),
+    /// 検索バーを開いた（モードはそのまま）
+    FindBar,
+}
+
+/// 表の 1 行
+struct Row {
+    start: Start,
+    keys: Keys,
+    macos: Outcome,
+    linux: Outcome,
+}
+
+/// この OS で起きること
+fn expected(row: &Row) -> &Outcome {
+    if cfg!(target_os = "macos") {
+        &row.macos
+    } else {
+        &row.linux
+    }
+}
+
+/// 今の様子（比べるもの）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Observed {
+    tabs: Vec<u128>,
+    selected: u128,
+    text: Option<String>,
+    mode: Option<ModeKind>,
+    line: Option<usize>,
+    find: Option<Panel>,
+}
+
+fn active_view(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<Entity<DocumentView>> {
+    workspace.read_with(cx, |workspace, _| workspace.active().cloned())
+}
+
+fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observed {
+    let view = active_view(workspace, cx);
+    let (mode, line, find) = view.map_or((None, None, None), |view| {
+        view.read_with(cx, |view, cx| {
+            let state = view.editor().read(cx);
+            let cursor = state.cursor();
+            let line = state.text().to_string()[..cursor].matches('\n').count();
+            (Some(view.vim_mode()), Some(line), view.find_panel())
+        })
+    });
+    Observed {
+        tabs: tab_ids(workspace, cx),
+        selected: selected(workspace, cx),
+        text: active_text(workspace, cx),
+        mode,
+        line,
+        find,
+    }
+}
+
+/// 押す前の様子に、表の「起きること」を当てた様子
+fn predicted(before: &Observed, outcome: &Outcome) -> Observed {
+    let mut after = before.clone();
+    match outcome {
+        Outcome::Nothing => {}
+        Outcome::ClosedTab => {
+            // 真ん中を閉じたら右のタブを選ぶ（中身は読み直さずに比べない）
+            after.tabs.retain(|id| *id != before.selected);
+            after.selected = 3;
+            after.text = Some("three\n".to_string());
+            after.mode = Some(ModeKind::Normal);
+            after.line = Some(0);
+        }
+        Outcome::SelectedTab(id) => {
+            after.selected = *id;
+            after.text = Some(if *id == 1 { "one\n" } else { "three\n" }.to_string());
+            after.mode = Some(ModeKind::Normal);
+            after.line = Some(0);
+        }
+        Outcome::Text(text, mode) => {
+            after.text = Some((*text).to_string());
+            after.mode = Some(*mode);
+            after.line = None;
+        }
+        Outcome::Mode(mode) => after.mode = Some(*mode),
+        Outcome::Line(line) => after.line = Some(*line),
+        Outcome::FindBar => after.find = Some(Panel::Find),
+    }
+    after
+}
+
+fn check(cx: &mut TestAppContext, row: &Row) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/one.txt", "one\n")
+            .with_file("/w/middle.txt", MIDDLE)
+            .with_file("/w/three.txt", "three\n"),
+    );
+    let mut config = zz_core::config::AppConfig::default();
+    config.vim.enabled = !matches!(row.start, Start::NoVim);
+    let tabs = vec![
+        file(1, "/w/one.txt"),
+        file(2, "/w/middle.txt"),
+        file(3, "/w/three.txt"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 2)), config);
+    match row.start {
+        Start::Normal | Start::NoVim => {}
+        Start::Insert => keys_in(cx, "A"),
+        Start::Visual => keys_in(cx, "v"),
+    }
+    let before = observe(&workspace, cx);
+    match row.keys {
+        Keys::Plain(keys) => keys_in(cx, keys),
+        Keys::Primary(key) => press(cx, &primary(key)),
+    }
+    let mut after = observe(&workspace, cx);
+    let mut want = predicted(&before, expected(row));
+    // 本文が変わる行は、カーソルの行を比べない
+    if want.line.is_none() {
+        after.line = None;
+    }
+    if matches!(expected(row), Outcome::ClosedTab | Outcome::SelectedTab(_)) {
+        want.find = after.find;
+    }
+    assert_eq!(
+        after,
+        want,
+        "{:?} {:?}: expected {:?}",
+        row.start,
+        row.keys,
+        expected(row)
+    );
+}
+
+/// 表の行ごとにテストを作る（名前, 始めのモード, キー, macOS, Linux）
+macro_rules! key_table {
+    ($($name:ident: $start:ident, $keys:expr, $macos:expr, $linux:expr;)*) => {
+        $(
+            #[gpui_kit::test]
+            fn $name(cx: &mut TestAppContext) {
+                check(
+                    cx,
+                    &Row {
+                        start: Start::$start,
+                        keys: $keys,
+                        macos: $macos,
+                        linux: $linux,
+                    },
+                );
+            }
+        )*
+    };
+}
+
+use Keys::{Plain, Primary};
+use ModeKind::{Insert, Normal};
+use Outcome::{ClosedTab, FindBar, Line, Mode, Nothing, SelectedTab, Text};
+
+key_table! {
+    // ---- タブ: Vim は `gt` `gT` `{N}gt`。閉じるは Cmd-W（Linux は Ctrl-W）。Insert の Ctrl-W は単語を消す ----
+    normal_gt_selects_the_next_tab: Normal, Plain("gt"), SelectedTab(3), SelectedTab(3);
+    normal_capital_gt_selects_the_previous_tab: Normal, Plain("gT"), SelectedTab(1), SelectedTab(1);
+    normal_count_gt_selects_that_tab: Normal, Plain("1gt"), SelectedTab(1), SelectedTab(1);
+    normal_count_capital_gt_goes_back_that_many_tabs: Normal, Plain("2gT"), SelectedTab(3), SelectedTab(3);
+    normal_primary_w_closes_the_tab: Normal, Primary("w"), ClosedTab, ClosedTab;
+    normal_ctrl_w_closes_the_tab_only_on_linux: Normal, Plain("<c-w>"), Nothing, ClosedTab;
+    visual_ctrl_w_closes_the_tab_only_on_linux: Visual, Plain("<c-w>"), Nothing, ClosedTab;
+    insert_primary_w_closes_the_tab_only_on_macos: Insert, Primary("w"), ClosedTab, Text("abc \nghi\n", Insert);
+    no_vim_primary_w_closes_the_tab: NoVim, Primary("w"), ClosedTab, ClosedTab;
+
+    // ---- Insert の Ctrl-W（単語）と Ctrl-U（行頭まで）は、どちらの OS でも Vim ----
+    insert_ctrl_w_deletes_the_word_before_the_cursor: Insert, Plain("<c-w>"), Text("abc \nghi\n", Insert), Text("abc \nghi\n", Insert);
+    insert_ctrl_u_deletes_to_the_start_of_the_line: Insert, Plain("<c-u>"), Text("\nghi\n", Insert), Text("\nghi\n", Insert);
+    insert_escape_leaves_insert: Insert, Plain("<esc>"), Mode(Normal), Mode(Normal);
+    insert_ctrl_bracket_leaves_insert: Insert, Plain("<c-[>"), Mode(Normal), Mode(Normal);
+    insert_ctrl_c_leaves_insert: Insert, Plain("<c-c>"), Mode(Normal), Mode(Normal);
+
+    // ---- 検索: Vim は `/`。検索バーは Normal の `g/`。Cmd-F は macOS だけ（Linux の Ctrl-F は Vim の 1 画面下へ） ----
+    normal_g_slash_opens_the_find_bar: Normal, Plain("g/"), FindBar, FindBar;
+    normal_primary_f_opens_the_find_bar_only_on_macos: Normal, Primary("f"), FindBar, Line(1);
+    normal_ctrl_f_scrolls_a_page: Normal, Plain("<c-f>"), Line(1), Line(1);
+    no_vim_primary_f_opens_the_find_bar: NoVim, Primary("f"), FindBar, FindBar;
+    visual_g_slash_does_nothing: Visual, Plain("g/"), Nothing, Nothing;
+
+    // ---- 編集・元に戻す: Vim は `u` `Ctrl-R`、OS は Cmd-Z / Cmd-Shift-Z（Linux は Ctrl） ----
+    normal_x_deletes_a_character: Normal, Plain("x"), Text("bc def\nghi\n", Normal), Text("bc def\nghi\n", Normal);
+    normal_u_undoes: Normal, Plain("xu"), Nothing, Nothing;
+    normal_ctrl_r_redoes: Normal, Plain("xu<c-r>"), Text("bc def\nghi\n", Normal), Text("bc def\nghi\n", Normal);
+
+    // ---- レジスタ: `"` の前置き ----
+    normal_named_register_yanks_and_puts: Normal, Plain("\"ayyj\"ap"), Text("abc def\nghi\nabc def\n", Normal), Text("abc def\nghi\nabc def\n", Normal);
+    normal_black_hole_register_keeps_the_unnamed_register: Normal, Plain("yyj\"_ddP"), Text("abc def\nabc def\n", Normal), Text("abc def\nabc def\n", Normal);
+
+    // ---- Visual の `$` は改行の位置まで（`v$d` で次の行とつながる） ----
+    visual_dollar_then_d_joins_the_next_line: Visual, Plain("$d"), Text("ghi\n", Normal), Text("ghi\n", Normal);
+}
+
+/// Cmd-Z（Linux は Ctrl-Z）は、Vim の Normal モードでもエディタの元に戻す
+#[gpui_kit::test]
+fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/middle.txt", MIDDLE));
+    let mut config = zz_core::config::AppConfig::default();
+    config.vim.enabled = true;
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![file(2, "/w/middle.txt")], 2)),
+        config,
+    );
+    keys_in(cx, "x");
+    press(cx, &primary("z"));
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some(MIDDLE));
+}

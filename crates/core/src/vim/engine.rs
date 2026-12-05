@@ -57,7 +57,7 @@ use crate::text::{Patched, TextSource};
 use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, Key, KeyInput, Modifier, View};
-use super::state::{MacroStep, Mode, Pending, Visual};
+use super::state::{MacroStep, Mode, Pending, RegisterName, Visual};
 use super::text::{DisplayColumn, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
@@ -70,8 +70,10 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         .mode
         .visual()
         .map_or(view.selection.start, |visual| visual.head);
+    let register = vim.pending.register;
     let mut step = Step {
         vim,
+        register,
         text: VimText::at_cursor(view.text, cursor),
         view,
         out: Vec::new(),
@@ -115,17 +117,23 @@ pub(super) fn handle<T: TextSource + ?Sized>(
 /// 1 回の [`Vim::handle`] の間の作業場所。状態（`vim`）を書き換え、エディタへの依頼を `out` に積む
 struct Step<'v, 'a, T: TextSource + ?Sized> {
     vim: &'v mut Vim,
+    /// このキーで当てるコマンドのレジスタ（前のキーまでに `"a` などで選んだもの。打ちかけのキーを捨てても、
+    /// このキーの間は残す）
+    register: Option<RegisterName>,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<Command>,
 }
 
 /// Normal / Visual モードで Vim が使う Ctrl のキー（`Ctrl-R` やり直す・`Ctrl-V` 矩形選択・
-/// `Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` スクロール・`Ctrl-A` `Ctrl-X` 数を足す / 引く）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
+/// `Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` `Ctrl-E` `Ctrl-Y` スクロール・`Ctrl-A` `Ctrl-X` 数を足す / 引く）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
 /// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
 fn uses_control(key: Key) -> bool {
     match key {
-        Key::Char(ch) => matches!(ch, 'r' | 'v' | 'd' | 'u' | 'f' | 'b' | 'a' | 'x'),
+        Key::Char(ch) => matches!(
+            ch,
+            'r' | 'v' | 'd' | 'u' | 'f' | 'b' | 'e' | 'y' | 'a' | 'x'
+        ),
         _ => true,
     }
 }

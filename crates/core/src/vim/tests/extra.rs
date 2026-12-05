@@ -25,7 +25,7 @@ fn line_count(vim: &Harness) -> usize {
 }
 
 fn register(vim: &Harness) -> Option<&Register> {
-    vim.vim.memory.register.as_ref()
+    vim.vim.memory.registers.unnamed.as_ref()
 }
 
 mod motion {

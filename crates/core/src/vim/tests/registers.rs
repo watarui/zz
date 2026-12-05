@@ -1,0 +1,378 @@
+//! レジスタ（`"a`〜`"z`・`"A`〜`"Z`・`"0`・`"_`・`"+`）。期待値は Neovim（`nvim --clean --headless`）で確かめた。
+
+use proptest::prelude::*;
+
+use super::Harness;
+use crate::vim::command::Command;
+use crate::vim::state::{Register, RegisterKind, RegisterName, Registers};
+
+/// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
+const CASES: &[(&str, &str, &str)] = &[
+    // 名前のレジスタに書いたものは、名前のないレジスタにも入る（`p` で貼れる）
+    ("|foo\nbar\nbaz", "\"ayyjp", "foo\nbar\n|foo\nbaz"),
+    // ほかで消しても、名前のレジスタは変わらない
+    ("|foo\nbar\nbaz", "\"ayyjdd\"ap", "foo\nbaz\n|foo"),
+    // `"0` は名前を付けずにヤンクしたもの（消しても変わらない）
+    ("|foo\nbar\nbaz", "yyjdd\"0p", "foo\nbaz\n|foo"),
+    (
+        "|foo bar\nbaz qux\nend",
+        "yyj\"add\"0p",
+        "foo bar\nend\n|foo bar",
+    ),
+    // 名前を付けたヤンクは `"0` を変えない
+    (
+        "|foo bar\nbaz qux\nend",
+        "\"addyy\"ap",
+        "baz qux\n|foo bar\nend",
+    ),
+    // 大文字は後ろに足す。どちらかが行単位なら行単位
+    (
+        "|foo\nbar\nbaz",
+        "\"ayyj\"Ayy\"ap",
+        "foo\nbar\n|foo\nbar\nbaz",
+    ),
+    (
+        "|foo\nbar\nbaz",
+        "\"ayiwj\"Ayy\"ap",
+        "foo\nbar\n|foo\nbar\nbaz",
+    ),
+    (
+        "|foo\nbar\nbaz",
+        "\"ayyj\"Ayiw\"ap",
+        "foo\nbar\n|foo\nbar\nbaz",
+    ),
+    ("|foo bar\nbaz", "\"ayiww\"Ayiw\"aP", "foo fooba|rbar\nbaz"),
+    // `"_` は何も覚えない（名前のないレジスタもそのまま）
+    ("|foo bar\nbaz", "\"ayy\"_ddp", "baz\n|foo bar"),
+    ("|foo bar\nbaz", "yiwj\"_ddP", "fo|ofoo bar"),
+    ("|foo bar\nbaz qux\nend", "\"_yyp", "|foo bar\nbaz qux\nend"),
+    ("|foo bar\nbaz", "\"_p", "|foo bar\nbaz"),
+    // 回数は `"a` の前でも後ろでもよい
+    ("|foo\nbar\nbaz", "2\"ayyG\"Ap", "foo\nbar\nbaz\n|foo\nbar"),
+    ("|foo\nbar\nbaz", "\"a2yyG\"\"p", "foo\nbar\nbaz\n|foo\nbar"),
+    // オペレータ・`x` `D` `c` も選んだレジスタへ
+    (
+        "|foo bar\nbaz qux\nend",
+        "\"a3xj\"ap",
+        " bar\nbfo|oaz qux\nend",
+    ),
+    (
+        "|foo bar\nbaz qux\nend",
+        "l\"aDj\"ap",
+        "f\nboo ba|raz qux\nend",
+    ),
+    (
+        "|foo bar\nbaz qux\nend",
+        "\"acwX<Esc>j\"aP",
+        "X bar\nfo|obaz qux\nend",
+    ),
+    ("|foo bar\nbaz qux\nend", "\"adwP", "foo| bar\nbaz qux\nend"),
+    // `.` は同じレジスタに（大文字なら足し続ける）
+    ("|foo bar\nbaz qux\nend", "\"addj.\"ap", "baz qux\n|end"),
+    (
+        "|foo bar\nbaz qux\nend",
+        "\"Add.\"ap",
+        "end\n|foo bar\nbaz qux",
+    ),
+    // Visual でも選べる。Visual の `p` で置き換えた文字列は名前のないレジスタへ
+    (
+        "|foo bar\nbaz qux\nend",
+        "v\"ayj\"aP",
+        "foo bar\n|fbaz qux\nend",
+    ),
+    ("|foo bar\nbaz qux\nend", "V\"adp", "baz qux\n|foo bar\nend"),
+    ("|foo bar\nbaz", "\"ayiwwyiwviw\"ap", "foo fo|o\nbaz"),
+    // Esc で選んだレジスタを捨てる
+    (
+        "|foo bar\nbaz qux\nend",
+        "\"a<Esc>yyjp",
+        "foo bar\nbaz qux\n|foo bar\nend",
+    ),
+];
+
+#[test]
+fn behaves_like_neovim() {
+    for (before, keys, after) in CASES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+    }
+}
+
+fn named(vim: &Harness, letter: char) -> Option<&str> {
+    vim.vim
+        .memory
+        .registers
+        .named
+        .get(&letter)
+        .map(|register| register.text.as_str())
+}
+
+/// 空のレジスタを貼ると E353（マクロも止まる）。`"_` は何も言わない
+#[test]
+fn putting_an_empty_register_fails() {
+    let mut vim = Harness::new("|foo");
+    vim.keys("\"bp");
+    assert_eq!(vim.marked(), "|foo");
+    assert_eq!(vim.messages, ["E353: Nothing in register b"]);
+    assert!(vim.vim.failed);
+    let mut vim = Harness::new("|foo");
+    vim.keys("\"Bp");
+    assert_eq!(vim.messages, ["E353: Nothing in register b"]);
+    let mut vim = Harness::new("|foo");
+    vim.keys("p");
+    assert_eq!(vim.messages, ["E353: Nothing in register \""]);
+    let mut vim = Harness::new("|foo");
+    vim.keys("\"_p");
+    assert_eq!(vim.messages, Vec::<String>::new());
+}
+
+/// zz が持たないレジスタ（番号・`"-`・読むだけのもの）は、貼らずに E354 を知らせる（`"1p` で別のものを貼らない）。
+/// 書くときは知らせて名前のないレジスタへ（消したものを失わない）。Vim にもない名前は Vim と同じく `"` ごと捨てる
+#[test]
+fn unsupported_registers_fail_loudly() {
+    for key in ['1', '9', '-', '.', ':', '/', '%', '#', '='] {
+        let mut vim = Harness::new("|foo\nbar");
+        vim.keys("yy");
+        vim.keys(&format!("\"{key}p"));
+        assert_eq!(vim.marked(), "|foo\nbar", "{key}");
+        assert_eq!(
+            vim.messages,
+            [format!("E354: Invalid register name: '{key}'")]
+        );
+        assert!(vim.vim.failed);
+    }
+    let mut vim = Harness::new("|foo\nbar");
+    vim.keys("\"1ddp");
+    assert_eq!(vim.marked(), "bar\n|foo");
+    assert_eq!(vim.messages, ["E354: Invalid register name: '1'"]);
+    // Vim にもない名前（`"?`）は捨て、続く `p` はふつうの `p`（Neovim と同じ）
+    let mut vim = Harness::new("|foo\nbar");
+    vim.keys("yy\"?p");
+    assert_eq!(vim.marked(), "foo\n|foo\nbar");
+    // オペレータのあとの `"` は打ちかけごと捨てる（`d"ad` の `ad` は `a` で入って `d` を打つ。Neovim と同じ）
+    let mut vim = Harness::new("|foo\nbar");
+    vim.keys("d\"ad<Esc>");
+    assert_eq!(vim.marked(), "f|doo\nbar");
+}
+
+/// `"+` `"*` は OS のクリップボード。設定でつないでいなくても、書けば必ずクリップボードに書き、読めば
+/// 最後に知らされた中身を貼る
+#[test]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "コピーした範囲が 1 つだけの期待値を書く"
+)]
+fn plus_register_is_the_clipboard_even_when_not_synced() {
+    let settings = crate::vim::Settings {
+        clipboard: crate::config::ClipboardSync::Never,
+        ..crate::vim::Settings::default()
+    };
+    let mut vim = Harness::with_settings("|foo\nbar", settings);
+    vim.keys("yy");
+    assert_eq!(vim.others, Vec::new(), "つないでいなければ書かない");
+    vim.keys("\"+yy");
+    assert_eq!(
+        vim.others,
+        [Command::CopyToClipboard {
+            text: "foo\n".into(),
+            from: vec![0..4],
+        }]
+    );
+    vim.keys("j\"*yy");
+    assert_eq!(vim.others.len(), 2);
+    // ほかのアプリでコピーしたものは `"+` で貼れる（つないでいないので `p` は自分のヤンクのまま）
+    vim.handle(crate::vim::Event::ClipboardRead("elsewhere"));
+    vim.keys("\"+P");
+    assert_eq!(vim.marked(), "foo\nelsewher|ebar");
+    // `"*yy` で名前のないレジスタも `bar` になっている
+    vim.keys("p");
+    assert_eq!(vim.marked(), "foo\nelsewherebar\n|bar");
+}
+
+/// 名前を付けて書くと、OS のクリップボードには書かない（Vim の `clipboard=unnamedplus` と同じ）
+#[test]
+fn named_registers_do_not_touch_the_clipboard() {
+    let mut vim = Harness::new("|foo\nbar");
+    vim.keys("\"ayy\"bdd\"0yy");
+    assert_eq!(vim.others, Vec::new());
+    assert_eq!(named(&vim, 'a'), Some("foo\n"));
+    assert_eq!(named(&vim, 'b'), Some("foo\n"));
+    vim.keys("yy");
+    assert_eq!(vim.others.len(), 1);
+}
+
+/// 打ちかけのレジスタはステータスバーに出る（`"a2d`）
+#[test]
+fn pending_register_is_shown() {
+    let mut vim = Harness::new("|foo\nbar");
+    vim.keys("\"");
+    assert_eq!(vim.vim.pending.describe(), "\"");
+    vim.keys("A2d");
+    assert_eq!(vim.vim.pending.describe(), "\"A2d");
+}
+
+#[test]
+fn register_names_round_trip_through_their_keys() {
+    for key in ['"', 'a', 'z', 'A', 'Z', '0', '_', '+'] {
+        let name = RegisterName::parse(key).unwrap();
+        assert_eq!(name.key(), key);
+    }
+    assert_eq!(RegisterName::parse('*'), Some(RegisterName::Clipboard));
+    for key in ['1', '9', '-', '.', ':', '/', '%', '#', '='] {
+        assert_eq!(
+            RegisterName::parse(key),
+            Some(RegisterName::Unsupported(key))
+        );
+    }
+    for key in ['?', '!', ' ', 'あ'] {
+        assert_eq!(RegisterName::parse(key), None, "{key}");
+    }
+}
+
+fn register(text: &str, kind: RegisterKind) -> Register {
+    Register {
+        text: text.to_string(),
+        kind,
+    }
+}
+
+#[test]
+fn appending_joins_lines_when_either_side_is_linewise() {
+    let chars = |text| register(text, RegisterKind::Charwise);
+    let lines = |text| register(text, RegisterKind::Linewise);
+    assert_eq!(chars("foo").appended(chars("bar")), chars("foobar"));
+    assert_eq!(chars("foo").appended(lines("bar\n")), lines("foo\nbar\n"));
+    assert_eq!(lines("foo\n").appended(chars("bar")), lines("foo\nbar\n"));
+    assert_eq!(lines("foo\n").appended(lines("bar\n")), lines("foo\nbar\n"));
+    let block = register("a\nb", RegisterKind::Blockwise);
+    assert_eq!(
+        block.appended(chars("c")),
+        register("a\nb\nc", RegisterKind::Blockwise)
+    );
+}
+
+fn any_kind() -> impl Strategy<Value = RegisterKind> {
+    prop_oneof![
+        Just(RegisterKind::Charwise),
+        Just(RegisterKind::Linewise),
+        Just(RegisterKind::Blockwise),
+    ]
+}
+
+fn any_register() -> impl Strategy<Value = Register> {
+    ("[a-z \\n]{1,8}", any_kind()).prop_map(|(text, kind)| Register { text, kind })
+}
+
+fn any_name() -> impl Strategy<Value = Option<RegisterName>> {
+    prop_oneof![
+        Just(None),
+        "[\"a-zA-Z0-9_+*.:/%#=-]".prop_map(|key| RegisterName::parse(key.chars().next().unwrap())),
+    ]
+}
+
+/// 行の並び（空でない行を 1〜6 行）
+fn any_lines() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec("[a-z]{1,4}( [a-z]{1,4})?", 1..6)
+}
+
+proptest! {
+    /// 書いた名前から読めば、書いたもの（大文字なら前の中身に足したもの）が返る。名前のないレジスタも同じ中身。
+    /// `"_` はどれも変えない
+    #[test]
+    fn written_registers_read_back(
+        before in prop::collection::vec((any_name(), any_register()), 0..5),
+        name in any_name(),
+        register in any_register(),
+        yank: bool,
+        sync: bool,
+    ) {
+        let mut registers = Registers::default();
+        for (name, register) in before {
+            registers.write(name, register, true, true);
+        }
+        let old = registers.clone();
+        let copied = registers.write(name, register.clone(), yank, sync);
+        if name == Some(RegisterName::BlackHole) {
+            prop_assert_eq!(&registers, &old);
+            prop_assert_eq!(copied, None);
+            return Ok(());
+        }
+        let expected = match name {
+            Some(RegisterName::Append(letter)) => match old.named.get(&letter) {
+                Some(previous) => previous.clone().appended(register),
+                None => register,
+            },
+            _ => register,
+        };
+        // zz が持たないレジスタからは読めない（書いたものは名前のないレジスタへ）
+        if !matches!(name, Some(RegisterName::Unsupported(_))) {
+            prop_assert_eq!(registers.get(name), Some(&expected));
+        }
+        prop_assert_eq!(registers.unnamed.as_ref(), Some(&expected));
+        // クリップボードに書くのは `"+` と、つないでいるときの名前なし
+        let unnamed = matches!(
+            name,
+            None | Some(RegisterName::Unnamed | RegisterName::Unsupported(_))
+        );
+        let to_clipboard = matches!(name, Some(RegisterName::Clipboard)) || sync && unnamed;
+        prop_assert_eq!(copied.as_ref(), to_clipboard.then_some(&expected));
+        if !to_clipboard {
+            prop_assert_eq!(&registers.clipboard, &old.clipboard);
+        }
+        // `"0` を変えるのは、名前なしのヤンクと `"0` だけ
+        let to_yanked = matches!(name, Some(RegisterName::Yanked)) || yank && unnamed;
+        if !to_yanked {
+            prop_assert_eq!(&registers.yanked, &old.yanked);
+        }
+    }
+
+    /// 名前のレジスタに行をヤンクし、ほかのヤンクや `"_` の削除をはさんでも、`"xP` で同じ行がそのまま戻る
+    #[test]
+    fn named_register_puts_back_what_was_yanked(
+        lines in any_lines(),
+        row in 0usize..6,
+        letter in "[a-z]",
+    ) {
+        let row = row % lines.len();
+        let text = lines.join("\n");
+        let mut vim = Harness::new(&format!("|{text}"));
+        let go = |vim: &mut Harness, row: usize| {
+            vim.keys("gg");
+            if row > 0 {
+                vim.keys(&format!("{row}j"));
+            }
+        };
+        go(&mut vim, row);
+        vim.keys(&format!("\"{letter}yy"));
+        // ほかの行をヤンクして、名前のないレジスタを変える
+        go(&mut vim, (row + 1) % lines.len());
+        vim.keys("yy");
+        go(&mut vim, row);
+        vim.keys(&format!("\"{letter}P"));
+        let mut expected = lines.clone();
+        expected.insert(row, lines[row].clone());
+        prop_assert_eq!(vim.text.as_str(), expected.join("\n"));
+    }
+
+    /// `"_` の削除・変更・ヤンクは、名前のないレジスタも `"0` も変えない
+    #[test]
+    fn black_hole_keeps_every_register(
+        lines in any_lines(),
+        commands in prop::collection::vec(
+            prop::sample::select(vec![
+                "\"_dd", "\"_x", "\"_dw", "\"_D", "\"_yy", "\"_cwq<Esc>", "\"_yiw", "v\"_d", "V\"_y", "\"_p",
+            ]),
+            1..6,
+        ),
+    ) {
+        let text = lines.join("\n");
+        let mut vim = Harness::new(&format!("|{text}"));
+        vim.keys("\"ayyyiw");
+        let before = vim.vim.memory.registers.clone();
+        for command in commands {
+            vim.keys(command);
+        }
+        prop_assert_eq!(&vim.vim.memory.registers, &before);
+    }
+}

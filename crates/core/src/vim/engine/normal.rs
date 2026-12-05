@@ -5,12 +5,12 @@
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Command, Prompt};
+use crate::vim::command::{Command, Prompt, ScreenPosition, TabRequest};
 use crate::vim::ex::Joining;
 use crate::vim::input::Key;
 use crate::vim::state::{
-    CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RepeatPlace, Scope, Visual,
-    VisualKind,
+    CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RegisterName, RepeatPlace, Scope,
+    Visual, VisualKind,
 };
 
 use super::Step;
@@ -123,6 +123,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.z_key(ch);
                 self.clear_pending();
             }
+            Some(Prefix::Scroll) => {
+                self.scroll_key(ch);
+                self.clear_pending();
+            }
             Some(Prefix::TextObject(scope)) => self.text_object(scope, ch),
             // `]c` `[c`: 次 / 前の変更へ。ほかのキーは `]` `[` ごと捨てる
             Some(Prefix::Bracket(direction)) => {
@@ -138,7 +142,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         true
     }
 
-    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f` `q` `@` `]` `[`）・`;` `,`・オペレータ。処理したら true。
+    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f` `q` `@` `"` `]` `[`）・`;` `,`・オペレータ。処理したら true。
     fn prefix_or_operator_key(&mut self, ch: char, operator: Option<Operator>) -> bool {
         match ch {
             'g' => self.vim.pending.prefix = Some(Prefix::G),
@@ -147,6 +151,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'Z' if operator.is_none() && self.vim.mode.visual().is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Z);
             }
+            'z' if operator.is_none() => self.vim.pending.prefix = Some(Prefix::Scroll),
             'r' if operator.is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Replace));
             }
@@ -156,6 +161,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'q' if operator.is_none() => self.macro_q(),
             '@' if operator.is_none() && self.vim.mode.visual().is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Play));
+            }
+            // `"a`: 次のオペレータ・`p` `P` のレジスタ。オペレータのあと（`d"a`）は Vim と同じく打ちかけごと捨てる
+            '"' if operator.is_none() => {
+                self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Register));
             }
             '\'' | '`' => {
                 let jump = if ch == '`' {
@@ -212,6 +221,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 None => self.increment(ch == 'a'),
             },
             'd' | 'u' | 'f' | 'b' if no_operator => self.scroll_page(ch),
+            'e' | 'y' if no_operator => self.scroll_view(ch == 'e'),
             _ => {}
         }
     }
@@ -254,6 +264,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.reselect_visual();
                 self.clear_pending();
             }
+            // `gt` は次のタブ（`{N}gt` は N 番目）、`gT` は前のタブ（`{N}gT` は N 個前。端で反対へ回る）
+            't' | 'T'
+                if self.vim.pending.operator.is_none() && self.vim.mode.visual().is_none() =>
+            {
+                let count = self.vim.pending.count;
+                self.clear_pending();
+                let requests = match (ch, count) {
+                    ('t', Some(number)) => vec![TabRequest::Go(number - 1)],
+                    ('t', None) => vec![TabRequest::Next],
+                    (_, count) => vec![TabRequest::Previous; count.unwrap_or(1)],
+                };
+                self.out.extend(requests.into_iter().map(Command::Tabs));
+            }
+            // `g/`: 検索バーを開く（Vim の `/` はコマンドラインのまま）
+            '/' if self.vim.pending.operator.is_none() && self.vim.mode.visual().is_none() => {
+                self.clear_pending();
+                self.out.push(Command::OpenFindBar);
+            }
             // Visual モードなら選択に当てる（`operator_key` が振り分ける）
             _ => match Operator::from_g_key(ch) {
                 Some(operator) => self.operator_key(operator),
@@ -272,7 +300,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// `r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` のあとの 1 文字
+    /// `z` のあとのキー: `zt` `zz` `zb` はカーソルの行を画面の上・真ん中・下へ（回数があれば、その行へ動いてから。
+    /// 列は保つ）。ほかのキーは `z` ごと捨てる
+    fn scroll_key(&mut self, ch: char) {
+        let position = match ch {
+            't' => ScreenPosition::Top,
+            'z' => ScreenPosition::Center,
+            'b' => ScreenPosition::Bottom,
+            _ => return,
+        };
+        if let Some(number) = self.vim.pending.count {
+            let from = self.cursor();
+            let column = self.kept_column(from);
+            let line = number.saturating_sub(1).min(self.text.last_line());
+            let target = self.text.display_offset(line, column, self.tab_width());
+            self.vim.memory.desired_column = Some(column);
+            self.move_cursor_or_head(target);
+        }
+        self.out.push(Command::ScrollCursorTo(position));
+    }
+
+    /// `r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` `"` のあとの 1 文字
     fn char_command(&mut self, command: CharCommand, key: Key) {
         let ch = match (key, command) {
             (Key::Char(ch), _) => ch,
@@ -304,6 +352,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.clear_pending();
             }
             CharCommand::Play => self.play_macro(ch),
+            // Vim にもない名前なら、Vim と同じく打ちかけのコマンドごと捨てる
+            CharCommand::Register => match RegisterName::parse(ch) {
+                Some(name) => self.vim.pending.register = Some(name),
+                None => self.clear_pending(),
+            },
             CharCommand::Find(find) => {
                 self.vim.memory.last_find = Some((find, ch));
                 self.apply_motion(

@@ -89,9 +89,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::Set(option, toggle) => self.out.push(Command::SetOption(option, toggle)),
             ExCommand::SetCase(option, toggle) => self.set_case(option, toggle),
             ExCommand::SetTabStop(width) => self.set_tab_width(width),
-            ExCommand::Registers => {
-                let text = self.vim.memory.register.as_ref().map(|r| r.text.clone());
-                self.notify(Notice::Register(text));
+            ExCommand::Registers(names) => {
+                let listing = self.vim.memory.registers.listing(&names);
+                self.notify(Notice::Registers(listing));
             }
             ExCommand::Marks => self.list_marks(),
             ExCommand::WorkingDirectory => self.out.push(Command::ShowDirectory),

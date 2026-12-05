@@ -34,6 +34,9 @@
 //!   使う。zz は貼ったテキストとカーソルが違ってよいとした（落ちないことと UTF-8 の境目を壊さないことは
 //!   `vim/tests/edges.rs` で確かめる）
 //!
+//! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P` の前に `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS の
+//! クリップボードなので比べない。番号付きのレジスタ（`"1`）は zz にないので作らない。
+//!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
 //! 変わる。zz は入れた文字列を繰り返す）。
 //!
@@ -237,12 +240,23 @@ fn motion(rng: &mut Rng) -> String {
     }
 }
 
+/// オペレータ・消す・貼るキーの前に付けるレジスタ（4 回に 1 回）。名前付き・追記・ヤンク・ブラックホール。
+/// `"+` は OS のクリップボードなので比べない
+fn register(rng: &mut Rng) -> &'static str {
+    if rng.chance(25) {
+        rng.pick(&["\"a", "\"b", "\"A", "\"0", "\"_"])
+    } else {
+        ""
+    }
+}
+
 /// Insert モードで打つ文字と、抜ける Esc
 fn typed(rng: &mut Rng) -> String {
     format!("{}<Esc>", rng.pick(TYPED))
 }
 
 fn operator_command(rng: &mut Rng) -> String {
+    let register = register(rng);
     let operator = rng.pick(OPERATORS);
     let mut count = count(rng);
     let target = match rng.below(3) {
@@ -262,7 +276,7 @@ fn operator_command(rng: &mut Rng) -> String {
     if target == "0" {
         count = "";
     }
-    format!("{count}{operator}{target}{rest}")
+    format!("{register}{count}{operator}{target}{rest}")
 }
 
 fn visual_command(rng: &mut Rng) -> String {
@@ -292,7 +306,12 @@ fn command(rng: &mut Rng) -> String {
             let key = rng.pick(&[
                 "x", "X", "D", "J", "~", "p", "P", "Y", ".", "<C-a>", "<C-x>",
             ]);
-            format!("{}{key}", count(rng))
+            let register = if matches!(key, "x" | "X" | "D" | "p" | "P" | "Y") {
+                register(rng)
+            } else {
+                ""
+            };
+            format!("{register}{}{key}", count(rng))
         }
         6 => {
             let key = rng.pick(&["i", "a", "I", "A", "o", "O", "s", "S", "C"]);
@@ -459,10 +478,13 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
             ..Settings::default()
         };
         let mut vim = Harness::with_settings("", settings);
-        vim.vim.memory.register = Some(Register {
+        // Neovim の `setreg('"', …)` は `"0` にも入る
+        let register = Register {
             text: REGISTER.to_string(),
             kind: RegisterKind::Charwise,
-        });
+        };
+        vim.vim.memory.registers.unnamed = Some(register.clone());
+        vim.vim.memory.registers.yanked = Some(register);
         let newline = if ends_with_newline() { "\n" } else { "" };
         vim.text = Buffer::new(case.text() + newline);
         let start = case.offset();

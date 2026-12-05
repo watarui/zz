@@ -143,6 +143,17 @@ impl Harness {
                 let at = self.selection.clone();
                 self.replace(at, &ch.to_string());
             }
+            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）
+            (Reaction::PassThrough, Modifier::None, Key::Left | Key::Right) => {
+                let text = VimText::new(&self.text);
+                let at = self.selection.start;
+                let to = if key == Key::Left {
+                    text.previous(at)
+                } else {
+                    text.next(at).min(self.text.len())
+                };
+                self.selection = to..to;
+            }
             (Reaction::PassThrough, Modifier::None, Key::Enter) => {
                 self.record_history();
                 self.enter();

@@ -83,8 +83,8 @@ pub enum ExCommand {
         lines: Range<usize>,
         width: Option<TabWidth>,
     },
-    /// `:reg` `:di`
-    Registers,
+    /// `:reg` `:di`（`:reg a0` なら書いた名前のレジスタだけ）
+    Registers(String),
     /// `:marks`
     Marks,
     /// `:pwd`
@@ -303,7 +303,9 @@ impl ExCommand {
                     width,
                 })
             }
-            "reg" | "registers" | "di" | "display" => Some(Self::Registers),
+            "reg" | "registers" | "di" | "display" => Some(Self::Registers(
+                argument.chars().filter(|ch| !is_space(*ch)).collect(),
+            )),
             "marks" => Some(Self::Marks),
             "pw" | "pwd" => bare(Self::WorkingDirectory),
             "r" | "read" => {

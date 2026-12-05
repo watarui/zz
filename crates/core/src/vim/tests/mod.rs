@@ -10,9 +10,13 @@ mod edges;
 mod engine;
 mod ex_more;
 mod extra;
+mod insert_erase;
 mod more_commands;
 mod parity;
+mod registers;
+mod screen;
 mod status;
+mod visual_end;
 
 pub use super::harness::Harness;
 

@@ -14,7 +14,7 @@ fn line(vim: &Harness) -> usize {
 }
 
 fn register(vim: &Harness) -> Option<&Register> {
-    vim.vim.memory.register.as_ref()
+    vim.vim.memory.registers.unnamed.as_ref()
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn paragraph_objects_take_whole_lines() {
     let mut vim = Harness::new("a\n\nb|1\nb2\n\nc");
     vim.keys("yip");
     assert_eq!(
-        vim.vim.memory.register,
+        vim.vim.memory.registers.unnamed,
         Some(Register {
             text: "b1\nb2\n".to_string(),
             kind: RegisterKind::Linewise,

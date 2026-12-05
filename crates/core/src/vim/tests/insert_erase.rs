@@ -1,0 +1,119 @@
+//! Insert モードの `Ctrl-W`（単語を消す）と `Ctrl-U`（行頭まで消す）。期待値は Neovim
+//! （`nvim --clean --headless`。'autoindent'）で確かめた。
+
+use proptest::prelude::*;
+
+use super::Harness;
+use crate::vim::state::ModeKind;
+
+/// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
+const CASES: &[(&str, &str, &str)] = &[
+    // 語を消す。入力を始めた位置で 1 度止まり、もう 1 度押すとその先も消す
+    ("    foo ba|r", "A<C-w><Esc>", "    foo| "),
+    ("    foo ba|r", "A baz<C-w><Esc>", "    foo bar| "),
+    ("    foo ba|r", "A baz<C-w><C-w><Esc>", "    foo ba|r"),
+    ("    foo ba|r", "A baz<C-w><C-w><C-w><Esc>", "    foo| "),
+    // 空白だけ・記号だけを打ったときも、入力の始まりで止まる
+    ("    foo ba|r", "A  <C-w><Esc>", "    foo ba|r"),
+    ("    foo ba|r", "A.,<C-w><Esc>", "    foo ba|r"),
+    // 文字の種類が変わる所で止まる（ひらがなと漢字は別の語）
+    (
+        "    foo ba|r\nbaz",
+        "A日本語<C-w><Esc>",
+        "    foo ba|r\nbaz",
+    ),
+    (
+        "    foo ba|r\nbaz",
+        "Aかな漢字<C-w><Esc>",
+        "    foo barか|な\nbaz",
+    ),
+    // 行頭まで消す。字下げの後ろにいれば字下げは残し、字下げの後ろからならそれも消す
+    ("    foo ba|r", "A<C-u><Esc>", "   | "),
+    ("    foo ba|r", "A xy<C-u><Esc>", "    foo ba|r"),
+    ("    foo ba|r", "A xy<C-u><C-u><Esc>", "   | "),
+    ("    foo ba|r\nbaz", "I<C-w><Esc>", "|foo bar\nbaz"),
+    ("    foo ba|r\nbaz", "I<C-u><Esc>", "|foo bar\nbaz"),
+    // 行頭では前の行とつなぐ
+    ("    foo ba|r\nbaz", "jI<C-w><Esc>", "    foo ba|rbaz"),
+    ("    foo ba|r\nbaz", "ji<C-w><Esc>", "    foo bar\n|z"),
+    // 自動で入れた字下げも消せる
+    (
+        "    foo ba|r\nbaz",
+        "oab<C-u><C-u>x<Esc>",
+        "    foo bar\n|x\nbaz",
+    ),
+    ("    foo ba|r\nbaz", "o<C-w>x<Esc>", "    foo bar\n|x\nbaz"),
+];
+
+#[test]
+fn behaves_like_neovim() {
+    for (before, keys, after) in CASES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+    }
+}
+
+/// テキストの先頭では何も消さず、Insert モードのまま（キーは受け取る。Linux の Ctrl-W でタブを閉じない）
+#[test]
+fn nothing_to_erase_at_the_start_of_the_text() {
+    let mut vim = Harness::new("|foo");
+    vim.keys("i<C-w>");
+    assert_eq!(vim.marked(), "|foo");
+    assert_eq!(vim.mode(), ModeKind::Insert);
+    assert!(vim.last_handled);
+}
+
+/// 矢印で動いたら、入力の始まりは次に打った所（Neovim と同じ）
+#[test]
+fn arrows_move_the_start_of_the_insert() {
+    // `A` で `bar` の後ろから入り、左へ 1 つ動いてから `xy` と打つ。`Ctrl-W` は打った `xy` を消して止まり、
+    // もう 1 度押すと `ba` を消す（入力を始めた `bar` の後ろでは止まらない）
+    let mut vim = Harness::new("foo ba|r");
+    vim.keys("A<Left>xy<C-w>");
+    assert_eq!(vim.marked(), "foo ba|r");
+    vim.keys("<C-w><Esc>");
+    assert_eq!(vim.marked(), "foo| r");
+}
+
+/// 入力の始まりより前を消してから打った文字列を `.` で繰り返す（消した分は繰り返さない。Neovim と違うと決めた）
+#[test]
+fn repeating_after_erasing_before_the_insert_repeats_the_typed_text() {
+    let mut vim = Harness::new("foo ba|r\nbaz qux");
+    vim.keys("A<C-w>X<Esc>j.");
+    assert_eq!(vim.marked(), "foo X\nbaz qux|X");
+}
+
+proptest! {
+    /// どこで押しても落ちず、消すのはカーソルの前の、同じ行（行頭ならその直前の改行）だけ。
+    /// カーソルの後ろは変わらない
+    #[test]
+    fn erasing_only_touches_text_before_the_cursor(
+        text in "[a-c .あ漢\\n]{0,24}",
+        at in 0usize..25,
+        keys in prop::collection::vec(prop::sample::select(vec!["<C-w>", "<C-u>", "x", " ", "<Left>"]), 1..8),
+    ) {
+        let at = text.char_indices().map(|(offset, _)| offset).nth(at).unwrap_or(text.len());
+        let mut vim = Harness::new(&format!("{}|{}", &text[..at], &text[at..]));
+        vim.keys("i");
+        for key in keys {
+            let before = vim.text.as_str().to_string();
+            let cursor = vim.selection.start;
+            vim.keys(key);
+            prop_assert_eq!(vim.mode(), ModeKind::Insert);
+            let after = vim.text.as_str();
+            if key.starts_with("<C-") {
+                let end = vim.selection.start;
+                prop_assert!(end <= cursor);
+                // 後ろはそのまま、前は消した所まで
+                prop_assert_eq!(&after[end..], &before[cursor..]);
+                prop_assert_eq!(&after[..end], &before[..end]);
+                // 行頭からでなければ、改行は消さない
+                let line_start = before[..cursor].rfind('\n').map_or(0, |newline| newline + 1);
+                if cursor > line_start {
+                    prop_assert!(end >= line_start);
+                }
+            }
+        }
+    }
+}

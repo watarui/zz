@@ -387,7 +387,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 1 行の文字列なら各行の矩形を同じ文字列に、矩形のレジスタならその矩形に入れ替える。行単位なら矩形を消して
     /// 矩形の下（`P` は上）の行に、複数行の文字列なら矩形を消して左上から貼る
     fn put_over_block(&mut self, visual: Visual, put: PutOver) {
-        let Some(register) = self.vim.memory.register.clone() else {
+        let Some(register) = self.register_to_put() else {
             return;
         };
         let ranges = self.block_ranges(visual);
@@ -404,7 +404,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .iter()
                 .map(|range| self.text.substring(range.clone()))
                 .collect();
-            self.store_register(
+            self.store_register_to(
+                None,
                 Register {
                     text: pieces.join("\n"),
                     kind: RegisterKind::Blockwise,

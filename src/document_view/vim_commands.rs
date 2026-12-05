@@ -10,7 +10,7 @@ use gpui_kit::base::input::{Backspace, Enter, IndentInline, Redo, Undo};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
-use zz_core::config::{AppConfig, ClipboardSync};
+use zz_core::config::AppConfig;
 use zz_core::text::TextSource as _;
 use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
@@ -29,13 +29,22 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
     }
 }
 
-/// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）
-fn viewport(state: &EditorState) -> Viewport {
+/// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）。
+///
+/// エディタコンポーネントの見えている行は、下の端で欠けた行と、余分に描く 1 行も含む。Vim には全部見えている
+/// 行だけを渡す（`L` や `Ctrl-Y` が欠けた行へカーソルを置くと、エディタが見える所へスクロールし直す）。
+/// 折り返した行は段の数で数えるので、折り返しが多いと実際より多めになる
+pub(super) fn viewport(state: &EditorState) -> Viewport {
     match state.visible_row_range() {
-        Some(rows) if !rows.is_empty() => Viewport {
-            page_lines: rows.len(),
-            visible_lines: Some(rows.start..=rows.end - 1),
-        },
+        Some(rows) if !rows.is_empty() => {
+            let full = super::editor::screen_rows(state).unwrap_or(rows.len());
+            let end = rows.end.min(rows.start + full.max(1));
+            Viewport {
+                page_lines: end - rows.start,
+                visible_lines: Some(rows.start..=end - 1),
+                scroll_margin: super::editor::scroll_margin(full),
+            }
+        }
         _ => Viewport::default(),
     }
 }
@@ -160,6 +169,12 @@ impl DocumentView {
             Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
             // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
             Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
+            Command::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
+            Command::OpenFindBar => self.send_find(
+                zz_core::app::find::FindEvent::Show(zz_core::app::find::Panel::Find),
+                window,
+                cx,
+            ),
             Command::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
@@ -259,11 +274,12 @@ impl DocumentView {
         });
     }
 
-    /// OS のクリップボードを読んで Vim に知らせる（ほかでコピーしたものを `p` で貼れるように）。
+    /// OS のクリップボードを読んで Vim に知らせる（ほかでコピーしたものを `p` と `"+p` で貼れるように）。
+    /// クリップボードとつながない設定（`vim.clipboard = "never"`）でも、`"+` のために読む（`p` には入れない）。
     /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったとき・
     /// このタブでコピーしたとき・マウスでボタンを押したあとに読む
     pub(super) fn read_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.vim_enabled() || self.config.vim.clipboard == ClipboardSync::Never {
+        if !self.vim_enabled() {
             return;
         }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {

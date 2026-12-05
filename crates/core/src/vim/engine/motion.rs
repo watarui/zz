@@ -274,17 +274,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         match self.vim.mode.visual() {
-            // 文字単位の Visual で上下に動いて短い行に着いたら、改行の上に置く（`vkd` は上の行の最後の文字を
-            // 残して改行から消す。Vim と同じ）。`$` のあとの上下（列が行末）は、ほかと同じく最後の文字。
-            // 改行の上で動かなかったとき（`l`）もそのまま
+            // 文字・矩形の Visual では、改行の位置にも置く（Neovim と同じ）: 上下に動いて短い行に着いたとき
+            // （`vkd` は上の行の最後の文字を残して改行から消す）、`$` と `$` のあとの上下（改行まで選ぶ）、
+            // 行の最後の文字からの `l`。改行の上で動かなかったときもそのまま
             Some(visual)
                 if visual.kind != VisualKind::Line
                     && (target == from
-                        || motion.keeps_column()
-                            && matches!(
-                                self.vim.memory.desired_column,
-                                Some(DisplayColumn::At(_))
-                            )) =>
+                        || matches!(motion, Motion::Right | Motion::LineEnd)
+                        || motion.keeps_column() && self.vim.memory.desired_column.is_some()) =>
             {
                 self.set_visual(Visual {
                     head: target,
@@ -310,6 +307,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let text = &self.text;
         let line = text.line(from);
         let line_range = text.line_range(line);
+        // 文字・矩形の Visual では、改行の位置（行の最後の文字の後ろ）にも置ける（Neovim と同じ。`v$d` `vld` は
+        // 改行まで消して次の行とつなぐ）
+        let past_end = operator.is_none()
+            && self
+                .vim
+                .mode
+                .visual()
+                .is_some_and(|visual| visual.kind != VisualKind::Line);
         let repeat =
             |start: usize, step: &dyn Fn(usize) -> usize| (0..count).fold(start, |at, _| step(at));
         Some(match motion {
@@ -323,8 +328,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 (target, MotionKind::Exclusive)
             }
             Motion::Right => {
-                // Visual で改行の上にいるときは、そこから戻らない
-                let limit = if operator.is_none() {
+                // Normal では最後の文字まで。Visual で改行の上にいるときは、そこから戻らない
+                let limit = if operator.is_none() && !past_end {
                     text.last_char_start(line).max(from)
                 } else {
                     line_range.end
@@ -453,7 +458,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     return None;
                 }
                 let target_line = (line + count - 1).min(text.last_line());
-                (text.last_char_start(target_line), MotionKind::Inclusive)
+                let end = if past_end {
+                    text.line_range(target_line).end
+                } else {
+                    text.last_char_start(target_line)
+                };
+                (end, MotionKind::Inclusive)
             }
             // `G` `gg` `H` `M` `L` `{N}%` は列を保つ（Neovim の既定 `nostartofline`）
             Motion::FirstLine(number) | Motion::LastLine(number) => {
@@ -550,6 +560,59 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         })
     }
 
+    /// `Ctrl-E`（`down`）`Ctrl-Y`: 表示を回数分（既定は 1 行）スクロールする。カーソルは、見える所（エディタが
+    /// 上下に残す行の内側）から外れるときだけ、内側の端の行へ動かす（列は保つ。Vim と同じ）。
+    /// 最後の行が一番上に来たら、それより下へはスクロールしない
+    pub(super) fn scroll_view(&mut self, down: bool) {
+        let count = self.vim.pending.count.take().unwrap_or(1);
+        let last_line = self.text.last_line();
+        let Some(visible) = self.view.viewport.visible_lines.clone() else {
+            let signed = isize::try_from(count).unwrap_or(isize::MAX);
+            self.out
+                .push(Command::ScrollLines(if down { signed } else { -signed }));
+            return;
+        };
+        let (top, bottom) = (*visible.start(), *visible.end());
+        let new_top = if down {
+            (top + count).min(last_line.max(top))
+        } else {
+            top.saturating_sub(count)
+        };
+        let moved = new_top.abs_diff(top);
+        if moved == 0 {
+            return;
+        }
+        let margin = self.view.viewport.scroll_margin;
+        let cursor = self.cursor();
+        let line = self.text.line(cursor);
+        let target_line = if down {
+            // 上に `margin` 行を残す
+            line.max((new_top + margin).min(last_line))
+        } else {
+            // 最後の行が見えていれば、下には残さない
+            let new_bottom = bottom.saturating_sub(moved);
+            let highest = if new_bottom >= last_line {
+                last_line
+            } else {
+                new_bottom.saturating_sub(margin)
+            };
+            line.min(highest.max(new_top))
+        };
+        // カーソルを先に動かす（エディタはカーソルを動かすと、スクロールする前の表示で見える所へ寄せ直すので、
+        // あとから動かすとスクロールが戻る）
+        if target_line != line {
+            let column = self.kept_column(cursor);
+            self.vim.memory.desired_column = Some(column);
+            let target = self
+                .text
+                .display_offset(target_line, column, self.tab_width());
+            self.move_cursor_or_head(target);
+        }
+        let signed = isize::try_from(moved).unwrap_or(isize::MAX);
+        self.out
+            .push(Command::ScrollLines(if down { signed } else { -signed }));
+    }
+
     /// `Ctrl-d` `Ctrl-u`（半画面）、`Ctrl-f` `Ctrl-b`（1 画面）。表示とカーソルを同じ行数だけ動かす。
     pub(super) fn scroll_page(&mut self, ch: char) {
         let count = self.vim.pending.count.take();
@@ -572,10 +635,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let target =
             self.text
                 .display_offset(target_line, self.kept_column(cursor), self.tab_width());
+        // カーソルを先に動かす（`scroll_view` と同じ。あとから動かすとエディタがスクロールを戻す）
+        self.move_cursor_or_head(target);
         let signed = isize::try_from(lines).unwrap_or(isize::MAX);
         self.out
             .push(Command::ScrollLines(if down { signed } else { -signed }));
-        self.move_cursor_or_head(target);
     }
 }
 

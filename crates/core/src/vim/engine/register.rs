@@ -1,14 +1,14 @@
 //! レジスタ・OS のクリップボード・貼り付け（`p` `P`、Visual モードの `p` `P`）
 //!
-//! レジスタは 1 つだけ（名前付きのレジスタはない）。矩形でヤンクしたものの貼り付けと、矩形選択の上への
-//! 貼り付けは `block.rs`。
+//! どのレジスタに書くか・どこから読むかは、`"a` などの前置き（[`Step::register`]）で決まる。書き分けの規則は
+//! [`crate::vim::state::Registers::write`]。矩形でヤンクしたものの貼り付けと、矩形選択の上への貼り付けは `block.rs`。
 
 use std::ops::Range;
 
 use crate::config::ClipboardSync;
 use crate::text::TextSource;
-use crate::vim::command::Command;
-use crate::vim::state::{Mode, Operator, Register, RegisterKind, Visual, VisualKind};
+use crate::vim::command::{Command, Notice};
+use crate::vim::state::{Mode, Operator, Register, RegisterKind, RegisterName, Visual, VisualKind};
 
 use super::Step;
 
@@ -27,19 +27,6 @@ impl Taken {
         } else {
             Self::Delete
         }
-    }
-}
-
-/// ほかのアプリでコピーされた文字列をレジスタにするときの形（末尾が改行なら行単位）
-fn register_from_clipboard(text: &str) -> Register {
-    let kind = if text.ends_with('\n') {
-        RegisterKind::Linewise
-    } else {
-        RegisterKind::Charwise
-    };
-    Register {
-        text: text.to_string(),
-        kind,
     }
 }
 
@@ -108,19 +95,56 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         taken: Taken,
         from: Vec<Range<usize>>,
     ) {
-        let copy = match self.vim.settings.clipboard {
+        self.store_register_to(self.register, register, taken, from);
+    }
+
+    /// [`Self::store_register`] と同じだが、書くレジスタを `name` にする（Visual の `p` で置き換えた文字列は、
+    /// `"a` で貼っても名前のないレジスタへ。Vim と同じ）
+    pub(super) fn store_register_to(
+        &mut self,
+        name: Option<RegisterName>,
+        register: Register,
+        taken: Taken,
+        from: Vec<Range<usize>>,
+    ) {
+        if let Some(RegisterName::Unsupported(key)) = name {
+            self.notify(Notice::InvalidRegister(key));
+        }
+        let sync = match self.vim.settings.clipboard {
             ClipboardSync::Always => true,
             ClipboardSync::Yank => taken == Taken::Yank,
             ClipboardSync::Never => false,
         };
-        if copy {
+        let copied = self
+            .vim
+            .memory
+            .registers
+            .write(name, register, taken == Taken::Yank, sync);
+        if let Some(copied) = copied {
             self.out.push(Command::CopyToClipboard {
-                text: register.text.clone(),
+                text: copied.text,
                 from,
             });
-            self.vim.memory.clipboard = Some(register.text.clone());
         }
-        self.vim.memory.register = Some(register);
+    }
+
+    /// 貼るレジスタの中身（`"a` などの前置きで選んだもの）。空なら Vim と同じく E353 を知らせて `None`
+    /// （`"_` は何も貼らず、知らせもしない。zz が持たないレジスタは E354）
+    pub(super) fn register_to_put(&mut self) -> Option<Register> {
+        let name = self.register;
+        match self.vim.memory.registers.get(name) {
+            Some(register) if !register.text.is_empty() => Some(register.clone()),
+            _ if name == Some(RegisterName::BlackHole) => None,
+            _ if let Some(RegisterName::Unsupported(key)) = name => {
+                self.notify(Notice::InvalidRegister(key));
+                None
+            }
+            _ => {
+                let key = name.map_or('"', RegisterName::key);
+                self.notify(Notice::NothingInRegister(key.to_ascii_lowercase()));
+                None
+            }
+        }
     }
 
     /// 文字単位でヤンク・削除した `range` の文字列をレジスタに入れる
@@ -152,26 +176,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Shell が読んだクリップボードの中身。最後に知っている中身と違えば、ほかでコピーされたものなので、
     /// `p` で貼れるようレジスタに入れる
     pub(super) fn clipboard_read(&mut self, text: &str) {
-        if self.vim.settings.clipboard == ClipboardSync::Never
-            || self.vim.memory.clipboard.as_deref() == Some(text)
-        {
-            return;
-        }
-        self.vim.memory.clipboard = Some(text.to_string());
-        if text.is_empty() {
-            return;
-        }
-        self.vim.memory.register = Some(register_from_clipboard(text));
+        let sync = self.vim.settings.clipboard != ClipboardSync::Never;
+        self.vim.memory.registers.clipboard_read(text, sync);
     }
 
     /// `p`（`after`）`P`: レジスタの内容を回数分貼る。行単位なら行の下 / 上に貼る
     pub(super) fn put(&mut self, after: bool, count: usize) {
-        let Some(register) = self.vim.memory.register.clone() else {
+        let Some(register) = self.register_to_put() else {
             return;
         };
-        if register.text.is_empty() {
-            return;
-        }
         if register.kind == RegisterKind::Blockwise {
             self.put_block(&register.text, after, count);
             return;
@@ -227,7 +240,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換える。`p` なら消した文字列をレジスタに入れる
     pub(super) fn put_over_visual(&mut self, visual: Visual, put: PutOver) {
-        let Some(register) = self.vim.memory.register.clone() else {
+        let Some(register) = self.register_to_put() else {
             return;
         };
         let range = self.visual_selection(visual);
@@ -238,7 +251,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let replacement = put_replacement(register, &selected, linewise_selection);
         self.vim.mode = Mode::Normal;
         if put == PutOver::Swap {
-            self.store_register(
+            self.store_register_to(
+                None,
                 replaced_register(selected, linewise_selection),
                 Taken::Delete,
                 vec![range.clone()],
@@ -274,11 +288,11 @@ mod tests {
     #[test]
     fn text_copied_elsewhere_is_linewise_when_it_ends_with_a_newline() {
         assert_eq!(
-            register_from_clipboard("a\nb\n"),
+            Register::from_clipboard("a\nb\n"),
             register("a\nb\n", RegisterKind::Linewise)
         );
         assert_eq!(
-            register_from_clipboard("a\nb"),
+            Register::from_clipboard("a\nb"),
             register("a\nb", RegisterKind::Charwise)
         );
     }
