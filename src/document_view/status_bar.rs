@@ -4,9 +4,10 @@
 
 use gpui_kit::component::{ActiveTheme, h_flex, tooltip::Tooltip};
 use gpui_kit::{
-    Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, div, px, rgb,
 };
+use zz_core::config::mode_colors::Badge;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -65,19 +66,21 @@ impl DocumentView {
         status_text(pending, self.messages.text())
     }
 
+    /// モード表示を描く色（Vim が OFF のときと、設定の `vim.mode_colors` が OFF のときは `None`）
+    pub(super) fn mode_badge(&self, cx: &App) -> Option<Badge> {
+        if !self.vim_enabled() {
+            return None;
+        }
+        crate::theme::mode_badge(self.shown_mode(), cx)
+    }
+
     /// ステータスバー左のモード表示。押すと Vim を ON / OFF にする
     fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let (label, color) = if self.vim_enabled() {
-            let mode = self.shown_mode();
-            let color = self
-                .config
-                .vim
-                .mode_color(mode)
-                .map(|color| Hsla::from(rgb(color.to_u32())));
-            (mode.display_name(), color)
+        let label = if self.vim_enabled() {
+            self.shown_mode().display_name()
         } else {
-            ("VIM OFF", None)
+            "VIM OFF"
         };
         // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
         let badge = div()
@@ -91,8 +94,10 @@ impl DocumentView {
             .tooltip(|window, cx| Tooltip::new(t("Toggle Vim on / off")).build(window, cx))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx))
             .child(label);
-        match color {
-            Some(color) => badge.bg(color).text_color(gpui_kit::white()),
+        match self.mode_badge(cx) {
+            Some(colors) => badge
+                .bg(rgb(colors.background.to_u32()))
+                .text_color(rgb(colors.text.to_u32())),
             None => badge.text_color(theme.muted_foreground),
         }
     }

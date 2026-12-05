@@ -104,13 +104,9 @@ fn replace_mode_draws_an_underline_cursor_and_its_own_status(cx: &mut TestAppCon
     render(cx);
     let look = cx.update(|window, cx| view.read(cx).cursor_look(window, cx));
     assert_eq!(look, Some((Look::Underline, true)));
-    let (shown, color) = view.read_with(cx, |view, _| {
-        let mode = view.shown_mode();
-        (mode, view.config.vim.mode_color(mode))
-    });
+    let (shown, badge) = view.read_with(cx, |view, cx| (view.shown_mode(), view.mode_badge(cx)));
     assert_eq!(shown.to_string(), "REPLACE");
-    assert_eq!(
-        color,
-        Some(zz_core::config::VimConfig::default().replace_color)
-    );
+    let replace = cx.update(|_, cx| crate::theme::mode_badge(ModeKind::Replace, cx));
+    assert!(badge.is_some());
+    assert_eq!(badge, replace);
 }

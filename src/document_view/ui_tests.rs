@@ -13,6 +13,7 @@ mod find_bar;
 mod git_menu;
 mod invisibles;
 mod measure;
+mod mode_badge;
 mod multi_cursor;
 mod replace_mode;
 mod search_marks;
