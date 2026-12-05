@@ -1,0 +1,169 @@
+//! カーソルの見た目（モードごとの形・選択の行）と、置かれる位置（マウスで本文を押す・元に戻す / やり直す）。
+//! 失敗したときに読む要約（モード・カーソル・選択・知らせ・テキスト）もここで確かめる。
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::vim::ModeKind;
+
+use super::super::DocumentView;
+use super::{mode, open, text, text_cursor};
+use crate::test_support::{keys, summary};
+
+// MARK: 失敗したときに読む要約
+
+/// 失敗したときに読む要約に、モード・カーソルの行と列・選択・知らせ・テキストが出る
+#[gpui_kit::test]
+fn summary_describes_mode_cursor_and_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\n", |_| {});
+    keys(cx, "jl/zz<enter>");
+    let summary = summary(&view, cx);
+    assert!(
+        summary.starts_with("mode=Normal cursor=4 (line 1, column 1) selection=4..4 "),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("message=\"E486: Pattern not found: zz\" (error)"),
+        "{summary}"
+    );
+    assert!(summary.ends_with("text=\"ab\\ncd\\n\""), "{summary}");
+}
+
+// MARK: カーソル
+
+fn cursor_look(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Option<(super::super::cursor::Look, bool)> {
+    cx.update(|window, cx| view.read(cx).cursor_look(window, cx))
+}
+
+#[gpui_kit::test]
+fn normal_mode_draws_own_block_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    assert_eq!(
+        cursor_look(&view, cx),
+        Some((super::super::cursor::Look::Block, true))
+    );
+}
+
+#[gpui_kit::test]
+fn visual_mode_draws_block_cursor_on_the_moving_end(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", |_| {});
+    keys(cx, "lvl");
+    assert_eq!(
+        cursor_look(&view, cx),
+        Some((super::super::cursor::Look::Block, true))
+    );
+    let shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            (view.state.read(cx).selected_range(), view.shown_cursor(cx))
+        })
+    };
+    // エディタコンポーネントの選択は `c` の後ろまで。カーソルは `c` に描く
+    assert_eq!(shown(&view, cx), (1..3, 2));
+    keys(cx, "o");
+    assert_eq!(shown(&view, cx), (1..3, 1));
+    keys(cx, "<esc>Vj");
+    assert_eq!(shown(&view, cx).1, 6);
+}
+
+#[gpui_kit::test]
+fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n\nij\n", |_| {});
+    keys(cx, "lvjj");
+    let spans = cx.update(|window, cx| {
+        let view = view.read(cx);
+        let state = view.state.read(cx);
+        super::super::selection_corners::selection_spans(state, window, cx).unwrap_or_default()
+    });
+    // `bcd` と改行、`efgh` と改行、空の行の改行
+    assert_eq!(spans.len(), 3, "{spans:?}");
+    assert!(spans[0].left > spans[1].left);
+    assert_eq!(spans[1].left, spans[2].left);
+    assert!(spans[2].right > spans[2].left);
+    assert!(spans[1].right > spans[2].right);
+}
+
+#[gpui_kit::test]
+fn selection_rows_are_found_when_scrolled_past_the_first_line(cx: &mut TestAppContext) {
+    let text = "line\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &text, |_| {});
+    keys(cx, "Gkvk");
+    let spans = cx.update(|window, cx| {
+        let state = view.read(cx).state.read(cx);
+        super::super::selection_corners::selection_spans(state, window, cx)
+    });
+    assert_eq!(spans.map(|spans| spans.len()), Some(2));
+}
+
+#[gpui_kit::test]
+fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
+        config.cursor.blinking = zz_core::config::CursorBlinking::Blink;
+    });
+    keys(cx, "i");
+    assert_eq!(cursor_look(&view, cx), None);
+    let (view, cx) = open(cx, "b.txt", "abc\n", |config| {
+        config.cursor.blinking = zz_core::config::CursorBlinking::Expand;
+    });
+    keys(cx, "i");
+    assert_eq!(
+        cursor_look(&view, cx),
+        Some((super::super::cursor::Look::Line, true))
+    );
+}
+
+// MARK: マウスで本文を押す
+
+#[gpui_kit::test]
+fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let past_end = gpui_kit::point(
+        bounds.right() - gpui_kit::px(4.),
+        bounds.top() + gpui_kit::px(4.),
+    );
+    let none = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(past_end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    // エディタコンポーネントは行末（改行の上）に置くが、描くのは Vim が戻す先の `c`
+    let placed_and_shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            (view.state.read(cx).cursor(), view.shown_cursor(cx))
+        })
+    };
+    assert_eq!(placed_and_shown(&view, cx), (3, 2));
+
+    cx.simulate_mouse_up(past_end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(placed_and_shown(&view, cx), (2, 2));
+}
+
+// MARK: 元に戻す / やり直す
+
+/// Vim の `u` で元に戻すと、カーソルは変わり始めた所へ動く（エディタコンポーネントは動かさない）
+#[gpui_kit::test]
+fn undo_moves_the_cursor_to_the_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one\nxyz\nthree\n", |_| {});
+    keys(cx, "jdd");
+    assert_eq!(text(&view, cx), "one\nthree\n");
+    keys(cx, "gg");
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\nxyz\nthree\n");
+    assert_eq!(text_cursor(&view, cx), 4, "消した行の頭");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// `x` を元に戻す・やり直すと、どちらもその文字の位置へ動く
+#[gpui_kit::test]
+fn undo_and_redo_follow_a_character_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jlx");
+    assert_eq!(text(&view, cx), "abc\ndf\n");
+    keys(cx, "gg");
+    keys(cx, "u");
+    assert_eq!(text_cursor(&view, cx), 5);
+    keys(cx, "gg<c-r>");
+    assert_eq!(text(&view, cx), "abc\ndf\n");
+    assert_eq!(text_cursor(&view, cx), 5);
+}

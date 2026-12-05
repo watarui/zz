@@ -1,0 +1,96 @@
+//! Insert モードを本物のエディタコンポーネントで動かす: `jk` で抜ける・手を付けていない自動の字下げを消す・
+//! Tab と Backspace の字下げの幅。
+
+use gpui_kit::TestAppContext;
+use zz_core::config::AppConfig;
+use zz_core::vim::ModeKind;
+
+use super::{mode, open, open_restored, selected, text};
+use crate::test_support::keys;
+
+/// `jk` で Insert モードを抜けると、打った `j` を消し、Esc と同じくカーソルを 1 文字左（打った最後の文字）に置く
+#[gpui_kit::test]
+fn leaving_insert_mode_with_jk_erases_the_j(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "lixyjk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "axybc\n");
+    assert_eq!(selected(&view, cx), 2..2);
+}
+
+/// `o` で入れた字下げに何も打たずに `jk` で抜けると、`j` と字下げを消し、カーソルは空の行の頭
+#[gpui_kit::test]
+fn leaving_an_untouched_auto_indent_with_jk_removes_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "    abc\nd\n", |_| {});
+    keys(cx, "ojk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "    abc\n\nd\n");
+    assert_eq!(selected(&view, cx), 8..8);
+}
+
+/// Insert モードの Enter でエディタが入れた字下げも、何も打たずに抜けたら消す
+#[gpui_kit::test]
+fn leaving_right_after_enter_removes_the_new_line_indent(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "    abc\n", |_| {});
+    keys(cx, "A<enter>x<esc>");
+    assert_eq!(text(&view, cx), "    abc\n    x\n");
+    keys(cx, "A<enter><esc>");
+    assert_eq!(text(&view, cx), "    abc\n    x\n\n");
+}
+
+/// 自動で入れた字下げに何も打たずに Enter を押すと、その行の字下げを消す（字下げは新しい行へ移り、
+/// 空の行に空白を残さない。Vim と同じ）
+#[gpui_kit::test]
+fn breaking_an_untouched_auto_indent_leaves_no_blanks_on_the_empty_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "    abc\n", |_| {});
+    keys(cx, "o<enter>x<esc>");
+    assert_eq!(text(&view, cx), "    abc\n\n    x\n");
+    // エディタが Enter で入れた字下げも同じ
+    keys(cx, "A<enter><enter>y<esc>");
+    assert_eq!(text(&view, cx), "    abc\n\n    x\n\n    y\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// 矩形選択の `I` を `jk` で抜けても、ほかの行に同じ文字列が入り、`j` はどの行にも残らない
+#[gpui_kit::test]
+fn leaving_a_block_insert_with_jk_replicates_without_the_j(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\n", |_| {});
+    keys(cx, "l<c-v>jjI-jk");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "a-b\nc-d\ne-f\n");
+    assert_eq!(selected(&view, cx), 1..1);
+}
+
+/// `:set ts` で決めたタブの幅は付帯情報に残り、戻したタブでも Insert モードの Tab と `>>` に効く
+#[gpui_kit::test]
+fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
+    use zz_core::app::document::{Document, DocumentEvent};
+    use zz_core::config::TabWidth;
+
+    let mut document = Document::scratch();
+    let two = TabWidth::new(2).unwrap();
+    document.handle(DocumentEvent::SetTabWidth(two), &AppConfig::default());
+    let (view, cx) = open_restored(cx, Document::restore(document.snapshot()), "a\nb\n", 0);
+    keys(cx, ">>ji<tab><esc>");
+    assert_eq!(text(&view, cx), "  a\n  b\n");
+}
+
+/// Insert モードの Tab は次の字下げの幅の倍数の列まで空白を入れる（Neovim の既定の `smarttab`）
+#[gpui_kit::test]
+fn insert_mode_tab_fills_up_to_the_next_tab_stop(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\n", |_| {});
+    keys(cx, "A<tab>x<tab>y<esc>");
+    assert_eq!(text(&view, cx), "ab  x   y\n");
+}
+
+/// 字下げの中の Backspace は、1 つ前の字下げの幅の倍数の列まで消す。字下げの外では 1 文字
+#[gpui_kit::test]
+fn insert_mode_backspace_removes_one_indent_level(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "      ab\n", |_| {});
+    keys(cx, "I<bs><esc>");
+    assert_eq!(text(&view, cx), "    ab\n");
+    keys(cx, "I<bs><bs>x<esc>");
+    assert_eq!(text(&view, cx), "xab\n");
+    keys(cx, "A<bs><esc>");
+    assert_eq!(text(&view, cx), "xa\n");
+}
