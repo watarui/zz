@@ -43,22 +43,22 @@ pub fn sort_label(sort: Sort) -> &'static str {
 /// 並べ替えの項目（メニューとコマンドパレットに、この順で並べる）。`None` は区切り
 pub fn sort_items() -> Vec<Option<SortItem>> {
     use {Order::Ascending as Up, Order::Descending as Down};
-    fn item(by: SortBy, order: Order, action: Box<dyn gpui_kit::Action>) -> Option<SortItem> {
+    fn item(by: SortBy, order: Order, action: Box<dyn gpui_kit::Action>) -> SortItem {
         let label = sort_label(Sort::new(by, order));
-        Some((label, label, action))
+        (label, label, action)
     }
     vec![
-        item(SortBy::Auto, Up, Box::new(SortAscending)),
-        item(SortBy::Auto, Down, Box::new(SortDescending)),
+        Some(item(SortBy::Auto, Up, Box::new(SortAscending))),
+        Some(item(SortBy::Auto, Down, Box::new(SortDescending))),
         None,
-        item(SortBy::Text, Up, Box::new(SortAToZ)),
-        item(SortBy::Text, Down, Box::new(SortZToA)),
-        item(SortBy::Number, Up, Box::new(SortSmallestFirst)),
-        item(SortBy::Number, Down, Box::new(SortLargestFirst)),
-        item(SortBy::Date, Up, Box::new(SortOldestFirst)),
-        item(SortBy::Date, Down, Box::new(SortNewestFirst)),
-        item(SortBy::Length, Up, Box::new(SortShortestFirst)),
-        item(SortBy::Length, Down, Box::new(SortLongestFirst)),
+        Some(item(SortBy::Text, Up, Box::new(SortAToZ))),
+        Some(item(SortBy::Text, Down, Box::new(SortZToA))),
+        Some(item(SortBy::Number, Up, Box::new(SortSmallestFirst))),
+        Some(item(SortBy::Number, Down, Box::new(SortLargestFirst))),
+        Some(item(SortBy::Date, Up, Box::new(SortOldestFirst))),
+        Some(item(SortBy::Date, Down, Box::new(SortNewestFirst))),
+        Some(item(SortBy::Length, Up, Box::new(SortShortestFirst))),
+        Some(item(SortBy::Length, Down, Box::new(SortLongestFirst))),
     ]
 }
 

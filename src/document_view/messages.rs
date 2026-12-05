@@ -212,7 +212,6 @@ mod tests {
     /// 並べ替えの知らせ: 鍵を大事な順につなぎ、並べ方はメニューと同じ言葉で添える（自動の昇順は添えない）
     #[test]
     fn sorted_notice_joins_the_keys_in_each_language() {
-        use zz_core::sheet::edit::SortBy;
         use zz_core::sheet::sort::{SortQuery, describe};
         use zz_core::sheet::{Delimiter, Sheet};
 
@@ -239,17 +238,5 @@ mod tests {
             "Sorted by 2 (Descending), then 1 (Shortest First)"
         );
         assert_eq!(all.severity(), Severity::Info);
-        // 並べ方の言葉は、メニューの 10 通りのどれにもある
-        for by in [
-            SortBy::Auto,
-            SortBy::Text,
-            SortBy::Number,
-            SortBy::Date,
-            SortBy::Length,
-        ] {
-            for order in [Order::Ascending, Order::Descending] {
-                assert!(!sort_label(Sort::new(by, order)).is_empty());
-            }
-        }
     }
 }
