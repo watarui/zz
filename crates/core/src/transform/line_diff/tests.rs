@@ -580,6 +580,27 @@ proptest! {
         prop_assert_eq!(inserted_by_ids, inserted);
     }
 
+    /// 行に振る番号は、同じ中身なら同じ・違う中身なら違う。変更前の先頭から順に、初めて出た中身に 0 から振る
+    #[test]
+    fn numbers_are_shared_exactly_by_equal_lines(old in "[ab\n]{0,16}", new in "[ab\n]{0,16}") {
+        let missing = missing_newline(&old, &new);
+        let old_keys = keys(&old, &split(&old), missing == Some(Version::Old));
+        let new_keys = keys(&new, &split(&new), missing == Some(Version::New));
+        let (old_ids, new_ids) = number(&old_keys, &new_keys);
+        let all_keys: Vec<Key> = old_keys.iter().chain(&new_keys).copied().collect();
+        let all_ids: Vec<usize> = old_ids.iter().chain(&new_ids).copied().collect();
+        prop_assert_eq!(all_keys.len(), all_ids.len());
+        let mut next = 0;
+        for (index, (key, id)) in all_keys.iter().zip(&all_ids).enumerate() {
+            if let Some(earlier) = all_keys[..index].iter().position(|earlier| earlier == key) {
+                prop_assert_eq!(*id, all_ids[earlier]);
+            } else {
+                prop_assert_eq!(*id, next);
+                next += 1;
+            }
+        }
+    }
+
     /// 改行で終わらないテキストでも、行の範囲から両側を組み立て直せる
     #[test]
     fn line_ranges_cover_texts_without_a_final_newline(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", coarse: bool) {
@@ -607,6 +628,20 @@ proptest! {
             Hunk::Skipped(count) => *count,
         }).sum();
         prop_assert_eq!(total, if has_change { total_lines } else { 0 });
+    }
+
+    /// 省いた所を戻した行は、最初から全行で並べた行と同じ（改行で終わらないテキスト・同じテキスト・粗い差分でも）
+    #[test]
+    fn expanding_skipped_rows_matches_diffing_all_lines(
+        old in "[ab\n]{0,24}",
+        new in "[ab\n]{0,24}",
+        context in 0usize..4,
+        coarse: bool,
+    ) {
+        let some = side_by_side(&old, &new, context, deadline(coarse));
+        let all = side_by_side(&old, &new, usize::MAX, deadline(coarse));
+        prop_assert_eq!(expand(&some.rows, &old), all.rows.clone());
+        prop_assert_eq!(expand(&all.rows, &old), all.rows);
     }
 
     /// 変わった文字を除くと、左右で同じ文字列（共通部分）が残る
@@ -638,4 +673,87 @@ proptest! {
             }
         }
     }
+}
+
+/// 行の多い CSV（100 万行・50 MB ほど）の差分で、どの段にどれだけかかるかを測る（落とさない。時間を並べるだけ）。
+///
+/// ```sh
+/// cargo test --release -p zz-core -- --ignored --nocapture --exact \
+///     transform::line_diff::tests::measure_line_diff_stages
+/// ```
+#[test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_line_diff_stages() {
+    use std::fmt::Write as _;
+    let mut old = String::from("id,name,city,a,b,c,d,e,f,g\n");
+    let mut row = 0;
+    while old.len() < 50 * 1024 * 1024 {
+        let _ = writeln!(
+            old,
+            "{row},name {},city {},{},{},{},{},{},{},fox {}",
+            row % 97,
+            row % 13,
+            row * 7 % 1000,
+            row * 11 % 1000,
+            row * 13 % 1000,
+            row * 17 % 1000,
+            row * 19 % 1000,
+            row * 23 % 1000,
+            row % 5,
+        );
+        row += 1;
+    }
+    // 1000 行ごとに 1 行を変え、5000 行ごとに 1 行を足した版
+    let mut new = String::with_capacity(old.len() + 4096);
+    for (index, line) in old.lines().enumerate() {
+        if index % 1000 == 500 {
+            new.push_str(&line.replace("name", "NAME"));
+        } else {
+            new.push_str(line);
+        }
+        new.push('\n');
+        if index % 5000 == 2500 {
+            new.push_str("added,row,0,\"\"\n");
+        }
+    }
+    eprintln!("{} bytes, {} lines", old.len(), old.lines().count());
+    let timed = |label: &str, started: Instant| {
+        eprintln!(
+            "{label:<44} {:>9.2} ms",
+            started.elapsed().as_secs_f64() * 1000.
+        );
+    };
+
+    let started = Instant::now();
+    let (old_lines, new_lines) = (split(&old), split(&new));
+    timed("split into lines (both sides)", started);
+    let started = Instant::now();
+    let old_keys = keys(&old, &old_lines, false);
+    let new_keys = keys(&new, &new_lines, false);
+    timed("keys (both sides)", started);
+    let started = Instant::now();
+    let (old_ids, new_ids) = number(&old_keys, &new_keys);
+    timed("number the lines", started);
+    let started = Instant::now();
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, None);
+    timed("Myers on the numbers", started);
+    eprintln!("{} ops", ops.len());
+
+    let started = Instant::now();
+    let diff = lines(&old, &new, None);
+    timed("lines() as a whole", started);
+    let started = Instant::now();
+    let kept = hunks(diff.changes, DEFAULT_CONTEXT);
+    timed("hunks (changes only)", started);
+    eprintln!("{} hunks", kept.len());
+    let started = Instant::now();
+    let some = side_by_side(&old, &new, DEFAULT_CONTEXT, None);
+    timed("side_by_side (changes only) as a whole", started);
+    let started = Instant::now();
+    let all = side_by_side(&old, &new, usize::MAX, None);
+    timed("side_by_side (all lines) as a whole", started);
+    let started = Instant::now();
+    let expanded = expand(&some.rows, &old);
+    timed("expand (changes only -> all lines)", started);
+    assert_eq!(expanded.len(), all.rows.len());
 }

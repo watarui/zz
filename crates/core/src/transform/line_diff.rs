@@ -17,11 +17,11 @@
 //! その行は必ず削除か追加になり、すぐ後ろに「最後の改行がない」印（[`Row::NoNewline`]）を置く。
 //! 両方とも改行で終わる・両方とも終わらないときは、印を出さない（違いではないので）。
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
-use similar::algorithms::IdentifyDistinct;
-use similar::{Algorithm, DiffTag, capture_diff_deadline, capture_diff_slices_deadline};
+use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// 変更の前後に残す、変わっていない行の数
@@ -137,6 +137,23 @@ fn keys<'a>(text: &'a str, lines: &[Range<usize>], unterminated: bool) -> Vec<Ke
         .collect()
 }
 
+/// 同じ中身の行に同じ番号を振る（変更前の先頭から順に、初めて出た中身に次の番号）。
+///
+/// 表は、行の数だけ先に取っておく。足りなくなるたびに広げると、そのたびに入れてある行をすべて読み直して
+/// 置き直すので、行の多いテキストでは、番号を振る時間のほとんどがそれになる
+fn number<'a>(old: &[Key<'a>], new: &[Key<'a>]) -> (Vec<usize>, Vec<usize>) {
+    let mut seen: HashMap<Key<'a>, usize> = HashMap::with_capacity(old.len().max(new.len()));
+    let mut number = |keys: &[Key<'a>]| -> Vec<usize> {
+        keys.iter()
+            .map(|key| {
+                let next = seen.len();
+                *seen.entry(*key).or_insert(next)
+            })
+            .collect()
+    };
+    (number(old), number(new))
+}
+
 /// `hunks` の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hunk {
@@ -155,20 +172,8 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     let old_keys = keys(old, &old_lines, missing_newline == Some(Version::Old));
     let new_keys = keys(new, &new_lines, missing_newline == Some(Version::New));
     // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
-    let ids = IdentifyDistinct::<u32>::new(
-        &old_keys[..],
-        0..old_keys.len(),
-        &new_keys[..],
-        0..new_keys.len(),
-    );
-    let ops = capture_diff_deadline(
-        Algorithm::Myers,
-        ids.old_lookup(),
-        ids.old_range(),
-        ids.new_lookup(),
-        ids.new_range(),
-        deadline,
-    );
+    let (old_ids, new_ids) = number(&old_keys, &new_keys);
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, deadline);
     let mut removed = vec![false; old_lines.len()];
     let mut inserted = vec![false; new_lines.len()];
     for op in ops {
@@ -362,6 +367,58 @@ pub(crate) fn side_by_side(
         rows: pairing.rows,
         precision: Precision::after(deadline),
     }
+}
+
+/// 省いた所（[`Row::Skipped`]）を、変わっていない行に戻す。`rows` は [`side_by_side`] の行、`old` はその変更前のテキスト。
+/// 結果は、同じ 2 つのテキストを全行（`context` が `usize::MAX`）で並べた行と同じ。
+///
+/// 差分は取り直さない。省いた行は変更前と変更後で同じ中身なので、変更前のテキストを、すぐ前の行の終わりから
+/// 改行で割って読む（行番号は前の行から数える）
+#[must_use]
+pub(crate) fn expand(rows: &[Row], old: &str) -> Vec<Row> {
+    let skipped: usize = rows
+        .iter()
+        .map(|row| match row {
+            Row::Skipped(count) => *count,
+            _ => 0,
+        })
+        .sum();
+    let mut expanded = Vec::with_capacity(rows.len().saturating_add(skipped));
+    // 次に来る変更前の行（番号と始まり）と、変更後の行の番号
+    let (mut old_number, mut new_number, mut start) = (1, 1, 0);
+    for row in rows {
+        match row {
+            Row::Skipped(count) => {
+                for _ in 0..*count {
+                    let rest = old.get(start..).unwrap_or_default();
+                    let end = start + rest.find('\n').unwrap_or(rest.len());
+                    expanded.push(Row::Same {
+                        old: old_number,
+                        new: new_number,
+                        line: start..end,
+                    });
+                    old_number += 1;
+                    new_number += 1;
+                    start = end + 1;
+                }
+                continue;
+            }
+            Row::Same { old, new, line } => {
+                (old_number, new_number, start) = (old + 1, new + 1, line.end + 1);
+            }
+            Row::Changed(pair) => {
+                if let Some(left) = pair.left() {
+                    (old_number, start) = (left.number + 1, left.line.end + 1);
+                }
+                if let Some(right) = pair.right() {
+                    new_number = right.number + 1;
+                }
+            }
+            Row::NoNewline(_) => {}
+        }
+        expanded.push(row.clone());
+    }
+    expanded
 }
 
 /// 左右に並べている途中（たまった削除と追加）

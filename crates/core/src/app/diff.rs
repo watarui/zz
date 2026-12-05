@@ -4,6 +4,8 @@
 //! 呼ぶ側が好きな所（裏のスレッドなど）で [`Job::run`] して、結果（[`Computed`]）を [`Diff::finish`] で受け取る。
 //! 向きや範囲を切り替えると新しい [`Job`] を返し、それより前に頼んだ計算の結果は受け取らない（世代で見分ける）。
 //! 並べ方（上下 / 左右）の切り替えは、持っている左右の行（[`Row`]）から組み直す（差分は取り直さない）。
+//! 範囲（変更箇所だけ / 全行）の切り替えも差分は取り直さない: 比べた結果はいつも変更箇所だけの行で持ち、
+//! 全行は、省いた所を変更前のテキストから戻して作る（行の数だけかかるので、これも [`Job`] の中でする）。
 //!
 //! 行はテキストへの範囲で持つ（行を写さない）。一覧（[`Listing`]）を作るときに、持っているテキストから引く。
 
@@ -41,15 +43,6 @@ pub enum Scope {
     All,
 }
 
-impl Scope {
-    fn context(self) -> usize {
-        match self {
-            Self::Changes => line_diff::DEFAULT_CONTEXT,
-            Self::All => usize::MAX,
-        }
-    }
-}
-
 /// 比べる向き。画面では名前の並び（左・右）は変えず、矢印の向きで示す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -85,32 +78,55 @@ pub struct Job {
     old: Arc<str>,
     new: Arc<str>,
     scope: Scope,
+    /// もう比べてあれば、その結果（範囲を切り替えただけなら、差分は取り直さない）
+    compared: Option<Compared>,
 }
 
 impl Job {
-    /// 計算する（`deadline` を過ぎたら粗い差分にする。`None` なら最後まで比べる）
+    /// 計算する（`deadline` を過ぎたら粗い差分にする。`None` なら最後まで比べる）。
+    /// 範囲を切り替えただけなら比べ直さないので、粗いかどうかは前に比べたときのまま
     #[must_use]
     pub fn run(self, deadline: Option<Instant>) -> Computed {
-        let SideBySide { rows, precision } =
-            line_diff::side_by_side(&self.old, &self.new, self.scope.context(), deadline);
+        let compared = self.compared.unwrap_or_else(|| {
+            let SideBySide { rows, precision } =
+                line_diff::side_by_side(&self.old, &self.new, line_diff::DEFAULT_CONTEXT, deadline);
+            Compared {
+                counts: line_diff::counts(&rows),
+                identical: self.old == self.new,
+                rows: rows.into(),
+                precision,
+            }
+        });
+        let all = match self.scope {
+            Scope::Changes => None,
+            Scope::All => Some(line_diff::expand(&compared.rows, &self.old)),
+        };
         Computed {
             generation: self.generation,
-            counts: line_diff::counts(&rows),
-            identical: self.old == self.new,
-            rows,
-            precision,
+            compared,
+            all,
         }
     }
+}
+
+/// 2 つのテキストを比べた結果（向きを変えるまで同じものを使う。範囲の切り替えで [`Job`] に渡すので、行は共有する）
+#[derive(Debug, Clone)]
+struct Compared {
+    /// 左右に並べた、変更箇所だけの行
+    rows: Arc<[Row]>,
+    counts: Counts,
+    /// 同じ中身か（比べたときに 1 回だけ見る。ツールバーを描くたびに全文を比べない）
+    identical: bool,
+    precision: Precision,
 }
 
 /// [`Job::run`] の結果
 #[derive(Debug, Clone)]
 pub struct Computed {
     generation: u64,
-    rows: Vec<Row>,
-    counts: Counts,
-    identical: bool,
-    precision: Precision,
+    compared: Compared,
+    /// 全行を出すなら、省いた所を戻した行
+    all: Option<Vec<Row>>,
 }
 
 /// 描く行。並べ方ごとに行の形が違うので sum type にした
@@ -340,18 +356,23 @@ pub enum Listings {
 /// 計算の結果から作ったもの
 #[derive(Debug, Clone)]
 struct Ready {
-    /// 左右に並べた行（`scope` の範囲）。並べ方を切り替えても取り直さない
-    rows: Vec<Row>,
+    compared: Compared,
+    /// 全行を出しているなら、省いた所を戻した行
+    all: Option<Vec<Row>>,
     shape: Shape,
-    counts: Counts,
-    /// 同じ中身か（計算のときに 1 回だけ比べる。ツールバーを描くたびに全文を比べない）
-    identical: bool,
-    precision: Precision,
+}
+
+impl Ready {
+    /// 左右に並べた行（今の範囲）。並べ方を切り替えても取り直さない
+    fn rows(&self) -> &[Row] {
+        self.all.as_deref().unwrap_or(&self.compared.rows)
+    }
 }
 
 #[derive(Debug, Clone)]
 enum State {
-    Computing,
+    /// 計算を待っている。範囲を切り替えただけなら、比べた結果は持ったまま
+    Computing(Option<Compared>),
     Ready(Ready),
 }
 
@@ -378,21 +399,22 @@ impl Diff {
             layout: Layout::Unified,
             scope: Scope::Changes,
             generation: 0,
-            state: State::Computing,
+            state: State::Computing(None),
         };
-        let job = diff.recompute();
+        let job = diff.recompute(None);
         (diff, job)
     }
 
-    /// 計算をし直す（前に頼んだ計算の結果は受け取らない）
-    fn recompute(&mut self) -> Job {
+    /// 計算をし直す（前に頼んだ計算の結果は受け取らない）。`compared` があれば比べ直さず、今の範囲の行だけ作る
+    fn recompute(&mut self, compared: Option<Compared>) -> Job {
         self.generation = self.generation.wrapping_add(1);
-        self.state = State::Computing;
+        self.state = State::Computing(compared.clone());
         Job {
             generation: self.generation,
             old: self.old.text.clone(),
             new: self.new.text.clone(),
             scope: self.scope,
+            compared,
         }
     }
 
@@ -401,12 +423,11 @@ impl Diff {
         if computed.generation != self.generation {
             return false;
         }
+        let rows = computed.all.as_deref().unwrap_or(&computed.compared.rows);
         self.state = State::Ready(Ready {
-            shape: Shape::new(&computed.rows, self.layout),
-            rows: computed.rows,
-            counts: computed.counts,
-            identical: computed.identical,
-            precision: computed.precision,
+            shape: Shape::new(rows, self.layout),
+            compared: computed.compared,
+            all: computed.all,
         });
         true
     }
@@ -418,17 +439,21 @@ impl Diff {
             Layout::Split => Layout::Unified,
         };
         if let State::Ready(ready) = &mut self.state {
-            ready.shape = Shape::new(&ready.rows, self.layout);
+            ready.shape = Shape::new(ready.rows(), self.layout);
         }
     }
 
-    /// 変更箇所だけ / 全行を切り替える
+    /// 変更箇所だけ / 全行を切り替える（比べてあれば差分は取り直さない。返る [`Job`] は行を作り直すだけ）
     pub fn toggle_scope(&mut self) -> Job {
         self.scope = match self.scope {
             Scope::Changes => Scope::All,
             Scope::All => Scope::Changes,
         };
-        self.recompute()
+        let compared = match &self.state {
+            State::Computing(compared) => compared.clone(),
+            State::Ready(ready) => Some(ready.compared.clone()),
+        };
+        self.recompute(compared)
     }
 
     /// 比べる向きを逆にする（変更前と変更後を入れ替える）
@@ -438,14 +463,14 @@ impl Diff {
             Direction::LeftToRight => Direction::RightToLeft,
             Direction::RightToLeft => Direction::LeftToRight,
         };
-        self.recompute()
+        self.recompute(None)
     }
 
     #[must_use]
     pub fn status(&self) -> Status {
         match &self.state {
-            State::Computing => Status::Computing,
-            State::Ready(ready) => Status::Ready(ready.precision),
+            State::Computing(_) => Status::Computing,
+            State::Ready(ready) => Status::Ready(ready.compared.precision),
         }
     }
 
@@ -500,10 +525,10 @@ impl Diff {
         match (&self.state, self.layout) {
             (State::Ready(ready), _) => match &ready.shape {
                 Shape::Unified(lines) => Lines::Unified(lines),
-                Shape::Split => Lines::Split(&ready.rows),
+                Shape::Split => Lines::Split(ready.rows()),
             },
-            (State::Computing, Layout::Unified) => Lines::Unified(&[]),
-            (State::Computing, Layout::Split) => Lines::Split(&[]),
+            (State::Computing(_), Layout::Unified) => Lines::Unified(&[]),
+            (State::Computing(_), Layout::Split) => Lines::Split(&[]),
         }
     }
 
@@ -541,15 +566,15 @@ impl Diff {
     #[must_use]
     pub fn counts(&self) -> Counts {
         match &self.state {
-            State::Ready(ready) => ready.counts,
-            State::Computing => Counts::default(),
+            State::Ready(ready) => ready.compared.counts,
+            State::Computing(_) => Counts::default(),
         }
     }
 
     /// 同じ中身か（計算中なら `false`）
     #[must_use]
     pub fn is_identical(&self) -> bool {
-        matches!(&self.state, State::Ready(ready) if ready.identical)
+        matches!(&self.state, State::Ready(ready) if ready.compared.identical)
     }
 
     /// タブの名前（`左 ↔ 右`。向きを逆にしても変わらない）

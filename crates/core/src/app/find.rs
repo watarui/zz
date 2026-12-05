@@ -210,6 +210,19 @@ impl FindBar {
         lines: Range<usize>,
         limit: usize,
     ) -> Vec<Mark> {
+        self.marks_within(text, lines, &(0..usize::MAX), limit)
+    }
+
+    /// [`Self::marks`] のうち、`bytes`（テキスト全体のバイトオフセット）にかかる一致だけ（前から `limit` 個）。
+    /// 1 行がとても長いテキストで、画面が見えている所の近くだけを頼む
+    #[must_use]
+    pub fn marks_within<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        lines: Range<usize>,
+        bytes: &Range<usize>,
+        limit: usize,
+    ) -> Vec<Mark> {
         if self.panel.is_none() {
             return Vec::new();
         }
@@ -222,6 +235,7 @@ impl FindBar {
         let Some(span) = marks::line_span(text, lines) else {
             return Vec::new();
         };
+        let span = span.start.max(bytes.start)..span.end.min(bytes.end);
         let first = matches.partition_point(|range| range.end <= span.start);
         let end = matches
             .partition_point(|range| range.start < span.end)
@@ -770,6 +784,13 @@ mod tests {
         h.select(7..7);
         assert_eq!(marked(&h, 1..2), [(6..7, Match)], "選択が一致から離れた");
         assert_eq!(h.bar.marks(&h.text, 0..9, 2).len(), 2, "多くても limit 個");
+        let within = |bytes: Range<usize>| -> Vec<Range<usize>> {
+            let marks = h.bar.marks_within(&h.text, 0..9, &bytes, 100);
+            marks.into_iter().map(|mark| mark.range).collect()
+        };
+        assert_eq!(within(4..7), [6..7], "バイトの範囲にかかる一致だけ");
+        assert_eq!(within(3..10), [3..4, 6..7, 9..10]);
+        assert!(within(4..6).is_empty(), "かかる一致がない");
         h.send(FindEvent::Hide);
         assert_eq!(marked(&h, 0..9), [], "閉じた");
     }

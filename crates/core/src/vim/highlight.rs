@@ -62,6 +62,22 @@ impl SearchHighlight {
         lines: Range<usize>,
         limit: usize,
     ) -> Vec<Range<usize>> {
+        self.ranges_within(text, lines, &(0..usize::MAX), limit)
+    }
+
+    /// [`Self::ranges`] のうち、`bytes`（テキスト全体のバイトオフセット）にかかる一致だけを、前から `limit` 個返す。
+    ///
+    /// 1 行がとても長いテキスト（改行のない JSON など）では、見えている行の一致が多すぎて塗りきれないので、
+    /// 画面は見えている所の近くだけを頼む。一致は行の先頭から探す（途中から探すと、`^` や手前から続く一致が
+    /// 変わるので）。`bytes` より後ろは探さない
+    #[must_use]
+    pub fn ranges_within<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        lines: Range<usize>,
+        bytes: &Range<usize>,
+        limit: usize,
+    ) -> Vec<Range<usize>> {
         let Some(span) = marks::line_span(text, lines) else {
             return Vec::new();
         };
@@ -72,8 +88,10 @@ impl SearchHighlight {
         let window = text.slice(span);
         query
             .matches(&window)
-            .take(limit)
             .map(|range| range.start + start..range.end + start)
+            .skip_while(|range| range.end <= bytes.start)
+            .take_while(|range| range.start < bytes.end)
+            .take(limit)
             .collect()
     }
 
@@ -187,6 +205,36 @@ mod tests {
             for pair in ranges.windows(2) {
                 prop_assert!(pair[0].end <= pair[1].start, "{pair:?}");
             }
+        }
+
+        /// バイトの範囲で絞った一致は、絞らずに求めた一致のうち、その範囲にかかるものを前から `limit` 個
+        #[test]
+        fn ranges_within_bytes_are_the_ranges_touching_them(
+            text in "[ab\\nあ ]{0,40}",
+            pattern in proptest::sample::select(PATTERNS),
+            first in 0usize..4,
+            len in 0usize..8,
+            from in 0usize..48,
+            width in 0usize..48,
+            limit in 0usize..20,
+        ) {
+            let buffer = Buffer::new(text);
+            let Some(highlight) = SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor) else {
+                return Ok(());
+            };
+            let lines = first..first + len;
+            let bytes = from..from + width;
+            let expected: Vec<_> = highlight
+                .ranges(&buffer, lines.clone(), usize::MAX)
+                .into_iter()
+                .filter(|range| range.start < bytes.end && bytes.start < range.end)
+                .take(limit)
+                .collect();
+            prop_assert_eq!(highlight.ranges_within(&buffer, lines.clone(), &bytes, limit), expected);
+            prop_assert_eq!(
+                highlight.ranges_within(&buffer, lines.clone(), &(0..usize::MAX), limit),
+                highlight.ranges(&buffer, lines, limit)
+            );
         }
 
         /// 打っていないときは、カーソルのある一致だけを濃くする: 今いる一致はカーソルが一致の中にあれば 1 つ
