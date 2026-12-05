@@ -10,8 +10,8 @@ use std::ops::Range;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
-use super::super::DocumentView;
-use super::{keys, open, text};
+use super::super::{DocumentView, ShowFind};
+use super::{act, keys, open, selected, text};
 use crate::test_support::render;
 
 const NONE: [Range<usize>; 0] = [];
@@ -165,4 +165,115 @@ fn a_very_long_line_marks_only_the_matches_near_the_visible_bytes(cx: &mut TestA
 
     keys(cx, "0");
     assert_eq!(marks(&view, cx), start, "先頭に戻れば、また先頭の近く");
+}
+
+// MARK: 折り返さないときの長い行（行番号の欄あり・横スクロール）
+
+const UNIT: usize = 8;
+/// 改行のない 1 行に入れる一致の数（160 KB。先頭から数えた上限の数より多い）
+const COUNT: usize = 20_000;
+/// Vim の回数の上限（99999）で届く、上限の数より後ろの一致
+const MIDDLE: usize = 12_499;
+
+fn unwrapped(config: &mut AppConfig) {
+    config.editor.soft_wrap = false;
+}
+
+/// `fox bar ` を並べた行の、`index` 個目の一致
+fn fox(index: usize) -> Range<usize> {
+    index * UNIT..index * UNIT + 3
+}
+
+/// 塗っている一致が、`at` 個目の一致とその左右の続いた一致で、画面の幅ほどの数であること
+/// （行の先頭から上限の数まで、ではない。右端の 1 つだけ、でもない）
+#[track_caller]
+fn assert_marked_around(painted: &[Range<usize>], at: usize) {
+    // 長い一覧を失敗の文に並べない
+    let (count, ends) = (painted.len(), (painted.first(), painted.last()));
+    assert!(painted.contains(&fox(at)), "{at}: {count} marks {ends:?}");
+    assert!((4..400).contains(&count), "{count} marks {ends:?}");
+    let first = painted.first().map_or(0, |range| range.start / UNIT);
+    for (index, range) in painted.iter().enumerate() {
+        assert_eq!(*range, fox(first + index), "続いた一致");
+    }
+}
+
+/// 折り返さない設定で、改行のない長い 1 行の行末へ行くと、行末の近くの見えている一致を塗る
+#[gpui_kit::test]
+fn an_unwrapped_long_line_marks_the_matches_at_its_end(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
+    keys(cx, "/fox<enter>$");
+    assert_marked_around(&marks(&view, cx), COUNT - 1);
+    keys(cx, "0");
+    assert_marked_around(&marks(&view, cx), 0);
+}
+
+/// 同じ行の途中へ横にスクロールしたら、そこで見えている一致を塗る
+#[gpui_kit::test]
+fn an_unwrapped_long_line_marks_the_matches_in_its_middle(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
+    keys(cx, &format!("/fox<enter>{}|", MIDDLE * UNIT + 1));
+    assert_marked_around(&marks(&view, cx), MIDDLE);
+}
+
+/// 長い行の末尾の近くにいて、下が短い行でも、長い行の見えている一致を塗る。短い行は、見えている桁に何もない
+#[gpui_kit::test]
+fn an_unwrapped_long_line_above_short_lines_marks_the_matches_at_its_end(cx: &mut TestAppContext) {
+    let text = format!("{}\nfox\nfox bar fox\n", "fox bar ".repeat(COUNT));
+    let (view, cx) = open(cx, "a.txt", &text, unwrapped);
+    keys(cx, "/fox<enter>gg$");
+    assert_marked_around(&marks(&view, cx), COUNT - 1);
+    // 行をまたぐ一致も、見えている所にかかれば塗る
+    keys(cx, "/bar \\nfox<enter>gg$");
+    assert_eq!(marks(&view, cx), [COUNT * UNIT - 4..COUNT * UNIT + 4]);
+    keys(cx, "/fox<enter>gg$");
+    // 行頭に戻れば、短い行の一致も見えている
+    keys(cx, "0");
+    let painted = marks(&view, cx);
+    let below = COUNT * UNIT + 1;
+    for range in [
+        fox(0),
+        below..below + 3,
+        below + 4..below + 7,
+        below + 12..below + 15,
+    ] {
+        assert!(painted.contains(&range), "{range:?}");
+    }
+}
+
+/// CSV は既定で折り返さない。幅のとても広い行をテキストのまま横にスクロールしても、見えている一致を塗る
+#[gpui_kit::test]
+fn a_very_wide_csv_row_marks_the_matches_scrolled_into_view(cx: &mut TestAppContext) {
+    let row = "fox,bar,".repeat(COUNT);
+    let text = format!("{row}\n{row}\n");
+    let (view, cx) = open(cx, "a.csv", &text, |config| config.csv.table = false);
+    keys(cx, "/fox<enter>$");
+    let painted = marks(&view, cx);
+    let second = COUNT * UNIT + 1;
+    let (above, below): (Vec<_>, Vec<_>) = painted
+        .iter()
+        .cloned()
+        .partition(|range| range.end < second);
+    assert_marked_around(&above, COUNT - 1);
+    // 下の行も同じ桁が見えている
+    let below: Vec<_> = below
+        .iter()
+        .map(|range| range.start - second..range.end - second)
+        .collect();
+    assert_eq!(below, above);
+}
+
+/// 検索バーの一致も、折り返さない長い行の途中で、見えているものを塗る
+#[gpui_kit::test]
+fn the_find_bar_marks_the_matches_in_the_middle_of_an_unwrapped_long_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
+    keys(cx, &format!("{}|", MIDDLE * UNIT + 1));
+    act(cx, ShowFind);
+    keys(cx, "fox");
+    for _ in 0..3 {
+        let chosen = selected(&view, cx);
+        assert!(chosen.start >= MIDDLE * UNIT, "{chosen:?}");
+        assert_marked_around(&marks(&view, cx), chosen.start / UNIT);
+        keys(cx, "<enter>");
+    }
 }
