@@ -313,9 +313,11 @@ fn operator_command(rng: &mut Rng) -> String {
 fn visual_command(rng: &mut Rng) -> String {
     let start = rng.pick(&["v", "V", "<C-v>"]);
     // 動かすキーのほか、文のテキストオブジェクト（選択を作り直すか広げる）
+    let mut sentence = false;
     let moves: String = (0..=rng.below(2))
         .map(|_| {
             if rng.chance(15) {
+                sentence = true;
                 format!("{}{}", count(rng), rng.pick(SENTENCE_OBJECTS))
             } else {
                 motion(rng)
@@ -326,7 +328,8 @@ fn visual_command(rng: &mut Rng) -> String {
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "X", "D",
         "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
     ];
-    if start == "<C-v>" {
+    // `I` `A` は矩形だけ（文のテキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
+    if start == "<C-v>" && !sentence {
         actions.extend(["I", "A"]);
     }
     let action = rng.pick(&actions);
