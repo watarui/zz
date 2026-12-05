@@ -20,7 +20,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
     Task, TestSupportExt as _, Window, div,
 };
-use zz_core::app::diff::{self, Anchor, Diff, Job, LineInfo, Listings};
+use zz_core::app::diff::{self, Anchor, Diff, Granularity, Job, LineInfo, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::AppConfig;
 use zz_core::search::Direction;
@@ -108,7 +108,8 @@ pub struct DiffView {
 impl EventEmitter<DiffEvent> for DiffView {}
 
 impl DiffView {
-    /// `old`（変更前）と `new`（変更後）を比べる。計算中の画面で作り、裏で計算を始める
+    /// 行の中の変わった所を文字ごとに比べる差分ビューア（ほかは `with_granularity` と同じ。テストで使う）
+    #[cfg(test)]
     pub fn new(
         old: diff::Side,
         new: diff::Side,
@@ -117,10 +118,27 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with_time_limit(old, new, config, host, diff::TIME_LIMIT, window, cx)
+        let diff = Diff::new(old, new);
+        Self::start(diff, config, host, diff::TIME_LIMIT, window, cx)
     }
 
-    /// 時間の上限を決めて作る（テストでは 0 にして、粗い差分の知らせを確かめる）
+    /// `old`（変更前）と `new`（変更後）を比べる。計算中の画面で作り、裏で計算を始める。
+    /// 行の中の変わった所は、`granularity` の細かさ（CSV / TSV どうしならセルごと）で比べる
+    pub fn with_granularity(
+        old: diff::Side,
+        new: diff::Side,
+        granularity: Granularity,
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let diff = Diff::with_granularity(old, new, granularity);
+        Self::start(diff, config, host, diff::TIME_LIMIT, window, cx)
+    }
+
+    /// 時間の上限を決めて作る（0 にして、粗い差分の知らせを確かめる）
+    #[cfg(test)]
     pub(crate) fn with_time_limit(
         old: diff::Side,
         new: diff::Side,
@@ -130,7 +148,18 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (diff, job) = Diff::new(old, new);
+        Self::start(Diff::new(old, new), config, host, time_limit, window, cx)
+    }
+
+    /// 作ったばかりの差分（計算中）と、その計算から作る
+    fn start(
+        (diff, job): (Diff, Job),
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        time_limit: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let panes = Panes::Computing {
             _work: compute(job, time_limit, window, cx),
         };

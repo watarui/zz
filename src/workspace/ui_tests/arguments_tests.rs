@@ -99,6 +99,28 @@ fn diff_opens_only_a_diff_tab_with_the_first_file_as_old_and_the_second_as_new(
     assert_eq!(new, side("new.txt", "alpha\ngamma\n"));
 }
 
+/// CSV どうしの `--diff` は、変わったセルを丸ごと強調する。ふつうのテキストどうしは文字ごと
+#[gpui_kit::test]
+fn diff_of_two_csv_files_highlights_whole_cells(cx: &mut TestAppContext) {
+    let (old, new) = ("id,name\n1,alice\n", "id,name\n1,alike\n");
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/old.csv", old)
+            .with_file("/w/new.csv", new)
+            .with_file("/w/old.txt", old)
+            .with_file("/w/new.txt", new),
+    );
+    let (workspace, cx, failures) =
+        launch(cx, &host, None, &["--diff", "/w/old.csv", "/w/new.csv"]);
+    assert_eq!(failures, Vec::<String>::new());
+    cx.run_until_parked();
+    assert_eq!(super::diff_highlights(&workspace, cx), ["alice", "alike"]);
+    let failures = open_arguments(&workspace, cx, &["--diff", "/w/old.txt", "/w/new.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    cx.run_until_parked();
+    assert_eq!(super::diff_highlights(&workspace, cx), ["c", "k"]);
+}
+
 /// 名前が同じ 2 つのファイルは、渡されたパスで見分ける
 #[gpui_kit::test]
 fn diff_titles_two_files_of_the_same_name_by_their_paths(cx: &mut TestAppContext) {

@@ -2,13 +2,18 @@
 //!
 //! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
 //! コマンドラインからは、タブを通さずに 2 つのファイルを比べる（`compare_files`）。
+//!
+//! 比べる 2 つがどちらも同じ区切り文字の CSV / TSV なら、行の中の変わった所をセルごとに比べる
+//! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルと git の HEAD ならパスと中身から決めた言語のもの。
+//! クリップボードには言語がないので、相手にすると文字ごとに比べる。
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`host`）」「知らせる（`tell`）」だけを頼む。
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
-use zz_core::app::diff;
+use zz_core::app::diff::{self, Granularity};
 use zz_core::app::tabs::{DocumentId, TabsEvent};
+use zz_core::sheet::Delimiter;
 
 use super::Workspace;
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
@@ -55,9 +60,12 @@ impl Workspace {
             Compare::Clipboard => cx
                 .read_from_clipboard()
                 .and_then(|item| item.text())
-                .map(|text| diff::Side {
-                    title: t("Clipboard").to_string(),
-                    text: text.replace("\r\n", "\n").replace('\r', "\n").into(),
+                .map(|text| Compared {
+                    side: diff::Side {
+                        title: t("Clipboard").to_string(),
+                        text: text.replace("\r\n", "\n").replace('\r', "\n").into(),
+                    },
+                    delimiter: None,
                 })
                 .ok_or_else(|| t("No text on the clipboard").to_string()),
             Compare::Tab(id) => {
@@ -84,7 +92,7 @@ impl Workspace {
     fn compare_with_head(
         &self,
         path: PathBuf,
-        new: diff::Side,
+        new: Compared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -95,9 +103,12 @@ impl Workspace {
                 .and_then(|bytes| {
                     zz_core::encoding::decode(&bytes).map_err(|_| t("Unknown encoding").to_string())
                 })
-                .map(|document| diff::Side {
-                    title: tf!("{} (HEAD)", file_name(&path)),
-                    text: document.text.into(),
+                .map(|document| Compared {
+                    delimiter: crate::languages::detect(&path, &document.text).delimiter(),
+                    side: diff::Side {
+                        title: tf!("{} (HEAD)", file_name(&path)),
+                        text: document.text.into(),
+                    },
                 })
                 .map_err(|error| tf!("Cannot compare with HEAD: {}", error));
             let _ = this.update_in(cx, |this, window, cx| {
@@ -108,7 +119,7 @@ impl Workspace {
     }
 
     /// 比べるファイルを尋ねてから差分ビューアを開く
-    fn compare_with_chosen_file(new: diff::Side, window: &mut Window, cx: &mut Context<Self>) {
+    fn compare_with_chosen_file(new: Compared, window: &mut Window, cx: &mut Context<Self>) {
         Self::ask_for_files(false, window, cx, move |this, paths, window, cx| {
             let Some(path) = paths.into_iter().next() else {
                 return;
@@ -142,8 +153,8 @@ impl Workspace {
     /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる
     fn open_diff_or_tell(
         &mut self,
-        old: Result<diff::Side, String>,
-        new: diff::Side,
+        old: Result<Compared, String>,
+        new: Compared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -156,14 +167,17 @@ impl Workspace {
     /// 差分ビューアを新しいタブで開く（タブは先に開き、差分はビューアが裏で計算する）
     fn open_diff(
         &mut self,
-        old: diff::Side,
-        new: diff::Side,
+        old: Compared,
+        new: Compared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let id = self.next_id();
         let (config, host) = (self.config.clone(), self.host.clone());
-        let view = cx.new(|cx| DiffView::new(old, new, config, host, window, cx));
+        let granularity = Granularity::between(old.delimiter, new.delimiter);
+        let view = cx.new(|cx| {
+            DiffView::with_granularity(old.side, new.side, granularity, config, host, window, cx)
+        });
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -186,12 +200,15 @@ impl Workspace {
     }
 
     /// ファイルを読んで、比べる片側にする。読めなければ理由
-    fn read_side(&self, path: &Path, title: String) -> Result<diff::Side, String> {
+    fn read_side(&self, path: &Path, title: String) -> Result<Compared, String> {
         self.host
             .load_file(path)
-            .map(|(_, loaded)| diff::Side {
-                title,
-                text: loaded.text.into(),
+            .map(|(_, loaded)| Compared {
+                delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
+                side: diff::Side {
+                    title,
+                    text: loaded.text.into(),
+                },
             })
             .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
     }
@@ -206,12 +223,21 @@ impl Workspace {
     }
 }
 
-/// タブの今の中身（保存前の変更も含む）
-fn side_of(view: &Entity<DocumentView>, cx: &App) -> diff::Side {
+/// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）
+struct Compared {
+    side: diff::Side,
+    delimiter: Option<Delimiter>,
+}
+
+/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの
+fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
     let view = view.read(cx);
-    diff::Side {
-        title: view.title(cx),
-        text: view.text(cx),
+    Compared {
+        side: diff::Side {
+            title: view.title(cx),
+            text: view.text(cx),
+        },
+        delimiter: view.saved_parts(cx).0.language.delimiter(),
     }
 }
 
