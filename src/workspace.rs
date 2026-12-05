@@ -123,6 +123,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // 読み込みから、タブの画面をすべて作り終えるまで
+        let restoring = crate::telemetry::span("session.restore");
         let (tabs, opens) = persist::restore(saved, |path, encoding| match encoding {
             Some(encoding) => host.load_file_as(path, encoding),
             None => host.load_file(path).map(|(_, loaded)| loaded),
@@ -154,6 +156,7 @@ impl Workspace {
         for (id, open) in opens {
             this.insert_document(id, open, window, cx);
         }
+        drop(restoring);
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
         if !problems.is_empty() {
@@ -624,6 +627,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::telemetry::frame_drawn();
         if let Some(pane) = self.active_pane() {
             let title = pane.title(cx);
             window.set_window_title(&format!("{title} — zz"));

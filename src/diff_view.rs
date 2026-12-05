@@ -162,18 +162,27 @@ impl DiffView {
     }
 
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
-        self.diff.toggle_layout();
+        {
+            let _span = crate::telemetry::span("diff.build");
+            self.diff.toggle_layout();
+        }
         self.rebuild(window, cx);
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
-        self.diff.toggle_scope();
+        {
+            let _span = crate::telemetry::span("diff.build");
+            self.diff.toggle_scope();
+        }
         self.rebuild(window, cx);
     }
 
     /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
     fn reverse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.diff.reverse();
+        {
+            let _span = crate::telemetry::span("diff.build");
+            self.diff.reverse();
+        }
         self.rebuild(window, cx);
     }
 
@@ -325,7 +334,11 @@ fn build(
             ViewEvent::PersistRequested | ViewEvent::ExPalette(_) => {}
         })
     };
-    match diff.listings(crate::i18n::language()) {
+    let listings = {
+        let _span = crate::telemetry::span("diff.listings");
+        diff.listings(crate::i18n::language())
+    };
+    match listings {
         Listings::Unified(listing) => {
             let view = listing_view(&listing, cx);
             // 選んでいなければ、一覧の画面が設定に従う（設定を読み直したら合わせる）

@@ -234,6 +234,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _span = crate::telemetry::span("document.new");
         let column_colors = ColumnColors::current(&config, cx);
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBar::new(window, cx);

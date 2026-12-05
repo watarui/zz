@@ -210,6 +210,7 @@ impl AiBar {
                 replacement,
             } => {
                 if self.review.is_none() {
+                    let span = crate::telemetry::span("diff.build");
                     let diff = Diff::new(
                         Side {
                             title: t("Current").to_string(),
@@ -220,6 +221,7 @@ impl AiBar {
                             text: replacement.clone(),
                         },
                     );
+                    drop(span);
                     self.review = Some(cx.new(|cx| DiffRows::new(diff, cx)));
                 }
             }

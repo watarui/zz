@@ -63,6 +63,7 @@ impl DocumentView {
     }
 
     fn open_grid(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
+        let _span = crate::telemetry::span("grid.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         if self.vim_enabled() {
             self.send(vim::Event::Activated, window, cx);

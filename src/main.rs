@@ -49,6 +49,7 @@ use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOpti
 use workspace::{Open, Quit, Workspace};
 
 fn main() {
+    telemetry::started();
     logger::init();
     // 読めないファイルは知らせて飛ばす
     let opens: Vec<Open> = std::env::args()
@@ -77,6 +78,7 @@ fn main() {
         // 終わるときに、処理時間の集計をログに残す
         cx.on_app_quit(|_| {
             telemetry::log_report();
+            telemetry::write_report_json();
             log::logger().flush();
             async {}
         })

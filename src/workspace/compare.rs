@@ -119,7 +119,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match old {
-            Ok(old) => self.open_diff(Diff::new(old, new), window, cx),
+            Ok(old) => {
+                let diff = {
+                    let _span = crate::telemetry::span("diff.build");
+                    Diff::new(old, new)
+                };
+                self.open_diff(diff, window, cx);
+            }
             Err(message) => self.tell(message, cx),
         }
     }

@@ -10,13 +10,16 @@
 //! - 名前ごとに、回数・合計・平均・百分位・最大を覚える（集計は `zz_core::metrics`。1 件ずつは覚えないので軽い）
 //! - [`SLOW`] より長くかかったものは、その場でログに 1 行書く（何が引っかかったかが時刻つきで残る）
 //! - 終了するときと、パレットの「Show Performance Report」で、表をログに書く
+//! - 環境変数 `ZZ_SPANS_JSON` にパスを入れておくと、終了するときにそこへ同じ集計を JSON でも書く
+//!   （直す前と後を、機械で比べるため）
+//! - 起動から最初の描画までを `startup` として 1 回だけ記録する
 //!
 //! 名前は `機能.処理`（`file.load` `vim.key` `grid.render`）。測るのは、利用者の操作 1 回に当たるもの
 //! （キー 1 つ・ファイルを開く・描き直し）と、大きさに比例して重くなるもの（解析・索引づくり）。
 //! 記録は時刻を 2 回読んでロックを 1 回取るだけなので、キーごと・描画ごとに置いてよい。
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use zz_core::metrics::{Histogram, format_micros, report as format_report};
@@ -76,6 +79,67 @@ pub fn log_report() {
     log::info!("performance report\n{}", report());
 }
 
+/// 集計を JSON で書き出す先を指す環境変数（終了するときに書く。AI やスクリプトが前後を比べるため）
+pub const REPORT_JSON_ENV: &str = "ZZ_SPANS_JSON";
+
+/// ここまでの集計を、機械が読む形にする。名前ごとに、回数とマイクロ秒の合計・平均・p50・p95・最大
+pub fn report_json() -> serde_json::Value {
+    let spans = match SPANS.lock() {
+        Ok(spans) => spans,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    to_json(spans.iter().map(|(name, histogram)| (*name, histogram)))
+}
+
+fn to_json<'a>(entries: impl IntoIterator<Item = (&'a str, &'a Histogram)>) -> serde_json::Value {
+    let spans: serde_json::Map<String, serde_json::Value> = entries
+        .into_iter()
+        .filter(|(_, histogram)| histogram.count() > 0)
+        .map(|(name, histogram)| {
+            let row = serde_json::json!({
+                "count": histogram.count(),
+                "total_us": histogram.total_micros(),
+                "mean_us": histogram.mean_micros(),
+                "p50_us": histogram.percentile_micros(50),
+                "p95_us": histogram.percentile_micros(95),
+                "max_us": histogram.max_micros(),
+            });
+            (name.to_string(), row)
+        })
+        .collect();
+    serde_json::json!({ "spans": spans })
+}
+
+/// 環境変数 [`REPORT_JSON_ENV`] があれば、そこへ集計の JSON を書く（書けなければログに残すだけ）
+pub fn write_report_json() {
+    let Some(path) = std::env::var_os(REPORT_JSON_ENV) else {
+        return;
+    };
+    let written = serde_json::to_vec_pretty(&report_json())
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&path, bytes));
+    if let Err(error) = written {
+        log::warn!("cannot write the span report: {error}");
+    }
+}
+
+/// 起動した時刻（[`started`] で覚え、最初の描画で `startup` として記録する）
+static STARTED: OnceLock<Instant> = OnceLock::new();
+static FIRST_FRAME: Once = Once::new();
+
+/// 起動の始まりを覚える（`main` の最初に 1 回）
+pub fn started() {
+    let _ = STARTED.set(Instant::now());
+}
+
+/// ウインドウを描いた。最初の 1 回だけ、起動からここまでを `startup` として記録する
+/// （[`started`] を呼んでいなければ何もしない。テストでは記録しない）
+pub fn frame_drawn() {
+    if let Some(started) = STARTED.get() {
+        FIRST_FRAME.call_once(|| record("startup", started.elapsed()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +157,29 @@ mod tests {
             .unwrap();
         // 2 件（スパンと、じかに記録したもの）
         assert_eq!(line.split_whitespace().nth(1), Some("2"));
+    }
+
+    #[test]
+    fn json_report_has_counts_and_micros_by_name() {
+        let mut slow = Histogram::new();
+        slow.record(1_000);
+        slow.record(3_000);
+        let unused = Histogram::new();
+        let json = to_json([("diff.build", &slow), ("unused", &unused)]);
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "spans": {
+                    "diff.build": {
+                        "count": 2,
+                        "total_us": 4_000,
+                        "mean_us": 2_000,
+                        "p50_us": 1_023,
+                        "p95_us": 3_000,
+                        "max_us": 3_000,
+                    }
+                }
+            })
+        );
     }
 }

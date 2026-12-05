@@ -41,6 +41,7 @@ pub(super) fn new_state(
     window: &mut Window,
     cx: &mut Context<DocumentView>,
 ) -> Entity<EditorState> {
+    let _span = crate::telemetry::span("editor.new_state");
     let language = document.language();
     let editor_language = highlight::editor_language(language);
     let plugs_in = highlight::plugs_in(language);
