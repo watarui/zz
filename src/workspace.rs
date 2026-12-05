@@ -217,6 +217,32 @@ impl Workspace {
         }
     }
 
+    /// 起動のときに渡されたファイルを開く（セッションを戻したあとに呼ぶ）。戻したタブで開いていれば、読み直さずに
+    /// そのタブを選ぶ。読めなかったものは、選んでいるタブで知らせ、文面を返す（端末にも出すため）
+    pub fn open_arguments(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        for path in paths {
+            if self.select_open_file(path, window, cx) {
+                continue;
+            }
+            match self.host.load_file(path) {
+                Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
+                Err(error) => {
+                    log::error!("cannot open {}: {error}", path.display());
+                    let message = format!("{}: {error}", path.display());
+                    self.tell(tf!("Cannot open {}: {}", path.display(), error), cx);
+                    failures.push(message);
+                }
+            }
+        }
+        failures
+    }
+
     fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         for path in paths {
             self.open_path(path, window, cx);

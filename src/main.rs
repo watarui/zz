@@ -44,29 +44,19 @@ mod test_support;
 mod theme;
 mod workspace;
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
-use workspace::{Open, Quit, Workspace};
+use workspace::{Quit, Workspace};
 
 fn main() {
     telemetry::started();
     logger::init();
-    // 読めないファイルは知らせて飛ばす
-    let opens: Vec<Open> = std::env::args()
-        .skip(1)
-        .filter_map(|path| match file::load(Path::new(&path)) {
-            Ok((path, loaded)) => Some(Open::File(path, loaded)),
-            Err(error) => {
-                log::error!("cannot open {path}: {error}");
-                eprintln!("zz: {path}: {error}");
-                None
-            }
-        })
-        .collect();
+    // 起動引数のファイルは、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）
+    let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 
     // Finder の「このアプリで開く」などで渡されたファイル。起動の途中でも届くので、ためておいてウインドウで開く
     let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();
@@ -126,8 +116,9 @@ fn main() {
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 let mut workspace = Workspace::new(config, saved, &problems, host, window, cx);
-                for open in opens {
-                    workspace.open(open, window, cx);
+                // 読めないファイルは知らせて飛ばす
+                for failure in workspace.open_arguments(&arguments, window, cx) {
+                    eprintln!("zz: {failure}");
                 }
                 workspace
             })

@@ -280,6 +280,51 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 8]);
 }
 
+/// 起動のときに渡されたファイルを開く
+fn open_arguments(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    paths: &[&str],
+) -> Vec<String> {
+    let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let failures = cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_arguments(&paths, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    failures
+}
+
+/// 起動引数のファイルがセッションにもあれば、戻したタブを選ぶだけで、ファイルは 1 回しか読まない
+#[gpui_kit::test]
+fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let session = session(vec![file(3, "/w/a.txt"), scratch(5, "memo")], 5);
+    let (workspace, cx) = open(cx, &host, Some(session));
+    let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/b.txt", "/w/gone.txt"]);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+    assert_eq!(host.loads(Path::new("/w/b.txt")), 1);
+    // セッションのタブを選び直し、セッションになかったファイルは新しいタブで開く（選んでいるタブの右）
+    assert_eq!(tab_ids(&workspace, cx), [3, 6, 5]);
+    assert_eq!(selected(&workspace, cx), 6);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    // 読めなかったものは知らせて、端末に出す文面も返す
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
+    assert!(
+        told(&workspace, cx)
+            .iter()
+            .any(|text| text.contains("/w/gone.txt")),
+        "{:?}",
+        told(&workspace, cx)
+    );
+}
+
 #[gpui_kit::test]
 fn new_tab_is_added_and_selected(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

@@ -329,6 +329,8 @@ pub mod memory {
         config_writes: Mutex<Vec<(String, String, String)>>,
         /// 動かすよう頼まれた外部コマンド（古い順）
         commands: Mutex<Vec<PendingCommand>>,
+        /// ファイルを読んだ回数（たどったあとのパスごと。文字コードを指定した読み直しも数える）
+        loads: Mutex<HashMap<PathBuf, usize>>,
     }
 
     /// 動かすよう頼まれた外部コマンド（AI のコマンドも）と、その結果を渡す口（待っている側が捨てられると送れなくなる）
@@ -485,6 +487,14 @@ pub mod memory {
             }
         }
 
+        /// そのファイルを読んだ回数
+        pub fn loads(&self, path: &Path) -> usize {
+            lock(&self.loads)
+                .get(&self.resolve(path))
+                .copied()
+                .unwrap_or(0)
+        }
+
         pub fn sessions(&self) -> Vec<SavedSession> {
             lock(&self.sessions).clone()
         }
@@ -501,6 +511,7 @@ pub mod memory {
     impl Host for MemoryHost {
         fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
             self.exists(path).map_err(LoadError::Io)?;
+            *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
             let bytes = lock(&self.files)
                 .get(&self.resolve(path))
                 .cloned()
@@ -522,6 +533,7 @@ pub mod memory {
             encoding: TextEncoding,
         ) -> Result<DecodedDocument, LoadError> {
             self.exists(path).map_err(LoadError::Io)?;
+            *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
             let bytes = lock(&self.files)
                 .get(&self.resolve(path))
                 .cloned()
