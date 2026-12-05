@@ -1,4 +1,5 @@
-//! セッションの中身を作る時間（`session.snapshot`）を測る（落とさない。スパンの表を出すだけ）。
+//! セッションの中身を作る時間（`session.snapshot`）と、セッションから戻す時間（`session.restore`）を測る
+//! （落とさない。スパンの表を出すだけ）。
 //!
 //! 保存していない大きなスクラッチパッドを 3 つ並べ、1 つに打つたびにセッションを書き出す。
 //! 直す前と後の値を比べるためのもの。速さを見るので release で動かす:
@@ -12,7 +13,7 @@ use std::time::Instant;
 
 use gpui_kit::TestAppContext;
 
-use super::{input, open_with, scratch, session, wait_for_persist, without_vim};
+use super::{file, input, open_with, scratch, session, wait_for_persist, without_vim};
 use crate::host::memory::MemoryHost;
 
 /// 10 MB ほどのテキスト
@@ -44,5 +45,40 @@ fn measure_session_snapshot(cx: &mut TestAppContext) {
         host.sessions().len() - written,
         started.elapsed()
     );
+    eprintln!("{}", crate::telemetry::report());
+}
+
+/// セッションから戻す時間（`session.restore`）を測る。10 MB の保存済みのファイル 3 つと、保存していない
+/// 10 MB のスクラッチパッド 3 つを並べ、1 つ目を選んでいるセッションから戻す
+///
+/// ```sh
+/// cargo test --release -p zz measure_session_restore -- --ignored --nocapture
+/// ```
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_session_restore(cx: &mut TestAppContext) {
+    let text = large_text();
+    eprintln!("3 files and 3 scratchpads of {} bytes", text.len());
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/1.txt", &text)
+            .with_file("/w/2.txt", &text)
+            .with_file("/w/3.txt", &text),
+    );
+    let saved = session(
+        vec![
+            file(1, "/w/1.txt"),
+            file(2, "/w/2.txt"),
+            file(3, "/w/3.txt"),
+            scratch(4, &text),
+            scratch(5, &text),
+            scratch(6, &text),
+        ],
+        1,
+    );
+    let started = Instant::now();
+    let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    cx.run_until_parked();
+    eprintln!("restored and drawn: {:?}", started.elapsed());
     eprintln!("{}", crate::telemetry::report());
 }
