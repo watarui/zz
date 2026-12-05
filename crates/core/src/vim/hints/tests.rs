@@ -45,6 +45,15 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
+/// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない
+const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
+    Case {
+        unlisted: "I",
+        ..case(prefix, Waiting::G(place))
+    }
+}
+
 const fn operator(prefix: &'static str, operator: Operator) -> Case {
     Case {
         exhaustive: false,
@@ -55,15 +64,12 @@ const fn operator(prefix: &'static str, operator: Operator) -> Case {
 const CASES: &[Case] = &[
     case("g", Waiting::G(Place::Normal)),
     case("2g", Waiting::G(Place::Normal)),
-    case("vg", Waiting::G(Place::Visual)),
-    case("Vg", Waiting::G(Place::Visual)),
-    case("dg", Waiting::G(Place::AfterOperator(Operator::Delete))),
-    case("gug", Waiting::G(Place::AfterOperator(Operator::Lowercase))),
-    case("gUg", Waiting::G(Place::AfterOperator(Operator::Uppercase))),
-    case(
-        "g~g",
-        Waiting::G(Place::AfterOperator(Operator::ToggleCase)),
-    ),
+    g_without_insert("vg", Place::Visual),
+    g_without_insert("Vg", Place::Visual),
+    g_without_insert("dg", Place::AfterOperator(Operator::Delete)),
+    g_without_insert("gug", Place::AfterOperator(Operator::Lowercase)),
+    g_without_insert("gUg", Place::AfterOperator(Operator::Uppercase)),
+    g_without_insert("g~g", Place::AfterOperator(Operator::ToggleCase)),
     case("Z", Waiting::Close),
     case("z", Waiting::Scroll),
     case("vz", Waiting::Scroll),
@@ -267,7 +273,8 @@ fn nothing_is_hinted_when_not_waiting_for_a_continuation() {
         assert_eq!(harness.vim.waiting(), None, "{prefix:?}");
     }
     // 次の 1 文字なら何でもよい待ち
-    for prefix in ["r", "f", "F", "t", "T", "df", "vt"] {
+    // オペレータのあとの `z` も、次のキーが何でも打ちかけごと捨てるだけ
+    for prefix in ["r", "f", "F", "t", "T", "df", "vt", "dz", "2dz", "gUz"] {
         let harness = waiting_harness(TEXTS[0], prefix);
         assert!(!harness.vim.pending.is_idle(), "{prefix:?}");
         assert_eq!(harness.vim.waiting(), None, "{prefix:?}");

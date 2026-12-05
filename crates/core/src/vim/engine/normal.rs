@@ -271,6 +271,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.enter_insert(at, OnLeave::Nothing);
                 self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
             }
+            // オペレータのあと・Visual モードの `gI` は入力に入らないが、行頭へは動く
+            // （Neovim は先に行頭へ動いてから、打ちかけを捨てる）
+            'I' => {
+                let line_start = self.text.line_range(self.text.line(self.cursor())).start;
+                self.clear_pending();
+                self.vim.memory.desired_column = None;
+                self.move_cursor_or_head(line_start);
+            }
             'v' if self.vim.pending.operator.is_none() => {
                 self.reselect_visual();
                 self.clear_pending();
