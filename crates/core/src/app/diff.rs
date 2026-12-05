@@ -16,6 +16,10 @@ use crate::transform::line_diff::{
     self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine,
 };
 
+mod rows;
+
+pub use rows::{Anchor, anchor_at, change_starts, copy_text, copy_yanked, row_of};
+
 /// 行の差分にかける時間の上限。過ぎたら粗い差分にする（[`Precision::Coarse`]）
 pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 

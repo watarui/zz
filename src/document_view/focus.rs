@@ -262,8 +262,12 @@ impl DocumentView {
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
             .on_action(cx.listener(|this, action: &Undo, w, cx| this.forward_undo(action, w, cx)))
             .on_action(cx.listener(|this, action: &Redo, w, cx| this.forward_undo(action, w, cx)))
-            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
-            .capture_action(cx.listener(|_, _: &Copy, window, cx| {
+            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す。
+            // 差分の一覧では、省略の行・空き行を除いて自分で写す（エディタコンポーネントには回さない）
+            .capture_action(cx.listener(|this, _: &Copy, window, cx| {
+                if this.copy_listing_selection(cx) {
+                    cx.stop_propagation();
+                }
                 Self::read_clipboard_later(window, cx);
             }))
             .capture_action(cx.listener(|_, _: &Cut, window, cx| {

@@ -26,6 +26,7 @@ pub use command::{Command, InsertSource, Notice, Prompt, Reaction, TabRequest, T
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
 pub use state::{ModeKind, Settings};
 
+use crate::search::Direction;
 use crate::text::TextSource;
 use state::{Memory, Mode, Pending};
 
@@ -34,6 +35,31 @@ use state::{Memory, Mode, Pending};
 #[must_use]
 pub fn cursor_leaving_insert<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
     text::VimText::new(text).cursor_leaving_insert(offset)
+}
+
+/// `]c` `[c` の行き先の行（0 始まり）。`changes` は変更の始まりの行（昇順）、`line` は今の行。
+///
+/// 回数分たどり、途中で尽きたらそこで止まる。1 つも動けなければ `None`（Neovim の差分モードと同じ。
+/// 変更の中にいるときの `[c` は、その変更の始まりへ）
+#[must_use]
+pub fn change_line(
+    changes: &[usize],
+    line: usize,
+    direction: Direction,
+    count: usize,
+) -> Option<usize> {
+    let mut at = line;
+    for _ in 0..count {
+        let next = match direction {
+            Direction::Forward => changes.get(changes.partition_point(|&start| start <= at)),
+            Direction::Backward => changes[..changes.partition_point(|&start| start < at)].last(),
+        };
+        match next {
+            Some(&next) => at = next,
+            None => break,
+        }
+    }
+    (at != line).then_some(at)
 }
 
 /// Vim の状態機械

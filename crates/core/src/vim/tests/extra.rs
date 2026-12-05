@@ -446,7 +446,7 @@ fn copied(vim: &Harness) -> Vec<String> {
     vim.others
         .iter()
         .filter_map(|command| match command {
-            Command::CopyToClipboard(text) => Some(text.clone()),
+            Command::CopyToClipboard { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -524,4 +524,116 @@ fn rereading_own_clipboard_keeps_register() {
     vim.handle(Event::ClipboardRead("a\nc"));
     vim.keys("$p");
     assert_eq!(vim.text.as_str(), "aba\ncdc\n");
+}
+
+/// 差分の一覧の代わり: 1〜10 行目で、3・4 行目、7 行目、10 行目が変わった
+fn with_changes(cursor_line: usize, column: usize) -> Harness {
+    let lines = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1234567890"];
+    let mut text = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index + 1 == cursor_line {
+            text.push_str(&line[..column]);
+            text.push('|');
+            text.push_str(&line[column..]);
+        } else {
+            text.push_str(line);
+        }
+        text.push('\n');
+    }
+    let mut vim = Harness::new(&text);
+    vim.changes = vec![2, 6, 9];
+    vim
+}
+
+#[test]
+fn bracket_c_jumps_between_changes_like_neovim_diff_mode() {
+    // 期待値は `nvim --clean -d` で、変わった行が同じになる 2 つのファイルで確かめた
+    let cases = [
+        ((1, 0), "]c", (3, 1)),
+        ((1, 0), "2]c", (7, 1)),
+        // 回数が多すぎても、最後の変更で止まる
+        ((1, 0), "5]c", (10, 1)),
+        ((7, 0), "]c", (10, 1)),
+        ((8, 0), "[c", (7, 1)),
+        // 変更の中からの `[c` は、その変更の始まりへ
+        ((4, 0), "[c", (3, 1)),
+        ((10, 0), "3[c", (3, 1)),
+        // 列があっても行の先頭へ
+        ((10, 3), "[c", (7, 1)),
+    ];
+    for ((cursor_line, column), keys, expected) in cases {
+        let mut vim = with_changes(cursor_line, column);
+        vim.keys(keys);
+        assert_eq!(position(&vim), expected, "{keys} from line {cursor_line}");
+    }
+}
+
+#[test]
+fn bracket_c_fails_without_a_change_to_go_to() {
+    // 最初の変更の始まりから `[c`、最後の変更から `]c` は動かない
+    let mut vim = with_changes(3, 0);
+    vim.keys("[c");
+    assert_eq!(position(&vim), (3, 1));
+    let mut vim = with_changes(10, 0);
+    vim.keys("]c");
+    assert_eq!(position(&vim), (10, 1));
+    // ふつうの文書（変更がない）でも何もしない
+    let mut vim = Harness::new("|a\nb\n");
+    vim.keys("]c");
+    assert_eq!(vim.marked(), "|a\nb\n");
+    // ほかのキーは `]` ごと捨てる（`]x` のあとの `x` も消さない）
+    vim.keys("]xj");
+    assert_eq!(vim.marked(), "a\n|b\n");
+}
+
+#[test]
+fn bracket_c_is_a_jump_and_a_motion() {
+    // `''` で戻れる
+    let mut vim = with_changes(1, 0);
+    vim.keys("]c''");
+    assert_eq!(position(&vim), (1, 1));
+    // Visual で広げる
+    let mut vim = with_changes(1, 0);
+    vim.keys("V]cy");
+    assert_eq!(copied(&vim), ["1\n2\n3\n"]);
+    // オペレータの範囲（Neovim の `d]c` は 1・2 行目を消す）
+    let mut vim = with_changes(1, 0);
+    vim.keys("d]c");
+    assert!(
+        vim.text.as_str().starts_with("3\n4\n5\n"),
+        "{}",
+        vim.text.as_str()
+    );
+}
+
+#[test]
+fn yanks_tell_where_the_copied_text_came_from() {
+    // 範囲は (始め, 終わり) にして比べる
+    let from = |vim: &Harness| -> Vec<Vec<(usize, usize)>> {
+        vim.others
+            .iter()
+            .filter_map(|command| match command {
+                Command::CopyToClipboard { from, .. } => {
+                    Some(from.iter().map(|range| (range.start, range.end)).collect())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    // 文字単位・行単位（最後の行は改行まで）・矩形（行ごと）・`:y`
+    let mut vim = Harness::new("ab|c\ndef\n");
+    vim.keys("yl");
+    assert_eq!(from(&vim), [vec![(2, 3)]]);
+    let mut vim = Harness::new("abc\n|def");
+    vim.keys("yk");
+    assert_eq!(from(&vim), [vec![(0, 7)]]);
+    assert_eq!(copied(&vim), ["abc\ndef\n"]);
+    let mut vim = Harness::new("|abc\ndef\n");
+    vim.control('v');
+    vim.keys("jly");
+    assert_eq!(from(&vim), [vec![(0, 2), (4, 6)]]);
+    let mut vim = Harness::new("|abc\ndef\n");
+    vim.keys(":");
+    vim.command_line("2y");
+    assert_eq!(from(&vim), [vec![(4, 8)]]);
 }

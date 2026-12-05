@@ -16,7 +16,7 @@ use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
 use super::command_line::ExUi;
 use super::saving::AfterSave;
-use super::{DocumentView, ViewEvent};
+use super::{DocumentView, ViewEvent, annotations};
 use crate::rope_text::RopeText;
 
 /// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅）
@@ -56,6 +56,10 @@ impl DocumentView {
                 text: &RopeText(state.text()),
                 selection: state.selected_range(),
                 viewport: viewport(state),
+                changes: self
+                    .annotations
+                    .as_ref()
+                    .map_or(&[], annotations::Annotations::changes),
             };
             let mode = self.vim.mode();
             let _span = crate::telemetry::span("vim.key");
@@ -147,7 +151,8 @@ impl DocumentView {
                 }
             }
             Command::Notify(notice) => self.notify(&notice),
-            Command::CopyToClipboard(text) => {
+            Command::CopyToClipboard { text, from } => {
+                let text = self.listing_copy(text, &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             }
             Command::Write => self.save(window, cx),

@@ -16,7 +16,7 @@ use zz_core::vim::{Toggle, VimOption};
 
 use zz_core::app::tabs::DocumentId;
 
-use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
+use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter, InsertColumnLeft,
     InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
@@ -369,6 +369,13 @@ fn diff_entries() -> Vec<Entry> {
             "diff: toggle changes only / all lines",
             ToggleDiffScope,
         ),
+        action(t("Diff: Next Change"), "diff: next change", NextDiffChange).with_keywords(&["]c"]),
+        action(
+            t("Diff: Previous Change"),
+            "diff: previous change",
+            PreviousDiffChange,
+        )
+        .with_keywords(&["[c"]),
     ]
 }
 

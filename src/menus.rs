@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{App, Menu, MenuItem, OsAction};
 
-use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
+use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ToggleInvisibles,
     ToggleLineNumbers, ToggleReadOnly, ToggleTable, ToggleWrap,
@@ -92,6 +92,8 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
             MenuItem::separator(),
             MenuItem::action(t("Diff: Unified / Split"), ToggleDiffLayout),
             MenuItem::action(t("Diff: Changes Only / All Lines"), ToggleDiffScope),
+            MenuItem::action(t("Diff: Next Change"), NextDiffChange),
+            MenuItem::action(t("Diff: Previous Change"), PreviousDiffChange),
         ]),
         Menu::new(t("Tab")).items([
             MenuItem::action(t("Next Tab"), NextTab),

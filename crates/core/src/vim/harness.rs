@@ -20,6 +20,8 @@ pub struct Harness {
     pub text: Buffer,
     pub selection: Range<usize>,
     pub viewport: Viewport,
+    /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
+    pub changes: Vec<usize>,
     pub(in crate::vim) now: u64,
     /// 元に戻す履歴（1 回の反応で当てた編集を 1 つにまとめる）
     history: Vec<(String, Range<usize>)>,
@@ -57,6 +59,7 @@ impl Harness {
             text: Buffer::new(marked.replacen('|', "", 1)),
             selection: cursor..cursor,
             viewport: Viewport::default(),
+            changes: Vec::new(),
             now: 1_000,
             history: Vec::new(),
             redo: Vec::new(),
@@ -206,6 +209,7 @@ impl Harness {
             text: &self.text,
             selection: self.selection.clone(),
             viewport: self.viewport.clone(),
+            changes: &self.changes,
         };
         let reaction = self.vim.handle(event, &view);
         self.apply(reaction.commands());

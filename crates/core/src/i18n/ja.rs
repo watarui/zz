@@ -169,6 +169,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Diff: Changes Only / All Lines",
         "差分: 変更箇所だけ / 全行",
     ),
+    ("Diff: Next Change", "差分: 次の変更へ"),
+    ("Diff: Previous Change", "差分: 前の変更へ"),
     (
         "Diff: Toggle Changes Only / All Lines",
         "差分: 変更箇所だけ / 全行を切り替え",

@@ -228,7 +228,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `:y`
     fn yank_lines(&mut self, lines: Range<usize>) {
         let register = self.linewise_register(lines.start, lines.end - 1);
-        self.store_register(register, Taken::Yank);
+        let from = self.lines_span(lines.start, lines.end - 1);
+        self.store_register(register, Taken::Yank, vec![from]);
         self.notify(Notice::LinesYanked(lines.len()));
     }
 

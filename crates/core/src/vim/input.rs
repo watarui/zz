@@ -109,6 +109,8 @@ pub struct View<'a, T: ?Sized> {
     /// エディタの選択範囲（Normal・Insert モードでは空でカーソルの位置）
     pub selection: Range<usize>,
     pub viewport: Viewport,
+    /// 変更の始まりの行（0 始まり、昇順）。`]c` `[c` で飛ぶ先。差分の一覧だけが渡す（ふつうの文書は空）
+    pub changes: &'a [usize],
 }
 
 impl<'a, T: ?Sized> View<'a, T> {
@@ -119,6 +121,7 @@ impl<'a, T: ?Sized> View<'a, T> {
             text,
             selection: cursor..cursor,
             viewport: Viewport::default(),
+            changes: &[],
         }
     }
 }

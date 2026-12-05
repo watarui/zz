@@ -10,18 +10,20 @@
 //! 「計算中」を出し、済んだら一覧の画面を作る。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
 //! （[`Diff::finish`] が世代で見分ける）。タブを閉じたら、待っている仕事（`Task`）ごと捨てる。
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
     Task, TestSupportExt as _, Window, div,
 };
-use zz_core::app::diff::{self, Diff, Job, Listings};
+use zz_core::app::diff::{self, Anchor, Diff, Job, LineInfo, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::AppConfig;
+use zz_core::search::Direction;
 use zz_core::vim::TabRequest;
 
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
@@ -39,6 +41,10 @@ gpui_kit::actions!(
         ToggleDiffLayout,
         /// 差分を変更箇所だけにするか全行にするかを切り替える
         ToggleDiffScope,
+        /// 次の変更へ（Vim の `]c`）
+        NextDiffChange,
+        /// 前の変更へ（Vim の `[c`）
+        PreviousDiffChange,
     ]
 );
 
@@ -95,6 +101,8 @@ pub struct DiffView {
     wrap: Override,
     /// 1 回の計算にかける時間の上限（過ぎたら粗い差分にする）
     time_limit: Duration,
+    /// 画面を作り直したら、カーソルを置く行（並べ方・範囲・向きを切り替える前にカーソルのいた行）
+    keep: Option<Anchor>,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -137,6 +145,7 @@ impl DiffView {
             awaited: [None; 2],
             active: Half::Left,
             wrap: Override::FollowConfig,
+            keep: None,
         }
     }
 
@@ -194,6 +203,9 @@ impl DiffView {
         {
             self.panes = panes;
             self.subscriptions = subscriptions;
+            if let Some(anchor) = self.keep.take() {
+                self.go_to(anchor, window, cx);
+            }
         }
         self.awaited = [None; 2];
         self.active = Half::Left;
@@ -226,20 +238,80 @@ impl DiffView {
     }
 
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep = self.cursor_anchor(window, cx);
         self.diff.toggle_layout();
         self.rebuild(window, cx);
         self.activate(window, cx);
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep = self.cursor_anchor(window, cx);
         let job = self.diff.toggle_scope();
         self.recompute(job, window, cx);
     }
 
     /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
     fn reverse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 変更前と変更後が入れ替わるので、同じ行は反対側の行番号になる
+        self.keep = self.cursor_anchor(window, cx).map(Anchor::reversed);
         let job = self.diff.reverse();
         self.recompute(job, window, cx);
+    }
+
+    /// カーソルのある一覧の画面（左右ならフォーカスのある側。なければ最後にあった側）
+    fn active_view(&self, window: &Window, cx: &App) -> Option<Entity<DocumentView>> {
+        match &self.panes {
+            Panes::Computing { .. } => None,
+            Panes::Unified(view) => Some(view.clone()),
+            Panes::Split { left, right } => {
+                let half = if right.read(cx).is_active(window, cx) {
+                    Half::Right
+                } else if left.read(cx).is_active(window, cx) {
+                    Half::Left
+                } else {
+                    self.active
+                };
+                Some(match half {
+                    Half::Left => left.clone(),
+                    Half::Right => right.clone(),
+                })
+            }
+        }
+    }
+
+    /// 一覧の画面ごとの行の情報（上下なら 1 つ、左右なら左・右）
+    fn listing_lines(&self, cx: &App) -> Vec<Rc<[LineInfo]>> {
+        self.views()
+            .iter()
+            .filter_map(|view| view.read(cx).listing_lines())
+            .collect()
+    }
+
+    /// カーソルのいる行。計算中なら、計算の前に覚えた行
+    fn cursor_anchor(&self, window: &Window, cx: &App) -> Option<Anchor> {
+        let Some(view) = self.active_view(window, cx) else {
+            return self.keep;
+        };
+        let lines = self.listing_lines(cx);
+        let sides: Vec<&[LineInfo]> = lines.iter().map(|lines| &**lines).collect();
+        diff::anchor_at(&sides, view.read(cx).cursor_row(cx))
+    }
+
+    /// `anchor` の行にカーソルを置く（左右なら両側とも同じ行に）
+    fn go_to(&self, anchor: Anchor, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.listing_lines(cx);
+        let sides: Vec<&[LineInfo]> = lines.iter().map(|lines| &**lines).collect();
+        let row = diff::row_of(&sides, anchor);
+        for view in self.views() {
+            view.update(cx, |view, cx| view.go_to_row(row, window, cx));
+        }
+    }
+
+    /// 次 / 前の変更へ（パレットから。カーソルのある側で）
+    fn jump_to_change(&self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_view(window, cx) {
+            view.update(cx, |view, cx| view.jump_to_change(direction, window, cx));
+        }
     }
 
     /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）
@@ -501,6 +573,12 @@ impl Render for DiffView {
             .size_full()
             .on_action(cx.listener(Self::toggle_layout))
             .on_action(cx.listener(Self::toggle_scope))
+            .on_action(cx.listener(|this, _: &NextDiffChange, window, cx| {
+                this.jump_to_change(Direction::Forward, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
+                this.jump_to_change(Direction::Backward, window, cx);
+            }))
             .child(self.render_toolbar(cx))
             .child(div().flex_1().min_h_0().child(body))
             .children(status_bar)

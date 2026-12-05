@@ -215,7 +215,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let register = self.linewise_register(last_deleted, last_deleted);
-        self.store_register(register, Taken::Delete);
+        self.store_register(
+            register,
+            Taken::Delete,
+            vec![self.lines_span(last_deleted, last_deleted)],
+        );
         self.replace_lines(lines, &kept, cursor_line, Landing::FirstNonBlank);
         self.notify(Notice::FewerLines(total - kept.len()));
     }

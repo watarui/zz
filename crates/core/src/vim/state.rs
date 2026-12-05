@@ -421,6 +421,8 @@ pub enum Prefix {
     TextObject(Scope),
     /// `r` `f` などのあとで、次の 1 文字を待つ
     Char(CharCommand),
+    /// `]`（次へ）`[`（前へ）のあとで、次のキーを待つ（`]c` `[c`）
+    Bracket(Direction),
 }
 
 /// 入力途中のキー（`2d3` `dg` `di` など）
@@ -457,6 +459,8 @@ impl Pending {
             Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
             Some(Prefix::Char(CharCommand::Record)) => result.push('q'),
             Some(Prefix::Char(CharCommand::Play)) => result.push('@'),
+            Some(Prefix::Bracket(Direction::Forward)) => result.push(']'),
+            Some(Prefix::Bracket(Direction::Backward)) => result.push('['),
             None => {}
         }
         result

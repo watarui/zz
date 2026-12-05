@@ -13,9 +13,11 @@ use zz_core::app::diff::{Direction, Layout, Listings, Scope, Side, Status};
 use zz_core::config::AppConfig;
 use zz_core::transform::line_diff::Precision;
 
-use super::{DiffView, Half, ToggleDiffLayout, ToggleDiffScope};
+use super::{
+    DiffView, Half, NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope,
+};
 use crate::host::memory::MemoryHost;
-use crate::test_support::act;
+use crate::test_support::{act, clipboard_key, keys, press};
 
 // ---- 補助 ----
 
@@ -532,4 +534,168 @@ fn a_diff_that_took_too_long_is_shown_simplified(cx: &mut TestAppContext) {
     assert!(shows(cx, "diff-simplified"));
     // 共通の先頭と末尾のほかは、まとめて置き換える
     assert_eq!(shown(&view, cx), ["a\nb\nc\nc\nX\nd"]);
+}
+
+// ---- 変更へ飛ぶ・切り替えても行を保つ・コピー ----
+
+/// 1〜30 行目の、2・3 行目を変え、15 行目を消し、25 行目の後ろに 1 行足したもの。
+/// 変更箇所だけの上下では `1` `−2` `−3` `+2x` `+3x` `4`〜`6` `⋯` `12`〜`14` `−15` `16`〜`18` `⋯` `23`〜`25`
+/// `+new` `26`〜`28` `⋯` の 25 行
+fn thirty() -> (String, String) {
+    let old: String = (1..=30).map(|n| n.to_string() + "\n").collect();
+    let new: String = (1..=30)
+        .filter(|&n| n != 15)
+        .flat_map(|n| match n {
+            2 | 3 => vec![format!("{n}x\n")],
+            25 => vec![format!("{n}\n"), "new\n".to_string()],
+            _ => vec![format!("{n}\n")],
+        })
+        .collect();
+    (old, new)
+}
+
+/// それぞれの一覧の、カーソルのある行（0 始まり）
+fn cursor_rows(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<usize> {
+    view.read_with(cx, |view, cx| {
+        view.views()
+            .iter()
+            .map(|listing| listing.read(cx).cursor_row(cx))
+            .collect()
+    })
+}
+
+/// それぞれの一覧の、カーソルのある行の中身
+fn cursor_lines(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, cx| {
+        view.views()
+            .iter()
+            .map(|listing| {
+                let listing = listing.read(cx);
+                let row = listing.cursor_row(cx);
+                listing
+                    .text(cx)
+                    .split('\n')
+                    .nth(row)
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
+    })
+}
+
+fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+#[gpui_kit::test]
+fn bracket_c_and_the_palette_jump_between_changes(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    keys(cx, "]c");
+    assert_eq!(cursor_rows(&view, cx), [1]);
+    keys(cx, "]c");
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    keys(cx, "]c");
+    assert_eq!(cursor_lines(&view, cx), ["new"]);
+    // 最後の変更からは動かない
+    keys(cx, "]c");
+    assert_eq!(cursor_lines(&view, cx), ["new"]);
+    keys(cx, "2[c");
+    assert_eq!(cursor_rows(&view, cx), [1]);
+    // パレット（Vim を使わなくても）
+    act(cx, PreviousDiffChange);
+    assert_eq!(cursor_rows(&view, cx), [1]);
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    // 左右では、カーソルのある側で
+    act(cx, ToggleDiffLayout);
+    act(cx, NextDiffChange);
+    // 左の 19 行目は、右に足した `new` の空き行
+    assert_eq!(cursor_rows(&view, cx)[0], 18);
+    assert_eq!(shown(&view, cx)[1].split('\n').nth(18), Some("new"));
+}
+
+#[gpui_kit::test]
+fn switching_keeps_the_line_of_the_cursor(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    // 消した 15 行目に置く
+    keys(cx, "]c]c");
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    act(cx, ToggleDiffLayout);
+    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(cursor_lines(&view, cx), ["15", ""]);
+    let rows = cursor_rows(&view, cx);
+    assert_eq!(rows[0], rows[1], "左右は同じ行");
+    // 全行にしても（計算し直しても）同じ行
+    act(cx, ToggleDiffScope);
+    assert_eq!(state(&view, cx).1, Scope::All);
+    assert_eq!(cursor_lines(&view, cx), ["15", ""]);
+    act(cx, ToggleDiffLayout);
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    assert_eq!(cursor_rows(&view, cx), [16]);
+    // 向きを逆にすると、15 行目は足した行になる
+    click(cx, "diff-reverse");
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    // 変わっていない行も
+    keys(cx, "gg5j");
+    assert_eq!(cursor_lines(&view, cx), ["4"]);
+    act(cx, ToggleDiffScope);
+    assert_eq!(state(&view, cx).1, Scope::Changes);
+    assert_eq!(cursor_lines(&view, cx), ["4"]);
+}
+
+#[gpui_kit::test]
+fn switching_from_a_skipped_line_goes_to_the_first_skipped_line(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    // 9 行目は `⋯ 5 lines`（7〜11 行目を省いた）
+    keys(cx, "9G");
+    assert_eq!(cursor_lines(&view, cx), ["⋯ 5 lines"]);
+    act(cx, ToggleDiffScope);
+    assert_eq!(cursor_lines(&view, cx), ["7"]);
+    // 全行から変更箇所だけへ戻ると、省いた行は省略の行へ
+    keys(cx, "j");
+    act(cx, ToggleDiffScope);
+    assert_eq!(cursor_lines(&view, cx), ["⋯ 5 lines"]);
+}
+
+/// 計算中に何度切り替えても、最初にいた行に戻る
+#[gpui_kit::test]
+fn switching_while_computing_keeps_the_line_of_the_cursor(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    keys(cx, "]c]c");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_scope(&ToggleDiffScope, window, cx);
+            view.toggle_layout(&ToggleDiffLayout, window, cx);
+        });
+    });
+    assert!(computing(&view, cx));
+    cx.run_until_parked();
+    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(cursor_lines(&view, cx), ["15", ""]);
+}
+
+#[gpui_kit::test]
+fn copying_leaves_out_skipped_lines_and_fillers(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    // Vim のヤンク（行単位）: 省略の行を除き、末尾は改行
+    keys(cx, "ggVGy");
+    let copied = clipboard(cx).unwrap_or_default();
+    assert!(!copied.contains('⋯'), "{copied}");
+    assert_eq!(copied.lines().count(), 25 - 3);
+    assert!(copied.ends_with("28\n"), "{copied}");
+    // 左右の全行の左を選んでコピー（エディタのコピー）すると、空き行を除いた変更前のテキスト
+    act(cx, ToggleDiffScope);
+    act(cx, ToggleDiffLayout);
+    keys(cx, "ggVG");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), old.strip_suffix('\n'));
+    // Vim のヤンクでも同じ（左の 25 行目の後ろは空き行）
+    keys(cx, "<esc>ggVGy");
+    assert_eq!(clipboard(cx), Some(old.clone()));
+    assert_eq!(shown(&view, cx).len(), 2);
 }

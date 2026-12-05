@@ -1,0 +1,410 @@
+//! 一覧の行をたどる: 変更の始まり（`]c` `[c` の行き先）、並べ方・範囲を切り替えても同じ行に戻るための場所、
+//! コピーから省略の行・空き行を除く。
+//!
+//! 行の情報は、一覧の画面ごとの [`LineInfo`] の並びで受け取る（上下なら 1 つ、左右なら左と右の 2 つ）。
+//! 左右の一覧は行がそろっている（同じ行数で、同じ行が同じ変更・省略を表す）。
+
+use std::ops::Range;
+
+use super::{LineInfo, LineKind};
+
+/// 比べたテキストの中の行（1 始まり）。一覧を作り直しても（並べ方・範囲を切り替えても）同じ行を指す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    /// 変更前の行
+    Old(usize),
+    /// 変更後の行
+    New(usize),
+}
+
+impl Anchor {
+    /// 比べる向きを逆にしたあと（変更前と変更後が入れ替わる）の同じ行
+    #[must_use]
+    pub fn reversed(self) -> Self {
+        match self {
+            Self::Old(line) => Self::New(line),
+            Self::New(line) => Self::Old(line),
+        }
+    }
+}
+
+/// `row` 行目の変更前・変更後の行番号（左右なら両側を合わせる）
+fn numbers(sides: &[&[LineInfo]], row: usize) -> (Option<usize>, Option<usize>) {
+    let old = sides.iter().find_map(|side| side.get(row)?.old);
+    let new = sides.iter().find_map(|side| side.get(row)?.new);
+    (old, new)
+}
+
+fn is_skipped(sides: &[&[LineInfo]], row: usize) -> bool {
+    sides.iter().any(|side| {
+        side.get(row)
+            .is_some_and(|line| line.kind == LineKind::Skipped)
+    })
+}
+
+/// 一覧の `row` 行目が指す行。省略の行なら、省いた最初の行。`row` が一覧の外なら `None`
+#[must_use]
+pub fn anchor_at(sides: &[&[LineInfo]], row: usize) -> Option<Anchor> {
+    if row >= sides.first()?.len() {
+        return None;
+    }
+    Some(match numbers(sides, row) {
+        (Some(old), _) => Anchor::Old(old),
+        (None, Some(new)) => Anchor::New(new),
+        // 省略の行: 省くのは変わっていない行なので、前にある変更前の行番号の次
+        (None, None) => {
+            let before = (0..row).rev().find_map(|row| numbers(sides, row).0);
+            Anchor::Old(before.unwrap_or(0) + 1)
+        }
+    })
+}
+
+/// `anchor` の行が一覧の何行目か。省いた行なら、その省略の行。一覧にない行なら次の行（なければ最後の行）
+#[must_use]
+pub fn row_of(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
+    let len = sides.first().map_or(0, |side| side.len());
+    let number = |row: usize| {
+        let (old, new) = numbers(sides, row);
+        match anchor {
+            Anchor::Old(_) => old,
+            Anchor::New(_) => new,
+        }
+    };
+    let (Anchor::Old(target) | Anchor::New(target)) = anchor;
+    let Some(row) = (0..len).find(|&row| number(row).is_some_and(|line| line >= target)) else {
+        // 番号の付いた最後の行より後ろ（末尾の省略の中など）
+        return len.saturating_sub(1);
+    };
+    if number(row) == Some(target) {
+        return row;
+    }
+    // 前にある省略の行に入っている（間にある相手側だけの行は飛ばす）
+    (0..row)
+        .rev()
+        .find(|&row| is_skipped(sides, row) || number(row).is_some())
+        .filter(|&row| is_skipped(sides, row))
+        .unwrap_or(row)
+}
+
+/// 変わった行（削除・追加・左右の空き行）
+fn is_changed(line: &LineInfo) -> bool {
+    matches!(
+        line.kind,
+        LineKind::Added | LineKind::Removed | LineKind::Filler
+    )
+}
+
+/// 変更の始まりの行（0 始まり、昇順）。続けて変わった行のまとまりごとに、その先頭
+#[must_use]
+pub fn change_starts(lines: &[LineInfo]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut previous = false;
+    for (row, line) in lines.iter().enumerate() {
+        let changed = is_changed(line);
+        if changed && !previous {
+            starts.push(row);
+        }
+        previous = changed;
+    }
+    starts
+}
+
+/// 省略の行・空き行（写さない行）
+fn is_marker(line: &LineInfo) -> bool {
+    matches!(line.kind, LineKind::Skipped | LineKind::Filler)
+}
+
+/// 一覧から写す文字列。省略の行・空き行を除く。
+///
+/// `pieces` は一覧のテキスト（`text`）の範囲。1 つなら、その範囲の行のうち写さない行を除いて改行でつなぎ直す
+/// （範囲の終わりが省略の行の頭なら、その手前の改行は残す）。2 つ以上なら矩形の選択の行ごとの範囲で、
+/// 写さない行のものを除いて改行でつなぐ
+#[must_use]
+pub fn copy_text(text: &str, lines: &[LineInfo], pieces: &[Range<usize>]) -> String {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let line_of = |offset: usize| {
+        starts
+            .partition_point(|&start| start <= offset)
+            .saturating_sub(1)
+    };
+    let marker = |line: usize| lines.get(line).is_some_and(is_marker);
+    let [range] = pieces else {
+        return pieces
+            .iter()
+            .filter(|piece| !marker(line_of(piece.start)))
+            .map(|piece| text.get(piece.clone()).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n");
+    };
+    let mut kept = Vec::new();
+    for (line, &start) in starts.iter().enumerate().skip(line_of(range.start)) {
+        if start > range.end {
+            break;
+        }
+        let content_end = starts.get(line + 1).map_or(text.len(), |next| next - 1);
+        let segment = text
+            .get(start.max(range.start)..content_end.min(range.end))
+            .unwrap_or_default();
+        // 写さない行でも、範囲が行の頭（または行末）にかかるだけなら、行の区切りとして残す
+        let touches_only = segment.is_empty() && content_end > start;
+        if !marker(line) || touches_only {
+            kept.push(segment);
+        }
+    }
+    kept.join("\n")
+}
+
+/// Vim でヤンクした文字列（`text` は一覧のテキスト、`from` はヤンクした範囲）から、省略の行・空き行を除く。
+/// 行単位のヤンク（範囲の文字列の末尾に改行を足したもの）なら、除いたあとも末尾を改行にそろえる
+#[must_use]
+pub fn copy_yanked(text: &str, lines: &[LineInfo], yanked: &str, from: &[Range<usize>]) -> String {
+    let mut copied = copy_text(text, lines, from);
+    let linewise = matches!(from, [range] if yanked.len() > range.len());
+    if linewise && !copied.is_empty() && !copied.ends_with('\n') {
+        copied.push('\n');
+    }
+    copied
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::app::diff::{Diff, Layout, Listing, Listings, Scope, Side};
+    use crate::i18n::Language;
+
+    fn side(text: &str) -> Side {
+        Side {
+            title: String::new(),
+            text: Arc::from(text),
+        }
+    }
+
+    /// その並べ方・範囲・向きの一覧（上下なら 1 つ、左右なら左と右）
+    fn listings(
+        old: &str,
+        new: &str,
+        layout: Layout,
+        scope: Scope,
+        reversed: bool,
+    ) -> Vec<Listing> {
+        let (mut diff, job) = Diff::new(side(old), side(new));
+        assert!(diff.finish(job.run(None)));
+        if reversed {
+            let job = diff.reverse();
+            assert!(diff.finish(job.run(None)));
+        }
+        if scope == Scope::All {
+            let job = diff.toggle_scope();
+            assert!(diff.finish(job.run(None)));
+        }
+        if layout == Layout::Split {
+            diff.toggle_layout();
+        }
+        match diff.listings(Language::En) {
+            Some(Listings::Unified(listing)) => vec![listing],
+            Some(Listings::Split { left, right }) => vec![left, right],
+            None => Vec::new(),
+        }
+    }
+
+    /// 1 つの範囲（矩形でない選択）
+    fn piece(range: Range<usize>) -> Vec<Range<usize>> {
+        vec![range]
+    }
+
+    fn sides(listings: &[Listing]) -> Vec<&[LineInfo]> {
+        listings.iter().map(Listing::lines).collect()
+    }
+
+    /// 1〜30 行目の、2・3 行目を変え、15 行目を消し、25 行目の後ろに 1 行足したもの
+    fn texts() -> (String, String) {
+        let old: String = (1..=30).map(|n| n.to_string() + "\n").collect();
+        let new: String = (1..=30)
+            .filter(|&n| n != 15)
+            .flat_map(|n| match n {
+                2 | 3 => vec![format!("{n}x\n")],
+                25 => vec![format!("{n}\n"), "new\n".to_string()],
+                _ => vec![format!("{n}\n")],
+            })
+            .collect();
+        (old, new)
+    }
+
+    #[test]
+    fn change_starts_are_the_first_rows_of_each_change() {
+        let (old, new) = texts();
+        let unified = listings(&old, &new, Layout::Unified, Scope::All, false);
+        // 2・3 行目の削除と追加、15 行目の削除、25 行目の後ろの追加
+        assert_eq!(change_starts(unified[0].lines()), [1, 16, 27]);
+        // 左右では、左の空き行も変わった行
+        let split = listings(&old, &new, Layout::Split, Scope::All, false);
+        assert_eq!(change_starts(split[0].lines()), [1, 14, 25]);
+        assert_eq!(change_starts(split[1].lines()), [1, 14, 25]);
+    }
+
+    #[test]
+    fn anchors_survive_switching_the_layout_and_the_scope() {
+        let (old, new) = texts();
+        let changes = listings(&old, &new, Layout::Unified, Scope::Changes, false);
+        let all = listings(&old, &new, Layout::Split, Scope::All, false);
+        let lines = sides(&changes);
+        let text = |row: usize| changes[0].text().lines().nth(row).map(str::to_string);
+        // 変更箇所だけの上下: 最初の省略は `⋯ 5 lines`（変更の前後の 3 行を残して、7〜11 行目を省く）
+        let skipped = (0..lines[0].len())
+            .find(|&row| lines[0][row].kind == LineKind::Skipped)
+            .and_then(|row| Some((row, text(row)?)));
+        let (row, label) = skipped.expect("省略の行がある");
+        assert_eq!(label, "⋯ 5 lines");
+        // 省いた最初の行（変更前の 7 行目）を指し、全行の左右ではその行へ
+        assert_eq!(anchor_at(&lines, row), Some(Anchor::Old(7)));
+        let all_lines = sides(&all);
+        let back = row_of(&all_lines, Anchor::Old(7));
+        assert_eq!(all[0].text().lines().nth(back), Some("7"));
+        // 全行から変更箇所だけへ戻ると、省いた行は省略の行へ
+        assert_eq!(row_of(&lines, Anchor::Old(8)), row);
+        // 追加した行は変更後の行番号で
+        let added = row_of(&all_lines, Anchor::New(25));
+        assert_eq!(all[1].text().lines().nth(added), Some("new"));
+        assert_eq!(anchor_at(&all_lines, added), Some(Anchor::New(25)));
+        // 一覧の外
+        assert_eq!(anchor_at(&lines, lines[0].len()), None);
+    }
+
+    #[test]
+    fn a_reversed_anchor_points_to_the_same_line_after_reversing() {
+        let (old, new) = texts();
+        let before = listings(&old, &new, Layout::Unified, Scope::All, false);
+        let after = listings(&old, &new, Layout::Unified, Scope::All, true);
+        let row = row_of(&sides(&before), Anchor::New(25));
+        let anchor = anchor_at(&sides(&before), row).map(Anchor::reversed);
+        assert_eq!(anchor, Some(Anchor::Old(25)));
+        let reversed = row_of(&sides(&after), Anchor::Old(25));
+        assert_eq!(after[0].text().lines().nth(reversed), Some("new"));
+    }
+
+    #[test]
+    fn copying_leaves_out_skipped_lines_and_fillers() {
+        let (old, new) = texts();
+        let unified = listings(&old, &new, Layout::Unified, Scope::Changes, false);
+        let listing = &unified[0];
+        let all = 0..listing.text().len();
+        let copied = copy_text(listing.text(), listing.lines(), &[all]);
+        assert!(!copied.contains('⋯'), "{copied}");
+        assert_eq!(copied.lines().count(), listing.lines().len() - 3);
+        // 左右の左（変更前）を全部写すと、変更前のテキストそのもの
+        let split = listings(&old, &new, Layout::Split, Scope::All, false);
+        let left = &split[0];
+        let copied = copy_text(left.text(), left.lines(), &piece(0..left.text().len()));
+        assert_eq!(format!("{copied}\n"), old);
+    }
+
+    #[test]
+    fn copying_up_to_the_head_of_a_skipped_line_keeps_the_newline() {
+        let listing = listings(
+            "a\nb\nc\nd\ne\nf\n",
+            "x\nb\nc\nd\ne\nf\n",
+            Layout::Unified,
+            Scope::Changes,
+            false,
+        );
+        let listing = &listing[0];
+        // `−a` `+x` `b` `c` `d` `⋯ 2 lines`
+        let text = listing.text();
+        let end = text.find('⋯').expect("省略の行がある");
+        assert_eq!(
+            copy_text(text, listing.lines(), &piece(0..end)),
+            "a\nx\nb\nc\nd\n"
+        );
+        // 行単位のヤンクは末尾を改行にそろえる
+        assert_eq!(
+            copy_yanked(
+                text,
+                listing.lines(),
+                "a\nx\nb\nc\nd\n⋯ 2 lines\n",
+                &piece(0..text.len())
+            ),
+            "a\nx\nb\nc\nd\n"
+        );
+        assert_eq!(
+            copy_yanked(text, listing.lines(), "a\n", &piece(0..2)),
+            "a\n"
+        );
+    }
+
+    #[test]
+    fn copying_a_block_leaves_out_rows_of_fillers() {
+        let split = listings("a\nb\n", "a\nx\ny\n", Layout::Split, Scope::All, false);
+        let left = &split[0];
+        // 左: `a` `b` `(空き)`
+        assert_eq!(left.text(), "a\nb\n");
+        let pieces = [0..1, 2..3, 4..4];
+        assert_eq!(copy_text(left.text(), left.lines(), &pieces), "a\nb");
+    }
+
+    proptest::proptest! {
+        /// どの並べ方・範囲でも、一覧の行から場所を取って同じ一覧で探すと、その行に戻る
+        #[test]
+        fn an_anchor_leads_back_to_its_row(
+            old in "[ab\n]{0,24}",
+            new in "[ab\n]{0,24}",
+            split: bool,
+            all: bool,
+            reversed: bool,
+        ) {
+            let layout = if split { Layout::Split } else { Layout::Unified };
+            let scope = if all { Scope::All } else { Scope::Changes };
+            let listings = listings(&old, &new, layout, scope, reversed);
+            let sides = sides(&listings);
+            for row in 0..sides.first().map_or(0, |side| side.len()) {
+                let anchor = anchor_at(&sides, row);
+                proptest::prop_assert!(anchor.is_some());
+                if let Some(anchor) = anchor {
+                    proptest::prop_assert_eq!(row_of(&sides, anchor), row, "{:?}", anchor);
+                }
+            }
+        }
+
+        /// 全行の一覧では、どの行の場所も、その行番号を持つ行に着く
+        #[test]
+        fn every_anchor_is_found_in_the_full_listing(
+            old in "[ab\n]{0,24}",
+            new in "[ab\n]{0,24}",
+            split: bool,
+        ) {
+            let layout = if split { Layout::Split } else { Layout::Unified };
+            let changes = listings(&old, &new, layout, Scope::Changes, false);
+            let full = listings(&old, &new, Layout::Unified, Scope::All, false);
+            let full_sides = sides(&full);
+            let changes_sides = sides(&changes);
+            for row in 0..changes_sides.first().map_or(0, |side| side.len()) {
+                let Some(anchor) = anchor_at(&changes_sides, row) else { continue };
+                let found = row_of(&full_sides, anchor);
+                let (old_number, new_number) = numbers(&full_sides, found);
+                match anchor {
+                    Anchor::Old(line) => proptest::prop_assert_eq!(old_number, Some(line)),
+                    Anchor::New(line) => proptest::prop_assert_eq!(new_number, Some(line)),
+                }
+            }
+        }
+
+        /// 全行の左右の一覧を写すと、空き行が抜けて、比べたテキストそのものになる
+        #[test]
+        fn copying_a_full_side_gives_its_text(
+            old in "[ab\n]{0,24}",
+            new in "[ab\n]{0,24}",
+        ) {
+            // 変更がなければ一覧は空
+            proptest::prop_assume!(old != new);
+            let split = listings(&old, &new, Layout::Split, Scope::All, false);
+            for (listing, source) in split.iter().zip([&old, &new]) {
+                let copied = copy_text(listing.text(), listing.lines(), &piece(0..listing.text().len()));
+                let expected = source.strip_suffix('\n').unwrap_or(source);
+                proptest::prop_assert_eq!(copied.as_str(), expected);
+            }
+        }
+    }
+}

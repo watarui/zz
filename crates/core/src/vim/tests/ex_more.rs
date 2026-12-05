@@ -361,6 +361,7 @@ fn replays_ask_for_a_single_edit() {
                 text: &vim.text,
                 selection: vim.selection.clone(),
                 viewport: vim.viewport.clone(),
+                changes: &[],
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
             last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
@@ -388,6 +389,7 @@ fn replays_ask_for_a_single_edit() {
         text: &vim.text,
         selection: vim.selection.clone(),
         viewport: vim.viewport.clone(),
+        changes: &[],
     };
     let reaction = vim
         .vim

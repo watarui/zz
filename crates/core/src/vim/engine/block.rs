@@ -197,6 +197,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 kind: RegisterKind::Blockwise,
             },
             Taken::of(operator),
+            ranges.clone(),
         );
         if operator == Operator::Yank {
             let target = self.text.clamp_normal(top.start);
@@ -409,6 +410,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     kind: RegisterKind::Blockwise,
                 },
                 Taken::Delete,
+                ranges.clone(),
             );
         }
         let text = register.text.as_str();

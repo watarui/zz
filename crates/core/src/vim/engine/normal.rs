@@ -1,6 +1,6 @@
 //! Normal / Visual モードのキーの振り分けと、Normal モードのコマンド
 //!
-//! 回数・次のキーを待つ前置き（`g` `r` `f` `m` `'` `i` `a`）・オペレータの組み立てをここで受け、
+//! 回数・次のキーを待つ前置き（`g` `r` `f` `m` `'` `i` `a` `]` `[`）・オペレータの組み立てをここで受け、
 //! 動きそのものは機能ごとのファイル（モーション・オペレータ・Visual など）に渡す。
 
 use crate::search::Direction;
@@ -55,22 +55,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // `Ctrl-I`（新しい位置へ戻る）は持っていないので、何もしない（打ちかけのコマンドはやめる）
             Key::Tab => return self.clear_pending(),
         };
-        match self.vim.pending.prefix {
-            Some(Prefix::G) => {
-                self.vim.pending.prefix = None;
-                self.g_key(ch);
-                return;
-            }
-            Some(Prefix::Z) => {
-                self.z_key(ch);
-                self.clear_pending();
-                return;
-            }
-            Some(Prefix::TextObject(scope)) => {
-                self.text_object(scope, ch);
-                return;
-            }
-            _ => {}
+        if self.prefixed_key(ch) {
+            return;
         }
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         if (operator.is_some() || visual.is_some()) && matches!(ch, 'i' | 'a') {
@@ -126,10 +112,38 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.clear_pending();
     }
 
-    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f` `q` `@`）・`;` `,`・オペレータ。処理したら true。
+    /// 前置き（`g` `Z` `i` `a` `]` `[`）のあとのキー。前置きがなければ何もせず false
+    fn prefixed_key(&mut self, ch: char) -> bool {
+        match self.vim.pending.prefix {
+            Some(Prefix::G) => {
+                self.vim.pending.prefix = None;
+                self.g_key(ch);
+            }
+            Some(Prefix::Z) => {
+                self.z_key(ch);
+                self.clear_pending();
+            }
+            Some(Prefix::TextObject(scope)) => self.text_object(scope, ch),
+            // `]c` `[c`: 次 / 前の変更へ。ほかのキーは `]` `[` ごと捨てる
+            Some(Prefix::Bracket(direction)) => {
+                self.vim.pending.prefix = None;
+                if ch == 'c' {
+                    self.apply_motion(Motion::Change(direction), None);
+                } else {
+                    self.clear_pending();
+                }
+            }
+            Some(Prefix::Char(_)) | None => return false,
+        }
+        true
+    }
+
+    /// 次のキーを待つキー（`g` `r` `m` `'` `` ` `` `f` `q` `@` `]` `[`）・`;` `,`・オペレータ。処理したら true。
     fn prefix_or_operator_key(&mut self, ch: char, operator: Option<Operator>) -> bool {
         match ch {
             'g' => self.vim.pending.prefix = Some(Prefix::G),
+            ']' => self.vim.pending.prefix = Some(Prefix::Bracket(Direction::Forward)),
+            '[' => self.vim.pending.prefix = Some(Prefix::Bracket(Direction::Backward)),
             'Z' if operator.is_none() && self.vim.mode.visual().is_none() => {
                 self.vim.pending.prefix = Some(Prefix::Z);
             }

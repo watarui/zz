@@ -3,6 +3,8 @@
 //! レジスタは 1 つだけ（名前付きのレジスタはない）。矩形でヤンクしたものの貼り付けと、矩形選択の上への
 //! 貼り付けは `block.rs`。
 
+use std::ops::Range;
+
 use crate::config::ClipboardSync;
 use crate::text::TextSource;
 use crate::vim::command::Command;
@@ -99,25 +101,45 @@ fn replaced_register(selected: String, linewise_selection: bool) -> Register {
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// ヤンク・削除した文字列をレジスタに入れる。設定に合わせて OS のクリップボードにも書いてもらう
     /// （ほかのアプリや `Cmd-V` で貼れるように）
-    pub(super) fn store_register(&mut self, register: Register, taken: Taken) {
+    /// `from` は写したテキストの範囲（[`Command::CopyToClipboard`] に付ける）
+    pub(super) fn store_register(
+        &mut self,
+        register: Register,
+        taken: Taken,
+        from: Vec<Range<usize>>,
+    ) {
         let copy = match self.vim.settings.clipboard {
             ClipboardSync::Always => true,
             ClipboardSync::Yank => taken == Taken::Yank,
             ClipboardSync::Never => false,
         };
         if copy {
-            self.out
-                .push(Command::CopyToClipboard(register.text.clone()));
+            self.out.push(Command::CopyToClipboard {
+                text: register.text.clone(),
+                from,
+            });
             self.vim.memory.clipboard = Some(register.text.clone());
         }
         self.vim.memory.register = Some(register);
     }
 
+    /// 文字単位でヤンク・削除した `range` の文字列をレジスタに入れる
+    pub(super) fn store_charwise(&mut self, range: Range<usize>, taken: Taken) {
+        let register = Register {
+            text: self.text.substring(range.clone()),
+            kind: RegisterKind::Charwise,
+        };
+        self.store_register(register, taken, vec![range]);
+    }
+
+    /// `first` 行の先頭から `last` 行の改行（最後の行なら行末）まで
+    pub(super) fn lines_span(&self, first: usize, last: usize) -> Range<usize> {
+        self.text.line_range_with_newline(first).start..self.text.line_range_with_newline(last).end
+    }
+
     /// `first` 行から `last` 行までを行単位のレジスタにする（最終行に改行がなくても末尾を改行にする）
     pub(super) fn linewise_register(&self, first: usize, last: usize) -> Register {
-        let start = self.text.line_range_with_newline(first).start;
-        let end = self.text.line_range_with_newline(last).end;
-        let mut text = self.text.substring(start..end);
+        let mut text = self.text.substring(self.lines_span(first, last));
         if !text.ends_with('\n') {
             text.push('\n');
         }
@@ -219,6 +241,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.store_register(
                 replaced_register(selected, linewise_selection),
                 Taken::Delete,
+                vec![range.clone()],
             );
         }
         let start = range.start;

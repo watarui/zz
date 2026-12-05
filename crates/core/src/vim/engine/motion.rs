@@ -70,6 +70,8 @@ pub(super) enum Motion {
         name: char,
         jump: MarkJump,
     },
+    /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
+    Change(Direction),
 }
 
 impl Motion {
@@ -84,6 +86,7 @@ impl Motion {
                 | Self::Percent(_)
                 | Self::Paragraph(_)
                 | Self::Mark { .. }
+                | Self::Change(_)
         )
     }
 
@@ -504,6 +507,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 )
             }
             Motion::MatchingBracket => (text.matching_bracket(from)?, MotionKind::Inclusive),
+            Motion::Change(direction) => {
+                let target_line =
+                    crate::vim::change_line(self.view.changes, line, direction, count)?;
+                (text.line_range(target_line).start, MotionKind::Exclusive)
+            }
             Motion::Percent(percent) => {
                 // 行は切り上げ（`100%` は必ず最終行）。100 を超えると失敗する（Vim と同じ）
                 if percent > 100 {

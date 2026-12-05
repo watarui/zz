@@ -53,8 +53,12 @@ pub enum Command {
     OpenCommandLine(Prompt),
     /// ステータスバーに一時的に出す知らせ
     Notify(Notice),
-    /// OS のクリップボードに書く（ヤンク・削除したとき）
-    CopyToClipboard(String),
+    /// OS のクリップボードに書く（ヤンク・削除したとき）。`from` は写したテキストの範囲（矩形なら行ごと、行単位なら
+    /// 最後の行の改行まで）。`text` はその文字列を改行でつなぎ、行単位なら末尾を改行にそろえたもの
+    CopyToClipboard {
+        text: String,
+        from: Vec<Range<usize>>,
+    },
     /// `:w`
     Write,
     /// `:q`
@@ -119,7 +123,7 @@ impl Command {
             | Self::SelectBlock(_)
             | Self::OpenCommandLine(_)
             | Self::Notify(_)
-            | Self::CopyToClipboard(_)
+            | Self::CopyToClipboard { .. }
             | Self::Write
             | Self::Close
             | Self::Tabs(_)

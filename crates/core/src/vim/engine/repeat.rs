@@ -319,7 +319,7 @@ impl Replay {
                     | Command::SelectBlock(_)
                     | Command::Replace { .. }
                     | Command::Notify(_)
-                    | Command::CopyToClipboard(_)
+                    | Command::CopyToClipboard { .. }
                     | Command::ScrollLines(_)
                     | Command::SetOption(..)
                     | Command::SetTabWidth(_)
@@ -410,6 +410,7 @@ impl Replay {
             text: &self.buffer,
             selection: self.selection.clone(),
             viewport: self.viewport.clone(),
+            changes: &[],
         };
         let commands = match vim.handle(event, &view) {
             Reaction::Handled(commands) => commands,

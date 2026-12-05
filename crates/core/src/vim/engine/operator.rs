@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
-use crate::vim::state::{Mode, OnLeave, Operator, Register, RegisterKind};
+use crate::vim::state::{Mode, OnLeave, Operator};
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
@@ -188,17 +188,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.convert_case(operator, lower..upper, lower);
             return;
         }
-        let removed = self.text.substring(lower..upper);
-        if !removed.is_empty() || operator == Operator::Yank {
-            self.store_register(
-                Register {
-                    text: removed,
-                    kind: RegisterKind::Charwise,
-                },
-                Taken::of(operator),
-            );
-        }
         let range = lower..upper;
+        if !range.is_empty() || operator == Operator::Yank {
+            self.store_charwise(range.clone(), Taken::of(operator));
+        }
         match operator {
             Operator::Yank => {
                 self.vim.mode = Mode::Normal;
@@ -236,7 +229,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         landing: Landing,
     ) {
         let register = self.linewise_register(first, last);
-        self.store_register(register, Taken::of(operator));
+        let from = self.lines_span(first, last);
+        self.store_register(register, Taken::of(operator), vec![from]);
         match operator {
             // ヤンクのあとは `cursor`（元の位置とモーションの先の前の方。`ygg` は 1 行目の保ちたい列、
             // `yk` は上の行の同じ列。Neovim と同じ）

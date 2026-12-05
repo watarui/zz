@@ -5,19 +5,24 @@
 //! エディタコンポーネントの行番号は出さずに左に余白を取り、見えている行の位置（`row_bounds`）を読んで、行ごとに描く。
 //! 変わった文字は範囲の装飾で塗る。
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::base::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Context, Hsla, IntoElement as _, Pixels, SharedString,
-    Styled, TextAlign, TextRun, Window, canvas, fill, font, point, px, size,
+    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Hsla, IntoElement as _, Pixels,
+    SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, font, point, px, size,
 };
-use zz_core::app::diff::{LineInfo, LineKind, Listing};
+use zz_core::app::diff::{LineInfo, LineKind, Listing, change_starts, copy_text, copy_yanked};
 use zz_core::app::document::{Document, DocumentEvent};
 use zz_core::config::AppConfig;
+use zz_core::search::Direction;
+use zz_core::text::TextSource as _;
+use zz_core::vim::ModeKind;
 
 use super::DocumentView;
+use crate::rope_text::RopeText;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
 const CELL: f32 = 0.62;
@@ -25,6 +30,8 @@ const CELL: f32 = 0.62;
 /// 重ねて描く差分の情報
 pub(super) struct Annotations {
     lines: Rc<[LineInfo]>,
+    /// 変更の始まりの行（`]c` `[c` の行き先）
+    changes: Vec<usize>,
     /// 変更前 / 変更後の行番号の桁数（その欄を出さないなら 0）
     old_digits: usize,
     new_digits: usize,
@@ -46,6 +53,11 @@ struct Columns {
 }
 
 impl Annotations {
+    /// 変更の始まりの行
+    pub(super) fn changes(&self) -> &[usize] {
+        &self.changes
+    }
+
     fn columns(&self) -> Columns {
         // 左端に 1 文字分、欄の間に 1 文字分、記号の左右に 1 文字分ずつ空ける
         let old_right = 1 + self.old_digits;
@@ -161,6 +173,7 @@ impl DocumentView {
         });
         this.annotations = Some(Annotations {
             lines: listing.lines().into(),
+            changes: change_starts(listing.lines()),
             old_digits: digits(listing.lines().iter().map(|line| line.old)),
             new_digits: digits(listing.lines().iter().map(|line| line.new)),
             _marks: marks,
@@ -281,6 +294,76 @@ impl DocumentView {
         match &self.annotations {
             Some(annotations) => annotations.gutter_width(cx.theme().mono_font_size),
             None => px(10.),
+        }
+    }
+}
+
+impl DocumentView {
+    /// 差分の一覧の行の情報（ふつうの文書なら `None`）
+    pub fn listing_lines(&self) -> Option<Rc<[LineInfo]>> {
+        Some(self.annotations.as_ref()?.lines.clone())
+    }
+
+    /// 変更の始まりの行（ふつうの文書なら空）
+    fn change_starts(&self) -> &[usize] {
+        self.annotations.as_ref().map_or(&[], Annotations::changes)
+    }
+
+    /// Vim でヤンクした文字列を写す前に、差分の一覧なら省略の行・空き行を除く（ふつうの文書ならそのまま）
+    pub(super) fn listing_copy(&self, text: String, from: &[Range<usize>], cx: &App) -> String {
+        let Some(annotations) = &self.annotations else {
+            return text;
+        };
+        copy_yanked(&self.text(cx), &annotations.lines, &text, from)
+    }
+
+    /// 差分の一覧で選んでいる所を、省略の行・空き行を除いてクリップボードに写す。
+    /// 写したら true（ふつうの文書か、何も選んでいなければ false で、エディタコンポーネントに任せる）
+    pub(super) fn copy_listing_selection(&self, cx: &mut App) -> bool {
+        let Some(annotations) = &self.annotations else {
+            return false;
+        };
+        // エディタコンポーネントから複数の選択は読み出せないので、矩形選択は覚えておいた範囲を使う
+        let pieces = if self.vim_enabled() && self.vim.mode() == ModeKind::VisualBlock {
+            self.block.clone()
+        } else {
+            vec![self.state.read(cx).selected_range()]
+        };
+        if pieces.iter().all(Range::is_empty) {
+            return false;
+        }
+        let copied = copy_text(&self.text(cx), &annotations.lines, &pieces);
+        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        true
+    }
+
+    /// カーソルのある行（0 始まり）
+    pub fn cursor_row(&self, cx: &App) -> usize {
+        let state = self.state.read(cx);
+        RopeText(state.text()).line_of(state.cursor())
+    }
+
+    /// `row` 行目の先頭にカーソルを置く（Vim にも知らせる）
+    pub fn go_to_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let offset = {
+            let text = RopeText(self.state.read(cx).text());
+            text.line_start(row.min(text.line_of(text.len())))
+        };
+        self.place_cursor(offset, cx);
+        self.send(zz_core::vim::Event::SelectionChanged, window, cx);
+        cx.notify();
+    }
+
+    /// 次 / 前の変更の始まりへ（パレットから。Vim の `]c` `[c` と同じ行へ）
+    pub fn jump_to_change(
+        &mut self,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.cursor_row(cx);
+        if let Some(row) = zz_core::vim::change_line(self.change_starts(), line, direction, 1) {
+            self.go_to_row(row, window, cx);
         }
     }
 }
