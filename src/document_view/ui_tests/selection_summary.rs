@@ -3,11 +3,13 @@
 //! 数え方と文（英語・日本語）は `zz-core` と `selection_summary` の単体テストで確かめている。
 //! ここでは画面とのつなぎ込み（エディタコンポーネントと表の選択を読むこと・描くこと・数え直さないこと）を確かめる。
 
+use std::fmt::Write as _;
+
 use gpui_kit::base::input::SelectAll;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 
-use super::super::status_bar::{RIGHT_ID, SUMMARY_ID};
+use super::super::status_bar::{FIXED_ID, MODE_BADGE_ID, RIGHT_ID, SUMMARY_ID};
 use super::super::{DocumentView, HideFilter, SelectNextOccurrence};
 use super::{PEOPLE, act, keys, open, primary, selected, table, without_vim};
 use crate::test_support::{input, render};
@@ -77,6 +79,14 @@ fn the_summary_follows_the_selection(cx: &mut TestAppContext) {
     // 次の行にかかると、行数も出す（改行は文字に数えない）
     keys(cx, "j0");
     assert_eq!(shown(&view, cx).as_deref(), Some("2 lines, 12 characters"));
+}
+
+/// 複数行にかかっていて 1 文字だけのとき（行末の 1 文字と改行）は、単数形で出す
+#[gpui_kit::test]
+fn one_character_across_lines_is_singular(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\n\ncd\n", |_| {});
+    keys(cx, "lvj");
+    assert_eq!(shown(&view, cx).as_deref(), Some("2 lines, 1 character"));
 }
 
 /// 行ごとの選択（`V`）は、選んだ行の数になる（終わりの改行の先の行は数えない）
@@ -158,6 +168,80 @@ fn a_large_selection_is_counted_once_however_often_it_is_drawn(cx: &mut TestAppC
         );
     }
     assert_eq!(counted(&view, cx), 1);
+}
+
+// MARK: 狭いウインドウ
+
+/// ステータスバーの要素の位置（描いたあと）
+struct Placed {
+    /// ウインドウの幅
+    window: Pixels,
+    badge: Bounds<Pixels>,
+    summary: Bounds<Pixels>,
+    /// 位置とメニュー
+    fixed: Bounds<Pixels>,
+}
+
+fn placed(cx: &mut VisualTestContext) -> Placed {
+    render(cx);
+    cx.update(|window, _| Placed {
+        window: window.viewport_size().width,
+        badge: window.find(MODE_BADGE_ID).bounds(),
+        summary: window.find(SUMMARY_ID).bounds(),
+        fixed: window.find(FIXED_ID).bounds(),
+    })
+}
+
+/// 要約が収まらないほどウインドウを狭くしても、縮むのは要約だけ。要約は折り返さずに切り詰め、
+/// 位置とメニューは同じ幅のままウインドウの中に収まる
+#[gpui_kit::test]
+fn a_narrow_window_truncates_only_the_summary(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.txt", &"abcdefghi\n".repeat(20_000), without_vim);
+    act(cx, SelectAll);
+    assert_eq!(
+        shown(&view, cx).as_deref(),
+        Some("20000 lines, 180000 characters")
+    );
+    let wide = placed(cx);
+    assert!(wide.summary.right() <= wide.fixed.left(), "広いウインドウ");
+    assert!(wide.fixed.right() <= wide.window, "広いウインドウ");
+    // 要約の半分ほどしか入らない幅にする
+    let narrow = wide.badge.size.width + wide.summary.size.width / 2. + wide.fixed.size.width;
+    assert!(narrow < wide.window, "{narrow:?}");
+    cx.simulate_resize(size(narrow + px(48.), px(400.)));
+    let Placed {
+        window,
+        badge,
+        summary,
+        fixed,
+    } = placed(cx);
+    // 位置とメニューは縮まず、右端まで見えている
+    assert_eq!(fixed.size, wide.fixed.size, "{fixed:?}");
+    assert!(fixed.right() <= window, "{fixed:?} {window:?}");
+    // 要約は 1 行のまま（折り返さない）で、幅だけが縮む。モード表示にも位置にも重ならない
+    assert_eq!(summary.size.height, wide.summary.size.height, "{summary:?}");
+    assert!(summary.size.width < wide.summary.size.width, "{summary:?}");
+    assert!(summary.size.width > px(0.), "{summary:?}");
+    assert!(badge.right() <= summary.left(), "{badge:?} {summary:?}");
+    assert!(summary.right() <= fixed.left(), "{summary:?} {fixed:?}");
+    assert_eq!(badge.size, wide.badge.size, "モード表示は変わらない");
+}
+
+/// 要約がまったく入らない幅でも、位置とメニューは押し出されない
+#[gpui_kit::test]
+fn the_position_and_menus_are_never_pushed_out_by_the_summary(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "big.txt", &"abcdefghi\n".repeat(20_000), without_vim);
+    act(cx, SelectAll);
+    let wide = placed(cx);
+    // モード表示・位置とメニューと、その間と右端の余白（36px）がやっと入る幅
+    cx.simulate_resize(size(
+        wide.badge.size.width + wide.fixed.size.width + px(40.),
+        px(400.),
+    ));
+    let Placed { window, fixed, .. } = placed(cx);
+    assert_eq!(fixed.size, wide.fixed.size, "{fixed:?}");
+    assert!(fixed.right() <= window, "{fixed:?} {window:?}");
+    assert!(fixed.left() >= wide.badge.right(), "{fixed:?}");
 }
 
 // MARK: 表表示
@@ -281,4 +365,77 @@ fn the_same_cells_are_counted_once(cx: &mut TestAppContext) {
     keys(cx, "j");
     render(cx);
     assert_eq!(counted(&view, cx), before + 1);
+}
+
+// MARK: 重さを測る
+
+/// 覚えを捨ててから 1 回数える時間（`counted`）と、覚えから答える時間（`remembered`。描くたびにかかる分）
+fn measure(label: &str, view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    let time = |cx: &mut VisualTestContext| {
+        let started = std::time::Instant::now();
+        let shown = shown(view, cx);
+        (started.elapsed(), shown)
+    };
+    let mut counted = Vec::new();
+    for _ in 0..5 {
+        view.read_with(cx, |view, _| view.selection_summary.forget());
+        counted.push(time(cx).0);
+    }
+    let (remembered, shown) = time(cx);
+    counted.sort_unstable();
+    eprintln!(
+        "{label}: counted {:?} (min {:?}, max {:?}), remembered {remembered:?}, {shown:?}",
+        counted[counted.len() / 2],
+        counted[0],
+        counted[counted.len() - 1],
+    );
+}
+
+/// 大きな選択を 1 回数える時間を測る（落とさない。値を出すだけ）。速さを見るので release で動かす:
+///
+/// ```sh
+/// cargo test --release -p zz measure_selection_summary -- --ignored --nocapture
+/// ```
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_selection_summary(cx: &mut TestAppContext) {
+    // (a) 20 万行・約 10 MB のテキストの全選択（ASCII だけ／全角の混ざった行）
+    let ascii = format!("{}\n", "abcdefghi ".repeat(5)).repeat(200_000);
+    let (view, window) = open(cx, "ascii.txt", &ascii, without_vim);
+    act(window, SelectAll);
+    measure(
+        &format!("text, ascii, {} bytes", ascii.len()),
+        &view,
+        window,
+    );
+
+    let wide = format!("{}\n", "日本語 text ".repeat(4)).repeat(200_000);
+    let (view, window) = open(cx, "wide.txt", &wide, without_vim);
+    act(window, SelectAll);
+    measure(&format!("text, wide, {} bytes", wide.len()), &view, window);
+
+    // (b) 改行のない 10 MB の 1 行の中の、数文字の選択
+    let line = "abcdefghi ".repeat(1024 * 1024);
+    let (view, window) = open(cx, "line.txt", &line, |_| {});
+    keys(window, "vlll");
+    measure(&format!("one line, {} bytes", line.len()), &view, window);
+
+    // (c) 20 万行 × 5 列の表の全選択と、半分の行に絞り込んだときの全選択
+    let mut rows = String::new();
+    for row in 0..200_000 {
+        let kind = if row % 2 == 0 { "even" } else { "odd" };
+        let (value, rate, name) = (row * 7 % 1000, row % 97, row % 13);
+        let _ = writeln!(rows, "{row},{kind},{value},{rate}.5,name {name}");
+    }
+    let (view, window) = open(cx, "rows.csv", &rows, table);
+    keys(window, "ggVG");
+    measure(&format!("table, {} bytes", rows.len()), &view, window);
+    keys(window, "<esc>");
+    window.update(|window, cx| window.press(&primary("shift-f"), cx));
+    window.run_until_parked();
+    keys(window, "even<enter>");
+    keys(window, "ggVG");
+    measure("table, filtered to half of the rows", &view, window);
+
+    eprintln!("{}", crate::telemetry::report());
 }

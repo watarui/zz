@@ -555,6 +555,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} cells", "{} セル"),
     ("{} characters", "{} 文字"),
     ("{} fewer rows", "{} fewer rows"),
+    ("{} lines, 1 character", "{} 行、1 文字"),
     ("{} lines, {} characters", "{} 行、{} 文字"),
     ("{} matches", "{} 件"),
     ("{} more rows", "{} more rows"),
