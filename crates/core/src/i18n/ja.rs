@@ -33,7 +33,25 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
         "AI: {} KB を超えるテキストは書き換えられません（質問には答えられます）。範囲を選んでから頼んでください",
     ),
+    (
+        "AI: Cannot send a chat from the table view",
+        "AI: 表表示からはチャットを送れません",
+    ),
+    (
+        "AI: Cannot send a chat over {} KB",
+        "AI: {} KB を超えるチャットは送れません",
+    ),
     ("AI: No changes", "AI: 変更はありませんでした"),
+    ("AI: Nothing to send", "AI: 送るものがありません"),
+    (
+        "AI: Still waiting for the reply",
+        "AI: 前の返事をまだ待っています",
+    ),
+    (
+        "AI: Stopped waiting for the reply",
+        "AI: 返事を待つのをやめました",
+    ),
+    ("AI: The reply was empty", "AI: 返事が空でした"),
     (
         "AI: The text has changed, so the result was not applied",
         "AI: テキストが変わったため適用できませんでした",
