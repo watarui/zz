@@ -5,9 +5,9 @@
 
 use gpui_kit::base::input::SelectAll;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 
-use super::super::status_bar::{RIGHT_ID, SUMMARY_ID};
+use super::super::status_bar::{FIXED_ID, MODE_BADGE_ID, RIGHT_ID, SUMMARY_ID};
 use super::super::{DocumentView, HideFilter, SelectNextOccurrence};
 use super::{PEOPLE, act, keys, open, primary, selected, table, without_vim};
 use crate::test_support::{input, render};
@@ -166,6 +166,80 @@ fn a_large_selection_is_counted_once_however_often_it_is_drawn(cx: &mut TestAppC
         );
     }
     assert_eq!(counted(&view, cx), 1);
+}
+
+// MARK: 狭いウインドウ
+
+/// ステータスバーの要素の位置（描いたあと）
+struct Placed {
+    /// ウインドウの幅
+    window: Pixels,
+    badge: Bounds<Pixels>,
+    summary: Bounds<Pixels>,
+    /// 位置とメニュー
+    fixed: Bounds<Pixels>,
+}
+
+fn placed(cx: &mut VisualTestContext) -> Placed {
+    render(cx);
+    cx.update(|window, _| Placed {
+        window: window.viewport_size().width,
+        badge: window.find(MODE_BADGE_ID).bounds(),
+        summary: window.find(SUMMARY_ID).bounds(),
+        fixed: window.find(FIXED_ID).bounds(),
+    })
+}
+
+/// 要約が収まらないほどウインドウを狭くしても、縮むのは要約だけ。要約は折り返さずに切り詰め、
+/// 位置とメニューは同じ幅のままウインドウの中に収まる
+#[gpui_kit::test]
+fn a_narrow_window_truncates_only_the_summary(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.txt", &"abcdefghi\n".repeat(20_000), without_vim);
+    act(cx, SelectAll);
+    assert_eq!(
+        shown(&view, cx).as_deref(),
+        Some("20000 lines, 180000 characters")
+    );
+    let wide = placed(cx);
+    assert!(wide.summary.right() <= wide.fixed.left(), "広いウインドウ");
+    assert!(wide.fixed.right() <= wide.window, "広いウインドウ");
+    // 要約の半分ほどしか入らない幅にする
+    let narrow = wide.badge.size.width + wide.summary.size.width / 2. + wide.fixed.size.width;
+    assert!(narrow < wide.window, "{narrow:?}");
+    cx.simulate_resize(size(narrow + px(48.), px(400.)));
+    let Placed {
+        window,
+        badge,
+        summary,
+        fixed,
+    } = placed(cx);
+    // 位置とメニューは縮まず、右端まで見えている
+    assert_eq!(fixed.size, wide.fixed.size, "{fixed:?}");
+    assert!(fixed.right() <= window, "{fixed:?} {window:?}");
+    // 要約は 1 行のまま（折り返さない）で、幅だけが縮む。モード表示にも位置にも重ならない
+    assert_eq!(summary.size.height, wide.summary.size.height, "{summary:?}");
+    assert!(summary.size.width < wide.summary.size.width, "{summary:?}");
+    assert!(summary.size.width > px(0.), "{summary:?}");
+    assert!(badge.right() <= summary.left(), "{badge:?} {summary:?}");
+    assert!(summary.right() <= fixed.left(), "{summary:?} {fixed:?}");
+    assert_eq!(badge.size, wide.badge.size, "モード表示は変わらない");
+}
+
+/// 要約がまったく入らない幅でも、位置とメニューは押し出されない
+#[gpui_kit::test]
+fn the_position_and_menus_are_never_pushed_out_by_the_summary(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "big.txt", &"abcdefghi\n".repeat(20_000), without_vim);
+    act(cx, SelectAll);
+    let wide = placed(cx);
+    // モード表示・位置とメニューと、その間と右端の余白（36px）がやっと入る幅
+    cx.simulate_resize(size(
+        wide.badge.size.width + wide.fixed.size.width + px(40.),
+        px(400.),
+    ));
+    let Placed { window, fixed, .. } = placed(cx);
+    assert_eq!(fixed.size, wide.fixed.size, "{fixed:?}");
+    assert!(fixed.right() <= window, "{fixed:?} {window:?}");
+    assert!(fixed.left() >= wide.badge.right(), "{fixed:?}");
 }
 
 // MARK: 表表示

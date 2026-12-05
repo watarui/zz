@@ -28,6 +28,8 @@ pub(super) enum StatusBar {
 pub(super) const MODE_BADGE_ID: &str = "mode";
 /// ステータスバーの右側（位置とメニュー。テストで位置を読む）
 pub(super) const RIGHT_ID: &str = "status-right";
+/// ステータスバーの右側のうち、縮めないもの（位置とメニュー。テストで位置を読む）
+pub(super) const FIXED_ID: &str = "status-fixed";
 
 /// 選択の要約（位置の左。選んでいる間だけ描く。テストで描いたかを見る）
 pub(super) const SUMMARY_ID: &str = "selection-summary";
@@ -122,7 +124,15 @@ impl DocumentView {
         );
         let summary = self
             .selection_summary(cx)
-            .map(|summary| div().id(SUMMARY_ID).child(summary).test_support());
+            // 幅が足りなければ、折り返さずに切り詰める（縮むのは要約だけ）
+            .map(|summary| {
+                div()
+                    .id(SUMMARY_ID)
+                    .min_w_0()
+                    .truncate()
+                    .child(summary)
+                    .test_support()
+            });
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
         let git = self.render_git_menu(cx);
@@ -133,15 +143,25 @@ impl DocumentView {
         } else {
             theme.foreground
         };
+        // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）
         let right = h_flex()
             .id(RIGHT_ID)
+            .min_w_0()
             .gap_2()
             .pr_3()
             .items_center()
             .text_color(theme.muted_foreground)
             .children(summary)
-            .child(position)
-            .children(menus)
+            .child(
+                h_flex()
+                    .id(FIXED_ID)
+                    .flex_none()
+                    .gap_2()
+                    .items_center()
+                    .child(position)
+                    .children(menus)
+                    .test_support(),
+            )
             .test_support();
         let left = match command_line {
             // 検索の間もモード表示（COMMAND）を残し、その右の入力欄は右側までの残りの幅を使う
