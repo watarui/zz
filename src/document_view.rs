@@ -389,6 +389,7 @@ impl DocumentView {
     /// このタブを選んだ: モードに合わせてフォーカスを置く
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_focus(window, cx);
+        self.restart_key_hints();
         self.returned(window, cx);
     }
 
@@ -438,6 +439,12 @@ impl DocumentView {
     #[cfg(test)]
     pub fn find_panel(&self) -> Option<zz_core::app::find::Panel> {
         self.find.machine().panel()
+    }
+
+    /// テストが読む、ステータスバーに出ている知らせ
+    #[cfg(test)]
+    pub fn shown_message(&self) -> Option<String> {
+        self.messages.text().map(str::to_string)
     }
 
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
@@ -593,10 +600,11 @@ impl Render for DocumentView {
             .children(find_bar)
             .children(filter_bar)
             .children(sort_bar)
+            .children(key_hints.top)
             .children(top_margin)
             .children(body)
             .children(overlays)
-            .children(key_hints)
+            .children(key_hints.bottom)
             .children(status_bar)
             .children(ex_bar)
     }

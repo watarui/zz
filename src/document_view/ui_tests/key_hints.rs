@@ -262,6 +262,37 @@ fn the_band_sits_just_above_the_status_bar(cx: &mut TestAppContext) {
     );
 }
 
+/// カーソルの行が帯にかかるとき（画面のいちばん下の行にいる）は、帯を本文の上の端に出す（本文は動かさない）
+#[gpui_kit::test]
+fn the_band_moves_to_the_top_when_it_would_cover_the_cursor(cx: &mut TestAppContext) {
+    let long = "line\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &long, |_| {});
+    keys(cx, "G");
+    render(cx);
+    let rows_before = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    keys(cx, "g");
+    pause(cx);
+    // 出す場所は、描いて帯の高さが分かってから決まる
+    render(cx);
+    render(cx);
+    let caret = view.read_with(cx, |view, cx| {
+        let state = view.state.read(cx);
+        let cursor = state.cursor();
+        state.range_to_bounds(&(cursor..cursor))
+    });
+    let caret = caret.expect("the cursor is laid out");
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        assert!(band.bottom() <= caret.top(), "{band:?} {caret:?}");
+        assert_eq!(band.size.width, window.viewport_size().width);
+        let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
+        assert!(caret.bottom() <= status_top, "{caret:?} {status_top:?}");
+    });
+    let rows_after = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    assert_eq!(rows_before, rows_after, "本文の見えている行は変わらない");
+    assert!(hints(&view, cx).is_some());
+}
+
 /// 帯の中は段組み: 幅があれば横に並べ、狭ければ段を増やす（はみ出さない）
 #[gpui_kit::test]
 fn the_entries_flow_into_as_many_columns_as_fit(cx: &mut TestAppContext) {

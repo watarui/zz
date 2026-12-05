@@ -6,17 +6,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::Side;
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, active_diff, active_path, file, last_told, open, open_arguments, open_launched, open_with,
-    scratch, selected, session, tab_ids, wait_for_persist, without_vim,
+    act, active_diff, active_path, active_text, file, input, last_told, open, open_arguments,
+    open_launched, open_with, scratch, selected, session, tab_ids, wait_for_persist, without_vim,
 };
-use crate::actions::{CloseTab, NewTab};
+use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -185,6 +185,90 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
             .first()
             .is_some_and(|text| text.starts_with("Cannot read /w/gone.txt: ")),
         "{failures:?}"
+    );
+}
+
+/// 選んでいるタブのステータスバーに出ている知らせ（差分のタブなら `None`）
+fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .active()
+            .and_then(|view| view.read(cx).shown_message())
+    })
+}
+
+/// 開けた差分のあとの差分が開けなかったら、始めのスクラッチパッドを残して選び、そこで知らせる
+/// （選んでいるタブが差分のままだと、知らせを出す場所がない）
+#[gpui_kit::test]
+fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_scratchpad(cx: &mut TestAppContext) {
+    let host = two_files();
+    let arguments = [
+        "--diff",
+        "/w/old.txt",
+        "/w/new.txt",
+        "--diff",
+        "/w/gone.txt",
+        "/w/c.txt",
+    ];
+    let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+}
+
+/// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めのスクラッチパッドを閉じない）
+#[gpui_kit::test]
+fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppContext) {
+    let host = two_files();
+    let arguments = [
+        "--diff",
+        "/w/gone.txt",
+        "/w/c.txt",
+        "--diff",
+        "/w/old.txt",
+        "/w/new.txt",
+        "/w/missing.txt",
+    ];
+    let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    // 2 つの失敗をまとめて出す
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+}
+
+/// 起動のときの問題（設定ファイルの誤りなど）も、差分を開いたあとに見える
+#[gpui_kit::test]
+fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
+    let host = two_files();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let shared: Arc<dyn crate::host::Host> = host.clone();
+    let problems = ["config.toml: bad value".to_string()];
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let config = AppConfig::default();
+        Workspace::new(
+            config,
+            None,
+            Launch::DiffOnly,
+            &problems,
+            shared,
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let failures = open_arguments(&workspace, cx, &["--diff", "/w/old.txt", "/w/new.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
     );
 }
 
@@ -392,4 +476,126 @@ fn a_far_line_is_scrolled_into_view(cx: &mut TestAppContext) {
     open_arguments(&workspace, cx, &["/w/long.txt:1500"]);
     let rows = visible_rows(&workspace, cx);
     assert!(rows.contains(&1499), "{rows:?}");
+}
+
+// ---- --diff のウインドウを閉じる前の確認 ----
+
+/// `--diff` に c.txt を添えて起動し、c.txt（選んでいるタブ）に 1 文字打つ
+fn diff_with_an_edited_file<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_launched(cx, host, None, without_vim(), Launch::DiffOnly);
+    open_arguments(
+        &workspace,
+        cx,
+        &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt"],
+    );
+    input(cx, "x");
+    (workspace, cx)
+}
+
+/// 差分ビューアとして呼ばれたウインドウはセッションに残さないので、未保存の変更があれば閉じる前に確かめる。
+/// 取り消せば残り、閉じると答えれば閉じる
+#[gpui_kit::test]
+fn closing_a_diff_window_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = diff_with_an_edited_file(cx, &host);
+    assert!(!cx.simulate_close(), "the window must not close yet");
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "Close \"c.txt\"?".to_string(),
+            "Unsaved changes will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(
+        active_text(&workspace, cx).as_deref(),
+        Some("xone\ntwo words\nthree\n")
+    );
+    // もう一度閉じようとして、閉じると答える
+    assert!(!cx.simulate_close());
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    assert_eq!(host.sessions().len(), 0);
+}
+
+/// 終了（Quit）も同じ。新しいタブに書いたスクラッチパッドも失うものに数える
+#[gpui_kit::test]
+fn quitting_a_diff_window_with_unsaved_tabs_asks_first(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = diff_with_an_edited_file(cx, &host);
+    act(cx, NewTab);
+    input(cx, "memo");
+    act(cx, Quit);
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "2 tabs have unsaved changes. Close them?".to_string(),
+            "Unsaved changes and scratchpad contents will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tab_ids(&workspace, cx), [2, 3, 4]);
+    act(cx, Quit);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// 失うものがなければ（差分だけ・開いただけのファイル）、確かめずに閉じる
+#[gpui_kit::test]
+fn a_diff_window_with_nothing_to_lose_closes_without_asking(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (_workspace, cx, _) = launch(
+        cx,
+        &host,
+        None,
+        &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt"],
+    );
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
+}
+
+/// Linux ではタイトルバーの閉じるボタンを自分で描く（OS の「閉じてよいか」を通らない）ので、その受け口でも確かめる。
+/// 画面を出さないテストのウインドウには閉じるボタンが描かれないので、ボタンの受け口を直に呼ぶ
+#[gpui_kit::test]
+fn the_title_bar_close_button_of_a_diff_window_asks_first(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = diff_with_an_edited_file(cx, &host);
+    let close = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| workspace.update(cx, |this, cx| this.close_window(window, cx)));
+        cx.run_until_parked();
+    };
+    close(cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    close(cx);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// ふつうの起動は今までどおり: 未保存の変更はセッションに残るので、確かめずに閉じる
+#[gpui_kit::test]
+fn a_normal_window_with_unsaved_changes_closes_without_asking(cx: &mut TestAppContext) {
+    let host = two_files();
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_arguments(&workspace, cx, &["/w/c.txt"]);
+    input(cx, "x");
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
 }

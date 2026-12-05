@@ -6,11 +6,14 @@
 //! 次のキー・Esc・フォーカスの移動で待ちが変わる（なくなる）ので、帯も消える。
 //!
 //! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
+//! カーソルの行が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に出す。帯の高さは
+//! 描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
 
 use gpui_kit::component::{ActiveTheme, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
-    Styled, Task, TestSupportExt as _, Window, div, px,
+    Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::i18n::{Language, translate};
 use zz_core::vim::{KEY_HINT_DELAY, KeyHints, Waiting};
@@ -38,6 +41,26 @@ pub(super) struct KeyHintBand {
     shown: bool,
     /// 間を待つタイマー（捨てると止まる）
     timer: Option<Task<()>>,
+    /// 帯を出す場所（待ちが変わるたびに決め直す）
+    placement: Placement,
+}
+
+/// 帯を出す場所
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    /// まだ決めていない。下に見えない帯を描いて、カーソルの行にかかるかを確かめる 1 フレーム
+    #[default]
+    Measuring,
+    /// ステータスバーのすぐ上
+    Bottom,
+    /// 本文の上の端（下に出すとカーソルの行が隠れるとき）
+    Top,
+}
+
+/// 帯を置く足場: 本文の上の端のものと、ステータスバーのすぐ上のもの（出すのはどちらか 1 つ）
+pub(super) struct KeyHintSlots {
+    pub(super) top: Option<AnyElement>,
+    pub(super) bottom: Option<AnyElement>,
 }
 
 /// 見せる文にした案内（キーと説明の並びと、最後に添える一言）
@@ -74,6 +97,7 @@ impl DocumentView {
             return;
         }
         self.key_hints.shown = false;
+        self.key_hints.placement = Placement::Measuring;
         self.key_hints.timer = wait.is_some().then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(KEY_HINT_DELAY).await;
@@ -86,20 +110,67 @@ impl DocumentView {
         self.key_hints.wait = wait;
     }
 
+    /// タブに戻ってきたら、間を数え直す。描かれていない間は待ちの変わり目を見ていないので、その間に切れた
+    /// タイマーで戻ったとたんに帯を出さないよう、掛けていた待ちを忘れる（次に描くときに掛け直す）
+    pub(super) fn restart_key_hints(&mut self) {
+        self.key_hints = KeyHintBand::default();
+    }
+
     /// 出している案内（間が空くまでと、待ちがないときは `None`）
     pub(super) fn shown_key_hints(&self) -> Option<KeyHints> {
         let (waiting, _) = self.key_hints.wait.as_ref()?;
         self.key_hints.shown.then(|| waiting.hints())
     }
 
-    /// 案内の帯。ステータスバーのすぐ上に置く高さ 0 の足場から、上へ重ねて描く
+    /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
+    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）
+    fn measure_key_hints(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let state = self.state.clone();
+        let cursor = self.shown_cursor(cx);
+        canvas(
+            move |band, window, cx| {
+                let caret = state.read(cx).range_to_bounds(&(cursor..cursor));
+                let covered = caret.is_some_and(|caret| {
+                    caret.bottom() > band.top() && caret.top() < band.bottom()
+                });
+                window.defer(cx, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.key_hints.placement == Placement::Measuring {
+                            this.key_hints.placement = if covered {
+                                Placement::Top
+                            } else {
+                                Placement::Bottom
+                            };
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// 案内の帯。高さ 0 の足場から本文に重ねて描く: ふつうはステータスバーのすぐ上の足場から上へ、
+    /// カーソルの行にかかるときは本文の上の端の足場から下へ
     pub(super) fn render_key_hints(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> KeyHintSlots {
         self.sync_key_hints(window, cx);
-        let (entries, note) = lines(&self.shown_key_hints()?, crate::i18n::language());
+        let mut slots = KeyHintSlots {
+            top: None,
+            bottom: None,
+        };
+        let Some(hints) = self.shown_key_hints() else {
+            return slots;
+        };
+        let placement = self.key_hints.placement;
+        let measure = (placement == Placement::Measuring).then(|| self.measure_key_hints(cx));
+        let (entries, note) = lines(&hints, crate::i18n::language());
         let theme = cx.theme();
         let entries = entries.into_iter().map(|(keys, description)| {
             h_flex()
@@ -119,7 +190,6 @@ impl DocumentView {
         let band = div()
             .id(BAND_ID)
             .absolute()
-            .bottom_0()
             .left_0()
             .w_full()
             .px_3()
@@ -131,20 +201,28 @@ impl DocumentView {
             .text_xs()
             .text_color(theme.muted_foreground)
             .bg(theme.status_bar)
-            .border_t_1()
             .border_color(theme.border)
+            .map(|band| match placement {
+                Placement::Top => band.top_0().border_b_1(),
+                Placement::Bottom => band.bottom_0().border_t_1(),
+                Placement::Measuring => band.bottom_0().border_t_1().opacity(0.),
+            })
             .children(entries)
             .children(note.map(|note| div().w_full().child(note)))
+            .children(measure)
             .test_support();
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .w_full()
-                .h_0()
-                .child(band)
-                .into_any_element(),
-        )
+        let slot = div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h_0()
+            .child(band)
+            .into_any_element();
+        match placement {
+            Placement::Top => slots.top = Some(slot),
+            Placement::Bottom | Placement::Measuring => slots.bottom = Some(slot),
+        }
+        slots
     }
 }
 

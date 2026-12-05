@@ -1,17 +1,21 @@
-//! タブを閉じる前の確認。
+//! タブ・ウインドウを閉じる前の確認。
 //!
 //! 失うもの（未保存の変更・スクラッチパッドの中身）があれば確かめてから、タブの状態機械に
 //! `TabsEvent::Close` を送る。どのタブが対象かは `zz-core` の [`tab_queries`] が決める。
 //!
 //! まとめて閉じるときは、確かめなくてよいタブを先に閉じ、確かめるタブは答えを待ってから閉じる。
 //! 閉じる時が前後しても、開き直す順（閉じたタブの一覧）はタブの並びの右からにそろえる。
+//!
+//! ウインドウを閉じる・終了するときは、ふつうはセッションに残るので確かめない。差分ビューアとして
+//! 呼ばれたウインドウ（セッションに書かない）だけ、同じ確認を出す（[`Workspace::may_close_window`]）。
 
 use std::path::PathBuf;
 
-use gpui_kit::{Context, PromptLevel, Window};
+use gpui_kit::{App, Context, PromptLevel, Window};
 use zz_core::app::document::{CloseCheck, Loss};
 use zz_core::app::tab_queries::{self, Others};
 use zz_core::app::tabs::{CloseMode, DocumentId, Pin, TabsEvent};
+use zz_core::cli::Launch;
 
 use super::Workspace;
 use crate::i18n::{t, tf};
@@ -36,25 +40,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(hosted) = self.panes.get(&id) else {
+        if !self.panes.contains_key(&id) {
             return;
-        };
+        }
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
             return;
         }
-        let loss = match hosted.close_check(cx) {
-            CloseCheck::Close => {
-                self.close_all(vec![id], &order, window, cx);
-                return;
+        match self.loss_prompt(&[id], cx) {
+            None => self.close_all(vec![id], &order, window, cx),
+            Some((title, detail)) => {
+                Self::confirm_then(&title, detail, window, cx, move |this, window, cx| {
+                    this.close_all(vec![id], &order, window, cx);
+                });
             }
-            CloseCheck::Confirm(loss) => loss,
-        };
-        let detail = match loss {
-            Loss::UnsavedChanges => t("Unsaved changes will be lost."),
-            Loss::ScratchContent => t("The contents of this scratchpad will be lost."),
-        };
-        let title = tf!("Close \"{}\"?", hosted.title(cx));
-        Self::confirm_then_close(vec![id], order, &title, detail, window, cx);
+        }
     }
 
     /// 選んでいるタブ以外（か、それより右）の、ピン留めしていないタブを閉じる
@@ -81,32 +80,93 @@ impl Workspace {
             .iter()
             .filter_map(|id| self.panes.get(id)?.path(cx))
             .collect();
-        let (confirm, close): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
-            self.panes
-                .get(id)
-                .is_some_and(|hosted| matches!(hosted.close_check(cx), CloseCheck::Confirm(_)))
-        });
+        let (confirm, close): (Vec<_>, Vec<_>) =
+            ids.into_iter().partition(|id| self.loses_on_close(*id, cx));
         self.close_all(close, &[], window, cx);
         match confirm.as_slice() {
             [] => {}
-            // 1 つだけなら、そのタブを閉じるときと同じく名前と失うものを出す（「1 tabs」と出さない）
+            // 1 つだけなら、そのタブを閉じるときと同じ（ピン留めは、ここに来る前に除いてある）
             [id] => self.request_close_among(*id, order, window, cx),
             _ => {
-                let title = tf!("{} tabs have unsaved changes. Close them?", confirm.len());
-                let detail = t("Unsaved changes and scratchpad contents will be lost.");
-                Self::confirm_then_close(confirm, order, &title, detail, window, cx);
+                if let Some((title, detail)) = self.loss_prompt(&confirm, cx) {
+                    Self::confirm_then(&title, detail, window, cx, move |this, window, cx| {
+                        this.close_all(confirm, &order, window, cx);
+                    });
+                }
             }
         }
     }
 
-    /// 確かめて、「閉じる」が選ばれたら閉じる（`order` は [`Self::close_all`] に渡す）
-    fn confirm_then_close(
-        ids: Vec<DocumentId>,
-        order: Vec<PathBuf>,
+    /// ウインドウを今すぐ閉じてよいか（ウインドウの閉じるボタン・終了）。
+    ///
+    /// ふつうの起動では、未保存の変更もスクラッチパッドもセッションに残るので、いつでも閉じてよい。
+    /// 差分ビューアとして呼ばれたウインドウはセッションに書かないので、失うもののあるタブ
+    /// （ピン留めしたタブも）があれば `false` を返して、タブをまとめて閉じるときと同じ確認を出す。
+    /// 「閉じる」が選ばれたらウインドウを閉じる（取り消されたら何もしない）
+    pub(super) fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.launch == Launch::Normal {
+            return true;
+        }
+        let losing: Vec<DocumentId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|tab| tab.id)
+            .filter(|id| self.loses_on_close(*id, cx))
+            .collect();
+        let Some((title, detail)) = self.loss_prompt(&losing, cx) else {
+            return true;
+        };
+        Self::confirm_then(&title, detail, window, cx, |_, window, _| {
+            window.remove_window();
+        });
+        false
+    }
+
+    /// ウインドウを閉じる（タイトルバーの閉じるボタン・終了）。失うものがあれば確かめてから
+    pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_close_window(window, cx) {
+            window.remove_window();
+        }
+    }
+
+    /// 閉じると失うもののあるタブか
+    fn loses_on_close(&self, id: DocumentId, cx: &App) -> bool {
+        self.panes
+            .get(&id)
+            .is_some_and(|hosted| matches!(hosted.close_check(cx), CloseCheck::Confirm(_)))
+    }
+
+    /// 失うもののあるタブ `ids` を閉じる前に尋ねる文（見出しと説明）。尋ねるものがなければ `None`。
+    /// 1 つだけなら、そのタブの名前と失うものを出す（「1 tabs」と出さない）
+    fn loss_prompt(&self, ids: &[DocumentId], cx: &App) -> Option<(String, &'static str)> {
+        match ids {
+            [] => None,
+            [id] => {
+                let hosted = self.panes.get(id)?;
+                let detail = match hosted.close_check(cx) {
+                    CloseCheck::Close => return None,
+                    CloseCheck::Confirm(Loss::UnsavedChanges) => t("Unsaved changes will be lost."),
+                    CloseCheck::Confirm(Loss::ScratchContent) => {
+                        t("The contents of this scratchpad will be lost.")
+                    }
+                };
+                Some((tf!("Close \"{}\"?", hosted.title(cx)), detail))
+            }
+            _ => Some((
+                tf!("{} tabs have unsaved changes. Close them?", ids.len()),
+                t("Unsaved changes and scratchpad contents will be lost."),
+            )),
+        }
+    }
+
+    /// 確かめて、「閉じる」が選ばれたら `then` を動かす（取り消されたら何もしない）
+    fn confirm_then(
         title: &str,
         detail: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -117,9 +177,7 @@ impl Workspace {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.close_all(ids, &order, window, cx);
-                });
+                let _ = this.update_in(cx, then);
             }
         })
         .detach();

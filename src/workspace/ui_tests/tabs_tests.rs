@@ -508,3 +508,36 @@ fn search_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(marks(cx), Some(vec![]));
 }
+
+/// キーの案内: 続きのキーを待ったままほかのタブへ移って戻ったら、間を数え直す
+/// （描かれていない間に切れたタイマーで、戻ったとたんに帯を出さない）
+#[gpui_kit::test]
+fn returning_to_a_tab_restarts_the_pause_of_the_key_hints(cx: &mut TestAppContext) {
+    use zz_core::vim::KEY_HINT_DELAY;
+    let host = Arc::new(MemoryHost::default());
+    let tabs = session(vec![scratch(1, "abc"), scratch(2, "def")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(tabs), with_vim());
+    let band = |cx: &mut gpui_kit::VisualTestContext| {
+        use gpui_kit::test::TestWindowExt as _;
+        render(cx);
+        cx.update(|window, _| window.try_find("key-hints").is_some())
+    };
+    let wait = |cx: &mut gpui_kit::VisualTestContext, time| {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    };
+    crate::test_support::keys(cx, "g");
+    assert!(!band(cx));
+    // 間が空く前に移り、移った先で間が過ぎる
+    wait(cx, KEY_HINT_DELAY / 2);
+    act(cx, SelectTab2);
+    wait(cx, KEY_HINT_DELAY);
+    assert!(!band(cx), "移った先のタブには待ちがない");
+    act(cx, SelectTab1);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert!(!band(cx), "戻ったとたんには出さない");
+    wait(cx, KEY_HINT_DELAY * 9 / 10);
+    assert!(!band(cx), "戻ってから数え直す");
+    wait(cx, KEY_HINT_DELAY / 5);
+    assert!(band(cx), "打ちかけのキーは残っているので、間が空けば出る");
+}

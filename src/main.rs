@@ -97,7 +97,8 @@ fn run(requests: Vec<Request>) {
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         keymap::bind(cx);
-        // 終了するときは Workspace が on_app_quit でセッションを書き出す
+        // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
+        // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
         cx.on_action(|_: &Quit, cx| cx.quit());
         // 終わるときに、処理時間の集計をログに残す
         cx.on_app_quit(|_| {

@@ -122,6 +122,7 @@ impl std::fmt::Display for UsageError {
 /// - `--diff` は続く 2 つをそのままファイルの名前として読む（`-` で始まっていても）
 /// - `+数字` は次のファイルの行。数字でない `+…` はファイルの名前
 /// - `--` のあとはすべてファイルの名前。`-` 1 文字もファイルの名前として読む
+/// - `-psn_` で始まるもの（古い macOS が Finder からの起動で足す）は無視する
 ///
 /// # Errors
 /// 知らない `-` で始まる引数、`--diff` のファイルが足りない、`+行` のあとにファイルがないとき。
@@ -133,6 +134,11 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
     let mut options = true;
     while let Some(argument) = rest.next() {
         let text = argument.to_str().unwrap_or_default();
+        // 古い macOS は、Finder から起動したアプリに `-psn_0_12345`（プロセスの通し番号）を足す。
+        // 利用者が書いたものではないので、知らないオプションの誤りにせず黙って捨てる
+        if options && text.starts_with("-psn_") {
+            continue;
+        }
         let is_option = options && text.len() > 1 && text.starts_with('-');
         if is_option || text == "--" && options {
             if let Some((_, written)) = line.take() {
@@ -236,12 +242,15 @@ pub fn offset_at<T: TextSource + ?Sized>(text: &T, position: Position) -> usize 
     if skip >= end - start {
         return end;
     }
-    let content = text.line(line);
-    let within = content
+    // 1 文字は多くて 4 バイトなので、行の先頭から「列 × 4」バイトだけ読めば足りる
+    // （とても長い 1 行の全体を取り出さない）
+    let limit = start.saturating_add(skip.saturating_mul(4)).min(end);
+    let head = text.slice(start..floor_char_boundary(text, limit));
+    let within = head
         .char_indices()
         .nth(skip)
-        .map_or(content.len(), |(at, _)| at);
-    floor_char_boundary(text, (start + within).min(end))
+        .map_or(head.len(), |(at, _)| at);
+    start + within
 }
 
 #[cfg(test)]
@@ -362,6 +371,21 @@ mod tests {
                 Err(UsageError::UnknownOption(option.to_string()))
             );
         }
+    }
+
+    /// 古い macOS が Finder からの起動で足す `-psn_…` は、知らないオプションの誤りにせず無視する
+    #[test]
+    fn the_process_serial_number_argument_is_ignored() {
+        assert_eq!(parse(&args(&["-psn_0_123456"])), Ok(run(vec![])));
+        assert_eq!(
+            parse(&args(&["-psn_0_123456", "a.txt"])),
+            Ok(run(vec![open("a.txt")]))
+        );
+        // `--` のあとはファイルの名前
+        assert_eq!(
+            parse(&args(&["--", "-psn_0_1"])),
+            Ok(run(vec![open("-psn_0_1")]))
+        );
     }
 
     #[test]
@@ -570,6 +594,49 @@ mod tests {
         assert_eq!(offset("あいう\n", 1, 3), 6);
         assert_eq!(offset("あいう\n", 1, 4), 9);
         assert_eq!(offset("あいう\n", 1, 5), 9);
+    }
+
+    /// 行の全体を取り出したかを数えるテキスト（範囲の読み出しと文字の境界は、中の [`Buffer`] にそのまま尋ねる）
+    struct LineReads {
+        buffer: Buffer,
+        lines: std::cell::Cell<usize>,
+    }
+
+    impl TextSource for LineReads {
+        fn len(&self) -> usize {
+            self.buffer.len()
+        }
+        fn line_count(&self) -> usize {
+            self.buffer.line_count()
+        }
+        fn line_start(&self, line: usize) -> usize {
+            self.buffer.line_start(line)
+        }
+        fn line_of(&self, offset: usize) -> usize {
+            self.buffer.line_of(offset)
+        }
+        fn line(&self, line: usize) -> std::borrow::Cow<'_, str> {
+            self.lines.set(self.lines.get() + 1);
+            self.buffer.line(line)
+        }
+        fn slice(&self, range: std::ops::Range<usize>) -> String {
+            self.buffer.slice(range)
+        }
+        fn is_char_boundary(&self, offset: usize) -> bool {
+            self.buffer.is_char_boundary(offset)
+        }
+    }
+
+    /// とても長い 1 行でも、列までの文字だけを読む（行の全体を取り出さない）
+    #[test]
+    fn offset_at_reads_only_up_to_the_column() {
+        let text = LineReads {
+            buffer: Buffer::new(format!("first\n{}\n", "あ".repeat(100_000))),
+            lines: std::cell::Cell::new(0),
+        };
+        let position = Position { line: 2, column: 5 };
+        assert_eq!(offset_at(&text, position), 6 + 4 * 3);
+        assert_eq!(text.lines.get(), 0);
     }
 
     proptest! {
