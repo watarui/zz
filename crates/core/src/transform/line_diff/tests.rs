@@ -876,6 +876,33 @@ fn cells_are_not_compared_after_the_deadline() {
     );
 }
 
+/// セルの数の合計が上限を超える対は比べない（ほとんどのセルが変わった広い行 1 対で、上限の時刻を使い切らないように）。
+/// 上限ちょうどまでは比べる
+#[test]
+fn pairs_with_too_many_cells_are_not_compared() {
+    let row = |cells: usize, last: &str| format!("{}{last}", "a,".repeat(cells - 1));
+    let half = CHARACTER_DIFF_LIMIT / 2;
+    let (old, new) = (row(half, "x"), row(half, "y"));
+    assert_eq!(marked_cells(&old, &new), (vec!["x"], vec!["y"]));
+    let (old, new) = (row(half + 1, "x"), row(half, "y"));
+    assert_eq!(comma_cell_changes(&old, &new), CharacterChanges::default());
+}
+
+/// 上限を超える対が強調なしになっても、その後ろの対はセルごとに強調され、差分は粗くならない
+#[test]
+fn a_pair_with_too_many_cells_does_not_stop_the_pairs_after_it() {
+    let wide = |cell: &str| format!("{cell},").repeat(CHARACTER_DIFF_LIMIT);
+    let old = format!("{}\nsame\n1,alice\n", wide("a"));
+    let new = format!("{}\nsame\n1,alike\n", wide("b"));
+    let split = |line: &str| Some(comma_cells(line));
+    let diff = side_by_side(&old, &new, DEFAULT_CONTEXT, None, Unit::Cell(&split));
+    assert_eq!(
+        pair_highlights(&diff.rows),
+        [(vec![], vec![]), (vec![2..7], vec![2..7])]
+    );
+    assert_eq!(diff.precision, Precision::Exact);
+}
+
 /// 対になった 1 行の変わった所（変更前・変更後）
 type PairHighlights = (Vec<Range<usize>>, Vec<Range<usize>>);
 
