@@ -17,11 +17,11 @@
 //! その行は必ず削除か追加になり、すぐ後ろに「最後の改行がない」印（[`Row::NoNewline`]）を置く。
 //! 両方とも改行で終わる・両方とも終わらないときは、印を出さない（違いではないので）。
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
-use similar::algorithms::IdentifyDistinct;
-use similar::{Algorithm, DiffTag, capture_diff_deadline, capture_diff_slices_deadline};
+use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// 変更の前後に残す、変わっていない行の数
@@ -137,6 +137,23 @@ fn keys<'a>(text: &'a str, lines: &[Range<usize>], unterminated: bool) -> Vec<Ke
         .collect()
 }
 
+/// 同じ中身の行に同じ番号を振る（変更前の先頭から順に、初めて出た中身に次の番号）。
+///
+/// 表は、行の数だけ先に取っておく。足りなくなるたびに広げると、そのたびに入れてある行をすべて読み直して
+/// 置き直すので、行の多いテキストでは、番号を振る時間のほとんどがそれになる
+fn number<'a>(old: &[Key<'a>], new: &[Key<'a>]) -> (Vec<usize>, Vec<usize>) {
+    let mut seen: HashMap<Key<'a>, usize> = HashMap::with_capacity(old.len().max(new.len()));
+    let mut number = |keys: &[Key<'a>]| -> Vec<usize> {
+        keys.iter()
+            .map(|key| {
+                let next = seen.len();
+                *seen.entry(*key).or_insert(next)
+            })
+            .collect()
+    };
+    (number(old), number(new))
+}
+
 /// `hunks` の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hunk {
@@ -155,20 +172,8 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     let old_keys = keys(old, &old_lines, missing_newline == Some(Version::Old));
     let new_keys = keys(new, &new_lines, missing_newline == Some(Version::New));
     // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
-    let ids = IdentifyDistinct::<u32>::new(
-        &old_keys[..],
-        0..old_keys.len(),
-        &new_keys[..],
-        0..new_keys.len(),
-    );
-    let ops = capture_diff_deadline(
-        Algorithm::Myers,
-        ids.old_lookup(),
-        ids.old_range(),
-        ids.new_lookup(),
-        ids.new_range(),
-        deadline,
-    );
+    let (old_ids, new_ids) = number(&old_keys, &new_keys);
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, deadline);
     let mut removed = vec![false; old_lines.len()];
     let mut inserted = vec![false; new_lines.len()];
     for op in ops {

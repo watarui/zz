@@ -580,6 +580,27 @@ proptest! {
         prop_assert_eq!(inserted_by_ids, inserted);
     }
 
+    /// 行に振る番号は、同じ中身なら同じ・違う中身なら違う。変更前の先頭から順に、初めて出た中身に 0 から振る
+    #[test]
+    fn numbers_are_shared_exactly_by_equal_lines(old in "[ab\n]{0,16}", new in "[ab\n]{0,16}") {
+        let missing = missing_newline(&old, &new);
+        let old_keys = keys(&old, &split(&old), missing == Some(Version::Old));
+        let new_keys = keys(&new, &split(&new), missing == Some(Version::New));
+        let (old_ids, new_ids) = number(&old_keys, &new_keys);
+        let all_keys: Vec<Key> = old_keys.iter().chain(&new_keys).copied().collect();
+        let all_ids: Vec<usize> = old_ids.iter().chain(&new_ids).copied().collect();
+        prop_assert_eq!(all_keys.len(), all_ids.len());
+        let mut next = 0;
+        for (index, (key, id)) in all_keys.iter().zip(&all_ids).enumerate() {
+            if let Some(earlier) = all_keys[..index].iter().position(|earlier| earlier == key) {
+                prop_assert_eq!(*id, all_ids[earlier]);
+            } else {
+                prop_assert_eq!(*id, next);
+                next += 1;
+            }
+        }
+    }
+
     /// 改行で終わらないテキストでも、行の範囲から両側を組み立て直せる
     #[test]
     fn line_ranges_cover_texts_without_a_final_newline(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", coarse: bool) {
