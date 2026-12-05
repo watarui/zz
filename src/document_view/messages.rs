@@ -69,7 +69,7 @@ impl Notice for zz_core::vim::Notice {
 
 impl Notice for zz_core::app::grid::Notice {
     fn text(&self) -> String {
-        crate::i18n::render(&self.message())
+        self.render(crate::i18n::language())
     }
 
     fn severity(&self) -> Severity {

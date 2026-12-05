@@ -49,9 +49,10 @@ mod vim_keys;
 use std::fmt;
 
 use crate::config::EscapeSequence;
-use crate::i18n::Message;
-use crate::sheet::edit::Sort;
+use crate::i18n::{Language, Message};
+use crate::sheet::edit::{Sort, SortKeys};
 use crate::sheet::shown::Shown;
+use crate::sheet::sort::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::Replacement;
 use crate::vim::{Millis, ModeKind};
@@ -216,6 +217,8 @@ pub enum Event<'a> {
     },
     /// 絞り込みの条件が変わった（[`View::shown`] が変わった）。カーソルが隠れたら、近くの見える行へ動く
     Filtered,
+    /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`Action::Sort`] と同じ）
+    SortBy(&'a SortKeys),
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -270,7 +273,7 @@ pub enum FindRequest {
 }
 
 /// ステータスバーに出す知らせ
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     /// 読み取り専用のタブを編集しようとした
     ReadOnly,
@@ -279,19 +282,22 @@ pub enum Notice {
     RowsYanked(usize),
     FewerRows(usize),
     MoreRows(usize),
+    /// 並べ替えバーの鍵の並びで並べ替えた
+    Sorted(Sorted),
 }
 
 impl Notice {
     /// エラーか（色を変えて出す）
     #[must_use]
-    pub const fn is_error(self) -> bool {
+    pub const fn is_error(&self) -> bool {
         matches!(self, Self::ReadOnly | Self::UnclosedQuote)
     }
 
-    /// 利用者に見せる文（Shell が今の言語にする）
+    /// 利用者に見せる、その言語の文（どの言語にするかは Shell が決める）。
+    /// 並べ替えの知らせは鍵の数だけ言葉をつなぐので、ひな形 1 つ（`Message`）ではなく、ここで文にする
     #[must_use]
-    pub fn message(self) -> Message {
-        match self {
+    pub fn render(&self, language: Language) -> String {
+        let message = match self {
             Self::ReadOnly => Message::new("Cannot edit: the tab is read-only"),
             Self::UnclosedQuote => {
                 Message::new("Cannot edit in the table: unclosed \" (fix it in the text view)")
@@ -299,14 +305,16 @@ impl Notice {
             Self::RowsYanked(count) => crate::message!("{} rows yanked", count),
             Self::FewerRows(count) => crate::message!("{} fewer rows", count),
             Self::MoreRows(count) => crate::message!("{} more rows", count),
-        }
+            Self::Sorted(sorted) => return sorted.render(language),
+        };
+        message.render(language)
     }
 }
 
 /// 英語の文
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message())
+        f.write_str(&self.render(Language::En))
     }
 }
 
@@ -491,6 +499,7 @@ impl Step<'_, '_> {
             Event::Located { offset } => self.located(offset),
             Event::Opened { offset } => self.opened(offset),
             Event::Filtered => self.filtered(),
+            Event::SortBy(keys) => self.sort_by(keys),
         }
         true
     }

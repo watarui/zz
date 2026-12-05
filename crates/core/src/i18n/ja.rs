@@ -26,6 +26,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "（文字ではないのでプレビューできません）",
     ),
     ("(no output)", "（出力なし）"),
+    (", then ", " → "),
     ("A to Z", "A から Z"),
     (
         "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
@@ -126,6 +127,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close Tabs to the Right", "右のタブを閉じる"),
     ("Close all tabs", "すべてのタブを閉じる"),
     ("Close tab", "タブを閉じる"),
+    ("Column given twice: {}", "同じ列を 2 度書いています: {}"),
     ("Command Palette", "コマンドパレット"),
     ("Command Palette…", "コマンドパレット…"),
     ("Commit: {} (detached)", "コミット: {}（ブランチにいない）"),
@@ -261,6 +263,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("No differences", "違いはありません"),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
+    ("No such column: {}", "その列はありません: {}"),
     (
         "No text on the clipboard",
         "クリップボードに文字がありません",
@@ -420,6 +423,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Sort lines (u removes duplicates, ! reverses)",
         "行を並べ替え（u で重複を除く、! で逆順）",
     ),
+    ("Sorted by {}", "並べ替え: {}"),
     ("Split View", "左右に並べる"),
     ("Staged", "ステージ済み"),
     ("Stop", "取り消し"),
@@ -483,6 +487,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Undo", "取り消す"),
     ("Unified View", "上下に並べる"),
+    (
+        "Unknown comparison: {} (use az, num, date or len)",
+        "知らない比べ方です: {}（az・num・date・len のどれか）",
+    ),
     ("Unknown encoding", "文字コードが分かりません"),
     ("Unknown key \"{}\"", "知らないキー \"{}\""),
     ("Unmodified", "変更なし"),

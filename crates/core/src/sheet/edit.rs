@@ -186,33 +186,79 @@ impl From<Order> for Sort {
     }
 }
 
-/// 行 `rows` を、`column` 列の値で並べ替える。
+/// 並べ替えの鍵 1 つ: どの列（0 始まり）を、どう並べるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ColumnSort {
+    pub column: usize,
+    pub sort: Sort,
+}
+
+/// 並べ替えの鍵の並び（大事な順）。空にはならない（smart constructor。鍵のない並べ替えを型で作れなくする）
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SortKeys(Vec<ColumnSort>);
+
+impl SortKeys {
+    /// 鍵が 1 つもなければ `None`
+    #[must_use]
+    pub fn new(keys: Vec<ColumnSort>) -> Option<Self> {
+        (!keys.is_empty()).then_some(Self(keys))
+    }
+
+    /// 1 つの列で並べる
+    #[must_use]
+    pub fn one(column: usize, sort: Sort) -> Self {
+        Self(vec![ColumnSort { column, sort }])
+    }
+
+    /// 鍵（大事な順）
+    #[must_use]
+    pub fn as_slice(&self) -> &[ColumnSort] {
+        &self.0
+    }
+}
+
+/// 行 `rows` を、鍵の並び `keys` で並べ替える。
 ///
+/// - 1 つ目の鍵が同じ行は 2 つ目の鍵で、…と比べる。どの鍵でも同じ行は元の順のまま（安定な並べ替え）。
+///   なので、鍵を後ろから 1 つずつ使って並べ替えを重ねた結果と同じになる。
 /// - 比べ方は [`SortBy`]。比べられない値（数として並べるときの文字列など）と空の値は、
 ///   どちらの向きでもこの順で最後に置く。
-/// - 同じ値の行は元の順のまま（安定な並べ替え）。なので、2 つ目の列で並べてから 1 つ目の列で並べると、
-///   1 つ目の列が同じ行は 2 つ目の列の順に並ぶ。
 #[must_use]
 pub fn sort_rows(
     sheet: &Sheet,
     text: &str,
     rows: Range<usize>,
-    column: usize,
-    sort: Sort,
+    keys: &SortKeys,
 ) -> Option<Replacement> {
     let rows = clamp(sheet, rows);
-    let mut keyed: Vec<(SortKey<'_>, String)> = rows
+    let keys = keys.as_slice();
+    let mut keyed: Vec<(Vec<SortKey<'_>>, &str)> = rows
         .clone()
         .map(|row| {
-            let value = sheet.value(text, CellPos::new(row, column));
-            (
-                SortKey::new(value, sort.by),
-                raw_line(sheet, text, row).to_string(),
-            )
+            let values = keys
+                .iter()
+                .map(|key| {
+                    SortKey::new(
+                        sheet.value(text, CellPos::new(row, key.column)),
+                        key.sort.by,
+                    )
+                })
+                .collect();
+            (values, raw_line(sheet, text, row))
         })
         .collect();
-    keyed.sort_by(|(a, _), (b, _)| a.compare(b, sort.order));
-    let lines: Vec<String> = keyed.into_iter().map(|(_, line)| line).collect();
+    keyed.sort_by(|(a, _), (b, _)| {
+        a.iter()
+            .zip(b)
+            .zip(keys)
+            .map(|((a, b), key)| a.compare(b, key.sort.order))
+            .find(|ordering| ordering.is_ne())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let lines: Vec<String> = keyed
+        .into_iter()
+        .map(|(_, line)| line.to_string())
+        .collect();
     splice(sheet, text, rows, &lines)
 }
 
@@ -886,7 +932,7 @@ mod tests {
             let sheet = Sheet::parse(text, CSV);
             apply(
                 text,
-                sort_rows(&sheet, text, rows, column, order.into()).as_ref(),
+                sort_rows(&sheet, text, rows, &SortKeys::one(column, order.into())).as_ref(),
             )
         };
         let text = "name,n\nb,10\na,9\nc,100\n";
@@ -921,7 +967,7 @@ mod tests {
             let rows = 0..sheet.row_count();
             let sorted = apply(
                 text,
-                sort_rows(&sheet, text, rows, 0, Sort::new(by, order)).as_ref(),
+                sort_rows(&sheet, text, rows, &SortKeys::one(0, Sort::new(by, order))).as_ref(),
             );
             sorted
                 .lines()
@@ -970,8 +1016,7 @@ mod tests {
                 &sheet,
                 text,
                 0..4,
-                1,
-                Sort::new(SortBy::Number, Order::Ascending),
+                &SortKeys::one(1, Sort::new(SortBy::Number, Order::Ascending)),
             )
             .as_ref(),
         );
@@ -982,12 +1027,58 @@ mod tests {
                 &sheet,
                 &by_number,
                 0..4,
-                0,
-                Sort::new(SortBy::Text, Order::Ascending),
+                &SortKeys::one(0, Sort::new(SortBy::Text, Order::Ascending)),
             )
             .as_ref(),
         );
         assert_eq!(both, "osaka,1\nosaka,2\ntokyo,1\ntokyo,3\n");
+    }
+
+    #[test]
+    fn sorts_by_several_keys_at_once() {
+        let text = "tokyo,3,b\nosaka,1,a\ntokyo,1,c\nosaka,2,d\ntokyo,1,a\n";
+        let sheet = Sheet::parse(text, CSV);
+        let sort = |keys: &[(usize, SortBy, Order)]| {
+            let keys = keys
+                .iter()
+                .map(|&(column, by, order)| ColumnSort {
+                    column,
+                    sort: Sort::new(by, order),
+                })
+                .collect();
+            let keys = SortKeys::new(keys).expect("keys");
+            apply(text, sort_rows(&sheet, text, 0..5, &keys).as_ref())
+        };
+        // 1 つ目の鍵が同じ行は 2 つ目の鍵で、それも同じなら 3 つ目の鍵で
+        assert_eq!(
+            sort(&[
+                (0, SortBy::Text, Order::Ascending),
+                (1, SortBy::Number, Order::Descending),
+            ]),
+            "osaka,2,d\nosaka,1,a\ntokyo,3,b\ntokyo,1,c\ntokyo,1,a\n",
+            "どの鍵でも同じ行（tokyo,1）は元の順のまま"
+        );
+        assert_eq!(
+            sort(&[
+                (0, SortBy::Text, Order::Descending),
+                (1, SortBy::Number, Order::Ascending),
+                (2, SortBy::Text, Order::Ascending),
+            ]),
+            "tokyo,1,a\ntokyo,1,c\ntokyo,3,b\nosaka,1,a\nosaka,2,d\n"
+        );
+    }
+
+    #[test]
+    fn sort_keys_are_never_empty() {
+        assert_eq!(SortKeys::new(Vec::new()), None);
+        let key = ColumnSort {
+            column: 2,
+            sort: Order::Descending.into(),
+        };
+        assert_eq!(
+            SortKeys::new(vec![key]),
+            Some(SortKeys::one(2, Order::Descending.into()))
+        );
     }
 
     #[test]
@@ -997,7 +1088,7 @@ mod tests {
             let rows = 0..sheet.row_count();
             apply(
                 text,
-                sort_rows(&sheet, text, rows, 0, order.into()).as_ref(),
+                sort_rows(&sheet, text, rows, &SortKeys::one(0, order.into())).as_ref(),
             )
         };
         let text = "2,a\n,b\n1,c\n2,d\n,e\nx,f";
@@ -1011,7 +1102,12 @@ mod tests {
         // もう並んでいれば変えない
         let sheet = Sheet::parse("1\n2\n", CSV);
         assert_eq!(
-            sort_rows(&sheet, "1\n2\n", 0..2, 0, Order::Ascending.into()),
+            sort_rows(
+                &sheet,
+                "1\n2\n",
+                0..2,
+                &SortKeys::one(0, Order::Ascending.into())
+            ),
             None
         );
     }
@@ -1046,10 +1142,50 @@ mod tests {
         "[ab,\"\n\tあ ]{0,3}"
     }
 
+    /// 並べ替えで比べ方ごとに違いが出る値（数・日付・大文字と小文字・長さ・空）と、ふつうのセル
+    fn sortable_cell() -> impl Strategy<Value = String> {
+        prop_oneof![
+            prop::sample::select(vec![
+                "",
+                "1",
+                "2",
+                "10",
+                "-3",
+                "a",
+                "B",
+                "b",
+                "aa",
+                "x y",
+                "2026-01-02",
+                "2025/12/31",
+            ])
+            .prop_map(str::to_string),
+            cell(),
+        ]
+    }
+
+    fn sort_by() -> impl Strategy<Value = SortBy> {
+        prop::sample::select(vec![
+            SortBy::Auto,
+            SortBy::Text,
+            SortBy::Number,
+            SortBy::Date,
+            SortBy::Length,
+        ])
+    }
+
     /// クォートが閉じている表（行ごとの値・末尾の改行・区切り）とそのテキスト
     fn table() -> impl Strategy<Value = (Vec<Vec<String>>, Delimiter, String)> {
+        table_of(cell(), 5)
+    }
+
+    /// セルを `cell` で作った、`max_rows` 行より少ない表
+    fn table_of(
+        cell: impl Strategy<Value = String>,
+        max_rows: usize,
+    ) -> impl Strategy<Value = (Vec<Vec<String>>, Delimiter, String)> {
         (
-            prop::collection::vec(prop::collection::vec(cell(), 1..4), 1..5),
+            prop::collection::vec(prop::collection::vec(cell, 1..4), 1..max_rows),
             prop_oneof![Just(Delimiter::Comma), Just(Delimiter::Tab)],
             any::<bool>(),
         )
@@ -1239,7 +1375,7 @@ mod tests {
             let order = if descending { Order::Descending } else { Order::Ascending };
             let sheet = Sheet::parse(&text, delimiter);
             let all = 0..sheet.row_count();
-            let result = check(&text, sort_rows(&sheet, &text, all.clone(), column, order.into()).as_ref())?;
+            let result = check(&text, sort_rows(&sheet, &text, all.clone(), &SortKeys::one(column, order.into())).as_ref())?;
             let after = read(&result, delimiter);
             let mut expected = rows.clone();
             let mut sorted = after.clone();
@@ -1254,7 +1390,43 @@ mod tests {
                 prop_assert_ne!(pair[0].compare(&pair[1], order), std::cmp::Ordering::Greater);
             }
             let sheet = Sheet::parse(&result, delimiter);
-            prop_assert_eq!(sort_rows(&sheet, &result, all, column, order.into()), None);
+            prop_assert_eq!(sort_rows(&sheet, &result, all, &SortKeys::one(column, order.into())), None);
+        }
+
+        /// 鍵の並びで並べた結果は、最後の鍵から順に 1 つずつ安定に並べた結果と同じ。行の集まりも変わらない
+        #[test]
+        fn sorting_by_keys_equals_stable_sorts_from_the_last_key(
+            (rows, delimiter, text) in table_of(sortable_cell(), 9),
+            keys in prop::collection::vec((0usize..4, sort_by(), any::<bool>()), 1..4),
+            start in 0usize..3,
+        ) {
+            let keys: Vec<ColumnSort> = keys
+                .into_iter()
+                .map(|(column, by, descending)| {
+                    let order = if descending { Order::Descending } else { Order::Ascending };
+                    ColumnSort { column, sort: Sort::new(by, order) }
+                })
+                .collect();
+            let sheet = Sheet::parse(&text, delimiter);
+            let range = start..sheet.row_count();
+            let all = SortKeys::new(keys.clone()).expect("keys");
+            let at_once = check(&text, sort_rows(&sheet, &text, range.clone(), &all).as_ref())?;
+            let mut one_by_one = text.clone();
+            for key in keys.iter().rev() {
+                let sheet = Sheet::parse(&one_by_one, delimiter);
+                let one = SortKeys::one(key.column, key.sort);
+                one_by_one = check(&one_by_one, sort_rows(&sheet, &one_by_one, range.clone(), &one).as_ref())?;
+            }
+            prop_assert_eq!(read(&at_once, delimiter), read(&one_by_one, delimiter));
+            let after = read(&at_once, delimiter);
+            let kept = start.min(rows.len());
+            prop_assert_eq!(&after[..kept], &rows[..kept], "範囲の外の行は動かない");
+            let (mut sorted, mut expected) = (after, rows);
+            sorted.sort();
+            expected.sort();
+            prop_assert_eq!(sorted, expected, "行の集まりは変わらない");
+            let sheet = Sheet::parse(&at_once, delimiter);
+            prop_assert_eq!(sort_rows(&sheet, &at_once, range, &all), None, "もう一度並べても変わらない");
         }
 
         /// コピーして貼ると同じ値

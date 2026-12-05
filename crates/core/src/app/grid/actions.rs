@@ -1,23 +1,29 @@
 //! 行と列を足す・消す・並べ替える（メニューやコマンドパレットの [`Action`] と、Vim の `o` `O`）。
 
+use std::ops::Range;
+
 use super::sync::After;
-use super::{Action, Mode, Pending, Place, Selection, Shape, Step};
-use crate::sheet::{CellPos, edit};
+use super::{Action, Mode, Notice, Pending, Place, Selection, Shape, Step};
+use crate::sheet::edit::SortKeys;
+use crate::sheet::{CellPos, Rect, edit, sort};
+
+/// メニューの操作を当てる先（選択をやめる前に読んでおく）
+struct Target {
+    /// 選んでいる範囲（なければカーソルのセル）
+    rect: Rect,
+    cursor: CellPos,
+    /// 並べ替える行: 行を選んでいればその行、そうでなければ見出しを除くすべての行
+    rows: Range<usize>,
+}
 
 impl Step<'_, '_> {
     /// メニューの操作を、選んでいる範囲（なければカーソルのセル）に当てる
     pub(super) fn act(&mut self, action: Action) {
-        self.finish_editing();
-        // 入力欄の中身を書き込むところなら、そちらを先に済ませる（置き換えは 1 回に 1 つ）
-        if self.replacing() || !self.editable() {
+        let Some(target) = self.begin_action() else {
             return;
-        }
-        let selection = self.grid.selection(self.sheet());
-        let rect = self.target().rect;
-        let cursor = self.grid.cursor;
+        };
+        let Target { rect, cursor, rows } = target;
         let (sheet, text) = (self.view.sheet, self.view.text);
-        self.grid.mode = Mode::Normal;
-        self.grid.pending = Pending::default();
         let row = |at: usize| {
             let lines = [edit::blank_row(sheet)];
             (
@@ -47,20 +53,49 @@ impl Step<'_, '_> {
                 CellPos::new(cursor.row, rect.left()),
             ),
             Action::Sort(sort) => {
-                let rows = match selection {
-                    Some(Selection {
-                        rect,
-                        shape: Shape::Rows,
-                    }) => rect.rows(),
-                    _ => self.view.header_rows..sheet.row_count(),
-                };
-                (
-                    edit::sort_rows(sheet, text, rows, cursor.column, sort),
-                    cursor,
-                )
+                let keys = SortKeys::one(cursor.column, sort);
+                (edit::sort_rows(sheet, text, rows, &keys), cursor)
             }
         };
         self.replace(replacement, After::Cursor(pos));
+    }
+
+    /// 並べ替えバーから: 鍵の並びで 1 回で並べ替え（元に戻すも 1 回）、鍵の並びを知らせる。
+    /// 並べる行は [`Action::Sort`] と同じ
+    pub(super) fn sort_by(&mut self, keys: &SortKeys) {
+        let Some(target) = self.begin_action() else {
+            return;
+        };
+        let (sheet, text) = (self.view.sheet, self.view.text);
+        let replacement = edit::sort_rows(sheet, text, target.rows, keys);
+        let header = self.view.header_rows.checked_sub(1);
+        self.notify(Notice::Sorted(sort::describe(sheet, text, header, keys)));
+        self.replace(replacement, After::Cursor(target.cursor));
+    }
+
+    /// メニューの操作を始める: 書きかけのセルを確定し、選択をやめる。当てる先を返す
+    /// （書き換えられない・入力欄の中身を書き込むところなら `None`）
+    fn begin_action(&mut self) -> Option<Target> {
+        self.finish_editing();
+        // 入力欄の中身を書き込むところなら、そちらを先に済ませる（置き換えは 1 回に 1 つ）
+        if self.replacing() || !self.editable() {
+            return None;
+        }
+        let rows = match self.grid.selection(self.sheet()) {
+            Some(Selection {
+                rect,
+                shape: Shape::Rows,
+            }) => rect.rows(),
+            _ => self.view.header_rows..self.sheet().row_count(),
+        };
+        let target = Target {
+            rect: self.target().rect,
+            cursor: self.grid.cursor,
+            rows,
+        };
+        self.grid.mode = Mode::Normal;
+        self.grid.pending = Pending::default();
+        Some(target)
     }
 
     /// `o` `O`: 空の行を入れて、その先頭のセルを書き始める
