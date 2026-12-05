@@ -374,6 +374,22 @@ impl Sheet {
     }
 }
 
+/// 1 行（改行を含まないテキスト）をセルの範囲（行の先頭からのバイトオフセット。クォートも含む）に分ける。
+/// 読み方は [`Sheet::parse`] と同じ。クォートが行の中で閉じていなければ（セルの中の改行で、次の行へ続く）`None`。
+/// 改行を含むテキストも `None`
+#[must_use]
+pub fn line_cells(line: &str, delimiter: Delimiter) -> Option<Vec<Range<usize>>> {
+    let sheet = Sheet::parse(line, delimiter);
+    if sheet.quotes() == Quotes::Unclosed || line.contains('\n') {
+        return None;
+    }
+    Some(
+        (0..sheet.row_len(0))
+            .filter_map(|column| sheet.cell(CellPos::new(0, column)))
+            .collect(),
+    )
+}
+
 /// セルの生の文字列（テキストにあるそのまま）から値を取り出す。
 ///
 /// クォートで始まっていれば外し、中の `""` を `"` にする。閉じるクォートの後ろに文字が続いていたら、

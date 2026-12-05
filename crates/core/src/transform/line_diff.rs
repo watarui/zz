@@ -8,7 +8,8 @@
 //! どちらのテキストを指すかは種類で決まる（変わっていない行と削除した行は変更前、追加した行は変更後）。
 //!
 //! 行番号は 1 始まり。行の中の「変わった文字」の範囲は行の先頭からのバイトオフセットで、
-//! 書記素（見た目の 1 文字）の境目にそろう。
+//! 書記素（見た目の 1 文字）の境目にそろう。対になる 2 行をセルごとに比べるとき（`Unit::Cell`）は、
+//! セルと区切り文字の境目にそろう。
 //!
 //! 大きなテキストでは比べるのに時間がかかるので、上限の時刻（`deadline`）を渡せる。過ぎたら、比べきれなかった所を
 //! まとめて置き換えにした粗い差分（[`Precision::Coarse`]）にする。粗い差分でも、変更前に当てると変更後になる。
@@ -265,7 +266,7 @@ pub struct Side {
     /// 1 始まり
     pub number: usize,
     pub line: Range<usize>,
-    /// 変わった文字の範囲（行の先頭からのバイトオフセット）。左右で対になる行があるときだけ
+    /// 変わった文字（セルごとに比べたなら、セル）の範囲（行の先頭からのバイトオフセット）。左右で対になる行があるときだけ
     pub highlights: Vec<Range<usize>>,
 }
 
@@ -329,7 +330,17 @@ pub struct SideBySide {
     pub precision: Precision,
 }
 
-/// 変更前を左、変更後を右に並べる。変更のまとまりの中では削除と追加を順に対にする。
+/// 対になる 2 行の中で、変わった所を比べる単位
+#[derive(Clone, Copy)]
+pub(crate) enum Unit<'a> {
+    /// 書記素（見た目の 1 文字）
+    Grapheme,
+    /// セル（区切り文字で分けた 1 つ）。持つのは、1 行をセルの範囲（行の先頭からのバイトオフセット。
+    /// 区切り文字 1 バイトをはさんで並ぶ）に分ける関数。分けられない行（`None`）のある対は、書記素で比べる
+    Cell(&'a dyn Fn(&str) -> Option<Vec<Range<usize>>>),
+}
+
+/// 変更前を左、変更後を右に並べる。変更のまとまりの中では削除と追加を順に対にし、対の中で変わった所を `unit` ごとに比べる。
 /// 最後の改行の有無が違えば、改行で終わらない側の最後の行の後ろに [`Row::NoNewline`] を置く
 #[must_use]
 pub(crate) fn side_by_side(
@@ -337,12 +348,14 @@ pub(crate) fn side_by_side(
     new: &str,
     context: usize,
     deadline: Option<Instant>,
+    unit: Unit<'_>,
 ) -> SideBySide {
     let diff = lines(old, new, deadline);
     let mut pairing = Pairing {
         old,
         new,
         deadline,
+        unit,
         missing_newline: diff.missing_newline,
         rows: Vec::new(),
         removed: Vec::new(),
@@ -426,6 +439,7 @@ struct Pairing<'a> {
     old: &'a str,
     new: &'a str,
     deadline: Option<Instant>,
+    unit: Unit<'a>,
     /// 最後の改行がない側（[`LineDiff::missing_newline`]）
     missing_newline: Option<Version>,
     rows: Vec<Row>,
@@ -447,6 +461,20 @@ impl Pairing<'_> {
         })
     }
 
+    /// 対になる 2 行で変わった所。セルごとに比べるのは、両方の行をセルに分けられたときだけ
+    fn changes_within(&self, old: &str, new: &str) -> CharacterChanges {
+        let cells = match self.unit {
+            Unit::Grapheme => None,
+            Unit::Cell(split) => split(old).zip(split(new)),
+        };
+        match cells {
+            Some((old_cells, new_cells)) => {
+                cell_changes(old, new, &old_cells, &new_cells, self.deadline)
+            }
+            None => character_changes(old, new, self.deadline),
+        }
+    }
+
     /// たまった削除と追加を、前から順に対にして並べる
     fn flush(&mut self) {
         let side = |(number, line): (usize, Range<usize>)| Side {
@@ -459,10 +487,9 @@ impl Pairing<'_> {
         loop {
             let pair = match (removed.next(), added.next()) {
                 (Some(left), Some(right)) => {
-                    let changes = character_changes(
+                    let changes = self.changes_within(
                         line_text(self.old, &left.1),
                         line_text(self.new, &right.1),
-                        self.deadline,
                     );
                     Pair::Both {
                         left: Side {
@@ -630,6 +657,74 @@ pub(crate) fn character_changes(
         }
     }
     changes
+}
+
+/// 対になる 2 行で、変わったセルの範囲。`old_cells` と `new_cells` は、それぞれの行をセルに分けた範囲
+/// （区切り文字 1 バイトをはさんで並ぶ）。セル（テキストにあるそのまま）を 1 つの単位として比べる。
+///
+/// - 変わったセルは、セルを丸ごと（続けて変わったセルは、あいだの区切り文字も）
+/// - 足したセル・消したセルは、区切り文字ごと（後ろにセルがあれば後ろの区切り文字、行の最後のセルなら前の区切り文字）
+///
+/// こうすると、範囲を除いた残りは、変更前と変更後で同じになる。空のセルは範囲にしない（塗る所がない）。
+/// 上限の時刻を過ぎてからは比べない（空を返す）。
+#[must_use]
+pub(crate) fn cell_changes(
+    old: &str,
+    new: &str,
+    old_cells: &[Range<usize>],
+    new_cells: &[Range<usize>],
+    deadline: Option<Instant>,
+) -> CharacterChanges {
+    if passed(deadline) {
+        return CharacterChanges::default();
+    }
+    let texts = |line, cells: &[Range<usize>]| -> Vec<&str> {
+        cells.iter().map(|cell| line_text(line, cell)).collect()
+    };
+    let (old_texts, new_texts) = (texts(old, old_cells), texts(new, new_cells));
+    let mut changes = CharacterChanges::default();
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, deadline) {
+        let (tag, old_range, new_range) = op.as_tag_tuple();
+        match tag {
+            DiffTag::Equal => {}
+            DiffTag::Delete => push_cells(&mut changes.old, with_separator(old_cells, old_range)),
+            DiffTag::Insert => push_cells(&mut changes.new, with_separator(new_cells, new_range)),
+            DiffTag::Replace => {
+                push_cells(&mut changes.old, span(old_cells, &old_range));
+                push_cells(&mut changes.new, span(new_cells, &new_range));
+            }
+        }
+    }
+    changes
+}
+
+/// 続いたセル（番号の範囲）の、最初のセルの始まりから最後のセルの終わりまで（外側の区切り文字は含めない）
+fn span(cells: &[Range<usize>], range: &Range<usize>) -> Option<Range<usize>> {
+    let first = cells.get(range.start)?;
+    let last = cells.get(range.end.checked_sub(1)?)?;
+    Some(first.start..last.end)
+}
+
+/// 続いたセルと、その区切り文字 1 つ: 後ろにセルがあれば後ろの区切り文字まで、なければ前の区切り文字から
+/// （行のセルがすべてなら、区切り文字はない）
+fn with_separator(cells: &[Range<usize>], range: Range<usize>) -> Option<Range<usize>> {
+    let cells_only = span(cells, &range)?;
+    let previous = range
+        .start
+        .checked_sub(1)
+        .and_then(|index| cells.get(index));
+    Some(match (cells.get(range.end), previous) {
+        (Some(next), _) => cells_only.start..next.start,
+        (None, Some(previous)) => previous.end..cells_only.end,
+        (None, None) => cells_only,
+    })
+}
+
+/// 空でない範囲を足す（前の範囲と続いていればまとめる）
+fn push_cells(ranges: &mut Vec<Range<usize>>, range: Option<Range<usize>>) {
+    if let Some(range) = range.filter(|range| !range.is_empty()) {
+        push_merged(ranges, range);
+    }
 }
 
 /// 書記素の番号の範囲を、バイトの範囲にする
