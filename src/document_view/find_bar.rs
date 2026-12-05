@@ -145,6 +145,12 @@ impl FindBar {
             .collect()
     }
 
+    /// 開いていれば、今のテキストでの一致（昇順）と選んでいる一致の番号（表の検索の色付けが読む）
+    pub(super) fn open_matches(&self) -> Option<(&[Range<usize>], Option<usize>)> {
+        self.machine.panel()?;
+        Some((self.machine.matches(), self.machine.current()))
+    }
+
     /// 状態機械（テストで確かめる）
     #[cfg(test)]
     pub(super) fn machine(&self) -> &Machine {

@@ -11,6 +11,7 @@ mod context_menu;
 mod ex_commands;
 mod find_bar;
 mod git_menu;
+mod grid_search_cells;
 mod invisibles;
 mod measure;
 mod mode_badge;
