@@ -109,6 +109,23 @@ fn use_this_row_as_header_pins_the_cursor_row_and_keeps_rows_above_in_place(
 }
 
 #[gpui_kit::test]
+fn a_header_row_past_the_last_row_does_not_stop_sorting(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "s.csv", "c,3\nb,2\na,1\nz,9\ny,8\nname,n\n", table);
+    keys(cx, "G");
+    act(cx, UseRowAsHeader);
+    assert_eq!(header(&view, cx), Some(5));
+    // 見出しの行ごと下の 3 行を消すと、見出しにする行が表の外になる（固定する行がなくなる）
+    keys(cx, "dddddd");
+    assert_eq!(text(&view, cx), "c,3\nb,2\na,1\n");
+    assert_eq!(header(&view, cx), Some(5));
+    assert_eq!(body(&view, cx), [0, 1, 2], "どの行も本体に並ぶ");
+    // 並べ替えも、固定している行（ない）までを動かさないだけ。すべての行を並べ替える
+    keys(cx, "gg");
+    act(cx, SortAscending);
+    assert_eq!(text(&view, cx), "a,1\nb,2\nc,3\n");
+}
+
+#[gpui_kit::test]
 fn header_row_survives_switching_to_text_and_back(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "t.csv", TITLED, table);
     act(cx, NoHeaderRow);
