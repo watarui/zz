@@ -122,13 +122,15 @@ fn only_the_primary_selection_is_summarized_with_several_cursors(cx: &mut TestAp
 }
 
 /// 矩形選択（`Ctrl-V`）は、エディタコンポーネントから読める 1 つの範囲（矩形の 1 行分）を数える。
-/// 複数のカーソルと同じ扱いで、矩形の全体（ここでは 2 行 × 2 文字）は数えない
+/// Vim の矩形選択の間は出さない（エディタコンポーネントが答えるのは矩形の 1 行分だけで、数えると少なくなる）。
+/// 文字単位の選択に替えると、また出る
 #[gpui_kit::test]
-fn block_selection_summarizes_the_one_range_the_editor_reports(cx: &mut TestAppContext) {
+fn block_selection_has_no_summary(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abcd\nefgh\nijkl\n", |_| {});
     keys(cx, "<c-v>jl");
-    assert_eq!(selected(&view, cx), 0..2);
-    assert_eq!(shown(&view, cx).as_deref(), Some("2 characters"));
+    assert_eq!(shown(&view, cx), None);
+    keys(cx, "v");
+    assert_eq!(shown(&view, cx).as_deref(), Some("2 lines, 6 characters"));
 }
 
 /// テキストが変わったら数え直す（同じ範囲・同じ長さでも、古い結果を使わない）

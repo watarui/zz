@@ -12,6 +12,7 @@ use gpui_kit::App;
 use zz_core::i18n::Message;
 use zz_core::sheet::summary::{CellSummary, format_number};
 use zz_core::text::selection_summary::TextSummary;
+use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::grid::SelectedCells;
@@ -129,11 +130,16 @@ impl DocumentView {
     /// ステータスバーに出す選択の要約（出すものがなければ `None`）。
     ///
     /// テキスト表示では、エディタコンポーネントの選択範囲（複数あるときは主のもの）を数える。
-    /// 表表示では、選んでいるセルのうち絞り込みで隠れていない行のものを数える
+    /// 表表示では、選んでいるセルのうち絞り込みで隠れていない行のものを数える。
+    ///
+    /// Vim の矩形選択の間は出さない（エディタコンポーネントが答える範囲は矩形の 1 行分だけなので、
+    /// 数えると矩形より少ない数になる）
     pub(super) fn selection_summary(&self, cx: &App) -> Option<String> {
         let state = self.state.read(cx);
         let selected = if let Some(pane) = &self.grid {
             pane.selected_cells().map(Selected::Cells)
+        } else if self.vim_enabled() && self.vim.mode() == ModeKind::VisualBlock {
+            None
         } else {
             let range = state.selected_range();
             (!range.is_empty()).then(|| Selected::Text {
