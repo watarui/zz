@@ -21,6 +21,9 @@
 //!
 //! 全角の文字（画面の上で 2 列）の列の数え方も Vim と違う（zz は文字の数）。`ZZ_VIM_WIDE=0` で
 //! 全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
+//!
+//! 比べる Vim は `ZZ_VIM_BIN`（なければ `PATH` の `vim`）。Neovim では動かさない。Nix の devShell では
+//! 本物の Vim を `ZZ_VIM_BIN` に入れてある。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -352,6 +355,11 @@ fn ends_with_newline() -> bool {
     setting("ZZ_VIM_EOL", 0) != 0
 }
 
+/// 比べる Vim（環境変数 `ZZ_VIM_BIN`。なければ `PATH` の `vim`）
+fn vim_program() -> String {
+    std::env::var("ZZ_VIM_BIN").unwrap_or_else(|_| "vim".to_string())
+}
+
 /// 本物の Vim で動かす。止まった（入力を待った）・読めなかったら `None`
 fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
     let input = dir.join("in.txt");
@@ -362,7 +370,7 @@ fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
     let _ = std::fs::remove_file(&position);
     let (line, column) = case.cursor;
     let keys = vim_string(&case.commands.concat());
-    let mut child = Process::new("vim")
+    let mut child = Process::new(vim_program())
         .args(["-u", "NONE", "-N", "-es", "-i", "NONE"])
         .args(["--cmd", "set encoding=utf-8 fileencodings=utf-8"])
         // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない、
@@ -533,12 +541,25 @@ fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
 #[test]
 #[ignore = "本物の vim が要る（手で動かす）"]
 fn against_vim() {
-    let available = Process::new("vim")
+    let program = vim_program();
+    let version = Process::new(&program)
         .arg("--version")
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    assert!(available, "vim が見つからない");
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    assert!(
+        version.is_some(),
+        "{program} が見つからない（ZZ_VIM_BIN で本物の Vim を指す）"
+    );
+    let version = version.unwrap_or_default();
+    // Neovim は既定の設定と `-es` の動きが違うので比べられない（`vim` が Neovim の別名になっている環境がある）
+    assert!(
+        version.starts_with("VIM - Vi IMproved"),
+        "{program} は本物の Vim ではない（ZZ_VIM_BIN で Vim を指す。devShell では設定済み）: {}",
+        version.lines().next().unwrap_or_default()
+    );
     let dir = std::env::temp_dir().join(format!("zz-against-vim-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     if let (Ok(marked), Ok(keys)) = (std::env::var("ZZ_VIM_TEXT"), std::env::var("ZZ_VIM_KEYS")) {

@@ -101,6 +101,8 @@
           ];
           buildInputs = buildLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
+          # 本物の Vim と比べる差分テスト（zz-core の against_vim）が使う。PATH の vim が Neovim の別名でも、これを使う
+          ZZ_VIM_BIN = "${pkgs.vim}/bin/vim";
         };
       });
 
