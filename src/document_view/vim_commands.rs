@@ -12,6 +12,7 @@ use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
 use zz_core::config::AppConfig;
 use zz_core::text::TextSource as _;
+use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
 use super::command_line::ExUi;
@@ -204,10 +205,7 @@ impl DocumentView {
     }
 
     /// Insert モードの Enter をエディタに任せ（次の行の字下げはエディタが決める）、改行した行に残った字下げ
-    /// （`strip`。改行した位置より前）を消す。カーソルは新しい行のまま。
-    ///
-    /// 複数のカーソルで打っているときは、どのカーソルにも改行が入る。選択を 1 つにしないよう、そのときは消さない。
-    /// テキストの伸びが、主のカーソルに入った改行と字下げ（新しい行の頭からカーソルまで）より長いことで分かる
+    /// （`strip`。改行した位置より前）を消す（[`after_line_break`]）。カーソルは新しい行のまま
     fn break_line(&mut self, strip: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.state.read(cx).text().len();
         let enter = Enter {
@@ -222,21 +220,12 @@ impl DocumentView {
             let new_line = text.line_start(text.line_of(cursor));
             (text.len().saturating_sub(before), cursor, new_line)
         };
-        let only_this_cursor = grown == cursor - new_line + 1;
-        if !only_this_cursor || new_line <= strip.end {
-            return;
-        }
-        let change = TextChange::Replace {
-            range: strip.clone(),
-            text: "",
-        };
-        self.change_text(change, window, cx);
-        let target = cursor - strip.len();
-        self.select(target..target, cx);
+        let fixup = after_line_break(strip, grown, cursor, new_line);
+        self.apply_fixup(fixup, window, cx);
     }
 
-    /// Insert モードの Tab（[`Command::InsertTab`]）。エディタの Tab を当て、テキストの伸びが字下げの幅 1 つ分なら
-    /// （カーソルが 1 つなら）、入れた空白を `spaces` 個に減らす
+    /// Insert モードの Tab（[`Command::InsertTab`]）。エディタの Tab を当て、入れた空白を次の字下げの位置までの
+    /// `spaces` 個に減らす（[`after_tab`]）
     fn insert_tab(&mut self, spaces: usize, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.state.read(cx).text().len();
         self.change_text(TextChange::Action(&IndentInline), window, cx);
@@ -245,21 +234,12 @@ impl DocumentView {
             (state.text().len().saturating_sub(before), state.cursor())
         };
         let width = self.document.tab_width(&self.config).get();
-        if grown != width || spaces >= width {
-            return;
-        }
-        let surplus = width - spaces;
-        let change = TextChange::Replace {
-            range: cursor - surplus..cursor,
-            text: "",
-        };
-        self.change_text(change, window, cx);
-        let target = cursor - surplus;
-        self.select(target..target, cx);
+        let fixup = after_tab(grown, cursor, width, spaces);
+        self.apply_fixup(fixup, window, cx);
     }
 
-    /// 字下げの中の Backspace（[`Command::IndentBackspace`]）。エディタの Backspace を当て、テキストが 1 文字だけ
-    /// 縮んだなら（カーソルが 1 つなら）、`start` から残りの字下げも消して空白を `fill` 個入れる
+    /// 字下げの中の Backspace（[`Command::IndentBackspace`]）。エディタの Backspace を当て、`start` から残りの
+    /// 字下げも消して空白を `fill` 個入れる（[`after_indent_backspace`]）
     fn backspace_in_indent(
         &mut self,
         start: usize,
@@ -273,17 +253,23 @@ impl DocumentView {
             let state = self.state.read(cx);
             (before.saturating_sub(state.text().len()), state.cursor())
         };
-        if shrunk != 1 || start > cursor {
+        let fixup = after_indent_backspace(shrunk, cursor, start, fill);
+        self.apply_fixup(fixup, window, cx);
+    }
+
+    /// エディタに当てさせたあとの直しを当て、カーソルを置く（カーソルが複数のときなど、直さないなら `None`）
+    fn apply_fixup(&mut self, fixup: Option<Fixup>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Fixup {
+            range,
+            text,
+            cursor,
+        }) = fixup
+        else {
             return;
-        }
-        let spaces = " ".repeat(fill);
-        let change = TextChange::Replace {
-            range: start..cursor,
-            text: &spaces,
         };
+        let change = TextChange::Replace { range, text: &text };
         self.change_text(change, window, cx);
-        let target = start + fill;
-        self.select(target..target, cx);
+        self.select(cursor..cursor, cx);
     }
 
     /// 今の処理（コピーなど）が終わってからクリップボードを読む
