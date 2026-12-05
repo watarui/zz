@@ -25,6 +25,15 @@ pub enum Panel {
     FindAndReplace,
 }
 
+/// バーの入力欄
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// 検索語
+    Pattern,
+    /// 置換文字列（置換の欄を出しているときだけある）
+    Replacement,
+}
+
 /// バーへの入力
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindEvent<'a> {
@@ -174,6 +183,23 @@ impl FindBar {
         match &self.query {
             Query::Ready { current, .. } => *current,
             Query::Invalid(_) => None,
+        }
+    }
+
+    /// Tab（`Forward`）・Shift-Tab（`Backward`）で `from` の欄から移る先。置換の欄を出しているときだけ、
+    /// 検索の欄の Tab で置換の欄へ、置換の欄の Shift-Tab で検索の欄へ移る。ほかは移らない（`None`。
+    /// 欄にタブの文字も入れない）
+    #[must_use]
+    pub fn next_field(&self, from: Field, direction: Direction) -> Option<Field> {
+        if self.panel != Some(Panel::FindAndReplace) {
+            return None;
+        }
+        match (from, direction) {
+            (Field::Pattern, Direction::Forward) => Some(Field::Replacement),
+            (Field::Replacement, Direction::Backward) => Some(Field::Pattern),
+            (Field::Pattern, Direction::Backward) | (Field::Replacement, Direction::Forward) => {
+                None
+            }
         }
     }
 
@@ -697,6 +723,30 @@ mod tests {
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         assert_eq!(h.bar.pattern(), "a");
+    }
+
+    /// 置換の欄を出しているときだけ、Tab で置換の欄へ、Shift-Tab で検索の欄へ移る。端から先へは移らない
+    #[test]
+    fn tab_moves_between_the_two_fields_only_when_replacing() {
+        use Direction::{Backward, Forward};
+        let mut h = Harness::new("a");
+        let moves = |bar: &FindBar| {
+            [
+                (Field::Pattern, Forward),
+                (Field::Pattern, Backward),
+                (Field::Replacement, Forward),
+                (Field::Replacement, Backward),
+            ]
+            .map(|(from, direction)| bar.next_field(from, direction))
+        };
+        assert_eq!(moves(&h.bar), [None; 4], "閉じている");
+        h.send(FindEvent::Show(Panel::Find));
+        assert_eq!(moves(&h.bar), [None; 4], "置換の欄がない");
+        h.send(FindEvent::Show(Panel::FindAndReplace));
+        assert_eq!(
+            moves(&h.bar),
+            [Some(Field::Replacement), None, None, Some(Field::Pattern)]
+        );
     }
 
     /// 塗る一致を（範囲, 種類）で

@@ -13,6 +13,7 @@ mod context_menu;
 mod current_match;
 mod ex_commands;
 mod find_bar;
+mod find_bar_tab;
 mod git_menu;
 mod grid_search_cells;
 mod invisibles;

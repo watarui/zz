@@ -25,9 +25,9 @@ use crate::actions::{
 };
 use crate::document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FILTER_CONTEXT, FIND_BAR_CONTEXT,
-    FindNext, FindPrevious, HideAi, HideFilter, HideFind, SelectNextOccurrence, ShowAi, ShowFilter,
-    ShowFind, ShowReplace, TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers, ToggleTable,
-    ToggleWrap, UseSelectionForFind,
+    FindNext, FindPrevious, FocusNextFindField, FocusPreviousFindField, HideAi, HideFilter,
+    HideFind, SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, TABLE_CONTEXT,
+    ToggleInvisibles, ToggleLineNumbers, ToggleTable, ToggleWrap, UseSelectionForFind,
 };
 
 // 表を短く書くため、書き方の名前をそのまま使う
@@ -90,6 +90,7 @@ fn table() -> Vec<Group> {
     let mut table = vec![
         app_keys(),
         bar_keys(),
+        find_field_keys(),
         list_keys(),
         clipboard_keys(),
         macos_clipboard_keys(),
@@ -162,6 +163,19 @@ fn bar_keys() -> Group {
             on(PrimaryOrSuper("d"), SelectNextOccurrence),
             // 表表示の絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
             on(PrimaryOrSuper("shift-f"), ShowFilter),
+        ],
+    }
+}
+
+/// 検索・置換バーの入力欄で Tab / Shift-Tab: 検索の欄と置換の欄を行き来する（置換の欄がなければ何もしない）。
+/// エディタコンポーネントが入力欄（文脈 `Input`）に割り当てる Tab（字下げ）と、ウインドウの Tab（フォーカスを
+/// 次へ）より先に受ける
+fn find_field_keys() -> Group {
+    Group {
+        contexts: &[Some("FindBar > Input")],
+        bindings: vec![
+            on(Exact("tab"), FocusNextFindField),
+            on(Exact("shift-tab"), FocusPreviousFindField),
         ],
     }
 }
