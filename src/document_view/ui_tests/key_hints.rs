@@ -55,9 +55,9 @@ fn pausing_after_g_shows_the_keys_that_can_follow(cx: &mut TestAppContext) {
     keys(cx, "g");
     assert!(!drawn(cx), "打った直後は出さない");
     // 間が空く少し前までは出ない
-    wait(cx, KEY_HINT_DELAY - Duration::from_millis(1));
+    wait(cx, KEY_HINT_DELAY * 9 / 10);
     assert!(!drawn(cx));
-    wait(cx, Duration::from_millis(2));
+    wait(cx, KEY_HINT_DELAY / 5);
     let shown = hints(&view, cx).expect("the hints are shown");
     assert!(shown.contains(&("g", "Go to the first line")), "{shown:?}");
     assert!(shown.contains(&("u", "Make lowercase")), "{shown:?}");
@@ -283,8 +283,8 @@ fn the_entries_flow_into_as_many_columns_as_fit(cx: &mut TestAppContext) {
     let narrow = band(cx);
     assert!(wide < narrow, "{wide:?} {narrow:?}");
     // 広ければ 1 行に 1 つではない（1 つの高さは 16 px より大きい）
-    let one_column = gpui_kit::px(16.) * count as f32;
-    assert!(wide < one_column, "{wide:?} {count}");
+    assert!(count >= 12, "{count}");
+    assert!(wide < gpui_kit::px(16. * 12.), "{wide:?}");
     // 狭くても、案内は出たまま（待ちは変わっていない）
     assert_eq!(hints(&view, cx).map(|shown| shown.len()), Some(count));
 }

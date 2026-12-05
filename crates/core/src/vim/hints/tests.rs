@@ -170,11 +170,11 @@ fn expand(keys: &str) -> Vec<char> {
     keys.split(' ')
         .flat_map(|token| {
             let chars: Vec<char> = token.chars().collect();
-            match chars[..] {
-                [from, '-', to] => (from..=to).collect(),
-                [key] => vec![key],
-                _ => panic!("{keys:?} の {token:?} は 1 文字でも範囲でもない"),
+            if let [from, '-', to] = chars[..] {
+                return (from..=to).collect();
             }
+            assert_eq!(chars.len(), 1, "{keys:?}: {token:?}");
+            chars
         })
         .collect()
 }
