@@ -326,12 +326,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let OnLeave::ReplicateBlock(block) = std::mem::take(&mut insert.on_leave) else {
             return None;
         };
-        // 何も打たずに抜けたら、ふつうの Insert と同じくカーソルを 1 文字左へ（Vim と同じ）
-        if end <= block.start {
+        // 何も打たずに抜けたら、ふつうの Insert と同じくカーソルを 1 文字左へ（Vim と同じ）。改行して入力した
+        // 行を離れたら、ほかの行には入れず、カーソルもふつうの Insert と同じ（Neovim と同じ）
+        if end <= block.start || self.text.line(end) != self.text.line(block.start) {
             return None;
-        }
-        if self.text.line(end) != self.text.line(block.start) {
-            return block.leave_at;
         }
         let inserted = self.text.substring(block.start..end);
         // 矩形の行は選んだときにあった行で、`c` で中身を消しても行の数は変わらない。最後の行が空になって

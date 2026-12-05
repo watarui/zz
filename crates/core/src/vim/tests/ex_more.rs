@@ -324,6 +324,14 @@ fn without_a_final_newline_the_last_empty_line_is_a_line() {
     assert_eq!(vim.marked(), "\n|");
 }
 
+/// 範囲の行をすべて消したとき、範囲が最後の行までで改行で終わらなければ、前の行の改行も消す
+/// （途中の範囲なら前の行はそのまま。どちらも Neovim と同じ）
+#[test]
+fn deleting_every_line_of_a_range_takes_the_newline_before_it_only_at_the_end() {
+    assert_eq!(run("x\n|a\nb", "2,3g/./d").marked(), "|x");
+    assert_eq!(run("a\n|b\nc", "2g/./d").marked(), "a\n|c");
+}
+
 /// 直前の検索がないときの空のパターンは E35（テキストは変えない）
 #[test]
 fn an_empty_pattern_without_a_previous_search_is_an_error() {

@@ -59,14 +59,24 @@ jobs:
           retention-days: 14
 
   # ミューテーションテスト: ロジックをわざと壊して（`<` を `<=` にする、戻り値を固定するなど）、テストが気づくかを見る。
-  # 気づかれなかった変更（missed）が、テストの足りない所。全体は時間がかかるので 4 つに分けて並べる
+  # 気づかれなかった変更（missed）が、テストの足りない所。全体（5000 個ほど）は 1 台では 1 日近くかかるので、
+  # SHARDS に分けて並べる（分けた数は matrix の数と同じにする）
   mutants:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # 下の `timeout` で打ち切ったあと、要約と成果物を残す時間を見込む
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    env:
+      SHARDS: 16
+      # デバッグ情報を作らない（ビルドとリンクが速くなり、ディスクも食わない。変異の結果には関わらない）
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      # proptest の失敗の記録（proptest-regressions）を読み書きしない。変えていないコードで落ちた種が書き足されると、
+      # あとの変異のテストも毎回その種で落ち、どれも「気づいた」になってしまう（記録済みの種は毎回の CI で試している）
+      PROPTEST_DISABLE_FAILURE_PERSISTENCE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
@@ -76,20 +86,48 @@ jobs:
       - name: Mutation tests of zz-core
         env:
           MUTANTS_FILE: ${{ inputs.mutants_file }}
+        # --no-shuffle: ソースの順に試す（打ち切ったときの残りがファイルの並びで分かる）。
+        # --in-place: 写しを作らずに、取り出したソースのまま変える（ビルドの結果のキャッシュが効き、ディスクも食わない）
         run: |
-          set -- --package zz-core --shard "${{ matrix.shard }}/4" --no-shuffle
+          set -- --package zz-core --shard "${{ matrix.shard }}/$SHARDS" --no-shuffle --in-place
           if [ -n "$MUTANTS_FILE" ]; then set -- "$@" --file "$MUTANTS_FILE"; fi
-          # 気づかれなかった変更があると 2、時間切れがあると 3 で終わる。知るためのものなので、実行は失敗にしない
-          cargo mutants "$@" || { code=$?; test "$code" -eq 2 || test "$code" -eq 3; }
+          cargo mutants "$@" --list | wc -l > mutants-in-shard.txt
+          # 気づかれなかった変更があると 2、時間切れがあると 3 で終わる。ジョブの上限で止められると後の手順
+          # （要約と成果物）が動かないので、その前に Ctrl-C と同じ合図で止める（cargo-mutants はそこまでの結果を
+          # 残して終わり、`timeout` は 124 を返す。止まらずに KILL したら 137）。どれも知るためのものなので、
+          # 実行は失敗にしない
+          timeout --signal=INT --kill-after=5m 300m cargo mutants "$@" || {
+            code=$?
+            test "$code" -eq 2 || test "$code" -eq 3 || test "$code" -eq 124 || test "$code" -eq 137
+          }
+      - name: Summary
+        if: always()
+        run: |
+          count() { if [ -f "mutants.out/$1.txt" ]; then wc -l < "mutants.out/$1.txt"; else echo 0; fi; }
+          caught=$(count caught); missed=$(count missed); timeout=$(count timeout); unviable=$(count unviable)
+          tested=$((caught + missed + timeout + unviable))
+          all=$(cat mutants-in-shard.txt 2>/dev/null || echo '?')
           {
-            echo "## Missed mutants (shard ${{ matrix.shard }})"
+            echo "## Mutants (shard ${{ matrix.shard }}/$SHARDS)"
+            echo
+            echo "tested $tested of $all: caught $caught, missed $missed, timeout $timeout, unviable $unviable"
+            if [ "$all" != "$tested" ]; then echo; echo "**打ち切り**: 残りは \`--file\` を絞ってかけ直す"; fi
+            echo
             echo '```'
             cat mutants.out/missed.txt 2>/dev/null || true
+            echo '```'
+            echo
+            echo '```'
+            df -h / | tail -n 1
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: mutants-${{ matrix.shard }}
-          path: mutants.out
+          # 変異ごとのビルドとテストのログ（log/）は大きいので、要約・一覧・差分だけ残す
+          path: |
+            mutants.out/*.txt
+            mutants.out/*.json
+            mutants.out/diff
           retention-days: 14

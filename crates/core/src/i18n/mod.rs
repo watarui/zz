@@ -181,6 +181,12 @@ mod tests {
     }
 
     #[test]
+    fn japanese_is_looked_up_in_the_table() {
+        assert_eq!(translate(Language::Ja, "{} rows"), "{} 行");
+        assert_eq!(crate::message!("{} rows", 3).render(Language::Ja), "3 行");
+    }
+
+    #[test]
     fn fills_placeholders_in_order_or_by_index() {
         let args = ["a.txt".to_string(), "denied".to_string()];
         assert_eq!(

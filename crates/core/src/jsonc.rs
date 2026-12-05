@@ -165,6 +165,8 @@ mod tests {
     fn escaped_quote_does_not_end_a_string_before_a_trailing_comma() {
         assert_eq!(to_json(r#"["a\"",]"#), r#"["a\"" ]"#);
         assert_eq!(to_json(r#"["a\",]"]"#), r#"["a\",]"]"#);
+        // `\\` は 1 文字で、その次の `"` で文字列が終わる
+        assert_eq!(to_json(r#"["a\\",]"#), r#"["a\\" ]"#);
     }
 
     proptest! {
