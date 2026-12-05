@@ -41,7 +41,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             if end == last {
                 return None;
             }
-            end += 1;
+            // 空白の行のかたまりは `end` で終わるので、次の行は段落の行（下のループが 1 行目から入れる）
             while end < last && !blank(end + 1) {
                 end += 1;
             }
