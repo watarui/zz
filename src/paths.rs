@@ -1,8 +1,9 @@
 //! 設定ファイル・保存先の場所。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-fn home() -> Option<PathBuf> {
+/// ホームフォルダ（`$HOME`）。画面の基準のフォルダは、これを [`crate::host::Host::home_dir`] 越しに読む
+pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
@@ -46,19 +47,20 @@ pub fn log_dir() -> Option<PathBuf> {
 }
 
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
-pub fn abbreviate_home(path: &std::path::Path) -> String {
-    match home().and_then(|home| {
-        path.strip_prefix(home)
-            .ok()
-            .map(std::path::Path::to_path_buf)
-    }) {
+pub fn abbreviate_home(path: &Path) -> String {
+    abbreviate(path, home().as_deref())
+}
+
+/// 見せるためのパス（`home` の下なら `~/…` に縮める）
+pub fn abbreviate(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
     }
 }
 
 /// `:e` に書かれた名前をパスにする。`~/` はホームフォルダ、相対パスは `base`（今のファイルのフォルダ）から
-pub fn resolve(name: &str, base: Option<&std::path::Path>) -> PathBuf {
+pub fn resolve(name: &str, base: Option<&Path>) -> PathBuf {
     let path = match (name.strip_prefix("~/"), home()) {
         (Some(rest), Some(home)) => home.join(rest),
         (None, Some(home)) if name == "~" => home,
@@ -67,5 +69,35 @@ pub fn resolve(name: &str, base: Option<&std::path::Path>) -> PathBuf {
     match base {
         Some(base) if path.is_relative() => base.join(path),
         _ => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_under_the_home_folder_are_abbreviated() {
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(
+            abbreviate(Path::new("/home/u/notes/a.txt"), home),
+            "~/notes/a.txt"
+        );
+        assert_eq!(abbreviate(Path::new("/home/u"), home), "~/");
+    }
+
+    #[test]
+    fn paths_outside_the_home_folder_are_shown_in_full() {
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(abbreviate(Path::new("/w/a.txt"), home), "/w/a.txt");
+        // 名前の途中で切らない（フォルダの単位で比べる）
+        assert_eq!(
+            abbreviate(Path::new("/home/user/a.txt"), home),
+            "/home/user/a.txt"
+        );
+        assert_eq!(
+            abbreviate(Path::new("/home/u/a.txt"), None),
+            "/home/u/a.txt"
+        );
     }
 }

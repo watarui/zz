@@ -17,10 +17,8 @@ use super::{
 use crate::host::memory::MemoryHost;
 use crate::test_support::act;
 
-/// ホームフォルダ（スクラッチパッドの相対パスと外部コマンドの基準）
-fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
-}
+/// ホームフォルダ（スクラッチパッドの相対パスと外部コマンドの基準）。記憶の中だけに置く
+const HOME: &str = "/home/u";
 
 fn host_with(path: &str, text: &str) -> Arc<MemoryHost> {
     Arc::new(MemoryHost::default().with_file(path, text))
@@ -60,12 +58,11 @@ fn saveas_that_cannot_write_keeps_the_old_name(cx: &mut TestAppContext) {
 /// スクラッチパッドに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから。`:pwd` と同じ）
 #[gpui_kit::test]
 fn saveas_on_a_scratchpad_turns_it_into_that_file(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+    let host = Arc::new(MemoryHost::default().with_home(HOME));
     let (view, cx) = open_scratch(cx, &host, "memo\n");
-    // ホームフォルダに書くと、本物の git が読みに行くので、絶対パスで確かめる
-    keys(cx, ":sav /w/memo.txt<enter>");
-    assert_eq!(host.bytes("/w/memo.txt"), Some(b"memo\n".to_vec()));
-    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/memo.txt")));
+    keys(cx, ":sav memo.txt<enter>");
+    assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/memo.txt")));
     assert_eq!(view.read_with(cx, DocumentView::title), "memo.txt");
 }
 
@@ -290,26 +287,24 @@ fn pwd_shows_the_folder_of_the_file(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn pwd_shows_the_home_folder_for_a_scratchpad(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+    let host = Arc::new(MemoryHost::default().with_home(HOME));
     let (view, cx) = open_scratch(cx, &host, "memo\n");
     keys(cx, ":pwd<enter>");
-    assert_eq!(
-        message(&view, cx),
-        (crate::paths::abbreviate_home(&home()), false)
-    );
+    assert_eq!(message(&view, cx), ("~/".to_string(), false));
 }
 
 /// ファイルのフォルダが消えていたら、ホームフォルダ（外部コマンドもそこで動かす）
 #[gpui_kit::test]
 fn pwd_falls_back_to_the_home_folder_when_the_folder_is_gone(cx: &mut TestAppContext) {
-    let host = host_with("/w/sub/a.txt", "abc\n");
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/sub/a.txt", "abc\n")
+            .with_home(HOME),
+    );
     let (view, cx) = open_in(cx, &host, "/w/sub/a.txt", |_| {});
     host.remove_file("/w/sub/a.txt");
     keys(cx, ":pwd<enter>");
-    assert_eq!(
-        message(&view, cx),
-        (crate::paths::abbreviate_home(&home()), false)
-    );
+    assert_eq!(message(&view, cx), ("~/".to_string(), false));
 }
 
 // MARK: `:!`

@@ -72,13 +72,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let directory = self
-            .document
-            .path()
-            .and_then(std::path::Path::parent)
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("/"));
+        let directory = self.base_directory();
         let suggested = match self.document.path().and_then(std::path::Path::file_name) {
             Some(name) => name.to_string_lossy().into_owned(),
             None => format!("{}.txt", self.title(cx)),

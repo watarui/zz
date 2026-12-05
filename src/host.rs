@@ -1,8 +1,8 @@
 //! Shell の外界（ファイル・設定ファイル・データフォルダ）への入口。
 //!
 //! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::document_view::DocumentView`]）は、
-//! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる、を
-//! すべてこの trait 越しに頼む。
+//! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる・
+//! ホームフォルダを知る、をすべてこの trait 越しに頼む。
 //! 本物は [`Disk`]（ディスクに読み書きする）。
 //! テストでは記憶だけの実装を渡すので、見えないウインドウでタブやパレットを動かしても、
 //! 利用者の設定フォルダやデータフォルダには触らない。
@@ -109,6 +109,9 @@ pub trait Host: Send + Sync {
     /// 最後のコミット（`HEAD`）に入っている `path` のファイルの中身（HEAD との比較）。
     /// 読めなければ利用者に見せる理由。返した Future を捨てると `git` も止まる
     fn git_head_contents(&self, path: &Path) -> HostFuture<Result<Vec<u8>, String>>;
+
+    /// ホームフォルダ（`$HOME`）。決まっていなければ `None`
+    fn home_dir(&self) -> Option<PathBuf>;
 }
 
 /// AI に頼むこと
@@ -290,6 +293,10 @@ impl Host for Disk {
         let path = path.to_path_buf();
         Box::pin(async move { crate::git::head_contents(&path).await })
     }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        crate::paths::home()
+    }
 }
 
 /// テストの環境: ファイルも設定も記憶の中だけに持ち、書き出されたものを覚えておく。
@@ -362,6 +369,8 @@ pub mod memory {
         git_status: Mutex<HashMap<PathBuf, GitInfo>>,
         /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
         git_head: Mutex<HashMap<PathBuf, Vec<u8>>>,
+        /// ホームフォルダ（既定は決まっていない）
+        home: Option<PathBuf>,
     }
 
     /// 動かすよう頼まれた外部コマンド（AI のコマンドも）と、その結果を渡す口（待っている側が捨てられると送れなくなる）
@@ -415,6 +424,12 @@ pub mod memory {
         /// 書けないファイルにする（保存すると失敗する）
         pub fn with_unwritable(self, path: &str) -> Self {
             lock(&self.unwritable).insert(PathBuf::from(path));
+            self
+        }
+
+        /// ホームフォルダを決める（決めなければ、ないものとして動く）
+        pub fn with_home(mut self, path: &str) -> Self {
+            self.home = Some(PathBuf::from(path));
             self
         }
 
@@ -760,6 +775,10 @@ pub mod memory {
                 .cloned()
                 .ok_or_else(|| format!("{} is not in HEAD", path.display()));
             Box::pin(std::future::ready(contents))
+        }
+
+        fn home_dir(&self) -> Option<PathBuf> {
+            self.home.clone()
         }
     }
 }
