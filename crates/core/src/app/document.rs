@@ -939,6 +939,35 @@ mod tests {
         assert_eq!(restored.line_endings(), split);
     }
 
+    /// セッションから戻した CSV / TSV も、セルの中の改行を言語の区切り文字で見分けて、行の区切りと
+    /// セルの中の改行をそれぞれの既定で保存する（区切り文字は付帯情報に残さず、戻すときに言語から作り直す）
+    #[test]
+    fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
+        let split = LineEndings {
+            line: LineEnding::Crlf,
+            in_cell: LineEnding::Lf,
+        };
+        for (path, saved, text) in [
+            ("/tmp/a.csv", "a,\"x\ny\"\r\nb,c\r\n", "a,\"x\ny\"\nb,c\n"),
+            (
+                "/tmp/a.tsv",
+                "a\t\"x\ny\"\r\nb\tc\r\n",
+                "a\t\"x\ny\"\nb\tc\n",
+            ),
+        ] {
+            let file = from_file(path, &decoded(saved));
+            assert_eq!(file.line_endings(), split, "{path}");
+            let restored = Document::restore(file.snapshot());
+            let save = restored.save_line_endings(text);
+            assert_eq!(save.apply(text), saved, "{path}");
+            // 既定だけで書けたので、混在の記録は持たない
+            assert_eq!(restored.after_save(text, &save), None, "{path}");
+            // すべて CRLF で書いたなら、セルの中の改行が既定と違うので記録を持つ
+            let all_crlf = SaveLineEndings::Uniform(LineEnding::Crlf);
+            assert!(restored.after_save(text, &all_crlf).is_some(), "{path}");
+        }
+    }
+
     /// 保存したあとの記録を受け取る（既定だけで書けるようになったら記録はなくなる）
     #[test]
     fn saving_replaces_the_mixed_record() {
