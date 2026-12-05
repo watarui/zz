@@ -31,6 +31,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     Styled as _, Subscription, Task, Window, div,
 };
+use zz_core::app::closed::ClosedTabs;
 use zz_core::app::document::{Document, Override, Verdict};
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
@@ -41,9 +42,9 @@ use zz_core::vim::{Overwrite, TabRequest};
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
 use crate::actions::{
     self, CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, RevealInFileManager,
-    Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5,
-    SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
+    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, ReopenClosedTab,
+    RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
 };
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::{Host, Reveal};
@@ -89,6 +90,8 @@ pub struct Workspace {
     palette: Option<OpenPalette>,
     /// 最近使ったファイル（パレットとメニューから開き直す）
     recent: RecentFiles,
+    /// この起動の間に閉じた、ファイルのあるタブ（開き直すために覚える。セッションには残さない）
+    closed: ClosedTabs,
     /// セッションの書き出しを待っている処理
     persisting: Option<Task<()>>,
     /// セッションの書き出しを順に通す（裏のスレッドと終了するときの書き出しが重なっても壊さない）
@@ -142,6 +145,7 @@ impl Workspace {
             tab_bar: TabBarState::new(),
             palette: None,
             recent: RecentFiles::load(&config, host.clone()),
+            closed: ClosedTabs::default(),
             persisting: None,
             session_writer: Arc::default(),
             _lifecycle: Self::lifecycle(window, cx),
@@ -484,7 +488,11 @@ impl Workspace {
                 TabsCommand::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
                 TabsCommand::Show(_) => self.activate(window, cx),
                 TabsCommand::Discard(id) => {
-                    self.panes.remove(&id);
+                    // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
+                    // スクラッチパッドと差分ビューアにはパスがない）
+                    if let Some(path) = self.panes.remove(&id).and_then(|hosted| hosted.path(cx)) {
+                        self.closed.push(&path);
+                    }
                 }
                 TabsCommand::CloseWindow => {
                     // 最後のタブを閉じた。空のセッションを書いてから閉じる
@@ -647,6 +655,19 @@ impl Workspace {
         }
     }
 
+    /// いちばん新しく閉じたファイルのタブを開き直す。すでに開いているものは飛ばす。開くものがなければ知らせる。
+    /// 開く位置もカーソルも、ふつうに開くときと同じ（ファイルが消えていれば、開けなかったと知らせて忘れる）
+    fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 開いているかを尋ねる間は一覧を手元に取り出す（`find_file` が `self` を読むため）
+        let mut closed = std::mem::take(&mut self.closed);
+        let path = closed.pop_unopened(|path| self.find_file(path, cx).is_some());
+        self.closed = closed;
+        match path {
+            Some(path) => self.open_path(&path, window, cx),
+            None => self.tell(t("No closed tab to reopen"), cx),
+        }
+    }
+
     fn reveal_in_file_manager(&self, cx: &mut Context<Self>) {
         if let Some(path) = self.active_path(cx) {
             self.host.reveal(&path, Reveal::Select, cx);
@@ -690,6 +711,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+                this.reopen_closed_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
                 this.close_others(Others::All, window, cx);

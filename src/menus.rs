@@ -12,8 +12,9 @@ use gpui_kit::{App, Menu, MenuItem, OsAction};
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
     CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent,
-    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, RevealInFileManager, Save,
-    SaveAs, SelectTheme, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
+    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReopenClosedTab,
+    RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePalette, TogglePin,
+    ToggleVim,
 };
 use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
@@ -62,6 +63,7 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
             MenuItem::action(t("Toggle Read-Only"), ToggleReadOnly),
             MenuItem::separator(),
             MenuItem::action(t("Close Tab"), CloseTab),
+            MenuItem::action(t("Reopen Closed Tab"), ReopenClosedTab),
         ]),
         Menu::new(t("Edit")).items([
             MenuItem::os_action(t("Undo"), Undo, OsAction::Undo),

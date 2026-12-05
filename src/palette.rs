@@ -20,8 +20,8 @@ use zz_core::app::tabs::DocumentId;
 
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, RevealInFileManager, Save,
-    SaveAs, SelectTheme, ToggleFileFinder, TogglePin, ToggleVim,
+    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, ReopenClosedTab,
+    RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePin, ToggleVim,
 };
 use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
@@ -309,6 +309,12 @@ const WORKSPACE: &[Item] = &[
         "tab: close to the right",
         &[],
         boxed::<CloseTabsToRight>,
+    ),
+    action(
+        zz_core::text!("Tab: Reopen Closed"),
+        "tab: reopen closed",
+        &[],
+        boxed::<ReopenClosedTab>,
     ),
     action(
         zz_core::text!("Next Tab"),

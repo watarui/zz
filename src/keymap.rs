@@ -20,9 +20,10 @@ use std::rc::Rc;
 use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate};
 
 use crate::actions::{
-    CloseTab, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Quit, RevealInFileManager,
-    Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5,
-    SelectTab6, SelectTab7, SelectTab8, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
+    CloseTab, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Quit, ReopenClosedTab,
+    RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, ToggleFileFinder, TogglePalette,
+    TogglePin, ToggleVim,
 };
 use crate::document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FILTER_CONTEXT, FIND_BAR_CONTEXT,
@@ -112,6 +113,7 @@ fn app_keys() -> Group {
             on(PrimaryOrSuper("q"), Quit),
             on(PrimaryOrSuper(","), OpenSettings),
             on(PrimaryOrSuper("t"), NewTab),
+            on(PrimaryOrSuper("shift-t"), ReopenClosedTab),
             on(PrimaryOrSuper("w"), CloseTab),
             on(PrimaryOrSuper("s"), Save),
             on(PrimaryOrSuper("shift-s"), SaveAs),
@@ -442,6 +444,28 @@ mod tests {
             assert_eq!(shown(&Copy).as_deref(), Some("cmd-c"));
             assert_eq!(shown(&Cut).as_deref(), Some("cmd-x"));
             assert_eq!(shown(&Paste).as_deref(), Some("cmd-v"));
+        });
+    }
+
+    /// 閉じたタブを開き直すキーは、macOS では Cmd-Shift-T、Linux では Ctrl-Shift-T（Super でも受ける）
+    #[gpui_kit::test]
+    fn reopen_closed_tab_is_primary_shift_t_on_both_oses(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let keys = |os: Os| -> Vec<String> {
+                let written_for = match os {
+                    Os::MacOs => gpui_kit::OperatingSystem::Mac,
+                    Os::Linux => gpui_kit::OperatingSystem::Linux,
+                };
+                let (bindings, _) = key_bindings(&table(), os, cx);
+                bindings
+                    .iter()
+                    .filter(|binding| binding.action().partial_eq(&ReopenClosedTab))
+                    .flat_map(KeyBinding::keystrokes)
+                    .map(|keystroke| keystroke.unparse(written_for))
+                    .collect()
+            };
+            assert_eq!(keys(Os::MacOs), ["cmd-shift-t"]);
+            assert_eq!(keys(Os::Linux), ["super-shift-t", "ctrl-shift-t"]);
         });
     }
 

@@ -19,6 +19,7 @@
 //! | [`git_tests`] | ステータスバーの git の表示（読み直すとき）と HEAD との比較（git は `MemoryHost` から渡す） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り） |
+//! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 
 use std::path::{Path, PathBuf};
@@ -45,6 +46,7 @@ mod deferred_tests;
 mod git_tests;
 mod measure_tests;
 mod palette_tests;
+mod reopen_tests;
 mod session_tests;
 mod settings_tests;
 mod tab_bar_tests;
