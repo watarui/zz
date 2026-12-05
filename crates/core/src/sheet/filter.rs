@@ -106,7 +106,7 @@ impl Pattern {
                 .size_limit(REGEX_SIZE_LIMIT)
                 .build()
                 .map_or_else(|_| Self::Invalid(body.to_string()), Self::Regex),
-            None => Self::Text(raw.to_lowercase()),
+            None => Self::Text(lowercase(raw).into_owned()),
         }
     }
 
@@ -334,7 +334,7 @@ impl Term {
             let column = scan.raw.get(..before)?.trim();
             let operand = scan.raw.get(after..)?;
             (!column.is_empty()).then(|| Scoped {
-                column: column.to_lowercase(),
+                column: lowercase(column).into_owned(),
                 operator,
                 operand: Pattern::new(operand, scan.regex_body(after)),
                 number: measure::number(operand),
@@ -444,9 +444,12 @@ impl Scoped {
     }
 }
 
-/// 小文字にする（大文字がなければ写さない）。並べ替えの書き方（[`super::sort`]）も、列の語をこれで小文字にする
+/// 小文字にする（結果は `str::to_lowercase` と同じ。変わる字がなければ写さない）。条件の語・見出し・セルの値を
+/// どれもこれで小文字にして比べる。並べ替えの書き方（[`super::sort`]）も、列の語をこれで小文字にする。
+///
+/// 「大文字があるか」では決めない（タイトルケースの `ǅ` は大文字ではないが、小文字にすると `ǆ` に変わる）
 pub(super) fn lowercase(value: &str) -> Cow<'_, str> {
-    if value.chars().any(char::is_uppercase) {
+    if value.chars().any(|ch| !ch.to_lowercase().eq([ch])) {
         Cow::Owned(value.to_lowercase())
     } else {
         Cow::Borrowed(value)
@@ -530,6 +533,35 @@ mod tests {
         assert_eq!(rows("3:tokyo"), Vec::<usize>::new());
         assert_eq!(rows("\"unit price\":8"), [2]);
         assert_eq!(rows("-city:tokyo"), [2, 3]);
+    }
+
+    /// 条件に合う行（`text` の 0 行目が見出し）
+    fn rows_in(text: &str, query: &str) -> Vec<usize> {
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        Filter::parse(query).rows(&sheet, text, Some(0))
+    }
+
+    /// 大文字でも小文字でもない字（タイトルケースの `ǅ`）も、語と見出し・値を同じ小文字にして比べる
+    #[test]
+    fn titlecase_letters_fold_the_same_way_in_query_and_cells() {
+        const TEXT: &str = "ǅem,n\nǅa,1\nb,2\n";
+        // 見出しを名前で指す（書いたとおり・小文字・大文字）
+        assert_eq!(rows_in(TEXT, "ǅem:b"), [2]);
+        assert_eq!(rows_in(TEXT, "ǆem:b"), [2]);
+        assert_eq!(rows_in(TEXT, "ǄEM:b"), [2]);
+        // 値を探す・比べる
+        assert_eq!(rows_in(TEXT, "ǅa"), [1]);
+        assert_eq!(rows_in(TEXT, "ǆA"), [1]);
+        assert_eq!(rows_in(TEXT, "1=ǅa"), [1]);
+        assert_eq!(rows_in(TEXT, "1=Ǆa"), [1]);
+    }
+
+    #[test]
+    fn lowercase_agrees_with_to_lowercase() {
+        for value in ["", "abc", "Abc", "ǅ", "ǆ", "Ǆ", "ΑΣ", "あA", "ß", "İ"] {
+            assert_eq!(lowercase(value), value.to_lowercase(), "{value:?}");
+        }
+        assert!(matches!(lowercase("abc あ ǆ"), Cow::Borrowed(_)));
     }
 
     #[test]
@@ -662,6 +694,11 @@ mod tests {
             let rows = Filter::parse(&query).rows(&sheet, &text, Some(0));
             prop_assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
             prop_assert!(rows.iter().all(|&row| row != 0 && row < sheet.row_count()));
+        }
+
+        #[test]
+        fn lowercase_is_to_lowercase(value in "\\PC{0,20}") {
+            prop_assert_eq!(lowercase(&value), value.to_lowercase());
         }
 
         #[test]

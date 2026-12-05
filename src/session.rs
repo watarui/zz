@@ -1,7 +1,8 @@
 //! タブの並びとスクラッチパッドの保存・復元（`session.json`）。
 //!
 //! 何を残すかは `zz-core` の [`Snapshot`] が決め、ここは JSON との相互変換と読み書きだけをする。
-//! 書くのは zz だけなので、読むのも今の形だけ（欠けた項目を既定値で埋めない。読めなければ壊れたものとして退避する）。
+//! 書くのは zz だけなので、読むのも今の形だけ（欠けた項目を既定値で埋めない。版が違うものも読まない。
+//! 読めなければ壊れたものとして退避する）。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
 //! テキストはスクラッチパッドと保存していないファイルだけ残し、保存済みのファイルは開き直す。
@@ -22,7 +23,7 @@ use crate::i18n::tf;
 
 const FILE_NAME: &str = "session.json";
 
-/// 書き出す形式の版（形を変えたら上げる）
+/// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
 const VERSION: u32 = 2;
 
 /// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
@@ -145,9 +146,31 @@ fn load_from(path: &Path) -> Result<Option<Session>, Broken> {
     }
 }
 
-/// `session.json` の中身を読む（言語は `languages` から名前で探す）
-fn read_json(bytes: &[u8], languages: &Languages) -> serde_json::Result<Session> {
-    let file: SessionFile = serde_json::from_slice(bytes)?;
+/// `session.json` の中身が読めなかった理由
+#[derive(Debug)]
+enum ReadError {
+    /// JSON として読めない・項目が欠けている
+    Json(serde_json::Error),
+    /// 版が今のもの（[`VERSION`]）と違う（書いてあった版）
+    Version(u32),
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json(error) => error.fmt(f),
+            Self::Version(found) => write!(f, "version {found} (this zz reads {VERSION})"),
+        }
+    }
+}
+
+/// `session.json` の中身を読む（言語は `languages` から名前で探す）。
+/// 版が今のものと違えば読まない（古い形・新しい形を救わない）
+fn read_json(bytes: &[u8], languages: &Languages) -> Result<Session, ReadError> {
+    let file: SessionFile = serde_json::from_slice(bytes).map_err(ReadError::Json)?;
+    if file.version != VERSION {
+        return Err(ReadError::Version(file.version));
+    }
     Ok(Session {
         selected: file.selected.as_deref().and_then(parse_id),
         tabs: file

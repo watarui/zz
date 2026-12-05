@@ -1424,6 +1424,22 @@ fn copies_selected_rect_as_markdown_under_the_header_row() {
     );
 }
 
+/// 行ごと（`V`）で選んだ範囲は、矩形が 1 セルでも（1 列だけの表の 1 行）選択として扱う
+#[test]
+fn markdown_copy_of_a_row_selection_in_a_single_column_table_copies_that_row() {
+    let mut grid = Harness::new("name\nann\nbob\ncid\n");
+    grid.keys("jjV");
+    assert_eq!(grid.selection(), Some((2, 0, 2, 0)));
+    assert_eq!(copied_markdown(&mut grid), "| name |\n| ---- |\n| bob  |\n");
+    // セルの選択（`v`）の 1 セルは、表のすべて
+    grid.keys("<Esc>v");
+    assert_eq!(grid.selection(), Some((2, 0, 2, 0)));
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name |\n| ---- |\n| ann  |\n| bob  |\n| cid  |\n"
+    );
+}
+
 #[test]
 fn markdown_copy_without_a_header_row_uses_the_first_row_of_the_range() {
     let mut grid = Harness::new(PRICES);

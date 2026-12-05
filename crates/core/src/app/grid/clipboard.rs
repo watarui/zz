@@ -1,7 +1,7 @@
 //! システムのクリップボード（アプリのショートカットやメニューのコピー・カット・貼り付け）。
 //! 書いている途中は入力欄に任せる。
 
-use super::{Command, Step};
+use super::{Command, Shape, Step};
 use crate::sheet::{Rect, edit, markdown};
 
 impl Step<'_, '_> {
@@ -18,6 +18,7 @@ impl Step<'_, '_> {
 
     /// Markdown の表として置く。範囲は、2 つ以上のセルを選んでいればその矩形、そうでなければ表のすべて
     /// （見出しの行より上の行は入れない）。絞り込みで隠れている行は入れない。
+    /// 行ごと・列ごと・すべての選択は、形で選んでいるので、矩形が 1 セルでも（1 列だけの表の 1 行など）その矩形。
     ///
     /// 見出しは、表の見出しの行の、範囲の列（範囲に見出しの行が入っていても重ねない）。表に見出しの行が
     /// なければ、範囲の最初の行を見出しにする。テキストを変えないので、読み取り専用かどうかは見ない
@@ -34,8 +35,11 @@ impl Step<'_, '_> {
         let selected = self
             .grid
             .selection(sheet)
-            .map(|selection| selection.rect)
-            .filter(|rect| *rect != Rect::cell(rect.top_left()));
+            .filter(|selection| {
+                selection.shape != Shape::Cells
+                    || selection.rect != Rect::cell(selection.rect.top_left())
+            })
+            .map(|selection| selection.rect);
         let (range, columns) = selected.map_or_else(
             || {
                 let first = pinned.map_or(0, |row| row + 1);

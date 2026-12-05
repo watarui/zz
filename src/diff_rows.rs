@@ -494,9 +494,13 @@ fn body(text: &str, highlights: &[Range<usize>], kind: Kind, colors: &Colors) ->
 fn columns(line: &str) -> usize {
     line.chars().fold(0, |column, ch| match ch {
         '\t' => column + TAB_WIDTH - column % TAB_WIDTH,
-        ch if ch.is_ascii() => column + 1,
-        _ => column + 2,
+        ch => column + char_columns(ch),
     })
+}
+
+/// タブでない 1 文字の表示上の桁数（半角を 1、それ以外を 2）
+fn char_columns(ch: char) -> usize {
+    if ch.is_ascii() { 1 } else { 2 }
 }
 
 fn number_text(number: Option<usize>, digits: usize) -> String {
@@ -506,7 +510,8 @@ fn number_text(number: Option<usize>, digits: usize) -> String {
     }
 }
 
-/// タブ文字を空白にする（[`TAB_WIDTH`] 桁ごとにそろえる）。変わった文字の範囲もずらす
+/// タブ文字を空白にする（表示上の桁で [`TAB_WIDTH`] 桁ごとにそろえる。数え方は [`columns`] と同じ）。
+/// 変わった文字の範囲もずらす
 fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
     if !text.contains('\t') {
         return (text.to_string(), highlights.to_vec());
@@ -525,7 +530,7 @@ fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<us
             column += spaces;
         } else {
             expanded.push(ch);
-            column += 1;
+            column += char_columns(ch);
         }
     }
     while map.len() <= text.len() {
@@ -566,6 +571,25 @@ mod tests {
             ("    x".to_string(), vec![0..4])
         );
         assert_eq!(expand_tabs("ab", &[0..1]), ("ab".to_string(), vec![0..1]));
+    }
+
+    /// 全角のあとのタブも、見た目の桁（全角は 2）で次のタブ位置までを埋める（[`columns`] と同じ数え方）
+    #[test]
+    fn tabs_after_fullwidth_align_by_display_columns() {
+        // `あ` は 2 桁なので、次のタブ位置（4 桁目）までは空白 2 つ
+        assert_eq!(
+            expand_tabs("あ\tb", &[4..5]),
+            ("あ  b".to_string(), vec![5..6])
+        );
+        // `ああ` は 4 桁でタブ位置にちょうど乗るので、タブは 4 桁分
+        assert_eq!(expand_tabs("ああ\tb", &[]).0, "ああ    b");
+        for line in ["あ\tb", "aあ\tb", "ああ\tb", "\tあ\t", "aあい\tう\t"] {
+            assert_eq!(
+                columns(&expand_tabs(line, &[]).0),
+                columns(line),
+                "{line:?}"
+            );
+        }
     }
 
     /// 描いた画面にある、最後の改行がない印の数

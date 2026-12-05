@@ -1,5 +1,6 @@
 //! Vim の `:` コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
 //! （`:sav` `:e!` `:pwd` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
+//! 行ごとに当てるコマンド（`:norm` `:m` `:t`）も置く。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。
 
@@ -9,10 +10,12 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
 use zz_core::config::AppConfig;
+use zz_core::vim::ModeKind;
 
 use super::super::{DocumentView, ToggleReadOnly};
 use super::{
-    count_close_requests, keys, message, open_in, open_scratch, path, save, text, text_cursor,
+    colored, count_close_requests, keys, message, mode, open, open_in, open_scratch, path, save,
+    text, text_cursor,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::act;
@@ -505,4 +508,29 @@ fn a_new_command_replaces_the_running_one(cx: &mut TestAppContext) {
     assert!(host.finish_command(1, Ok("second\n".to_string())));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "one\nsecond\n");
+}
+
+// MARK: `:norm` `:m` `:t`
+
+#[gpui_kit::test]
+fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
+    keys(cx, ":%norm A;<enter>");
+    assert_eq!(text(&view, cx), "a;\nb;\nc;\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    // 行が増えても、次はずれた先の元の行で押す
+    keys(cx, ":%norm yyp<enter>");
+    assert_eq!(text(&view, cx), "a;\na;\nb;\nb;\nc;\nc;\n");
+    // 行が減っても同じ（元の 1〜4 行目をそれぞれ消す）
+    keys(cx, ":1,4norm dd<enter>");
+    assert_eq!(text(&view, cx), "c;\nc;\n");
+}
+
+#[gpui_kit::test]
+fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
+    keys(cx, ":m$<enter>");
+    assert_eq!(text(&view, cx), "b\nc\na\n");
+    keys(cx, ":t0<enter>");
+    assert_eq!(text(&view, cx), "a\nb\nc\na\n");
 }
