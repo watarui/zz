@@ -12,6 +12,7 @@ mod ex_commands;
 mod find_bar;
 mod git_menu;
 mod invisibles;
+mod measure;
 mod multi_cursor;
 mod status_menus;
 mod toggles;
