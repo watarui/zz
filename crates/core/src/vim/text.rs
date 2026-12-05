@@ -14,6 +14,7 @@ mod screen;
 mod sentence;
 mod word;
 
+pub use object::InnerBlock;
 pub use screen::ScreenMove;
 pub use sentence::SentenceObject;
 

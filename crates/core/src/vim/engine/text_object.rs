@@ -1,12 +1,13 @@
 //! テキストオブジェクト（`iw` `aw` `i"` `a(` `i{` `it` `ip` `is` …）
 //!
 //! 範囲の計算は [`crate::vim::text::VimText`] の `*_object` にあり、ここはオペレータか Visual モードの選択に渡す。
-//! 段落（`ip` `ap`）と、中身が行全体の括弧の内側（`i{` など）は行単位で渡す。
+//! 段落（`ip` `ap`）は行単位で渡す。括弧の内側（`i{` など）は、閉じ括弧の前が字下げだけなら閉じ括弧の行の頭までを
+//! 排他的に渡す（中身が行全体なら、排他的なモーションの規則で行単位になる）。
 //! 文（`is` `as`）だけは回数を使い、Visual モードでは今の選択を広げる（Neovim と同じ）。
 
 use crate::text::TextSource;
-use crate::vim::state::{Operator, Scope, Visual, VisualKind};
-use crate::vim::text::SentenceObject;
+use crate::vim::state::{Scope, Visual, VisualKind};
+use crate::vim::text::{InnerBlock, SentenceObject};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -22,33 +23,39 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.sentence_object(scope);
             return;
         }
+        let brackets = match ch {
+            '(' | ')' | 'b' => Some(('(', ')')),
+            '[' | ']' => Some(('[', ']')),
+            '{' | '}' | 'B' => Some(('{', '}')),
+            '<' | '>' => Some(('<', '>')),
+            _ => None,
+        };
         let cursor = self.cursor();
         let text = &self.text;
-        let range = match ch {
-            'w' | 'W' => text.word_object(cursor, scope, ch == 'W'),
-            '"' | '\'' | '`' => text.quote_object(cursor, ch, scope),
-            '(' | ')' | 'b' => text.bracket_object(cursor, '(', ')', scope),
-            '[' | ']' => text.bracket_object(cursor, '[', ']', scope),
-            '{' | '}' | 'B' => text.bracket_object(cursor, '{', '}', scope),
-            '<' | '>' => text.bracket_object(cursor, '<', '>', scope),
-            't' => text.tag_object(cursor, scope),
-            _ => None,
+        let range = if let Some((open, close)) = brackets {
+            let Some((open, close)) = text.bracket_pair(cursor, open, close) else {
+                self.clear_pending();
+                return;
+            };
+            if scope == Scope::Inner {
+                let block = text.inner_block(open, close);
+                self.inner_block_object(block);
+                return;
+            }
+            Some(open..text.next(close))
+        } else {
+            match ch {
+                'w' | 'W' => text.word_object(cursor, scope, ch == 'W'),
+                '"' | '\'' | '`' => text.quote_object(cursor, ch, scope),
+                't' => text.tag_object(cursor, scope),
+                _ => None,
+            }
         };
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
         let Some(range) = range else {
             return;
         };
-        // `{` が行末にあり `}` の前が字下げだけなら、`i{` の中身は行全体で、行単位で当てる
-        // （`di{` は間の行ごと消し、`ci{` は字下げを残して入力に入る。Vim と同じ）
-        let is_bracket = matches!(
-            ch,
-            '(' | ')' | 'b' | '[' | ']' | '{' | '}' | 'B' | '<' | '>'
-        );
-        if scope == Scope::Inner && is_bracket && self.text.is_whole_lines(range.clone()) {
-            self.whole_lines_object(range, operator);
-            return;
-        }
         if self.vim.mode.visual().is_some() {
             if !range.is_empty() {
                 let head = self.text.previous(range.end);
@@ -71,24 +78,34 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 行全体の範囲（[`Self::text_object`]）を、オペレータには行単位で渡す。Visual モードなら改行まで選ぶ
-    fn whole_lines_object(&mut self, range: std::ops::Range<usize>, operator: Option<Operator>) {
-        if self.vim.mode.visual().is_some() {
+    /// 括弧の内側（`i(` `i{`）。閉じ括弧の前が字下げだけなら、オペレータには閉じ括弧の行の頭までを排他的に渡す
+    /// （`{` が行末にあれば行単位になり、`di{` は間の行ごと消し、`ci{` は字下げを残して入力に入る。`{` の後ろに
+    /// 文字があれば、閉じ括弧の行の前の改行を残す）。Visual モードではその改行まで選ぶ（Neovim と同じ）
+    fn inner_block_object(&mut self, block: InnerBlock) {
+        let operator = self.vim.pending.operator.map(|(operator, _)| operator);
+        self.clear_pending();
+        if let Some(visual) = self.vim.mode.visual() {
+            let (lower, upper) = (
+                visual.anchor.min(visual.head),
+                visual.anchor.max(visual.head),
+            );
+            // 選択が中身をもう覆っているとき、Neovim は外側の組へ広げる（なければ失敗する）。広げないので、何もしない。
+            // 中身がなく、選ぶ改行もないときも何もしない
+            let covered = block.start >= lower && block.last <= upper && block.start != block.last;
+            if covered || (block.is_empty() && !block.to_line_break) {
+                return;
+            }
+            let head = block.visual_head(&self.text);
             self.set_visual(Visual {
                 kind: VisualKind::Char,
-                anchor: range.start,
-                head: range.end,
+                anchor: block.start,
+                head,
             });
             return;
         }
         if let Some(operator) = operator {
-            self.apply_operator(
-                operator,
-                range.start,
-                range.end,
-                MotionKind::Linewise,
-                false,
-            );
+            let end = block.end(&self.text);
+            self.apply_operator(operator, block.start, end, MotionKind::Exclusive, false);
         }
     }
 

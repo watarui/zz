@@ -180,13 +180,6 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         Some(lower..upper)
     }
 
-    /// `range` が行頭から始まり行末（改行の手前）で終わる。空行 1 行だけ（行頭 = 行末）も含む
-    pub fn is_whole_lines(&self, range: Range<usize>) -> bool {
-        let first = self.line_range(self.line(range.start));
-        let last = self.line_range(self.line(range.end));
-        range.start == first.start && range.end == last.end && range.end < self.len()
-    }
-
     /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。
     pub fn tag_object(&self, offset: usize, scope: Scope) -> Option<Range<usize>> {
         let text = self.substring(0..self.len());
@@ -225,23 +218,17 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         None
     }
 
-    /// `i(` `a{` など。カーソルを囲む括弧の組を、行をまたいで探す。囲む組がなければ、同じ行の
-    /// カーソルの後ろにある最初の組（`foo(|a)` の手前の `f` で `ci(`。`i"` と同じく前へ探す）。
-    /// Vim 9.1 は次の行より後ろも探すが、離れた行を黙って変えないよう、同じ行に限る
-    pub fn bracket_object(
-        &self,
-        offset: usize,
-        open: char,
-        close: char,
-        scope: Scope,
-    ) -> Option<Range<usize>> {
-        self.enclosing_bracket_object(offset, open, close, scope)
+    /// `i(` `a{` などの括弧の組（開き括弧と閉じ括弧の位置）。カーソルを囲む組を、行をまたいで探す。
+    /// 囲む組がなければ、同じ行のカーソルの後ろにある最初の組（`foo(|a)` の手前の `f` で `ci(`。`i"` と同じく
+    /// 前へ探す）。Neovim は次の行より後ろも探すが、離れた行を黙って変えないよう、同じ行に限る
+    pub fn bracket_pair(&self, offset: usize, open: char, close: char) -> Option<(usize, usize)> {
+        self.enclosing_bracket_pair(offset, open, close)
             .or_else(|| {
                 let end = self.line_range(self.line(offset)).end;
                 let mut position = offset;
                 while position < end {
                     if self.char_at(position) == Some(open) {
-                        return self.enclosing_bracket_object(position, open, close, scope);
+                        return self.enclosing_bracket_pair(position, open, close);
                     }
                     position = self.next(position);
                 }
@@ -249,14 +236,13 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             })
     }
 
-    /// カーソルを囲む括弧の組（[`Self::bracket_object`]）
-    fn enclosing_bracket_object(
+    /// カーソルを囲む括弧の組（[`Self::bracket_pair`]）
+    fn enclosing_bracket_pair(
         &self,
         offset: usize,
         open: char,
         close: char,
-        scope: Scope,
-    ) -> Option<Range<usize>> {
+    ) -> Option<(usize, usize)> {
         let mut depth = 0usize;
         let mut position = offset;
         // カーソルが閉じ括弧の上なら、その組を対象にする
@@ -300,23 +286,79 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             }
             position = self.next(position);
         }?;
-        if scope == Scope::Around {
-            return Some(open_position..self.next(close_position));
+        Some((open_position, close_position))
+    }
+
+    /// 括弧の組の内側（`i(` `i{`）。Neovim の `current_block` と同じ決め方:
+    /// 始まりは開き括弧の次の文字（開き括弧が行末なら次の行の頭）。終わりは閉じ括弧の前の文字で、
+    /// 閉じ括弧の前が字下げだけなら、字下げと、その前の空白だけの行を戻った先の行の終わりまで
+    pub fn inner_block(&self, open_position: usize, close_position: usize) -> InnerBlock {
+        let mut start = self.next(open_position);
+        if self.char_at(start) == Some('\n') {
+            start = self.next(start);
         }
-        let mut lower = self.next(open_position);
-        let mut upper = close_position;
-        // 括弧が行末・行頭にあるブロックでは、括弧の行の改行とインデントを含めない（ci{ で括弧を独立した行に残す）
-        if self.char_at(lower) == Some('\n') {
-            lower = self.next(lower);
+        // 改行を飛ばして 1 文字戻る（行頭からは、前の行の最後の文字へ。前の行が空ならその行へ）
+        let back = |at: usize| {
+            let before = self.previous(at);
+            let on_line_break = self.char_at(before) == Some('\n')
+                && before > self.line_range(self.line(before)).start;
+            if on_line_break {
+                self.previous(before)
+            } else {
+                before
+            }
+        };
+        let mut to_line_break = close_position == self.line_range(self.line(close_position)).start;
+        let mut last = back(close_position);
+        // 字下げの中にいる間は戻る（空白だけの行は丸ごと飛ばす。空の行では止まる）
+        while last > open_position && last < self.indent_end(self.line(last)) {
+            to_line_break = true;
+            last = back(last);
         }
-        // 閉じ括弧の前が字下げだけなら、その字下げと前の改行も含めない。間に行がなければ中身は空
-        // （`{` のすぐ次の行の `    }` では何も消さない。Vim と同じ）
-        let close_line = self.line_range(self.line(close_position));
-        if close_line.start >= lower && self.indent_end(self.line(close_position)) >= close_position
-        {
-            upper = close_line.start - 1;
+        InnerBlock {
+            start,
+            last,
+            to_line_break,
         }
-        Some(lower..upper.max(lower))
+    }
+}
+
+/// 括弧の組の内側（[`VimText::inner_block`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InnerBlock {
+    /// 中身の始まり
+    pub start: usize,
+    /// 中身の最後の文字（`to_line_break` で空の行ならその行の位置）。中身がなければ `start` より前（開き括弧）
+    pub last: usize,
+    /// 閉じ括弧の前が字下げだけ: `last` の行の改行までが中身（閉じ括弧の行は残す）
+    pub to_line_break: bool,
+}
+
+impl InnerBlock {
+    /// 中身がない（`{}` や、`{` の次の行が字下げだけの `}`）
+    pub fn is_empty(&self) -> bool {
+        self.last < self.start
+    }
+
+    /// オペレータに渡す排他的な終わり。`to_line_break` なら次の行の頭（そこから前の行の行末で終えるか、
+    /// 行単位にするかは、排他的なモーションの規則が決める）
+    pub fn end<T: TextSource + ?Sized>(&self, text: &VimText<'_, T>) -> usize {
+        if self.is_empty() {
+            self.start
+        } else if self.to_line_break {
+            text.next(text.line_range(text.line(self.last)).end)
+        } else {
+            text.next(self.last)
+        }
+    }
+
+    /// Visual モードで選ぶときの動く側の端。`to_line_break` なら `last` の行の改行の位置
+    pub fn visual_head<T: TextSource + ?Sized>(&self, text: &VimText<'_, T>) -> usize {
+        if self.to_line_break {
+            text.line_range(text.line(self.last)).end
+        } else {
+            self.last
+        }
     }
 }
 
