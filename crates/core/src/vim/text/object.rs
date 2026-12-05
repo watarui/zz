@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::text::TextSource;
+use crate::vim::state::Scope;
 
 use super::{CharClass, VimText};
 
@@ -15,7 +16,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     /// Vim（`current_par`）と同じく、段落の上の `ap` は後ろの空白の行も含め、後ろになければ前の空白の行を
     /// 含める。空白だけの行の上なら、`ip` はその空白の行のかたまり、`ap` はそれと後ろの段落
     /// （後ろに段落がなければ `None`）
-    pub fn paragraph_object(&self, offset: usize, around: bool) -> Option<(usize, usize)> {
+    pub fn paragraph_object(&self, offset: usize, scope: Scope) -> Option<(usize, usize)> {
         let last = self.last_line();
         let blank = |line: usize| {
             self.with_line(line, |content| {
@@ -33,7 +34,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         while end < last && blank(end + 1) == on_blank {
             end += 1;
         }
-        if !around {
+        if scope == Scope::Inner {
             return Some((first, end));
         }
         if on_blank {
@@ -89,11 +90,11 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// `iw` `aw` `iW` `aW`。行をまたがない。
-    pub fn word_object(&self, offset: usize, around: bool, big: bool) -> Option<Range<usize>> {
+    pub fn word_object(&self, offset: usize, scope: Scope, big: bool) -> Option<Range<usize>> {
         let line = self.line_range(self.line(offset));
         if line.is_empty() {
             // 空の行の `iw` は空の範囲（`ciw` は入力に入る。Vim と同じ）。`aw` は見送る（Vim は次の行まで広げる）
-            return (!around).then_some(line);
+            return (scope == Scope::Inner).then_some(line);
         }
         let cursor = offset.min(self.previous(line.end));
         let target = self.word_class(cursor, big);
@@ -105,7 +106,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         while upper < line.end && self.word_class(upper, big) == target {
             upper = self.next(upper);
         }
-        if !around {
+        if scope == Scope::Inner {
             return Some(lower..upper);
         }
         if target == CharClass::Blank {
@@ -140,7 +141,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// `i"` `a"` など。同じ行の中で、カーソルを囲む（なければカーソルより後ろの）引用符の組を探す。
-    pub fn quote_object(&self, offset: usize, quote: char, around: bool) -> Option<Range<usize>> {
+    pub fn quote_object(&self, offset: usize, quote: char, scope: Scope) -> Option<Range<usize>> {
         let line = self.line_range(self.line(offset));
         let mut quotes = Vec::new();
         let mut position = line.start;
@@ -162,7 +163,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             .0
             .iter()
             .find(|[_, close]| offset <= *close)?;
-        if !around {
+        if scope == Scope::Inner {
             return Some(self.next(open)..close);
         }
         // 後ろの空白を含める。なければ前の空白を含める（`aw` と違い、字下げも含める。Vim と同じ）
@@ -187,7 +188,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。
-    pub fn tag_object(&self, offset: usize, around: bool) -> Option<Range<usize>> {
+    pub fn tag_object(&self, offset: usize, scope: Scope) -> Option<Range<usize>> {
         let text = self.substring(0..self.len());
         let mut open_tags: Vec<(String, Range<usize>)> = Vec::new();
         for captures in TAG.captures_iter(&text) {
@@ -214,7 +215,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             let close = whole.range();
             // 組は閉じタグの順にでき、内側の組ほど先に閉じる。カーソルを囲む最初の組が一番内側
             if open.start <= offset && offset < close.end {
-                return Some(if around {
+                return Some(if scope == Scope::Around {
                     open.start..close.end
                 } else {
                     open.end..close.start
@@ -232,15 +233,15 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         offset: usize,
         open: char,
         close: char,
-        around: bool,
+        scope: Scope,
     ) -> Option<Range<usize>> {
-        self.enclosing_bracket_object(offset, open, close, around)
+        self.enclosing_bracket_object(offset, open, close, scope)
             .or_else(|| {
                 let end = self.line_range(self.line(offset)).end;
                 let mut position = offset;
                 while position < end {
                     if self.char_at(position) == Some(open) {
-                        return self.enclosing_bracket_object(position, open, close, around);
+                        return self.enclosing_bracket_object(position, open, close, scope);
                     }
                     position = self.next(position);
                 }
@@ -254,7 +255,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         offset: usize,
         open: char,
         close: char,
-        around: bool,
+        scope: Scope,
     ) -> Option<Range<usize>> {
         let mut depth = 0usize;
         let mut position = offset;
@@ -299,7 +300,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             }
             position = self.next(position);
         }?;
-        if around {
+        if scope == Scope::Around {
             return Some(open_position..self.next(close_position));
         }
         let mut lower = self.next(open_position);
