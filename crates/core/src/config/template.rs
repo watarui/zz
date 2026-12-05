@@ -29,7 +29,7 @@ font_size = 14.0                 # Font size
 line_height = 1.6                # Line height (multiple of the font size)
 highlight_current_line = true    # Highlight the background of the cursor line
 tab_width = 4                    # Tab width (1-16)
-soft_wrap = true                 # Wrap lines (per tab: :set wrap / nowrap)
+soft_wrap = true                 # Wrap lines (CSV / TSV: csv.soft_wrap; per tab: :set wrap / nowrap)
 line_numbers = true              # Line numbers (:set number / nonumber)
 
 [vim]
@@ -54,12 +54,13 @@ control = true                   # Control characters (boxed)
 
 [csv]
 table = true                     # Open CSV / TSV as a table (false for colored text; per tab: the language menu or :set table / notable)
+soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap)
 
 [files]
 recent = 100                     # How many recent files to remember (1-1000)
 
 [ai]
-# Command run by Cmd-K (Ctrl-K on Linux). Runs in a login shell; the instruction and text are passed on stdin
+# Command run by Cmd-K (Ctrl-K on Linux). Runs with $SHELL -c; the instruction and text are passed on stdin
 command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
 # Command for large files (over 500 KB). Runs in an empty folder holding only a copy of the file,
 # and the AI reads that file to answer (questions only; no rewriting)

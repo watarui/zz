@@ -459,7 +459,16 @@ impl Document {
 
     #[must_use]
     pub fn wraps(&self, config: &AppConfig) -> bool {
-        self.options.wrap.resolve(config.editor.soft_wrap)
+        self.options.wrap.resolve(self.default_wrap(config))
+    }
+
+    /// タブで切り替えていないときの折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
+    fn default_wrap(&self, config: &AppConfig) -> bool {
+        if self.language.delimiter().is_some() {
+            config.csv.soft_wrap
+        } else {
+            config.editor.soft_wrap
+        }
     }
 
     #[must_use]
@@ -652,10 +661,11 @@ impl Document {
     }
 
     fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
+        let default_wrap = self.default_wrap(config);
         let options = &mut self.options;
         match option {
             VimOption::Wrap => {
-                options.wrap = options.wrap.apply(toggle, config.editor.soft_wrap);
+                options.wrap = options.wrap.apply(toggle, default_wrap);
             }
             VimOption::LineNumbers => {
                 options.line_numbers = options
@@ -1014,6 +1024,32 @@ mod tests {
             []
         );
         assert_eq!(document.language().name(), "Env");
+    }
+
+    /// CSV / TSV の折り返しの既定は `csv.soft_wrap`（既定は折り返さない）。タブで切り替えたものは設定に従わない
+    #[test]
+    fn csv_and_tsv_wrap_by_their_own_setting() {
+        let mut config = AppConfig::default();
+        assert!(config.editor.soft_wrap && !config.csv.soft_wrap);
+        let mut document = Document::scratch();
+        assert!(document.wraps(&config));
+        document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
+        assert!(!document.wraps(&config), "CSV は折り返さない");
+        document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
+        assert!(!document.wraps(&config));
+        config.csv.soft_wrap = true;
+        assert!(document.wraps(&config), "設定で折り返す");
+        config.csv.soft_wrap = false;
+        // 折り返しのボタン・`:set wrap` は、CSV の既定から切り替える
+        document.handle(
+            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
+            &config,
+        );
+        assert!(document.wraps(&config));
+        config.editor.soft_wrap = false;
+        assert!(document.wraps(&config), "切り替えたタブは設定に従わない");
+        document.handle(DocumentEvent::SetLanguage(language("JSON")), &config);
+        assert!(document.wraps(&config));
     }
 
     #[test]

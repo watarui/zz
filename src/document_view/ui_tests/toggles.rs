@@ -81,6 +81,38 @@ fn wrap_shortcut_lays_a_long_line_out_on_one_row_and_back(cx: &mut TestAppContex
     assert_eq!(position_of(&view, second_line, cx).y, wrapped);
 }
 
+/// CSV は既定で折り返さない（`csv.soft_wrap`）。ショートカットで折り返せる。設定で既定を折り返しにもできる
+#[gpui_kit::test]
+fn csv_is_not_wrapped_by_default_and_can_be_wrapped(cx: &mut TestAppContext) {
+    let text = format!("{}\nend\n", "word,".repeat(400));
+    let second_line = text.find("end").unwrap_or_default();
+    let colored = |config: &mut AppConfig| config.csv.table = false;
+    let (view, cx) = open(cx, "a.csv", &text, colored);
+    assert!(!wraps(&view, cx));
+    let unwrapped = position_of(&view, second_line, cx).y;
+    press(cx, &toggle_key("w"));
+    assert!(wraps(&view, cx));
+    let wrapped = position_of(&view, second_line, cx).y;
+    assert!(unwrapped < wrapped, "{unwrapped:?} < {wrapped:?}");
+}
+
+#[gpui_kit::test]
+fn csv_wraps_from_the_start_when_the_setting_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "a,b\n", |config| {
+        config.csv.table = false;
+        config.csv.soft_wrap = true;
+    });
+    assert!(wraps(&view, cx));
+}
+
+/// 表で開いても、下に置いたテキストのエディタは折り返さない（大きな CSV を開くときに折り返しを計算しない）
+#[gpui_kit::test]
+fn table_keeps_the_text_underneath_unwrapped(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "a,b\n", |_| {});
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    assert!(!wraps(&view, cx));
+}
+
 #[gpui_kit::test]
 fn line_numbers_shortcut_hides_and_shows_the_gutter(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});

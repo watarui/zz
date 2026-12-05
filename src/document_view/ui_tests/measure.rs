@@ -72,13 +72,13 @@ fn measure_large_csv(cx: &mut TestAppContext) {
     let _ = open(cx, "large.csv", &old, colored);
     eprintln!("open as text: {:?}", started.elapsed());
 
-    // 折り返しの計算がどれだけかを見る
+    // 折り返しの計算がどれだけかを見る（CSV は既定で折り返さないので、設定で折り返す）
     let started = Instant::now();
     let _ = open(cx, "large.csv", &old, |config| {
         colored(config);
-        config.editor.soft_wrap = false;
+        config.csv.soft_wrap = true;
     });
-    eprintln!("open as text without wrapping: {:?}", started.elapsed());
+    eprintln!("open as text with wrapping: {:?}", started.elapsed());
 
     let started = Instant::now();
     let diff = {

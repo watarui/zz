@@ -103,11 +103,17 @@ impl LogLevel {
 pub struct CsvConfig {
     /// 表（行と列のマス目）で開く（`false` なら、列ごとに色を分けたテキストで開く）
     pub table: bool,
+    /// CSV / TSV の行を折り返す（ほかのファイルは `editor.soft_wrap`）。既定は折り返さない（行が長く数も多いので、
+    /// 折り返しの計算で開くのが遅くなる。タブごとに `:set wrap` や折り返しのボタンで切り替えられる）
+    pub soft_wrap: bool,
 }
 
 impl Default for CsvConfig {
     fn default() -> Self {
-        Self { table: true }
+        Self {
+            table: true,
+            soft_wrap: false,
+        }
     }
 }
 

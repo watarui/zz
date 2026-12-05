@@ -86,6 +86,7 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "invisibles", &mut config.invisibles, read_invisibles);
     reader.section(&root, "csv", &mut config.csv, |r, t, csv| {
         r.field(t, "csv.table", &mut csv.table, boolean);
+        r.field(t, "csv.soft_wrap", &mut csv.soft_wrap, boolean);
     });
     reader.section(&root, "files", &mut config.files, |r, t, files| {
         r.field(t, "files.recent", &mut files.recent, int_in(1..=1000));
@@ -636,6 +637,18 @@ command_color = "#333333"
         let outcome = parse("[vim]\nclipboard = \"sometimes\"").unwrap();
         assert_eq!(outcome.config.vim.clipboard, ClipboardSync::Always);
         assert_eq!(keys(&outcome), ["vim.clipboard"]);
+    }
+
+    #[test]
+    fn reads_csv_wrapping() {
+        let outcome = parse("[csv]\nsoft_wrap = true").unwrap();
+        assert!(outcome.config.csv.soft_wrap);
+        let outcome = parse("[csv]\nsoft_wrap = 1").unwrap();
+        assert!(
+            !outcome.config.csv.soft_wrap,
+            "不正なら既定（折り返さない）"
+        );
+        assert_eq!(keys(&outcome), ["csv.soft_wrap"]);
     }
 
     #[test]
