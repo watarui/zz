@@ -66,8 +66,11 @@ pub fn format_number(value: f64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use proptest::prelude::*;
 
+    use super::super::{CellPos, Delimiter, Sheet};
     use super::*;
 
     fn summary(values: &[&str]) -> (usize, usize, f64) {
@@ -111,6 +114,106 @@ mod tests {
         assert_eq!(found.numbers, 2);
         assert!(!found.sum.is_finite());
         assert!(found.average().is_some_and(|average| !average.is_finite()));
+    }
+
+    // MARK: 数の読み方（列を右に寄せる判定・並べ替えと同じ `number`。ここでは要約の仕様として固定する）
+
+    /// 数として読めた値（読めなければ `None`）
+    fn read(value: &str) -> Option<f64> {
+        let found = summarize([value]);
+        (found.numbers == 1).then_some(found.sum)
+    }
+
+    /// 桁区切り・通貨の記号・パーセント・全角の数字は数に読まない（個数にも合計にも入らない）
+    #[test]
+    fn decorated_numbers_are_not_read() {
+        for value in [
+            "1,234",
+            "¥100",
+            "$100",
+            "100円",
+            "50%",
+            "１２３",
+            "1 000",
+            "1_000",
+            "(5)",
+            "0x10",
+            "1/2",
+            "5-",
+            "--5",
+            "1e",
+            "e5",
+            "１",
+        ] {
+            assert_eq!(read(value), None, "{value}");
+        }
+        assert_eq!(
+            summary(&["1,234", "¥100", "50%", "１２３", "7"]),
+            (5, 1, 7.)
+        );
+    }
+
+    /// 符号・小数点で始まる数・指数表記は読む。前後の空白は無視する
+    #[test]
+    fn signs_leading_points_and_exponents_are_read() {
+        assert_eq!(read("+5"), Some(5.));
+        assert_eq!(read("-5"), Some(-5.));
+        assert_eq!(read(".5"), Some(0.5));
+        assert_eq!(read("-.5"), Some(-0.5));
+        assert_eq!(read("5."), Some(5.));
+        assert_eq!(read("1e2"), Some(100.));
+        assert_eq!(read("1E2"), Some(100.));
+        assert_eq!(read("1e-2"), Some(0.01));
+        assert_eq!(read("2.5e+3"), Some(2500.));
+        assert_eq!(read("007"), Some(7.));
+        assert_eq!(read("  12\t"), Some(12.));
+        assert_eq!(read("-0"), Some(0.));
+    }
+
+    /// 有限でない数は除く（語も、大きすぎて無限大になる数も）
+    #[test]
+    fn numbers_that_are_not_finite_are_not_read() {
+        for value in [
+            "inf", "-inf", "+inf", "infinity", "Infinity", "nan", "NaN", "-nan", "1e400", "-1e400",
+        ] {
+            assert_eq!(read(value), None, "{value}");
+        }
+        // 小さすぎる数は 0 として読む
+        assert_eq!(read("1e-400"), Some(0.));
+        assert_eq!(summary(&["inf", "1e400", "nan", "3"]), (4, 1, 3.));
+    }
+
+    /// 表から読んだセルの値（`rows` × `columns`）の要約
+    fn of_table(text: &str, rows: Range<usize>, columns: Range<usize>) -> (usize, usize, f64) {
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        let CellSummary {
+            cells,
+            numbers,
+            sum,
+        } = summarize(rows.flat_map(|row| {
+            let sheet = &sheet;
+            columns
+                .clone()
+                .map(move |column| sheet.value(text, CellPos::new(row, column)))
+        }));
+        (cells, numbers, sum)
+    }
+
+    /// 引用符で囲んだセルは、囲みを外した値を読む（`"12"` は 12。囲みの中の桁区切りは読まない）
+    #[test]
+    fn quoted_cells_are_read_without_their_quotes() {
+        assert_eq!(of_table("\"12\",3\n", 0..1, 0..2), (2, 2, 15.));
+        assert_eq!(of_table("\"1,234\",3\n", 0..1, 0..2), (2, 1, 3.));
+        assert_eq!(of_table("\" 4 \",\"\"\n", 0..1, 0..2), (2, 1, 4.));
+        // 囲みを外していない値を渡されたら、数には読まない
+        assert_eq!(read("\"12\""), None);
+    }
+
+    /// 行にない列（短い行）は空のセルとして数える（セルの数には入り、数には入らない）
+    #[test]
+    fn columns_missing_from_a_row_are_empty_cells() {
+        assert_eq!(of_table("1,2,3\n4\n5,6\n", 0..3, 0..3), (9, 6, 21.));
+        assert_eq!(of_table("1,2,3\n4\n5,6\n", 1..2, 1..3), (2, 0, 0.));
     }
 
     fn written(value: f64) -> Option<String> {
