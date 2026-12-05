@@ -25,6 +25,7 @@
 //! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
+//! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
 //! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除のアクション
 
 mod cells;
@@ -35,6 +36,7 @@ mod lifecycle;
 mod menus;
 mod metrics;
 mod render;
+mod sort_bar;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -52,10 +54,12 @@ use super::DocumentView;
 use filter::FilterBar;
 use input::Drag;
 use render::GridDelegate;
+use sort_bar::SortBar;
 
 pub use filter::FILTER_CONTEXT;
 pub(super) use input::Clip;
 pub use menus::sort_items;
+pub use sort_bar::SORT_CONTEXT;
 
 gpui_kit::actions!(
     zz,
@@ -89,6 +93,10 @@ gpui_kit::actions!(
         HideFilter,
         /// カーソルのセルと同じ値の行だけにする
         FilterByCell,
+        /// 並べ替えの入力欄を開く（複数の列で並べ替える）
+        ShowSort,
+        /// 何も変えずに、並べ替えの入力欄を閉じる
+        HideSort,
     ]
 );
 
@@ -149,23 +157,28 @@ pub(super) struct GridPane {
     header_line: usize,
     /// 絞り込みの条件と入力欄
     filter: FilterBar,
+    /// 並べ替えの入力欄
+    sort: SortBar,
     /// 見せる行: 絞り込みの条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
     shown: Shown,
     /// 表にしたときのテキストのカーソル（同じセルのままテキストに戻ったら、その位置へ戻す）
     entry: Entry,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl GridPane {
-    /// 絞り込みの入力欄の案内を入れる（設定を読み直して言語が変わったとき）
+    /// 絞り込みと並べ替えの入力欄の案内を入れる（設定を読み直して言語が変わったとき）
     pub(super) fn label_inputs(&self, label: super::Label, window: &mut Window, cx: &mut App) {
         self.filter.label_inputs(label, window, cx);
+        self.sort.label_inputs(label, window, cx);
     }
 
     /// 入力欄の案内（テストで確かめる）
     #[cfg(test)]
     pub(super) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
-        self.filter.placeholders(cx)
+        let mut placeholders = self.filter.placeholders(cx);
+        placeholders.extend(self.sort.placeholders(cx));
+        placeholders
     }
 
     /// ステータスバーに出すモード

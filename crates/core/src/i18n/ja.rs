@@ -418,12 +418,17 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Show registers", "レジスタの中身"),
     ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
+    (
+        "Sort (e.g. Age  -Date  Name:az  3:num)",
+        "並べ替え（例: Age  -Date  Name:az  3:num）",
+    ),
     ("Sort by This Column", "この列で並べ替え"),
     (
         "Sort lines (u removes duplicates, ! reverses)",
         "行を並べ替え（u で重複を除く、! で逆順）",
     ),
     ("Sorted by {}", "並べ替え: {}"),
+    ("Sort…", "並べ替え…"),
     ("Split View", "左右に並べる"),
     ("Staged", "ステージ済み"),
     ("Stop", "取り消し"),
@@ -445,6 +450,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Table: Sort by This Column ({})",
         "表: この列で並べ替え（{}）",
     ),
+    ("Table: Sort…", "表: 並べ替え…"),
     (
         "The contents of this scratchpad will be lost.",
         "このスクラッチパッドの中身は失われます。",

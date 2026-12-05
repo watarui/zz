@@ -27,8 +27,9 @@ use crate::actions::{
 use crate::document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, FILTER_CONTEXT, FIND_BAR_CONTEXT,
     FindNext, FindPrevious, FocusNextFindField, FocusPreviousFindField, HideAi, HideFilter,
-    HideFind, SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, TABLE_CONTEXT,
-    ToggleInvisibles, ToggleLineNumbers, ToggleTable, ToggleWrap, UseSelectionForFind,
+    HideFind, HideSort, SORT_CONTEXT, SelectNextOccurrence, ShowAi, ShowFilter, ShowFind,
+    ShowReplace, TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers, ToggleTable, ToggleWrap,
+    UseSelectionForFind,
 };
 
 // 表を短く書くため、書き方の名前をそのまま使う
@@ -268,7 +269,7 @@ fn macos_emacs_keys() -> Group {
 }
 
 /// バーとコマンドラインを閉じる
-fn closing_keys() -> [Group; 4] {
+fn closing_keys() -> [Group; 5] {
     [
         Group {
             contexts: &[Some(FIND_BAR_CONTEXT)],
@@ -277,6 +278,10 @@ fn closing_keys() -> [Group; 4] {
         Group {
             contexts: &[Some(FILTER_CONTEXT)],
             bindings: vec![on(Exact("escape"), HideFilter)],
+        },
+        Group {
+            contexts: &[Some(SORT_CONTEXT)],
+            bindings: vec![on(Exact("escape"), HideSort)],
         },
         Group {
             contexts: &[Some(AI_BAR_CONTEXT)],

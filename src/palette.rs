@@ -27,7 +27,7 @@ use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, Tog
 use crate::document_view::{
     DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter, InsertColumnLeft,
     InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
-    ShowFind, ShowReplace, ToggleTable, sort_items,
+    ShowFind, ShowReplace, ShowSort, ToggleTable, sort_items,
 };
 
 /// パレットで選ばれたときにすること
@@ -476,6 +476,12 @@ const TABLE: &[Item] = &[
         "table: clear filter",
         TABLE_KEYWORDS,
         boxed::<HideFilter>,
+    ),
+    action(
+        zz_core::text!("Table: Sort…"),
+        "table: sort",
+        &["csv tsv table grid sort order multiple columns keys"],
+        boxed::<ShowSort>,
     ),
 ];
 
