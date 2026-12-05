@@ -251,6 +251,12 @@ const WORKSPACE: &[Item] = &[
         boxed::<NewTab>,
     ),
     action(
+        zz_core::text!("New AI Chat"),
+        "ai: new chat",
+        &["claude"],
+        boxed::<crate::actions::NewChat>,
+    ),
+    action(
         zz_core::text!("Open File"),
         "workspace: open file",
         &[],
@@ -397,6 +403,18 @@ const DOCUMENT: &[Item] = &[
         "ai: ask",
         &["claude"],
         boxed::<ShowAi>,
+    ),
+    action(
+        zz_core::text!("Send AI Chat"),
+        "ai: send chat",
+        &["claude"],
+        boxed::<crate::document_view::SendChat>,
+    ),
+    action(
+        zz_core::text!("Stop AI Chat"),
+        "ai: stop chat",
+        &["claude", "cancel"],
+        boxed::<crate::document_view::StopChat>,
     ),
     document(
         zz_core::text!("Toggle Soft Wrap"),

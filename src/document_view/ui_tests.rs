@@ -9,6 +9,7 @@
 mod against_core;
 mod ai_bar;
 mod base_folder;
+mod chat;
 mod clipboard_keys;
 mod column_colors;
 mod context_menu;
