@@ -90,7 +90,6 @@ impl DiffRows {
         cx.notify();
     }
 
-    /// 見えている行（`range`）を描く
     /// 横向きのスクロール（トラックパッドの横の動き・Shift とホイール）で本文をずらす
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(window.line_height());
@@ -105,6 +104,7 @@ impl DiffRows {
         cx.stop_propagation();
     }
 
+    /// 見えている行（`range`）を描く
     fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
         let swap_columns = self.diff.direction() == Direction::RightToLeft;
         let colors = Colors::new(cx, self.scroll_x, swap_columns);

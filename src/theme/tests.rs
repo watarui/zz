@@ -340,8 +340,8 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
 }
 
 /// 設定フォルダのテーマは、同じ名前の同梱のテーマより優先する（読み直しても入れ替わらない）。
-/// フォルダのテーマに書かれていないモードは組み込みの色。列の色（`csv.columns`）を書いていない
-/// 古い形のテーマでも、組み込みの列の色になる
+/// フォルダのテーマに書かれていないモードは組み込みの色。列の色（`csv.columns`）は省ける項目なので、
+/// 書いていないテーマでも組み込みの列の色になる
 #[gpui_kit::test]
 fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext) {
     let dir = std::env::temp_dir().join(format!("zz-theme-folder-{}", std::process::id()));
