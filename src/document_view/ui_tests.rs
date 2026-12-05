@@ -6,6 +6,7 @@
 //! このファイルには、どのテストも使う補助関数（開く・キーを打つ・知らせを読むなど）と、表表示などのテストを置く。
 //! 機能ごとのテストは `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
 
+mod against_core;
 mod context_menu;
 mod ex_commands;
 mod find_bar;

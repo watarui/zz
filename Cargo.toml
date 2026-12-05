@@ -24,6 +24,8 @@ smol = "2.0.2"
 # 画面を出さずにウインドウを動かすテスト（キーやクリックを送って、状態を確かめる）。macOS と Linux で動かす
 [dev-dependencies]
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
+# Shell と Core の差分テストで、Core の側をエディタの代わりの道具（Harness）で動かす
+zz-core = { path = "crates/core", features = ["test-support"] }
 
 [lints]
 workspace = true

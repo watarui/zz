@@ -17,6 +17,10 @@ similar = "2.7.0"
 # 差分: 行の中の「変わった文字」を書記素（見た目の 1 文字）単位で比べる
 unicode-segmentation = "1.13.3"
 
+[features]
+# Shell のテストが、エディタの代わりの道具（`vim::harness::Harness`）を使うため。製品には入れない
+test-support = []
+
 [dev-dependencies]
 # プロパティテスト（法則・不変条件をランダムな入力で確かめる）
 proptest = "1.12.0"

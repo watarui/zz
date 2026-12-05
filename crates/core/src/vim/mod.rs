@@ -16,6 +16,8 @@ mod number;
 mod state;
 mod text;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod harness;
 #[cfg(test)]
 mod tests;
 
