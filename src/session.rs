@@ -392,6 +392,29 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// 保存していない大きなタブを 3 つ持つセッションを、ファイルに書き出す時間を測る（落とさない）。
+    /// `cargo test --release -p zz measure_session_save -- --ignored --nocapture`
+    #[test]
+    #[ignore = "測るだけ（手で動かす。release で）"]
+    fn measure_session_save() {
+        let line = "the quick brown fox jumps over the lazy dog 0123456789\n";
+        let text = line.repeat(10 * 1024 * 1024 / line.len());
+        let session = Session {
+            tabs: (0..3)
+                .map(|_| saved(Location::Scratch, Some(&text)))
+                .collect(),
+            selected: None,
+        };
+        let dir = scratch_dir("measure");
+        let path = dir.join(FILE_NAME);
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            save_to(&path, &session).unwrap();
+            eprintln!("save 3 x {} bytes: {:?}", text.len(), started.elapsed());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn unreadable_session_is_kept_aside_and_reported() {
         let dir = scratch_dir("broken");

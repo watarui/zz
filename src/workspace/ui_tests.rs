@@ -37,6 +37,7 @@ use crate::session::{SavedTab, Session};
 use crate::test_support::{act, input, press, primary, render};
 
 mod compare_tests;
+mod measure_tests;
 mod palette_tests;
 mod tab_bar_tests;
 mod tabs_tests;
