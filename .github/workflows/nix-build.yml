@@ -22,10 +22,6 @@ on:
       - rust-toolchain.toml
       - .github/workflows/nix-build.yml
 
-concurrency:
-  group: nix-build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   nix:
     runs-on: ubuntu-latest
