@@ -15,10 +15,13 @@ use crate::pane::Pane;
 
 impl Workspace {
     /// 起動のときに渡されたものを順に開く（セッションを戻したあとに呼ぶ）。戻したタブで開いているファイルは、
-    /// 読み直さずにそのタブを選ぶ。開けなかったものは、選んでいるタブで知らせ、文面を返す（端末にも出すため）。
+    /// 読み直さずにそのタブを選ぶ。開けなかったものは文面を返す（端末にも出すため）。
+    ///
+    /// 開けなかったものと起動のときの問題は、開き終えてから、選んでいるタブでまとめて知らせる
+    /// （開く途中で知らせると、あとから開いたタブを選んだときに、知らせが選んでいないタブに残る）。
     ///
     /// 差分ビューアとして呼ばれたときは、始めの空のスクラッチパッドを、すべて開けたら閉じる（差分だけを出す）。
-    /// 開けなかったものか起動のときの問題があれば、閉じずに選び直して、そこでまとめて知らせる
+    /// 知らせるものがあれば、閉じずに選び直して、そこで知らせる
     /// （差分のタブには知らせを出す場所がなく、スクラッチパッドを閉じると出した知らせも消えるため）
     pub fn open_arguments(
         &mut self,
@@ -38,21 +41,22 @@ impl Workspace {
             };
             if let Err(message) = opened {
                 log::error!("{message}");
-                if blank.is_none() {
-                    self.tell(message.clone(), cx);
-                }
                 failures.push(message);
             }
         }
-        if let Some(blank) = blank {
-            let mut notices = std::mem::take(&mut self.startup_problems);
-            notices.extend(failures.iter().cloned());
-            if !notices.is_empty() {
-                self.send(TabsEvent::Select(blank), window, cx);
-                self.tell(notices.join(" / "), cx);
-            } else if self.tabs.tabs().len() > 1 {
+        let mut notices = std::mem::take(&mut self.startup_problems);
+        notices.extend(failures.iter().cloned());
+        if notices.is_empty() {
+            if let Some(blank) = blank
+                && self.tabs.tabs().len() > 1
+            {
                 self.send(TabsEvent::Close(blank, CloseMode::Normal), window, cx);
             }
+        } else {
+            if let Some(blank) = blank {
+                self.send(TabsEvent::Select(blank), window, cx);
+            }
+            self.tell(notices.join(" / "), cx);
         }
         failures
     }
