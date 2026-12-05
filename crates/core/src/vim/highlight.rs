@@ -1,15 +1,17 @@
 //! 検索の強調表示（Vim の 'hlsearch'）
 //!
 //! どのパターンを強調するかは Vim の状態が決める（[`super::Vim::search_highlight`]）。画面は見えている行の
-//! 一致だけを [`SearchHighlight::ranges`] で求めて飾る。テキスト全体は探さないので、大きなファイルで一致が
-//! 多くても（`/a`）、手間は見えている行の長さで決まる。
+//! 一致だけを [`SearchHighlight::ranges`] で求め、[`SearchHighlight::marks`] で今いる一致とほかの一致に分けて
+//! 飾る。テキスト全体は探さないので、大きなファイルで一致が多くても（`/a`）、手間は見えている行の長さで決まる。
 
 use std::ops::Range;
 
+use crate::search::marks::{self, Mark};
 use crate::search::{CaseSensitivity, PatternSyntax, SearchQuery};
 use crate::text::TextSource;
 
-/// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）。
+/// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）と、どの一致を
+/// 今いる一致として濃くするか。
 ///
 /// 正規表現は [`Self::ranges`] のたびに組み立てる。画面は、これと見えている行とテキストの版が変わったときだけ
 /// 求め直すので、毎回の描画では組み立てない
@@ -17,15 +19,28 @@ use crate::text::TextSource;
 pub struct SearchHighlight {
     pattern: String,
     case: CaseSensitivity,
+    current: Current,
+}
+
+/// どの一致を今いる一致として濃くするか（Neovim と同じ。`nvim --clean` で確かめた）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Current {
+    /// `/` `?` を打っている間: 打ったパターンで飛ぶ先（見つからなければなし。Neovim の `IncSearch`）。
+    /// カーソルのある一致は濃くしない
+    Target(Option<Range<usize>>),
+    /// それ以外（Enter・`n` `N` `*` などのあと、`/` を開いただけのときも）: カーソルのある一致
+    /// （Neovim の `CurSearch`）。カーソルが一致から離れたら、どれも同じ色
+    AtCursor,
 }
 
 impl SearchHighlight {
     /// 空のパターンなら `None`（何も強調しない）
     #[must_use]
-    pub(super) fn new(pattern: &str, case: CaseSensitivity) -> Option<Self> {
+    pub(super) fn new(pattern: &str, case: CaseSensitivity, current: Current) -> Option<Self> {
         (!pattern.is_empty()).then(|| Self {
             pattern: pattern.to_string(),
             case,
+            current,
         })
     }
 
@@ -47,26 +62,33 @@ impl SearchHighlight {
         lines: Range<usize>,
         limit: usize,
     ) -> Vec<Range<usize>> {
-        let count = text.line_count();
-        let (first, end) = (lines.start.min(count), lines.end.min(count));
-        if first >= end {
+        let Some(span) = marks::line_span(text, lines) else {
             return Vec::new();
-        }
+        };
         let Ok(query) = SearchQuery::new(&self.pattern, PatternSyntax::Regex, self.case) else {
             return Vec::new();
         };
-        let start = text.line_start(first);
-        let stop = if end < count {
-            text.line_start(end)
-        } else {
-            text.len()
-        };
-        let window = text.slice(start..stop);
+        let start = span.start;
+        let window = text.slice(span);
         query
             .matches(&window)
             .take(limit)
             .map(|range| range.start + start..range.end + start)
             .collect()
+    }
+
+    /// [`Self::ranges`] で求めた一致を、今いる一致とほかの一致に分ける。`cursor` はカーソルのある文字
+    /// （Visual モードなら選択の動く側の端）。
+    ///
+    /// 打っている間は飛ぶ先を今いる一致にし、ほかの一致とずれていれば重なる所を除く。それ以外はカーソルを
+    /// 含む一致（途中でもよい）を今いる一致にする（[`marks::marks`]）
+    #[must_use]
+    pub fn marks(&self, ranges: &[Range<usize>], cursor: usize) -> Vec<Mark> {
+        let current = match &self.current {
+            Current::Target(target) => target.clone(),
+            Current::AtCursor => marks::containing(ranges, cursor),
+        };
+        marks::marks(ranges, current)
     }
 }
 
@@ -79,12 +101,13 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::search::marks::MarkKind;
     use crate::text::Buffer;
 
     const NONE: [Range<usize>; 0] = [];
 
     fn highlight(pattern: &str) -> SearchHighlight {
-        SearchHighlight::new(pattern, CaseSensitivity::Insensitive).unwrap()
+        SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor).unwrap()
     }
 
     #[test]
@@ -117,13 +140,17 @@ mod tests {
     fn invalid_or_empty_patterns_highlight_nothing() {
         let text = Buffer::new("a(b");
         assert_eq!(highlight("(").ranges(&text, 0..1, 100), NONE);
-        assert_eq!(SearchHighlight::new("", CaseSensitivity::Sensitive), None);
+        assert_eq!(
+            SearchHighlight::new("", CaseSensitivity::Sensitive, Current::AtCursor),
+            None
+        );
     }
 
     #[test]
     fn follows_the_case_sensitivity() {
         let text = Buffer::new("A a");
-        let sensitive = SearchHighlight::new("a", CaseSensitivity::Sensitive).unwrap();
+        let sensitive =
+            SearchHighlight::new("a", CaseSensitivity::Sensitive, Current::AtCursor).unwrap();
         assert_eq!(sensitive.ranges(&text, 0..1, 100), [2..3]);
         assert_eq!(highlight("a").ranges(&text, 0..1, 100), [0..1, 2..3]);
     }
@@ -143,7 +170,7 @@ mod tests {
             limit in 0usize..20,
         ) {
             let buffer = Buffer::new(text.clone());
-            let Some(highlight) = SearchHighlight::new(pattern, CaseSensitivity::Insensitive) else {
+            let Some(highlight) = SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor) else {
                 return Ok(());
             };
             let ranges = highlight.ranges(&buffer, first..first + len, limit);
@@ -161,5 +188,65 @@ mod tests {
                 prop_assert!(pair[0].end <= pair[1].start, "{pair:?}");
             }
         }
+
+        /// 打っていないときは、カーソルのある一致だけを濃くする: 今いる一致はカーソルが一致の中にあれば 1 つ
+        /// （その一致）、なければない。塗る範囲は求めた一致そのまま
+        #[test]
+        fn only_the_match_under_the_cursor_is_current(
+            text in "[ab\\nあ ]{0,40}",
+            pattern in proptest::sample::select(PATTERNS),
+            cursor in 0usize..48,
+        ) {
+            let buffer = Buffer::new(text);
+            let Some(highlight) =
+                SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor)
+            else {
+                return Ok(());
+            };
+            let ranges = highlight.ranges(&buffer, 0..usize::MAX, 100);
+            let marked = highlight.marks(&ranges, cursor);
+            let current: Vec<_> = marked
+                .iter()
+                .filter(|mark| mark.kind == MarkKind::Current)
+                .map(|mark| mark.range.clone())
+                .collect();
+            let under: Vec<_> = ranges.iter().filter(|range| range.contains(&cursor)).cloned().collect();
+            prop_assert_eq!(current, under);
+            let painted: Vec<_> = marked.into_iter().map(|mark| mark.range).collect();
+            prop_assert_eq!(painted, ranges);
+        }
+    }
+
+    /// 打っている間は、カーソルの位置によらず飛ぶ先を濃くする（見つからなければ、どれも同じ色）
+    #[test]
+    fn while_typing_the_target_is_current() {
+        use MarkKind::{Current as Now, Match};
+        let text = Buffer::new("foo bar foo\nbaz foo\n");
+        let kinds = |current: Current, cursor: usize| {
+            let highlight =
+                SearchHighlight::new("foo", CaseSensitivity::Insensitive, current).unwrap();
+            let ranges = highlight.ranges(&text, 0..2, 100);
+            highlight
+                .marks(&ranges, cursor)
+                .into_iter()
+                .map(|mark| (mark.range, mark.kind))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(Current::Target(Some(16..19)), 8),
+            [(0..3, Match), (8..11, Match), (16..19, Now)]
+        );
+        assert_eq!(
+            kinds(Current::Target(None), 8),
+            [(0..3, Match), (8..11, Match), (16..19, Match)]
+        );
+        assert_eq!(
+            kinds(Current::AtCursor, 9),
+            [(0..3, Match), (8..11, Now), (16..19, Match)]
+        );
+        assert_eq!(
+            kinds(Current::AtCursor, 11),
+            [(0..3, Match), (8..11, Match), (16..19, Match)]
+        );
     }
 }

@@ -56,8 +56,8 @@ mod vim_input;
 pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
 pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
 pub use find_bar::{
-    CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, HideFind, ShowFind, ShowReplace,
-    UseSelectionForFind,
+    CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
+    FocusPreviousFindField, HideFind, ShowFind, ShowReplace, UseSelectionForFind,
 };
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, FILTER_CONTEXT, FilterByCell, HideFilter,
@@ -571,7 +571,7 @@ impl DocumentView {
             return (None, self.render_grid(editor, cx), Vec::new());
         }
         let overlays = [
-            self.render_search_marks(cx),
+            self.render_search_marks(window, cx),
             self.render_annotations(window, cx),
             self.invisibles
                 .render_newline_marks(&self.state, &self.config.invisibles, window, cx),

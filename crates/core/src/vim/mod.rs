@@ -148,23 +148,26 @@ impl Vim {
 
     /// 強調表示する検索（Vim の 'hlsearch'）。なければ `None`。
     ///
-    /// 検索のコマンドライン（`/` `?`）を打ち始めたら、入力中のパターン（空なら何も出さない）。
-    /// それ以外は直前の検索のパターンで、`:nohlsearch` で消してから探し直していなければ `None`
+    /// 検索のコマンドライン（`/` `?`）を打ち始めたら、入力中のパターン（空なら何も出さない）で、飛ぶ先の一致を
+    /// 濃くする。それ以外は直前の検索のパターンで、カーソルのある一致を濃くする（[`SearchHighlight::marks`]）。
+    /// `:nohlsearch` で消してから探し直していなければ `None`
     #[must_use]
     pub fn search_highlight(&self) -> Option<SearchHighlight> {
         if let Mode::CommandLine(line) = &self.mode
             && line.prompt != Prompt::Ex
-            && line.typing == Typing::Started
+            && let Typing::Started { target } = &line.typing
         {
             let case = self.memory.case.applying(SmartCase::Applies);
-            return SearchHighlight::new(&line.text, case.sensitivity(&line.text));
+            let current = highlight::Current::Target(target.clone());
+            return SearchHighlight::new(&line.text, case.sensitivity(&line.text), current);
         }
         let search = self.memory.last_search.as_ref()?;
         if search.highlight == Highlight::Hidden {
             return None;
         }
         let case = self.memory.case.applying(search.smart_case);
-        SearchHighlight::new(&search.pattern, case.sensitivity(&search.pattern))
+        let current = highlight::Current::AtCursor;
+        SearchHighlight::new(&search.pattern, case.sensitivity(&search.pattern), current)
     }
 
     /// 起きたことを受け取って状態を進め、エディタへの依頼を返す

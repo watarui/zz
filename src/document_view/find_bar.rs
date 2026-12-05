@@ -20,8 +20,10 @@ use gpui_kit::{
     ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{Field, FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
+use zz_core::search::marks::Mark;
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
+use zz_core::text::TextSource;
 
 use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
@@ -40,6 +42,10 @@ gpui_kit::actions!(
         FindPrevious,
         /// 選択中の文字列を検索語にする
         UseSelectionForFind,
+        /// 次の入力欄へ（Tab。検索の欄から置換の欄へ）
+        FocusNextFindField,
+        /// 前の入力欄へ（Shift-Tab。置換の欄から検索の欄へ）
+        FocusPreviousFindField,
     ]
 );
 
@@ -146,6 +152,48 @@ impl FindBar {
             .collect()
     }
 
+    /// 開いているか
+    pub(super) fn is_open(&self) -> bool {
+        self.machine.panel().is_some()
+    }
+
+    /// 開いていれば、見えている行（`lines`）の一致。選んでいる一致を今いる一致にする（検索の一致の塗りが読む）
+    pub(super) fn marks<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        lines: Range<usize>,
+        limit: usize,
+    ) -> Vec<Mark> {
+        self.machine.marks(text, lines, limit)
+    }
+
+    /// フォーカスのある入力欄
+    fn focused_field(&self, window: &Window, cx: &App) -> Option<Field> {
+        let focused = |input: &Entity<InputState>| {
+            gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
+        };
+        if focused(&self.pattern) {
+            Some(Field::Pattern)
+        } else if focused(&self.replacement) {
+            Some(Field::Replacement)
+        } else {
+            None
+        }
+    }
+
+    /// Tab・Shift-Tab: 置換の欄を出していれば、検索の欄と置換の欄を行き来する（どちらでもなければ何もしない）
+    fn move_field(&self, direction: Direction, window: &mut Window, cx: &mut App) {
+        let next = self
+            .focused_field(window, cx)
+            .and_then(|from| self.machine.next_field(from, direction));
+        let input = match next {
+            Some(Field::Pattern) => &self.pattern,
+            Some(Field::Replacement) => &self.replacement,
+            None => return,
+        };
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     /// 開いていれば、今のテキストでの一致（昇順）と選んでいる一致の番号（表の検索の色付けが読む）
     pub(super) fn open_matches(&self) -> Option<(&[Range<usize>], Option<usize>)> {
         self.machine.panel()?;
@@ -156,6 +204,21 @@ impl FindBar {
     #[cfg(test)]
     pub(super) fn machine(&self) -> &Machine {
         &self.machine
+    }
+
+    /// フォーカスのある欄（`"pattern"` か `"replacement"`）と、検索語・置換文字列の入力欄の中身（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn fields(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> (Option<&'static str>, String, String) {
+        let focused = self.focused_field(window, cx).map(|field| match field {
+            Field::Pattern => "pattern",
+            Field::Replacement => "replacement",
+        });
+        let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        (focused, value(&self.pattern), value(&self.replacement))
     }
 
     /// 検索語の入力欄の中身と、そこにフォーカスがあるか（テストで確かめる）
@@ -372,6 +435,12 @@ impl FindBar {
         Some(
             v_flex()
                 .key_context(CONTEXT)
+                .on_action(cx.listener(|this, _: &FocusNextFindField, window, cx| {
+                    this.find.move_field(Direction::Forward, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &FocusPreviousFindField, window, cx| {
+                    this.find.move_field(Direction::Backward, window, cx);
+                }))
                 .gap_1()
                 .px_3()
                 .py_1()

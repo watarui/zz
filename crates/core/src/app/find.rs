@@ -12,6 +12,7 @@ use std::ops::Range;
 
 use crate::i18n::Message;
 
+use crate::search::marks::{self, Mark};
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
 use crate::text::TextSource;
 
@@ -22,6 +23,15 @@ pub enum Panel {
     Find,
     /// 検索欄と置換欄
     FindAndReplace,
+}
+
+/// バーの入力欄
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// 検索語
+    Pattern,
+    /// 置換文字列（置換の欄を出しているときだけある）
+    Replacement,
 }
 
 /// バーへの入力
@@ -174,6 +184,58 @@ impl FindBar {
             Query::Ready { current, .. } => *current,
             Query::Invalid(_) => None,
         }
+    }
+
+    /// Tab（`Forward`）・Shift-Tab（`Backward`）で `from` の欄から移る先。置換の欄を出しているときだけ、
+    /// 検索の欄の Tab で置換の欄へ、置換の欄の Shift-Tab で検索の欄へ移る。ほかは移らない（`None`。
+    /// 欄にタブの文字も入れない）
+    #[must_use]
+    pub fn next_field(&self, from: Field, direction: Direction) -> Option<Field> {
+        if self.panel != Some(Panel::FindAndReplace) {
+            return None;
+        }
+        match (from, direction) {
+            (Field::Pattern, Direction::Forward) => Some(Field::Replacement),
+            (Field::Replacement, Direction::Backward) => Some(Field::Pattern),
+            (Field::Pattern, Direction::Backward) | (Field::Replacement, Direction::Forward) => {
+                None
+            }
+        }
+    }
+
+    /// 開いていれば、見えている行（`lines`。0 始まりで終わりを含まない）にかかる一致を前から多くても `limit` 個、
+    /// 選んでいる一致を今いる一致にして返す（画面が塗る。閉じていれば空）。
+    ///
+    /// 一致はテキスト全体で数えたもの（バーの「1/3」と同じ）から二分探索で取り出すので、手間は見えている一致の
+    /// 数で決まる。範囲は重ならず昇順
+    #[must_use]
+    pub fn marks<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        lines: Range<usize>,
+        limit: usize,
+    ) -> Vec<Mark> {
+        if self.panel.is_none() {
+            return Vec::new();
+        }
+        let Query::Ready {
+            matches, current, ..
+        } = &self.query
+        else {
+            return Vec::new();
+        };
+        let Some(span) = marks::line_span(text, lines) else {
+            return Vec::new();
+        };
+        let first = matches.partition_point(|range| range.end <= span.start);
+        let end = matches
+            .partition_point(|range| range.start < span.end)
+            .max(first)
+            .min(first.saturating_add(limit));
+        let current = current
+            .filter(|index| (first..end).contains(index))
+            .and_then(|index| matches.get(index).cloned());
+        marks::marks(&matches[first..end], current)
     }
 
     /// パターンが正規表現として読めないときのエラー
@@ -416,6 +478,7 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 )]
 mod tests {
     use super::*;
+    use crate::search::marks::MarkKind;
     use crate::text::Buffer;
 
     /// テキストと選択を持ち、バーの `Command` を当てていく
@@ -660,6 +723,136 @@ mod tests {
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         assert_eq!(h.bar.pattern(), "a");
+    }
+
+    /// 置換の欄を出しているときだけ、Tab で置換の欄へ、Shift-Tab で検索の欄へ移る。端から先へは移らない
+    #[test]
+    fn tab_moves_between_the_two_fields_only_when_replacing() {
+        use Direction::{Backward, Forward};
+        let mut h = Harness::new("a");
+        let moves = |bar: &FindBar| {
+            [
+                (Field::Pattern, Forward),
+                (Field::Pattern, Backward),
+                (Field::Replacement, Forward),
+                (Field::Replacement, Backward),
+            ]
+            .map(|(from, direction)| bar.next_field(from, direction))
+        };
+        assert_eq!(moves(&h.bar), [None; 4], "閉じている");
+        h.send(FindEvent::Show(Panel::Find));
+        assert_eq!(moves(&h.bar), [None; 4], "置換の欄がない");
+        h.send(FindEvent::Show(Panel::FindAndReplace));
+        assert_eq!(
+            moves(&h.bar),
+            [Some(Field::Replacement), None, None, Some(Field::Pattern)]
+        );
+    }
+
+    /// 塗る一致を（範囲, 種類）で
+    fn marked(h: &Harness, lines: Range<usize>) -> Vec<(Range<usize>, MarkKind)> {
+        h.bar
+            .marks(&h.text, lines, 100)
+            .into_iter()
+            .map(|mark| (mark.range, mark.kind))
+            .collect()
+    }
+
+    /// 開いて語があれば、見えている行の一致を塗り、選んでいる一致を濃くする。選択が一致から離れたら、どれも同じ色。
+    /// 閉じたら塗らない
+    #[test]
+    fn marks_the_visible_matches_and_the_selected_one() {
+        use MarkKind::{Current, Match};
+        let mut h = Harness::new("a1 a2\na3\na4\n");
+        assert_eq!(marked(&h, 0..9), [], "開いていない");
+        h.send(FindEvent::Show(Panel::Find));
+        assert_eq!(marked(&h, 0..9), [], "語がない");
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!(
+            marked(&h, 0..9),
+            [
+                (0..1, Current),
+                (3..4, Match),
+                (6..7, Match),
+                (9..10, Match)
+            ]
+        );
+        assert_eq!(marked(&h, 1..2), [(6..7, Match)], "見えている行だけ");
+        assert_eq!(marked(&h, 4..9), [], "テキストの外");
+        h.select(6..7);
+        assert_eq!(
+            marked(&h, 1..3),
+            [(6..7, Current), (9..10, Match)],
+            "選んだ一致"
+        );
+        h.select(7..7);
+        assert_eq!(marked(&h, 1..2), [(6..7, Match)], "選択が一致から離れた");
+        assert_eq!(h.bar.marks(&h.text, 0..9, 2).len(), 2, "多くても limit 個");
+        h.send(FindEvent::Hide);
+        assert_eq!(marked(&h, 0..9), [], "閉じた");
+    }
+
+    /// 大文字小文字と正規表現の切り替えに従う。読めない正規表現なら塗らない
+    #[test]
+    fn marks_follow_the_case_and_regex_toggles() {
+        use MarkKind::{Current, Match};
+        let mut h = Harness::new("A a.b ab");
+        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!(
+            marked(&h, 0..1),
+            [(0..1, Current), (2..3, Match), (6..7, Match)]
+        );
+        h.send(FindEvent::ToggleCaseSensitivity);
+        assert_eq!(marked(&h, 0..1), [(2..3, Current), (6..7, Match)]);
+        h.send(FindEvent::PatternChanged("a."));
+        assert_eq!(marked(&h, 0..1), [(2..4, Current)]);
+        h.send(FindEvent::ToggleRegex);
+        assert_eq!(marked(&h, 0..1), [(2..4, Current), (6..8, Match)]);
+        h.send(FindEvent::PatternChanged("a("));
+        assert_eq!(marked(&h, 0..1), []);
+    }
+
+    proptest::proptest! {
+        /// 塗るのは、見えている行にかかる一致（バーが数えた一致のうち）そのままで、今いる一致は、選択が見えている
+        /// 一致のどれかと同じときだけ、その一致 1 つ
+        #[test]
+        fn marks_are_the_visible_matches_with_the_selected_one_current(
+            text in "[ab\\n]{0,30}",
+            pattern in "[ab]{1,2}",
+            first in 0usize..6,
+            len in 0usize..6,
+            pick in 0usize..10,
+        ) {
+            let mut h = Harness::new(&text);
+            h.send(FindEvent::Show(Panel::Find));
+            h.send(FindEvent::PatternChanged(&pattern));
+            let all = h.bar.matches().to_vec();
+            if let Some(chosen) = all.get(pick) {
+                h.select(chosen.clone());
+            } else {
+                h.select(pick..pick);
+            }
+            let lines = first..first + len;
+            let marked = h.bar.marks(&h.text, lines.clone(), 100);
+            let expected: Vec<Range<usize>> = marks::line_span(&h.text, lines)
+                .map_or_else(Vec::new, |span| {
+                    all.iter()
+                        .filter(|range| range.end > span.start && range.start < span.end)
+                        .cloned()
+                        .collect()
+                });
+            let painted: Vec<Range<usize>> = marked.iter().map(|mark| mark.range.clone()).collect();
+            proptest::prop_assert_eq!(&painted, &expected);
+            let current: Vec<Range<usize>> = marked
+                .iter()
+                .filter(|mark| mark.kind == MarkKind::Current)
+                .map(|mark| mark.range.clone())
+                .collect();
+            let selected: Vec<Range<usize>> =
+                expected.iter().filter(|range| **range == h.selection).cloned().collect();
+            proptest::prop_assert_eq!(current, selected);
+        }
     }
 
     #[test]

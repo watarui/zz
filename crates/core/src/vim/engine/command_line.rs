@@ -33,17 +33,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         input.clone_into(&mut line.text);
-        line.typing = Typing::Started;
+        line.typing = Typing::Started { target: None };
         let (prompt, origin) = (line.prompt, line.origin);
         let direction = match prompt {
             Prompt::Ex => return,
             Prompt::SearchForward => Direction::Forward,
             Prompt::SearchBackward => Direction::Backward,
         };
-        let selection = self
-            .find(input, SmartCase::Applies, origin, direction, Quiet::Yes)
-            .unwrap_or(origin..origin);
-        self.out.push(Command::Select(selection));
+        let found = self.find(input, SmartCase::Applies, origin, direction, Quiet::Yes);
+        if let Mode::CommandLine(line) = &mut self.vim.mode {
+            line.typing = Typing::Started {
+                target: found.clone(),
+            };
+        }
+        self.out
+            .push(Command::Select(found.unwrap_or(origin..origin)));
     }
 
     pub(super) fn submit_command_line(&mut self, input: &str) {
