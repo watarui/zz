@@ -26,6 +26,7 @@ mod languages;
 #[cfg(test)]
 mod list_keys_tests;
 mod logger;
+mod login_path;
 mod menus;
 mod open_urls;
 mod palette;
@@ -93,7 +94,7 @@ fn main() {
             }
         })
         .detach();
-        let host: Arc<dyn host::Host> = Arc::new(host::Disk);
+        let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
         let created = host.ensure_config();
         // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる

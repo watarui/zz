@@ -4,13 +4,14 @@
 //! 指示文は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。
 
 use crate::i18n::tf;
+use crate::login_path::ChildEnv;
 use std::path::PathBuf;
 
 /// `command` に `prompt` を渡して実行し、標準出力を返す。失敗したら利用者に見せる文を返す
-pub async fn run(command: String, prompt: String) -> Result<String, String> {
+pub async fn run(command: String, prompt: String, env: ChildEnv) -> Result<String, String> {
     let directory =
         work_directory().map_err(|error| tf!("Cannot create the working folder: {}", error))?;
-    crate::shell_command::run(&command, &prompt, &directory).await
+    crate::shell_command::run(&command, &prompt, &directory, &env).await
 }
 
 /// 大きなテキスト: 毎回新しく作った空のフォルダに `contents` を `file_name` として置き、そこで `command` を実行する。
@@ -21,6 +22,7 @@ pub async fn run_with_file(
     prompt: String,
     file_name: String,
     contents: String,
+    env: ChildEnv,
 ) -> Result<String, String> {
     let directory =
         ScratchDir::create().map_err(|error| tf!("Cannot create the working folder: {}", error))?;
@@ -29,7 +31,7 @@ pub async fn run_with_file(
     smol::unblock(move || std::fs::write(path, contents))
         .await
         .map_err(|error| tf!("Cannot write the text: {}", error))?;
-    crate::shell_command::run(&command, &prompt, directory.path()).await
+    crate::shell_command::run(&command, &prompt, directory.path(), &env).await
 }
 
 /// 一時フォルダの下の、ほかと重ならない空のフォルダ。捨てると中身ごと消える。
@@ -83,6 +85,7 @@ mod tests {
             String::new(),
             "data.csv".to_string(),
             "a\nb\n".to_string(),
+            ChildEnv::default(),
         ));
         let output = output.unwrap_or_default();
         let lines: Vec<&str> = output.lines().collect();
@@ -109,6 +112,7 @@ mod tests {
                     String::new(),
                     MARKER.to_string(),
                     "secret".to_string(),
+                    ChildEnv::default(),
                 )
                 .await;
             },

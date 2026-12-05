@@ -1,9 +1,12 @@
-//! 外部コマンドをログインシェルで動かす（Vim の `:!` `:r !` と AI のコマンド）。
+//! 外部コマンドを動かす（Vim の `:!` `:r !` `:{範囲}!` と AI のコマンド）。
 //!
-//! ログインシェルで実行する（GUI から起動すると PATH が足りないことがあるため）。
+//! `$SHELL -c` で動かす（Vim / Neovim と同じ。ログインシェルにしない）。ログインシェルの設定は、終わるときに端末の
+//! タイトルを変える制御文字などを標準出力に書くことがあり、本文や結果に混ざるため。`TERM=dumb` も渡して、色や
+//! 端末への制御文字を出さないようにする。GUI から起動したときに足りない `PATH` は [`ChildEnv`] が補う。
 //! 入力は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。
 
 use crate::i18n::tf;
+use crate::login_path::ChildEnv;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -11,12 +14,21 @@ use smol::io::AsyncWriteExt as _;
 
 /// `command` を `directory` で動かし、`input` を標準入力に渡して標準出力を返す。
 /// 失敗したら利用者に見せる文（標準エラーの最後の行など）を返す
-pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String, String> {
-    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let mut child = smol::process::Command::new(&shell)
-        .arg("-l")
-        .arg("-c")
-        .arg(command)
+pub async fn run(
+    command: &str,
+    input: &str,
+    directory: &Path,
+    env: &ChildEnv,
+) -> Result<String, String> {
+    let shell = std::env::var_os("SHELL")
+        .filter(|shell| !shell.is_empty())
+        .unwrap_or_else(|| "/bin/sh".into());
+    let mut process = smol::process::Command::new(&shell);
+    process.arg("-c").arg(command).env("TERM", "dumb");
+    if let Some(path) = env.path().await {
+        process.env("PATH", path);
+    }
+    let mut child = process
         .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -69,6 +81,26 @@ pub async fn run(command: &str, input: &str, directory: &Path) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 親の環境のまま動かす
+    async fn run(command: &str, input: &str, directory: &Path) -> Result<String, String> {
+        super::run(command, input, directory, &ChildEnv::default()).await
+    }
+
+    /// 渡した `PATH` と `TERM=dumb` が子プロセスに届く
+    #[test]
+    fn passes_term_and_the_resolved_path() {
+        let output = smol::block_on(run("printf '%s' \"$TERM\"", "", Path::new("/")));
+        assert_eq!(output, Ok("dumb".to_string()));
+        let env = ChildEnv::with_path("/zz/bin:/usr/bin:/bin");
+        let output = smol::block_on(super::run(
+            "printf '%s' \"$PATH\"",
+            "",
+            Path::new("/"),
+            &env,
+        ));
+        assert_eq!(output, Ok("/zz/bin:/usr/bin:/bin".to_string()));
+    }
 
     #[test]
     fn passes_stdin_and_receives_stdout() {

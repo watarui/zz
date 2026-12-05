@@ -128,7 +128,19 @@ pub enum Reveal {
 }
 
 /// 本物の環境: ディスクと、設定フォルダ・データフォルダ
-pub struct Disk;
+pub struct Disk {
+    /// 外部コマンドに渡す環境（macOS の GUI 起動ではログインシェルの `PATH`）
+    child_env: crate::login_path::ChildEnv,
+}
+
+impl Disk {
+    /// 作るときに、外部コマンドに渡す `PATH` を要るなら裏で取りに行く（画面を出すのを待たせない）
+    pub fn new() -> Self {
+        Self {
+            child_env: crate::login_path::ChildEnv::detect(),
+        }
+    }
+}
 
 impl Host for Disk {
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
@@ -235,19 +247,23 @@ impl Host for Disk {
 
     fn run_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput {
         let (command, directory) = (command.to_string(), directory.to_path_buf());
-        Box::pin(async move { crate::shell_command::run(&command, &input, &directory).await })
+        let env = self.child_env.clone();
+        Box::pin(async move { crate::shell_command::run(&command, &input, &directory, &env).await })
     }
 
     fn run_ai(&self, job: AiJob) -> CommandOutput {
+        let env = self.child_env.clone();
         match job {
-            AiJob::Prompt { command, prompt } => Box::pin(crate::ai_process::run(command, prompt)),
+            AiJob::Prompt { command, prompt } => {
+                Box::pin(crate::ai_process::run(command, prompt, env))
+            }
             AiJob::WithFile {
                 command,
                 prompt,
                 file_name,
                 contents,
             } => Box::pin(crate::ai_process::run_with_file(
-                command, prompt, file_name, contents,
+                command, prompt, file_name, contents, env,
             )),
         }
     }

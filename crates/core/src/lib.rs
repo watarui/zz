@@ -5,6 +5,7 @@
 pub mod app;
 pub mod config;
 pub mod encoding;
+pub mod env_path;
 pub mod git;
 pub mod i18n;
 pub mod jsonc;
