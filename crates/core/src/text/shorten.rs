@@ -54,9 +54,11 @@ pub fn shorten_middle(name: &str, max: usize) -> Cow<'_, str> {
 }
 
 /// 名前を、拡張子の前と拡張子（`.` を含む）に分ける。拡張子がなければ `None`。
-/// 先頭の `.`（`.gitignore`）は拡張子の始まりにしない
+///
+/// `.` で始まるだけの名前（`.rs`）は、前が空で、名前の全体が拡張子として返る。呼ぶ側は、幅に収まらない拡張子を
+/// 名前の一部として切るので（切り詰めるのは名前が幅を超えるときだけ）、先頭の `.` をここで除かなくてよい
 fn split_extension(name: &str) -> Option<(&str, &str)> {
-    let dot = name.rfind('.').filter(|&at| at > 0)?;
+    let dot = name.rfind('.')?;
     let (stem, extension) = name.split_at(dot);
     let letters = extension.get(1..)?;
     let valid = !letters.is_empty()
