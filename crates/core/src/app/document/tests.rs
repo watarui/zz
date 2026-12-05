@@ -729,3 +729,4 @@ fn a_restored_document_takes_the_mixed_record_made_from_the_file() {
         restored.line_ending_status(),
         LineEndingStatus::Mixed(LineEnding::Crlf)
     );
+}
