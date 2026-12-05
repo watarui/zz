@@ -122,6 +122,7 @@ impl std::fmt::Display for UsageError {
 /// - `--diff` は続く 2 つをそのままファイルの名前として読む（`-` で始まっていても）
 /// - `+数字` は次のファイルの行。数字でない `+…` はファイルの名前
 /// - `--` のあとはすべてファイルの名前。`-` 1 文字もファイルの名前として読む
+/// - `-psn_` で始まるもの（古い macOS が Finder からの起動で足す）は無視する
 ///
 /// # Errors
 /// 知らない `-` で始まる引数、`--diff` のファイルが足りない、`+行` のあとにファイルがないとき。
@@ -133,6 +134,11 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
     let mut options = true;
     while let Some(argument) = rest.next() {
         let text = argument.to_str().unwrap_or_default();
+        // 古い macOS は、Finder から起動したアプリに `-psn_0_12345`（プロセスの通し番号）を足す。
+        // 利用者が書いたものではないので、知らないオプションの誤りにせず黙って捨てる
+        if options && text.starts_with("-psn_") {
+            continue;
+        }
         let is_option = options && text.len() > 1 && text.starts_with('-');
         if is_option || text == "--" && options {
             if let Some((_, written)) = line.take() {
@@ -365,6 +371,21 @@ mod tests {
                 Err(UsageError::UnknownOption(option.to_string()))
             );
         }
+    }
+
+    /// 古い macOS が Finder からの起動で足す `-psn_…` は、知らないオプションの誤りにせず無視する
+    #[test]
+    fn the_process_serial_number_argument_is_ignored() {
+        assert_eq!(parse(&args(&["-psn_0_123456"])), Ok(run(vec![])));
+        assert_eq!(
+            parse(&args(&["-psn_0_123456", "a.txt"])),
+            Ok(run(vec![open("a.txt")]))
+        );
+        // `--` のあとはファイルの名前
+        assert_eq!(
+            parse(&args(&["--", "-psn_0_1"])),
+            Ok(run(vec![open("-psn_0_1")]))
+        );
     }
 
     #[test]
