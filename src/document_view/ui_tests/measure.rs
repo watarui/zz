@@ -39,7 +39,7 @@ fn large_csv() -> String {
 }
 
 /// 1000 行ごとに 1 行の値を変え、5000 行ごとに 1 行を足した版
-fn edited(text: &str) -> String {
+pub(super) fn edited(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 4096);
     for (index, line) in text.lines().enumerate() {
         if index % 1000 == 500 {
@@ -112,7 +112,7 @@ fn changed_every(text: &str, every: usize) -> String {
 }
 
 /// 差分ビューアを入れる空の画面（`add_window_view` は裏の仕事まで済ませるので、ウインドウを先に出しておく）
-struct Holder(Option<Entity<DiffView>>);
+pub(super) struct Holder(pub(super) Option<Entity<DiffView>>);
 
 impl Render for Holder {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

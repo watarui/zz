@@ -27,6 +27,7 @@ mod insert_mode;
 mod invisibles;
 mod languages;
 mod measure;
+mod measure_large;
 mod mode_badge;
 mod multi_cursor;
 mod read_only_entries;
