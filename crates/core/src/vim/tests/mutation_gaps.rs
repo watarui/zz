@@ -262,3 +262,39 @@ fn repeating_a_charwise_visual_change_selects_the_same_width_from_the_cursor() {
         ("x\na|bcd efgh", "vldw.", "x\nad |gh"),
     ]);
 }
+
+// MARK: エディタの側の選択・Shift 付きのキー
+
+/// Visual の途中でエディタの選択が両端とも変わったら（マウスで選び直した）、右端を動かす側にする
+#[test]
+fn a_new_external_selection_in_visual_puts_the_head_on_its_right_end() {
+    use crate::vim::Event;
+
+    let mut vim = Harness::new("|abcdef");
+    vim.keys("vl");
+    vim.selection = 3..5;
+    vim.handle(Event::SelectionChanged);
+    let visual = vim.vim.mode.visual().expect("Visual モード");
+    assert_eq!((visual.anchor, visual.head), (3, 4));
+    // 左端はそのままで右端だけ動いたときも、右端を動かす側にする
+    vim.selection = 3..6;
+    vim.handle(Event::SelectionChanged);
+    let visual = vim.vim.mode.visual().expect("Visual モード");
+    assert_eq!((visual.anchor, visual.head), (3, 5));
+}
+
+/// Visual で Shift を押しながらの矢印でないキー（Shift-Enter など）は受け取らない
+#[test]
+fn shift_with_a_key_other_than_an_arrow_is_not_taken_in_visual() {
+    use crate::vim::{Key, Modifier};
+
+    let mut vim = Harness::new("a|b\ncd");
+    vim.keys("v");
+    vim.press((Key::Enter, Modifier::Shift), 10);
+    assert!(!vim.last_handled);
+    assert_eq!(head_marked(&vim), "a|b\ncd");
+    // 矢印なら動かす
+    vim.press((Key::Down, Modifier::Shift), 10);
+    assert!(vim.last_handled);
+    assert_eq!(head_marked(&vim), "ab\nc|d");
+}
