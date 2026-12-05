@@ -1,0 +1,335 @@
+//! セッションから戻したタブの遅延: 選んでいるタブだけ読み込んで画面を作り、ほかは選ばれたときに作る。
+//!
+//! 読んだ回数は [`MemoryHost::loads`] で、画面を作ったかは `Workspace` の中身（[`Hosted`]）で確かめる。
+//! まだ作っていないタブが、書き出し・同じファイルを開く・閉じる前の確認・比較・`:wa` で、
+//! 作ったタブと同じに振る舞うことも確かめる。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::document::Changes;
+use zz_core::app::tabs::DocumentId;
+use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
+
+use super::{
+    act, active_diff, active_path, active_text, file, input, open, open_arguments, open_path,
+    open_with, pinned, press, scratch, selected, session, tab_ids, told, wait_for_persist,
+    with_vim, without_vim,
+};
+use crate::host::memory::MemoryHost;
+use crate::palette::Compare;
+use crate::session::{SavedTab, Session};
+use crate::workspace::hosted::Hosted;
+use crate::workspace::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2, Workspace};
+
+/// 画面を作ってあるタブ（並びの順）
+fn created(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u128> {
+    workspace.read_with(cx, |workspace, _| {
+        workspace
+            .hosted_in_order()
+            .filter(|(_, hosted)| matches!(hosted, Hosted::Shown { .. }))
+            .map(|(tab, _)| tab.id.get())
+            .collect()
+    })
+}
+
+/// タブの名前と、保存していない変更の印（並びの順）
+fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .hosted_in_order()
+            .map(|(_, hosted)| (hosted.title(cx), hosted.has_unsaved_changes(cx)))
+            .collect()
+    })
+}
+
+/// 終了するときと同じく、すぐに書き出す
+fn persist_now(
+    workspace: &Entity<Workspace>,
+    host: &MemoryHost,
+    cx: &mut VisualTestContext,
+) -> Session {
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.persist_now(cx)));
+    host.last_session().expect("the session is written")
+}
+
+fn loads(host: &MemoryHost, path: &str) -> usize {
+    host.loads(Path::new(path))
+}
+
+/// 3 つのファイルのタブ（`b` を選んでいる）
+fn three_files() -> (Arc<MemoryHost>, Session) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n")
+            .with_file("/w/c.txt", "gamma\n"),
+    );
+    let saved = session(
+        vec![
+            file(1, "/w/a.txt"),
+            file(2, "/w/b.txt"),
+            file(3, "/w/c.txt"),
+        ],
+        2,
+    );
+    (host, saved)
+}
+
+/// 戻したとき、選んでいるタブだけ読んで画面を作る。ほかのタブは選ばれたときに 1 回だけ読む
+#[gpui_kit::test]
+fn only_the_selected_tab_is_read_and_created_until_others_are_selected(cx: &mut TestAppContext) {
+    let (host, saved) = three_files();
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(created(&workspace, cx), [2]);
+    assert_eq!(
+        [
+            loads(&host, "/w/a.txt"),
+            loads(&host, "/w/b.txt"),
+            loads(&host, "/w/c.txt")
+        ],
+        [0, 1, 0]
+    );
+    act(cx, SelectTab1);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(created(&workspace, cx), [1, 2]);
+    assert_eq!(loads(&host, "/w/a.txt"), 1);
+    // 作ったタブは、選び直しても読み直さない
+    act(cx, SelectTab2);
+    act(cx, SelectTab1);
+    assert_eq!(loads(&host, "/w/a.txt"), 1);
+    assert_eq!(loads(&host, "/w/c.txt"), 0);
+}
+
+/// まだ作っていないタブも、名前と保存していない変更の印をタブバーに出す（読まずに）
+#[gpui_kit::test]
+fn tabs_not_yet_created_show_their_names_and_unsaved_marks(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let mut edited = file(3, "/w/a.txt");
+    edited.snapshot.changes = Changes::Unsaved;
+    edited.text = Some("edited\n".into());
+    let saved = session(
+        vec![
+            scratch(1, "\n  first line  \nsecond"),
+            scratch(2, ""),
+            edited,
+        ],
+        2,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    assert_eq!(created(&workspace, cx), [2]);
+    assert_eq!(
+        labels(&workspace, cx),
+        [
+            ("first line".to_string(), false),
+            ("Untitled".to_string(), false),
+            ("a.txt".to_string(), true),
+        ]
+    );
+    assert_eq!(loads(&host, "/w/a.txt"), 0);
+}
+
+/// 一度も選ばずに書き出しても（変わってから少し待って・終了するとき）、まだ作っていないタブの中身
+/// （保存していない本文・場所・カーソル・文字コード・改行コード・ピン留め）は、戻したときのまま残る
+#[gpui_kit::test]
+fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "on disk\n"));
+    let mut edited = file(1, "/w/a.txt");
+    edited.snapshot.changes = Changes::Unsaved;
+    edited.snapshot.encoding = TextEncoding::Utf16Le;
+    edited.snapshot.line_endings = LineEndings::uniform(LineEnding::Crlf);
+    edited.text = Some("unsaved\ntext\n".into());
+    edited.cursor = 9;
+    let mut memo = scratch(2, "memo\n");
+    memo.cursor = 2;
+    let untouched: Vec<SavedTab> = vec![pinned(edited), memo];
+    let mut tabs = untouched.clone();
+    tabs.push(scratch(3, ""));
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), without_vim());
+    assert_eq!(created(&workspace, cx), [3]);
+    // 選んでいるタブで打つと、少し待って書き出す
+    input(cx, "x");
+    wait_for_persist(cx);
+    let written = host.last_session().expect("the session is written");
+    assert_eq!(written.tabs[..2], untouched[..]);
+    assert_eq!(written.tabs[2].text.as_deref(), Some("x"));
+    // 本文は写さず、戻したときのものをそのまま渡す
+    let text = |session: &Session, index: usize| session.tabs[index].text.clone();
+    assert!(Arc::ptr_eq(
+        &text(&written, 1).expect("memo"),
+        untouched[1].text.as_ref().expect("memo")
+    ));
+    // 終了するときの書き出しでも同じ
+    let at_quit = persist_now(&workspace, &host, cx);
+    assert_eq!(at_quit.tabs[..2], untouched[..]);
+    assert_eq!(created(&workspace, cx), [3]);
+    assert_eq!(loads(&host, "/w/a.txt"), 0);
+    // 書き出したものから戻すと、中身はそのまま
+    let (workspace, cx) = open_with(cx, &host, Some(at_quit), without_vim());
+    act(cx, SelectTab1);
+    assert_eq!(
+        active_text(&workspace, cx).as_deref(),
+        Some("unsaved\ntext\n")
+    );
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+}
+
+/// まだ作っていないタブのファイルを開くと（ファイルを開く・最近使ったファイル・`:e`）、
+/// タブを増やさずにそのタブを選び、読み込んで画面を作る。別の名前（シンボリックリンク）で開いても同じ
+#[gpui_kit::test]
+fn opening_the_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppContext) {
+    let (_, saved) = three_files();
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n")
+            .with_file("/w/c.txt", "gamma\n")
+            .with_symlink("/link/c.txt", "/w/c.txt"),
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(created(&workspace, cx), [1, 2]);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(loads(&host, "/w/a.txt"), 1);
+    open_path(&workspace, cx, "/link/c.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/c.txt")));
+    assert_eq!(loads(&host, "/w/c.txt"), 1);
+}
+
+/// 起動のときに渡されたファイルが、まだ作っていないタブのものなら、タブを増やさずにそれを選ぶ。
+/// 保存していない本文を持つタブは、ファイルを読まずにその本文で作る
+#[gpui_kit::test]
+fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "on disk\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let mut edited = file(1, "/w/a.txt");
+    edited.snapshot.changes = Changes::Unsaved;
+    edited.text = Some("unsaved\n".into());
+    let (workspace, cx) = open(
+        cx,
+        &host,
+        Some(session(vec![edited, file(2, "/w/b.txt")], 2)),
+    );
+    let failures = open_arguments(&workspace, cx, &["/w/a.txt"]);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("unsaved\n"));
+    assert_eq!(loads(&host, "/w/a.txt"), 0);
+}
+
+/// 選んでいたタブのファイルが消えていたら、起動のときにそのタブを閉じて次のタブを作り、そこで知らせる。
+/// どのタブも読めなければ、空のスクラッチパッドで始める
+#[gpui_kit::test]
+fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let saved = session(
+        vec![
+            file(1, "/w/a.txt"),
+            file(2, "/w/gone.txt"),
+            file(3, "/w/also-gone.txt"),
+        ],
+        2,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    // 右隣（3）も読めないので閉じ、残った 1 を作る
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    let messages = told(&workspace, cx);
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("/w/gone.txt") && text.contains("/w/also-gone.txt")),
+        "{messages:?}"
+    );
+
+    let saved = session(vec![file(1, "/w/gone.txt"), file(2, "/w/also-gone.txt")], 1);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    assert_eq!(tab_ids(&workspace, cx).len(), 1);
+    assert_eq!(active_path(&workspace, cx), None);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some(""));
+    assert!(
+        told(&workspace, cx)
+            .iter()
+            .any(|text| text.contains("/w/gone.txt"))
+    );
+}
+
+/// まだ作っていないタブも、閉じると失うもの（スクラッチパッドの中身）があれば、閉じる前に確かめる
+#[gpui_kit::test]
+fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, ""), scratch(2, "memo"), scratch(3, "")], 3);
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CloseOtherTabs);
+    // 空のスクラッチパッドはそのまま閉じ、中身のあるものは尋ねる
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(created(&workspace, cx), [3]);
+}
+
+/// 番号・最後のタブで選んでも、選ばれたタブを作る
+#[gpui_kit::test]
+fn the_last_tab_selected_by_index_is_created(cx: &mut TestAppContext) {
+    let (host, saved) = three_files();
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, SelectLastTab);
+    assert_eq!(created(&workspace, cx), [2, 3]);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("gamma\n"));
+}
+
+/// まだ作っていないタブと比べると、そのタブを（選ばずに）読み込んで作り、今の中身を変更前にする
+#[gpui_kit::test]
+fn comparing_with_a_tab_not_yet_created_reads_it_without_selecting_it(cx: &mut TestAppContext) {
+    let (host, saved) = three_files();
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.compare(Compare::Tab(DocumentId::new(3)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    // 差分のタブ（4）は選んでいたタブの右に開く
+    assert_eq!(created(&workspace, cx), [2, 4, 3]);
+    assert_eq!(loads(&host, "/w/c.txt"), 1);
+    let diff = active_diff(&workspace, cx).expect("the diff tab is selected");
+    let (old, new) = diff.read_with(cx, |view, _| {
+        (view.diff().old().clone(), view.diff().new_side().clone())
+    });
+    assert_eq!((&*old.text, &*new.text), ("gamma\n", "beta\n"));
+}
+
+/// `:wa` は、まだ作っていないタブの保存していない変更も保存する（本文は持っているので、ファイルは読まない）
+#[gpui_kit::test]
+fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "on disk\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let mut edited = file(1, "/w/a.txt");
+    edited.snapshot.changes = Changes::Unsaved;
+    edited.text = Some("unsaved\n".into());
+    let saved = session(vec![edited, file(2, "/w/b.txt"), file(3, "/w/b.txt")], 2);
+    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    press(cx, ":");
+    input(cx, "wa");
+    press(cx, "enter");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"unsaved\n"[..]));
+    assert_eq!(loads(&host, "/w/a.txt"), 0);
+    assert_eq!(selected(&workspace, cx), 2);
+    // 変更のないタブは作らない
+    assert_eq!(created(&workspace, cx), [1, 2]);
+}
