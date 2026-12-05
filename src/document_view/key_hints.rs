@@ -86,6 +86,12 @@ impl DocumentView {
         self.key_hints.wait = wait;
     }
 
+    /// タブに戻ってきたら、間を数え直す。描かれていない間は待ちの変わり目を見ていないので、その間に切れた
+    /// タイマーで戻ったとたんに帯を出さないよう、掛けていた待ちを忘れる（次に描くときに掛け直す）
+    pub(super) fn restart_key_hints(&mut self) {
+        self.key_hints = KeyHintBand::default();
+    }
+
     /// 出している案内（間が空くまでと、待ちがないときは `None`）
     pub(super) fn shown_key_hints(&self) -> Option<KeyHints> {
         let (waiting, _) = self.key_hints.wait.as_ref()?;
