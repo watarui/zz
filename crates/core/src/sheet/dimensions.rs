@@ -159,4 +159,20 @@ mod tests {
             prop_assert!(shown.chars().count() <= SHOWN_CHARS);
         }
     }
+
+    /// 幅の見積もりの式そのもの: 半角 1 文字は文字の大きさの 0.62 倍、行番号の列は数字 + 余白、
+    /// セルは中身 + 左右の余白 + 枠
+    #[test]
+    fn widths_follow_the_estimate_of_a_monospace_character() {
+        let near = |left: f32, right: f32| (left - right).abs() < 0.001;
+        assert!(near(cells(10, 10.), 62.));
+        assert!(near(cells(1, 20.), 12.4));
+        assert!(near(number_column_width(2, 10.), 12.4 + 18.));
+        assert!(near(number_column_width(3, 20.), 37.2 + 18.));
+        let text = "a,xxxxxxxxxx\n";
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        assert!(near(fitted_width(&sheet, text, 1, 10.), 62. + 16. + 2.));
+        assert!(near(estimate_widths(&sheet, text, 10.)[2], 62. + 16. + 2.));
+        assert!(near(fitted_width(&sheet, text, 1, 20.), 124. + 16. + 2.));
+    }
 }

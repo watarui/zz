@@ -711,3 +711,21 @@ fn close_check_conditions() {
         CloseCheck::Confirm(Loss::UnsavedChanges)
     );
 }
+
+/// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
+#[test]
+fn a_restored_document_takes_the_mixed_record_made_from_the_file() {
+    let file = from_file("/tmp/a.txt", &decoded("a\r\nb\n"));
+    let per_line = SaveLineEndings::PerLine(vec![LineEnding::Crlf, LineEnding::Lf]);
+    assert_eq!(file.save_line_endings("a\nb\n"), per_line);
+    let original = file.after_save("a\nb\n", &per_line);
+    assert!(original.is_some());
+    // 戻しただけでは混在の記録がないので、多いほうにそろえて書く
+    let mut restored = Document::restore(file.snapshot());
+    assert_ne!(restored.save_line_endings("a\nb\n"), per_line);
+    restored.set_original_line_endings(original);
+    assert_eq!(restored.save_line_endings("a\nb\n"), per_line);
+    assert_eq!(
+        restored.line_ending_status(),
+        LineEndingStatus::Mixed(LineEnding::Crlf)
+    );

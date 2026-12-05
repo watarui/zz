@@ -573,3 +573,63 @@ proptest! {
         prop_assert_eq!(vim.marked(), marked);
     }
 }
+
+// MARK: ミューテーションテストで見逃していた所
+
+/// 行の終わりから始まる段（中身のない段）は段に数えない: 最後の段からの `gj` は次の行へ動く
+#[test]
+fn a_row_starting_at_the_end_of_the_line_is_not_a_row() {
+    let mut vim = Harness::new("ab|c\nxyz");
+    vim.wrap = Some(Box::new(Rows(vec![vec![row(0, 0), row(3, 0)]])));
+    vim.keys("gj");
+    assert_eq!(vim.marked(), "abc\nxy|z");
+    assert!(!vim.vim.failed);
+}
+
+/// 行の最後の段の終わりは、ふつうは行の最後の文字。改行の位置に置くのは、頼まれたとき（文字・矩形の Visual）だけ。
+/// `$` のあと（保ちたい列が行末）でも、段がその x より短いときでも同じ
+#[test]
+fn the_end_of_the_last_row_is_the_newline_position_only_when_asked() {
+    use crate::text::Buffer;
+    use crate::vim::text::VimText;
+
+    let buffer = Buffer::new("abcdef\nab\n");
+    let text = VimText::new(&buffer);
+    let landed = |want, past_end| {
+        text.screen_move(None, 5, want, 1, true, past_end, 4)
+            .map(|moved| (moved.offset, moved.column))
+    };
+    assert_eq!(
+        landed(DisplayColumn::End, false),
+        Some((8, DisplayColumn::End))
+    );
+    assert_eq!(
+        landed(DisplayColumn::End, true),
+        Some((9, DisplayColumn::End))
+    );
+    assert_eq!(
+        landed(DisplayColumn::At(5), false),
+        Some((8, DisplayColumn::At(5)))
+    );
+    assert_eq!(
+        landed(DisplayColumn::At(5), true),
+        Some((9, DisplayColumn::At(5)))
+    );
+}
+
+/// 文字単位の Visual で回数分を動き切れなかった `gj` `gk` も、動かす側を動けるだけ動かす。
+/// `$` のあとなら、着いた行の改行の位置まで選ぶ（Neovim と同じ）
+#[test]
+fn a_partial_screen_row_move_in_charwise_visual_moves_the_head() {
+    for (text, keys, expected) in [
+        ("a|bc\nde\nfgh", "v9gjd", "a|h"),
+        ("abc\nde\nf|gh", "v9gkd", "a|h"),
+        ("abc\nde\nf|gh", "v$9gkd", "abc|h"),
+        ("a|bc\nde\nfgh", "v$9gjd", "|a"),
+    ] {
+        let mut vim = Harness::new(text);
+        vim.wrap = Some(Box::new(FixedWidth(20)));
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
+    }
+}

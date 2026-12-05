@@ -1761,3 +1761,48 @@ proptest! {
         prop_assert_eq!((sheet.row_count(), sheet.column_count()), (4, 3));
     }
 }
+
+// MARK: ミューテーションテストで見逃していた所
+
+/// 読み取り専用の切り取りは、クリップボードにも入れない
+#[test]
+fn read_only_cut_does_not_copy() {
+    let mut grid = Harness::new(TABLE);
+    grid.access = Access::ReadOnly;
+    grid.send(Event::Cut);
+    assert_eq!(grid.clipboard, None);
+    assert_eq!(grid.text, TABLE);
+}
+
+/// セルを書いている途中の切り取りは、表では何もしない（セルを消さず、クリップボードにも入れない）
+#[test]
+fn cut_while_editing_a_cell_leaves_the_table_alone() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("ax");
+    grid.send(Event::Cut);
+    assert_eq!(grid.clipboard, None);
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.draft(), Some("ax"));
+}
+
+/// 行頭の `d$` は、その行のすべてのセルを空にする
+#[test]
+fn d_dollar_from_the_first_column_clears_the_whole_row() {
+    let mut grid = Harness::new("a,b,c\n");
+    grid.keys("d$");
+    assert_eq!(grid.text, ",,\n");
+}
+
+/// 行を選んでいるときに Shift を押しながらセルを押すと、行の選択の起点ではなく、カーソルからそこまでを選ぶ
+#[test]
+fn shift_press_after_a_row_selection_extends_from_the_cursor() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("Vj");
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+    grid.send(Event::Pressed {
+        pos: CellPos::new(2, 2),
+        extend: true,
+    });
+    assert_eq!(grid.grid.mode(), ModeKind::Visual);
+    assert_eq!(grid.selection(), Some((1, 0, 2, 2)));
+}

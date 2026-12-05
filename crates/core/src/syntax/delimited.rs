@@ -330,4 +330,13 @@ mod tests {
             proptest::prop_assert_eq!(columns_by_line(&text, delimiter), columns_at_once(&text, byte));
         }
     }
+
+    /// 1 行ずつ読む側も、空のセルには色の範囲を作らない（空の範囲を返さない）
+    #[test]
+    fn the_line_scanner_marks_nothing_for_empty_cells() {
+        let scanner = Delimited::new(Delimiter::Comma);
+        let marks = scanner.scan(",b,,d,", RecordState::Start).marks;
+        assert_eq!(marks, [(1..2, 1), (4..5, 3)]);
+        assert_eq!(scanner.scan("", RecordState::Start).marks, []);
+    }
 }
