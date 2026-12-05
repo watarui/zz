@@ -22,6 +22,7 @@
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印） |
+//! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `ai_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `grid` | CSV / TSV の表表示 |
 
@@ -43,6 +44,7 @@ mod saving;
 mod search_marks;
 mod selection;
 mod selection_corners;
+mod selection_summary;
 mod shared_text;
 mod status_bar;
 mod status_menus;
@@ -104,6 +106,7 @@ use invisibles::InvisibleMarks;
 use messages::Messages;
 use search_marks::SearchMarks;
 use selection::SelectionWatch;
+use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
 
@@ -134,6 +137,8 @@ pub struct DocumentView {
     state: Entity<EditorState>,
     /// 今の版の全文の写し（[`Self::text`] で貸す。同じ版を何度も写さない）
     text_copy: TextCopy,
+    /// ステータスバーに出す選択の要約の覚え（同じ選択を描くたびに数え直さない）
+    selection_summary: SummaryMemo,
     /// エディタコンポーネントのハイライトに設定している言語
     highlighted: Language,
     /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -259,6 +264,7 @@ impl DocumentView {
             .collect();
         let mut this = Self {
             text_copy: TextCopy::default(),
+            selection_summary: SummaryMemo::default(),
             highlighted: document.language().clone(),
             column_colors,
             vim: Vim::new(vim_commands::vim_settings(&config, &document)),
@@ -347,6 +353,7 @@ impl DocumentView {
         // 先に付帯情報に知らせて版を上げる。そのあとで全文を借りる表の索引・検索バー・不可視文字が、
         // 新しい版の写しを 1 つだけ作って共有する
         self.text_copy.forget();
+        self.selection_summary.forget();
         self.send_document(DocumentEvent::TextChanged, window, cx);
         self.grid_text_changed(window, cx);
         self.occurrences.clear();
@@ -481,6 +488,7 @@ impl DocumentView {
     /// それまでに借りる人に古い写しを貸さない）
     fn forget_text_copy(&self) {
         self.text_copy.forget();
+        self.selection_summary.forget();
     }
 
     /// 保存していない変更があるか（タブの印に使う）

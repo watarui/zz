@@ -1,4 +1,4 @@
-//! ステータスバー（左: モード・git・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 位置とメニュー）。
+//! ステータスバー（左: モード・git・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 選択の要約・位置とメニュー）。
 //!
 //! 知らせそのもの（出す・消す）は `messages`。
 
@@ -28,6 +28,9 @@ pub(super) enum StatusBar {
 pub(super) const MODE_BADGE_ID: &str = "mode";
 /// ステータスバーの右側（位置とメニュー。テストで位置を読む）
 pub(super) const RIGHT_ID: &str = "status-right";
+
+/// 選択の要約（位置の左。選んでいる間だけ描く。テストで描いたかを見る）
+pub(super) const SUMMARY_ID: &str = "selection-summary";
 
 /// モード表示の右に出す文字（打ちかけのキーと知らせ）
 fn status_text(pending: String, message: Option<&str>) -> String {
@@ -108,7 +111,7 @@ impl DocumentView {
         }
     }
 
-    /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 位置とメニュー）
+    /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 選択の要約・位置とメニュー）
     pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let position = self.grid.as_ref().map_or_else(
             || {
@@ -117,6 +120,9 @@ impl DocumentView {
             },
             GridPane::position,
         );
+        let summary = self
+            .selection_summary(cx)
+            .map(|summary| div().id(SUMMARY_ID).child(summary).test_support());
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
         let git = self.render_git_menu(cx);
@@ -133,6 +139,7 @@ impl DocumentView {
             .pr_3()
             .items_center()
             .text_color(theme.muted_foreground)
+            .children(summary)
             .child(position)
             .children(menus)
             .test_support();

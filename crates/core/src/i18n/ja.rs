@@ -27,6 +27,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("(no output)", "（出力なし）"),
     (", then ", " → "),
+    ("1 character", "1 文字"),
     ("A to Z", "A から Z"),
     (
         "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
@@ -161,6 +162,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Copy lines (:t. below, :t0 to the top)",
         "行を写す（:t. で下に、:t0 で先頭）",
+    ),
+    ("Count: {}", "個数: {}"),
+    (
+        "Count: {}  Sum: {}  Avg: {}",
+        "個数: {}  合計: {}  平均: {}",
     ),
     ("Current", "今"),
     ("Cut", "カット"),
@@ -542,7 +548,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} (saved)", "{}（保存済み）"),
     ("{} ({})", "{}（{}）"),
     ("{} / {} rows", "{} / {} 行"),
+    ("{} cells", "{} セル"),
+    ("{} characters", "{} 文字"),
     ("{} fewer rows", "{} fewer rows"),
+    ("{} lines, {} characters", "{} 行、{} 文字"),
     ("{} matches", "{} 件"),
     ("{} more rows", "{} more rows"),
     (
