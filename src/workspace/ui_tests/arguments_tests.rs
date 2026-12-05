@@ -188,6 +188,90 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
     );
 }
 
+/// 選んでいるタブのステータスバーに出ている知らせ（差分のタブなら `None`）
+fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .active()
+            .and_then(|view| view.read(cx).shown_message())
+    })
+}
+
+/// 開けた差分のあとの差分が開けなかったら、始めのスクラッチパッドを残して選び、そこで知らせる
+/// （選んでいるタブが差分のままだと、知らせを出す場所がない）
+#[gpui_kit::test]
+fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_scratchpad(cx: &mut TestAppContext) {
+    let host = two_files();
+    let arguments = [
+        "--diff",
+        "/w/old.txt",
+        "/w/new.txt",
+        "--diff",
+        "/w/gone.txt",
+        "/w/c.txt",
+    ];
+    let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+}
+
+/// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めのスクラッチパッドを閉じない）
+#[gpui_kit::test]
+fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppContext) {
+    let host = two_files();
+    let arguments = [
+        "--diff",
+        "/w/gone.txt",
+        "/w/c.txt",
+        "--diff",
+        "/w/old.txt",
+        "/w/new.txt",
+        "/w/missing.txt",
+    ];
+    let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    // 2 つの失敗をまとめて出す
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+}
+
+/// 起動のときの問題（設定ファイルの誤りなど）も、差分を開いたあとに見える
+#[gpui_kit::test]
+fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
+    let host = two_files();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let shared: Arc<dyn crate::host::Host> = host.clone();
+    let problems = ["config.toml: bad value".to_string()];
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let config = AppConfig::default();
+        Workspace::new(
+            config,
+            None,
+            Launch::DiffOnly,
+            &problems,
+            shared,
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let failures = open_arguments(&workspace, cx, &["--diff", "/w/old.txt", "/w/new.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
+    );
+}
+
 /// 差分のあとに書いたファイルも開く（引数の順に開き、最後に開いたものを選ぶ）
 #[gpui_kit::test]
 fn diff_and_files_open_in_the_order_given(cx: &mut TestAppContext) {

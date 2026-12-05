@@ -101,6 +101,9 @@ pub struct Workspace {
     session_writer: Arc<persist::SessionWriter>,
     /// 起動の種類。差分ビューアとして呼ばれたなら、セッションを戻さず、書き出しもしない
     launch: Launch,
+    /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。差分ビューアとして呼ばれたときは、
+    /// 引数を開き終えたあとにもう一度知らせる（[`Self::open_arguments`]）
+    startup_problems: Vec<String>,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -156,6 +159,7 @@ impl Workspace {
             persisting: None,
             session_writer: Arc::default(),
             launch,
+            startup_problems: problems.to_vec(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
