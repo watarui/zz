@@ -157,14 +157,16 @@ impl FindBar {
         self.machine.panel().is_some()
     }
 
-    /// 開いていれば、見えている行（`lines`）の一致。選んでいる一致を今いる一致にする（検索の一致の塗りが読む）
+    /// 開いていれば、見えている行（`lines`）の一致のうち `bytes` にかかるもの。選んでいる一致を今いる一致にする
+    /// （検索の一致の塗りが読む）
     pub(super) fn marks<T: TextSource + ?Sized>(
         &self,
         text: &T,
         lines: Range<usize>,
+        bytes: &Range<usize>,
         limit: usize,
     ) -> Vec<Mark> {
-        self.machine.marks(text, lines, limit)
+        self.machine.marks_within(text, lines, bytes, limit)
     }
 
     /// フォーカスのある入力欄

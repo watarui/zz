@@ -126,3 +126,43 @@ fn turning_vim_off_clears_the_marks(cx: &mut TestAppContext) {
     });
     assert_eq!(marks(&view, cx), NONE);
 }
+
+/// 1 行がとても長いテキスト（改行のない JSON など）では、行の中の一致をすべては塗らず、見えている所の近くの
+/// 一致だけを塗る。行の途中へ飛んだら、そこの一致を塗る（行の先頭から上限の数までしか塗らない、にはしない）
+#[gpui_kit::test]
+fn a_very_long_line_marks_only_the_matches_near_the_visible_bytes(cx: &mut TestAppContext) {
+    const UNIT: usize = 8;
+    const COUNT: usize = 40_000;
+    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), |_| {});
+    let matched = |index: usize| index * UNIT..index * UNIT + 3;
+    // 塗っている一致は、行の中の一致の、続いた一部
+    let in_a_row = |painted: &[Range<usize>]| {
+        let first = painted.first().map_or(0, |range| range.start / UNIT);
+        painted
+            .iter()
+            .enumerate()
+            .all(|(index, range)| *range == matched(first + index))
+    };
+
+    keys(cx, "/fox<enter>");
+    let start = marks(&view, cx);
+    assert!(start.contains(&matched(0)) && start.contains(&matched(1)));
+    assert!(start.len() < COUNT / 8, "{}", start.len());
+    assert!(in_a_row(&start));
+
+    // 行の途中（先頭から数えて上限の数を超えた、一致 10,001 個目）へ
+    keys(cx, "80001|");
+    let middle = marks(&view, cx);
+    assert!(middle.contains(&matched(10_000)), "カーソルのある一致");
+    assert!(!middle.contains(&matched(0)), "見えていない先頭は塗らない");
+    assert!(middle.len() < COUNT / 8, "{}", middle.len());
+    assert!(in_a_row(&middle));
+
+    keys(cx, "$");
+    let end = marks(&view, cx);
+    assert!(end.contains(&matched(COUNT - 1)), "行の最後の一致");
+    assert!(in_a_row(&end));
+
+    keys(cx, "0");
+    assert_eq!(marks(&view, cx), start, "先頭に戻れば、また先頭の近く");
+}

@@ -7,6 +7,11 @@
 //! テキストの版が変わったときと、見えている行が求めた行から出たとき（スクロール）だけ。カーソルが動いたときは、
 //! 求めた一致から今いる一致を決め直すだけ。
 //!
+//! 1 行がとても長いテキスト（改行のない JSON など）では、見えている行 = ほぼ全文になり、一致が上限まで増える。
+//! エディタコンポーネントは塗る範囲 1 つごとに見えている行の折り返しの段をすべてなめるので、10 MB の 1 行では
+//! 1 回の描画が秒の単位になる。求めた行が [`LONG_SPAN`] より長いときは、見えているバイトの範囲にかかる一致だけを
+//! 塗る（[`LongLine`]。一致を求めるのは、その前後 1 画面分まで）。
+//!
 //! 範囲の装飾は四角くしか塗れないので、選択の角（`selection_corners`）と同じく、塗ったあとに角へ小さな扇形を
 //! 重ねて丸く見せる。
 
@@ -14,11 +19,13 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::base::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
+use gpui_kit::base::input::{
+    InputHitArea, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
+};
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{
     AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder,
-    Styled as _, WeakEntity, Window, canvas,
+    Styled as _, WeakEntity, Window, canvas, point, px,
 };
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::search::marks::{Mark, MarkKind};
@@ -37,6 +44,10 @@ pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;
 
 /// 1 度に塗る一致の数の上限（見えている行の前後 1 画面分なので、ふつうは届かない）
 const LIMIT: usize = 10_000;
+
+/// 一致を求める行（見えている行の前後 1 画面分）がこのバイト数より長ければ、見えているバイトの範囲だけを塗る。
+/// ふつうのテキストの 3 画面分（数百行）は届かない長さ
+const LONG_SPAN: usize = 64 * 1024;
 
 /// 一致を塗る色
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,6 +97,8 @@ pub(super) struct SearchMarks {
 struct Drawn {
     /// 一致を求めた行（見えている行の前後 1 画面分）
     lines: Range<usize>,
+    /// 求めた行が長いとき、その中で一致を求めたバイトの範囲（見えている所の前後 1 画面分）
+    window: Option<Range<usize>>,
     /// Vim の検索なら、求めた一致とそのときのパターン・テキストの版（カーソルが動いても求め直さない）
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
     marks: Vec<Mark>,
@@ -96,6 +109,71 @@ struct Drawn {
 fn padded(rows: &Range<usize>) -> Range<usize> {
     let page = rows.len().max(1);
     rows.start.saturating_sub(page)..rows.end.saturating_add(page)
+}
+
+/// 見えているバイトの範囲（本文の左上の文字から、右下の文字の次まで。エディタコンポーネントが最後に配置したもの）。
+///
+/// 左上は、見えている最初の行の行頭の x（行番号の欄の右）で読む。横にスクロールしていて行頭が枠の外なら、
+/// 右上（最初の表示行の右端）から 1 画面分のバイト数だけ手前にする（広めに取る）
+fn visible_bytes(state: &EditorState) -> Option<Range<usize>> {
+    let input = state.input_bounds();
+    let at = |x, y| match state.hit_test(point(x, y))?.area {
+        InputHitArea::Text { offset, .. } => Some(offset),
+        _ => None,
+    };
+    let first = state
+        .text()
+        .line_start_offset(state.visible_row_range()?.start);
+    let left = state.range_to_bounds(&(first..first))?.left();
+    let right = input.right() - px(1.);
+    let end = at(right, input.bottom() - px(1.))?;
+    let start = at(left.max(input.left()), input.top()).or_else(|| {
+        let top_right = at(right, input.top())?;
+        Some(top_right.saturating_sub(end.saturating_sub(top_right)))
+    })?;
+    (start <= end).then_some(start..end.saturating_add(1))
+}
+
+/// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（バイト）
+struct LongLine {
+    /// 一致を求める範囲: 見えている所の前後に 1 画面分ずつ足したもの（少しのスクロールでは求め直さない）
+    window: Range<usize>,
+    /// 塗る範囲: 見えている所
+    shown: Range<usize>,
+}
+
+impl LongLine {
+    /// 求める行（`lines`）が長いときの範囲。見えている所が `drawn`（前に一致を求めた範囲）の中にあれば、求める範囲は
+    /// それをそのまま使う。ふつうの長さなら `None`（行の中の一致をすべて塗る）。見えている位置を読めないときも `None`
+    fn new(
+        state: &EditorState,
+        text: &RopeText,
+        lines: &Range<usize>,
+        drawn: Option<&Range<usize>>,
+    ) -> Option<Self> {
+        let span = zz_core::search::marks::line_span(text, lines.clone())?;
+        if span.len() <= LONG_SPAN {
+            return None;
+        }
+        let shown = visible_bytes(state)?;
+        let window = drawn
+            .filter(|drawn| drawn.start <= shown.start && shown.end <= drawn.end)
+            .cloned()
+            .unwrap_or_else(|| {
+                let page = shown.len().max(1);
+                shown.start.saturating_sub(page)..shown.end.saturating_add(page)
+            });
+        Some(Self { window, shown })
+    }
+}
+
+/// 一致（重ならず昇順）のうち、`bytes` にかかるもの
+fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<usize>] {
+    let first = ranges.partition_point(|range| range.end <= bytes.start);
+    let end = ranges
+        .partition_point(|range| range.start < bytes.end)
+        .max(first);
+    ranges.get(first..end).unwrap_or_default()
 }
 
 impl SearchMarks {
@@ -151,6 +229,16 @@ impl SearchMarks {
             .filter(|lines| lines.start <= rows.start && rows.end <= lines.end)
             .unwrap_or_else(|| padded(&rows));
         let text = RopeText(state.text());
+        let long = LongLine::new(
+            state,
+            &text,
+            &lines,
+            drawn.as_ref().and_then(|drawn| drawn.window.as_ref()),
+        );
+        let (window, shown) = match long {
+            Some(long) => (Some(long.window), long.shown),
+            None => (None, 0..usize::MAX),
+        };
         let (vim, marks) = match source {
             Source::Vim { highlight, cursor } => {
                 let cached = drawn
@@ -159,20 +247,26 @@ impl SearchMarks {
                     .filter(|(drawn_highlight, drawn_version, _)| {
                         drawn_highlight == highlight && *drawn_version == version
                     })
-                    .filter(|_| drawn.as_ref().is_some_and(|drawn| drawn.lines == lines));
+                    .filter(|_| {
+                        drawn
+                            .as_ref()
+                            .is_some_and(|drawn| drawn.lines == lines && drawn.window == window)
+                    });
                 let ranges = if let Some((_, _, ranges)) = cached {
                     ranges.clone()
                 } else {
                     let _span = crate::telemetry::span("vim.search_marks");
-                    highlight.ranges(&text, lines.clone(), LIMIT)
+                    let within = window.clone().unwrap_or(0..usize::MAX);
+                    highlight.ranges_within(&text, lines.clone(), &within, LIMIT)
                 };
-                let marks = highlight.marks(&ranges, *cursor);
+                let marks = highlight.marks(touching(&ranges, &shown), *cursor);
                 (Some((highlight.clone(), version, ranges)), marks)
             }
-            Source::Bar => (None, bar.marks(&text, lines.clone(), LIMIT)),
+            Source::Bar => (None, bar.marks(&text, lines.clone(), &shown, LIMIT)),
         };
         let next = Drawn {
             lines,
+            window,
             vim,
             marks,
             colors,
