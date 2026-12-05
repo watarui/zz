@@ -1,5 +1,6 @@
-//! 本物の Vim と比べる差分テスト（`against_vim`）で見つけた食い違いを直したもの。
-//! 期待値は Vim 9.1（`autoindent` `shiftwidth=4` `expandtab`）で確かめた。
+//! 本物の Vim と比べる差分テストで見つけた食い違いを直したもの。
+//! 期待値は当時 Vim 9.1（`autoindent` `shiftwidth=4` `expandtab`）で確かめた。今の基準は Neovim で、
+//! Neovim との差分テスト（`against_nvim`）が見張っている。
 
 use super::Harness;
 use crate::vim::command::{Command, Overwrite};

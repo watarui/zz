@@ -176,7 +176,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Shell が読んだクリップボードの中身。最後に知っている中身と違えば、ほかでコピーされたものなので、
     /// `p` で貼れるようレジスタに入れる
     pub(super) fn clipboard_read(&mut self, text: &str) {
-        let sync = self.vim.settings.clipboard != ClipboardSync::Never;
+        let sync = self.vim.settings.clipboard;
         self.vim.memory.registers.clipboard_read(text, sync);
     }
 

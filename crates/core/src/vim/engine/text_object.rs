@@ -14,25 +14,24 @@ use super::motion::MotionKind;
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `diw` `ci"` `ya(` `vi{` など。`i` `a` のあとのキー
     pub(super) fn text_object(&mut self, scope: Scope, ch: char) {
-        let around = scope == Scope::Around;
         if ch == 'p' {
-            self.paragraph_object(around);
+            self.paragraph_object(scope);
             return;
         }
         if ch == 's' {
-            self.sentence_object(around);
+            self.sentence_object(scope);
             return;
         }
         let cursor = self.cursor();
         let text = &self.text;
         let range = match ch {
-            'w' | 'W' => text.word_object(cursor, around, ch == 'W'),
-            '"' | '\'' | '`' => text.quote_object(cursor, ch, around),
-            '(' | ')' | 'b' => text.bracket_object(cursor, '(', ')', around),
-            '[' | ']' => text.bracket_object(cursor, '[', ']', around),
-            '{' | '}' | 'B' => text.bracket_object(cursor, '{', '}', around),
-            '<' | '>' => text.bracket_object(cursor, '<', '>', around),
-            't' => text.tag_object(cursor, around),
+            'w' | 'W' => text.word_object(cursor, scope, ch == 'W'),
+            '"' | '\'' | '`' => text.quote_object(cursor, ch, scope),
+            '(' | ')' | 'b' => text.bracket_object(cursor, '(', ')', scope),
+            '[' | ']' => text.bracket_object(cursor, '[', ']', scope),
+            '{' | '}' | 'B' => text.bracket_object(cursor, '{', '}', scope),
+            '<' | '>' => text.bracket_object(cursor, '<', '>', scope),
+            't' => text.tag_object(cursor, scope),
             _ => None,
         };
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
@@ -46,7 +45,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ch,
             '(' | ')' | 'b' | '[' | ']' | '{' | '}' | 'B' | '<' | '>'
         );
-        if !around && is_bracket && self.text.is_whole_lines(range.clone()) {
+        if scope == Scope::Inner && is_bracket && self.text.is_whole_lines(range.clone()) {
             self.whole_lines_object(range, operator);
             return;
         }
@@ -96,7 +95,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `is` `as`: 回数分の文にオペレータを当てる。Visual モードなら、選択が 1 文字だけなら文を文字単位で選び直し、
     /// そうでなければ動く側の端を文の単位で広げる（種類はそのまま）。中で文を探すたびに `''` を覚える
     /// （Neovim と同じ。[`Step::settle_jumps`]）
-    fn sentence_object(&mut self, around: bool) {
+    fn sentence_object(&mut self, scope: Scope) {
         let count = self.take_count();
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
@@ -107,7 +106,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.cursor(),
             visual.map(|visual| visual.anchor),
             count,
-            around,
+            scope,
             &mut jumps,
         );
         match (object, visual, operator) {
@@ -151,8 +150,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `ip` `ap`: 段落の行にオペレータを行単位で当てる。Visual モードなら、その行を行単位で選ぶ（Vim と同じ）
-    fn paragraph_object(&mut self, around: bool) {
-        let lines = self.text.paragraph_object(self.cursor(), around);
+    fn paragraph_object(&mut self, scope: Scope) {
+        let lines = self.text.paragraph_object(self.cursor(), scope);
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
         let Some((first, last)) = lines else {

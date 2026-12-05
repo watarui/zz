@@ -15,6 +15,7 @@
 //! `findsent` を呼ぶので、`''` が途中の位置になる。呼び出し側が同じに覚えられるよう、覚えた位置を `jumps` に積む。
 
 use crate::text::TextSource;
+use crate::vim::state::Scope;
 
 use super::VimText;
 
@@ -31,7 +32,7 @@ enum Moved {
     Stuck,
 }
 
-/// `is`（`around` でなければ）`as` の結果
+/// `is` `as` の結果
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentenceObject {
     /// オペレータを当てる範囲（`start` と `end` の間。`end` が `start` より前のこともある。
@@ -340,14 +341,14 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         }
     }
 
-    /// `is` `as`（`around`）: カーソル（`cursor`）の文を `count` 個。Visual モードなら `anchor` は選択の
+    /// `is` `as`（`scope`）: カーソル（`cursor`）の文を `count` 個。Visual モードなら `anchor` は選択の
     /// 動かない側の端（Neovim の `current_sent`）。動かす前の位置を覚えた順に `jumps` に積む
     pub fn sentence_object(
         &self,
         cursor: usize,
         anchor: Option<usize>,
         count: usize,
-        around: bool,
+        scope: Scope,
         jumps: &mut Vec<usize>,
     ) -> SentenceObject {
         let mut start = cursor;
@@ -359,7 +360,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         if let Some(anchor) = anchor
             && anchor != start
         {
-            return self.extend_sentence_selection(start, at, cursor, anchor, count, around, jumps);
+            return self.extend_sentence_selection(start, at, cursor, anchor, count, scope, jumps);
         }
         // 空白の上から始めたなら、次の文のすぐ前の空白か
         while is_white(self.sentence_char(at)) {
@@ -374,7 +375,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             self.move_by_sentence(&mut cursor, false, jumps);
             start = cursor;
         }
-        let steps = if around {
+        let steps = if scope == Scope::Around {
             count * 2
         } else {
             count - usize::from(start_blank)
@@ -384,7 +385,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         } else {
             self.decl(&mut cursor);
         }
-        if around {
+        if scope == Scope::Around {
             // 前の空白を含めたなら、後ろの空白は含めない。後ろに空白がなければ、前の空白を含める
             if start_blank {
                 self.first_blank(&mut cursor);
@@ -399,7 +400,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             // 文の前の 1 つの空白の上の `is` で止まらない
             if start == cursor {
                 return self
-                    .extend_sentence_selection(cursor, at, cursor, anchor, count, around, jumps);
+                    .extend_sentence_selection(cursor, at, cursor, anchor, count, scope, jumps);
             }
             return SentenceObject::Visual {
                 anchor: start,
@@ -433,12 +434,16 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         cursor: usize,
         anchor: usize,
         count: usize,
-        around: bool,
+        scope: Scope,
         jumps: &mut Vec<usize>,
     ) -> SentenceObject {
         let mut at = at;
         let mut cursor = cursor;
-        let count = if around { count * 2 } else { count };
+        let count = if scope == Scope::Around {
+            count * 2
+        } else {
+            count
+        };
         if start < anchor {
             // 動く側の端が選択の前: 前へ広げる。どこにいるか（文の前の空白・文の中かすぐ後ろ・文の始まり）
             let mut at_start = true;
@@ -466,7 +471,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
                     self.first_blank(&mut cursor);
                 }
                 let white = is_white(self.sentence_char(cursor));
-                if !at_start || (!around && !white) {
+                if !at_start || (scope == Scope::Inner && !white) {
                     self.move_by_sentence(&mut cursor, false, jumps);
                 }
                 at_start = !at_start;

@@ -75,20 +75,12 @@ impl Invisible {
 }
 
 /// 文字に対応する記号。描かない文字なら `None`。
+#[cfg(test)]
 #[must_use]
 pub fn symbol(ch: char, config: &InvisiblesConfig) -> Option<char> {
     Invisible::classify(ch)
         .filter(|invisible| invisible.is_enabled(config))
         .map(Invisible::symbol)
-}
-
-/// テキストの中の、描く不可視文字の位置（UTF-8 のバイトオフセット）と記号を前から順に返す。
-pub fn symbols<'a>(
-    text: &'a str,
-    config: &'a InvisiblesConfig,
-) -> impl Iterator<Item = (usize, char)> + 'a {
-    text.char_indices()
-        .filter_map(|(offset, ch)| symbol(ch, config).map(|symbol| (offset, symbol)))
 }
 
 /// テキストの中の、描く不可視文字の範囲（UTF-8 のバイトオフセット）と種類を前から順に返す。
@@ -155,15 +147,6 @@ mod tests {
     // ここから下は zz で足したテスト
 
     #[test]
-    fn symbol_offsets_in_text() {
-        let config = InvisiblesConfig::default();
-        assert_eq!(
-            symbols("あ b\t\n", &config).collect::<Vec<_>>(),
-            [(3, '·'), (5, '→'), (6, '↩')]
-        );
-    }
-
-    #[test]
     fn symbol_ranges_in_text() {
         let config = InvisiblesConfig {
             space: false,
@@ -185,7 +168,11 @@ mod tests {
         fn ranges_match_symbol_offsets(text in "[a ã\t\n\u{3000}\u{1}\u{7f}]{0,20}") {
             let config = InvisiblesConfig::default();
             let ranges: Vec<_> = ranges(&text, &config).collect();
-            let offsets: Vec<_> = symbols(&text, &config).map(|(offset, _)| offset).collect();
+            let offsets: Vec<_> = text
+                .char_indices()
+                .filter(|&(_, ch)| symbol(ch, &config).is_some())
+                .map(|(offset, _)| offset)
+                .collect();
             proptest::prop_assert_eq!(
                 ranges.iter().map(|(range, _)| range.start).collect::<Vec<_>>(),
                 offsets
