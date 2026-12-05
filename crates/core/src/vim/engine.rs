@@ -59,7 +59,7 @@ use crate::text::{Patched, TextSource};
 use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, Key, KeyInput, Modifier, View};
-use super::state::{LastVisual, MacroStep, Mode, Pending, RegisterName, Visual};
+use super::state::{LastVisual, MacroStep, Mode, Pending, RegisterName, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
@@ -220,9 +220,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 行を移るときに保つ列（Neovim の `curswant`）。`j` `k` `$` のあとはその列、ほかは `from` の列
+    /// （タブの上ならタブの最後の桁）。
+    ///
+    /// 矩形選択の中だけは、タブの最初の桁にする。矩形の列は書記素の数で決めるので、タブの最後の桁の真下へ
+    /// 動くと、タブの行でタブより右の文字まで矩形に入ってしまう（`<C-v>jd` で余分に消す）
     fn kept_column(&self, from: usize) -> DisplayColumn {
+        let in_block = matches!(
+            self.vim.mode.visual(),
+            Some(Visual {
+                kind: VisualKind::Block,
+                ..
+            })
+        );
         self.vim.memory.desired_column.unwrap_or_else(|| {
-            DisplayColumn::At(self.text.cursor_display_column(from, self.tab_width()))
+            let width = self.tab_width();
+            DisplayColumn::At(if in_block {
+                self.text.display_column(from, width)
+            } else {
+                self.text.cursor_display_column(from, width)
+            })
         })
     }
 

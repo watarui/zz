@@ -100,6 +100,20 @@ fn the_cursor_on_a_tab_keeps_the_last_column_of_the_tab() {
     ]);
 }
 
+/// 矩形選択の中だけは、タブの最初の桁を保つ（zz の決めごと。Neovim とは違う）。矩形の列は書記素の数なので、
+/// タブの最後の桁の真下へ動くと、タブの行でタブより右の文字まで消してしまう。タブの行ではタブだけを消す
+#[test]
+fn a_block_from_a_tab_does_not_take_the_text_after_the_tab() {
+    check(&[
+        ("|\tab\nabcdefghij", "<C-v>jd", "|ab\nbcdefghij"),
+        ("|\tab\nabcdefghij", "<C-v>jld", "|b\ncdefghij"),
+        ("|\tab\nabcdefghij", "<C-v>j$d", "|\n"),
+        ("|\tab\nabcdefghij\n\tab", "<C-v>jjd", "|ab\nbcdefghij\nab"),
+        ("abcdefghij\n|\tab", "<C-v>kd", "|bcdefghij\nab"),
+        ("|abcdefghij\n\tab", "<C-v>jd", "|bcdefghij\nab"),
+    ]);
+}
+
 // MARK: 括弧の内側（`i{` `i(`）
 
 /// 閉じ括弧の前が字下げだけで、開き括弧の後ろに文字があるとき: Visual は閉じ括弧の行の前の改行まで選ぶ。
