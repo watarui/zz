@@ -3,21 +3,24 @@
 //! パレットそのもの（打った文字で絞り込む・選んだ行で返すイベント）は `palette_view` のテストにある。
 //! ここでは、ウインドウがパレットを出し入れし、選ばれたことを今のタブへの操作に直すことを確かめる。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext, px};
+use zz_core::app::tabs::DocumentId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
 use super::{
-    Shown, act, active_text, input, last_told, open, open_path, open_vim, open_with, press,
-    primary, render, scratch, selected, session, shown, tab_ids, with_vim, without_vim,
+    Shown, act, active_path, active_text, file, input, last_told, open, open_path, open_vim,
+    open_with, palette_open, press, primary, render, scratch, selected, session, shown, tab_ids,
+    with_vim, without_vim,
 };
 use crate::actions::{CloseTab, SelectTheme, ToggleFileFinder, TogglePalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
+use crate::session::Session;
 use crate::workspace::Workspace;
 
 /// 今当たっているテーマの名前
@@ -321,4 +324,134 @@ fn clicking_the_command_bar_opens_the_command_palette_over_it(cx: &mut TestAppCo
     );
     // パレットの検索欄は枠の分だけ 1px 下に出るので、入力欄はパレットの上端より 1px 下に置いてある
     assert_eq!(bar.origin.y - palette.origin.y, px(1.));
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_palette(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, TogglePalette);
+    assert!(palette_open(&workspace, cx));
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    // もう一度開いて、同じ操作で閉じる
+    act(cx, TogglePalette);
+    act(cx, TogglePalette);
+    assert!(!palette_open(&workspace, cx));
+    // パレットの外を押しても閉じる
+    act(cx, TogglePalette);
+    // 左上の角（パレットはタイトルバーより下に出るので、そこはパレットの外）
+    cx.simulate_click(
+        gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.)),
+        gpui_kit::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(!palette_open(&workspace, cx));
+}
+
+#[gpui_kit::test]
+fn choosing_a_theme_writes_it_to_the_settings(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, SelectTheme);
+    assert!(workspace.read_with(cx, |w, _| w.palette.is_some()));
+    cx.update(|window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert!(workspace.read_with(cx, |w, _| w.palette.is_none()));
+    // 開いたときに選ばれている行（今のテーマ）を、設定ファイルの `theme.preset` に書く
+    let writes = host.config_writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    let (section, key, name) = &writes[0];
+    assert_eq!((section.as_str(), key.as_str()), ("theme", "preset"));
+    let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
+    assert_eq!(&current, name);
+}
+
+#[gpui_kit::test]
+fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, TogglePalette);
+    input(cx, "workspace: new tab");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+#[gpui_kit::test]
+fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let session = Session {
+        tabs: vec![scratch(1, "memo text"), file(2, "/w/a.txt"), scratch(3, "")],
+        selected: Some(DocumentId::new(3)),
+    };
+    let (workspace, cx) = open(cx, &host, Some(session));
+    act(cx, ToggleFileFinder);
+    // 先頭の候補（並びの最初のタブ）の、保存していない中身を出す
+    let preview = workspace.read_with(cx, |workspace, cx| {
+        let open = workspace.palette.as_ref()?;
+        open.view.read(cx).preview_text(cx)
+    });
+    assert_eq!(preview.as_deref(), Some("memo text"));
+    input(cx, "a.txt");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+#[gpui_kit::test]
+fn file_finder_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, ToggleFileFinder);
+    input(cx, "b.txt");
+    press(cx, "enter");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+}
+
+#[gpui_kit::test]
+fn escape_on_the_theme_picker_writes_nothing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    let before = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
+    act(cx, SelectTheme);
+    press(cx, "down");
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(host.config_writes(), Vec::<(String, String, String)>::new());
+    let after = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
+    assert_eq!(after, before);
+}
+
+#[gpui_kit::test]
+fn vim_colon_opens_the_palette_and_escape_also_closes_the_command_line(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    press(cx, ":");
+    assert!(palette_open(&workspace, cx));
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    // Vim はノーマルモードに戻っている（`x` で 1 文字消える）
+    press(cx, "x");
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc"));
+}
+
+#[gpui_kit::test]
+fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    press(cx, ":");
+    input(cx, "enew");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
 }

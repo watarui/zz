@@ -1,0 +1,159 @@
+//! セッションの書き出し（タブが変わった少しあとに書く・保存していない本文・写しの使い回し・書けないときの知らせ）。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::tabs::DocumentId;
+
+use super::{
+    AFTER_PERSIST, act, active_path, active_text, file, input, open, open_with, press, scratch,
+    session, told, wait_for_persist, without_vim,
+};
+use crate::actions::{NewTab, SelectLastTab, SelectTab1};
+use crate::host::memory::{MemoryHost, SavedSession};
+use crate::session::Session;
+use crate::workspace::Workspace;
+
+#[gpui_kit::test]
+fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, None);
+    act(cx, NewTab);
+    act(cx, NewTab);
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    // 続けて変わったぶんは、まとめて 1 回書く
+    assert_eq!(
+        host.sessions().last(),
+        Some(&SavedSession {
+            tabs: vec![1, 2, 3],
+            selected: Some(3),
+        })
+    );
+    let count = host.sessions().len();
+    act(cx, SelectTab1);
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    assert_eq!(host.sessions().len(), count + 1);
+    assert_eq!(
+        host.sessions().last().and_then(|saved| saved.selected),
+        Some(1)
+    );
+}
+
+/// 保存していないファイルの本文はセッションに書き出され、そのセッションから戻すと同じ本文で開く
+/// （ディスクのファイルは古いまま）。カーソルを動かしただけでは書き出さない
+#[gpui_kit::test]
+fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let saved = {
+        let (workspace, cx) = open_with(
+            cx,
+            &host,
+            Some(session(vec![file(1, "/w/a.txt")], 1)),
+            without_vim(),
+        );
+        wait_for_persist(cx);
+        let written = host.sessions().len();
+        press(cx, "right");
+        wait_for_persist(cx);
+        assert_eq!(host.sessions().len(), written, "カーソルだけで書き出した");
+        input(cx, "X");
+        wait_for_persist(cx);
+        assert_eq!(active_text(&workspace, cx).as_deref(), Some("aXlpha\n"));
+        host.last_session().expect("the session is written")
+    };
+    let texts: Vec<Option<&str>> = saved.tabs.iter().map(|tab| tab.text.as_deref()).collect();
+    assert_eq!(texts, [Some("aXlpha\n")]);
+    assert_eq!(saved.tabs[0].cursor, 2);
+    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("aXlpha\n"));
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
+    // 本文はセッションにあるので、ファイルは最初に開いたときの 1 回しか読まない
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// 書き出すたびに、変わっていないタブの本文は前に書き出したときの写し（同じ `Arc`）を渡し、写さない。
+/// 変わったタブだけ新しい版の本文になり、そのセッションから戻すとどのタブの本文も戻る
+#[gpui_kit::test]
+fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "one\n"), scratch(2, "two\n")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    // 選んでいないタブは画面を作っていないので、選んで作ってから元のタブに戻って打つ
+    act(cx, SelectLastTab);
+    act(cx, SelectTab1);
+    input(cx, "a");
+    wait_for_persist(cx);
+    let first = host.last_session().expect("the session is written");
+    input(cx, "b");
+    wait_for_persist(cx);
+    let second = host.last_session().expect("the session is written");
+    let text = |session: &Session, index: usize| session.tabs[index].text.clone().unwrap();
+    assert_eq!(&*text(&first, 0), "aone\n");
+    assert_eq!(&*text(&second, 0), "abone\n");
+    assert!(
+        Arc::ptr_eq(&text(&first, 1), &text(&second, 1)),
+        "変わっていないタブを写した"
+    );
+    // 書き出したものと、タブが今貸す写しも同じ
+    let lent = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .documents()
+            .find(|(tab, _)| tab.id == DocumentId::new(2))
+            .map(|(_, view)| view.read(cx).text(cx))
+    });
+    assert!(lent.is_some_and(|lent| Arc::ptr_eq(&lent, &text(&second, 1))));
+    let (workspace, cx) = open_with(cx, &host, Some(second), without_vim());
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("abone\n"));
+    act(cx, SelectLastTab);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("two\n"));
+}
+
+/// セッションを書き出せなかったと知らせた回数
+fn session_failures(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    told(workspace, cx)
+        .iter()
+        .filter(|text| text.contains("session"))
+        .count()
+}
+
+#[gpui_kit::test]
+fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    host.set_session_writable(false);
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert_eq!(
+        session_failures(&workspace, cx),
+        1,
+        "{:?}",
+        told(&workspace, cx)
+    );
+    // 続けて書けなくても、もう知らせない
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert_eq!(
+        session_failures(&workspace, cx),
+        1,
+        "{:?}",
+        told(&workspace, cx)
+    );
+    // 書けるようになってから、また書けなくなったら知らせる
+    host.set_session_writable(true);
+    act(cx, SelectTab1);
+    wait_for_persist(cx);
+    assert_eq!(host.sessions().len(), 1);
+    host.set_session_writable(false);
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert_eq!(
+        session_failures(&workspace, cx),
+        2,
+        "{:?}",
+        told(&workspace, cx)
+    );
+}
