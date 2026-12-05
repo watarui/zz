@@ -17,8 +17,8 @@ use std::rc::Rc;
 use gpui_kit::base::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{
-    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, Styled as _, WeakEntity,
-    Window, canvas,
+    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder,
+    Styled as _, WeakEntity, Window, canvas,
 };
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::search::marks::{Mark, MarkKind};
@@ -27,7 +27,7 @@ use zz_core::vim::SearchHighlight;
 use super::DocumentView;
 use super::editor::editor_background;
 use super::find_bar::FindBar;
-use super::selection_corners::{Ground, RADIUS_RATIO, Row, layout_shapes, paint_corner};
+use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
 use crate::rope_text::RopeText;
 
 /// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）と表の検索で共通
@@ -294,24 +294,38 @@ impl DocumentView {
                         return;
                     };
                     let radius = line_height * RADIUS_RATIO;
+                    // 一致が多いと扇形も多いので、同じ色の扇形をまとめて 1 つの形で塗る（形ごとに塗ると重い）
+                    let mut paths: Vec<(Hsla, PathBuilder)> = Vec::new();
+                    for (mark, rows) in shown.iter().zip(&shapes) {
+                        let spans: Vec<Span> = rows.iter().map(|row| row.span).collect();
+                        for corner in selection::corners(&spans, radius.into()) {
+                            let row = &rows[corner.row];
+                            let color = match corner.paint {
+                                // 凹の角: 角の外側を一致の色で埋める
+                                Paint::Selection => colors.of(mark.kind),
+                                // 凸の角: 一致の色の下にある色で削る（選択の中なら選択の色を重ねた地の色）
+                                Paint::Background => ground_under(
+                                    row,
+                                    corner.toward,
+                                    ground,
+                                    &selected,
+                                    selection_color,
+                                ),
+                            };
+                            let index = paths
+                                .iter()
+                                .position(|(same, _)| *same == color)
+                                .unwrap_or_else(|| {
+                                    paths.push((color, PathBuilder::fill()));
+                                    paths.len() - 1
+                                });
+                            add_corner(&mut paths[index].1, row, line_height, corner);
+                        }
+                    }
                     window.with_content_mask(Some(ContentMask { bounds: input }), |window| {
-                        for (mark, rows) in shown.iter().zip(&shapes) {
-                            let spans: Vec<Span> = rows.iter().map(|row| row.span).collect();
-                            for corner in selection::corners(&spans, radius.into()) {
-                                let row = &rows[corner.row];
-                                let color = match corner.paint {
-                                    // 凹の角: 角の外側を一致の色で埋める
-                                    Paint::Selection => colors.of(mark.kind),
-                                    // 凸の角: 一致の色の下にある色で削る（選択の中なら選択の色を重ねた地の色）
-                                    Paint::Background => ground_under(
-                                        row,
-                                        corner.toward,
-                                        ground,
-                                        &selected,
-                                        selection_color,
-                                    ),
-                                };
-                                paint_corner(window, row, line_height, corner, color);
+                        for (color, path) in paths {
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, color);
                             }
                         }
                     });

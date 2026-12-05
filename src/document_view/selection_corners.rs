@@ -185,6 +185,7 @@ pub(super) fn layout_shapes(
         window,
         cx,
         space,
+        line_height,
         visible: (input.top() - line_height)..input.bottom(),
     };
     let shapes = if block {
@@ -217,12 +218,26 @@ pub(super) fn selection_spans(
 }
 
 /// 扇形を 1 つ塗る
-pub(super) fn paint_corner(
+fn paint_corner(
     window: &mut Window,
     row: &Row,
     line_height: Pixels,
     corner: selection::Corner,
     color: Hsla,
+) {
+    let mut path = PathBuilder::fill();
+    add_corner(&mut path, row, line_height, corner);
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// 扇形を 1 つ、形に足す（重ならない扇形は、同じ色ならまとめて 1 つの形で塗れる）
+pub(super) fn add_corner(
+    path: &mut PathBuilder,
+    row: &Row,
+    line_height: Pixels,
+    corner: selection::Corner,
 ) {
     let radius = px(corner.radius);
     let (y, dy) = match corner.edge {
@@ -234,14 +249,10 @@ pub(super) fn paint_corner(
         Toward::Left => -radius,
     };
     let at = point(px(corner.x), y);
-    let mut path = PathBuilder::fill();
     path.move_to(at);
     path.line_to(point(at.x + dx, at.y));
     path.curve_to(point(at.x, at.y + dy), at);
     path.close();
-    if let Ok(path) = path.build() {
-        window.paint_path(path, color);
-    }
 }
 
 /// エディタコンポーネントが配置した位置を読む
@@ -251,6 +262,7 @@ struct Layout<'a> {
     cx: &'a gpui_kit::App,
     /// 選んだ改行にエディタコンポーネントが取る幅
     space: Pixels,
+    line_height: Pixels,
     /// 描く表示行の上端の範囲（見えているところと、その 1 行上）
     visible: Range<Pixels>,
 }
@@ -265,6 +277,9 @@ impl Layout<'_> {
 
     /// `range` が見えている表示行ごとに、エディタコンポーネントが塗る選択の左右の端
     fn rows(&self, range: Range<usize>, active_row: usize) -> Vec<Row> {
+        if let Some(rows) = self.single_row(&range, active_row) {
+            return rows;
+        }
         let text = self.state.text();
         let Some(lines) = self.state.visible_row_range() else {
             return Vec::new();
@@ -286,6 +301,32 @@ impl Layout<'_> {
             self.line_rows(from, to, newline, line == active_row, &mut rows);
         }
         rows
+    }
+
+    /// 空でなく 1 つの表示行に収まる範囲なら、その表示行（見えていなければ空）。収まらなければ `None`。
+    ///
+    /// 位置を読むのは 1 度だけ（両端を 1 度に読む）。エディタコンポーネントは位置を読むたびに見えている行を
+    /// 頭から数えるので、見えている検索の一致が多いときに、表示行に分ける道（端ごとに読む）より速い
+    fn single_row(&self, range: &Range<usize>, active_row: usize) -> Option<Vec<Row>> {
+        if range.is_empty() {
+            return None;
+        }
+        let bounds = self.state.range_to_bounds(range)?;
+        // 終わりが次の表示行にあれば、高さが 2 行分以上になる（改行を含む範囲も）
+        if bounds.size.height > self.line_height * 1.5 || bounds.size.width < px(0.) {
+            return None;
+        }
+        let top = bounds.top();
+        if top < self.visible.start || top > self.visible.end {
+            return Some(Vec::new());
+        }
+        let active = self.state.text().offset_to_point(range.start).row == active_row;
+        Some(vec![row(
+            bounds.origin,
+            bounds.right(),
+            active,
+            range.clone(),
+        )])
     }
 
     /// 1 つの行（`from..to`）を折り返しの表示行に分ける
