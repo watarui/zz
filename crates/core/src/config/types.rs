@@ -290,4 +290,14 @@ mod tests {
             prop_assert!((1.0..=21.0 + 1e-9).contains(&ratio));
         }
     }
+
+    /// 暗い色（チャンネルが 0.04045 以下）の輝度は、値を 12.92 で割ったもの（WCAG の定義の直線の部分）
+    #[test]
+    fn contrast_ratio_of_very_dark_colors_uses_the_linear_part() {
+        let black = Color::rgb(0, 0, 0);
+        let dark = Color::rgb(10, 10, 10);
+        let expected = (10.0 / 255.0 / 12.92 + 0.05) / 0.05;
+        assert!((dark.contrast_ratio(black) - expected).abs() < 1e-9);
+        assert!((expected - 1.0607).abs() < 1e-4);
+    }
 }

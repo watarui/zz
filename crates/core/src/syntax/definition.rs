@@ -494,4 +494,18 @@ grammar = "bash"
             "Unknown key \"extention\""
         );
     }
+
+    /// 文法の名前が空（空白だけ）なら、読めない値として断る
+    #[test]
+    fn a_blank_grammar_name_is_invalid() {
+        let error = |text: &str| Syntax::parse(text).unwrap_err();
+        assert_eq!(
+            error("name = \"A\"\ngrammar = \" \""),
+            SyntaxError::Invalid("grammar".to_string())
+        );
+        assert_eq!(
+            error("name = \"A\"\ngrammar = 1"),
+            SyntaxError::Invalid("grammar".to_string())
+        );
+    }
 }
