@@ -129,11 +129,12 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
             }
             continue;
         }
-        if options && line.is_none() {
-            if let Some(number) = text.strip_prefix('+').and_then(number) {
-                line = Some((number, text.to_string()));
-                continue;
-            }
+        if options
+            && line.is_none()
+            && let Some(number) = text.strip_prefix('+').and_then(number)
+        {
+            line = Some((number, text.to_string()));
+            continue;
         }
         let place = line
             .take()
@@ -249,22 +250,22 @@ mod tests {
         }
     }
 
-    fn run(requests: Vec<Request>) -> Result<Invocation, UsageError> {
-        Ok(Invocation::Run(requests))
+    fn run(requests: Vec<Request>) -> Invocation {
+        Invocation::Run(requests)
     }
 
     // ---- parse ----
 
     #[test]
     fn no_arguments_opens_nothing() {
-        assert_eq!(parse(&[]), run(vec![]));
+        assert_eq!(parse(&[]), Ok(run(vec![])));
     }
 
     #[test]
     fn plain_arguments_are_files_in_order() {
         assert_eq!(
             parse(&args(&["a.txt", "dir/b.rs:3"])),
-            run(vec![open("a.txt"), open("dir/b.rs:3")])
+            Ok(run(vec![open("a.txt"), open("dir/b.rs:3")]))
         );
     }
 
@@ -294,12 +295,17 @@ mod tests {
     fn diff_takes_the_next_two_arguments_as_old_and_new() {
         assert_eq!(
             parse(&args(&["--diff", "old.txt", "new.txt"])),
-            run(vec![diff("old.txt", "new.txt")])
+            Ok(run(vec![diff("old.txt", "new.txt")]))
         );
         // ほかのファイルと混ぜても、何回書いてもよい
         assert_eq!(
             parse(&args(&["a", "--diff", "b", "c", "d", "--diff", "e", "f"])),
-            run(vec![open("a"), diff("b", "c"), open("d"), diff("e", "f")])
+            Ok(run(vec![
+                open("a"),
+                diff("b", "c"),
+                open("d"),
+                diff("e", "f")
+            ]))
         );
     }
 
@@ -307,11 +313,11 @@ mod tests {
     fn diff_reads_its_two_files_literally() {
         assert_eq!(
             parse(&args(&["--diff", "-a", "--help"])),
-            run(vec![diff("-a", "--help")])
+            Ok(run(vec![diff("-a", "--help")]))
         );
         assert_eq!(
             parse(&args(&["--diff", "+3", "b:2"])),
-            run(vec![diff("+3", "b:2")])
+            Ok(run(vec![diff("+3", "b:2")]))
         );
     }
 
@@ -336,35 +342,35 @@ mod tests {
     fn everything_after_a_double_dash_is_a_file() {
         assert_eq!(
             parse(&args(&["--", "--help", "-x", "--diff", "+3", "--"])),
-            run(vec![
+            Ok(run(vec![
                 open("--help"),
                 open("-x"),
                 open("--diff"),
                 open("+3"),
                 open("--")
-            ])
+            ]))
         );
     }
 
     #[test]
     fn a_single_dash_is_a_file_name() {
-        assert_eq!(parse(&args(&["-"])), run(vec![open("-")]));
+        assert_eq!(parse(&args(&["-"])), Ok(run(vec![open("-")])));
     }
 
     #[test]
     fn plus_line_applies_to_the_next_file_only() {
         assert_eq!(
             parse(&args(&["+12", "a.txt", "b.txt"])),
-            run(vec![open_at("a.txt", 12), open("b.txt")])
+            Ok(run(vec![open_at("a.txt", 12), open("b.txt")]))
         );
         // 行を指定したら、名前はそのまま（`:3` を位置として読まない）
         assert_eq!(
             parse(&args(&["+12", "a.txt:3"])),
-            run(vec![open_at("a.txt:3", 12)])
+            Ok(run(vec![open_at("a.txt:3", 12)]))
         );
         // `+行` のすぐあとの `+数字` はファイルの名前
-        assert_eq!(parse(&args(&["+1", "+2"])), run(vec![open_at("+2", 1)]));
-        // `--` をはさんでも次のファイルに当たる… のではなく、`--` の前にファイルが要る
+        assert_eq!(parse(&args(&["+1", "+2"])), Ok(run(vec![open_at("+2", 1)])));
+        // `+行` と次のファイルの間に `--` ははさめない
         assert_eq!(
             parse(&args(&["+1", "--", "a"])),
             Err(UsageError::LineNeedsFile("+1".to_string()))
@@ -375,7 +381,7 @@ mod tests {
     fn plus_without_digits_is_a_file_name() {
         assert_eq!(
             parse(&args(&["+", "+x", "+1a"])),
-            run(vec![open("+"), open("+x"), open("+1a")])
+            Ok(run(vec![open("+"), open("+x"), open("+1a")]))
         );
     }
 
@@ -391,7 +397,7 @@ mod tests {
     fn a_huge_line_number_saturates() {
         assert_eq!(
             parse(&args(&["+99999999999999999999999999", "a"])),
-            run(vec![open_at("a", usize::MAX)])
+            Ok(run(vec![open_at("a", usize::MAX)]))
         );
     }
 
@@ -402,10 +408,10 @@ mod tests {
         let name = OsString::from_vec(vec![b'-', 0xff, b':', b'1']);
         assert_eq!(
             parse(std::slice::from_ref(&name)),
-            run(vec![Request::Open {
+            Ok(run(vec![Request::Open {
                 path: PathBuf::from(&name),
                 place: Place::FromName
-            }])
+            }]))
         );
         assert_eq!(
             candidates(Path::new(&name)),
@@ -545,7 +551,7 @@ mod tests {
             let mut arguments = vec![OsString::from("--")];
             arguments.extend(list.iter().map(OsString::from));
             let expected: Vec<Request> = list.iter().map(|path| open(path)).collect();
-            prop_assert_eq!(parse(&arguments), run(expected));
+            prop_assert_eq!(parse(&arguments), Ok(run(expected)));
         }
 
         /// 候補の最初は名前そのもの。ほかの候補は、名前を短くしたものと位置
