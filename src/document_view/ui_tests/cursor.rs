@@ -66,6 +66,32 @@ fn visual_mode_draws_block_cursor_on_the_moving_end(cx: &mut TestAppContext) {
     assert_eq!(shown(&view, cx).1, 6);
 }
 
+/// Vim が覚えている Visual の先頭がテキストの外に残っても（テキストだけが先に短くなった直後）、
+/// 描く位置はテキストの中で、描いても落ちない
+#[gpui_kit::test]
+fn visual_head_left_outside_the_text_is_drawn_inside_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "wv$");
+    assert_eq!(view.read_with(cx, DocumentView::shown_cursor), 7);
+    // Vim に知らせが届く前（同じ更新の中）に、短くなったテキストで描く
+    let shown = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state.update(cx, |state, cx| {
+                state.set_selected_range(1..8, cx);
+                state.replace("い".to_string(), window, cx);
+            });
+            assert_eq!(view.vim.visual_head(), Some(7));
+            let shown = view.shown_cursor(cx);
+            assert!(view.render_cursor(window, cx).is_some());
+            shown
+        })
+    });
+    // `aい` の終わり（4 バイト）
+    assert_eq!(shown, 4);
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "aい");
+}
+
 #[gpui_kit::test]
 fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n\nij\n", |_| {});

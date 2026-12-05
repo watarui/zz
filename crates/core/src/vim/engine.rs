@@ -59,7 +59,7 @@ use crate::text::{Patched, TextSource};
 use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, Key, KeyInput, Modifier, View};
-use super::state::{MacroStep, Mode, Pending, RegisterName, Visual};
+use super::state::{LastVisual, MacroStep, Mode, Pending, RegisterName, Visual};
 use super::text::{DisplayColumn, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
@@ -179,9 +179,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     return true;
                 }
                 self.record_key(key, control, input);
-                let before = self.vim.mode.visual();
+                let before = self.vim.mode.visual().map(|selection| LastVisual {
+                    selection,
+                    column: self.vim.memory.desired_column,
+                });
                 let selection_keys =
-                    before.map(|visual| self.visual_selection_keys(visual, input.at));
+                    before.map(|last| self.visual_selection_keys(last.selection, input.at));
                 self.normal_key(key, control);
                 if let Some(before) = before
                     && self.vim.mode.visual().is_none()
@@ -218,10 +221,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 行を移るときに保つ列（Neovim の `curswant`）。`j` `k` `$` のあとはその列、ほかは `from` の列
     fn kept_column(&self, from: usize) -> DisplayColumn {
-        self.vim
-            .memory
-            .desired_column
-            .unwrap_or_else(|| DisplayColumn::At(self.text.display_column(from, self.tab_width())))
+        self.vim.memory.desired_column.unwrap_or_else(|| {
+            DisplayColumn::At(self.text.cursor_display_column(from, self.tab_width()))
+        })
     }
 
     /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]）

@@ -400,10 +400,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     text.last_line()
                 };
-                // 改行で終わらないテキストで足した後ろの空の行（`o<Esc>`）は最後の行より後ろにあるので、
-                // そこからの `j` も失敗にする
-                let beyond = motion == Motion::Down && line > edge;
-                if line == edge || beyond {
+                // 改行で終わらないテキストで足した後ろの空の行（`o<Esc>`）にカーソルがあれば、そこが最後の行
+                // （[`VimText::at_cursor`]）なので、そこからの `j` も失敗する
+                if line == edge {
                     return None;
                 }
                 let column = self.kept_column(from);

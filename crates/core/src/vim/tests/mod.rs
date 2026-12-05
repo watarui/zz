@@ -22,6 +22,7 @@ mod replace_mode;
 mod screen;
 mod screen_rows;
 mod sentence;
+mod small_gaps;
 mod status;
 mod substitute_case;
 mod visual_end;

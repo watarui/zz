@@ -11,7 +11,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
 use crate::vim::ex::Joining;
 use crate::vim::input::{Key, KeyInput, Modifier};
-use crate::vim::state::{Mode, Operator, Visual, VisualKind};
+use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
@@ -79,15 +79,28 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(last) = self.vim.memory.last_visual else {
             return;
         };
-        if let Some(current) = self.vim.mode.visual() {
-            self.vim.memory.last_visual = Some(current);
+        if let Some(selection) = self.vim.mode.visual() {
+            self.vim.memory.last_visual = Some(LastVisual {
+                selection,
+                column: self.vim.memory.desired_column,
+            });
         }
         let len = self.text.len();
-        self.vim.memory.desired_column = None;
+        // Visual モードでは改行の位置にも置ける（`v$` で選んだ改行も選び直す）。ほかは Normal モードで置ける位置へ
+        let place = |offset: usize| {
+            let offset = offset.min(len);
+            if offset == self.text.line_range(self.text.line(offset)).end {
+                offset
+            } else {
+                self.text.clamp_normal(offset)
+            }
+        };
+        let (anchor, head) = (place(last.selection.anchor), place(last.selection.head));
+        self.vim.memory.desired_column = last.column;
         self.set_visual(Visual {
-            kind: last.kind,
-            anchor: self.text.clamp_normal(last.anchor.min(len)),
-            head: self.text.clamp_normal(last.head.min(len)),
+            kind: last.selection.kind,
+            anchor,
+            head,
         });
     }
 

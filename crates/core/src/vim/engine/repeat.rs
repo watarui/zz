@@ -168,10 +168,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 memory.recording = None;
             }
-            // 入力途中のキーがある間（`V3>` の `3`）と、Insert・置換モードを抜けるまでは記録を続ける
-            Mode::Normal | Mode::Insert(_) | Mode::Replace(_) => {}
-            Mode::Visual(_) if !self.vim.pending.is_idle() => {}
-            Mode::Visual(_) | Mode::CommandLine(_) => memory.recording = None,
+            // 入力途中のキーがある間（`d2` `V3>` の `3`）と、Insert・置換モードを抜けるまでは記録を続ける。
+            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直す（[`Self::record_key`]）
+            Mode::Normal | Mode::Insert(_) | Mode::Replace(_) | Mode::Visual(_) => {}
+            Mode::CommandLine(_) => memory.recording = None,
         }
     }
 

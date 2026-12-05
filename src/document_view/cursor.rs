@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use zz_core::config::CursorBlinking;
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
-use zz_core::text::{last_char_on_line, next_char};
+use zz_core::text::{floor_char_boundary, last_char_on_line, next_char};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -262,14 +262,16 @@ impl DocumentView {
     /// Normal モードで行末より右を押すと、エディタコンポーネントはカーソルを行末（改行の上）に置き、Vim はボタンを離したときに
     /// 行の最後の文字へ戻す。押している間も行末に描くと一瞬ずれて見えるので、離したときの位置に先に描く。
     ///
-    /// Visual モードでは、選択の動く側の端の文字に描く（エディタコンポーネントの選択の端は、その文字の後ろにある）
+    /// Visual モードでは、選択の動く側の端の文字に描く（エディタコンポーネントの選択の端は、その文字の後ろにある）。
+    /// Vim の覚えている端が今のテキストの外や文字の途中にあっても（テキストが先に変わった直後など）、
+    /// テキストの中の文字の境界にして返す（描くときにテキストを切り出すので、外のままだと落ちる）
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
+        let state = self.state.read(cx);
         if self.vim_enabled()
             && let Some(head) = self.vim.visual_head()
         {
-            return head;
+            return floor_char_boundary(&RopeText(state.text()), head);
         }
-        let state = self.state.read(cx);
         let offset = state.cursor();
         let clicking = self.focus.mouse_pressed()
             && self.vim_enabled()
