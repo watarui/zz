@@ -11,10 +11,11 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::{
     act, active_path, active_text, file, input, last_told, open, open_path, open_with, pinned,
-    press, primary, scratch, session, tab_ids, with_vim, without_vim, write_clipboard,
+    press, primary, scratch, session, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{CloseOtherTabs, CloseTab, CompareWithClipboard, NewTab, ReopenClosedTab};
 use crate::host::memory::MemoryHost;
+use crate::test_support::set_clipboard;
 use crate::workspace::Workspace;
 
 const NOTHING: &str = "No closed tab to reopen";
@@ -140,7 +141,7 @@ fn a_diff_tab_is_not_remembered(cx: &mut TestAppContext) {
     let host = three_files();
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
-    write_clipboard(cx, "other\n");
+    set_clipboard(cx, "other\n");
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx).len(), 3);
     act(cx, CloseTab);
