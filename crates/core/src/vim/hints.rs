@@ -80,7 +80,7 @@ pub enum Place {
 }
 
 /// 続きのキーの待ち（案内を出すもの）。次の 1 文字なら何でもよい待ち（`r` `f` `t`）と、回数・レジスタだけを
-/// 打ったあとは、案内するものがないので待ちに数えない
+/// 打ったあと、オペレータのあとの `z`（`dz`。次のキーごと捨てる）は、案内するものがないので待ちに数えない
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waiting {
     /// `g`
@@ -318,6 +318,8 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     Some(match pending.prefix {
         Some(Prefix::G) => Waiting::G(place),
         Some(Prefix::Z) => Waiting::Close,
+        // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、案内するものがない
+        Some(Prefix::Scroll) if operator.is_some() => return None,
         Some(Prefix::Scroll) => Waiting::Scroll,
         Some(Prefix::TextObject(_)) => Waiting::TextObject,
         Some(Prefix::Bracket(direction)) => Waiting::Bracket(direction),
