@@ -592,10 +592,11 @@ impl Render for DocumentView {
             .children(find_bar)
             .children(filter_bar)
             .children(sort_bar)
+            .children(key_hints.top)
             .children(top_margin)
             .children(body)
             .children(overlays)
-            .children(key_hints)
+            .children(key_hints.bottom)
             .children(status_bar)
             .children(ex_bar)
     }
