@@ -81,8 +81,7 @@ pub(super) enum Motion {
 }
 
 impl Motion {
-    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions）。`(` `)` と印へ飛ぶ移動も覚えるが、
-    /// 覚え方が違うのでここに入れない（[`Step::apply_motion`]）
+    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions。覚え方は [`Step::apply_motion`]）
     const fn is_jump(self) -> bool {
         matches!(
             self,
@@ -92,6 +91,8 @@ impl Motion {
                 | Self::MatchingBracket
                 | Self::Percent(_)
                 | Self::Paragraph(_)
+                | Self::Sentence(_)
+                | Self::Mark { .. }
                 | Self::Change(_)
         )
     }
@@ -205,20 +206,33 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// モーションでカーソルを動かす。オペレータ（入力途中のもの、または `explicit`）があれば、その範囲に当てる。
     ///
-    /// `(` `)` と印へ飛ぶ移動（`'a` `` `a `` `''`）は、オペレータがあっても動く前の位置を `''` に覚える。ただし
-    /// コマンドのあとのカーソルがその位置なら、前の `''` のまま（Neovim の `setpcmark` と `checkpcmark`。`d)` は
-    /// `''` を変えず、`d(` `y(` は変える。今の行の最初の空白でない文字の上で打った `''` も変えない）
+    /// 飛ぶ移動（`G` `gg` `%` `{` `}` `(` `)`、印へ飛ぶ `'a` `` `a `` `''` など）は、動く前の位置を `''` に覚える。
+    /// ただしコマンドのあとのカーソルがその位置なら、前の `''` のまま（Neovim の `setpcmark` と `checkpcmark`。
+    /// 最後の行での `G`、今の行の最初の空白でない文字の上で打った `''` は変えない）。
+    ///
+    /// オペレータを付けても同じ（`yG` は `''` を変えず、`ygg` `y'a` は変える）。ただし `d` `c` を付けたときに
+    /// 覚えるのは、文字単位の `(` `)` と `` `a `` だけ（`d)` は `''` を変えず、`d(` は変える）。ほかは、行単位で
+    /// 消すと動く前の行ごと消えるので覚えない（Neovim は消えた行の印を消して、前の `''` に戻す。`dG` `d'a`）
     pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
-        if matches!(motion, Motion::Sentence(_) | Motion::Mark { .. }) {
-            let since = self.out.len();
-            let from = self.cursor();
+        if !motion.is_jump() {
             self.move_by(motion, explicit);
-            if !self.vim.failed {
-                self.settle_jumps(&[from], since);
-            }
             return;
         }
+        let operator = explicit.or(self.vim.pending.operator.map(|(operator, _)| operator));
+        let remembers = match motion {
+            Motion::Sentence(_)
+            | Motion::Mark {
+                jump: MarkJump::Exact,
+                ..
+            } => true,
+            _ => !matches!(operator, Some(Operator::Delete | Operator::Change)),
+        };
+        let since = self.out.len();
+        let from = self.cursor();
         self.move_by(motion, explicit);
+        if remembers && !self.vim.failed {
+            self.settle_jumps(&[from], since);
+        }
     }
 
     /// [`Self::apply_motion`] の本体
@@ -282,9 +296,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if operator.is_none() && !motion.keeps_column() {
             self.vim.memory.desired_column =
                 (motion == Motion::LineEnd).then_some(DisplayColumn::End);
-        }
-        if operator.is_none() && motion.is_jump() {
-            self.remember_jump(from);
         }
         if let Some(operator) = operator {
             // `cw` は単語の末尾までを変更する（後ろの空白は残す）

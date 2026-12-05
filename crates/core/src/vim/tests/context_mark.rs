@@ -1,7 +1,7 @@
-//! 印へ飛ぶ（`'a` `` `a `` `''` バッククォート 2 つ）ときの、飛ぶ前の位置の印 `''`。
+//! 飛ぶ移動（印へ飛ぶ `'a` `` `a `` `''` バッククォート 2 つ、`G` `gg` `{` `}` など）の、飛ぶ前の位置の印 `''`。
 //!
 //! 飛ぶ前の位置を `''` に覚えるが、コマンドのあとのカーソルがその位置と同じ（動かなかった）なら、前の `''` のまま
-//! にする（Neovim の `setpcmark` と `checkpcmark`）。オペレータを付けても同じ。
+//! にする（Neovim の `setpcmark` と `checkpcmark`）。消さないオペレータ（`y` `>` など）を付けても同じ。
 //! 期待値は Neovim（`nvim --clean --headless`）で確かめた。
 
 use super::Harness;
@@ -36,5 +36,28 @@ fn jumping_to_a_mark_keeps_the_previous_context_mark_when_the_cursor_stays() {
         let mut vim = Harness::new(TEXT);
         vim.keys(keys);
         assert_eq!(vim.marked(), *after, "{keys:?}");
+    }
+}
+
+/// `G` `gg` `{` でも同じ: 動かなかったら前の `''` のまま。`y` `>` を付けても覚える（カーソルが戻れば前のまま）。
+/// 行単位で消す `d` は、動く前の行ごと消えるので覚えない
+#[test]
+fn other_jumps_keep_the_previous_context_mark_when_the_cursor_stays() {
+    const TEXT: &str = "|abcd\n  efgh\n\nijkl (x) y\nmnop";
+    for (keys, after) in [
+        ("jGG``", "abcd\n|  efgh\n\nijkl (x) y\nmnop"),
+        ("jGgggg``", "abcd\n  efgh\n\nijkl (x) y\n|mnop"),
+        ("Gkk{{``", "abcd\n  efgh\n|\nijkl (x) y\nmnop"),
+        ("jGkyG``", "abcd\n|  efgh\n\nijkl (x) y\nmnop"),
+        ("jGggyG``", "abcd\n  efgh\n\nijkl (x) y\n|mnop"),
+        ("jGky{``", "abcd\n  efgh\n\n|ijkl (x) y\nmnop"),
+        ("jGggjygg``", "abcd\n|  efgh\n\nijkl (x) y\nmnop"),
+        ("jGk>gg``", "    abcd\n      efgh\n\n|    ijkl (x) y\nmnop"),
+        ("jGggjdgg``", "\nijkl (x) y\n|mnop"),
+        ("G3Gjd``", "abcd\n  efgh\n\n|mnop"),
+    ] {
+        let mut vim = Harness::new(TEXT);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?}");
     }
 }
