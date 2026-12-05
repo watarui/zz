@@ -15,7 +15,8 @@
 //! - `measure_large_table` / `measure_huge_table`: 表での閲覧・編集・並べ替え・絞り込み・検索・保存（10 MB / 50 MB）
 //! - `measure_large_diff` / `measure_huge_diff`: 少し変えた CSV どうしの差分を開く・動く・切り替える
 //! - `measure_large_text` / `measure_large_text_without_wrapping` / `measure_large_csv_as_text`: 行の多いテキスト
-//! - `measure_large_single_line`: 改行のない 1 行（検索の一致を塗る所が重く、数分かかる）
+//! - `measure_large_single_line`: 改行のない 1 行
+//! - `measure_single_line_search`: 改行のない 1 行で、検索の一致を塗る所だけ
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -238,6 +239,46 @@ fn measure_large_single_line(cx: &mut TestAppContext) {
     eprintln!("single line: {} bytes", text.len());
     let (_, view, cx) = open_file(cx, "/w/large.json", &text, |_| {});
     measure_editing(&view, cx, "5000000|");
+    eprintln!("{}", crate::telemetry::report());
+}
+
+/// 改行のない 1 行で、検索の一致を塗る所だけを測る（一致を塗っている間の 1 回の描画・キー 1 つ・塗る一致の数）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_single_line_search(cx: &mut TestAppContext) {
+    let text = single_line();
+    eprintln!("single line: {} bytes", text.len());
+    let (_, view, cx) = open_file(cx, "/w/large.json", &text, |_| {});
+    let painted = |cx: &mut VisualTestContext, label: &str| {
+        let count = view.read_with(cx, |view, cx| view.search_mark_ranges(cx).len());
+        eprintln!("{label:<58} {count:>10} marks");
+    };
+    timed(cx, "draw again (no marks)", |cx| {
+        view.update(cx, |_, cx| cx.notify());
+    });
+    each(cx, "search", &["/", "f", "o", "x", "<enter>"]);
+    painted(cx, "at the start");
+    timed(cx, "draw again (marks painted)", |cx| {
+        view.update(cx, |_, cx| cx.notify());
+    });
+    each(cx, "search", &["n", "n", "N", "l"]);
+    key(cx, "jump to the middle", "5000000|");
+    painted(cx, "in the middle");
+    timed(cx, "draw again (in the middle)", |cx| {
+        view.update(cx, |_, cx| cx.notify());
+    });
+    each(cx, "search (in the middle)", &["n", "N", "l"]);
+    each(cx, "insert (in the middle)", &["i", "x", "<esc>"]);
+    key(cx, "u", "u");
+    key(cx, "$", "$");
+    painted(cx, "at the end");
+    each(cx, "search (at the end)", &["N", "n"]);
+    key(cx, ":noh", ":noh<enter>");
+    timed(cx, "find bar: open", |cx| act(cx, ShowFind));
+    each(cx, "find bar: type", &["f", "o", "x"]);
+    painted(cx, "find bar");
+    key(cx, "find bar: next", "<enter>");
+    timed(cx, "find bar: close", |cx| act(cx, HideFind));
     eprintln!("{}", crate::telemetry::report());
 }
 
