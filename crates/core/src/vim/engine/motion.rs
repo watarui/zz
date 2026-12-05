@@ -273,6 +273,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         if operator.is_none() && ran_out {
             self.vim.failed = true;
+            // Visual では、テキストの終わり（最後の文字の後ろ）に着く（Neovim と同じ。`$vWh` は最後の文字へ戻る）
+            if self.vim.mode.visual().is_some() {
+                target = content_end;
+            }
         }
         // オペレータがあれば、保ちたい列は `apply_operator` が行単位の `d` `>` `<` のあとの列に使ってから忘れる
         if operator.is_none() && !motion.keeps_column() {
@@ -314,17 +318,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         match self.vim.mode.visual() {
-            // 文字・矩形の Visual では、改行の位置にも置く（Neovim と同じ）: 上下に動いて短い行に着いたとき
+            // Visual では、改行の位置にも置く（Neovim と同じ）: 上下に動いて短い行に着いたとき
             // （`vkd` は上の行の最後の文字を残して改行から消す）、`$` と `$` のあとの上下（改行まで選ぶ）、
-            // 行の最後の文字からの `l`。改行の上で動かなかったときもそのまま。
-            // `)` が最後の行の行末に着いたときは、行単位の Visual でもそのまま（行単位の `d` のあとの列がそこの列）
+            // 行の最後の文字からの `l`、次の単語がないままテキストの終わりへ進んだ `w` `e`、最後の行の行末に着いた `)`。
+            // 改行の上で動かなかったときもそのまま。行単位の Visual でも同じ（選ぶ行は変わらないが、そのあとの `h` や
+            // 行単位の `d` のあとの列がそこの列になる）
             Some(visual)
                 if matches!(motion, Motion::Sentence(_))
-                    || visual.kind != VisualKind::Line
-                        && (target == from
-                            || matches!(motion, Motion::Right | Motion::LineEnd)
-                            || motion.keeps_column()
-                                && self.vim.memory.desired_column.is_some()) =>
+                    || ran_out
+                    || target == from
+                    || matches!(motion, Motion::Right | Motion::LineEnd)
+                    || motion.keeps_column() && self.vim.memory.desired_column.is_some() =>
             {
                 self.set_visual(Visual {
                     head: target,
@@ -617,15 +621,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         })
     }
 
-    /// 文字・矩形の Visual では、改行の位置（行の最後の文字の後ろ）にも置ける（Neovim と同じ。`v$d` `vld` は
-    /// 改行まで消して次の行とつなぐ）
+    /// Visual では、改行の位置（行の最後の文字の後ろ）にも置ける（Neovim と同じ。`v$d` `vld` は
+    /// 改行まで消して次の行とつなぐ。行単位の Visual でも置ける）
     fn past_end(&self, operator: Option<Operator>) -> bool {
-        operator.is_none()
-            && self
-                .vim
-                .mode
-                .visual()
-                .is_some_and(|visual| visual.kind != VisualKind::Line)
+        operator.is_none() && self.vim.mode.visual().is_some()
     }
 
     /// `gj` `gk` の行き先（[`crate::vim::text::VimText::screen_move`]）。回数分を動き切れなくても、動けた所まで返す

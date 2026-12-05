@@ -1,4 +1,5 @@
-//! 文字・矩形の Visual で、カーソルを改行の位置（行の最後の文字の後ろ）へ進める `$` と `l`。
+//! Visual で、カーソルを改行の位置（行の最後の文字の後ろ）へ進める `$` と `l`（行単位の Visual でも。選ぶ行は
+//! 同じで、そのあとの `h` `v` の結果が変わる）と、次の単語がないままテキストの終わりへ進む `w` `W` `e` `E`。
 //! 期待値は Neovim（`nvim --clean --headless`）で確かめた。
 
 use super::Harness;
@@ -42,6 +43,32 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\nabcd|ef", "<C-v>kd", "a|b\nabf"),
     ("abcde|f\nabc\nxy", "<C-v>$jd", "ab|c\nabc\nxy"),
     ("abcde|f\nabc\nxy", "<C-v>$jy", "abc|def\nabc\nxy"),
+    // 行単位の Visual でも、`$` と行の最後の文字からの `l` は改行の位置へ（`h` で最後の文字へ戻る。文字単位に
+    // 切り替えると改行まで選んでいる）
+    ("ab|c\ndefgh\nij", "Vlhd", "de|fgh\nij"),
+    ("ab|c\ndefgh\nij", "V$hd", "de|fgh\nij"),
+    ("ab|c\ndefgh\nij", "Vllllhd", "de|fgh\nij"),
+    ("ab|c\ndefgh\nij", "Vlvd", "ab|defgh\nij"),
+    ("ab|c\ndefgh\nij", "V$vd", "ab|defgh\nij"),
+    ("ab|c\ndefgh\nij", "Vld", "def|gh\nij"),
+    ("ab|c\ndefgh\nij", "Vl<Esc>", "ab|c\ndefgh\nij"),
+    ("ab|c\ndefgh\nij", "V$<Esc>", "ab|c\ndefgh\nij"),
+    ("ab|c\ndefgh\nij", "V$jk<Esc>", "ab|c\ndefgh\nij"),
+    // 次の単語がないまま進んだ `w` `W` `e` `E` は、テキストの終わり（最後の文字の後ろ）に着く
+    ("abc\ndefgh\ni|j", "$vWhd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "$vwhd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "$vwwhd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "$vEhd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "$vehd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "hvehd", "abc\ndefgh\n|j"),
+    ("abc\ndefgh\ni|j", "hvwhd", "abc\ndefgh\n|"),
+    ("abc\ndefgh\ni|j", "kv5whd", "abc\n|d"),
+    ("abc\ndefgh\ni|j", "$vwkd", "abc\nd|e"),
+    ("abc\ndefgh\ni|j", "$vw<Esc>", "abc\ndefgh\ni|j"),
+    ("abc\ndefgh\ni|j", "$vwd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "$<C-v>whd", "abc\ndefgh\n|i"),
+    ("abc\ndefgh\ni|j", "$VWd", "abc\nde|fgh"),
+    ("abc\ndefgh\ni|j", "hVwhd", "abc\nd|efgh"),
 ];
 
 #[test]
