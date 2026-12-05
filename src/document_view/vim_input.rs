@@ -46,6 +46,8 @@ fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         "escape" => Key::Escape,
         "enter" => Key::Enter,
         "backspace" => Key::Backspace,
+        // Shift-Tab（字下げを戻す）と Ctrl-Tab（タブの切り替え）はエディタとアプリに任せる
+        "tab" if !modifiers.modified() => Key::Tab,
         "left" => Key::Left,
         "right" => Key::Right,
         "up" => Key::Up,
@@ -212,6 +214,14 @@ mod tests {
         assert_eq!(input("left"), Some((Key::Left, Modifier::None)));
         assert_eq!(input("shift-left"), Some((Key::Left, Modifier::Shift)));
         assert_eq!(input("shift-enter"), Some((Key::Enter, Modifier::None)));
+    }
+
+    /// Tab は Vim に渡す（Insert モードの `smarttab`）。Shift-Tab と Ctrl-Tab は渡さない
+    #[test]
+    fn only_a_plain_tab_goes_to_vim() {
+        assert_eq!(input("tab"), Some((Key::Tab, Modifier::None)));
+        assert_eq!(input("shift-tab"), None);
+        assert_eq!(input("ctrl-tab"), None);
     }
 
     #[test]

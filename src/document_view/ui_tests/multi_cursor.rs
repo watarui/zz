@@ -97,6 +97,20 @@ fn works_in_vim_insert_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
+/// 複数のカーソルで打っているときの Tab と Backspace は、どのカーソルにも当たる（エディタの Tab と Backspace。
+/// カーソルが 1 つのときの Vim の `smarttab` に直さない）
+#[gpui_kit::test]
+fn tab_and_backspace_reach_every_cursor_in_vim_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
+    keys(cx, "i");
+    select_next(cx);
+    select_next(cx);
+    keys(cx, "x<tab>");
+    assert_eq!(text(&view, cx), "x     bar x    \n");
+    keys(cx, "<bs><esc>");
+    assert_eq!(text(&view, cx), "x    bar x   \n");
+}
+
 /// Vim の Normal モードでは使えない（Vim は選択を 1 つとして扱うので、足した選択が消える）。メニューから選んでも同じ
 #[gpui_kit::test]
 fn is_refused_in_vim_normal_mode(cx: &mut TestAppContext) {

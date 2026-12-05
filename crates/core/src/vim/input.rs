@@ -10,6 +10,8 @@ pub enum Key {
     Escape,
     Enter,
     Backspace,
+    /// Insert モードでは `smarttab`（次の字下げの幅の倍数の列まで空白を入れる）。ほかのモードでは何もしない
+    Tab,
     Left,
     Right,
     Up,

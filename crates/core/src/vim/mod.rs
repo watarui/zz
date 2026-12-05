@@ -8,6 +8,7 @@
 //! 日本語入力の変換中（marked text がある間）は、呼び出し側がキーを Vim に渡さないこと。
 
 mod command;
+mod comments;
 mod engine;
 mod ex;
 pub mod ex_catalog;

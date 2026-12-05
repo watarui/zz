@@ -289,6 +289,22 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         range.start + indent
     }
 
+    /// 行頭から `offset` までの見た目の幅（全角は 2、タブは次の `tab_width` の倍数まで。Vim の表示の列）
+    pub fn display_column(&self, offset: usize, tab_width: usize) -> usize {
+        let line = self.line(offset);
+        let start = self.source.line_start(line);
+        self.with_line(line, |content| {
+            let before = content
+                .get(..offset.saturating_sub(start).min(content.len()))
+                .unwrap_or_default();
+            before.chars().fold(0, |column, ch| match ch {
+                '\t' => (column / tab_width + 1) * tab_width,
+                ch if crate::sheet::measure::is_wide(ch) => column + 2,
+                _ => column + 1,
+            })
+        })
+    }
+
     /// 行頭の空白（インデント）
     pub fn indentation(&self, line: usize) -> String {
         let start = self.line_range(line).start;

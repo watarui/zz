@@ -52,6 +52,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Key::Enter => '+',
             Key::Char(ch) => ch,
             Key::Escape => return,
+            // `Ctrl-I`（新しい位置へ戻る）は持っていないので、何もしない（打ちかけのコマンドはやめる）
+            Key::Tab => return self.clear_pending(),
         };
         match self.vim.pending.prefix {
             Some(Prefix::G) => {

@@ -1,6 +1,7 @@
 //! Neovim と比べる差分テスト（普段は動かさない）
-//!
-//! zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
+//!//! zz の Vim は Neovim の既定（`Y` は `y$`、`nostartofline`、`formatoptions` の `j`、`smarttab`、`&` は `:&&`）に
+//! 合わせている。zz の設定で決まるもの（字下げの幅など。Neovim と既定が同じものも、はっきりさせるために書く）は
+//! [`ZZ_DEFAULTS`] で Neovim の側を合わせる。filetype は決めない（`comments` などを既定のままにする）。zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
 //! `nvim --clean --headless` と [`Harness`] のテキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で
 //! 打ったキーとして渡す（`:normal` は失敗したキーのあとを捨てるので、打ったときと違う）。食い違いは、
 //! コマンド・行・語を減らして短くしてから並べる。
@@ -15,15 +16,10 @@
 //! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。Neovim でなければ動かさない。
 //! Nix の devShell では `ZZ_NVIM_BIN` に入れてある。
 //!
-//! Neovim の既定のうち、zz の今の仕様と違うものは、Neovim の側を `-c` で zz に合わせて比べる
-//! （[`ZZ_SPEC`]。zz をどちらに寄せるかは別に決める。決めたらここも直す）:
-//!
-//! | Neovim の既定 | zz の今の仕様 | 差分テストでの扱い |
-//! | --- | --- | --- |
-//! | `formatoptions` に `j`（`J` でコメントの記号を消す） | 消さない | `set formatoptions-=j` |
-//! | `smarttab` | エディタコンポーネントの Tab | `set nosmarttab` |
-//!
-//! zz の既定に合わせるもの（Neovim と既定が同じものも、はっきりさせるために書く）は [`ZZ_DEFAULTS`]。
+//! zz の Vim は、Vim と既定が違うものも Neovim の既定に合わせている（`Y` は `y$`、`nostartofline`、
+//! `formatoptions` の `j`、`smarttab`、`&` は `:&&`）。zz の設定で決まるもの（字下げの幅など。Neovim と既定が
+//! 同じものも、はっきりさせるために書く）は [`ZZ_DEFAULTS`] で Neovim の側を合わせる。filetype は決めない
+//! （中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない）。
 //!
 //! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
@@ -180,7 +176,7 @@ const OBJECTS: &[&str] = &[
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
-const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "C-v", "C-r", "C-a", "C-x"];
+const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x"];
 /// 始めにレジスタに入れておく文字列
 const REGISTER: &str = "R";
 
@@ -372,17 +368,13 @@ fn nvim_program() -> String {
     std::env::var("ZZ_NVIM_BIN").unwrap_or_else(|_| "nvim".to_string())
 }
 
-/// zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない、
+/// zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅とタブの幅は 4 で空白、`J` で空白を 2 つにしない、
 /// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
-const ZZ_DEFAULTS: &str =
-    "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
-
-/// Neovim の既定のうち、zz の今の仕様と違うもの（モジュールの説明の表）を zz に合わせる
-const ZZ_SPEC: &str = "set formatoptions-=j nosmarttab";
+const ZZ_DEFAULTS: &str = "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
 
 /// Neovim で動かす。止まった（入力を待った）・読めなかったら `None`
 fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
-    let input = dir.join("in.txt");
+    let input = dir.join("in");
     let output = dir.join("out.txt");
     let position = dir.join("pos.txt");
     std::fs::write(&input, case.text() + "\n").ok()?;
@@ -394,8 +386,9 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         // 利用者の設定・プラグイン・shada を読まず、スワップファイルを作らない
         .args(["--clean", "--headless", "-n", "-i", "NONE"])
         .args(["--cmd", "set fileencodings=utf-8"])
+        // filetype を決めない（中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない）
+        .args(["--cmd", "let g:did_load_filetypes = 1"])
         .args(["-c", ZZ_DEFAULTS])
-        .args(["-c", ZZ_SPEC])
         // レジスタを空にしない（空のレジスタでの Visual の `p` は、Neovim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
         .args(["-c", &format!("call setreg('\"', '{REGISTER}', 'c')")])

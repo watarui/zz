@@ -34,6 +34,19 @@ pub enum Command {
     BreakLine {
         strip: Range<usize>,
     },
+    /// Insert モードの Tab（Neovim の既定の `smarttab`）: エディタの Tab（字下げの幅だけ空白を入れる）を当て、
+    /// カーソルが 1 つなら、入れた空白を `spaces` 個（次の字下げの幅の倍数の列まで）にする。
+    /// 複数のカーソルで打っているときはエディタの Tab のまま（カーソルの数はエディタしか知らない。`BreakLine` と同じ）
+    InsertTab {
+        spaces: usize,
+    },
+    /// 字下げの中の Backspace（`smarttab`）: エディタの Backspace（1 文字消す）を当て、カーソルが 1 つなら、
+    /// `start` からカーソルまでも消して空白を `fill` 個入れる（1 つ前の字下げの幅の倍数の列まで消す）。
+    /// 複数のカーソルで打っているときはエディタの Backspace のまま
+    IndentBackspace {
+        start: usize,
+        fill: usize,
+    },
     Undo,
     Redo,
     /// `/` `?` `:` のコマンドラインを開く
@@ -93,6 +106,8 @@ impl Command {
             Self::Replace { .. }
             | Self::EraseTypedEscape
             | Self::BreakLine { .. }
+            | Self::InsertTab { .. }
+            | Self::IndentBackspace { .. }
             | Self::Undo
             | Self::Redo
             | Self::Insert { .. }

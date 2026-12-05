@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::base::input::{Backspace, Enter, Redo, Undo};
+use gpui_kit::base::input::{Backspace, Enter, IndentInline, Redo, Undo};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
@@ -125,6 +125,10 @@ impl DocumentView {
                 self.select(target..target, cx);
             }
             Command::BreakLine { strip } => self.break_line(strip, window, cx),
+            Command::InsertTab { spaces } => self.insert_tab(spaces, window, cx),
+            Command::IndentBackspace { start, fill } => {
+                self.backspace_in_indent(start, fill, window, cx);
+            }
             Command::Undo => self.undo_or_redo(&Undo, window, cx),
             Command::Redo => self.undo_or_redo(&Redo, window, cx),
             Command::OpenCommandLine(prompt) => {
@@ -193,6 +197,48 @@ impl DocumentView {
         }
         self.replace(strip.clone(), "", window, cx);
         let target = cursor - strip.len();
+        self.select(target..target, cx);
+    }
+
+    /// Insert モードの Tab（[`Command::InsertTab`]）。エディタの Tab を当て、テキストの伸びが字下げの幅 1 つ分なら
+    /// （カーソルが 1 つなら）、入れた空白を `spaces` 個に減らす
+    fn insert_tab(&mut self, spaces: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.state.read(cx).text().len();
+        self.dispatch_to_editor(&IndentInline, window, cx);
+        let (grown, cursor) = {
+            let state = self.state.read(cx);
+            (state.text().len().saturating_sub(before), state.cursor())
+        };
+        let width = self.document.tab_width(&self.config).get();
+        if grown != width || spaces >= width {
+            return;
+        }
+        let surplus = width - spaces;
+        self.replace(cursor - surplus..cursor, "", window, cx);
+        let target = cursor - surplus;
+        self.select(target..target, cx);
+    }
+
+    /// 字下げの中の Backspace（[`Command::IndentBackspace`]）。エディタの Backspace を当て、テキストが 1 文字だけ
+    /// 縮んだなら（カーソルが 1 つなら）、`start` から残りの字下げも消して空白を `fill` 個入れる
+    fn backspace_in_indent(
+        &mut self,
+        start: usize,
+        fill: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.state.read(cx).text().len();
+        self.dispatch_to_editor(&Backspace, window, cx);
+        let (shrunk, cursor) = {
+            let state = self.state.read(cx);
+            (before.saturating_sub(state.text().len()), state.cursor())
+        };
+        if shrunk != 1 || start > cursor {
+            return;
+        }
+        self.replace(start..cursor, &" ".repeat(fill), window, cx);
+        let target = start + fill;
         self.select(target..target, cx);
     }
 

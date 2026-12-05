@@ -93,7 +93,7 @@ impl Harness {
         self.text.slice(self.selection.clone())
     }
 
-    /// 1 文字ずつキーとして送る。`<Esc>` `<CR>` `<BS>` `<Left>` `<Right>` `<Up>` `<Down>` と、
+    /// 1 文字ずつキーとして送る。`<Esc>` `<CR>` `<BS>` `<Tab>` `<Left>` `<Right>` `<Up>` `<Down>` と、
     /// Ctrl 付きの `<C-r>` も書ける。
     pub fn keys(&mut self, keys: &str) {
         self.keys_with_interval(keys, 10);
@@ -143,6 +143,19 @@ impl Harness {
             (Reaction::PassThrough, Modifier::None, Key::Enter) => {
                 self.record_history();
                 self.enter();
+            }
+            // エディタの Backspace: 選択があれば消し、なければカーソルの前の 1 文字を消す
+            (Reaction::PassThrough, Modifier::None, Key::Backspace) => {
+                let at = self.selection.clone();
+                let start = if at.is_empty() {
+                    VimText::new(&self.text).previous(at.start)
+                } else {
+                    at.start
+                };
+                if start < at.end {
+                    self.record_history();
+                    self.replace(start..at.end, "");
+                }
             }
             _ => {}
         }
@@ -216,7 +229,11 @@ impl Harness {
         if commands.iter().any(|command| {
             matches!(
                 command,
-                Command::Replace { .. } | Command::EraseTypedEscape | Command::BreakLine { .. }
+                Command::Replace { .. }
+                    | Command::EraseTypedEscape
+                    | Command::BreakLine { .. }
+                    | Command::InsertTab { .. }
+                    | Command::IndentBackspace { .. }
             )
         }) {
             self.record_history();
@@ -240,6 +257,15 @@ impl Harness {
                     self.replace(previous..cursor, "");
                     let target = super::cursor_leaving_insert(&self.text, previous);
                     self.selection = target..target;
+                }
+                // カーソルは 1 つなので、エディタの Tab / Backspace のあと直す分まで当てたものになる
+                Command::InsertTab { spaces } => {
+                    let at = self.selection.clone();
+                    self.replace(at, &" ".repeat(*spaces));
+                }
+                Command::IndentBackspace { start, fill } => {
+                    let cursor = self.selection.start;
+                    self.replace(*start..cursor, &" ".repeat(*fill));
                 }
                 // エディタの Enter のあと、改行した行の字下げを消す（カーソルは新しい行のまま）
                 Command::BreakLine { strip } => {
@@ -283,6 +309,7 @@ fn special_key(name: &str) -> Option<(Key, Modifier)> {
         "Esc" => Key::Escape,
         "CR" => Key::Enter,
         "BS" => Key::Backspace,
+        "Tab" => Key::Tab,
         "Left" => Key::Left,
         "Right" => Key::Right,
         "Up" => Key::Up,

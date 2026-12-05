@@ -3,6 +3,7 @@
 //! Visual モードの `r` `~` は `visual.rs`、矩形選択では `block.rs`。
 
 use crate::text::TextSource;
+use crate::vim::comments;
 use crate::vim::ex::Joining;
 use crate::vim::state::toggle_case;
 
@@ -12,17 +13,28 @@ use super::Step;
 ///
 /// `Spaced` なら、つなぐ行の行頭の空白は消し、空白 1 つでつなぐ。ただし、どちらかが空、前の行が空白で終わる、
 /// 次の行が `)` で始まるときは空白を入れない。
+///
+/// 前の行がコメントの中で終わるなら、つなぐ行の先頭のコメントの記号を消す（Neovim の既定の `formatoptions` の
+/// `j`。`Spaced` なら記号の後ろの空白も）。
 fn join(
     first: String,
     rest: impl IntoIterator<Item = String>,
     joining: Joining,
 ) -> (String, usize) {
+    let mut previous_in_comment = comments::ends_in_comment(&first);
     let mut result = first;
     let mut join_point = 0;
     for line in rest {
+        let leader = if previous_in_comment {
+            comments::leader_to_remove(&line, joining == Joining::Spaced)
+        } else {
+            0
+        };
+        previous_in_comment = comments::ends_in_comment(&line);
+        let line = line.get(leader..).unwrap_or_default();
         if joining == Joining::Raw {
             join_point = result.len();
-            result.push_str(&line);
+            result.push_str(line);
             continue;
         }
         let content = line.trim_start_matches([' ', '\t']);

@@ -1,7 +1,8 @@
 //! Insert モードに入る・抜ける
 //!
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
-//! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理だけ。
+//! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
+//! （Neovim の既定の `smarttab`）だけ。
 //! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
 //! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
@@ -160,6 +161,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Key::Backspace => {}
             _ => insert.typed(),
         }
+        // Tab と、字下げの中の Backspace は `smarttab`（Neovim の既定）。選択があればエディタに任せる
+        // （選んだ行をずらす・選んだところを消す）
+        if !control && self.view.selection.is_empty() {
+            match key {
+                Key::Tab => {
+                    self.insert_tab(cursor);
+                    return true;
+                }
+                Key::Backspace if self.backspace_in_indent(cursor) => return true,
+                _ => {}
+            }
+        }
         let Some(strip) = strip else {
             return false;
         };
@@ -174,6 +187,39 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         self.shift_macro_insert_start(strip.clone());
         self.out.push(Command::BreakLine { strip });
+        true
+    }
+
+    /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`Command::InsertTab`]）
+    fn insert_tab(&mut self, cursor: usize) {
+        let width = self.vim.settings.shift_width.get();
+        let column = self.text.display_column(cursor, width);
+        self.out.push(Command::InsertTab {
+            spaces: width - column % width,
+        });
+    }
+
+    /// 字下げの中の Backspace（`smarttab`）: 1 つ前の字下げの幅の倍数の列まで消す（タブを消して行き過ぎたら
+    /// 空白で埋める。[`Command::IndentBackspace`]）。カーソルの前が空白だけでなければ消さずに false（エディタが 1 文字消す）
+    fn backspace_in_indent(&mut self, cursor: usize) -> bool {
+        let line_start = self.text.line_range(self.text.line(cursor)).start;
+        let in_indent = cursor > line_start
+            && self
+                .text
+                .substring(line_start..cursor)
+                .chars()
+                .all(|ch| matches!(ch, ' ' | '\t'));
+        if !in_indent {
+            return false;
+        }
+        let width = self.vim.settings.shift_width.get();
+        let target = (self.text.display_column(cursor, width) - 1) / width * width;
+        let mut start = cursor;
+        while start > line_start && self.text.display_column(start, width) > target {
+            start = self.text.previous(start);
+        }
+        let fill = target.saturating_sub(self.text.display_column(start, width));
+        self.out.push(Command::IndentBackspace { start, fill });
         true
     }
 

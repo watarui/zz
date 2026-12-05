@@ -936,6 +936,26 @@ fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "  a\n  b\n");
 }
 
+/// Insert モードの Tab は次の字下げの幅の倍数の列まで空白を入れる（Neovim の既定の `smarttab`）
+#[gpui_kit::test]
+fn insert_mode_tab_fills_up_to_the_next_tab_stop(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\n", |_| {});
+    keys(cx, "A<tab>x<tab>y<esc>");
+    assert_eq!(text(&view, cx), "ab  x   y\n");
+}
+
+/// 字下げの中の Backspace は、1 つ前の字下げの幅の倍数の列まで消す。字下げの外では 1 文字
+#[gpui_kit::test]
+fn insert_mode_backspace_removes_one_indent_level(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "      ab\n", |_| {});
+    keys(cx, "I<bs><esc>");
+    assert_eq!(text(&view, cx), "    ab\n");
+    keys(cx, "I<bs><bs>x<esc>");
+    assert_eq!(text(&view, cx), "xab\n");
+    keys(cx, "A<bs><esc>");
+    assert_eq!(text(&view, cx), "xa\n");
+}
+
 #[gpui_kit::test]
 fn sorts_by_cursor_column(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "name,n\nb,10\na,9\nc,100\n", table);

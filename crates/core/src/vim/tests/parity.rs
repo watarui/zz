@@ -635,6 +635,28 @@ const CASES: &[(&str, &str, &str)] = &[
         ":m0<CR>",
         "  gh|ij kl\n    abc def\n        mnop",
     ),
+    // `J` は、前の行がコメントの中で終わるなら次の行の先頭のコメントの記号を消す（Neovim の既定の
+    // `formatoptions` の `j`。記号は filetype なしの既定の `comments`）
+    ("|// a\n// b\n// c", "3J", "// a b| c"),
+    ("|  // a\n  //  b", "J", "  // a| b"),
+    ("|// a\n//   b", "gJ", "// a|   b"),
+    ("|// a\n// b", "Vj:j<CR>", "|// a b"),
+    ("|x = 1; // a\n// b", "J", "x = 1; // a| b"),
+    ("|x = 1;\n// b", "J", "x = 1;| // b"),
+    ("|/* a\n * b\n */", "3J", "/* a b| */"),
+    ("|/* a */\n// b", "J", "/* a */| // b"),
+    ("|> a\n> > b", "J", "> a| b"),
+    ("|# a\n#b", "J", "# a| #b"),
+    ("|// a\n\n// b", "3J", "// a| // b"),
+    // Insert モードの Tab は次の字下げの幅の倍数の列まで空白を入れ、字下げの中の Backspace は 1 つ前の倍数の列まで
+    // 消す（Neovim の既定の `smarttab`。全角は 2 列）
+    ("|ab", "A<Tab>x<Esc>", "ab  |x"),
+    ("|ab", "a<Tab><BS><Esc>", "a | b"),
+    ("|日本", "a<Tab><Esc>", "日 | 本"),
+    ("      |ab", "i<BS><Esc>", "   | ab"),
+    ("      |ab", "i<BS><BS><Esc>", "|ab"),
+    ("    a", "o<Tab><BS>x<Esc>", "    a\n    |x"),
+    ("  a |b", "i<BS><Esc>", "  |ab"),
     // `.` の回数は元の回数の代わり
     ("|abcdef", "cwX<Esc>w2.", "|X"),
     ("|abc def", "s<Esc>2.", "| def"),
