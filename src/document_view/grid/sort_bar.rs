@@ -109,7 +109,8 @@ impl SortBar {
 
 impl DocumentView {
     /// 並べ替えの入力欄を開いて、フォーカスを置く。前に並べ替えた書き方があればそれ、なければカーソルのある列を
-    /// 入れておく。読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
+    /// 入れておく。もう開いていれば、打ちかけの中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
+    /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
     pub(super) fn show_sort(&mut self, _: &ShowSort, window: &mut Window, cx: &mut Context<Self>) {
         if self.grid.is_none() {
             self.notify_table_only(cx);
@@ -123,6 +124,13 @@ impl DocumentView {
         let Some(pane) = &mut self.grid else {
             return;
         };
+        if pane.sort.open {
+            pane.sort
+                .input
+                .update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return;
+        }
         let query = pane.sort.last.clone().unwrap_or_else(|| {
             let column = pane.grid.cursor().column;
             query_for(&pane.data.sheet, &pane.data.text, pane.pinned(), column)
@@ -175,12 +183,17 @@ impl DocumentView {
             return;
         }
         let keys = resolved.ready();
-        if keys.is_some() {
-            pane.sort.last = Some(pane.sort.input.read(cx).value().to_string());
-        }
         self.close_sort_bar(window, cx);
         if let Some(keys) = keys {
             self.grid_event(GridEvent::SortBy(&keys), window, cx);
+        }
+    }
+
+    /// 並べ替えが当たった: 入力欄の書き方を覚える（次に開いたときに入れておく）。Enter のときではなく
+    /// ここで覚えるので、読み取り専用などで止められた書き方は残らない
+    pub(super) fn remember_sort(&mut self, cx: &App) {
+        if let Some(pane) = &mut self.grid {
+            pane.sort.last = Some(pane.sort.input.read(cx).value().to_string());
         }
     }
 
