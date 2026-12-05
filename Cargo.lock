@@ -9622,6 +9622,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "log",
+ "proptest",
  "serde",
  "serde_json",
  "smol",

@@ -1,6 +1,7 @@
 //! ファイルの読み書き（IO はこのファイルに集める）。
 
 use crate::i18n::{t, tf};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use zz_core::encoding::{DecodedDocument, EncodeError, FileMode, SaveLineEndings, TextEncoding};
@@ -105,12 +106,26 @@ static TEMPORARY_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 /// 一時ファイルの名前は書き出すたびに変える（プロセスの番号と通し番号）。同じ名前だと、裏のスレッドの書き出しと
 /// 終了するときの書き出しが重なったとき（ほかの zz と重なったときも）、互いの書きかけを置き換えてしまう
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_replacing_with(path, |file| file.write_all(bytes))
+}
+
+/// [`write_replacing`] と同じく置き換えるが、中身は `write` が一時ファイルに直に書く
+/// （大きな中身を、いったんメモリの上に並べずに書き出す）
+pub fn write_replacing_with(
+    path: &Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let serial = TEMPORARY_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.{serial}.tmp", std::process::id()));
     let temporary = path.with_file_name(name);
-    let written =
-        std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
+    let written = std::fs::File::create(&temporary)
+        .and_then(|file| {
+            let mut file = std::io::BufWriter::new(file);
+            write(&mut file)?;
+            file.flush()
+        })
+        .and_then(|()| std::fs::rename(&temporary, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }

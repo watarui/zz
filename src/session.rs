@@ -5,6 +5,7 @@
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した定義・昔の書き方）は、パスから決め直す。
 //! テキストはスクラッチパッドと保存していないファイルだけ残し、保存済みのファイルは開き直す。
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,11 +23,13 @@ const FILE_NAME: &str = "session.json";
 /// 書き出す形式の版（形を変えたら上げる）
 const VERSION: u32 = 1;
 
+/// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
 #[derive(Debug, Serialize, Deserialize)]
-struct SessionFile {
+struct SessionFile<'a> {
     version: u32,
     selected: Option<String>,
-    tabs: Vec<TabEntry>,
+    #[serde(borrow)]
+    tabs: Vec<TabEntry<'a>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,17 +37,18 @@ struct SessionFile {
     clippy::struct_excessive_bools,
     reason = "JSON の形そのもの。読み込んだあとは Snapshot の enum に直す"
 )]
-struct TabEntry {
+struct TabEntry<'a> {
     id: String,
     #[serde(default)]
     pinned: bool,
-    path: Option<PathBuf>,
+    path: Option<Cow<'a, Path>>,
     /// スクラッチパッドと保存していないファイルだけ
-    text: Option<String>,
+    #[serde(borrow)]
+    text: Option<Cow<'a, str>>,
     #[serde(default)]
     cursor: usize,
-    #[serde(default)]
-    language: String,
+    #[serde(default, borrow)]
+    language: Cow<'a, str>,
     #[serde(default)]
     encoding: String,
     /// 新しく増えた改行の既定（CSV / TSV では行の区切り）
@@ -72,7 +76,7 @@ struct TabEntry {
 }
 
 /// 1 つのタブの保存する中身
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SavedTab {
     pub tab: Tab,
     pub snapshot: Snapshot,
@@ -81,7 +85,7 @@ pub struct SavedTab {
     pub cursor: usize,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub tabs: Vec<SavedTab>,
     pub selected: Option<DocumentId>,
@@ -134,26 +138,29 @@ fn load_from(path: &Path) -> Result<Option<Session>, Broken> {
             });
         }
     };
-    let file: SessionFile = match serde_json::from_slice(&bytes) {
-        Ok(file) => file,
+    match read_json(&bytes, &crate::languages::current()) {
+        Ok(session) => Ok(Some(session)),
         Err(error) => {
             log::warn!("cannot read {}: {error}", path.display());
-            return Err(Broken {
+            Err(Broken {
                 kept: keep_broken(path),
                 reason: error.to_string(),
-            });
+            })
         }
-    };
-    Ok(Some(Session {
+    }
+}
+
+/// `session.json` の中身を読む（言語は `languages` から名前で探す）
+fn read_json(bytes: &[u8], languages: &Languages) -> serde_json::Result<Session> {
+    let file: SessionFile = serde_json::from_slice(bytes)?;
+    Ok(Session {
         selected: file.selected.as_deref().and_then(parse_id),
-        tabs: {
-            let languages = crate::languages::current();
-            file.tabs
-                .into_iter()
-                .filter_map(|entry| from_entry(entry, &languages))
-                .collect()
-        },
-    }))
+        tabs: file
+            .tabs
+            .into_iter()
+            .filter_map(|entry| from_entry(entry, languages))
+            .collect(),
+    })
 }
 
 /// 読めなかったファイルを隣の `….broken` に移す（前に移したものがあれば置き換える）
@@ -186,13 +193,18 @@ fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    // 一時ファイルへ直に書く（JSON の文字列をメモリの上に作らない）
+    crate::file::write_replacing_with(path, |out| write_json(out, session))
+}
+
+/// `session.json` の中身を書く。本文とパスは借りたまま直列化する（写さない）
+fn write_json(out: &mut dyn std::io::Write, session: &Session) -> std::io::Result<()> {
     let file = SessionFile {
         version: VERSION,
         selected: session.selected.map(format_id),
         tabs: session.tabs.iter().map(to_entry).collect(),
     };
-    let json = serde_json::to_string(&file).map_err(std::io::Error::other)?;
-    crate::file::write_replacing(path, json.as_bytes())
+    serde_json::to_writer(out, &file).map_err(std::io::Error::other)
 }
 
 fn format_id(id: DocumentId) -> String {
@@ -254,11 +266,11 @@ fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Langua
     })
 }
 
-fn from_entry(entry: TabEntry, languages: &Languages) -> Option<SavedTab> {
+fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
     let id = parse_id(&entry.id)?;
     let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
-        Some(path) => Location::File(path),
+        Some(path) => Location::File(path.into_owned()),
         None => Location::Scratch,
     };
     // 保存済みのファイルを開き直すなら、テキストは要らない
@@ -302,18 +314,18 @@ fn from_entry(entry: TabEntry, languages: &Languages) -> Option<SavedTab> {
     })
 }
 
-fn to_entry(saved: &SavedTab) -> TabEntry {
+fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
     let snapshot = &saved.snapshot;
     TabEntry {
         id: format_id(saved.tab.id),
         pinned: saved.tab.pin == Pin::Pinned,
         path: match &snapshot.location {
             Location::Scratch => None,
-            Location::File(path) => Some(path.clone()),
+            Location::File(path) => Some(Cow::Borrowed(path.as_path())),
         },
-        text: saved.text.as_deref().map(str::to_string),
+        text: saved.text.as_deref().map(Cow::Borrowed),
         cursor: saved.cursor,
-        language: snapshot.language.name().to_string(),
+        language: Cow::Borrowed(snapshot.language.name()),
         encoding: format!("{:?}", snapshot.encoding),
         line_ending: format!("{:?}", snapshot.line_endings.line),
         cell_line_ending: Some(format!("{:?}", snapshot.line_endings.in_cell)),
@@ -361,6 +373,128 @@ mod tests {
             },
             text: text.map(Arc::from),
             cursor: 7,
+        }
+    }
+
+    mod round_trip {
+        use proptest::prelude::*;
+        use proptest::sample::select;
+
+        use super::*;
+
+        /// 組み込みの言語の一覧（例ごとに作ると遅いので 1 回だけ）
+        static LANGUAGES: std::sync::LazyLock<Languages> =
+            std::sync::LazyLock::new(Languages::builtin);
+
+        fn override_value() -> impl Strategy<Value = Override> {
+            select(vec![Override::FollowConfig, Override::On, Override::Off])
+        }
+
+        fn options() -> impl Strategy<Value = ViewOptions> {
+            (
+                override_value(),
+                override_value(),
+                override_value(),
+                override_value(),
+                proptest::option::of(1usize..=16),
+            )
+                .prop_map(|(wrap, line_numbers, invisibles, table, tab_width)| {
+                    ViewOptions {
+                        wrap,
+                        line_numbers,
+                        invisibles,
+                        table,
+                        tab_width: tab_width.and_then(TabWidth::new),
+                    }
+                })
+        }
+
+        fn snapshot() -> impl Strategy<Value = Snapshot> {
+            let languages = LANGUAGES.all().to_vec();
+            (
+                proptest::option::of("/[a-zあ ._-]{1,8}(/[a-zあ ._-]{1,8}){0,3}"),
+                select(TextEncoding::ALL.to_vec()),
+                select(LineEnding::ALL.to_vec()),
+                select(LineEnding::ALL.to_vec()),
+                any::<bool>(),
+                select(languages),
+                any::<bool>(),
+                any::<bool>(),
+                options(),
+                any::<usize>(),
+            )
+                .prop_map(
+                    |(
+                        path,
+                        encoding,
+                        line,
+                        in_cell,
+                        mixed_line_endings,
+                        language,
+                        unsaved,
+                        read_only,
+                        options,
+                        csv_header_line,
+                    )| Snapshot {
+                        location: path.map_or(Location::Scratch, |path| {
+                            Location::File(PathBuf::from(path))
+                        }),
+                        encoding,
+                        line_endings: LineEndings { line, in_cell },
+                        mixed_line_endings,
+                        language,
+                        changes: if unsaved {
+                            Changes::Unsaved
+                        } else {
+                            Changes::Saved
+                        },
+                        access: if read_only {
+                            Access::ReadOnly
+                        } else {
+                            Access::Editable
+                        },
+                        options,
+                        csv_header_line,
+                    },
+                )
+        }
+
+        fn saved_tab() -> impl Strategy<Value = SavedTab> {
+            (
+                any::<u128>(),
+                any::<bool>(),
+                snapshot(),
+                // 本文は改行・引用符・バックスラッシュ・制御文字・全角・絵文字を含む
+                proptest::option::of("[a-z\n\r\t\"\\\\\u{0}\u{1b}あ😀 ]{0,40}"),
+                any::<usize>(),
+            )
+                .prop_map(|(id, pinned, snapshot, text, cursor)| SavedTab {
+                    tab: Tab {
+                        id: DocumentId::new(id),
+                        pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
+                    },
+                    snapshot,
+                    text: text.as_deref().map(Arc::from),
+                    cursor,
+                })
+        }
+
+        proptest! {
+            /// セッションの形式は、書いて読むと元と同じになる（付帯情報・本文・カーソル・選んでいるタブ）
+            #[test]
+            fn a_written_session_reads_back_the_same(
+                tabs in proptest::collection::vec(saved_tab(), 0..4),
+                selected in proptest::option::of(any::<u128>()),
+            ) {
+                let session = Session {
+                    tabs,
+                    selected: selected.map(DocumentId::new),
+                };
+                let mut bytes = Vec::new();
+                write_json(&mut bytes, &session).unwrap();
+                let back = read_json(&bytes, &LANGUAGES).unwrap();
+                prop_assert_eq!(back, session);
+            }
         }
     }
 
