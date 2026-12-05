@@ -11,7 +11,9 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::grid::{NoHeaderRow, SortAscending, UseRowAsHeader};
-use super::super::{DocumentView, FilterByCell, ToggleReadOnly, ToggleTable};
+use super::super::{
+    DocumentView, FilterByCell, InsertRowAbove, InsertRowBelow, ToggleReadOnly, ToggleTable,
+};
 use super::{PEOPLE, body, cell, colored, cursor, message, open, table, text};
 use crate::palette::{Scope, entries};
 use crate::test_support::{act, keys};
@@ -106,6 +108,92 @@ fn use_this_row_as_header_pins_the_cursor_row_and_keeps_rows_above_in_place(
     act(cx, UseRowAsHeader);
     assert_eq!(header(&view, cx), Some(0));
     assert_eq!(body(&view, cx), [1, 2, 3, 4]);
+}
+
+#[gpui_kit::test]
+fn a_header_row_past_the_last_row_does_not_stop_sorting(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "s.csv", "c,3\nb,2\na,1\nz,9\ny,8\nname,n\n", table);
+    keys(cx, "G");
+    act(cx, UseRowAsHeader);
+    assert_eq!(header(&view, cx), Some(5));
+    // 見出しの行ごと下の 3 行を消すと、見出しにする行が表の外になる（固定する行がなくなる）
+    keys(cx, "dddddd");
+    assert_eq!(text(&view, cx), "c,3\nb,2\na,1\n");
+    assert_eq!(header(&view, cx), Some(5));
+    assert_eq!(body(&view, cx), [0, 1, 2], "どの行も本体に並ぶ");
+    // 並べ替えも、固定している行（ない）までを動かさないだけ。すべての行を並べ替える
+    keys(cx, "gg");
+    act(cx, SortAscending);
+    assert_eq!(text(&view, cx), "a,1\nb,2\nc,3\n");
+}
+
+#[gpui_kit::test]
+fn header_row_follows_rows_inserted_and_deleted_above_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "t.csv", TITLED, table);
+    keys(cx, "j");
+    act(cx, UseRowAsHeader);
+    // 見出しより上に行を足すと、見出しは同じ行のまま（行番号が 1 つ増える）
+    keys(cx, "gg");
+    act(cx, InsertRowAbove);
+    assert_eq!(text(&view, cx), ",\nreport,2026\nname,n\nb,2\na,10\nc,1\n");
+    assert_eq!(header(&view, cx), Some(2));
+    assert_eq!(body(&view, cx), [0, 1, 3, 4, 5]);
+    // 元に戻す・やり直すでも合う
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), TITLED);
+    assert_eq!(header(&view, cx), Some(1));
+    keys(cx, "<c-r>");
+    assert_eq!(header(&view, cx), Some(2));
+    // 上の行を消す
+    keys(cx, "ggdd");
+    assert_eq!(text(&view, cx), TITLED);
+    assert_eq!(header(&view, cx), Some(1));
+    keys(cx, "dd");
+    assert_eq!(text(&view, cx), "name,n\nb,2\na,10\nc,1\n");
+    assert_eq!(header(&view, cx), Some(0));
+    assert_eq!(body(&view, cx), [1, 2, 3]);
+    // 上に貼る（消した行が戻る）
+    keys(cx, "P");
+    assert_eq!(text(&view, cx), TITLED);
+    assert_eq!(header(&view, cx), Some(1));
+    // 並べ替えは、付いていった見出しの行までを動かさない
+    keys(cx, "jjl");
+    act(cx, SortAscending);
+    assert_eq!(text(&view, cx), "report,2026\nname,n\nc,1\nb,2\na,10\n");
+}
+
+#[gpui_kit::test]
+fn first_row_header_follows_a_row_inserted_above_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", "name,n\nb,2\n", table);
+    act(cx, InsertRowAbove);
+    assert_eq!(text(&view, cx), ",\nname,n\nb,2\n");
+    assert_eq!(header(&view, cx), Some(1), "見出しは同じ行のまま");
+    assert_eq!(cursor(&view, cx), (0, 0), "カーソルは足した行");
+    keys(cx, "u");
+    assert_eq!(header(&view, cx), Some(0));
+    assert_eq!(body(&view, cx), [1]);
+}
+
+#[gpui_kit::test]
+fn header_row_stays_when_rows_at_or_below_it_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "t.csv", TITLED, table);
+    keys(cx, "j");
+    act(cx, UseRowAsHeader);
+    // 見出しより下に足す・消す
+    act(cx, InsertRowBelow);
+    assert_eq!(header(&view, cx), Some(1));
+    keys(cx, "u");
+    keys(cx, "Gdd");
+    assert_eq!(header(&view, cx), Some(1));
+    // 見出しの行のセルを書き換える
+    keys(cx, "ggjccheading");
+    keys(cx, "<esc>");
+    assert_eq!(text(&view, cx), "report,2026\nheading,n\nb,2\na,10\n");
+    assert_eq!(header(&view, cx), Some(1));
+    // 見出しの行そのものを消すと、同じ番号の行が見出しになる
+    keys(cx, "dd");
+    assert_eq!(text(&view, cx), "report,2026\nb,2\na,10\n");
+    assert_eq!(header(&view, cx), Some(1));
 }
 
 #[gpui_kit::test]

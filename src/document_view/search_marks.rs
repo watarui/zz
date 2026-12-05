@@ -346,14 +346,19 @@ impl SearchMarks {
                         None => highlight.ranges(&text, lines.clone(), LIMIT),
                     }
                 };
-                let painted = joined(
-                    shown
-                        .iter()
-                        .flat_map(|bytes| touching(&ranges, bytes).iter().cloned()),
-                    |range| range,
-                    LIMIT,
-                );
-                let marks = highlight.marks(&painted, *cursor);
+                let marks = if sought.is_some() {
+                    let painted = joined(
+                        shown
+                            .iter()
+                            .flat_map(|bytes| touching(&ranges, bytes).iter().cloned()),
+                        |range| range,
+                        LIMIT,
+                    );
+                    highlight.marks(&painted, *cursor)
+                } else {
+                    // ふつうの長さの行では、求めた一致をすべて塗る（描くたびに一致を写さない）
+                    highlight.marks(&ranges, *cursor)
+                };
                 (Some((highlight.clone(), version, ranges)), marks)
             }
             Source::Bar => {

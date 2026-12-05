@@ -571,6 +571,37 @@ fn comparing_a_csv_tab_with_its_saved_file_highlights_whole_cells(cx: &mut TestA
     assert_eq!(diff_highlights(&workspace, cx), ["id", "xid"]);
 }
 
+/// 保存されているファイルとの比較は、同じファイルの別の版なので、タブの言語で決める:
+/// 拡張子が `.txt` でも、タブの言語を CSV にしていればセルごと
+#[gpui_kit::test]
+fn comparing_a_tab_set_to_csv_with_its_saved_file_highlights_whole_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", OLD_CSV));
+    let mut config = without_vim();
+    config.csv.table = false;
+    let (workspace, cx) = open_with(cx, &host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    super::set_language(&workspace, cx, "CSV");
+    input(cx, "x");
+    act(cx, CompareWithSaved);
+    cx.run_until_parked();
+    assert_eq!(diff_highlights(&workspace, cx), ["id", "xid"]);
+}
+
+/// 逆に、`.csv` のタブの言語をふつうのテキストにしていれば、保存されているファイルとの比較も文字ごと
+#[gpui_kit::test]
+fn comparing_a_csv_file_set_to_plain_text_with_its_saved_file_highlights_characters(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", OLD_CSV));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.csv");
+    super::set_language(&workspace, cx, "Plain Text");
+    input(cx, "x");
+    act(cx, CompareWithSaved);
+    cx.run_until_parked();
+    assert_eq!(diff_highlights(&workspace, cx), ["x"]);
+}
+
 /// 選んだファイルとの比較: どちらも CSV ならセルごと
 #[gpui_kit::test]
 fn comparing_a_csv_tab_with_a_chosen_csv_file_highlights_whole_cells(cx: &mut TestAppContext) {

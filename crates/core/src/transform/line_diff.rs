@@ -28,7 +28,8 @@ use unicode_segmentation::UnicodeSegmentation as _;
 /// 変更の前後に残す、変わっていない行の数
 pub(crate) const DEFAULT_CONTEXT: usize = 3;
 
-/// 対になる 2 行の文字を比べる上限（書記素の数の合計）。長すぎる行は重いので行ごと色を付けるだけにする
+/// 対になる 2 行の中を比べる上限（比べる単位 = 書記素かセルの数の合計）。長すぎる行は重いので行ごと色を付けるだけにする。
+/// セルにも同じ値を使う（比べる手間は単位の数で決まる。ほとんどが変わった 10 万セルの行 1 対で、上限の時刻を使い切らないように）
 const CHARACTER_DIFF_LIMIT: usize = 4000;
 
 /// 差分の細かさ
@@ -666,7 +667,7 @@ pub(crate) fn character_changes(
 /// - 足したセル・消したセルは、区切り文字ごと（後ろにセルがあれば後ろの区切り文字、行の最後のセルなら前の区切り文字）
 ///
 /// こうすると、範囲を除いた残りは、変更前と変更後で同じになる。空のセルは範囲にしない（塗る所がない）。
-/// 上限の時刻を過ぎてからは比べない（空を返す）。
+/// セルの多すぎる行と、上限の時刻を過ぎてからは比べない（空を返す）。
 #[must_use]
 pub(crate) fn cell_changes(
     old: &str,
@@ -676,6 +677,9 @@ pub(crate) fn cell_changes(
     deadline: Option<Instant>,
 ) -> CharacterChanges {
     if passed(deadline) {
+        return CharacterChanges::default();
+    }
+    if old_cells.len() + new_cells.len() > CHARACTER_DIFF_LIMIT {
         return CharacterChanges::default();
     }
     let texts = |line, cells: &[Range<usize>]| -> Vec<&str> {

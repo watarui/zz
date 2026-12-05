@@ -33,6 +33,10 @@ pub(super) enum Current {
     AtCursor,
 }
 
+/// 頼まれたバイトの範囲の終わりより先に読む長さ。範囲の中で始まる一致が、範囲の外（次の行も）へ続く分。
+/// これより先へ続く一致はここで切れるが、塗るのは見えている所だけなので、見た目は変わらない
+const OVERHANG: usize = 16 * 1024;
+
 impl SearchHighlight {
     /// 空のパターンなら `None`（何も強調しない）
     #[must_use]
@@ -69,7 +73,9 @@ impl SearchHighlight {
     ///
     /// 1 行がとても長いテキスト（改行のない JSON など）では、見えている行の一致が多すぎて塗りきれないので、
     /// 画面は見えている所の近くだけを頼む。一致は行の先頭から探す（途中から探すと、`^` や手前から続く一致が
-    /// 変わるので）。`bytes` より後ろは探さない
+    /// 変わるので）。`bytes` より後ろは探さず、テキストを読む（写す）のも `bytes` の終わりから少し先（`OVERHANG`）まで
+    /// （とても長い行がいくつも見えているときに、行の残りを丸ごと写さない）。`bytes` の中で始まって、そこより先へ
+    /// 続く一致は、そこで切れる
     #[must_use]
     pub fn ranges_within<T: TextSource + ?Sized>(
         &self,
@@ -85,7 +91,8 @@ impl SearchHighlight {
             return Vec::new();
         };
         let start = span.start;
-        let window = text.slice(span);
+        let end = span.end.min(bytes.end.saturating_add(OVERHANG));
+        let window = text.slice(start..end);
         query
             .matches(&window)
             .map(|range| range.start + start..range.end + start)
@@ -171,6 +178,75 @@ mod tests {
             SearchHighlight::new("a", CaseSensitivity::Sensitive, Current::AtCursor).unwrap();
         assert_eq!(sensitive.ranges(&text, 0..1, 100), [2..3]);
         assert_eq!(highlight("a").ranges(&text, 0..1, 100), [0..1, 2..3]);
+    }
+
+    /// 何を読んだかを覚える `TextSource`（写す長さを確かめる）
+    struct Recording {
+        text: Buffer,
+        sliced: std::cell::RefCell<Vec<Range<usize>>>,
+    }
+
+    impl TextSource for Recording {
+        fn len(&self) -> usize {
+            self.text.len()
+        }
+
+        fn line_count(&self) -> usize {
+            self.text.line_count()
+        }
+
+        fn line_start(&self, line: usize) -> usize {
+            self.text.line_start(line)
+        }
+
+        fn line_of(&self, offset: usize) -> usize {
+            self.text.line_of(offset)
+        }
+
+        fn line(&self, line: usize) -> std::borrow::Cow<'_, str> {
+            self.text.line(line)
+        }
+
+        fn slice(&self, range: Range<usize>) -> String {
+            self.sliced.borrow_mut().push(range.clone());
+            self.text.slice(range)
+        }
+    }
+
+    /// とても長い行では、頼まれた範囲の終わりの少し先までしか読まない（行の残りと次の行を丸ごと写さない）。
+    /// 見つかる一致は、すべて読んだときと同じ
+    #[test]
+    fn reads_only_a_little_past_the_requested_bytes() {
+        let line = "fox bar ".repeat(100_000);
+        let text = Recording {
+            text: Buffer::new(format!("{line}\n{line}\n")),
+            sliced: std::cell::RefCell::default(),
+        };
+        let found = highlight("fox").ranges_within(&text, 0..2, &(800..840), 100);
+        assert_eq!(found, [800..803, 808..811, 816..819, 824..827, 832..835]);
+        assert_eq!(*text.sliced.borrow(), [0..840 + OVERHANG]);
+        // 行頭から探す決まりはそのまま（2 行目の範囲を頼んでも、2 行目の先頭から読む）
+        let second = line.len() + 1;
+        let found = highlight("^fox").ranges_within(&text, 1..3, &(second..second + 20), 100);
+        assert_eq!(found, [second..second + 3]);
+        assert_eq!(
+            text.sliced.borrow().last(),
+            Some(&(second..second + 20 + OVERHANG))
+        );
+    }
+
+    /// 範囲の終わりで始まって次の行へ続く一致も見つかる。読む所より先へ続く一致は、そこで切れる
+    #[test]
+    fn matches_running_past_the_requested_bytes() {
+        let text = Buffer::new(format!("{}\n{}\n", "a".repeat(40_000), "b".repeat(40_000)));
+        let found = highlight("a\\nb").ranges_within(&text, 0..2, &(39_990..40_001), 100);
+        assert_eq!(found, [39_999..40_002]);
+        let found = highlight("a+").ranges_within(&text, 0..2, &(0..10), 100);
+        assert_eq!(found, [0..10 + OVERHANG]);
+        // 文字の途中では切らない
+        let wide = Buffer::new("あ".repeat(40_000));
+        let found = highlight("あ+").ranges_within(&wide, 0..1, &(0..10), 100);
+        assert_eq!(found, [0..(10 + OVERHANG) / 3 * 3]);
     }
 
     const PATTERNS: &[&str] = &[

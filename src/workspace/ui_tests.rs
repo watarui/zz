@@ -202,6 +202,26 @@ fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
     })
 }
 
+/// 選んでいるタブの言語を、名前で選んだものにする（ステータスバーの言語のメニューで選ぶのと同じ）
+fn set_language(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str) {
+    use zz_core::app::document::DocumentEvent;
+
+    let language = crate::languages::current()
+        .by_name(name)
+        .expect("the language is defined");
+    cx.update(|window, cx| {
+        let view = workspace
+            .read(cx)
+            .active()
+            .cloned()
+            .expect("a document tab");
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::SetLanguage(language), window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
 fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     workspace.read_with(cx, |workspace, _| workspace.palette.is_some())
 }
