@@ -246,6 +246,12 @@ impl DocumentView {
         if !self.focus.start_forwarding() {
             return;
         }
+        log::debug!(
+            "{} -> editor (mode {:?}, selection {:?})",
+            action.name(),
+            self.vim.mode(),
+            self.state.read(cx).selected_range()
+        );
         let action = action.boxed_clone();
         let handle = self.state.read(cx).focus_handle(cx);
         let this = cx.entity().downgrade();

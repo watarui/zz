@@ -8,6 +8,7 @@
 
 mod against_core;
 mod base_folder;
+mod clipboard_keys;
 mod column_colors;
 mod context_menu;
 mod ex_commands;
@@ -20,6 +21,7 @@ mod mode_badge;
 mod multi_cursor;
 mod read_only_entries;
 mod replace_mode;
+mod search_line;
 mod search_marks;
 mod shared_text;
 mod status_menus;
