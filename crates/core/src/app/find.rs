@@ -7,7 +7,6 @@
 //!   （Make Illegal States Unrepresentable）。
 //! - 表示しているかと置換欄を出すかは `bool` 2 つでなく `Option<Panel>`。
 
-use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::i18n::Message;
@@ -337,7 +336,7 @@ impl FindBar {
             current,
         } = &mut self.query
         {
-            *matches = query.find_all(&whole(text));
+            *matches = query.find_all(&text.whole());
             *current = matches.iter().position(|range| range == selection);
         }
     }
@@ -380,7 +379,7 @@ impl FindBar {
             Direction::Forward => selection.start + selection.len().max(1),
             Direction::Backward => selection.start,
         };
-        let all = whole(text);
+        let all = text.whole();
         let Some(found) = query.find_next(&all, origin.min(all.len()), direction) else {
             return vec![FindCommand::Notify(FindNotice::NotFound)];
         };
@@ -396,7 +395,7 @@ impl FindBar {
         let Query::Ready { query, .. } = &self.query else {
             return vec![FindCommand::Beep];
         };
-        let all = whole(text);
+        let all = text.whole();
         let replacement = query.replacement(&self.replacement);
         let Some(replaced) = query.replace_at(&all, selection.clone(), &replacement) else {
             // 一致を選んでいなければ、まず次の一致を選ぶ
@@ -427,7 +426,7 @@ impl FindBar {
         let Query::Ready { query, .. } = &self.query else {
             return vec![FindCommand::Beep];
         };
-        let all = whole(text);
+        let all = text.whole();
         let result = query.replace_all(&all, &query.replacement(&self.replacement));
         if result.count == 0 {
             return vec![FindCommand::Notify(FindNotice::NotFound)];
@@ -451,11 +450,6 @@ fn build(pattern: &str, syntax: PatternSyntax, case: CaseSensitivity) -> Query {
         },
         Err(error) => Query::Invalid(error),
     }
-}
-
-/// 全体を 1 つの文字列で（全体を持っているテキストなら写さずに借りる）
-fn whole<T: TextSource + ?Sized>(text: &T) -> Cow<'_, str> {
-    text.whole()
 }
 
 /// 選択が空でなく 1 行に収まっていれば、その文字列
