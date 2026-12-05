@@ -1,5 +1,7 @@
 //! 保存時の改行コード。メモリ上は常に LF で持つ。
 
+use std::borrow::Cow;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LineEnding {
     Lf,
@@ -40,13 +42,13 @@ impl LineEnding {
         })
     }
 
-    /// CRLF と CR を LF にそろえる。
+    /// CRLF と CR を LF にそろえる。CR がなければ写さない（大きいファイルの読み込みで全文を写さないため）
     #[must_use]
-    pub fn normalize(text: &str) -> String {
+    pub fn normalize(text: &str) -> Cow<'_, str> {
         if !text.contains('\r') {
-            return text.to_string();
+            return Cow::Borrowed(text);
         }
-        text.replace("\r\n", "\n").replace('\r', "\n")
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     }
 
     /// LF をこの改行コードに置き換える。
@@ -74,6 +76,13 @@ mod tests {
     }
 
     #[test]
+    fn normalizing_text_without_cr_does_not_copy() {
+        assert!(matches!(LineEnding::normalize("a\nb\n"), Cow::Borrowed("a\nb\n")));
+        assert!(matches!(LineEnding::normalize(""), Cow::Borrowed("")));
+        assert!(matches!(LineEnding::normalize("a\r\nb"), Cow::Owned(_)));
+    }
+
+    #[test]
     fn display_names() {
         let names: Vec<&str> = LineEnding::ALL.iter().map(|e| e.display_name()).collect();
         assert_eq!(names, ["LF", "CRLF", "CR"]);
@@ -89,14 +98,15 @@ mod tests {
             fn normalization_is_idempotent(text in "[a\r\nあ]*") {
                 let once = LineEnding::normalize(&text);
                 prop_assert!(!once.contains('\r'));
-                prop_assert_eq!(LineEnding::normalize(&once), once);
+                prop_assert_eq!(LineEnding::normalize(&once), once.clone());
             }
 
             /// LF だけのテキストは、どの改行コードにしてから LF に戻しても元に戻る
             #[test]
             fn line_ending_conversion_round_trips(text in "[a\nあ😀]*") {
                 for ending in LineEnding::ALL {
-                    prop_assert_eq!(LineEnding::normalize(&ending.apply(&text)), text.clone());
+                    let applied = ending.apply(&text);
+                    prop_assert_eq!(LineEnding::normalize(&applied), text.as_str());
                 }
             }
         }

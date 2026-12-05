@@ -51,7 +51,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedDocument, DecodeError> {
         }
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
-        return Ok(make_document(text, TextEncoding::Utf8));
+        return Ok(make_document(text.to_string(), TextEncoding::Utf8));
     }
 
     let mut best: Option<(TextEncoding, String, usize)> = None;
@@ -69,7 +69,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedDocument, DecodeError> {
         }
     }
     let (encoding, text, _) = best.ok_or(DecodeError::UnknownEncoding)?;
-    Ok(make_document(&text, encoding))
+    Ok(make_document(text, encoding))
 }
 
 /// 文字コードを指定して読み込む（「指定の文字コードで開き直す」用）。BOM があれば取り除く。
@@ -84,7 +84,7 @@ pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedDocument
         return decode_as(bytes, TextEncoding::Utf8Bom);
     }
     let text = decode_body(body, encoding).ok_or(DecodeError::Invalid(encoding))?;
-    Ok(make_document(&text, encoding))
+    Ok(make_document(text, encoding))
 }
 
 /// LF 正規化済みのテキストを、指定の改行コード・文字コードのバイト列にする。
@@ -151,11 +151,17 @@ fn legacy_codec(encoding: TextEncoding) -> &'static Encoding {
     }
 }
 
-fn make_document(raw: &str, encoding: TextEncoding) -> DecodedDocument {
+/// 読んだテキストを LF にそろえる。CR がなければ、読んだ文字列をそのまま使う（写さない）
+fn make_document(raw: String, encoding: TextEncoding) -> DecodedDocument {
+    let line_ending = LineEnding::detect(&raw).unwrap_or(LineEnding::Lf);
+    let normalized = match LineEnding::normalize(&raw) {
+        std::borrow::Cow::Owned(normalized) => Some(normalized),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
     DecodedDocument {
-        text: LineEnding::normalize(raw),
+        text: normalized.unwrap_or(raw),
         encoding,
-        line_ending: LineEnding::detect(raw).unwrap_or(LineEnding::Lf),
+        line_ending,
     }
 }
 
@@ -427,7 +433,7 @@ mod tests {
             /// Unicode で表せるテキストは、UTF-8 / UTF-16 のどれで保存しても読み戻すと同じになる
             #[test]
             fn unicode_encodings_round_trip(text in "\\PC*", ending_index in 0usize..3) {
-                let text = LineEnding::normalize(&text);
+                let text = LineEnding::normalize(&text).into_owned();
                 let ending = LineEnding::ALL[ending_index];
                 for encoding in [TextEncoding::Utf8Bom, TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
                     let bytes = encode(&text, encoding, ending).unwrap();
