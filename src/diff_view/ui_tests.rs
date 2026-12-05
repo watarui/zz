@@ -7,12 +7,13 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Action, Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope, Side};
 use zz_core::config::AppConfig;
 
 use super::{DiffView, Half, ToggleDiffLayout, ToggleDiffScope};
 use crate::host::memory::MemoryHost;
+use crate::test_support::act;
 
 // ---- 補助 ----
 
@@ -56,11 +57,6 @@ fn open_with<'a>(
 
 fn click(cx: &mut VisualTestContext, id: &'static str) {
     cx.update(|window, cx| window.click(id, cx));
-    cx.run_until_parked();
-}
-
-fn act(cx: &mut VisualTestContext, action: impl Action) {
-    cx.update(|window, cx| window.dispatch_action(Box::new(action), cx));
     cx.run_until_parked();
 }
 

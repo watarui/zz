@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Action, ClipboardItem, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::AppConfig;
@@ -34,6 +34,7 @@ use crate::diff_view::DiffView;
 use crate::host::memory::{MemoryHost, SavedSession};
 use crate::pane::Pane;
 use crate::session::{SavedTab, Session};
+use crate::test_support::{act, input, press, primary, render};
 
 mod compare_tests;
 mod palette_tests;
@@ -98,37 +99,6 @@ fn without_vim() -> AppConfig {
     let mut config = AppConfig::default();
     config.vim.enabled = false;
     config
-}
-
-/// Action を送る（キー・メニュー・パレットから送るのと同じ）
-fn act(cx: &mut VisualTestContext, action: impl Action) {
-    cx.update(|window, cx| window.dispatch_action(Box::new(action), cx));
-    cx.run_until_parked();
-}
-
-fn press(cx: &mut VisualTestContext, keys: &str) {
-    cx.update(|window, cx| window.press(keys, cx));
-    cx.run_until_parked();
-}
-
-fn input(cx: &mut VisualTestContext, text: &str) {
-    cx.update(|window, cx| window.input(text, cx));
-    cx.run_until_parked();
-}
-
-/// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`keymap` と同じ）
-fn primary(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("cmd-{key}")
-    } else {
-        format!("ctrl-{key}")
-    }
-}
-
-/// 1 フレーム描く（描くときに決まるもの: ウインドウのタイトル・要素の位置）
-fn render(cx: &mut VisualTestContext) {
-    cx.update(TestWindowExt::render_frame);
-    cx.run_until_parked();
 }
 
 fn open_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str) {

@@ -14,6 +14,7 @@ use zz_core::app::tabs::DocumentId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::palette::{Entry, Run};
+use crate::test_support::{input, press};
 use crate::workspace::{CloseTab, NewTab};
 
 /// 受け取ったイベント（読みやすい文にしたもの）
@@ -54,16 +55,6 @@ fn open(
     });
     cx.run_until_parked();
     (view, events, cx)
-}
-
-fn press(cx: &mut VisualTestContext, keys: &str) {
-    cx.update(|window, cx| window.press(keys, cx));
-    cx.run_until_parked();
-}
-
-fn input(cx: &mut VisualTestContext, text: &str) {
-    cx.update(|window, cx| window.input(text, cx));
-    cx.run_until_parked();
 }
 
 fn taken(events: &Events) -> Vec<String> {

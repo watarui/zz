@@ -20,13 +20,14 @@ use std::sync::Arc;
 
 use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Action, ClipboardItem, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 use zz_core::encoding::{FileMode, TextEncoding};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
+use crate::test_support::{act, clipboard_key, keys, press, primary, summary};
 
 use super::grid::{
     SortAscending, SortDescending, TABLE_ID, cell_id, column_header_id, row_number_id,
@@ -112,29 +113,6 @@ fn open_restored<'a>(
     })
 }
 
-/// macOS では Cmd、Linux では Ctrl を付けたキー（アプリのショートカットの修飾キー。`main.rs` の `primary!` と同じ）
-fn primary(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("cmd-{key}")
-    } else {
-        format!("ctrl-{key}")
-    }
-}
-
-/// コピー・貼り付け・カットのキー。Linux では Ctrl-C / V / X は Vim のキー（Ctrl-V は矩形選択）なので、
-/// Cmd を Ctrl 系に割り当て直している環境と同じく Ctrl-Insert / Shift-Insert / Shift-Delete を使う
-fn clipboard_key(action: &str) -> String {
-    if cfg!(target_os = "macos") {
-        return primary(action);
-    }
-    match action {
-        "c" => "ctrl-insert",
-        "v" => "shift-insert",
-        _ => "shift-delete",
-    }
-    .to_string()
-}
-
 /// スクラッチパッドを見えないウインドウに出す
 fn open_scratch<'a>(
     cx: &'a mut TestAppContext,
@@ -146,12 +124,6 @@ fn open_scratch<'a>(
     show(cx, AppConfig::default(), |config, window, cx| {
         DocumentView::scratch(config, host, text, window, cx)
     })
-}
-
-/// キーを 1 つ押す（`cmd-d` `ctrl-alt-w` のような GPUI の書き方。アプリのショートカットを送るときに使う）
-fn press(cx: &mut VisualTestContext, key: &str) {
-    cx.update(|window, cx| window.press(key, cx));
-    cx.run_until_parked();
 }
 
 /// Vim を使わない設定
@@ -221,41 +193,6 @@ fn colored(config: &mut AppConfig) {
 fn plain_table(config: &mut AppConfig) {
     config.csv.table = true;
     config.vim.enabled = false;
-}
-
-/// キーを順に打つ。`<esc>` `<enter>` `<s-tab>` `<c-r>` のように書いたものは 1 つのキー、ほかは文字
-fn keys(cx: &mut VisualTestContext, keys: &str) {
-    let mut rest = keys;
-    while let Some(ch) = rest.chars().next() {
-        let special = rest
-            .strip_prefix('<')
-            .and_then(|tail| tail.split_once('>'))
-            .filter(|(name, _)| !name.is_empty());
-        if let Some((name, tail)) = special {
-            let key = match name {
-                "esc" => "escape".to_string(),
-                "bs" => "backspace".to_string(),
-                "del" => "delete".to_string(),
-                name => match name.split_once('-') {
-                    Some(("s", key)) => format!("shift-{key}"),
-                    Some(("c", key)) => format!("ctrl-{key}"),
-                    _ => name.to_string(),
-                },
-            };
-            cx.update(|window, cx| window.press(&key, cx));
-            rest = tail;
-        } else {
-            cx.update(|window, cx| window.input(&ch.to_string(), cx));
-            rest = &rest[ch.len_utf8()..];
-        }
-        cx.run_until_parked();
-    }
-}
-
-/// アクションを送る（メニューやショートカットから来るもの）
-fn act(cx: &mut VisualTestContext, action: impl Action) {
-    cx.update(|window, cx| window.dispatch_action(Box::new(action), cx));
-    cx.run_until_parked();
 }
 
 fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
@@ -660,6 +597,23 @@ fn text_view_is_editable_with_vim(cx: &mut TestAppContext) {
     keys(cx, "ix<esc>");
     assert_eq!(text(&view, cx), "xa,b\n");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// 失敗したときに読む要約に、モード・カーソルの行と列・選択・知らせ・テキストが出る
+#[gpui_kit::test]
+fn summary_describes_mode_cursor_and_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\n", |_| {});
+    keys(cx, "jl/zz<enter>");
+    let summary = summary(&view, cx);
+    assert!(
+        summary.starts_with("mode=Normal cursor=4 (line 1, column 1) selection=4..4 "),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("message=\"E486: Pattern not found: zz\" (error)"),
+        "{summary}"
+    );
+    assert!(summary.ends_with("text=\"ab\\ncd\\n\""), "{summary}");
 }
 
 /// `jk` で Insert モードを抜けると、打った `j` を消し、Esc と同じくカーソルを 1 文字左（打った最後の文字）に置く

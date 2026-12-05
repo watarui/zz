@@ -394,6 +394,41 @@ impl DocumentView {
 
 /// 外から読むもの
 impl DocumentView {
+    /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
+    #[cfg(test)]
+    pub fn summary(&self, cx: &App) -> String {
+        let state = self.state.read(cx);
+        let text = state.text().to_string();
+        let cursor = state.cursor();
+        let before = text.get(..cursor).unwrap_or_default();
+        let line = before.matches('\n').count();
+        let column = before
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count();
+        let visible = state
+            .visible_row_range()
+            .map_or_else(|| "-".to_string(), |rows| format!("{rows:?}"));
+        let grid = self.grid_cursor().map_or_else(
+            || "-".to_string(),
+            |(row, column)| format!("{row}:{column}"),
+        );
+        let message = self.messages.text().unwrap_or_default();
+        let error = if self.messages.shows_error() {
+            " (error)"
+        } else {
+            ""
+        };
+        format!(
+            "mode={:?} cursor={cursor} (line {line}, column {column}) selection={:?} visible={visible} \
+             grid={grid} message={message:?}{error}\ntext={text:?}",
+            self.shown_mode(),
+            state.selected_range(),
+        )
+    }
+
     fn vim_enabled(&self) -> bool {
         self.config.vim.enabled
     }
