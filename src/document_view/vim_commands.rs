@@ -6,14 +6,16 @@
 
 use std::ops::Range;
 
-use gpui_kit::base::input::{Backspace, Enter, IndentInline, Redo, Undo};
+use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline, Redo, Undo};
 use gpui_kit::component::input::EditorState;
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, LineWrapper, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
 use zz_core::config::AppConfig;
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
-use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport, Wrap};
+use zz_core::vim::{
+    Command, Event, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Wrap,
+};
 
 use super::command_line::ExUi;
 use super::editor::TextChange;
@@ -51,6 +53,36 @@ pub(super) fn viewport(state: &EditorState) -> Viewport {
     }
 }
 
+/// エディタコンポーネントの折り返しから、行の段を答える（`gj` `gk`）。
+///
+/// 段の頭は折り返しの表（`display_map`。見えていない行も含めて全体を覆い、編集するとその場で折り返し直す）から
+/// 読む。続きの段の字下げは、エディタコンポーネントの既定（`WrappingIndent::Same`）と同じく、行頭の空白
+/// （`' '` だけ。上限 [`LineWrapper::MAX_INDENT`]）の数
+struct EditorRows<'a>(&'a EditorState);
+
+impl ScreenRows for EditorRows<'_> {
+    fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>> {
+        let rope = RopeText(self.0.text());
+        // `.` やマクロの再生の途中で変えた行は、エディタの折り返しと合わないので答えない
+        if line >= rope.line_count() || rope.line(line) != text {
+            return None;
+        }
+        let map = self.0.display_map();
+        let rows = map.buffer_line_to_display_row_range(line)?;
+        let limit = usize::try_from(LineWrapper::MAX_INDENT).unwrap_or(usize::MAX);
+        let indent = text.chars().take_while(|&ch| ch == ' ').count().min(limit);
+        Some(
+            rows.filter(|&row| map.display_row_to_wrap_row(row).is_some())
+                .enumerate()
+                .map(|(index, row)| ScreenRow {
+                    start: map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0)).col,
+                    indent: if index == 0 { 0 } else { indent },
+                })
+                .collect(),
+        )
+    }
+}
+
 impl DocumentView {
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
     pub(super) fn send(
@@ -63,6 +95,7 @@ impl DocumentView {
         let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.clone());
         let reaction = {
             let state = self.state.read(cx);
+            let rows = EditorRows(state);
             let view = View {
                 text: &RopeText(state.text()),
                 selection: state.selected_range(),
@@ -71,7 +104,11 @@ impl DocumentView {
                     .annotations
                     .as_ref()
                     .map_or(&[], annotations::Annotations::changes),
-                wrap: Wrap::Off,
+                wrap: if self.wraps() {
+                    Wrap::On(&rows)
+                } else {
+                    Wrap::Off
+                },
             };
             let mode = self.vim.mode();
             let _span = crate::telemetry::span("vim.key");
