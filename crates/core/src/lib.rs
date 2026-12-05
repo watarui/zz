@@ -3,6 +3,7 @@
 //! オフセットはすべて UTF-8 のバイトオフセット。
 
 pub mod app;
+pub mod cli;
 pub mod config;
 pub mod encoding;
 pub mod env_path;
