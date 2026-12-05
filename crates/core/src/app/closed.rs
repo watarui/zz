@@ -76,8 +76,11 @@ mod tests {
     #[test]
     fn the_last_closed_tab_comes_out_first() {
         let mut closed = ClosedTabs::default();
+        assert!(closed.is_empty());
         closed.push(&path("/a"));
         closed.push(&path("/b"));
+        assert!(!closed.is_empty());
+        assert_eq!(closed.len(), 2);
         assert_eq!(closed.pop_unopened(|_| false), Some(path("/b")));
         assert_eq!(closed.pop_unopened(|_| false), Some(path("/a")));
         assert_eq!(closed.pop_unopened(|_| false), None);

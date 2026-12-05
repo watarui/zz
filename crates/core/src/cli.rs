@@ -596,10 +596,22 @@ mod tests {
         assert_eq!(offset("あいう\n", 1, 5), 9);
     }
 
-    /// 行の全体を取り出したかを数えるテキスト（範囲の読み出しと文字の境界は、中の [`Buffer`] にそのまま尋ねる）
+    /// 行の全体を取り出したかと、範囲で写したバイトの数を数えるテキスト
+    /// （範囲の読み出しと文字の境界は、中の [`Buffer`] にそのまま尋ねる）
     struct LineReads {
         buffer: Buffer,
         lines: std::cell::Cell<usize>,
+        sliced: std::cell::Cell<usize>,
+    }
+
+    impl LineReads {
+        fn new(text: String) -> Self {
+            Self {
+                buffer: Buffer::new(text),
+                lines: std::cell::Cell::new(0),
+                sliced: std::cell::Cell::new(0),
+            }
+        }
     }
 
     impl TextSource for LineReads {
@@ -620,6 +632,7 @@ mod tests {
             self.buffer.line(line)
         }
         fn slice(&self, range: std::ops::Range<usize>) -> String {
+            self.sliced.set(self.sliced.get() + range.len());
             self.buffer.slice(range)
         }
         fn is_char_boundary(&self, offset: usize) -> bool {
@@ -630,13 +643,25 @@ mod tests {
     /// とても長い 1 行でも、列までの文字だけを読む（行の全体を取り出さない）
     #[test]
     fn offset_at_reads_only_up_to_the_column() {
-        let text = LineReads {
-            buffer: Buffer::new(format!("first\n{}\n", "あ".repeat(100_000))),
-            lines: std::cell::Cell::new(0),
-        };
+        let text = LineReads::new(format!("first\n{}\n", "あ".repeat(100_000)));
         let position = Position { line: 2, column: 5 };
         assert_eq!(offset_at(&text, position), 6 + 4 * 3);
         assert_eq!(text.lines.get(), 0);
+        assert!(text.sliced.get() <= 4 * 4);
+    }
+
+    /// 行の長さ（バイト）以上の列は、2 行目より後ろでも、行を 1 バイトも写さずに行の終わり
+    #[test]
+    fn offset_at_reads_nothing_for_a_column_past_the_bytes_of_the_line() {
+        let text = LineReads::new(format!("first\n{}\n", "a".repeat(1000)));
+        // 列 1001 は、飛ばす文字が行の長さ（1000 バイト）ちょうど
+        let position = Position {
+            line: 2,
+            column: 1001,
+        };
+        assert_eq!(offset_at(&text, position), 6 + 1000);
+        assert_eq!(text.lines.get(), 0);
+        assert_eq!(text.sliced.get(), 0);
     }
 
     proptest! {

@@ -658,6 +658,20 @@ fn a_long_macro_is_cut() {
     assert_eq!(contents(&hints), [('a', expected.as_str())]);
 }
 
+/// 切り詰めたあとの幅に足りる分までは書く（足りないうちに書くのをやめない）
+#[test]
+fn a_macro_is_written_far_enough_to_fill_the_width() {
+    // 全角の文字は 3 バイトで 2 桁。バイトの数ではなく、幅を超えるまで書いてから切る
+    let wide = MacroStep::Key(KeyInput::plain(Key::Char('あ'), Millis(0)));
+    let steps: Vec<MacroStep> = std::iter::repeat_n(wide, 20).collect();
+    let expected = format!("{}…", "あ".repeat(PREVIEW_WIDTH / 2 - 1));
+    assert_eq!(preview(&typed_keys(&steps)), expected);
+    // 打った文字は幅より 1 文字多く取る（ちょうど幅の分だけ取ると、切り詰めの印が付かない）
+    let steps = [MacroStep::Typed("x".repeat(PREVIEW_WIDTH + 10))];
+    let expected = format!("{}…", "x".repeat(PREVIEW_WIDTH - 1));
+    assert_eq!(preview(&typed_keys(&steps)), expected);
+}
+
 #[test]
 fn special_keys_are_written_the_vim_way() {
     let key = |key, modifier| {
