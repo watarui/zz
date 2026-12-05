@@ -139,6 +139,8 @@ pub struct DocumentView {
     text_copy: TextCopy,
     /// ステータスバーに出す選択の要約の覚え（同じ選択を描くたびに数え直さない）
     selection_summary: SummaryMemo,
+    /// エディタコンポーネントに最後に入れた、折り返すかどうか（変わったときだけ入れ直す）
+    wrap_applied: bool,
     /// エディタコンポーネントのハイライトに設定している言語
     highlighted: Language,
     /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -265,6 +267,8 @@ impl DocumentView {
         let mut this = Self {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
+            // `editor::new_state` が作るときに渡した値
+            wrap_applied: document.wraps(&config),
             highlighted: document.language().clone(),
             column_colors,
             vim: Vim::new(vim_commands::vim_settings(&config, &document)),

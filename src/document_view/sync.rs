@@ -107,7 +107,7 @@ impl DocumentView {
     }
 
     /// 折り返し・行番号・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
-    /// （エディタコンポーネントは、同じ値なら作り直さない）
+    /// （エディタコンポーネントは、同じ値なら作り直さない。折り返しだけは、こちらで変わったときに限る）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
         // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
@@ -115,6 +115,10 @@ impl DocumentView {
         // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる
         let read_only = self.document.access() == Access::ReadOnly;
         let wrap = self.document.wraps(&self.config);
+        // 折り返しは、変わったときだけ入れる。エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、
+        // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で
+        // 本当の幅で折り返す
+        let wrap_changed = std::mem::replace(&mut self.wrap_applied, wrap) != wrap;
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
         let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);
@@ -125,7 +129,9 @@ impl DocumentView {
         self.state.update(cx, |state, cx| {
             state.set_tab_size(tab, cx);
             state.set_readonly(read_only, cx);
-            state.set_soft_wrap(wrap, window, cx);
+            if wrap_changed {
+                state.set_soft_wrap(wrap, window, cx);
+            }
             state.set_line_number(line_numbers, window, cx);
             state.set_show_whitespaces(whitespaces, window, cx);
         });
