@@ -10,12 +10,13 @@ use std::time::Instant;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, Focusable, HighlightStyle, Hsla,
+    AnyElement, App, Context, Div, FocusHandle, Focusable, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
-    Styled, StyledText, TextRun, Window, div, font, px, uniform_list,
+    Stateful, Styled, StyledText, TestSupportExt as _, TextRun, Window, div, font, px,
+    uniform_list,
 };
 use zz_core::app::diff::{self, Diff, Direction, Job, Lines};
-use zz_core::transform::line_diff::{Row, Side, UnifiedLine, line_text};
+use zz_core::transform::line_diff::{Row, Side, UnifiedLine, Version, line_text};
 
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
@@ -323,6 +324,10 @@ fn unified_row(line: &UnifiedLine, sources: Sources, digits: usize, colors: &Col
             colors,
         ),
         UnifiedLine::Skipped(count) => skipped_row(*count, colors),
+        UnifiedLine::NoNewline(_) => no_newline(colors)
+            .w_full()
+            .test_support()
+            .into_any_element(),
     }
 }
 
@@ -378,6 +383,19 @@ fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> Any
             )
         }
         Row::Skipped(count) => return skipped_row(*count, colors),
+        // 印は改行のない側の列に出し、相手側は空欄
+        Row::NoNewline(version) => {
+            let marker = no_newline(colors)
+                .flex_1()
+                .min_w_0()
+                .test_support()
+                .into_any_element();
+            let blank = half(None, Kind::Same, digits, colors);
+            match version {
+                Version::Old => (marker, blank),
+                Version::New => (blank, marker),
+            }
+        }
     };
     let (left, right) = if colors.swap_columns {
         (right, left)
@@ -427,6 +445,18 @@ fn skipped_row(count: usize, colors: &Colors) -> AnyElement {
         .text_color(colors.muted)
         .child(tf!("⋯ {} lines", count))
         .into_any_element()
+}
+
+/// 最後の改行がない印（省略の行と同じ色。幅は呼ぶ側が決める）
+fn no_newline(colors: &Colors) -> Stateful<Div> {
+    div()
+        .id("diff-no-newline")
+        .px_2()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .bg(colors.skipped)
+        .text_color(colors.muted)
+        .child(t("No newline at the end"))
 }
 
 /// 行の本文。変わった文字は濃い色で塗る
@@ -536,5 +566,45 @@ mod tests {
             ("    x".to_string(), vec![0..4])
         );
         assert_eq!(expand_tabs("ab", &[0..1]), ("ab".to_string(), vec![0..1]));
+    }
+
+    /// 描いた画面にある、最後の改行がない印の数
+    fn no_newline_markers(cx: &mut gpui_kit::VisualTestContext) -> usize {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_all("diff-no-newline").len()
+        })
+    }
+
+    /// AI バーの差分でも、最後の改行の有無だけが違えば、最後の行を変更にして印を出す（上下でも左右でも 1 つ）
+    #[gpui_kit::test]
+    fn a_missing_final_newline_is_marked_in_the_bar(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::load(cx);
+        });
+        let side = |text: &str| diff::Side {
+            title: String::new(),
+            text: text.into(),
+        };
+        let (view, cx) =
+            cx.add_window_view(|_, cx| DiffRows::new(side("a\nb\n"), side("a\nb"), cx));
+        let counts = view.read_with(cx, |view, _| view.diff.counts());
+        assert_eq!((counts.added, counts.removed), (1, 1));
+        // `a` `−b` `+b` `印`
+        assert_eq!(view.read_with(cx, |view, _| view.diff.lines().len()), 4);
+        assert_eq!(no_newline_markers(cx), 1);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.toggle_layout(&ToggleDiffLayout, window, cx);
+            });
+        });
+        // `a|a` `b|b` `|印`
+        assert_eq!(view.read_with(cx, |view, _| view.diff.lines().len()), 3);
+        assert_eq!(no_newline_markers(cx), 1);
+        // 両方とも改行で終われば、印はない
+        let (_, cx) = cx.add_window_view(|_, cx| DiffRows::new(side("a\n"), side("b\n"), cx));
+        assert_eq!(no_newline_markers(cx), 0);
     }
 }
