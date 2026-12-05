@@ -151,8 +151,8 @@ pub(super) enum TextChange<'a> {
     /// 利用者の編集: テキストを変えるアクション（Backspace・改行・字下げ・元に戻す・やり直す）を、
     /// その場でエディタコンポーネントに送る（フォーカスがなくても届く）
     Action(&'a dyn Action),
-    /// ファイルを読み直した中身で置き換える。利用者の編集ではないので、読み取り専用のタブでも通す
-    Reload { range: Range<usize>, text: &'a str },
+    /// ファイルを読み直した中身で全体を置き換える。利用者の編集ではないので、読み取り専用のタブでも通す
+    Reload { text: &'a str },
 }
 
 impl TextChange<'_> {
@@ -208,11 +208,18 @@ impl DocumentView {
         // 版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない
         self.forget_text_copy();
         match change {
-            TextChange::Replace { range, text } | TextChange::Reload { range, text } => {
+            TextChange::Replace { range, text } => {
                 self.state.update(cx, |state, cx| {
                     let len = state.text().len();
                     let range = range.start.min(len)..range.end.min(len);
                     state.set_selected_range(range, cx);
+                    state.replace(text.to_string(), window, cx);
+                });
+            }
+            TextChange::Reload { text } => {
+                self.state.update(cx, |state, cx| {
+                    let all = 0..state.text().len();
+                    state.set_selected_range(all, cx);
                     state.replace(text.to_string(), window, cx);
                 });
             }
