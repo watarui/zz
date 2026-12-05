@@ -4,8 +4,6 @@
 //! リポジトリ・ブランチ・ファイルの状態・最後のコミットを見せ、`HEAD` と比べられる。
 //! 情報は開いたとき・保存したとき・タブやウインドウを選び直したときに読み直す（`git` は裏で動かす）。
 
-use std::path::{Path, PathBuf};
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
@@ -35,15 +33,19 @@ pub(super) struct GitStatus {
 }
 
 impl GitStatus {
-    /// git の情報を裏で読み直す（`path` がなければ忘れる）。読み終えて変わっていたら描き直す
-    fn refresh(&mut self, path: Option<PathBuf>, cx: &mut Context<DocumentView>) {
-        let Some(path) = path else {
+    /// git の情報を裏で読み直す（`reading` がなければ忘れる）。読み終えて変わっていたら描き直す
+    fn refresh(
+        &mut self,
+        reading: Option<crate::host::HostFuture<Option<GitInfo>>>,
+        cx: &mut Context<DocumentView>,
+    ) {
+        let Some(reading) = reading else {
             self.info = None;
             self.reading = None;
             return;
         };
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let info = crate::git::read(&path).await;
+            let info = reading.await;
             let _ = this.update(cx, |this, cx| {
                 if this.git.info != info {
                     this.git.info = info;
@@ -80,10 +82,10 @@ impl GitStatus {
 }
 
 impl DocumentView {
-    /// 開いているファイルの git の情報を読み直す
+    /// 開いているファイルの git の情報を読み直す（`git` は [`Host`](crate::host::Host) 越しに動かす）
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
-        let path = self.document.path().map(Path::to_path_buf);
-        self.git.refresh(path, cx);
+        let reading = self.document.path().map(|path| self.host.git_status(path));
+        self.git.refresh(reading, cx);
     }
 
     /// git の表示（差分の一覧では出さない）
@@ -131,17 +133,6 @@ fn comparable_with_head(info: &GitInfo) -> bool {
     info.last_commit.is_some()
 }
 
-/// テストから git の情報を決める窓口（画面を出さないテストでは `git` を動かせない）
-#[cfg(test)]
-impl DocumentView {
-    pub(super) fn set_git_info(&mut self, info: Option<GitInfo>, cx: &mut Context<Self>) {
-        // 読んでいる途中のものがあれば捨てる（読み終えて上書きしないよう）
-        self.git.reading = None;
-        self.git.info = info;
-        cx.notify();
-    }
-}
-
 fn shorten(text: &str) -> String {
     if text.chars().count() <= SUBJECT_MAX {
         return text.to_string();
@@ -154,6 +145,7 @@ fn shorten(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use zz_core::git::{Commit, FileStatus};
 
     fn info(file: FileStatus, last_commit: Option<Commit>) -> GitInfo {

@@ -1,7 +1,8 @@
 //! Shell の外界（ファイル・設定ファイル・データフォルダ）への入口。
 //!
 //! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::document_view::DocumentView`]）は、
-//! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す、をすべてこの trait 越しに頼む。
+//! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる、を
+//! すべてこの trait 越しに頼む。
 //! 本物は [`Disk`]（ディスクに読み書きする）。
 //! テストでは記憶だけの実装を渡すので、見えないウインドウでタブやパレットを動かしても、
 //! 利用者の設定フォルダやデータフォルダには触らない。
@@ -18,6 +19,7 @@ use std::time::SystemTime;
 use gpui_kit::App;
 use zz_core::app::recent::Recent;
 use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
+use zz_core::git::GitInfo;
 
 use crate::config_file::Loaded;
 use crate::file::{LoadError, SaveError};
@@ -99,6 +101,14 @@ pub trait Host: Send + Sync {
 
     /// AI のコマンド（設定の `[ai]`）を動かす。返した Future を捨てるとプロセスも止まる
     fn run_ai(&self, job: AiJob) -> CommandOutput;
+
+    /// `path` のファイルが git のリポジトリの中なら、その情報（ステータスバーの git の表示）。
+    /// リポジトリの外にある・`git` がないときは `None`。返した Future を捨てると `git` も止まる
+    fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>>;
+
+    /// 最後のコミット（`HEAD`）に入っている `path` のファイルの中身（HEAD との比較）。
+    /// 読めなければ利用者に見せる理由。返した Future を捨てると `git` も止まる
+    fn git_head_contents(&self, path: &Path) -> HostFuture<Result<Vec<u8>, String>>;
 }
 
 /// AI に頼むこと
@@ -115,8 +125,11 @@ pub enum AiJob {
     },
 }
 
-/// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由）を待つ Future。画面のスレッドで待つ
-pub type CommandOutput = Pin<Box<dyn Future<Output = Result<String, String>>>>;
+/// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
+pub type HostFuture<T> = Pin<Box<dyn Future<Output = T>>>;
+
+/// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由）を待つ Future
+pub type CommandOutput = HostFuture<Result<String, String>>;
 
 /// ファイルマネージャでの見せ方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,11 +280,22 @@ impl Host for Disk {
             )),
         }
     }
+
+    fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>> {
+        let path = path.to_path_buf();
+        Box::pin(async move { crate::git::read(&path).await })
+    }
+
+    fn git_head_contents(&self, path: &Path) -> HostFuture<Result<Vec<u8>, String>> {
+        let path = path.to_path_buf();
+        Box::pin(async move { crate::git::head_contents(&path).await })
+    }
 }
 
 /// テストの環境: ファイルも設定も記憶の中だけに持ち、書き出されたものを覚えておく。
 /// 外部コマンドは動かさず、結果はテストが渡す（[`memory::MemoryHost::finish_command`]。GPUI のテスト用の
-/// 実行環境は、ほかのスレッドからの起こしを許さないので、本物のプロセスは待てない）
+/// 実行環境は、ほかのスレッドからの起こしを許さないので、本物のプロセスは待てない）。
+/// git も動かさず、テストが置いた情報と `HEAD` の中身を返す（[`memory::MemoryHost::with_git_status`]）
 #[cfg(test)]
 pub mod memory {
     use std::collections::{HashMap, HashSet};
@@ -282,8 +306,9 @@ pub mod memory {
     use zz_core::app::recent::Recent;
     use zz_core::app::tabs::DocumentId;
     use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
+    use zz_core::git::GitInfo;
 
-    use super::{Host, Reveal};
+    use super::{Host, HostFuture, Reveal};
     use crate::config_file::Loaded;
     use crate::file::{LoadError, SaveError};
     use crate::session::Session;
@@ -333,6 +358,10 @@ pub mod memory {
         commands: Mutex<Vec<PendingCommand>>,
         /// ファイルを読んだ回数（たどったあとのパスごと。文字コードを指定した読み直しも数える）
         loads: Mutex<HashMap<PathBuf, usize>>,
+        /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
+        git_status: Mutex<HashMap<PathBuf, GitInfo>>,
+        /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
+        git_head: Mutex<HashMap<PathBuf, Vec<u8>>>,
     }
 
     /// 動かすよう頼まれた外部コマンド（AI のコマンドも）と、その結果を渡す口（待っている側が捨てられると送れなくなる）
@@ -386,6 +415,27 @@ pub mod memory {
         /// 書けないファイルにする（保存すると失敗する）
         pub fn with_unwritable(self, path: &str) -> Self {
             lock(&self.unwritable).insert(PathBuf::from(path));
+            self
+        }
+
+        /// git で管理されているファイルにする（置かなければリポジトリの外）
+        pub fn with_git_status(self, path: &str, info: GitInfo) -> Self {
+            self.set_git_status(path, Some(info));
+            self
+        }
+
+        /// git の情報を変える（ほかのところでコミットした・`None` でリポジトリの外）。次に読み直したときに見える
+        pub fn set_git_status(&self, path: &str, info: Option<GitInfo>) {
+            let mut status = lock(&self.git_status);
+            match info {
+                Some(info) => status.insert(PathBuf::from(path), info),
+                None => status.remove(Path::new(path)),
+            };
+        }
+
+        /// 最後のコミット（`HEAD`）に入っている中身を、バイト列のまま置く（置かなければ `HEAD` にない）
+        pub fn with_git_head(self, path: &str, bytes: &[u8]) -> Self {
+            lock(&self.git_head).insert(PathBuf::from(path), bytes.to_vec());
             self
         }
 
@@ -696,6 +746,20 @@ pub mod memory {
                     ..
                 } => self.pending(format!("{command} ({file_name})"), prompt),
             }
+        }
+
+        /// 置いた情報をすぐ返す（本物と同じく、待つのは画面のスレッドで）
+        fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>> {
+            let info = lock(&self.git_status).get(path).cloned();
+            Box::pin(std::future::ready(info))
+        }
+
+        fn git_head_contents(&self, path: &Path) -> HostFuture<Result<Vec<u8>, String>> {
+            let contents = lock(&self.git_head)
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("{} is not in HEAD", path.display()));
+            Box::pin(std::future::ready(contents))
         }
     }
 }
