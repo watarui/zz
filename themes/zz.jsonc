@@ -1,8 +1,10 @@
 // zz — the built-in theme: matte black ink and unbleached paper, with a single red.
 //
 // Color is rationed. Text is told apart by tone, weight and slant; red marks only
-// literal values (numbers, constants, escapes) and errors. The one exception is the Vim
-// mode indicator in the status bar: a matte pastel per mode, so the mode is seen at a glance.
+// literal values (numbers, constants, escapes) and errors. The exceptions are the Vim
+// mode indicator in the status bar: a matte pastel per mode, so the mode is seen at a glance,
+// and the columns of CSV / TSV: a hue per column, so a column can be followed down the rows.
+// Themes without "csv.columns" get the same twelve colors.
 //
 // This file is recreated when missing, so to make your own theme, copy it under another
 // name, change "name" (the set) and each theme's "name", and pick it with "Select Theme".
@@ -80,6 +82,12 @@
         "editor.line_number": "#4c4a46",
         "editor.active_line_number": "#d2cec6",
         "editor.invisible": "#4c4a46",
+        // CSV / TSV column colors, from the first column on (repeated when there are more columns).
+        // config.toml's csv_palette overrides them.
+        "csv.columns": [
+          "#e06c75", "#4ec9a0", "#e27ad0", "#b5d36b", "#8c9eff", "#f0a050",
+          "#56b6c2", "#f48fb1", "#98c379", "#c678dd", "#e5c07b", "#61afef",
+        ],
         "error": "#c9463d",
         "warning": "#c2a56d",
         "info": "#8c9aa8",
@@ -204,6 +212,12 @@
         "editor.line_number": "#aeaaa2",
         "editor.active_line_number": "#1c1c1c",
         "editor.invisible": "#aeaaa2",
+        // CSV / TSV column colors, from the first column on (repeated when there are more columns).
+        // config.toml's csv_palette overrides them.
+        "csv.columns": [
+          "#c0392b", "#00876b", "#ad1f8a", "#5b8c00", "#3f51b5", "#d35400",
+          "#00838f", "#c2185b", "#2e7d32", "#8e44ad", "#9a7d0a", "#1f6feb",
+        ],
         "error": "#b8281f",
         "warning": "#96762c",
         "info": "#55677a",
