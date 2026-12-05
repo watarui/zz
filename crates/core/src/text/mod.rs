@@ -7,8 +7,10 @@
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
+//! - 選んでいる範囲の行数と文字数（[`selection_summary`]。ステータスバーに出す）。
 
 mod boundary;
+pub mod selection_summary;
 
 pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
 

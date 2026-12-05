@@ -20,6 +20,7 @@ pub mod measure;
 pub mod resume;
 pub mod shown;
 pub mod sort;
+pub mod summary;
 
 use std::borrow::Cow;
 use std::ops::Range;
