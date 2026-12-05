@@ -15,6 +15,7 @@ use gpui_kit::{
     px,
 };
 use zz_core::app::grid::Shape;
+use zz_core::sheet::found::Hit;
 use zz_core::sheet::{CellPos, measure};
 
 use super::input::Clip;
@@ -26,6 +27,10 @@ use crate::document_view::editor::editor_background;
 
 /// 見出しの地に混ぜる文字の色の割合
 const HEAD_TINT: f32 = 0.08;
+/// 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の強調（hlsearch）と同じ
+const FOUND_ALPHA: f32 = 0.35;
+/// 選んでいる一致を含むセルに重ねる色の濃さ（ほかの一致より濃くする）
+const CURRENT_FOUND_ALPHA: f32 = 0.6;
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///
@@ -49,6 +54,9 @@ pub(super) struct Colors {
     pub(super) background: Hsla,
     pub(super) selection: Hsla,
     pub(super) cursor: Hsla,
+    /// 検索の一致を含むセルに重ねる色と、選んでいる一致を含むセルに重ねる濃い色
+    pub(super) found: Hsla,
+    pub(super) current_found: Hsla,
 }
 
 impl Colors {
@@ -66,6 +74,8 @@ impl Colors {
             background,
             selection: theme.selection,
             cursor: theme.caret,
+            found: theme.warning.opacity(FOUND_ALPHA),
+            current_found: theme.warning.opacity(CURRENT_FOUND_ALPHA),
         }
     }
 }
@@ -74,6 +84,14 @@ impl GridDelegate {
     fn selects(&self, pos: CellPos) -> bool {
         self.selection
             .is_some_and(|selection| selection.rect.contains(pos))
+    }
+
+    /// セルに重ねて塗る検索の一致の色（検索バーを閉じている・一致を含まないなら `None`）
+    pub(super) fn found_color(&self, pos: CellPos, colors: &Colors) -> Option<Hsla> {
+        self.found.get(pos).map(|hit| match hit {
+            Hit::Match => colors.found,
+            Hit::Current => colors.current_found,
+        })
     }
 
     /// 行ごと・列ごとに選んでいるとき、その行番号・見出しも塗る
@@ -242,6 +260,10 @@ impl GridDelegate {
                 this.font_weight(FontWeight::SEMIBOLD)
             })
             .when(self.selects(pos), |this| this.bg(colors.selection))
+            // 検索の一致は、選択の色の上・文字の下に重ねる（選んでいても一致が分かるように）
+            .when_some(self.found_color(pos, &colors), |this, color| {
+                this.child(div().absolute().inset_0().bg(color))
+            })
             // 数は右に寄せる
             .when(measure::number(&value).is_some(), Styled::justify_end)
             // 幅が足りないときは、右に寄せた数も先頭から見せて末尾を省く（`min_w_0` がないと縮まず、左が切れる）

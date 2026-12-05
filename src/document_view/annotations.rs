@@ -126,7 +126,7 @@ impl Colors {
             LineKind::Same => None,
             LineKind::Added => Some(self.added),
             LineKind::Removed => Some(self.removed),
-            LineKind::Skipped | LineKind::Filler => Some(self.skipped),
+            LineKind::Skipped | LineKind::Filler | LineKind::NoNewline(_) => Some(self.skipped),
         }
     }
 }
@@ -269,7 +269,10 @@ impl DocumentView {
                             let sign = match line.kind {
                                 LineKind::Added => "+",
                                 LineKind::Removed => "−",
-                                LineKind::Same | LineKind::Skipped | LineKind::Filler => "",
+                                LineKind::Same
+                                | LineKind::Skipped
+                                | LineKind::Filler
+                                | LineKind::NoNewline(_) => "",
                             };
                             if !sign.is_empty() {
                                 label(sign.to_string(), None, columns.sign);

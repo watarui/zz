@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::i18n::Language;
 use crate::transform::line_diff::{
-    self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine,
+    self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, Version,
 };
 
 mod rows;
@@ -161,6 +161,8 @@ pub enum LineKind {
     Skipped,
     /// 左右に並べたとき、相手側にしかない行の場所を空けておく行
     Filler,
+    /// 最後の改行がない印（どちらの側の印か）。その側の最後の行のすぐ後ろに置く
+    NoNewline(Version),
 }
 
 /// [`Listing`] の 1 行の情報
@@ -260,6 +262,11 @@ impl Listing {
         self.push(LineKind::Skipped, None, None, &text);
     }
 
+    fn push_no_newline(&mut self, version: Version, language: Language) {
+        let text = crate::message!("No newline at the end").render(language);
+        self.push(LineKind::NoNewline(version), None, None, &text);
+    }
+
     /// 上下に並べる: 削除した行の下に追加した行
     fn unified(lines: &[UnifiedLine], sources: Sources, language: Language) -> Self {
         let mut listing = Self::default();
@@ -275,12 +282,13 @@ impl Listing {
                 UnifiedLine::Removed(side) => listing.push_removed(side, sources),
                 UnifiedLine::Added(side) => listing.push_added(side, sources),
                 UnifiedLine::Skipped(count) => listing.push_skipped(*count, language),
+                UnifiedLine::NoNewline(version) => listing.push_no_newline(*version, language),
             }
         }
         listing
     }
 
-    /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す
+    /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す（最後の改行がない印の相手側も空の行）
     fn split(rows: &[Row], sources: Sources, language: Language) -> (Self, Self) {
         let (mut old_side, mut new_side) = (Self::default(), Self::default());
         for row in rows {
@@ -303,6 +311,14 @@ impl Listing {
                 Row::Skipped(count) => {
                     old_side.push_skipped(*count, language);
                     new_side.push_skipped(*count, language);
+                }
+                Row::NoNewline(version) => {
+                    let (marked, other) = match version {
+                        Version::Old => (&mut old_side, &mut new_side),
+                        Version::New => (&mut new_side, &mut old_side),
+                    };
+                    marked.push_no_newline(*version, language);
+                    other.push(LineKind::Filler, None, None, "");
                 }
             }
         }
@@ -744,6 +760,79 @@ mod tests {
         assert_eq!(
             listing.lines()[2].highlights.as_slice().first(),
             Some(&(6..7))
+        );
+    }
+
+    /// 最後の改行の有無だけが違えば、最後の行を削除と追加にし、改行のない側に印の行を出す。
+    /// 増減は印を数えない。左右では印の相手側を空き行にする
+    #[test]
+    fn a_missing_final_newline_is_listed_with_a_marker() {
+        let mut diff = diff("a\nb\n", "a\nb");
+        assert!(!diff.is_identical());
+        assert_eq!(
+            diff.counts(),
+            Counts {
+                added: 1,
+                removed: 1
+            }
+        );
+        let listing = unified(&diff).unwrap();
+        assert_eq!(listing.text(), "a\nb\nb\nNo newline at the end");
+        let kinds: Vec<_> = listing
+            .lines()
+            .iter()
+            .map(|line| (line.kind, line.old, line.new))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (LineKind::Same, Some(1), Some(1)),
+                (LineKind::Removed, Some(2), None),
+                (LineKind::Added, None, Some(2)),
+                (LineKind::NoNewline(Version::New), None, None),
+            ]
+        );
+        diff.toggle_layout();
+        let (left, right) = split(&diff).unwrap();
+        assert_eq!(left.text(), "a\nb\n");
+        assert_eq!(right.text(), "a\nb\nNo newline at the end");
+        assert_eq!(left.lines()[2].kind, LineKind::Filler);
+        assert_eq!(right.lines()[2].kind, LineKind::NoNewline(Version::New));
+        // 日本語でも出す
+        let japanese = match diff.listings(Language::Ja) {
+            Some(Listings::Split { right, .. }) => right.text().to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(japanese, "a\nb\n最後に改行がありません");
+        // 向きを逆にすると改行のない側は変更前になる（名前の並びはそのままなので、印は右に残る）
+        let job = diff.reverse();
+        finish(&mut diff, job);
+        let (left, right) = split(&diff).unwrap();
+        assert_eq!(left.lines()[2].kind, LineKind::Filler);
+        assert_eq!(right.lines()[2].kind, LineKind::NoNewline(Version::Old));
+        assert_eq!(
+            diff.counts(),
+            Counts {
+                added: 1,
+                removed: 1
+            }
+        );
+    }
+
+    /// 変更箇所だけでも、印は最後の変更のまとまりに入る（省かない）
+    #[test]
+    fn the_marker_is_kept_when_showing_changes_only() {
+        let old = (1..=20)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let new = old.clone();
+        let old = old + "\n";
+        let diff = diff(&old, &new);
+        let listing = unified(&diff).unwrap();
+        assert_eq!(
+            listing.text(),
+            "⋯ 16 lines\n17\n18\n19\n20\n20\nNo newline at the end"
         );
     }
 

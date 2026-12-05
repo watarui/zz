@@ -10,10 +10,15 @@
 //! （gpui-component は先に登録した名前を上書きしないので、フォルダのものを先に登録する）。
 //! 登録済みの名前は読み直しても置き換わらないので、書き換えたテーマは次の起動から効く。
 //!
-//! Vim のモード表示（ステータスバーの左下）の色は、テーマファイルの `colors` の `vim.normal.background` などに
-//! 書く（Zed のテーマと同じ名前）。gpui-component のテーマは知らないキーを読み捨てるので、同じファイルから
-//! 別に読んでおき（[`ThemeModeColors`]）、[`apply`] で設定と合わせて描く色を決める（決め方は
-//! `zz_core::config::mode_colors`）。
+//! gpui-component のテーマは知らないキーを読み捨てるので、zz だけが使う色は同じファイルから別に読んでおき
+//! （[`ThemeExtras`]）、[`apply`] で今の配色のものを選ぶ:
+//!
+//! - Vim のモード表示（ステータスバーの左下）の色: `colors` の `vim.normal.background` など（Zed のテーマと
+//!   同じ名前）。設定と合わせて描く色を決める（決め方は `zz_core::config::mode_colors`）
+//! - CSV / TSV の列の色: `highlight` の `csv.columns`（色の配列。最初の列から順に使い、足りなければ繰り返す）。
+//!   設定の `theme.csv_palette` が上書きし、どちらもなければ組み込みの 12 色（`crate::highlight::ColumnColors`）
+//!
+//! どちらも省ける（書かれていないもの・読めないものは、設定か組み込みの色になる）。
 //!
 //! 設定の `theme.preset` がテーマの名前（`zz Dark` など）なら、OS の外観にかかわらずそれを使う。
 //! 組の名前（`zz` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
@@ -88,17 +93,34 @@ const DEFAULT_SELECTION: Color = Color::rgb(0x3b, 0x82, 0xf6);
 const SELECTION_ALPHA_DARK: f32 = 0.45;
 const SELECTION_ALPHA_LIGHT: f32 = 0.35;
 
-/// テーマファイルに書かれた Vim のモード表示の色（テーマの名前ごと。書かれていないモードは `None`）。
+/// テーマファイルに書かれた、gpui-component のテーマが読み捨てる色（テーマの名前ごと）。
 /// gpui-component のテーマ（`ThemeRegistry`）と同じく、先に登録した名前を後から置き換えない
 #[derive(Default)]
-struct ThemeModeColors(HashMap<SharedString, PerMode<Option<Hsla>>>);
+struct ThemeExtras(HashMap<SharedString, Extras>);
 
-impl Global for ThemeModeColors {}
+impl Global for ThemeExtras {}
+
+/// 1 つのテーマの、zz だけが読む色
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Extras {
+    /// Vim のモード表示の色（`colors` の `vim.{モード}.background`。書かれていないモードは `None`）
+    modes: PerMode<Option<Hsla>>,
+    /// CSV / TSV の列の色（`highlight` の `csv.columns`。1 色以上。書かれていない・読めなければ `None`）
+    csv_columns: Option<Rc<[Hsla]>>,
+}
+
+/// テーマファイルで CSV / TSV の列の色を書くキー（`highlight` の中）
+const CSV_COLUMNS: &str = "csv.columns";
 
 /// 今の配色で描くモード表示の色（[`apply`] が設定とテーマから決める。`None` なら色を付けない）
 struct ModeBadges(Option<PerMode<Badge>>);
 
 impl Global for ModeBadges {}
+
+/// 今の配色のテーマファイルに書かれた列の色（[`apply`] が決める）
+struct ThemeColumns(Option<Rc<[Hsla]>>);
+
+impl Global for ThemeColumns {}
 
 /// テーマを読み込む。読めなかったファイルは知らせる文にして返す。
 ///
@@ -143,35 +165,39 @@ fn theme_files(dir: Option<&Path>) -> Vec<PathBuf> {
     paths
 }
 
-/// テーマファイル 1 つ分を登録する（gpui-component のテーマと、モード表示の色）
-fn register(text: &str, cx: &mut App) -> Result<(), String> {
+/// テーマファイル 1 つ分を登録する（gpui-component のテーマと、zz だけが読む色）。
+/// テストでは、設定フォルダに置く代わりにこれでテーマを足す
+pub(crate) fn register(text: &str, cx: &mut App) -> Result<(), String> {
     let json = jsonc::to_json(text);
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(&json)
         .map_err(|error| error.to_string())?;
-    let known = &mut cx.default_global::<ThemeModeColors>().0;
-    for (name, colors) in read_mode_colors(&json) {
-        known.entry(name).or_insert(colors);
+    let known = &mut cx.default_global::<ThemeExtras>().0;
+    for (name, extras) in read_extras(&json) {
+        known.entry(name).or_insert(extras);
     }
     Ok(())
 }
 
-/// テーマファイル（コメントを除いた JSON）の、テーマごとのモード表示の色。
+/// テーマファイル（コメントを除いた JSON）の、テーマごとの zz だけが読む色。
 /// 色の書き方は gpui-component のテーマのほかの色と同じ。読めない色は書かれていないものとして扱う
 /// （gpui-component もテーマの読めない色は既定の色にして、知らせない）
-fn read_mode_colors(json: &str) -> Vec<(SharedString, PerMode<Option<Hsla>>)> {
+fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
     #[derive(serde::Deserialize)]
     struct Set {
         #[serde(default)]
         themes: Vec<Entry>,
     }
-    /// 名前がなくても読む（gpui-component と同じ。読めるファイルを同じにして、先に登録したものを揃える）
+    /// 名前がなくても読む（gpui-component と同じ。読めるファイルを同じにして、先に登録したものを揃える）。
+    /// `highlight` は gpui-component と同じく `null` でもよい
     #[derive(serde::Deserialize)]
     struct Entry {
         #[serde(default)]
         name: SharedString,
         #[serde(default)]
         colors: HashMap<String, serde_json::Value>,
+        #[serde(default)]
+        highlight: Option<HashMap<String, serde_json::Value>>,
     }
     let Ok(set) = serde_json::from_str::<Set>(json) else {
         return Vec::new();
@@ -179,7 +205,7 @@ fn read_mode_colors(json: &str) -> Vec<(SharedString, PerMode<Option<Hsla>>)> {
     set.themes
         .into_iter()
         .map(|theme| {
-            let colors = PerMode::default().map(|mode, ()| {
+            let modes = PerMode::default().map(|mode, ()| {
                 let key = format!("vim.{}.background", mode_colors::key(mode));
                 let value = theme.colors.get(&key)?;
                 let parsed = value.as_str().and_then(|text| try_parse_color(text).ok());
@@ -188,9 +214,35 @@ fn read_mode_colors(json: &str) -> Vec<(SharedString, PerMode<Option<Hsla>>)> {
                 }
                 parsed
             });
-            (theme.name, colors)
+            let csv_columns = theme
+                .highlight
+                .as_ref()
+                .and_then(|highlight| highlight.get(CSV_COLUMNS))
+                .and_then(|value| {
+                    let parsed = read_color_list(value);
+                    if parsed.is_none() {
+                        log::warn!(
+                            "theme {}: invalid colors for {CSV_COLUMNS}: {value}",
+                            theme.name
+                        );
+                    }
+                    parsed
+                });
+            let extras = Extras { modes, csv_columns };
+            (theme.name, extras)
         })
         .collect()
+}
+
+/// 1 色以上の色の配列。どれか 1 つでも読めなければ、全体を読めないものとする
+/// （読めた色だけを使うと、それより後ろの列の色がずれるため）
+fn read_color_list(value: &serde_json::Value) -> Option<Rc<[Hsla]>> {
+    let colors: Vec<Hsla> = value
+        .as_array()?
+        .iter()
+        .map(|color| color.as_str().and_then(|text| try_parse_color(text).ok()))
+        .collect::<Option<_>>()?;
+    (!colors.is_empty()).then(|| Rc::from(colors))
 }
 
 /// 今の配色で、そのモードの表示を描く色（`None` なら色を付けない）
@@ -198,6 +250,11 @@ pub fn mode_badge(mode: ModeKind, cx: &App) -> Option<Badge> {
     cx.try_global::<ModeBadges>()?
         .0
         .map(|badges| badges.get(mode))
+}
+
+/// 今の配色のテーマファイルに書かれた、CSV / TSV の列の色（1 色以上。書かれていなければ `None`）
+pub fn csv_columns(cx: &App) -> Option<Rc<[Hsla]>> {
+    cx.try_global::<ThemeColumns>()?.0.clone()
 }
 
 /// 同梱のテーマを、設定フォルダにないものだけ書き出す（利用者が書き換えたものは上書きしない）。
@@ -271,17 +328,16 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
             .is_some_and(|file| file.colors.selection.is_some());
         overlay(theme, config, font_family, themed_selection);
     });
-    let themed = file
+    let extras = file
         .as_ref()
-        .and_then(|file| {
-            cx.try_global::<ThemeModeColors>()?
-                .0
-                .get(&file.name)
-                .copied()
-        })
+        .and_then(|file| cx.try_global::<ThemeExtras>()?.0.get(&file.name).cloned())
         .unwrap_or_default();
-    let badges = mode_badges(config, themed, Theme::global(cx));
+    let badges = mode_badges(config, extras.modes, Theme::global(cx));
     cx.set_global(ModeBadges(badges));
+    // 列の色の上書き（設定の `csv_palette`）と組み込みの色は、色を付けるときに決める（`crate::highlight`）。
+    // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
+    // テーマを当てたあとに置いても間に合う
+    cx.set_global(ThemeColumns(extras.csv_columns));
 }
 
 /// モード表示を描く色を、設定・テーマファイルの色・当てたテーマから決める。
@@ -576,12 +632,18 @@ mod tests {
         Color::parse(text).unwrap()
     }
 
+    /// 色の並びを `#rrggbb` の色にする（読み方の違う同じ色を比べるため）
+    fn rgb_of(colors: &[Hsla]) -> Vec<Color> {
+        colors.iter().map(|&color| to_color(color)).collect()
+    }
+
     /// 同梱のテーマはどれも、すべてのモードの色を書いている。zz Dark / zz Light の色は組み込みの色と同じ
     #[test]
     fn bundled_themes_color_every_vim_mode() {
         let mut themes = Vec::new();
         for (_, text) in BUNDLED {
-            for (name, colors) in read_mode_colors(&jsonc::to_json(text)) {
+            for (name, extras) in read_extras(&jsonc::to_json(text)) {
+                let colors = extras.modes;
                 let missing: Vec<_> = mode_colors::MODES
                     .into_iter()
                     .filter(|&mode| colors.get(mode).is_none())
@@ -622,9 +684,10 @@ mod tests {
                 { "name": "Mine Light", "mode": "light" }
             ]
         }"##;
-        let themes = read_mode_colors(json);
+        let themes = read_extras(json);
         assert_eq!(themes.len(), 2);
         let (name, dark) = &themes[0];
+        let dark = &dark.modes;
         assert_eq!(name, "Mine Dark");
         assert_eq!(dark.normal.map(to_color), Some(hex("#112233")));
         // 半透明の色も読む（描くときにステータスバーの地に重ねる）
@@ -634,8 +697,102 @@ mod tests {
         );
         assert_eq!((dark.visual, dark.visual_line), (None, None));
         assert_eq!((dark.visual_block, dark.command), (None, None));
-        assert_eq!(themes[1].1, PerMode::default());
-        assert_eq!(read_mode_colors("{ not json"), []);
+        assert_eq!(themes[1].1, Extras::default());
+        assert_eq!(read_extras("{ not json"), []);
+    }
+
+    /// テーマ 1 つ分（`highlight` の中身）だけのテーマファイルから、列の色を読む
+    fn csv_columns_in(highlight: &str) -> Option<Vec<Color>> {
+        let json = format!(
+            r#"{{ "name": "Mine", "themes": [{{ "name": "Mine Dark", "mode": "dark", "highlight": {highlight} }}] }}"#
+        );
+        let themes = read_extras(&json);
+        assert_eq!(themes.len(), 1, "{json}");
+        Some(rgb_of(themes[0].1.csv_columns.as_ref()?))
+    }
+
+    #[test]
+    fn reads_csv_columns_in_order() {
+        assert_eq!(
+            csv_columns_in(r##"{ "csv.columns": ["#112233", "#AABBCC", "#123"] }"##),
+            Some(vec![hex("#112233"), hex("#aabbcc"), hex("#112233")])
+        );
+        // 1 色でもよい（すべての列がその色）
+        assert_eq!(
+            csv_columns_in(r##"{ "csv.columns": ["#445566"] }"##),
+            Some(vec![hex("#445566")])
+        );
+        // 半透明の色も、ほかの色と同じく透明度ごと読む
+        let json =
+            r##"{ "themes": [{ "name": "A", "highlight": { "csv.columns": ["#11223380"] } }] }"##;
+        let alpha = read_extras(json)[0]
+            .1
+            .csv_columns
+            .as_ref()
+            .map(|colors| colors[0].a);
+        assert!(
+            alpha.is_some_and(|alpha| (alpha - 0.5).abs() < 0.01),
+            "{alpha:?}"
+        );
+    }
+
+    /// 列の色が書かれていない・読めないテーマは `None`（設定か組み込みの色になる）。
+    /// 読めない色が 1 つでもあれば配列ごと使わない。モード表示の色はそのまま読む
+    #[test]
+    fn csv_columns_are_none_when_missing_or_unreadable() {
+        for highlight in [
+            "{}",
+            "null",
+            r#"{ "csv.columns": [] }"#,
+            r##"{ "csv.columns": ["#112233", "pastel"] }"##,
+            r##"{ "csv.columns": ["#112233", 42] }"##,
+            r##"{ "csv.columns": "#112233" }"##,
+            r#"{ "csv.columns": null }"#,
+        ] {
+            assert_eq!(csv_columns_in(highlight), None, "{highlight}");
+        }
+        // `highlight` がないテーマ・`colors` に書いた列の色（置き場所が違う）も読まない
+        let json = r##"{
+            "themes": [
+                { "name": "A", "colors": { "csv.columns": ["#112233"], "vim.normal.background": "#445566" } },
+                { "name": "B", "highlight": null, "colors": { "vim.normal.background": "#445566" } }
+            ]
+        }"##;
+        let themes = read_extras(json);
+        assert_eq!(themes.len(), 2);
+        for (name, extras) in themes {
+            assert_eq!(extras.csv_columns, None, "{name}");
+            assert_eq!(
+                extras.modes.normal.map(to_color),
+                Some(hex("#445566")),
+                "{name}"
+            );
+        }
+    }
+
+    /// 同梱のテーマで列の色を書いているのは zz Dark / zz Light だけで、色は組み込みの 12 色と同じ。
+    /// ほかの同梱のテーマは組み込みの色を使う（テーマの色のまま、今までと同じ見た目）
+    #[test]
+    fn bundled_zz_themes_write_the_built_in_csv_columns() {
+        use crate::highlight::ColumnColors;
+        let mut written = Vec::new();
+        for (_, text) in BUNDLED {
+            for (name, extras) in read_extras(&jsonc::to_json(text)) {
+                if let Some(columns) = extras.csv_columns {
+                    written.push((name.to_string(), columns));
+                }
+            }
+        }
+        let names: Vec<_> = written.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["zz Dark", "zz Light"]);
+        assert_eq!(
+            rgb_of(&written[0].1),
+            rgb_of(&ColumnColors::built_in(true).colors())
+        );
+        assert_eq!(
+            rgb_of(&written[1].1),
+            rgb_of(&ColumnColors::built_in(false).colors())
+        );
     }
 
     /// 同梱のテーマだけを読み込み、見えないウインドウを 1 つ開く
@@ -709,7 +866,7 @@ mod tests {
         assert_eq!(names.len(), 11);
         let mut black_or_white = Vec::new();
         for name in names {
-            let themed = cx.update(|_, cx| cx.global::<ThemeModeColors>().0[&name]);
+            let themed = cx.update(|_, cx| cx.global::<ThemeExtras>().0[&name].modes);
             let badges = badges_with(cx, &name, |_| {}).unwrap();
             let (surface, foreground) = cx.update(|_, cx| {
                 let theme = Theme::global(cx);
@@ -732,7 +889,8 @@ mod tests {
     }
 
     /// 設定フォルダのテーマは、同じ名前の同梱のテーマより優先する（読み直しても入れ替わらない）。
-    /// フォルダのテーマに書かれていないモードは組み込みの色
+    /// フォルダのテーマに書かれていないモードは組み込みの色。列の色（`csv.columns`）を書いていない
+    /// 古い形のテーマでも、組み込みの列の色になる
     #[gpui_kit::test]
     fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext) {
         let dir = std::env::temp_dir().join(format!("zz-theme-folder-{}", std::process::id()));
@@ -765,7 +923,71 @@ mod tests {
         assert_eq!(background, hex("#102030"));
         assert_eq!(badges.insert.background, hex("#405060"));
         assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
+        let columns = cx.update(|_, cx| {
+            let config = AppConfig::default();
+            (
+                csv_columns(cx),
+                crate::highlight::ColumnColors::current(&config, cx),
+            )
+        });
+        assert_eq!(
+            columns,
+            (None, crate::highlight::ColumnColors::built_in(true))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 当てたテーマのファイルに書かれた列の色を使い、書かれていないテーマに替えたら組み込みの色に戻る。
+    /// 設定の `csv_palette` はテーマの色より優先する
+    #[gpui_kit::test]
+    fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
+        use crate::highlight::ColumnColors;
+        let cx = bundled_only(cx);
+        cx.update(|_, cx| {
+            let theme = r##"{
+                "name": "Columns",
+                "themes": [{
+                    "name": "Columns Dark",
+                    "mode": "dark",
+                    // gpui-component は `highlight` に `syntax` がないと読めない
+                    "highlight": { "csv.columns": ["#112233", "#445566"], "syntax": {} },
+                }],
+            }"##;
+            assert_eq!(register(theme, cx), Ok(()));
+        });
+        // `preset` のテーマを `configure` した設定で当て、テーマに書かれた列の色と、使う列の色を返す
+        let columns_with = |cx: &mut gpui_kit::VisualTestContext,
+                            preset: &str,
+                            configure: &dyn Fn(&mut AppConfig)| {
+            let mut config = AppConfig::default();
+            config.theme.preset = zz_core::config::NonBlank::parse(preset).unwrap();
+            configure(&mut config);
+            cx.update(|window, cx| {
+                apply(&config, window, cx);
+                assert_eq!(current(cx).as_ref(), preset);
+                let themed = csv_columns(cx).map(|colors| rgb_of(&colors));
+                (themed, ColumnColors::current(&config, cx))
+            })
+        };
+        let theme_colors = vec![hex("#112233"), hex("#445566")];
+        let (themed, chosen) = columns_with(cx, "Columns Dark", &|_| {});
+        assert_eq!(themed.as_ref(), Some(&theme_colors));
+        assert_eq!(rgb_of(&chosen.colors()), theme_colors);
+        // 設定の色が優先する
+        let palette = zz_core::config::Palette::new(vec![hex("#778899")]).unwrap();
+        let (themed, chosen) = columns_with(cx, "Columns Dark", &|config| {
+            config.theme.csv_palette = Some(palette.clone());
+        });
+        assert_eq!(themed, Some(theme_colors));
+        assert_eq!(chosen, ColumnColors::from(&palette));
+        // 列の色を書いていない同梱のテーマ（同じ暗い配色）に替えると、組み込みの色
+        let (themed, chosen) = columns_with(cx, "One Dark", &|_| {});
+        assert_eq!((themed, chosen), (None, ColumnColors::built_in(true)));
+        // zz Light は組み込みの明るい配色の色を書いている
+        let (themed, chosen) = columns_with(cx, "zz Light", &|_| {});
+        let built_in = rgb_of(&ColumnColors::built_in(false).colors());
+        assert_eq!(themed.as_ref(), Some(&built_in));
+        assert_eq!(rgb_of(&chosen.colors()), built_in);
     }
 
     #[test]

@@ -7,10 +7,12 @@
 //! 機能ごとのテストは `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
 
 mod against_core;
+mod column_colors;
 mod context_menu;
 mod ex_commands;
 mod find_bar;
 mod git_menu;
+mod grid_search_cells;
 mod invisibles;
 mod measure;
 mod mode_badge;
@@ -1887,9 +1889,9 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
         cx.run_until_parked();
     };
     apply(Appearance::Light, cx);
-    assert_eq!(colors(cx), ColumnColors::new(false, None));
+    assert_eq!(colors(cx), ColumnColors::built_in(false));
     apply(Appearance::Dark, cx);
-    assert_eq!(colors(cx), ColumnColors::new(true, None));
+    assert_eq!(colors(cx), ColumnColors::built_in(true));
     // 設定の色
     let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
     cx.update(|window, cx| {
@@ -1900,7 +1902,7 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
             view.set_config(config, window, cx);
         });
     });
-    assert_eq!(colors(cx), ColumnColors::new(true, Some(&palette)));
+    assert_eq!(colors(cx), ColumnColors::from(&palette));
     // 編集もできる
     keys(cx, "x");
     assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
