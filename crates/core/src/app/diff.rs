@@ -2,6 +2,7 @@
 //!
 //! 計算は [`crate::transform::line_diff`]。ここは表示の切り替えを持ち、切り替えたら行を作り直す。
 //! 行はテキストと切り替えだけで決まるので、作り直した結果を持っておく（描くたびに計算しない）。
+//! 並べ方（上下 / 左右）の切り替えは、持っている左右の行（[`Row`]）から組み直す（差分は取り直さない）。
 //! 入力は切り替えだけで、外にしてほしいことはないので、`Command` は返さない。
 
 use std::ops::Range;
@@ -45,13 +46,29 @@ pub struct Side {
 }
 
 /// 描く行。並べ方ごとに行の形が違うので sum type にした
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Lines {
-    Unified(Vec<UnifiedLine>),
-    Split(Vec<Row>),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lines<'a> {
+    Unified(&'a [UnifiedLine]),
+    Split(&'a [Row]),
 }
 
-impl Lines {
+/// 今の並べ方の行の形。左右なら [`Diff`] の持つ [`Row`] をそのまま描くので、上下のときだけ組み直した行を持つ
+#[derive(Debug, Clone)]
+enum Shape {
+    Unified(Vec<UnifiedLine>),
+    Split,
+}
+
+impl Shape {
+    fn new(rows: &[Row], layout: Layout) -> Self {
+        match layout {
+            Layout::Unified => Self::Unified(line_diff::unified(rows)),
+            Layout::Split => Self::Split,
+        }
+    }
+}
+
+impl Lines<'_> {
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
@@ -225,10 +242,13 @@ pub struct Diff {
     old: Side,
     new: Side,
     direction: Direction,
-    layout: Layout,
     scope: Scope,
-    lines: Lines,
+    /// 左右に並べた行（`scope` の範囲）。並べ方を切り替えても取り直さない
+    rows: Vec<Row>,
+    shape: Shape,
     counts: Counts,
+    /// 同じ中身か（作るときに 1 回だけ比べる。ツールバーを描くたびに全文を比べない）
+    identical: bool,
 }
 
 impl Diff {
@@ -251,28 +271,27 @@ impl Diff {
         };
         let rows = line_diff::side_by_side(&old.text, &new.text, context);
         let counts = line_diff::counts(&rows);
-        let lines = match layout {
-            Layout::Unified => Lines::Unified(line_diff::unified(&rows)),
-            Layout::Split => Lines::Split(rows),
-        };
+        let shape = Shape::new(&rows, layout);
+        let identical = old.text == new.text;
         Self {
             old,
             new,
             direction,
-            layout,
             scope,
-            lines,
+            rows,
+            shape,
             counts,
+            identical,
         }
     }
 
-    /// 並べ方を切り替える
+    /// 並べ方を切り替える（持っている行から組み直す。差分は取り直さない）
     pub fn toggle_layout(&mut self) {
-        let layout = match self.layout {
+        let layout = match self.layout() {
             Layout::Unified => Layout::Split,
             Layout::Split => Layout::Unified,
         };
-        self.rebuild(layout, self.scope);
+        self.shape = Shape::new(&self.rows, layout);
     }
 
     /// 変更箇所だけ / 全行を切り替える
@@ -281,7 +300,7 @@ impl Diff {
             Scope::Changes => Scope::All,
             Scope::All => Scope::Changes,
         };
-        self.rebuild(self.layout, scope);
+        self.rebuild(self.layout(), scope);
     }
 
     /// 比べる向きを逆にする（変更前と変更後を入れ替える）
@@ -292,7 +311,7 @@ impl Diff {
             Direction::LeftToRight => Direction::RightToLeft,
             Direction::RightToLeft => Direction::LeftToRight,
         };
-        *self = Self::build(new, old, direction, self.layout, self.scope);
+        *self = Self::build(new, old, direction, self.layout(), self.scope);
     }
 
     fn rebuild(&mut self, layout: Layout, scope: Scope) {
@@ -336,7 +355,10 @@ impl Diff {
 
     #[must_use]
     pub fn layout(&self) -> Layout {
-        self.layout
+        match self.shape {
+            Shape::Unified(_) => Layout::Unified,
+            Shape::Split => Layout::Split,
+        }
     }
 
     #[must_use]
@@ -345,8 +367,11 @@ impl Diff {
     }
 
     #[must_use]
-    pub fn lines(&self) -> &Lines {
-        &self.lines
+    pub fn lines(&self) -> Lines<'_> {
+        match &self.shape {
+            Shape::Unified(lines) => Lines::Unified(lines),
+            Shape::Split => Lines::Split(&self.rows),
+        }
     }
 
     /// エディタに入れる形にした差分。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる。
@@ -354,7 +379,7 @@ impl Diff {
     /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
     pub fn listings(&self, language: Language) -> Listings {
-        match &self.lines {
+        match self.lines() {
             Lines::Unified(lines) => Listings::Unified(Listing::unified(lines, language)),
             Lines::Split(rows) => {
                 let (old, new) = Listing::split(rows, language);
@@ -381,7 +406,7 @@ impl Diff {
     /// 同じ中身か
     #[must_use]
     pub fn is_identical(&self) -> bool {
-        self.old.text == self.new.text
+        self.identical
     }
 
     /// タブの名前（`左 ↔ 右`。向きを逆にしても変わらない）
@@ -578,6 +603,35 @@ mod tests {
                     start += text.len() + 1;
                 }
             }
+        }
+    }
+
+    proptest::proptest! {
+        /// 並べ方を切り替えて持っている行から組み直したものは、最初からその並べ方で作ったものと同じ
+        #[test]
+        fn toggled_layout_matches_building_from_scratch(
+            old in "[ab\n]{0,16}",
+            new in "[ab\n]{0,16}",
+            toggles in 1usize..4,
+            all: bool,
+            reversed: bool,
+        ) {
+            let mut toggled = diff(&old, &new);
+            if all { toggled.toggle_scope(); }
+            if reversed { toggled.reverse(); }
+            for _ in 0..toggles { toggled.toggle_layout(); }
+            let (first, second) = if reversed { (&new, &old) } else { (&old, &new) };
+            let layout = toggled.layout();
+            let scope = if all { Scope::All } else { Scope::Changes };
+            let direction = toggled.direction();
+            let fresh = Diff::build(side("", first), side("", second), direction, layout, scope);
+            proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
+            proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
+            proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());
+            proptest::prop_assert_eq!(
+                format!("{:?}", toggled.listings(Language::En)),
+                format!("{:?}", fresh.listings(Language::En))
+            );
         }
     }
 
