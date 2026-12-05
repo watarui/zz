@@ -512,4 +512,13 @@ mod tests {
             }
         }
     }
+
+    /// 文字単位のヤンクは写した文字列のまま、行単位のヤンク（末尾に改行を足したもの）は末尾を改行にそろえる
+    #[test]
+    fn copy_yanked_ends_with_a_newline_only_for_a_linewise_yank() {
+        let text = "ab\ncd";
+        assert_eq!(copy_yanked(text, &[], "ab", &piece(0..2)), "ab");
+        assert_eq!(copy_yanked(text, &[], "b\nc", &piece(1..4)), "b\nc");
+        assert_eq!(copy_yanked(text, &[], "ab\n", &piece(0..2)), "ab\n");
+    }
 }
