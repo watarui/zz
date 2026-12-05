@@ -55,6 +55,7 @@ fn text_message(summary: TextSummary) -> Option<Message> {
         (0, _) => None,
         (1, 1) => Some(zz_core::message!("1 character")),
         (1, characters) => Some(zz_core::message!("{} characters", characters)),
+        (lines, 1) => Some(zz_core::message!("{} lines, 1 character", lines)),
         (lines, characters) => Some(zz_core::message!(
             "{} lines, {} characters",
             lines,
@@ -202,6 +203,9 @@ mod tests {
         assert_eq!(text(1, 5), ["5 characters", "5 文字"]);
         assert_eq!(text(1, 0), ["0 characters", "0 文字"]);
         assert_eq!(text(3, 42), ["3 lines, 42 characters", "3 行、42 文字"]);
+        // 複数行でも、1 文字なら単数形
+        assert_eq!(text(2, 1), ["2 lines, 1 character", "2 行、1 文字"]);
+        assert_eq!(text(2, 0), ["2 lines, 0 characters", "2 行、0 文字"]);
     }
 
     #[test]

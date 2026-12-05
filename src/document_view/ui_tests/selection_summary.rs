@@ -79,6 +79,14 @@ fn the_summary_follows_the_selection(cx: &mut TestAppContext) {
     assert_eq!(shown(&view, cx).as_deref(), Some("2 lines, 12 characters"));
 }
 
+/// 複数行にかかっていて 1 文字だけのとき（行末の 1 文字と改行）は、単数形で出す
+#[gpui_kit::test]
+fn one_character_across_lines_is_singular(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\n\ncd\n", |_| {});
+    keys(cx, "lvj");
+    assert_eq!(shown(&view, cx).as_deref(), Some("2 lines, 1 character"));
+}
+
 /// 行ごとの選択（`V`）は、選んだ行の数になる（終わりの改行の先の行は数えない）
 #[gpui_kit::test]
 fn linewise_selection_counts_the_selected_lines(cx: &mut TestAppContext) {
