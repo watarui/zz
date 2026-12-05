@@ -330,12 +330,14 @@ impl<'a> SortKey<'a> {
 pub fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
     lines
         .iter()
-        .map(|line| {
-            let sheet = Sheet::parse(line, delimiter);
-            (0..sheet.row_len(0))
-                .map(|column| sheet.value(line, CellPos::new(0, column)).into_owned())
-                .collect()
-        })
+        .map(|line| row_values(&Sheet::parse(line, delimiter), line, 0))
+        .collect()
+}
+
+/// `row` 行目のセルの値
+fn row_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
+    (0..sheet.row_len(row))
+        .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
         .collect()
 }
 
@@ -422,11 +424,7 @@ pub fn from_clipboard(text: &str) -> Vec<Vec<String>> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let sheet = Sheet::parse(&text, Delimiter::Tab);
     (0..sheet.row_count())
-        .map(|row| {
-            (0..sheet.row_len(row))
-                .map(|column| sheet.value(&text, CellPos::new(row, column)).into_owned())
-                .collect()
-        })
+        .map(|row| row_values(&sheet, &text, row))
         .collect()
 }
 
