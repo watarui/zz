@@ -116,11 +116,30 @@ fn align(rows: &[Vec<String>], column: usize) -> Align {
     }
 }
 
-/// セルの値を、表の 1 行に書ける形にする（`|` は `\|`、改行は `<br>`）
+/// セルの値を、表の 1 行に書ける形にする（`|` は `\|`、改行は `<br>`）。
+///
+/// `|` のすぐ前に並ぶ `\` は 2 倍にする。そのまま `\|` を足すと `\\|` になり、`\\` が 1 つの `\` と読まれて
+/// 次の `|` が列の区切りになる。`|` の前でない `\` はそのまま（パスなどを書き換えない）
 fn escape(cell: &str) -> String {
-    cell.replace("\r\n", "\n")
-        .replace(['\n', '\r'], "<br>")
-        .replace('|', "\\|")
+    let mut escaped = String::with_capacity(cell.len());
+    let mut backslashes = 0;
+    let mut chars = cell.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '|' => {
+                escaped.extend(std::iter::repeat_n('\\', backslashes));
+                escaped.push_str("\\|");
+            }
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                escaped.push_str("<br>");
+            }
+            '\n' => escaped.push_str("<br>"),
+            _ => escaped.push(ch),
+        }
+        backslashes = if ch == '\\' { backslashes + 1 } else { 0 };
+    }
+    escaped
 }
 
 #[cfg(test)]
@@ -190,6 +209,19 @@ mod tests {
         );
     }
 
+    /// `|` のすぐ前の `\` は 2 倍にする（そのまま `\|` を足すと `\\|` になり、`\\` が 1 つの `\` と読まれて
+    /// 次の `|` が列の区切りになる）。`|` の前でない `\` はそのまま
+    #[test]
+    fn doubles_backslashes_right_before_a_pipe() {
+        assert_eq!(escape("a\\|b"), "a\\\\\\|b");
+        assert_eq!(escape("\\\\|"), "\\\\\\\\\\|");
+        assert_eq!(escape("c:\\dir\\"), "c:\\dir\\");
+        assert_eq!(
+            split("| a\\\\\\|b | c |"),
+            ["a\\\\\\|b", "c"].map(|cell| format!(" {cell} "))
+        );
+    }
+
     #[test]
     fn counts_fullwidth_characters_as_two_columns() {
         assert_eq!(
@@ -237,7 +269,8 @@ mod tests {
             } else if let Some(piece) = pieces.last_mut() {
                 piece.push(ch);
             }
-            escaped = ch == '\\';
+            // 並んだ `\` は 2 つで 1 つの `\` になるので、奇数個のあとだけがエスケープ
+            escaped = ch == '\\' && !escaped;
         }
         pieces.remove(0);
         pieces.pop();
