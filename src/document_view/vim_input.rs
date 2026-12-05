@@ -7,7 +7,6 @@
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
-use zz_core::app::document::Access;
 use zz_core::vim::{Event, Key, KeyInput, Millis, ModeKind, Modifier};
 
 use super::DocumentView;
@@ -82,8 +81,6 @@ enum KeyRoute {
     /// 元に戻す / やり直すをエディタコンポーネントに送る
     Undo,
     Redo,
-    /// 読み取り専用なので止めて、知らせる
-    EditBlocked,
     /// Vim に渡す
     Vim(KeyInput),
 }
@@ -106,7 +103,6 @@ fn route(
     keystroke: &Keystroke,
     vim: Option<ModeKind>,
     has_selection: bool,
-    access: Access,
     at: Millis,
 ) -> KeyRoute {
     let modifiers = keystroke.modifiers;
@@ -122,11 +118,12 @@ fn route(
     if cfg!(not(target_os = "macos")) && modifiers.control && keystroke.key == "a" {
         return KeyRoute::Pass;
     }
+    // 読み取り専用なら、元に戻す / やり直すは `change_text` が止める
     if is_primary(modifiers) && !mode.types_text() && keystroke.key == "z" {
-        return match access {
-            Access::ReadOnly => KeyRoute::EditBlocked,
-            Access::Editable if modifiers.shift => KeyRoute::Redo,
-            Access::Editable => KeyRoute::Undo,
+        return if modifiers.shift {
+            KeyRoute::Redo
+        } else {
+            KeyRoute::Undo
         };
     }
     key_input(keystroke, at).map_or(KeyRoute::Pass, KeyRoute::Vim)
@@ -165,15 +162,10 @@ impl DocumentView {
         let vim = self.vim_enabled().then(|| self.vim.mode());
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
-        let access = self.document.access();
-        match route(&event.keystroke, vim, has_selection, access, self.now()) {
+        match route(&event.keystroke, vim, has_selection, self.now()) {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
                 self.select(cursor..cursor, cx);
-                true
-            }
-            KeyRoute::EditBlocked => {
-                self.notify_edit_blocked();
                 true
             }
             KeyRoute::Undo => {
@@ -240,7 +232,7 @@ mod tests {
 
     fn routed(keys: &'static str, vim: Option<ModeKind>, has_selection: bool) -> KeyRoute {
         let keystroke = Keystroke::parse(keys).unwrap();
-        route(&keystroke, vim, has_selection, Access::Editable, Millis(0))
+        route(&keystroke, vim, has_selection, Millis(0))
     }
 
     #[test]
@@ -305,13 +297,5 @@ mod tests {
         } else {
             assert_eq!(routed, KeyRoute::Pass);
         }
-    }
-
-    #[test]
-    fn undo_is_blocked_when_read_only() {
-        let keystroke = Keystroke::parse("cmd-z").unwrap();
-        let normal = Some(ModeKind::Normal);
-        let blocked = route(&keystroke, normal, false, Access::ReadOnly, Millis(0));
-        assert_eq!(blocked, KeyRoute::EditBlocked);
     }
 }

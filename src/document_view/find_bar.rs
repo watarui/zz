@@ -23,6 +23,7 @@ use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 
+use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Label};
 use crate::i18n::{t, tf};
@@ -242,11 +243,10 @@ impl DocumentView {
                 FindEffect::Replace { range, text } => {
                     // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（置き換えたあとのテキストで探した
                     // 次の一致を選ぶ・置き換えた数を知らせる）は、置き換えなかったテキストには合わないので当てない
-                    if self.document.judge_edit() == Verdict::Block {
-                        self.notify_edit_blocked();
+                    let change = TextChange::Replace { range, text: &text };
+                    if self.change_text(change, window, cx) == Verdict::Block {
                         break;
                     }
-                    self.replace(range, &text, window, cx);
                 }
                 FindEffect::FocusEditor => self.sync_focus(window, cx),
                 FindEffect::Notify(notice) => self.notify(&notice),

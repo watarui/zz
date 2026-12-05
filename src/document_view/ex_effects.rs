@@ -8,11 +8,13 @@ use std::path::PathBuf;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::{App, Context, Window};
+use zz_core::app::document::Verdict;
 use zz_core::text::first_difference;
 use zz_core::transform::command_output::{fit_filter_output, inserted_lines};
 use zz_core::vim::{Event, InsertSource, Key, KeyInput, Overwrite};
 
 use super::DocumentView;
+use super::editor::TextChange;
 use super::messages::Severity;
 use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
@@ -148,7 +150,14 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let insertion = inserted_lines(content, at, newline_before);
-        self.replace(at..at, &insertion.text, window, cx);
+        let change = TextChange::Replace {
+            range: at..at,
+            text: &insertion.text,
+        };
+        // 待っている間に読み取り専用になっていれば、差し込まない（知らせるのは `change_text`）
+        if self.change_text(change, window, cx) == Verdict::Block {
+            return;
+        }
         // カーソルは差し込んだ最初の行へ（Vim と同じ）
         self.select(insertion.cursor..insertion.cursor, cx);
         cx.notify();
@@ -194,7 +203,13 @@ impl DocumentView {
                     return;
                 }
                 let output = fit_filter_output(output, had_newline);
-                this.replace(range.clone(), &output, window, cx);
+                let change = TextChange::Replace {
+                    range: range.clone(),
+                    text: &output,
+                };
+                if this.change_text(change, window, cx) == Verdict::Block {
+                    return;
+                }
                 this.select(range.start..range.start, cx);
                 cx.notify();
             },
@@ -267,7 +282,12 @@ impl DocumentView {
                 // Insert モードの文字は Vim が受け取らない（ふだんはエディタコンポーネントが入れる）ので、ここで入れる
                 if !handled {
                     let selection = self.state.read(cx).selected_range();
-                    self.replace(selection, &ch.to_string(), window, cx);
+                    let typed = ch.to_string();
+                    let change = TextChange::Replace {
+                        range: selection,
+                        text: &typed,
+                    };
+                    self.change_text(change, window, cx);
                 }
             }
             self.send(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);

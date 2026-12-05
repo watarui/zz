@@ -15,6 +15,7 @@ use zz_core::text::TextSource as _;
 use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
 
 use super::command_line::ExUi;
+use super::editor::TextChange;
 use super::saving::AfterSave;
 use super::{DocumentView, ViewEvent, annotations};
 use crate::rope_text::RopeText;
@@ -132,11 +133,13 @@ impl DocumentView {
                 self.block.clone_from(&ranges);
                 self.select_block(ranges, cx);
             }
-            Command::Replace { range, text } => self.replace(range, &text, window, cx),
+            Command::Replace { range, text } => {
+                self.change_text(TextChange::Replace { range, text: &text }, window, cx);
+            }
             // 打った 1 文字目は、エディタの Backspace で消す（複数のカーソルで打っていれば、どの前からも消える）。
             // そのあと、消したあとの主のカーソルから Normal モードの位置を決め、カーソルを 1 つにする
             Command::EraseTypedEscape => {
-                self.dispatch_to_editor(&Backspace, window, cx);
+                self.change_text(TextChange::Action(&Backspace), window, cx);
                 let target = {
                     let state = self.state.read(cx);
                     zz_core::vim::cursor_leaving_insert(&RopeText(state.text()), state.cursor())
@@ -211,7 +214,7 @@ impl DocumentView {
             secondary: false,
             shift: false,
         };
-        self.dispatch_to_editor(&enter, window, cx);
+        self.change_text(TextChange::Action(&enter), window, cx);
         let (grown, cursor, new_line) = {
             let state = self.state.read(cx);
             let text = RopeText(state.text());
@@ -223,7 +226,11 @@ impl DocumentView {
         if !only_this_cursor || new_line <= strip.end {
             return;
         }
-        self.replace(strip.clone(), "", window, cx);
+        let change = TextChange::Replace {
+            range: strip.clone(),
+            text: "",
+        };
+        self.change_text(change, window, cx);
         let target = cursor - strip.len();
         self.select(target..target, cx);
     }
@@ -232,7 +239,7 @@ impl DocumentView {
     /// （カーソルが 1 つなら）、入れた空白を `spaces` 個に減らす
     fn insert_tab(&mut self, spaces: usize, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.state.read(cx).text().len();
-        self.dispatch_to_editor(&IndentInline, window, cx);
+        self.change_text(TextChange::Action(&IndentInline), window, cx);
         let (grown, cursor) = {
             let state = self.state.read(cx);
             (state.text().len().saturating_sub(before), state.cursor())
@@ -242,7 +249,11 @@ impl DocumentView {
             return;
         }
         let surplus = width - spaces;
-        self.replace(cursor - surplus..cursor, "", window, cx);
+        let change = TextChange::Replace {
+            range: cursor - surplus..cursor,
+            text: "",
+        };
+        self.change_text(change, window, cx);
         let target = cursor - surplus;
         self.select(target..target, cx);
     }
@@ -257,7 +268,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let before = self.state.read(cx).text().len();
-        self.dispatch_to_editor(&Backspace, window, cx);
+        self.change_text(TextChange::Action(&Backspace), window, cx);
         let (shrunk, cursor) = {
             let state = self.state.read(cx);
             (before.saturating_sub(state.text().len()), state.cursor())
@@ -265,7 +276,12 @@ impl DocumentView {
         if shrunk != 1 || start > cursor {
             return;
         }
-        self.replace(start..cursor, &" ".repeat(fill), window, cx);
+        let spaces = " ".repeat(fill);
+        let change = TextChange::Replace {
+            range: start..cursor,
+            text: &spaces,
+        };
+        self.change_text(change, window, cx);
         let target = start + fill;
         self.select(target..target, cx);
     }

@@ -1,0 +1,404 @@
+//! 読み取り専用のタブでは、テキストを変えるどの入口からもテキストが変わらない（入口を並べた表のテスト）。
+//!
+//! 入口ごとに同じ操作を 2 回する。編集できるタブでは変わること（操作そのものが効いていて、確かめる意味が
+//! あること）と、読み取り専用にしたタブでは変わらず、止めたことを知らせることを確かめる。
+//! 待っている間に読み取り専用にした外部コマンドの結果・AI の書き換えも、当てずに止める。
+
+use std::sync::Arc;
+
+use gpui_kit::base::input::{Cut, Paste, Undo};
+use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
+use zz_core::config::AppConfig;
+
+use crate::host::memory::MemoryHost;
+use crate::test_support::{act, clipboard_key, keys, press, primary, summary};
+
+use super::super::find_bar::REPLACEMENT_ID;
+use super::super::{DeleteRows, InsertRowBelow, ToggleReadOnly};
+use super::{ask_ai, message, open_in, plain_table, table, text, without_vim};
+
+/// 止めたときの知らせ
+const BLOCKED: &str = "Cannot edit: the tab is read-only";
+
+/// 入口 1 つ分
+struct Entry {
+    /// 落ちたときに出す名前
+    name: &'static str,
+    /// 開くファイルの名前（`.csv` なら表で開く設定と合わせる）と中身
+    file: &'static str,
+    text: &'static str,
+    configure: fn(&mut AppConfig),
+    /// 読み取り専用にする前にすること（元に戻す編集をしておく・外部コマンドや AI を頼んでおく）
+    before: fn(&MemoryHost, &mut VisualTestContext),
+    /// 読み取り専用にしたあとですること
+    after: fn(&MemoryHost, &mut VisualTestContext),
+    /// 止めたことを知らせるか（エディタコンポーネントが自分で打った文字を捨てるときは知らせない）
+    notifies: bool,
+}
+
+fn nothing(_: &MemoryHost, _: &mut VisualTestContext) {}
+
+fn with_vim(_: &mut AppConfig) {}
+
+/// 置換バーを開いて検索語と置換文字列を打ち、`button` を押す
+fn replace_with_bar(cx: &mut VisualTestContext, button: &'static str) {
+    let replace = if cfg!(target_os = "macos") {
+        "cmd-alt-f"
+    } else {
+        "ctrl-h"
+    };
+    press(cx, replace);
+    keys(cx, "cat");
+    click(cx, REPLACEMENT_ID);
+    keys(cx, "dog");
+    click(cx, button);
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    use gpui_kit::test::TestWindowExt as _;
+    cx.update(|window, cx| window.click(id, cx));
+    cx.run_until_parked();
+}
+
+fn set_clipboard(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+}
+
+/// 0 番目の外部コマンド（AI も）を `output` で終わらせる。読み取り専用で動かさなかったなら何もしない
+fn finish_first(host: &MemoryHost, cx: &mut VisualTestContext, output: &str) {
+    let _ = host.finish_command(0, Ok(output.to_string()));
+    cx.run_until_parked();
+}
+
+/// 入口の一覧
+const ENTRIES: &[Entry] = &[
+    // Vim（Normal モードのキー・Ex コマンド・Insert モード・元に戻す）
+    Entry {
+        name: "vim x",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "x"),
+        notifies: true,
+    },
+    Entry {
+        name: "vim yyp",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "yyp"),
+        notifies: true,
+    },
+    Entry {
+        name: "vim insert",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        // 読み取り専用なら `i` で Insert モードに入らないので、`x` も Normal モードの `x` になって止まる
+        after: |_, cx| keys(cx, "ix"),
+        notifies: true,
+    },
+    Entry {
+        name: "vim typing after entering insert mode",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "i"),
+        after: |_, cx| keys(cx, "xyz"),
+        notifies: false,
+    },
+    Entry {
+        name: "vim u",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "x"),
+        after: |_, cx| keys(cx, "u"),
+        notifies: true,
+    },
+    Entry {
+        name: "vim :s",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, ":s/cat/dog/g<enter>"),
+        notifies: true,
+    },
+    Entry {
+        name: "vim :norm",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, ":%norm Ax<enter>"),
+        notifies: true,
+    },
+    // 検索バーの置換
+    Entry {
+        name: "find bar replace",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| replace_with_bar(cx, "replace"),
+        notifies: true,
+    },
+    Entry {
+        name: "find bar replace all",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| replace_with_bar(cx, "replace-all"),
+        notifies: true,
+    },
+    // AI: 書き換えを確かめている間に読み取り専用にしてから当てる
+    Entry {
+        name: "ai apply",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |host, cx| {
+            ask_ai(cx, "uppercase");
+            finish_first(host, cx, "<edit>\nCAT CAT\n</edit>");
+        },
+        after: |_, cx| press(cx, &primary("enter")),
+        notifies: true,
+    },
+    // 表（CSV / TSV の表表示）: キー・メニュー・貼り付け・元に戻す
+    Entry {
+        name: "table x",
+        file: "a.csv",
+        text: "a,b\nc,d\n",
+        configure: table,
+        before: nothing,
+        after: |_, cx| keys(cx, "x"),
+        notifies: true,
+    },
+    Entry {
+        name: "table cell editor",
+        file: "a.csv",
+        text: "a,b\nc,d\n",
+        configure: table,
+        before: nothing,
+        after: |_, cx| keys(cx, "ixyz<enter>"),
+        notifies: true,
+    },
+    Entry {
+        name: "table insert row from the menu",
+        file: "a.csv",
+        text: "a,b\nc,d\n",
+        configure: table,
+        before: nothing,
+        after: |_, cx| act(cx, InsertRowBelow),
+        notifies: true,
+    },
+    Entry {
+        name: "table delete rows from the menu",
+        file: "a.csv",
+        text: "a,b\nc,d\n",
+        configure: plain_table,
+        before: nothing,
+        after: |_, cx| act(cx, DeleteRows),
+        notifies: true,
+    },
+    Entry {
+        name: "table paste",
+        file: "a.csv",
+        text: "a,b\nc,d\n",
+        configure: table,
+        before: |_, cx| set_clipboard(cx, "Z"),
+        after: |_, cx| act(cx, Paste),
+        notifies: true,
+    },
+    Entry {
+        name: "table u",
+        file: "a.csv",
+        text: "a,b\nc,d\n",
+        configure: table,
+        before: |_, cx| keys(cx, "x"),
+        after: |_, cx| keys(cx, "u"),
+        notifies: true,
+    },
+    // `:r` と `:{範囲}!`（外部コマンドを動かす前に止める）
+    Entry {
+        name: ":r file",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, ":r other.txt<enter>"),
+        notifies: true,
+    },
+    Entry {
+        name: ":r !command",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |host, cx| {
+            keys(cx, ":r !date<enter>");
+            finish_first(host, cx, "today\n");
+        },
+        notifies: true,
+    },
+    Entry {
+        name: ":{range}!command",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |host, cx| {
+            keys(cx, ":%!tr a-z A-Z<enter>");
+            finish_first(host, cx, "CAT CAT\n");
+        },
+        notifies: true,
+    },
+    // 外部コマンドを待っている間に読み取り専用にした: 結果を当てない
+    Entry {
+        name: ":r !command finishing after the tab became read-only",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, ":r !date<enter>"),
+        after: |host, cx| finish_first(host, cx, "today\n"),
+        notifies: true,
+    },
+    Entry {
+        name: ":{range}!command finishing after the tab became read-only",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, ":%!tr a-z A-Z<enter>"),
+        after: |host, cx| finish_first(host, cx, "CAT CAT\n"),
+        notifies: true,
+    },
+    // 貼り付け・切り取り・元に戻す（メニューとショートカット）
+    Entry {
+        name: "paste from the menu",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| set_clipboard(cx, "Z"),
+        after: |_, cx| act(cx, Paste),
+        notifies: true,
+    },
+    Entry {
+        name: "cut from the menu",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "vl"),
+        after: |_, cx| act(cx, Cut),
+        notifies: true,
+    },
+    Entry {
+        name: "undo shortcut in normal mode",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "x"),
+        after: |_, cx| press(cx, &primary("z")),
+        notifies: true,
+    },
+    Entry {
+        name: "undo from the menu",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "x"),
+        after: |_, cx| act(cx, Undo),
+        notifies: true,
+    },
+    Entry {
+        name: "paste shortcut without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| set_clipboard(cx, "Z"),
+        after: |_, cx| press(cx, &clipboard_key("v")),
+        notifies: false,
+    },
+    Entry {
+        name: "typing without vim",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "xyz<enter><bs>"),
+        notifies: false,
+    },
+];
+
+/// 読み取り専用にするか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Editable,
+    ReadOnly,
+}
+
+/// 入口 1 つを動かした結果
+struct Outcome {
+    /// 読み取り専用にする直前のテキスト
+    before: String,
+    /// 操作のあとのテキスト
+    after: String,
+    /// 操作のあとのステータスバーの知らせ（文と、エラーの色か）
+    message: (String, bool),
+    /// 落ちたときに出す、操作のあとの状態の要約
+    summary: String,
+}
+
+/// 入口 1 つを、新しく開いたタブで動かす
+fn run(cx: &mut TestAppContext, entry: &Entry, access: Access) -> Outcome {
+    let path = format!("/w/{}", entry.file);
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file(&path, entry.text)
+            .with_file("/w/other.txt", "inserted\n"),
+    );
+    let (view, cx) = open_in(cx, &host, &path, entry.configure);
+    (entry.before)(&host, cx);
+    let before = text(&view, cx);
+    if access == Access::ReadOnly {
+        act(cx, ToggleReadOnly);
+    }
+    (entry.after)(&host, cx);
+    Outcome {
+        before,
+        after: text(&view, cx),
+        message: message(&view, cx),
+        summary: summary(&view, cx),
+    }
+}
+
+#[gpui_kit::test]
+fn no_entry_changes_the_text_of_a_read_only_tab(cx: &mut TestAppContext) {
+    for entry in ENTRIES {
+        let editable = run(cx, entry, Access::Editable);
+        assert_ne!(
+            editable.before, editable.after,
+            "{}: 編集できるタブでは変わる（変わらなければ、この入口を確かめられていない）\n{}",
+            entry.name, editable.summary
+        );
+        let read_only = run(cx, entry, Access::ReadOnly);
+        assert_eq!(
+            read_only.before, read_only.after,
+            "{}: 読み取り専用のタブでは変わらない\n{}",
+            entry.name, read_only.summary
+        );
+        if entry.notifies {
+            assert_eq!(
+                read_only.message,
+                (BLOCKED.to_string(), true),
+                "{}: 止めたことを知らせる\n{}",
+                entry.name,
+                read_only.summary
+            );
+        }
+    }
+}

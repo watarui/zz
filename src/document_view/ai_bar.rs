@@ -31,6 +31,7 @@ use zz_core::config::AiConfig;
 use zz_core::transform::{Edit, SelectionAfter};
 use zz_core::vim::Event;
 
+use super::editor::TextChange;
 use super::{DocumentView, Label};
 use crate::diff_rows::DiffRows;
 use crate::host::{AiJob, Host};
@@ -271,7 +272,13 @@ impl DocumentView {
     fn apply_ai_edit(&mut self, edit: &Edit, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx);
         if let Some(replacement) = edit.merged(&text) {
-            self.replace(replacement.range, &replacement.text, window, cx);
+            let change = TextChange::Replace {
+                range: replacement.range,
+                text: &replacement.text,
+            };
+            if self.change_text(change, window, cx) == Verdict::Block {
+                return;
+            }
         }
         if let SelectionAfter::Cursor(offset) = edit.selection {
             self.select(offset..offset, cx);
@@ -305,9 +312,8 @@ impl DocumentView {
     }
 
     fn apply_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.document.judge_edit() == Verdict::Block {
-            self.notify_edit_blocked();
-            cx.notify();
+        // 止めるなら、AI の状態機械に当てたことを知らせない（バーを閉じずに書き換えを残す）
+        if self.admit_edit(cx) == Verdict::Block {
             return;
         }
         let text = self.text(cx);
