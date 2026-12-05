@@ -72,6 +72,13 @@ impl Visual {
     }
 }
 
+/// 抜ける直前の Visual モードの選択と、そのとき保っていた列（`gv` はどちらも戻す。`v$` のあとなら行末）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastVisual {
+    pub selection: Visual,
+    pub column: Option<DisplayColumn>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Normal,
@@ -911,7 +918,7 @@ pub struct Memory {
     pub last_change: Option<Change>,
     pub last_search: Option<LastSearch>,
     /// 直前の Visual モードの選択（`gv` と `:'<,'>` で使う）
-    pub last_visual: Option<Visual>,
+    pub last_visual: Option<LastVisual>,
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
     pub desired_column: Option<DisplayColumn>,
     pub recording: Option<Recording>,

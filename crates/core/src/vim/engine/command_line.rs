@@ -92,8 +92,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             self.vim.mode = Mode::Normal;
             let len = self.text.len();
-            let first = self.text.line(last.lower().min(len));
-            let last = self.text.line(last.upper().min(len));
+            let first = self.text.line(last.selection.lower().min(len));
+            let last = self.text.line(last.selection.upper().min(len));
             visual_lines = Some(first..last + 1);
         }
         self.restore_cursor(line.origin);

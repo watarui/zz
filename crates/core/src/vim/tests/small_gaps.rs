@@ -48,6 +48,32 @@ fn linewise_visual_keeps_the_column_for_a_later_charwise_visual() {
     ]);
 }
 
+// MARK: `gv`
+
+/// `gv` は改行の位置にあった端（`v$` や行末からの `l`）も、保っていた列（`$` のあとの行末）も戻す
+#[test]
+fn gv_restores_an_end_on_the_line_break_and_the_kept_column() {
+    check(&[
+        ("ab|c\ndefgh\nij", "v$<Esc>gvd", "ab|defgh\nij"),
+        ("ab|c\ndefgh\nij", "v$o<Esc>gvd", "ab|defgh\nij"),
+        ("ab|c\ndefgh\nij", "v$<Esc>gvod", "ab|defgh\nij"),
+        ("ab|c\ndefgh\nij", "vly$gvd", "ab|defgh\nij"),
+        ("ab|c\ndefgh\nij", "V$<Esc>gvvd", "ab|defgh\nij"),
+        ("ab|c\ndefgh\nij", "Vlygvd", "def|gh\nij"),
+        ("ab|c\ndefgh\nij", "v$<Esc>gvhd", "a|b\ndefgh\nij"),
+        ("ab|c\ndefgh\nij", "v$<Esc>gv<Esc>x", "a|b\ndefgh\nij"),
+        // 保っていた列: `$` のあとなら次の行でも行末、そうでなければ選んでいたときの列
+        ("ab|c\ndefgh\nij", "v$<Esc>gvjd", "ab|ij"),
+        ("ab|c\ndefgh\nij", "vj<Esc>gvjd", "a|b"),
+        ("ab|c\ndefgh\nij", "j$vk<Esc>jgvjjd", "abc\ndef|g"),
+        // Visual の中の `gv` は、今の選択と前の選択を入れ替える
+        ("ab|c\ndefgh\nij", "v$<Esc>jvlgvd", "ab|defgh\nij"),
+        ("ab|c\ndefgh\nij", "v$<Esc>jvlgvgvd", "abc\nde|h\nij"),
+        // 矩形は行末まで
+        ("ab|c\ndefgh\nij", "<C-v>j$<Esc>gvd", "a|b\nde\nij"),
+    ]);
+}
+
 // MARK: 括弧の内側（`i{` `i(`）
 
 /// 閉じ括弧の前が字下げだけで、開き括弧の後ろに文字があるとき: Visual は閉じ括弧の行の前の改行まで選ぶ。
