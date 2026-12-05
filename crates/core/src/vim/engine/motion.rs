@@ -81,8 +81,8 @@ pub(super) enum Motion {
 }
 
 impl Motion {
-    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions）。`(` `)` も覚えるが、覚え方が違うので
-    /// ここに入れない（[`Step::apply_motion`]）
+    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions）。`(` `)` と印へ飛ぶ移動も覚えるが、
+    /// 覚え方が違うのでここに入れない（[`Step::apply_motion`]）
     const fn is_jump(self) -> bool {
         matches!(
             self,
@@ -92,7 +92,6 @@ impl Motion {
                 | Self::MatchingBracket
                 | Self::Percent(_)
                 | Self::Paragraph(_)
-                | Self::Mark { .. }
                 | Self::Change(_)
         )
     }
@@ -206,10 +205,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// モーションでカーソルを動かす。オペレータ（入力途中のもの、または `explicit`）があれば、その範囲に当てる。
     ///
-    /// `(` `)` は、オペレータがあっても動く前の位置を `''` に覚える。ただしコマンドのあとのカーソルがその位置
-    /// なら、前の `''` のまま（Neovim の `setpcmark` と `checkpcmark`。`d)` は `''` を変えず、`d(` `y(` は変える）
+    /// `(` `)` と印へ飛ぶ移動（`'a` `` `a `` `''`）は、オペレータがあっても動く前の位置を `''` に覚える。ただし
+    /// コマンドのあとのカーソルがその位置なら、前の `''` のまま（Neovim の `setpcmark` と `checkpcmark`。`d)` は
+    /// `''` を変えず、`d(` `y(` は変える。今の行の最初の空白でない文字の上で打った `''` も変えない）
     pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
-        if let Motion::Sentence(_) = motion {
+        if matches!(motion, Motion::Sentence(_) | Motion::Mark { .. }) {
             let since = self.out.len();
             let from = self.cursor();
             self.move_by(motion, explicit);
