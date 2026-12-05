@@ -77,7 +77,10 @@ mod tests {
 
     #[test]
     fn normalizing_text_without_cr_does_not_copy() {
-        assert!(matches!(LineEnding::normalize("a\nb\n"), Cow::Borrowed("a\nb\n")));
+        assert!(matches!(
+            LineEnding::normalize("a\nb\n"),
+            Cow::Borrowed("a\nb\n")
+        ));
         assert!(matches!(LineEnding::normalize(""), Cow::Borrowed("")));
         assert!(matches!(LineEnding::normalize("a\r\nb"), Cow::Owned(_)));
     }

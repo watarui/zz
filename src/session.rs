@@ -60,6 +60,7 @@ struct TabEntry {
 }
 
 /// 1 つのタブの保存する中身
+#[derive(Clone)]
 pub struct SavedTab {
     pub tab: Tab,
     pub snapshot: Snapshot,
@@ -68,6 +69,7 @@ pub struct SavedTab {
     pub cursor: usize,
 }
 
+#[derive(Clone)]
 pub struct Session {
     pub tabs: Vec<SavedTab>,
     pub selected: Option<DocumentId>,

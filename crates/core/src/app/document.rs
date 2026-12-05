@@ -536,7 +536,9 @@ impl Document {
                     ChangeSource::Reload => vec![Highlight],
                 }
             }
-            DocumentEvent::CursorMoved(_) => vec![Persist],
+            // カーソルだけでは書き出さない（未保存のタブの全文を写すことになる）。カーソルの位置はセッションを
+            // 書き出すたびに読むので、ほかの変化・終了・ウインドウを閉じるときに一緒に残る
+            DocumentEvent::CursorMoved(_) => Vec::new(),
             DocumentEvent::Loaded {
                 path,
                 document,
@@ -779,6 +781,14 @@ mod tests {
             encoding,
             line_ending,
         }
+    }
+
+    /// カーソルが動いただけでは書き出しを頼まない（未保存のタブの全文を写すことになる）
+    #[test]
+    fn moving_the_cursor_alone_does_not_ask_to_persist() {
+        let mut document = Document::scratch();
+        let commands = document.handle(DocumentEvent::CursorMoved(3), &AppConfig::default());
+        assert_eq!(commands, []);
     }
 
     #[test]

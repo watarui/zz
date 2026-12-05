@@ -22,7 +22,8 @@ use crate::host::Host;
 use crate::i18n::tf;
 use crate::session::{SavedTab, Session};
 
-/// 変わってから書き出すまでの待ち時間（続けて変わる間は書き出さない）
+/// 最初に変わってから書き出すまでの待ち時間。待っている間の変化はまとめて 1 回で書く（続けて変わっていても、
+/// 止まるのを待たずにこの間隔で書く間引き）
 const PERSIST_DELAY: Duration = Duration::from_millis(500);
 
 impl Workspace {

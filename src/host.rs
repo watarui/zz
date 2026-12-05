@@ -319,6 +319,8 @@ pub mod memory {
         revealed: Mutex<Vec<(PathBuf, Reveal)>>,
         /// 書き出されたセッション（古い順）
         sessions: Mutex<Vec<SavedSession>>,
+        /// 最後に書き出されたセッションの全体（保存していないタブの本文も。戻すテストに渡せる）
+        last_session: Mutex<Option<Session>>,
         /// セッションを書き出せない（データフォルダに書けない）
         session_unwritable: Mutex<bool>,
         /// 最後に書き出された最近使ったファイル
@@ -495,6 +497,11 @@ pub mod memory {
                 .unwrap_or(0)
         }
 
+        /// 最後に書き出されたセッション（本文も含む）
+        pub fn last_session(&self) -> Option<Session> {
+            lock(&self.last_session).clone()
+        }
+
         pub fn sessions(&self) -> Vec<SavedSession> {
             lock(&self.sessions).clone()
         }
@@ -657,6 +664,7 @@ pub mod memory {
                     .collect(),
                 selected: session.selected.map(DocumentId::get),
             });
+            *lock(&self.last_session) = Some(session.clone());
             Ok(())
         }
 
