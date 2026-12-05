@@ -16,6 +16,7 @@ mod ex_commands;
 mod find_bar;
 mod find_bar_tab;
 mod git_menu;
+mod grid_markdown_copy;
 mod grid_search_cells;
 mod grid_sort_bar;
 mod invisibles;

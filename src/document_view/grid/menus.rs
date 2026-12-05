@@ -1,4 +1,5 @@
-//! 表の右クリックメニューと、メニュー・コマンドパレットから呼ぶアクション（並べ替え・行と列の挿入と削除）。
+//! 表の右クリックメニューと、メニュー・コマンドパレットから呼ぶアクション（並べ替え・行と列の挿入と削除・
+//! Markdown の表としてのコピー）。
 
 use gpui_kit::base::input::{Copy, Cut, Paste};
 use gpui_kit::component::native_menu::NativeMenu;
@@ -11,9 +12,9 @@ use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::{
-    DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter, InsertColumnLeft,
-    InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ShowSort, SortAToZ,
-    SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
+    CopyAsMarkdown, DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ShowSort,
+    SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
     SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
 };
 use crate::document_view::messages::Severity;
@@ -147,6 +148,7 @@ impl DocumentView {
         NativeMenu::new()
             .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
             .menu(t("Copy"), Box::new(Copy))
+            .menu(t("Copy as Markdown"), Box::new(CopyAsMarkdown))
             .menu_with_disabled(t("Paste"), read_only, Box::new(Paste))
             .separator()
             .menu_with_disabled(t("Insert Row Above"), read_only, Box::new(InsertRowAbove))
@@ -199,6 +201,21 @@ impl DocumentView {
         self.grid_event(GridEvent::Do(action), window, cx);
     }
 
+    /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする。
+    /// テキストを変えないので、読み取り専用のタブでも使える
+    fn copy_as_markdown(
+        &mut self,
+        _: &CopyAsMarkdown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.grid.is_none() {
+            self.notify_table_only(cx);
+            return;
+        }
+        self.grid_event(GridEvent::CopyMarkdown, window, cx);
+    }
+
     /// 表のアクションを受ける（画面のいちばん外側の要素に付ける）
     pub(in crate::document_view) fn with_grid_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
@@ -208,6 +225,7 @@ impl DocumentView {
             .on_action(cx.listener(Self::filter_by_cell))
             .on_action(cx.listener(Self::show_sort))
             .on_action(cx.listener(Self::hide_sort))
+            .on_action(cx.listener(Self::copy_as_markdown))
             .on_action(cx.listener(|this, _: &InsertRowAbove, window, cx| {
                 this.grid_do(GridAction::InsertRowAbove, window, cx);
             }))

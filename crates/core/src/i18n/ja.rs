@@ -156,6 +156,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Copy", "コピー"),
     ("Copy Path", "パスをコピー"),
     ("Copy answer", "答えをコピー"),
+    ("Copy as Markdown", "Markdown の表としてコピー"),
     ("Copy instruction", "指示をコピー"),
     ("Copy lines", "行をコピー"),
     (
@@ -438,6 +439,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tab", "タブ"),
     ("Tab width", "タブの幅"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
+    ("Table: Copy as Markdown", "表: Markdown の表としてコピー"),
     ("Table: Delete Columns", "表: 列を削除"),
     ("Table: Delete Rows", "表: 行を削除"),
     ("Table: Filter Rows", "表: 絞り込み"),
