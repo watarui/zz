@@ -65,6 +65,29 @@ const REPLACE: &str = if cfg!(target_os = "macos") {
     "ctrl-h"
 };
 
+/// コピー・貼り付け・カットのキー。エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう、
+/// 文脈なしにも割り当てる
+fn bind_clipboard_keys(cx: &mut App) {
+    use gpui_kit::base::input::{Copy, Cut, Paste};
+    // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け
+    for context in [None, Some("Input")] {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-insert", Copy, context),
+            KeyBinding::new("shift-insert", Paste, context),
+            KeyBinding::new("shift-delete", Cut, context),
+        ]);
+    }
+    // macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）にしか割り当てないので、
+    // 文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは Vim のキーなので割り当てない）
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("cmd-c", Copy, None),
+            KeyBinding::new("cmd-v", Paste, None),
+            KeyBinding::new("cmd-x", Cut, None),
+        ]);
+    }
+}
+
 /// 一覧（コマンドパレット・ファイルの検索・テーマ・メニュー）で Ctrl-N / Ctrl-P で上下に選ぶ。
 /// 入力欄（文脈 `Input`）にフォーカスがあっても届くよう、その中の文脈にも割り当てる
 fn bind_list_keys(cx: &mut App) {
@@ -141,18 +164,7 @@ pub fn bind(cx: &mut App) {
         );
     }
     bind_list_keys(cx);
-    // Cmd-C / V / X を Ctrl-Insert / Shift-Insert / Shift-Delete に割り当て直して使う環境向け。
-    // エディタにフォーカスがないとき（Vim の Normal など）にも届くよう、文脈なしにも割り当てる
-    {
-        use gpui_kit::base::input::{Copy, Cut, Paste};
-        for context in [None, Some("Input")] {
-            cx.bind_keys([
-                KeyBinding::new("ctrl-insert", Copy, context),
-                KeyBinding::new("shift-insert", Paste, context),
-                KeyBinding::new("shift-delete", Cut, context),
-            ]);
-        }
-    }
+    bind_clipboard_keys(cx);
     // 表表示（CSV / TSV）では、セルを書いているとき以外はエディタコンポーネントにフォーカスがないので、
     // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう、ここで割り当てる
     {
