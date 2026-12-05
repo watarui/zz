@@ -1,0 +1,195 @@
+//! タブバーのスタイル（選んでいないタブの名前をどこまで出すか。設定の `window.tab_style`・パレットでの切り替え）。
+//!
+//! 描いた文字そのものは画面を出さないテストでは読めないので、タブに出す名前（描くときに使うのと同じ計算）と、
+//! 描いたタブの幅で確かめる。名前の切り詰め方そのものは Core のテストにある。
+
+use std::sync::Arc;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
+use zz_core::config::{AppConfig, TabStyle};
+
+use super::{
+    act, file, input, last_told, open, open_with, press, reload_settings, render, scratch, session,
+};
+use crate::actions::{CycleTabStyle, SelectTab1, SelectTab2, TogglePalette};
+use crate::host::memory::MemoryHost;
+use crate::session::Session;
+use crate::workspace::Workspace;
+
+const LONG: &str = "very-long-file-name.rs";
+const WIDE: &str = "日本語の長いファイル名.txt";
+
+/// 長い名前のファイル 2 つと短い名前のファイル 1 つ（`selected` を選んでいる）
+fn long_names(selected: u128) -> (Arc<MemoryHost>, Session) {
+    let host = MemoryHost::default()
+        .with_file("/work/very-long-file-name.rs", "")
+        .with_file("/work/日本語の長いファイル名.txt", "")
+        .with_file("/work/a.md", "");
+    let tabs = vec![
+        file(1, "/work/very-long-file-name.rs"),
+        file(2, "/work/日本語の長いファイル名.txt"),
+        file(3, "/work/a.md"),
+    ];
+    (Arc::new(host), session(tabs, selected))
+}
+
+fn with_style(style: TabStyle) -> AppConfig {
+    let mut config = AppConfig::default();
+    config.window.tab_style = style;
+    config
+}
+
+/// タブバーに出ている名前の並び
+fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, Workspace::tab_labels)
+}
+
+/// 描いたタブの幅（並びの `index` 番目）
+fn tab_width(cx: &mut VisualTestContext, index: usize) -> Pixels {
+    render(cx);
+    cx.update(|window, _| window.within("tab-strip").find(index).bounds().size.width)
+}
+
+#[gpui_kit::test]
+fn full_shows_every_name_as_it_is(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    let (workspace, cx) = open(cx, &host, Some(session));
+    assert_eq!(labels(&workspace, cx), [LONG, WIDE, "a.md"]);
+}
+
+#[gpui_kit::test]
+fn flexible_shortens_the_tabs_that_are_not_selected(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_style(TabStyle::Flexible));
+    assert_eq!(
+        labels(&workspace, cx),
+        ["very-lon…name.rs", "日本語の…名.txt", "a.md"]
+    );
+}
+
+#[gpui_kit::test]
+fn minimal_shortens_them_further(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_style(TabStyle::Minimal));
+    assert_eq!(labels(&workspace, cx), ["very….rs", "日….txt", "a.md"]);
+}
+
+/// 選んでいるタブは、どのスタイルでも名前を全部出す（選び直せば、出す名前も入れ替わる）
+#[gpui_kit::test]
+fn the_selected_tab_always_shows_its_whole_name(cx: &mut TestAppContext) {
+    let (host, session) = long_names(1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_style(TabStyle::Minimal));
+    assert_eq!(labels(&workspace, cx), [LONG, "日….txt", "a.md"]);
+    act(cx, SelectTab2);
+    assert_eq!(labels(&workspace, cx), ["very….rs", WIDE, "a.md"]);
+    act(cx, SelectTab1);
+    assert_eq!(labels(&workspace, cx), [LONG, "日….txt", "a.md"]);
+}
+
+/// 描いたタブも、短くした名前の分だけ狭くなる（選んでいるタブと短い名前のタブは変わらない）
+#[gpui_kit::test]
+fn the_drawn_tabs_get_narrower_with_the_style(cx: &mut TestAppContext) {
+    let (host, session) = long_names(2);
+    let (_workspace, cx) = open(cx, &host, Some(session));
+    let full = [tab_width(cx, 0), tab_width(cx, 1), tab_width(cx, 2)];
+    act(cx, CycleTabStyle);
+    let flexible = [tab_width(cx, 0), tab_width(cx, 1), tab_width(cx, 2)];
+    act(cx, CycleTabStyle);
+    let minimal = [tab_width(cx, 0), tab_width(cx, 1), tab_width(cx, 2)];
+    assert!(flexible[0] < full[0], "{flexible:?} {full:?}");
+    assert!(minimal[0] < flexible[0], "{minimal:?} {flexible:?}");
+    assert_eq!([flexible[1], minimal[1]], [full[1], full[1]]);
+    assert_eq!([flexible[2], minimal[2]], [full[2], full[2]]);
+}
+
+/// スクラッチパッドの名前（先頭の行）も同じように短くする
+#[gpui_kit::test]
+fn scratchpad_names_are_shortened_too(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let tabs = vec![scratch(1, "a memo about the tab bar\nmore"), scratch(2, "")];
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(tabs, 2)),
+        with_style(TabStyle::Flexible),
+    );
+    assert_eq!(labels(&workspace, cx)[0], "a memo a…tab bar");
+}
+
+/// パレットの項目で full → flexible → minimal → full と回り、今のスタイルを知らせる
+#[gpui_kit::test]
+fn the_palette_entry_cycles_through_the_styles(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    let (workspace, cx) = open(cx, &host, Some(session));
+    let cycle = |cx: &mut VisualTestContext| {
+        act(cx, TogglePalette);
+        input(cx, "tab bar: cycle style");
+        press(cx, "enter");
+    };
+    cycle(cx);
+    assert_eq!(labels(&workspace, cx)[0], "very-lon…name.rs");
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Tab bar style: flexible")
+    );
+    cycle(cx);
+    assert_eq!(labels(&workspace, cx)[0], "very….rs");
+    cycle(cx);
+    assert_eq!(labels(&workspace, cx)[0], LONG);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Tab bar style: full")
+    );
+    // 設定ファイルは書き換えない
+    assert_eq!(host.config_writes(), []);
+}
+
+/// 設定ファイルの値を変えると、読み直しで変わる
+#[gpui_kit::test]
+fn reloading_the_settings_changes_the_style(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    host.write_config("");
+    let (workspace, cx) = open(cx, &host, Some(session));
+    host.write_config("[window]\ntab_style = \"minimal\"\n");
+    reload_settings(cx);
+    assert_eq!(labels(&workspace, cx)[0], "very….rs");
+    host.write_config("[window]\ntab_style = \"flexible\"\n");
+    reload_settings(cx);
+    assert_eq!(labels(&workspace, cx)[0], "very-lon…name.rs");
+    // 項目を消せば既定（full）に戻る
+    host.write_config("");
+    reload_settings(cx);
+    assert_eq!(labels(&workspace, cx)[0], LONG);
+}
+
+/// パレットで切り替えたスタイルは、設定のほかの項目を変えて読み直しても残る（Vim の ON / OFF の切り替えと同じ）
+#[gpui_kit::test]
+fn a_style_chosen_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    host.write_config("");
+    let (workspace, cx) = open(cx, &host, Some(session));
+    act(cx, CycleTabStyle);
+    host.write_config("[editor]\n");
+    reload_settings(cx);
+    assert_eq!(labels(&workspace, cx)[0], "very-lon…name.rs");
+    // 切り替えは、今出ているスタイルの次へ進む
+    act(cx, CycleTabStyle);
+    assert_eq!(labels(&workspace, cx)[0], "very….rs");
+}
+
+/// 設定ファイルのスタイルを書き換えたら、パレットで切り替えていても設定に従う
+#[gpui_kit::test]
+fn a_style_written_to_the_settings_wins_over_the_one_chosen_at_runtime(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    host.write_config("");
+    let (workspace, cx) = open(cx, &host, Some(session));
+    act(cx, CycleTabStyle);
+    assert_eq!(labels(&workspace, cx)[0], "very-lon…name.rs");
+    host.write_config("[window]\ntab_style = \"minimal\"\n");
+    reload_settings(cx);
+    assert_eq!(labels(&workspace, cx)[0], "very….rs");
+    // そのあとの切り替えは、設定の値の次へ進む
+    act(cx, CycleTabStyle);
+    assert_eq!(labels(&workspace, cx)[0], LONG);
+}

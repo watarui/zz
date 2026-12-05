@@ -45,6 +45,8 @@ gpui_kit::actions!(
         CompareWithFile,
         /// Vim の操作を ON / OFF にする（すべてのタブ。設定ファイルは書き換えない）
         ToggleVim,
+        /// タブバーのスタイルを次のものにする（full → flexible → minimal。設定ファイルは書き換えない）
+        CycleTabStyle,
         /// 選んでいるタブ以外（ピン留めしたものを除く）を閉じる
         CloseOtherTabs,
         /// 選んでいるタブより右（ピン留めしたものを除く）を閉じる

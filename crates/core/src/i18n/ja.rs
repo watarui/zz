@@ -171,6 +171,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Current", "今"),
     ("Cut", "カット"),
+    ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
     ("Delete Columns", "列を削除"),
     ("Delete Rows", "行を削除"),
     (
@@ -445,6 +446,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Switched to read-only", "読み取り専用にしました"),
     ("Syntax language", "色分けする言語"),
     ("Tab", "タブ"),
+    ("Tab bar style: {}", "タブバーのスタイル: {}"),
     ("Tab width", "タブの幅"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
     ("Table: Copy as Markdown", "表: Markdown の表としてコピー"),

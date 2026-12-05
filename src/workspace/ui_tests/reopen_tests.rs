@@ -7,13 +7,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
+use zz_core::config::AppConfig;
 
 use super::{
-    act, active_path, active_text, file, input, last_told, open, open_path, open_with, pinned,
-    press, primary, scratch, session, tab_ids, with_vim, without_vim,
+    act, active_path, active_text, file, input, last_told, open, open_path, open_with,
+    palette_open, pinned, press, primary, scratch, session, tab_ids, with_vim, without_vim,
 };
-use crate::actions::{CloseOtherTabs, CloseTab, CompareWithClipboard, NewTab, ReopenClosedTab};
+use crate::actions::{
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, ReopenClosedTab,
+    SaveAs, SelectTab1, TogglePalette,
+};
+use crate::document_view::ShowFind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
 use crate::workspace::Workspace;
@@ -298,4 +303,263 @@ fn the_key_reopens_from_the_table_view(cx: &mut TestAppContext) {
         assert!(shows_table(&workspace, cx));
         assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
     }
+}
+
+/// スクラッチパッド（選んでいる）と `a` `b` `c` を開き、`dirty` のファイルに 1 文字足して、スクラッチパッドに戻る
+fn with_unsaved<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    dirty: &[&str],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let saved = session(
+        vec![
+            scratch(1, ""),
+            file(2, "/w/a.txt"),
+            file(3, "/w/b.txt"),
+            file(4, "/w/c.txt"),
+        ],
+        1,
+    );
+    let (workspace, cx) = open_with(cx, host, Some(saved), without_vim());
+    for path in dirty {
+        open_path(&workspace, cx, path);
+        input(cx, "x");
+    }
+    act(cx, SelectTab1);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4]);
+    (workspace, cx)
+}
+
+/// 開き直せるだけ開き直して、開いた順のパスを返す
+fn reopen_all(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
+    let mut reopened = Vec::new();
+    loop {
+        act(cx, ReopenClosedTab);
+        if last_told(workspace, cx).as_deref() == Some(NOTHING) {
+            return reopened;
+        }
+        reopened.extend(active_path(workspace, cx));
+    }
+}
+
+/// まとめて閉じるとき、変更のないタブは先に閉じ、変更のあるタブは確かめてから閉じる。
+/// それでも、開き直す順はタブの並びの右から（閉じた時の前後ではなく）
+#[gpui_kit::test]
+fn tabs_closed_together_after_a_confirmation_come_back_from_the_right(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/a.txt", "/w/c.txt"]);
+    act(cx, CloseOtherTabs);
+    // 変更のない `b` だけ先に閉じる
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 4]);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        reopen_all(&workspace, cx),
+        paths(&["/w/c.txt", "/w/b.txt", "/w/a.txt"])
+    );
+}
+
+/// 確かめるタブが 1 つだけのとき（そのタブの名前で尋ねる）も、開き直す順は右から
+#[gpui_kit::test]
+fn a_single_confirmed_tab_among_tabs_closed_together_keeps_its_place(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/b.txt"]);
+    act(cx, CloseOtherTabs);
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        reopen_all(&workspace, cx),
+        paths(&["/w/c.txt", "/w/b.txt", "/w/a.txt"])
+    );
+}
+
+/// 確認を取り消したら、先に閉じた（変更のない）タブだけを覚えている。順は右から
+#[gpui_kit::test]
+fn cancelling_the_confirmation_remembers_only_the_tabs_that_closed(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/b.txt"]);
+    act(cx, CloseOtherTabs);
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    assert_eq!(reopen_all(&workspace, cx), paths(&["/w/c.txt", "/w/a.txt"]));
+}
+
+/// 「右を閉じる」も左から順に積むので、開き直すと右のものから戻る
+#[gpui_kit::test]
+fn tabs_closed_to_the_right_come_back_from_the_right(cx: &mut TestAppContext) {
+    let host = three_files();
+    let saved = session(
+        vec![
+            file(1, "/w/a.txt"),
+            file(2, "/w/b.txt"),
+            file(3, "/w/c.txt"),
+        ],
+        1,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CloseTabsToRight);
+    assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
+    assert_eq!(reopen_all(&workspace, cx), paths(&["/w/c.txt", "/w/b.txt"]));
+    assert_eq!(
+        open_files(&workspace, cx),
+        paths(&["/w/a.txt", "/w/c.txt", "/w/b.txt"])
+    );
+}
+
+/// 別の名前（シンボリックリンク）で開いて閉じたタブは、その名前のまま開き直す
+#[gpui_kit::test]
+fn a_tab_opened_through_a_symlink_is_reopened_by_the_same_name(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_symlink("/w/link.txt", "/w/a.txt"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/link.txt");
+    act(cx, CloseTab);
+    act(cx, ReopenClosedTab);
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/w/link.txt"))
+    );
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+}
+
+/// 閉じたファイルを別の名前（シンボリックリンク・`..` 入り）で開いていたら、同じファイルなので飛ばす
+#[gpui_kit::test]
+fn a_file_open_under_another_name_is_skipped(cx: &mut TestAppContext) {
+    for other_name in ["/w/link.txt", "/w/sub/../a.txt"] {
+        let host = Arc::new(
+            MemoryHost::default()
+                .with_file("/w/a.txt", "alpha\n")
+                .with_symlink("/w/link.txt", "/w/a.txt"),
+        );
+        let (workspace, cx) = open(cx, &host, None);
+        open_path(&workspace, cx, "/w/a.txt");
+        act(cx, CloseTab);
+        open_path(&workspace, cx, other_name);
+        assert_eq!(tab_ids(&workspace, cx).len(), 2, "{other_name}");
+        act(cx, ReopenClosedTab);
+        assert_eq!(
+            last_told(&workspace, cx).as_deref(),
+            Some(NOTHING),
+            "{other_name}"
+        );
+        assert_eq!(tab_ids(&workspace, cx).len(), 2, "{other_name}");
+    }
+}
+
+/// `..` 入りの名前で開いて閉じ、開き直したあと、ふつうの名前で開いても同じタブになる（2 つにならない）
+#[gpui_kit::test]
+fn a_tab_opened_by_a_dotted_path_is_reopened_as_the_same_file(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/sub/../a.txt");
+    act(cx, CloseTab);
+    act(cx, ReopenClosedTab);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+    // 2 度は戻らない
+    act(cx, ReopenClosedTab);
+    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+}
+
+/// 無題のタブも、名前を付けて保存したあとはファイルのタブなので、閉じたら開き直せる
+#[gpui_kit::test]
+fn a_scratchpad_saved_under_a_name_is_remembered(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    act(cx, NewTab);
+    input(cx, "memo");
+    act(cx, SaveAs);
+    cx.run_until_parked();
+    cx.simulate_new_path_selection(|_| Some(PathBuf::from("/w/memo.txt")));
+    cx.run_until_parked();
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/w/memo.txt"))
+    );
+    act(cx, CloseTab);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(open_files(&workspace, cx), paths(&[]));
+    act(cx, ReopenClosedTab);
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/w/memo.txt"))
+    );
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("memo"));
+}
+
+/// 最後のタブがファイルのタブでも、閉じると（覚えてから）ウインドウを閉じるだけで落ちない
+#[gpui_kit::test]
+fn closing_the_last_file_tab_closes_the_window(cx: &mut TestAppContext) {
+    let host = three_files();
+    let saved = session(vec![file(1, "/w/a.txt")], 1);
+    let (_workspace, cx) = open(cx, &host, Some(saved));
+    act(cx, CloseTab);
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// `a` と `b` を開いて `b` を閉じる（`a` を選んでいる）
+fn close_the_second_of_two<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    config: AppConfig,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_with(cx, host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    press(cx, &primary("w"));
+    assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
+    (workspace, cx)
+}
+
+/// Vim の Insert で打っている途中でも、キーは文字にならずに開き直す
+#[gpui_kit::test]
+fn the_key_reopens_in_vim_insert_mode(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = close_the_second_of_two(cx, &host, with_vim());
+    press(cx, "i");
+    input(cx, "x");
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xalpha\n"));
+    press(cx, &primary("shift-t"));
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    // 打っていたタブの本文は、キーで変わっていない
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xalpha\n"));
+}
+
+/// 検索バーの入力欄にフォーカスがあっても、キーは入力欄に取られない
+#[gpui_kit::test]
+fn the_key_reopens_from_the_find_bar(cx: &mut TestAppContext) {
+    for config in [with_vim(), without_vim()] {
+        let host = three_files();
+        let (workspace, cx) = close_the_second_of_two(cx, &host, config);
+        // キー（Cmd-F）では開かない。Linux の Vim の Normal では、Ctrl-F を Vim が先に受けるため
+        act(cx, ShowFind);
+        input(cx, "al");
+        // 入力欄に入っている（本文は変わらない）
+        assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+        press(cx, &primary("shift-t"));
+        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    }
+}
+
+/// コマンドパレットを開いていても、キーで開き直す（タブが移るのでパレットは閉じる）
+#[gpui_kit::test]
+fn the_key_reopens_while_the_palette_is_open(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = close_the_second_of_two(cx, &host, with_vim());
+    act(cx, TogglePalette);
+    assert!(palette_open(&workspace, cx));
+    press(cx, &primary("shift-t"));
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert!(!palette_open(&workspace, cx));
 }

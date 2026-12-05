@@ -499,4 +499,13 @@ mod tests {
             Err(DecodeError::Invalid(TextEncoding::Utf16Le))
         );
     }
+
+    /// Shift_JIS としても EUC-JP としても読めて点数が同じなら、先に並んでいる Shift_JIS にする
+    /// （`A1 C4` は Shift_JIS の半角カナ 2 文字、EUC-JP の `…`）
+    #[test]
+    fn a_tie_between_shift_jis_and_euc_jp_goes_to_shift_jis() {
+        let decoded = decode(&[0xA1, 0xC4]).unwrap();
+        assert_eq!(decoded.encoding, TextEncoding::ShiftJis);
+        assert_eq!(decoded.text, "｡ﾄ");
+    }
 }

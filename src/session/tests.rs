@@ -271,6 +271,41 @@ fn unknown_names_fall_back_to_default() {
 }
 
 /// 書き出す項目が欠けたセッションは読まない（今の形だけを読む。読めないものとして退避される）
+/// 版が今のものと違う・版がない `session.json` は読めない（古い形を救わない）。同じなら読める
+#[test]
+fn a_session_of_another_version_is_unreadable() {
+    let languages = Languages::builtin();
+    let json = |version: &str| format!(r#"{{{version}"selected":null,"tabs":[]}}"#);
+    let same = json(&format!(r#""version":{VERSION},"#));
+    assert!(read_json(same.as_bytes(), &languages).is_ok());
+    for other in [VERSION - 1, VERSION + 1, 0] {
+        let json = json(&format!(r#""version":{other},"#));
+        let error = read_json(json.as_bytes(), &languages).unwrap_err();
+        assert!(
+            matches!(error, ReadError::Version(found) if found == other),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains(&other.to_string()), "{error}");
+    }
+    let error = read_json(json("").as_bytes(), &languages).unwrap_err();
+    assert!(matches!(error, ReadError::Json(_)), "{error:?}");
+}
+
+/// 版が違うものも、壊れたものと同じく退避して知らせる
+#[test]
+fn a_session_of_another_version_is_kept_aside_and_reported() {
+    let dir = scratch_dir("version");
+    let path = dir.join("session.json");
+    let json = r#"{"version":1,"selected":null,"tabs":[]}"#;
+    std::fs::write(&path, json).unwrap();
+    let broken = load_from(&path).err().unwrap();
+    let kept = dir.join("session.json.broken");
+    assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), json);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_session_missing_a_field_is_unreadable() {
     let json = r#"{"version":2,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;

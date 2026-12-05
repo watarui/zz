@@ -288,4 +288,20 @@ mod tests {
             );
         }
     }
+
+    /// 両方のタグがあるときは、先に出てくるほうで決める
+    #[test]
+    fn the_tag_that_comes_first_decides() {
+        assert_eq!(
+            parse(
+                "<answer>\n6 日です。\n</answer>\n<edit>\na,1\n</edit>",
+                "x\n"
+            ),
+            Response::Answer("6 日です。".to_string())
+        );
+        assert_eq!(
+            parse("<edit>\na,<answer>1</answer>\n</edit>", "x\n"),
+            Response::Edit("a,<answer>1</answer>\n".to_string())
+        );
+    }
 }

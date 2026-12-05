@@ -8,9 +8,11 @@
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
 //! - 選んでいる範囲の行数と文字数（[`selection_summary`]。ステータスバーに出す）。
+//! - 名前を表示幅に切り詰める（[`shorten`]。タブバーに出す）。
 
 mod boundary;
 pub mod selection_summary;
+pub mod shorten;
 
 pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
 

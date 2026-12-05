@@ -78,6 +78,7 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     let mut config = AppConfig::default();
     reader.section(&root, "window", &mut config.window, |r, t, window| {
         r.field(t, "window.command_bar", &mut window.command_bar, boolean);
+        r.field(t, "window.tab_style", &mut window.tab_style, choice);
     });
     reader.section(&root, "editor", &mut config.editor, read_editor);
     reader.section(&root, "theme", &mut config.theme, read_theme);
@@ -662,6 +663,19 @@ command_color = "#666666"
             "不正なら既定（折り返さない）"
         );
         assert_eq!(keys(&outcome), ["csv.soft_wrap"]);
+    }
+
+    #[test]
+    fn reads_tab_style() {
+        use crate::config::TabStyle;
+        assert_eq!(parse("").unwrap().config.window.tab_style, TabStyle::Full);
+        let outcome = parse("[window]\ntab_style = \"flexible\"").unwrap();
+        assert_eq!(outcome.config.window.tab_style, TabStyle::Flexible);
+        let outcome = parse("[window]\ntab_style = \"minimal\"").unwrap();
+        assert_eq!(outcome.config.window.tab_style, TabStyle::Minimal);
+        let outcome = parse("[window]\ntab_style = \"tiny\"").unwrap();
+        assert_eq!(outcome.config.window.tab_style, TabStyle::Full);
+        assert_eq!(keys(&outcome), ["window.tab_style"]);
     }
 
     #[test]
