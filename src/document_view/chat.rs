@@ -201,9 +201,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (end, selection) = {
+        let (end, selection, reversed, scroll) = {
             let state = self.state.read(cx);
-            (state.text().len(), state.selected_range())
+            let reversed = state.is_selection_reversed();
+            let scroll = state.scroll_offset();
+            (state.text().len(), state.selected_range(), reversed, scroll)
         };
         let change = TextChange::Replace {
             range: end..end,
@@ -219,8 +221,20 @@ impl DocumentView {
                     self.send(Event::SelectionChanged, window, cx);
                 }
             }
+            // 足すために末尾へ動かした選択を、向きも含めて置き直す。「次の同じ語を選ぶ」で足していた選択も
+            // 選び直す（エディタコンポーネントには、選択を動かさずに範囲を置き換える口がない）。画面は、
+            // 末尾へ行って戻るとカーソルの見える所へ動いてしまうので、足す前のスクロールに戻す
             CursorAfter::Keep => {
-                self.select(selection, cx);
+                let added = self.occurrences.len() > 1 && self.occurrences.contains(&selection);
+                if added {
+                    self.select_block(self.occurrences.clone(), cx);
+                } else {
+                    self.state.update(cx, |state, cx| {
+                        state.set_selected_range_with_direction(selection, reversed, cx);
+                    });
+                }
+                self.state
+                    .update(cx, |state, cx| state.set_scroll_offset(scroll, cx));
                 self.expect_current_selection(cx);
             }
         }

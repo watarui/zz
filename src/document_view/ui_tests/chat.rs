@@ -11,10 +11,12 @@ use gpui_kit::{
 };
 use zz_core::vim::ModeKind;
 
-use super::super::{DocumentView, SendChat, ShowFind, StopChat, ToggleReadOnly};
+use super::super::{
+    DocumentView, SelectNextOccurrence, SendChat, ShowFind, StopChat, ToggleReadOnly,
+};
 use super::{TABLE, colored, keys, open_in, selected, show, table, text, text_cursor};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, summary};
+use crate::test_support::{act, render, summary};
 
 const QUESTION: &str = "## You\n\nhello\n";
 const REPLIED: &str = "## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\n";
@@ -422,4 +424,98 @@ fn stopping_drops_the_reply_held_during_a_composition(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "AI: Stopped waiting for the reply");
     commit(&view, cx, "亜");
     assert_eq!(text(&view, cx), "亜hello\n");
+}
+
+// MARK: 画面と選択を動かさない
+
+/// 200 行
+fn many_lines() -> String {
+    let lines: Vec<_> = (1..=200).map(|number| format!("l{number}")).collect();
+    lines.join("\n") + "\n"
+}
+
+/// 待っている間に編集していたら、返事が届いても画面のスクロールは動かない
+#[gpui_kit::test]
+fn reply_does_not_scroll_the_text_being_edited(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, &many_lines(), |_| {});
+    // カーソルの行を画面の下の端に置く（末尾へ行って戻ると、上の端に来てしまう位置）
+    keys(cx, "50Gzbix<esc>");
+    let scroll = |cx: &mut VisualTestContext| {
+        render(cx);
+        view.read_with(cx, |view, cx| view.state.read(cx).scroll_offset())
+    };
+    let (before, cursor) = (scroll(cx), text_cursor(&view, cx));
+    assert!(before.y < gpui_kit::px(0.), "{before:?}");
+    reply(&host, cx);
+    assert!(text(&view, cx).ends_with("## You\n\n"));
+    assert_eq!(text_cursor(&view, cx), cursor);
+    assert_eq!(scroll(cx), before, "{}", summary(&view, cx));
+}
+
+/// 待っている間に「次の同じ語を選ぶ」で選択を足していたら、返事が届いても選択は 1 つにならない
+#[gpui_kit::test]
+fn reply_keeps_the_added_selections(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "foo bar foo baz foo\n", |config| {
+        config.vim.enabled = false;
+    });
+    act(cx, SelectNextOccurrence);
+    act(cx, SelectNextOccurrence);
+    act(cx, SelectNextOccurrence);
+    reply(&host, cx);
+    keys(cx, "qux");
+    assert_eq!(
+        text(&view, cx),
+        replied("qux bar qux baz qux\n"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// 待っている間に矩形選択（Visual ブロック）をしていたら、返事が届いても行ごとの選択は残る
+#[gpui_kit::test]
+fn reply_keeps_a_block_selection(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "abc\nabc\nabc\n", |_| {});
+    keys(cx, "<c-v>jj");
+    reply(&host, cx);
+    keys(cx, "d");
+    assert_eq!(
+        text(&view, cx),
+        replied("bc\nbc\nbc\n"),
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// 待っている間に編集してから、カーソルの見えない所までスクロールして読んでいても、返事が届いて画面は動かない
+#[gpui_kit::test]
+fn reply_does_not_scroll_back_to_the_cursor(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, &many_lines(), |config| {
+        config.vim.enabled = false;
+    });
+    keys(cx, "x");
+    render(cx);
+    view.update(cx, |view, cx| view.scroll_lines(100, cx));
+    let scroll = |cx: &mut VisualTestContext| {
+        render(cx);
+        view.read_with(cx, |view, cx| view.state.read(cx).scroll_offset())
+    };
+    let before = scroll(cx);
+    assert!(before.y < gpui_kit::px(0.), "{before:?}");
+    reply(&host, cx);
+    assert!(text(&view, cx).ends_with("## You\n\n"));
+    assert_eq!(text_cursor(&view, cx), 1);
+    assert_eq!(scroll(cx), before);
+}
+
+/// 後ろ向きに選んでいた（動く側の端が前にある）選択は、返事が届いても向きが残る（続けて伸ばせる）
+#[gpui_kit::test]
+fn reply_keeps_the_direction_of_the_selection(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, "hello world\n", |config| {
+        config.vim.enabled = false;
+    });
+    keys(cx, "<right><right><right><s-left>");
+    assert_eq!(selected(&view, cx), 2..3);
+    reply(&host, cx);
+    keys(cx, "<s-left>");
+    assert_eq!(selected(&view, cx), 1..3, "{}", summary(&view, cx));
 }
