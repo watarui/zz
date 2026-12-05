@@ -634,8 +634,10 @@ pub struct Substitute {
     pub lines: Range<usize>,
     /// 空なら直前の検索のパターン（`*` のあとの `:%s//new/g`）
     pub pattern: String,
-    /// 置換文字列（Vim の書き方を [`replacement_from_vim`] で読んだもの）
-    pub replacement: Replacement,
+    /// 置換文字列（Vim の書き方のまま）。`~`（前の置換文字列）は実行するときの前の置換文字列で決まるので、
+    /// 実行するたびに [`expand_previous_replacement`] で広げてから [`replacement_from_vim`] で読む
+    /// （`:&` で繰り返すと、そのときの前の置換文字列で広げ直す。Neovim と同じ）
+    pub replacement: String,
     pub occurrences: Occurrences,
     /// `None` なら smartcase（パターンに大文字があれば区別する）
     pub case: Option<crate::search::CaseSensitivity>,
@@ -650,7 +652,9 @@ pub enum Occurrences {
 }
 
 impl Substitute {
-    /// `body` は `s` のあとの `/pattern/replacement/flags`（前の空白は飛ばす。Vim と同じく `:s /a/b/` も読む）
+    /// `body` は `s` のあとの `/pattern/replacement/flags`（前の空白は飛ばす。Vim と同じく `:s /a/b/` も読む）。
+    /// 区切りの文字の前の `\` は、パターンからは外し、置換文字列には残す（置換文字列の `\x` は `x` なので、
+    /// 区切りが `&` `~` のときの `\&` `\~` も、そのままの文字になる。Neovim と同じ）
     pub fn parse(body: &str, lines: Range<usize>) -> Option<Self> {
         let body = body.trim_start_matches(is_space);
         let delimiter = body.chars().next()?;
@@ -662,7 +666,7 @@ impl Substitute {
         let mut escaping = false;
         for ch in body[delimiter.len_utf8()..].chars() {
             if escaping {
-                if ch != delimiter {
+                if ch != delimiter || parts.len() == 1 {
                     current.push('\\');
                 }
                 current.push(ch);
@@ -681,7 +685,7 @@ impl Substitute {
         parts.push(current);
         let mut parts = parts.into_iter();
         let pattern = parts.next()?;
-        let replacement = replacement_from_vim(&parts.next().unwrap_or_default());
+        let replacement = parts.next().unwrap_or_default();
         let flags = parts.next().unwrap_or_default();
         if !flags.chars().all(|ch| "giI".contains(ch)) {
             return None;
@@ -750,6 +754,27 @@ pub fn replacement_from_vim(replacement: &str) -> Replacement {
         pieces.push(ReplacementPiece::Text(text));
     }
     Replacement::from_pieces(pieces)
+}
+
+/// 置換文字列の `~` を前の置換文字列 `previous` に置き換える（Neovim の `regtilde`。total function）。
+/// `\` と次の 1 文字は飛ばす（`\~` は [`replacement_from_vim`] で `~` そのものになる）。
+///
+/// 置き換えるのは文字列のままで、読むのはそのあと（前の置換文字列の `&` は新しい一致になり、末尾の `\` は
+/// 後ろの文字とつながる。Neovim と同じ）。置き換えたあとの文字列が、次の「前の置換文字列」になる
+pub fn expand_previous_replacement(replacement: &str, previous: &str) -> String {
+    let mut expanded = String::with_capacity(replacement.len());
+    let mut chars = replacement.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '~' => expanded.push_str(previous),
+            '\\' => {
+                expanded.push(ch);
+                expanded.extend(chars.next());
+            }
+            _ => expanded.push(ch),
+        }
+    }
+    expanded
 }
 
 #[cfg(test)]
@@ -980,7 +1005,7 @@ mod tests {
             Some(Substitute {
                 lines: 0..1,
                 pattern: "a/b".to_string(),
-                replacement: replacement_from_vim("c"),
+                replacement: "c".to_string(),
                 occurrences: Occurrences::All,
                 case: Some(crate::search::CaseSensitivity::Sensitive),
             })
@@ -989,6 +1014,11 @@ mod tests {
             Substitute::parse("//c/", 0..1).map(|substitute| substitute.pattern),
             Some(String::new()),
             "空のパターンは直前の検索のパターン（実行するときに決める）"
+        );
+        assert_eq!(
+            Substitute::parse("/a/b\\/c/", 0..1).map(|substitute| substitute.replacement),
+            Some("b\\/c".to_string()),
+            "区切りの前の `\\` は置換文字列に残す"
         );
         assert_eq!(Substitute::parse("/a/b/x", 0..1), None, "知らないフラグ");
         assert_eq!(

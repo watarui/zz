@@ -7,9 +7,11 @@
 //!
 //! 分け、ありえない組み合わせ（Visual でないのに両端がある、など）を作れないようにした。
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
 use crate::mode::ModeKind;
-use crate::search::{CaseSensitivity, Direction};
+use crate::search::{CaseSensitivity, Direction, lower, upper};
 
 use super::command::Prompt;
 use super::input::{KeyInput, Millis};
@@ -317,26 +319,29 @@ impl Operator {
         }
     }
 
+    /// 大文字・小文字を変える（`gu` `gU` `g~`、Visual の `u` `U` `~`、Normal の `~`）。Neovim の `swapchar` と同じく、
+    /// 書記素ごとに最初の文字だけを、`:s` の `\U` `\L` と同じ 1 文字どうしの対応（[`crate::search::upper`]
+    /// [`crate::search::lower`]）で変える（`ß` は `ẞ`。結合文字はそのまま）。
+    ///
+    /// 大文字にできる文字は小文字として扱う: `g~` は大文字にし、`gu` は変えない（大文字にも小文字にもなる
+    /// titlecase の `ǅ` は、`gu` で `ǅ` のまま、`g~` で `Ǆ`）
     pub fn convert_case(self, text: &str) -> String {
-        match self {
-            Self::Lowercase => text.to_lowercase(),
-            Self::Uppercase => text.to_uppercase(),
-            _ => toggle_case(text),
+        let convert: fn(char) -> char = match self {
+            Self::Uppercase => upper,
+            Self::Lowercase => |ch| if upper(ch) == ch { lower(ch) } else { ch },
+            _ => |ch| match upper(ch) {
+                unchanged if unchanged == ch => lower(ch),
+                changed => changed,
+            },
+        };
+        let mut converted = String::with_capacity(text.len());
+        for grapheme in text.graphemes(true) {
+            let mut chars = grapheme.chars();
+            converted.extend(chars.next().map(convert));
+            converted.extend(chars);
         }
+        converted
     }
-}
-
-/// 大文字と小文字を入れ替える
-pub fn toggle_case(text: &str) -> String {
-    text.chars()
-        .flat_map(|ch| -> Box<dyn Iterator<Item = char>> {
-            if ch.is_uppercase() {
-                Box::new(ch.to_lowercase())
-            } else {
-                Box::new(ch.to_uppercase())
-            }
-        })
-        .collect()
 }
 
 /// テキストオブジェクトの `i`（内側）と `a`（周りも含む）
@@ -870,6 +875,9 @@ pub struct Memory {
     pub unsettled_jump: Option<Mark>,
     /// `:&` で繰り返す直前の置換
     pub last_substitute: Option<super::ex::Substitute>,
+    /// 前の置換文字列（`:s` の置換文字列の `~`）。`~` を広げたあとの、Vim の書き方のままの文字列。
+    /// まだなければ空（`~` は何も入れない。Neovim と同じ）
+    pub previous_replacement: String,
     pub case: CaseOptions,
     /// 記録中のマクロ（`qa` 〜 `q`）
     pub macro_recording: Option<MacroRecording>,
@@ -957,15 +965,16 @@ mod tests {
         assert_eq!(Operator::Lowercase.convert_case("AbC"), "abc");
         assert_eq!(Operator::Uppercase.convert_case("AbC"), "ABC");
         assert_eq!(Operator::ToggleCase.convert_case("AbC"), "aBc");
-        // 1 文字が 2 文字になる大文字もある
-        assert_eq!(toggle_case("ß"), "SS");
+        // 1 文字どうし（`:s` の `\U` と同じ。`ß` は `SS` ではなく `ẞ`）
+        assert_eq!(Operator::ToggleCase.convert_case("ß"), "ẞ");
     }
 
     proptest! {
         /// ASCII なら、大文字小文字の入れ替えを 2 回すると元に戻る
         #[test]
         fn toggle_case_twice_is_identity_for_ascii(text in "[a-zA-Z0-9 _.-]{0,30}") {
-            prop_assert_eq!(toggle_case(&toggle_case(&text)), text);
+            let toggle = |text: &str| Operator::ToggleCase.convert_case(text);
+            prop_assert_eq!(toggle(&toggle(&text)), text);
         }
     }
 }

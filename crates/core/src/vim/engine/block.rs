@@ -176,7 +176,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
     }
 
-    /// 矩形選択の `d` `x` `y` `c` `s`（`>` `<` は [`Self::shift_block`]）
+    /// 矩形選択の `d` `x` `y` `c` `s`（`>` `<` は [`Self::shift_block`]）。
+    /// 1 行だけの空の矩形（空の行）の `d` は、消すものがないのでレジスタを変えない（文字単位の `D` `x` と同じ。
+    /// 2 行以上の矩形と、`y` `c` `s` は空でもレジスタに入れる。Neovim と同じ）
     pub(super) fn apply_block_operator(&mut self, operator: Operator, visual: Visual) {
         let ranges = self.block_ranges(visual);
         let (left, _) = self.block_columns(visual);
@@ -187,18 +189,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(top) = ranges.first().cloned() else {
             return;
         };
-        let pieces: Vec<String> = ranges
-            .iter()
-            .map(|range| self.text.substring(range.clone()))
-            .collect();
-        self.store_register(
-            Register {
-                text: pieces.join("\n"),
-                kind: RegisterKind::Blockwise,
-            },
-            Taken::of(operator),
-            ranges.clone(),
-        );
+        let nothing_to_delete = operator == Operator::Delete && ranges.len() == 1 && top.is_empty();
+        if !nothing_to_delete {
+            let pieces: Vec<String> = ranges
+                .iter()
+                .map(|range| self.text.substring(range.clone()))
+                .collect();
+            self.store_register(
+                Register {
+                    text: pieces.join("\n"),
+                    kind: RegisterKind::Blockwise,
+                },
+                Taken::of(operator),
+                ranges.clone(),
+            );
+        }
         if operator == Operator::Yank {
             let target = self.text.clamp_normal(top.start);
             self.move_cursor(target);
@@ -327,7 +332,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return None;
         }
         let inserted = self.text.substring(block.start..end);
-        for line in (block.first_line..=block.last_line.min(self.text.last_line())).rev() {
+        // 矩形の行は選んだときにあった行で、`c` で中身を消しても行の数は変わらない。最後の行が空になって
+        // テキストが改行で終わっても、その行にも入れる（Neovim と同じ）
+        for line in (block.first_line..=block.last_line.min(self.text.raw_last_line())).rev() {
             let line_end = self.text.line_range(line).end;
             let line_columns = self.text.column(line_end);
             match block.column {

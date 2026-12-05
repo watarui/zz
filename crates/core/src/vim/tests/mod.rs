@@ -13,6 +13,7 @@ mod extra;
 mod hlsearch;
 mod insert_erase;
 mod more_commands;
+mod neovim_gaps;
 mod parity;
 mod registers;
 mod replace_mode;

@@ -33,6 +33,7 @@ use crate::i18n::Message;
 use regex::{Captures, Regex, RegexBuilder};
 
 pub use template::{CaseChange, Replacement, ReplacementPiece};
+pub(crate) use template::{lower, upper};
 
 /// パターンの読み方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

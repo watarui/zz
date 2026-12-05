@@ -5,7 +5,7 @@ use std::ops::Range;
 use crate::search::{Replacement, SearchQuery};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
-use crate::vim::ex::{Occurrences, Substitute};
+use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, replacement_from_vim};
 use crate::vim::state::{Mode, SmartCase};
 
 use super::Step;
@@ -32,13 +32,21 @@ fn substitute_line(
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `:s`。最後に置き換えた行の先頭（空白以外）にカーソルを置き、2 か所以上なら数を知らせる
+    /// `:s`。最後に置き換えた行の先頭（空白以外）にカーソルを置き、2 か所以上なら数を知らせる。
+    /// 置換文字列の `~` は前の置換文字列に広げ、広げたものを次の前の置換文字列として覚える。覚え直すのは
+    /// パターンが正しいときだけで、一致しなくても覚え直す（Neovim と同じ）
     pub(super) fn substitute(&mut self, command: &Substitute, smart_case: SmartCase) {
         let options = self.case_options(smart_case);
         let Ok(query) = vim_query(&command.pattern, command.case, options) else {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
+        let source = expand_previous_replacement(
+            &command.replacement,
+            &self.vim.memory.previous_replacement,
+        );
+        let replacement = replacement_from_vim(&source);
+        self.vim.memory.previous_replacement = source;
         let mut replaced_lines = Vec::new();
         let mut substitutions = 0;
         let mut changed_lines = 0;
@@ -46,7 +54,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         for line in command.lines.clone() {
             let content = self.text.line_text(line);
             let (result, count) =
-                substitute_line(&query, content, &command.replacement, command.occurrences);
+                substitute_line(&query, content, &replacement, command.occurrences);
             if count > 0 {
                 substitutions += count;
                 changed_lines += 1;
