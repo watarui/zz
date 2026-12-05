@@ -17,7 +17,7 @@ use crate::sheet::Delimiter;
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
 
 /// 組み込みの言語の定義（メニューに並べる順）
-const BUILTIN: [&str; 36] = [
+pub(crate) const BUILTIN: [&str; 36] = [
     include_str!("../../syntaxes/csv.toml"),
     include_str!("../../syntaxes/tsv.toml"),
     include_str!("../../syntaxes/json.toml"),

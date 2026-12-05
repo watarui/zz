@@ -16,3 +16,6 @@ pub mod syntax;
 pub mod text;
 pub mod transform;
 pub mod vim;
+
+#[cfg(test)]
+mod robustness_tests;

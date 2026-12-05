@@ -926,4 +926,58 @@ mod tests {
         assert_eq!(Substitute::parse("1a1b1", 0..1), None);
         assert_eq!(Substitute::parse(r"\a\b\", 0..1), None);
     }
+
+    /// 利用者が打つものなので、どんな文字列でも落ちない（読めなければ `ParseError`）。
+    /// 範囲・コマンド名・区切りになる文字に寄せて作る
+    mod never_panics {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn ex_input() -> impl Strategy<Value = String> {
+            let piece = prop_oneof![
+                Just("%".to_string()),
+                Just(".".to_string()),
+                Just("$".to_string()),
+                Just(",".to_string()),
+                Just(";".to_string()),
+                Just("'a".to_string()),
+                Just("'<".to_string()),
+                Just("+".to_string()),
+                Just("-".to_string()),
+                Just("!".to_string()),
+                Just("/".to_string()),
+                Just("\\".to_string()),
+                Just(" ".to_string()),
+                Just("&&".to_string()),
+                Just("18446744073709551616".to_string()),
+                prop::sample::select(vec![
+                    "s", "g", "v", "d", "y", "j", "m", "t", "sort", "retab", "norm", "r", "w", "q",
+                    "e", "b", "set", "noh", ">", "<", "ts=", "wrap",
+                ])
+                .prop_map(str::to_string),
+                "[0-9]{1,3}",
+                "[a-zé表]{1,3}",
+                any::<char>().prop_map(String::from),
+            ];
+            proptest::collection::vec(piece, 0..12).prop_map(|pieces| pieces.concat())
+        }
+
+        proptest! {
+            #[test]
+            fn ex_command_parse_never_panics(
+                input in ex_input(),
+                current in 0usize..20,
+                last in 0usize..20,
+                visual in proptest::option::of((0usize..25, 0usize..25)),
+            ) {
+                let lines = Lines {
+                    marks: vec![('a', current / 2)],
+                    current: current.min(last),
+                    last,
+                    visual: visual.map(|(a, b)| a.min(b)..a.max(b) + 1),
+                };
+                let _ = ExCommand::parse(&input, &lines);
+            }
+        }
+    }
 }
