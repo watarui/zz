@@ -33,11 +33,20 @@ fn hints(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> Option<Vec<(&'static str, &'static str)>> {
-    view.read_with(cx, |view, _| {
-        view.shown_key_hints().map(|hints| {
+    view.read_with(cx, |view, cx| {
+        view.shown_key_hints(cx).map(|hints| {
             let entries = hints.entries.iter();
             entries.map(|hint| (hint.keys, hint.description)).collect()
         })
+    })
+}
+
+/// 出している案内の、中身つきの行（キーと中身）
+fn contents(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(char, String)> {
+    view.read_with(cx, |view, cx| {
+        let hints = view.shown_key_hints(cx);
+        let contents = hints.into_iter().flat_map(|hints| hints.contents);
+        contents.map(|row| (row.key, row.text)).collect()
     })
 }
 
@@ -129,8 +138,8 @@ fn the_operator_hints_end_with_a_note(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     keys(cx, "y");
     pause(cx);
-    let note = view.read_with(cx, |view, _| {
-        view.shown_key_hints().and_then(|hints| hints.note)
+    let note = view.read_with(cx, |view, cx| {
+        view.shown_key_hints(cx).and_then(|hints| hints.note)
     });
     assert_eq!(note, Some("Any other motion or text object works too"));
 }
@@ -318,4 +327,60 @@ fn the_entries_flow_into_as_many_columns_as_fit(cx: &mut TestAppContext) {
     assert!(wide < gpui_kit::px(16. * 12.), "{wide:?}");
     // 狭くても、案内は出たまま（待ちは変わっていない）
     assert_eq!(hints(&view, cx).map(|shown| shown.len()), Some(count));
+}
+
+/// レジスタの待ちでは、中身のあるレジスタを中身つきで出す（表はそのあとに残る）
+#[gpui_kit::test]
+fn pausing_after_a_quote_shows_the_registers_with_their_contents(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "\"");
+    pause(cx);
+    assert_eq!(contents(&view, cx), [], "何も入れていなければ表だけ");
+    assert!(drawn(cx));
+    keys(cx, "ayy");
+    assert_eq!(hints(&view, cx), None);
+    keys(cx, "\"");
+    assert!(!drawn(cx), "打った直後は出さない");
+    pause(cx);
+    let first = "first line↵".to_string();
+    assert_eq!(contents(&view, cx), [('"', first.clone()), ('a', first)]);
+    let table = hints(&view, cx).expect("the hints are shown");
+    assert!(table.contains(&("a-z", "Named register")), "{table:?}");
+    assert!(drawn(cx));
+    // 出ている行のキーを打てば、そのレジスタが選ばれる
+    keys(cx, "ap");
+    assert_eq!(text(&view, cx), format!("first line\n{TEXT}"));
+}
+
+/// 印の待ちでは、置いてある印を行番号とその行の先頭つきで出す（今のテキストから読む）
+#[gpui_kit::test]
+fn pausing_after_an_apostrophe_shows_the_marks_with_their_lines(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "jmagg'");
+    pause(cx);
+    assert_eq!(
+        contents(&view, cx),
+        [
+            ('\'', "2: second \"quoted\" line".to_string()),
+            ('a', "2: second \"quoted\" line".to_string()),
+        ]
+    );
+    assert!(drawn(cx));
+    keys(cx, "a");
+    assert_eq!(super::text_cursor(&view, cx), "first line\n".len());
+    // 行を書き換えたら、出るのは書き換えたあとの行
+    keys(cx, "ggxj0Dix<esc>`");
+    pause(cx);
+    let shown = contents(&view, cx);
+    assert!(shown.contains(&('a', "2: x".to_string())), "{shown:?}");
+}
+
+/// マクロの待ちでは、記録したマクロを打ったキーの並びで出す
+#[gpui_kit::test]
+fn pausing_after_an_at_sign_shows_the_recorded_macros(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "qaxjq@");
+    pause(cx);
+    assert_eq!(contents(&view, cx), [('a', "xj".to_string())]);
+    assert!(drawn(cx));
 }

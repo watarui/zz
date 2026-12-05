@@ -5,6 +5,9 @@
 //! ここは、待ちが変わったらタイマーを掛け直し、切れたら帯を出すだけ。すぐ次を打つ人には一度も見えない。
 //! 次のキー・Esc・フォーカスの移動で待ちが変わる（なくなる）ので、帯も消える。
 //!
+//! レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで先に並べる（`a  one two↵`）。中身を読むのは
+//! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
+//!
 //! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
 //! カーソルの行が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に出す。帯の高さは
 //! 描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
@@ -12,13 +15,14 @@
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
+    AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::i18n::{Language, translate};
 use zz_core::vim::{KEY_HINT_DELAY, KeyHints, Waiting};
 
 use super::DocumentView;
+use crate::rope_text::RopeText;
 
 /// 案内の帯（テストで位置を読む）
 pub(super) const BAND_ID: &str = "key-hints";
@@ -64,15 +68,23 @@ pub(super) struct KeyHintSlots {
 }
 
 /// 見せる文にした案内（キーと説明の並びと、最後に添える一言）
-type Lines = (Vec<(&'static str, &'static str)>, Option<&'static str>);
+type Lines = (Vec<(String, String)>, Option<&'static str>);
 
-/// 案内を、その言語の文にする
+/// 案内を、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
 fn lines(hints: &KeyHints, language: Language) -> Lines {
-    let entries = hints
-        .entries
+    let contents = hints
+        .contents
         .iter()
-        .map(|hint| (hint.keys, translate(language, hint.description)))
-        .collect();
+        .map(|content| (content.key.to_string(), content.text.clone()));
+    let more = (hints.more > 0).then(|| {
+        let more = zz_core::message!("{} more", hints.more).render(language);
+        ("…".to_string(), more)
+    });
+    let table = hints.entries.iter().map(|hint| {
+        let description = translate(language, hint.description);
+        (hint.keys.to_string(), description.to_string())
+    });
+    let entries = contents.chain(more).chain(table).collect();
     (entries, hints.note.map(|note| translate(language, note)))
 }
 
@@ -116,10 +128,14 @@ impl DocumentView {
         self.key_hints = KeyHintBand::default();
     }
 
-    /// 出している案内（間が空くまでと、待ちがないときは `None`）
-    pub(super) fn shown_key_hints(&self) -> Option<KeyHints> {
-        let (waiting, _) = self.key_hints.wait.as_ref()?;
-        self.key_hints.shown.then(|| waiting.hints())
+    /// 出している案内（間が空くまでと、待ちがないときは `None`）。レジスタ・印・マクロの中身も、
+    /// 出しているときにだけ読む
+    pub(super) fn shown_key_hints(&self, cx: &App) -> Option<KeyHints> {
+        if !self.key_hints.shown {
+            return None;
+        }
+        let state = self.state.read(cx);
+        self.vim.key_hints(&RopeText(state.text()))
     }
 
     /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
@@ -165,7 +181,7 @@ impl DocumentView {
             top: None,
             bottom: None,
         };
-        let Some(hints) = self.shown_key_hints() else {
+        let Some(hints) = self.shown_key_hints(cx) else {
             return slots;
         };
         let placement = self.key_hints.placement;
@@ -237,10 +253,39 @@ mod tests {
         let hints = Waiting::G(Place::Normal).hints();
         let (english, _) = lines(&hints, Language::En);
         let (japanese, _) = lines(&hints, Language::Ja);
-        assert!(english.contains(&("g", "Go to the first line")));
-        assert!(japanese.contains(&("g", "最初の行へ")));
-        assert!(japanese.contains(&("t", "次のタブ")));
+        let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
+        assert!(english.contains(&row("g", "Go to the first line")));
+        assert!(japanese.contains(&row("g", "最初の行へ")));
+        assert!(japanese.contains(&row("t", "次のタブ")));
         assert_eq!(english.len(), japanese.len());
+    }
+
+    /// 中身つきの行は訳さずに表の前に出し、出し切れなかった分は件数を 1 行で出す
+    #[test]
+    fn contents_come_first_and_the_rest_is_counted() {
+        use zz_core::vim::{CONTENT_ROWS, harness::Harness};
+        let mut harness = Harness::new("a|b\n");
+        // `a`〜`z` に 1 つずつ入れる（`"0` と名前のないレジスタとクリップボードにも入る）
+        for name in 'a'..='z' {
+            harness.keys(&format!("\"{name}yl"));
+        }
+        harness.keys("\"");
+        let hints = harness.vim.key_hints(&harness.text).expect("waiting");
+        let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
+        let (english, _) = lines(&hints, Language::En);
+        let (japanese, _) = lines(&hints, Language::Ja);
+        assert_eq!(english.first(), Some(&row("\"", "b")));
+        assert_eq!(japanese.first(), Some(&row("\"", "b")));
+        assert_eq!(english.get(1), Some(&row("a", "b")));
+        let rest = 27 - (CONTENT_ROWS - 1);
+        let more = english.get(CONTENT_ROWS - 1);
+        assert_eq!(more, Some(&row("…", &format!("{rest} more"))));
+        let more = japanese.get(CONTENT_ROWS - 1);
+        assert_eq!(more, Some(&row("…", &format!("ほか {rest} 件"))));
+        assert_eq!(
+            english.get(CONTENT_ROWS),
+            Some(&row("\"", "Unnamed register"))
+        );
     }
 
     /// 日本語では、どの待ちの説明と一言にも訳がある（英語のまま出るものがない）

@@ -671,6 +671,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} lines, 1 character", "{} 行、1 文字"),
     ("{} lines, {} characters", "{} 行、{} 文字"),
     ("{} matches", "{} 件"),
+    ("{} more", "ほか {} 件"),
     ("{} more rows", "{} more rows"),
     (
         "{} must be an array of strings",
