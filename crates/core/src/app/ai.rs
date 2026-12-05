@@ -147,7 +147,7 @@ impl std::fmt::Display for AiNotice {
 
 /// 指示文に入れて渡すテキストの上限（バイト）。モデルが一度に読める量（約 20 万トークン）に収まる目安。
 /// 超えたら、テキストをファイルとして置いて AI に読んで調べてもらう（[`AiCommand::RunWithFile`]）
-pub const MAX_INPUT_BYTES: usize = 500 * 1024;
+pub(crate) const MAX_INPUT_BYTES: usize = 500 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct AiBar {

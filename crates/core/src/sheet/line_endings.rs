@@ -3,7 +3,7 @@
 //! メモリ上のテキストは LF だけ。読み込んだときに、新しく増えた改行の既定（[`LineEndings`]）を決め、
 //! 既定だけでは元どおりに書けない混在したファイルは、改行ごとの記録（[`OriginalLineEndings`]）を持つ。
 //! 保存するときは、読み込んだときの行と比べて、変わっていない行の改行コードを引き継ぎ、増えた行は既定で書く。
-//! CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける（[`line_breaks`]）。
+//! CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける（`line_breaks`）。
 //!
 //! 改行の種類を見分けるのに表の読み方を使うので、型（`encoding`）ではなく表（`sheet`）の側に置く。
 
@@ -125,7 +125,7 @@ fn majority(endings: impl Iterator<Item = LineEnding>) -> Option<LineEnding> {
 
 /// 保存するときの改行コード。`text` は今のテキスト（LF）
 #[must_use]
-pub fn for_save(
+pub(crate) fn for_save(
     text: &str,
     delimiter: Option<Delimiter>,
     defaults: LineEndings,
@@ -204,7 +204,7 @@ fn collapse(endings: Vec<LineEnding>, fallback: LineEnding) -> SaveLineEndings {
 
 /// 保存したあとの記録（保存した内容が次の「元」になる）。既定だけで同じに書けるなら `None`
 #[must_use]
-pub fn after_save(
+pub(crate) fn after_save(
     text: &str,
     delimiter: Option<Delimiter>,
     defaults: LineEndings,

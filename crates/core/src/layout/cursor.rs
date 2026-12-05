@@ -3,9 +3,9 @@
 //! 時刻は引数で受け取る total function にし、描くのと次に描き直す時を決めるのは画面に任せる。
 //! 動きは VS Code の `editor.cursorBlinking` にそろえた:
 //!
-//! - 打鍵やカーソルの移動のあと [`HOLD_MS`] は点滅させずに見せる（動かしている間は見失わないように）。
-//! - `blink` は [`HALF_CYCLE_MS`] ごとに見える・消えるを切り替える。
-//! - `smooth` / `phase` / `expand` は [`HALF_CYCLE_MS`] かけて消え、同じだけかけて戻る（CSS の
+//! - 打鍵やカーソルの移動のあと `HOLD_MS` は点滅させずに見せる（動かしている間は見失わないように）。
+//! - `blink` は `HALF_CYCLE_MS` ごとに見える・消えるを切り替える。
+//! - `smooth` / `phase` / `expand` は `HALF_CYCLE_MS` かけて消え、同じだけかけて戻る（CSS の
 //!   `alternate`）。行きの最初の 20% は見えたまま、そこから ease-in-out で変わり、
 //!   `smooth` は 60%、`phase` は 90%、`expand` は 80% で消えきる。
 //!   `smooth` と `phase` は濃さ、`expand` は高さ（中央を軸に縮む）が変わる。
@@ -13,10 +13,10 @@
 use crate::config::CursorBlinking;
 
 /// 打鍵やカーソルの移動のあと、点滅させずに見せる時間（ミリ秒）
-pub const HOLD_MS: u64 = 500;
+pub(crate) const HOLD_MS: u64 = 500;
 
 /// 消える（または戻る）のにかける時間（ミリ秒）
-pub const HALF_CYCLE_MS: u64 = 500;
+pub(crate) const HALF_CYCLE_MS: u64 = 500;
 
 /// ある時刻のカーソルの見え方。どちらも 0 以上 1 以下
 #[derive(Debug, Clone, Copy, PartialEq)]

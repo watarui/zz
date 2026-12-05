@@ -376,7 +376,7 @@ impl Sheet {
 /// クォートで始まっていれば外し、中の `""` を `"` にする。閉じるクォートの後ろに文字が続いていたら、
 /// そのまま値につなげる（壊れた入力でも何かを返す total function）。
 #[must_use]
-pub fn unquote(raw: &str) -> Cow<'_, str> {
+pub(crate) fn unquote(raw: &str) -> Cow<'_, str> {
     let Some(inner) = raw.strip_prefix('"') else {
         return Cow::Borrowed(raw);
     };
@@ -401,7 +401,7 @@ pub fn unquote(raw: &str) -> Cow<'_, str> {
 
 /// 値をセルに書ける形にする。区切り文字・クォート・改行を含むときだけクォートで囲む
 #[must_use]
-pub fn quote(value: &str, delimiter: Delimiter) -> Cow<'_, str> {
+pub(crate) fn quote(value: &str, delimiter: Delimiter) -> Cow<'_, str> {
     let needs_quotes = value
         .bytes()
         .any(|byte| byte == delimiter.byte() || byte == QUOTE || byte == NEWLINE || byte == b'\r');
@@ -423,7 +423,7 @@ pub fn quote(value: &str, delimiter: Delimiter) -> Cow<'_, str> {
 /// 改行ごとの種類（行の区切りかセルの中か）を、出てきた順に。読み方は [`Sheet::parse`] と同じ
 /// （クォートはセルの先頭でだけ開き、`""` はエスケープ）。区切り文字がなければ、すべて行の区切り
 #[must_use]
-pub fn line_breaks(text: &str, delimiter: Option<Delimiter>) -> Vec<BreakKind> {
+pub(crate) fn line_breaks(text: &str, delimiter: Option<Delimiter>) -> Vec<BreakKind> {
     let Some(delimiter) = delimiter else {
         return vec![BreakKind::Line; crate::encoding::line_ending::break_count(text)];
     };

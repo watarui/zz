@@ -1,6 +1,6 @@
 //! 表表示の寸法（行の高さ・列の幅）と、セルに描く文字列。
 //!
-//! 文字の本当の幅はフォントで決まるので、等幅フォントの半角 1 文字を文字の大きさの [`CHAR_WIDTH`] 倍と見積もり、
+//! 文字の本当の幅はフォントで決まるので、等幅フォントの半角 1 文字を文字の大きさの `CHAR_WIDTH` 倍と見積もり、
 //! [`super::measure`] の見た目の幅（半角 1・全角 2）に掛ける。大きさの単位は画面のピクセル（Shell が
 //! 画面の型に直す）。大きなファイルでもすぐ開けるよう、列の幅は先頭の何行かだけを見て決める。
 
@@ -12,16 +12,16 @@ use super::{CellPos, Sheet};
 /// セルの左右の余白（入力欄の余白と同じにして、書き始めても文字が動かないようにする）
 pub const CELL_PADDING: f32 = 8.;
 /// 等幅フォントの半角 1 文字分の幅（文字の大きさに対する割合。少し広めに見積もる）
-pub const CHAR_WIDTH: f32 = 0.62;
+pub(crate) const CHAR_WIDTH: f32 = 0.62;
 /// 列の幅を中身から決めるときに見る行の数
 const SAMPLE_ROWS: usize = 200;
 /// 列の幅を中身にぴったり合わせるとき（境目のダブルクリック）に見る行の数
 const FIT_ROWS: usize = 5000;
 /// 中身から決める列の幅の範囲
 pub const MIN_COLUMN: f32 = 56.;
-pub const MAX_COLUMN: f32 = 360.;
+pub(crate) const MAX_COLUMN: f32 = 360.;
 /// セルに描く文字数の上限（長い値は切って描く）
-pub const SHOWN_CHARS: usize = 300;
+pub(crate) const SHOWN_CHARS: usize = 300;
 /// 行番号の列の、数字の左右に取る余白
 const NUMBER_PADDING: f32 = 18.;
 /// セルの枠の分
@@ -35,7 +35,7 @@ pub fn row_height(font_size: f32) -> f32 {
 
 /// 半角 `count` 文字分の幅
 #[must_use]
-pub fn cells(count: usize, font_size: f32) -> f32 {
+pub(crate) fn cells(count: usize, font_size: f32) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "文字数は小さい")]
     let count = count as f32;
     font_size * CHAR_WIDTH * count
@@ -58,7 +58,7 @@ fn cell_width(count: usize, font_size: f32) -> f32 {
     cells(count, font_size) + CELL_PADDING * 2. + BORDER
 }
 
-/// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜[`MAX_COLUMN`] に収める
+/// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜`MAX_COLUMN` に収める
 #[must_use]
 pub fn estimate_widths(sheet: &Sheet, text: &str, font_size: f32) -> Vec<f32> {
     let number = number_column_width(digits(sheet.row_count()), font_size);
@@ -78,7 +78,7 @@ pub fn fitted_width(sheet: &Sheet, text: &str, column: usize, font_size: f32) ->
     cell_width(widest.max(2), font_size)
 }
 
-/// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、[`SHOWN_CHARS`] 文字で切る
+/// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、`SHOWN_CHARS` 文字で切る
 #[must_use]
 pub fn shown(value: &str) -> String {
     value

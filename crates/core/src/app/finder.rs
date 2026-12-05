@@ -87,7 +87,7 @@ pub enum Preview {
 }
 
 /// プレビューに出す行の数
-pub const PREVIEW_LINES: usize = 200;
+pub(crate) const PREVIEW_LINES: usize = 200;
 
 /// 読んだ先頭のバイト列からプレビューを作る。UTF-8 として読めない文字は置き換える
 #[must_use]

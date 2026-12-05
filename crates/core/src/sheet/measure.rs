@@ -8,7 +8,7 @@ use super::{CellPos, Sheet};
 
 /// 列ごとの、いちばん幅の広い値の見た目の幅。先頭から `rows` 行だけを見る
 #[must_use]
-pub fn column_widths(sheet: &Sheet, text: &str, rows: usize) -> Vec<usize> {
+pub(crate) fn column_widths(sheet: &Sheet, text: &str, rows: usize) -> Vec<usize> {
     let mut widths = vec![0; sheet.column_count()];
     for row in 0..sheet.row_count().min(rows) {
         for (column, width) in widths.iter_mut().enumerate().take(sheet.row_len(row)) {
@@ -21,7 +21,7 @@ pub fn column_widths(sheet: &Sheet, text: &str, rows: usize) -> Vec<usize> {
 
 /// 見た目の幅（半角を 1、全角を 2 と数える）。改行は 1 行に収めて見せるので 1 文字分
 #[must_use]
-pub fn display_width(value: &str) -> usize {
+pub(crate) fn display_width(value: &str) -> usize {
     value
         .chars()
         .map(|ch| if is_wide(ch) { 2 } else { 1 })
@@ -50,7 +50,7 @@ pub struct DateKey([u32; 7]);
 /// ` 09:30` `T09:30:15.250` などの時刻と `Z` `+09:00` などの時差が付いてもよい。時差は見ない）。
 /// `12/04/2026` のような月と日の順が国で違う形は、取り違えるので読まない
 #[must_use]
-pub fn date(value: &str) -> Option<DateKey> {
+pub(crate) fn date(value: &str) -> Option<DateKey> {
     let mut rest = value.trim();
     let year = digits(&mut rest, 4, 4)?;
     let japanese = rest.starts_with('年');

@@ -8,7 +8,7 @@ pub mod edit;
 pub mod line_diff;
 pub mod typing;
 
-pub use edit::{Edit, Replacement, SelectionAfter, TextChanged, ai_result_edit};
+pub use edit::{Edit, Replacement, SelectionAfter, TextChanged};
 
 /// 横方向の空白（タブと Unicode の空白）か。改行は含まない。
 pub(crate) fn is_horizontal_space(c: char) -> bool {
