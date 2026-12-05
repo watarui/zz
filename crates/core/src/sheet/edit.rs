@@ -16,7 +16,12 @@ use crate::transform::edit::Replacement;
 
 /// セルに値を書く。行にない列なら、間を空のセルで埋める。値が同じなら `None`
 #[must_use]
-pub fn set_cell(sheet: &Sheet, text: &str, pos: CellPos, value: &str) -> Option<Replacement> {
+pub(crate) fn set_cell(
+    sheet: &Sheet,
+    text: &str,
+    pos: CellPos,
+    value: &str,
+) -> Option<Replacement> {
     write(sheet, text, pos, &[vec![value.to_string()]])
 }
 
@@ -25,7 +30,7 @@ pub fn set_cell(sheet: &Sheet, text: &str, pos: CellPos, value: &str) -> Option<
 /// 今ある行では、足した列の末尾の空のセルは作らない（空を書いても行は伸びない）。
 /// 新しく足す行は、貼った形のまま（左は空のセルで埋める）。
 #[must_use]
-pub fn write(
+pub(crate) fn write(
     sheet: &Sheet,
     text: &str,
     at: CellPos,
@@ -39,7 +44,7 @@ pub fn write(
 /// 行 `rows`（昇順）に、`column` 列目から値を並べて書く。`rows` は続いていなくてよい（絞り込んで
 /// いるときは、見えている行にだけ書く）。値の行が `rows` より多ければ、残りは表の末尾に行を足して書く
 #[must_use]
-pub fn write_rows(
+pub(crate) fn write_rows(
     sheet: &Sheet,
     text: &str,
     rows: &[usize],
@@ -79,7 +84,7 @@ pub fn write_rows(
 
 /// 行 `rows` の `columns` 列のすべてのセルに同じ値を書く（1 つのセルを、選んだ範囲に貼るとき）
 #[must_use]
-pub fn fill(
+pub(crate) fn fill(
     sheet: &Sheet,
     text: &str,
     rows: &[usize],
@@ -93,7 +98,7 @@ pub fn fill(
 
 /// 行 `rows` の `columns` 列のセルを空にする（行や列は消さない）
 #[must_use]
-pub fn clear(
+pub(crate) fn clear(
     sheet: &Sheet,
     text: &str,
     rows: &[usize],
@@ -115,21 +120,26 @@ pub fn clear(
 
 /// 行 `rows` を消す。すべて消すと、空のテキスト（空のセル 1 つの行）になる
 #[must_use]
-pub fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<Replacement> {
+pub(crate) fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<Replacement> {
     rewrite(sheet, text, rows, |_, _| None, Vec::new())
 }
 
 /// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`row_lines`] や [`blank_row`] で作る）。
 /// `at` が行の数以上なら末尾に足す
 #[must_use]
-pub fn insert_rows(sheet: &Sheet, text: &str, at: usize, lines: &[String]) -> Option<Replacement> {
+pub(crate) fn insert_rows(
+    sheet: &Sheet,
+    text: &str,
+    at: usize,
+    lines: &[String],
+) -> Option<Replacement> {
     let at = at.min(sheet.row_count());
     splice(sheet, text, at..at, lines)
 }
 
 /// 空の行（列の数だけ空のセルが並ぶ）
 #[must_use]
-pub fn blank_row(sheet: &Sheet) -> String {
+pub(crate) fn blank_row(sheet: &Sheet) -> String {
     sheet
         .delimiter()
         .as_str()
@@ -138,7 +148,7 @@ pub fn blank_row(sheet: &Sheet) -> String {
 
 /// 行の生の文字列（ヤンクして、あとで [`insert_rows`] で入れ直す。クォートの付け方もそのまま運ぶ）
 #[must_use]
-pub fn row_lines(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
+pub(crate) fn row_lines(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
     existing_rows(sheet, rows)
         .map(|row| raw_line(sheet, text, row).to_string())
         .collect()
@@ -224,7 +234,7 @@ impl SortKeys {
 /// - 比べ方は [`SortBy`]。比べられない値（数として並べるときの文字列など）と空の値は、
 ///   どちらの向きでもこの順で最後に置く。
 #[must_use]
-pub fn sort_rows(
+pub(crate) fn sort_rows(
     sheet: &Sheet,
     text: &str,
     rows: Range<usize>,
@@ -327,7 +337,7 @@ impl<'a> SortKey<'a> {
 
 /// 行の生の文字列を、セルの値に分ける（ヤンクした行を、セルの上に重ねて貼るとき）
 #[must_use]
-pub fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
+pub(crate) fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
     lines
         .iter()
         .map(|line| row_values(&Sheet::parse(line, delimiter), line, 0))
@@ -343,7 +353,7 @@ fn row_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
 
 /// `at` 列目の前に空の列を入れる（`at` が列の数なら右端に足す）。その列に届かない短い行はそのまま
 #[must_use]
-pub fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<Replacement> {
+pub(crate) fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<Replacement> {
     let delimiter = sheet.delimiter();
     let rows = 0..sheet.row_count();
     let lines: Vec<String> = rows
@@ -361,7 +371,11 @@ pub fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<Replacement
 
 /// 列を消す
 #[must_use]
-pub fn delete_columns(sheet: &Sheet, text: &str, columns: &Range<usize>) -> Option<Replacement> {
+pub(crate) fn delete_columns(
+    sheet: &Sheet,
+    text: &str,
+    columns: &Range<usize>,
+) -> Option<Replacement> {
     let delimiter = sheet.delimiter();
     let rows = 0..sheet.row_count();
     let lines: Vec<String> = rows
@@ -381,7 +395,7 @@ pub fn delete_columns(sheet: &Sheet, text: &str, columns: &Range<usize>) -> Opti
 
 /// 行 `rows` の `columns` 列のセルの値（行ごと）。行にない列は空。表の外の行は含めない
 #[must_use]
-pub fn values(
+pub(crate) fn values(
     sheet: &Sheet,
     text: &str,
     rows: &[usize],
@@ -399,7 +413,7 @@ pub fn values(
 
 /// クリップボードに置く文字列。表計算ソフトと同じ、タブ区切り（タブ・改行・クォートを含む値はクォートする）
 #[must_use]
-pub fn to_clipboard(values: &[Vec<String>]) -> String {
+pub(crate) fn to_clipboard(values: &[Vec<String>]) -> String {
     let lines: Vec<String> = values
         .iter()
         .map(|row| {
@@ -420,7 +434,7 @@ pub fn to_clipboard(values: &[Vec<String>]) -> String {
 
 /// クリップボードの文字列をセルの値に分ける（タブと改行で分ける。カンマでは分けない）
 #[must_use]
-pub fn from_clipboard(text: &str) -> Vec<Vec<String>> {
+pub(crate) fn from_clipboard(text: &str) -> Vec<Vec<String>> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let sheet = Sheet::parse(&text, Delimiter::Tab);
     (0..sheet.row_count())

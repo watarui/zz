@@ -12,16 +12,16 @@ use super::{CellPos, Sheet};
 /// セルの左右の余白（入力欄の余白と同じにして、書き始めても文字が動かないようにする）
 pub const CELL_PADDING: f32 = 8.;
 /// 等幅フォントの半角 1 文字分の幅（文字の大きさに対する割合。少し広めに見積もる）
-pub const CHAR_WIDTH: f32 = 0.62;
+pub(crate) const CHAR_WIDTH: f32 = 0.62;
 /// 列の幅を中身から決めるときに見る行の数
 const SAMPLE_ROWS: usize = 200;
 /// 列の幅を中身にぴったり合わせるとき（境目のダブルクリック）に見る行の数
 const FIT_ROWS: usize = 5000;
 /// 中身から決める列の幅の範囲
 pub const MIN_COLUMN: f32 = 56.;
-pub const MAX_COLUMN: f32 = 360.;
+pub(crate) const MAX_COLUMN: f32 = 360.;
 /// セルに描く文字数の上限（長い値は切って描く）
-pub const SHOWN_CHARS: usize = 300;
+pub(crate) const SHOWN_CHARS: usize = 300;
 /// 行番号の列の、数字の左右に取る余白
 const NUMBER_PADDING: f32 = 18.;
 /// セルの枠の分
@@ -35,7 +35,7 @@ pub fn row_height(font_size: f32) -> f32 {
 
 /// 半角 `count` 文字分の幅
 #[must_use]
-pub fn cells(count: usize, font_size: f32) -> f32 {
+pub(crate) fn cells(count: usize, font_size: f32) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "文字数は小さい")]
     let count = count as f32;
     font_size * CHAR_WIDTH * count

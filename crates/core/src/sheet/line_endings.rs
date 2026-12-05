@@ -125,7 +125,7 @@ fn majority(endings: impl Iterator<Item = LineEnding>) -> Option<LineEnding> {
 
 /// 保存するときの改行コード。`text` は今のテキスト（LF）
 #[must_use]
-pub fn for_save(
+pub(crate) fn for_save(
     text: &str,
     delimiter: Option<Delimiter>,
     defaults: LineEndings,
@@ -204,7 +204,7 @@ fn collapse(endings: Vec<LineEnding>, fallback: LineEnding) -> SaveLineEndings {
 
 /// 保存したあとの記録（保存した内容が次の「元」になる）。既定だけで同じに書けるなら `None`
 #[must_use]
-pub fn after_save(
+pub(crate) fn after_save(
     text: &str,
     delimiter: Option<Delimiter>,
     defaults: LineEndings,
