@@ -15,6 +15,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard_key, input, keys, press, primary, summary};
 
 use super::super::find_bar::REPLACEMENT_ID;
+use super::super::grid::ShowSort;
 use super::super::{DeleteRows, InsertRowBelow, ToggleReadOnly};
 use super::{ask_ai, message, open_in, plain_table, table, text, without_vim};
 
@@ -223,6 +224,17 @@ const ENTRIES: &[Entry] = &[
         configure: table,
         before: |_, cx| keys(cx, "x"),
         after: |_, cx| keys(cx, "u"),
+        notifies: true,
+    },
+    // 並べ替えバーを開いて鍵を入れたあとで読み取り専用にして、Enter で並べ替える
+    // （読み取り専用のタブではバーそのものを開けない。それは `grid_sort_bar` で確かめる）
+    Entry {
+        name: "table sort bar",
+        file: "a.csv",
+        text: "n\nb\na\n",
+        configure: table,
+        before: |_, cx| act(cx, ShowSort),
+        after: |_, cx| keys(cx, "<enter>"),
         notifies: true,
     },
     // `:r` と `:{範囲}!`（外部コマンドを動かす前に止める）

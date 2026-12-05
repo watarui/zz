@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use zz_core::app::grid::Shape;
 use zz_core::sheet::found::Hit;
-use zz_core::sheet::{CellPos, measure};
+use zz_core::sheet::{CellPos, measure, sort};
 
 use super::input::Clip;
 use super::menus::MenuTarget;
@@ -92,6 +92,13 @@ impl GridDelegate {
         })
     }
 
+    /// 列の見出しに出す並べ替えの印（鍵の順番と向き。`①↑`）。並べ替えバーで打っている鍵の列にだけ出す
+    pub(super) fn sort_mark(&self, column: usize) -> Option<String> {
+        let rank = self.sort.iter().position(|key| key.column == column)?;
+        let key = self.sort.get(rank)?;
+        Some(sort::mark(rank, key.sort.order))
+    }
+
     /// 行ごと・列ごとに選んでいるとき、その行番号・見出しも塗る
     fn selects_header(&self, shape: Shape, index: usize) -> bool {
         self.selection.is_some_and(|selection| {
@@ -152,12 +159,17 @@ impl GridDelegate {
             .into_any_element()
     }
 
-    /// 列の見出し（列の番号）。押すとその列を選ぶ
+    /// 列の見出し（列の番号と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
     fn render_column_header(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         let (view, menu) = (self.view.clone(), self.view.clone());
         let selected = self.selects_header(Shape::Columns, column);
-        let current = self.cursor.column == column;
+        let mark = self.sort_mark(column);
+        let current = self.cursor.column == column || mark.is_some();
+        let label = match mark {
+            Some(mark) => format!("{} {mark}", column + 1),
+            None => (column + 1).to_string(),
+        };
         div()
             .size_full()
             .flex()
@@ -169,7 +181,7 @@ impl GridDelegate {
             .when(current || selected, |this| {
                 this.text_color(colors.foreground)
             })
-            .child((column + 1).to_string())
+            .child(label)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
                 let _ = view.update(cx, |this, cx| {

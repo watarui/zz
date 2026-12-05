@@ -12,9 +12,9 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::{
     DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter, InsertColumnLeft,
-    InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, SortAToZ, SortAscending,
-    SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst, SortOldestFirst,
-    SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
+    InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ShowSort, SortAToZ,
+    SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
+    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
 };
 use crate::document_view::messages::Severity;
 use crate::i18n::t;
@@ -176,6 +176,7 @@ impl DocumentView {
             .menu_with_disabled(t("Delete Columns"), read_only, Box::new(DeleteColumns))
             .separator()
             .submenu(t("Sort by This Column"), sort_menu(read_only))
+            .menu_with_disabled(t("Sort…"), read_only, Box::new(ShowSort))
             .separator()
             .menu(t("Filter by This Cell's Value"), Box::new(FilterByCell))
             .menu(t("Filter…"), Box::new(ShowFilter))
@@ -215,6 +216,8 @@ impl DocumentView {
             .on_action(cx.listener(Self::show_filter))
             .on_action(cx.listener(Self::hide_filter))
             .on_action(cx.listener(Self::filter_by_cell))
+            .on_action(cx.listener(Self::show_sort))
+            .on_action(cx.listener(Self::hide_sort))
             .on_action(cx.listener(|this, _: &InsertRowAbove, window, cx| {
                 this.grid_do(GridAction::InsertRowAbove, window, cx);
             }))

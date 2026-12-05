@@ -61,8 +61,8 @@ pub use find_bar::{
 };
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, DeleteColumns, DeleteRows, FILTER_CONTEXT, FilterByCell, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ToggleTable,
-    sort_items,
+    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, SORT_CONTEXT,
+    ShowFilter, ShowSort, ToggleTable, sort_items,
 };
 pub use multi_cursor::SelectNextOccurrence;
 pub use status_menus::FileAction;
@@ -533,6 +533,7 @@ impl Render for DocumentView {
         let ai_bar = self.ai.render(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
+        let sort_bar = self.render_sort_bar(cx);
         let ex_bar = self.render_ex_bar(cx);
         let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
@@ -550,6 +551,7 @@ impl Render for DocumentView {
             .children(ai_bar)
             .children(find_bar)
             .children(filter_bar)
+            .children(sort_bar)
             .children(top_margin)
             .children(body)
             .children(overlays)

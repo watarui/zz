@@ -362,8 +362,14 @@ impl Term {
     }
 }
 
-/// 列の名前か番号から、列の位置（0 始まり）を決める。見出しの名前を先に見る
-fn resolve(column: &str, sheet: &Sheet, text: &str, header: Option<usize>) -> Option<usize> {
+/// 列の名前か番号（小文字）から、列の位置（0 始まり）を決める。見出しの名前を先に見る。
+/// 並べ替えの書き方（[`super::sort`]）も同じ決め方をする
+pub(super) fn resolve(
+    column: &str,
+    sheet: &Sheet,
+    text: &str,
+    header: Option<usize>,
+) -> Option<usize> {
     let named = header.and_then(|row| {
         (0..sheet.row_len(row)).find(|&index| {
             let name = sheet.value(text, CellPos::new(row, index));

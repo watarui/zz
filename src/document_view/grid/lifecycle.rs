@@ -14,6 +14,7 @@ use zz_core::vim;
 
 use super::filter::FilterBar;
 use super::render::GridDelegate;
+use super::sort_bar::SortBar;
 use super::{DocumentView, GridData, GridPane, parse_sheet, pinned_row};
 
 impl DocumentView {
@@ -94,6 +95,7 @@ impl DocumentView {
             cx.theme().mono_font_size,
         );
         let (filter, filtered) = FilterBar::new(window, cx);
+        let (sort, sort_typed) = SortBar::new(window, cx);
         // 選択・並べ替え・列の入れ替えは DataTable のものを使わない
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
@@ -119,7 +121,8 @@ impl DocumentView {
             drag: None,
             header_line,
             filter,
-            _subscriptions: [blurred, resized, filtered],
+            sort,
+            _subscriptions: [blurred, resized, filtered, sort_typed],
         });
         self.grid_event(GridEvent::Opened { offset }, window, cx);
         if self.is_active(window, cx) {

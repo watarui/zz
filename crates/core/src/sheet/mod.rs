@@ -19,6 +19,7 @@ pub mod line_endings;
 pub mod measure;
 pub mod resume;
 pub mod shown;
+pub mod sort;
 
 use std::borrow::Cow;
 use std::ops::Range;

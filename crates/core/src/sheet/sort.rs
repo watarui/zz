@@ -1,0 +1,649 @@
+//! 表の並べ替えバーの書き方（複数の列で 1 回で並べ替える）。
+//!
+//! 鍵を、大事な順に空白で区切って 1 行に書く（Parse, Don't Validate: 入力欄の文字列を [`SortQuery`] に直し、
+//! 表の列に当てて [`Resolved`] にしてから使う）。どんな文字列も読める（total function）。読めない語は
+//! 黙って捨てず、[`Resolved::error`] で知らせ、並べ替えに使う鍵（[`Resolved::ready`]）を作らない。
+//!
+//! ```text
+//! Age             見出しが Age の列で（数は数として、ほかは文字列として。昇順）
+//! 3               3 列目で
+//! -Date           逆順（降順）
+//! Name:az         文字列として（:num 数、:date 日付、:len 文字数）
+//! "Unit price"    空白や : を含む列名はクォートで囲む（-"Unit price":num）
+//! Age -Date Name:az   Age が同じ行は Date の逆順で、それも同じ行は Name で
+//! ```
+//!
+//! 列は見出しの名前か番号（1 始まり）で指す。決め方は絞り込み（[`super::filter`]）と同じで、見出しの名前を先に見て、
+//! 大文字と小文字は区別しない。
+
+use std::fmt;
+
+use super::edit::{ColumnSort, Order, Sort, SortBy, SortKeys};
+use super::filter::resolve;
+use super::{CellPos, Sheet};
+use crate::i18n::{Language, Message, fill, translate};
+
+/// 解析済みの並べ替えの書き方（鍵の語の並び。表の列にはまだ当てていない）
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SortQuery {
+    words: Vec<Word>,
+}
+
+/// 鍵の語 1 つ（`[-]列[:比べ方]`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Word {
+    /// 列の名前か番号（書かれたまま。クォートは外し、前後の空白は除く）
+    column: String,
+    order: Order,
+    by: Comparison,
+}
+
+/// `:` の後ろに書いた比べ方
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Comparison {
+    Known(SortBy),
+    /// 知らない比べ方（書かれたまま）
+    Unknown(String),
+}
+
+impl Comparison {
+    /// `:` の後ろの語から。`None` は `:` を書いていない（自動）
+    fn new(name: Option<&str>) -> Self {
+        let Some(name) = name else {
+            return Self::Known(SortBy::Auto);
+        };
+        match name.to_lowercase().as_str() {
+            "az" => Self::Known(SortBy::Text),
+            "num" => Self::Known(SortBy::Number),
+            "date" => Self::Known(SortBy::Date),
+            "len" => Self::Known(SortBy::Length),
+            _ => Self::Unknown(name.to_string()),
+        }
+    }
+}
+
+/// 読めない語
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SortError {
+    /// その名前・番号の列がない
+    UnknownColumn(String),
+    /// 知らない比べ方（`az` `num` `date` `len` のどれでもない）
+    UnknownComparison(String),
+    /// 同じ列を 2 度書いた（2 度目は効かないので、書き間違いとして知らせる）
+    DuplicateColumn(String),
+}
+
+impl SortError {
+    /// 利用者に見せる文（Shell が今の言語にする）
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::UnknownColumn(column) => crate::message!("No such column: {}", column),
+            Self::UnknownComparison(name) => {
+                crate::message!("Unknown comparison: {} (use az, num, date or len)", name)
+            }
+            Self::DuplicateColumn(column) => crate::message!("Column given twice: {}", column),
+        }
+    }
+}
+
+/// 英語の文
+impl fmt::Display for SortError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.message())
+    }
+}
+
+impl SortQuery {
+    /// 入力欄の文字列を、鍵の語の並びに直す
+    #[must_use]
+    pub fn parse(query: &str) -> Self {
+        let mut words = Vec::new();
+        let mut rest = query.trim_start();
+        while !rest.is_empty() {
+            let (word, tail) = Word::parse(rest);
+            words.extend(word);
+            rest = tail.trim_start();
+        }
+        Self { words }
+    }
+
+    /// 鍵の語が 1 つもない
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    /// 語を表の列に当てる。`header` は見出しの行で、列の名前はそこから読む
+    #[must_use]
+    pub fn resolve(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Resolved {
+        let mut resolved = Resolved::default();
+        for word in &self.words {
+            match word.resolve(sheet, text, header, &resolved.keys) {
+                Ok(key) => resolved.keys.push(key),
+                Err(error) => {
+                    resolved.error.get_or_insert(error);
+                }
+            }
+        }
+        resolved
+    }
+}
+
+impl Word {
+    /// `rest`（空白で始まらない）の先頭の語を読む。語（中身がなければ `None`）と、残りを返す
+    fn parse(rest: &str) -> (Option<Self>, &str) {
+        let (order, body) = match rest.strip_prefix('-') {
+            Some(body) if body.starts_with(|ch: char| !ch.is_whitespace()) => {
+                (Order::Descending, body)
+            }
+            _ => (Order::Ascending, rest),
+        };
+        let mut column = String::new();
+        // クォートの外の、初めの `:` の後ろ
+        let mut comparison: Option<String> = None;
+        let mut in_quotes = false;
+        let mut end = body.len();
+        for (at, ch) in body.char_indices() {
+            if ch == '"' {
+                in_quotes = !in_quotes;
+                continue;
+            }
+            if !in_quotes && ch.is_whitespace() {
+                end = at;
+                break;
+            }
+            match &mut comparison {
+                Some(name) => name.push(ch),
+                None if ch == ':' && !in_quotes => comparison = Some(String::new()),
+                None => column.push(ch),
+            }
+        }
+        let tail = body.get(end..).unwrap_or_default();
+        let column = column.trim().to_string();
+        // `""` のように中身のない語は、書いていないのと同じ
+        if column.is_empty() && comparison.is_none() {
+            return (None, tail);
+        }
+        let word = Self {
+            column,
+            order,
+            by: Comparison::new(comparison.as_deref()),
+        };
+        (Some(word), tail)
+    }
+
+    /// 表の列に当てる。`taken` は、前の語が使った鍵
+    fn resolve(
+        &self,
+        sheet: &Sheet,
+        text: &str,
+        header: Option<usize>,
+        taken: &[ColumnSort],
+    ) -> Result<ColumnSort, SortError> {
+        let column = resolve(&self.column.to_lowercase(), sheet, text, header)
+            .ok_or_else(|| SortError::UnknownColumn(self.column.clone()))?;
+        let by = match &self.by {
+            Comparison::Known(by) => *by,
+            Comparison::Unknown(name) => return Err(SortError::UnknownComparison(name.clone())),
+        };
+        if taken.iter().any(|key| key.column == column) {
+            return Err(SortError::DuplicateColumn(self.column.clone()));
+        }
+        Ok(ColumnSort {
+            column,
+            sort: Sort::new(by, self.order),
+        })
+    }
+}
+
+/// 表の列に当てた並べ替えの書き方: 読めた鍵（大事な順）と、読めない語があればその誤り
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Resolved {
+    keys: Vec<ColumnSort>,
+    /// 読めない語の誤り。いちばん初めのものだけ
+    error: Option<SortError>,
+}
+
+impl Resolved {
+    /// 読めた鍵（大事な順。列は重ならず、どれも表の中）。打っている間に、見出しへ順番と向きを出す
+    #[must_use]
+    pub fn keys(&self) -> &[ColumnSort] {
+        &self.keys
+    }
+
+    /// 読めない語の誤り
+    #[must_use]
+    pub fn error(&self) -> Option<&SortError> {
+        self.error.as_ref()
+    }
+
+    /// 並べ替えに使う鍵。読めない語が 1 つでもあるか、鍵が 1 つもなければ `None`（当てない）
+    #[must_use]
+    pub fn ready(&self) -> Option<SortKeys> {
+        match self.error {
+            Some(_) => None,
+            None => SortKeys::new(self.keys.clone()),
+        }
+    }
+}
+
+/// `column` 列目（0 始まり）だけで並べる書き方（並べ替えバーを開いたときに入れておく）。
+/// 見出しの名前で書けなければ番号で、どちらでもその列を指せなければ空
+#[must_use]
+pub fn query_for(sheet: &Sheet, text: &str, header: Option<usize>, column: usize) -> String {
+    let name = header.and_then(|row| {
+        let name = sheet.value(text, CellPos::new(row, column));
+        quoted(name.trim())
+    });
+    let wanted = [ColumnSort {
+        column,
+        sort: Order::Ascending.into(),
+    }];
+    [name, Some((column + 1).to_string())]
+        .into_iter()
+        .flatten()
+        .find(|query| {
+            let resolved = SortQuery::parse(query).resolve(sheet, text, header);
+            resolved.error().is_none() && resolved.keys() == wanted
+        })
+        .unwrap_or_default()
+}
+
+/// 列の名前を、鍵の語として書く（要ればクォートで囲む）。クォートを含む名前・空の名前は書けない
+fn quoted(name: &str) -> Option<String> {
+    if name.is_empty() || name.contains('"') {
+        return None;
+    }
+    let plain =
+        !name.starts_with('-') && !name.contains(|ch: char| ch == ':' || ch.is_whitespace());
+    Some(if plain {
+        name.to_string()
+    } else {
+        format!("\"{name}\"")
+    })
+}
+
+/// 見出しに出す印: 鍵の順番（`rank` は 0 始まり）と向き。`①↑` `②↓`（21 番目からは `(21)↑`）
+#[must_use]
+pub fn mark(rank: usize, order: Order) -> String {
+    /// 丸付きの数字（1〜20）の先頭 `①`
+    const CIRCLED_ONE: u32 = 0x2460;
+    let arrow = match order {
+        Order::Ascending => '↑',
+        Order::Descending => '↓',
+    };
+    let circled = u32::try_from(rank)
+        .ok()
+        .filter(|&rank| rank < 20)
+        .and_then(|rank| char::from_u32(CIRCLED_ONE + rank));
+    match circled {
+        Some(number) => format!("{number}{arrow}"),
+        None => format!("({}){arrow}", rank.saturating_add(1)),
+    }
+}
+
+/// 並べ替えたあとに知らせる、鍵の並び（列の名前と並べ方。大事な順）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sorted(Vec<(String, Sort)>);
+
+/// 並べ替えた鍵の並びを、知らせるための形にする。列は見出しの名前で（なければ番号で）呼ぶ
+#[must_use]
+pub fn describe(sheet: &Sheet, text: &str, header: Option<usize>, keys: &SortKeys) -> Sorted {
+    let name = |column: usize| {
+        header
+            .map(|row| sheet.value(text, CellPos::new(row, column)))
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| (column + 1).to_string())
+    };
+    Sorted(
+        keys.as_slice()
+            .iter()
+            .map(|key| (name(key.column), key.sort))
+            .collect(),
+    )
+}
+
+impl Sorted {
+    /// その言語の文にする: `Sorted by Age, then Date (Newest First)`
+    #[must_use]
+    pub fn render(&self, language: Language) -> String {
+        let keys: Vec<String> = self
+            .0
+            .iter()
+            .map(|(name, sort)| match label(*sort) {
+                Some(label) => fill(
+                    translate(language, crate::text!("{} ({})")),
+                    &[name.clone(), translate(language, label).to_string()],
+                ),
+                None => name.clone(),
+            })
+            .collect();
+        let separator = translate(language, crate::text!(", then "));
+        fill(
+            translate(language, crate::text!("Sorted by {}")),
+            &[keys.join(separator)],
+        )
+    }
+}
+
+/// 並べ方の名前（メニューの「この列で並べ替え」と同じ言葉）。自動の昇順は、ふつうの並べ方なので書かない
+fn label(sort: Sort) -> Option<&'static str> {
+    use {Order::Ascending as Up, Order::Descending as Down};
+    Some(match (sort.by, sort.order) {
+        (SortBy::Auto, Up) => return None,
+        (SortBy::Auto, Down) => crate::text!("Descending"),
+        (SortBy::Text, Up) => crate::text!("A to Z"),
+        (SortBy::Text, Down) => crate::text!("Z to A"),
+        (SortBy::Number, Up) => crate::text!("Smallest First"),
+        (SortBy::Number, Down) => crate::text!("Largest First"),
+        (SortBy::Date, Up) => crate::text!("Oldest First"),
+        (SortBy::Date, Down) => crate::text!("Newest First"),
+        (SortBy::Length, Up) => crate::text!("Shortest First"),
+        (SortBy::Length, Down) => crate::text!("Longest First"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Delimiter;
+    use super::*;
+    use proptest::prelude::*;
+
+    const TEXT: &str = "Name,Age,Unit price,Date\n\
+        b,30,1,2026-01-02\n\
+        a,30,2,2025-12-31\n\
+        c,4,3,2026-01-01\n";
+
+    fn resolved(query: &str) -> Resolved {
+        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
+        SortQuery::parse(query).resolve(&sheet, TEXT, Some(0))
+    }
+
+    /// 読めた鍵（列・比べ方・向き）
+    fn keys(query: &str) -> Vec<(usize, SortBy, Order)> {
+        resolved(query)
+            .keys()
+            .iter()
+            .map(|key| (key.column, key.sort.by, key.sort.order))
+            .collect()
+    }
+
+    fn error(query: &str) -> Option<SortError> {
+        resolved(query).error().cloned()
+    }
+
+    const UP: Order = Order::Ascending;
+    const DOWN: Order = Order::Descending;
+
+    #[test]
+    fn empty_query_has_no_keys_and_no_error() {
+        for query in ["", "   ", "\"\"", "-\"\""] {
+            assert!(SortQuery::parse(query).is_empty(), "{query:?}");
+            assert_eq!(resolved(query), Resolved::default(), "{query:?}");
+            assert_eq!(resolved(query).ready(), None, "{query:?}");
+        }
+    }
+
+    #[test]
+    fn reads_keys_in_order_of_importance() {
+        assert_eq!(
+            keys("Age -Date Name:az"),
+            [
+                (1, SortBy::Auto, UP),
+                (3, SortBy::Auto, DOWN),
+                (0, SortBy::Text, UP)
+            ]
+        );
+        assert_eq!(error("Age -Date Name:az"), None);
+        let ready = resolved("Age -Date").ready().expect("keys");
+        assert_eq!(ready.as_slice().len(), 2);
+    }
+
+    #[test]
+    fn refers_to_column_by_name_or_number() {
+        assert_eq!(
+            keys("age"),
+            [(1, SortBy::Auto, UP)],
+            "大文字と小文字は区別しない"
+        );
+        assert_eq!(keys("2"), [(1, SortBy::Auto, UP)]);
+        assert_eq!(keys("-4:date"), [(3, SortBy::Date, DOWN)]);
+        assert_eq!(keys("\"Unit price\""), [(2, SortBy::Auto, UP)]);
+        assert_eq!(keys("-\"unit price\":num"), [(2, SortBy::Number, DOWN)]);
+        assert_eq!(keys("\"Unit price\":NUM"), [(2, SortBy::Number, UP)]);
+    }
+
+    #[test]
+    fn every_menu_sort_can_be_written() {
+        let all = [
+            ("Age", SortBy::Auto, UP),
+            ("-Age", SortBy::Auto, DOWN),
+            ("Age:az", SortBy::Text, UP),
+            ("-Age:az", SortBy::Text, DOWN),
+            ("Age:num", SortBy::Number, UP),
+            ("-Age:num", SortBy::Number, DOWN),
+            ("Age:date", SortBy::Date, UP),
+            ("-Age:date", SortBy::Date, DOWN),
+            ("Age:len", SortBy::Length, UP),
+            ("-Age:len", SortBy::Length, DOWN),
+        ];
+        for (query, by, order) in all {
+            assert_eq!(keys(query), [(1, by, order)], "{query}");
+        }
+    }
+
+    #[test]
+    fn unknown_column_is_an_error_and_is_not_applied() {
+        assert_eq!(
+            error("Age Nope"),
+            Some(SortError::UnknownColumn("Nope".to_string()))
+        );
+        assert_eq!(
+            keys("Age Nope"),
+            [(1, SortBy::Auto, UP)],
+            "読めた鍵は見出しに出す"
+        );
+        assert_eq!(resolved("Age Nope").ready(), None, "当てない");
+        assert_eq!(error("9"), Some(SortError::UnknownColumn("9".to_string())));
+        assert_eq!(error("0"), Some(SortError::UnknownColumn("0".to_string())));
+        assert_eq!(error(":num"), Some(SortError::UnknownColumn(String::new())));
+        assert_eq!(error("-"), Some(SortError::UnknownColumn("-".to_string())));
+        // クォートの外の空白で語が切れる
+        assert_eq!(
+            error("Unit price"),
+            Some(SortError::UnknownColumn("Unit".to_string()))
+        );
+    }
+
+    #[test]
+    fn unknown_comparison_is_an_error() {
+        assert_eq!(
+            error("Age:number"),
+            Some(SortError::UnknownComparison("number".to_string()))
+        );
+        assert_eq!(
+            error("Age:"),
+            Some(SortError::UnknownComparison(String::new()))
+        );
+        assert_eq!(resolved("Age:number Name").ready(), None);
+        assert_eq!(keys("Age:number Name"), [(0, SortBy::Auto, UP)]);
+    }
+
+    #[test]
+    fn same_column_twice_is_an_error() {
+        assert_eq!(
+            error("Age Name -age"),
+            Some(SortError::DuplicateColumn("age".to_string()))
+        );
+        // 名前と番号で同じ列を指しても 2 度目
+        assert_eq!(
+            error("Age 2:num"),
+            Some(SortError::DuplicateColumn("2".to_string()))
+        );
+        assert_eq!(keys("Age 2:num"), [(1, SortBy::Auto, UP)]);
+    }
+
+    #[test]
+    fn reports_only_the_first_error() {
+        assert_eq!(
+            error("Nope Age:xx Age"),
+            Some(SortError::UnknownColumn("Nope".to_string()))
+        );
+    }
+
+    #[test]
+    fn without_header_refers_by_number_only() {
+        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
+        let resolve = |query: &str| SortQuery::parse(query).resolve(&sheet, TEXT, None);
+        assert_eq!(resolve("2").keys().len(), 1);
+        assert_eq!(
+            resolve("Age").error(),
+            Some(&SortError::UnknownColumn("Age".to_string()))
+        );
+    }
+
+    #[test]
+    fn error_messages_name_the_word() {
+        assert_eq!(
+            SortError::UnknownColumn("Nope".to_string()).to_string(),
+            "No such column: Nope"
+        );
+        assert_eq!(
+            SortError::UnknownComparison("xx".to_string()).to_string(),
+            "Unknown comparison: xx (use az, num, date or len)"
+        );
+        assert_eq!(
+            SortError::DuplicateColumn("Age".to_string()).to_string(),
+            "Column given twice: Age"
+        );
+    }
+
+    #[test]
+    fn builds_query_for_a_column() {
+        let text = "Name,Unit price,a:b,-x,\"say \"\"hi\"\"\",,Name,3\n1,2,3,4,5,6,7,8\n";
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        let query = |column: usize| query_for(&sheet, text, Some(0), column);
+        assert_eq!(query(0), "Name");
+        assert_eq!(query(1), "\"Unit price\"");
+        assert_eq!(query(2), "\"a:b\"");
+        assert_eq!(query(3), "\"-x\"");
+        assert_eq!(query(4), "5", "クォートを含む名前は番号で");
+        assert_eq!(query(5), "6", "名前のない列は番号で");
+        assert_eq!(query(6), "7", "同じ名前の 2 つ目の列は番号で");
+        assert_eq!(
+            query(7),
+            "3",
+            "名前が番号に読める列は名前で（名前を先に見る）"
+        );
+        assert_eq!(query_for(&sheet, text, None, 0), "1");
+        assert_eq!(query_for(&sheet, text, None, 99), "", "表にない列");
+        // 番号がほかの列の名前になっていて、名前でも番号でも指せない列
+        let text = "x\"y\t1\n";
+        let sheet = Sheet::parse(text, Delimiter::Tab);
+        assert_eq!(query_for(&sheet, text, Some(0), 0), "");
+    }
+
+    #[test]
+    fn marks_show_rank_and_direction() {
+        assert_eq!(mark(0, UP), "①↑");
+        assert_eq!(mark(1, DOWN), "②↓");
+        assert_eq!(mark(19, UP), "⑳↑");
+        assert_eq!(mark(20, DOWN), "(21)↓");
+        assert_eq!(mark(usize::MAX, UP), format!("({})↑", usize::MAX));
+    }
+
+    #[test]
+    fn describes_sorted_keys_by_header_name() {
+        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
+        let describe = |query: &str, header: Option<usize>| {
+            let keys = SortQuery::parse(query)
+                .resolve(&sheet, TEXT, header)
+                .ready()
+                .expect("keys");
+            super::describe(&sheet, TEXT, header, &keys)
+        };
+        let sorted = describe("Age -Date:date Name:az", Some(0));
+        assert_eq!(
+            sorted.render(Language::En),
+            "Sorted by Age, then Date (Newest First), then Name (A to Z)"
+        );
+        assert_eq!(
+            sorted.render(Language::Ja),
+            "並べ替え: Age → Date（新しい順） → Name（A から Z）"
+        );
+        assert_eq!(
+            describe("-2 1:len", None).render(Language::En),
+            "Sorted by 2 (Descending), then 1 (Shortest First)"
+        );
+    }
+
+    proptest! {
+        /// どんな文字列も読めて（落ちない）、読めた鍵は表の中の重ならない列。
+        /// 並べ替えに使う鍵ができるのは、誤りがなく鍵があるときだけ
+        #[test]
+        fn any_query_is_read_without_panicking(
+            query in "[-a-c1-4 :\"azNUMnumdatelen\u{3000}あ]{0,24}",
+            text in "[a-c1-3,\"\n ]{0,24}",
+            header in prop::option::of(0usize..3),
+        ) {
+            let sheet = Sheet::parse(&text, Delimiter::Comma);
+            let parsed = SortQuery::parse(&query);
+            let resolved = parsed.resolve(&sheet, &text, header);
+            let columns: Vec<usize> = resolved.keys().iter().map(|key| key.column).collect();
+            for (index, column) in columns.iter().enumerate() {
+                prop_assert!(*column < sheet.column_count());
+                prop_assert!(!columns[..index].contains(column));
+            }
+            let ready = resolved.ready();
+            prop_assert_eq!(
+                ready.is_some(),
+                resolved.error().is_none() && !resolved.keys().is_empty()
+            );
+            if let Some(ready) = ready {
+                prop_assert_eq!(ready.as_slice(), resolved.keys());
+            }
+            if parsed.is_empty() {
+                prop_assert_eq!(resolved, Resolved::default());
+            }
+        }
+
+        /// 完全に任意の文字列でも落ちない
+        #[test]
+        fn parsing_is_total(query in any::<String>(), text in any::<String>()) {
+            let sheet = Sheet::parse(&text, Delimiter::Tab);
+            let _ = SortQuery::parse(&query).resolve(&sheet, &text, Some(0));
+        }
+
+        /// 列から作った書き方は、その列だけを昇順の自動で指す（書けないときは空）
+        #[test]
+        fn query_for_a_column_refers_to_that_column(
+            text in "[a-c1-3,\"\n :-]{0,24}",
+            header in prop::option::of(0usize..2),
+            column in 0usize..5,
+        ) {
+            let sheet = Sheet::parse(&text, Delimiter::Comma);
+            let query = query_for(&sheet, &text, header, column);
+            if !query.is_empty() {
+                let resolved = SortQuery::parse(&query).resolve(&sheet, &text, header);
+                prop_assert_eq!(resolved.error(), None);
+                prop_assert_eq!(
+                    resolved.keys(),
+                    [ColumnSort { column, sort: Order::Ascending.into() }]
+                );
+            }
+        }
+
+        /// 語の順を入れ替えなければ、空白の数を変えても読んだ結果は同じ
+        #[test]
+        fn extra_spaces_between_words_do_not_matter(
+            words in prop::collection::vec("-?[a-c1-4]{1,2}(:(az|num|xx))?", 0..5),
+        ) {
+            prop_assert_eq!(
+                SortQuery::parse(&words.join(" ")),
+                SortQuery::parse(&format!("  {}  ", words.join(" \t ")))
+            );
+        }
+    }
+}

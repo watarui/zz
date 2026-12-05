@@ -9,7 +9,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::sheet::Delimiter;
-use crate::sheet::edit::Order;
+use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
 
 struct Harness {
@@ -239,7 +239,7 @@ impl Harness {
         self.log
             .iter()
             .filter_map(|command| match command {
-                Command::Notify(notice) => Some(*notice),
+                Command::Notify(notice) => Some(notice.clone()),
                 _ => None,
             })
             .collect()
@@ -1349,6 +1349,82 @@ fn jumping_to_hidden_row_reveals_it() {
     grid.keys("5G");
     assert_eq!(grid.cursor(), (4, 0));
     assert_eq!(grid.displayed(), [0, 1, 3, 4, 5]);
+}
+
+/// 並べ替えバーの書き方を、表の列に当てて鍵の並びにする（見出しは 0 行目）
+fn sort_keys(grid: &Harness, query: &str) -> SortKeys {
+    use crate::sheet::sort::SortQuery;
+    SortQuery::parse(query)
+        .resolve(&grid.sheet(), &grid.text, Some(0))
+        .ready()
+        .expect("keys")
+}
+
+#[test]
+fn sorts_rows_by_several_keys_in_one_edit() {
+    let text = "name,city,n\nb,tokyo,2\na,osaka,2\nc,tokyo,10\nd,osaka,1\n";
+    let mut grid = Harness::new(text);
+    grid.keys("jjl");
+    let keys = sort_keys(&grid, "city -n");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(
+        grid.text, "name,city,n\na,osaka,2\nd,osaka,1\nc,tokyo,10\nb,tokyo,2\n",
+        "見出しは動かさない。city が同じ行は n の大きい順"
+    );
+    assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
+    assert_eq!(
+        grid.notices().last().map(ToString::to_string).as_deref(),
+        Some("Sorted by city, then n (Descending)")
+    );
+    // 1 回で元に戻せる
+    grid.keys("u");
+    assert_eq!(grid.text, text);
+    // 行を選んでいれば、その行だけ
+    grid.keys("ggjVj");
+    let keys = sort_keys(&grid, "name");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(
+        grid.text,
+        "name,city,n\na,osaka,2\nb,tokyo,2\nc,tokyo,10\nd,osaka,1\n"
+    );
+    assert_eq!(grid.selection(), None);
+}
+
+#[test]
+fn sorting_sorted_rows_still_reports_the_keys() {
+    let mut grid = Harness::new("name,n\na,1\nb,2\n");
+    let keys = sort_keys(&grid, "n:num");
+    let before = grid.log.len();
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(grid.text, "name,n\na,1\nb,2\n");
+    assert_eq!(
+        grid.log[before..],
+        [Command::Notify(Notice::Sorted(
+            crate::sheet::sort::describe(&grid.sheet(), &grid.text, Some(0), &keys)
+        ))],
+        "並びが変わらなくても、置き換えずに知らせる"
+    );
+}
+
+#[test]
+fn read_only_does_not_sort_by_keys() {
+    let mut grid = Harness::new("name,n\nb,2\na,1\n");
+    grid.access = Access::ReadOnly;
+    let keys = sort_keys(&grid, "name");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(grid.text, "name,n\nb,2\na,1\n");
+    assert_eq!(grid.notices(), [Notice::ReadOnly]);
+}
+
+#[test]
+fn filtered_sort_by_keys_also_orders_hidden_rows() {
+    let mut grid = filtered("tokyo");
+    let keys = sort_keys(&grid, "city -name");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(
+        grid.text,
+        "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n"
+    );
 }
 
 #[test]

@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
+use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
 use zz_core::sheet::shown::Shown;
 
@@ -48,6 +49,8 @@ pub(super) struct GridDelegate {
     pub(super) pinned: Option<usize>,
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
     pub(super) found: Found,
+    /// 並べ替えバーで打っている鍵（大事な順。見出しに順番と向きを出す。バーを閉じていれば空）
+    pub(super) sort: Vec<ColumnSort>,
 }
 
 impl GridDelegate {
@@ -70,6 +73,7 @@ impl GridDelegate {
             editor,
             pinned,
             found: Found::default(),
+            sort: Vec::new(),
         }
     }
 
@@ -102,6 +106,7 @@ impl GridDelegate {
             editing,
             rows,
             pinned,
+            sort,
         } = snapshot;
         self.data = data;
         self.cursor = cursor;
@@ -109,6 +114,7 @@ impl GridDelegate {
         self.editing = editing;
         self.rows = rows;
         self.pinned = pinned;
+        self.sort = sort;
         let (new_digits, new_columns) = self.shape();
         if old_columns != new_columns {
             // 列が増減したら、どの列がどの幅だったかは分からないので、中身から決め直す
@@ -134,6 +140,7 @@ struct Snapshot {
     editing: Option<CellPos>,
     rows: Shown,
     pinned: Option<usize>,
+    sort: Vec<ColumnSort>,
 }
 
 impl GridPane {
@@ -147,6 +154,7 @@ impl GridPane {
             editing: self.grid.is_editing().then_some(cursor),
             rows: self.displayed(),
             pinned: self.pinned(),
+            sort: self.sort.marked(&self.data, self.pinned()),
         }
     }
 }
