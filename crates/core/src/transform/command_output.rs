@@ -7,7 +7,7 @@
 use crate::text::{TextSource, first_difference, line_end};
 
 /// `:!` の出力をステータスバーに出すときの長さの上限（文字）
-pub const OUTPUT_PREVIEW: usize = 200;
+pub(crate) const OUTPUT_PREVIEW: usize = 200;
 
 /// `:r` で差し込むもの: 差し込む文字列と、差し込んだあとのカーソルの位置
 #[derive(Debug, Clone, PartialEq, Eq)]

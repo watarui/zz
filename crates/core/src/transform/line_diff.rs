@@ -25,7 +25,7 @@ use similar::{Algorithm, DiffTag, capture_diff_deadline, capture_diff_slices_dea
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// 変更の前後に残す、変わっていない行の数
-pub const DEFAULT_CONTEXT: usize = 3;
+pub(crate) const DEFAULT_CONTEXT: usize = 3;
 
 /// 対になる 2 行の文字を比べる上限（書記素の数の合計）。長すぎる行は重いので行ごと色を付けるだけにする
 const CHARACTER_DIFF_LIMIT: usize = 4000;
@@ -148,7 +148,7 @@ pub enum Hunk {
 /// 全行の差分（変わっていない行も含む）。変更のまとまりの中では、削除した行を追加した行より先に並べる。
 /// 最後の改行の有無が違えば、改行で終わらない側の最後の行を変更にする
 #[must_use]
-pub fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff {
+pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff {
     let missing_newline = missing_newline(old, new);
     let old_lines = split(old);
     let new_lines = split(new);
@@ -210,7 +210,7 @@ pub fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff {
 /// 変更の前後 `context` 行だけを残し、それ以外の変わっていない行は [`Hunk::Skipped`] にまとめる。
 /// 変更がなければ空。
 #[must_use]
-pub fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
+pub(crate) fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
     let changed: Vec<usize> = all
         .iter()
         .enumerate()
@@ -327,7 +327,12 @@ pub struct SideBySide {
 /// 変更前を左、変更後を右に並べる。変更のまとまりの中では削除と追加を順に対にする。
 /// 最後の改行の有無が違えば、改行で終わらない側の最後の行の後ろに [`Row::NoNewline`] を置く
 #[must_use]
-pub fn side_by_side(old: &str, new: &str, context: usize, deadline: Option<Instant>) -> SideBySide {
+pub(crate) fn side_by_side(
+    old: &str,
+    new: &str,
+    context: usize,
+    deadline: Option<Instant>,
+) -> SideBySide {
     let diff = lines(old, new, deadline);
     let mut pairing = Pairing {
         old,
@@ -479,7 +484,7 @@ impl Block<'_> {
 
 /// 左右の並びを上下に直す。変更のまとまりごとに、削除した行をすべて出してから追加した行を出す。
 #[must_use]
-pub fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
+pub(crate) fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
     let mut result = Vec::with_capacity(rows.len());
     let mut block = Block::default();
     for row in rows {
@@ -512,7 +517,7 @@ pub struct Counts {
 }
 
 #[must_use]
-pub fn counts(rows: &[Row]) -> Counts {
+pub(crate) fn counts(rows: &[Row]) -> Counts {
     rows.iter()
         .filter_map(|row| match row {
             Row::Changed(pair) => Some(pair),
@@ -536,7 +541,11 @@ pub struct CharacterChanges {
 /// 対になる 2 行で、変わった文字の範囲。書記素ごとに比べ、続いている範囲はまとめる。
 /// 長すぎる行と、上限の時刻を過ぎてからは比べない（空を返す）。
 #[must_use]
-pub fn character_changes(old: &str, new: &str, deadline: Option<Instant>) -> CharacterChanges {
+pub(crate) fn character_changes(
+    old: &str,
+    new: &str,
+    deadline: Option<Instant>,
+) -> CharacterChanges {
     if passed(deadline) {
         return CharacterChanges::default();
     }

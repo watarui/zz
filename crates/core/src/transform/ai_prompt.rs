@@ -38,7 +38,7 @@ pub enum Response {
 
 /// 標準入力に渡す文章
 #[must_use]
-pub fn build(request: &Request) -> String {
+pub(crate) fn build(request: &Request) -> String {
     let scope = match request.scope {
         Scope::Selection => "（選択範囲）",
         Scope::WholeDocument => "（ファイル全体）",
@@ -74,7 +74,7 @@ pub fn build(request: &Request) -> String {
 ///
 /// テキストは渡さず、そのファイルだけを読んで答えてもらう。書き換えは頼まない（結果を全文で返せないため）
 #[must_use]
-pub fn build_for_file(instruction: &str, file_name: &str, format: Option<&str>) -> String {
+pub(crate) fn build_for_file(instruction: &str, file_name: &str, format: Option<&str>) -> String {
     let format = format.map(|format| format!("形式: {format}"));
     [
         format!(
@@ -97,7 +97,7 @@ pub fn build_for_file(instruction: &str, file_name: &str, format: Option<&str>) 
 
 /// 作業フォルダに置くファイルの名前。開いているファイルの名前（パスの区切りは除く）、なければ `input.txt`
 #[must_use]
-pub fn work_file_name(file_name: Option<&str>) -> String {
+pub(crate) fn work_file_name(file_name: Option<&str>) -> String {
     file_name
         .and_then(|name| name.rsplit(['/', '\\']).next())
         .map(|name| name.trim_start_matches('.'))
@@ -107,7 +107,7 @@ pub fn work_file_name(file_name: Option<&str>) -> String {
 
 /// `<edit>` か `<answer>` を読む。どちらのタグもなければ書き換えとして扱う（total function）。
 #[must_use]
-pub fn parse(output: &str, original: &str) -> Response {
+pub(crate) fn parse(output: &str, original: &str) -> Response {
     // 先に出てくるタグで決める（書き換えた本文に <answer> が含まれていても取り違えない）
     let answer_first = match (output.find("<answer>"), output.find("<edit>")) {
         (Some(answer), Some(edit)) => answer < edit,
@@ -133,7 +133,7 @@ fn enclosed<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
 
 /// コードフェンスで囲まれていたら外し、末尾の改行を元のテキストに合わせる
 #[must_use]
-pub fn clean(output: &str, original: &str) -> String {
+pub(crate) fn clean(output: &str, original: &str) -> String {
     let is_blank = |line: &&str| line.chars().all(is_horizontal_space);
     let lines: Vec<&str> = output.split('\n').collect();
     let first = lines.iter().position(|line| !is_blank(line));

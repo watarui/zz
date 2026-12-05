@@ -104,7 +104,7 @@ impl std::error::Error for TextChanged {}
 /// # Errors
 ///
 /// `range` の今の中身が、AI に渡したとき（`original`）と違えば [`TextChanged`] を返す。
-pub fn ai_result_edit(
+pub(crate) fn ai_result_edit(
     text: &str,
     range: Range<usize>,
     original: &str,
