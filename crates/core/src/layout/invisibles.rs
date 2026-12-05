@@ -7,13 +7,13 @@
 use crate::config::InvisiblesConfig;
 
 /// 改行の記号
-pub const NEWLINE: char = '↩';
+pub(crate) const NEWLINE: char = '↩';
 /// タブの記号
-pub const TAB: char = '→';
+pub(crate) const TAB: char = '→';
 /// 半角スペースの記号
-pub const SPACE: char = '·';
+pub(crate) const SPACE: char = '·';
 /// 全角スペースの記号
-pub const FULL_WIDTH_SPACE: char = '□';
+pub(crate) const FULL_WIDTH_SPACE: char = '□';
 
 /// 不可視文字の種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum Invisible {
 
 /// タブ・改行以外の C0 制御文字と DEL
 #[must_use]
-pub fn is_control(ch: char) -> bool {
+pub(crate) fn is_control(ch: char) -> bool {
     (ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7F}'
 }
 
@@ -77,7 +77,7 @@ impl Invisible {
 /// 文字に対応する記号。描かない文字なら `None`。
 #[cfg(test)]
 #[must_use]
-pub fn symbol(ch: char, config: &InvisiblesConfig) -> Option<char> {
+pub(crate) fn symbol(ch: char, config: &InvisiblesConfig) -> Option<char> {
     Invisible::classify(ch)
         .filter(|invisible| invisible.is_enabled(config))
         .map(Invisible::symbol)

@@ -13,10 +13,10 @@
 use crate::config::CursorBlinking;
 
 /// 打鍵やカーソルの移動のあと、点滅させずに見せる時間（ミリ秒）
-pub const HOLD_MS: u64 = 500;
+pub(crate) const HOLD_MS: u64 = 500;
 
 /// 消える（または戻る）のにかける時間（ミリ秒）
-pub const HALF_CYCLE_MS: u64 = 500;
+pub(crate) const HALF_CYCLE_MS: u64 = 500;
 
 /// ある時刻のカーソルの見え方。どちらも 0 以上 1 以下
 #[derive(Debug, Clone, Copy, PartialEq)]
