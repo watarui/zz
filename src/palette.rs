@@ -3,6 +3,8 @@
 //! メニューバーのない Linux のデスクトップでも困らないよう、すべての操作をここから呼べるようにする。
 //! 項目は「名前・日本語の名前・探すための語・すること」のデータで、パレット（[`crate::palette_view`]）が
 //! 選ばれた項目の「すること」（[`Run`]）をイベントで返し、Workspace が実行する。
+//! 名前が決まった文の項目は、Core の `ex_catalog` と同じく定数の表（[`WORKSPACE`] など）に並べる。
+//! 値で増える項目（並べ替え・ほかのタブ・文字コード・アクセス権・改行コード・言語）は、その値の一覧から作る。
 //! 名前は Zed にならって `分類: すること`（`editor: toggle soft wrap`）の小文字の英語にし、主に出す。
 //! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
@@ -82,6 +84,11 @@ impl Entry {
     pub fn search_terms(&self) -> impl Iterator<Item = String> + '_ {
         std::iter::once(self.label.clone()).chain(self.keywords.iter().map(ToString::to_string))
     }
+
+    fn with_keywords(mut self, keywords: &[&'static str]) -> Self {
+        self.keywords.extend_from_slice(keywords);
+        self
+    }
 }
 
 /// 項目の名前。決まった文（`t("…")`）なら、今の言語にかかわらず日本語の名前でも探せる
@@ -125,21 +132,6 @@ fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry
     }
 }
 
-fn action(label: impl Into<Label>, english: &str, action: impl Action) -> Entry {
-    entry(label, english, Run::Action(Box::new(action)))
-}
-
-fn document(label: impl Into<Label>, english: impl Into<String>, event: DocumentEvent) -> Entry {
-    entry(label, english, Run::Document(event))
-}
-
-impl Entry {
-    fn with_keywords(mut self, keywords: &[&'static str]) -> Self {
-        self.keywords.extend_from_slice(keywords);
-        self
-    }
-}
-
 /// パレットを開いたときに選んでいたタブ。そのタブで効く操作だけを並べる
 /// （選んでも何も起きない行を見せない。Zed のパレットも、今の場所で効く操作だけを出す）
 #[derive(Debug, Clone, Copy)]
@@ -150,233 +142,422 @@ pub enum Scope<'a> {
     Diff,
 }
 
-/// パレットに並べる操作（並べる順）。どのタブでも効く操作を先に、選んでいるタブの操作をあとに並べる
+/// パレットに並べる操作（並べる順）。どのタブでも効く操作を先に、選んでいるタブの操作をあとに並べる。
+/// 名前が決まった文の項目は表（[`WORKSPACE`] など）から、値で増える項目（並べ替え・ほかのタブ・文字コードなど）は
+/// その値の一覧から作る
 ///
 /// 最近使ったファイルは並べない（ファイルの検索で探せる）
 pub fn entries(scope: Scope<'_>) -> Vec<Entry> {
-    let mut entries = workspace_entries();
+    let mut entries = fixed(WORKSPACE);
     match scope {
         Scope::Document { others } => {
-            entries.extend(document_entries());
-            entries.extend(table_entries());
-            entries.extend(compare_entries(others));
+            entries.extend(fixed(DOCUMENT));
+            entries.extend(fixed(TABLE));
+            entries.extend(sort_entries());
+            entries.extend(fixed(COMPARE));
+            entries.extend(compare_tab_entries(others));
             entries.extend(file_entries());
         }
-        Scope::Diff => entries.extend(diff_entries()),
+        Scope::Diff => entries.extend(fixed(DIFF)),
     }
     entries
 }
 
-/// どのタブでも効く操作（タブ・設定・アプリ）
-fn workspace_entries() -> Vec<Entry> {
-    vec![
-        action(t("New Tab"), "workspace: new tab", NewTab).with_keywords(&["scratch"]),
-        action(t("Open File"), "workspace: open file", OpenFile),
-        action(t("Find File"), "file finder: toggle", ToggleFileFinder)
-            .with_keywords(&["find file open recent"]),
-        action(t("Select Theme"), "theme selector: toggle", SelectTheme)
-            .with_keywords(&["color scheme"]),
-        action(t("Open Settings File"), "zz: open settings", OpenSettings)
-            .with_keywords(&["config preferences"]),
-        action(t("Open Log"), "zz: open log", OpenLog)
-            .with_keywords(&["debug performance report telemetry"]),
-        action(
-            t("Open Themes Folder"),
-            "zz: open themes folder",
-            OpenThemesFolder,
-        )
-        .with_keywords(&["color scheme plugin jsonc"]),
-        action(
-            t("Open Syntax Folder"),
-            "zz: open syntax folder",
-            OpenSyntaxFolder,
-        )
-        .with_keywords(&["language highlight plugin toml"]),
-        action(t("Close Tab"), "tab: close", CloseTab),
-        action(t("Close Other Tabs"), "tab: close others", CloseOtherTabs),
-        action(
-            t("Close Tabs to the Right"),
-            "tab: close to the right",
-            CloseTabsToRight,
-        ),
-        action(t("Next Tab"), "tab: next", NextTab),
-        action(t("Previous Tab"), "tab: previous", PreviousTab),
-        action(t("Toggle Tab Pin"), "tab: toggle pin", TogglePin),
-        action(t("Toggle Vim"), "vim: toggle", ToggleVim),
-    ]
+// MARK: 名前が決まった文の項目（表）
+
+/// 名前が決まった文の項目（表の 1 行。Core の `ex_catalog` の `ExEntry` と同じく、データで並べる）
+struct Item {
+    /// 名前（英語の決まった文。今の言語に訳して名前に添えて出し、日本語の名前でも探せる）
+    label: &'static str,
+    /// 主に出す名前（`分類: すること`）
+    english: &'static str,
+    /// 名前に出てこないが、探すときに一致させる語
+    keywords: &'static [&'static str],
+    /// 選ばれたときにすること
+    run: Fixed,
 }
+
+/// 表の項目のすること。[`Run`] は Action を箱で持つので定数にできない。Action は作る関数で持ち、
+/// 一覧を作るときに作る
+enum Fixed {
+    Action(fn() -> Box<dyn Action>),
+    Document(DocumentEvent),
+    Compare(Compare),
+}
+
+/// 既定の値の Action を箱にする（表に `boxed::<NewTab>` と書く）
+fn boxed<A: Action + Default>() -> Box<dyn Action> {
+    Box::new(A::default())
+}
+
+const fn action(
+    label: &'static str,
+    english: &'static str,
+    keywords: &'static [&'static str],
+    action: fn() -> Box<dyn Action>,
+) -> Item {
+    Item {
+        label,
+        english,
+        keywords,
+        run: Fixed::Action(action),
+    }
+}
+
+const fn document(
+    label: &'static str,
+    english: &'static str,
+    keywords: &'static [&'static str],
+    event: DocumentEvent,
+) -> Item {
+    Item {
+        label,
+        english,
+        keywords,
+        run: Fixed::Document(event),
+    }
+}
+
+const fn compare(label: &'static str, english: &'static str, with: Compare) -> Item {
+    Item {
+        label,
+        english,
+        keywords: &["diff"],
+        run: Fixed::Compare(with),
+    }
+}
+
+impl Item {
+    fn entry(&self) -> Entry {
+        let run = match &self.run {
+            Fixed::Action(make) => Run::Action(make()),
+            Fixed::Document(event) => Run::Document(event.clone()),
+            Fixed::Compare(with) => Run::Compare(*with),
+        };
+        entry(t(self.label), self.english, run).with_keywords(self.keywords)
+    }
+}
+
+fn fixed(items: &[Item]) -> Vec<Entry> {
+    items.iter().map(Item::entry).collect()
+}
+
+/// どのタブでも効く操作（タブ・設定・アプリ）
+const WORKSPACE: &[Item] = &[
+    action(
+        zz_core::text!("New Tab"),
+        "workspace: new tab",
+        &["scratch"],
+        boxed::<NewTab>,
+    ),
+    action(
+        zz_core::text!("Open File"),
+        "workspace: open file",
+        &[],
+        boxed::<OpenFile>,
+    ),
+    action(
+        zz_core::text!("Find File"),
+        "file finder: toggle",
+        &["find file open recent"],
+        boxed::<ToggleFileFinder>,
+    ),
+    action(
+        zz_core::text!("Select Theme"),
+        "theme selector: toggle",
+        &["color scheme"],
+        boxed::<SelectTheme>,
+    ),
+    action(
+        zz_core::text!("Open Settings File"),
+        "zz: open settings",
+        &["config preferences"],
+        boxed::<OpenSettings>,
+    ),
+    action(
+        zz_core::text!("Open Log"),
+        "zz: open log",
+        &["debug performance report telemetry"],
+        boxed::<OpenLog>,
+    ),
+    action(
+        zz_core::text!("Open Themes Folder"),
+        "zz: open themes folder",
+        &["color scheme plugin jsonc"],
+        boxed::<OpenThemesFolder>,
+    ),
+    action(
+        zz_core::text!("Open Syntax Folder"),
+        "zz: open syntax folder",
+        &["language highlight plugin toml"],
+        boxed::<OpenSyntaxFolder>,
+    ),
+    action(
+        zz_core::text!("Close Tab"),
+        "tab: close",
+        &[],
+        boxed::<CloseTab>,
+    ),
+    action(
+        zz_core::text!("Close Other Tabs"),
+        "tab: close others",
+        &[],
+        boxed::<CloseOtherTabs>,
+    ),
+    action(
+        zz_core::text!("Close Tabs to the Right"),
+        "tab: close to the right",
+        &[],
+        boxed::<CloseTabsToRight>,
+    ),
+    action(
+        zz_core::text!("Next Tab"),
+        "tab: next",
+        &[],
+        boxed::<NextTab>,
+    ),
+    action(
+        zz_core::text!("Previous Tab"),
+        "tab: previous",
+        &[],
+        boxed::<PreviousTab>,
+    ),
+    action(
+        zz_core::text!("Toggle Tab Pin"),
+        "tab: toggle pin",
+        &[],
+        boxed::<TogglePin>,
+    ),
+    action(
+        zz_core::text!("Toggle Vim"),
+        "vim: toggle",
+        &[],
+        boxed::<ToggleVim>,
+    ),
+];
 
 /// 文書のタブで効く操作（保存・ファイルの場所・検索・AI・表示の切り替え）
-fn document_entries() -> Vec<Entry> {
-    vec![
-        action(t("Save"), "workspace: save", Save).with_keywords(&["write"]),
-        action(t("Save As"), "workspace: save as", SaveAs),
-        action(t("Copy Path"), "file: copy path", CopyPath),
-        action(
-            t("Reveal in File Manager (Finder)"),
-            "file: reveal in file manager",
-            RevealInFileManager,
-        )
-        .with_keywords(&["finder"]),
-        action(t("Find"), "search: find", ShowFind).with_keywords(&["search"]),
-        action(t("Replace"), "search: replace", ShowReplace),
-        action(
-            t("Select Next Occurrence"),
-            "editor: select next occurrence",
-            SelectNextOccurrence,
-        )
-        .with_keywords(&["multi cursor"]),
-        action(t("Ask AI"), "ai: ask", ShowAi).with_keywords(&["claude"]),
-        document(
-            t("Toggle Soft Wrap"),
-            "editor: toggle soft wrap",
-            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
-        ),
-        document(
-            t("Toggle Line Numbers"),
-            "editor: toggle line numbers",
-            DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Flip),
-        ),
-        document(
-            t("Toggle Invisibles"),
-            "editor: toggle invisibles",
-            DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
-        )
-        .with_keywords(&["whitespace list"]),
-        document(
-            t("Toggle Read-Only"),
-            "editor: toggle read only",
-            DocumentEvent::ToggleReadOnly,
-        )
-        .with_keywords(&["lock"]),
-    ]
-}
+const DOCUMENT: &[Item] = &[
+    action(
+        zz_core::text!("Save"),
+        "workspace: save",
+        &["write"],
+        boxed::<Save>,
+    ),
+    action(
+        zz_core::text!("Save As"),
+        "workspace: save as",
+        &[],
+        boxed::<SaveAs>,
+    ),
+    action(
+        zz_core::text!("Copy Path"),
+        "file: copy path",
+        &[],
+        boxed::<CopyPath>,
+    ),
+    action(
+        zz_core::text!("Reveal in File Manager (Finder)"),
+        "file: reveal in file manager",
+        &["finder"],
+        boxed::<RevealInFileManager>,
+    ),
+    action(
+        zz_core::text!("Find"),
+        "search: find",
+        &["search"],
+        boxed::<ShowFind>,
+    ),
+    action(
+        zz_core::text!("Replace"),
+        "search: replace",
+        &[],
+        boxed::<ShowReplace>,
+    ),
+    action(
+        zz_core::text!("Select Next Occurrence"),
+        "editor: select next occurrence",
+        &["multi cursor"],
+        boxed::<SelectNextOccurrence>,
+    ),
+    action(
+        zz_core::text!("Ask AI"),
+        "ai: ask",
+        &["claude"],
+        boxed::<ShowAi>,
+    ),
+    document(
+        zz_core::text!("Toggle Soft Wrap"),
+        "editor: toggle soft wrap",
+        &[],
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
+    ),
+    document(
+        zz_core::text!("Toggle Line Numbers"),
+        "editor: toggle line numbers",
+        &[],
+        DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Flip),
+    ),
+    document(
+        zz_core::text!("Toggle Invisibles"),
+        "editor: toggle invisibles",
+        &["whitespace list"],
+        DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
+    ),
+    document(
+        zz_core::text!("Toggle Read-Only"),
+        "editor: toggle read only",
+        &["lock"],
+        DocumentEvent::ToggleReadOnly,
+    ),
+];
 
-/// CSV / TSV の表表示
-fn table_entries() -> Vec<Entry> {
-    let keywords = &["csv tsv table grid"];
-    let mut entries = vec![
-        action(
-            t("Toggle Table / Colored Text (CSV / TSV)"),
-            "table: toggle",
-            ToggleTable,
-        )
-        .with_keywords(&["csv tsv grid spreadsheet"]),
-        action(
-            t("Table: Insert Row Above"),
-            "table: insert row above",
-            InsertRowAbove,
-        )
-        .with_keywords(keywords),
-        action(
-            t("Table: Insert Row Below"),
-            "table: insert row below",
-            InsertRowBelow,
-        )
-        .with_keywords(keywords),
-        action(t("Table: Delete Rows"), "table: delete rows", DeleteRows).with_keywords(keywords),
-        action(
-            t("Table: Insert Column Left"),
-            "table: insert column left",
-            InsertColumnLeft,
-        )
-        .with_keywords(keywords),
-        action(
-            t("Table: Insert Column Right"),
-            "table: insert column right",
-            InsertColumnRight,
-        )
-        .with_keywords(keywords),
-        action(
-            t("Table: Delete Columns"),
-            "table: delete columns",
-            DeleteColumns,
-        )
-        .with_keywords(keywords),
-        action(t("Table: Filter Rows"), "table: filter rows", ShowFilter).with_keywords(keywords),
-        action(
-            t("Table: Filter by Cell Value"),
-            "table: filter by cell value",
-            FilterByCell,
-        )
-        .with_keywords(keywords),
-        action(t("Table: Clear Filter"), "table: clear filter", HideFilter).with_keywords(keywords),
-    ];
-    entries.extend(
-        sort_items()
-            .into_iter()
-            .flatten()
-            .map(|(_, english, action)| {
-                entry(
-                    tf!("Table: Sort by This Column ({})", t(english)),
-                    format!("table: sort {}", english.to_lowercase()),
-                    Run::Action(action),
-                )
-                .with_keywords(&["csv tsv table grid sort order"])
-            }),
-    );
-    entries
-}
+/// 表の操作で探すときに一致させる語
+const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
 
-/// 選んでいる文書を比べて差分のタブを開く
-fn compare_entries(others: &[(DocumentId, String)]) -> Vec<Entry> {
-    let compare = |label: Label, english: String, with| {
-        entry(label, english, Run::Compare(with)).with_keywords(&["diff"])
-    };
-    let mut entries = Vec::new();
-    entries.extend([
-        compare(
-            t("Compare: Saved File").into(),
-            "diff: compare with saved".into(),
-            Compare::Saved,
-        ),
-        compare(
-            t("Compare: Last Commit (HEAD)").into(),
-            "git: compare with HEAD".into(),
-            Compare::Head,
-        ),
-        compare(
-            t("Compare: Clipboard").into(),
-            "diff: compare with clipboard".into(),
-            Compare::Clipboard,
-        ),
-        compare(
-            t("Compare: Choose File").into(),
-            "diff: compare with file".into(),
-            Compare::File,
-        ),
-    ]);
-    entries.extend(others.iter().map(|(id, title)| {
-        compare(
-            tf!("Compare: Tab \"{}\"", title).into(),
-            format!("diff: compare with tab \"{title}\""),
-            Compare::Tab(*id),
-        )
-    }));
-    entries
-}
+/// CSV / TSV の表表示（並べ替えは [`sort_entries`]）
+const TABLE: &[Item] = &[
+    action(
+        zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+        "table: toggle",
+        &["csv tsv grid spreadsheet"],
+        boxed::<ToggleTable>,
+    ),
+    action(
+        zz_core::text!("Table: Insert Row Above"),
+        "table: insert row above",
+        TABLE_KEYWORDS,
+        boxed::<InsertRowAbove>,
+    ),
+    action(
+        zz_core::text!("Table: Insert Row Below"),
+        "table: insert row below",
+        TABLE_KEYWORDS,
+        boxed::<InsertRowBelow>,
+    ),
+    action(
+        zz_core::text!("Table: Delete Rows"),
+        "table: delete rows",
+        TABLE_KEYWORDS,
+        boxed::<DeleteRows>,
+    ),
+    action(
+        zz_core::text!("Table: Insert Column Left"),
+        "table: insert column left",
+        TABLE_KEYWORDS,
+        boxed::<InsertColumnLeft>,
+    ),
+    action(
+        zz_core::text!("Table: Insert Column Right"),
+        "table: insert column right",
+        TABLE_KEYWORDS,
+        boxed::<InsertColumnRight>,
+    ),
+    action(
+        zz_core::text!("Table: Delete Columns"),
+        "table: delete columns",
+        TABLE_KEYWORDS,
+        boxed::<DeleteColumns>,
+    ),
+    action(
+        zz_core::text!("Table: Filter Rows"),
+        "table: filter rows",
+        TABLE_KEYWORDS,
+        boxed::<ShowFilter>,
+    ),
+    action(
+        zz_core::text!("Table: Filter by Cell Value"),
+        "table: filter by cell value",
+        TABLE_KEYWORDS,
+        boxed::<FilterByCell>,
+    ),
+    action(
+        zz_core::text!("Table: Clear Filter"),
+        "table: clear filter",
+        TABLE_KEYWORDS,
+        boxed::<HideFilter>,
+    ),
+];
+
+/// 選んでいる文書を比べて差分のタブを開く（ほかのタブと比べるものは [`compare_tab_entries`]）
+const COMPARE: &[Item] = &[
+    compare(
+        zz_core::text!("Compare: Saved File"),
+        "diff: compare with saved",
+        Compare::Saved,
+    ),
+    compare(
+        zz_core::text!("Compare: Last Commit (HEAD)"),
+        "git: compare with HEAD",
+        Compare::Head,
+    ),
+    compare(
+        zz_core::text!("Compare: Clipboard"),
+        "diff: compare with clipboard",
+        Compare::Clipboard,
+    ),
+    compare(
+        zz_core::text!("Compare: Choose File"),
+        "diff: compare with file",
+        Compare::File,
+    ),
+];
 
 /// 差分のタブで効く操作（見せ方の切り替え）
-fn diff_entries() -> Vec<Entry> {
-    vec![
-        action(
-            t("Diff: Toggle Unified / Split"),
-            "diff: toggle split / unified",
-            ToggleDiffLayout,
-        ),
-        action(
-            t("Diff: Toggle Changes Only / All Lines"),
-            "diff: toggle changes only / all lines",
-            ToggleDiffScope,
-        ),
-        action(t("Diff: Next Change"), "diff: next change", NextDiffChange).with_keywords(&["]c"]),
-        action(
-            t("Diff: Previous Change"),
-            "diff: previous change",
-            PreviousDiffChange,
+const DIFF: &[Item] = &[
+    action(
+        zz_core::text!("Diff: Toggle Unified / Split"),
+        "diff: toggle split / unified",
+        &[],
+        boxed::<ToggleDiffLayout>,
+    ),
+    action(
+        zz_core::text!("Diff: Toggle Changes Only / All Lines"),
+        "diff: toggle changes only / all lines",
+        &[],
+        boxed::<ToggleDiffScope>,
+    ),
+    action(
+        zz_core::text!("Diff: Next Change"),
+        "diff: next change",
+        &["]c"],
+        boxed::<NextDiffChange>,
+    ),
+    action(
+        zz_core::text!("Diff: Previous Change"),
+        "diff: previous change",
+        &["[c"],
+        boxed::<PreviousDiffChange>,
+    ),
+];
+
+// MARK: 値で増える項目
+
+/// 表の並べ替え（表のメニューと同じ一覧から）
+fn sort_entries() -> impl Iterator<Item = Entry> {
+    sort_items()
+        .into_iter()
+        .flatten()
+        .map(|(_, english, action)| {
+            entry(
+                tf!("Table: Sort by This Column ({})", t(english)),
+                format!("table: sort {}", english.to_lowercase()),
+                Run::Action(action),
+            )
+            .with_keywords(&["csv tsv table grid sort order"])
+        })
+}
+
+/// ほかのタブと比べる
+fn compare_tab_entries(others: &[(DocumentId, String)]) -> impl Iterator<Item = Entry> + '_ {
+    others.iter().map(|(id, title)| {
+        entry(
+            tf!("Compare: Tab \"{}\"", title),
+            format!("diff: compare with tab \"{title}\""),
+            Run::Compare(Compare::Tab(*id)),
         )
-        .with_keywords(&["[c"]),
-    ]
+        .with_keywords(&["diff"])
+    })
 }
 
 /// 文字コード・アクセス権・改行コード・言語
@@ -384,10 +565,10 @@ fn file_entries() -> Vec<Entry> {
     let mut entries: Vec<Entry> = TextEncoding::ALL
         .map(|encoding| {
             let name = encoding.display_name();
-            document(
+            entry(
                 tf!("Save with Encoding: {}", name),
                 format!("encoding: save as {name}"),
-                DocumentEvent::SetEncoding(encoding),
+                Run::Document(DocumentEvent::SetEncoding(encoding)),
             )
             .with_keywords(&["charset"])
         })
@@ -419,10 +600,10 @@ fn file_entries() -> Vec<Entry> {
     }));
     entries.extend(LineEnding::ALL.map(|line_ending| {
         let name = line_ending.display_name();
-        document(
+        entry(
             tf!("Save with Line Ending: {}", name),
             format!("line ending: save as {name}"),
-            DocumentEvent::SetLineEnding(line_ending),
+            Run::Document(DocumentEvent::SetLineEnding(line_ending)),
         )
         .with_keywords(&["eol newline"])
     }));
@@ -431,12 +612,51 @@ fn file_entries() -> Vec<Entry> {
         // 英語の名前でも探せるよう、訳すのは日本語の側だけ
         let name = choice.label();
         let shown = crate::languages::label(&choice);
-        document(
+        entry(
             tf!("Language: {}", shown),
             format!("language: {name}"),
-            DocumentEvent::Choose(choice),
+            Run::Document(DocumentEvent::Choose(choice)),
         )
         .with_keywords(&["syntax mode"])
     }));
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// どのタブでも、主に出す名前と今の言語の名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）
+    #[test]
+    fn names_are_unique_in_every_scope() {
+        let others = [(DocumentId::new(1), "memo".to_string())];
+        for scope in [Scope::Document { others: &others }, Scope::Diff] {
+            let entries = entries(scope);
+            let english: std::collections::BTreeSet<_> =
+                entries.iter().map(|entry| entry.english.as_str()).collect();
+            let labels: std::collections::BTreeSet<_> =
+                entries.iter().map(|entry| entry.label.as_str()).collect();
+            assert_eq!(english.len(), entries.len(), "{scope:?}");
+            assert_eq!(labels.len(), entries.len(), "{scope:?}");
+        }
+    }
+
+    /// 表の項目は、どのタブの一覧にも表のとおりの順で入る（文書のタブは表のあとに値で増える項目が続く）
+    #[test]
+    fn fixed_items_come_from_the_tables_in_order() {
+        let names =
+            |items: &[Item]| -> Vec<&str> { items.iter().map(|item| item.english).collect() };
+        let shown = |scope| -> Vec<String> {
+            entries(scope)
+                .into_iter()
+                .map(|entry| entry.english)
+                .collect()
+        };
+        let diff = [names(WORKSPACE), names(DIFF)].concat();
+        assert_eq!(shown(Scope::Diff), diff);
+        let document = shown(Scope::Document { others: &[] });
+        let fixed = [names(WORKSPACE), names(DOCUMENT), names(TABLE)].concat();
+        assert_eq!(document[..fixed.len()], fixed);
+        assert!(document.iter().any(|name| name == "git: compare with HEAD"));
+    }
 }
