@@ -650,4 +650,9 @@ fn yanks_tell_where_the_copied_text_came_from() {
     vim.keys(":");
     vim.command_line("2y");
     assert_eq!(from(&vim), [vec![(4, 8)]]);
+    // 最後の行でなければ、範囲はその行の改行まで（次の行は入れない）
+    let mut vim = Harness::new("|abc\ndef\n");
+    vim.keys(":");
+    vim.command_line("1y");
+    assert_eq!(from(&vim), [vec![(0, 4)]]);
 }

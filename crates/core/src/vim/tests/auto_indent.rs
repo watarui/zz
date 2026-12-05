@@ -61,6 +61,10 @@ fn backspace_alone_still_removes_the_auto_indent() {
     let mut vim = Harness::new("    a|bc");
     vim.keys("o<BS><Esc>");
     assert_eq!(vim.marked(), "    abc\n|");
+    // 字下げが残っていても消す（Neovim で確かめた）
+    let mut vim = Harness::new("        |a");
+    vim.keys("o<BS><Esc>");
+    assert_eq!(vim.marked(), "        a\n|");
 }
 
 /// 字下げを入れない入り方（`i` `A` など）では、空白だけの行でも消さない

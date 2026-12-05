@@ -193,6 +193,13 @@ fn counted_open_line_left_with_jk() {
     let mut vim = Harness::new("a|b");
     vim.keys("3ixjk");
     assert_eq!(vim.marked(), "axx|xb");
+    // テキストの先頭の `O` も同じ（`3Ox<Esc>` `3O<Esc>` と同じ。Neovim で確かめた）
+    let mut vim = Harness::new("|ab");
+    vim.keys("3Oxjk");
+    assert_eq!(vim.marked(), "x\nx\n|x\nab");
+    let mut vim = Harness::new("|ab");
+    vim.keys("3Ojk");
+    assert_eq!(vim.marked(), "\n\n|\nab");
 }
 
 /// `ge` は単語の、`gE` は空白で区切った語の終わりへ戻る
