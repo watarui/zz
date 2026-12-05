@@ -573,3 +573,46 @@ proptest! {
         prop_assert_eq!(vim.marked(), marked);
     }
 }
+
+// MARK: ミューテーションテストで見逃していた所
+
+/// 行の終わりから始まる段（中身のない段）は段に数えない: 最後の段からの `gj` は次の行へ動く
+#[test]
+fn a_row_starting_at_the_end_of_the_line_is_not_a_row() {
+    let mut vim = Harness::new("ab|c\nxyz");
+    vim.wrap = Some(Box::new(Rows(vec![vec![row(0, 0), row(3, 0)]])));
+    vim.keys("gj");
+    assert_eq!(vim.marked(), "abc\nxy|z");
+    assert!(!vim.vim.failed);
+}
+
+/// 行の最後の段の終わりは、ふつうは行の最後の文字。改行の位置に置くのは、頼まれたとき（文字・矩形の Visual）だけ。
+/// `$` のあと（保ちたい列が行末）でも、段がその x より短いときでも同じ
+#[test]
+fn the_end_of_the_last_row_is_the_newline_position_only_when_asked() {
+    use crate::text::Buffer;
+    use crate::vim::text::VimText;
+
+    let buffer = Buffer::new("abcdef\nab\n");
+    let text = VimText::new(&buffer);
+    let landed = |want, past_end| {
+        text.screen_move(None, 5, want, 1, true, past_end, 4)
+            .map(|moved| (moved.offset, moved.column))
+    };
+    assert_eq!(
+        landed(DisplayColumn::End, false),
+        Some((8, DisplayColumn::End))
+    );
+    assert_eq!(
+        landed(DisplayColumn::End, true),
+        Some((9, DisplayColumn::End))
+    );
+    assert_eq!(
+        landed(DisplayColumn::At(5), false),
+        Some((8, DisplayColumn::At(5)))
+    );
+    assert_eq!(
+        landed(DisplayColumn::At(5), true),
+        Some((9, DisplayColumn::At(5)))
+    );
+}
