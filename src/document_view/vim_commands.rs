@@ -334,6 +334,9 @@ impl DocumentView {
         if !self.vim_enabled() {
             return;
         }
+        // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send` は、終わりに
+        // 今の選択を自分で置いたものとして覚えるので、あとから見ても変わったことに気づけない
+        self.check_selection(window, cx);
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };

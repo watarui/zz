@@ -14,7 +14,7 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::{Key, KeyInput};
-use crate::vim::state::{Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
+use crate::vim::state::{AutoIndent, Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
 
 use super::Step;
@@ -30,10 +30,12 @@ pub(super) fn untouched_indent<T: TextSource + ?Sized>(
     end: usize,
     cursor: usize,
 ) -> Option<Range<usize>> {
-    if !matches!(on_leave, OnLeave::StripAutoIndent) {
-        return None;
-    }
-    blank_indent(text, end, cursor)
+    let untouched = match on_leave {
+        OnLeave::StripAutoIndent => true,
+        OnLeave::ReplicateBlock(block) => block.indent == AutoIndent::Untouched,
+        OnLeave::Nothing => false,
+    };
+    untouched.then(|| blank_indent(text, end, cursor)).flatten()
 }
 
 /// 行頭から `end` までが空白だけで、カーソル（`cursor`）が行末にあるなら、その空白の範囲
@@ -215,9 +217,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         insert.pending_escape = None;
         match key {
             // エディタが改行して、次の行に字下げを入れる
-            Key::Enter if !matches!(insert.on_leave, OnLeave::ReplicateBlock(_)) => {
-                insert.on_leave = OnLeave::StripAutoIndent;
-            }
+            Key::Enter => insert.broke_line(),
             // 字下げを消すだけなら、まだ何も打っていない（Vim と同じ）
             Key::Backspace => {}
             // 矢印で動いたら、入力の始まりは次に打った所（`Ctrl-W` がそこで止まる）

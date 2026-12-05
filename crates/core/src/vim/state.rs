@@ -192,14 +192,27 @@ pub enum RepeatPlace {
 impl Insert {
     /// 文字を打った・カーソルを動かした。自動で入れた字下げは、もう消さない
     pub fn typed(&mut self) {
-        if self.on_leave == OnLeave::StripAutoIndent {
-            self.on_leave = OnLeave::Nothing;
+        match &mut self.on_leave {
+            OnLeave::StripAutoIndent => self.on_leave = OnLeave::Nothing,
+            OnLeave::ReplicateBlock(block) => block.indent = AutoIndent::Kept,
+            OnLeave::Nothing => {}
+        }
+    }
+
+    /// 改行して、エディタが次の行に字下げを入れた。何も打たずに抜けるか改行したら、その字下げを消す
+    pub fn broke_line(&mut self) {
+        match &mut self.on_leave {
+            OnLeave::ReplicateBlock(block) => block.indent = AutoIndent::Untouched,
+            OnLeave::Nothing | OnLeave::StripAutoIndent => {
+                self.on_leave = OnLeave::StripAutoIndent;
+            }
         }
     }
 }
 
 /// Insert モードを抜けるときの後始末。どれか 1 つなので enum にする
-/// （矩形の挿入は字下げを入れず、字下げを入れて始めた入力は矩形の挿入でない）
+/// （字下げを入れて始めた入力は矩形の挿入でない。矩形の挿入の途中で改行して入った字下げは、
+/// [`BlockInsert::indent`] が覚える）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum OnLeave {
     #[default]
@@ -224,6 +237,9 @@ pub struct BlockInsert {
     pub column: Column,
     /// 列に届かない短い行の扱い
     pub short_lines: ShortLines,
+    /// 入力の途中の Enter で入った字下げに、まだ何も打っていないか（[`OnLeave::StripAutoIndent`] と同じ。
+    /// 矩形の `$A` で改行して何も打たずに抜けたら、その行の空白を消す。Neovim と同じ）
+    pub indent: AutoIndent,
 }
 
 /// 矩形の列に届かない短い行の扱い
@@ -674,6 +690,26 @@ pub struct Registers {
     pub clipboard: Option<Register>,
 }
 
+/// レジスタに入れた文字列の出どころ（`"0` に入るのはヤンクだけ。`vim.clipboard = "yank"` ではヤンクだけ
+/// クリップボードに書く）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    Yank,
+    /// 削除・変更・Visual モードの貼り付けで置き換えた文字列
+    Delete,
+}
+
+impl Taken {
+    #[must_use]
+    pub fn of(operator: Operator) -> Self {
+        if operator == Operator::Yank {
+            Self::Yank
+        } else {
+            Self::Delete
+        }
+    }
+}
+
 impl Registers {
     /// `name`（`None` は前置きなし）のレジスタの中身。`"_` は何も持たない
     #[must_use]
@@ -689,8 +725,9 @@ impl Registers {
         }
     }
 
-    /// ヤンク（`yank`）・削除した `register` を `name` に書く（Vim と同じ）:
-    /// - 前置きなし・`""`: 名前のないレジスタに。ヤンクなら `"0` にも。`sync` なら OS のクリップボードにも
+    /// ヤンク・削除（`taken`）した `register` を `name` に書く（Vim と同じ）:
+    /// - 前置きなし・`""`: 名前のないレジスタに。ヤンクなら `"0` にも。設定（`sync`）がつなぐと決めていれば
+    ///   OS のクリップボードにも（[`ClipboardSync::Yank`] はヤンクだけ）
     /// - `"a`: `a` と名前のないレジスタに（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
     /// - `"0`: `"0` と名前のないレジスタに
     /// - `"+`: クリップボードと名前のないレジスタに（`sync` に関わらず）
@@ -702,16 +739,21 @@ impl Registers {
         &mut self,
         name: Option<RegisterName>,
         register: Register,
-        yank: bool,
-        sync: bool,
+        taken: Taken,
+        sync: ClipboardSync,
     ) -> Option<Register> {
         let mut copied = None;
         let stored = match name {
             Some(RegisterName::BlackHole) => return None,
             None | Some(RegisterName::Unnamed | RegisterName::Unsupported(_)) => {
-                if yank {
+                if taken == Taken::Yank {
                     self.yanked = Some(register.clone());
                 }
+                let sync = match sync {
+                    ClipboardSync::Always => true,
+                    ClipboardSync::Yank => taken == Taken::Yank,
+                    ClipboardSync::Never => false,
+                };
                 if sync {
                     copied = Some(register.clone());
                 }

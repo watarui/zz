@@ -126,3 +126,32 @@ fn repeating_follows_the_same_rule() {
     vim.keys("o <Esc>jj.");
     assert_eq!(vim.text.as_str(), "  abc\n   \n  d\n   ");
 }
+
+/// 矩形の `A` `$A` `c` で入力している途中に改行し、何も打たずに抜けたら、入った字下げを消す（改行したら、
+/// ほかの行には入れない）。期待値は Neovim（`nvim --clean --headless`）で確かめた
+#[test]
+fn a_break_in_a_block_insert_also_removes_an_untouched_indent() {
+    const TEXT: &str = "    |ab\n    cd\nxy";
+    for (keys, after) in [
+        ("<C-v>j$A<CR><Esc>", "    ab\n|\n    cd\nxy"),
+        ("l<C-v>jA<CR><Esc>", "    ab\n|\n    cd\nxy"),
+        ("<C-v>lA<CR><Esc>", "    ab\n|\n    cd\nxy"),
+        ("<C-v>j$Ax<CR><Esc>", "    abx\n|\n    cd\nxy"),
+        ("l<C-v>jc<CR><Esc>", "    a\n|\n    c\nxy"),
+        ("<C-v>jlcx<CR><Esc>", "    x\n|\n    \nxy"),
+        // 続けて改行したら、前の行の字下げも消す
+        ("<C-v>j$A<CR><CR><Esc>", "    ab\n\n|\n    cd\nxy"),
+        // 抜けたあとの上下は、消した字下げの後ろの列から
+        ("<C-v>j$A<CR><Esc>j", "    ab\n\n    |cd\nxy"),
+        // 打ったら残す。行の途中で改行したら、後ろの文字があるので残す
+        ("<C-v>j$A<CR>x<Esc>", "    ab\n    |x\n    cd\nxy"),
+        ("<C-v>jA<CR><Esc>", "    a\n   | b\n    cd\nxy"),
+        ("<C-v>jI<CR><Esc>", "    \n   | ab\n    cd\nxy"),
+        // `.` で繰り返しても同じ
+        ("<C-v>j$A<CR><Esc>.", "    ab\n\n|\n    cd\nxy"),
+    ] {
+        let mut vim = Harness::new(TEXT);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?}");
+    }
+}

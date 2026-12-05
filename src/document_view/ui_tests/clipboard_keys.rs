@@ -85,6 +85,71 @@ fn cut_visual_selection_is_put_by_vim(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), " defabc\n");
 }
 
+/// Visual でキーで切り取ると Normal に戻る（Visual の `d` のあとと同じ。カーソルは切り取った範囲の先頭）。
+/// 続けて打った `$p` は Normal の `p` になる
+#[gpui_kit::test]
+fn cut_key_in_visual_returns_to_normal(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "vll");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(super::selected(&view, cx), 0..0);
+    keys(cx, "$p");
+    assert_eq!(text(&view, cx), " defabc\n");
+}
+
+/// 行の終わりまで切り取ったら、カーソルは残った最後の文字の上（改行の上には置かない）
+#[gpui_kit::test]
+fn cut_key_in_visual_to_the_line_end_puts_the_cursor_on_the_last_character(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "wv$");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    // 改行まで選ぶので、改行も切り取られる
+    assert_eq!(text(&view, cx), "abc ");
+    assert_eq!(super::selected(&view, cx), 3..3);
+}
+
+/// 行単位の Visual でも Normal に戻る（カーソルは切り取った行の所に来た行の先頭）
+#[gpui_kit::test]
+fn cut_key_in_visual_line_returns_to_normal(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "jV");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "abc\nghi\n");
+    assert_eq!(super::selected(&view, cx), 4..4);
+    keys(cx, "P");
+    assert_eq!(text(&view, cx), "abc\ndef\nghi\n");
+}
+
+/// 矩形の Visual でも、すべての行の範囲を切り取って Normal に戻る
+#[gpui_kit::test]
+fn cut_key_in_visual_block_cuts_every_row_and_returns_to_normal(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\nijkl\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "l<c-v>jl");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(text(&view, cx), "ad\neh\nijkl\n");
+    assert_eq!(clipboard(cx).as_deref(), Some("bc\nfg"));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(super::selected(&view, cx), 1..1);
+}
+
+/// キーで写したあとは Visual のまま（選択も残る）
+#[gpui_kit::test]
+fn copy_key_in_visual_keeps_the_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "vll");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(super::selected(&view, cx), 0..3);
+}
+
 /// マウスでなぞって選び（Vim は Visual になる）、キーで写す
 #[gpui_kit::test]
 fn copy_key_copies_a_selection_made_by_dragging(cx: &mut TestAppContext) {

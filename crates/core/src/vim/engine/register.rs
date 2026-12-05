@@ -5,30 +5,11 @@
 
 use std::ops::Range;
 
-use crate::config::ClipboardSync;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
-use crate::vim::state::{Mode, Operator, Register, RegisterKind, RegisterName, Visual, VisualKind};
+use crate::vim::state::{Mode, Register, RegisterKind, RegisterName, Taken, Visual, VisualKind};
 
 use super::Step;
-
-/// レジスタに入れた文字列の出どころ（`vim.clipboard = "yank"` ではヤンクだけクリップボードに書く）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Taken {
-    Yank,
-    /// 削除・変更・Visual モードの貼り付けで置き換えた文字列
-    Delete,
-}
-
-impl Taken {
-    pub(super) fn of(operator: Operator) -> Self {
-        if operator == Operator::Yank {
-            Self::Yank
-        } else {
-            Self::Delete
-        }
-    }
-}
 
 /// Visual モードの `p` で選択と入れ替える文字列。
 /// レジスタと選択の一方だけが行単位なら、改行を足して行の区切りを合わせる。
@@ -110,16 +91,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(RegisterName::Unsupported(key)) = name {
             self.notify(Notice::InvalidRegister(key));
         }
-        let sync = match self.vim.settings.clipboard {
-            ClipboardSync::Always => true,
-            ClipboardSync::Yank => taken == Taken::Yank,
-            ClipboardSync::Never => false,
-        };
-        let copied = self
-            .vim
-            .memory
-            .registers
-            .write(name, register, taken == Taken::Yank, sync);
+        let sync = self.vim.settings.clipboard;
+        let copied = self.vim.memory.registers.write(name, register, taken, sync);
         if let Some(copied) = copied {
             self.out.push(Command::CopyToClipboard {
                 text: copied.text,

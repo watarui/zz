@@ -12,7 +12,7 @@ use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
-use super::register::Taken;
+use crate::vim::state::Taken;
 
 /// 行単位の `d` `>` `<` のあとにカーソルを置く列
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

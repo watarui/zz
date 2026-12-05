@@ -16,7 +16,7 @@ use crate::vim::text::Column;
 
 use super::Step;
 use super::operator::{Landing, shift_line};
-use super::register::Taken;
+use crate::vim::state::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `visual_lines` は Visual モードから `:` を開いたときに選んでいた行（`'<,'>`）

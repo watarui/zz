@@ -3,8 +3,9 @@
 use proptest::prelude::*;
 
 use super::Harness;
+use crate::config::ClipboardSync;
 use crate::vim::command::Command;
-use crate::vim::state::{Register, RegisterKind, RegisterName, Registers};
+use crate::vim::state::{Register, RegisterKind, RegisterName, Registers, Taken};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
@@ -284,15 +285,26 @@ proptest! {
         before in prop::collection::vec((any_name(), any_register()), 0..5),
         name in any_name(),
         register in any_register(),
-        yank: bool,
-        sync: bool,
+        taken in prop_oneof![Just(Taken::Yank), Just(Taken::Delete)],
+        sync in prop_oneof![
+            Just(ClipboardSync::Always),
+            Just(ClipboardSync::Yank),
+            Just(ClipboardSync::Never),
+        ],
     ) {
         let mut registers = Registers::default();
         for (name, register) in before {
-            registers.write(name, register, true, true);
+            registers.write(name, register, Taken::Yank, ClipboardSync::Always);
         }
         let old = registers.clone();
-        let copied = registers.write(name, register.clone(), yank, sync);
+        let copied = registers.write(name, register.clone(), taken, sync);
+        let yank = taken == Taken::Yank;
+        // つなぐ設定でも、`yank` なら削除したものは書かない
+        let sync = match sync {
+            ClipboardSync::Always => true,
+            ClipboardSync::Yank => yank,
+            ClipboardSync::Never => false,
+        };
         if name == Some(RegisterName::BlackHole) {
             prop_assert_eq!(&registers, &old);
             prop_assert_eq!(copied, None);

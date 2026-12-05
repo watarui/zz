@@ -9,13 +9,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
 use crate::vim::state::{
-    BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual, VisualKind,
+    AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual,
+    VisualKind,
 };
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
-use super::register::{PutOver, Taken};
+use super::register::PutOver;
 use crate::vim::ex::ShiftDirection;
+use crate::vim::state::Taken;
 
 /// 矩形選択の列の範囲（0 始まりの文字数、両端を含む）。右端が `None` なら行末まで（`$`）。
 ///
@@ -169,6 +171,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             last_line: last,
             column,
             short_lines,
+            indent: AutoIndent::Kept,
         });
         self.enter_insert(
             start,
