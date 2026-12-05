@@ -288,7 +288,8 @@ impl Sheet {
     /// その行のセルの数（行がなければ 0）
     #[must_use]
     pub fn row_len(&self, row: usize) -> usize {
-        match (self.firsts.get(row), self.firsts.get(row + 1)) {
+        let next = row.checked_add(1).and_then(|next| self.firsts.get(next));
+        match (self.firsts.get(row), next) {
             (Some(first), Some(next)) => next - first,
             _ => 0,
         }

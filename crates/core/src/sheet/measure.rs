@@ -9,8 +9,18 @@ use super::{CellPos, Sheet};
 /// 列ごとの、いちばん幅の広い値の見た目の幅。先頭から `rows` 行だけを見る
 #[must_use]
 pub(crate) fn column_widths(sheet: &Sheet, text: &str, rows: usize) -> Vec<usize> {
+    widest(sheet, text, 0..sheet.row_count().min(rows))
+}
+
+/// 列ごとの、いちばん幅の広い値の見た目の幅。`rows` の行だけを見る（表にない行は読まない）
+#[must_use]
+pub(crate) fn widest(
+    sheet: &Sheet,
+    text: &str,
+    rows: impl IntoIterator<Item = usize>,
+) -> Vec<usize> {
     let mut widths = vec![0; sheet.column_count()];
-    for row in 0..sheet.row_count().min(rows) {
+    for row in rows {
         for (column, width) in widths.iter_mut().enumerate().take(sheet.row_len(row)) {
             let value = sheet.value(text, CellPos::new(row, column));
             *width = (*width).max(display_width(&value));

@@ -6,7 +6,7 @@
 
 use std::iter;
 
-use super::measure::{column_widths, display_width};
+use super::measure::{column_widths, display_width, widest};
 use super::{CellPos, Sheet};
 
 /// セルの左右の余白（入力欄の余白と同じにして、書き始めても文字が動かないようにする）
@@ -17,6 +17,10 @@ pub(crate) const CHAR_WIDTH: f32 = 0.62;
 const SAMPLE_ROWS: usize = 200;
 /// 列の幅を中身にぴったり合わせるとき（境目のダブルクリック）に見る行の数
 const FIT_ROWS: usize = 5000;
+/// すべての列の幅を中身に合わせるときに読むセルの数の目安（列の多い表では、先頭から見る行を減らす）
+const FIT_CELLS: usize = 200_000;
+/// 中身に合わせた列の幅の上限（列の境目をドラッグして広げられる幅と同じ）
+pub const MAX_FITTED: f32 = 2000.;
 /// 中身から決める列の幅の範囲
 pub const MIN_COLUMN: f32 = 56.;
 pub(crate) const MAX_COLUMN: f32 = 360.;
@@ -78,6 +82,34 @@ pub fn fitted_width(sheet: &Sheet, text: &str, column: usize, font_size: f32) ->
     cell_width(widest.max(2), font_size)
 }
 
+/// すべての列の幅を中身に合わせるときに、先頭から見る行の数
+fn fit_head_rows(sheet: &Sheet) -> usize {
+    (FIT_CELLS / sheet.column_count().max(1)).clamp(SAMPLE_ROWS, FIT_ROWS)
+}
+
+/// すべての列を、中身が見える幅にする（0 番目は行番号の列。余白を含み、`MAX_FITTED` まで）。
+///
+/// 見るのは先頭の何行かと、画面に見えている行 `visible` だけ。巨大な表でも手間は表の行数に比例せず、
+/// スクロールした先で呼べば、そこに見えている長い値にも合う
+#[must_use]
+pub fn fit_widths(
+    sheet: &Sheet,
+    text: &str,
+    visible: impl IntoIterator<Item = usize>,
+    font_size: f32,
+) -> Vec<f32> {
+    let head = 0..sheet.row_count().min(fit_head_rows(sheet));
+    let seen = visible
+        .into_iter()
+        .filter(|row| !head.contains(row))
+        .take(FIT_ROWS);
+    let number = number_column_width(digits(sheet.row_count()), font_size);
+    let columns = widest(sheet, text, head.clone().chain(seen))
+        .into_iter()
+        .map(|width| cell_width(width.max(2), font_size).min(MAX_FITTED));
+    iter::once(number).chain(columns).collect()
+}
+
 /// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、`SHOWN_CHARS` 文字で切る
 #[must_use]
 pub fn shown(value: &str) -> String {
@@ -137,7 +169,67 @@ mod tests {
         assert!(fitted_width(&sheet, &text, 0, 14.) > cells(2, 14.));
     }
 
+    /// すべての列を合わせる: 先頭の行と見えている行の、いちばん長い値が入る幅。見積もりの上限では切らない
+    #[test]
+    fn fitting_all_columns_shows_the_head_rows_and_the_visible_rows() {
+        let near = |left: f32, right: f32| (left - right).abs() < 0.001;
+        let long = "x".repeat(100);
+        // 6000 行目（先頭から見る行の外）にだけ長い値がある
+        let text = format!("{}b,{long}\n", "a,1\n".repeat(5999));
+        let sheet = Sheet::parse(&text, Delimiter::Comma);
+        let widths = fit_widths(&sheet, &text, [], 10.);
+        assert_eq!(widths.len(), 3);
+        assert!(near(widths[0], number_column_width(4, 10.)));
+        // 2 文字分より狭くはしない
+        assert!(near(widths[1], cells(2, 10.) + 18.));
+        assert!(near(widths[2], cells(2, 10.) + 18.));
+        // その行が見えていれば、その値に合わせる。表にない行は読まない
+        let widths = fit_widths(&sheet, &text, [5999, 6000, usize::MAX], 10.);
+        assert!(near(widths[2], cells(100, 10.) + 18.));
+        assert!(widths[2] > MAX_COLUMN);
+    }
+
+    #[test]
+    fn fitted_widths_stop_at_the_widest_a_column_can_be_dragged_to() {
+        let text = format!("a,{}\n", "x".repeat(5000));
+        let sheet = Sheet::parse(&text, Delimiter::Comma);
+        let widths = fit_widths(&sheet, &text, [], 14.);
+        assert!((widths[2] - MAX_FITTED).abs() < f32::EPSILON);
+    }
+
+    /// 列の多い表では先頭から見る行を減らす（読むセルの数を抑える）が、見積もりより少なくはしない
+    #[test]
+    fn wide_tables_fit_from_fewer_head_rows() {
+        let narrow = Sheet::parse("a,b\n", Delimiter::Comma);
+        assert_eq!(fit_head_rows(&narrow), FIT_ROWS);
+        let row = vec!["x"; 400].join(",");
+        let wide = Sheet::parse(&row, Delimiter::Comma);
+        assert_eq!(fit_head_rows(&wide), 500);
+        let row = vec!["x"; 5000].join(",");
+        let wider = Sheet::parse(&row, Delimiter::Comma);
+        assert_eq!(fit_head_rows(&wider), SAMPLE_ROWS);
+    }
+
     proptest! {
+        /// どの中身・どの行の並びでも落ちず、列ごとの幅は 1 列ずつ合わせた幅（上限つき）と同じで、
+        /// 見えている行を足して狭くなることはない
+        #[test]
+        fn fitting_all_columns_agrees_with_fitting_each(
+            text in "[a,あ\n\"]{0,40}",
+            visible in proptest::collection::vec(0usize..12, 0..6),
+            font_size in 8f32..32.,
+        ) {
+            let sheet = Sheet::parse(&text, Delimiter::Comma);
+            let head = fit_widths(&sheet, &text, [], font_size);
+            let widths = fit_widths(&sheet, &text, visible, font_size);
+            prop_assert_eq!(widths.len(), sheet.column_count() + 1);
+            for (column, (&width, &head)) in widths.iter().zip(&head).enumerate().skip(1) {
+                let each = fitted_width(&sheet, &text, column - 1, font_size).min(MAX_FITTED);
+                prop_assert!((width - each).abs() < f32::EPSILON);
+                prop_assert!(width >= head);
+            }
+        }
+
         /// どの中身でも、列の幅は範囲に収まり、ぴったりの幅は見積もりより狭くない（上限で切っていなければ）
         #[test]
         fn column_widths_stay_in_range(text in "[a,あ\n\"]{0,40}", font_size in 8f32..32.) {
