@@ -38,6 +38,7 @@
 //! - 消すものがない `c`（空の範囲の `c`: 空の行の `C` `ciw` など。1 行だけの空の矩形の `c` `s` `C`）は、
 //!   レジスタを変えない（[`changed_nothing`]）。Neovim は空にする（`d` は変えない）。「1 行の中で消すものが
 //!   なければ、`d` でも `c` でもレジスタを変えない」の 1 つの規則にした。違いが見えるのは、あとで貼ったとき
+//!   なので、そのあとの `p` `P` から比べない
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
@@ -544,8 +545,11 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
         let mut known = false;
         // `r` を打ったか（Neovim はそのあとの `R` まで replace stack を残す。[`replace_quirk`]）
         let mut replaced_char = false;
+        // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）
+        let mut changed_nothing_before = false;
         for key in key_tokens(&case.commands.concat()) {
             known |= known_difference(&vim, key, replaced_char);
+            known |= changed_nothing_before && pastes(&vim, key);
             replaced_char |= key == "r" && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
             let before = may_change(&vim, key).then(|| {
                 (
@@ -554,7 +558,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
                 )
             });
             vim.keys(key);
-            known |= before
+            changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
         let text = vim.text.as_str().to_string();
@@ -655,6 +659,14 @@ fn changed_nothing(vim: &Harness, key: &str, text: &str, registers: &Registers) 
     matches!(vim.vim.mode, Mode::Insert(_)) && vim.text.as_str() == text
 }
 
+/// 次に `key` を打つと貼る（Normal と Visual の `p` `P`。`"a` などは前置きなので、そのあとの `p` `P`）
+fn pastes(vim: &Harness, key: &str) -> bool {
+    matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
+        && vim.vim.pending.prefix.is_none()
+        && vim.vim.pending.operator.is_none()
+        && matches!(key, "p" | "P")
+}
+
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
     let expected = run_nvim(case, dir)?;
@@ -739,9 +751,9 @@ fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-/// 比べないのは、消すものがない `c` をした例だけ（Neovim は要らない）
+/// 比べないのは、消すものがない `c` をしたあとに貼った例だけ（Neovim は要らない）
 #[test]
-fn only_changes_with_nothing_to_delete_are_skipped() {
+fn only_pastes_after_changes_with_nothing_to_delete_are_skipped() {
     // 2 行目（空の行）から始める
     let skipped = |keys: &str| {
         let case = Case {
@@ -761,8 +773,11 @@ fn only_changes_with_nothing_to_delete_are_skipped() {
     ] {
         assert!(skipped(keys), "{keys}");
     }
-    // 消したものがある `c`・行単位の `c`・2 行以上の矩形・Insert モードに入るほかのキーは比べる
+    // 貼らなければ比べる。消したものがある `c`・行単位の `c`・2 行以上の矩形・Insert モードに入るほかのキーも比べる
     for keys in [
+        "CZ<Esc>",
+        "ciwZ<Esc>",
+        "<C-v>cZ<Esc>",
         "kclZ<Esc>p",
         "kclZ<Esc>.p",
         "ccZ<Esc>p",
