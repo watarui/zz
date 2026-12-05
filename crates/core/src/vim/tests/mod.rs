@@ -10,6 +10,7 @@ mod edges;
 mod engine;
 mod ex_more;
 mod extra;
+mod hlsearch;
 mod insert_erase;
 mod more_commands;
 mod parity;

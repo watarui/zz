@@ -10,7 +10,7 @@
 use std::fmt;
 
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
-use crate::search::Direction;
+use crate::search::{CaseSensitivity, Direction};
 
 use super::command::Prompt;
 use super::input::{KeyInput, Millis};
@@ -225,6 +225,16 @@ pub struct CommandLine {
     pub visual: Option<Visual>,
     /// オペレータのあとの `/` `?` なら、そのオペレータ。確定したら見つけた所までに当てる（`d/foo`）
     pub operator: Option<Operator>,
+    /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
+    pub typing: Typing,
+}
+
+/// コマンドラインを開いてから入力を変えたか。開いた直前は直前の検索を強調表示したままにし、
+/// 打ち始めたら入力中のパターンを強調表示する（空にしたら何も強調表示しない。Neovim の 'incsearch' と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typing {
+    NotYet,
+    Started,
 }
 
 /// オペレータ
@@ -364,6 +374,33 @@ impl Default for CaseOptions {
         Self {
             ignore_case: true,
             smart_case: true,
+        }
+    }
+}
+
+impl CaseOptions {
+    /// smartcase を使わない検索（`*` から）なら、smartcase を外す
+    #[must_use]
+    pub const fn applying(self, smart_case: SmartCase) -> Self {
+        match smart_case {
+            SmartCase::Applies => self,
+            SmartCase::Ignored => Self {
+                smart_case: false,
+                ..self
+            },
+        }
+    }
+
+    /// `pattern` を探すときの大文字小文字の区別。ignorecase なら区別しない。ただし smartcase なら、
+    /// パターンに大文字があるときだけ区別する
+    #[must_use]
+    pub fn sensitivity(self, pattern: &str) -> CaseSensitivity {
+        let insensitive =
+            self.ignore_case && !(self.smart_case && pattern.chars().any(char::is_uppercase));
+        if insensitive {
+            CaseSensitivity::Insensitive
+        } else {
+            CaseSensitivity::Sensitive
         }
     }
 }
@@ -775,6 +812,16 @@ pub struct LastSearch {
     pub pattern: String,
     pub direction: Direction,
     pub smart_case: SmartCase,
+    /// 一致する所を強調表示するか（Vim の 'hlsearch'。`:noh` で消え、次に探すとまた出る）
+    pub highlight: Highlight,
+}
+
+/// 直前の検索の一致を強調表示するか。検索（`/` `?` `n` `N` `*` `#`、`:s` `:g` `:v`）で出し、
+/// `:nohlsearch` で消す。消したあとも、次に探すまでは消したまま（Neovim の `v:hlsearch` と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Highlight {
+    Shown,
+    Hidden,
 }
 
 /// smartcase（パターンに大文字があれば大文字小文字を区別する）を使うか。`*` `#` と、そのあとの `n` は

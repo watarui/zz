@@ -410,3 +410,29 @@ fn a_new_tab_opens_right_after_the_selected_tab(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [1, 4, 2, 3]);
     assert_eq!(selected(&workspace, cx), 4);
 }
+
+/// Vim の検索の強調表示はタブごと。ほかのタブへ持ち込まず、戻れば残っている。`:noh` はそのタブだけ消す
+#[gpui_kit::test]
+fn search_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let tabs = session(vec![scratch(1, "foo foo"), scratch(2, "foo foo")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(tabs), with_vim());
+    let marks = |cx: &mut gpui_kit::VisualTestContext| {
+        render(cx);
+        workspace.read_with(cx, |workspace, cx| {
+            workspace
+                .active()
+                .map(|view| view.read(cx).search_mark_ranges(cx))
+        })
+    };
+    crate::test_support::keys(cx, "/foo<enter>");
+    assert_eq!(marks(cx), Some(vec![0..3, 4..7]));
+    act(cx, SelectTab2);
+    assert_eq!(marks(cx), Some(vec![]), "探していないタブには出さない");
+    act(cx, SelectTab1);
+    assert_eq!(marks(cx), Some(vec![0..3, 4..7]), "戻れば残っている");
+    press(cx, ":");
+    input(cx, "noh");
+    press(cx, "enter");
+    assert_eq!(marks(cx), Some(vec![]));
+}

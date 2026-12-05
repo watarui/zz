@@ -11,7 +11,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
-use crate::vim::state::{LastSearch, Mode, Operator, SmartCase};
+use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SmartCase};
 use crate::vim::text::Column;
 
 use super::Step;
@@ -35,7 +35,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         };
         match command {
-            ExCommand::NoHighlight => {}
+            ExCommand::Nothing => {}
+            ExCommand::NoHighlight => {
+                if let Some(search) = &mut self.vim.memory.last_search {
+                    search.highlight = Highlight::Hidden;
+                }
+            }
             ExCommand::Write => self.out.push(Command::Write),
             ExCommand::Quit => self.out.push(Command::Close),
             ExCommand::Tabs(request) => self.out.push(Command::Tabs(request)),
@@ -156,6 +161,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pattern: pattern.clone(),
             direction,
             smart_case,
+            highlight: Highlight::Shown,
         });
         Some((pattern, smart_case))
     }

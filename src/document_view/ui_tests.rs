@@ -14,6 +14,7 @@ mod git_menu;
 mod invisibles;
 mod measure;
 mod multi_cursor;
+mod search_marks;
 mod shared_text;
 mod status_menus;
 mod toggles;

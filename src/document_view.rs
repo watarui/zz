@@ -41,6 +41,7 @@ mod messages;
 mod multi_cursor;
 mod offsets;
 mod saving;
+mod search_marks;
 mod selection;
 mod selection_corners;
 mod shared_text;
@@ -102,6 +103,7 @@ use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use messages::Messages;
+use search_marks::SearchMarks;
 use selection::SelectionWatch;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
@@ -156,6 +158,8 @@ pub struct DocumentView {
     cursor: Blink,
     /// エディタコンポーネントが描かない不可視文字
     invisibles: InvisibleMarks,
+    /// Vim の検索の強調表示（'hlsearch'）
+    search_marks: SearchMarks,
     /// 差分の一覧を見せているときの、重ねて描く情報
     annotations: Option<annotations::Annotations>,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
@@ -266,6 +270,7 @@ impl DocumentView {
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
             invisibles: InvisibleMarks::new(&state, cx),
+            search_marks: SearchMarks::new(&state, cx),
             annotations: None,
             occurrences: Vec::new(),
             messages: Messages::default(),
@@ -565,6 +570,7 @@ impl DocumentView {
             return (None, self.render_grid(editor, cx), Vec::new());
         }
         let overlays = [
+            self.render_search_marks(cx),
             self.render_annotations(window, cx),
             self.invisibles
                 .render_newline_marks(&self.state, &self.config.invisibles, window, cx),

@@ -12,6 +12,7 @@ mod comments;
 mod engine;
 mod ex;
 pub mod ex_catalog;
+mod highlight;
 mod input;
 mod number;
 mod state;
@@ -25,12 +26,13 @@ mod tests;
 pub use command::{
     Command, InsertSource, Notice, Prompt, Reaction, ScreenPosition, TabRequest, Toggle, VimOption,
 };
+pub use highlight::SearchHighlight;
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
 pub use state::{ModeKind, Settings};
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use state::{Memory, Mode, Pending};
+use state::{Highlight, Memory, Mode, Pending, SmartCase, Typing};
 
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`Command::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
@@ -137,6 +139,27 @@ impl Vim {
             Mode::CommandLine(line) => Some((line.prompt, &line.text)),
             _ => None,
         }
+    }
+
+    /// 強調表示する検索（Vim の 'hlsearch'）。なければ `None`。
+    ///
+    /// 検索のコマンドライン（`/` `?`）を打ち始めたら、入力中のパターン（空なら何も出さない）。
+    /// それ以外は直前の検索のパターンで、`:nohlsearch` で消してから探し直していなければ `None`
+    #[must_use]
+    pub fn search_highlight(&self) -> Option<SearchHighlight> {
+        if let Mode::CommandLine(line) = &self.mode
+            && line.prompt != Prompt::Ex
+            && line.typing == Typing::Started
+        {
+            let case = self.memory.case.applying(SmartCase::Applies);
+            return SearchHighlight::new(&line.text, case.sensitivity(&line.text));
+        }
+        let search = self.memory.last_search.as_ref()?;
+        if search.highlight == Highlight::Hidden {
+            return None;
+        }
+        let case = self.memory.case.applying(search.smart_case);
+        SearchHighlight::new(&search.pattern, case.sensitivity(&search.pattern))
     }
 
     /// 起きたことを受け取って状態を進め、エディタへの依頼を返す
