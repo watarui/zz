@@ -260,6 +260,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Newest First", "新しい順"),
     ("Next Tab", "次のタブ"),
     ("Next tab", "次のタブ"),
+    ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
@@ -322,6 +323,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Redo", "やり直す"),
     ("Regular expression", "正規表現"),
     ("Reopen", "開き直す"),
+    ("Reopen Closed Tab", "閉じたタブを開き直す"),
     ("Reopen with Encoding", "指定して開き直す"),
     (
         "Reopen with Encoding: {}",
@@ -437,6 +439,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Syntax language", "色分けする言語"),
     ("Tab", "タブ"),
     ("Tab width", "タブの幅"),
+    ("Tab: Reopen Closed", "タブ: 閉じたタブを開き直す"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
     ("Table: Delete Columns", "表: 列を削除"),
     ("Table: Delete Rows", "表: 行を削除"),

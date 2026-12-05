@@ -11,6 +11,8 @@ gpui_kit::actions!(
     [
         NewTab,
         CloseTab,
+        /// この起動の間に閉じた、ファイルのあるタブを開き直す（いちばん新しく閉じたものから）
+        ReopenClosedTab,
         NextTab,
         PreviousTab,
         TogglePin,
