@@ -29,7 +29,15 @@ pub(crate) fn widest(
     widths
 }
 
-/// 見た目の幅（半角を 1、全角を 2 と数える）。改行は 1 行に収めて見せるので 1 文字分
+/// 見た目の幅（半角を 1、全角を 2 と数える）。改行は 1 行に収めて見せるので 1 文字分。
+///
+/// 列の幅の見積もり用に、文字（`char`）ごとにおおまかに数える。名前を切り詰めるときの
+/// [`crate::text::shorten::display_width`]（書記素クラスタごと・Unicode の幅の表）とは数え方が違うので、まとめない:
+/// - 結合文字・異体字セレクタ・ゼロ幅の文字も 1 文字ずつ数える（`e` + U+0301 は 2。あちらは 1）
+/// - つながった絵文字は、絵文字ごとに 2（家族の絵文字は 8、肌の色つきは 4。あちらはどちらも 2）
+/// - 全角とみなすのは [`is_wide`] の範囲だけ（`⌚` のような記号は 1。あちらは 2）
+///
+/// たくさんのセルを数えるので、軽いほうを使う（見積もりなので、利用者は列の幅をあとから変えられる）
 #[must_use]
 pub(crate) fn display_width(value: &str) -> usize {
     value
@@ -170,6 +178,22 @@ mod tests {
         assert_eq!(display_width("ＡＢ"), 4);
         assert_eq!(display_width("😀"), 2);
         assert_eq!(display_width(""), 0);
+    }
+
+    /// 名前を切り詰めるときの表示幅（書記素クラスタごと）とは数え方が違う。同じなのは、ふつうの半角と全角だけ
+    #[test]
+    fn counts_differently_from_the_width_for_shortening_names() {
+        use crate::text::shorten::display_width as shorten_width;
+        let widths = |text: &str| (display_width(text), shorten_width(text));
+        for same in ["abc", "日本語", "aあｱ", "ＡＢ", "😀", "a\nb", ""] {
+            let (sheet, shorten) = widths(same);
+            assert_eq!(sheet, shorten, "{same:?}");
+        }
+        assert_eq!(widths("e\u{301}"), (2, 1), "結合文字");
+        assert_eq!(widths("\u{200b}"), (1, 0), "ゼロ幅の文字");
+        assert_eq!(widths("👨\u{200d}👩\u{200d}👧"), (8, 2), "つながった絵文字");
+        assert_eq!(widths("👍🏽"), (4, 2), "肌の色つきの絵文字");
+        assert_eq!(widths("⌚"), (1, 2), "全角で描かれる記号");
     }
 
     #[test]
