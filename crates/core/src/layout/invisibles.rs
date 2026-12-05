@@ -23,7 +23,7 @@ pub enum Invisible {
     Space,
     /// 全角スペース（U+3000）
     FullWidthSpace,
-    /// タブ・改行以外の C0 制御文字と DEL（[`is_control`] が真の文字だけを持つ）
+    /// タブ・改行以外の C0 制御文字と DEL（`is_control` が真の文字だけを持つ）
     Control(char),
 }
 

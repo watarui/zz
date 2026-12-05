@@ -1,6 +1,6 @@
 //! 表表示の寸法（行の高さ・列の幅）と、セルに描く文字列。
 //!
-//! 文字の本当の幅はフォントで決まるので、等幅フォントの半角 1 文字を文字の大きさの [`CHAR_WIDTH`] 倍と見積もり、
+//! 文字の本当の幅はフォントで決まるので、等幅フォントの半角 1 文字を文字の大きさの `CHAR_WIDTH` 倍と見積もり、
 //! [`super::measure`] の見た目の幅（半角 1・全角 2）に掛ける。大きさの単位は画面のピクセル（Shell が
 //! 画面の型に直す）。大きなファイルでもすぐ開けるよう、列の幅は先頭の何行かだけを見て決める。
 
@@ -58,7 +58,7 @@ fn cell_width(count: usize, font_size: f32) -> f32 {
     cells(count, font_size) + CELL_PADDING * 2. + BORDER
 }
 
-/// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜[`MAX_COLUMN`] に収める
+/// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜`MAX_COLUMN` に収める
 #[must_use]
 pub fn estimate_widths(sheet: &Sheet, text: &str, font_size: f32) -> Vec<f32> {
     let number = number_column_width(digits(sheet.row_count()), font_size);
@@ -78,7 +78,7 @@ pub fn fitted_width(sheet: &Sheet, text: &str, column: usize, font_size: f32) ->
     cell_width(widest.max(2), font_size)
 }
 
-/// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、[`SHOWN_CHARS`] 文字で切る
+/// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、`SHOWN_CHARS` 文字で切る
 #[must_use]
 pub fn shown(value: &str) -> String {
     value

@@ -53,7 +53,7 @@ where
     unchanged_before && at_line_end
 }
 
-/// 外部コマンドの出力を、ステータスバーに出す 1 行にする（改行は ⏎ にし、[`OUTPUT_PREVIEW`] 文字より長ければ
+/// 外部コマンドの出力を、ステータスバーに出す 1 行にする（改行は ⏎ にし、`OUTPUT_PREVIEW` 文字より長ければ
 /// 切って … を付ける）。空白しかなければ `None`（Shell が「出力なし」と出す）
 #[must_use]
 pub fn output_preview(output: &str) -> Option<String> {

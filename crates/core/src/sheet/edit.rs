@@ -170,7 +170,7 @@ pub enum SortBy {
     Text,
     /// 数として（数として読めない値は、空の値の前に置く）
     Number,
-    /// 日付・日時として（[`measure::date`] で読めない値は、空の値の前に置く）
+    /// 日付・日時として（`measure::date` で読めない値は、空の値の前に置く）
     Date,
     /// 文字数で
     Length,

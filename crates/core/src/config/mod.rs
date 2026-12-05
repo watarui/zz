@@ -143,7 +143,7 @@ pub struct WindowConfig {
 pub struct AiConfig {
     /// ログインシェルで実行する。指示と対象のテキストを標準入力に渡し、標準出力を結果として使う
     pub command: NonBlank,
-    /// 大きなテキスト（[`crate::app::ai::MAX_INPUT_BYTES`] を超えるもの）に使うコマンド。
+    /// 大きなテキスト（`crate::app::ai::MAX_INPUT_BYTES` を超えるもの）に使うコマンド。
     /// テキストの写しだけを置いた空のフォルダで実行し、AI にそのファイルを読んで調べてもらう
     pub file_command: NonBlank,
 }

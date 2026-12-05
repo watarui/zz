@@ -95,7 +95,7 @@ impl Version {
     }
 }
 
-/// [`lines`] の結果
+/// `lines` の結果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineDiff {
     pub changes: Vec<LineChange>,
@@ -137,7 +137,7 @@ fn keys<'a>(text: &'a str, lines: &[Range<usize>], unterminated: bool) -> Vec<Ke
         .collect()
 }
 
-/// [`hunks`] の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
+/// `hunks` の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hunk {
     Line(LineChange),
@@ -317,7 +317,7 @@ pub enum Row {
     NoNewline(Version),
 }
 
-/// [`side_by_side`] の結果
+/// `side_by_side` の結果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideBySide {
     pub rows: Vec<Row>,
