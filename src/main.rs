@@ -14,6 +14,7 @@ mod ai_process;
 mod assets;
 mod config_file;
 mod diff_rows;
+mod diff_toolbar;
 mod diff_view;
 mod document_view;
 mod file;

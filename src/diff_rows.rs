@@ -6,21 +6,17 @@
 use crate::i18n::{t, tf};
 use std::ops::Range;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, Focusable, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
     Styled, StyledText, TextRun, Window, div, font, px, uniform_list,
 };
-use zz_core::app::diff::{Diff, Direction, Layout, Lines, Scope};
+use zz_core::app::diff::{Diff, Direction, Lines};
 use zz_core::transform::line_diff::{Row, Side, UnifiedLine};
 
+use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 
 /// 差分ビューアのキーの文脈
@@ -41,6 +37,8 @@ pub struct DiffRows {
     max_scroll_x: Pixels,
     /// 一番長い行の桁数
     max_columns: usize,
+    /// 行番号の桁数（大きいほうのテキストの行数から。作るときに 1 回だけ数える。向きを逆にしても変わらない）
+    digits: usize,
 }
 
 impl DiffRows {
@@ -51,8 +49,10 @@ impl DiffRows {
             .map(columns)
             .max()
             .unwrap_or(0);
+        let digits = number_digits(&diff);
         Self {
             diff,
+            digits,
             focus: cx.focus_handle(),
             scroll_x: px(0.),
             max_scroll_x: px(0.),
@@ -77,95 +77,6 @@ impl DiffRows {
         cx.notify();
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let counts = self.diff.counts();
-        let summary = if self.diff.is_identical() {
-            t("No differences").to_string()
-        } else {
-            format!("+{} −{}", counts.added, counts.removed)
-        };
-        let (arrow, hint) = match self.diff.direction() {
-            Direction::LeftToRight => (
-                IconName::ArrowRight,
-                t("The left side is the original. Click to swap sides"),
-            ),
-            Direction::RightToLeft => (
-                IconName::ArrowLeft,
-                t("The right side is the original. Click to swap sides"),
-            ),
-        };
-        let name = |title: &str| {
-            div()
-                .flex_shrink(1.)
-                .min_w_0()
-                .truncate()
-                .child(title.to_string())
-        };
-        h_flex()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_size(px(12.5))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .text_color(theme.muted_foreground)
-                    .child(name(&self.diff.left().title))
-                    .child(
-                        Button::new("diff-reverse")
-                            .ghost()
-                            .xsmall()
-                            .icon(arrow)
-                            .tooltip(hint)
-                            .on_click(cx.listener(|this, _, _, cx| this.reverse(cx))),
-                    )
-                    .child(name(&self.diff.right().title)),
-            )
-            .child(div().text_color(theme.muted_foreground).child(summary))
-            .child(
-                Button::new("diff-unified")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Rows2)
-                    .tooltip(t("Unified View"))
-                    .selected(self.diff.layout() == Layout::Unified)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.diff.layout() != Layout::Unified {
-                            this.toggle_layout(&ToggleDiffLayout, window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("diff-split")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Columns2)
-                    .tooltip(t("Split View"))
-                    .selected(self.diff.layout() == Layout::Split)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.diff.layout() != Layout::Split {
-                            this.toggle_layout(&ToggleDiffLayout, window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("diff-scope")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::ListFilter)
-                    .tooltip(t("Show Changes Only"))
-                    .selected(self.diff.scope() == Scope::Changes)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_scope(&ToggleDiffScope, window, cx);
-                    })),
-            )
-    }
-
     /// 見えている行（`range`）を描く
     /// 横向きのスクロール（トラックパッドの横の動き・Shift とホイール）で本文をずらす
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -184,7 +95,7 @@ impl DiffRows {
     fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
         let swap_columns = self.diff.direction() == Direction::RightToLeft;
         let colors = Colors::new(cx, self.scroll_x, swap_columns);
-        let digits = self.number_digits();
+        let digits = self.digits;
         match self.diff.lines() {
             Lines::Unified(lines) => lines
                 .get(range)
@@ -225,12 +136,30 @@ impl DiffRows {
         let columns = self.max_columns.saturating_sub(SCROLL_MARGIN_COLUMNS) as f32;
         width * columns
     }
+}
 
-    /// 行番号の桁数（大きいほうのテキストの行数から）
-    fn number_digits(&self) -> usize {
-        let lines = |text: &str| text.lines().count();
-        let most = lines(&self.diff.old().text).max(lines(&self.diff.new_side().text));
-        most.max(1).to_string().len()
+/// 行番号の桁数（大きいほうのテキストの行数から）
+fn number_digits(diff: &Diff) -> usize {
+    let lines = |text: &str| text.lines().count();
+    let most = lines(&diff.old().text).max(lines(&diff.new_side().text));
+    most.max(1).to_string().len()
+}
+
+impl DiffToolbar for DiffRows {
+    fn diff(&self) -> &Diff {
+        &self.diff
+    }
+
+    fn on_reverse(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.reverse(cx);
+    }
+
+    fn on_toggle_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_layout(&ToggleDiffLayout, window, cx);
+    }
+
+    fn on_toggle_scope(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_scope(&ToggleDiffScope, window, cx);
     }
 }
 
@@ -267,7 +196,7 @@ impl Render for DiffRows {
             .size_full()
             .on_action(cx.listener(Self::toggle_layout))
             .on_action(cx.listener(Self::toggle_scope))
-            .child(self.render_toolbar(cx))
+            .child(toolbar(self, Wrap::Hidden, cx))
             .child(
                 div()
                     .flex_1()

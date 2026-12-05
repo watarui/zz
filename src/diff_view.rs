@@ -8,22 +8,17 @@
 
 use std::sync::Arc;
 
-use crate::i18n::t;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Window, div, px,
+    IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Window, div,
 };
-use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope};
+use zz_core::app::diff::{Diff, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::AppConfig;
 use zz_core::vim::TabRequest;
 
+use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::Host;
 
@@ -195,120 +190,39 @@ impl DiffView {
             cx.notify();
         }
     }
+}
 
-    /// 並べ方（上下 / 左右）を選ぶボタン。今の並べ方のものは選ばれた見た目にする
-    fn layout_button(
-        &self,
-        id: &'static str,
-        icon: IconName,
-        tooltip: &'static str,
-        layout: Layout,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .ghost()
-            .xsmall()
-            .icon(icon)
-            .tooltip(tooltip)
-            .selected(self.diff.layout() == layout)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.diff.layout() != layout {
-                    this.toggle_layout(&ToggleDiffLayout, window, cx);
-                }
-            }))
+impl DiffToolbar for DiffView {
+    fn diff(&self) -> &Diff {
+        &self.diff
     }
 
+    fn on_reverse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reverse(window, cx);
+    }
+
+    fn on_toggle_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_layout(&ToggleDiffLayout, window, cx);
+    }
+
+    fn on_toggle_scope(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_scope(&ToggleDiffScope, window, cx);
+    }
+
+    fn on_toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_wrap(window, cx);
+    }
+}
+
+impl DiffView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let counts = self.diff.counts();
-        let summary = if self.diff.is_identical() {
-            t("No differences").to_string()
-        } else {
-            format!("+{} −{}", counts.added, counts.removed)
+        let wrap = match &self.panes {
+            Panes::Unified(view) if view.read(cx).wraps() => Wrap::On,
+            Panes::Unified(_) => Wrap::Off,
+            Panes::Split { .. } => Wrap::Unavailable,
         };
-        let (arrow, hint) = match self.diff.direction() {
-            Direction::LeftToRight => (
-                IconName::ArrowRight,
-                t("The left side is the original. Click to swap sides"),
-            ),
-            Direction::RightToLeft => (
-                IconName::ArrowLeft,
-                t("The right side is the original. Click to swap sides"),
-            ),
-        };
-        let name = |title: &str| {
-            div()
-                .flex_shrink(1.)
-                .min_w_0()
-                .truncate()
-                .child(title.to_string())
-        };
-        let wrapped = match &self.panes {
-            Panes::Unified(view) => Some(view.read(cx).wraps()),
-            Panes::Split { .. } => None,
-        };
-        h_flex()
-            .flex_none()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.tab_bar)
-            .text_size(px(12.5))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .text_color(theme.muted_foreground)
-                    .child(name(&self.diff.left().title))
-                    .child(
-                        Button::new("diff-reverse")
-                            .ghost()
-                            .xsmall()
-                            .icon(arrow)
-                            .tooltip(hint)
-                            .on_click(cx.listener(|this, _, window, cx| this.reverse(window, cx))),
-                    )
-                    .child(name(&self.diff.right().title)),
-            )
-            .child(div().text_color(theme.muted_foreground).child(summary))
-            .child(
-                Button::new("diff-wrap")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::TextWrap)
-                    .tooltip(t("Wrap Lines (Unified Only)"))
-                    .selected(wrapped == Some(true))
-                    .disabled(wrapped.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_wrap(window, cx))),
-            )
-            .child(self.layout_button(
-                "diff-unified",
-                IconName::Rows2,
-                t("Unified View"),
-                Layout::Unified,
-                cx,
-            ))
-            .child(self.layout_button(
-                "diff-split",
-                IconName::Columns2,
-                t("Split View"),
-                Layout::Split,
-                cx,
-            ))
-            .child(
-                Button::new("diff-scope")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::ListFilter)
-                    .tooltip(t("Show Changes Only"))
-                    .selected(self.diff.scope() == Scope::Changes)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_scope(&ToggleDiffScope, window, cx);
-                    })),
-            )
+        let background = cx.theme().tab_bar;
+        toolbar(self, wrap, cx).flex_none().bg(background)
     }
 }
 
