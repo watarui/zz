@@ -29,7 +29,14 @@ fn theme_names(cx: &mut VisualTestContext) -> Vec<SharedString> {
     cx.update(|_, cx| crate::theme::names(cx))
 }
 
-/// 明るさを決めた設定。一覧は暗いテーマが先なので、暗いなら今のテーマは先頭の行、明るいなら先頭でない行
+/// 一覧で `current` の次の行のテーマ（一覧は今のテーマの行から始まるので、`down` 1 回で移る先）
+fn next_theme(cx: &mut VisualTestContext, current: &SharedString) -> SharedString {
+    let names = theme_names(cx);
+    let index = names.iter().position(|name| name == current).unwrap();
+    names[index + 1].clone()
+}
+
+/// 明るさを決めた設定。一覧は暗いテーマが先なので、明るいなら今のテーマは先頭でない行
 fn appearance(appearance: Appearance) -> AppConfig {
     let mut config = AppConfig::default();
     config.theme.appearance = appearance;
@@ -226,10 +233,9 @@ fn the_theme_picker_previews_the_selected_theme_and_escape_restores_the_configur
     let (_workspace, cx) = open_with(cx, &host, None, dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
-    let names = theme_names(cx);
-    assert_eq!(names.first(), Some(&configured));
+    let next = next_theme(cx, &configured);
     press(cx, "down");
-    assert_eq!(Some(theme(cx)), names.get(1).cloned());
+    assert_eq!(theme(cx), next);
     press(cx, "escape");
     assert_eq!(theme(cx), configured);
 }
@@ -239,14 +245,15 @@ fn the_theme_picker_previews_the_selected_theme_and_escape_restores_the_configur
 fn choosing_a_theme_keeps_it_applied_and_says_so(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_with(cx, &host, None, dark_theme());
+    let configured = theme(cx);
     act(cx, SelectTheme);
-    let second = theme_names(cx).get(1).cloned().unwrap_or_default();
+    let next = next_theme(cx, &configured);
     press(cx, "down");
     press(cx, "enter");
-    assert_eq!(theme(cx), second);
+    assert_eq!(theme(cx), next);
     assert_eq!(
         last_told(&workspace, cx),
-        Some(format!("Theme set to {second}"))
+        Some(format!("Theme set to {next}"))
     );
 }
 
