@@ -1,8 +1,9 @@
 //! タブの並びとスクラッチパッドの保存・復元（`session.json`）。
 //!
 //! 何を残すかは `zz-core` の [`Snapshot`] が決め、ここは JSON との相互変換と読み書きだけをする。
+//! 書くのは zz だけなので、読むのも今の形だけ（欠けた項目を既定値で埋めない。読めなければ壊れたものとして退避する）。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
-//! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した定義・昔の書き方）は、パスから決め直す。
+//! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
 //! テキストはスクラッチパッドと保存していないファイルだけ残し、保存済みのファイルは開き直す。
 
 use std::borrow::Cow;
@@ -39,39 +40,30 @@ struct SessionFile<'a> {
 )]
 struct TabEntry<'a> {
     id: String,
-    #[serde(default)]
     pinned: bool,
     path: Option<Cow<'a, Path>>,
     /// スクラッチパッドと保存していないファイルだけ
     #[serde(borrow)]
     text: Option<Cow<'a, str>>,
-    #[serde(default)]
     cursor: usize,
-    #[serde(default, borrow)]
+    #[serde(borrow)]
     language: Cow<'a, str>,
-    #[serde(default)]
     encoding: String,
     /// 新しく増えた改行の既定（CSV / TSV では行の区切り）
-    #[serde(default)]
     line_ending: String,
-    /// CSV / TSV のクォートしたセルの中の改行の既定（古いセッションにはない。ないときは `line_ending` と同じ）
-    #[serde(default)]
-    cell_line_ending: Option<String>,
+    /// CSV / TSV のクォートしたセルの中の改行の既定
+    cell_line_ending: String,
     /// 改行コードが混在したファイルの記録を持っていたか（記録は残さず、戻すときにファイルを読んで作り直す）
-    #[serde(default)]
     mixed_line_endings: bool,
-    #[serde(default)]
     unsaved: bool,
-    #[serde(default)]
     read_only: bool,
     wrap: Option<bool>,
     line_numbers: Option<bool>,
     invisibles: Option<bool>,
-    /// CSV / TSV を表で見せるか（古いセッションにはない）
+    /// CSV / TSV を表で見せるか
     table: Option<bool>,
-    #[serde(default)]
     csv_header_line: usize,
-    /// このタブだけのタブの幅（古いセッションにはない。範囲の外なら設定に従う）
+    /// このタブだけのタブの幅（範囲の外なら設定に従う）
     tab_width: Option<usize>,
 }
 
@@ -222,14 +214,12 @@ fn by_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
         .find(|value| format!("{value:?}") == name)
 }
 
-/// 行の区切りとセルの中の改行の既定。セルの中がない・知らない名前なら、行の区切りと同じ
-fn line_endings(line: &str, in_cell: Option<&str>) -> LineEndings {
+/// 行の区切りとセルの中の改行の既定。セルの中が知らない名前なら、行の区切りと同じ
+fn line_endings(line: &str, in_cell: &str) -> LineEndings {
     let line = by_name(&LineEnding::ALL, line).unwrap_or(LineEnding::Lf);
     LineEndings {
         line,
-        in_cell: in_cell
-            .and_then(|name| by_name(&LineEnding::ALL, name))
-            .unwrap_or(line),
+        in_cell: by_name(&LineEnding::ALL, in_cell).unwrap_or(line),
     }
 }
 
@@ -251,13 +241,9 @@ fn from_override(value: Override) -> Option<bool> {
 
 /// 保存しておいた名前から言語を決める。
 ///
-/// 一覧にある名前（大文字小文字は問わない）ならその言語。なければ（定義ファイルを消した、名前を変えた、
-/// 昔の書き方だった）、ファイルならパスから決め直し、スクラッチパッドならプレーンテキスト
+/// 一覧にある名前（大文字小文字は問わない）ならその言語。なければ（定義ファイルを消した、名前を変えた）、
+/// ファイルならパスから決め直し、スクラッチパッドならプレーンテキスト
 fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Language {
-    // 昔の書き方でのプレーンテキスト（利用者が選んでいたかもしれないので、パスから決め直さない）
-    if name == "PlainText" {
-        return languages.plain();
-    }
     languages.by_name(name).unwrap_or_else(|| {
         path.map_or_else(
             || languages.plain(),
@@ -277,7 +263,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
     let snapshot = Snapshot {
         location,
         encoding: by_name(&TextEncoding::ALL, &entry.encoding).unwrap_or(TextEncoding::Utf8),
-        line_endings: line_endings(&entry.line_ending, entry.cell_line_ending.as_deref()),
+        line_endings: line_endings(&entry.line_ending, &entry.cell_line_ending),
         mixed_line_endings: entry.mixed_line_endings,
         language,
         changes: if entry.unsaved {
@@ -328,7 +314,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
         language: Cow::Borrowed(snapshot.language.name()),
         encoding: format!("{:?}", snapshot.encoding),
         line_ending: format!("{:?}", snapshot.line_endings.line),
-        cell_line_ending: Some(format!("{:?}", snapshot.line_endings.in_cell)),
+        cell_line_ending: format!("{:?}", snapshot.line_endings.in_cell),
         mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
@@ -582,50 +568,52 @@ mod tests {
         assert_eq!(back.cursor, 7);
     }
 
-    #[test]
-    fn missing_or_unknown_values_fall_back_to_default() {
-        let entry: TabEntry =
-            serde_json::from_str(r#"{"id":"1","path":null,"text":"x","encoding":"Latin1","wrap":null,"line_numbers":null,"invisibles":null}"#)
-                .unwrap();
-        let back = from_entry(entry, &Languages::builtin()).unwrap();
-        assert_eq!(back.snapshot.location, Location::Scratch);
-        assert_eq!(back.snapshot.encoding, TextEncoding::Utf8);
-        assert!(back.snapshot.language.is_plain());
-        assert_eq!(back.tab.pin, Pin::Unpinned);
-        assert_eq!(back.text.as_deref(), Some("x"));
-        assert_eq!(back.snapshot.options.tab_width, None);
+    /// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
+    fn read_patched(patch: &serde_json::Value) -> Option<SavedTab> {
+        let original = saved(Location::Scratch, Some("x"));
+        let mut value = serde_json::to_value(to_entry(&original)).unwrap();
+        for (key, item) in patch.as_object().unwrap() {
+            value[key] = item.clone();
+        }
+        let json = value.to_string();
+        from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin())
     }
 
-    /// セルの中の改行の既定がない古いセッションは、行の区切りと同じ。混在の記録は持っていなかったことにする
+    /// 知らない名前はデフォルト値（セルの中の改行は行の区切りと同じ）
     #[test]
-    fn a_session_without_the_cell_line_ending_uses_the_line_ending() {
-        let entry: TabEntry =
-            serde_json::from_str(r#"{"id":"1","path":null,"text":"x","line_ending":"Crlf"}"#)
-                .unwrap();
-        let back = from_entry(entry, &Languages::builtin()).unwrap();
+    fn unknown_names_fall_back_to_default() {
+        let back = read_patched(&serde_json::json!({
+            "encoding": "Latin1",
+            "line_ending": "Crlf",
+            "cell_line_ending": "Nel",
+        }))
+        .unwrap();
+        assert_eq!(back.snapshot.encoding, TextEncoding::Utf8);
         assert_eq!(
             back.snapshot.line_endings,
             LineEndings::uniform(LineEnding::Crlf)
         );
-        assert!(!back.snapshot.mixed_line_endings);
+        let back = read_patched(&serde_json::json!({ "line_ending": "Nel" })).unwrap();
+        assert_eq!(back.snapshot.line_endings.line, LineEnding::Lf);
+    }
+
+    /// 書き出す項目が欠けたセッションは読まない（今の形だけを読む。読めないものとして退避される）
+    #[test]
+    fn a_session_missing_a_field_is_unreadable() {
+        let json = r#"{"version":1,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
+        assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
     }
 
     /// 手で書き換えたなどで範囲の外になったタブの幅は、設定に従う
     #[test]
     fn tab_width_out_of_range_follows_the_config() {
-        let entry: TabEntry =
-            serde_json::from_str(r#"{"id":"1","path":null,"text":"x","tab_width":0}"#).unwrap();
-        let back = from_entry(entry, &Languages::builtin()).unwrap();
+        let back = read_patched(&serde_json::json!({ "tab_width": 0 })).unwrap();
         assert_eq!(back.snapshot.options.tab_width, None);
     }
 
     #[test]
     fn tabs_with_unreadable_id_are_dropped() {
-        let entry: TabEntry = serde_json::from_str(
-            r#"{"id":"zz","path":null,"text":null,"wrap":null,"line_numbers":null,"invisibles":null}"#,
-        )
-        .unwrap();
-        assert!(from_entry(entry, &Languages::builtin()).is_none());
+        assert!(read_patched(&serde_json::json!({ "id": "zz" })).is_none());
     }
 
     #[test]
@@ -637,14 +625,7 @@ mod tests {
                 .to_string()
         };
         assert_eq!(name("JSON", Some("/tmp/a.txt")), "JSON", "選んだ言語を保つ");
-        // 昔の書き方（大文字小文字が違うだけのものは、そのまま見つかる）
-        assert_eq!(name("Csv", None), "CSV");
         assert_eq!(name("TypeScript", None), "TypeScript");
-        assert!(languages.by_name("PlainText").is_none());
-        assert_eq!(
-            name("PlainText", Some("/tmp/a.json")),
-            languages.plain().name()
-        );
         // 見つからない名前は、パスから決め直す
         assert_eq!(name("Conf", Some("/etc/my.cnf")), "Config");
         assert_eq!(name("Gone", Some("/tmp/a.json")), "JSON");
