@@ -157,8 +157,9 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    /// 改行で分けただけの最後の行（改行で終わるなら、その後ろの空の行）
-    fn raw_last_line(&self) -> usize {
+    /// 改行で分けただけの最後の行（改行で終わるなら、その後ろの空の行）。行の中だけを消したあとに、消す前に
+    /// あった行を指すとき（矩形の `c` で最後の行が空になったなど）は、[`Self::last_line`] ではなくこちらで切る
+    pub fn raw_last_line(&self) -> usize {
         self.source.line_count() - 1
     }
 

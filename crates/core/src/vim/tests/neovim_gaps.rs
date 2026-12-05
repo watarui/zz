@@ -206,3 +206,20 @@ proptest! {
         }
     }
 }
+
+// MARK: 矩形の `C`
+
+/// 矩形の `C` `c` `s` で最後の行が空になっても、そこへ入れる（改行で終わらないテキストの最後の空の行も行）
+#[test]
+fn block_change_inserts_into_a_last_line_that_became_empty() {
+    check(&[
+        ("|\na", "<C-v>jCZ Z<Esc>", "Z |Z\nZ Z"),
+        ("|\nab\ncd", "<C-v>jjCZ<Esc>", "|Z\nZ\nZ"),
+        ("|ab\ncd", "<C-v>jCZ<Esc>", "|Z\nZ"),
+        ("|\na", "<C-v>jcZ<Esc>", "|Z\nZ"),
+        ("|\na", "<C-v>jsZ<Esc>", "|Z\nZ"),
+        ("x\n|\na", "<C-v>jCZ<Esc>", "x\n|Z\nZ"),
+        // 改行で終わるテキストでは、最後の改行の後ろには入れない
+        ("|\na\n", "<C-v>jCZ<Esc>", "|Z\nZ\n"),
+    ]);
+}

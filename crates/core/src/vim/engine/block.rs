@@ -329,7 +329,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return block.leave_at;
         }
         let inserted = self.text.substring(block.start..end);
-        for line in (block.first_line..=block.last_line.min(self.text.last_line())).rev() {
+        // 矩形の行は選んだときにあった行で、`c` で中身を消しても行の数は変わらない。最後の行が空になって
+        // テキストが改行で終わっても、その行にも入れる（Neovim と同じ）
+        for line in (block.first_line..=block.last_line.min(self.text.raw_last_line())).rev() {
             let line_end = self.text.line_range(line).end;
             let line_columns = self.text.column(line_end);
             match block.column {
