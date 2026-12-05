@@ -9,7 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
 use crate::vim::state::{
-    BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual, VisualKind,
+    AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual,
+    VisualKind,
 };
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
@@ -169,6 +170,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             last_line: last,
             column,
             short_lines,
+            indent: AutoIndent::Kept,
         });
         self.enter_insert(
             start,
