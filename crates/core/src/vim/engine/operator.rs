@@ -117,7 +117,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         visual: bool,
     ) {
         self.clear_pending();
-        let landing = self.kept_landing(self.cursor());
+        let mut landing = self.kept_landing(self.cursor());
         self.vim.memory.desired_column = None;
         if operator != Operator::Yank
             && let Some(recording) = &mut self.vim.memory.recording
@@ -138,6 +138,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             upper = self.text.line_range(last_line).end;
             if lower <= self.text.indent_end(first_line) {
                 kind = MotionKind::Linewise;
+                // こうして行単位になった `d` は、保っていた列ではなく最初の空白でない文字へ置く
+                // （Neovim の `end_adjusted`。行頭からの `d(` `das` など）
+                if operator == Operator::Delete {
+                    landing = Landing::FirstNonBlank;
+                }
             }
         }
         // `d` で行をまたぐ文字単位の範囲は、始まりより前と終わりより後ろが空白だけなら行単位（空白だけの行を

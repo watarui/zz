@@ -173,6 +173,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる
             Mode::Normal | Mode::Visual(_) if control && !uses_control(key) => false,
             Mode::Normal | Mode::Visual(_) => {
+                self.settle_jump_after_insert();
                 self.record_macro_step(MacroStep::Key(input));
                 if self.repeat_key(key, control, input) {
                     return true;

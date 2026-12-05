@@ -11,6 +11,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{Patched, TextSource};
 
+mod sentence;
+
+pub use sentence::SentenceObject;
+
 /// [`VimText::offset`] に渡す列。`$` のあとは行末を保つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {

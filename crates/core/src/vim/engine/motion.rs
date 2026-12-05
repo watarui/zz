@@ -57,6 +57,8 @@ pub(super) enum Motion {
     Percent(usize),
     /// `}` `{`
     Paragraph(Direction),
+    /// `)` `(`
+    Sentence(Direction),
     /// `+` `Enter`（下）と `-`（上）: 回数分の行の最初の空白でない文字
     LineFirstNonBlank(Direction),
     /// `_`: 回数 - 1 行下の最初の空白でない文字（`d_` は `dd`）
@@ -75,7 +77,8 @@ pub(super) enum Motion {
 }
 
 impl Motion {
-    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions）
+    /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions）。`(` `)` も覚えるが、覚え方が違うので
+    /// ここに入れない（[`Step::apply_motion`]）
     const fn is_jump(self) -> bool {
         matches!(
             self,
@@ -186,6 +189,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             'L' => Motion::Screen(ScreenLine::Bottom(count.unwrap_or(1))),
             '}' => Motion::Paragraph(Direction::Forward),
             '{' => Motion::Paragraph(Direction::Backward),
+            ')' => Motion::Sentence(Direction::Forward),
+            '(' => Motion::Sentence(Direction::Backward),
             '+' => Motion::LineFirstNonBlank(Direction::Forward),
             '-' => Motion::LineFirstNonBlank(Direction::Backward),
             '_' => Motion::CurrentLineFirstNonBlank,
@@ -195,7 +200,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// モーションでカーソルを動かす。オペレータ（入力途中のもの、または `explicit`）があれば、その範囲に当てる。
+    ///
+    /// `(` `)` は、オペレータがあっても動く前の位置を `''` に覚える。ただしコマンドのあとのカーソルがその位置
+    /// なら、前の `''` のまま（Neovim の `setpcmark` と `checkpcmark`。`d)` は `''` を変えず、`d(` `y(` は変える）
     pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
+        if let Motion::Sentence(_) = motion {
+            let since = self.out.len();
+            let from = self.cursor();
+            self.move_by(motion, explicit);
+            if !self.vim.failed {
+                self.settle_jumps(&[from], since);
+            }
+            return;
+        }
+        self.move_by(motion, explicit);
+    }
+
+    /// [`Self::apply_motion`] の本体
+    fn move_by(&mut self, motion: Motion, explicit: Option<Operator>) {
         // `d_` `y_` は `dd` `yy` と同じ（ヤンクのあとカーソルが動かないのも同じ。Vim と同じ）
         if motion == Motion::CurrentLineFirstNonBlank
             && explicit.is_none()
@@ -276,12 +298,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match self.vim.mode.visual() {
             // 文字・矩形の Visual では、改行の位置にも置く（Neovim と同じ）: 上下に動いて短い行に着いたとき
             // （`vkd` は上の行の最後の文字を残して改行から消す）、`$` と `$` のあとの上下（改行まで選ぶ）、
-            // 行の最後の文字からの `l`。改行の上で動かなかったときもそのまま
+            // 行の最後の文字からの `l`。改行の上で動かなかったときもそのまま。
+            // `)` が最後の行の行末に着いたときは、行単位の Visual でもそのまま（行単位の `d` のあとの列がそこの列）
             Some(visual)
-                if visual.kind != VisualKind::Line
-                    && (target == from
-                        || matches!(motion, Motion::Right | Motion::LineEnd)
-                        || motion.keeps_column() && self.vim.memory.desired_column.is_some()) =>
+                if matches!(motion, Motion::Sentence(_))
+                    || visual.kind != VisualKind::Line
+                        && (target == from
+                            || matches!(motion, Motion::Right | Motion::LineEnd)
+                            || motion.keeps_column()
+                                && self.vim.memory.desired_column.is_some()) =>
             {
                 self.set_visual(Visual {
                     head: target,
@@ -517,6 +542,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 )
             }
             Motion::MatchingBracket => (text.matching_bracket(from)?, MotionKind::Inclusive),
+            // 最後の文の後ろへ進むと、最後の行の行末へ着く（Normal モードでは最後の文字に戻し、オペレータは
+            // 最後の文字まで当てる。Visual モードでは行末に置く。Neovim と同じ）
+            Motion::Sentence(direction) => (
+                text.sentence_start(from, direction == Direction::Forward, count)?,
+                MotionKind::Exclusive,
+            ),
             Motion::Change(direction) => {
                 let target_line =
                     crate::vim::change_line(self.view.changes, line, direction, count)?;
