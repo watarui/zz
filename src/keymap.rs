@@ -91,8 +91,9 @@ fn table() -> Vec<Group> {
         app_keys(),
         bar_keys(),
         list_keys(),
-        clipboard_keys(),
+        // macOS のメニューバーは、文脈なしの割り当てのうち先のものを項目の横に出すので、Cmd-C などを先にする
         macos_clipboard_keys(),
+        clipboard_keys(),
         sheet_keys(),
         macos_emacs_keys(),
     ];
@@ -381,6 +382,47 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(keystrokes(Keys::Exact("escape"), Os::Linux), ["escape"]);
+    }
+
+    /// macOS のメニューバーの項目の横に出るキー。gpui の macOS のメニューと同じく、アクションの割り当てを
+    /// 割り当てた順に見て、文脈なしか、gpui が見る既定の文脈（`Workspace` `Pane` `Editor`）で効く最初のもの
+    /// （gpui-component が先に割り当てるコピーなどは `Input` `Root` の文脈なので、この表の順で決まる）
+    fn macos_menu_key(bindings: &[KeyBinding], action: &dyn Action) -> Option<String> {
+        use gpui_kit::{KeyContext, OperatingSystem};
+        let mut context = KeyContext::new_with_defaults(OperatingSystem::Mac);
+        for name in ["Workspace", "Pane", "Editor"] {
+            context.add(name);
+        }
+        let contexts = [context];
+        bindings
+            .iter()
+            .filter(|binding| binding.action().partial_eq(action))
+            .find(|binding| {
+                binding
+                    .predicate()
+                    .is_none_or(|predicate| predicate.eval(&contexts))
+            })
+            .map(|binding| {
+                let keys: Vec<String> = binding
+                    .keystrokes()
+                    .iter()
+                    .map(|keystroke| keystroke.unparse(OperatingSystem::Mac))
+                    .collect();
+                keys.join(" ")
+            })
+    }
+
+    /// 編集メニューのコピー・カット・貼り付けの横には、Linux 向けの Ctrl-Insert などではなく Cmd-C / X / V を出す
+    #[gpui_kit::test]
+    fn macos_edit_menu_shows_cmd_keys_for_the_clipboard(cx: &mut TestAppContext) {
+        use gpui_kit::base::input::{Copy, Cut, Paste};
+        cx.update(|cx| {
+            let (bindings, _) = key_bindings(&table(), Os::MacOs, cx);
+            let shown = |action: &dyn Action| macos_menu_key(&bindings, action);
+            assert_eq!(shown(&Copy).as_deref(), Some("cmd-c"));
+            assert_eq!(shown(&Cut).as_deref(), Some("cmd-x"));
+            assert_eq!(shown(&Paste).as_deref(), Some("cmd-v"));
+        });
     }
 
     /// 表のキーと文脈に書き間違いがない（どちらの OS でも、すべて GPUI の割り当てになる）
