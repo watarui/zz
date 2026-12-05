@@ -5,8 +5,8 @@
 //! 戻る（Vim と同じ）。
 
 use crate::text::TextSource;
-use crate::vim::command::Notice;
-use crate::vim::state::{Mark, MarkJump};
+use crate::vim::command::{Command, Notice};
+use crate::vim::state::{Mark, MarkJump, Mode};
 
 use super::Step;
 use super::motion::Motion;
@@ -43,9 +43,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     fn put_mark(&mut self, name: char, at: usize) {
-        let line = self.text.line(at);
-        let column = at - self.text.line_range(line).start;
-        self.vim.memory.marks.insert(name, Mark { line, column });
+        let mark = self.mark_at(at);
+        self.vim.memory.marks.insert(name, mark);
     }
 
     /// Insert モードを抜けた位置を覚える（`gi` でそこから入力を始める）
@@ -61,6 +60,85 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 飛ぶ移動の前の位置を覚える（`''` で戻る）
     pub(super) fn remember_jump(&mut self, from: usize) {
         self.put_mark(CONTEXT_MARK, from);
+    }
+
+    /// 1 つのコマンドの中で `''` に覚えた位置（`jumps`。古い順で、このコマンドを始める前のテキストの位置）から、
+    /// コマンドのあとの `''` を決める（Neovim の `setpcmark` を順に呼び、最後に `checkpcmark` するのと同じ）。
+    /// 最後に覚えた位置がコマンドのあとのカーソル（`self.out` の `since` から後ろの依頼を当てたあと）と同じなら、
+    /// 1 つ前に覚えた位置（なければ前の `''`）にする。前の `''` もなければ、最後に覚えた位置のまま。
+    /// `c` で Insert モードに入ったなら、比べるのは Insert モードを抜けてから（[`Self::settle_jump_after_insert`]）
+    pub(super) fn settle_jumps(&mut self, jumps: &[usize], since: usize) {
+        let Some((&last, earlier)) = jumps.split_last() else {
+            return;
+        };
+        let last = self.mark_at(last);
+        let previous = earlier
+            .last()
+            .map(|&at| self.mark_at(at))
+            .or_else(|| self.vim.memory.marks.get(&CONTEXT_MARK).copied());
+        if matches!(self.vim.mode, Mode::Insert(_)) {
+            self.vim.memory.marks.insert(CONTEXT_MARK, last);
+            self.vim.memory.unsettled_jump = previous;
+            return;
+        }
+        let settled = match previous {
+            Some(previous) if self.cursor_after(since) == Some(last) => previous,
+            _ => last,
+        };
+        self.vim.memory.marks.insert(CONTEXT_MARK, settled);
+    }
+
+    /// `c)` `cas` などの Insert モードを抜けたあとの最初の Normal / Visual モードのキーで、[`Self::settle_jumps`] が
+    /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す）
+    pub(super) fn settle_jump_after_insert(&mut self) {
+        let Some(previous) = self.vim.memory.unsettled_jump.take() else {
+            return;
+        };
+        let cursor = self.mark_at(self.cursor());
+        if self.vim.memory.marks.get(&CONTEXT_MARK) == Some(&cursor) {
+            self.vim.memory.marks.insert(CONTEXT_MARK, previous);
+        }
+    }
+
+    /// 位置の行と、行頭からのバイト数
+    fn mark_at(&self, at: usize) -> Mark {
+        let line = self.text.line(at);
+        Mark {
+            line,
+            column: at - self.text.line_range(line).start,
+        }
+    }
+
+    /// `self.out` の `since` から後ろの依頼を当てたあとのカーソルの行と列。置き換えが 2 つ以上あれば `None`
+    /// （オペレータの置き換えは 1 つだけ）
+    fn cursor_after(&self, since: usize) -> Option<Mark> {
+        if let Some(visual) = self.vim.mode.visual() {
+            return Some(self.mark_at(visual.head));
+        }
+        let commands = self.out.get(since..).unwrap_or_default();
+        let target = commands
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::MoveCursor(target) => Some(*target),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.cursor());
+        let mut replaced = commands.iter().filter_map(|command| match command {
+            Command::Replace { range, text } => Some((range, text)),
+            _ => None,
+        });
+        match (replaced.next(), replaced.next()) {
+            (None, _) => Some(self.mark_at(target)),
+            (Some((range, text)), None) => Some(self.after(range.clone(), text, |after| {
+                let line = after.line(target);
+                Mark {
+                    line,
+                    column: target - after.line_range(line).start,
+                }
+            })),
+            (Some(_), Some(_)) => None,
+        }
     }
 
     /// `'a` `` `a ``。印がなければ知らせる（E20）。オペレータのあとならその範囲に当てる

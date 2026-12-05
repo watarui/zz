@@ -24,7 +24,7 @@
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
 //! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
 //!   （Neovim は 'autoindent' のとき消す）
-//! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない
+//! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない（文の `is` `as` だけは回数も作る）
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
 //!   Neovim に 1 行として渡すので、比べても意味がない
 //! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
@@ -153,12 +153,17 @@ const WORDS: &[&str] = &[
     "テスト。",
     "ｆｏｏ",
     "!?",
+    // 文の終わり（`.` `!` `?` のあとに閉じの記号が続いてもよい）
+    "end.",
+    "ok!)",
+    "why?'",
+    "x.]",
 ];
 const INDENTS: &[&str] = &["", "", "", "  ", "    "];
 const FIND_TARGETS: &[&str] = &["o", "a", "b", ".", "(", ")", "{", "}", "語", "\"", " "];
 const MOTIONS: &[&str] = &[
     "h", "l", "j", "k", "w", "W", "b", "B", "e", "E", "0", "^", "$", "G", "gg", "ge", "gE", "%",
-    "{", "}", "+", "-", "_", "g_",
+    "{", "}", "+", "-", "_", "g_", "(", ")",
 ];
 /// 検索のパターン（Vim の正規表現と Rust の `regex` で意味が同じものだけ。zz の検索は `regex` の書き方）
 const SEARCH_PATTERNS: &[&str] = &["o", "foo", "b", "a", "x1", "bar", "語"];
@@ -183,11 +188,18 @@ const EX_COMMANDS: &[&str] = &[
     ":m-2",
     ":-",
     ":s//Z/",
+    ":s/o/\\u&/g",
+    ":%s/[a-z][a-z]*/\\L\\u&/g",
+    ":s/fo*/\\U&x\\Ey/",
+    ":s/a/\\U&\\lB/g",
+    ":s/[a-z]/\\u\\0\\e-/g",
 ];
 const OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
-    "it", "at", "ip", "ap", "i<", "a<",
+    "it", "at", "ip", "ap", "i<", "a<", "is", "as",
 ];
+/// 回数も付けるテキストオブジェクト（文）
+const SENTENCE_OBJECTS: &[&str] = &["is", "as"];
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
@@ -278,8 +290,11 @@ fn operator_command(rng: &mut Rng) -> String {
     let target = match rng.below(3) {
         0 => motion(rng),
         1 => {
-            count = "";
-            rng.pick(OBJECTS).to_string()
+            let object = rng.pick(OBJECTS);
+            if !SENTENCE_OBJECTS.contains(&object) {
+                count = "";
+            }
+            object.to_string()
         }
         // `dd` `>>` `guu` `gUU` `g~~`
         _ => operator.chars().last().unwrap().to_string(),
@@ -297,12 +312,24 @@ fn operator_command(rng: &mut Rng) -> String {
 
 fn visual_command(rng: &mut Rng) -> String {
     let start = rng.pick(&["v", "V", "<C-v>"]);
-    let moves: String = (0..=rng.below(2)).map(|_| motion(rng)).collect();
+    // 動かすキーのほか、文のテキストオブジェクト（選択を作り直すか広げる）
+    let mut sentence = false;
+    let moves: String = (0..=rng.below(2))
+        .map(|_| {
+            if rng.chance(15) {
+                sentence = true;
+                format!("{}{}", count(rng), rng.pick(SENTENCE_OBJECTS))
+            } else {
+                motion(rng)
+            }
+        })
+        .collect();
     let mut actions = vec![
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "X", "D",
         "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
     ];
-    if start == "<C-v>" {
+    // `I` `A` は矩形だけ（文のテキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
+    if start == "<C-v>" && !sentence {
         actions.extend(["I", "A"]);
     }
     let action = rng.pick(&actions);

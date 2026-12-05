@@ -39,7 +39,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
-        let replacement = query.replacement(&command.template);
         let mut replaced_lines = Vec::new();
         let mut substitutions = 0;
         let mut changed_lines = 0;
@@ -47,7 +46,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         for line in command.lines.clone() {
             let content = self.text.line_text(line);
             let (result, count) =
-                substitute_line(&query, content, &replacement, command.occurrences);
+                substitute_line(&query, content, &command.replacement, command.occurrences);
             if count > 0 {
                 substitutions += count;
                 changed_lines += 1;

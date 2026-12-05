@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use crate::config::TabWidth;
+use crate::search::{CaseChange, Replacement, ReplacementPiece};
 
 use super::command::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
@@ -633,8 +634,8 @@ pub struct Substitute {
     pub lines: Range<usize>,
     /// 空なら直前の検索のパターン（`*` のあとの `:%s//new/g`）
     pub pattern: String,
-    /// [`crate::search::SearchQuery::replacement`] に渡すテンプレート（Vim の `\1` `&` を `$1` `$0` に直したもの）
-    pub template: String,
+    /// 置換文字列（Vim の書き方を [`replacement_from_vim`] で読んだもの）
+    pub replacement: Replacement,
     pub occurrences: Occurrences,
     /// `None` なら smartcase（パターンに大文字があれば区別する）
     pub case: Option<crate::search::CaseSensitivity>,
@@ -680,7 +681,7 @@ impl Substitute {
         parts.push(current);
         let mut parts = parts.into_iter();
         let pattern = parts.next()?;
-        let template = template_from_vim(&parts.next().unwrap_or_default());
+        let replacement = replacement_from_vim(&parts.next().unwrap_or_default());
         let flags = parts.next().unwrap_or_default();
         if !flags.chars().all(|ch| "giI".contains(ch)) {
             return None;
@@ -695,7 +696,7 @@ impl Substitute {
         Some(Self {
             lines,
             pattern,
-            template,
+            replacement,
             occurrences: if flags.contains('g') {
                 Occurrences::All
             } else {
@@ -706,29 +707,49 @@ impl Substitute {
     }
 }
 
-/// Vim の置換文字列（`\1` `&` `\&` `\n`）を、[`crate::search::Replacement`] のテンプレート（`$1` `$0`）に直す
-pub fn template_from_vim(replacement: &str) -> String {
-    let mut result = String::new();
+/// Vim の置換文字列（Neovim の `sub-replace-special`）を読む（total function）:
+///
+/// - `&` と `\0` は一致した全体、`\1`〜`\9` はグループ（数字は 1 桁だけ。`\12` は `\1` と `2`）
+/// - `\u` `\l` `\U` `\L` `\e` `\E` は大文字・小文字の指定（[`CaseChange`]）
+/// - `\n` `\r` は改行、`\t` はタブ。ほかの `\x` は `x`（`\&` は `&`、`\\` は `\`）。末尾の `\` はそのまま
+pub fn replacement_from_vim(replacement: &str) -> Replacement {
+    let mut pieces = Vec::new();
+    let mut text = String::new();
     let mut chars = replacement.chars();
     while let Some(ch) = chars.next() {
-        match ch {
+        let piece = match ch {
+            '&' => ReplacementPiece::Group(0),
             '\\' => match chars.next() {
-                Some(digit @ '0'..='9') => {
-                    result.push('$');
-                    result.push(digit);
+                Some(digit @ '0'..='9') => ReplacementPiece::Group(digit as usize - '0' as usize),
+                Some('u') => ReplacementPiece::Case(CaseChange::UpperNext),
+                Some('l') => ReplacementPiece::Case(CaseChange::LowerNext),
+                Some('U') => ReplacementPiece::Case(CaseChange::Upper),
+                Some('L') => ReplacementPiece::Case(CaseChange::Lower),
+                Some('e' | 'E') => ReplacementPiece::Case(CaseChange::End),
+                escaped => {
+                    text.push(match escaped {
+                        Some('n' | 'r') => '\n',
+                        Some('t') => '\t',
+                        Some(other) => other,
+                        None => '\\',
+                    });
+                    continue;
                 }
-                Some('n' | 'r') => result.push('\n'),
-                Some('t') => result.push('\t'),
-                Some('\\') | None => result.push_str("\\\\"),
-                Some('$') => result.push_str("\\$"),
-                Some(other) => result.push(other),
             },
-            '&' => result.push_str("$0"),
-            '$' => result.push_str("\\$"),
-            _ => result.push(ch),
+            _ => {
+                text.push(ch);
+                continue;
+            }
+        };
+        if !text.is_empty() {
+            pieces.push(ReplacementPiece::Text(std::mem::take(&mut text)));
         }
+        pieces.push(piece);
     }
-    result
+    if !text.is_empty() {
+        pieces.push(ReplacementPiece::Text(text));
+    }
+    Replacement::from_pieces(pieces)
 }
 
 #[cfg(test)]
@@ -919,11 +940,36 @@ mod tests {
     }
 
     #[test]
-    fn converts_replacement_to_template() {
-        assert_eq!(template_from_vim(r"\1-&"), "$1-$0");
-        assert_eq!(template_from_vim(r"\&$"), r"&\$");
-        assert_eq!(template_from_vim(r"a\nb\t"), "a\nb\t");
-        assert_eq!(template_from_vim(r"\\"), r"\\");
+    fn reads_the_replacement_string() {
+        use ReplacementPiece::{Case, Group, Text};
+        let read = |text| replacement_from_vim(text);
+        let pieces = |pieces| Replacement::from_pieces(pieces);
+        assert_eq!(
+            read(r"\1-&"),
+            pieces(vec![Group(1), Text("-".into()), Group(0)])
+        );
+        assert_eq!(read(r"\&$"), pieces(vec![Text("&$".into())]));
+        assert_eq!(read(r"a\nb\t\r"), pieces(vec![Text("a\nb\t\n".into())]));
+        assert_eq!(read(r"\\"), pieces(vec![Text(r"\".into())]));
+        assert_eq!(read("x\\"), pieces(vec![Text(r"x\".into())]), "末尾の \\");
+        assert_eq!(
+            read(r"\12"),
+            pieces(vec![Group(1), Text("2".into())]),
+            "数字は 1 桁"
+        );
+        assert_eq!(
+            read(r"\u\l\U\L\e\Ex"),
+            pieces(vec![
+                Case(CaseChange::UpperNext),
+                Case(CaseChange::LowerNext),
+                Case(CaseChange::Upper),
+                Case(CaseChange::Lower),
+                Case(CaseChange::End),
+                Case(CaseChange::End),
+                Text("x".into()),
+            ])
+        );
+        assert_eq!(read(""), pieces(Vec::new()));
     }
 
     #[test]
@@ -934,7 +980,7 @@ mod tests {
             Some(Substitute {
                 lines: 0..1,
                 pattern: "a/b".to_string(),
-                template: "c".to_string(),
+                replacement: replacement_from_vim("c"),
                 occurrences: Occurrences::All,
                 case: Some(crate::search::CaseSensitivity::Sensitive),
             })
