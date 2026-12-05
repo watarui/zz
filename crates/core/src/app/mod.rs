@@ -11,5 +11,6 @@ pub mod find;
 pub mod finder;
 pub mod grid;
 pub mod recent;
+pub mod status_message;
 pub mod tab_queries;
 pub mod tabs;
