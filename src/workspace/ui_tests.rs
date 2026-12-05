@@ -460,7 +460,7 @@ fn choosing_a_theme_writes_it_to_the_settings(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.press("enter", cx));
     cx.run_until_parked();
     assert!(workspace.read_with(cx, |w, _| w.palette.is_none()));
-    // 一覧の先頭（暗いテーマの名前順で最初のもの）を、設定ファイルの `theme.preset` に書く
+    // 開いたときに選ばれている行（今のテーマ）を、設定ファイルの `theme.preset` に書く
     let writes = host.config_writes();
     assert_eq!(writes.len(), 1, "{writes:?}");
     let (section, key, name) = &writes[0];

@@ -5,7 +5,7 @@
 //! `//`・`/* */` のコメントと最後のカンマも書ける（`zz_core::jsonc`）。
 //!
 //! テーマはすべて設定フォルダの `themes/`（`*.json` / `*.jsonc`）から読む。置けば足せて、消せば外せる。
-//! 同梱するのは `zz`（zz Dark / zz Light）だけで、フォルダにないときに書き出す。
+//! 同梱するのは `zz`（zz Dark / zz Light）・One・Ayu・Tokyo Night で、フォルダにないものを起動時に書き出す。
 //! 書き出せない環境でも動くよう、同梱のものは実行ファイルの中からも読む（フォルダのものが後から上書きする）。
 //!
 //! 設定の `theme.preset` がテーマの名前（`zz Dark` など）なら、OS の外観にかかわらずそれを使う。
@@ -24,7 +24,12 @@ use zz_core::config::{AppConfig, Appearance, Color, CursorBlinking, FontChoice, 
 use zz_core::jsonc;
 
 /// 同梱のテーマ（設定フォルダに書き出すときのファイル名と中身）
-const BUNDLED: [(&str, &str); 1] = [("zz.jsonc", include_str!("../themes/zz.jsonc"))];
+const BUNDLED: [(&str, &str); 4] = [
+    ("zz.jsonc", include_str!("../themes/zz.jsonc")),
+    ("ayu.json", include_str!("../themes/ayu.json")),
+    ("one.json", include_str!("../themes/one.json")),
+    ("tokyonight.json", include_str!("../themes/tokyonight.json")),
+];
 
 /// 見つからないときに使う同梱のテーマの名前
 const FALLBACK: &str = "zz";
@@ -387,9 +392,10 @@ mod tests {
         assert!((bar.l - 0.92).abs() < 1e-6);
     }
 
+    /// 同梱のテーマはどれも読めて、暗い・明るいの組がそろっている（zz だけは選択範囲の色も決めている）
     #[test]
     fn bundled_themes_load_with_dark_and_light() {
-        let themes: Vec<_> = BUNDLED
+        let mut themes: Vec<_> = BUNDLED
             .iter()
             .flat_map(|(_, text)| {
                 let set: gpui_kit::component::ThemeSet =
@@ -405,43 +411,22 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(
-            themes,
-            [
-                ("zz Dark".to_string(), ThemeMode::Dark, true, true),
-                ("zz Light".to_string(), ThemeMode::Light, true, true),
-            ]
-        );
-    }
-
-    /// リポジトリに置いてある追加のテーマ（同梱はしない）も、設定フォルダに置けば読める形になっている
-    #[test]
-    fn extra_themes_in_the_repository_parse() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("extras/themes");
-        let mut names = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            assert!(is_theme_file(&path), "{}", path.display());
-            let text = std::fs::read_to_string(&path).unwrap();
-            let set: gpui_kit::component::ThemeSet =
-                serde_json::from_str(&jsonc::to_json(&text)).unwrap();
-            names.extend(set.themes.iter().map(|theme| theme.name.to_string()));
-        }
-        names.sort();
-        assert_eq!(
-            names,
-            [
-                "Ayu Dark",
-                "Ayu Light",
-                "Ayu Mirage",
-                "One Dark",
-                "One Light",
-                "Tokyo Day",
-                "Tokyo Moon",
-                "Tokyo Night",
-                "Tokyo Storm",
-            ]
-        );
+        themes.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = [
+            ("Ayu Dark", ThemeMode::Dark, true, false),
+            ("Ayu Light", ThemeMode::Light, true, false),
+            ("Ayu Mirage", ThemeMode::Dark, true, false),
+            ("One Dark", ThemeMode::Dark, true, false),
+            ("One Light", ThemeMode::Light, true, false),
+            ("Tokyo Day", ThemeMode::Light, true, false),
+            ("Tokyo Moon", ThemeMode::Dark, true, false),
+            ("Tokyo Night", ThemeMode::Dark, true, false),
+            ("Tokyo Storm", ThemeMode::Dark, true, false),
+            ("zz Dark", ThemeMode::Dark, true, true),
+            ("zz Light", ThemeMode::Light, true, true),
+        ]
+        .map(|(name, mode, highlight, selection)| (name.to_string(), mode, highlight, selection));
+        assert_eq!(themes, expected);
     }
 
     #[test]
@@ -449,8 +434,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zz-theme-export-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(export_bundled(&dir), Vec::<String>::new());
+        for (name, text) in BUNDLED {
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
+        }
         let path = dir.join("zz.jsonc");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), BUNDLED[0].1);
         // 書き換えたものはそのまま残す
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(export_bundled(&dir), Vec::<String>::new());
