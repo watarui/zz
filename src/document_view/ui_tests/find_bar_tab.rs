@@ -1,5 +1,5 @@
-//! 検索・置換バーの Tab / Shift-Tab: 置換の欄を出しているときは、検索の欄の Tab で置換の欄へ、置換の欄の
-//! Shift-Tab で検索の欄へ移る。置換の欄がないとき・端から先へは移らず、欄にタブの文字も入れない。
+//! 検索・置換バーの Tab / Shift-Tab: 置換の欄を出しているときは、どちらのキーでも 2 つの欄の間をめぐる
+//! （本文へは出ない）。置換の欄がないときは移らず、欄にタブの文字も入れない。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
@@ -15,7 +15,7 @@ fn fields(
 }
 
 #[gpui_kit::test]
-fn tab_moves_between_the_find_and_replace_fields(cx: &mut TestAppContext) {
+fn tab_cycles_through_the_find_and_replace_fields(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     act(cx, ShowReplace);
     keys(cx, "two");
@@ -26,24 +26,26 @@ fn tab_moves_between_the_find_and_replace_fields(cx: &mut TestAppContext) {
         (Some("replacement"), "two".into(), "2".into())
     );
     press(cx, "tab");
-    assert_eq!(
-        fields(&view, cx),
-        (Some("replacement"), "two".into(), "2".into()),
-        "置換の欄の Tab では移らない"
-    );
-    press(cx, "shift-tab");
     keys(cx, "!");
     assert_eq!(
         fields(&view, cx),
-        (Some("pattern"), "two!".into(), "2".into())
+        (Some("pattern"), "two!".into(), "2".into()),
+        "置換の欄の Tab で検索の欄へめぐる"
     );
     press(cx, "shift-tab");
+    keys(cx, "3");
     assert_eq!(
         fields(&view, cx),
-        (Some("pattern"), "two!".into(), "2".into()),
-        "検索の欄の Shift-Tab では移らない"
+        (Some("replacement"), "two!".into(), "23".into()),
+        "検索の欄の Shift-Tab で置換の欄へめぐる"
     );
-    assert_eq!(text(&view, cx), "one two\n");
+    press(cx, "shift-tab");
+    keys(cx, "?");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("pattern"), "two!?".into(), "23".into())
+    );
+    assert_eq!(text(&view, cx), "one two\n", "本文へは出ない");
 }
 
 /// 置換の欄がなければ、Tab でも Shift-Tab でも検索の欄のまま（タブの文字も入れない）

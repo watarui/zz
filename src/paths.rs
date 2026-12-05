@@ -59,17 +59,18 @@ pub fn abbreviate(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `:e` に書かれた名前をパスにする。`~/` は `home`（[`crate::host::Host::home_dir`]。なければ `~` のまま）、
-/// 相対パスは `base`（今のファイルのフォルダ）から
-pub fn resolve(name: &str, base: Option<&Path>, home: Option<&Path>) -> PathBuf {
+/// `:e` `:sav` `:r` に書かれた名前をパスにする。`~/` は `home`（[`crate::host::Host::home_dir`]。なければ `~` のまま）、
+/// 相対パスは `base`（基準のフォルダ。`DocumentView::base_directory`）から
+pub fn resolve(name: &str, base: &Path, home: Option<&Path>) -> PathBuf {
     let path = match (name.strip_prefix("~/"), home) {
         (Some(rest), Some(home)) => home.join(rest),
         (None, Some(home)) if name == "~" => home.to_path_buf(),
         _ => PathBuf::from(name),
     };
-    match base {
-        Some(base) if path.is_relative() => base.join(path),
-        _ => path,
+    if path.is_relative() {
+        base.join(path)
+    } else {
+        path
     }
 }
 
@@ -90,7 +91,7 @@ mod tests {
     #[test]
     fn the_tilde_is_the_given_home_folder() {
         let home = Some(Path::new("/home/u"));
-        let base = Some(Path::new("/w"));
+        let base = Path::new("/w");
         assert_eq!(
             resolve("~/notes/a.txt", base, home),
             Path::new("/home/u/notes/a.txt")

@@ -369,7 +369,7 @@ fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [1]);
 }
 
-/// `:e 名前` は今のファイルのフォルダから開く
+/// `:e 名前` は今のファイルのフォルダから開く（基準のフォルダは `:sav` `:r` と同じ）
 #[gpui_kit::test]
 fn vim_edit_opens_a_file_relative_to_the_current_one(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -404,6 +404,58 @@ fn vim_edit_expands_the_tilde_to_the_home_folder_of_the_host(cx: &mut TestAppCon
         active_path(&workspace, cx),
         Some(PathBuf::from("/home/u/notes/b.txt"))
     );
+}
+
+/// スクラッチパッドからの `:e 名前` は、`:sav` `:r` と同じくホームフォルダから開く
+#[gpui_kit::test]
+fn vim_edit_from_a_scratchpad_opens_relative_to_the_home_folder(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/home/u/notes/b.txt", "beta\n")
+            .with_home("/home/u"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    press(cx, ":");
+    input(cx, "e notes/b.txt");
+    press(cx, "enter");
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/home/u/notes/b.txt"))
+    );
+}
+
+/// ファイルのフォルダが消えていたら、`:e 名前` はホームフォルダから開く
+#[gpui_kit::test]
+fn vim_edit_opens_relative_to_the_home_folder_when_the_folder_is_gone(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/sub/a.txt", "alpha\n")
+            .with_file("/home/u/b.txt", "beta\n")
+            .with_home("/home/u"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/sub/a.txt");
+    host.remove_file("/w/sub/a.txt");
+    press(cx, ":");
+    input(cx, "e b.txt");
+    press(cx, "enter");
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/home/u/b.txt"))
+    );
+}
+
+/// ホームフォルダが決まっていなければ、スクラッチパッドからの `:e 名前` は `/` から開く
+#[gpui_kit::test]
+fn vim_edit_from_a_scratchpad_without_a_home_folder_opens_relative_to_the_root(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/b.txt", "beta\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    press(cx, ":");
+    input(cx, "e b.txt");
+    press(cx, "enter");
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/b.txt")));
 }
 
 /// `:b 番号` はその番号のタブを選び、`:ls` はファイルの検索（開いているタブの一覧）を開く

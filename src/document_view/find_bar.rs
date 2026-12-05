@@ -42,9 +42,9 @@ gpui_kit::actions!(
         FindPrevious,
         /// 選択中の文字列を検索語にする
         UseSelectionForFind,
-        /// 次の入力欄へ（Tab。検索の欄から置換の欄へ）
+        /// 次の入力欄へ（Tab。欄は 2 つなので、もう一方の欄へ）
         FocusNextFindField,
-        /// 前の入力欄へ（Shift-Tab。置換の欄から検索の欄へ）
+        /// 前の入力欄へ（Shift-Tab。欄は 2 つなので、もう一方の欄へ）
         FocusPreviousFindField,
     ]
 );
@@ -181,11 +181,12 @@ impl FindBar {
         }
     }
 
-    /// Tab・Shift-Tab: 置換の欄を出していれば、検索の欄と置換の欄を行き来する（どちらでもなければ何もしない）
-    fn move_field(&self, direction: Direction, window: &mut Window, cx: &mut App) {
+    /// Tab・Shift-Tab: 置換の欄を出していれば、検索の欄と置換の欄の間をめぐる（欄は 2 つなので、どちらのキーでも
+    /// もう一方の欄へ。置換の欄がなければ何もしない）
+    fn move_field(&self, window: &mut Window, cx: &mut App) {
         let next = self
             .focused_field(window, cx)
-            .and_then(|from| self.machine.next_field(from, direction));
+            .and_then(|from| self.machine.next_field(from));
         let input = match next {
             Some(Field::Pattern) => &self.pattern,
             Some(Field::Replacement) => &self.replacement,
@@ -436,10 +437,10 @@ impl FindBar {
             v_flex()
                 .key_context(CONTEXT)
                 .on_action(cx.listener(|this, _: &FocusNextFindField, window, cx| {
-                    this.find.move_field(Direction::Forward, window, cx);
+                    this.find.move_field(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &FocusPreviousFindField, window, cx| {
-                    this.find.move_field(Direction::Backward, window, cx);
+                    this.find.move_field(window, cx);
                 }))
                 .gap_1()
                 .px_3()

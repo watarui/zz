@@ -13,6 +13,7 @@ fn saved(location: Location, text: Option<&str>) -> SavedTab {
                 line: LineEnding::Crlf,
                 in_cell: LineEnding::Lf,
             },
+            cell_delimiter: Some(Delimiter::Comma),
             mixed_line_endings: true,
             language: Languages::builtin().by_name("CSV").unwrap(),
             changes: Changes::Unsaved,
@@ -70,6 +71,7 @@ mod round_trip {
             select(TextEncoding::ALL.to_vec()),
             select(LineEnding::ALL.to_vec()),
             select(LineEnding::ALL.to_vec()),
+            proptest::option::of(select(Delimiter::ALL.to_vec())),
             any::<bool>(),
             select(languages),
             any::<bool>(),
@@ -83,6 +85,7 @@ mod round_trip {
                     encoding,
                     line,
                     in_cell,
+                    cell_delimiter,
                     mixed_line_endings,
                     language,
                     unsaved,
@@ -95,6 +98,7 @@ mod round_trip {
                     }),
                     encoding,
                     line_endings: LineEndings { line, in_cell },
+                    cell_delimiter,
                     mixed_line_endings,
                     language,
                     changes: if unsaved {
@@ -207,7 +211,7 @@ fn measure_session_save() {
 fn unreadable_session_is_kept_aside_and_reported() {
     let dir = scratch_dir("broken");
     let path = dir.join(FILE_NAME);
-    std::fs::write(&path, "{\"version\":1,\"tabs\":[{\"id\":").unwrap();
+    std::fs::write(&path, "{\"version\":2,\"tabs\":[{\"id\":").unwrap();
     let broken = load_from(&path).err().unwrap();
     let kept = dir.join("session.json.broken");
     assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
@@ -218,7 +222,7 @@ fn unreadable_session_is_kept_aside_and_reported() {
     // 中身はそのまま残り、次の書き出しで上書きされない
     assert_eq!(
         std::fs::read_to_string(&kept).unwrap(),
-        "{\"version\":1,\"tabs\":[{\"id\":"
+        "{\"version\":2,\"tabs\":[{\"id\":"
     );
     assert!(!path.exists());
     std::fs::remove_dir_all(dir).unwrap();
@@ -253,9 +257,11 @@ fn unknown_names_fall_back_to_default() {
         "encoding": "Latin1",
         "line_ending": "Crlf",
         "cell_line_ending": "Nel",
+        "cell_delimiter": "Semicolon",
     }))
     .unwrap();
     assert_eq!(back.snapshot.encoding, TextEncoding::Utf8);
+    assert_eq!(back.snapshot.cell_delimiter, None);
     assert_eq!(
         back.snapshot.line_endings,
         LineEndings::uniform(LineEnding::Crlf)
@@ -267,7 +273,7 @@ fn unknown_names_fall_back_to_default() {
 /// 書き出す項目が欠けたセッションは読まない（今の形だけを読む。読めないものとして退避される）
 #[test]
 fn a_session_missing_a_field_is_unreadable() {
-    let json = r#"{"version":1,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
+    let json = r#"{"version":2,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
     assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
 }
 

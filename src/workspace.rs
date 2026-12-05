@@ -554,6 +554,15 @@ impl Workspace {
             .map(Path::to_path_buf)
     }
 
+    /// `:e` の相対パスの基準にするフォルダ。選んでいるタブが文書なら `:sav` `:r` と同じ
+    /// [`DocumentView::base_directory`]、差分のタブならホームフォルダ（決まっていなければ `/`）
+    fn base_directory(&self, cx: &App) -> PathBuf {
+        self.active().map_or_else(
+            || self.host.home_dir().unwrap_or_else(|| PathBuf::from("/")),
+            |view| view.read(cx).base_directory(),
+        )
+    }
+
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
     fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.realize_selected(window, cx);
@@ -654,11 +663,7 @@ impl Workspace {
             TabRequest::New => self.open(Open::Scratch, window, cx),
             TabRequest::Edit(name) => {
                 let home = self.host.home_dir();
-                let path = crate::paths::resolve(
-                    &name,
-                    self.active_folder(cx).as_deref(),
-                    home.as_deref(),
-                );
+                let path = crate::paths::resolve(&name, &self.base_directory(cx), home.as_deref());
                 self.open_path(&path, window, cx);
             }
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),

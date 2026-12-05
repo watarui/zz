@@ -316,6 +316,8 @@ pub struct Snapshot {
     pub encoding: TextEncoding,
     /// 新しく増えた改行の既定
     pub line_endings: LineEndings,
+    /// セルの中の改行を見分ける区切り文字（読み込んだときの言語のもの。あとで言語を変えても変わらない）
+    pub cell_delimiter: Option<Delimiter>,
     /// 混在の記録を持っていたか（記録そのものは残さない。戻すときにファイルを読んで作り直す）
     pub mixed_line_endings: bool,
     pub language: Language,
@@ -404,7 +406,7 @@ impl Document {
             location: snapshot.location,
             encoding: snapshot.encoding,
             line_endings: snapshot.line_endings,
-            cell_delimiter: snapshot.language.delimiter(),
+            cell_delimiter: snapshot.cell_delimiter,
             language: snapshot.language,
             changes: snapshot.changes,
             access: snapshot.access,
@@ -421,6 +423,7 @@ impl Document {
             location: self.location.clone(),
             encoding: self.encoding,
             line_endings: self.line_endings,
+            cell_delimiter: self.cell_delimiter,
             mixed_line_endings: self.original_line_endings.is_some(),
             language: self.language.clone(),
             changes: self.changes,
@@ -930,13 +933,17 @@ mod tests {
             file.save_line_endings("a,\"x\ny\"\nb,c\n"),
             SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
         );
-        // 付帯情報を残して戻しても同じ既定（記録はない）
+        // 付帯情報を残して戻しても同じ既定（記録はない）で、セルの中の改行も読み込んだときの区切り文字で見分ける
         let restored = Document::restore(file.snapshot());
         assert_eq!(restored.line_endings(), split);
+        assert_eq!(
+            restored.save_line_endings("a,\"x\ny\"\nb,c\n"),
+            SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
+        );
     }
 
-    /// セッションから戻した CSV / TSV も、セルの中の改行を言語の区切り文字で見分けて、行の区切りと
-    /// セルの中の改行をそれぞれの既定で保存する（区切り文字は付帯情報に残さず、戻すときに言語から作り直す）
+    /// セッションから戻した CSV / TSV も、セルの中の改行を読み込んだときの区切り文字で見分けて、行の区切りと
+    /// セルの中の改行をそれぞれの既定で保存する（区切り文字は付帯情報に残す）
     #[test]
     fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
         let split = LineEndings {

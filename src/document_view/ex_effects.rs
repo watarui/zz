@@ -25,9 +25,9 @@ const TEXT_CHANGED_WHILE_WAITING: &str =
     zz_core::text!("The text changed while waiting, so the result was not applied");
 
 impl DocumentView {
-    /// 相対パス・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルのフォルダ。
-    /// なければ・消えていればホーム、ホームも決まっていなければ `/`）
-    pub(super) fn base_directory(&self) -> PathBuf {
+    /// 相対パス（`:e` `:sav` `:r`）・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルの
+    /// フォルダ。なければ・消えていればホーム、ホームも決まっていなければ `/`）
+    pub(crate) fn base_directory(&self) -> PathBuf {
         self.document
             .path()
             .and_then(std::path::Path::parent)
@@ -46,7 +46,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let home = self.host.home_dir();
-        let path = crate::paths::resolve(name, Some(&self.base_directory()), home.as_deref());
+        let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
         // 書けなかったことは、書く関数がステータスバーに知らせる
         let _saved = self.write_to(path, overwrite, window, cx);
     }
@@ -80,7 +80,7 @@ impl DocumentView {
         match source {
             InsertSource::File(name) => {
                 let home = self.host.home_dir();
-                let path = crate::paths::resolve(&name, Some(&directory), home.as_deref());
+                let path = crate::paths::resolve(&name, &directory, home.as_deref());
                 match self.host.load_file(&path) {
                     Ok((_, document)) => {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);

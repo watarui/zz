@@ -63,12 +63,7 @@ impl DocumentView {
             match command {
                 // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）
                 DocumentCommand::Reload { text } => {
-                    let all = 0..self.state.read(cx).text().len();
-                    let change = TextChange::Reload {
-                        range: all,
-                        text: &text,
-                    };
-                    self.change_text(change, window, cx);
+                    self.change_text(TextChange::Reload { text: &text }, window, cx);
                 }
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる

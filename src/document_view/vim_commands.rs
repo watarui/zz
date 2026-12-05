@@ -310,11 +310,19 @@ impl DocumentView {
         self.select(cursor..cursor, cx);
     }
 
-    /// 今の処理（コピーなど）が終わってからクリップボードを読む
+    /// 今の処理（コピーなど）が終わってからクリップボードを読む。
+    ///
+    /// そのときアクションをエディタコンポーネントへ回している最中（[`DocumentView::forward`] が後回しにした送りが
+    /// まだ）なら、クリップボードはまだ書かれていないので読まない。回したコピー・カットは捕捉の段をもう一度通り、
+    /// そこで足した読み直しが書き終えたあとに読む
     pub(super) fn read_clipboard_later(window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| this.read_clipboard(window, cx));
+            let _ = this.update(cx, |this, cx| {
+                if !this.focus.is_forwarding() {
+                    this.read_clipboard(window, cx);
+                }
+            });
         });
     }
 

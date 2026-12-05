@@ -211,11 +211,9 @@ pub(super) fn open_saved<E: Display>(
             match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
                 Ok(loaded) => {
                     snapshot.encoding = loaded.encoding;
-                    let judged = judge(
-                        &loaded.text,
-                        &loaded.line_endings,
-                        snapshot.language.delimiter(),
-                    );
+                    // 読み直すので、区切り文字も今の言語から決め直す（読み込んだときの言語のものになる）
+                    snapshot.cell_delimiter = snapshot.language.delimiter();
+                    let judged = judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter);
                     snapshot.line_endings = judged.defaults;
                     original = judged.original;
                     Arc::from(loaded.text)
@@ -244,14 +242,7 @@ fn mixed_record<E: Display>(
     read: &impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, E>,
 ) -> Option<OriginalLineEndings> {
     match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
-        Ok(loaded) => {
-            judge(
-                &loaded.text,
-                &loaded.line_endings,
-                snapshot.language.delimiter(),
-            )
-            .original
-        }
+        Ok(loaded) => judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original,
         Err(error) => {
             log::warn!("cannot reread line endings of {}: {error}", path.display());
             None
