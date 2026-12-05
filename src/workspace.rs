@@ -112,6 +112,8 @@ pub struct Workspace {
 /// 開くもの
 pub enum Open {
     Scratch,
+    /// AI とのチャットを始めるスクラッチパッド
+    Chat,
     File(PathBuf, DecodedDocument),
     /// 保存しておいたタブ
     Restored {
@@ -391,6 +393,7 @@ impl Workspace {
         let (config, host) = (self.config.clone(), self.host.clone());
         let view = cx.new(|cx| match open {
             Open::Scratch => DocumentView::scratch(config, host, String::new(), window, cx),
+            Open::Chat => DocumentView::chat(config, host, window, cx),
             Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
             Open::Restored {
                 document,
@@ -690,6 +693,9 @@ impl Workspace {
         let root = root
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open(Open::Scratch, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::NewChat, window, cx| {
+                this.open(Open::Chat, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);

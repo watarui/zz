@@ -22,6 +22,7 @@
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
+//! | [`chat_tests`] | AI とのチャット（パレットから新しいチャットのタブを開く・送る・セッションに残る） |
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,6 +44,7 @@ use crate::session::{SavedTab, Session};
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod arguments_tests;
+mod chat_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod deferred_tests;

@@ -29,6 +29,7 @@
 
 mod ai_bar;
 mod annotations;
+mod chat;
 mod command_line;
 mod context_menu;
 pub(super) mod cursor;
@@ -58,6 +59,7 @@ mod vim_commands;
 mod vim_input;
 
 pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
+pub use chat::{SendChat, StopChat};
 pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
 pub use find_bar::{
     CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
@@ -188,6 +190,7 @@ pub struct DocumentView {
     find: FindBar,
     /// AI に頼むバー
     ai: AiBar,
+    chat: chat::AiChat,
     /// Vim の `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
     /// 次のコマンドを動かしたとき）
     running_command: Option<Task<()>>,
@@ -295,6 +298,7 @@ impl DocumentView {
             git: GitStatus::default(),
             find,
             ai,
+            chat: chat::AiChat::default(),
             running_command: None,
             grid: None,
             config,
@@ -637,6 +641,8 @@ impl DocumentView {
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
             .on_action(cx.listener(Self::show_ai))
+            .on_action(cx.listener(Self::send_chat))
+            .on_action(cx.listener(Self::stop_chat))
             .on_action(cx.listener(Self::select_next_occurrence))
             .on_action(cx.listener(Self::toggle_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))

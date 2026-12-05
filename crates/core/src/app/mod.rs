@@ -4,6 +4,7 @@
 //! してほしいことを `Command` のデータで返す（effects as data）。Shell が `Command` を解釈して実行する。
 
 pub mod ai;
+pub mod ai_chat;
 pub mod closed;
 pub mod diff;
 pub mod document;

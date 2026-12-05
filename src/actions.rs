@@ -10,6 +10,8 @@ gpui_kit::actions!(
     zz,
     [
         NewTab,
+        /// AI とのチャットを始める新しいタブ（Markdown のスクラッチパッド）を開く
+        NewChat,
         CloseTab,
         /// この起動の間に閉じた、ファイルのあるタブを開き直す（いちばん新しく閉じたものから）
         ReopenClosedTab,

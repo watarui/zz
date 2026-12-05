@@ -2,6 +2,7 @@
 //!
 //! どれも純粋関数（Functional Core）。AI や外部コマンドを動かすのは呼び出し側（Imperative Shell）。
 
+pub mod ai_chat;
 pub mod ai_prompt;
 pub mod command_output;
 pub mod edit;
