@@ -16,6 +16,7 @@ pub mod edit;
 pub mod filter;
 pub mod found;
 pub mod line_endings;
+pub mod markdown;
 pub mod measure;
 pub mod resume;
 pub mod shown;

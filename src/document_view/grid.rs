@@ -26,7 +26,7 @@
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
-//! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除のアクション
+//! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除・Markdown の表としてのコピーのアクション
 
 mod cells;
 mod commands;
@@ -60,6 +60,7 @@ use sort_bar::SortBar;
 pub use filter::FILTER_CONTEXT;
 pub(super) use input::Clip;
 pub use menus::sort_items;
+pub(super) use menus::sort_label;
 pub use sort_bar::SORT_CONTEXT;
 
 gpui_kit::actions!(
@@ -98,6 +99,8 @@ gpui_kit::actions!(
         ShowSort,
         /// 何も変えずに、並べ替えの入力欄を閉じる
         HideSort,
+        /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
+        CopyAsMarkdown,
     ]
 );
 

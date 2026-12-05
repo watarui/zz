@@ -23,6 +23,8 @@ struct Harness {
     /// 入力欄の中身をすべて選んでいる（打つと置き換わる）
     selected_all: bool,
     clipboard: Option<String>,
+    /// 見出しとして扱う先頭の行の数
+    header_rows: usize,
     /// 置き換える前のテキストと、置き換えた位置
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
@@ -55,6 +57,7 @@ impl Harness {
             editor: None,
             selected_all: false,
             clipboard: None,
+            header_rows: 1,
             undo: Vec::new(),
             redo: Vec::new(),
             log: Vec::new(),
@@ -100,7 +103,7 @@ impl Harness {
             text: &self.text,
             shown: &shown,
             page_rows: 4,
-            header_rows: 1,
+            header_rows: self.header_rows,
             access: self.access,
             draft: Draft {
                 text: &draft,
@@ -239,7 +242,7 @@ impl Harness {
         self.log
             .iter()
             .filter_map(|command| match command {
-                Command::Notify(notice) => Some(notice.clone()),
+                Command::Notify(notice) => Some(*notice),
                 _ => None,
             })
             .collect()
@@ -1351,6 +1354,202 @@ fn jumping_to_hidden_row_reveals_it() {
     assert_eq!(grid.displayed(), [0, 1, 3, 4, 5]);
 }
 
+/// Markdown の表としてコピーして、クリップボードの中身を返す
+fn copied_markdown(grid: &mut Harness) -> String {
+    grid.clipboard = None;
+    grid.send(Event::CopyMarkdown);
+    grid.clipboard.clone().expect("copied")
+}
+
+const PRICES: &str = "name,price\nann,120\nbob,80\ncid,5\n";
+
+#[test]
+fn copies_whole_table_as_markdown_when_only_one_cell_is_selected() {
+    let mut grid = Harness::new(PRICES);
+    let whole = "| name | price |\n\
+                 | ---- | ----: |\n\
+                 | ann  |   120 |\n\
+                 | bob  |    80 |\n\
+                 | cid  |     5 |\n";
+    grid.keys("jl");
+    assert_eq!(copied_markdown(&mut grid), whole, "選んでいない");
+    // 1 セルだけ選んでいても、表のすべて
+    grid.keys("v");
+    assert_eq!(grid.selection(), Some((1, 1, 1, 1)));
+    assert_eq!(copied_markdown(&mut grid), whole);
+    assert_eq!(grid.text, PRICES, "テキストは変えない");
+    assert_eq!(grid.selection(), Some((1, 1, 1, 1)), "選択もそのまま");
+    assert_eq!(grid.cursor(), (1, 1));
+}
+
+#[test]
+fn copies_selected_rect_as_markdown_under_the_header_row() {
+    let mut grid = Harness::new("name,price,city\nann,120,tokyo\nbob,80,osaka\ncid,5,kyoto\n");
+    // 2〜3 行目の 1〜2 列目。見出しは、見出しの行の同じ列
+    grid.keys("jvjl");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | price |\n\
+         | ---- | ----: |\n\
+         | ann  |   120 |\n\
+         | bob  |    80 |\n"
+    );
+    // 範囲に見出しの行が入っていても、見出しは重ねない
+    grid.keys("<Esc>ggvjl");
+    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| price | city  |\n\
+         | ----: | ----- |\n\
+         |   120 | tokyo |\n"
+    );
+    // 見出しの行だけ・本文の 1 行だけ
+    grid.keys("<Esc>ggvh");
+    assert_eq!(grid.selection(), Some((0, 1, 0, 2)));
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| price | city |\n| ----- | ---- |\n"
+    );
+    grid.keys("<Esc>jjvl");
+    assert_eq!(grid.selection(), Some((2, 1, 2, 2)));
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| price | city  |\n| ----: | ----- |\n|    80 | osaka |\n"
+    );
+    // 行ごと・列ごと
+    grid.keys("<Esc>V");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | price | city  |\n| ---- | ----: | ----- |\n| bob  |    80 | osaka |\n"
+    );
+}
+
+#[test]
+fn markdown_copy_without_a_header_row_uses_the_first_row_of_the_range() {
+    let mut grid = Harness::new(PRICES);
+    grid.header_rows = 0;
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | price |\n\
+         | ---- | ----: |\n\
+         | ann  |   120 |\n\
+         | bob  |    80 |\n\
+         | cid  |     5 |\n"
+    );
+    grid.keys("jjvjl");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| bob |  80 |\n| --- | --: |\n| cid |   5 |\n",
+        "範囲の最初の行が見出し"
+    );
+    grid.keys("<Esc>vh");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| cid | 5   |\n| --- | --- |\n",
+        "1 行だけなら、見出しと区切りの行だけ"
+    );
+}
+
+#[test]
+fn markdown_copy_of_the_whole_table_starts_below_a_later_header_row() {
+    let mut grid = Harness::new("exported,2026\nname,price\nann,120\n");
+    grid.header_rows = 2;
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | price |\n| ---- | ----: |\n| ann  |   120 |\n",
+        "見出しの行より上の行は入れない"
+    );
+    // 選べば、選んだ行は入る
+    grid.keys("ggVG");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name     | price |\n\
+         | -------- | ----: |\n\
+         | exported |  2026 |\n\
+         | ann      |   120 |\n"
+    );
+}
+
+#[test]
+fn markdown_copy_skips_rows_hidden_by_the_filter() {
+    let mut grid = filtered("tokyo");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | city  |\n\
+         | ---- | ----- |\n\
+         | ann  | tokyo |\n\
+         | cid  | tokyo |\n\
+         | eve  | tokyo |\n"
+    );
+    // 選んだ矩形でも、隠れた行は入れない
+    grid.keys("ggjVG");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| name | city  |\n\
+         | ---- | ----- |\n\
+         | ann  | tokyo |\n\
+         | cid  | tokyo |\n\
+         | eve  | tokyo |\n"
+    );
+}
+
+#[test]
+fn markdown_copy_works_in_a_read_only_tab_and_with_an_unclosed_quote() {
+    let mut grid = Harness::new(PRICES);
+    grid.access = Access::ReadOnly;
+    assert!(copied_markdown(&mut grid).starts_with("| name | price |\n"));
+    assert!(
+        grid.notices().is_empty(),
+        "止めない・知らせない（ふつうのコピーと同じ）"
+    );
+    assert_eq!(grid.text, PRICES);
+    let mut grid = Harness::new("a,b\n\"c,d\n");
+    assert_eq!(
+        copied_markdown(&mut grid),
+        "| a       | b   |\n| ------- | --- |\n| c,d<br> |     |\n",
+        "クォートが閉じていない表でも（書き換えないので）コピーできる"
+    );
+}
+
+#[test]
+fn markdown_copy_is_left_to_the_cell_editor_while_editing() {
+    let mut grid = Harness::new(PRICES);
+    grid.keys("i");
+    grid.clipboard = None;
+    grid.send(Event::CopyMarkdown);
+    assert_eq!(grid.clipboard, None);
+    assert!(grid.editor.is_some(), "書いている途中のまま");
+}
+
+proptest! {
+    /// どんな表・選択・絞り込みでも、Markdown の表としてのコピーは落ちず、テキストも状態も変えない。
+    /// 行の数は 2 以上で、見えている行の数 + 1（見出しの区切り）を超えない
+    #[test]
+    fn markdown_copy_never_changes_the_table(
+        text in "[a-b1-2,\"\n|]{0,24}",
+        keys in "[hjklvVG]{0,6}",
+        filter in "[a-b1-2]{0,1}",
+        header_rows in 0usize..3,
+        read_only in any::<bool>(),
+    ) {
+        let mut grid = Harness::new(&text);
+        grid.header_rows = header_rows;
+        grid.filter(&filter);
+        grid.keys(&keys);
+        if read_only {
+            grid.access = Access::ReadOnly;
+        }
+        let state = grid.grid.clone();
+        let copied = copied_markdown(&mut grid);
+        prop_assert_eq!(&grid.text, &text);
+        prop_assert_eq!(&grid.grid, &state);
+        prop_assert!(grid.notices().is_empty());
+        let lines = copied.lines().count();
+        prop_assert!(lines >= 2);
+        prop_assert!(lines <= grid.displayed().len() + 2);
+    }
+}
+
 /// 並べ替えバーの書き方を、表の列に当てて鍵の並びにする（見出しは 0 行目）
 fn sort_keys(grid: &Harness, query: &str) -> SortKeys {
     use crate::sheet::sort::SortQuery;
@@ -1373,8 +1572,14 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     );
     assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
     assert_eq!(
-        grid.notices().last().map(ToString::to_string).as_deref(),
-        Some("Sorted by city, then n (Descending)")
+        grid.log.last(),
+        Some(&Command::NotifySorted(crate::sheet::sort::describe(
+            &grid.sheet(),
+            text,
+            Some(0),
+            &keys
+        ))),
+        "鍵の並び（city、n の降順）を知らせる"
     );
     // 1 回で元に戻せる
     grid.keys("u");
@@ -1399,11 +1604,34 @@ fn sorting_sorted_rows_still_reports_the_keys() {
     assert_eq!(grid.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         grid.log[before..],
-        [Command::Notify(Notice::Sorted(
-            crate::sheet::sort::describe(&grid.sheet(), &grid.text, Some(0), &keys)
+        [Command::NotifySorted(crate::sheet::sort::describe(
+            &grid.sheet(),
+            &grid.text,
+            Some(0),
+            &keys
         ))],
         "並びが変わらなくても、置き換えずに知らせる"
     );
+}
+
+/// 見出しの行が 1 行目でないとき: その行までは動かさず、知らせの列の名前はその行から読む
+#[test]
+fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
+    use crate::sheet::sort::{SortQuery, describe};
+
+    let text = "exported,2026\nname,n\nb,2\na,1\n";
+    let mut grid = Harness::new(text);
+    grid.header_rows = 2;
+    let keys = SortQuery::parse("name")
+        .resolve(&grid.sheet(), text, Some(1))
+        .ready()
+        .expect("keys");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(grid.text, "exported,2026\nname,n\na,1\nb,2\n");
+    let sorted = describe(&grid.sheet(), text, Some(1), &keys);
+    assert_eq!(sorted.keys().len(), 1);
+    assert_eq!(sorted.keys()[0].0, "name", "1 行目の exported ではない");
+    assert_eq!(grid.log.last(), Some(&Command::NotifySorted(sorted)));
 }
 
 #[test]

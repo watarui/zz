@@ -1,4 +1,5 @@
-//! 表の右クリックメニューと、メニュー・コマンドパレットから呼ぶアクション（並べ替え・行と列の挿入と削除）。
+//! 表の右クリックメニューと、メニュー・コマンドパレットから呼ぶアクション（並べ替え・行と列の挿入と削除・
+//! Markdown の表としてのコピー）。
 
 use gpui_kit::base::input::{Copy, Cut, Paste};
 use gpui_kit::component::native_menu::NativeMenu;
@@ -11,9 +12,9 @@ use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::{
-    DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter, InsertColumnLeft,
-    InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ShowSort, SortAToZ,
-    SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
+    CopyAsMarkdown, DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, ShowFilter, ShowSort,
+    SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
     SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
 };
 use crate::document_view::messages::Severity;
@@ -23,52 +24,42 @@ use crate::i18n::t;
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
 pub type SortItem = (&'static str, &'static str, Box<dyn gpui_kit::Action>);
 
+/// 並べ方の名前（英語。出す所で訳す）。メニュー・コマンドパレット・並べ替えたあとの知らせが、ここの言葉を使う
+pub fn sort_label(sort: Sort) -> &'static str {
+    use {Order::Ascending as Up, Order::Descending as Down};
+    match (sort.by, sort.order) {
+        (SortBy::Auto, Up) => zz_core::text!("Ascending"),
+        (SortBy::Auto, Down) => zz_core::text!("Descending"),
+        (SortBy::Text, Up) => zz_core::text!("A to Z"),
+        (SortBy::Text, Down) => zz_core::text!("Z to A"),
+        (SortBy::Number, Up) => zz_core::text!("Smallest First"),
+        (SortBy::Number, Down) => zz_core::text!("Largest First"),
+        (SortBy::Date, Up) => zz_core::text!("Oldest First"),
+        (SortBy::Date, Down) => zz_core::text!("Newest First"),
+        (SortBy::Length, Up) => zz_core::text!("Shortest First"),
+        (SortBy::Length, Down) => zz_core::text!("Longest First"),
+    }
+}
+
 /// 並べ替えの項目（メニューとコマンドパレットに、この順で並べる）。`None` は区切り
 pub fn sort_items() -> Vec<Option<SortItem>> {
+    use {Order::Ascending as Up, Order::Descending as Down};
+    fn item(by: SortBy, order: Order, action: Box<dyn gpui_kit::Action>) -> SortItem {
+        let label = sort_label(Sort::new(by, order));
+        (label, label, action)
+    }
     vec![
-        Some((
-            zz_core::text!("Ascending"),
-            "Ascending",
-            Box::new(SortAscending),
-        )),
-        Some((
-            zz_core::text!("Descending"),
-            "Descending",
-            Box::new(SortDescending),
-        )),
+        Some(item(SortBy::Auto, Up, Box::new(SortAscending))),
+        Some(item(SortBy::Auto, Down, Box::new(SortDescending))),
         None,
-        Some((zz_core::text!("A to Z"), "A to Z", Box::new(SortAToZ))),
-        Some((zz_core::text!("Z to A"), "Z to A", Box::new(SortZToA))),
-        Some((
-            zz_core::text!("Smallest First"),
-            "Smallest First",
-            Box::new(SortSmallestFirst),
-        )),
-        Some((
-            zz_core::text!("Largest First"),
-            "Largest First",
-            Box::new(SortLargestFirst),
-        )),
-        Some((
-            zz_core::text!("Oldest First"),
-            "Oldest First",
-            Box::new(SortOldestFirst),
-        )),
-        Some((
-            zz_core::text!("Newest First"),
-            "Newest First",
-            Box::new(SortNewestFirst),
-        )),
-        Some((
-            zz_core::text!("Shortest First"),
-            "Shortest First",
-            Box::new(SortShortestFirst),
-        )),
-        Some((
-            zz_core::text!("Longest First"),
-            "Longest First",
-            Box::new(SortLongestFirst),
-        )),
+        Some(item(SortBy::Text, Up, Box::new(SortAToZ))),
+        Some(item(SortBy::Text, Down, Box::new(SortZToA))),
+        Some(item(SortBy::Number, Up, Box::new(SortSmallestFirst))),
+        Some(item(SortBy::Number, Down, Box::new(SortLargestFirst))),
+        Some(item(SortBy::Date, Up, Box::new(SortOldestFirst))),
+        Some(item(SortBy::Date, Down, Box::new(SortNewestFirst))),
+        Some(item(SortBy::Length, Up, Box::new(SortShortestFirst))),
+        Some(item(SortBy::Length, Down, Box::new(SortLongestFirst))),
     ]
 }
 
@@ -157,6 +148,7 @@ impl DocumentView {
         NativeMenu::new()
             .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
             .menu(t("Copy"), Box::new(Copy))
+            .menu(t("Copy as Markdown"), Box::new(CopyAsMarkdown))
             .menu_with_disabled(t("Paste"), read_only, Box::new(Paste))
             .separator()
             .menu_with_disabled(t("Insert Row Above"), read_only, Box::new(InsertRowAbove))
@@ -209,6 +201,21 @@ impl DocumentView {
         self.grid_event(GridEvent::Do(action), window, cx);
     }
 
+    /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする。
+    /// テキストを変えないので、読み取り専用のタブでも使える
+    fn copy_as_markdown(
+        &mut self,
+        _: &CopyAsMarkdown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.grid.is_none() {
+            self.notify_table_only(cx);
+            return;
+        }
+        self.grid_event(GridEvent::CopyMarkdown, window, cx);
+    }
+
     /// 表のアクションを受ける（画面のいちばん外側の要素に付ける）
     pub(in crate::document_view) fn with_grid_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
@@ -218,6 +225,7 @@ impl DocumentView {
             .on_action(cx.listener(Self::filter_by_cell))
             .on_action(cx.listener(Self::show_sort))
             .on_action(cx.listener(Self::hide_sort))
+            .on_action(cx.listener(Self::copy_as_markdown))
             .on_action(cx.listener(|this, _: &InsertRowAbove, window, cx| {
                 this.grid_do(GridAction::InsertRowAbove, window, cx);
             }))

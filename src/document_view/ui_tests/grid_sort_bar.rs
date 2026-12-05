@@ -251,3 +251,126 @@ fn marks_follow_the_header_when_the_text_changes(cx: &mut TestAppContext) {
     assert_eq!(marks(&view, cx), []);
     assert_eq!(error(&view, cx).as_deref(), Some("No such column: city"));
 }
+
+/// もう開いているバーをもう一度開いても、打ちかけの中身は消えない（フォーカスを置くだけ。絞り込みバーと同じ）
+#[gpui_kit::test]
+fn showing_again_keeps_the_draft_and_only_focuses(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowSort);
+    keys(cx, " -city");
+    act(cx, ShowSort);
+    assert_eq!(query(&view, cx), "name -city");
+    assert!(is_open(&view, cx) && is_focused(&view, cx));
+    // 表をクリックしてフォーカスが外れたあとでも、中身はそのままでフォーカスが戻る
+    cx.update(|window, cx| window.click(cell(2, 1), cx));
+    cx.run_until_parked();
+    assert!(is_open(&view, cx) && !is_focused(&view, cx));
+    act(cx, ShowSort);
+    assert_eq!(
+        query(&view, cx),
+        "name -city",
+        "カーソルの列（city）で入れ直さない"
+    );
+    assert!(is_focused(&view, cx));
+    assert_eq!(marks(&view, cx), [mark(0, "①↑"), mark(1, "②↓")]);
+}
+
+/// バーを開いたあとで読み取り専用になり、Enter で止められた書き方は覚えない
+#[gpui_kit::test]
+fn blocked_sort_is_not_remembered(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowSort);
+    keys(cx, " -city");
+    act(cx, ToggleReadOnly);
+    keys(cx, "<enter>");
+    assert_eq!(text(&view, cx), PEOPLE);
+    assert_eq!(
+        message(&view, cx),
+        ("Cannot edit: the tab is read-only".to_string(), true)
+    );
+    act(cx, ToggleReadOnly);
+    act(cx, ShowSort);
+    assert_eq!(
+        query(&view, cx),
+        "name",
+        "止められた書き方ではなく、カーソルのある列"
+    );
+    // 当たった書き方は覚える
+    keys(cx, " -city<enter>");
+    assert_eq!(
+        message(&view, cx).0,
+        "Sorted by name, then city (Descending)"
+    );
+    act(cx, ShowSort);
+    assert_eq!(query(&view, cx), "name -city");
+}
+
+/// 絞り込みバーと並べ替えバーの両方を開いているときの Esc は、並べ替えバーだけを閉じる
+#[gpui_kit::test]
+fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowFilter);
+    keys(cx, "tokyo");
+    act(cx, ShowSort);
+    assert!(is_open(&view, cx) && is_focused(&view, cx));
+    keys(cx, " -city<esc>");
+    assert!(!is_open(&view, cx) && !is_focused(&view, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        Some("tokyo"),
+        "絞り込みはやめない"
+    );
+    assert_eq!(body(&view, cx), [1, 3, 5]);
+    assert_eq!(text(&view, cx), PEOPLE);
+    // フォーカスは表に戻る（絞り込みの入力欄ではない）
+    assert!(!super::filter_focused(&view, cx));
+    keys(cx, "jj");
+    assert_eq!(cursor(&view, cx), (3, 0), "隠れた行を飛ばして動く");
+}
+
+/// 見出しの行が 1 行目でないとき: 列の名前はその行から読み、その行までは並べ替えで動かさない
+#[gpui_kit::test]
+fn header_row_below_the_first_names_columns_and_stays_in_place(cx: &mut TestAppContext) {
+    use zz_core::app::document::{Document, DocumentEvent};
+    use zz_core::config::AppConfig;
+    use zz_core::vim::{Toggle, VimOption};
+
+    let config = AppConfig::default();
+    let mut document = Document::scratch();
+    let csv = crate::languages::current().by_name("CSV").unwrap();
+    document.handle(DocumentEvent::SetLanguage(csv), &config);
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Table, Toggle::On),
+        &config,
+    );
+    document.handle(DocumentEvent::SetCsvHeaderLine(1), &config);
+    let csv = "exported,2026\nname,n\nb,2\na,10\nc,1\n";
+    let (view, cx) = super::open_restored(cx, Document::restore(document.snapshot()), csv, 0);
+    cx.update(|window, cx| window.click(cell(2, 1), cx));
+    cx.run_until_parked();
+    act(cx, ShowSort);
+    assert_eq!(
+        query(&view, cx),
+        "n",
+        "見出しの行（2 行目）の名前。1 行目の 2026 ではない"
+    );
+    assert_eq!(marks(&view, cx), [mark(1, "①↑")]);
+    keys(cx, ":num -name<enter>");
+    assert_eq!(
+        text(&view, cx),
+        "exported,2026\nname,n\nc,1\nb,2\na,10\n",
+        "{}",
+        summary(&view, cx)
+    );
+    assert_eq!(
+        message(&view, cx).0,
+        "Sorted by n (Smallest First), then name (Descending)"
+    );
+    // 1 行目の名前では指せない
+    act(cx, ShowSort);
+    keys(cx, " exported");
+    assert_eq!(
+        error(&view, cx).as_deref(),
+        Some("No such column: exported")
+    );
+}

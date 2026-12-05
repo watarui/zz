@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::sync::After;
-use super::{Action, Mode, Notice, Pending, Place, Selection, Shape, Step};
+use super::{Action, Command, Mode, Pending, Place, Selection, Shape, Step};
 use crate::sheet::edit::SortKeys;
 use crate::sheet::{CellPos, Rect, edit, sort};
 
@@ -69,7 +69,8 @@ impl Step<'_, '_> {
         let (sheet, text) = (self.view.sheet, self.view.text);
         let replacement = edit::sort_rows(sheet, text, target.rows, keys);
         let header = self.view.header_rows.checked_sub(1);
-        self.notify(Notice::Sorted(sort::describe(sheet, text, header, keys)));
+        let sorted = sort::describe(sheet, text, header, keys);
+        self.out.push(Command::NotifySorted(sorted));
         self.replace(replacement, After::Cursor(target.cursor));
     }
 

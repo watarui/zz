@@ -29,7 +29,7 @@
 //! | `sync.rs` | テキストとの同期（置き換えを頼む・当たったあとにすること・外で起きた変化に付いていく） |
 //! | `operator.rs` | `d` `y` `c` とレジスタ、Delete でセルを空にする |
 //! | `paste.rs` | 値を書き込む貼り付け（`p` `P`・Visual の `p`・クリップボードから） |
-//! | `clipboard.rs` | システムのクリップボード（コピー・カット・貼り付け） |
+//! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`Action`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の見出しを押す・ドラッグする・ダブルクリックする |
 
@@ -49,7 +49,7 @@ mod vim_keys;
 use std::fmt;
 
 use crate::config::EscapeSequence;
-use crate::i18n::{Language, Message};
+use crate::i18n::Message;
 use crate::sheet::edit::{Sort, SortKeys};
 use crate::sheet::shown::Shown;
 use crate::sheet::sort::Sorted;
@@ -197,6 +197,8 @@ pub enum Event<'a> {
     EditorBlurred,
     /// アプリのショートカットやメニューから
     Copy,
+    /// Markdown の表としてコピーする（テキストは変えないので、読み取り専用のタブでも使える）
+    CopyMarkdown,
     Cut,
     /// クリップボードの文字列を貼る
     Paste(&'a str),
@@ -253,6 +255,8 @@ pub enum Command {
     /// Vim のコマンドライン（`:`）を開く
     OpenCommandLine,
     Notify(Notice),
+    /// 並べ替えバーの鍵の並びで並べ替えた、と知らせる（文にするのは Shell）
+    NotifySorted(Sorted),
 }
 
 /// 入力欄を開いたときのカーソル
@@ -273,7 +277,7 @@ pub enum FindRequest {
 }
 
 /// ステータスバーに出す知らせ
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     /// 読み取り専用のタブを編集しようとした
     ReadOnly,
@@ -282,22 +286,19 @@ pub enum Notice {
     RowsYanked(usize),
     FewerRows(usize),
     MoreRows(usize),
-    /// 並べ替えバーの鍵の並びで並べ替えた
-    Sorted(Sorted),
 }
 
 impl Notice {
     /// エラーか（色を変えて出す）
     #[must_use]
-    pub const fn is_error(&self) -> bool {
+    pub const fn is_error(self) -> bool {
         matches!(self, Self::ReadOnly | Self::UnclosedQuote)
     }
 
-    /// 利用者に見せる、その言語の文（どの言語にするかは Shell が決める）。
-    /// 並べ替えの知らせは鍵の数だけ言葉をつなぐので、ひな形 1 つ（`Message`）ではなく、ここで文にする
+    /// 利用者に見せる文（Shell が今の言語にする）
     #[must_use]
-    pub fn render(&self, language: Language) -> String {
-        let message = match self {
+    pub fn message(self) -> Message {
+        match self {
             Self::ReadOnly => Message::new("Cannot edit: the tab is read-only"),
             Self::UnclosedQuote => {
                 Message::new("Cannot edit in the table: unclosed \" (fix it in the text view)")
@@ -305,16 +306,14 @@ impl Notice {
             Self::RowsYanked(count) => crate::message!("{} rows yanked", count),
             Self::FewerRows(count) => crate::message!("{} fewer rows", count),
             Self::MoreRows(count) => crate::message!("{} more rows", count),
-            Self::Sorted(sorted) => return sorted.render(language),
-        };
-        message.render(language)
+        }
     }
 }
 
 /// 英語の文
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.render(Language::En))
+        write!(f, "{}", self.message())
     }
 }
 
@@ -491,6 +490,7 @@ impl Step<'_, '_> {
             Event::ColumnPressed { column, extend } => self.column_pressed(column, extend),
             Event::EditorBlurred => self.finish_editing(),
             Event::Copy => self.copy(),
+            Event::CopyMarkdown => self.copy_markdown(),
             Event::Cut => self.cut(),
             Event::Paste(text) => self.paste_clipboard(text),
             Event::SelectAll => self.select_all(),
