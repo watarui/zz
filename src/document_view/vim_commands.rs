@@ -97,7 +97,11 @@ impl DocumentView {
             self.apply(command, window, cx);
         }
         self.expect_current_selection(cx);
-        self.sync_focus(window, cx);
+        // フォーカスを持っていない画面（作ったばかりで、まだ選ばれていないタブなど）は、自分からフォーカスを取らない。
+        // 見せるときに `activate` が置く
+        if self.is_active(window, cx) {
+            self.sync_focus(window, cx);
+        }
         self.sync_cursor(cx);
         cx.notify();
         true

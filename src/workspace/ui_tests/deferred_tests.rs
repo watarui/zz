@@ -332,4 +332,12 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 2);
     // 変更のないタブは作らない
     assert_eq!(created(&workspace, cx), [1, 2]);
+    // 選ばずに作ったタブはフォーカスを取らない（キーは選んでいるタブに届く）
+    press(cx, "x");
+    assert_eq!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .active()
+            .map(|view| view.read(cx).text(cx).to_string())),
+        Some("eta\n".to_string())
+    );
 }
