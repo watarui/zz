@@ -6,6 +6,11 @@
 //! - [`Buffer`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
+//! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
+
+mod boundary;
+
+pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -59,6 +64,19 @@ pub trait TextSource {
     /// 写さずに貸す。持っていなければ [`Self::slice`] で写す
     fn whole(&self) -> Cow<'_, str> {
         Cow::Owned(self.slice(0..self.len()))
+    }
+
+    /// `offset` が文字の境界か（先頭と末尾も境界。改行は 1 文字。テキストの外なら false）。
+    ///
+    /// 既定は行を読んで調べる。全体を 1 つの文字列で持つ実装や Rope は、行を写さずに答える
+    /// （文字の境界の計算は描くたびに呼ぶので、1 行が長いテキストで行を写さないため）
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        if offset > self.len() {
+            return false;
+        }
+        let line = self.line_of(offset);
+        let column = offset - self.line_start(line);
+        self.line(line).is_char_boundary(column)
     }
 }
 
@@ -163,6 +181,10 @@ impl TextSource for Buffer {
 
     fn whole(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.text)
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        self.text.is_char_boundary(offset)
     }
 }
 

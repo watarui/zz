@@ -33,6 +33,11 @@ impl TextSource for RopeText<'_> {
             .as_str()
             .map_or_else(|| Cow::Owned(slice.to_string()), Cow::Borrowed)
     }
+
+    /// 行を写さずに Rope に尋ねる（カーソルを描くたびに呼ぶので、1 行が長くても重くしない）
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        offset <= self.0.len() && self.0.is_char_boundary(offset)
+    }
 }
 
 #[cfg(test)]
@@ -53,5 +58,19 @@ mod tests {
             assert_eq!(rope.line_start(line), buffer.line_start(line), "{line}");
         }
         assert!(matches!(rope.line(0), Cow::Borrowed(_)));
+    }
+
+    /// 文字の境界も、`String` に写して調べたときと同じ（末尾とその外も）
+    #[test]
+    fn char_boundaries_match_the_string() {
+        let text = format!("aあ\n😀{}\n", "い".repeat(100));
+        let rope = Rope::from(text.as_str());
+        for offset in 0..=text.len() + 2 {
+            assert_eq!(
+                RopeText(&rope).is_char_boundary(offset),
+                text.is_char_boundary(offset),
+                "{offset}"
+            );
+        }
     }
 }

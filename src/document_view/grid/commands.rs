@@ -9,12 +9,12 @@ use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, FindRequest, Reaction, View};
 use zz_core::search::Direction;
 use zz_core::sheet::CellPos;
-use zz_core::text::common_prefix;
+use zz_core::text::{common_prefix, floor_char_boundary};
 use zz_core::vim;
 
 use super::{DocumentView, GridData};
 use crate::document_view::editor::TextChange;
-use crate::document_view::offsets::floor_boundary;
+use crate::rope_text::RopeText;
 
 impl DocumentView {
     /// 表か、表のセルの入力欄にフォーカスがあるか
@@ -164,7 +164,7 @@ impl DocumentView {
             if sheet.locate(state.cursor()) == cursor {
                 return;
             }
-            floor_boundary(state.text(), sheet.offset_of(cursor))
+            floor_char_boundary(&RopeText(state.text()), sheet.offset_of(cursor))
         };
         self.place_cursor(offset, cx);
     }

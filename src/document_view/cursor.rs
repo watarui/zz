@@ -22,11 +22,12 @@ use gpui_kit::{
 };
 use zz_core::config::CursorBlinking;
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
+use zz_core::text::{last_char_on_line, next_char};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::editor::editor_background;
-use super::offsets::{last_char_on_line, next_char};
+use crate::rope_text::RopeText;
 
 /// 自分で描く縦線のカーソルの幅（下線の太さの下限）
 const LINE_WIDTH: Pixels = px(2.);
@@ -181,7 +182,7 @@ impl DocumentView {
         let offset = self.shown_cursor(cx);
         let (next, under) = {
             let text = self.state.read(cx).text();
-            let next = next_char(text, offset);
+            let next = next_char(&RopeText(text), offset);
             let under = text.slice(offset..next).to_string();
             (next, under)
         };
@@ -275,7 +276,7 @@ impl DocumentView {
             && self.vim.mode() == ModeKind::Normal
             && state.selected_range().is_empty();
         if clicking {
-            last_char_on_line(state.text(), offset)
+            last_char_on_line(&RopeText(state.text()), offset)
         } else {
             offset
         }

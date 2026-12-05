@@ -39,7 +39,6 @@ mod grid;
 mod invisibles;
 mod messages;
 mod multi_cursor;
-mod offsets;
 mod saving;
 mod search_marks;
 mod selection;
@@ -226,7 +225,8 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(config, host, document, text.into(), window, cx);
-        let cursor = offsets::floor_boundary(this.state.read(cx).text(), cursor);
+        let cursor =
+            zz_core::text::floor_char_boundary(&RopeText(this.state.read(cx).text()), cursor);
         this.restore_cursor(cursor, cx);
         this.send(Event::SelectionChanged, window, cx);
         // 表で開いたなら、戻したカーソルのセルから始める
