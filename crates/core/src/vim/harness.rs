@@ -6,13 +6,42 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation as _;
+
 use super::state::{Insert, Mode};
-use super::text::VimText;
+use super::text::{VimText, grapheme_width};
 use super::{
-    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, Settings, View, Viewport,
-    Vim,
+    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, ScreenRow, ScreenRows,
+    Settings, View, Viewport, Vim, Wrap,
 };
 use crate::text::{Buffer, TextSource};
+
+/// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない。
+/// タブは 4 の倍数の列まで）。入らない全角の字は次の段へ送る
+pub struct FixedWidth(pub usize);
+
+impl ScreenRows for FixedWidth {
+    fn rows(&self, _line: usize, text: &str) -> Option<Vec<ScreenRow>> {
+        let mut rows = vec![ScreenRow {
+            start: 0,
+            indent: 0,
+        }];
+        let (mut column, mut row_column) = (0, 0);
+        for (at, grapheme) in text.grapheme_indices(true) {
+            let width = grapheme_width(grapheme, column, 4);
+            if row_column > 0 && row_column + width > self.0 {
+                rows.push(ScreenRow {
+                    start: at,
+                    indent: 0,
+                });
+                row_column = 0;
+            }
+            column += width;
+            row_column += width;
+        }
+        Some(rows)
+    }
+}
 
 /// エディタの代わり
 pub struct Harness {
@@ -22,6 +51,8 @@ pub struct Harness {
     pub viewport: Viewport,
     /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
     pub changes: Vec<usize>,
+    /// 長い行の段（`gj` `gk`）。`None` なら折り返さない（`nowrap`）
+    pub wrap: Option<Box<dyn ScreenRows>>,
     pub(in crate::vim) now: u64,
     /// 元に戻す履歴（1 回の反応で当てた編集を 1 つにまとめる）
     history: Vec<(String, Range<usize>)>,
@@ -60,6 +91,7 @@ impl Harness {
             selection: cursor..cursor,
             viewport: Viewport::default(),
             changes: Vec::new(),
+            wrap: None,
             now: 1_000,
             history: Vec::new(),
             redo: Vec::new(),
@@ -221,6 +253,7 @@ impl Harness {
             selection: self.selection.clone(),
             viewport: self.viewport.clone(),
             changes: &self.changes,
+            wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
         };
         let reaction = self.vim.handle(event, &view);
         self.apply(reaction.commands());

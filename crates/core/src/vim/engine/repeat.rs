@@ -9,7 +9,7 @@ use std::ops::Range;
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Reaction};
-use crate::vim::input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
+use crate::vim::input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport, Wrap};
 use crate::vim::state::{Change, Mode, Recording, Visual, VisualKind};
 use crate::vim::text::VimText;
 
@@ -219,13 +219,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
 /// `.` とマクロの再生で、キーごとに依頼を当てていくテキスト（エディタの代わり）。
 ///
-/// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ
-pub(super) struct Replay {
+/// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ。
+///
+/// 折り返し（`wrap`）は始めたときのエディタのもの。段を尋ねるときに行の中身も渡すので、再生の途中で変えた行は
+/// 答えが返らず、折り返していない行として動く（[`crate::vim::ScreenRows`]）
+pub(super) struct Replay<'a> {
     /// 再生を始めたときのテキスト（[`Replay::coalesce`] で比べる）
     original: String,
     buffer: Buffer,
     selection: Range<usize>,
     viewport: Viewport,
+    wrap: Wrap<'a>,
     /// 行を追うなら、行ごとの名札（[`Replay::track_lines`]。`:g` が印を付けた行を、編集のあとも見つけるため）
     lines: Option<LineTags>,
 }
@@ -293,14 +297,15 @@ impl LineTags {
     }
 }
 
-impl Replay {
-    pub(super) fn new<T: TextSource + ?Sized>(step: &Step<'_, '_, T>) -> Self {
+impl<'a> Replay<'a> {
+    pub(super) fn new<T: TextSource + ?Sized>(step: &Step<'_, 'a, T>) -> Self {
         let original = step.text.substring(0..step.text.len());
         Self {
             buffer: Buffer::new(original.clone()),
             original,
             selection: step.view.selection.clone(),
             viewport: step.view.viewport.clone(),
+            wrap: step.view.wrap,
             lines: None,
         }
     }
@@ -411,6 +416,7 @@ impl Replay {
             selection: self.selection.clone(),
             viewport: self.viewport.clone(),
             changes: &[],
+            wrap: self.wrap,
         };
         let commands = match vim.handle(event, &view) {
             Reaction::Handled(commands) => commands,

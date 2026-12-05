@@ -13,7 +13,7 @@ use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
 use zz_core::config::AppConfig;
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
-use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport};
+use zz_core::vim::{Command, Event, Reaction, Settings, View, Viewport, Wrap};
 
 use super::command_line::ExUi;
 use super::editor::TextChange;
@@ -71,6 +71,7 @@ impl DocumentView {
                     .annotations
                     .as_ref()
                     .map_or(&[], annotations::Annotations::changes),
+                wrap: Wrap::Off,
             };
             let mode = self.vim.mode();
             let _span = crate::telemetry::span("vim.key");

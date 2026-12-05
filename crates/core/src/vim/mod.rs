@@ -32,6 +32,7 @@ pub use command::{
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport};
+pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use state::Settings;
 
 use crate::search::Direction;

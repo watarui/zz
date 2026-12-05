@@ -106,6 +106,44 @@ impl Default for Viewport {
     }
 }
 
+/// 折り返した行の 1 段（画面の見た目の行）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRow {
+    /// 段の頭（行頭からのバイトオフセット）
+    pub start: usize,
+    /// 段の頭の前に空けて描く見た目の列（続きの段の字下げ。1 段目は 0）
+    pub indent: usize,
+}
+
+/// 行がどの段に折り返されているかを答える（`gj` `gk` が使う）。
+///
+/// 段はエディタコンポーネントがフォントの幅と語の区切りで決めるので、Core では作れない。Shell がエディタの
+/// 折り返しから答える。trait にしたのは、`gj` が回数分の行だけを、そのとき尋ねるため（全部の行の段を前もって
+/// 作らない）
+pub trait ScreenRows {
+    /// `line` 行目（中身は `text`。改行を含まない）の段を、1 段目から順に返す。`text` がその行の今の中身と違う
+    /// （`.` やマクロの再生の途中で変えた行）など、分からなければ `None`（折り返していない 1 段の行として扱う）
+    fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>>;
+}
+
+/// 長い行を折り返して見せているか
+#[derive(Clone, Copy)]
+pub enum Wrap<'a> {
+    /// 折り返さない（`nowrap`）。`gj` `gk` は `j` `k` と同じ
+    Off,
+    /// 折り返す。`gj` `gk` は段で動き、段の区切りは渡したものが答える
+    On(&'a dyn ScreenRows),
+}
+
+impl std::fmt::Debug for Wrap<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Off => f.write_str("Off"),
+            Self::On(_) => f.write_str("On"),
+        }
+    }
+}
+
 /// Vim が読むエディタの今の様子
 #[derive(Debug, Clone)]
 pub struct View<'a, T: ?Sized> {
@@ -115,10 +153,12 @@ pub struct View<'a, T: ?Sized> {
     pub viewport: Viewport,
     /// 変更の始まりの行（0 始まり、昇順）。`]c` `[c` で飛ぶ先。差分の一覧だけが渡す（ふつうの文書は空）
     pub changes: &'a [usize],
+    /// 長い行を折り返しているか（`gj` `gk` が段で動くか）
+    pub wrap: Wrap<'a>,
 }
 
 impl<'a, T: ?Sized> View<'a, T> {
-    /// カーソルの位置だけ（画面の情報は既定値）
+    /// カーソルの位置だけ（画面の情報は既定値。折り返さない）
     #[must_use]
     pub fn new(text: &'a T, cursor: usize) -> Self {
         Self {
@@ -126,6 +166,7 @@ impl<'a, T: ?Sized> View<'a, T> {
             selection: cursor..cursor,
             viewport: Viewport::default(),
             changes: &[],
+            wrap: Wrap::Off,
         }
     }
 }
