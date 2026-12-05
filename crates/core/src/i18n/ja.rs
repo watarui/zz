@@ -506,6 +506,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
     ("{} (HEAD)", "{}（HEAD）"),
+    ("{} (mixed)", "{}（混在）"),
     ("{} (saved)", "{}（保存済み）"),
     ("{} ({})", "{}（{}）"),
     ("{} / {} rows", "{} / {} 行"),

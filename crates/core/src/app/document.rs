@@ -17,8 +17,11 @@ use std::path::{Path, PathBuf};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::{AppConfig, TabWidth};
-use crate::encoding::{DecodedDocument, LineEnding, TextEncoding};
+use crate::encoding::{
+    DecodedDocument, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings, TextEncoding,
+};
 use crate::sheet::Delimiter;
+use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::TextSource;
 use crate::vim::{ModeKind, Toggle, VimOption};
@@ -170,7 +173,8 @@ pub enum DocumentEvent {
     Saved {
         path: PathBuf,
         encoding: TextEncoding,
-        line_ending: LineEnding,
+        /// 保存した内容の改行の記録（[`Document::after_save`]。既定だけで同じに書けるなら `None`）
+        original_line_endings: Option<OriginalLineEndings>,
         /// 保存先のパスから Shell が判定した言語。
         /// スクラッチパッドを保存して、言語がプレーンテキストのときだけ使う
         detected: Language,
@@ -182,6 +186,7 @@ pub enum DocumentEvent {
     Choose(LanguageChoice),
     /// 保存するときの文字コードを変える（中身はそのまま）
     SetEncoding(TextEncoding),
+    /// 保存するときの改行コードを 1 つにそろえる（行の区切りもセルの中も。混在の記録も捨てる）
     SetLineEnding(LineEnding),
     /// 折り返し・行番号・不可視文字の表示をこのタブだけ変える
     SetOption(VimOption, Toggle),
@@ -300,7 +305,10 @@ pub struct ViewOptions {
 pub struct Snapshot {
     pub location: Location,
     pub encoding: TextEncoding,
-    pub line_ending: LineEnding,
+    /// 新しく増えた改行の既定
+    pub line_endings: LineEndings,
+    /// 混在の記録を持っていたか（記録そのものは残さない。戻すときにファイルを読んで作り直す）
+    pub mixed_line_endings: bool,
     pub language: Language,
     pub changes: Changes,
     pub access: Access,
@@ -308,11 +316,27 @@ pub struct Snapshot {
     pub csv_header_line: usize,
 }
 
+/// ステータスバーに出す改行コードの状態
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEndingStatus {
+    /// そろっている
+    Uniform(LineEnding),
+    /// CSV / TSV で、行の区切りとセルの中が違う
+    Split(LineEndings),
+    /// 混在の記録がある（行の区切りの既定）
+    Mixed(LineEnding),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     location: Location,
     encoding: TextEncoding,
-    line_ending: LineEnding,
+    /// 新しく増えた改行の既定
+    line_endings: LineEndings,
+    /// セルの中の改行を見分ける区切り文字。読み込んだときの言語のもので、あとで言語を変えても判定し直さない
+    cell_delimiter: Option<Delimiter>,
+    /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
+    original_line_endings: Option<OriginalLineEndings>,
     language: Language,
     changes: Changes,
     access: Access,
@@ -350,7 +374,9 @@ impl Document {
         Self {
             location: Location::Scratch,
             encoding: TextEncoding::Utf8,
-            line_ending: LineEnding::Lf,
+            line_endings: LineEndings::uniform(LineEnding::Lf),
+            cell_delimiter: None,
+            original_line_endings: None,
             language: Language::default(),
             changes: Changes::Saved,
             access: Access::Editable,
@@ -361,13 +387,15 @@ impl Document {
         }
     }
 
-    /// 保存しておいた付帯情報から戻す
+    /// 保存しておいた付帯情報から戻す。混在の記録はない（ファイルを読んで作り直したら
+    /// [`Self::set_original_line_endings`] で渡す）
     #[must_use]
     pub fn restore(snapshot: Snapshot) -> Self {
         Self {
             location: snapshot.location,
             encoding: snapshot.encoding,
-            line_ending: snapshot.line_ending,
+            line_endings: snapshot.line_endings,
+            cell_delimiter: snapshot.language.delimiter(),
             language: snapshot.language,
             changes: snapshot.changes,
             access: snapshot.access,
@@ -383,7 +411,8 @@ impl Document {
         Snapshot {
             location: self.location.clone(),
             encoding: self.encoding,
-            line_ending: self.line_ending,
+            line_endings: self.line_endings,
+            mixed_line_endings: self.original_line_endings.is_some(),
             language: self.language.clone(),
             changes: self.changes,
             access: self.access,
@@ -395,10 +424,14 @@ impl Document {
     /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語
     #[must_use]
     pub fn from_file(path: PathBuf, document: &DecodedDocument, language: Language) -> Self {
+        let cell_delimiter = language.delimiter();
+        let judged = line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
         Self {
             language,
             encoding: document.encoding,
-            line_ending: document.line_ending,
+            line_endings: judged.defaults,
+            cell_delimiter,
+            original_line_endings: judged.original,
             location: Location::File(path),
             ..Self::scratch()
         }
@@ -422,9 +455,43 @@ impl Document {
         self.encoding
     }
 
+    /// 新しく増えた改行の既定
     #[must_use]
-    pub fn line_ending(&self) -> LineEnding {
-        self.line_ending
+    pub fn line_endings(&self) -> LineEndings {
+        self.line_endings
+    }
+
+    #[must_use]
+    pub fn line_ending_status(&self) -> LineEndingStatus {
+        if self.original_line_endings.is_some() {
+            LineEndingStatus::Mixed(self.line_endings.line)
+        } else if self.line_endings.is_uniform() {
+            LineEndingStatus::Uniform(self.line_endings.line)
+        } else {
+            LineEndingStatus::Split(self.line_endings)
+        }
+    }
+
+    /// 今のテキストを保存するときの改行コード（変わっていない行は読み込んだときの改行コードのまま）
+    #[must_use]
+    pub fn save_line_endings(&self, text: &str) -> SaveLineEndings {
+        line_endings::for_save(
+            text,
+            self.cell_delimiter,
+            self.line_endings,
+            self.original_line_endings.as_ref(),
+        )
+    }
+
+    /// 保存した内容の改行の記録（[`DocumentEvent::Saved`] で渡す）
+    #[must_use]
+    pub fn after_save(&self, text: &str, saved: &SaveLineEndings) -> Option<OriginalLineEndings> {
+        line_endings::after_save(text, self.cell_delimiter, self.line_endings, saved)
+    }
+
+    /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡す
+    pub fn set_original_line_endings(&mut self, original: Option<OriginalLineEndings>) {
+        self.original_line_endings = original;
     }
 
     #[must_use]
@@ -547,15 +614,16 @@ impl Document {
             DocumentEvent::Saved {
                 path,
                 encoding,
-                line_ending,
+                original_line_endings,
                 detected,
             } => {
                 let was_scratch = self.location == Location::Scratch;
                 self.location = Location::File(path);
                 self.encoding = encoding;
-                self.line_ending = line_ending;
+                self.original_line_endings = original_line_endings;
                 self.changes = Changes::Saved;
                 if was_scratch && self.language.is_plain() {
+                    self.cell_delimiter = detected.delimiter();
                     self.language = detected;
                     return vec![Highlight, Persist];
                 }
@@ -586,10 +654,12 @@ impl Document {
                 vec![Persist]
             }
             DocumentEvent::SetLineEnding(line_ending) => {
-                if line_ending == self.line_ending {
+                let uniform = LineEndings::uniform(line_ending);
+                if self.line_endings == uniform && self.original_line_endings.is_none() {
                     return Vec::new();
                 }
-                self.line_ending = line_ending;
+                self.line_endings = uniform;
+                self.original_line_endings = None;
                 self.mark_file_unsaved();
                 vec![Persist]
             }
@@ -627,7 +697,12 @@ impl Document {
         self.language = language;
         self.location = Location::File(path);
         self.encoding = document.encoding;
-        self.line_ending = document.line_ending;
+        let cell_delimiter = self.language.delimiter();
+        let Judged { defaults, original } =
+            line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
+        self.line_endings = defaults;
+        self.cell_delimiter = cell_delimiter;
+        self.original_line_endings = original;
         self.changes = Changes::Saved;
         self.version += 1;
         // 置き換えの結果として届く次の変化は、保存していない変更にしない
@@ -757,6 +832,7 @@ pub enum CloseCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encoding::DetectedLineEndings;
     use crate::text::Buffer;
     use crate::vim::Command;
 
@@ -775,12 +851,95 @@ mod tests {
         Document::from_file(PathBuf::from(path), document, language)
     }
 
+    /// 読んだ結果（改行コードは `line_ending` の 1 種類）
     fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedDocument {
         DecodedDocument {
             text: text.to_string(),
             encoding,
-            line_ending,
+            line_endings: DetectedLineEndings::Uniform(line_ending),
         }
+    }
+
+    /// バイト列から読んだ結果
+    fn decoded(raw: &str) -> DecodedDocument {
+        crate::encoding::decode(raw.as_bytes()).unwrap()
+    }
+
+    /// 混在したファイルは記録を持ち、メニューで 1 つにそろえると記録を捨てる。そろったあとに同じものを選んでも何もしない
+    #[test]
+    fn choosing_a_line_ending_drops_the_mixed_record() {
+        let mut file = from_file("/tmp/a.txt", &decoded("a\r\nb\nc\r\n"));
+        assert_eq!(
+            file.line_ending_status(),
+            LineEndingStatus::Mixed(LineEnding::Crlf)
+        );
+        assert!(file.snapshot().mixed_line_endings);
+        assert_eq!(
+            file.handle(DocumentEvent::SetLineEnding(LineEnding::Crlf), &config()),
+            [DocumentCommand::Persist]
+        );
+        assert_eq!(
+            file.line_ending_status(),
+            LineEndingStatus::Uniform(LineEnding::Crlf)
+        );
+        assert!(!file.snapshot().mixed_line_endings);
+        assert_eq!(file.changes(), Changes::Unsaved);
+        assert_eq!(
+            file.save_line_endings("a\nb\nc\n"),
+            SaveLineEndings::Uniform(LineEnding::Crlf)
+        );
+        assert_eq!(
+            file.handle(DocumentEvent::SetLineEnding(LineEnding::Crlf), &config()),
+            []
+        );
+    }
+
+    /// Excel 型の CSV は行とセルの中で別の既定を持つ。読み込んだあとに言語を変えても判定し直さない
+    #[test]
+    fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
+        let mut file = from_file("/tmp/a.csv", &decoded("a,\"x\ny\"\r\nb,c\r\n"));
+        let split = LineEndings {
+            line: LineEnding::Crlf,
+            in_cell: LineEnding::Lf,
+        };
+        assert_eq!(file.line_ending_status(), LineEndingStatus::Split(split));
+        file.handle(DocumentEvent::SetLanguage(Language::default()), &config());
+        assert_eq!(file.line_ending_status(), LineEndingStatus::Split(split));
+        assert_eq!(
+            file.save_line_endings("a,\"x\ny\"\nb,c\n"),
+            SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
+        );
+        // 付帯情報を残して戻しても同じ既定（記録はない）
+        let restored = Document::restore(file.snapshot());
+        assert_eq!(restored.line_endings(), split);
+    }
+
+    /// 保存したあとの記録を受け取る（既定だけで書けるようになったら記録はなくなる）
+    #[test]
+    fn saving_replaces_the_mixed_record() {
+        let mut file = from_file("/tmp/a.txt", &decoded("a\r\nb\n"));
+        let save = file.save_line_endings("a\nb\n");
+        assert_eq!(
+            save,
+            SaveLineEndings::PerLine(vec![LineEnding::Crlf, LineEnding::Lf])
+        );
+        let original = file.after_save("a\nb\n", &save);
+        assert!(original.is_some());
+        file.handle(
+            DocumentEvent::Saved {
+                path: PathBuf::from("/tmp/a.txt"),
+                encoding: TextEncoding::Utf8,
+                original_line_endings: original,
+                detected: Language::default(),
+            },
+            &config(),
+        );
+        assert_eq!(
+            file.line_ending_status(),
+            LineEndingStatus::Mixed(LineEnding::Crlf)
+        );
+        let uniform = SaveLineEndings::Uniform(LineEnding::Crlf);
+        assert_eq!(file.after_save("a\nb\n", &uniform), None);
     }
 
     /// カーソルが動いただけでは書き出しを頼まない（未保存のタブの全文を写すことになる）
@@ -847,7 +1006,14 @@ mod tests {
         assert!(commands.contains(&DocumentCommand::Highlight));
         assert_eq!(document.language(), &language("CSV"));
         assert_eq!(document.encoding(), TextEncoding::Utf8Bom);
-        assert_eq!(document.line_ending(), LineEnding::Crlf);
+        // CSV で行が CRLF、セルの中の改行がない: セルの中の既定は LF
+        assert_eq!(
+            document.line_endings(),
+            LineEndings {
+                line: LineEnding::Crlf,
+                in_cell: LineEnding::Lf
+            }
+        );
         assert_eq!(document.changes(), Changes::Saved);
     }
 
@@ -895,7 +1061,7 @@ mod tests {
             DocumentEvent::Saved {
                 path: PathBuf::from("/tmp/x.tsv"),
                 encoding: TextEncoding::Utf8,
-                line_ending: LineEnding::Lf,
+                original_line_endings: None,
                 detected: language("TSV"),
             },
             &config(),
@@ -1224,7 +1390,7 @@ mod tests {
         assert_eq!(restored.language(), &language("CSV"));
         // 読み込んだときの文字コード・改行コードと、タブごとの表示の切り替えも残る
         assert_eq!(restored.encoding(), TextEncoding::ShiftJis);
-        assert_eq!(restored.line_ending(), LineEnding::Crlf);
+        assert_eq!(restored.line_endings().line, LineEnding::Crlf);
         assert_ne!(document.options(), ViewOptions::default());
         assert_eq!(restored.options(), document.options());
     }
@@ -1241,7 +1407,7 @@ mod tests {
             DocumentEvent::Saved {
                 path: PathBuf::from("/tmp/notes.tsv"),
                 encoding: TextEncoding::Utf8,
-                line_ending: LineEnding::Lf,
+                original_line_endings: None,
                 detected: language("TSV"),
             },
             &config(),

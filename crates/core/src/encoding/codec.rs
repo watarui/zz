@@ -2,14 +2,15 @@
 
 use encoding_rs::{EUC_JP, Encoding, SHIFT_JIS};
 
-use super::{LineEnding, TextEncoding};
+use super::{DetectedLineEndings, LineEnding, SaveLineEndings, TextEncoding};
 
 /// 読み込んだファイルの中身。`text` は LF に正規化済み。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedDocument {
     pub text: String,
     pub encoding: TextEncoding,
-    pub line_ending: LineEnding,
+    /// 読んだままのテキストにあった改行コード（`text` の `\n` と出てきた順に 1 対 1）
+    pub line_endings: DetectedLineEndings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +88,7 @@ pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedDocument
     Ok(make_document(text, encoding))
 }
 
-/// LF 正規化済みのテキストを、指定の改行コード・文字コードのバイト列にする。
+/// LF 正規化済みのテキストを、指定の改行コード（改行ごとにも指定できる）・文字コードのバイト列にする。
 ///
 /// # Errors
 ///
@@ -95,9 +96,9 @@ pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedDocument
 pub fn encode(
     text: &str,
     encoding: TextEncoding,
-    line_ending: LineEnding,
+    line_endings: &SaveLineEndings,
 ) -> Result<Vec<u8>, EncodeError> {
-    let converted = line_ending.apply(text);
+    let converted = line_endings.apply(text);
     let mut bytes = encoding.byte_order_mark().to_vec();
     match encoding {
         TextEncoding::Utf8 | TextEncoding::Utf8Bom => bytes.extend_from_slice(converted.as_bytes()),
@@ -153,7 +154,7 @@ fn legacy_codec(encoding: TextEncoding) -> &'static Encoding {
 
 /// 読んだテキストを LF にそろえる。CR がなければ、読んだ文字列をそのまま使う（写さない）
 fn make_document(raw: String, encoding: TextEncoding) -> DecodedDocument {
-    let line_ending = LineEnding::detect(&raw).unwrap_or(LineEnding::Lf);
+    let line_endings = DetectedLineEndings::detect(&raw);
     let normalized = match LineEnding::normalize(&raw) {
         std::borrow::Cow::Owned(normalized) => Some(normalized),
         std::borrow::Cow::Borrowed(_) => None,
@@ -161,7 +162,7 @@ fn make_document(raw: String, encoding: TextEncoding) -> DecodedDocument {
     DecodedDocument {
         text: normalized.unwrap_or(raw),
         encoding,
-        line_ending,
+        line_endings,
     }
 }
 
@@ -260,11 +261,16 @@ mod japanese {
 mod tests {
     use super::*;
 
+    /// 読んだ結果。改行がなければ改行コードは `None`、あれば `line_ending` の 1 種類
     fn doc(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedDocument {
         DecodedDocument {
             text: text.to_string(),
             encoding,
-            line_ending,
+            line_endings: if text.contains('\n') {
+                DetectedLineEndings::Uniform(line_ending)
+            } else {
+                DetectedLineEndings::None
+            },
         }
     }
 
@@ -337,7 +343,11 @@ mod tests {
     #[test]
     fn saves_with_utf8_bom() {
         assert_eq!(
-            encode("a\nb", TextEncoding::Utf8Bom, LineEnding::Crlf),
+            encode(
+                "a\nb",
+                TextEncoding::Utf8Bom,
+                &SaveLineEndings::Uniform(LineEnding::Crlf)
+            ),
             Ok(vec![0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A, 0x62])
         );
     }
@@ -346,7 +356,8 @@ mod tests {
     fn utf16_round_trip() {
         for encoding in [TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
             let text = "絵文字😀\nline2";
-            let bytes = encode(text, encoding, LineEnding::Crlf).unwrap();
+            let bytes =
+                encode(text, encoding, &SaveLineEndings::Uniform(LineEnding::Crlf)).unwrap();
             assert_eq!(&bytes[..2], encoding.byte_order_mark());
             assert_eq!(decode(&bytes), Ok(doc(text, encoding, LineEnding::Crlf)));
         }
@@ -355,7 +366,12 @@ mod tests {
     #[test]
     fn shift_jis_round_trip() {
         let text = "日本語のテキスト\nｶﾀｶﾅ,①,髙\n";
-        let bytes = encode(text, TextEncoding::ShiftJis, LineEnding::Crlf).unwrap();
+        let bytes = encode(
+            text,
+            TextEncoding::ShiftJis,
+            &SaveLineEndings::Uniform(LineEnding::Crlf),
+        )
+        .unwrap();
         // 「日」= 0x93FA
         assert_eq!(&bytes[..2], &[0x93, 0xFA]);
         assert_eq!(
@@ -367,7 +383,12 @@ mod tests {
     #[test]
     fn euc_jp_round_trip() {
         let text = "日本語のテキスト\nかな漢字\n";
-        let bytes = encode(text, TextEncoding::EucJp, LineEnding::Lf).unwrap();
+        let bytes = encode(
+            text,
+            TextEncoding::EucJp,
+            &SaveLineEndings::Uniform(LineEnding::Lf),
+        )
+        .unwrap();
         // 「日」= 0xC6FC
         assert_eq!(&bytes[..2], &[0xC6, 0xFC]);
         assert_eq!(
@@ -380,7 +401,8 @@ mod tests {
     fn short_shift_jis_and_euc_jp_are_not_confused() {
         for text in ["あ", "テスト", "漢字", "ひらがなカタカナ"] {
             for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
-                let bytes = encode(text, encoding, LineEnding::Lf).unwrap();
+                let bytes =
+                    encode(text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf)).unwrap();
                 assert_eq!(decode(&bytes).unwrap().encoding, encoding, "{text}");
             }
         }
@@ -397,7 +419,12 @@ mod tests {
 
     #[test]
     fn reopens_with_given_encoding() {
-        let bytes = encode("テスト", TextEncoding::ShiftJis, LineEnding::Lf).unwrap();
+        let bytes = encode(
+            "テスト",
+            TextEncoding::ShiftJis,
+            &SaveLineEndings::Uniform(LineEnding::Lf),
+        )
+        .unwrap();
         assert_eq!(
             decode_as(&bytes, TextEncoding::Utf8),
             Err(DecodeError::Invalid(TextEncoding::Utf8))
@@ -416,7 +443,11 @@ mod tests {
     #[test]
     fn unrepresentable_char_fails_with_position() {
         assert_eq!(
-            encode("ab\n😀", TextEncoding::ShiftJis, LineEnding::Crlf),
+            encode(
+                "ab\n😀",
+                TextEncoding::ShiftJis,
+                &SaveLineEndings::Uniform(LineEnding::Crlf)
+            ),
             Err(EncodeError::Unrepresentable {
                 character: '😀',
                 offset: 3,
@@ -436,7 +467,7 @@ mod tests {
                 let text = LineEnding::normalize(&text).into_owned();
                 let ending = LineEnding::ALL[ending_index];
                 for encoding in [TextEncoding::Utf8Bom, TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
-                    let bytes = encode(&text, encoding, ending).unwrap();
+                    let bytes = encode(&text, encoding, &SaveLineEndings::Uniform(ending)).unwrap();
                     prop_assert_eq!(&decode_as(&bytes, encoding).unwrap().text, &text);
                 }
             }
@@ -445,7 +476,7 @@ mod tests {
             #[test]
             fn encodable_japanese_round_trips(text in "[ぁ-んァ-ヶ一-龠a-z0-9、。\n]*") {
                 for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
-                    if let Ok(bytes) = encode(&text, encoding, LineEnding::Lf) {
+                    if let Ok(bytes) = encode(&text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf)) {
                         prop_assert_eq!(decode_as(&bytes, encoding).unwrap().text, text.clone());
                     }
                 }
@@ -455,7 +486,7 @@ mod tests {
             #[test]
             fn kana_and_ascii_alphanumerics_always_encodable(text in "[ぁ-んァ-ヶa-zA-Z0-9 、。\n]*") {
                 for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
-                    prop_assert!(encode(&text, encoding, LineEnding::Lf).is_ok());
+                    prop_assert!(encode(&text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf)).is_ok());
                 }
             }
         }

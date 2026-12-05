@@ -13,12 +13,15 @@
 
 pub mod edit;
 pub mod filter;
+pub mod line_endings;
 pub mod measure;
 pub mod resume;
 pub mod shown;
 
 use std::borrow::Cow;
 use std::ops::Range;
+
+use crate::encoding::BreakKind;
 
 const QUOTE: u8 = b'"';
 const NEWLINE: u8 = b'\n';
@@ -410,6 +413,44 @@ pub fn quote(value: &str, delimiter: Delimiter) -> Cow<'_, str> {
     }
     quoted.push('"');
     Cow::Owned(quoted)
+}
+
+/// 改行ごとの種類（行の区切りかセルの中か）を、出てきた順に。読み方は [`Sheet::parse`] と同じ
+/// （クォートはセルの先頭でだけ開き、`""` はエスケープ）。区切り文字がなければ、すべて行の区切り
+#[must_use]
+pub fn line_breaks(text: &str, delimiter: Option<Delimiter>) -> Vec<BreakKind> {
+    let Some(delimiter) = delimiter else {
+        return vec![BreakKind::Line; crate::encoding::line_ending::break_count(text)];
+    };
+    let bytes = text.as_bytes();
+    let separator = delimiter.byte();
+    let mut kinds = Vec::new();
+    let mut cell_start = 0;
+    let mut in_quotes = false;
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let byte = bytes[offset];
+        if in_quotes {
+            if byte == QUOTE {
+                if bytes.get(offset + 1) == Some(&QUOTE) {
+                    offset += 1;
+                } else {
+                    in_quotes = false;
+                }
+            } else if byte == NEWLINE {
+                kinds.push(BreakKind::InCell);
+            }
+        } else if byte == QUOTE && offset == cell_start {
+            in_quotes = true;
+        } else if byte == separator {
+            cell_start = offset + 1;
+        } else if byte == NEWLINE {
+            kinds.push(BreakKind::Line);
+            cell_start = offset + 1;
+        }
+        offset += 1;
+    }
+    kinds
 }
 
 #[cfg(test)]

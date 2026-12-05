@@ -58,6 +58,198 @@ impl LineEnding {
     }
 }
 
+/// 読み込んだテキストにあった改行コード
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetectedLineEndings {
+    /// 改行がない
+    None,
+    /// 1 種類だけ
+    Uniform(LineEnding),
+    /// 混在。改行ごとに、出てきた順（LF にそろえたテキストの `\n` と 1 対 1）
+    Mixed(Vec<LineEnding>),
+}
+
+impl DetectedLineEndings {
+    /// 読んだままのテキスト（LF にそろえる前）の改行を、出てきた順に調べる
+    #[must_use]
+    pub fn detect(raw: &str) -> Self {
+        let bytes = raw.as_bytes();
+        let mut first: Option<(LineEnding, usize)> = None;
+        let mut mixed: Option<Vec<LineEnding>> = None;
+        let mut index = 0;
+        while index < bytes.len() {
+            let ending = match bytes[index] {
+                b'\n' => LineEnding::Lf,
+                b'\r' if bytes.get(index + 1) == Some(&b'\n') => {
+                    index += 1;
+                    LineEnding::Crlf
+                }
+                b'\r' => LineEnding::Cr,
+                _ => {
+                    index += 1;
+                    continue;
+                }
+            };
+            index += 1;
+            match (&mut mixed, &mut first) {
+                (Some(all), _) => all.push(ending),
+                (None, None) => first = Some((ending, 1)),
+                (None, Some((seen, count))) if *seen == ending => *count += 1,
+                (None, Some((seen, count))) => {
+                    let mut all = vec![*seen; *count];
+                    all.push(ending);
+                    mixed = Some(all);
+                }
+            }
+        }
+        match (mixed, first) {
+            (Some(all), _) => Self::Mixed(all),
+            (None, Some((ending, _))) => Self::Uniform(ending),
+            (None, None) => Self::None,
+        }
+    }
+
+    /// 最初の改行の改行コード
+    #[must_use]
+    pub fn first(&self) -> Option<LineEnding> {
+        match self {
+            Self::None => None,
+            Self::Uniform(ending) => Some(*ending),
+            Self::Mixed(all) => all.first().copied(),
+        }
+    }
+}
+
+/// 改行の種類。CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BreakKind {
+    /// 行の区切り（CSV / TSV 以外では、すべての改行）
+    Line,
+    /// クォートしたセルの中の改行
+    InCell,
+}
+
+/// 新しく増えた改行の既定（行の区切りとセルの中）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LineEndings {
+    /// 行の区切り（CSV / TSV 以外では、すべての改行）
+    pub line: LineEnding,
+    /// クォートしたセルの中の改行
+    pub in_cell: LineEnding,
+}
+
+impl LineEndings {
+    /// どの改行も同じ改行コード
+    #[must_use]
+    pub const fn uniform(ending: LineEnding) -> Self {
+        Self {
+            line: ending,
+            in_cell: ending,
+        }
+    }
+
+    #[must_use]
+    pub fn is_uniform(self) -> bool {
+        self.line == self.in_cell
+    }
+
+    /// その種類の改行の既定
+    #[must_use]
+    pub const fn of(self, kind: BreakKind) -> LineEnding {
+        match kind {
+            BreakKind::Line => self.line,
+            BreakKind::InCell => self.in_cell,
+        }
+    }
+}
+
+/// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）。
+/// テキストの写しは持たず、行ごとのハッシュで保存のときの差分をとる
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginalLineEndings {
+    /// 改行ごとの改行コードと種類
+    endings: Vec<(LineEnding, BreakKind)>,
+    /// 行ごとのハッシュ（[`line_hashes`]）
+    lines: Vec<u64>,
+}
+
+impl OriginalLineEndings {
+    /// LF にそろえたテキストと、その改行ごとの改行コードと種類から作る。改行の数が合わなければ `None`
+    #[must_use]
+    pub fn new(text: &str, endings: Vec<(LineEnding, BreakKind)>) -> Option<Self> {
+        (endings.len() == break_count(text)).then(|| Self {
+            endings,
+            lines: line_hashes(text),
+        })
+    }
+
+    #[must_use]
+    pub fn endings(&self) -> &[(LineEnding, BreakKind)] {
+        &self.endings
+    }
+
+    #[must_use]
+    pub fn lines(&self) -> &[u64] {
+        &self.lines
+    }
+}
+
+/// LF にそろえたテキストの改行の数
+#[must_use]
+pub fn break_count(text: &str) -> usize {
+    text.bytes().filter(|&byte| byte == b'\n').count()
+}
+
+/// 行ごとのハッシュ。行は改行で区切った中身で、末尾の改行の後ろは行にしない（空のテキストは空の行 1 つ）。
+/// 改行で終わるテキストなら行の数と改行の数が同じ、終わらなければ行が 1 つ多い
+#[must_use]
+pub fn line_hashes(text: &str) -> Vec<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let body = if text.is_empty() {
+        text
+    } else {
+        text.strip_suffix('\n').unwrap_or(text)
+    };
+    body.split('\n')
+        .map(|line| {
+            let mut hasher = DefaultHasher::new();
+            line.hash(&mut hasher);
+            hasher.finish()
+        })
+        .collect()
+}
+
+/// 保存するときの改行コード
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveLineEndings {
+    /// すべての改行を同じ改行コードで
+    Uniform(LineEnding),
+    /// LF にそろえたテキストの改行ごと（足りなければ残りは LF。[`crate::encoding::encode`] に渡す前に数をそろえる）
+    PerLine(Vec<LineEnding>),
+}
+
+impl SaveLineEndings {
+    /// LF をこの改行コードに置き換える
+    #[must_use]
+    pub fn apply(&self, text: &str) -> String {
+        match self {
+            Self::Uniform(ending) => ending.apply(text),
+            Self::PerLine(endings) => {
+                let mut out = String::with_capacity(text.len() + endings.len());
+                let mut endings = endings.iter();
+                let mut pieces = text.split('\n').peekable();
+                while let Some(piece) = pieces.next() {
+                    out.push_str(piece);
+                    if pieces.peek().is_some() {
+                        out.push_str(endings.next().copied().unwrap_or(LineEnding::Lf).as_str());
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
