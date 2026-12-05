@@ -521,4 +521,25 @@ mod tests {
         assert_eq!(copy_yanked(text, &[], "b\nc", &piece(1..4)), "b\nc");
         assert_eq!(copy_yanked(text, &[], "ab\n", &piece(0..2)), "ab\n");
     }
+
+    /// 一覧にない行（省略の中でもない）は、次の行。前に省略の行があっても、間に番号の付いた行があればそこへは戻らない
+    #[test]
+    fn a_line_missing_from_the_listing_goes_to_the_next_row() {
+        let line = |kind: LineKind, old: Option<usize>| LineInfo {
+            kind,
+            old,
+            new: None,
+            highlights: Vec::new(),
+        };
+        let listing = [
+            line(LineKind::Skipped, None),
+            line(LineKind::Same, Some(5)),
+            line(LineKind::Same, Some(7)),
+        ];
+        let sides: [&[LineInfo]; 1] = [&listing];
+        assert_eq!(row_of(&sides, Anchor::Old(6)), 2);
+        // 省略のすぐ後ろの行より前なら、省略の行
+        assert_eq!(row_of(&sides, Anchor::Old(3)), 0);
+        assert_eq!(row_of(&sides, Anchor::Old(7)), 2);
+    }
 }
