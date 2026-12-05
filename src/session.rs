@@ -15,6 +15,7 @@ use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, View
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::TabWidth;
 use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
+use zz_core::sheet::Delimiter;
 use zz_core::syntax::{Language, Languages};
 
 use crate::i18n::tf;
@@ -22,7 +23,7 @@ use crate::i18n::tf;
 const FILE_NAME: &str = "session.json";
 
 /// 書き出す形式の版（形を変えたら上げる）
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,6 +54,8 @@ struct TabEntry<'a> {
     line_ending: String,
     /// CSV / TSV のクォートしたセルの中の改行の既定
     cell_line_ending: String,
+    /// セルの中の改行を見分ける区切り文字（`Comma` / `Tab`。読み込んだときの言語のもの。見分けないなら `None`）
+    cell_delimiter: String,
     /// 改行コードが混在したファイルの記録を持っていたか（記録は残さず、戻すときにファイルを読んで作り直す）
     mixed_line_endings: bool,
     unsaved: bool,
@@ -264,6 +267,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
         location,
         encoding: by_name(&TextEncoding::ALL, &entry.encoding).unwrap_or(TextEncoding::Utf8),
         line_endings: line_endings(&entry.line_ending, &entry.cell_line_ending),
+        cell_delimiter: by_name(&Delimiter::ALL, &entry.cell_delimiter),
         mixed_line_endings: entry.mixed_line_endings,
         language,
         changes: if entry.unsaved {
@@ -315,6 +319,9 @@ fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
         encoding: format!("{:?}", snapshot.encoding),
         line_ending: format!("{:?}", snapshot.line_endings.line),
         cell_line_ending: format!("{:?}", snapshot.line_endings.in_cell),
+        cell_delimiter: snapshot
+            .cell_delimiter
+            .map_or_else(|| "None".to_string(), |delimiter| format!("{delimiter:?}")),
         mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
@@ -344,6 +351,7 @@ mod tests {
                     line: LineEnding::Crlf,
                     in_cell: LineEnding::Lf,
                 },
+                cell_delimiter: Some(Delimiter::Comma),
                 mixed_line_endings: true,
                 language: Languages::builtin().by_name("CSV").unwrap(),
                 changes: Changes::Unsaved,
@@ -402,6 +410,7 @@ mod tests {
                 select(TextEncoding::ALL.to_vec()),
                 select(LineEnding::ALL.to_vec()),
                 select(LineEnding::ALL.to_vec()),
+                proptest::option::of(select(Delimiter::ALL.to_vec())),
                 any::<bool>(),
                 select(languages),
                 any::<bool>(),
@@ -415,6 +424,7 @@ mod tests {
                         encoding,
                         line,
                         in_cell,
+                        cell_delimiter,
                         mixed_line_endings,
                         language,
                         unsaved,
@@ -427,6 +437,7 @@ mod tests {
                         }),
                         encoding,
                         line_endings: LineEndings { line, in_cell },
+                        cell_delimiter,
                         mixed_line_endings,
                         language,
                         changes: if unsaved {
@@ -540,7 +551,7 @@ mod tests {
     fn unreadable_session_is_kept_aside_and_reported() {
         let dir = scratch_dir("broken");
         let path = dir.join(FILE_NAME);
-        std::fs::write(&path, "{\"version\":1,\"tabs\":[{\"id\":").unwrap();
+        std::fs::write(&path, "{\"version\":2,\"tabs\":[{\"id\":").unwrap();
         let broken = load_from(&path).err().unwrap();
         let kept = dir.join("session.json.broken");
         assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
@@ -551,7 +562,7 @@ mod tests {
         // 中身はそのまま残り、次の書き出しで上書きされない
         assert_eq!(
             std::fs::read_to_string(&kept).unwrap(),
-            "{\"version\":1,\"tabs\":[{\"id\":"
+            "{\"version\":2,\"tabs\":[{\"id\":"
         );
         assert!(!path.exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -586,9 +597,11 @@ mod tests {
             "encoding": "Latin1",
             "line_ending": "Crlf",
             "cell_line_ending": "Nel",
+            "cell_delimiter": "Semicolon",
         }))
         .unwrap();
         assert_eq!(back.snapshot.encoding, TextEncoding::Utf8);
+        assert_eq!(back.snapshot.cell_delimiter, None);
         assert_eq!(
             back.snapshot.line_endings,
             LineEndings::uniform(LineEnding::Crlf)
@@ -600,7 +613,7 @@ mod tests {
     /// 書き出す項目が欠けたセッションは読まない（今の形だけを読む。読めないものとして退避される）
     #[test]
     fn a_session_missing_a_field_is_unreadable() {
-        let json = r#"{"version":1,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
+        let json = r#"{"version":2,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
         assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
     }
 

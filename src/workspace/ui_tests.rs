@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::{Document, Location};
+use zz_core::app::document::{Document, DocumentEvent, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::AppConfig;
 
@@ -749,6 +749,50 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     // 本文はセッションにあるので、ファイルは最初に開いたときの 1 回しか読まない
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// Excel 型の CSV（行は CRLF・セルの中は LF）を開いてから言語をプレーンテキストに変え、保存していない変更の
+/// あるままセッションから戻しても、セルの中の改行は読み込んだときのまま LF で保存する（改行の見分けは読み込んだ
+/// ときの言語の区切り文字でして、あとで言語を変えても判定し直さない。セッションをまたいでも同じ）
+#[gpui_kit::test]
+fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_restore(
+    cx: &mut TestAppContext,
+) {
+    let on_disk = b"a,\"x\ny\"\r\nb,c\r\n";
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.csv", on_disk));
+    let saved = {
+        let (workspace, cx) = open_with(cx, &host, None, without_vim());
+        open_path(&workspace, cx, "/w/a.csv");
+        let plain = crate::languages::current().plain();
+        cx.update(|window, cx| {
+            let view = workspace
+                .read(cx)
+                .active()
+                .cloned()
+                .expect("a document tab");
+            view.update(cx, |view, cx| {
+                view.send_document(DocumentEvent::SetLanguage(plain), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        input(cx, "X");
+        wait_for_persist(cx);
+        assert_eq!(
+            active_text(&workspace, cx).as_deref(),
+            Some("Xa,\"x\ny\"\nb,c\n")
+        );
+        host.last_session().expect("the session is written")
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    assert_eq!(
+        active_text(&workspace, cx).as_deref(),
+        Some("Xa,\"x\ny\"\nb,c\n")
+    );
+    press(cx, &primary("s"));
+    assert_eq!(
+        host.bytes("/w/a.csv").as_deref(),
+        Some(&b"Xa,\"x\ny\"\r\nb,c\r\n"[..])
+    );
 }
 
 /// 書き出すたびに、変わっていないタブの本文は前に書き出したときの写し（同じ `Arc`）を渡し、写さない。

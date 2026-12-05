@@ -36,6 +36,8 @@ pub enum Delimiter {
 }
 
 impl Delimiter {
+    pub const ALL: [Self; 2] = [Self::Comma, Self::Tab];
+
     #[must_use]
     pub const fn byte(self) -> u8 {
         match self {
