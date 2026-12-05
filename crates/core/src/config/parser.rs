@@ -177,6 +177,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         let key = format!("vim.{}_color", mode_colors::key(mode));
         r.field(t, &key, vim.colors.get_mut(mode), some(color));
     }
+    r.field(t, "vim.key_hints", &mut vim.key_hints, boolean);
 }
 
 fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
@@ -562,6 +563,14 @@ color = "#808080"
         let invalid = parse("[invisibles]\nshow = \"yes\"\ncolor = \"gray\"").unwrap();
         assert_eq!(invalid.config.invisibles, InvisiblesConfig::default());
         assert_eq!(keys(&invalid), ["invisibles.show", "invisibles.color"]);
+    }
+
+    #[test]
+    fn key_hints_can_be_turned_off() {
+        assert!(parse("").unwrap().config.vim.key_hints);
+        let outcome = parse("[vim]\nkey_hints = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(!outcome.config.vim.key_hints);
     }
 
     #[test]
