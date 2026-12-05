@@ -6,11 +6,12 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gpui_kit::base::input::{Rope, RopeExt as _};
+use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
-use zz_core::text::first_difference;
-use zz_core::transform::command_output::{fit_filter_output, inserted_lines};
+use zz_core::transform::command_output::{
+    fit_filter_output, inserted_lines, output_preview, still_insertable,
+};
 use zz_core::vim::{Event, InsertSource, Key, KeyInput, Overwrite};
 
 use super::DocumentView;
@@ -19,37 +20,9 @@ use super::messages::Severity;
 use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
 
-/// `:!` の出力をステータスバーに出すときの長さの上限（文字）
-const OUTPUT_PREVIEW: usize = 200;
-
 /// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語。対訳表のキー）
 const TEXT_CHANGED_WHILE_WAITING: &str =
     zz_core::text!("The text changed while waiting, so the result was not applied");
-
-/// `:r !` の出力を、待っている間に変わったテキスト（`now`）の `at` に、まだ行として差し込めるか。
-///
-/// 差し込む位置より前が変わっていなければ、`at` は同じ行の境目を指したまま。最後の行（改行で終わらない）の
-/// 後ろに差し込むとき（`newline_before`）は、その行の後ろに文字が足されていないことも要る（行の途中に入れない）
-fn still_insertable(before: &Rope, now: &Rope, at: usize, newline_before: bool) -> bool {
-    let unchanged_before =
-        first_difference(&RopeText(before), &RopeText(now)).is_none_or(|changed| changed >= at);
-    let at_line_end = !newline_before || at == now.len() || now.char_at(at) == Some('\n');
-    unchanged_before && at_line_end
-}
-
-/// 外部コマンドの出力を、ステータスバーに出す 1 行にする（改行は ⏎ にし、長ければ切る）
-fn output_preview(output: &str) -> String {
-    let flat = output.trim_end().replace('\n', " ⏎ ");
-    if flat.chars().count() > OUTPUT_PREVIEW {
-        let mut short: String = flat.chars().take(OUTPUT_PREVIEW).collect();
-        short.push('…');
-        short
-    } else if flat.is_empty() {
-        t("(no output)").to_string()
-    } else {
-        flat
-    }
-}
 
 impl DocumentView {
     /// 相対パス・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルのフォルダ。
@@ -125,8 +98,8 @@ impl DocumentView {
                     command,
                     String::new(),
                     move |this, output, window, cx| {
-                        let now = this.state.read(cx).text();
-                        if !still_insertable(&before, now, at, newline_before) {
+                        let now = RopeText(this.state.read(cx).text());
+                        if !still_insertable(&RopeText(&before), &now, at, newline_before) {
                             this.notify_message(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
                             cx.notify();
                             return;
@@ -174,7 +147,9 @@ impl DocumentView {
             command,
             String::new(),
             |this, output, _, cx| {
-                this.notify_message(output_preview(&output), Severity::Info);
+                let preview =
+                    output_preview(&output).unwrap_or_else(|| t("(no output)").to_string());
+                this.notify_message(preview, Severity::Info);
                 cx.notify();
             },
             window,
@@ -295,63 +270,5 @@ impl DocumentView {
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn output_preview_puts_the_lines_on_one_line() {
-        assert_eq!(output_preview("a.txt\nb.txt\n"), "a.txt ⏎ b.txt");
-    }
-
-    #[test]
-    fn output_preview_cuts_long_output_with_an_ellipsis() {
-        let preview = output_preview(&"あ".repeat(OUTPUT_PREVIEW + 1));
-        assert_eq!(preview.chars().count(), OUTPUT_PREVIEW + 1);
-        assert!(preview.ends_with('…'));
-        let exact = "x".repeat(OUTPUT_PREVIEW);
-        assert_eq!(output_preview(&exact), exact);
-    }
-
-    #[test]
-    fn output_preview_of_blank_output_says_there_was_none() {
-        assert_eq!(output_preview(""), "(no output)");
-        assert_eq!(output_preview("\n\n"), "(no output)");
-    }
-
-    /// `one\ntwo\n` の 2 行目の頭（4）に差し込むよう頼んだあとで変わったテキスト
-    fn insertable_at_line_start(now: &str) -> bool {
-        still_insertable(&Rope::from("one\ntwo\n"), &Rope::from(now), 4, false)
-    }
-
-    #[test]
-    fn changes_after_the_insertion_point_keep_it() {
-        assert!(insertable_at_line_start("one\ntwo\n"));
-        assert!(insertable_at_line_start("one\nwo\n"));
-        assert!(insertable_at_line_start("one\ntwo\nthree\n"));
-        assert!(insertable_at_line_start("one\n"));
-    }
-
-    #[test]
-    fn changes_before_the_insertion_point_lose_it() {
-        assert!(!insertable_at_line_start("ne\ntwo\n"));
-        assert!(!insertable_at_line_start("zero\none\ntwo\n"));
-        // 行をつないだ（差し込む行の境目がなくなった）
-        assert!(!insertable_at_line_start("one two\n"));
-        assert!(!insertable_at_line_start(""));
-    }
-
-    #[test]
-    fn inserting_after_the_last_line_needs_nothing_added_to_that_line() {
-        let insertable =
-            |now: &str| still_insertable(&Rope::from("one"), &Rope::from(now), 3, true);
-        assert!(insertable("one"));
-        // 改行と次の行を足しただけなら、その前（`one` の後ろ）に差し込める
-        assert!(insertable("one\nmore"));
-        assert!(!insertable("onex"));
-        assert!(!insertable("on"));
     }
 }
