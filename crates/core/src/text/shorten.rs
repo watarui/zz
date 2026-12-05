@@ -22,7 +22,7 @@ pub fn display_width(text: &str) -> usize {
 
 /// `name` の表示幅が `max` を超えるなら、中ほどを `…` にして `max` 以下にする。超えないならそのまま返す。
 ///
-/// 拡張子（最後の `.` から後ろ。英数字 8 文字まで）があれば必ず残し、残りの幅を先頭と末尾に分ける
+/// 拡張子（最後の `.` から後ろ。英数字 8 文字までで、英字を含むもの）があれば必ず残し、残りの幅を先頭と末尾に分ける
 /// （`very-long-file-name.rs` を 16 桁にすると `very-lon…name.rs`）。
 /// 拡張子を残すと先頭が 1 桁も残らないほど `max` が小さいときは、拡張子も名前の一部として切る。
 /// `max` が 0 でも `…` は出す（幅 1。何かを省いたことは伝える）
@@ -33,6 +33,11 @@ pub fn shorten_middle(name: &str, max: usize) -> Cow<'_, str> {
     }
     // `…` の分を除いた、名前に使える幅
     let budget = max.saturating_sub(1);
+    // すでに末尾を `…` で切ってある名前（スクラッチパッドの長い 1 行目）は、もう一度末尾で切る
+    // （中ほどで切ると `…` が 2 つになる）
+    if let Some(cut) = name.strip_suffix(ELLIPSIS) {
+        return Cow::Owned(format!("{}{ELLIPSIS}", prefix_within(cut, budget)));
+    }
     let (stem, extension) = split_extension(name)
         .filter(|(_, extension)| display_width(extension) < budget)
         .unwrap_or((name, ""));
@@ -51,7 +56,9 @@ fn split_extension(name: &str) -> Option<(&str, &str)> {
     let letters = extension.get(1..)?;
     let valid = !letters.is_empty()
         && letters.len() <= EXTENSION_MAX
-        && letters.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        && letters.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        // 数字だけなら版の番号など（`Note v1.2`）。`7z` `mp3` のように英字を含むものだけ
+        && letters.bytes().any(|byte| byte.is_ascii_alphabetic());
     valid.then_some((stem, extension))
 }
 
@@ -146,6 +153,28 @@ mod tests {
         assert_eq!(shorten_middle("abcdef.rs", 5), "a….rs");
     }
 
+    /// すでに末尾を `…` で切ってある名前（スクラッチパッドの長い 1 行目）は、もう一度末尾で切る（`…` は 1 つ）
+    #[test]
+    fn a_name_already_cut_at_the_end_keeps_a_single_ellipsis() {
+        assert_eq!(
+            shorten_middle("Hello, this is a long first line…", 16),
+            "Hello, this is …"
+        );
+        let cut = format!("{}…", "あ".repeat(40));
+        assert_eq!(shorten_middle(&cut, 8), "あああ…");
+        // 収まるならそのまま
+        assert_eq!(shorten_middle("memo…", 8), "memo…");
+    }
+
+    /// 最後の `.` のあとが数字だけなら拡張子ではない（`v1.2`）。英字を含むものは拡張子（`7z` `mp3`）
+    #[test]
+    fn digits_after_the_last_dot_are_not_an_extension() {
+        assert_eq!(shorten_middle("note 1.2345", 8), "note…345");
+        assert_eq!(shorten_middle("Release note v1.2", 16), "Release …te v1.2");
+        assert_eq!(shorten_middle("my-archive.7z", 8), "my-a….7z");
+        assert_eq!(shorten_middle("a-long-song.mp3", 8), "a-l….mp3");
+    }
+
     /// 名前に出てきそうな文字（半角・全角・記号・結合文字・絵文字）
     fn name() -> impl Strategy<Value = String> {
         proptest::collection::vec(
@@ -193,7 +222,11 @@ mod tests {
 
         /// 拡張子は残る（上限が、先頭 1 桁・`…`・拡張子を並べられる幅なら）
         #[test]
-        fn the_extension_stays(stem in name(), extension in "[a-z0-9]{1,8}", max in 0usize..40) {
+        fn the_extension_stays(
+            stem in name(),
+            extension in "[a-z0-9]{0,4}[a-z][a-z0-9]{0,3}",
+            max in 0usize..40,
+        ) {
             prop_assume!(!stem.is_empty());
             let name = format!("{stem}.{extension}");
             let shown = shorten_middle(&name, max);
@@ -201,6 +234,17 @@ mod tests {
                 let dotted = format!(".{extension}");
                 prop_assert!(shown.ends_with(&dotted), "{shown:?}");
             }
+        }
+
+        /// すでに末尾を `…` で切ってある名前は、切り詰めても `…` が 1 つだけで、先頭は元の名前のまま
+        #[test]
+        fn an_already_cut_name_never_gets_a_second_ellipsis(name in name(), max in 0usize..40) {
+            let cut = format!("{name}{ELLIPSIS}");
+            let shown = shorten_middle(&cut, max);
+            prop_assert_eq!(shown.matches(ELLIPSIS).count(), 1, "{:?}", shown);
+            prop_assert!(display_width(&shown) <= max.max(1), "{shown:?}");
+            let head = shown.strip_suffix(ELLIPSIS).unwrap();
+            prop_assert!(name.starts_with(head), "{shown:?}");
         }
 
         /// 全角だけの名前でも、文字を半分に切らない（残った文字はどれも元の名前の文字）
