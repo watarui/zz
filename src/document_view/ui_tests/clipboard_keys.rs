@@ -1,0 +1,111 @@
+//! コピー・カット・貼り付けのキー（macOS は Cmd-C / X / V、Linux は Ctrl-Insert / Shift-Delete / Shift-Insert）。
+//!
+//! Vim の Normal・Visual モードでは、フォーカスはエディタコンポーネントでなく置き場所にあるので、キーはアプリの割り当て
+//! （`keymap` の文脈なしの割り当て）から届く。アクションを直に送るテスト（`context_menu`）と違い、キーを押して
+//! 割り当てからタブの画面に届くまでの道を確かめる。
+
+use gpui_kit::{ClipboardItem, TestAppContext};
+use zz_core::vim::ModeKind;
+
+use super::{clipboard, keys, mode, open, press, text, without_vim};
+use crate::test_support::clipboard_key;
+
+#[gpui_kit::test]
+fn copy_key_copies_the_visual_selection(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "vll");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("abc"));
+    assert_eq!(text(&view, cx), "abc def\n");
+}
+
+#[gpui_kit::test]
+fn copy_key_copies_the_visual_line_selection(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "jV");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
+}
+
+#[gpui_kit::test]
+fn cut_key_removes_the_visual_selection_and_copies_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "vll");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(text(&view, cx), " def\n");
+    assert_eq!(clipboard(cx).as_deref(), Some("abc"));
+}
+
+#[gpui_kit::test]
+fn cut_key_removes_the_visual_line_selection_and_copies_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "jV");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(text(&view, cx), "abc\nghi\n");
+    assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
+}
+
+/// Visual で写したものを、Normal で貼る（別の所に 1 回だけ入る）
+#[gpui_kit::test]
+fn copied_visual_selection_pastes_once_elsewhere(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "vll");
+    press(cx, &clipboard_key("c"));
+    keys(cx, "<esc>j0");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    press(cx, &clipboard_key("v"));
+    assert_eq!(text(&view, cx), "abc\nabcdef\n");
+}
+
+/// マウスでなぞって選び（Vim は Visual になる）、キーで写す
+#[gpui_kit::test]
+fn copy_key_copies_a_selection_made_by_dragging(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def ghi\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let row = bounds.top() + gpui_kit::px(4.);
+    let start = gpui_kit::point(bounds.left() + gpui_kit::px(1.), row);
+    // 行末より右まで（テストでは文字の幅が本物と違うので、行の途中の位置は決められない）
+    let end = gpui_kit::point(bounds.right() - gpui_kit::px(4.), row);
+    let none = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    cx.simulate_mouse_move(end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    let chosen = super::selected(&view, cx);
+    assert!(!chosen.is_empty(), "{chosen:?}");
+    press(cx, &clipboard_key("c"));
+    let expected = &"abc def ghi\n"[chosen];
+    assert_eq!(clipboard(cx).as_deref(), Some(expected));
+}
+
+#[gpui_kit::test]
+fn clipboard_keys_work_once_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
+    keys(cx, "A");
+    press(cx, &clipboard_key("v"));
+    assert_eq!(text(&view, cx), "abcxy\n");
+}
+
+#[gpui_kit::test]
+fn clipboard_keys_work_once_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", without_vim);
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "<s-right><s-right><s-right>");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("abc"));
+    press(cx, &clipboard_key("x"));
+    assert_eq!(text(&view, cx), " def\n");
+    keys(cx, "<end>");
+    press(cx, &clipboard_key("v"));
+    assert_eq!(text(&view, cx), " defabc\n");
+}

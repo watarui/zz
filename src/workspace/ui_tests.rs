@@ -17,6 +17,7 @@
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
 //! | [`git_tests`] | ステータスバーの git の表示（読み直すとき）と HEAD との比較（git は `MemoryHost` から渡す） |
+//! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +41,7 @@ use crate::pane::Pane;
 use crate::session::{SavedTab, Session};
 use crate::test_support::{act, input, press, primary, render};
 
+mod clipboard_keys_tests;
 mod compare_tests;
 mod deferred_tests;
 mod git_tests;

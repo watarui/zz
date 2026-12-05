@@ -8,6 +8,7 @@
 
 mod against_core;
 mod base_folder;
+mod clipboard_keys;
 mod column_colors;
 mod context_menu;
 mod ex_commands;
