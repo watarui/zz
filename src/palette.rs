@@ -16,16 +16,16 @@ use zz_core::vim::{Toggle, VimOption};
 
 use zz_core::app::tabs::DocumentId;
 
+use crate::actions::{
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
+    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, RevealInFileManager, Save,
+    SaveAs, SelectTheme, ToggleFileFinder, TogglePin, ToggleVim,
+};
 use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     DeleteColumns, DeleteRows, FileAction, FilterByCell, HideFilter, InsertColumnLeft,
     InsertColumnRight, InsertRowAbove, InsertRowBelow, SelectNextOccurrence, ShowAi, ShowFilter,
     ShowFind, ShowReplace, ToggleTable, sort_items,
-};
-use crate::workspace::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, RevealInFileManager, Save,
-    SaveAs, SelectTheme, ToggleFileFinder, TogglePin, ToggleVim,
 };
 
 /// パレットで選ばれたときにすること

@@ -16,8 +16,8 @@ use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::super::DocumentView;
 use super::{open_in, open_scratch};
+use crate::actions::CompareWithHead;
 use crate::host::memory::MemoryHost;
-use crate::workspace::CompareWithHead;
 
 fn info(head: Head, file: FileStatus, last_commit: Option<Commit>) -> GitInfo {
     GitInfo {

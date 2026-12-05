@@ -27,10 +27,11 @@ use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::AppConfig;
 
+use super::Workspace;
 use super::palette_host::Purpose;
-use super::{
+use crate::actions::{
     CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, SelectTheme, ToggleFileFinder,
-    TogglePalette, TogglePin, Workspace,
+    TogglePalette, TogglePin,
 };
 use crate::diff_view::DiffView;
 use crate::host::memory::{MemoryHost, SavedSession};
@@ -567,8 +568,8 @@ fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
 fn plugin_folders_are_created_before_opening(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (_workspace, cx) = open(cx, &host, None);
-    act(cx, super::OpenThemesFolder);
-    act(cx, super::OpenSyntaxFolder);
+    act(cx, crate::actions::OpenThemesFolder);
+    act(cx, crate::actions::OpenSyntaxFolder);
     let folders = host.created_folders();
     assert_eq!(folders.len(), 2, "{folders:?}");
     assert!(folders[0].ends_with("zz/themes"), "{folders:?}");
@@ -587,10 +588,10 @@ fn plugin_folders_are_created_before_opening(cx: &mut TestAppContext) {
 fn reveal_selects_the_file_of_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, super::RevealInFileManager);
+    act(cx, crate::actions::RevealInFileManager);
     assert_eq!(host.revealed(), []);
     open_path(&workspace, cx, "/w/a.txt");
-    act(cx, super::RevealInFileManager);
+    act(cx, crate::actions::RevealInFileManager);
     assert_eq!(
         host.revealed(),
         [(PathBuf::from("/w/a.txt"), crate::host::Reveal::Select)]
@@ -608,7 +609,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // デフォルトは ON
-    act(cx, super::ToggleVim);
+    act(cx, crate::actions::ToggleVim);
     assert!(!vim_enabled(&workspace, cx));
     // 設定ファイルを書き換えた（Vim のことは書いていない）
     host.write_config("[editor]\n");
@@ -627,7 +628,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
 fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, super::ToggleVim);
+    act(cx, crate::actions::ToggleVim);
     // テーマを選ぶと設定ファイルに書くので、少しあとに設定を読み直す
     act(cx, SelectTheme);
     press(cx, "enter");
@@ -642,7 +643,7 @@ fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
     let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     assert_eq!(current, name);
     // もう一度切り替えれば ON に戻る
-    act(cx, super::ToggleVim);
+    act(cx, crate::actions::ToggleVim);
     assert!(vim_enabled(&workspace, cx));
 }
 
@@ -836,7 +837,7 @@ fn vim_tab_commands_work_in_the_diff_viewer(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_vim(cx, &host);
     cx.update(|_, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("abd".into())));
-    act(cx, super::CompareWithClipboard);
+    act(cx, crate::actions::CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
     press(cx, ":");
@@ -884,7 +885,7 @@ fn a_symlink_keeps_its_own_path_and_saves_to_the_target(cx: &mut TestAppContext)
     open_path(&workspace, cx, "/w/a.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     input(cx, "x");
-    act(cx, super::Save);
+    act(cx, crate::actions::Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"xalpha\n"[..]));
 }
 

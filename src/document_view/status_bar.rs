@@ -12,8 +12,8 @@ use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::grid::GridPane;
+use crate::actions::ToggleVim;
 use crate::i18n::t;
-use crate::workspace::ToggleVim;
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -16,7 +16,7 @@ use crate::document_view::{
     ToggleWrap, UseSelectionForFind,
 };
 
-use crate::workspace::{
+use crate::actions::{
     CloseTab, NewTab, NextTab, OpenFile, OpenSettings, PreviousTab, Quit, RevealInFileManager,
     Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5,
     SelectTab6, SelectTab7, SelectTab8, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,

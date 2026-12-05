@@ -13,9 +13,9 @@ use zz_core::app::finder::{Candidate, Preview, Source};
 use zz_core::app::tabs::DocumentId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
+use crate::actions::{CloseTab, NewTab};
 use crate::palette::{Entry, Run};
 use crate::test_support::{input, press};
-use crate::workspace::{CloseTab, NewTab};
 
 /// 受け取ったイベント（読みやすい文にしたもの）
 type Events = Rc<RefCell<Vec<String>>>;

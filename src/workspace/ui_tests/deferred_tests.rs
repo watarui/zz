@@ -17,11 +17,12 @@ use super::{
     open_with, pinned, press, primary, scratch, selected, session, tab_ids, told, wait_for_persist,
     with_vim, without_vim,
 };
+use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
 use crate::palette::Compare;
 use crate::session::{SavedTab, Session};
+use crate::workspace::Workspace;
 use crate::workspace::hosted::Hosted;
-use crate::workspace::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2, Workspace};
 
 /// 画面を作ってあるタブ（並びの順）
 fn created(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u128> {
