@@ -1,15 +1,22 @@
-//! 行単位の差分（AI の結果の確認に使う）。
+//! 行単位の差分（AI の結果の確認と、タブの差分ビューアに使う）。
 //!
 //! 「種類 + 変更前の行番号（Optional）+ 変更後の行番号（Optional）」の struct で表すと、
 //! 「変わっていない行なのに行番号がない」のようなありえない値も作れる。ここでは種類ごとに持つものが違う
 //! sum type にして、ありえない値を作れないようにした（Make Illegal States Unrepresentable）。
 //!
-//! 行番号は 1 始まり。行の中の「変わった文字」の範囲は UTF-8 のバイトオフセットで、
+//! 行は文字列を写さず、比べたテキストの中の範囲（UTF-8 のバイトオフセット。行末の改行は含めない）で持つ。
+//! どちらのテキストを指すかは種類で決まる（変わっていない行と削除した行は変更前、追加した行は変更後）。
+//!
+//! 行番号は 1 始まり。行の中の「変わった文字」の範囲は行の先頭からのバイトオフセットで、
 //! 書記素（見た目の 1 文字）の境目にそろう。
+//!
+//! 大きなテキストでは比べるのに時間がかかるので、上限の時刻（`deadline`）を渡せる。過ぎたら、比べきれなかった所を
+//! まとめて置き換えにした粗い差分（[`Precision::Coarse`]）にする。粗い差分でも、変更前に当てると変更後になる。
 
 use std::ops::Range;
+use std::time::Instant;
 
-use similar::{Algorithm, DiffTag, capture_diff_slices};
+use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// 変更の前後に残す、変わっていない行の数
@@ -18,22 +25,56 @@ pub const DEFAULT_CONTEXT: usize = 3;
 /// 対になる 2 行の文字を比べる上限（書記素の数の合計）。長すぎる行は重いので行ごと色を付けるだけにする
 const CHARACTER_DIFF_LIMIT: usize = 4000;
 
+/// 差分の細かさ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Precision {
+    /// 最後まで比べた
+    Exact,
+    /// 上限の時刻を過ぎたので、比べきれなかった所をまとめて置き換えにした（変わった文字の印も、過ぎてからは付けない）
+    Coarse,
+}
+
+impl Precision {
+    /// 比べ終わったときに上限の時刻を過ぎていれば粗い（途中で過ぎていれば、終わったときにも過ぎている）
+    fn after(deadline: Option<Instant>) -> Self {
+        if passed(deadline) {
+            Self::Coarse
+        } else {
+            Self::Exact
+        }
+    }
+}
+
+fn passed(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+/// `source` の中の 1 行（範囲が外れていれば空。ここで作る範囲は外れない）
+#[must_use]
+pub fn line_text<'a>(source: &'a str, line: &Range<usize>) -> &'a str {
+    source.get(line.clone()).unwrap_or_default()
+}
+
 /// 1 行の差分
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineChange {
+    /// 変わっていない行（`line` は変更前のテキストの中。変更後も同じ中身）
     Same {
         old: usize,
         new: usize,
-        text: String,
+        line: Range<usize>,
     },
-    Removed {
-        old: usize,
-        text: String,
-    },
-    Added {
-        new: usize,
-        text: String,
-    },
+    /// 削除した行（`line` は変更前のテキストの中）
+    Removed { old: usize, line: Range<usize> },
+    /// 追加した行（`line` は変更後のテキストの中）
+    Added { new: usize, line: Range<usize> },
+}
+
+/// [`lines`] の結果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineDiff {
+    pub changes: Vec<LineChange>,
+    pub precision: Precision,
 }
 
 /// [`hunks`] の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
@@ -46,12 +87,14 @@ pub enum Hunk {
 
 /// 全行の差分（変わっていない行も含む）。変更のまとまりの中では、削除した行を追加した行より先に並べる。
 #[must_use]
-pub fn lines(old: &str, new: &str) -> Vec<LineChange> {
+pub fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff {
     let old_lines = split(old);
     let new_lines = split(new);
+    let old_texts: Vec<&str> = old_lines.iter().map(|line| line_text(old, line)).collect();
+    let new_texts: Vec<&str> = new_lines.iter().map(|line| line_text(new, line)).collect();
     let mut removed = vec![false; old_lines.len()];
     let mut inserted = vec![false; new_lines.len()];
-    for op in capture_diff_slices(Algorithm::Myers, &old_lines, &new_lines) {
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, deadline) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
             removed[old_range].fill(true);
@@ -60,42 +103,33 @@ pub fn lines(old: &str, new: &str) -> Vec<LineChange> {
             inserted[new_range].fill(true);
         }
     }
+    let precision = Precision::after(deadline);
 
-    let mut result = Vec::with_capacity(old_lines.len().max(new_lines.len()));
-    let (mut o, mut n) = (0, 0);
+    let mut changes = Vec::with_capacity(old_lines.len().max(new_lines.len()));
+    let mut old_lines = old_lines.into_iter().zip(removed).enumerate().peekable();
+    let mut new_lines = new_lines.into_iter().zip(inserted).enumerate().peekable();
     loop {
-        if o < old_lines.len() && removed[o] {
-            result.push(LineChange::Removed {
-                old: o + 1,
-                text: old_lines[o].to_string(),
-            });
-            o += 1;
-        } else if n < new_lines.len() && inserted[n] {
-            result.push(LineChange::Added {
-                new: n + 1,
-                text: new_lines[n].to_string(),
-            });
-            n += 1;
-        } else if o < old_lines.len() && n < new_lines.len() {
-            result.push(LineChange::Same {
+        if let Some((o, (line, _))) = old_lines.next_if(|(_, (_, removed))| *removed) {
+            changes.push(LineChange::Removed { old: o + 1, line });
+        } else if let Some((n, (line, _))) = new_lines.next_if(|(_, (_, inserted))| *inserted) {
+            changes.push(LineChange::Added { new: n + 1, line });
+        } else if let (Some((o, (line, _))), Some((n, _))) = (old_lines.next(), new_lines.next()) {
+            changes.push(LineChange::Same {
                 old: o + 1,
                 new: n + 1,
-                text: old_lines[o].to_string(),
+                line,
             });
-            o += 1;
-            n += 1;
         } else {
             break;
         }
     }
-    result
+    LineDiff { changes, precision }
 }
 
 /// 変更の前後 `context` 行だけを残し、それ以外の変わっていない行は [`Hunk::Skipped`] にまとめる。
 /// 変更がなければ空。
 #[must_use]
-pub fn hunks(old: &str, new: &str, context: usize) -> Vec<Hunk> {
-    let all = lines(old, new);
+pub fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
     let changed: Vec<usize> = all
         .iter()
         .enumerate()
@@ -139,14 +173,22 @@ pub fn hunks(old: &str, new: &str, context: usize) -> Vec<Hunk> {
 
 // 左右に並べる（GitHub の Split 表示）
 
-/// 左右の片側の 1 行
+/// 左右の片側の 1 行。`line` は、左（削除した行）なら変更前、右（追加した行）なら変更後のテキストの中
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Side {
     /// 1 始まり
     pub number: usize,
-    pub text: String,
-    /// 変わった文字の範囲（バイトオフセット）。左右で対になる行があるときだけ
+    pub line: Range<usize>,
+    /// 変わった文字の範囲（行の先頭からのバイトオフセット）。左右で対になる行があるときだけ
     pub highlights: Vec<Range<usize>>,
+}
+
+impl Side {
+    /// この行の中身。`source` はこの行のある側のテキスト
+    #[must_use]
+    pub fn text<'a>(&self, source: &'a str) -> &'a str {
+        line_text(source, &self.line)
+    }
 }
 
 /// 変更のまとまりの中の 1 行。左右を 2 つの `Option` で持つと両方 `None` も作れるので、
@@ -181,84 +223,113 @@ impl Pair {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
+    /// 変わっていない行（`line` は変更前のテキストの中）
     Same {
         old: usize,
         new: usize,
-        text: String,
+        line: Range<usize>,
     },
     Changed(Pair),
     /// 変わっていない行を省いた（行数）
     Skipped(usize),
 }
 
+/// [`side_by_side`] の結果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideBySide {
+    pub rows: Vec<Row>,
+    pub precision: Precision,
+}
+
 /// 変更前を左、変更後を右に並べる。変更のまとまりの中では削除と追加を順に対にする。
 #[must_use]
-pub fn side_by_side(old: &str, new: &str, context: usize) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let mut removed = Vec::new();
-    let mut added = Vec::new();
-    for hunk in hunks(old, new, context) {
+pub fn side_by_side(old: &str, new: &str, context: usize, deadline: Option<Instant>) -> SideBySide {
+    let mut pairing = Pairing {
+        old,
+        new,
+        deadline,
+        rows: Vec::new(),
+        removed: Vec::new(),
+        added: Vec::new(),
+    };
+    for hunk in hunks(lines(old, new, deadline).changes, context) {
         match hunk {
-            Hunk::Line(LineChange::Removed { old, text }) => removed.push((old, text)),
-            Hunk::Line(LineChange::Added { new, text }) => added.push((new, text)),
-            Hunk::Line(LineChange::Same { old, new, text }) => {
-                flush(&mut rows, &mut removed, &mut added);
-                rows.push(Row::Same { old, new, text });
+            Hunk::Line(LineChange::Removed { old, line }) => pairing.removed.push((old, line)),
+            Hunk::Line(LineChange::Added { new, line }) => pairing.added.push((new, line)),
+            Hunk::Line(LineChange::Same { old, new, line }) => {
+                pairing.flush();
+                pairing.rows.push(Row::Same { old, new, line });
             }
             Hunk::Skipped(count) => {
-                flush(&mut rows, &mut removed, &mut added);
-                rows.push(Row::Skipped(count));
+                pairing.flush();
+                pairing.rows.push(Row::Skipped(count));
             }
         }
     }
-    flush(&mut rows, &mut removed, &mut added);
-    rows
+    pairing.flush();
+    SideBySide {
+        rows: pairing.rows,
+        precision: Precision::after(deadline),
+    }
 }
 
-/// たまった削除と追加を、前から順に対にして並べる
-fn flush(
-    rows: &mut Vec<Row>,
-    removed: &mut Vec<(usize, String)>,
-    added: &mut Vec<(usize, String)>,
-) {
-    let side = |(number, text): (usize, String)| Side {
-        number,
-        text,
-        highlights: Vec::new(),
-    };
-    let mut removed = std::mem::take(removed).into_iter();
-    let mut added = std::mem::take(added).into_iter();
-    loop {
-        let pair = match (removed.next(), added.next()) {
-            (Some(left), Some(right)) => {
-                let changes = character_changes(&left.1, &right.1);
-                Pair::Both {
-                    left: Side {
-                        highlights: changes.old,
-                        ..side(left)
-                    },
-                    right: Side {
-                        highlights: changes.new,
-                        ..side(right)
-                    },
-                }
-            }
-            (Some(left), None) => Pair::Removed(side(left)),
-            (None, Some(right)) => Pair::Added(side(right)),
-            (None, None) => break,
+/// 左右に並べている途中（たまった削除と追加）
+struct Pairing<'a> {
+    old: &'a str,
+    new: &'a str,
+    deadline: Option<Instant>,
+    rows: Vec<Row>,
+    removed: Vec<(usize, Range<usize>)>,
+    added: Vec<(usize, Range<usize>)>,
+}
+
+impl Pairing<'_> {
+    /// たまった削除と追加を、前から順に対にして並べる
+    fn flush(&mut self) {
+        let side = |(number, line): (usize, Range<usize>)| Side {
+            number,
+            line,
+            highlights: Vec::new(),
         };
-        rows.push(Row::Changed(pair));
+        let mut removed = std::mem::take(&mut self.removed).into_iter();
+        let mut added = std::mem::take(&mut self.added).into_iter();
+        loop {
+            let pair = match (removed.next(), added.next()) {
+                (Some(left), Some(right)) => {
+                    let changes = character_changes(
+                        line_text(self.old, &left.1),
+                        line_text(self.new, &right.1),
+                        self.deadline,
+                    );
+                    Pair::Both {
+                        left: Side {
+                            highlights: changes.old,
+                            ..side(left)
+                        },
+                        right: Side {
+                            highlights: changes.new,
+                            ..side(right)
+                        },
+                    }
+                }
+                (Some(left), None) => Pair::Removed(side(left)),
+                (None, Some(right)) => Pair::Added(side(right)),
+                (None, None) => break,
+            };
+            self.rows.push(Row::Changed(pair));
+        }
     }
 }
 
 // 上下に並べる（GitHub の Unified 表示）
 
+/// 上下に並べた 1 行（行の範囲の指す側は [`Row`] と同じ）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnifiedLine {
     Same {
         old: usize,
         new: usize,
-        text: String,
+        line: Range<usize>,
     },
     Removed(Side),
     Added(Side),
@@ -285,12 +356,12 @@ pub fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
     for row in rows {
         match row {
             Row::Changed(pair) => pending.push(pair),
-            Row::Same { old, new, text } => {
+            Row::Same { old, new, line } => {
                 flush(&mut result, &mut pending);
                 result.push(UnifiedLine::Same {
                     old: *old,
                     new: *new,
-                    text: text.clone(),
+                    line: line.clone(),
                 });
             }
             Row::Skipped(count) => {
@@ -333,9 +404,12 @@ pub struct CharacterChanges {
 }
 
 /// 対になる 2 行で、変わった文字の範囲。書記素ごとに比べ、続いている範囲はまとめる。
-/// 長すぎる行は比べない（空を返す）。
+/// 長すぎる行と、上限の時刻を過ぎてからは比べない（空を返す）。
 #[must_use]
-pub fn character_changes(old: &str, new: &str) -> CharacterChanges {
+pub fn character_changes(old: &str, new: &str, deadline: Option<Instant>) -> CharacterChanges {
+    if passed(deadline) {
+        return CharacterChanges::default();
+    }
     let old_graphemes: Vec<(usize, &str)> = old.grapheme_indices(true).collect();
     let new_graphemes: Vec<(usize, &str)> = new.grapheme_indices(true).collect();
     if old_graphemes.len() + new_graphemes.len() > CHARACTER_DIFF_LIMIT {
@@ -344,7 +418,7 @@ pub fn character_changes(old: &str, new: &str) -> CharacterChanges {
     let old_texts: Vec<&str> = old_graphemes.iter().map(|&(_, g)| g).collect();
     let new_texts: Vec<&str> = new_graphemes.iter().map(|&(_, g)| g).collect();
     let mut changes = CharacterChanges::default();
-    for op in capture_diff_slices(Algorithm::Myers, &old_texts, &new_texts) {
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, deadline) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
             push_merged(
@@ -376,14 +450,16 @@ fn push_merged(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
     }
 }
 
-/// 改行で分ける。末尾の改行の後ろは行にしない。空のテキストは 0 行。
-fn split(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
+/// 改行で分けた行の範囲（改行は含めない）。末尾の改行の後ろは行にしない。空のテキストは 0 行。
+fn split(text: &str) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (at, _) in text.match_indices('\n') {
+        lines.push(start..at);
+        start = at + 1;
     }
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if text.ends_with('\n') {
-        lines.pop();
+    if start < text.len() {
+        lines.push(start..text.len());
     }
     lines
 }
@@ -396,104 +472,205 @@ fn split(text: &str) -> Vec<&str> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::time::Duration;
 
-    fn side(number: usize, text: &str, highlights: Vec<Range<usize>>) -> Side {
-        Side {
-            number,
-            text: text.to_string(),
-            highlights,
-        }
+    /// もう過ぎた上限の時刻（すぐに打ち切る）
+    fn past() -> Instant {
+        let now = Instant::now();
+        now.checked_sub(Duration::from_secs(1)).unwrap_or(now)
     }
 
-    fn same(old: usize, new: usize, text: &str) -> LineChange {
-        LineChange::Same {
-            old,
-            new,
-            text: text.to_string(),
-        }
+    /// 差分を、種類の印（`=` `-` `+`）と行の中身の並びにする（範囲を指す側のテキストから引く）
+    fn described<'a>(changes: &[LineChange], old: &'a str, new: &'a str) -> Vec<(char, &'a str)> {
+        changes
+            .iter()
+            .map(|change| match change {
+                LineChange::Same { line, .. } => ('=', line_text(old, line)),
+                LineChange::Removed { line, .. } => ('-', line_text(old, line)),
+                LineChange::Added { line, .. } => ('+', line_text(new, line)),
+            })
+            .collect()
+    }
+
+    /// 左右の並びを、左の中身・右の中身の並びにする（省いた所は `⋯`）
+    fn described_rows<'a>(rows: &[Row], old: &'a str, new: &'a str) -> Vec<(&'a str, &'a str)> {
+        rows.iter()
+            .map(|row| match row {
+                Row::Same { line, .. } => (line_text(old, line), line_text(old, line)),
+                Row::Changed(pair) => (
+                    pair.left().map_or("", |side| side.text(old)),
+                    pair.right().map_or("", |side| side.text(new)),
+                ),
+                Row::Skipped(_) => ("⋯", "⋯"),
+            })
+            .collect()
     }
 
     #[test]
     fn line_diff() {
+        let (old, new) = ("a\nb\nc\n", "a\nB\nc\nd\n");
+        let diff = lines(old, new, None);
+        assert_eq!(diff.precision, Precision::Exact);
         assert_eq!(
-            lines("a\nb\nc\n", "a\nB\nc\nd\n"),
+            diff.changes,
             [
-                same(1, 1, "a"),
-                LineChange::Removed {
-                    old: 2,
-                    text: "b".to_string()
+                LineChange::Same {
+                    old: 1,
+                    new: 1,
+                    line: 0..1
                 },
-                LineChange::Added {
-                    new: 2,
-                    text: "B".to_string()
+                LineChange::Removed { old: 2, line: 2..3 },
+                LineChange::Added { new: 2, line: 2..3 },
+                LineChange::Same {
+                    old: 3,
+                    new: 3,
+                    line: 4..5
                 },
-                same(3, 3, "c"),
-                LineChange::Added {
-                    new: 4,
-                    text: "d".to_string()
-                },
+                LineChange::Added { new: 4, line: 6..7 },
             ]
         );
-        assert_eq!(hunks("x\n", "x\n", DEFAULT_CONTEXT), []);
+        assert_eq!(
+            described(&diff.changes, old, new),
+            [('=', "a"), ('-', "b"), ('+', "B"), ('=', "c"), ('+', "d")]
+        );
+        assert_eq!(
+            hunks(lines("x\n", "x\n", None).changes, DEFAULT_CONTEXT),
+            []
+        );
+    }
+
+    /// 行の範囲は改行を含まない。末尾の改行の後ろは行にしない
+    #[test]
+    fn splits_lines_into_ranges_without_newlines() {
+        assert_eq!(split(""), Vec::<Range<usize>>::new());
+        assert_eq!(split("\n"), [0..0]);
+        assert_eq!(split("a\n\nbc"), [0..1, 2..2, 3..5]);
+        assert_eq!(split("a\n\n"), [0..1, 2..2]);
+    }
+
+    /// 上限の時刻を過ぎていたら、共通の先頭と末尾のほかはまとめて置き換える（粗い差分だと知らせる）
+    #[test]
+    fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
+        let (old, new) = ("a\nb\nc\nd\ne\n", "a\nc\nX\nd\ne\n");
+        let exact = lines(old, new, None);
+        assert_eq!(
+            described(&exact.changes, old, new),
+            [
+                ('=', "a"),
+                ('-', "b"),
+                ('=', "c"),
+                ('+', "X"),
+                ('=', "d"),
+                ('=', "e")
+            ]
+        );
+        let coarse = lines(old, new, Some(past()));
+        assert_eq!(coarse.precision, Precision::Coarse);
+        assert_eq!(
+            described(&coarse.changes, old, new),
+            [
+                ('=', "a"),
+                ('-', "b"),
+                ('-', "c"),
+                ('+', "c"),
+                ('+', "X"),
+                ('=', "d"),
+                ('=', "e")
+            ]
+        );
+        // 左右の並びも粗いと知らせ、変わった文字の印は付けない
+        let rows = side_by_side(old, new, DEFAULT_CONTEXT, Some(past()));
+        assert_eq!(rows.precision, Precision::Coarse);
+        assert!(rows.rows.iter().all(|row| match row {
+            Row::Changed(Pair::Both { left, right }) =>
+                left.highlights.is_empty() && right.highlights.is_empty(),
+            _ => true,
+        }));
+        // 時刻がまだなら細かい
+        let later = Instant::now() + Duration::from_secs(3600);
+        assert_eq!(lines(old, new, Some(later)), exact);
     }
 
     #[test]
     fn side_by_side_rows() {
-        let rows = side_by_side(
-            "a\n2日(月),出勤\n3日(火)\nz\n",
-            "a\n2日(日),出勤\nz\nadd\n",
-            DEFAULT_CONTEXT,
-        );
+        let (old, new) = ("a\n2日(月),出勤\n3日(火)\nz\n", "a\n2日(日),出勤\nz\nadd\n");
+        let rows = side_by_side(old, new, DEFAULT_CONTEXT, None);
+        assert_eq!(rows.precision, Precision::Exact);
         // バイトオフセットなので「月」「日」は 5..8
         assert_eq!(
-            rows,
+            rows.rows,
             [
                 Row::Same {
                     old: 1,
                     new: 1,
-                    text: "a".to_string()
+                    line: 0..1
                 },
                 Row::Changed(Pair::Both {
-                    left: side(2, "2日(月),出勤", vec![5..8]),
-                    right: side(2, "2日(日),出勤", vec![5..8]),
+                    left: Side {
+                        number: 2,
+                        line: 2..18,
+                        highlights: vec![5..8]
+                    },
+                    right: Side {
+                        number: 2,
+                        line: 2..18,
+                        highlights: vec![5..8]
+                    },
                 }),
-                Row::Changed(Pair::Removed(side(3, "3日(火)", vec![]))),
+                Row::Changed(Pair::Removed(Side {
+                    number: 3,
+                    line: 19..28,
+                    highlights: vec![]
+                })),
                 Row::Same {
                     old: 4,
                     new: 3,
-                    text: "z".to_string()
+                    line: 29..30
                 },
-                Row::Changed(Pair::Added(side(4, "add", vec![]))),
+                Row::Changed(Pair::Added(Side {
+                    number: 4,
+                    line: 21..24,
+                    highlights: vec![]
+                })),
+            ]
+        );
+        assert_eq!(
+            described_rows(&rows.rows, old, new),
+            [
+                ("a", "a"),
+                ("2日(月),出勤", "2日(日),出勤"),
+                ("3日(火)", ""),
+                ("z", "z"),
+                ("", "add")
             ]
         );
     }
 
     #[test]
     fn rearrange_as_unified() {
-        let rows = side_by_side("a\nb\nc\n", "a\nB\nC\nd\n", DEFAULT_CONTEXT);
+        let (old, new) = ("a\nb\nc\n", "a\nB\nC\nd\n");
+        let rows = side_by_side(old, new, DEFAULT_CONTEXT, None).rows;
         let lines = unified(&rows);
-        let kinds: Vec<&str> = lines
+        let described: Vec<(&str, &str)> = lines
             .iter()
             .map(|line| match line {
-                UnifiedLine::Same { .. } => "same",
-                UnifiedLine::Removed(_) => "removed",
-                UnifiedLine::Added(_) => "added",
-                UnifiedLine::Skipped(_) => "skipped",
+                UnifiedLine::Same { line, .. } => ("same", line_text(old, line)),
+                UnifiedLine::Removed(side) => ("removed", side.text(old)),
+                UnifiedLine::Added(side) => ("added", side.text(new)),
+                UnifiedLine::Skipped(_) => ("skipped", ""),
             })
             .collect();
         assert_eq!(
-            kinds,
-            ["same", "removed", "removed", "added", "added", "added"]
+            described,
+            [
+                ("same", "a"),
+                ("removed", "b"),
+                ("removed", "c"),
+                ("added", "B"),
+                ("added", "C"),
+                ("added", "d")
+            ]
         );
-        let texts: Vec<&str> = lines
-            .iter()
-            .map(|line| match line {
-                UnifiedLine::Same { text, .. } => text.as_str(),
-                UnifiedLine::Removed(side) | UnifiedLine::Added(side) => side.text.as_str(),
-                UnifiedLine::Skipped(_) => "",
-            })
-            .collect();
-        assert_eq!(texts, ["a", "b", "c", "B", "C", "d"]);
         assert_eq!(
             counts(&rows),
             Counts {
@@ -505,24 +682,30 @@ mod tests {
             "1\n2\n3\n4\n5\n6\n7\n8\n9\n",
             "1\n2\n3\n4\n5\n6\n7\n8\nX\n",
             usize::MAX,
+            None,
         );
-        assert_eq!(all.len(), 9, "context が大きくても全行を出す");
+        assert_eq!(all.rows.len(), 9, "context が大きくても全行を出す");
     }
 
     #[test]
     fn groups_changed_characters() {
-        let changes = character_changes("abcdef", "abXYef");
+        let changes = character_changes("abcdef", "abXYef", None);
         assert_eq!(changes.old, [2..4]);
         assert_eq!(changes.new, [2..4]);
+        // 上限の時刻を過ぎていたら比べない
+        assert_eq!(
+            character_changes("abcdef", "abXYef", Some(past())),
+            CharacterChanges::default()
+        );
     }
 
     #[test]
     fn changed_chars_are_byte_ranges_per_grapheme() {
         // 「👍🏽」は 2 つのコードポイントで 1 つの書記素（8 バイト）。肌の色だけ変えても 1 文字ごと変わったことにする
-        let changes = character_changes("a👍🏽b", "a👍🏿b");
+        let changes = character_changes("a👍🏽b", "a👍🏿b", None);
         assert_eq!(changes.old, [1..9]);
         assert_eq!(changes.new, [1..9]);
-        let changes = character_changes("あいう", "あう");
+        let changes = character_changes("あいう", "あう", None);
         assert_eq!(changes.old, [3..6]);
         assert_eq!(changes.new, Vec::<std::ops::Range<usize>>::new());
     }
@@ -531,10 +714,13 @@ mod tests {
     fn skips_char_diff_for_long_lines() {
         let old = "a".repeat(2000);
         let new = "b".repeat(2001);
-        assert_eq!(character_changes(&old, &new), CharacterChanges::default());
+        assert_eq!(
+            character_changes(&old, &new, None),
+            CharacterChanges::default()
+        );
         // 上限ちょうどなら比べる
         let new = "b".repeat(2000);
-        let changes = character_changes(&old, &new);
+        let changes = character_changes(&old, &new, None);
         assert_eq!(changes.old, [0..2000]);
         assert_eq!(changes.new, [0..2000]);
     }
@@ -542,7 +728,7 @@ mod tests {
     /// 続いて変わった所（置き換えのすぐあとの削除など）は 1 つの範囲にまとめる
     #[test]
     fn merges_adjacent_changes() {
-        let changes = character_changes("abcd", "x");
+        let changes = character_changes("abcd", "x", None);
         assert_eq!(changes.old, [0..4]);
         assert_eq!(changes.new, [0..1]);
     }
@@ -554,16 +740,15 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let new = old.replace("\n10\n", "\nten\n");
-        let hunks = hunks(&old, &new, 2);
+        let hunks = hunks(lines(&old, &new, None).changes, 2);
         assert_eq!(hunks.first(), Some(&Hunk::Skipped(7)));
         let texts: Vec<&str> = hunks[1..7]
             .iter()
             .map(|hunk| match hunk {
-                Hunk::Line(
-                    LineChange::Same { text, .. }
-                    | LineChange::Removed { text, .. }
-                    | LineChange::Added { text, .. },
-                ) => text.as_str(),
+                Hunk::Line(LineChange::Same { line, .. } | LineChange::Removed { line, .. }) => {
+                    line_text(&old, line)
+                }
+                Hunk::Line(LineChange::Added { line, .. }) => line_text(&new, line),
                 Hunk::Skipped(_) => "",
             })
             .collect();
@@ -584,22 +769,30 @@ mod tests {
         prop::collection::vec("[abあ😀]{0,3}", 0..12)
     }
 
+    /// 打ち切らないか、すぐに打ち切る（粗い差分）
+    fn deadline(coarse: bool) -> Option<Instant> {
+        coarse.then(past)
+    }
+
     proptest! {
-        /// 差分から両側のテキストを組み立て直せる（差分を当てると変更後のテキストになる）
+        /// どの差分（粗い差分を含む）も、変更前に当てると変更後になる。変更前の側を読むと変更前に戻る
         #[test]
-        fn diff_rebuilds_both_sides(old in text(), new in text()) {
+        fn applying_the_diff_to_old_gives_new(old in text(), new in text(), coarse: bool) {
             let old_text = join(&old.iter().map(String::as_str).collect::<Vec<_>>());
             let new_text = join(&new.iter().map(String::as_str).collect::<Vec<_>>());
-            let diff = lines(&old_text, &new_text);
+            let diff = lines(&old_text, &new_text, deadline(coarse));
+            if coarse {
+                prop_assert_eq!(diff.precision, Precision::Coarse);
+            }
             let (mut rebuilt_old, mut rebuilt_new) = (Vec::new(), Vec::new());
-            for line in &diff {
-                match line {
-                    LineChange::Same { old, new, text } => {
-                        rebuilt_old.push((*old, text.as_str()));
-                        rebuilt_new.push((*new, text.as_str()));
+            for change in &diff.changes {
+                match change {
+                    LineChange::Same { old, new, line } => {
+                        rebuilt_old.push((*old, line_text(&old_text, line)));
+                        rebuilt_new.push((*new, line_text(&old_text, line)));
                     }
-                    LineChange::Removed { old, text } => rebuilt_old.push((*old, text.as_str())),
-                    LineChange::Added { new, text } => rebuilt_new.push((*new, text.as_str())),
+                    LineChange::Removed { old, line } => rebuilt_old.push((*old, line_text(&old_text, line))),
+                    LineChange::Added { new, line } => rebuilt_new.push((*new, line_text(&new_text, line))),
                 }
             }
             // 行番号は 1 から順に並ぶ
@@ -608,19 +801,41 @@ mod tests {
             prop_assert_eq!(join(&rebuilt_old.iter().map(|(_, t)| *t).collect::<Vec<_>>()), old_text.clone());
             prop_assert_eq!(join(&rebuilt_new.iter().map(|(_, t)| *t).collect::<Vec<_>>()), new_text.clone());
 
-            // 左右の並びでも、context を十分に取れば同じく組み立て直せる
-            let rows = side_by_side(&old_text, &new_text, usize::MAX);
-            let new_side: Vec<&str> = rows.iter().filter_map(|row| match row {
-                Row::Same { text, .. } => Some(text.as_str()),
-                Row::Changed(pair) => pair.right().map(|side| side.text.as_str()),
+            // 左右の並びでも、context を十分に取れば同じく当てられる
+            let side_by_side = side_by_side(&old_text, &new_text, usize::MAX, deadline(coarse));
+            let rows = &side_by_side.rows;
+            let applied: Vec<&str> = rows.iter().filter_map(|row| match row {
+                Row::Same { line, .. } => Some(line_text(&old_text, line)),
+                Row::Changed(pair) => pair.right().map(|side| side.text(&new_text)),
                 Row::Skipped(_) => None,
             }).collect();
             // 変更がなければ何も出さない
-            let expected = if old_text == new_text { String::new() } else { new_text };
-            prop_assert_eq!(join(&new_side), expected);
-            let counts = counts(&rows);
-            prop_assert_eq!(counts.removed, diff.iter().filter(|l| matches!(l, LineChange::Removed { .. })).count());
-            prop_assert_eq!(counts.added, diff.iter().filter(|l| matches!(l, LineChange::Added { .. })).count());
+            let expected = if old_text == new_text { String::new() } else { new_text.clone() };
+            prop_assert_eq!(join(&applied), expected);
+            let counts = counts(rows);
+            prop_assert_eq!(counts.removed, diff.changes.iter().filter(|l| matches!(l, LineChange::Removed { .. })).count());
+            prop_assert_eq!(counts.added, diff.changes.iter().filter(|l| matches!(l, LineChange::Added { .. })).count());
+            // 上下に並べ直しても同じ
+            let applied: Vec<&str> = unified(rows).iter().filter_map(|line| match line {
+                UnifiedLine::Same { line, .. } => Some(line_text(&old_text, line)),
+                UnifiedLine::Added(side) => Some(side.text(&new_text)),
+                UnifiedLine::Removed(_) | UnifiedLine::Skipped(_) => None,
+            }).collect();
+            let expected = if old_text == new_text { String::new() } else { new_text.clone() };
+            prop_assert_eq!(join(&applied), expected);
+        }
+
+        /// 改行で終わらないテキストでも、行の範囲から両側を組み立て直せる
+        #[test]
+        fn line_ranges_cover_texts_without_a_final_newline(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", coarse: bool) {
+            let diff = lines(&old, &new, deadline(coarse));
+            let new_lines: Vec<&str> = diff.changes.iter().filter_map(|change| match change {
+                LineChange::Same { line, .. } => Some(line_text(&old, line)),
+                LineChange::Added { line, .. } => Some(line_text(&new, line)),
+                LineChange::Removed { .. } => None,
+            }).collect();
+            let expected: Vec<&str> = new.lines().collect();
+            prop_assert_eq!(new_lines, expected);
         }
 
         /// 省いた行数と残した行数を足すと全行
@@ -628,20 +843,21 @@ mod tests {
         fn skipped_plus_kept_lines_cover_all(old in text(), new in text(), context in 0usize..4) {
             let old_text = join(&old.iter().map(String::as_str).collect::<Vec<_>>());
             let new_text = join(&new.iter().map(String::as_str).collect::<Vec<_>>());
-            let all = lines(&old_text, &new_text);
-            let hunks = hunks(&old_text, &new_text, context);
+            let all = lines(&old_text, &new_text, None).changes;
+            let has_change = all.iter().any(|line| !matches!(line, LineChange::Same { .. }));
+            let total_lines = all.len();
+            let hunks = hunks(all, context);
             let total: usize = hunks.iter().map(|hunk| match hunk {
                 Hunk::Line(_) => 1,
                 Hunk::Skipped(count) => *count,
             }).sum();
-            let has_change = all.iter().any(|line| !matches!(line, LineChange::Same { .. }));
-            prop_assert_eq!(total, if has_change { all.len() } else { 0 });
+            prop_assert_eq!(total, if has_change { total_lines } else { 0 });
         }
 
         /// 変わった文字を除くと、左右で同じ文字列（共通部分）が残る
         #[test]
         fn removing_changed_chars_makes_sides_equal(old in "[abあ😀\u{301}]{0,12}", new in "[abあ😀\u{301}]{0,12}") {
-            let changes = character_changes(&old, &new);
+            let changes = character_changes(&old, &new, None);
             let without = |text: &str, ranges: &[Range<usize>]| -> String {
                 let mut rest = String::new();
                 let mut from = 0;

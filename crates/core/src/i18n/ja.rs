@@ -135,6 +135,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Compare: Saved File", "比較: 保存されているファイル"),
     ("Compare: Tab \"{}\"", "比較: タブ「{}」"),
+    (
+        "Comparing took too long, so the remaining changes are shown as whole blocks",
+        "比べるのに時間がかかりすぎたので、残りの変更はまとめて置き換えとして出しています",
+    ),
+    ("Computing differences…", "差分を計算しています…"),
+    ("Computing…", "計算中…"),
     ("Conflicted", "競合"),
     (
         "Convert tabs to spaces (:retab 2 also changes the width)",
@@ -396,6 +402,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行番号を出す（nonumber で消す）",
     ),
     ("Show registers", "レジスタの中身"),
+    ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
     ("Sort by This Column", "この列で並べ替え"),
     (

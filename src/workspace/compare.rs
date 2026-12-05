@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
-use zz_core::app::diff::{self, Diff};
+use zz_core::app::diff;
 use zz_core::app::tabs::{DocumentId, TabsEvent};
 
 use super::Workspace;
@@ -124,22 +124,22 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match old {
-            Ok(old) => {
-                let diff = {
-                    let _span = crate::telemetry::span("diff.build");
-                    Diff::new(old, new)
-                };
-                self.open_diff(diff, window, cx);
-            }
+            Ok(old) => self.open_diff(old, new, window, cx),
             Err(message) => self.tell(message, cx),
         }
     }
 
-    /// 差分ビューアを新しいタブで開く
-    fn open_diff(&mut self, diff: Diff, window: &mut Window, cx: &mut Context<Self>) {
+    /// 差分ビューアを新しいタブで開く（タブは先に開き、差分はビューアが裏で計算する）
+    fn open_diff(
+        &mut self,
+        old: diff::Side,
+        new: diff::Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.next_id();
         let (config, host) = (self.config.clone(), self.host.clone());
-        let view = cx.new(|cx| DiffView::new(diff, config, host, window, cx));
+        let view = cx.new(|cx| DiffView::new(old, new, config, host, window, cx));
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(

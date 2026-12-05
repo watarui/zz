@@ -1,15 +1,23 @@
-//! 差分ビューアの状態（比べる 2 つのテキスト・並べ方・どこまで出すか）。
+//! 差分ビューアの状態（比べる 2 つのテキスト・並べ方・どこまで出すか・計算の進み）。
 //!
-//! 計算は [`crate::transform::line_diff`]。ここは表示の切り替えを持ち、切り替えたら行を作り直す。
-//! 行はテキストと切り替えだけで決まるので、作り直した結果を持っておく（描くたびに計算しない）。
+//! 計算は [`crate::transform::line_diff`]。大きなテキストでは時間がかかるので、計算は [`Job`] に切り出し、
+//! 呼ぶ側が好きな所（裏のスレッドなど）で [`Job::run`] して、結果（[`Computed`]）を [`Diff::finish`] で受け取る。
+//! 向きや範囲を切り替えると新しい [`Job`] を返し、それより前に頼んだ計算の結果は受け取らない（世代で見分ける）。
 //! 並べ方（上下 / 左右）の切り替えは、持っている左右の行（[`Row`]）から組み直す（差分は取り直さない）。
-//! 入力は切り替えだけで、外にしてほしいことはないので、`Command` は返さない。
+//!
+//! 行はテキストへの範囲で持つ（行を写さない）。一覧（[`Listing`]）を作るときに、持っているテキストから引く。
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::i18n::Language;
-use crate::transform::line_diff::{self, Counts, Row, Side as LineSide, UnifiedLine};
+use crate::transform::line_diff::{
+    self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine,
+};
+
+/// 行の差分にかける時間の上限。過ぎたら粗い差分にする（[`Precision::Coarse`]）
+pub const TIME_LIMIT: Duration = Duration::from_secs(2);
 
 /// 並べ方（GitHub と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +35,15 @@ pub enum Scope {
     Changes,
     /// 全行
     All,
+}
+
+impl Scope {
+    fn context(self) -> usize {
+        match self {
+            Self::Changes => line_diff::DEFAULT_CONTEXT,
+            Self::All => usize::MAX,
+        }
+    }
 }
 
 /// 比べる向き。画面では名前の並び（左・右）は変えず、矢印の向きで示す
@@ -47,6 +64,51 @@ pub struct Side {
     pub text: Arc<str>,
 }
 
+/// 計算の進み
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// 頼んだ計算の結果を待っている
+    Computing,
+    /// 結果がある（粗い差分か）
+    Ready(Precision),
+}
+
+/// 差分の計算 1 回分（全文は共有するだけなので、作るのも送るのも軽い）。どのスレッドで動かしてもよい
+#[derive(Debug, Clone)]
+#[must_use = "計算して Diff::finish に渡さないと、差分は計算中のまま"]
+pub struct Job {
+    generation: u64,
+    old: Arc<str>,
+    new: Arc<str>,
+    scope: Scope,
+}
+
+impl Job {
+    /// 計算する（`deadline` を過ぎたら粗い差分にする。`None` なら最後まで比べる）
+    #[must_use]
+    pub fn run(self, deadline: Option<Instant>) -> Computed {
+        let SideBySide { rows, precision } =
+            line_diff::side_by_side(&self.old, &self.new, self.scope.context(), deadline);
+        Computed {
+            generation: self.generation,
+            counts: line_diff::counts(&rows),
+            identical: self.old == self.new,
+            rows,
+            precision,
+        }
+    }
+}
+
+/// [`Job::run`] の結果
+#[derive(Debug, Clone)]
+pub struct Computed {
+    generation: u64,
+    rows: Vec<Row>,
+    counts: Counts,
+    identical: bool,
+    precision: Precision,
+}
+
 /// 描く行。並べ方ごとに行の形が違うので sum type にした
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lines<'a> {
@@ -54,7 +116,7 @@ pub enum Lines<'a> {
     Split(&'a [Row]),
 }
 
-/// 今の並べ方の行の形。左右なら [`Diff`] の持つ [`Row`] をそのまま描くので、上下のときだけ組み直した行を持つ
+/// 今の並べ方の行の形。左右なら持っている [`Row`] をそのまま描くので、上下のときだけ組み直した行を持つ
 #[derive(Debug, Clone)]
 enum Shape {
     Unified(Vec<UnifiedLine>),
@@ -119,6 +181,13 @@ pub struct Listing {
     lines: Vec<LineInfo>,
 }
 
+/// 一覧を作るときの、比べた 2 つのテキスト（行の範囲はここを指す）
+#[derive(Clone, Copy)]
+struct Sources<'a> {
+    old: &'a str,
+    new: &'a str,
+}
+
 impl Listing {
     #[must_use]
     pub fn text(&self) -> &str {
@@ -158,22 +227,26 @@ impl Listing {
         });
     }
 
-    fn push_removed(&mut self, side: &LineSide) {
+    fn push_same(&mut self, old: Option<usize>, new: Option<usize>, text: &str) {
+        self.push(LineKind::Same, old, new, text);
+    }
+
+    fn push_removed(&mut self, side: &LineSide, sources: Sources) {
         self.push_with(
             LineKind::Removed,
             Some(side.number),
             None,
-            &side.text,
+            side.text(sources.old),
             &side.highlights,
         );
     }
 
-    fn push_added(&mut self, side: &LineSide) {
+    fn push_added(&mut self, side: &LineSide, sources: Sources) {
         self.push_with(
             LineKind::Added,
             None,
             Some(side.number),
-            &side.text,
+            side.text(sources.new),
             &side.highlights,
         );
     }
@@ -184,15 +257,19 @@ impl Listing {
     }
 
     /// 上下に並べる: 削除した行の下に追加した行
-    fn unified(lines: &[UnifiedLine], language: Language) -> Self {
+    fn unified(lines: &[UnifiedLine], sources: Sources, language: Language) -> Self {
         let mut listing = Self::default();
         for line in lines {
             match line {
-                UnifiedLine::Same { old, new, text } => {
-                    listing.push(LineKind::Same, Some(*old), Some(*new), text);
+                UnifiedLine::Same { old, new, line } => {
+                    listing.push_same(
+                        Some(*old),
+                        Some(*new),
+                        line_diff::line_text(sources.old, line),
+                    );
                 }
-                UnifiedLine::Removed(side) => listing.push_removed(side),
-                UnifiedLine::Added(side) => listing.push_added(side),
+                UnifiedLine::Removed(side) => listing.push_removed(side, sources),
+                UnifiedLine::Added(side) => listing.push_added(side, sources),
                 UnifiedLine::Skipped(count) => listing.push_skipped(*count, language),
             }
         }
@@ -200,21 +277,22 @@ impl Listing {
     }
 
     /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す
-    fn split(rows: &[Row], language: Language) -> (Self, Self) {
+    fn split(rows: &[Row], sources: Sources, language: Language) -> (Self, Self) {
         let (mut old_side, mut new_side) = (Self::default(), Self::default());
         for row in rows {
             match row {
-                Row::Same { old, new, text } => {
-                    old_side.push(LineKind::Same, Some(*old), None, text);
-                    new_side.push(LineKind::Same, None, Some(*new), text);
+                Row::Same { old, new, line } => {
+                    let text = line_diff::line_text(sources.old, line);
+                    old_side.push_same(Some(*old), None, text);
+                    new_side.push_same(None, Some(*new), text);
                 }
                 Row::Changed(pair) => {
                     match pair.left() {
-                        Some(side) => old_side.push_removed(side),
+                        Some(side) => old_side.push_removed(side, sources),
                         None => old_side.push(LineKind::Filler, None, None, ""),
                     }
                     match pair.right() {
-                        Some(side) => new_side.push_added(side),
+                        Some(side) => new_side.push_added(side, sources),
                         None => new_side.push(LineKind::Filler, None, None, ""),
                     }
                 }
@@ -239,87 +317,116 @@ pub enum Listings {
     },
 }
 
+/// 計算の結果から作ったもの
+#[derive(Debug, Clone)]
+struct Ready {
+    /// 左右に並べた行（`scope` の範囲）。並べ方を切り替えても取り直さない
+    rows: Vec<Row>,
+    shape: Shape,
+    counts: Counts,
+    /// 同じ中身か（計算のときに 1 回だけ比べる。ツールバーを描くたびに全文を比べない）
+    identical: bool,
+    precision: Precision,
+}
+
+#[derive(Debug, Clone)]
+enum State {
+    Computing,
+    Ready(Ready),
+}
+
 #[derive(Debug, Clone)]
 pub struct Diff {
     old: Side,
     new: Side,
     direction: Direction,
+    layout: Layout,
     scope: Scope,
-    /// 左右に並べた行（`scope` の範囲）。並べ方を切り替えても取り直さない
-    rows: Vec<Row>,
-    shape: Shape,
-    counts: Counts,
-    /// 同じ中身か（作るときに 1 回だけ比べる。ツールバーを描くたびに全文を比べない）
-    identical: bool,
+    /// 最後に頼んだ計算の世代（これと違う結果は古いので受け取らない）
+    generation: u64,
+    state: State,
 }
 
 impl Diff {
-    /// `old`（変更前）と `new`（変更後）を比べる。最初は上下に、変更箇所だけを出す
-    #[must_use]
-    pub fn new(old: Side, new: Side) -> Self {
-        Self::build(
+    /// `old`（変更前）と `new`（変更後）を比べる。最初は上下に、変更箇所だけを出す。
+    /// 計算中の状態で作り、計算する [`Job`] を返す
+    pub fn new(old: Side, new: Side) -> (Self, Job) {
+        let mut diff = Self {
             old,
             new,
-            Direction::LeftToRight,
-            Layout::Unified,
-            Scope::Changes,
-        )
+            direction: Direction::LeftToRight,
+            layout: Layout::Unified,
+            scope: Scope::Changes,
+            generation: 0,
+            state: State::Computing,
+        };
+        let job = diff.recompute();
+        (diff, job)
     }
 
-    fn build(old: Side, new: Side, direction: Direction, layout: Layout, scope: Scope) -> Self {
-        let context = match scope {
-            Scope::Changes => line_diff::DEFAULT_CONTEXT,
-            Scope::All => usize::MAX,
-        };
-        let rows = line_diff::side_by_side(&old.text, &new.text, context);
-        let counts = line_diff::counts(&rows);
-        let shape = Shape::new(&rows, layout);
-        let identical = old.text == new.text;
-        Self {
-            old,
-            new,
-            direction,
-            scope,
-            rows,
-            shape,
-            counts,
-            identical,
+    /// 計算をし直す（前に頼んだ計算の結果は受け取らない）
+    fn recompute(&mut self) -> Job {
+        self.generation = self.generation.wrapping_add(1);
+        self.state = State::Computing;
+        Job {
+            generation: self.generation,
+            old: self.old.text.clone(),
+            new: self.new.text.clone(),
+            scope: self.scope,
         }
     }
 
-    /// 並べ方を切り替える（持っている行から組み直す。差分は取り直さない）
+    /// 計算の結果を受け取る。最後に頼んだ計算の結果なら当てて `true`、古ければ捨てて `false`
+    pub fn finish(&mut self, computed: Computed) -> bool {
+        if computed.generation != self.generation {
+            return false;
+        }
+        self.state = State::Ready(Ready {
+            shape: Shape::new(&computed.rows, self.layout),
+            rows: computed.rows,
+            counts: computed.counts,
+            identical: computed.identical,
+            precision: computed.precision,
+        });
+        true
+    }
+
+    /// 並べ方を切り替える（持っている行から組み直す。差分は取り直さない。計算中なら結果をその並べ方で受け取る）
     pub fn toggle_layout(&mut self) {
-        let layout = match self.layout() {
+        self.layout = match self.layout {
             Layout::Unified => Layout::Split,
             Layout::Split => Layout::Unified,
         };
-        self.shape = Shape::new(&self.rows, layout);
+        if let State::Ready(ready) = &mut self.state {
+            ready.shape = Shape::new(&ready.rows, self.layout);
+        }
     }
 
     /// 変更箇所だけ / 全行を切り替える
-    pub fn toggle_scope(&mut self) {
-        let scope = match self.scope {
+    pub fn toggle_scope(&mut self) -> Job {
+        self.scope = match self.scope {
             Scope::Changes => Scope::All,
             Scope::All => Scope::Changes,
         };
-        self.rebuild(self.layout(), scope);
+        self.recompute()
     }
 
     /// 比べる向きを逆にする（変更前と変更後を入れ替える）
-    pub fn reverse(&mut self) {
-        let old = std::mem::replace(&mut self.old, empty());
-        let new = std::mem::replace(&mut self.new, empty());
-        let direction = match self.direction {
+    pub fn reverse(&mut self) -> Job {
+        std::mem::swap(&mut self.old, &mut self.new);
+        self.direction = match self.direction {
             Direction::LeftToRight => Direction::RightToLeft,
             Direction::RightToLeft => Direction::LeftToRight,
         };
-        *self = Self::build(new, old, direction, self.layout(), self.scope);
+        self.recompute()
     }
 
-    fn rebuild(&mut self, layout: Layout, scope: Scope) {
-        let old = std::mem::replace(&mut self.old, empty());
-        let new = std::mem::replace(&mut self.new, empty());
-        *self = Self::build(old, new, self.direction, layout, scope);
+    #[must_use]
+    pub fn status(&self) -> Status {
+        match &self.state {
+            State::Computing => Status::Computing,
+            State::Ready(ready) => Status::Ready(ready.precision),
+        }
     }
 
     #[must_use]
@@ -345,11 +452,13 @@ impl Diff {
         }
     }
 
+    /// 変更前（行の範囲のうち、変わっていない行と削除した行はこのテキストを指す）
     #[must_use]
     pub fn old(&self) -> &Side {
         &self.old
     }
 
+    /// 変更後（行の範囲のうち、追加した行はこのテキストを指す）
     #[must_use]
     pub fn new_side(&self) -> &Side {
         &self.new
@@ -357,10 +466,7 @@ impl Diff {
 
     #[must_use]
     pub fn layout(&self) -> Layout {
-        match self.shape {
-            Shape::Unified(_) => Layout::Unified,
-            Shape::Split => Layout::Split,
-        }
+        self.layout
     }
 
     #[must_use]
@@ -368,23 +474,35 @@ impl Diff {
         self.scope
     }
 
+    /// 今の並べ方の行（計算中なら空）
     #[must_use]
     pub fn lines(&self) -> Lines<'_> {
-        match &self.shape {
-            Shape::Unified(lines) => Lines::Unified(lines),
-            Shape::Split => Lines::Split(&self.rows),
+        match (&self.state, self.layout) {
+            (State::Ready(ready), _) => match &ready.shape {
+                Shape::Unified(lines) => Lines::Unified(lines),
+                Shape::Split => Lines::Split(&ready.rows),
+            },
+            (State::Computing, Layout::Unified) => Lines::Unified(&[]),
+            (State::Computing, Layout::Split) => Lines::Split(&[]),
         }
     }
 
-    /// エディタに入れる形にした差分。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる。
+    /// エディタに入れる形にした差分（計算中なら `None`）。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる。
     ///
     /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
-    pub fn listings(&self, language: Language) -> Listings {
-        match self.lines() {
-            Lines::Unified(lines) => Listings::Unified(Listing::unified(lines, language)),
+    pub fn listings(&self, language: Language) -> Option<Listings> {
+        let State::Ready(_) = self.state else {
+            return None;
+        };
+        let sources = Sources {
+            old: &self.old.text,
+            new: &self.new.text,
+        };
+        Some(match self.lines() {
+            Lines::Unified(lines) => Listings::Unified(Listing::unified(lines, sources, language)),
             Lines::Split(rows) => {
-                let (old, new) = Listing::split(rows, language);
+                let (old, new) = Listing::split(rows, sources, language);
                 match self.direction {
                     Direction::LeftToRight => Listings::Split {
                         left: old,
@@ -396,32 +514,28 @@ impl Diff {
                     },
                 }
             }
+        })
+    }
+
+    /// 追加・削除した行数（計算中なら 0）
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        match &self.state {
+            State::Ready(ready) => ready.counts,
+            State::Computing => Counts::default(),
         }
     }
 
-    /// 追加・削除した行数
-    #[must_use]
-    pub fn counts(&self) -> Counts {
-        self.counts
-    }
-
-    /// 同じ中身か
+    /// 同じ中身か（計算中なら `false`）
     #[must_use]
     pub fn is_identical(&self) -> bool {
-        self.identical
+        matches!(&self.state, State::Ready(ready) if ready.identical)
     }
 
     /// タブの名前（`左 ↔ 右`。向きを逆にしても変わらない）
     #[must_use]
     pub fn title(&self) -> String {
         format!("{} ↔ {}", self.left().title, self.right().title)
-    }
-}
-
-fn empty() -> Side {
-    Side {
-        title: String::new(),
-        text: Arc::from(""),
     }
 }
 
@@ -436,19 +550,33 @@ mod tests {
         }
     }
 
+    /// 計算し終えた差分
     fn diff(old: &str, new: &str) -> Diff {
-        Diff::new(side("前", old), side("後", new))
+        let (mut diff, job) = Diff::new(side("前", old), side("後", new));
+        assert!(diff.finish(job.run(None)));
+        diff
+    }
+
+    /// 頼んだ計算をすぐに済ませる
+    fn finish(diff: &mut Diff, job: Job) {
+        assert!(diff.finish(job.run(None)));
+    }
+
+    /// もう過ぎた上限の時刻（すぐに打ち切る）
+    fn past() -> Instant {
+        let now = Instant::now();
+        now.checked_sub(Duration::from_secs(1)).unwrap_or(now)
     }
 
     fn unified(diff: &Diff) -> Option<Listing> {
-        match diff.listings(Language::En) {
+        match diff.listings(Language::En)? {
             Listings::Unified(listing) => Some(listing),
             Listings::Split { .. } => None,
         }
     }
 
     fn split(diff: &Diff) -> Option<(Listing, Listing)> {
-        match diff.listings(Language::En) {
+        match diff.listings(Language::En)? {
             Listings::Split { left, right } => Some((left, right)),
             Listings::Unified(_) => None,
         }
@@ -459,6 +587,7 @@ mod tests {
         let diff = diff("a\nb\n", "a\nc\n");
         assert_eq!(diff.layout(), Layout::Unified);
         assert_eq!(diff.scope(), Scope::Changes);
+        assert_eq!(diff.status(), Status::Ready(Precision::Exact));
         assert_eq!(
             diff.counts(),
             Counts {
@@ -468,6 +597,59 @@ mod tests {
         );
         assert_eq!(diff.title(), "前 ↔ 後");
         assert!(matches!(diff.lines(), Lines::Unified(_)));
+    }
+
+    /// 作った直後は計算中で、行も一覧もない。結果を受け取ると出る
+    #[test]
+    fn computing_until_the_job_is_finished() {
+        let (mut diff, job) = Diff::new(side("前", "a\n"), side("後", "b\n"));
+        assert_eq!(diff.status(), Status::Computing);
+        assert!(diff.lines().is_empty());
+        assert_eq!(diff.listings(Language::En), None);
+        assert_eq!(diff.counts(), Counts::default());
+        assert!(!diff.is_identical());
+        assert_eq!(diff.title(), "前 ↔ 後");
+        // 計算中に並べ方を変えたら、結果をその並べ方で受け取る
+        diff.toggle_layout();
+        assert!(matches!(diff.lines(), Lines::Split(rows) if rows.is_empty()));
+        finish(&mut diff, job);
+        assert_eq!(diff.status(), Status::Ready(Precision::Exact));
+        assert_eq!(diff.layout(), Layout::Split);
+        assert_eq!(diff.lines().len(), 1);
+        assert!(split(&diff).is_some());
+    }
+
+    /// 切り替えたあとに、その前に頼んだ計算の結果が届いても受け取らない（新しい結果だけ当てる）
+    #[test]
+    fn results_of_jobs_asked_before_a_switch_are_dropped() {
+        let (mut diff, first) = Diff::new(side("前", "a\n"), side("後", "a\nb\n"));
+        let second = diff.reverse();
+        assert!(
+            !diff.finish(first.clone().run(None)),
+            "向きを逆にする前の結果"
+        );
+        assert_eq!(diff.status(), Status::Computing);
+        let third = diff.toggle_scope();
+        assert!(!diff.finish(second.run(None)), "範囲を変える前の結果");
+        assert!(diff.finish(third.clone().run(None)));
+        assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
+        // 受け取ったあとに同じ世代の結果が届いても、当て直すだけ（中身は同じ）
+        assert!(diff.finish(third.run(None)));
+        assert!(!diff.finish(first.run(None)));
+        assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
+    }
+
+    /// 上限の時刻を過ぎた計算は粗いと知らせる
+    #[test]
+    fn a_job_past_its_deadline_is_marked_coarse() {
+        let (mut diff, job) = Diff::new(side("前", "a\nb\nc\n"), side("後", "a\nc\nd\n"));
+        assert!(diff.finish(job.run(Some(past()))));
+        assert_eq!(diff.status(), Status::Ready(Precision::Coarse));
+        // 変わった所（b c → c d）をまとめて置き換える
+        assert_eq!(
+            unified(&diff).map(|listing| listing.text().to_string()),
+            Some("a\nb\nc\nc\nd".to_string())
+        );
     }
 
     #[test]
@@ -500,8 +682,10 @@ mod tests {
             Lines::Split(_) => 0,
         };
         assert_eq!(skipped(&diff), 2);
-        diff.toggle_scope();
+        let job = diff.toggle_scope();
         assert_eq!(diff.scope(), Scope::All);
+        assert_eq!(diff.status(), Status::Computing);
+        finish(&mut diff, job);
         assert_eq!(skipped(&diff), 0);
         // 20 行のうち 1 行が変わった: 19 行 + 削除 1 + 追加 1
         assert_eq!(diff.lines().len(), 21);
@@ -512,7 +696,8 @@ mod tests {
         let mut diff = diff("a\n", "a\nb\n");
         assert_eq!(diff.direction(), Direction::LeftToRight);
         assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
-        diff.reverse();
+        let job = diff.reverse();
+        finish(&mut diff, job);
         assert_eq!(diff.direction(), Direction::RightToLeft);
         assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
         assert_eq!(diff.old().title, "後");
@@ -522,7 +707,8 @@ mod tests {
         );
         assert_eq!(diff.title(), "前 ↔ 後");
         // もう一度逆にすると元に戻る
-        diff.reverse();
+        let job = diff.reverse();
+        finish(&mut diff, job);
         assert_eq!(diff.direction(), Direction::LeftToRight);
         assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
     }
@@ -568,26 +754,36 @@ mod tests {
         assert_eq!(left.lines()[2].kind, LineKind::Filler);
         assert_eq!(right.lines()[2].kind, LineKind::Added);
         // 向きを逆にしても、左は「前」のテキスト（今度は c が削除として右に出る）
-        diff.reverse();
+        let job = diff.reverse();
+        finish(&mut diff, job);
         let (left, right) = split(&diff).unwrap();
         assert_eq!(left.text(), "a\nb\n");
         assert_eq!(right.lines()[2].kind, LineKind::Removed);
     }
 
     proptest::proptest! {
-        /// 一覧のテキストの行と行ごとの情報は 1 対 1 で、変わった文字の範囲はその行の中の文字の境界にある
+        /// 一覧のテキストの行と行ごとの情報は 1 対 1 で、変わった文字の範囲はその行の中の文字の境界にある（粗い差分でも）
         #[test]
-        fn listing_lines_match_line_info(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", split: bool, all: bool) {
-            let mut diff = diff(&old, &new);
+        fn listing_lines_match_line_info(
+            old in "[abあ\n]{0,12}",
+            new in "[abあ\n]{0,12}",
+            split: bool,
+            all: bool,
+            coarse: bool,
+        ) {
+            let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
             if split { diff.toggle_layout(); }
-            if all { diff.toggle_scope(); }
+            let job = if all { diff.toggle_scope() } else { job };
+            proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
             let listings = match diff.listings(Language::En) {
-                Listings::Unified(listing) => vec![listing],
-                Listings::Split { left, right } => {
+                Some(Listings::Unified(listing)) => vec![listing],
+                Some(Listings::Split { left, right }) => {
                     proptest::prop_assert_eq!(left.lines().len(), right.lines().len());
                     vec![left, right]
                 }
+                None => vec![],
             };
+            proptest::prop_assert!(!listings.is_empty());
             for listing in listings {
                 let lines: Vec<&str> = if listing.lines().is_empty() {
                     Vec::new()
@@ -608,6 +804,17 @@ mod tests {
         }
     }
 
+    /// 最初からその向き・並べ方・範囲で作って計算した差分
+    fn built(old: &str, new: &str, direction: Direction, layout: Layout, scope: Scope) -> Diff {
+        let (mut diff, _) = Diff::new(side("", old), side("", new));
+        diff.direction = direction;
+        diff.layout = layout;
+        diff.scope = scope;
+        let job = diff.recompute();
+        finish(&mut diff, job);
+        diff
+    }
+
     proptest::proptest! {
         /// 並べ方を切り替えて持っている行から組み直したものは、最初からその並べ方で作ったものと同じ
         #[test]
@@ -619,21 +826,22 @@ mod tests {
             reversed: bool,
         ) {
             let mut toggled = diff(&old, &new);
-            if all { toggled.toggle_scope(); }
-            if reversed { toggled.reverse(); }
+            if all {
+                let job = toggled.toggle_scope();
+                finish(&mut toggled, job);
+            }
+            if reversed {
+                let job = toggled.reverse();
+                finish(&mut toggled, job);
+            }
             for _ in 0..toggles { toggled.toggle_layout(); }
             let (first, second) = if reversed { (&new, &old) } else { (&old, &new) };
-            let layout = toggled.layout();
             let scope = if all { Scope::All } else { Scope::Changes };
-            let direction = toggled.direction();
-            let fresh = Diff::build(side("", first), side("", second), direction, layout, scope);
+            let fresh = built(first, second, toggled.direction(), toggled.layout(), scope);
             proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
             proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
             proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());
-            proptest::prop_assert_eq!(
-                format!("{:?}", toggled.listings(Language::En)),
-                format!("{:?}", fresh.listings(Language::En))
-            );
+            proptest::prop_assert_eq!(toggled.listings(Language::En), fresh.listings(Language::En));
         }
     }
 

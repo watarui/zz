@@ -384,3 +384,83 @@ fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext)
         Layout::Split
     );
 }
+
+// ---- 裏での計算 ----
+
+/// 比べる操作を送るだけ（裏の計算は進めない）
+fn dispatch(cx: &mut VisualTestContext, action: impl gpui_kit::Action) {
+    cx.update(|window, cx| window.dispatch_action(Box::new(action), cx));
+}
+
+/// 差分のタブは計算を待たずに開いて選び、「計算中」を出す。計算が済むと一覧に替わる
+#[gpui_kit::test]
+fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    write_clipboard(cx, "abd");
+    dispatch(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 2);
+    let view = active_diff(&workspace, cx).expect("the diff tab is selected");
+    assert!(view.read_with(cx, |view, _| view.is_computing()));
+    assert!(view.read_with(cx, |view, _| view.listing_views().is_empty()));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.title()),
+        "Clipboard ↔ abc"
+    );
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, _| view.is_computing()));
+    assert_eq!(view.read_with(cx, |view, _| view.listing_views().len()), 1);
+}
+
+/// 計算中にタブを閉じたら、計算の結果は当てずに捨てる（差分ビューアは残らず、知らせも出ない）
+#[gpui_kit::test]
+fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    write_clipboard(cx, "abd");
+    dispatch(cx, CompareWithClipboard);
+    // 強い参照を残さない（残すと、閉じても差分ビューアが捨てられない）
+    let view = active_diff(&workspace, cx)
+        .expect("the diff tab is selected")
+        .downgrade();
+    let computing = view
+        .upgrade()
+        .map(|view| view.read_with(cx, |view, _| view.is_computing()));
+    assert_eq!(computing, Some(true));
+    dispatch(cx, CloseTab);
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert!(view.upgrade().is_none(), "the diff view is released");
+}
+
+/// 計算中にほかのタブを選んだら、計算が済んでもフォーカスを差分のタブへ奪わない
+#[gpui_kit::test]
+fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    write_clipboard(cx, "abd");
+    dispatch(cx, CompareWithClipboard);
+    let view = active_diff(&workspace, cx).expect("the diff tab is selected");
+    dispatch(cx, SelectTab1);
+    cx.run_until_parked();
+    assert_eq!(selected(&workspace, cx), 1);
+    assert!(!view.read_with(cx, |view, _| view.is_computing()));
+    let focused = cx.update(|window, cx| {
+        view.read(cx)
+            .listing_views()
+            .iter()
+            .any(|listing| listing.read(cx).is_active(window, cx))
+    });
+    assert!(!focused);
+    // フォーカスは選んだ文書のタブにある
+    let document = cx.update(|window, cx| {
+        workspace
+            .read(cx)
+            .active()
+            .is_some_and(|view| view.read(cx).is_active(window, cx))
+    });
+    assert!(document);
+}

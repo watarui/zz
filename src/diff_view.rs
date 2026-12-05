@@ -5,15 +5,21 @@
 //! ここは上のバー（比べる向き・並べ方・変更箇所だけ・折り返し）と、画面の組み立てを持つ:
 //! 上下なら画面 1 つ、左右なら 2 つを並べてスクロールをそろえる。
 //! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
+//!
+//! 差分の計算（[`Job::run`]）は大きなテキストでは時間がかかるので、裏のスレッドで動かす。タブは先に開いて
+//! 「計算中」を出し、済んだら一覧の画面を作る。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
+//! （[`Diff::finish`] が世代で見分ける）。タブを閉じたら、待っている仕事（`Task`）ごと捨てる。
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Window, div,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
+    Task, TestSupportExt as _, Window, div,
 };
-use zz_core::app::diff::{Diff, Listings};
+use zz_core::app::diff::{self, Diff, Job, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::AppConfig;
 use zz_core::vim::TabRequest;
@@ -21,6 +27,7 @@ use zz_core::vim::TabRequest;
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::Host;
+use crate::i18n::t;
 
 #[cfg(test)]
 mod ui_tests;
@@ -48,6 +55,10 @@ pub enum DiffEvent {
 
 /// 差分を見せている画面
 enum Panes {
+    /// 計算を待っている（仕事を捨てると、結果を受け取らない）
+    Computing {
+        _work: Task<()>,
+    },
     Unified(Entity<DocumentView>),
     Split {
         left: Entity<DocumentView>,
@@ -56,10 +67,11 @@ enum Panes {
 }
 
 impl Panes {
-    /// フォーカスを置く画面（左右なら左）
-    fn first(&self) -> &Entity<DocumentView> {
+    /// フォーカスを置く画面（左右なら左。計算中はない）
+    fn first(&self) -> Option<&Entity<DocumentView>> {
         match self {
-            Self::Unified(view) | Self::Split { left: view, .. } => view,
+            Self::Unified(view) | Self::Split { left: view, .. } => Some(view),
+            Self::Computing { .. } => None,
         }
     }
 }
@@ -69,6 +81,8 @@ pub struct DiffView {
     config: AppConfig,
     /// 一覧の画面に渡す外界（一覧は保存しないが、画面の作りは文書と同じ）
     host: Arc<dyn Host>,
+    /// ビューア全体のフォーカス（計算中はここに置く。一覧の画面はこの中にある）
+    focus: FocusHandle,
     panes: Panes,
     /// 画面からの知らせと、左右のスクロールの連動（画面を入れ替えるたびに付け直す）
     subscriptions: Vec<Subscription>,
@@ -79,29 +93,50 @@ pub struct DiffView {
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
     /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
     wrap: Override,
+    /// 1 回の計算にかける時間の上限（過ぎたら粗い差分にする）
+    time_limit: Duration,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
 
 impl DiffView {
+    /// `old`（変更前）と `new`（変更後）を比べる。計算中の画面で作り、裏で計算を始める
     pub fn new(
-        diff: Diff,
+        old: diff::Side,
+        new: diff::Side,
         config: AppConfig,
         host: Arc<dyn Host>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let wrap = Override::FollowConfig;
-        let (panes, subscriptions) = build(&diff, &config, &host, wrap, window, cx);
+        Self::with_time_limit(old, new, config, host, diff::TIME_LIMIT, window, cx)
+    }
+
+    /// 時間の上限を決めて作る（テストでは 0 にして、粗い差分の知らせを確かめる）
+    pub(crate) fn with_time_limit(
+        old: diff::Side,
+        new: diff::Side,
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        time_limit: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (diff, job) = Diff::new(old, new);
+        let panes = Panes::Computing {
+            _work: compute(job, time_limit, window, cx),
+        };
         Self {
             diff,
             config,
             host,
+            time_limit,
+            focus: cx.focus_handle(),
             panes,
-            subscriptions,
+            subscriptions: Vec::new(),
             awaited: [None; 2],
             active: Half::Left,
-            wrap,
+            wrap: Override::FollowConfig,
         }
     }
 
@@ -110,9 +145,10 @@ impl DiffView {
     }
 
     pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panes
-            .first()
-            .update(cx, |view, cx| view.activate(window, cx));
+        match self.panes.first() {
+            Some(view) => view.update(cx, |view, cx| view.activate(window, cx)),
+            None => window.focus(&self.focus, cx),
+        }
     }
 
     /// 比べている差分（ウインドウの画面を出さないテストで確かめる）
@@ -130,9 +166,16 @@ impl DiffView {
     /// 一覧を見せている画面（上下なら 1 つ、左右なら左・右の順）
     fn views(&self) -> Vec<Entity<DocumentView>> {
         match &self.panes {
+            Panes::Computing { .. } => Vec::new(),
             Panes::Unified(view) => vec![view.clone()],
             Panes::Split { left, right } => vec![left.clone(), right.clone()],
         }
+    }
+
+    /// 計算中か（ウインドウの画面を出さないテストで確かめる）
+    #[cfg(test)]
+    pub fn is_computing(&self) -> bool {
+        matches!(self.panes, Panes::Computing { .. })
     }
 
     /// 設定が変わった
@@ -144,41 +187,59 @@ impl DiffView {
         }
     }
 
-    /// 差分を作り直したあと、画面を入れ替える
+    /// 画面を入れ替える（計算中なら計算中の画面のまま）
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (panes, subscriptions) =
-            build(&self.diff, &self.config, &self.host, self.wrap, window, cx);
-        self.panes = panes;
-        self.subscriptions = subscriptions;
+        if let Some((panes, subscriptions)) =
+            build(&self.diff, &self.config, &self.host, self.wrap, window, cx)
+        {
+            self.panes = panes;
+            self.subscriptions = subscriptions;
+        }
+        self.awaited = [None; 2];
+        self.active = Half::Left;
+        cx.notify();
+    }
+
+    /// 計算をし直す。済むまで計算中の画面を出す（前の計算の仕事は捨てる）
+    fn recompute(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+        self.panes = Panes::Computing {
+            _work: compute(job, self.time_limit, window, cx),
+        };
+        self.subscriptions.clear();
         self.awaited = [None; 2];
         self.active = Half::Left;
         self.activate(window, cx);
         cx.notify();
     }
 
-    fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
-        {
-            let _span = crate::telemetry::span("diff.build");
-            self.diff.toggle_layout();
+    /// 裏の計算が済んだ。最後に頼んだ計算の結果なら画面を作る。
+    /// フォーカスがこのビューアにあれば一覧へ移す（ほかのタブを選んでいるなら、選ばれたときに移す）
+    fn finish(&mut self, computed: diff::Computed, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.diff.finish(computed) {
+            return;
         }
+        let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
+        if focused {
+            self.activate(window, cx);
+        }
+    }
+
+    fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff.toggle_layout();
+        self.rebuild(window, cx);
+        self.activate(window, cx);
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
-        {
-            let _span = crate::telemetry::span("diff.build");
-            self.diff.toggle_scope();
-        }
-        self.rebuild(window, cx);
+        let job = self.diff.toggle_scope();
+        self.recompute(job, window, cx);
     }
 
     /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
     fn reverse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        {
-            let _span = crate::telemetry::span("diff.build");
-            self.diff.reverse();
-        }
-        self.rebuild(window, cx);
+        let job = self.diff.reverse();
+        self.recompute(job, window, cx);
     }
 
     /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）
@@ -219,14 +280,32 @@ impl DiffView {
         let wrap = match &self.panes {
             Panes::Unified(view) if view.read(cx).wraps() => Wrap::On,
             Panes::Unified(_) => Wrap::Off,
-            Panes::Split { .. } => Wrap::Unavailable,
+            Panes::Split { .. } | Panes::Computing { .. } => Wrap::Unavailable,
         };
         let background = cx.theme().tab_bar;
         toolbar(self, wrap, cx).flex_none().bg(background)
     }
 }
 
-/// 差分から画面を作る。上下なら選んである折り返し（`wrap`）を当て、左右なら折り返しを止めて、
+/// 裏のスレッドで差分を計算し、済んだらビューアに渡す仕事（捨てると渡さない）。
+/// 上限の時刻は、裏で計算を始めたときから数える
+fn compute(
+    job: Job,
+    time_limit: Duration,
+    window: &mut Window,
+    cx: &mut Context<DiffView>,
+) -> Task<()> {
+    let work = cx.background_spawn(async move {
+        let _span = crate::telemetry::span("diff.build");
+        job.run(Some(Instant::now() + time_limit))
+    });
+    cx.spawn_in(window, async move |this, cx| {
+        let computed = work.await;
+        let _ = this.update_in(cx, |this, window, cx| this.finish(computed, window, cx));
+    })
+}
+
+/// 差分から画面を作る（計算中なら `None`）。上下なら選んである折り返し（`wrap`）を当て、左右なら折り返しを止めて、
 /// スクロールを連動させる
 fn build(
     diff: &Diff,
@@ -235,7 +314,7 @@ fn build(
     wrap: Override,
     window: &mut Window,
     cx: &mut Context<DiffView>,
-) -> (Panes, Vec<Subscription>) {
+) -> Option<(Panes, Vec<Subscription>)> {
     let mut listing_view = |listing: &zz_core::app::diff::Listing, cx: &mut Context<DiffView>| {
         let (config, host) = (config.clone(), host.clone());
         cx.new(|cx| DocumentView::listing(config, host, listing, window, cx))
@@ -250,9 +329,9 @@ fn build(
     };
     let listings = {
         let _span = crate::telemetry::span("diff.listings");
-        diff.listings(crate::i18n::language())
+        diff.listings(crate::i18n::language())?
     };
-    match listings {
+    Some(match listings {
         Listings::Unified(listing) => {
             let view = listing_view(&listing, cx);
             // 選んでいなければ、一覧の画面が設定に従う（設定を読み直したら合わせる）
@@ -284,7 +363,7 @@ fn build(
             ];
             (Panes::Split { left, right }, subscriptions)
         }
-    }
+    })
 }
 
 /// 左右のどちらか
@@ -377,7 +456,7 @@ impl Render for DiffView {
         let border = cx.theme().border;
         // 左右に並べているときのステータスバー: フォーカスのある側（なければ最後にあった側）のもの
         let status_bar = match &self.panes {
-            Panes::Unified(_) => None,
+            Panes::Unified(_) | Panes::Computing { .. } => None,
             Panes::Split { left, right } => {
                 if right.read(cx).is_active(window, cx) {
                     self.active = Half::Right;
@@ -392,6 +471,13 @@ impl Render for DiffView {
             }
         };
         let body: AnyElement = match &self.panes {
+            Panes::Computing { .. } => div()
+                .id("diff-computing")
+                .p_4()
+                .text_color(cx.theme().muted_foreground)
+                .child(t("Computing differences…"))
+                .test_support()
+                .into_any_element(),
             Panes::Unified(view) => view.clone().into_any_element(),
             Panes::Split { left, right } => h_flex()
                 .size_full()
@@ -411,6 +497,7 @@ impl Render for DiffView {
         };
         v_flex()
             .key_context(CONTEXT)
+            .track_focus(&self.focus)
             .size_full()
             .on_action(cx.listener(Self::toggle_layout))
             .on_action(cx.listener(Self::toggle_scope))

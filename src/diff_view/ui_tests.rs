@@ -5,11 +5,13 @@
 //! タブとしての動き（開く・閉じる・セッションに残さない）は `workspace::ui_tests::compare_tests` にある。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{Diff, Direction, Layout, Listings, Scope, Side};
+use zz_core::app::diff::{Direction, Layout, Listings, Scope, Side, Status};
 use zz_core::config::AppConfig;
+use zz_core::transform::line_diff::Precision;
 
 use super::{DiffView, Half, ToggleDiffLayout, ToggleDiffScope};
 use crate::host::memory::MemoryHost;
@@ -45,8 +47,9 @@ fn open_with<'a>(
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-    let diff = Diff::new(side("old.txt", old), side("new.txt", new));
-    let (view, cx) = cx.add_window_view(|window, cx| DiffView::new(diff, config, host, window, cx));
+    let (old, new) = (side("old.txt", old), side("new.txt", new));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| DiffView::new(old, new, config, host, window, cx));
     cx.update(|window, cx| {
         window.activate_window();
         view.update(cx, |view, cx| view.activate(window, cx));
@@ -81,10 +84,11 @@ fn shown(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<String> {
 fn expected(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |view, _| {
         match view.diff.listings(crate::i18n::language()) {
-            Listings::Unified(listing) => vec![listing.text().to_string()],
-            Listings::Split { left, right } => {
+            Some(Listings::Unified(listing)) => vec![listing.text().to_string()],
+            Some(Listings::Split { left, right }) => {
                 vec![left.text().to_string(), right.text().to_string()]
             }
+            None => Vec::new(),
         }
     })
 }
@@ -387,4 +391,145 @@ fn the_status_bar_follows_the_focused_side(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.within("diff-left").click("input-state", cx));
     cx.run_until_parked();
     assert!(matches!(active(&view, cx), Half::Left));
+}
+
+// ---- 計算中 ----
+//
+// タブを開いてすぐ「計算中」を出すことは `workspace::ui_tests::compare_tests` で確かめる
+// （ここで使う `add_window_view` は、ウインドウを出すときに裏の計算まで済ませてしまう）。
+
+/// 計算の時間の上限を決めて、差分ビューアを見えないウインドウに出す（計算は済ませる）
+fn open_limited<'a>(
+    cx: &'a mut TestAppContext,
+    old: &str,
+    new: &str,
+    time_limit: Duration,
+) -> (Entity<DiffView>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    let (old, new) = (side("old.txt", old), side("new.txt", new));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DiffView::with_time_limit(old, new, AppConfig::default(), host, time_limit, window, cx)
+    });
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |view, cx| view.activate(window, cx));
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// 描いた画面に `id` の要素があるか（描くだけで、裏の計算は進めない）
+fn shows(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+}
+
+fn computing(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.is_computing())
+}
+
+/// 一覧の画面にフォーカスがあるか
+fn listing_focused(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        view.read(cx)
+            .views()
+            .first()
+            .is_some_and(|listing| listing.read(cx).is_active(window, cx))
+    })
+}
+
+/// 向きや範囲を切り替えると、「計算中」を出してから（前の一覧は消す）新しい一覧に替え、フォーカスも一覧へ戻す
+#[gpui_kit::test]
+fn switching_shows_computing_until_the_new_diff_is_ready(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
+    assert!(!computing(&view, cx));
+    assert!(!shows(cx, "diff-computing"));
+    assert!(listing_focused(&view, cx));
+    let before = shown(&view, cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.reverse(window, cx)));
+    assert!(computing(&view, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.diff.status()),
+        Status::Computing
+    );
+    assert!(shows(cx, "diff-computing"));
+    assert_eq!(shown(&view, cx), Vec::<String>::new());
+    assert_eq!(
+        view.read_with(cx, |view, _| view.title()),
+        "old.txt ↔ new.txt"
+    );
+    cx.run_until_parked();
+    assert!(!computing(&view, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.diff.status()),
+        Status::Ready(Precision::Exact)
+    );
+    assert!(!shows(cx, "diff-computing"));
+    assert!(!shows(cx, "diff-simplified"));
+    assert_ne!(shown(&view, cx), before);
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    assert!(listing_focused(&view, cx));
+}
+
+/// 並べ方だけの切り替えは計算し直さない（持っている行から組み直す）
+#[gpui_kit::test]
+fn switching_the_layout_does_not_compute_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_layout(&ToggleDiffLayout, window, cx);
+        });
+    });
+    assert!(!computing(&view, cx));
+    assert_eq!(shown(&view, cx).len(), 2);
+}
+
+/// 計算中に向き・範囲・並べ方を切り替えたら、最後の切り替えの結果だけを出す（前に頼んだ計算の結果は当てない）
+#[gpui_kit::test]
+fn switching_while_computing_shows_only_the_latest_result(cx: &mut TestAppContext) {
+    let old = lines("line", 20);
+    let new = old.replace("line 10\n", "changed\n");
+    let (view, cx) = open(cx, &old, &new);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.reverse(window, cx);
+            view.toggle_scope(&ToggleDiffScope, window, cx);
+            view.toggle_layout(&ToggleDiffLayout, window, cx);
+        });
+    });
+    assert!(computing(&view, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        state(&view, cx),
+        (Layout::Split, Scope::All, Direction::RightToLeft)
+    );
+    let shown = shown(&view, cx);
+    assert_eq!(shown, expected(&view, cx));
+    // 全行を左右に。名前の並びはそのまま（左が old.txt の中身）
+    assert!(
+        shown[0].contains("line 10\n") && shown[1].contains("changed\n"),
+        "{shown:?}"
+    );
+    assert!(!shown[0].contains('⋯'));
+    assert!(listing_focused(&view, cx));
+}
+
+/// 時間の上限を過ぎたら、粗い差分（まとめて置き換え）で出し、そのことをツールバーで知らせる
+#[gpui_kit::test]
+fn a_diff_that_took_too_long_is_shown_simplified(cx: &mut TestAppContext) {
+    let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nX\nd\n", Duration::ZERO);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.diff.status()),
+        Status::Ready(Precision::Coarse)
+    );
+    assert!(shows(cx, "diff-simplified"));
+    // 共通の先頭と末尾のほかは、まとめて置き換える
+    assert_eq!(shown(&view, cx), ["a\nb\nc\nc\nX\nd"]);
 }

@@ -5,6 +5,7 @@
 
 use crate::i18n::{t, tf};
 use std::ops::Range;
+use std::time::Instant;
 
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,8 +14,8 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
     Styled, StyledText, TextRun, Window, div, font, px, uniform_list,
 };
-use zz_core::app::diff::{Diff, Direction, Lines};
-use zz_core::transform::line_diff::{Row, Side, UnifiedLine};
+use zz_core::app::diff::{self, Diff, Direction, Job, Lines};
+use zz_core::transform::line_diff::{Row, Side, UnifiedLine, line_text};
 
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
@@ -41,8 +42,17 @@ pub struct DiffRows {
     digits: usize,
 }
 
+/// その場で計算する（バーの差分は選んだ範囲の書き換えで小さいので、裏へは回さない。上限の時刻は付ける）
+fn compute(diff: &mut Diff, job: Job) {
+    let _span = crate::telemetry::span("diff.build");
+    diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
+}
+
 impl DiffRows {
-    pub fn new(diff: Diff, cx: &mut Context<Self>) -> Self {
+    /// `old`（変更前）と `new`（変更後）を比べて見せる
+    pub fn new(old: diff::Side, new: diff::Side, cx: &mut Context<Self>) -> Self {
+        let (mut diff, job) = Diff::new(old, new);
+        compute(&mut diff, job);
         let max_columns = [&diff.old().text, &diff.new_side().text]
             .into_iter()
             .flat_map(|text| text.lines())
@@ -67,13 +77,15 @@ impl DiffRows {
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, _: &mut Window, cx: &mut Context<Self>) {
-        self.diff.toggle_scope();
+        let job = self.diff.toggle_scope();
+        compute(&mut self.diff, job);
         cx.notify();
     }
 
     /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
     fn reverse(&mut self, cx: &mut Context<Self>) {
-        self.diff.reverse();
+        let job = self.diff.reverse();
+        compute(&mut self.diff, job);
         cx.notify();
     }
 
@@ -96,18 +108,22 @@ impl DiffRows {
         let swap_columns = self.diff.direction() == Direction::RightToLeft;
         let colors = Colors::new(cx, self.scroll_x, swap_columns);
         let digits = self.digits;
+        let sources = Sources {
+            old: &self.diff.old().text,
+            new: &self.diff.new_side().text,
+        };
         match self.diff.lines() {
             Lines::Unified(lines) => lines
                 .get(range)
                 .unwrap_or_default()
                 .iter()
-                .map(|line| unified_row(line, digits, &colors))
+                .map(|line| unified_row(line, sources, digits, &colors))
                 .collect(),
             Lines::Split(rows) => rows
                 .get(range)
                 .unwrap_or_default()
                 .iter()
-                .map(|row| split_row(row, digits, &colors))
+                .map(|row| split_row(row, sources, digits, &colors))
                 .collect(),
         }
     }
@@ -273,12 +289,19 @@ impl Kind {
     }
 }
 
-fn unified_row(line: &UnifiedLine, digits: usize, colors: &Colors) -> AnyElement {
+/// 比べた 2 つのテキスト（行の範囲はここを指す。変わっていない行と削除した行は変更前、追加した行は変更後）
+#[derive(Clone, Copy)]
+struct Sources<'a> {
+    old: &'a str,
+    new: &'a str,
+}
+
+fn unified_row(line: &UnifiedLine, sources: Sources, digits: usize, colors: &Colors) -> AnyElement {
     match line {
-        UnifiedLine::Same { old, new, text } => line_row(
+        UnifiedLine::Same { old, new, line } => line_row(
             [Some(*old), Some(*new)],
             Kind::Same,
-            text,
+            line_text(sources.old, line),
             &[],
             digits,
             colors,
@@ -286,7 +309,7 @@ fn unified_row(line: &UnifiedLine, digits: usize, colors: &Colors) -> AnyElement
         UnifiedLine::Removed(side) => line_row(
             [Some(side.number), None],
             Kind::Removed,
-            &side.text,
+            side.text(sources.old),
             &side.highlights,
             digits,
             colors,
@@ -294,7 +317,7 @@ fn unified_row(line: &UnifiedLine, digits: usize, colors: &Colors) -> AnyElement
         UnifiedLine::Added(side) => line_row(
             [None, Some(side.number)],
             Kind::Added,
-            &side.text,
+            side.text(sources.new),
             &side.highlights,
             digits,
             colors,
@@ -328,29 +351,30 @@ fn line_row(
         .into_any_element()
 }
 
-fn split_row(row: &Row, digits: usize, colors: &Colors) -> AnyElement {
+fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> AnyElement {
     let (left, right) = match row {
-        Row::Same { old, new, text } => (
-            half(
-                Some((*old, text.as_str(), &[][..])),
-                Kind::Same,
-                digits,
-                colors,
-            ),
-            half(
-                Some((*new, text.as_str(), &[][..])),
-                Kind::Same,
-                digits,
-                colors,
-            ),
-        ),
+        Row::Same { old, new, line } => {
+            let text = line_text(sources.old, line);
+            (
+                half(Some((*old, text, &[][..])), Kind::Same, digits, colors),
+                half(Some((*new, text, &[][..])), Kind::Same, digits, colors),
+            )
+        }
         Row::Changed(pair) => {
-            fn side(side: Option<&Side>) -> Option<(usize, &str, &[Range<usize>])> {
-                side.map(|side| (side.number, side.text.as_str(), side.highlights.as_slice()))
+            fn side<'a>(
+                side: Option<&'a Side>,
+                source: &'a str,
+            ) -> Option<(usize, &'a str, &'a [Range<usize>])> {
+                side.map(|side| (side.number, side.text(source), side.highlights.as_slice()))
             }
             (
-                half(side(pair.left()), Kind::Removed, digits, colors),
-                half(side(pair.right()), Kind::Added, digits, colors),
+                half(
+                    side(pair.left(), sources.old),
+                    Kind::Removed,
+                    digits,
+                    colors,
+                ),
+                half(side(pair.right(), sources.new), Kind::Added, digits, colors),
             )
         }
         Row::Skipped(count) => return skipped_row(*count, colors),

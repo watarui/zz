@@ -5,12 +5,17 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
+    ActiveTheme, Disableable as _, Selectable as _, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     h_flex,
+    tooltip::Tooltip,
 };
-use gpui_kit::{Context, Div, ParentElement, Styled, Window, div, px};
-use zz_core::app::diff::{Diff, Direction, Layout, Scope};
+use gpui_kit::{
+    Context, Div, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
+};
+use zz_core::app::diff::{Diff, Direction, Layout, Scope, Status};
+use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
 
@@ -36,16 +41,37 @@ pub enum Wrap {
     On,
 }
 
+/// 増減の要約（計算中・違いなし・`+3 −1`）と、比べきれなかったときの「簡略表示」の印
+fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
+    let counts = diff.counts();
+    let summary = match diff.status() {
+        Status::Computing => t("Computing…").to_string(),
+        Status::Ready(_) if diff.is_identical() => t("No differences").to_string(),
+        Status::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
+    };
+    // 比べきれなかったときは、変わった所をまとめて置き換えにしたと知らせる
+    let simplified = (diff.status() == Status::Ready(Precision::Coarse)).then(|| {
+        div()
+            .id("diff-simplified")
+            .flex_none()
+            .text_color(theme.warning)
+            .child(t("Simplified"))
+            .tooltip(|window, cx| {
+                Tooltip::new(t(
+                    "Comparing took too long, so the remaining changes are shown as whole blocks",
+                ))
+                .build(window, cx)
+            })
+            .test_support()
+    });
+    (summary, simplified)
+}
+
 /// ツールバー。並べたい所で、色や大きさを足して使う
 pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div {
     let diff = this.diff();
     let theme = cx.theme().clone();
-    let counts = diff.counts();
-    let summary = if diff.is_identical() {
-        t("No differences").to_string()
-    } else {
-        format!("+{} −{}", counts.added, counts.removed)
-    };
+    let (summary, simplified) = summary(diff, &theme);
     let (arrow, hint) = match diff.direction() {
         Direction::LeftToRight => (
             IconName::ArrowRight,
@@ -125,6 +151,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
                 .child(name(&diff.right().title)),
         )
         .child(div().text_color(theme.muted_foreground).child(summary))
+        .children(simplified)
         .children(wrap_button)
         .child(unified)
         .child(split)

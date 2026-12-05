@@ -25,7 +25,7 @@ use gpui_kit::{
     Window, div, px,
 };
 use zz_core::app::ai::{AiBar as Machine, AiCommand, AiEvent, AiNotice, Stage, Ticket};
-use zz_core::app::diff::{Diff, Side};
+use zz_core::app::diff::Side;
 use zz_core::app::document::Verdict;
 use zz_core::config::AiConfig;
 use zz_core::transform::{Edit, SelectionAfter};
@@ -212,19 +212,15 @@ impl AiBar {
                 replacement,
             } => {
                 if self.review.is_none() {
-                    let span = crate::telemetry::span("diff.build");
-                    let diff = Diff::new(
-                        Side {
-                            title: t("Current").to_string(),
-                            text: Arc::from(target.original()),
-                        },
-                        Side {
-                            title: "AI".to_string(),
-                            text: Arc::from(replacement.as_str()),
-                        },
-                    );
-                    drop(span);
-                    self.review = Some(cx.new(|cx| DiffRows::new(diff, cx)));
+                    let old = Side {
+                        title: t("Current").to_string(),
+                        text: Arc::from(target.original()),
+                    };
+                    let new = Side {
+                        title: "AI".to_string(),
+                        text: Arc::from(replacement.as_str()),
+                    };
+                    self.review = Some(cx.new(|cx| DiffRows::new(old, new, cx)));
                 }
             }
             _ => self.review = None,

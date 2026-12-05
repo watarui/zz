@@ -10,8 +10,12 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::TestAppContext;
-use zz_core::app::diff::{Diff, Side};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, Window, div,
+};
+use zz_core::app::diff::Side;
 use zz_core::config::AppConfig;
 
 use super::{colored, open, table};
@@ -80,25 +84,68 @@ fn measure_large_csv(cx: &mut TestAppContext) {
     });
     eprintln!("open as text with wrapping: {:?}", started.elapsed());
 
-    let started = Instant::now();
-    let diff = {
-        let _span = crate::telemetry::span("diff.build");
-        Diff::new(
-            Side {
-                title: "old.csv".to_string(),
-                text: old.into(),
-            },
-            Side {
-                title: "new.csv".to_string(),
-                text: new.into(),
-            },
-        )
-    };
-    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-    let (_view, cx) = cx
-        .add_window_view(|window, cx| DiffView::new(diff, AppConfig::default(), host, window, cx));
-    cx.run_until_parked();
-    eprintln!("compare: {:?}", started.elapsed());
+    let old: Arc<str> = old.into();
+    compare(cx, "compare (0.1% of lines changed)", &old, new.into());
+    for (label, every) in [
+        ("compare (1% of lines changed)", 100),
+        ("compare (10% of lines changed)", 10),
+        ("compare (all lines changed)", 1),
+    ] {
+        compare(cx, label, &old, changed_every(&old, every).into());
+    }
 
     eprintln!("{}", crate::telemetry::report());
+}
+
+/// `every` 行ごとに 1 行の値を変えた版（1 なら全行）
+fn changed_every(text: &str, every: usize) -> String {
+    let mut out = String::with_capacity(text.len() + 4096);
+    for (index, line) in text.lines().enumerate() {
+        if index % every == every / 2 {
+            out.push_str(&line.replace("name", "NAME"));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// 差分ビューアを入れる空の画面（`add_window_view` は裏の仕事まで済ませるので、ウインドウを先に出しておく）
+struct Holder(Option<Entity<DiffView>>);
+
+impl Render for Holder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.0.clone())
+    }
+}
+
+/// 差分のタブを開いて「計算中」を描くまでと、裏の計算が済んで一覧を描くまでを測る
+fn compare(cx: &mut TestAppContext, label: &str, old: &Arc<str>, new: Arc<str>) {
+    let side = |title: &str, text: Arc<str>| Side {
+        title: title.to_string(),
+        text,
+    };
+    let (old, new) = (side("old.csv", old.clone()), side("new.csv", new));
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    let (holder, cx) = cx.add_window_view(|_, _| Holder(None));
+    let started = Instant::now();
+    let view = cx.update(|window, cx| {
+        let view = cx.new(|cx| DiffView::new(old, new, AppConfig::default(), host, window, cx));
+        holder.update(cx, |holder, _| holder.0 = Some(view.clone()));
+        window.render_frame(cx);
+        view
+    });
+    let shown = started.elapsed();
+    assert!(view.read_with(cx, |view, _| view.is_computing()));
+    cx.run_until_parked();
+    cx.update(TestWindowExt::render_frame);
+    let (status, counts) =
+        view.read_with(cx, |view, _| (view.diff().status(), view.diff().counts()));
+    eprintln!(
+        "{label}: computing shown in {shown:?}, done in {:?} ({status:?}, +{} -{})",
+        started.elapsed(),
+        counts.added,
+        counts.removed
+    );
 }
