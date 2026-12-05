@@ -23,6 +23,8 @@ struct Harness {
     /// 入力欄の中身をすべて選んでいる（打つと置き換わる）
     selected_all: bool,
     clipboard: Option<String>,
+    /// 見出しとして扱う先頭の行の数
+    header_rows: usize,
     /// 置き換える前のテキストと、置き換えた位置
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
@@ -55,6 +57,7 @@ impl Harness {
             editor: None,
             selected_all: false,
             clipboard: None,
+            header_rows: 1,
             undo: Vec::new(),
             redo: Vec::new(),
             log: Vec::new(),
@@ -100,7 +103,7 @@ impl Harness {
             text: &self.text,
             shown: &shown,
             page_rows: 4,
-            header_rows: 1,
+            header_rows: self.header_rows,
             access: self.access,
             draft: Draft {
                 text: &draft,
@@ -239,7 +242,7 @@ impl Harness {
         self.log
             .iter()
             .filter_map(|command| match command {
-                Command::Notify(notice) => Some(notice.clone()),
+                Command::Notify(notice) => Some(*notice),
                 _ => None,
             })
             .collect()
@@ -1373,8 +1376,14 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     );
     assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
     assert_eq!(
-        grid.notices().last().map(ToString::to_string).as_deref(),
-        Some("Sorted by city, then n (Descending)")
+        grid.log.last(),
+        Some(&Command::NotifySorted(crate::sheet::sort::describe(
+            &grid.sheet(),
+            text,
+            Some(0),
+            &keys
+        ))),
+        "鍵の並び（city、n の降順）を知らせる"
     );
     // 1 回で元に戻せる
     grid.keys("u");
@@ -1399,11 +1408,34 @@ fn sorting_sorted_rows_still_reports_the_keys() {
     assert_eq!(grid.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         grid.log[before..],
-        [Command::Notify(Notice::Sorted(
-            crate::sheet::sort::describe(&grid.sheet(), &grid.text, Some(0), &keys)
+        [Command::NotifySorted(crate::sheet::sort::describe(
+            &grid.sheet(),
+            &grid.text,
+            Some(0),
+            &keys
         ))],
         "並びが変わらなくても、置き換えずに知らせる"
     );
+}
+
+/// 見出しの行が 1 行目でないとき: その行までは動かさず、知らせの列の名前はその行から読む
+#[test]
+fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
+    use crate::sheet::sort::{SortQuery, describe};
+
+    let text = "exported,2026\nname,n\nb,2\na,1\n";
+    let mut grid = Harness::new(text);
+    grid.header_rows = 2;
+    let keys = SortQuery::parse("name")
+        .resolve(&grid.sheet(), text, Some(1))
+        .ready()
+        .expect("keys");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(grid.text, "exported,2026\nname,n\na,1\nb,2\n");
+    let sorted = describe(&grid.sheet(), text, Some(1), &keys);
+    assert_eq!(sorted.keys().len(), 1);
+    assert_eq!(sorted.keys()[0].0, "name", "1 行目の exported ではない");
+    assert_eq!(grid.log.last(), Some(&Command::NotifySorted(sorted)));
 }
 
 #[test]

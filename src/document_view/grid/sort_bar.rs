@@ -270,6 +270,6 @@ impl DocumentView {
         pane.sort
             .resolved(&pane.data, pane.pinned())
             .error()
-            .map(ToString::to_string)
+            .map(|error| error.message().to_string())
     }
 }

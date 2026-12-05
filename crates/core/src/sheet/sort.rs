@@ -16,12 +16,10 @@
 //! 列は見出しの名前か番号（1 始まり）で指す。決め方は絞り込み（[`super::filter`]）と同じで、見出しの名前を先に見て、
 //! 大文字と小文字は区別しない。
 
-use std::fmt;
-
 use super::edit::{ColumnSort, Order, Sort, SortBy, SortKeys};
 use super::filter::{lowercase, resolve};
 use super::{CellPos, Sheet};
-use crate::i18n::{Language, Message, fill, translate};
+use crate::i18n::Message;
 
 /// 解析済みの並べ替えの書き方（鍵の語の並び。表の列にはまだ当てていない）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -87,13 +85,6 @@ impl SortError {
     }
 }
 
-/// 英語の文
-impl fmt::Display for SortError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message())
-    }
-}
-
 impl SortQuery {
     /// 入力欄の文字列を、鍵の語の並びに直す
     #[must_use]
@@ -109,8 +100,8 @@ impl SortQuery {
     }
 
     /// 鍵の語が 1 つもない
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
         self.words.is_empty()
     }
 
@@ -289,9 +280,18 @@ pub fn mark(rank: usize, order: Order) -> String {
     }
 }
 
-/// 並べ替えたあとに知らせる、鍵の並び（列の名前と並べ方。大事な順）
+/// 並べ替えたあとに知らせる、鍵の並び（列の名前と並べ方。大事な順）。
+/// 文にするのは Shell（鍵の数だけ言葉をつなぐので、ひな形 1 つの `Message` にはできない）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sorted(Vec<(String, Sort)>);
+
+impl Sorted {
+    /// 鍵ごとの、列の名前と並べ方（大事な順）
+    #[must_use]
+    pub fn keys(&self) -> &[(String, Sort)] {
+        &self.0
+    }
+}
 
 /// 並べ替えた鍵の並びを、知らせるための形にする。列は見出しの名前で（なければ番号で）呼ぶ
 #[must_use]
@@ -309,46 +309,6 @@ pub fn describe(sheet: &Sheet, text: &str, header: Option<usize>, keys: &SortKey
             .map(|key| (name(key.column), key.sort))
             .collect(),
     )
-}
-
-impl Sorted {
-    /// その言語の文にする: `Sorted by Age, then Date (Newest First)`
-    #[must_use]
-    pub fn render(&self, language: Language) -> String {
-        let keys: Vec<String> = self
-            .0
-            .iter()
-            .map(|(name, sort)| match label(*sort) {
-                Some(label) => fill(
-                    translate(language, crate::text!("{} ({})")),
-                    &[name.clone(), translate(language, label).to_string()],
-                ),
-                None => name.clone(),
-            })
-            .collect();
-        let separator = translate(language, crate::text!(", then "));
-        fill(
-            translate(language, crate::text!("Sorted by {}")),
-            &[keys.join(separator)],
-        )
-    }
-}
-
-/// 並べ方の名前（メニューの「この列で並べ替え」と同じ言葉）。自動の昇順は、ふつうの並べ方なので書かない
-fn label(sort: Sort) -> Option<&'static str> {
-    use {Order::Ascending as Up, Order::Descending as Down};
-    Some(match (sort.by, sort.order) {
-        (SortBy::Auto, Up) => return None,
-        (SortBy::Auto, Down) => crate::text!("Descending"),
-        (SortBy::Text, Up) => crate::text!("A to Z"),
-        (SortBy::Text, Down) => crate::text!("Z to A"),
-        (SortBy::Number, Up) => crate::text!("Smallest First"),
-        (SortBy::Number, Down) => crate::text!("Largest First"),
-        (SortBy::Date, Up) => crate::text!("Oldest First"),
-        (SortBy::Date, Down) => crate::text!("Newest First"),
-        (SortBy::Length, Up) => crate::text!("Shortest First"),
-        (SortBy::Length, Down) => crate::text!("Longest First"),
-    })
 }
 
 #[cfg(test)]
@@ -513,15 +473,21 @@ mod tests {
     #[test]
     fn error_messages_name_the_word() {
         assert_eq!(
-            SortError::UnknownColumn("Nope".to_string()).to_string(),
+            SortError::UnknownColumn("Nope".to_string())
+                .message()
+                .to_string(),
             "No such column: Nope"
         );
         assert_eq!(
-            SortError::UnknownComparison("xx".to_string()).to_string(),
+            SortError::UnknownComparison("xx".to_string())
+                .message()
+                .to_string(),
             "Unknown comparison: xx (use az, num, date or len)"
         );
         assert_eq!(
-            SortError::DuplicateColumn("Age".to_string()).to_string(),
+            SortError::DuplicateColumn("Age".to_string())
+                .message()
+                .to_string(),
             "Column given twice: Age"
         );
     }
@@ -570,18 +536,22 @@ mod tests {
                 .expect("keys");
             super::describe(&sheet, TEXT, header, &keys)
         };
-        let sorted = describe("Age -Date:date Name:az", Some(0));
+        let name = |name: &str| name.to_string();
         assert_eq!(
-            sorted.render(Language::En),
-            "Sorted by Age, then Date (Newest First), then Name (A to Z)"
+            describe("Age -Date:date Name:az", Some(0)).keys(),
+            [
+                (name("Age"), Sort::new(SortBy::Auto, UP)),
+                (name("Date"), Sort::new(SortBy::Date, DOWN)),
+                (name("Name"), Sort::new(SortBy::Text, UP)),
+            ]
         );
+        // 見出しがなければ番号で呼ぶ
         assert_eq!(
-            sorted.render(Language::Ja),
-            "並べ替え: Age → Date（新しい順） → Name（A から Z）"
-        );
-        assert_eq!(
-            describe("-2 1:len", None).render(Language::En),
-            "Sorted by 2 (Descending), then 1 (Shortest First)"
+            describe("-2 1:len", None).keys(),
+            [
+                (name("2"), Sort::new(SortBy::Auto, DOWN)),
+                (name("1"), Sort::new(SortBy::Length, UP)),
+            ]
         );
     }
 
@@ -681,6 +651,79 @@ mod tests {
                     [ColumnSort { column, sort: Order::Ascending.into() }]
                 );
             }
+        }
+
+        /// セルに `\r` がある表（CRLF のまま読んだ表・セルの中の CR）でも、鍵の並びで並べた結果は、
+        /// 最後の鍵から順に 1 つずつ安定に並べた結果と同じ。行の集まりは変わらず、範囲の外の行は動かない
+        #[test]
+        fn sorting_by_keys_with_carriage_returns_equals_stable_sorts_from_the_last_key(
+            rows in prop::collection::vec(
+                prop::collection::vec(
+                    prop::sample::select(vec!["", "1", "2", "10", "a", "B", "b", "a\rb", "\r", "1\r", "x\r\ny"]),
+                    1..4,
+                ),
+                1..8,
+            ),
+            crlf in any::<bool>(),
+            keys in prop::collection::vec((0usize..4, 0usize..5, any::<bool>()), 1..4),
+            start in 0usize..3,
+        ) {
+            use super::super::edit::sort_rows;
+            use super::super::quote;
+
+            let delimiter = Delimiter::Comma;
+            // 行の区切りが CRLF のままのテキストでは、行の最後のセルの値が `\r` で終わる
+            let end = if crlf { "\r\n" } else { "\n" };
+            let text: String = rows
+                .iter()
+                .map(|row| {
+                    let cells: Vec<_> = row.iter().map(|value| quote(value, delimiter)).collect();
+                    cells.join(",") + end
+                })
+                .collect();
+            let read = |text: &str| -> Vec<Vec<String>> {
+                let sheet = Sheet::parse(text, delimiter);
+                (0..sheet.row_count())
+                    .map(|row| {
+                        (0..sheet.row_len(row))
+                            .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
+                            .collect()
+                    })
+                    .collect()
+            };
+            let apply = |text: &str, keys: &SortKeys| -> String {
+                let sheet = Sheet::parse(text, delimiter);
+                let mut text = text.to_string();
+                if let Some(replacement) = sort_rows(&sheet, &text, start..sheet.row_count(), keys) {
+                    text.replace_range(replacement.range, &replacement.text);
+                }
+                text
+            };
+            let keys: Vec<ColumnSort> = keys
+                .into_iter()
+                .map(|(column, by, descending)| {
+                    let by = [SortBy::Auto, SortBy::Text, SortBy::Number, SortBy::Date, SortBy::Length][by];
+                    let order = if descending { DOWN } else { UP };
+                    ColumnSort { column, sort: Sort::new(by, order) }
+                })
+                .collect();
+            let all = SortKeys::new(keys.clone()).expect("keys");
+            let before = read(&text);
+            let at_once = apply(&text, &all);
+            let mut one_by_one = text.clone();
+            for key in keys.iter().rev() {
+                one_by_one = apply(&one_by_one, &SortKeys::one(key.column, key.sort));
+            }
+            let after = read(&at_once);
+            prop_assert_eq!(&after, &read(&one_by_one));
+            let kept = start.min(before.len());
+            prop_assert_eq!(&after[..kept], &before[..kept], "範囲の外の行は動かない");
+            let (mut sorted, mut expected) = (after, before);
+            sorted.sort();
+            expected.sort();
+            prop_assert_eq!(sorted, expected, "行の集まりは変わらない");
+            prop_assert_eq!(apply(&at_once, &all), at_once.clone(), "もう一度並べても変わらない");
+            prop_assert_eq!(at_once.matches('\r').count(), text.matches('\r').count(), "CR は増えも減りもしない");
         }
 
         /// 語の順を入れ替えなければ、空白の数を変えても読んだ結果は同じ

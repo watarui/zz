@@ -113,6 +113,9 @@ impl DocumentView {
             Command::Notify(notice) => {
                 self.notify(&notice);
             }
+            Command::NotifySorted(sorted) => {
+                self.notify(&sorted);
+            }
         }
     }
 
