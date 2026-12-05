@@ -11,6 +11,7 @@ pub mod i18n;
 pub mod jsonc;
 pub mod layout;
 pub mod metrics;
+mod mode;
 pub mod search;
 pub mod sheet;
 pub mod syntax;
