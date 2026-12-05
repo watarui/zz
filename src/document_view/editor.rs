@@ -219,7 +219,8 @@ impl DocumentView {
             TextChange::Action(action) => {
                 // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
                 let handle = self.state.read(cx).focus_handle(cx);
-                handle.dispatch_action(action, window, cx);
+                self.focus
+                    .send_to_editor(|| handle.dispatch_action(action, window, cx));
             }
         }
         Verdict::Allow
