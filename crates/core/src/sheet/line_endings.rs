@@ -320,6 +320,51 @@ mod tests {
         assert!(judged.original.is_some());
     }
 
+    /// 多いほうは、あとから出てきても多いほう（先に出てきたほうを選ぶのは同数のときだけ）
+    #[test]
+    fn the_majority_wins_even_when_it_comes_later() {
+        assert_eq!(
+            read("a\nb\r\nc\r\n", None).1.defaults,
+            LineEndings::uniform(Crlf)
+        );
+        assert_eq!(
+            read("a\rb\nc\rd\ne\n", None).1.defaults,
+            LineEndings::uniform(Lf)
+        );
+    }
+
+    /// 行の数が変わる置き換え（1 行を 2 行に・2 行を 1 行に）では、置き換えた行は既定で書く。
+    /// 置き換えの外の行は、それぞれの改行コードのまま
+    #[test]
+    fn lines_replaced_by_a_different_number_of_lines_use_the_default() {
+        let raw = "a\r\nb\nc\r\nd\n";
+        let (_, judged) = read(raw, None);
+        assert_eq!(judged.defaults, LineEndings::uniform(Crlf));
+        assert_eq!(
+            write("a\nX\nY\nc\nd\n", None, &judged),
+            "a\r\nX\r\nY\r\nc\r\nd\n"
+        );
+        assert_eq!(write("a\nX\nd\n", None, &judged), "a\r\nX\r\nd\n");
+    }
+
+    /// CSV で行の区切りとセルの中の既定が違っても、テキストにある改行が 1 種類で書けるなら 1 つにまとめる
+    #[test]
+    fn saving_collapses_to_one_ending_when_every_break_uses_it() {
+        let excel = split(Crlf, Lf);
+        assert_eq!(
+            for_save("a,b\nc,d\n", CSV, excel, None),
+            SaveLineEndings::Uniform(Crlf)
+        );
+        assert_eq!(
+            for_save("\"a\nb\"\nc\n", CSV, excel, None),
+            SaveLineEndings::PerLine(vec![Lf, Crlf, Crlf])
+        );
+        assert_eq!(
+            for_save("a,b", CSV, excel, None),
+            SaveLineEndings::Uniform(Crlf)
+        );
+    }
+
     #[test]
     fn adding_a_cell_break_to_an_excel_style_csv_uses_lf() {
         let (text, judged) = read("a,b\r\nc,d\r\n", CSV);

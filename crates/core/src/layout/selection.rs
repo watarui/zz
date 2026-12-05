@@ -280,6 +280,18 @@ mod tests {
             .find(|c| c.paint == Paint::Selection)
             .map(|c| (c.row, c.x, c.radius));
         assert_eq!(concave, Some((0, 49., 0.5)));
+        // 2 行目の右上は凸で、辺は 1 行目の右端まで（半径も半分）
+        let convex = found
+            .iter()
+            .find(|c| c.row == 1 && c.edge == Edge::Top)
+            .copied();
+        assert_eq!(
+            convex,
+            Some(Corner {
+                radius: 0.5,
+                ..corner(1, Edge::Top, 50., Toward::Left, Paint::Background)
+            })
+        );
         // 左も同じ（行の端が 0 でないところで）
         let found = corners(&[span(3., 50.), span(2., 50.)], 3.);
         let concave = found

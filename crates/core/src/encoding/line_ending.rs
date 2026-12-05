@@ -108,16 +108,6 @@ impl DetectedLineEndings {
             (None, None) => Self::None,
         }
     }
-
-    /// 最初の改行の改行コード
-    #[must_use]
-    pub fn first(&self) -> Option<LineEnding> {
-        match self {
-            Self::None => None,
-            Self::Uniform(ending) => Some(*ending),
-            Self::Mixed(all) => all.first().copied(),
-        }
-    }
 }
 
 /// 改行の種類。CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける

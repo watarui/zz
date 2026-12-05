@@ -137,7 +137,7 @@ pub struct Replace {
 }
 
 /// 置換モードで入力を始めた位置（Vim の `Insstart`）。行と、行頭からのバイト数で持つ。入力の始まりより前へ
-/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` でこの列より左まで戻ったとき（下の行
+/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` でこの列かより左まで戻ったとき（下の行
 /// でも）と、始めた行の行頭から前の行へ移ったとき（前の行の行末へ）だけ動く。Backspace で前へ戻っても
 /// 動かない（Neovim と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

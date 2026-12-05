@@ -196,6 +196,20 @@ mod tests {
         );
     }
 
+    /// 見つけた記号の頭がほかの記号の終わりと重なるなら、重なる分だけ前も探し、前の記号を最後の記号とする。
+    /// 期待値は Neovim（`nvim --clean`、filetype なし）の `J` で確かめた
+    #[test]
+    fn a_leader_overlapping_the_one_before_it_gives_way() {
+        assert!(
+            !ends_in_comment("a*/*"),
+            "`/*` の `/` は `*/` の終わりでもあるので、最後の記号は `*/`"
+        );
+        assert!(
+            ends_in_comment("x*/# y"),
+            "`#` はどの記号の終わりとも重ならないので、その前の `*/` は探さない"
+        );
+    }
+
     #[test]
     fn the_leader_to_remove_includes_blanks_around_it() {
         assert_eq!(leader_to_remove("// b", true), 3);

@@ -466,3 +466,74 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor(target);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::Buffer;
+    use crate::vim::Modifier;
+    use crate::vim::harness::Harness;
+
+    /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`。期待値は Neovim（`nvim --clean --headless`。
+    /// zz の設定の 'autoindent' 'smarttab' 'expandtab' 'shiftwidth=4'）で確かめた
+    fn check(cases: &[(&str, &str, &str)]) {
+        for &(before, keys, after) in cases {
+            let mut vim = Harness::new(before);
+            vim.keys(keys);
+            assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+        }
+    }
+
+    /// 行頭では前の行の改行を消し、テキストの先頭では何も消さない（空の範囲も返さない）
+    #[test]
+    fn erasing_at_a_line_start_takes_the_newline_before_it() {
+        let buffer = Buffer::new("ab\ncd");
+        let text = VimText::new(&buffer);
+        for erase in [Erase::Word, Erase::Line] {
+            assert_eq!(erased(&text, 3, None, erase), Some(2..3));
+            assert_eq!(erased(&text, 0, None, erase), None);
+        }
+    }
+
+    /// 字下げの中の Backspace は、1 つ前の字下げの幅の倍数の列まで戻る（タブは列で数え、消しすぎない）。
+    /// 行頭ではエディタに任せて前の行とつなぐ
+    #[test]
+    fn backspace_in_the_indent_goes_back_to_the_previous_stop() {
+        check(&[
+            ("\t    |x", "i<BS>y<Esc>", "\t|yx"),
+            ("\t\t|x", "i<BS>y<Esc>", "\t|yx"),
+            ("a\n|b", "i<BS>x<Esc>", "a|xb"),
+        ]);
+    }
+
+    /// Ctrl 付きの Backspace・Tab と、選択があるときの Tab は、字下げの幅で扱わずにエディタに任せる
+    #[test]
+    fn modified_keys_and_selections_are_left_to_the_editor() {
+        let mut vim = Harness::new("    |ab");
+        vim.keys("i");
+        vim.press((Key::Backspace, Modifier::Control), 10);
+        assert!(!vim.last_handled);
+        vim.press((Key::Tab, Modifier::Control), 10);
+        assert!(!vim.last_handled);
+        vim.selection = 4..6;
+        vim.keys("<Tab>");
+        assert!(!vim.last_handled);
+        assert_eq!(vim.text.as_str(), "    ab");
+    }
+
+    /// 矩形の `I` `A` で改行したら、ほかの行には入れず、カーソルもふつうの Insert と同じく打った所に残る。
+    /// Backspace で入力を始めた行に戻ってから抜けたら、ほかの行にも入れる
+    #[test]
+    fn breaking_a_line_in_a_block_insert_inserts_it_only_once() {
+        check(&[
+            ("|ab\ncd", "<C-v>jIx<CR>y<Esc>", "x\n|yab\ncd"),
+            ("|ab\ncd", "<C-v>jAx<CR>y<Esc>", "ax\n|yb\ncd"),
+            ("a|bc\ndef", "<C-v>jIx<CR><Esc>", "ax\n|bc\ndef"),
+            ("  |ab\n  cd", "<C-v>jA<CR><Esc>", "  a\n | b\n  cd"),
+            ("a|bc\ndef", "<C-v>jIx<CR>y<Esc>j.", "ax\nybc\nx\n|ydef"),
+            ("|ab\ncd", "<C-v>jIx<CR><BS>y<Esc>", "|xyab\nxycd"),
+            // 1 行だけの矩形の `c` はふつうの Insert なので、改行のあと何も打たずに抜けたら自動の字下げを消す
+            ("  x|a", "<C-v>cy<CR><Esc>", "  xy\n|"),
+        ]);
+    }
+}
