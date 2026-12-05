@@ -42,6 +42,9 @@ pub struct Scanned<M, S> {
     pub next: S,
 }
 
+/// 行頭の状態を求めるときに、1 回で写して読む行の数（写しの大きさを抑える）
+const BATCH_LINES: usize = 4096;
+
 /// 各行の行頭の状態の覚え書き。
 ///
 /// 先頭から順に求めて覚えておき、編集されたら、その行より後ろを捨てる。
@@ -83,9 +86,18 @@ impl<S: Copy + Default> LineStates<S> {
         let line = line.min(text.line_count().saturating_sub(1));
         while self.starts.len() <= line {
             let known = self.starts.len() - 1;
-            let state = self.starts.last().copied().unwrap_or_default();
-            let next = scanner.scan(&text.line(known), state).next;
-            self.starts.push(next);
+            // 行ごとに引くと、Rope では行の数だけ木をたどる（100 万行で 0.3 秒）。まとめて 1 回で写して、改行で割る
+            let until = line.min(known + BATCH_LINES);
+            let block = text.slice(text.line_start(known)..text.line_start(until));
+            let mut lines = block.split_terminator('\n');
+            for index in known..until {
+                let state = self.starts.last().copied().unwrap_or_default();
+                let next = match lines.next() {
+                    Some(content) => scanner.scan(content, state).next,
+                    None => scanner.scan(&text.line(index), state).next,
+                };
+                self.starts.push(next);
+            }
         }
         self.starts.get(line).copied().unwrap_or_default()
     }
@@ -229,6 +241,47 @@ mod tests {
         let start = text.line_start(2);
         let _ = runs(&Parens, &mut states, &text, &(start..start + 1));
         assert_eq!(states.known_lines(), 3);
+    }
+
+    /// 離れた行の行頭の状態は、行を 1 つずつ読んで受け渡したときと同じ（空の行・末尾の改行・まとめて読む数をまたぐ所も）
+    #[test]
+    fn far_lines_get_the_same_state_as_scanning_line_by_line() {
+        let lines: Vec<String> = (0..BATCH_LINES * 2 + 50)
+            .map(|index| match index % 7 {
+                0 => "(".to_string(),
+                3 => ") 1".to_string(),
+                5 => String::new(),
+                _ => format!("x{index}"),
+            })
+            .collect();
+        for ending in ["", "\n"] {
+            let text = Buffer::new(lines.join("\n") + ending);
+            let mut expected = vec![false];
+            for line in 0..text.line_count() - 1 {
+                let state = expected.last().copied().unwrap_or_default();
+                expected.push(Parens.scan(&text.line(line), state).next);
+            }
+            let asked = [1, 2, 8, BATCH_LINES - 1, BATCH_LINES, BATCH_LINES + 1];
+            let asked = asked.into_iter().chain([text.line_count() - 1, usize::MAX]);
+            for line in asked {
+                let last = line.min(text.line_count() - 1);
+                // 先頭から 1 回で求めても、途中まで分かっている所から続けても同じ
+                let mut states = LineStates::new();
+                assert_eq!(
+                    states.state_at(line, &Parens, &text),
+                    expected[last],
+                    "{line}"
+                );
+                assert_eq!(states.known_lines(), last + 1, "{line}");
+                states.invalidate_from(last / 2);
+                assert_eq!(
+                    states.state_at(line, &Parens, &text),
+                    expected[last],
+                    "{line}"
+                );
+                assert_eq!(states.starts, expected[..=last], "{line}");
+            }
+        }
     }
 
     #[test]
