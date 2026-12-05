@@ -263,6 +263,32 @@ fn a_very_wide_csv_row_marks_the_matches_scrolled_into_view(cx: &mut TestAppCont
     assert_eq!(below, above);
 }
 
+/// 行の長さがふつうなら、行が多くて 3 画面分のバイト数が大きくても（幅の広い CSV・1 段落 1 行の文章）、今までどおり
+/// 見えている行の前後 1 画面分の一致をすべて塗る（見えている桁だけ、にはしない）。横にスクロールした先の一致も塗る
+#[gpui_kit::test]
+fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mut TestAppContext) {
+    const WIDTH: usize = 60;
+    let row = "fox,bar,".repeat(WIDTH);
+    let text = format!("{row}\n").repeat(400);
+    let (view, cx) = open(cx, "a.csv", &text, |config| config.csv.table = false);
+    // ファイルの途中（上にも 1 画面分ある所）で、行末へ
+    keys(cx, "/fox<enter>200G$");
+    let painted = marks(&view, cx);
+    let shown = visible(&view, cx);
+    let line = row.len() + 1;
+    assert!(
+        shown.len() * 3 * line > 64 * 1024,
+        "3 画面分は長い行の目安より大きい: {shown:?}"
+    );
+    for (at, place) in [(199, "カーソルの行"), (shown.end + 1, "画面の下の行")] {
+        for index in [0, WIDTH - 1] {
+            let found = fox(index);
+            let found = found.start + at * line..found.end + at * line;
+            assert!(painted.contains(&found), "{place}の {index} 個目");
+        }
+    }
+}
+
 /// 検索バーの一致も、折り返さない長い行の途中で、見えているものを塗る
 #[gpui_kit::test]
 fn the_find_bar_marks_the_matches_in_the_middle_of_an_unwrapped_long_line(cx: &mut TestAppContext) {

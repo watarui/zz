@@ -9,7 +9,7 @@
 //!
 //! 1 行がとても長いテキスト（改行のない JSON など）では、見えている行 = ほぼ全文になり、一致が上限まで増える。
 //! エディタコンポーネントは塗る範囲 1 つごとに見えている行の折り返しの段をすべてなめるので、10 MB の 1 行では
-//! 1 回の描画が秒の単位になる。求めた行が [`LONG_SPAN`] より長いときは、見えている行ごとに、見えている
+//! 1 回の描画が秒の単位になる。求める行に [`LONG_LINE`] より長い行があるときは、見えている行ごとに、見えている
 //! バイトの範囲にかかる一致だけを塗る（[`LongLine`]。一致を求めるのは、その前後 1 画面分まで）。折り返さずに横へ
 //! スクロールしているときは、見えている桁の一致になる。
 //!
@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::search::marks::{Mark, MarkKind};
+use zz_core::text::TextSource as _;
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
@@ -46,9 +47,8 @@ pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;
 /// 1 度に塗る一致の数の上限（見えている行の前後 1 画面分なので、ふつうは届かない）
 const LIMIT: usize = 10_000;
 
-/// 一致を求める行（見えている行の前後 1 画面分）がこのバイト数より長ければ、見えているバイトの範囲だけを塗る。
-/// ふつうのテキストの 3 画面分（数百行）は届かない長さ
-const LONG_SPAN: usize = 64 * 1024;
+/// 一致を求める行（見えている行の前後 1 画面分）にこのバイト数より長い行があれば、見えているバイトの範囲だけを塗る
+const LONG_LINE: usize = 64 * 1024;
 
 /// 一致を塗る色
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,7 +98,7 @@ pub(super) struct SearchMarks {
 struct Drawn {
     /// 一致を求めた行（見えている行の前後 1 画面分）
     lines: Range<usize>,
-    /// 求めた行が長いとき、一致を求めた行と、その中のバイトの範囲（見えている所の前後 1 画面分）
+    /// 求めた行に長い行があるとき、一致を求めた行と、その中のバイトの範囲（見えている所の前後 1 画面分）
     sought: Option<Vec<(usize, Range<usize>)>>,
     /// Vim の検索なら、求めた一致とそのときのパターン・テキストの版（カーソルが動いても求め直さない）
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
@@ -181,8 +181,9 @@ struct LongLine {
 }
 
 impl LongLine {
-    /// 求める行（`lines`）が長いときの範囲。見えている所が `drawn`（前に一致を求めた範囲）の中にあれば、求める範囲は
-    /// それをそのまま使う。ふつうの長さなら `None`（行の中の一致をすべて塗る）。見えている位置を読めないときも `None`
+    /// 求める行（`lines`）に [`LONG_LINE`] より長い行があるときの範囲。見えている所が `drawn`（前に一致を求めた範囲）の
+    /// 中にあれば、求める範囲はそれをそのまま使う。どの行もふつうの長さなら `None`（行の中の一致をすべて塗る）。
+    /// 見えている位置を読めないときも `None`
     fn new(
         state: &EditorState,
         text: &RopeText,
@@ -190,7 +191,8 @@ impl LongLine {
         drawn: Option<&[(usize, Range<usize>)]>,
     ) -> Option<Self> {
         let line = |row: usize| zz_core::search::marks::line_span(text, row..row.saturating_add(1));
-        if zz_core::search::marks::line_span(text, lines.clone())?.len() <= LONG_SPAN {
+        let end = lines.end.min(text.line_count());
+        if !(lines.start..end).any(|row| line(row).is_some_and(|span| span.len() > LONG_LINE)) {
             return None;
         }
         let visible = visible_bytes(state)?;
