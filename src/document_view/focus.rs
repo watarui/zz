@@ -73,6 +73,11 @@ impl FocusState {
         !std::mem::replace(&mut self.forwarding, true)
     }
 
+    /// メニューのアクションをエディタに回している最中か
+    pub(super) fn is_forwarding(&self) -> bool {
+        self.forwarding
+    }
+
     /// エディタに回し終えた
     fn finish_forwarding(&mut self) {
         self.forwarding = false;
@@ -288,7 +293,8 @@ impl DocumentView {
             // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
             .on_action(undo_listener::<Undo>(view.clone(), sending.clone()))
             .on_action(undo_listener::<Redo>(view, sending.clone()))
-            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す。
+            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
+            // （エディタに回すときは、回したアクションがここをもう一度通ったときの読み直しだけが読む）。
             // 差分の一覧では、省略の行・空き行を除いて自分で写す（エディタコンポーネントには回さない）
             .capture_action(cx.listener(|this, _: &Copy, window, cx| {
                 if this.copy_listing_selection(cx) {

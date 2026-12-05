@@ -62,6 +62,28 @@ fn copied_visual_selection_pastes_once_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "abc\nabcdef\n");
 }
 
+/// Visual でキーで写したものは、書き終えたあとに読み直されて Vim の `p` で貼れる
+#[gpui_kit::test]
+fn copied_visual_selection_is_put_by_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "vll");
+    press(cx, &clipboard_key("c"));
+    keys(cx, "<esc>j0P");
+    assert_eq!(text(&view, cx), "abc\nabcdef\n");
+}
+
+/// Visual でキーで切り取ったものも、Vim の `P` で貼れる
+#[gpui_kit::test]
+fn cut_visual_selection_is_put_by_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "vll");
+    press(cx, &clipboard_key("x"));
+    keys(cx, "<esc>$p");
+    assert_eq!(text(&view, cx), " defabc\n");
+}
+
 /// マウスでなぞって選び（Vim は Visual になる）、キーで写す
 #[gpui_kit::test]
 fn copy_key_copies_a_selection_made_by_dragging(cx: &mut TestAppContext) {
