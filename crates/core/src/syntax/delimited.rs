@@ -335,8 +335,8 @@ mod tests {
     #[test]
     fn the_line_scanner_marks_nothing_for_empty_cells() {
         let scanner = Delimited::new(Delimiter::Comma);
-        let scanned = scanner.scan(",b,,d,", RecordState::Start);
-        assert_eq!(scanned.marks, [(1..2, 1), (4..5, 3)]);
+        let marks = scanner.scan(",b,,d,", RecordState::Start).marks;
+        assert_eq!(marks, [(1..2, 1), (4..5, 3)]);
         assert_eq!(scanner.scan("", RecordState::Start).marks, []);
     }
 }
