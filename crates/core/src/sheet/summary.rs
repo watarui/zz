@@ -216,56 +216,67 @@ mod tests {
         assert_eq!(of_table("1,2,3\n4\n5,6\n", 1..2, 1..3), (2, 0, 0.));
     }
 
+    /// 表記（出せない値は `None`）
     fn written(value: f64) -> Option<String> {
         format_number(value)
     }
 
-    fn some(text: &str) -> Option<String> {
-        Some(text.to_string())
-    }
-
     #[test]
     fn integers_are_written_as_they_are() {
-        assert_eq!(written(0.), some("0"));
-        assert_eq!(written(42.), some("42"));
-        assert_eq!(written(-7.), some("-7"));
-        assert_eq!(written(1_234_567.), some("1234567"), "桁区切りは入れない");
-        assert_eq!(written(100.), some("100"), "整数の末尾の 0 は落とさない");
+        assert_eq!(written(0.).as_deref(), Some("0"));
+        assert_eq!(written(42.).as_deref(), Some("42"));
+        assert_eq!(written(-7.).as_deref(), Some("-7"));
+        assert_eq!(
+            written(1_234_567.).as_deref(),
+            Some("1234567"),
+            "桁区切りは入れない"
+        );
+        assert_eq!(
+            written(100.).as_deref(),
+            Some("100"),
+            "整数の末尾の 0 は落とさない"
+        );
     }
 
     #[test]
     fn decimals_are_rounded_to_six_places_without_trailing_zeros() {
-        assert_eq!(written(0.1 + 0.2), some("0.3"));
-        assert_eq!(written(1.5), some("1.5"));
-        assert_eq!(written(10. / 3.), some("3.333333"));
-        assert_eq!(written(2. / 3.), some("0.666667"));
-        assert_eq!(written(-0.25), some("-0.25"));
-        assert_eq!(written(1.000_000_4), some("1"));
+        assert_eq!(written(0.1 + 0.2).as_deref(), Some("0.3"));
+        assert_eq!(written(1.5).as_deref(), Some("1.5"));
+        assert_eq!(written(10. / 3.).as_deref(), Some("3.333333"));
+        assert_eq!(written(2. / 3.).as_deref(), Some("0.666667"));
+        assert_eq!(written(-0.25).as_deref(), Some("-0.25"));
+        assert_eq!(written(1.000_000_4).as_deref(), Some("1"));
     }
 
     /// 0 に符号は付けない（`-0` も、丸めて 0 になる負の数も `0`）
     #[test]
     fn zero_has_no_sign() {
-        assert_eq!(written(-0.), some("0"));
-        assert_eq!(written(-0.000_000_1), some("0"));
-        assert_eq!(written(-1e-300), some("0"));
+        assert_eq!(written(-0.).as_deref(), Some("0"));
+        assert_eq!(written(-0.000_000_1).as_deref(), Some("0"));
+        assert_eq!(written(-1e-300).as_deref(), Some("0"));
     }
 
     /// ごく小さい数は指数表記にせず、小数点以下 6 桁に丸める
     #[test]
     fn tiny_numbers_are_rounded_without_an_exponent() {
-        assert_eq!(written(0.000_001), some("0.000001"));
-        assert_eq!(written(0.000_000_6), some("0.000001"));
-        assert_eq!(written(0.000_000_4), some("0"));
-        assert_eq!(written(1e-300), some("0"));
-        assert_eq!(written(f64::MIN_POSITIVE), some("0"));
+        assert_eq!(written(0.000_001).as_deref(), Some("0.000001"));
+        assert_eq!(written(0.000_000_6).as_deref(), Some("0.000001"));
+        assert_eq!(written(0.000_000_4).as_deref(), Some("0"));
+        assert_eq!(written(1e-300).as_deref(), Some("0"));
+        assert_eq!(written(f64::MIN_POSITIVE).as_deref(), Some("0"));
     }
 
     /// 絶対値が 1e15 以上の数は出さない（桁が並ぶだけで、丸まっていても正確そうに見えるため）
     #[test]
     fn numbers_of_1e15_or_more_are_not_written() {
-        assert_eq!(written(999_999_999_999_999.), some("999999999999999"));
-        assert_eq!(written(999_999_999_999_999.5), some("999999999999999.5"));
+        assert_eq!(
+            written(999_999_999_999_999.).as_deref(),
+            Some("999999999999999")
+        );
+        assert_eq!(
+            written(999_999_999_999_999.5).as_deref(),
+            Some("999999999999999.5")
+        );
         assert_eq!(written(1e15), None);
         assert_eq!(written(1e20), None);
         assert_eq!(written(1e300), None);
@@ -274,7 +285,10 @@ mod tests {
 
     #[test]
     fn negative_numbers_have_the_same_limit() {
-        assert_eq!(written(-999_999_999_999_999.), some("-999999999999999"));
+        assert_eq!(
+            written(-999_999_999_999_999.).as_deref(),
+            Some("-999999999999999")
+        );
         assert_eq!(written(-1e15), None);
         assert_eq!(written(-1e300), None);
     }
