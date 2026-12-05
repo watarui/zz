@@ -10,6 +10,7 @@ mod against_core;
 mod base_folder;
 mod column_colors;
 mod context_menu;
+mod current_match;
 mod ex_commands;
 mod find_bar;
 mod git_menu;

@@ -21,7 +21,9 @@ use gpui_kit::{
 };
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
+use zz_core::search::marks::Mark;
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
+use zz_core::text::TextSource;
 
 use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
@@ -144,6 +146,21 @@ impl FindBar {
             .into_iter()
             .map(|input| input.read(cx).presentation().placeholder().clone())
             .collect()
+    }
+
+    /// 開いているか
+    pub(super) fn is_open(&self) -> bool {
+        self.machine.panel().is_some()
+    }
+
+    /// 開いていれば、見えている行（`lines`）の一致。選んでいる一致を今いる一致にする（検索の一致の塗りが読む）
+    pub(super) fn marks<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        lines: Range<usize>,
+        limit: usize,
+    ) -> Vec<Mark> {
+        self.machine.marks(text, lines, limit)
     }
 
     /// 開いていれば、今のテキストでの一致（昇順）と選んでいる一致の番号（表の検索の色付けが読む）

@@ -24,13 +24,11 @@ use super::metrics::{CELL_PADDING, MIN_COLUMN, fitted_width, row_height, shown};
 use super::render::GridDelegate;
 use super::{cell_id, column_header_id, row_number_id};
 use crate::document_view::editor::editor_background;
+// 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
+use crate::document_view::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 
 /// 見出しの地に混ぜる文字の色の割合
 const HEAD_TINT: f32 = 0.08;
-/// 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の強調（hlsearch）と同じ
-const FOUND_ALPHA: f32 = 0.35;
-/// 選んでいる一致を含むセルに重ねる色の濃さ（ほかの一致より濃くする）
-const CURRENT_FOUND_ALPHA: f32 = 0.6;
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///

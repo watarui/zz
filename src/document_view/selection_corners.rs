@@ -23,15 +23,40 @@ use super::cursor::shape;
 use super::editor::editor_background;
 
 /// 角の半径（行の高さに対する割合）。Zed と同じくらい
-const RADIUS_RATIO: f32 = 0.15;
+pub(super) const RADIUS_RATIO: f32 = 0.15;
 
-/// 選択の 1 つの表示行
-struct Row {
-    span: Span,
+/// 選択（や検索の一致）の 1 つの表示行
+pub(super) struct Row {
+    pub(super) span: Span,
     /// 表示行の上端（ウインドウの座標）
-    top: Pixels,
+    pub(super) top: Pixels,
     /// エディタコンポーネントが今の行として背景を塗っている行か
-    active: bool,
+    pub(super) active: bool,
+    /// この表示行の文字（選んだ改行も含む）
+    pub(super) cells: Range<usize>,
+}
+
+impl Row {
+    /// 凸の角（[`Paint::Background`]）が重なる文字: 左の角なら最初の文字、右の角なら最後の文字の位置
+    pub(super) fn corner_cell(&self, toward: Toward) -> usize {
+        match toward {
+            Toward::Right => self.cells.start,
+            Toward::Left => self.cells.end.saturating_sub(1).max(self.cells.start),
+        }
+    }
+}
+
+/// 凸の角を削る地の色（エディタの背景と、今の行の背景）
+#[derive(Clone, Copy)]
+pub(super) struct Ground {
+    pub(super) plain: Hsla,
+    pub(super) active: Hsla,
+}
+
+impl Ground {
+    pub(super) fn of(&self, row: &Row) -> Hsla {
+        if row.active { self.active } else { self.plain }
+    }
 }
 
 impl DocumentView {
@@ -65,17 +90,9 @@ impl DocumentView {
         }
         let block = ranges.len() > 1;
 
-        let theme = cx.theme();
-        let background = editor_background(cx);
-        // エディタコンポーネントは行番号を出しているときだけ今の行に背景を塗る
-        let active_line = theme
-            .highlight_theme
-            .style
-            .editor_active_line
-            .filter(|_| !self.is_listing() && self.document.shows_line_numbers(&self.config));
-        let active_background = active_line.map_or(background, |line| background.blend(line));
-        let selection_color = theme.selection;
-        let space = shape(window, " ", background, cx).width;
+        let ground = self.corner_ground(cx);
+        let selection_color = cx.theme().selection;
+        let space = shape(window, " ", editor_background(cx), cx).width;
         let state = self.state.clone();
         Some(
             canvas(
@@ -94,8 +111,7 @@ impl DocumentView {
                                 let row = &rows[corner.row];
                                 let color = match corner.paint {
                                     Paint::Selection => selection_color,
-                                    Paint::Background if row.active => active_background,
-                                    Paint::Background => background,
+                                    Paint::Background => ground.of(row),
                                 };
                                 paint_corner(window, row, line_height, corner, color);
                             }
@@ -110,9 +126,46 @@ impl DocumentView {
     }
 }
 
+impl DocumentView {
+    /// 凸の角を削る地の色。エディタコンポーネントは行番号を出しているときだけ今の行に背景を塗る
+    pub(super) fn corner_ground(&self, cx: &gpui_kit::App) -> Ground {
+        let background = editor_background(cx);
+        let active_line = cx
+            .theme()
+            .highlight_theme
+            .style
+            .editor_active_line
+            .filter(|_| !self.is_listing() && self.document.shows_line_numbers(&self.config));
+        Ground {
+            plain: background,
+            active: active_line.map_or(background, |line| background.blend(line)),
+        }
+    }
+
+    /// エディタコンポーネントが選択の色で塗っている範囲（塗っていなければ空）。矩形選択は行ごとの範囲、
+    /// 複数の選択（`occurrences`）はそのすべて
+    pub(super) fn painted_selections(
+        &self,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Vec<Range<usize>> {
+        let state = self.state.read(cx);
+        if !window.is_window_active() || !state.has_selection_focus(window, cx) {
+            return Vec::new();
+        }
+        if self.vim_enabled() && self.vim.mode() == ModeKind::VisualBlock {
+            self.block.clone()
+        } else if self.occurrences.len() > 1 {
+            self.occurrences.clone()
+        } else {
+            vec![state.selected_range()]
+        }
+    }
+}
+
 /// エディタコンポーネントが配置した位置から、形ごとの表示行と行の高さ・本文の枠を求める。
 /// `block` なら `ranges` は矩形選択の行ごとの範囲で、まとめて 1 つの形にする
-fn layout_shapes(
+pub(super) fn layout_shapes(
     state: &EditorState,
     ranges: &[Range<usize>],
     block: bool,
@@ -164,7 +217,7 @@ pub(super) fn selection_spans(
 }
 
 /// 扇形を 1 つ塗る
-fn paint_corner(
+pub(super) fn paint_corner(
     window: &mut Window,
     row: &Row,
     line_height: Pixels,
@@ -254,7 +307,8 @@ impl Layout<'_> {
             }
             if end.y <= start.y {
                 let right = if newline { end.x + self.space } else { end.x };
-                rows.push(row(start, right, active));
+                let last = if newline { to + 1 } else { to };
+                rows.push(row(start, right, active, cursor..last));
                 return;
             }
             // 次の表示行の頭と、この表示行の最後の文字
@@ -265,7 +319,7 @@ impl Layout<'_> {
                 shape(self.window, &ch.to_string(), Hsla::default(), self.cx).width
             });
             let right = self.at(last).map_or(start.x, |at| at.x + width);
-            rows.push(row(start, right, active));
+            rows.push(row(start, right, active, cursor..next));
             cursor = next;
         }
     }
@@ -289,7 +343,7 @@ impl Layout<'_> {
     }
 }
 
-fn row(start: Point<Pixels>, right: Pixels, active: bool) -> Row {
+fn row(start: Point<Pixels>, right: Pixels, active: bool, cells: Range<usize>) -> Row {
     Row {
         span: Span {
             left: start.x.into(),
@@ -297,5 +351,6 @@ fn row(start: Point<Pixels>, right: Pixels, active: bool) -> Row {
         },
         top: start.y,
         active,
+        cells,
     }
 }

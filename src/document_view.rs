@@ -571,7 +571,7 @@ impl DocumentView {
             return (None, self.render_grid(editor, cx), Vec::new());
         }
         let overlays = [
-            self.render_search_marks(cx),
+            self.render_search_marks(window, cx),
             self.render_annotations(window, cx),
             self.invisibles
                 .render_newline_marks(&self.state, &self.config.invisibles, window, cx),
