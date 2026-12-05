@@ -5,10 +5,12 @@ use std::rc::Rc;
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
+use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, FindRequest, Reaction, View};
 use zz_core::search::Direction;
 use zz_core::sheet::CellPos;
+use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 use zz_core::vim;
 
@@ -191,8 +193,20 @@ impl DocumentView {
         // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
         // （エディタコンポーネントは、元に戻してもカーソルを変えた場所へ動かさない）
         let offset = common_prefix(&pane.data.text, &text);
-        pane.data = Rc::new(GridData::new(text, pane.data.sheet.delimiter()));
+        let data = GridData::new(text, pane.data.sheet.delimiter());
+        // 見出しの行は番号で覚えているので、それより上で行が足された・消されたら、同じ行に付いていかせる
+        // （元に戻す・やり直すでも、テキストの前後だけで決まるので合う）
+        let header = pane.header_line.map(|row| {
+            let (old, new) = (&pane.data, &data);
+            followed_row(&old.sheet, &old.text, &new.sheet, &new.text, row)
+        });
+        let moved = header != pane.header_line;
+        pane.data = Rc::new(data);
+        pane.header_line = header;
         pane.refresh_shown();
+        if moved {
+            self.send_document(DocumentEvent::SetCsvHeaderLine(header), window, cx);
+        }
         self.grid_event(GridEvent::TextChanged { offset }, window, cx);
     }
 

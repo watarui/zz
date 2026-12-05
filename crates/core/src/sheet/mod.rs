@@ -14,6 +14,7 @@
 pub mod dimensions;
 pub mod edit;
 pub mod filter;
+pub mod follow;
 pub mod found;
 pub mod line_endings;
 pub mod markdown;
