@@ -250,3 +250,15 @@ fn visual_marks_address_the_selected_lines() {
     vim.command_line("'<d");
     assert_eq!(vim.text.as_str(), "a\nc\nd");
 }
+
+// MARK: `.` で繰り返す
+
+/// 1 行の中の文字単位の Visual に当てた変更の `.` は、カーソルから同じ文字数を選び直す（行頭からではない）
+#[test]
+fn repeating_a_charwise_visual_change_selects_the_same_width_from_the_cursor() {
+    check(&[
+        ("a|bcd efgh", "vldw.", "ad |gh"),
+        ("ab|cdefghij", "vlldl.", "abf|j"),
+        ("x\na|bcd efgh", "vldw.", "x\nad |gh"),
+    ]);
+}
