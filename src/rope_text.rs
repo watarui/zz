@@ -96,6 +96,7 @@ pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zz_core::syntax::lines::{LineScanner, LineStates, Scanned};
     use zz_core::text::Buffer;
 
     /// 最初に違う位置は、行ごとに比べたとき（Core の `first_difference`）と同じ
@@ -176,6 +177,77 @@ mod tests {
                 assert!(
                     rope.slice(start..end) == buffer.slice(start..end),
                     "{start}..{end}"
+                );
+            }
+        }
+    }
+
+    /// 行頭の状態（色分けが行をまたいで持ち越すもの）は、Rope をまとめて写して求めても、行を 1 つずつ読んで
+    /// 受け渡したときと同じ（Rope の塊をまたぐ大きさ・全角の文字・空の行・塊より長い行・末尾の改行の有無）
+    #[test]
+    fn line_states_from_a_rope_match_scanning_line_by_line() {
+        /// `(` で開き `)` で閉じる（行をまたぐ）。状態は、開いているか
+        struct Parens;
+
+        impl LineScanner for Parens {
+            type State = bool;
+            type Mark = ();
+
+            fn scan(&self, line: &str, open: bool) -> Scanned<(), bool> {
+                let next = line.chars().fold(open, |open, ch| match ch {
+                    '(' => true,
+                    ')' => false,
+                    _ => open,
+                });
+                Scanned {
+                    marks: Vec::new(),
+                    next,
+                }
+            }
+        }
+
+        let lines: Vec<String> = (0..12_000)
+            .map(|index| match index % 11 {
+                0 => "あ(".to_string(),
+                4 => "い) 1".to_string(),
+                6 => String::new(),
+                9 if index % 1_000 == 9 => "(う)え(".repeat(700),
+                _ => format!("かな{index}"),
+            })
+            .collect();
+        for ending in ["", "\n"] {
+            let text = lines.join("\n") + ending;
+            let rope = Rope::from(text.as_str());
+            assert!(rope.chunks().count() > 8, "塊をまたぐ大きさ");
+            let rope = RopeText(&rope);
+            let count = rope.line_count();
+            let mut expected = vec![false];
+            for line in text.split('\n').take(count - 1) {
+                let state = expected.last().copied().unwrap_or_default();
+                expected.push(Parens.scan(line, state).next);
+            }
+            let mut states = LineStates::new();
+            // 途中まで求めてから続けても、後ろを捨ててから求め直しても同じ
+            for line in [1, 9, 10, 4_095, 4_096, 4_097, 9_000, count - 1, usize::MAX] {
+                let last = line.min(count - 1);
+                assert_eq!(
+                    states.state_at(line, &Parens, &rope),
+                    expected[last],
+                    "{line}"
+                );
+                states.invalidate_from(last / 2);
+                assert_eq!(
+                    states.state_at(line, &Parens, &rope),
+                    expected[last],
+                    "{line}"
+                );
+            }
+            let mut fresh = LineStates::new();
+            for line in (0..count).rev().step_by(997) {
+                assert_eq!(
+                    fresh.state_at(line, &Parens, &rope),
+                    expected[line],
+                    "{line}"
                 );
             }
         }
