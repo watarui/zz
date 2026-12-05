@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui_kit::{App, Context};
-use zz_core::app::document::{Document, Location};
+use zz_core::app::document::{Document, Location, Snapshot};
 use zz_core::app::tabs::{DocumentId, Tabs};
-use zz_core::encoding::{DecodedDocument, TextEncoding};
+use zz_core::encoding::{DecodedDocument, OriginalLineEndings, TextEncoding};
+use zz_core::sheet::line_endings::judge;
 
 use super::{Open, Workspace};
 use crate::host::Host;
@@ -177,6 +178,10 @@ impl SessionWriter {
 /// 判別して読む（`None`）。文字コードと改行コードは、読んだものにする（保存済みのファイルなら残したものと同じはず。
 /// 違えば外で書き換えられたので、ファイルに合わせる。合わせないと、次に保存したときに書き換わってしまう）。
 ///
+/// 改行コードが混在したファイルの記録は残していないので、読んだ内容から作り直す。保存していない変更のあるタブは、
+/// 記録を持っていたときだけ元のファイルを読んで作り直す（メニューでそろえたタブで混在が戻らないように）。
+/// 読めない・混在がなくなっていたら（外で書き換えられた）、記録なしで既定だけで保存する。
+///
 /// 返す並び（[`Tabs`]）のタブと、開くもの（[`Open`]）の ID は 1 対 1 に対応する
 pub(super) fn restore<E: Display>(
     saved: Option<Session>,
@@ -191,13 +196,26 @@ pub(super) fn restore<E: Display>(
             continue;
         }
         let mut snapshot = saved.snapshot;
+        let mut original = None;
         let text = match (saved.text, &snapshot.location) {
-            (Some(text), _) => text,
+            (Some(text), Location::File(path)) => {
+                if snapshot.mixed_line_endings {
+                    original = mixed_record(path, &snapshot, &read);
+                }
+                text
+            }
+            (Some(text), Location::Scratch) => text,
             (None, Location::File(path)) => {
                 match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
                     Ok(loaded) => {
                         snapshot.encoding = loaded.encoding;
-                        snapshot.line_ending = loaded.line_ending;
+                        let judged = judge(
+                            &loaded.text,
+                            &loaded.line_endings,
+                            snapshot.language.delimiter(),
+                        );
+                        snapshot.line_endings = judged.defaults;
+                        original = judged.original;
                         loaded.text
                     }
                     Err(error) => {
@@ -209,10 +227,12 @@ pub(super) fn restore<E: Display>(
             (None, Location::Scratch) => String::new(),
         };
         kept.push(saved.tab);
+        let mut document = Document::restore(snapshot);
+        document.set_original_line_endings(original);
         opens.push((
             saved.tab.id,
             Open::Restored {
-                document: Document::restore(snapshot),
+                document,
                 text,
                 cursor: saved.cursor,
             },
@@ -225,10 +245,34 @@ pub(super) fn restore<E: Display>(
     (Tabs::new(first), vec![(first, Open::Scratch)])
 }
 
+/// 保存していない変更のあるタブの、元のファイルの混在の記録（読めない・混在がなくなっていたら `None`）
+fn mixed_record<E: Display>(
+    path: &Path,
+    snapshot: &Snapshot,
+    read: &impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, E>,
+) -> Option<OriginalLineEndings> {
+    match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
+        Ok(loaded) => {
+            judge(
+                &loaded.text,
+                &loaded.line_endings,
+                snapshot.language.delimiter(),
+            )
+            .original
+        }
+        Err(error) => {
+            log::warn!("cannot reread line endings of {}: {error}", path.display());
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zz_core::app::document::LineEndingStatus;
     use zz_core::app::tabs::{self, Pin};
+    use zz_core::encoding::LineEnding;
 
     fn tab(n: u128) -> tabs::Tab {
         tabs::Tab {
@@ -267,7 +311,7 @@ mod tests {
             Ok(DecodedDocument {
                 text: format!("contents of {}", path.display()),
                 encoding: encoding.unwrap_or(TextEncoding::Utf8),
-                line_ending: zz_core::encoding::LineEnding::Lf,
+                line_endings: zz_core::encoding::DetectedLineEndings::None,
             })
         }
     }
@@ -293,7 +337,7 @@ mod tests {
     ) -> SavedTab {
         let mut saved = file(1, path);
         saved.snapshot.encoding = encoding;
-        saved.snapshot.line_ending = line_ending;
+        saved.snapshot.line_endings = zz_core::encoding::LineEndings::uniform(line_ending);
         saved
     }
 
@@ -302,9 +346,11 @@ mod tests {
         opens: &[(DocumentId, Open)],
     ) -> Option<(TextEncoding, zz_core::encoding::LineEnding, &str)> {
         match opens {
-            [(_, Open::Restored { document, text, .. })] => {
-                Some((document.encoding(), document.line_ending(), text.as_str()))
-            }
+            [(_, Open::Restored { document, text, .. })] => Some((
+                document.encoding(),
+                document.line_endings().line,
+                text.as_str(),
+            )),
             _ => None,
         }
     }
@@ -412,6 +458,68 @@ mod tests {
             opens.as_slice(),
             [(_, Open::Restored { text, .. })] if text == "edited"
         ));
+    }
+
+    /// 混在したファイルの記録は、読み直した内容から作り直す
+    #[test]
+    fn a_saved_mixed_file_gets_its_record_back() {
+        let session = Session {
+            tabs: vec![file(1, "/w/a.txt")],
+            selected: None,
+        };
+        let (_, opens) = restore(Some(session), read_bytes(b"a\r\nb\nc\r\n"));
+        assert_eq!(
+            status(&opens),
+            Some(LineEndingStatus::Mixed(LineEnding::Crlf))
+        );
+    }
+
+    /// 保存していない変更のあるタブは、記録を持っていたときだけ元のファイルから作り直す。
+    /// 元のファイルが読めない・混在がなくなっていたら、記録なし
+    #[test]
+    fn an_unsaved_tab_gets_its_record_back_only_if_it_had_one() {
+        let unsaved = |mixed: bool| {
+            let mut saved = file_as("/w/a.txt", TextEncoding::Utf8, LineEnding::Crlf);
+            saved.text = Some("edited\n".to_string());
+            saved.snapshot.mixed_line_endings = mixed;
+            Session {
+                tabs: vec![saved],
+                selected: None,
+            }
+        };
+        let mixed: &[u8] = b"a\r\nb\nc\r\n";
+        let (_, opens) = restore(Some(unsaved(true)), read_bytes(mixed));
+        assert_eq!(
+            status(&opens),
+            Some(LineEndingStatus::Mixed(LineEnding::Crlf))
+        );
+        // メニューでそろえていた（記録を捨てた）タブには戻さない
+        let (_, opens) = restore(Some(unsaved(false)), read_bytes(mixed));
+        assert_eq!(
+            status(&opens),
+            Some(LineEndingStatus::Uniform(LineEnding::Crlf))
+        );
+        // 外で書き換えられて混在がなくなった
+        let (_, opens) = restore(Some(unsaved(true)), read_bytes(b"a\r\nb\r\n"));
+        assert_eq!(
+            status(&opens),
+            Some(LineEndingStatus::Uniform(LineEnding::Crlf))
+        );
+        // 元のファイルが読めない
+        let mut gone = unsaved(true);
+        gone.tabs[0].snapshot.location = Location::File(PathBuf::from("/gone/a.txt"));
+        let (_, opens) = restore(Some(gone), read);
+        assert_eq!(
+            status(&opens),
+            Some(LineEndingStatus::Uniform(LineEnding::Crlf))
+        );
+    }
+
+    fn status(opens: &[(DocumentId, Open)]) -> Option<LineEndingStatus> {
+        match opens {
+            [(_, Open::Restored { document, .. })] => Some(document.line_ending_status()),
+            _ => None,
+        }
     }
 
     #[test]

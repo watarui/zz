@@ -49,7 +49,7 @@ fn choose(cx: &mut VisualTestContext, button: &'static str, item: usize) {
 }
 
 fn line_ending(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> LineEnding {
-    view.read_with(cx, |view, _| view.document.line_ending())
+    view.read_with(cx, |view, _| view.document.line_endings().line)
 }
 
 fn encoding(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> TextEncoding {
@@ -90,6 +90,72 @@ fn the_encoding_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "あ\n", "中身は変えない");
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(vec![0x82, 0xA0, b'\n']));
+}
+
+/// ステータスバーの改行コードのボタンの文字
+fn line_ending_button(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, _| window.find("line-ending").label().map(str::to_string))
+}
+
+/// 改行コードの混在の記録があるときのメニュー: 先頭に今の状態、そのあとに LF / CRLF / CR
+fn mixed_line_ending_item(line_ending: LineEnding) -> usize {
+    1 + index_of(&LINE_ENDINGS, line_ending)
+}
+
+/// Excel / スプレッドシート型の CSV（行は CRLF・セルの中は LF）。セルの中の改行がなくても同じ。
+/// 表でセルを編集して保存すると、行は CRLF・セルの中は LF で書き、ほかの改行は変わらない
+#[gpui_kit::test]
+fn an_excel_style_csv_keeps_crlf_rows_and_lf_in_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/plain.csv", "a,b\r\nc,d\r\n")
+            .with_file("/w/cells.csv", "a,\"p\nq\"\r\nc,d\r\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/plain.csv", table);
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF / LF"));
+    keys(cx, "lsx1<s-enter>x2<esc>");
+    assert_eq!(text(&view, cx), "a,\"x1\nx2\"\nc,d\n");
+    save(&view, cx);
+    assert_eq!(
+        host.bytes("/w/plain.csv"),
+        Some(b"a,\"x1\nx2\"\r\nc,d\r\n".to_vec())
+    );
+
+    let (view, cx) = open_in(cx, &host, "/w/cells.csv", table);
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF / LF"));
+    keys(cx, "jsz<s-enter>w<esc>");
+    assert_eq!(text(&view, cx), "a,\"p\nq\"\n\"z\nw\",d\n");
+    save(&view, cx);
+    assert_eq!(
+        host.bytes("/w/cells.csv"),
+        Some(b"a,\"p\nq\"\r\n\"z\nw\",d\r\n".to_vec())
+    );
+}
+
+/// 改行コードがばらばらのファイル: 足した行だけ既定（多いほう）で書き、ほかの行は元のまま
+#[gpui_kit::test]
+fn a_mixed_file_keeps_each_line_ending_and_adds_the_majority(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"a\r\nb\nc\r\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF (mixed)"));
+    keys(cx, "oX<esc>");
+    assert_eq!(text(&view, cx), "a\nX\nb\nc\n");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"a\r\nX\r\nb\nc\r\n".to_vec()));
+    // 保存した内容が次の元になる（まだ混在している）
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF (mixed)"));
+}
+
+/// 混在したファイルでメニューから CRLF を選んで保存すると、すべて CRLF になる
+#[gpui_kit::test]
+fn choosing_crlf_for_a_mixed_file_makes_every_line_crlf(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"a\r\nb\nc\r\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    choose(cx, "line-ending", mixed_line_ending_item(LineEnding::Crlf));
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF"));
+    assert!(unsaved(&view, cx));
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"a\r\nb\r\nc\r\n".to_vec()));
 }
 
 /// メニューで選んだあとも、キーは本文（Vim）に届く

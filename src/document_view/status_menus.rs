@@ -13,7 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, App, Context, IntoElement as _, PromptLevel, Styled as _, WeakEntity, Window, px,
 };
-use zz_core::app::document::{Access, Changes, DocumentEvent, LanguageChoice};
+use zz_core::app::document::{Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
 
@@ -190,7 +190,10 @@ impl DocumentView {
         // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Color)）かも、言語のメニューで選ぶ
         let language = LanguageChoice::of(document.language(), self.shows_table());
         items.push(language_menu(language, this.clone()));
-        items.push(line_ending_menu(document.line_ending(), this.clone()));
+        items.push(line_ending_menu(
+            document.line_ending_status(),
+            this.clone(),
+        ));
         items.push(encoding_menu(
             document.encoding(),
             document.path().is_some(),
@@ -321,20 +324,39 @@ fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> Any
         .into_any_element()
 }
 
-fn line_ending_menu(current: LineEnding, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("line-ending", current.display_name())
+/// 改行コードのボタンの名前（`CRLF`・CSV / TSV で行とセルの中が違えば `CRLF / LF`・混在なら `CRLF (mixed)`）
+fn line_ending_label(status: LineEndingStatus) -> String {
+    match status {
+        LineEndingStatus::Uniform(ending) => ending.display_name().to_string(),
+        LineEndingStatus::Split(endings) => format!(
+            "{} / {}",
+            endings.line.display_name(),
+            endings.in_cell.display_name()
+        ),
+        LineEndingStatus::Mixed(ending) => tf!("{} (mixed)", ending.display_name()),
+    }
+}
+
+/// そろっていないときは、先頭にチェックの付いた今の状態を出す。その下の LF / CRLF / CR を選ぶとそろう
+fn line_ending_menu(current: LineEndingStatus, this: WeakEntity<DocumentView>) -> AnyElement {
+    status_button("line-ending", line_ending_label(current))
         .tooltip(t("Line ending for saving"))
         .dropdown_menu(move |menu: PopupMenu, _, _| {
-            LineEnding::ALL
-                .into_iter()
-                .map(|line_ending| {
+            let kept = match current {
+                LineEndingStatus::Uniform(_) => None,
+                LineEndingStatus::Split(_) | LineEndingStatus::Mixed(_) => {
+                    Some(PopupMenuItem::new(line_ending_label(current)).checked(true))
+                }
+            };
+            kept.into_iter()
+                .chain(LineEnding::ALL.into_iter().map(|line_ending| {
                     document_item(
                         line_ending.display_name(),
-                        line_ending == current,
+                        current == LineEndingStatus::Uniform(line_ending),
                         &this,
                         DocumentEvent::SetLineEnding(line_ending),
                     )
-                })
+                }))
                 .fold(menu, PopupMenu::item)
         })
         .into_any_element()

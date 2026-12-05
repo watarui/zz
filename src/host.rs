@@ -17,7 +17,7 @@ use std::time::SystemTime;
 
 use gpui_kit::App;
 use zz_core::app::recent::Recent;
-use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
+use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
 
 use crate::config_file::Loaded;
 use crate::file::{LoadError, SaveError};
@@ -45,7 +45,7 @@ pub trait Host: Send + Sync {
         path: &Path,
         text: &str,
         encoding: TextEncoding,
-        line_ending: LineEnding,
+        line_endings: &SaveLineEndings,
     ) -> Result<(), SaveError>;
 
     /// ファイルのアクセス権
@@ -164,9 +164,9 @@ impl Host for Disk {
         path: &Path,
         text: &str,
         encoding: TextEncoding,
-        line_ending: LineEnding,
+        line_endings: &SaveLineEndings,
     ) -> Result<(), SaveError> {
-        crate::file::save(path, text, encoding, line_ending)
+        crate::file::save(path, text, encoding, line_endings)
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
@@ -281,7 +281,7 @@ pub mod memory {
 
     use zz_core::app::recent::Recent;
     use zz_core::app::tabs::DocumentId;
-    use zz_core::encoding::{DecodedDocument, FileMode, LineEnding, TextEncoding};
+    use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
 
     use super::{Host, Reveal};
     use crate::config_file::Loaded;
@@ -554,14 +554,14 @@ pub mod memory {
             path: &Path,
             text: &str,
             encoding: TextEncoding,
-            line_ending: LineEnding,
+            line_endings: &SaveLineEndings,
         ) -> Result<(), SaveError> {
             if lock(&self.unwritable).contains(path) {
                 return Err(SaveError::Io(std::io::Error::from(
                     std::io::ErrorKind::PermissionDenied,
                 )));
             }
-            let bytes = zz_core::encoding::encode(text, encoding, line_ending)
+            let bytes = zz_core::encoding::encode(text, encoding, line_endings)
                 .map_err(SaveError::Encode)?;
             // シンボリックリンクは、リンク先に書く
             lock(&self.files).insert(self.resolve(path), bytes);

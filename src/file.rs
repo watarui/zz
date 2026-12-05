@@ -3,7 +3,7 @@
 use crate::i18n::{t, tf};
 use std::path::{Path, PathBuf};
 
-use zz_core::encoding::{DecodedDocument, EncodeError, FileMode, LineEnding, TextEncoding};
+use zz_core::encoding::{DecodedDocument, EncodeError, FileMode, SaveLineEndings, TextEncoding};
 
 /// 読めなかった理由。文面は [`std::fmt::Display`]
 #[derive(Debug)]
@@ -87,12 +87,12 @@ pub fn save(
     path: &Path,
     text: &str,
     encoding: TextEncoding,
-    line_ending: LineEnding,
+    line_endings: &SaveLineEndings,
 ) -> Result<(), SaveError> {
     let _span = crate::telemetry::span("file.save");
     log::info!("save {} ({} bytes of text)", path.display(), text.len());
     let bytes =
-        zz_core::encoding::encode(text, encoding, line_ending).map_err(SaveError::Encode)?;
+        zz_core::encoding::encode(text, encoding, line_endings).map_err(SaveError::Encode)?;
     std::fs::write(path, bytes).map_err(SaveError::Io)
 }
 
@@ -172,7 +172,13 @@ mod tests {
         std::fs::write(&target, "old\n").unwrap();
         set_mode(&target, FileMode::from_bits(0o640)).unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        save(&link, "new\n", TextEncoding::Utf8, LineEnding::Lf).unwrap();
+        save(
+            &link,
+            "new\n",
+            TextEncoding::Utf8,
+            &SaveLineEndings::Uniform(zz_core::encoding::LineEnding::Lf),
+        )
+        .unwrap();
         assert!(
             std::fs::symlink_metadata(&link)
                 .unwrap()

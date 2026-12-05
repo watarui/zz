@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::TabWidth;
-use zz_core::encoding::{LineEnding, TextEncoding};
+use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
 use zz_core::syntax::{Language, Languages};
 
 use crate::i18n::tf;
@@ -29,6 +29,10 @@ struct SessionFile {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "JSON の形そのもの。読み込んだあとは Snapshot の enum に直す"
+)]
 struct TabEntry {
     id: String,
     #[serde(default)]
@@ -42,8 +46,15 @@ struct TabEntry {
     language: String,
     #[serde(default)]
     encoding: String,
+    /// 新しく増えた改行の既定（CSV / TSV では行の区切り）
     #[serde(default)]
     line_ending: String,
+    /// CSV / TSV のクォートしたセルの中の改行の既定（古いセッションにはない。ないときは `line_ending` と同じ）
+    #[serde(default)]
+    cell_line_ending: Option<String>,
+    /// 改行コードが混在したファイルの記録を持っていたか（記録は残さず、戻すときにファイルを読んで作り直す）
+    #[serde(default)]
+    mixed_line_endings: bool,
     #[serde(default)]
     unsaved: bool,
     #[serde(default)]
@@ -198,6 +209,17 @@ fn by_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
         .find(|value| format!("{value:?}") == name)
 }
 
+/// 行の区切りとセルの中の改行の既定。セルの中がない・知らない名前なら、行の区切りと同じ
+fn line_endings(line: &str, in_cell: Option<&str>) -> LineEndings {
+    let line = by_name(&LineEnding::ALL, line).unwrap_or(LineEnding::Lf);
+    LineEndings {
+        line,
+        in_cell: in_cell
+            .and_then(|name| by_name(&LineEnding::ALL, name))
+            .unwrap_or(line),
+    }
+}
+
 fn to_override(value: Option<bool>) -> Override {
     match value {
         None => Override::FollowConfig,
@@ -242,7 +264,8 @@ fn from_entry(entry: TabEntry, languages: &Languages) -> Option<SavedTab> {
     let snapshot = Snapshot {
         location,
         encoding: by_name(&TextEncoding::ALL, &entry.encoding).unwrap_or(TextEncoding::Utf8),
-        line_ending: by_name(&LineEnding::ALL, &entry.line_ending).unwrap_or(LineEnding::Lf),
+        line_endings: line_endings(&entry.line_ending, entry.cell_line_ending.as_deref()),
+        mixed_line_endings: entry.mixed_line_endings,
         language,
         changes: if entry.unsaved {
             Changes::Unsaved
@@ -291,7 +314,9 @@ fn to_entry(saved: &SavedTab) -> TabEntry {
         cursor: saved.cursor,
         language: snapshot.language.name().to_string(),
         encoding: format!("{:?}", snapshot.encoding),
-        line_ending: format!("{:?}", snapshot.line_ending),
+        line_ending: format!("{:?}", snapshot.line_endings.line),
+        cell_line_ending: Some(format!("{:?}", snapshot.line_endings.in_cell)),
+        mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
         wrap: from_override(snapshot.options.wrap),
@@ -316,7 +341,11 @@ mod tests {
             snapshot: Snapshot {
                 location,
                 encoding: TextEncoding::ShiftJis,
-                line_ending: LineEnding::Crlf,
+                line_endings: LineEndings {
+                    line: LineEnding::Crlf,
+                    in_cell: LineEnding::Lf,
+                },
+                mixed_line_endings: true,
                 language: Languages::builtin().by_name("CSV").unwrap(),
                 changes: Changes::Unsaved,
                 access: Access::ReadOnly,
@@ -407,6 +436,20 @@ mod tests {
         assert_eq!(back.tab.pin, Pin::Unpinned);
         assert_eq!(back.text.as_deref(), Some("x"));
         assert_eq!(back.snapshot.options.tab_width, None);
+    }
+
+    /// セルの中の改行の既定がない古いセッションは、行の区切りと同じ。混在の記録は持っていなかったことにする
+    #[test]
+    fn a_session_without_the_cell_line_ending_uses_the_line_ending() {
+        let entry: TabEntry =
+            serde_json::from_str(r#"{"id":"1","path":null,"text":"x","line_ending":"Crlf"}"#)
+                .unwrap();
+        let back = from_entry(entry, &Languages::builtin()).unwrap();
+        assert_eq!(
+            back.snapshot.line_endings,
+            LineEndings::uniform(LineEnding::Crlf)
+        );
+        assert!(!back.snapshot.mixed_line_endings);
     }
 
     /// 手で書き換えたなどで範囲の外になったタブの幅は、設定に従う
