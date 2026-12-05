@@ -4,7 +4,8 @@
 //! コマンドラインからは、タブを通さずに 2 つのファイルを比べる（`compare_files`）。
 //!
 //! 比べる 2 つがどちらも同じ区切り文字の CSV / TSV なら、行の中の変わった所をセルごとに比べる
-//! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルと git の HEAD ならパスと中身から決めた言語のもの。
+//! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルならパスと中身から決めた言語のもの。
+//! 相手がタブと同じファイルの別の版（保存されているファイル・git の HEAD）なら、相手もタブの区切り文字で読む。
 //! クリップボードには言語がないので、相手にすると文字ごとに比べる。
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`host`）」「知らせる（`tell`）」だけを頼む。
 
@@ -48,7 +49,8 @@ impl Workspace {
         let new = side_of(&view, cx);
         let old = match with {
             Compare::Saved => saved_path(&view, cx)
-                .and_then(|path| self.read_side(&path, tf!("{} (saved)", file_name(&path)))),
+                .and_then(|path| self.read_side(&path, tf!("{} (saved)", file_name(&path))))
+                .map(|old| old.read_like(&new)),
             // git から読むのを待ってから開く
             Compare::Head => {
                 match saved_path(&view, cx) {
@@ -104,7 +106,8 @@ impl Workspace {
                     zz_core::encoding::decode(&bytes).map_err(|_| t("Unknown encoding").to_string())
                 })
                 .map(|document| Compared {
-                    delimiter: crate::languages::detect(&path, &document.text).delimiter(),
+                    // 同じファイルの別の版なので、タブの区切り文字で読む
+                    delimiter: new.delimiter,
                     side: diff::Side {
                         title: tf!("{} (HEAD)", file_name(&path)),
                         text: document.text.into(),
@@ -227,6 +230,17 @@ impl Workspace {
 struct Compared {
     side: diff::Side,
     delimiter: Option<Delimiter>,
+}
+
+impl Compared {
+    /// `tab` と同じファイルの別の版（保存されているもの）として、タブの区切り文字で読む。
+    /// タブの言語を手で変えていても（`.txt` を CSV に、`.csv` をふつうのテキストに）、両側が同じ読み方になる
+    fn read_like(self, tab: &Self) -> Self {
+        Self {
+            delimiter: tab.delimiter,
+            ..self
+        }
+    }
 }
 
 /// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの

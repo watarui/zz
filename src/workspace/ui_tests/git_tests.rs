@@ -155,6 +155,27 @@ fn comparing_a_csv_file_with_head_highlights_whole_cells(cx: &mut TestAppContext
     assert_eq!(super::diff_highlights(&workspace, cx), ["alice", "alike"]);
 }
 
+/// HEAD も同じファイルの別の版なので、タブの言語で決める: 拡張子が `.txt` でも、タブの言語を CSV にしていればセルごと
+#[gpui_kit::test]
+fn comparing_a_tab_set_to_csv_with_head_highlights_whole_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "id,name\n1,alike\n")
+            .with_git_status("/w/a.txt", info("main", FileStatus::Modified))
+            .with_git_head("/w/a.txt", b"id,name\n1,alice\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CompareWithHead);
+    cx.run_until_parked();
+    assert_eq!(super::diff_highlights(&workspace, cx), ["c", "k"]);
+    act(cx, SelectTab2);
+    super::set_language(&workspace, cx, "CSV");
+    act(cx, CompareWithHead);
+    cx.run_until_parked();
+    assert_eq!(super::diff_highlights(&workspace, cx), ["alice", "alike"]);
+}
+
 /// HEAD の中身も、ファイルを開くときと同じく文字コードを判別し、改行を LF にそろえて比べる
 #[gpui_kit::test]
 fn head_contents_are_decoded_like_a_file(cx: &mut TestAppContext) {
