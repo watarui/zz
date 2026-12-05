@@ -186,21 +186,17 @@ impl FindBar {
         }
     }
 
-    /// Tab（`Forward`）・Shift-Tab（`Backward`）で `from` の欄から移る先。置換の欄を出しているときだけ、
-    /// 検索の欄の Tab で置換の欄へ、置換の欄の Shift-Tab で検索の欄へ移る。ほかは移らない（`None`。
-    /// 欄にタブの文字も入れない）
+    /// Tab・Shift-Tab で `from` の欄から移る先。置換の欄を出しているときだけ、もう一方の欄へ移る（欄は 2 つなので、
+    /// どちらのキーでも 2 つの欄の間をめぐる）。置換の欄がなければ移らない（`None`。欄にタブの文字も入れない）
     #[must_use]
-    pub fn next_field(&self, from: Field, direction: Direction) -> Option<Field> {
+    pub fn next_field(&self, from: Field) -> Option<Field> {
         if self.panel != Some(Panel::FindAndReplace) {
             return None;
         }
-        match (from, direction) {
-            (Field::Pattern, Direction::Forward) => Some(Field::Replacement),
-            (Field::Replacement, Direction::Backward) => Some(Field::Pattern),
-            (Field::Pattern, Direction::Backward) | (Field::Replacement, Direction::Forward) => {
-                None
-            }
-        }
+        Some(match from {
+            Field::Pattern => Field::Replacement,
+            Field::Replacement => Field::Pattern,
+        })
     }
 
     /// 開いていれば、見えている行（`lines`。0 始まりで終わりを含まない）にかかる一致を前から多くても `limit` 個、
@@ -725,27 +721,19 @@ mod tests {
         assert_eq!(h.bar.pattern(), "a");
     }
 
-    /// 置換の欄を出しているときだけ、Tab で置換の欄へ、Shift-Tab で検索の欄へ移る。端から先へは移らない
+    /// 置換の欄を出しているときだけ、Tab・Shift-Tab で 2 つの欄の間をめぐる（もう一方の欄へ移る）
     #[test]
-    fn tab_moves_between_the_two_fields_only_when_replacing() {
-        use Direction::{Backward, Forward};
+    fn tab_cycles_through_the_two_fields_only_when_replacing() {
         let mut h = Harness::new("a");
-        let moves = |bar: &FindBar| {
-            [
-                (Field::Pattern, Forward),
-                (Field::Pattern, Backward),
-                (Field::Replacement, Forward),
-                (Field::Replacement, Backward),
-            ]
-            .map(|(from, direction)| bar.next_field(from, direction))
-        };
-        assert_eq!(moves(&h.bar), [None; 4], "閉じている");
+        let moves =
+            |bar: &FindBar| [Field::Pattern, Field::Replacement].map(|from| bar.next_field(from));
+        assert_eq!(moves(&h.bar), [None; 2], "閉じている");
         h.send(FindEvent::Show(Panel::Find));
-        assert_eq!(moves(&h.bar), [None; 4], "置換の欄がない");
+        assert_eq!(moves(&h.bar), [None; 2], "置換の欄がない");
         h.send(FindEvent::Show(Panel::FindAndReplace));
         assert_eq!(
             moves(&h.bar),
-            [Some(Field::Replacement), None, None, Some(Field::Pattern)]
+            [Some(Field::Replacement), Some(Field::Pattern)]
         );
     }
 
