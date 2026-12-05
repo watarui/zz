@@ -332,6 +332,17 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         })
     }
 
+    /// `offset` の文字の上にあるカーソルの見た目の列。タブの上では、タブの最後の桁
+    /// （Neovim の Normal モードは、タブの上のカーソルをタブの終わりに置き、上下に動くときもその列を保つ）
+    pub fn cursor_display_column(&self, offset: usize, tab_width: usize) -> usize {
+        if self.char_at(offset) == Some('\t') {
+            self.display_column(self.next(offset), tab_width)
+                .saturating_sub(1)
+        } else {
+            self.display_column(offset, tab_width)
+        }
+    }
+
     /// 行の見た目の列 `column` にかかる文字の先頭（Neovim の `coladvance`）。行が短ければ行末
     pub fn display_offset(&self, line: usize, column: DisplayColumn, tab_width: usize) -> usize {
         let range = self.line_range(line);

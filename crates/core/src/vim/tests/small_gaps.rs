@@ -74,6 +74,32 @@ fn gv_restores_an_end_on_the_line_break_and_the_kept_column() {
     ]);
 }
 
+// MARK: タブの上のカーソルの列
+
+/// タブの上のカーソルはタブの最後の桁にある。上下に動くときはその列を保つ（タブの幅は 4）
+#[test]
+fn the_cursor_on_a_tab_keeps_the_last_column_of_the_tab() {
+    check(&[
+        ("|\tab\nabcdefghij\n\tab", "jx", "\tab\nabc|efghij\n\tab"),
+        ("a|\t\tb\nabcdefghijkl", "jx", "a\t\tb\nabc|efghijkl"),
+        ("a\t|\tb\nabcdefghijkl", "jx", "a\t\tb\nabcdefg|ijkl"),
+        ("a\t\t|b\nabcdefghijkl", "jx", "a\t\tb\nabcdefgh|jkl"),
+        ("全|\t角\nabcdefghij", "jx", "全\t角\nabc|efghij"),
+        ("|\tab\nabcdefghij\n\tab", "2Gx", "\tab\nabc|efghij\n\tab"),
+        ("|\tab\nabcdefghij\n\tab", "ddx", "abc|efghij\n\tab"),
+        ("ab|\t\n\nabcdefghij", "jjx", "ab\t\n\nabc|efghij"),
+        // タブへ下りてから戻っても、もとの列
+        ("\tab\nab|cdefghij\n\tab", "kjx", "\tab\nab|defghij\n\tab"),
+        ("\tab\nabcdefg|hij\n\tab", "kx", "\t|a\nabcdefghij\n\tab"),
+        // Visual の動く側の端も同じ（タブで終わる行から次の行へ動いてから、文を選ぶ）
+        ("b|\t\n.H x", "vjd", "|b"),
+        ("b|\t\n.H x", "vjasd", "|b"),
+        ("b|\t\n.H x", "vjisd", "|b"),
+        ("b|\t\n.H x", "vjhasd", "|b\n.H x"),
+        ("ab|\tc\n\nabcdefghij", "vjjd", "ab|efghij"),
+    ]);
+}
+
 // MARK: 括弧の内側（`i{` `i(`）
 
 /// 閉じ括弧の前が字下げだけで、開き括弧の後ろに文字があるとき: Visual は閉じ括弧の行の前の改行まで選ぶ。

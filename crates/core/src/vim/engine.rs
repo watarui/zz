@@ -221,10 +221,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 行を移るときに保つ列（Neovim の `curswant`）。`j` `k` `$` のあとはその列、ほかは `from` の列
     fn kept_column(&self, from: usize) -> DisplayColumn {
-        self.vim
-            .memory
-            .desired_column
-            .unwrap_or_else(|| DisplayColumn::At(self.text.display_column(from, self.tab_width())))
+        self.vim.memory.desired_column.unwrap_or_else(|| {
+            DisplayColumn::At(self.text.cursor_display_column(from, self.tab_width()))
+        })
     }
 
     /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]）
