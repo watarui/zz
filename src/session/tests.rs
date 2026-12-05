@@ -1,0 +1,301 @@
+use super::*;
+
+fn saved(location: Location, text: Option<&str>) -> SavedTab {
+    SavedTab {
+        tab: Tab {
+            id: DocumentId::new(0xabc),
+            pin: Pin::Pinned,
+        },
+        snapshot: Snapshot {
+            location,
+            encoding: TextEncoding::ShiftJis,
+            line_endings: LineEndings {
+                line: LineEnding::Crlf,
+                in_cell: LineEnding::Lf,
+            },
+            mixed_line_endings: true,
+            language: Languages::builtin().by_name("CSV").unwrap(),
+            changes: Changes::Unsaved,
+            access: Access::ReadOnly,
+            options: ViewOptions {
+                wrap: Override::Off,
+                line_numbers: Override::FollowConfig,
+                invisibles: Override::On,
+                table: Override::On,
+                tab_width: TabWidth::new(2),
+            },
+            csv_header_line: 3,
+        },
+        text: text.map(Arc::from),
+        cursor: 7,
+    }
+}
+
+mod round_trip {
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    use super::*;
+
+    /// 組み込みの言語の一覧（例ごとに作ると遅いので 1 回だけ）
+    static LANGUAGES: std::sync::LazyLock<Languages> = std::sync::LazyLock::new(Languages::builtin);
+
+    fn override_value() -> impl Strategy<Value = Override> {
+        select(vec![Override::FollowConfig, Override::On, Override::Off])
+    }
+
+    fn options() -> impl Strategy<Value = ViewOptions> {
+        (
+            override_value(),
+            override_value(),
+            override_value(),
+            override_value(),
+            proptest::option::of(1usize..=16),
+        )
+            .prop_map(
+                |(wrap, line_numbers, invisibles, table, tab_width)| ViewOptions {
+                    wrap,
+                    line_numbers,
+                    invisibles,
+                    table,
+                    tab_width: tab_width.and_then(TabWidth::new),
+                },
+            )
+    }
+
+    fn snapshot() -> impl Strategy<Value = Snapshot> {
+        let languages = LANGUAGES.all().to_vec();
+        (
+            proptest::option::of("/[a-zあ ._-]{1,8}(/[a-zあ ._-]{1,8}){0,3}"),
+            select(TextEncoding::ALL.to_vec()),
+            select(LineEnding::ALL.to_vec()),
+            select(LineEnding::ALL.to_vec()),
+            any::<bool>(),
+            select(languages),
+            any::<bool>(),
+            any::<bool>(),
+            options(),
+            any::<usize>(),
+        )
+            .prop_map(
+                |(
+                    path,
+                    encoding,
+                    line,
+                    in_cell,
+                    mixed_line_endings,
+                    language,
+                    unsaved,
+                    read_only,
+                    options,
+                    csv_header_line,
+                )| Snapshot {
+                    location: path.map_or(Location::Scratch, |path| {
+                        Location::File(PathBuf::from(path))
+                    }),
+                    encoding,
+                    line_endings: LineEndings { line, in_cell },
+                    mixed_line_endings,
+                    language,
+                    changes: if unsaved {
+                        Changes::Unsaved
+                    } else {
+                        Changes::Saved
+                    },
+                    access: if read_only {
+                        Access::ReadOnly
+                    } else {
+                        Access::Editable
+                    },
+                    options,
+                    csv_header_line,
+                },
+            )
+    }
+
+    fn saved_tab() -> impl Strategy<Value = SavedTab> {
+        (
+            any::<u128>(),
+            any::<bool>(),
+            snapshot(),
+            // 本文は改行・引用符・バックスラッシュ・制御文字・全角・絵文字を含む
+            proptest::option::of("[a-z\n\r\t\"\\\\\u{0}\u{1b}あ😀 ]{0,40}"),
+            any::<usize>(),
+        )
+            .prop_map(|(id, pinned, snapshot, text, cursor)| SavedTab {
+                tab: Tab {
+                    id: DocumentId::new(id),
+                    pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
+                },
+                snapshot,
+                text: text.as_deref().map(Arc::from),
+                cursor,
+            })
+    }
+
+    proptest! {
+        /// セッションの形式は、書いて読むと元と同じになる（付帯情報・本文・カーソル・選んでいるタブ）
+        #[test]
+        fn a_written_session_reads_back_the_same(
+            tabs in proptest::collection::vec(saved_tab(), 0..4),
+            selected in proptest::option::of(any::<u128>()),
+        ) {
+            let session = Session {
+                tabs,
+                selected: selected.map(DocumentId::new),
+            };
+            let mut bytes = Vec::new();
+            write_json(&mut bytes, &session).unwrap();
+            let back = read_json(&bytes, &LANGUAGES).unwrap();
+            prop_assert_eq!(back, session);
+        }
+    }
+}
+
+/// テストごとの空のフォルダ
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("zz-session-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn written_session_is_read_back() {
+    let dir = scratch_dir("round-trip");
+    let path = dir.join(FILE_NAME);
+    assert!(
+        load_from(&path).unwrap().is_none(),
+        "ないときは何も戻さない"
+    );
+    let session = Session {
+        tabs: vec![saved(Location::Scratch, Some("memo"))],
+        selected: Some(DocumentId::new(0xabc)),
+    };
+    save_to(&path, &session).unwrap();
+    let back = load_from(&path).unwrap().unwrap();
+    assert_eq!(back.selected, session.selected);
+    assert_eq!(back.tabs.len(), 1);
+    assert_eq!(back.tabs[0].text.as_deref(), Some("memo"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 保存していない大きなタブを 3 つ持つセッションを、ファイルに書き出す時間を測る（落とさない）。
+/// `cargo test --release -p zz measure_session_save -- --ignored --nocapture`
+#[test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_session_save() {
+    let line = "the quick brown fox jumps over the lazy dog 0123456789\n";
+    let text = line.repeat(10 * 1024 * 1024 / line.len());
+    let session = Session {
+        tabs: (0..3)
+            .map(|_| saved(Location::Scratch, Some(&text)))
+            .collect(),
+        selected: None,
+    };
+    let dir = scratch_dir("measure");
+    let path = dir.join(FILE_NAME);
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        save_to(&path, &session).unwrap();
+        eprintln!("save 3 x {} bytes: {:?}", text.len(), started.elapsed());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unreadable_session_is_kept_aside_and_reported() {
+    let dir = scratch_dir("broken");
+    let path = dir.join(FILE_NAME);
+    std::fs::write(&path, "{\"version\":1,\"tabs\":[{\"id\":").unwrap();
+    let broken = load_from(&path).err().unwrap();
+    let kept = dir.join("session.json.broken");
+    assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
+    assert!(
+        broken.to_string().contains("session.json.broken"),
+        "{broken}"
+    );
+    // 中身はそのまま残り、次の書き出しで上書きされない
+    assert_eq!(
+        std::fs::read_to_string(&kept).unwrap(),
+        "{\"version\":1,\"tabs\":[{\"id\":"
+    );
+    assert!(!path.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn json_round_trip_preserves_session() {
+    let original = saved(Location::File(PathBuf::from("/tmp/a.csv")), Some("a,b"));
+    let json = serde_json::to_string(&to_entry(&original)).unwrap();
+    let back = from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin()).unwrap();
+    assert_eq!(back.tab, original.tab);
+    assert_eq!(back.snapshot, original.snapshot);
+    assert_eq!(back.text, original.text);
+    assert_eq!(back.cursor, 7);
+}
+
+/// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
+fn read_patched(patch: &serde_json::Value) -> Option<SavedTab> {
+    let original = saved(Location::Scratch, Some("x"));
+    let mut value = serde_json::to_value(to_entry(&original)).unwrap();
+    for (key, item) in patch.as_object().unwrap() {
+        value[key] = item.clone();
+    }
+    let json = value.to_string();
+    from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin())
+}
+
+/// 知らない名前はデフォルト値（セルの中の改行は行の区切りと同じ）
+#[test]
+fn unknown_names_fall_back_to_default() {
+    let back = read_patched(&serde_json::json!({
+        "encoding": "Latin1",
+        "line_ending": "Crlf",
+        "cell_line_ending": "Nel",
+    }))
+    .unwrap();
+    assert_eq!(back.snapshot.encoding, TextEncoding::Utf8);
+    assert_eq!(
+        back.snapshot.line_endings,
+        LineEndings::uniform(LineEnding::Crlf)
+    );
+    let back = read_patched(&serde_json::json!({ "line_ending": "Nel" })).unwrap();
+    assert_eq!(back.snapshot.line_endings.line, LineEnding::Lf);
+}
+
+/// 書き出す項目が欠けたセッションは読まない（今の形だけを読む。読めないものとして退避される）
+#[test]
+fn a_session_missing_a_field_is_unreadable() {
+    let json = r#"{"version":1,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
+    assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
+}
+
+/// 手で書き換えたなどで範囲の外になったタブの幅は、設定に従う
+#[test]
+fn tab_width_out_of_range_follows_the_config() {
+    let back = read_patched(&serde_json::json!({ "tab_width": 0 })).unwrap();
+    assert_eq!(back.snapshot.options.tab_width, None);
+}
+
+#[test]
+fn tabs_with_unreadable_id_are_dropped() {
+    assert!(read_patched(&serde_json::json!({ "id": "zz" })).is_none());
+}
+
+#[test]
+fn language_is_restored_by_name_or_detected_again_from_path() {
+    let languages = Languages::builtin();
+    let name = |saved: &str, path: Option<&str>| {
+        language_of(saved, path.map(Path::new), &languages)
+            .name()
+            .to_string()
+    };
+    assert_eq!(name("JSON", Some("/tmp/a.txt")), "JSON", "選んだ言語を保つ");
+    assert_eq!(name("TypeScript", None), "TypeScript");
+    // 見つからない名前は、パスから決め直す
+    assert_eq!(name("Conf", Some("/etc/my.cnf")), "Config");
+    assert_eq!(name("Gone", Some("/tmp/a.json")), "JSON");
+    assert_eq!(name("Gone", None), languages.plain().name());
+    assert_eq!(name("", None), languages.plain().name());
+}
