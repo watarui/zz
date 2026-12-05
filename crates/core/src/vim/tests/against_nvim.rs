@@ -1,29 +1,43 @@
-//! 本物の Vim と比べる差分テスト（普段は動かさない）
+//! Neovim と比べる差分テスト（普段は動かさない）
 //!
-//! 同じテキスト・カーソルに同じキーを送り、この機械の `vim`（`-u NONE -N -es`）と [`Harness`] の
-//! テキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で打ったキーとして渡す（`:normal` は
-//! 失敗したキーのあとを捨てるので、打ったときと違う）。食い違いは、コマンド・行・語を減らして短くしてから並べる。
+//! zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
+//! `nvim --clean --headless` と [`Harness`] のテキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で
+//! 打ったキーとして渡す（`:normal` は失敗したキーのあとを捨てるので、打ったときと違う）。食い違いは、
+//! コマンド・行・語を減らして短くしてから並べる。
 //!
 //! ```sh
-//! cargo test -p zz-core against_vim -- --ignored --nocapture
-//! ZZ_VIM_CASES=5000 ZZ_VIM_SEED=7 cargo test -p zz-core against_vim -- --ignored --nocapture
+//! cargo test -p zz-core against_nvim -- --ignored --nocapture
+//! ZZ_VIM_CASES=5000 ZZ_VIM_SEED=7 cargo test -p zz-core against_nvim -- --ignored --nocapture
 //! # 1 つだけ比べる（カーソルは `|`、行は `\n` で区切る）
-//! ZZ_VIM_TEXT='foo\nb|ar' ZZ_VIM_KEYS='dk' cargo test -p zz-core against_vim -- --ignored --nocapture
+//! ZZ_VIM_TEXT='foo\nb|ar' ZZ_VIM_KEYS='dk' cargo test -p zz-core against_nvim -- --ignored --nocapture
 //! ```
+//!
+//! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。Neovim でなければ動かさない。
+//! Nix の devShell では `ZZ_NVIM_BIN` に入れてある。
+//!
+//! Neovim の既定のうち、zz の今の仕様と違うものは、Neovim の側を `-c` で zz に合わせて比べる
+//! （[`ZZ_SPEC`]。zz をどちらに寄せるかは別に決める。決めたらここも直す）:
+//!
+//! | Neovim の既定 | zz の今の仕様 | 差分テストでの扱い |
+//! | --- | --- | --- |
+//! | `Y` は `y$`（既定のキーの割り当て） | `Y` は `yy`（行単位） | `nnoremap Y yy` |
+//! | `nostartofline`（`dd` `>>` `G` `gg` などで列を保つ） | 行の最初の空白でない文字へ動く | `set startofline` |
+//! | `formatoptions` に `j`（`J` でコメントの記号を消す） | 消さない | `set formatoptions-=j` |
+//! | `smarttab` | エディタコンポーネントの Tab | `set nosmarttab` |
+//!
+//! zz の既定に合わせるもの（Neovim と既定が同じものも、はっきりさせるために書く）は [`ZZ_DEFAULTS`]。
 //!
 //! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
 //! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
-//!   （Vim は 'autoindent' のとき消す）
+//!   （Neovim は 'autoindent' のとき消す）
 //! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
-//!   Vim に 1 行として渡すので、比べても意味がない
+//!   Neovim に 1 行として渡すので、比べても意味がない
+//! - Neovim だけの既定のキーの割り当て（`&` の `:&&`、Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
 //!
-//! 全角の文字（画面の上で 2 列）の列の数え方も Vim と違う（zz は文字の数）。`ZZ_VIM_WIDE=0` で
+//! 全角の文字（画面の上で 2 列）の列の数え方も Neovim と違う（zz は文字の数）。`ZZ_VIM_WIDE=0` で
 //! 全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
-//!
-//! 比べる Vim は `ZZ_VIM_BIN`（なければ `PATH` の `vim`）。Neovim では動かさない。Nix の devShell では
-//! 本物の Vim を `ZZ_VIM_BIN` に入れてある。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -355,13 +369,21 @@ fn ends_with_newline() -> bool {
     setting("ZZ_VIM_EOL", 0) != 0
 }
 
-/// 比べる Vim（環境変数 `ZZ_VIM_BIN`。なければ `PATH` の `vim`）
-fn vim_program() -> String {
-    std::env::var("ZZ_VIM_BIN").unwrap_or_else(|_| "vim".to_string())
+/// 比べる Neovim（環境変数 `ZZ_NVIM_BIN`。なければ `PATH` の `nvim`）
+fn nvim_program() -> String {
+    std::env::var("ZZ_NVIM_BIN").unwrap_or_else(|_| "nvim".to_string())
 }
 
-/// 本物の Vim で動かす。止まった（入力を待った）・読めなかったら `None`
-fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
+/// zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない、
+/// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
+const ZZ_DEFAULTS: &str =
+    "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
+
+/// Neovim の既定のうち、zz の今の仕様と違うもの（モジュールの説明の表）を zz に合わせる
+const ZZ_SPEC: &str = "set startofline formatoptions-=j nosmarttab | nnoremap Y yy";
+
+/// Neovim で動かす。止まった（入力を待った）・読めなかったら `None`
+fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
     let input = dir.join("in.txt");
     let output = dir.join("out.txt");
     let position = dir.join("pos.txt");
@@ -370,16 +392,13 @@ fn run_vim(case: &Case, dir: &Path) -> Option<Outcome> {
     let _ = std::fs::remove_file(&position);
     let (line, column) = case.cursor;
     let keys = vim_string(&case.commands.concat());
-    let mut child = Process::new(vim_program())
-        .args(["-u", "NONE", "-N", "-es", "-i", "NONE"])
-        .args(["--cmd", "set encoding=utf-8 fileencodings=utf-8"])
-        // zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅は 4 で空白、`J` で空白を 2 つにしない、
-        // 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
-        .args([
-            "-c",
-            "set autoindent shiftwidth=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex",
-        ])
-        // レジスタを空にしない（空のレジスタでの Visual の `p` は、Vim では選択を消してから失敗する。
+    let mut child = Process::new(nvim_program())
+        // 利用者の設定・プラグイン・shada を読まず、スワップファイルを作らない
+        .args(["--clean", "--headless", "-n", "-i", "NONE"])
+        .args(["--cmd", "set fileencodings=utf-8"])
+        .args(["-c", ZZ_DEFAULTS])
+        .args(["-c", ZZ_SPEC])
+        // レジスタを空にしない（空のレジスタでの Visual の `p` は、Neovim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
         .args(["-c", &format!("call setreg('\"', '{REGISTER}', 'c')")])
         .arg("-c")
@@ -460,7 +479,7 @@ fn run_zz(case: &Case) -> Option<Outcome> {
 
 /// Vim と違えば、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
-    let expected = run_vim(case, dir)?;
+    let expected = run_nvim(case, dir)?;
     let actual = run_zz(case);
     (actual.as_ref() != Some(&expected)).then_some((expected, actual))
 }
@@ -523,10 +542,10 @@ fn compare_one(marked: &str, keys: &str, dir: &Path) {
         cursor: (line, column),
         commands: vec![keys.to_string()],
     };
-    let vim = run_vim(&case, dir).map_or_else(|| "（止まった）".to_string(), |vim| vim.marked());
+    let vim = run_nvim(&case, dir).map_or_else(|| "（止まった）".to_string(), |vim| vim.marked());
     let zz = run_zz(&case).map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
     println!(
-        "keys {keys:?}\n  before {:?}\n  vim    {vim:?}\n  zz     {zz:?}",
+        "keys {keys:?}\n  before {:?}\n  nvim   {vim:?}\n  zz     {zz:?}",
         case.marked()
     );
 }
@@ -539,9 +558,9 @@ fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
 }
 
 #[test]
-#[ignore = "本物の vim が要る（手で動かす）"]
-fn against_vim() {
-    let program = vim_program();
+#[ignore = "Neovim が要る（手で動かす）"]
+fn against_nvim() {
+    let program = nvim_program();
     let version = Process::new(&program)
         .arg("--version")
         .stderr(Stdio::null())
@@ -551,16 +570,16 @@ fn against_vim() {
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
     assert!(
         version.is_some(),
-        "{program} が見つからない（ZZ_VIM_BIN で本物の Vim を指す）"
+        "{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"
     );
     let version = version.unwrap_or_default();
-    // Neovim は既定の設定と `-es` の動きが違うので比べられない（`vim` が Neovim の別名になっている環境がある）
+    // 基準は Neovim（Vim とは既定の設定とキーの割り当てが違う）
     assert!(
-        version.starts_with("VIM - Vi IMproved"),
-        "{program} は本物の Vim ではない（ZZ_VIM_BIN で Vim を指す。devShell では設定済み）: {}",
+        version.starts_with("NVIM "),
+        "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {}",
         version.lines().next().unwrap_or_default()
     );
-    let dir = std::env::temp_dir().join(format!("zz-against-vim-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("zz-against-nvim-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     if let (Ok(marked), Ok(keys)) = (std::env::var("ZZ_VIM_TEXT"), std::env::var("ZZ_VIM_KEYS")) {
         compare_one(&marked.replace("\\n", "\n"), &keys, &dir);
@@ -593,7 +612,7 @@ fn against_vim() {
             let (vim, zz) = differs(case, &dir)?;
             let zz = zz.map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
             Some(format!(
-                "keys {:?}\n  before {:?}\n  vim    {:?}\n  zz     {:?}",
+                "keys {:?}\n  before {:?}\n  nvim   {:?}\n  zz     {:?}",
                 case.commands.concat(),
                 case.marked(),
                 vim.marked(),
@@ -604,7 +623,7 @@ fn against_vim() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         found.is_empty(),
-        "{failures} / {cases} 件が Vim と違う。短くしたもの:\n{}",
+        "{failures} / {cases} 件が Neovim と違う。短くしたもの:\n{}",
         report.join("\n")
     );
 }
