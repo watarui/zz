@@ -386,6 +386,26 @@ fn vim_edit_opens_a_file_relative_to_the_current_one(cx: &mut TestAppContext) {
     assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
 }
 
+/// `:e ~/名前` の `~` は、外界（[`Host`](crate::host::Host)）のホームフォルダ（利用者の `$HOME` ではない）
+#[gpui_kit::test]
+fn vim_edit_expands_the_tilde_to_the_home_folder_of_the_host(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/home/u/notes/b.txt", "beta\n")
+            .with_home("/home/u"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    press(cx, ":");
+    input(cx, "e ~/notes/b.txt");
+    press(cx, "enter");
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from("/home/u/notes/b.txt"))
+    );
+}
+
 /// `:b 番号` はその番号のタブを選び、`:ls` はファイルの検索（開いているタブの一覧）を開く
 #[gpui_kit::test]
 fn vim_buffer_commands_select_and_list_tabs(cx: &mut TestAppContext) {

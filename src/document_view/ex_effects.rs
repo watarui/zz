@@ -45,7 +45,8 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = crate::paths::resolve(name, Some(&self.base_directory()));
+        let home = self.host.home_dir();
+        let path = crate::paths::resolve(name, Some(&self.base_directory()), home.as_deref());
         // 書けなかったことは、書く関数がステータスバーに知らせる
         let _saved = self.write_to(path, overwrite, window, cx);
     }
@@ -78,7 +79,8 @@ impl DocumentView {
         let directory = self.base_directory();
         match source {
             InsertSource::File(name) => {
-                let path = crate::paths::resolve(&name, Some(&directory));
+                let home = self.host.home_dir();
+                let path = crate::paths::resolve(&name, Some(&directory), home.as_deref());
                 match self.host.load_file(&path) {
                     Ok((_, document)) => {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// ホームフォルダ（`$HOME`）。画面の基準のフォルダは、これを [`crate::host::Host::home_dir`] 越しに読む
+/// ホームフォルダ（`$HOME`）。画面の基準のフォルダと `:e ~/…` などの `~` は、これを [`crate::host::Host::home_dir`] 越しに読む
 pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
@@ -59,11 +59,12 @@ pub fn abbreviate(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `:e` に書かれた名前をパスにする。`~/` はホームフォルダ、相対パスは `base`（今のファイルのフォルダ）から
-pub fn resolve(name: &str, base: Option<&Path>) -> PathBuf {
-    let path = match (name.strip_prefix("~/"), home()) {
+/// `:e` に書かれた名前をパスにする。`~/` は `home`（[`crate::host::Host::home_dir`]。なければ `~` のまま）、
+/// 相対パスは `base`（今のファイルのフォルダ）から
+pub fn resolve(name: &str, base: Option<&Path>, home: Option<&Path>) -> PathBuf {
+    let path = match (name.strip_prefix("~/"), home) {
         (Some(rest), Some(home)) => home.join(rest),
-        (None, Some(home)) if name == "~" => home,
+        (None, Some(home)) if name == "~" => home.to_path_buf(),
         _ => PathBuf::from(name),
     };
     match base {
@@ -84,6 +85,22 @@ mod tests {
             "~/notes/a.txt"
         );
         assert_eq!(abbreviate(Path::new("/home/u"), home), "~/");
+    }
+
+    #[test]
+    fn the_tilde_is_the_given_home_folder() {
+        let home = Some(Path::new("/home/u"));
+        let base = Some(Path::new("/w"));
+        assert_eq!(
+            resolve("~/notes/a.txt", base, home),
+            Path::new("/home/u/notes/a.txt")
+        );
+        assert_eq!(resolve("~", base, home), Path::new("/home/u"));
+        assert_eq!(resolve("a.txt", base, home), Path::new("/w/a.txt"));
+        assert_eq!(resolve("/x/a.txt", base, home), Path::new("/x/a.txt"));
+        // `~` で始まる名前（`~a`）と、ホームフォルダが決まっていないときの `~` は、ただの名前
+        assert_eq!(resolve("~a", base, home), Path::new("/w/~a"));
+        assert_eq!(resolve("~/a.txt", base, None), Path::new("/w/~/a.txt"));
     }
 
     #[test]

@@ -653,7 +653,12 @@ impl Workspace {
             TabRequest::Go(index) => self.select_index(index, window, cx),
             TabRequest::New => self.open(Open::Scratch, window, cx),
             TabRequest::Edit(name) => {
-                let path = crate::paths::resolve(&name, self.active_folder(cx).as_deref());
+                let home = self.host.home_dir();
+                let path = crate::paths::resolve(
+                    &name,
+                    self.active_folder(cx).as_deref(),
+                    home.as_deref(),
+                );
                 self.open_path(&path, window, cx);
             }
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
