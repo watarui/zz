@@ -64,7 +64,7 @@ fn text_message(summary: TextSummary) -> Option<Message> {
 }
 
 /// 表の選択の文。セルが 2 つ以上のときだけ出す。数として読めるセルがあれば個数・合計・平均、
-/// なければセルの数。合計があふれて有限でなければ個数だけ
+/// なければセルの数。合計か平均を正確な数として出せなければ（あふれた・絶対値が 1e15 以上）個数だけ
 fn cells_message(summary: CellSummary) -> Option<Message> {
     if summary.cells < 2 {
         return None;
@@ -72,15 +72,11 @@ fn cells_message(summary: CellSummary) -> Option<Message> {
     let Some(average) = summary.average() else {
         return Some(zz_core::message!("{} cells", summary.cells));
     };
-    Some(if summary.sum.is_finite() && average.is_finite() {
-        zz_core::message!(
-            "Count: {}  Sum: {}  Avg: {}",
-            summary.numbers,
-            format_number(summary.sum),
-            format_number(average)
-        )
-    } else {
-        zz_core::message!("Count: {}", summary.numbers)
+    Some(match (format_number(summary.sum), format_number(average)) {
+        (Some(sum), Some(average)) => {
+            zz_core::message!("Count: {}  Sum: {}  Avg: {}", summary.numbers, sum, average)
+        }
+        _ => zz_core::message!("Count: {}", summary.numbers),
     })
 }
 
@@ -234,6 +230,21 @@ mod tests {
     #[test]
     fn overflowed_sum_shows_only_the_count() {
         assert_eq!(cells(2, 2, f64::INFINITY), ["Count: 2", "個数: 2"]);
+    }
+
+    /// 合計の絶対値が 1e15 以上なら、あふれと同じく個数だけ出す（平均が小さくても）
+    #[test]
+    fn sum_of_1e15_or_more_shows_only_the_count() {
+        assert_eq!(
+            cells(2, 2, 999_999_999_999_998.),
+            [
+                "Count: 2  Sum: 999999999999998  Avg: 499999999999999",
+                "個数: 2  合計: 999999999999998  平均: 499999999999999"
+            ]
+        );
+        assert_eq!(cells(2, 2, 1e15), ["Count: 2", "個数: 2"]);
+        assert_eq!(cells(2, 2, -1e15), ["Count: 2", "個数: 2"]);
+        assert_eq!(cells(2, 1, 1e300), ["Count: 1", "個数: 1"]);
     }
 
     fn selected(version: u64, range: Range<usize>) -> Selected {
