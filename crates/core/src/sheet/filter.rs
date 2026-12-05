@@ -444,7 +444,8 @@ impl Scoped {
     }
 }
 
-fn lowercase(value: &str) -> Cow<'_, str> {
+/// 小文字にする（大文字がなければ写さない）。並べ替えの書き方（[`super::sort`]）も、列の語をこれで小文字にする
+pub(super) fn lowercase(value: &str) -> Cow<'_, str> {
     if value.chars().any(char::is_uppercase) {
         Cow::Owned(value.to_lowercase())
     } else {

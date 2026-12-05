@@ -19,7 +19,7 @@
 use std::fmt;
 
 use super::edit::{ColumnSort, Order, Sort, SortBy, SortKeys};
-use super::filter::resolve;
+use super::filter::{lowercase, resolve};
 use super::{CellPos, Sheet};
 use crate::i18n::{Language, Message, fill, translate};
 
@@ -181,8 +181,13 @@ impl Word {
         header: Option<usize>,
         taken: &[ColumnSort],
     ) -> Result<ColumnSort, SortError> {
-        let column = resolve(&self.column.to_lowercase(), sheet, text, header)
-            .ok_or_else(|| SortError::UnknownColumn(self.column.clone()))?;
+        let unknown = || SortError::UnknownColumn(self.column.clone());
+        // 列の語が空（`:num`）なら、表を見ない（見出しが空のセルの列に、名前で当てない）
+        if self.column.is_empty() {
+            return Err(unknown());
+        }
+        // 小文字にする関数は、見出しの名前の側（`resolve` の中）と同じものを使う
+        let column = resolve(&lowercase(&self.column), sheet, text, header).ok_or_else(unknown)?;
         let by = match &self.by {
             Comparison::Known(by) => *by,
             Comparison::Unknown(name) => return Err(SortError::UnknownComparison(name.clone())),
@@ -250,9 +255,10 @@ pub fn query_for(sheet: &Sheet, text: &str, header: Option<usize>, column: usize
         .unwrap_or_default()
 }
 
-/// 列の名前を、鍵の語として書く（要ればクォートで囲む）。クォートを含む名前・空の名前は書けない
+/// 列の名前を、鍵の語として書く（要ればクォートで囲む）。クォートを含む名前・空の名前と、
+/// 改行を含む名前（入力欄は 1 行）は書けない
 fn quoted(name: &str) -> Option<String> {
-    if name.is_empty() || name.contains('"') {
+    if name.is_empty() || name.contains(['"', '\n', '\r']) {
         return None;
     }
     let plain =
@@ -579,6 +585,47 @@ mod tests {
         );
     }
 
+    /// 列の語が空（`:num` `:`）なら、見出しが空のセルの列があっても「ない列」
+    #[test]
+    fn empty_column_word_never_matches_a_column_with_an_empty_header() {
+        let text = "Name,,Age\nb,x,2\na,y,1\n";
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        for query in [":num", ":", "-:az", "\"\":num"] {
+            let resolved = SortQuery::parse(query).resolve(&sheet, text, Some(0));
+            assert_eq!(
+                resolved.error(),
+                Some(&SortError::UnknownColumn(String::new())),
+                "{query:?}"
+            );
+            assert_eq!(resolved.keys(), [], "{query:?}");
+        }
+        // 名前のない列は番号で指す
+        let resolved = SortQuery::parse("2").resolve(&sheet, text, Some(0));
+        assert_eq!(resolved.keys().len(), 1);
+    }
+
+    /// 入力の語と見出しの名前を、同じ関数で小文字にして比べる（大文字でも小文字でもない文字で食い違わない）
+    #[test]
+    fn column_name_is_compared_with_the_same_lowercasing_as_the_header() {
+        // `ǅ`（U+01C5）は大文字ではないが、小文字にすると `ǆ` に変わる
+        let text = "\u{1c5}x,b\n1,2\n";
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        let resolved = SortQuery::parse("\u{1c5}x").resolve(&sheet, text, Some(0));
+        assert_eq!(resolved.error(), None);
+        assert_eq!(resolved.keys().len(), 1);
+        assert_eq!(query_for(&sheet, text, Some(0), 0), "\u{1c5}x");
+    }
+
+    /// 見出しのセルに改行があれば、1 行の入力欄には番号で入れる
+    #[test]
+    fn column_name_with_a_line_break_is_referred_to_by_number() {
+        let text = "\"first\nname\",\"a\rb\",city\nx,y,z\n";
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        assert_eq!(query_for(&sheet, text, Some(0), 0), "1");
+        assert_eq!(query_for(&sheet, text, Some(0), 1), "2");
+        assert_eq!(query_for(&sheet, text, Some(0), 2), "city");
+    }
+
     proptest! {
         /// どんな文字列も読めて（落ちない）、読めた鍵は表の中の重ならない列。
         /// 並べ替えに使う鍵ができるのは、誤りがなく鍵があるときだけ
@@ -619,12 +666,13 @@ mod tests {
         /// 列から作った書き方は、その列だけを昇順の自動で指す（書けないときは空）
         #[test]
         fn query_for_a_column_refers_to_that_column(
-            text in "[a-c1-3,\"\n :-]{0,24}",
+            text in "[a-c1-3,\"\n\r :-]{0,24}",
             header in prop::option::of(0usize..2),
             column in 0usize..5,
         ) {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let query = query_for(&sheet, &text, header, column);
+            prop_assert!(!query.contains(['\n', '\r']), "入力欄は 1 行");
             if !query.is_empty() {
                 let resolved = SortQuery::parse(&query).resolve(&sheet, &text, header);
                 prop_assert_eq!(resolved.error(), None);
