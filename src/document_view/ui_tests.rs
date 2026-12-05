@@ -25,6 +25,7 @@ mod grid_search_cells;
 mod grid_sort_bar;
 mod insert_mode;
 mod invisibles;
+mod languages;
 mod measure;
 mod mode_badge;
 mod multi_cursor;
