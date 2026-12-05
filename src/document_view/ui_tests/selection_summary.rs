@@ -3,6 +3,8 @@
 //! 数え方と文（英語・日本語）は `zz-core` と `selection_summary` の単体テストで確かめている。
 //! ここでは画面とのつなぎ込み（エディタコンポーネントと表の選択を読むこと・描くこと・数え直さないこと）を確かめる。
 
+use std::fmt::Write as _;
+
 use gpui_kit::base::input::SelectAll;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
@@ -363,4 +365,77 @@ fn the_same_cells_are_counted_once(cx: &mut TestAppContext) {
     keys(cx, "j");
     render(cx);
     assert_eq!(counted(&view, cx), before + 1);
+}
+
+// MARK: 重さを測る
+
+/// 覚えを捨ててから 1 回数える時間（`counted`）と、覚えから答える時間（`remembered`。描くたびにかかる分）
+fn measure(label: &str, view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    let time = |cx: &mut VisualTestContext| {
+        let started = std::time::Instant::now();
+        let shown = shown(view, cx);
+        (started.elapsed(), shown)
+    };
+    let mut counted = Vec::new();
+    for _ in 0..5 {
+        view.read_with(cx, |view, _| view.selection_summary.forget());
+        counted.push(time(cx).0);
+    }
+    let (remembered, shown) = time(cx);
+    counted.sort_unstable();
+    eprintln!(
+        "{label}: counted {:?} (min {:?}, max {:?}), remembered {remembered:?}, {shown:?}",
+        counted[counted.len() / 2],
+        counted[0],
+        counted[counted.len() - 1],
+    );
+}
+
+/// 大きな選択を 1 回数える時間を測る（落とさない。値を出すだけ）。速さを見るので release で動かす:
+///
+/// ```sh
+/// cargo test --release -p zz measure_selection_summary -- --ignored --nocapture
+/// ```
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_selection_summary(cx: &mut TestAppContext) {
+    // (a) 20 万行・約 10 MB のテキストの全選択（ASCII だけ／全角の混ざった行）
+    let ascii = format!("{}\n", "abcdefghi ".repeat(5)).repeat(200_000);
+    let (view, window) = open(cx, "ascii.txt", &ascii, without_vim);
+    act(window, SelectAll);
+    measure(
+        &format!("text, ascii, {} bytes", ascii.len()),
+        &view,
+        window,
+    );
+
+    let wide = format!("{}\n", "日本語 text ".repeat(4)).repeat(200_000);
+    let (view, window) = open(cx, "wide.txt", &wide, without_vim);
+    act(window, SelectAll);
+    measure(&format!("text, wide, {} bytes", wide.len()), &view, window);
+
+    // (b) 改行のない 10 MB の 1 行の中の、数文字の選択
+    let line = "abcdefghi ".repeat(1024 * 1024);
+    let (view, window) = open(cx, "line.txt", &line, |_| {});
+    keys(window, "vlll");
+    measure(&format!("one line, {} bytes", line.len()), &view, window);
+
+    // (c) 20 万行 × 5 列の表の全選択と、半分の行に絞り込んだときの全選択
+    let mut rows = String::new();
+    for row in 0..200_000 {
+        let kind = if row % 2 == 0 { "even" } else { "odd" };
+        let (value, rate, name) = (row * 7 % 1000, row % 97, row % 13);
+        let _ = writeln!(rows, "{row},{kind},{value},{rate}.5,name {name}");
+    }
+    let (view, window) = open(cx, "rows.csv", &rows, table);
+    keys(window, "ggVG");
+    measure(&format!("table, {} bytes", rows.len()), &view, window);
+    keys(window, "<esc>");
+    window.update(|window, cx| window.press(&primary("shift-f"), cx));
+    window.run_until_parked();
+    keys(window, "even<enter>");
+    keys(window, "ggVG");
+    measure("table, filtered to half of the rows", &view, window);
+
+    eprintln!("{}", crate::telemetry::report());
 }
