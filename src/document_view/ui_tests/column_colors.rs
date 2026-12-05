@@ -96,3 +96,38 @@ fn column_colors_come_from_the_theme_and_the_config_overrides_them(cx: &mut Test
     keys(cx, "x");
     assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
 }
+
+/// CSV の列の色は、配色（明るい / 暗い）の切り替えと設定の `theme.csv_palette` に付いてくる
+#[gpui_kit::test]
+fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) {
+    use crate::highlight::ColumnColors;
+    use zz_core::config::{Appearance, Color, Palette};
+    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let colors =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.column_colors.clone());
+    let apply = |appearance, cx: &mut VisualTestContext| {
+        let mut config = AppConfig::default();
+        colored(&mut config);
+        config.theme.appearance = appearance;
+        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+        cx.run_until_parked();
+    };
+    apply(Appearance::Light, cx);
+    assert_eq!(colors(cx), ColumnColors::built_in(false));
+    apply(Appearance::Dark, cx);
+    assert_eq!(colors(cx), ColumnColors::built_in(true));
+    // 設定の色
+    let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut config = AppConfig::default();
+            colored(&mut config);
+            config.theme.csv_palette = Some(palette.clone());
+            view.set_config(config, window, cx);
+        });
+    });
+    assert_eq!(colors(cx), ColumnColors::from(&palette));
+    // 編集もできる
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+}

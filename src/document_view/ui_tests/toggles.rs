@@ -2,11 +2,12 @@
 //!
 //! 切り替えたものは付帯情報（このタブだけの上書き）に入り、エディタコンポーネントの表示に反映される。
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::{DocumentView, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
-use super::{act, keys, message, open, press};
+use super::{TABLE, act, keys, message, open, press, table};
 
 /// 表示の切り替えのショートカット（macOS は Ctrl-Cmd、Linux は Ctrl-Alt。`keymap` と同じ）
 fn toggle_key(key: &str) -> String {
@@ -251,4 +252,36 @@ fn options_left_alone_follow_the_reloaded_settings(cx: &mut TestAppContext) {
     assert!(!wraps(&view, cx));
     assert!(!shows_line_numbers(&view, cx));
     assert!(shows_invisibles(&view, cx));
+}
+
+// MARK: ステータスバー
+
+#[gpui_kit::test]
+fn status_bar_toggles_read_only_and_wrap(cx: &mut TestAppContext) {
+    use zz_core::app::document::Access;
+
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    let access = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.document.access());
+    let wraps = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.wraps());
+    assert_eq!(access(cx), Access::Editable);
+    cx.update(|window, cx| window.click("read-only", cx));
+    cx.run_until_parked();
+    assert_eq!(access(cx), Access::ReadOnly);
+    cx.update(|window, cx| window.click("read-only", cx));
+    cx.run_until_parked();
+    assert_eq!(access(cx), Access::Editable);
+    let before = wraps(cx);
+    cx.update(|window, cx| window.click("wrap", cx));
+    cx.run_until_parked();
+    assert_eq!(wraps(cx), !before);
+}
+
+#[gpui_kit::test]
+fn table_view_hides_wrap_button(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("read-only").is_some());
+        assert!(window.try_find("wrap").is_none());
+    });
 }

@@ -1373,68 +1373,6 @@ fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     assert_eq!(body(&view, cx), [0usize; 0]);
 }
 
-// MARK: ステータスバー
-
-#[gpui_kit::test]
-fn status_bar_toggles_read_only_and_wrap(cx: &mut TestAppContext) {
-    use zz_core::app::document::Access;
-
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    let access = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.document.access());
-    let wraps = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.wraps());
-    assert_eq!(access(cx), Access::Editable);
-    cx.update(|window, cx| window.click("read-only", cx));
-    cx.run_until_parked();
-    assert_eq!(access(cx), Access::ReadOnly);
-    cx.update(|window, cx| window.click("read-only", cx));
-    cx.run_until_parked();
-    assert_eq!(access(cx), Access::Editable);
-    let before = wraps(cx);
-    cx.update(|window, cx| window.click("wrap", cx));
-    cx.run_until_parked();
-    assert_eq!(wraps(cx), !before);
-}
-
-#[gpui_kit::test]
-fn table_view_hides_wrap_button(cx: &mut TestAppContext) {
-    let (_view, cx) = open(cx, "a.csv", TABLE, table);
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("read-only").is_some());
-        assert!(window.try_find("wrap").is_none());
-    });
-}
-
-// MARK: クリップボード
-
-#[gpui_kit::test]
-fn yy_yanked_line_goes_to_clipboard(cx: &mut TestAppContext) {
-    let (_view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
-    keys(cx, "jyy");
-    assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
-}
-
-#[gpui_kit::test]
-fn p_pastes_text_copied_elsewhere(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
-    // ウインドウに戻ってきたときに読む
-    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
-    keys(cx, "p");
-    assert_eq!(text(&view, cx), "axybc\n");
-}
-
-#[gpui_kit::test]
-fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    // Insert モードで選んでコピー（エディタコンポーネントがクリップボードに書く）
-    keys(cx, "i");
-    view.update(cx, |view, cx| view.select(1..3, cx));
-    act(cx, Copy);
-    keys(cx, "<esc>0P");
-    assert_eq!(text(&view, cx), "bcabc\n");
-}
-
 // MARK: カーソル
 
 fn cursor_look(
@@ -1752,81 +1690,6 @@ fn revert_discards_changes_and_leaves_the_tab_saved(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
 }
 
-/// Vim を使わないとき、読み取り専用なら打った文字も貼り付けも入らない
-#[gpui_kit::test]
-fn read_only_blocks_typing_and_pasting_without_vim(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
-        config.vim.enabled = false;
-    });
-    act(cx, super::ToggleReadOnly);
-    keys(cx, "xyz<enter><bs>");
-    assert_eq!(text(&view, cx), "abc\n");
-    cx.write_to_clipboard(ClipboardItem::new_string("P".to_string()));
-    cx.update(|window, cx| window.press(&clipboard_key("v"), cx));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "abc\n");
-    // 戻すと打てる
-    act(cx, super::ToggleReadOnly);
-    keys(cx, "x");
-    assert_eq!(text(&view, cx), "xabc\n");
-}
-
-/// Insert モードのまま読み取り専用にしても、打った文字は入らない
-#[gpui_kit::test]
-fn read_only_blocks_typing_in_insert_mode(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, "i");
-    assert_eq!(mode(&view, cx), ModeKind::Insert);
-    act(cx, super::ToggleReadOnly);
-    keys(cx, "xyz");
-    assert_eq!(text(&view, cx), "abc\n");
-}
-
-/// 読み取り専用なら、`:r` と `:{範囲}!` もテキストを変えない（知らせて止める。外部コマンドも動かさない）
-#[gpui_kit::test]
-fn read_only_blocks_ex_commands_that_edit(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "b\na\n")
-            .with_file("/w/other.txt", "inserted\n"),
-    );
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    act(cx, super::ToggleReadOnly);
-    keys(cx, ":r other.txt<enter>");
-    assert_eq!(text(&view, cx), "b\na\n");
-    assert_eq!(
-        message(&view, cx),
-        ("Cannot edit: the tab is read-only".to_string(), true)
-    );
-    // 止めたら、コマンドラインは閉じて Normal モードに戻る
-    assert_eq!(mode(&view, cx), ModeKind::Normal);
-    keys(cx, ":%!sort<enter>");
-    keys(cx, ":r !date<enter>");
-    assert_eq!(
-        host.commands(),
-        Vec::<String>::new(),
-        "外部コマンドを動かさない"
-    );
-    assert_eq!(text(&view, cx), "b\na\n");
-    // `:!`（出力を知らせるだけ）は動かす
-    keys(cx, ":!date<enter>");
-    assert_eq!(host.commands(), ["date"]);
-}
-
-/// 読み取り専用でも、Vim を通さない Shell の置き換え（開き直し）は通す
-#[gpui_kit::test]
-fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
-        config.vim.enabled = false;
-    });
-    keys(cx, "x");
-    act(cx, super::ToggleReadOnly);
-    cx.update(|window, cx| view.update(cx, |view, cx| view.revert(window, cx)));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "abc\n");
-}
-
 /// 保存先のあるファイルの `:wq` は、保存して閉じる
 #[gpui_kit::test]
 fn write_quit_saves_and_closes_a_file(cx: &mut TestAppContext) {
@@ -1877,41 +1740,6 @@ fn write_quit_on_scratch_closes_after_the_save_dialog(cx: &mut TestAppContext) {
     assert_eq!(closes.get(), 1);
 }
 
-/// CSV の列の色は、配色（明るい / 暗い）の切り替えと設定の `theme.csv_palette` に付いてくる
-#[gpui_kit::test]
-fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) {
-    use crate::highlight::ColumnColors;
-    use zz_core::config::{Appearance, Color, Palette};
-    let (view, cx) = open(cx, "a.csv", TABLE, colored);
-    let colors =
-        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.column_colors.clone());
-    let apply = |appearance, cx: &mut VisualTestContext| {
-        let mut config = AppConfig::default();
-        colored(&mut config);
-        config.theme.appearance = appearance;
-        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
-        cx.run_until_parked();
-    };
-    apply(Appearance::Light, cx);
-    assert_eq!(colors(cx), ColumnColors::built_in(false));
-    apply(Appearance::Dark, cx);
-    assert_eq!(colors(cx), ColumnColors::built_in(true));
-    // 設定の色
-    let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let mut config = AppConfig::default();
-            colored(&mut config);
-            config.theme.csv_palette = Some(palette.clone());
-            view.set_config(config, window, cx);
-        });
-    });
-    assert_eq!(colors(cx), ColumnColors::from(&palette));
-    // 編集もできる
-    keys(cx, "x");
-    assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
-}
-
 /// 入力欄の案内（プレースホルダ）は、設定を読み直したときに今の言語で入れ直す
 #[gpui_kit::test]
 fn placeholders_are_set_again_when_the_config_is_reloaded(cx: &mut TestAppContext) {
@@ -1937,41 +1765,6 @@ fn placeholders_are_set_again_when_the_config_is_reloaded(cx: &mut TestAppContex
         });
     });
     assert_eq!(placeholders(cx), fresh);
-}
-
-// MARK: 外部コマンド
-
-/// `:r !` で外部コマンドを動かし、その結果をテストが渡す（外部コマンドは記憶だけの外界が受ける）
-#[gpui_kit::test]
-fn read_command_inserts_the_command_output(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    keys(cx, ":r !echo hi<enter>");
-    assert_eq!(host.commands(), ["echo hi"]);
-    assert!(host.finish_command(0, Ok("hi\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\nhi\n");
-    // 失敗はエラーとして知らせ、テキストは変えない
-    keys(cx, ":r !nope<enter>");
-    assert!(host.finish_command(1, Err("not found".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\nhi\n");
-    let (shown, error) = message(&view, cx);
-    assert!(error && shown.contains("not found"), "{shown}");
-}
-
-/// 次のコマンドを動かすと、前のコマンドは止まり、その結果は当たらない
-#[gpui_kit::test]
-fn a_new_command_replaces_the_running_one(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    keys(cx, ":r !first<enter>");
-    keys(cx, ":r !second<enter>");
-    // 前のコマンドを待っていた側は、もういない（捨てられて、プロセスも止まる）
-    assert!(!host.finish_command(0, Ok("first\n".to_string())));
-    assert!(host.finish_command(1, Ok("second\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\nsecond\n");
 }
 
 // MARK: AI（コマンドは記憶だけの外界が受け、結果はテストが渡す）

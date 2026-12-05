@@ -4,11 +4,12 @@
 //! （`keymap` の文脈なしの割り当て）から届く。アクションを直に送るテスト（`context_menu`）と違い、キーを押して
 //! 割り当てからタブの画面に届くまでの道を確かめる。
 
+use gpui_kit::base::input::Copy;
 use gpui_kit::{ClipboardItem, TestAppContext};
 use zz_core::vim::ModeKind;
 
 use super::{clipboard, keys, mode, open, press, text, without_vim};
-use crate::test_support::clipboard_key;
+use crate::test_support::{act, clipboard_key};
 
 #[gpui_kit::test]
 fn copy_key_copies_the_visual_selection(cx: &mut TestAppContext) {
@@ -130,4 +131,32 @@ fn clipboard_keys_work_once_without_vim(cx: &mut TestAppContext) {
     keys(cx, "<end>");
     press(cx, &clipboard_key("v"));
     assert_eq!(text(&view, cx), " defabc\n");
+}
+
+#[gpui_kit::test]
+fn yy_yanked_line_goes_to_clipboard(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jyy");
+    assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
+}
+
+#[gpui_kit::test]
+fn p_pastes_text_copied_elsewhere(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
+    // ウインドウに戻ってきたときに読む
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    keys(cx, "p");
+    assert_eq!(text(&view, cx), "axybc\n");
+}
+
+#[gpui_kit::test]
+fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    // Insert モードで選んでコピー（エディタコンポーネントがクリップボードに書く）
+    keys(cx, "i");
+    view.update(cx, |view, cx| view.select(1..3, cx));
+    act(cx, Copy);
+    keys(cx, "<esc>0P");
+    assert_eq!(text(&view, cx), "bcabc\n");
 }
