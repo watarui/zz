@@ -36,6 +36,18 @@ impl ClosedTabs {
         None
     }
 
+    /// まとめて閉じたタブを、タブの並びの順（`order`。左が先）に積み直す。開き直すと右のものから戻る。
+    /// まとめて閉じても閉じる時が前後する（確かめてから閉じるタブがある）ときに使う。
+    /// 覚えているものの順を変えるだけで、増やしも減らしもしない（`order` にないものは、古い側にそのまま残る）
+    pub fn restack(&mut self, order: &[PathBuf]) {
+        let (mut moved, mut paths): (Vec<_>, Vec<_>) = std::mem::take(&mut self.paths)
+            .into_iter()
+            .partition(|path| order.contains(path));
+        moved.sort_by_key(|path| order.iter().position(|known| known == path));
+        paths.append(&mut moved);
+        self.paths = paths;
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.paths.len()
@@ -93,6 +105,20 @@ mod tests {
     }
 
     #[test]
+    fn restacking_puts_the_given_tabs_on_top_in_their_order() {
+        let mut closed = ClosedTabs::default();
+        for name in ["/old", "/b", "/a", "/c"] {
+            closed.push(&path(name));
+        }
+        // `/x` は覚えていないので増えない。`/old` は動かない
+        closed.restack(&[path("/a"), path("/x"), path("/b"), path("/c")]);
+        assert_eq!(
+            drain(&mut closed),
+            [path("/c"), path("/b"), path("/a"), path("/old")]
+        );
+    }
+
+    #[test]
     fn nothing_comes_out_when_everything_is_open() {
         let mut closed = ClosedTabs::default();
         closed.push(&path("/a"));
@@ -113,6 +139,34 @@ mod tests {
     }
 
     proptest! {
+        /// 積み直しても、覚えているものは同じ（増えない・減らない・重ならない）。`order` にあるものが新しい側に
+        /// `order` の逆順で出て、残りは元の順のまま
+        #[test]
+        fn restacking_only_reorders(
+            names in prop::collection::vec(0u8..30, 0..40),
+            order in prop::collection::vec(0u8..30, 0..40),
+        ) {
+            let name = |name: &u8| path(&format!("/{name}"));
+            let mut closed = ClosedTabs::default();
+            for path in names.iter().map(name) {
+                closed.push(&path);
+            }
+            let before = drain(&mut closed.clone());
+            let order: Vec<PathBuf> = order.iter().map(name).collect();
+            closed.restack(&order);
+            let after = drain(&mut closed);
+            // `order` に同じものが 2 度あれば、先のほうの位置
+            let mut expected: Vec<PathBuf> = Vec::new();
+            for path in &order {
+                if before.contains(path) && !expected.contains(path) {
+                    expected.push(path.clone());
+                }
+            }
+            expected.reverse();
+            expected.extend(before.iter().filter(|path| !order.contains(path)).cloned());
+            prop_assert_eq!(after, expected);
+        }
+
         /// どんな順で閉じても、数は上限まで、同じファイルは 1 つ、最後に閉じたものが最初に出て、
         /// 出てくる順は「最後に閉じた時」の新しい順
         #[test]

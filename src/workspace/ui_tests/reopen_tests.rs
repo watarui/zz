@@ -13,7 +13,9 @@ use super::{
     act, active_path, active_text, file, input, last_told, open, open_path, open_with, pinned,
     press, primary, scratch, session, tab_ids, with_vim, without_vim,
 };
-use crate::actions::{CloseOtherTabs, CloseTab, CompareWithClipboard, NewTab, ReopenClosedTab};
+use crate::actions::{
+    CloseOtherTabs, CloseTab, CompareWithClipboard, NewTab, ReopenClosedTab, SelectTab1,
+};
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
 use crate::workspace::Workspace;
@@ -298,4 +300,88 @@ fn the_key_reopens_from_the_table_view(cx: &mut TestAppContext) {
         assert!(shows_table(&workspace, cx));
         assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
     }
+}
+
+/// スクラッチパッド（選んでいる）と `a` `b` `c` を開き、`dirty` のファイルに 1 文字足して、スクラッチパッドに戻る
+fn with_unsaved<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    dirty: &[&str],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let saved = session(
+        vec![
+            scratch(1, ""),
+            file(2, "/w/a.txt"),
+            file(3, "/w/b.txt"),
+            file(4, "/w/c.txt"),
+        ],
+        1,
+    );
+    let (workspace, cx) = open_with(cx, host, Some(saved), without_vim());
+    for path in dirty {
+        open_path(&workspace, cx, path);
+        input(cx, "x");
+    }
+    act(cx, SelectTab1);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4]);
+    (workspace, cx)
+}
+
+/// 開き直せるだけ開き直して、開いた順のパスを返す
+fn reopen_all(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
+    let mut reopened = Vec::new();
+    loop {
+        act(cx, ReopenClosedTab);
+        if last_told(workspace, cx).as_deref() == Some(NOTHING) {
+            return reopened;
+        }
+        reopened.extend(active_path(workspace, cx));
+    }
+}
+
+/// まとめて閉じるとき、変更のないタブは先に閉じ、変更のあるタブは確かめてから閉じる。
+/// それでも、開き直す順はタブの並びの右から（閉じた時の前後ではなく）
+#[gpui_kit::test]
+fn tabs_closed_together_after_a_confirmation_come_back_from_the_right(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/a.txt", "/w/c.txt"]);
+    act(cx, CloseOtherTabs);
+    // 変更のない `b` だけ先に閉じる
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 4]);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        reopen_all(&workspace, cx),
+        paths(&["/w/c.txt", "/w/b.txt", "/w/a.txt"])
+    );
+}
+
+/// 確かめるタブが 1 つだけのとき（そのタブの名前で尋ねる）も、開き直す順は右から
+#[gpui_kit::test]
+fn a_single_confirmed_tab_among_tabs_closed_together_keeps_its_place(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/b.txt"]);
+    act(cx, CloseOtherTabs);
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        reopen_all(&workspace, cx),
+        paths(&["/w/c.txt", "/w/b.txt", "/w/a.txt"])
+    );
+}
+
+/// 確認を取り消したら、先に閉じた（変更のない）タブだけを覚えている。順は右から
+#[gpui_kit::test]
+fn cancelling_the_confirmation_remembers_only_the_tabs_that_closed(cx: &mut TestAppContext) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/b.txt"]);
+    act(cx, CloseOtherTabs);
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    assert_eq!(reopen_all(&workspace, cx), paths(&["/w/c.txt", "/w/a.txt"]));
 }
