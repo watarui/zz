@@ -1,5 +1,5 @@
 //! 一覧の行をたどる: 変更の始まり（`]c` `[c` の行き先）、並べ方・範囲を切り替えても同じ行に戻るための場所、
-//! コピーから省略の行・空き行を除く。
+//! コピーから印の行（省略の行・空き行・最後の改行がない印）を除く。
 //!
 //! 行の情報は、一覧の画面ごとの [`LineInfo`] の並びで受け取る（上下なら 1 つ、左右なら左と右の 2 つ）。
 //! 左右の一覧は行がそろっている（同じ行数で、同じ行が同じ変更・省略を表す）。
@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use super::{LineInfo, LineKind};
+use crate::transform::line_diff::Version;
 
 /// 比べたテキストの中の行（1 始まり）。一覧を作り直しても（並べ方・範囲を切り替えても）同じ行を指す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub enum Anchor {
     Old(usize),
     /// 変更後の行
     New(usize),
+    /// 最後の改行がない印（どちらの側の印か。一覧に 1 つしかない）
+    NoNewline(Version),
 }
 
 impl Anchor {
@@ -24,6 +27,7 @@ impl Anchor {
         match self {
             Self::Old(line) => Self::New(line),
             Self::New(line) => Self::Old(line),
+            Self::NoNewline(version) => Self::NoNewline(version.other()),
         }
     }
 }
@@ -42,11 +46,23 @@ fn is_skipped(sides: &[&[LineInfo]], row: usize) -> bool {
     })
 }
 
-/// 一覧の `row` 行目が指す行。省略の行なら、省いた最初の行。`row` が一覧の外なら `None`
+/// `row` 行目が最後の改行がない印なら、どちらの側の印か（左右なら、どちらかの一覧にある）
+fn no_newline(sides: &[&[LineInfo]], row: usize) -> Option<Version> {
+    sides.iter().find_map(|side| match side.get(row)?.kind {
+        LineKind::NoNewline(version) => Some(version),
+        _ => None,
+    })
+}
+
+/// 一覧の `row` 行目が指す行。省略の行なら、省いた最初の行。最後の改行がない印なら、その印。
+/// `row` が一覧の外なら `None`
 #[must_use]
 pub fn anchor_at(sides: &[&[LineInfo]], row: usize) -> Option<Anchor> {
     if row >= sides.first()?.len() {
         return None;
+    }
+    if let Some(version) = no_newline(sides, row) {
+        return Some(Anchor::NoNewline(version));
     }
     Some(match numbers(sides, row) {
         (Some(old), _) => Anchor::Old(old),
@@ -63,14 +79,23 @@ pub fn anchor_at(sides: &[&[LineInfo]], row: usize) -> Option<Anchor> {
 #[must_use]
 pub fn row_of(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
     let len = sides.first().map_or(0, |side| side.len());
-    let number = |row: usize| {
-        let (old, new) = numbers(sides, row);
-        match anchor {
-            Anchor::Old(_) => old,
-            Anchor::New(_) => new,
+    let (version, target) = match anchor {
+        Anchor::Old(line) => (Version::Old, line),
+        Anchor::New(line) => (Version::New, line),
+        // 印は、最後の行のすぐ後ろにある（同じ 2 つのテキストの一覧なら、どの並べ方・範囲でもある）
+        Anchor::NoNewline(version) => {
+            return (0..len)
+                .find(|&row| no_newline(sides, row) == Some(version))
+                .unwrap_or(len.saturating_sub(1));
         }
     };
-    let (Anchor::Old(target) | Anchor::New(target)) = anchor;
+    let number = |row: usize| {
+        let (old, new) = numbers(sides, row);
+        match version {
+            Version::Old => old,
+            Version::New => new,
+        }
+    };
     let Some(row) = (0..len).find(|&row| number(row).is_some_and(|line| line >= target)) else {
         // 番号の付いた最後の行より後ろ（末尾の省略の中など）
         return len.saturating_sub(1);
@@ -86,11 +111,11 @@ pub fn row_of(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
         .unwrap_or(row)
 }
 
-/// 変わった行（削除・追加・左右の空き行）
+/// 変わった行（削除・追加・左右の空き行・最後の改行がない印。印は変わった行のすぐ後ろにあり、同じ変更に入る）
 fn is_changed(line: &LineInfo) -> bool {
     matches!(
         line.kind,
-        LineKind::Added | LineKind::Removed | LineKind::Filler
+        LineKind::Added | LineKind::Removed | LineKind::Filler | LineKind::NoNewline(_)
     )
 }
 
@@ -109,12 +134,15 @@ pub fn change_starts(lines: &[LineInfo]) -> Vec<usize> {
     starts
 }
 
-/// 省略の行・空き行（写さない行）
+/// 省略の行・空き行・最後の改行がない印（写さない行）
 fn is_marker(line: &LineInfo) -> bool {
-    matches!(line.kind, LineKind::Skipped | LineKind::Filler)
+    matches!(
+        line.kind,
+        LineKind::Skipped | LineKind::Filler | LineKind::NoNewline(_)
+    )
 }
 
-/// 一覧から写す文字列。省略の行・空き行を除く。
+/// 一覧から写す文字列。省略の行・空き行・最後の改行がない印を除く。
 ///
 /// `pieces` は一覧のテキスト（`text`）の範囲。1 つなら、その範囲の行のうち写さない行を除いて改行でつなぎ直す
 /// （範囲の終わりが省略の行の頭なら、その手前の改行は残す）。2 つ以上なら矩形の選択の行ごとの範囲で、
@@ -156,7 +184,7 @@ pub fn copy_text(text: &str, lines: &[LineInfo], pieces: &[Range<usize>]) -> Str
     kept.join("\n")
 }
 
-/// Vim でヤンクした文字列（`text` は一覧のテキスト、`from` はヤンクした範囲）から、省略の行・空き行を除く。
+/// Vim でヤンクした文字列（`text` は一覧のテキスト、`from` はヤンクした範囲）から、写さない行（[`copy_text`]）を除く。
 /// 行単位のヤンク（範囲の文字列の末尾に改行を足したもの）なら、除いたあとも末尾を改行にそろえる
 #[must_use]
 pub fn copy_yanked(text: &str, lines: &[LineInfo], yanked: &str, from: &[Range<usize>]) -> String {
@@ -345,6 +373,80 @@ mod tests {
         assert_eq!(copy_text(left.text(), left.lines(), &pieces), "a\nb");
     }
 
+    /// 最後の改行の有無だけが違っても、全行の左右の片側を写すと、比べたテキストそのもの
+    /// （改行で終わるテキストは、最後の改行を除いたもの）
+    #[test]
+    fn copying_a_side_that_differs_only_in_the_final_newline() {
+        for (old, new) in [("a\n", "a"), ("\nb\n", "\nb"), ("a", "a\n")] {
+            let split = listings(old, new, Layout::Split, Scope::All, false);
+            assert_eq!(split.len(), 2, "{old:?} {new:?}");
+            for (listing, source) in split.iter().zip([old, new]) {
+                let copied = copy_text(
+                    listing.text(),
+                    listing.lines(),
+                    &piece(0..listing.text().len()),
+                );
+                let expected = source.strip_suffix('\n').unwrap_or(source);
+                assert_eq!(copied, expected, "{old:?} {new:?} {:?}", listing.text());
+            }
+        }
+    }
+
+    /// 最後の改行がない印は写さず（ヤンクも）、変更の中に入り、切り替えても印の行に戻る
+    #[test]
+    fn the_no_newline_marker_is_part_of_the_change_but_not_copied() {
+        let (old, new) = ("x\na\nb\n", "x\na\nb");
+        let unified = listings(old, new, Layout::Unified, Scope::All, false);
+        let listing = &unified[0];
+        // `x` `a` `−b` `+b` `印`
+        assert_eq!(listing.text(), "x\na\nb\nb\nNo newline at the end");
+        assert_eq!(listing.lines()[4].kind, LineKind::NoNewline(Version::New));
+        assert_eq!(change_starts(listing.lines()), [2]);
+        let all = piece(0..listing.text().len());
+        assert_eq!(
+            copy_text(listing.text(), listing.lines(), &all),
+            "x\na\nb\nb"
+        );
+        let yanked = format!("{}\n", listing.text());
+        assert_eq!(
+            copy_yanked(listing.text(), listing.lines(), &yanked, &all),
+            "x\na\nb\nb\n"
+        );
+        // 印だけを写しても空
+        let marker = listing
+            .text()
+            .find("No newline")
+            .map_or(0..0, |at| at..listing.text().len());
+        assert!(!marker.is_empty());
+        assert_eq!(copy_text(listing.text(), listing.lines(), &[marker]), "");
+
+        // 印の行の場所は、並べ方・範囲を切り替えても、向きを逆にしても印の行
+        let anchor = anchor_at(&sides(&unified), 4);
+        assert_eq!(anchor, Some(Anchor::NoNewline(Version::New)));
+        let split = listings(old, new, Layout::Split, Scope::Changes, false);
+        let row = row_of(&sides(&split), Anchor::NoNewline(Version::New));
+        assert_eq!(
+            split[1].text().lines().nth(row),
+            Some("No newline at the end")
+        );
+        assert_eq!(split[0].lines()[row].kind, LineKind::Filler);
+        assert_eq!(
+            change_starts(split[0].lines()),
+            change_starts(split[1].lines())
+        );
+        let reversed = listings(old, new, Layout::Unified, Scope::All, true);
+        let row = row_of(
+            &sides(&reversed),
+            Anchor::NoNewline(Version::New).reversed(),
+        );
+        // 逆にすると改行のない側は変更前になり、印は削除した行の後ろ（`x` `a` `−b` `印` `+b`）
+        assert_eq!(row, 3);
+        assert_eq!(
+            reversed[0].lines()[row].kind,
+            LineKind::NoNewline(Version::Old)
+        );
+    }
+
     proptest::proptest! {
         /// どの並べ方・範囲でも、一覧の行から場所を取って同じ一覧で探すと、その行に戻る
         #[test]
@@ -387,6 +489,9 @@ mod tests {
                 match anchor {
                     Anchor::Old(line) => proptest::prop_assert_eq!(old_number, Some(line)),
                     Anchor::New(line) => proptest::prop_assert_eq!(new_number, Some(line)),
+                    Anchor::NoNewline(version) => {
+                        proptest::prop_assert_eq!(no_newline(&full_sides, found), Some(version));
+                    }
                 }
             }
         }

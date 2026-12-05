@@ -259,6 +259,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Next Tab", "次のタブ"),
     ("Next tab", "次のタブ"),
     ("No differences", "違いはありません"),
+    ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
     (
         "No text on the clipboard",

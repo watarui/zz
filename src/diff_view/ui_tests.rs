@@ -699,3 +699,65 @@ fn copying_leaves_out_skipped_lines_and_fillers(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx), Some(old.clone()));
     assert_eq!(shown(&view, cx).len(), 2);
 }
+
+// ---- 最後の改行の有無だけが違う ----
+
+/// 最後の改行の有無だけが違えば、最後の行を削除と追加にして、改行のない側に印の行を出す。
+/// 増減は +1 −1。`]c` で変更へ飛べ、コピー・ヤンクに印は入らない
+#[gpui_kit::test]
+fn a_missing_final_newline_is_shown_with_a_marker_that_is_not_copied(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\n", "a\nb");
+    assert_eq!(shown(&view, cx), ["a\nb\nb\nNo newline at the end"]);
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    let counts = view.read_with(cx, |view, _| view.diff.counts());
+    assert_eq!((counts.added, counts.removed), (1, 1));
+    keys(cx, "]c");
+    assert_eq!(cursor_rows(&view, cx), [1]);
+    // 行単位のヤンクと、エディタのコピー
+    keys(cx, "ggVGy");
+    assert_eq!(clipboard(cx).as_deref(), Some("a\nb\nb\n"));
+    keys(cx, "ggVG");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("a\nb\nb"));
+    // 左右では、改行のない右に印、左は空き行。右を写すと比べたテキストそのもの
+    keys(cx, "<esc>");
+    act(cx, ToggleDiffLayout);
+    assert_eq!(shown(&view, cx), ["a\nb\n", "a\nb\nNo newline at the end"]);
+    cx.update(|window, cx| window.within("diff-right").click("input-state", cx));
+    cx.run_until_parked();
+    keys(cx, "ggVG");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("a\nb"));
+}
+
+/// 印の行にカーソルを置いたまま、並べ方・範囲・向きを切り替えても、印の行にいる
+#[gpui_kit::test]
+fn switching_keeps_the_cursor_on_the_no_newline_marker(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\n", "a\nb");
+    keys(cx, "G");
+    assert_eq!(cursor_lines(&view, cx), ["No newline at the end"]);
+    act(cx, ToggleDiffLayout);
+    assert_eq!(cursor_lines(&view, cx), ["", "No newline at the end"]);
+    act(cx, ToggleDiffScope);
+    assert_eq!(cursor_lines(&view, cx), ["", "No newline at the end"]);
+    // 向きを逆にしても、印は名前の並びの同じ側（右の new.txt）に残る
+    click(cx, "diff-reverse");
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    assert_eq!(cursor_lines(&view, cx), ["", "No newline at the end"]);
+    // 上下に戻すと、改行のない側は変更前なので、印は削除した行の後ろ
+    act(cx, ToggleDiffLayout);
+    assert_eq!(shown(&view, cx), ["a\nb\nNo newline at the end\nb"]);
+    assert_eq!(cursor_lines(&view, cx), ["No newline at the end"]);
+}
+
+/// 比べきれなかった（粗い差分の）ときも、最後の改行がない印を出す
+#[gpui_kit::test]
+fn a_simplified_diff_shows_the_no_newline_marker_too(cx: &mut TestAppContext) {
+    let (view, cx) = open_limited(cx, "a\nb\n", "a\nb", Duration::ZERO);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.diff.status()),
+        Status::Ready(Precision::Coarse)
+    );
+    assert!(shows(cx, "diff-simplified"));
+    assert_eq!(shown(&view, cx), ["a\nb\nb\nNo newline at the end"]);
+}
