@@ -1,11 +1,11 @@
-//! ステータスバー（左: モード・git・打ちかけのキー・知らせ、またはコマンドライン。右: 位置とメニュー）。
+//! ステータスバー（左: モード・git・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 位置とメニュー）。
 //!
 //! 知らせそのもの（出す・消す）は `messages`。
 
 use gpui_kit::component::{ActiveTheme, h_flex, tooltip::Tooltip};
 use gpui_kit::{
     App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, div, px, rgb,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, div, px, rgb,
 };
 use zz_core::config::mode_colors::Badge;
 use zz_core::vim::ModeKind;
@@ -23,6 +23,11 @@ pub(super) enum StatusBar {
     /// 外側が描く（差分を左右に並べるとき、2 つの画面で 1 本にする）
     Hosted,
 }
+
+/// 左下のモード表示（テストで位置を読む）
+pub(super) const MODE_BADGE_ID: &str = "mode";
+/// ステータスバーの右側（位置とメニュー。テストで位置を読む）
+pub(super) const RIGHT_ID: &str = "status-right";
 
 /// モード表示の右に出す文字（打ちかけのキーと知らせ）
 fn status_text(pending: String, message: Option<&str>) -> String {
@@ -84,7 +89,7 @@ impl DocumentView {
         };
         // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
         let badge = div()
-            .id("mode")
+            .id(MODE_BADGE_ID)
             .h_full()
             .px_3()
             .flex()
@@ -97,12 +102,13 @@ impl DocumentView {
         match self.mode_badge(cx) {
             Some(colors) => badge
                 .bg(rgb(colors.background.to_u32()))
-                .text_color(rgb(colors.text.to_u32())),
-            None => badge.text_color(theme.muted_foreground),
+                .text_color(rgb(colors.text.to_u32()))
+                .test_support(),
+            None => badge.text_color(theme.muted_foreground).test_support(),
         }
     }
 
-    /// ステータスバー（左: モード・打ちかけのキー・知らせ、またはコマンドライン。右: 位置とメニュー）
+    /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 位置とメニュー）
     pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let position = self.grid.as_ref().map_or_else(
             || {
@@ -122,14 +128,24 @@ impl DocumentView {
             theme.foreground
         };
         let right = h_flex()
+            .id(RIGHT_ID)
             .gap_2()
             .pr_3()
             .items_center()
             .text_color(theme.muted_foreground)
             .child(position)
-            .children(menus);
+            .children(menus)
+            .test_support();
         let left = match command_line {
-            Some(command_line) => h_flex().pl_3().child(command_line).into_any_element(),
+            // 検索の間もモード表示（COMMAND）を残し、その右の入力欄は右側までの残りの幅を使う
+            Some(command_line) => h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_stretch()
+                .gap_2()
+                .child(mode_badge)
+                .child(command_line)
+                .into_any_element(),
             None => h_flex()
                 .items_stretch()
                 .gap_2()

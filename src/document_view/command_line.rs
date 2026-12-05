@@ -1,6 +1,6 @@
 //! Vim のコマンドライン（`/` `?` `:`）の入力欄。
 //!
-//! - `/` `?`（検索）はステータスバーの左に出す。本文を見ながら打つので、本文に重ねない
+//! - `/` `?`（検索）はステータスバーの左（モード表示の右）に出す。本文を見ながら打つので、本文に重ねない
 //! - `:`（Ex コマンド）はコマンドパレットと同じ位置に浮かせたバーに出す（視線を動かさずに済む）
 //!
 //! 入力欄（gpui-component の Input）にするので、日本語も入力できる。入力のたびに
@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, ParentElement, Pixels, Styled, Subscription, Window, div,
+    KeyDownEvent, ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use zz_core::vim::{Event, Prompt};
@@ -33,6 +33,9 @@ gpui_kit::actions!(
 
 /// コマンドラインのキーの文脈
 pub const CONTEXT: &str = "VimCommandLine";
+
+/// コマンドラインの入力欄（テストで位置を読む）
+pub(super) const INPUT_ID: &str = "command-line-input";
 
 /// Vim の `:` の入力をどこに出すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +166,7 @@ impl DocumentView {
         h_flex()
             .key_context(CONTEXT)
             .flex_1()
+            .min_w_0()
             .on_action(cx.listener(Self::cancel_command_line))
             // 空のまま BackSpace を押したら閉じる（Vim と同じ）
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -175,10 +179,17 @@ impl DocumentView {
             }))
             .child(div().child(prompt.symbol().to_string()))
             .child(
-                Input::new(&self.command_line)
-                    .appearance(false)
-                    .map(|input| if ex { input.small() } else { input.xsmall() })
-                    .flex_1(),
+                div()
+                    .id(INPUT_ID)
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Input::new(&self.command_line)
+                            .appearance(false)
+                            .map(|input| if ex { input.small() } else { input.xsmall() })
+                            .w_full(),
+                    )
+                    .test_support(),
             )
     }
 }

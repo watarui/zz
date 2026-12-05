@@ -20,6 +20,7 @@ mod mode_badge;
 mod multi_cursor;
 mod read_only_entries;
 mod replace_mode;
+mod search_line;
 mod search_marks;
 mod shared_text;
 mod status_menus;
