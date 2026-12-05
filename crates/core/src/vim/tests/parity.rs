@@ -686,6 +686,36 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
     ("abcdef\nabc|def\nab", "ddk", "a|bcdef\nab"),
     ("ab\nabcdefghij", "$>>j", "    ab\nabcde|fghij"),
+    // `>` `<` にモーションを付けたときの着地: `$` `g_` は行末、`{N}|` はその列、ほかのモーション（探すのも）は動く前の列
+    ("    foo|bar baz", ">$", "        foobar ba|z"),
+    ("    foo|bar baz", "<$", "foobar ba|z"),
+    ("    foo|bar baz", ">g_", "        foobar ba|z"),
+    ("foo|.bar  ", ">g_", "    foo.bar | "),
+    ("  bar bar |ｆｏｏ", "<$", "bar bar ｆｏ|ｏ"),
+    ("ab|c  \nabcdefgh", ">$j", "    abc  \nabcdefg|h"),
+    ("ab|c  \nabcdefgh", ">5|", "    |abc  \nabcdefgh"),
+    ("ab|c  \nabcdefgh", ">5|j", "    abc  \nabcd|efgh"),
+    ("ab|c  \nabcdefgh", "<5|", "abc | \nabcdefgh"),
+    ("ab|c\n  abcdefgh\nx", ">2$j", "    abc\n      |abcdefgh\nx"),
+    ("    foo|bar baz", ">w", "       | foobar baz"),
+    ("    foo|bar baz", ">/z<CR>", "       | foobar baz"),
+    ("    foo|bar baz", ">?f<CR>", "       | foobar baz"),
+    (
+        "ab|c\n  abcdefgh\nx",
+        ">/x<CR>",
+        "  |  abc\n      abcdefgh\nx",
+    ),
+    // `y$` `d$` のあとは行末を保たない
+    ("ab|c  \nabcdefgh", "y$j", "abc  \nab|cdefgh"),
+    ("ab|c  \nabcdefgh", "d$j", "ab\na|bcdefgh"),
+    // `:<` `:>` は字下げが変わった行があれば最初の空白でない文字へ。どの行も変わらなければ列を保つ
+    ("fo|o", ":<<CR>", "fo|o"),
+    ("(b c) 日|本語", ":<<CR>", "(b c) 日|本語"),
+    ("日本|語\nabcdefgh", ":<<CR>j", "日本語\nabcd|efgh"),
+    ("fo|o", ":><CR>", "    |foo"),
+    ("a|b\ncd", ":1,2<<CR>", "ab\nc|d"),
+    ("    a|b\ncd", ":1,2<<CR>", "ab\n|cd"),
+    ("a|b\n\ncd", ":1,2<<CR>", "ab\n|\ncd"),
     // Ex の `:d` `:>` は最初の空白でない文字へ
     (
         "    abc def\n  gh|ij kl\n        mnop",

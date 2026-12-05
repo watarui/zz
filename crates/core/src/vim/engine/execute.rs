@@ -15,7 +15,7 @@ use crate::vim::state::{LastSearch, Mode, Operator, SmartCase};
 use crate::vim::text::Column;
 
 use super::Step;
-use super::operator::Landing;
+use super::operator::{Landing, shift_line};
 use super::register::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -195,14 +195,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn shift_ex(&mut self, lines: Range<usize>, direction: ShiftDirection, times: usize) {
         self.remove_cursor_moves();
         let last = lines.end - 1;
-        self.shift_lines(
-            lines.start,
-            last,
-            direction,
-            times,
-            last,
-            Landing::FirstNonBlank,
-        );
+        // 字下げが変わった行があれば最初の空白でない文字へ。どの行も変わらなければ（字下げのない行の `:<`）列を保つ
+        // （Neovim と同じ。空の行があれば行頭）
+        let width = self.vim.settings.shift_width;
+        let unchanged = (lines.start..=last).all(|line| {
+            let content = self.text.line_text(line);
+            !content.is_empty() && shift_line(&content, direction, width) == content
+        });
+        let landing = if unchanged {
+            self.kept_landing(self.cursor())
+        } else {
+            Landing::FirstNonBlank
+        };
+        self.shift_lines(lines.start, last, direction, times, last, landing);
     }
 
     /// `:{行番号}`。列を保つ（Neovim の既定 `nostartofline`）

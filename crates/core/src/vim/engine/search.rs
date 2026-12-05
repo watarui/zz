@@ -91,6 +91,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         ) {
             (Some(found), Some(operator)) => {
                 self.remove_cursor_moves();
+                // 行単位の `>` `<` の着地は、探す前の列（探しているあいだにカーソルは動いている）
+                self.vim.memory.desired_column = Some(self.kept_column(origin));
                 self.apply_operator(operator, origin, found.start, MotionKind::Exclusive, false);
             }
             (Some(found), None) => {

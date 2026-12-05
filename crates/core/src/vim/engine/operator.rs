@@ -49,7 +49,7 @@ pub(super) fn shift_direction(operator: Operator) -> Option<ShiftDirection> {
 /// 1 行を 1 段字下げする / 戻す。タブで字下げした行はタブ 1 つ、ほかは空白 `width` 個。空行には足さない。
 ///
 /// 字下げしてから戻すと元に戻る（テストで確かめている）。
-fn shift_line(content: &str, direction: ShiftDirection, width: TabWidth) -> String {
+pub(super) fn shift_line(content: &str, direction: ShiftDirection, width: TabWidth) -> String {
     let width = width.get();
     let uses_tab = content.starts_with('\t');
     match direction {

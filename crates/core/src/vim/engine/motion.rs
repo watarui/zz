@@ -255,6 +255,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 kind = MotionKind::Inclusive;
             }
+            // 行単位の `>` `<` `d` の着地は、`$` `g_` `{N}|` なら動いた先の列、ほかは動く前の列（Neovim の
+            // `curswant` を決めるモーションと決めないモーション）
+            match motion {
+                Motion::LineEnd | Motion::LastNonBlank => {
+                    self.vim.memory.desired_column = Some(DisplayColumn::End);
+                }
+                Motion::Column => {
+                    self.vim.memory.desired_column = Some(DisplayColumn::At(count - 1));
+                }
+                _ => {}
+            }
             self.apply_operator(operator, from, target, kind, false);
             self.clear_pending();
             return;
