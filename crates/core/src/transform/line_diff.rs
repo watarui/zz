@@ -1228,4 +1228,17 @@ mod tests {
             prop_assert_eq!(without(&old, &changes.old), without(&new, &changes.new));
         }
     }
+
+    proptest! {
+        /// 変わった文字の範囲は昇順で、続いているものは 1 つにまとまっている（隣り合う範囲を残さない）
+        #[test]
+        fn changed_character_ranges_never_touch(old in "[ab]{0,8}", new in "[ab]{0,8}") {
+            let changes = character_changes(&old, &new, None);
+            for ranges in [&changes.old, &changes.new] {
+                for pair in ranges.windows(2) {
+                    prop_assert!(pair[0].end < pair[1].start, "{ranges:?}");
+                }
+            }
+        }
+    }
 }
