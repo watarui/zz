@@ -770,6 +770,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
                 this.toggle_vim(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
+                this.cycle_tab_style(cx);
+            }))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
             .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| {
                 this.reveal_in_file_manager(cx);

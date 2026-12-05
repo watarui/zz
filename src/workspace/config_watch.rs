@@ -4,6 +4,7 @@
 //! メニュー・最近使ったファイルの上限と、開いているすべてのタブに当てる。
 //! 構文の誤りなどで使えない設定は当てず、今の設定のままにして知らせる。
 //! 実行中に切り替えた Vim の ON / OFF は、読み直した設定の上に重ねる。
+//! 実行中に切り替えたタブバーのスタイルも残すが、設定ファイルのスタイルを書き換えたときはそちらに従う。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,6 +91,7 @@ impl Workspace {
         };
         // 実行中に切り替えた Vim の ON / OFF は、読み直した設定の上に重ねる
         config.vim.enabled = self.vim.resolve(config.vim.enabled);
+        self.follow_tab_style(config.window.tab_style);
         self.config = config;
         crate::logger::set_level(self.config.log.level);
         crate::i18n::set_language(self.config.ui.language);

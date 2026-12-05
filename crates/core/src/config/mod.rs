@@ -17,6 +17,7 @@ pub mod edit;
 mod font;
 pub mod mode_colors;
 mod parser;
+mod tab_style;
 mod template;
 mod types;
 
@@ -24,6 +25,7 @@ pub use font::{FontChoice, FontFamilies, FontFamily};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
+pub use tab_style::TabStyle;
 pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
 use crate::i18n::Language;
@@ -136,6 +138,8 @@ impl Default for FilesConfig {
 pub struct WindowConfig {
     /// タイトルバーにコマンドパレットの入力欄を常に出す（`false` なら小さなアイコンだけ）
     pub command_bar: bool,
+    /// タブバーのスタイル（選んでいないタブの名前をどこまで出すか）
+    pub tab_style: TabStyle,
 }
 
 /// AI に頼むときに呼ぶコマンド

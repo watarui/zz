@@ -3,8 +3,11 @@
 //! タブが多くて収まらないときは、タブの並びだけを横にスクロールする（右端のボタンは隠れない）。
 //! スクロールの状態は [`TabBarState`] が持ち、[`Workspace`] のほかの所からは触らない。
 //! タブの操作そのもの（選ぶ・閉じる・動かす）は `Workspace::send` と `request_close` に頼む。
-
-use std::path::PathBuf;
+//!
+//! 選んでいないタブの名前をどこまで出すかは、タブバーのスタイル（設定の `window.tab_style`）で決まる。
+//! 名前の切り詰め方は Core（[`TabStyle::label`]）が決め、ここは決まった名前を描くだけ。
+//! パレットで切り替えたスタイルは [`TabBarState`] が覚える（このウインドウの間だけ。設定ファイルは書き換えない）。
+//! マウスを載せてもタブの幅は変えない（並びが動くと、押そうとしたタブがずれる）。全部の名前はツールチップで読む。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -23,12 +26,13 @@ use gpui_kit::{
 };
 use zz_core::app::tab_queries;
 use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
+use zz_core::config::TabStyle;
 
 use super::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, RevealInFileManager, TogglePin,
 };
 use super::{Open, Workspace};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 
 /// タイトルバーの高さ（タブの高さ 32px と下の線 1px）
 pub(super) const TITLE_BAR_HEIGHT: Pixels = px(33.);
@@ -49,6 +53,9 @@ pub(super) struct TabBarState {
     scroll: ScrollHandle,
     /// 最後に見える位置まで送ったタブ（選んでいるタブが変わったときだけ送るため）
     revealed: Option<DocumentId>,
+    /// パレットやキーで切り替えたスタイル。切り替えていなければ `None`（設定に従う）。
+    /// 設定を読み直しても残す（設定ファイルのスタイルを書き換えたときだけ忘れる）
+    style: Option<TabStyle>,
 }
 
 impl TabBarState {
@@ -56,6 +63,7 @@ impl TabBarState {
         Self {
             scroll: ScrollHandle::new(),
             revealed: None,
+            style: None,
         }
     }
 
@@ -101,6 +109,42 @@ fn arrows(offset: Pixels, max: Pixels) -> Arrows {
 }
 
 impl Workspace {
+    /// 今のタブバーのスタイル（切り替えていればその値、いなければ設定の値）
+    fn tab_style(&self) -> TabStyle {
+        self.tab_bar.style.unwrap_or(self.config.window.tab_style)
+    }
+
+    /// タブバーのスタイルを次のものにする（full → flexible → minimal → full。このウインドウの間だけ）
+    pub(super) fn cycle_tab_style(&mut self, cx: &mut Context<Self>) {
+        let style = self.tab_style().next();
+        self.tab_bar.style = Some(style);
+        self.inform(tf!("Tab bar style: {}", style.name()), cx);
+        cx.notify();
+    }
+
+    /// 読み直した設定のスタイルが今の設定と違うなら、切り替えていたスタイルを忘れて設定に従う
+    /// （設定ファイルを書き換えたのに何も変わらない、とならないように。ほかの項目だけを変えたときは残す）
+    pub(super) fn follow_tab_style(&mut self, reloaded: TabStyle) {
+        if reloaded != self.config.window.tab_style {
+            self.tab_bar.style = None;
+        }
+    }
+
+    /// タブに出す名前（スタイルに合わせて切り詰めたもの。選んでいるタブは全部）
+    fn tab_label(&self, id: DocumentId, title: &str) -> String {
+        self.tab_style()
+            .label(title, id == self.tabs.selected())
+            .into_owned()
+    }
+
+    /// タブバーに出ている名前の並び
+    #[cfg(test)]
+    pub(super) fn tab_labels(&self, cx: &gpui_kit::App) -> Vec<String> {
+        let tabs = self.tabs.tabs().iter();
+        tabs.filter_map(|tab| Some(self.tab_label(tab.id, &self.panes.get(&tab.id)?.title(cx))))
+            .collect()
+    }
+
     /// タイトルバー（左にタブ、右端に常に見えるボタンの組）
     pub(super) fn render_title_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.tabs.selected();
@@ -199,12 +243,14 @@ impl Workspace {
             .filter_map(|(index, tab)| {
                 let hosted = self.panes.get(&tab.id)?;
                 let id = tab.id;
-                let label = hosted.title(cx);
+                let title = hosted.title(cx);
+                let label = self.tab_label(id, &title);
+                let shortened = label != title;
                 let unsaved = hosted.has_unsaved_changes(cx);
                 // ドラッグして別のタブの上に落とすと、その位置へ動かす
                 let dragged = DraggedTab {
                     id,
-                    label: label.clone(),
+                    label: title.clone(),
                 };
                 // タブの文字は本文より小さくして、上下に余裕を持たせる
                 // 保存していない変更は、名前の右の小さな丸で示す
@@ -248,7 +294,12 @@ impl Workspace {
                             cx,
                         );
                     }));
-                let item = with_path_tooltip(item, hosted.path(cx));
+                // 名前を切り詰めたファイルでないタブ（スクラッチパッド・差分）は、ツールチップで全部の名前を出す
+                let full_name = hosted
+                    .path(cx)
+                    .map(|path| crate::paths::abbreviate_home(&path))
+                    .or_else(|| shortened.then_some(title));
+                let item = with_tooltip(item, full_name);
                 // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
                 let item = match tab.pin {
                     Pin::Pinned => item.prefix(
@@ -305,13 +356,14 @@ impl Workspace {
     }
 }
 
-/// マウスを載せると、ファイルのフルパス（ホームフォルダの下は `~/…`）を出す。ファイルでないタブには出さない
-fn with_path_tooltip(tab: Tab, path: Option<PathBuf>) -> Tab {
-    let Some(path) = path else {
+/// マウスを載せると、全部の名前を出す（ファイルならフルパス。ホームフォルダの下は `~/…`）。
+/// 名前がそのまま出ているファイルでないタブには出さない
+fn with_tooltip(tab: Tab, full_name: Option<String>) -> Tab {
+    let Some(full_name) = full_name else {
         return tab;
     };
-    let full_path = SharedString::from(crate::paths::abbreviate_home(&path));
-    tab.tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
+    let full_name = SharedString::from(full_name);
+    tab.tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx))
 }
 
 /// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）

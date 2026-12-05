@@ -13,6 +13,7 @@ language = "en"                  # Language of menus and messages: "en" / "ja"
 
 [window]
 command_bar = false              # Always show the command palette input in the title bar
+tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). The selected tab always shows its whole name
 
 [theme]
 appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"
