@@ -340,7 +340,7 @@ fn built(old: &str, new: &str, direction: Direction, layout: Layout, scope: Scop
     diff.direction = direction;
     diff.layout = layout;
     diff.scope = scope;
-    let job = diff.recompute();
+    let job = diff.recompute(None);
     finish(&mut diff, job);
     diff
 }
@@ -372,6 +372,40 @@ proptest::proptest! {
         proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
         proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());
         proptest::prop_assert_eq!(toggled.listings(Language::En), fresh.listings(Language::En));
+    }
+}
+
+proptest::proptest! {
+    /// 範囲を「すべての行」に切り替えた行は、最初から全行で比べた行と同じ。変更箇所だけに戻すと、最初の行に戻る
+    /// （計算中に切り替えても。改行で終わらないテキスト・同じテキスト・粗い差分でも）
+    #[test]
+    fn toggled_scope_matches_diffing_all_lines(
+        old in "[ab\n]{0,24}",
+        new in "[ab\n]{0,24}",
+        before_finishing: bool,
+        coarse: bool,
+    ) {
+        use crate::transform::line_diff::{DEFAULT_CONTEXT, side_by_side};
+        let deadline = coarse.then(past);
+        let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
+        diff.toggle_layout();
+        if !before_finishing {
+            proptest::prop_assert!(diff.finish(job.run(deadline)));
+        }
+        let job = diff.toggle_scope();
+        proptest::prop_assert_eq!(diff.status(), Status::Computing);
+        proptest::prop_assert!(diff.finish(job.run(deadline)));
+        let all = side_by_side(&old, &new, usize::MAX, deadline);
+        proptest::prop_assert_eq!(diff.lines(), Lines::Split(&all.rows));
+        proptest::prop_assert_eq!(diff.status(), Status::Ready(all.precision));
+        proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&all.rows));
+        proptest::prop_assert_eq!(diff.is_identical(), old == new);
+
+        let job = diff.toggle_scope();
+        proptest::prop_assert!(diff.finish(job.run(deadline)));
+        let changes = side_by_side(&old, &new, DEFAULT_CONTEXT, deadline);
+        proptest::prop_assert_eq!(diff.lines(), Lines::Split(&changes.rows));
+        proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&changes.rows));
     }
 }
 

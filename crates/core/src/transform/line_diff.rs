@@ -364,6 +364,58 @@ pub(crate) fn side_by_side(
     }
 }
 
+/// 省いた所（[`Row::Skipped`]）を、変わっていない行に戻す。`rows` は [`side_by_side`] の行、`old` はその変更前のテキスト。
+/// 結果は、同じ 2 つのテキストを全行（`context` が `usize::MAX`）で並べた行と同じ。
+///
+/// 差分は取り直さない。省いた行は変更前と変更後で同じ中身なので、変更前のテキストを、すぐ前の行の終わりから
+/// 改行で割って読む（行番号は前の行から数える）
+#[must_use]
+pub(crate) fn expand(rows: &[Row], old: &str) -> Vec<Row> {
+    let skipped: usize = rows
+        .iter()
+        .map(|row| match row {
+            Row::Skipped(count) => *count,
+            _ => 0,
+        })
+        .sum();
+    let mut expanded = Vec::with_capacity(rows.len().saturating_add(skipped));
+    // 次に来る変更前の行（番号と始まり）と、変更後の行の番号
+    let (mut old_number, mut new_number, mut start) = (1, 1, 0);
+    for row in rows {
+        match row {
+            Row::Skipped(count) => {
+                for _ in 0..*count {
+                    let rest = old.get(start..).unwrap_or_default();
+                    let end = start + rest.find('\n').unwrap_or(rest.len());
+                    expanded.push(Row::Same {
+                        old: old_number,
+                        new: new_number,
+                        line: start..end,
+                    });
+                    old_number += 1;
+                    new_number += 1;
+                    start = end + 1;
+                }
+                continue;
+            }
+            Row::Same { old, new, line } => {
+                (old_number, new_number, start) = (old + 1, new + 1, line.end + 1);
+            }
+            Row::Changed(pair) => {
+                if let Some(left) = pair.left() {
+                    (old_number, start) = (left.number + 1, left.line.end + 1);
+                }
+                if let Some(right) = pair.right() {
+                    new_number = right.number + 1;
+                }
+            }
+            Row::NoNewline(_) => {}
+        }
+        expanded.push(row.clone());
+    }
+    expanded
+}
+
 /// 左右に並べている途中（たまった削除と追加）
 struct Pairing<'a> {
     old: &'a str,

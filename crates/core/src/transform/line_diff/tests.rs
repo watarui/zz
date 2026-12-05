@@ -609,6 +609,20 @@ proptest! {
         prop_assert_eq!(total, if has_change { total_lines } else { 0 });
     }
 
+    /// 省いた所を戻した行は、最初から全行で並べた行と同じ（改行で終わらないテキスト・同じテキスト・粗い差分でも）
+    #[test]
+    fn expanding_skipped_rows_matches_diffing_all_lines(
+        old in "[ab\n]{0,24}",
+        new in "[ab\n]{0,24}",
+        context in 0usize..4,
+        coarse: bool,
+    ) {
+        let some = side_by_side(&old, &new, context, deadline(coarse));
+        let all = side_by_side(&old, &new, usize::MAX, deadline(coarse));
+        prop_assert_eq!(expand(&some.rows, &old), all.rows.clone());
+        prop_assert_eq!(expand(&all.rows, &old), all.rows);
+    }
+
     /// 変わった文字を除くと、左右で同じ文字列（共通部分）が残る
     #[test]
     fn removing_changed_chars_makes_sides_equal(old in "[abあ😀\u{301}]{0,12}", new in "[abあ😀\u{301}]{0,12}") {
