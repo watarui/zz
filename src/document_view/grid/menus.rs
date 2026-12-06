@@ -176,7 +176,7 @@ impl DocumentView {
             return;
         };
         if !target.is_inside(pane.grid.selection(&pane.data.sheet)) {
-            self.grid_event(target.press(), window, cx);
+            self.table_event(target.press(), window, cx);
         }
         self.sync_focus(window, cx);
         let read_only = self.document.access() == Access::ReadOnly;
@@ -209,7 +209,7 @@ impl DocumentView {
             self.notify_table_only(cx);
             return;
         }
-        self.grid_event(GridEvent::Do(action), window, cx);
+        self.table_event(GridEvent::Do(action), window, cx);
     }
 
     /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする。
@@ -224,7 +224,7 @@ impl DocumentView {
             self.notify_table_only(cx);
             return;
         }
-        self.grid_event(GridEvent::CopyMarkdown, window, cx);
+        self.table_event(GridEvent::CopyMarkdown, window, cx);
     }
 
     /// 見出しの行を決める（`None` は見出しなし）。テキストは変えないので、読み取り専用のタブでも使える。
@@ -234,10 +234,10 @@ impl DocumentView {
             self.notify_table_only(cx);
             return;
         }
+        // 付帯情報を変えると、表の写しも入れ直す（`sync_table`。見せる行も決め直す。固定した行は絞り込んでも見せる）。
+        // そのあとで、カーソルを見える行に合わせる
         self.send_document(DocumentEvent::SetCsvHeaderLine(line), window, cx);
-        // 見せる行（固定した行は絞り込んでも見せる）を決め直してから、カーソルを見える行に合わせる
-        self.sync_grid_view(cx);
-        self.grid_event(GridEvent::Filtered, window, cx);
+        self.table_event(GridEvent::Filtered, window, cx);
     }
 
     /// カーソルのある行を見出しの行にする

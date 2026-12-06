@@ -166,7 +166,7 @@ impl DocumentView {
             return;
         };
         if pane.show_sort(window, cx) {
-            self.sync_grid_view(cx);
+            pane.sync_view(cx);
         }
         cx.notify();
     }
@@ -177,7 +177,7 @@ impl DocumentView {
             return;
         };
         pane.read_sort_input(cx);
-        self.sync_grid_view(cx);
+        pane.sync_view(cx);
         cx.notify();
     }
 
@@ -192,7 +192,7 @@ impl DocumentView {
             return;
         };
         pane.sort.open = false;
-        self.sync_grid_view(cx);
+        pane.sync_view(cx);
         self.sync_focus(window, cx);
         cx.notify();
     }
@@ -210,7 +210,7 @@ impl DocumentView {
         let keys = resolved.ready();
         self.close_sort_bar(window, cx);
         if let Some(keys) = keys {
-            self.grid_event(GridEvent::SortBy(&keys), window, cx);
+            self.table_event(GridEvent::SortBy(&keys), window, cx);
         }
     }
 

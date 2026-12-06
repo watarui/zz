@@ -402,7 +402,7 @@ impl DocumentView {
         self.text_copy.forget();
         self.selection_summary.forget();
         self.send_document(DocumentEvent::TextChanged, window, cx);
-        self.grid_text_changed(window, cx);
+        self.table_text_changed(window, cx);
         self.occurrences.clear();
         self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {

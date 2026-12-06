@@ -53,6 +53,11 @@ impl DocumentView {
         };
         let wanted = self.document.table(&self.config);
         if wanted == current {
+            // 出したままなら、付帯情報の写し（読み取り専用か・見出しの行）を入れ直す
+            let (access, header_line) = (self.document.access(), self.document.csv_header_line());
+            if let Some(pane) = self.body.table_mut() {
+                pane.set_document(access, header_line, cx);
+            }
             return;
         }
         if current.is_some() {
@@ -86,7 +91,7 @@ impl DocumentView {
             window,
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Blur) {
-                    this.grid_event(GridEvent::EditorBlurred, window, cx);
+                    this.table_event(GridEvent::EditorBlurred, window, cx);
                 }
             },
         );
@@ -124,11 +129,12 @@ impl DocumentView {
             editor,
             drag: None,
             header_line,
+            access: self.document.access(),
             filter,
             sort,
             _subscriptions: [blurred, resized, filtered, sort_typed],
         }));
-        self.grid_event(GridEvent::Opened { offset }, window, cx);
+        self.table_event(GridEvent::Opened { offset }, window, cx);
         if self.is_active(window, cx) {
             self.sync_focus(window, cx);
         }
@@ -136,7 +142,7 @@ impl DocumentView {
 
     fn close_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 書きかけのセルは確定する
-        self.grid_event(GridEvent::EditorBlurred, window, cx);
+        self.table_event(GridEvent::EditorBlurred, window, cx);
         let active = self.is_active(window, cx);
         let Some(pane) = self.body.take_table() else {
             return;

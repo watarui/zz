@@ -81,7 +81,7 @@ impl DocumentView {
             return false;
         };
         self.clear_message();
-        self.grid_event(GridEvent::Key(input), window, cx)
+        self.table_event(GridEvent::Key(input), window, cx)
     }
 
     /// コピー・ペーストなどを表に回す。表表示でなければ false（エディタに回してもらう）
@@ -95,15 +95,15 @@ impl DocumentView {
             return false;
         }
         match clip {
-            Clip::Copy => self.grid_event(GridEvent::Copy, window, cx),
-            Clip::Cut => self.grid_event(GridEvent::Cut, window, cx),
-            Clip::SelectAll => self.grid_event(GridEvent::SelectAll, window, cx),
+            Clip::Copy => self.table_event(GridEvent::Copy, window, cx),
+            Clip::Cut => self.table_event(GridEvent::Cut, window, cx),
+            Clip::SelectAll => self.table_event(GridEvent::SelectAll, window, cx),
             Clip::Paste => {
                 let text = cx
                     .read_from_clipboard()
                     .and_then(|item| item.text())
                     .unwrap_or_default();
-                self.grid_event(GridEvent::Paste(&text), window, cx)
+                self.table_event(GridEvent::Paste(&text), window, cx)
             }
         };
         true
@@ -129,7 +129,7 @@ impl DocumentView {
                 extend: event.modifiers.shift,
             }
         };
-        self.grid_event(pressed, window, cx);
+        self.table_event(pressed, window, cx);
         self.sync_focus(window, cx);
     }
 
@@ -160,7 +160,7 @@ impl DocumentView {
             pane.drag = drag;
         }
         self.clear_message();
-        self.grid_event(pressed, window, cx);
+        self.table_event(pressed, window, cx);
         self.sync_focus(window, cx);
     }
 
@@ -181,7 +181,7 @@ impl DocumentView {
             Some(Drag::Rows) if pos.row != cursor.row => GridEvent::RowDragged(pos.row),
             _ => return,
         };
-        self.grid_event(dragged, window, cx);
+        self.table_event(dragged, window, cx);
     }
 
     /// マウスのボタンを離した

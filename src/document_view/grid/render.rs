@@ -145,12 +145,8 @@ struct Snapshot {
 }
 
 impl GridPane {
-    /// `DataTable` に、描くための写しを入れ直す（`header_line` は付帯情報の見出しの行。変わっていれば見せる行も決め直す）
-    pub(super) fn sync_view(&mut self, header_line: Option<usize>, cx: &mut App) {
-        if self.header_line != header_line {
-            self.header_line = header_line;
-            self.refresh_shown();
-        }
+    /// `DataTable` に、描くための写しを入れ直す
+    pub(super) fn sync_view(&self, cx: &mut App) {
         let snapshot = self.snapshot();
         let font_size = cx.theme().mono_font_size;
         self.table.update(cx, |table, cx| {
@@ -231,14 +227,6 @@ impl GridPane {
 }
 
 impl DocumentView {
-    /// `DataTable` に、描くための写しを入れ直す（[`GridPane::sync_view`]。見出しの行は付帯情報から）
-    pub(super) fn sync_grid_view(&mut self, cx: &mut Context<Self>) {
-        let header_line = self.document.csv_header_line();
-        if let Some(pane) = self.body.table_mut() {
-            pane.sync_view(header_line, cx);
-        }
-    }
-
     /// 検索の一致を含むセルを求め直す（[`GridPane::refresh_found`]）。検索バーを開いていれば true
     fn refresh_found_cells(&self, cx: &mut App) -> bool {
         let Some(pane) = self.body.table() else {

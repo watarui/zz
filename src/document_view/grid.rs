@@ -46,12 +46,15 @@ use std::sync::Arc;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
 use gpui_kit::{App, ElementId, Entity, FocusHandle, Focusable as _, Subscription, Window};
-use zz_core::app::grid::Grid;
+use zz_core::app::document::Access;
+use zz_core::app::grid::{FindRequest, Grid, Notice};
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
+use zz_core::sheet::sort::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
-use zz_core::vim::{KeyHints, ModeKind, Waiting};
+use zz_core::transform::edit::Replacement;
+use zz_core::vim::{KeyHints, ModeKind, TabRequest, Waiting};
 
 use super::DocumentView;
 use filter::FilterBar;
@@ -146,6 +149,59 @@ fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
     header_line.filter(|&line| line < sheet.row_count())
 }
 
+/// 表が、タブの画面（`DocumentView`）に頼むこと（並んだ順に当てる）。
+///
+/// 表の中で済むこと（セルの入力欄を開く・クリップボードに置く・並べ替えの書き方を覚える・描くための写しの入れ直し・
+/// スクロール）は、返す前に表が自分で済ませている。タブの画面が当てるのは、テキスト・エディタのカーソル・フォーカス・
+/// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報に触れるものだけ
+#[derive(Default)]
+pub(super) struct Outcome(Vec<Effect>);
+
+impl Outcome {
+    fn push(&mut self, effect: Effect) {
+        self.0.push(effect);
+    }
+
+    /// `other` の頼みを、このあとに続ける
+    fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
+    /// テキストの置き換えを頼んだか（頼んだら、表の状態はテキストが変わった知らせのあとで落ち着く）
+    fn replaces(&self) -> bool {
+        self.0
+            .iter()
+            .any(|effect| matches!(effect, Effect::Replace(_)))
+    }
+
+    /// 頼むことを、当てる順に
+    pub(super) fn effects(&self) -> &[Effect] {
+        &self.0
+    }
+}
+
+/// 表の頼みごと 1 つ
+pub(super) enum Effect {
+    /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
+    Replace(Replacement),
+    Undo,
+    Redo,
+    /// 検索バーを開く・次 / 前の一致へ
+    Find(FindRequest),
+    /// Vim のコマンドライン（`:`）を開く
+    OpenCommandLine,
+    /// タブの並びへの頼み（`gt` `gT`）
+    Tabs(TabRequest),
+    Notify(Notice),
+    /// 並べ替えバーの鍵の並びで並べ替えた（書き方は表がもう覚えた）
+    NotifySorted(Sorted),
+    /// 見出しの行を付帯情報に入れる（表の写しはもう変えてある）
+    SetHeaderLine(Option<usize>),
+    /// 表の状態が落ち着いた: エディタのカーソルを表のカーソルのセルへ置き、フォーカスが表にあれば置き直す。
+    /// テキストの置き換えを頼んだ回には入れない（テキストが変わった知らせのあとの回に入る）
+    Settled,
+}
+
 /// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
 pub(super) struct GridData {
     text: Arc<str>,
@@ -199,6 +255,8 @@ pub(super) struct GridPane {
     drag: Option<Drag>,
     /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）。`None` は見出しなし
     header_line: Option<usize>,
+    /// 付帯情報の読み取り専用か（写し。テキストを変えるかを状態機械が前もって決める。最後の門は `change_text`）
+    access: Access,
     /// 絞り込みの条件と入力欄
     filter: FilterBar,
     /// 並べ替えの入力欄
@@ -280,6 +338,22 @@ impl GridPane {
         let pinned = self.pinned();
         let total = self.data.sheet.row_count() - usize::from(pinned.is_some());
         (self.shown.len_without(pinned), total)
+    }
+
+    /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
+    /// 見出しの行が変わっていたら、見せる行を決め直して描くための写しも入れ直す
+    pub(super) fn set_document(
+        &mut self,
+        access: Access,
+        header_line: Option<usize>,
+        cx: &mut App,
+    ) {
+        self.access = access;
+        if self.header_line != header_line {
+            self.header_line = header_line;
+            self.refresh_shown();
+            self.sync_view(cx);
+        }
     }
 
     /// 見せる行を決め直す（テキスト・条件・見出しの行が変わったとき）

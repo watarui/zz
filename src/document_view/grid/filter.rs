@@ -156,7 +156,7 @@ impl DocumentView {
         if !pane.set_filter(query) {
             return;
         }
-        self.grid_event(GridEvent::Filtered, window, cx);
+        self.table_event(GridEvent::Filtered, window, cx);
         // 並ぶ行が変わったので、カーソルが動いていなくても見える位置へ
         if let Some(pane) = self.body.table() {
             pane.reveal_cursor(true, false, cx);
