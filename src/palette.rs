@@ -19,11 +19,11 @@ use zz_core::vim::{Toggle, VimOption};
 use zz_core::app::tabs::DocumentId;
 
 use crate::actions::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, ReopenClosedTab,
-    RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePin, ToggleVim,
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextDiffChange, NextTab,
+    OpenFile, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange,
+    PreviousTab, ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleDiffLayout,
+    ToggleDiffScope, ToggleFileFinder, TogglePin, ToggleVim,
 };
-use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FileAction, FilterByCell, FitColumnWidths,
     HideFilter, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,

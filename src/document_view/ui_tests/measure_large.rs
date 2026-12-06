@@ -33,7 +33,8 @@ use super::super::{
     ToggleWrap,
 };
 use super::{colored, open_in, table};
-use crate::diff_view::{DiffView, ToggleDiffLayout, ToggleDiffScope};
+use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
+use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, render};
 

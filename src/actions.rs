@@ -3,6 +3,10 @@
 //! 定義だけを置く。受け口は [`crate::workspace::Workspace`] の `Render`（と、機能ごとのモジュールの `*_actions`）。
 //! 送る側にはタブの画面（`document_view` のステータスバー・右クリックメニュー・git のメニュー）もあるので、
 //! どの画面にも属さない中立のモジュールに置く（タブの画面が上位のウインドウを知らずに済む）。
+//!
+//! 差分の見せ方の Action（[`ToggleDiffLayout`] など）もここに置く。受けるのは差分のタブ（`diff_view`）と、
+//! AI のバーに埋め込む差分の一覧（`diff_rows`）の 2 つで、`diff_rows` はタブの画面（`document_view`）の部品なので、
+//! 差分のタブ（タブの画面を使う上の層）に置くと依存が輪になる。
 
 use std::path::PathBuf;
 
@@ -66,6 +70,14 @@ gpui_kit::actions!(
         SelectTab7,
         SelectTab8,
         SelectLastTab,
+        /// 差分の並べ方（上下 / 左右）を切り替える
+        ToggleDiffLayout,
+        /// 差分を変更箇所だけにするか全行にするかを切り替える
+        ToggleDiffScope,
+        /// 次の変更へ（Vim の `]c`）
+        NextDiffChange,
+        /// 前の変更へ（Vim の `[c`）
+        PreviousDiffChange,
     ]
 );
 

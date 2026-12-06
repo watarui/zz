@@ -28,6 +28,8 @@ mod i18n;
 mod keymap;
 mod languages;
 #[cfg(test)]
+mod layering_tests;
+#[cfg(test)]
 mod list_keys_tests;
 mod logger;
 mod login_path;

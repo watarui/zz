@@ -11,12 +11,11 @@ use gpui_kit::{App, Menu, MenuItem, OsAction};
 
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
-    CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextTab, OpenFile, OpenRecent,
-    OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReopenClosedTab,
-    RevealInFileManager, Save, SaveAs, SelectTheme, ToggleFileFinder, TogglePalette, TogglePin,
-    ToggleVim,
+    CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextDiffChange, NextTab, OpenFile,
+    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
+    Quit, ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleDiffLayout,
+    ToggleDiffScope, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
 };
-use crate::diff_view::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{
     SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ToggleInvisibles,
     ToggleLineNumbers, ToggleReadOnly, ToggleTable, ToggleWrap,

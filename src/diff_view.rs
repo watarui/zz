@@ -26,6 +26,7 @@ use zz_core::config::AppConfig;
 use zz_core::search::Direction;
 use zz_core::vim::TabRequest;
 
+use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::Host;
@@ -33,20 +34,6 @@ use crate::i18n::t;
 
 #[cfg(test)]
 mod ui_tests;
-
-gpui_kit::actions!(
-    zz,
-    [
-        /// 差分の並べ方（上下 / 左右）を切り替える
-        ToggleDiffLayout,
-        /// 差分を変更箇所だけにするか全行にするかを切り替える
-        ToggleDiffScope,
-        /// 次の変更へ（Vim の `]c`）
-        NextDiffChange,
-        /// 前の変更へ（Vim の `[c`）
-        PreviousDiffChange,
-    ]
-);
 
 /// 差分ビューアのキーの文脈
 pub const CONTEXT: &str = "DiffView";
