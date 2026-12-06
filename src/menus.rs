@@ -2,24 +2,17 @@
 //!
 //! 項目は Action で、選ぶとフォーカスのある画面に届く（キーを押したときと同じ）。
 //! Linux のデスクトップにはアプリのメニューバーがないので、同じ操作はコマンドパレットから呼ぶ。
+//!
+//! 項目の名前と置くまとまり（[`MenuGroup`]）はコマンドの表（[`crate::registry`]）に書き、ここでは
+//! メニューの骨組み（メニューの名前・まとまりの順と区切り・入れ子のメニュー・最近使ったファイル）だけを決める。
 
 use crate::i18n::t;
-use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use std::path::PathBuf;
 
-use gpui_kit::{App, Menu, MenuItem, OsAction};
+use gpui_kit::{App, Menu, MenuItem};
 
-use crate::actions::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
-    CompareWithHead, CompareWithSaved, CopyPath, NewTab, NextDiffChange, NextTab, OpenFile,
-    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
-    Quit, ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectTheme, ToggleDiffLayout,
-    ToggleDiffScope, ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
-};
-use crate::document_view::{
-    SelectNextOccurrence, ShowAi, ShowFilter, ShowFind, ShowReplace, ToggleInvisibles,
-    ToggleLineNumbers, ToggleReadOnly, ToggleTable, ToggleWrap,
-};
+use crate::actions::OpenRecent;
+use crate::registry::{self, Command, MenuGroup};
 
 /// メニューバーに並べる最近使ったファイルの数（多く覚えていても、メニューは長くしない。全部はファイルの検索で探せる）
 const MENU_RECENT: usize = 20;
@@ -31,6 +24,8 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
 
 /// メニューバーのメニュー（並べる順）
 fn menus(recent: &[PathBuf]) -> [Menu; 5] {
+    let commands = registry::commands();
+    let group = |group| items(&commands, group);
     let recent_items: Vec<MenuItem> = recent
         .iter()
         .take(MENU_RECENT)
@@ -41,82 +36,78 @@ fn menus(recent: &[PathBuf]) -> [Menu; 5] {
             )
         })
         .collect();
+    let open = group(MenuGroup::FileOpen)
+        .into_iter()
+        .chain([MenuItem::submenu(
+            Menu::new(t("Open Recent")).items(recent_items),
+        )])
+        .collect();
     [
-        Menu::new("zz").items([
-            MenuItem::action(t("Settings…"), OpenSettings),
-            MenuItem::action(t("Open Themes Folder"), OpenThemesFolder),
-            MenuItem::action(t("Open Syntax Folder"), OpenSyntaxFolder),
-            MenuItem::separator(),
-            MenuItem::action(t("Quit zz"), Quit),
-        ]),
-        Menu::new(t("File")).items([
-            MenuItem::action(t("New Tab"), NewTab),
-            MenuItem::action(t("Open…"), OpenFile),
-            MenuItem::submenu(Menu::new(t("Open Recent")).items(recent_items)),
-            MenuItem::separator(),
-            MenuItem::action(t("Save"), Save),
-            MenuItem::action(t("Save As…"), SaveAs),
-            MenuItem::separator(),
-            MenuItem::submenu(Menu::new(t("Compare")).items([
-                MenuItem::action(t("With Saved File"), CompareWithSaved),
-                MenuItem::action(t("With Last Commit (HEAD)"), CompareWithHead),
-                MenuItem::action(t("With Clipboard"), CompareWithClipboard),
-                MenuItem::action(t("With File…"), CompareWithFile),
-            ])),
-            MenuItem::separator(),
-            MenuItem::action(t("Toggle Read-Only"), ToggleReadOnly),
-            MenuItem::separator(),
-            MenuItem::action(t("Close Tab"), CloseTab),
-            MenuItem::action(t("Reopen Closed Tab"), ReopenClosedTab),
-        ]),
-        Menu::new(t("Edit")).items([
-            MenuItem::os_action(t("Undo"), Undo, OsAction::Undo),
-            MenuItem::os_action(t("Redo"), Redo, OsAction::Redo),
-            MenuItem::separator(),
-            MenuItem::os_action(t("Cut"), Cut, OsAction::Cut),
-            MenuItem::os_action(t("Copy"), Copy, OsAction::Copy),
-            MenuItem::os_action(t("Paste"), Paste, OsAction::Paste),
-            MenuItem::os_action(t("Select All"), SelectAll, OsAction::SelectAll),
-            MenuItem::action(t("Select Next Occurrence"), SelectNextOccurrence),
-            MenuItem::separator(),
-            MenuItem::action(t("Find"), ShowFind),
-            MenuItem::action(t("Replace"), ShowReplace),
-            MenuItem::separator(),
-            MenuItem::action(t("Ask AI"), ShowAi),
-        ]),
-        Menu::new(t("View")).items([
-            MenuItem::action(t("Command Palette"), TogglePalette),
-            MenuItem::action(t("Find File"), ToggleFileFinder),
-            MenuItem::action(t("Select Theme…"), SelectTheme),
-            MenuItem::separator(),
-            MenuItem::action(t("Toggle Vim"), ToggleVim),
-            MenuItem::action(t("Toggle Soft Wrap"), ToggleWrap),
-            MenuItem::action(t("Toggle Line Numbers"), ToggleLineNumbers),
-            MenuItem::action(t("Toggle Invisibles"), ToggleInvisibles),
-            MenuItem::action(t("Toggle Table / Colored Text (CSV / TSV)"), ToggleTable),
-            MenuItem::action(t("Filter Table"), ShowFilter),
-            MenuItem::separator(),
-            MenuItem::action(t("Diff: Unified / Split"), ToggleDiffLayout),
-            MenuItem::action(t("Diff: Changes Only / All Lines"), ToggleDiffScope),
-            MenuItem::action(t("Diff: Next Change"), NextDiffChange),
-            MenuItem::action(t("Diff: Previous Change"), PreviousDiffChange),
-        ]),
-        Menu::new(t("Tab")).items([
-            MenuItem::action(t("Next Tab"), NextTab),
-            MenuItem::action(t("Previous Tab"), PreviousTab),
-            MenuItem::action(t("Toggle Pin"), TogglePin),
-            MenuItem::separator(),
-            MenuItem::action(t("Close Other Tabs"), CloseOtherTabs),
-            MenuItem::action(t("Close Tabs to the Right"), CloseTabsToRight),
-            MenuItem::separator(),
-            MenuItem::action(t("Copy Path"), CopyPath),
-            MenuItem::action(t("Reveal in Finder"), RevealInFileManager),
-        ]),
+        Menu::new("zz").items(sections([
+            group(MenuGroup::AppSettings),
+            group(MenuGroup::AppQuit),
+        ])),
+        Menu::new(t("File")).items(sections([
+            open,
+            group(MenuGroup::FileSave),
+            vec![MenuItem::submenu(
+                Menu::new(t("Compare")).items(group(MenuGroup::FileCompare)),
+            )],
+            group(MenuGroup::FileReadOnly),
+            group(MenuGroup::FileClose),
+        ])),
+        Menu::new(t("Edit")).items(sections([
+            group(MenuGroup::EditUndo),
+            group(MenuGroup::EditClipboard),
+            group(MenuGroup::EditFind),
+            group(MenuGroup::EditAi),
+        ])),
+        Menu::new(t("View")).items(sections([
+            group(MenuGroup::ViewPickers),
+            group(MenuGroup::ViewToggles),
+            group(MenuGroup::ViewDiff),
+        ])),
+        Menu::new(t("Tab")).items(sections([
+            group(MenuGroup::TabMove),
+            group(MenuGroup::TabClose),
+            group(MenuGroup::TabFile),
+        ])),
     ]
+}
+
+/// コマンドの表のうち、メニューの `group` に置くもの（表の順）
+fn items(commands: &[Command], group: MenuGroup) -> Vec<MenuItem> {
+    commands
+        .iter()
+        .filter_map(|command| {
+            let place = command.menu.as_ref().filter(|place| place.group == group)?;
+            Some(MenuItem::Action {
+                name: t(place.label).into(),
+                action: command.action.boxed_clone(),
+                os_action: place.os_action,
+                checked: false,
+                disabled: false,
+            })
+        })
+        .collect()
+}
+
+/// まとまりを、間に区切りを入れて並べる
+fn sections<const N: usize>(sections: [Vec<MenuItem>; N]) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    for section in sections {
+        if !items.is_empty() {
+            items.push(MenuItem::separator());
+        }
+        items.extend(section);
+    }
+    items
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::OsAction;
+
     use super::*;
 
     fn os_action(action: OsAction) -> &'static str {
@@ -237,5 +228,24 @@ mod tests {
                 "  Reveal in Finder → zz::RevealInFileManager",
             ]
         );
+    }
+
+    /// コマンドの表でメニューに置くとしたものは、どれもメニューバーに出る
+    /// （まとまりを足したのに [`menus`] に並べ忘れると見つかる）
+    #[test]
+    fn every_command_for_the_menu_bar_is_placed() {
+        let mut lines = Vec::new();
+        for menu in menus(&[]) {
+            outline(&menu, 0, &mut lines);
+        }
+        let placed = registry::commands()
+            .iter()
+            .filter(|command| command.menu.is_some())
+            .count();
+        let shown = lines
+            .iter()
+            .filter(|line| line.contains(" → ") && !line.contains("OpenRecent"))
+            .count();
+        assert_eq!(shown, placed);
     }
 }
