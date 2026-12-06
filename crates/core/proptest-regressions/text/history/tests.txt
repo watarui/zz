@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc da4fa55e5cee92a9358156f0bd38b7dfc2c31b6d88ea3d3112a4ea6f97044f2c # shrinks to initial = "", ops = [Replace { at: 0, len: 0, text: "あ" }], small_limit = None
+cc f590e5a9f5491b9796760df876bc1701254e19c7cd15d3e2a3fcc67ddccaf229 # shrinks to initial = "\nああ\n", ops = [Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "" }, Commit, Replace { at: 0, len: 0, text: "" }, Replace { at: 0, len: 0, text: "あ" }, Replace { at: 0, len: 0, text: " \n" }, Replace { at: 8, len: 0, text: "😀" }, Move(1), Backspace, Delete], small_limit = None
+cc a27348b38b646c70e402a0c8522f4b2c612d57f34e14bea85a256fee38ca97db # shrinks to initial = "あ\n \n あ😀", ops = [Type('a'), Type('a'), Backspace, Type('a'), Replace { at: 0, len: 0, text: "\na" }, Undo, Cursors { sites: [10], typed: Some('a') }, Type('b')], small_limit = None
+cc 730ef5e70fd8d8ee68cdefa0ac1746a3ccf1230ae357a56d1ce76264bd47601d # shrinks to initial = "a😀a😀a", ops = [Replace { at: 19, len: 2, text: "a" }, Replace { at: 2, len: 2, text: " a\n" }, Type('a'), Replace { at: 14, len: 0, text: "\n" }, Type('a'), PlaceCursors([12, 1]), EraseAtCursors(true), EraseAtCursors(false)], small_limit = None
