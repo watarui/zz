@@ -186,7 +186,7 @@ impl DocumentView {
             }
             // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
             Command::OpenCommandLine => {
-                let colon = KeyInput::plain(Key::Char(':'), self.now());
+                let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
                 self.send(vim::Event::Key(colon), window, cx);
             }
             Command::Notify(notice) => {

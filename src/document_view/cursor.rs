@@ -265,7 +265,7 @@ impl DocumentView {
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
         let state = self.state.read(cx);
         let visual_head = match self.config.keymap {
-            Keymap::Vim => self.vim.visual_head(),
+            Keymap::Vim => self.vim.machine.visual_head(),
             Keymap::Plain => None,
         };
         if let Some(head) = visual_head {

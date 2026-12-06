@@ -77,7 +77,7 @@ impl DocumentView {
         if !focus.takes_keys() {
             return false;
         }
-        let Some(input) = key_input(&event.keystroke, self.now()).and_then(table_key) else {
+        let Some(input) = key_input(&event.keystroke, self.vim.now()).and_then(table_key) else {
             return false;
         };
         self.clear_message();

@@ -218,11 +218,11 @@ impl DocumentView {
         let job = self.host.run_command(&command, input, &directory);
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
         // 前のコマンドの結果が、あとから当たることもない
-        self.running_command = Some(cx.spawn_in(window, async move |this, cx| {
+        self.vim.run(cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない
-                this.running_command = None;
+                this.vim.finished();
                 match result {
                     Ok(output) => done(this, output, window, cx),
                     Err(error) => {
@@ -253,7 +253,7 @@ impl DocumentView {
                 break;
             }
             let before = count(self, cx);
-            let at = self.now();
+            let at = self.vim.now();
             let position = format!("{}G0", target + 1);
             for ch in position.chars().chain(keys.chars()) {
                 let handled = self.send(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);

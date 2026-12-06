@@ -80,30 +80,28 @@ pub use toggles::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWra
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui_kit::component::{
     Theme,
-    input::{EditorState, InputEvent, InputState},
+    input::{EditorState, InputEvent},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::Language;
-use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
+use zz_core::vim::{Event, ModeKind, Toggle, VimOption};
 
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
 use ai_bar::AiBar;
-use command_line::ExUi;
 use cursor::Blink;
 use editor::editor_background;
 use find_bar::FindBar;
@@ -117,6 +115,7 @@ use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
+use vim_commands::VimSide;
 
 /// 画面の外（タブの並び）に知らせること
 pub enum ViewEvent {
@@ -205,15 +204,8 @@ pub struct DocumentView {
     /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
     column_colors: ColumnColors,
 
-    vim: Vim,
-    /// キーの時刻の起点（`jk` の待ち時間に使う）
-    started: Instant,
-    /// Vim の矩形選択で最後に選んだ行ごとの範囲（エディタコンポーネントから複数の選択は読み出せないので覚えておく）
-    block: Vec<Range<usize>>,
-    /// Vim のコマンドライン（`/` `?` `:`）の入力欄
-    command_line: Entity<InputState>,
-    /// Vim の `:` の入力をどこに出すか
-    ex_ui: ExUi,
+    /// Vim の状態機械と、その Shell 側の持ち物（コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンドなど）
+    vim: VimSide,
 
     /// フォーカスの置き場所と、マウス・アクションの橋渡しの状態
     focus: FocusState,
@@ -243,9 +235,6 @@ pub struct DocumentView {
     /// AI に頼むバー
     ai: AiBar,
     chat: chat::AiChat,
-    /// Vim の `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
-    /// 次のコマンドを動かしたとき）
-    running_command: Option<Task<()>>,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -332,11 +321,7 @@ impl DocumentView {
             indent_guides_applied: editor::indent_guides(document.language()),
             highlighted: document.language().clone(),
             column_colors,
-            vim: Vim::new(vim_commands::vim_settings(&config, &document)),
-            started: Instant::now(),
-            block: Vec::new(),
-            command_line,
-            ex_ui: ExUi::Bar,
+            vim: VimSide::new(vim_commands::vim_settings(&config, &document), command_line),
             focus: FocusState::new(cx),
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
@@ -351,7 +336,6 @@ impl DocumentView {
             find,
             ai,
             chat: chat::AiChat::default(),
-            running_command: None,
             body: Body::Text,
             config,
             host,

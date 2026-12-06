@@ -332,7 +332,7 @@ impl DocumentView {
         };
         // エディタコンポーネントから複数の選択は読み出せないので、矩形選択は覚えておいた範囲を使う
         let pieces = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
-            self.block.clone()
+            self.vim.block.clone()
         } else {
             vec![self.state.read(cx).selected_range()]
         };

@@ -31,7 +31,7 @@ fn a_macro_with_a_command_line_replays_without_opening_it(cx: &mut TestAppContex
     let (view, cx) = open_scratch(cx, &host, "a,b\nc,d\ne,f\n");
     keys(cx, "qa:s/,/;/<enter>jq@a@@");
     assert_eq!(text(&view, cx), "a;b\nc;d\ne;f\n");
-    let line = view.read_with(cx, |view, _| view.vim.command_line().is_none());
+    let line = view.read_with(cx, |view, _| view.vim.machine.command_line().is_none());
     assert!(line, "the command line stays closed");
 }
 

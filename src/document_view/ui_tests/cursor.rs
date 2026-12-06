@@ -81,7 +81,7 @@ fn visual_head_left_outside_the_text_is_drawn_inside_it(cx: &mut TestAppContext)
                 state.set_selected_range(1..8, cx);
                 state.replace("い".to_string(), window, cx);
             });
-            assert_eq!(view.vim.visual_head(), Some(7));
+            assert_eq!(view.vim.machine.visual_head(), Some(7));
             let shown = view.shown_cursor(cx);
             assert!(view.render_cursor(window, cx).is_some());
             shown

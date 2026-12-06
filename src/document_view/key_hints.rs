@@ -103,7 +103,7 @@ impl DocumentView {
         if !(on_editor || self.focus.holder.is_focused(window)) {
             return None;
         }
-        Some((self.vim.waiting()?, self.vim.pending_keys()))
+        Some((self.vim.machine.waiting()?, self.vim.machine.pending_keys()))
     }
 
     /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
@@ -140,7 +140,7 @@ impl DocumentView {
             return None;
         }
         let state = self.state.read(cx);
-        self.vim.key_hints(&RopeText(state.text()))
+        self.vim.machine.key_hints(&RopeText(state.text()))
     }
 
     /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから

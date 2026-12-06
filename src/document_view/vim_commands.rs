@@ -5,16 +5,18 @@
 //! 読み取り専用のタブでは、テキストを変える操作を通さず（[`Verdict::Block`]）、Vim を操作の前に戻す。
 
 use std::ops::Range;
+use std::time::Instant;
 
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline, Redo, Undo};
-use gpui_kit::component::input::EditorState;
-use gpui_kit::{Context, LineWrapper, Window};
+use gpui_kit::component::input::{EditorState, InputState};
+use gpui_kit::{Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
 use zz_core::config::{AppConfig, Keymap};
+use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
-    Command, Event, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Wrap,
+    Command, Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -22,6 +24,59 @@ use super::editor::TextChange;
 use super::saving::AfterSave;
 use super::{DocumentView, ViewEvent, annotations};
 use crate::rope_text::RopeText;
+
+/// Vim の状態機械と、それにしか使わない Shell の持ち物（キーの時刻の起点・矩形選択の覚え・
+/// コマンドラインの入力欄・`:!` で動かしている外部コマンド）
+pub(super) struct VimSide {
+    /// Vim の状態機械
+    pub(super) machine: Vim,
+    /// キーの時刻の起点（`jk` の待ち時間に使う）
+    started: Instant,
+    /// 矩形選択で最後に選んだ行ごとの範囲（エディタコンポーネントから複数の選択は読み出せないので覚えておく）
+    pub(super) block: Vec<Range<usize>>,
+    /// コマンドライン（`/` `?` `:`）の入力欄
+    pub(super) command_line: Entity<InputState>,
+    /// `:` の入力をどこに出すか
+    pub(super) ex_ui: ExUi,
+    /// `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
+    /// 次のコマンドを動かしたとき）
+    running_command: Option<Task<()>>,
+}
+
+impl VimSide {
+    pub(super) fn new(settings: Settings, command_line: Entity<InputState>) -> Self {
+        Self {
+            machine: Vim::new(settings),
+            started: Instant::now(),
+            block: Vec::new(),
+            command_line,
+            ex_ui: ExUi::Bar,
+            running_command: None,
+        }
+    }
+
+    /// 今のモード（Vim を使わないときも状態機械のモード）
+    pub(super) fn mode(&self) -> ModeKind {
+        self.machine.mode()
+    }
+
+    /// キーの時刻（画面を作ってからのミリ秒。`jk` の待ち時間に使う）
+    pub(super) fn now(&self) -> Millis {
+        Millis(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// 外部コマンドを動かす。前のコマンドがまだ動いていれば、捨てて止める
+    /// （前のコマンドの結果が、あとから当たることもない）
+    pub(super) fn run(&mut self, task: Task<()>) {
+        self.running_command = Some(task);
+    }
+
+    /// 外部コマンドが終わった。終わったあとの処理の中で呼ぶ（このあとに `.await` はないので、
+    /// 手放しても取り消しにはならない）
+    pub(super) fn finished(&mut self) {
+        self.running_command = None;
+    }
+}
 
 /// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅）
 pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings {
@@ -92,7 +147,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> bool {
         // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
-        let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.clone());
+        let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.machine.clone());
         let reaction = {
             let state = self.state.read(cx);
             let rows = EditorRows(state);
@@ -112,7 +167,7 @@ impl DocumentView {
             };
             let mode = self.vim.mode();
             let _span = crate::telemetry::span("vim.key");
-            let reaction = self.vim.handle(event, &view);
+            let reaction = self.vim.machine.handle(event, &view);
             log::trace!(
                 "vim {event:?} {mode:?} -> {:?} {reaction:?}",
                 self.vim.mode()
@@ -127,7 +182,7 @@ impl DocumentView {
                 .document
                 .judge_vim(&commands, before.mode(), self.vim.mode());
             if verdict == Verdict::Block {
-                self.vim = before;
+                self.vim.machine = before;
                 self.notify_edit_blocked();
                 // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
@@ -169,7 +224,7 @@ impl DocumentView {
             Command::Select(range) => self.select(range, cx),
             // エディタコンポーネントから複数の選択は読み出せないので、生成・変換のために覚えておく
             Command::SelectBlock(ranges) => {
-                self.block.clone_from(&ranges);
+                self.vim.block.clone_from(&ranges);
                 self.select_block(ranges, cx);
             }
             Command::Replace { range, text } => {
@@ -194,10 +249,11 @@ impl DocumentView {
             Command::Redo => self.undo_or_redo(&Redo, window, cx),
             Command::OpenCommandLine(prompt) => {
                 self.fill_command_line(window, cx);
-                if prompt == zz_core::vim::Prompt::Ex && self.ex_ui != ExUi::Bar {
-                    self.ex_ui = ExUi::Palette { open: true };
+                if prompt == zz_core::vim::Prompt::Ex && self.vim.ex_ui != ExUi::Bar {
+                    self.vim.ex_ui = ExUi::Palette { open: true };
                     let text = self
                         .vim
+                        .machine
                         .command_line()
                         .map_or_else(String::new, |(_, text)| text.to_string());
                     cx.emit(ViewEvent::ExPalette(text));

@@ -115,11 +115,6 @@ fn route(
 }
 
 impl DocumentView {
-    /// キーの時刻（画面を作ってからのミリ秒。`jk` の待ち時間に使う）
-    pub(super) fn now(&self) -> Millis {
-        Millis(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX))
-    }
-
     /// キーを処理する。処理した（エディタコンポーネントに渡さない）なら true。
     pub(super) fn handle_key(
         &mut self,
@@ -147,7 +142,7 @@ impl DocumentView {
         let vim = self.active_vim_mode();
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
-        let handled = match route(&event.keystroke, vim, has_selection, self.now()) {
+        let handled = match route(&event.keystroke, vim, has_selection, self.vim.now()) {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
                 self.select(cursor..cursor, cx);

@@ -115,7 +115,7 @@ impl DocumentView {
             self.focus.holder.is_focused(window) || state.focus_handle(cx).is_focused(window);
         let in_a_field = self.is_active(window, cx) && !on_text;
         let settled = self.typing_directly()
-            || (self.vim.mode() == ModeKind::Normal && self.vim.pending_keys().is_empty());
+            || (self.vim.mode() == ModeKind::Normal && self.vim.machine.pending_keys().is_empty());
         if in_a_field || self.shows_table() || !settled {
             Editing::Busy
         } else {

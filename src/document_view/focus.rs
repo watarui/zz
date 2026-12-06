@@ -167,12 +167,12 @@ impl DocumentView {
             Surface::of(&self.body),
             self.typing_directly(),
             self.vim.mode(),
-            self.ex_ui,
+            self.vim.ex_ui,
         );
         let handle = match (target, self.body.table()) {
             (FocusTarget::Leave, _) => return,
             (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
-            (FocusTarget::CommandLine, _) => self.command_line.read(cx).focus_handle(cx),
+            (FocusTarget::CommandLine, _) => self.vim.command_line.read(cx).focus_handle(cx),
             (FocusTarget::CellEditor, Some(pane)) => pane.cell_editor_focus(cx),
             (FocusTarget::CellEditor, None) | (FocusTarget::Holder, _) => self.focus.holder.clone(),
         };

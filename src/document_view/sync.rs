@@ -17,7 +17,9 @@ impl DocumentView {
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
     /// （このタブだけ切り替えたもの・`:set ts` で決めたタブの幅は、付帯情報が設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.set_settings(vim_settings(&config, &self.document));
+        self.vim
+            .machine
+            .set_settings(vim_settings(&config, &self.document));
         let keymap_switched = self.config.keymap != config.keymap;
         self.config = config;
         if keymap_switched {

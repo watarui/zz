@@ -76,9 +76,11 @@ impl DocumentView {
     pub(super) fn fill_command_line(&self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self
             .vim
+            .machine
             .command_line()
             .map_or_else(String::new, |(_, text)| text.to_string());
-        self.command_line
+        self.vim
+            .command_line
             .update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
@@ -88,26 +90,26 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.vim.command_line().is_some() {
+        if self.vim.machine.command_line().is_some() {
             self.send(Event::CommandLineCancelled, window, cx);
         }
     }
 
     /// ステータスバーに出す検索（`/` `?`）の入力欄。`:` は [`Self::render_ex_bar`] に出すので `None`
     pub(super) fn render_command_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (prompt, _) = self.vim.command_line()?;
+        let (prompt, _) = self.vim.machine.command_line()?;
         (prompt != Prompt::Ex).then(|| self.command_line_input(prompt, cx).into_any_element())
     }
 
     /// タブの並びのパレットで `:` を受ける（差分ビューアの中では使わず、浮かせたバーに出す）
     pub fn use_ex_palette(&mut self) {
-        self.ex_ui = ExUi::Palette { open: false };
+        self.vim.ex_ui = ExUi::Palette { open: false };
     }
 
     /// パレットで決めた Ex コマンドを実行する
     pub fn submit_ex_palette(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.ex_ui = ExUi::Palette { open: false };
-        if self.vim.command_line().is_some() {
+        self.vim.ex_ui = ExUi::Palette { open: false };
+        if self.vim.machine.command_line().is_some() {
             self.send(Event::CommandLineSubmitted(text), window, cx);
             self.grid_follow_editor_later(window, cx);
         }
@@ -117,8 +119,8 @@ impl DocumentView {
 
     /// パレットを実行せずに閉じた: Vim のコマンドラインも閉じる
     pub fn cancel_ex_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ex_ui = ExUi::Palette { open: false };
-        if self.vim.command_line().is_some() {
+        self.vim.ex_ui = ExUi::Palette { open: false };
+        if self.vim.machine.command_line().is_some() {
             self.send(Event::CommandLineCancelled, window, cx);
         }
         self.sync_focus(window, cx);
@@ -127,8 +129,8 @@ impl DocumentView {
 
     /// `:` の入力欄を、コマンドパレットと同じ位置・見た目のバーに浮かせて出す（パレットのない所）
     pub(super) fn render_ex_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (prompt, _) = self.vim.command_line()?;
-        if prompt != Prompt::Ex || self.ex_ui != ExUi::Bar {
+        let (prompt, _) = self.vim.machine.command_line()?;
+        if prompt != Prompt::Ex || self.vim.ex_ui != ExUi::Bar {
             return None;
         }
         let theme = cx.theme();
@@ -171,7 +173,7 @@ impl DocumentView {
             // 空のまま BackSpace を押したら閉じる（Vim と同じ）
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "backspace"
-                    && this.command_line.read(cx).value().is_empty()
+                    && this.vim.command_line.read(cx).value().is_empty()
                 {
                     this.send(Event::CommandLineCancelled, window, cx);
                     cx.stop_propagation();
@@ -184,7 +186,7 @@ impl DocumentView {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        Input::new(&self.command_line)
+                        Input::new(&self.vim.command_line)
                             .appearance(false)
                             .map(|input| if ex { input.small() } else { input.xsmall() })
                             .w_full(),

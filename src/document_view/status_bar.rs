@@ -64,10 +64,10 @@ impl DocumentView {
         let pending = match (self.config.keymap, self.body.table()) {
             (Keymap::Plain, _) => String::new(),
             (Keymap::Vim, Some(pane)) => pane.pending_keys(),
-            (Keymap::Vim, None) => self.vim.pending_keys(),
+            (Keymap::Vim, None) => self.vim.machine.pending_keys(),
         };
         // マクロを記録している間は、打ちかけのキーの前に出す（Vim の「recording @a」）
-        let pending = match (self.config.keymap, self.vim.recording_macro()) {
+        let pending = match (self.config.keymap, self.vim.machine.recording_macro()) {
             (Keymap::Vim, Some(register)) => {
                 let recording = crate::i18n::tf!("Recording @{}", register);
                 format!("{recording} {pending}").trim_end().to_string()
@@ -143,11 +143,12 @@ impl DocumentView {
         let git = self.render_git_menu(cx);
         let mode_badge = self.render_mode_badge(cx);
         let theme = cx.theme();
-        let status_color = if self.messages.shows_error() && self.vim.command_line().is_none() {
-            theme.danger
-        } else {
-            theme.foreground
-        };
+        let status_color =
+            if self.messages.shows_error() && self.vim.machine.command_line().is_none() {
+                theme.danger
+            } else {
+                theme.foreground
+            };
         // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）
         let right = h_flex()
             .id(RIGHT_ID)

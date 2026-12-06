@@ -76,7 +76,7 @@ impl DocumentView {
         }
         // 形ごとの範囲。矩形選択は行ごとの範囲を 1 つの形にする。複数の選択（`occurrences`）は丸めない
         let ranges = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
-            self.block.clone()
+            self.vim.block.clone()
         } else if self.occurrences.len() <= 1 {
             let range = state.selected_range();
             if range.is_empty() {
@@ -155,7 +155,7 @@ impl DocumentView {
             return Vec::new();
         }
         if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
-            self.block.clone()
+            self.vim.block.clone()
         } else if self.occurrences.len() > 1 {
             self.occurrences.clone()
         } else {

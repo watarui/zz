@@ -436,7 +436,7 @@ impl DocumentView {
             Keymap::Vim => {}
             Keymap::Plain => return None,
         }
-        let highlight = self.vim.search_highlight()?;
+        let highlight = self.vim.machine.search_highlight()?;
         Some(Source::Vim {
             highlight,
             cursor: self.shown_cursor(cx),
