@@ -101,6 +101,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Add to the number under the cursor", "カーソルの数に足す"),
     ("Added", "追加済み"),
     (
+        "After :> or :<, j and k go on from the column the cursor moved to",
+        ":> や :< のあとの j・k は、カーソルが動いた先の列から",
+    ),
+    (
         "After leaving Insert mode can do two jobs",
         "Insert を抜けるときの仕事を 2 つ持てる形にしてから",
     ),
@@ -465,6 +469,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "r のあとの置換モードで、打ち始めより前を消しても、r で置き換えた文字は戻さない",
     ),
     (
+        "In Replace mode, after Ctrl-W or Ctrl-U goes back past where typing started, erasing a Tab gives back the characters it replaced",
+        "置換モードで Ctrl-W・Ctrl-U で打ち始めより前へ戻ってから打った Tab を消すと、Tab で上書きした文字を元に戻す",
+    ),
+    (
         "In Visual Line, move to the line break",
         "行単位の Visual で、改行の位置へ動く",
     ),
@@ -638,8 +646,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はレジスタを空にする。残すほうが役に立ち、「消すものがなければ d でも c でもレジスタを変えない」の 1 つの規則になる",
     ),
     (
+        "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed",
+        "Neovim は空白のまま残す（Backspace で戻ったときは zz も同じ）。replace stack の癖で、めったに打たない",
+    ),
+    (
         "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab",
         "Neovim は差分モードのときだけ変更の間を動く。zz はどのタブでも、行番号の横に印を付けた変更（git の HEAD との違い）の間を動く",
+    ),
+    (
+        "Neovim moves the cursor to the first non-blank but keeps the column from before for j and k. A Vim quirk",
+        "Neovim はカーソルを最初の空白でない文字へ動かすが、j・k では打つ前の列を使う。Vim の癖",
     ),
     (
         "Neovim moves to the line start. A Vim quirk",

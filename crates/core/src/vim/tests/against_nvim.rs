@@ -659,10 +659,13 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
                 )
             });
             let on_failure = column_on_failure(&vim, key);
+            let before_shift = shifts_lines(&vim, key).then(|| remembered_column(&vim));
             vim.keys(key);
             let failed = on_failure
                 .is_some_and(|on_failure| vim.vim.failed && kept_column_differs(&vim, on_failure));
             known = known.or(failed.then_some(Skip::FailedMotion));
+            let shifted = before_shift.is_some_and(|before| remembered_column(&vim) != before);
+            known = known.or(shifted.then_some(Skip::ShiftCommandColumn));
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -706,14 +709,35 @@ struct Typed {
     replaced_char: bool,
     /// 今の置換モードで Tab を打った（置換モードを抜けたら忘れる）
     replace_tab: bool,
+    /// 今の置換モードで `Ctrl-W` `Ctrl-U` と Tab をどう打ったか（置換モードを抜けたら忘れる）
+    word_erase: WordErase,
+}
+
+/// 今の置換モードで打った `Ctrl-W` `Ctrl-U` と、そのあとの Tab（[`Skip::TabAfterWordErase`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum WordErase {
+    /// `Ctrl-W` `Ctrl-U` を打っていない
+    #[default]
+    None,
+    /// `Ctrl-W` `Ctrl-U` を打った
+    Erased,
+    /// `Ctrl-W` `Ctrl-U` のあとに Tab を打った
+    TabAfter,
 }
 
 impl Typed {
     /// 次に `key` を打つ（打つ前のモードで覚える）
     fn note(&mut self, vim: &Harness, key: &str) {
         let mode = &vim.vim.mode;
+        let replacing = matches!(mode, Mode::Replace(_));
         self.replaced_char |= key == "r" && matches!(mode, Mode::Normal | Mode::Visual(_));
-        self.replace_tab = matches!(mode, Mode::Replace(_)) && (self.replace_tab || key == "<Tab>");
+        self.replace_tab = replacing && (self.replace_tab || key == "<Tab>");
+        self.word_erase = match (replacing, self.word_erase, key) {
+            (false, _, _) => WordErase::None,
+            (true, WordErase::None, "<C-w>" | "<C-u>") => WordErase::Erased,
+            (true, WordErase::Erased, "<Tab>") => WordErase::TabAfter,
+            (true, state, _) => state,
+        };
     }
 }
 
@@ -818,9 +842,45 @@ fn kept_column_differs(vim: &Harness, on_failure: OnFailure) -> bool {
     column != current
 }
 
+/// 次に `key` を打つと、Ex の `:>` `:<`（範囲が付いても）を送る（[`Skip::ShiftCommandColumn`]。Neovim は
+/// カーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま。zz は動いた先の列にする。
+/// 保ちたい列が変わったかは、打ったあとに [`remembered_column`] で確かめる）
+fn shifts_lines(vim: &Harness, key: &str) -> bool {
+    let Mode::CommandLine(command_line) = &vim.vim.mode else {
+        return false;
+    };
+    if key != "<CR>" || command_line.prompt != Prompt::Ex {
+        return false;
+    }
+    // 範囲（`2` `.,$` `'<,'>` など）を飛ばす
+    let mut rest = command_line.text.trim_start_matches(':');
+    loop {
+        rest = rest.trim_start_matches(|ch: char| {
+            ch.is_ascii_digit() || matches!(ch, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
+        });
+        let Some(mark) = rest.strip_prefix('\'') else {
+            break;
+        };
+        let mut chars = mark.chars();
+        chars.next();
+        rest = chars.as_str();
+    }
+    rest.starts_with(['>', '<'])
+}
+
+/// `j` `k` で保ちたい列（決めていなければカーソルの列）
+fn remembered_column(vim: &Harness) -> DisplayColumn {
+    vim.vim.memory.desired_column.unwrap_or_else(|| {
+        let text = VimText::new(&vim.text);
+        let width = vim.vim.settings.shift_width.get();
+        DisplayColumn::At(text.cursor_display_column(vim.selection.start, width))
+    })
+}
+
 /// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `h`、
-/// 最初の空白でない文字が行頭の `^`）で当たる（それを繰り返す `.` も）。Neovim は空の範囲の終わりを 1 文字
-/// 戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は何も変えない
+/// 回数のない `|`、最初の空白でない文字が行頭の `^`、テキストの先頭の `{` `(`）で当たる（それを繰り返す `.`
+/// も）。Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は
+/// 何も変えない
 fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     if vim.vim.mode != Mode::Normal || pending.prefix.is_some() {
@@ -851,7 +911,9 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
     text.line_range(line).start == cursor
         && match motion {
             Some('0' | 'h') => true,
+            Some('|') => pending.count.is_none_or(|count| count <= 1),
             Some('^') => text.first_non_blank(line) == cursor,
+            Some('{' | '(') => cursor == 0,
             _ => false,
         }
 }
@@ -1026,6 +1088,9 @@ fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
 ///   別の変更があっても残していて、打っていない文字を変える）
 /// - 回数付きの `R` で、改行と、行頭から前の行へ動く消すキーと、Tab を打ったあとの消すキー
 ///   （[`Skip::CountedReplace`]。Neovim は打ち直すときだけ結果が変わる）
+/// - `Ctrl-W` `Ctrl-U` のあとに打った Tab を消すキー（[`Skip::TabAfterWordErase`]。入力の始まりより前まで
+///   戻っていたら、Neovim は Tab で上書きした元の文字を空白のまま残す。`Ctrl-W` が戻らなかったときも比べないが、
+///   外しすぎても困らない）
 fn replace_quirk(vim: &Harness, replace: &Replace, key: &str, typed: Typed) -> Option<Skip> {
     let erases = matches!(key, "<BS>" | "<C-w>" | "<C-u>");
     let text = VimText::new(&vim.text);
@@ -1036,6 +1101,8 @@ fn replace_quirk(vim: &Harness, replace: &Replace, key: &str, typed: Typed) -> O
     } else if replace.count > 1 && (key == "<CR>" || erases && (at_line_start || typed.replace_tab))
     {
         Some(Skip::CountedReplace)
+    } else if erases && typed.word_erase == WordErase::TabAfter {
+        Some(Skip::TabAfterWordErase)
     } else {
         None
     }
@@ -1218,6 +1285,8 @@ fn every_skip_has_a_case() {
             Skip::FailedMotion => ("|a\nbcd", "$bj"),
             Skip::ReplaceAfterChar => ("|abc", "rQlRZ<BS><BS>"),
             Skip::CountedReplace => ("|abc", "2RZ<CR>"),
+            Skip::TabAfterWordErase => ("x|ab", "R<C-w><Tab><BS>"),
+            Skip::ShiftCommandColumn => ("  a|bc", ":<<CR>"),
             Skip::ChangedNothing => ("|\nab", "CZ<Esc>p"),
             Skip::BracketObjectPastTheLine => ("|x\n(a)", "di("),
             Skip::AroundWordPastTheLine => ("|  \nfoo", "daw"),
@@ -1335,8 +1404,37 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
 fn only_backwards_ex_ranges_are_skipped() {
     assert!(skipped("a|b", ":2,$><CR>x").is_some());
     assert!(skipped("a|b\nc", ":3,$><CR>x").is_some());
-    assert_eq!(skipped("a|b\nc", ":2,$><CR>x"), None);
+    // 前向きの範囲（カーソルが動くので、`:>` の保ちたい列としては比べない）
+    assert_ne!(
+        skipped("a|b\nc", ":2,$><CR>x"),
+        Some(Skip::BackwardsExRange)
+    );
     assert_eq!(skipped("a|b", ":2<CR>x"), None);
+}
+
+/// Ex の `:>` `:<` は、`j` `k` で保ちたい列が打つ前と変わったときだけ比べない（Neovim は打つ前の列のまま）
+#[test]
+fn only_ex_shifts_that_change_the_remembered_column_are_skipped() {
+    for (marked, keys) in [
+        ("  a|bc\nxxxxxx", ":<<CR>j"),
+        ("  a|bc\nxxxxxx", ":><CR>j"),
+        ("  a|bc\nxxxxxx", ":1<<CR>"),
+        ("  a|bc\nxxxxxx", ":.,$><CR>"),
+        ("  a|bc\nxxxxxx", "Vjk:><CR>"),
+        ("|abc\nxxxxxx", "$:><CR>"),
+        ("  |abc\nxxxxxx", ":<<CR>j"),
+    ] {
+        assert!(skipped(marked, keys).is_some(), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("|abc\nxxxxxx", ":<<CR>j"),
+        ("|ab\n    xxxxxx", ":2<<CR>"),
+        ("  a|bc\nxxxxxx", ":2<CR>"),
+        ("  a|bc\nxxxxxx", ":s/a/b/<CR>"),
+        ("  a|bc\nxxxxxx", "<<j"),
+    ] {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
+    }
 }
 
 /// 失敗した `$` `g_`（`D` `C` `Y` の中の `$` も）・`b` `B` `ge` `gE`・検索のあと、保ちたい列が Neovim と違って
@@ -1381,7 +1479,7 @@ fn only_cases_with_a_failed_motion_that_neovim_remembers_are_skipped() {
 }
 
 /// 置換モードは、`r` のあとの `R` で消すキーと、回数付きの `R` の改行・行頭からの消すキー・Tab のあとの
-/// 消すキーだけ比べない
+/// 消すキーと、`Ctrl-W` `Ctrl-U` のあとに打った Tab を消すキーだけ比べない
 #[test]
 fn only_replace_quirks_are_skipped() {
     for (marked, keys) in [
@@ -1390,21 +1488,28 @@ fn only_replace_quirks_are_skipped() {
         ("a\n|bc", "2R<BS><Esc>"),
         ("|abcd", "2R<Tab><BS><Esc>"),
         ("|abcd", "2R<Tab>Z<C-w><Esc>"),
+        ("x|ab", "R<C-w><Tab><BS><Esc>"),
+        ("xy  |ab", "R<C-u><Tab>Z<C-w><Esc>"),
     ] {
         assert!(skipped(marked, keys).is_some(), "{marked:?} {keys:?}");
     }
-    // 回数のない `R`、Tab を打っていない回数付きの `R`（前の置換モードで打った Tab は忘れる）は比べる
+    // 回数のない `R`、Tab を打っていない回数付きの `R`（前の置換モードで打った Tab は忘れる）、`Ctrl-W` の前に
+    // 打った Tab・Backspace で戻ってから打った Tab・前の置換モードの `Ctrl-W` のあとの Tab は比べる
     for (marked, keys) in [
         ("|abc", "RZ<BS><Esc>"),
         ("|abc", "R<Tab><BS><Esc>"),
         ("|abcd", "2RZ<BS><Esc>"),
         ("|abcd", "2R<Tab><Esc>2RZ<BS><Esc>"),
+        ("x|ab", "R<Tab><C-w><Esc>"),
+        ("xy  |ab", "R<BS><BS><BS><BS><Tab><BS><Esc>"),
+        ("x|ab", "R<C-w><Esc>R<Tab><BS><Esc>"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
 }
 
-/// 大文字・小文字のオペレータは、行頭から動かないモーション（`0` `h` `^`）を付けたときだけ比べない
+/// 大文字・小文字のオペレータは、行頭から動かないモーション（`0` `h` `|` `^`、テキストの先頭の `{` `(`）を
+/// 付けたときだけ比べない
 #[test]
 fn only_case_operators_with_motions_that_stay_at_the_line_start_are_skipped() {
     for (marked, keys) in [
@@ -1414,6 +1519,9 @@ fn only_case_operators_with_motions_that_stay_at_the_line_start_are_skipped() {
         ("|abc def", "gU0"),
         ("\n|[e] x", "\"0g~^"),
         ("ab|c\nabc", "gU0j0."),
+        ("a\n|foo", "g~|"),
+        ("|foo", "g~{"),
+        ("|foo\nbar", "gU("),
     ] {
         assert!(skipped(marked, keys).is_some(), "{marked:?} {keys:?}");
     }
@@ -1423,6 +1531,9 @@ fn only_case_operators_with_motions_that_stay_at_the_line_start_are_skipped() {
         ("\n|abc def", "d0"),
         ("\n|abc", "gUl"),
         ("ab|c\nabc", "gU0j$."),
+        ("|foo", "g~3|"),
+        ("x\n\n|foo", "g~{"),
+        ("a\n|foo", "g~("),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }

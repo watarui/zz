@@ -70,7 +70,8 @@ pub enum Skip {
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
-    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`。繰り返す `.` も）
+    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
+    /// `g~{`。繰り返す `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
     BackwardsExRange,
@@ -81,6 +82,11 @@ pub enum Skip {
     ReplaceAfterChar,
     /// 回数付きの `R` で、改行・行頭から前の行へ消すキー・Tab を打ったあとの消すキー。Neovim は打ち直すときだけ変わる
     CountedReplace,
+    /// 置換モードで、`Ctrl-W` `Ctrl-U` で入力の始まりより前へ戻ってから打った Tab を消す。Neovim は Tab で上書きした
+    /// 元の文字を空白のまま残す
+    TabAfterWordErase,
+    /// Ex の `:>` `:<` のあと。Neovim はカーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま
+    ShiftCommandColumn,
     /// 消すものがない `c`（空の行の `C` `ciw` など）のあとに貼る。Neovim はレジスタを空にする
     ChangedNothing,
     /// 括弧のテキストオブジェクトで、囲む組も同じ行の後ろの組もないとき。Neovim は次の行より後ろの組を選ぶ
@@ -106,6 +112,8 @@ impl Skip {
         Self::FailedMotion,
         Self::ReplaceAfterChar,
         Self::CountedReplace,
+        Self::TabAfterWordErase,
+        Self::ShiftCommandColumn,
         Self::ChangedNothing,
         Self::BracketObjectPastTheLine,
         Self::AroundWordPastTheLine,
@@ -274,7 +282,7 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["gu0", "g~h", "gU^"],
+        &["gu0", "g~h", "gU^", "g~{"],
         crate::text!(
             "At the line start, a case operator with a motion that does not move changes nothing"
         ),
@@ -318,6 +326,24 @@ pub const NOTES: &[Note] = &[
         ),
         skipped(Skip::CountedReplace),
         crate::text!("Neovim only acts differently when it retypes the count. Rarely typed"),
+    ),
+    note(
+        &["R<C-w><Tab><BS>"],
+        crate::text!(
+            "In Replace mode, after Ctrl-W or Ctrl-U goes back past where typing started, erasing a Tab gives back the characters it replaced"
+        ),
+        skipped(Skip::TabAfterWordErase),
+        crate::text!(
+            "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed"
+        ),
+    ),
+    note(
+        &[":>", ":<"],
+        crate::text!("After :> or :<, j and k go on from the column the cursor moved to"),
+        skipped(Skip::ShiftCommandColumn),
+        crate::text!(
+            "Neovim moves the cursor to the first non-blank but keeps the column from before for j and k. A Vim quirk"
+        ),
     ),
     note(
         &["C", "ciw"],
