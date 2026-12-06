@@ -12,6 +12,7 @@ use std::sync::Arc;
 use super::definition::{Engine, Syntax};
 use super::rules::RuleSet;
 use crate::sheet::Delimiter;
+use crate::transform::lists::Lists;
 
 /// 色を付けない言語の名前（画面では訳して出す）
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
@@ -109,6 +110,16 @@ impl Language {
         match self.engine() {
             Engine::Grammar(name) => Some(name),
             _ => None,
+        }
+    }
+
+    /// Insert モードの Enter と Tab でリストの項目を続ける・字下げを変えるか。Markdown の文法
+    /// （`grammar = "markdown"`）で色を付ける言語だけ（定義ファイルで、ほかの拡張子に Markdown を当てても効く）
+    #[must_use]
+    pub fn lists(&self) -> Lists {
+        match self.grammar() {
+            Some("markdown") => Lists::Markdown,
+            _ => Lists::Off,
         }
     }
 }
@@ -480,6 +491,21 @@ mod tests {
         assert_eq!(languages.by_name("Shell").unwrap().grammar(), Some("bash"));
         assert_eq!(languages.by_name("nix").unwrap().grammar(), Some("nix"));
         assert!(languages.by_name("Env").unwrap().rules().is_some());
+    }
+
+    /// リストを続けるのは Markdown の文法で色を付ける言語だけ（利用者の定義でも、名前ではなく文法で決まる）
+    #[test]
+    fn only_the_markdown_grammar_continues_lists() {
+        let mut languages = Languages::builtin();
+        assert_eq!(languages.detect_path("a.md").lists(), Lists::Markdown);
+        for path in ["a.txt", "a.rs", "a.csv", "a.yaml"] {
+            assert_eq!(languages.detect_path(path).lists(), Lists::Off, "{path}");
+        }
+        languages.add(
+            Syntax::parse("name = \"Notes\"\nextensions = [\"note\"]\ngrammar = \"markdown\"\n")
+                .unwrap(),
+        );
+        assert_eq!(languages.detect_path("a.note").lists(), Lists::Markdown);
     }
 
     #[test]

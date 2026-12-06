@@ -139,16 +139,21 @@ impl Default for CsvConfig {
     }
 }
 
-/// ファイルの記録
+/// ファイルの記録と開き方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FilesConfig {
     /// 最近使ったファイルを覚えておく数（1〜1000）
     pub recent: u32,
+    /// git で管理されているファイルを、読み取り専用で開く（解くのは読み取り専用の切り替え）
+    pub read_only_tracked: bool,
 }
 
 impl Default for FilesConfig {
     fn default() -> Self {
-        Self { recent: 100 }
+        Self {
+            recent: 100,
+            read_only_tracked: false,
+        }
     }
 }
 

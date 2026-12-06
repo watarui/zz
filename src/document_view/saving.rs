@@ -131,7 +131,7 @@ impl DocumentView {
                     cx,
                 );
                 self.refresh_file_mode();
-                self.refresh_git(cx);
+                self.refresh_git(window, cx);
                 true
             }
             Err(error) => {

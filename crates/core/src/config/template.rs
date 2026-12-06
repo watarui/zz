@@ -70,6 +70,7 @@ soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.
 
 [files]
 recent = 100                     # How many recent files to remember (1-1000)
+read_only_tracked = false        # Open files tracked by git read-only (click the lock in the status bar to edit)
 
 [ai]
 # Command run by Cmd-K (Ctrl-K on Linux). Runs with $SHELL -c; the instruction and text are passed on stdin

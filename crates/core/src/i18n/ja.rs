@@ -370,6 +370,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルを開く（:e ~/memo.txt）",
     ),
     ("Open the find bar", "検索バーを開く"),
+    (
+        "Opened read-only: the file is tracked by git",
+        "git で管理されているファイルなので、読み取り専用で開きました",
+    ),
     ("Open…", "開く…"),
     ("Outdent", "字下げを戻す"),
     ("Paragraph", "段落"),

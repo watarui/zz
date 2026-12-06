@@ -55,7 +55,7 @@ impl Notice for DocumentNotice {
     fn severity(&self) -> Severity {
         match self {
             Self::EditBlocked | Self::SaveBlocked => Severity::Error,
-            Self::ReadOnly | Self::Editable => Severity::Info,
+            Self::ReadOnly | Self::Editable | Self::TrackedReadOnly => Severity::Info,
         }
     }
 }
@@ -200,6 +200,7 @@ mod tests {
         assert_eq!(DocumentNotice::EditBlocked.severity(), Severity::Error);
         assert_eq!(DocumentNotice::ReadOnly.severity(), Severity::Info);
         assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
+        assert_eq!(DocumentNotice::TrackedReadOnly.severity(), Severity::Info);
         assert_eq!(AiNotice::NoChange.severity(), Severity::Info);
         assert_eq!(AiNotice::TextChanged.severity(), Severity::Error);
         assert_eq!(

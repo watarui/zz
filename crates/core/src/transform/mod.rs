@@ -1,4 +1,5 @@
-//! AI の結果をテキストに当てる計算と、AI の結果の確認に使う差分。外部コマンドの出力を行として当てる計算
+//! AI の結果をテキストに当てる計算と、AI の結果の確認に使う差分。外部コマンドの出力を行として当てる計算。
+//! 打ったキーの直し（Insert の改行・Tab・Backspace、Markdown のリストの項目）
 //!
 //! どれも純粋関数（Functional Core）。AI や外部コマンドを動かすのは呼び出し側（Imperative Shell）。
 
@@ -7,6 +8,7 @@ pub mod ai_prompt;
 pub mod command_output;
 pub mod edit;
 pub mod line_diff;
+pub mod lists;
 pub mod typing;
 
 pub use edit::{Edit, Replacement, SelectionAfter, TextChanged};

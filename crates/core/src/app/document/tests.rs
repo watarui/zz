@@ -539,6 +539,129 @@ fn toggle_read_only() {
     assert_eq!(document.judge_edit(), Verdict::Allow);
 }
 
+/// git で管理されているファイルを読み取り専用で開く設定（`files.read_only_tracked`）を ON にした設定
+fn read_only_tracked() -> AppConfig {
+    let mut config = config();
+    config.files.read_only_tracked = true;
+    config
+}
+
+/// 開いたファイル
+fn opened() -> Document {
+    from_file("/repo/a.txt", &decoded("a\n"))
+}
+
+/// git の状態が届いた: 管理されていて、変更はない
+fn tracked() -> DocumentEvent {
+    DocumentEvent::GitRead(Some(FileStatus::Unmodified))
+}
+
+/// 設定が ON なら、開いたファイルが git で管理されていれば（index にあれば）、届いた状態で読み取り専用にする。
+/// 追加前・無視されている・リポジトリの外のファイルと、設定が OFF（既定）なら編集できるまま
+#[test]
+fn tracked_files_become_read_only_when_configured() {
+    use FileStatus::{Added, Conflicted, Ignored, Modified, Staged, Unmodified, Untracked};
+    for status in [Unmodified, Modified, Staged, Added, Conflicted] {
+        let mut document = opened();
+        assert_eq!(
+            document.handle(DocumentEvent::GitRead(Some(status)), &read_only_tracked()),
+            [
+                DocumentCommand::Notify(DocumentNotice::TrackedReadOnly),
+                DocumentCommand::Persist
+            ],
+            "{status:?}"
+        );
+        assert_eq!(document.access(), Access::ReadOnly, "{status:?}");
+    }
+    for status in [Some(Untracked), Some(Ignored), None] {
+        let mut document = opened();
+        let event = DocumentEvent::GitRead(status);
+        assert_eq!(
+            document.handle(event, &read_only_tracked()),
+            [],
+            "{status:?}"
+        );
+        assert_eq!(document.access(), Access::Editable, "{status:?}");
+    }
+    let mut document = opened();
+    assert_eq!(document.handle(tracked(), &config()), []);
+    assert_eq!(document.access(), Access::Editable);
+}
+
+/// 決めるのは、開いてから初めて届いた状態だけ。保存やタブを選び直すたびに読み直して届くが、もう変えない
+#[test]
+fn only_the_first_git_read_after_opening_decides() {
+    let on = read_only_tracked();
+    // 読み取り専用を解いたら、次に届いてもそのまま
+    let mut document = opened();
+    document.handle(tracked(), &on);
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    assert_eq!(document.handle(tracked(), &on), []);
+    assert_eq!(document.access(), Access::Editable);
+    // 初めは管理の外だったファイルを、あとで git に追加しても
+    let mut document = opened();
+    document.handle(DocumentEvent::GitRead(Some(FileStatus::Untracked)), &on);
+    assert_eq!(document.handle(tracked(), &on), []);
+    // 設定が OFF のうちに届いたら、あとで ON にしても（ON にしたあとで開いたファイルから効く）
+    let mut document = opened();
+    document.handle(tracked(), &config());
+    assert_eq!(document.handle(tracked(), &on), []);
+    // 開き直しても（文字コードを指定して開き直す・読み直す）、もう 1 度は決めない
+    let mut document = opened();
+    document.handle(tracked(), &on);
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    let reloaded = DocumentEvent::Loaded {
+        path: PathBuf::from("/repo/a.txt"),
+        document: loaded("b\n", TextEncoding::ShiftJis, LineEnding::Lf),
+        language: language("Plain Text"),
+    };
+    document.handle(reloaded, &on);
+    assert_eq!(document.handle(tracked(), &on), []);
+    assert_eq!(document.access(), Access::Editable);
+}
+
+/// 届く前に利用者が読み取り専用を切り替えたら、それに従う
+#[test]
+fn toggling_before_the_git_read_wins() {
+    let on = read_only_tracked();
+    let mut document = opened();
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    assert_eq!(document.handle(tracked(), &on), []);
+    assert_eq!(document.access(), Access::Editable);
+}
+
+/// 届く前に打った文字は残し、それでも読み取り専用にする（保存していない変更は、解けば保存できる）
+#[test]
+fn edits_before_the_git_read_stay_unsaved_in_a_read_only_tab() {
+    let on = read_only_tracked();
+    let mut document = opened();
+    document.handle(DocumentEvent::TextChanged, &on);
+    document.handle(tracked(), &on);
+    assert_eq!(document.access(), Access::ReadOnly);
+    assert_eq!(document.changes(), Changes::Unsaved);
+    let save = || document.judge_write(WriteTarget::OwnFile, Overwrite::Guarded);
+    assert_eq!(save(), Verdict::Block);
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    assert_eq!(
+        document.judge_write(WriteTarget::OwnFile, Overwrite::Guarded),
+        Verdict::Allow
+    );
+}
+
+/// ファイルを開いたのでないタブ（セッションから戻したタブ・スクラッチパッド）は、届いても変えない。
+/// 戻したタブは、残しておいた読み取り専用かどうかのまま（前に解いたなら、解いたまま）
+#[test]
+fn tabs_not_opened_from_a_file_are_left_alone() {
+    let on = read_only_tracked();
+    let mut restored = Document::restore(opened().snapshot());
+    assert_eq!(restored.handle(tracked(), &on), []);
+    assert_eq!(restored.access(), Access::Editable);
+    let mut scratch = Document::scratch();
+    assert_eq!(scratch.handle(tracked(), &on), []);
+    assert_eq!(scratch.access(), Access::Editable);
+}
+
 /// 読み取り専用で止めるのは、自分のファイルへの `!` のない書き込みだけ
 #[test]
 fn read_only_blocks_only_unforced_writes_to_its_own_file() {

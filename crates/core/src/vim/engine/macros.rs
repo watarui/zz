@@ -12,6 +12,7 @@ use crate::vim::input::Event;
 use crate::vim::state::{CharCommand, MacroRecording, MacroStep, Prefix};
 
 use super::Step;
+use super::insert::shifted;
 use super::repeat::Replay;
 
 /// マクロの中から再生できるマクロの深さ（自分を呼ぶマクロで止まらなくならないように）
@@ -46,15 +47,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 記録中に入った Insert モードの始まりを、消した字下げの分だけずらす
-    pub(super) fn shift_macro_insert_start(&mut self, stripped: std::ops::Range<usize>) {
+    /// 記録中に入った Insert モードの始まりを、入力の始まりより前の置き換え（`replaced` を長さ `inserted` の
+    /// 文字列に。消した字下げなら 0）の分だけずらす（[`shifted`]）
+    pub(super) fn shift_macro_insert_start(
+        &mut self,
+        replaced: &std::ops::Range<usize>,
+        inserted: usize,
+    ) {
         if let Some(MacroRecording {
             insert_start: Some(start),
             ..
         }) = &mut self.vim.memory.macro_recording
-            && *start > stripped.start
         {
-            *start = start.saturating_sub(stripped.len()).max(stripped.start);
+            *start = shifted(*start, replaced, inserted);
         }
     }
 
