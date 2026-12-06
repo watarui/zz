@@ -24,7 +24,7 @@ use crate::actions::{
     InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
     ResetColumnWidths, ShowFilter, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
 };
-use crate::test_support::{act, keys, primary};
+use crate::test_support::{act, keys, primary, set_clipboard};
 
 /// 今フォーカスのある場所
 fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> FocusPlace {
@@ -522,4 +522,97 @@ fn primary_a_in_the_filter_input_selects_its_text(cx: &mut TestAppContext) {
     keys(cx, "osaka");
     assert_eq!(filter(&view, cx).as_deref(), Some("osaka"));
     assert_eq!(body(&view, cx), [2]);
+}
+
+// MARK: クリップボードに文字があるとき
+
+/// 入力欄の中（閉じるボタンの左）を押す。絞り込み・並べ替えの入力欄は名前（ID）を持たないので、
+/// 同じ行の閉じるボタンから位置を決める
+fn press_input(cx: &mut VisualTestContext, close_button: &'static str) {
+    let inside = cx.update(|window, _| {
+        let button = window.find(close_button).bounds();
+        point(button.origin.x - px(100.), button.center().y)
+    });
+    cx.update(|window, cx| {
+        window.pointer_down(inside, MouseButton::Left, cx);
+        window.pointer_up(inside, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// 17: クリップボードに文字があっても、セルを押したあとで各バーの入力欄を押すと、その入力欄にフォーカスが移り、
+/// 打った文字が入る。入力欄を押し直しても（カーソルを動かす）フォーカスは残る。
+/// マウスを離すたびにクリップボードを読み直すが、読んだだけではフォーカスを置き直さない
+/// （置き直すと、押した入力欄からフォーカスを奪う。テストのクリップボードは空から始まるので、ほかのテストでは出ない）
+#[gpui_kit::test]
+fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    set_clipboard(cx, "copied");
+    // 検索バー
+    keys(cx, "/");
+    click(cx, cell(1, 1));
+    assert_eq!(place(&view, cx), FocusPlace::Holder);
+    click(cx, "find-pattern".into());
+    assert_eq!(place(&view, cx), FocusPlace::FindInput);
+    click(cx, "find-pattern".into());
+    assert_eq!(place(&view, cx), FocusPlace::FindInput, "押し直しても");
+    keys(cx, "osa");
+    assert_eq!(cursor(&view, cx), (2, 1), "打った文字で探す");
+    keys(cx, "<esc>");
+    // 絞り込みバー
+    act(cx, ShowFilter);
+    click(cx, cell(1, 1));
+    assert_eq!(place(&view, cx), FocusPlace::Holder);
+    press_input(cx, "filter-hide");
+    assert_eq!(place(&view, cx), FocusPlace::FilterInput);
+    press_input(cx, "filter-hide");
+    assert_eq!(place(&view, cx), FocusPlace::FilterInput, "押し直しても");
+    keys(cx, "kyoto");
+    assert_eq!(filter(&view, cx).as_deref(), Some("kyoto"));
+    assert_eq!(body(&view, cx), [4]);
+    keys(cx, "<esc>");
+    // 並べ替えバー
+    act(cx, ShowSort);
+    click(cx, cell(1, 1));
+    assert_eq!(place(&view, cx), FocusPlace::Holder);
+    press_input(cx, "sort-hide");
+    assert_eq!(place(&view, cx), FocusPlace::SortInput);
+    press_input(cx, "sort-hide");
+    assert_eq!(place(&view, cx), FocusPlace::SortInput, "押し直しても");
+    keys(cx, " -name");
+    let query = view.read_with(cx, DocumentView::grid_sort_query);
+    assert!(
+        query
+            .as_deref()
+            .is_some_and(|query| query.ends_with(" -name")),
+        "{query:?}"
+    );
+    assert_eq!(text(&view, cx), PEOPLE, "打った文字は表に届かない");
+    assert_eq!(cursor(&view, cx), (1, 1));
+}
+
+/// 18: ウインドウに戻ってきたとき（クリップボードを読み直す）も、バーの入力欄のフォーカスはそのまま
+#[gpui_kit::test]
+fn returning_to_the_window_keeps_focus_on_bar_inputs(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    let returned = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        set_clipboard(cx, "copied elsewhere");
+        cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+        cx.run_until_parked();
+    };
+    keys(cx, "/");
+    returned(&view, cx);
+    assert_eq!(place(&view, cx), FocusPlace::FindInput);
+    keys(cx, "<esc>");
+    act(cx, ShowFilter);
+    returned(&view, cx);
+    assert_eq!(place(&view, cx), FocusPlace::FilterInput);
+    keys(cx, "<esc>");
+    act(cx, ShowSort);
+    returned(&view, cx);
+    assert_eq!(place(&view, cx), FocusPlace::SortInput);
+    // 表に戻っていれば、置き場所のまま
+    keys(cx, "<esc>");
+    returned(&view, cx);
+    assert_eq!(place(&view, cx), FocusPlace::Holder);
 }

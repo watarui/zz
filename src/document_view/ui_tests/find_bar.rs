@@ -10,7 +10,7 @@ use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
 use crate::actions::ShowFind;
-use crate::test_support::click;
+use crate::test_support::{click, set_clipboard};
 
 /// 置換バーを開くキー（`keymap` と同じ）
 fn replace_key() -> &'static str {
@@ -259,6 +259,43 @@ fn matches_are_recounted_when_the_text_changes(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "ab ab ab\n");
     assert_eq!(panel(&view, cx), Some(Panel::Find));
     assert_eq!(count(&view, cx).0, 3);
+}
+
+/// クリップボードに文字があっても、欄を押せばその欄にフォーカスが移る（検索語の欄から置換文字列の欄へ・
+/// 本文を押したあとで検索語の欄へ）。マウスを離すたびにクリップボードを読み直すが、読んだだけでは
+/// フォーカスを置き直さない（置き直すと、押した欄からフォーカスを奪う）
+#[gpui_kit::test]
+fn pressing_the_fields_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
+    set_clipboard(cx, "copied");
+    let fields = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).find.fields(window, cx))
+    };
+    find_and_replace(cx, "two", "2");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("replacement"), "two".into(), "2".into())
+    );
+    // 本文を押す（Vim の Normal モードに戻り、フォーカスはバーから外れる）
+    let start = cx.update(|window, cx| {
+        window.render_frame(cx);
+        view.read(cx)
+            .state
+            .read(cx)
+            .range_to_bounds(&(0..0))
+            .expect("the line is laid out")
+            .center()
+    });
+    cx.simulate_click(start, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(fields(&view, cx).0, None);
+    click(cx, PATTERN_ID);
+    keys(cx, "!");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("pattern"), "two!".into(), "2".into())
+    );
+    assert_eq!(text(&view, cx), "one two\n");
 }
 
 // MARK: 置換

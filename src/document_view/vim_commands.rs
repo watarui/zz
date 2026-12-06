@@ -210,8 +210,11 @@ impl DocumentView {
         }
         self.expect_current_selection(cx);
         // フォーカスを持っていない画面（作ったばかりで、まだ選ばれていないタブなど）は、自分からフォーカスを取らない。
-        // 見せるときに `activate` が置く
-        if self.is_active(window, cx) {
+        // 見せるときに `activate` が置く。
+        // クリップボードを読んだだけ（レジスタが変わるだけで、モードは変わらない）なら置き直さない。読むのは
+        // マウスを離したとき・ウインドウに戻ったとき・コピーのあとで、置き直すと押した入力欄（検索バー・
+        // 表の絞り込みや並べ替えのバー）からフォーカスを奪う
+        if !matches!(event, Event::ClipboardRead(_)) && self.is_active(window, cx) {
             self.sync_focus(window, cx);
         }
         self.sync_cursor(cx);
