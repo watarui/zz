@@ -30,6 +30,7 @@ mod insert_mode;
 mod invisibles;
 mod key_hints;
 mod languages;
+mod markdown_lists;
 mod measure;
 mod measure_large;
 mod mode_badge;

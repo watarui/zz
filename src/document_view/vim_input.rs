@@ -7,11 +7,16 @@
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
+use zz_core::app::document::Verdict;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
+use zz_core::text::TextSource as _;
+use zz_core::transform::lists::Lists;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
+use super::editor::TextChange;
 use super::key_input::key_input;
+use crate::rope_text::RopeText;
 
 /// 共通のキー（[`key_input`]）のうち、Vim に渡すもの。渡さないキーは `None`（エディタやアプリに任せる）。
 ///
@@ -49,6 +54,8 @@ enum KeyRoute {
     Pass,
     /// 選択を外す
     Deselect,
+    /// Vim を使わないときの Enter・Tab・Shift-Tab。リストの項目の行なら続ける・字下げを変え、でなければエディタに任せる
+    List(KeyInput),
     /// 元に戻す / やり直すをエディタコンポーネントに送る
     Undo,
     Redo,
@@ -80,7 +87,8 @@ fn types_text(keystroke: &Keystroke) -> bool {
 
 /// キーをどこへ回すかを決める。
 ///
-/// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）
+/// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）。
+///   Enter・Tab・Shift-Tab は、先にリストの項目かを見る
 /// - Vim ON: Insert・置換モード以外ではエディタにフォーカスがなく、エディタコンポーネントのショートカットが効かないので、
 ///   元に戻す / やり直すだけエディタコンポーネントに送る。ほかは Vim のキーに直せるものを Vim に渡す
 fn route(
@@ -92,11 +100,17 @@ fn route(
     let modifiers = keystroke.modifiers;
     let Some(mode) = vim else {
         let deselects = keystroke.key == "escape" && !modifiers.modified() && has_selection;
-        return if deselects {
-            KeyRoute::Deselect
-        } else {
-            KeyRoute::Pass
-        };
+        if deselects {
+            return KeyRoute::Deselect;
+        }
+        return key_input(keystroke, at)
+            .filter(|input| {
+                matches!(
+                    (input.key, input.modifier),
+                    (Key::Enter | Key::Tab, Modifier::None) | (Key::Tab, Modifier::Shift)
+                )
+            })
+            .map_or(KeyRoute::Pass, KeyRoute::List);
     };
     // Linux の Ctrl-A はアプリの全選択（Cmd を Ctrl 系に変える環境では Cmd-A）。Vim の数を足すキーにしない
     if cfg!(not(target_os = "macos")) && modifiers.control && keystroke.key == "a" {
@@ -149,6 +163,7 @@ impl DocumentView {
                 self.select(cursor..cursor, cx);
                 true
             }
+            KeyRoute::List(input) => self.list_key(input, window, cx),
             KeyRoute::Undo => {
                 self.undo_or_redo(&Undo, window, cx);
                 true
@@ -173,6 +188,47 @@ impl DocumentView {
             return true;
         }
         false
+    }
+
+    /// Vim を使わないときの Enter・Tab・Shift-Tab（[`KeyRoute::List`]）: リストの項目の行なら、Insert モードの Vim と
+    /// 同じ置き換え（[`Lists::key_edit`]。言語が Markdown のときだけ）を 1 つの編集として当てる（元に戻す 1 回で戻る）。
+    /// 当てたら（読み取り専用で止めたときも）true。リストの項目でない・選択があるなら、エディタに任せて false。
+    ///
+    /// 当てるのは主のカーソルの行だけ（エディタコンポーネントから複数のカーソルは読めない。ほかのカーソルは消える。
+    /// Insert モードの Vim の置き換えと同じ）
+    fn list_key(&mut self, input: KeyInput, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let lists = self.document.language().lists();
+        if matches!(lists, Lists::Off) {
+            return false;
+        }
+        let width = self.document.tab_width(&self.config);
+        let (line_start, edit) = {
+            let state = self.state.read(cx);
+            let selection = state.selected_range();
+            if !selection.is_empty() {
+                return false;
+            }
+            let text = RopeText(state.text());
+            let line = text.line_of(selection.start);
+            let start = text.line_start(line);
+            let at = selection.start - start;
+            let edit = lists.key_edit(input.key, input.modifier, &text.line(line), at, width);
+            (start, edit)
+        };
+        let Some(edit) = edit else {
+            return false;
+        };
+        let range = line_start + edit.range.start..line_start + edit.range.end;
+        let change = TextChange::Replace {
+            range,
+            text: &edit.text,
+        };
+        if self.change_text(change, window, cx) == Verdict::Allow {
+            let cursor = line_start + edit.cursor;
+            self.select(cursor..cursor, cx);
+        }
+        cx.notify();
+        true
     }
 }
 
@@ -276,6 +332,36 @@ mod tests {
         assert_eq!(routed("shift-escape", None, true), KeyRoute::Pass);
         assert_eq!(routed("j", None, true), KeyRoute::Pass);
         assert_eq!(routed("cmd-z", None, false), KeyRoute::Pass);
+    }
+
+    /// Vim を使わないとき、Enter・Tab・Shift-Tab は先にリストの項目かを見る（ほかの修飾キーとの組み合わせは見ない）
+    #[test]
+    fn without_vim_enter_and_tabs_are_offered_to_lists() {
+        let list = |key, modifier| {
+            KeyRoute::List(KeyInput {
+                key,
+                modifier,
+                at: Millis(0),
+            })
+        };
+        assert_eq!(
+            routed("enter", None, false),
+            list(Key::Enter, Modifier::None)
+        );
+        assert_eq!(routed("tab", None, true), list(Key::Tab, Modifier::None));
+        assert_eq!(
+            routed("shift-tab", None, false),
+            list(Key::Tab, Modifier::Shift)
+        );
+        for keys in [
+            "shift-enter",
+            "ctrl-enter",
+            "cmd-enter",
+            "ctrl-tab",
+            "alt-tab",
+        ] {
+            assert_eq!(routed(keys, None, false), KeyRoute::Pass, "{keys}");
+        }
     }
 
     #[test]
