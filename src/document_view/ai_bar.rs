@@ -31,6 +31,7 @@ use zz_core::config::AiConfig;
 use zz_core::transform::{Edit, SelectionAfter};
 use zz_core::vim::Event;
 
+use super::chat::AiChat;
 use super::editor::TextChange;
 use super::{DocumentView, Label};
 use crate::diff_rows::DiffRows;
@@ -68,6 +69,13 @@ pub(super) enum AiEffect {
     Notify(AiNotice),
 }
 
+/// AI に頼むもの: 選んだ所を書き換えるバーと、テキストを会話として送るチャット。
+/// どちらも同じ設定（`config.ai`）と同じ外部コマンドを使う
+pub(super) struct Ai {
+    pub(super) bar: AiBar,
+    pub(super) chat: AiChat,
+}
+
 /// AI に頼むバー: 状態機械・指示の入力欄・差分ビューア・動かしている外部コマンド
 pub(super) struct AiBar {
     machine: Machine,
@@ -97,7 +105,7 @@ impl AiBar {
                 // Shift+Enter は改行（エディタコンポーネントが入れる）。そのときも PressEnter は届くので、実行しない
                 InputEvent::PressEnter { shift: true, .. } => {}
                 InputEvent::PressEnter { secondary, .. } => {
-                    if *secondary && this.ai.is_reviewing() {
+                    if *secondary && this.ai.bar.is_reviewing() {
                         this.apply_ai(window, cx);
                     } else {
                         this.submit_ai(window, cx);
@@ -199,7 +207,7 @@ impl AiBar {
             let result = job.await;
             let output = result.as_deref().map_err(String::as_str);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.ai.running = None;
+                this.ai.bar.running = None;
                 this.send_ai(AiEvent::Finished { ticket, output }, window, cx);
             });
         }));
@@ -257,6 +265,7 @@ impl DocumentView {
         let host = self.host.clone();
         for effect in self
             .ai
+            .bar
             .handle(event, &self.config.ai, host.as_ref(), window, cx)
         {
             match effect {

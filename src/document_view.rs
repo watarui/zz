@@ -101,7 +101,7 @@ use zz_core::vim::{Event, ModeKind, Toggle, VimOption};
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
-use ai_bar::AiBar;
+use ai_bar::{Ai, AiBar};
 use cursor::Blink;
 use editor::editor_background;
 use find_bar::FindBar;
@@ -232,9 +232,8 @@ pub struct DocumentView {
 
     /// 検索・置換バー
     find: FindBar,
-    /// AI に頼むバー
-    ai: AiBar,
-    chat: chat::AiChat,
+    /// AI に頼むバーと、AI とのチャット
+    ai: Ai,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -334,8 +333,10 @@ impl DocumentView {
             file_mode: None,
             git: GitStatus::default(),
             find,
-            ai,
-            chat: chat::AiChat::default(),
+            ai: Ai {
+                bar: ai,
+                chat: chat::AiChat::default(),
+            },
             body: Body::Text,
             config,
             host,
@@ -439,7 +440,7 @@ impl DocumentView {
     /// 入力欄（検索・置換・AI・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
     fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
-        self.ai.label_inputs(label, window, cx);
+        self.ai.bar.label_inputs(label, window, cx);
         if let Some(grid) = self.body.table() {
             grid.label_inputs(label, window, cx);
         }
@@ -451,7 +452,7 @@ impl DocumentView {
 impl DocumentView {
     fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
         let mut placeholders = self.find.placeholders(cx);
-        placeholders.extend(self.ai.placeholders(cx));
+        placeholders.extend(self.ai.bar.placeholders(cx));
         if let Some(grid) = self.body.table() {
             placeholders.extend(grid.placeholders(cx));
         }
@@ -618,7 +619,7 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::telemetry::span("document.render");
         self.schedule_message_clear(cx);
-        let ai_bar = self.ai.render(cx);
+        let ai_bar = self.ai.bar.render(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);
