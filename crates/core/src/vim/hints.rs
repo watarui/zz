@@ -17,11 +17,11 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation as _;
 use unicode_width::UnicodeWidthStr as _;
 
+use crate::key::{Key, KeyInput, Modifier};
 use crate::search::Direction;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
-use super::input::{Key, KeyInput, Modifier};
 use super::state::{
     CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, Register,
 };
@@ -267,10 +267,16 @@ fn push_key(keys: &mut String, input: KeyInput) {
         Key::Enter => "CR",
         Key::Backspace => "BS",
         Key::Tab => "Tab",
+        Key::Delete => "Del",
         Key::Left => "Left",
         Key::Right => "Right",
         Key::Up => "Up",
         Key::Down => "Down",
+        Key::Home => "Home",
+        Key::End => "End",
+        Key::PageUp => "PageUp",
+        Key::PageDown => "PageDown",
+        Key::F2 => "F2",
     };
     keys.push('<');
     keys.push_str(prefix);

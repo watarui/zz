@@ -10,10 +10,10 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::key::{Key, KeyInput};
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
-use crate::vim::input::{Key, KeyInput};
 use crate::vim::state::{AutoIndent, Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
 
@@ -470,8 +470,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::key::Modifier;
     use crate::text::Buffer;
-    use crate::vim::Modifier;
     use crate::vim::harness::Harness;
 
     /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`。期待値は Neovim（`nvim --clean --headless`。

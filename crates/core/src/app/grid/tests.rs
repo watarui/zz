@@ -8,6 +8,7 @@ use std::mem;
 use proptest::prelude::*;
 
 use super::*;
+use crate::key::{Key, Modifier};
 use crate::sheet::Delimiter;
 use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
@@ -329,6 +330,36 @@ fn moves_with_count() {
     assert_eq!(grid.cursor(), (0, 2));
     grid.keys("3<Down>");
     assert_eq!(grid.cursor(), (3, 2));
+}
+
+/// Cmd 付きのキー（アプリのショートカット）は、どちらの流儀でも、セルを書いている途中でも受け取らない
+#[test]
+fn platform_keys_are_left_to_app_shortcuts() {
+    let cmd = |key| {
+        Event::Key(KeyInput {
+            key,
+            modifier: Modifier::Platform,
+            at: Millis(0),
+        })
+    };
+    for mut grid in [Harness::new(TABLE), Harness::plain(TABLE)] {
+        grid.keys("<Down><Right>");
+        for key in [
+            Key::Char('d'),
+            Key::Char('j'),
+            Key::Left,
+            Key::Delete,
+            Key::Escape,
+        ] {
+            assert!(!grid.send(cmd(key)), "{key:?}");
+        }
+        assert_eq!(grid.cursor(), (1, 1));
+        assert_eq!(grid.grid.pending_keys(), "");
+        assert_eq!(grid.text, TABLE);
+        grid.keys("<F2>");
+        assert!(!grid.send(cmd(Key::Escape)));
+        assert!(grid.grid.is_editing());
+    }
 }
 
 #[test]

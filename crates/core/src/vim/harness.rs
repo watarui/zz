@@ -11,9 +11,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::state::{Insert, Mode};
 use super::text::{VimText, grapheme_width};
 use super::{
-    Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Reaction, ScreenRow, ScreenRows,
-    Settings, View, Viewport, Vim, Wrap,
+    Command, Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, Wrap,
 };
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{Buffer, TextSource};
 
 /// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない。

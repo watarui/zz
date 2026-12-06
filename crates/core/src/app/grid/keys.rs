@@ -4,11 +4,16 @@
 //! Vim を使わないときは表計算ソフトと同じで、打った文字でそのまま書き始める。
 
 use super::motion::Motion;
-use super::{Caret, Key, KeyInput, Keymap, Mode, Modifier, Pending, Shape, Step};
+use super::{Caret, Keymap, Mode, Pending, Shape, Step};
+use crate::key::{Key, KeyInput, Modifier};
 
 impl Step<'_, '_> {
     /// キー 1 回。受け取らなかったら `false`（入力欄やアプリのショートカットに任せる）
     pub(super) fn key(&mut self, input: KeyInput) -> bool {
+        // アプリのショートカット（Cmd）は使わない（Shell も渡さない）
+        if input.modifier == Modifier::Platform {
+            return false;
+        }
         if self.editing() {
             return self.editing_key(input);
         }

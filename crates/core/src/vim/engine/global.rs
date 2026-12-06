@@ -6,10 +6,11 @@
 
 use std::ops::Range;
 
+use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
 use crate::vim::ex::{GlobalCommand, Matching};
-use crate::vim::input::{Event, Key, KeyInput, Millis};
+use crate::vim::input::Event;
 use crate::vim::state::Mode;
 
 use super::Step;

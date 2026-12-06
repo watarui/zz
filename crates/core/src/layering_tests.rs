@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 
 /// モジュールの層（下から順）
 const LAYERS: &[&[&str]] = &[
-    // 土台（ほかのモジュールを使わない）。`mode` はステータスバーに出すモード（外からは `vim::ModeKind`）
+    // 土台（ほかのモジュールを使わない）。`mode` はステータスバーに出すモード（外からは `vim::ModeKind`）、
+    // `key` は Vim と表が共に使うキーの語彙
     &[
-        "text", "encoding", "i18n", "mode", "jsonc", "metrics", "env_path",
+        "text", "encoding", "i18n", "mode", "jsonc", "metrics", "env_path", "key",
     ],
     // 設定の解析・検索・git の読み方・コマンドラインの引数の読み方
     &["config", "search", "git", "cli"],

@@ -5,9 +5,9 @@
 
 use super::motion::Motion;
 use super::sync::After;
-use super::{Caret, Command, Draft, Key, KeyInput, Mode, Modifier, Pending, Settings, Step};
+use super::{Caret, Command, Draft, Mode, Pending, Settings, Step};
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::sheet::edit;
-use crate::vim::Millis;
 
 /// 入力欄を閉じたあとの行き先
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

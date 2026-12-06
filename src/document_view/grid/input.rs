@@ -1,9 +1,9 @@
 //! 表表示のキー・マウス・クリップボードの操作を、状態機械の出来事（`GridEvent`）に直す。
 
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, MouseDownEvent, Window};
-use zz_core::app::grid::{Event as GridEvent, Key, KeyInput, Modifier, Shape};
+use zz_core::app::grid::{Event as GridEvent, Shape};
+use zz_core::key::{Key, KeyInput, Millis, Modifier};
 use zz_core::sheet::CellPos;
-use zz_core::vim::Millis;
 
 use super::DocumentView;
 

@@ -9,10 +9,11 @@ use std::path::PathBuf;
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
+use zz_core::key::{Key, KeyInput};
 use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
-use zz_core::vim::{Event, InsertSource, Key, KeyInput, Overwrite};
+use zz_core::vim::{Event, InsertSource, Overwrite};
 
 use super::DocumentView;
 use super::editor::TextChange;

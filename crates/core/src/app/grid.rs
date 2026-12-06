@@ -50,71 +50,18 @@ use std::fmt;
 
 use crate::config::EscapeSequence;
 use crate::i18n::Message;
+use crate::key::{KeyInput, Millis};
 use crate::sheet::edit::{Sort, SortKeys};
 use crate::sheet::shown::Shown;
 use crate::sheet::sort::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::Replacement;
-use crate::vim::{Millis, ModeKind};
+use crate::vim::ModeKind;
 
 use super::document::Access;
 use operator::Register;
 use sync::After;
 use vim_keys::Pending;
-
-/// 押されたキー
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Key {
-    /// 文字のキー（Shift を反映済み。`G` など）
-    Char(char),
-    Enter,
-    Escape,
-    Tab,
-    Backspace,
-    Delete,
-    Left,
-    Right,
-    Up,
-    Down,
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    F2,
-}
-
-/// 修飾キー。アプリのショートカット（Cmd / Ctrl と文字）はキーとしては渡さず、
-/// [`Event::Copy`] などの出来事にして渡す
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Modifier {
-    #[default]
-    None,
-    /// 文字のキーの Shift は [`Key::Char`] に反映済みなので、文字でないキーにだけ付ける
-    Shift,
-    /// Ctrl（`Ctrl-d` なら [`Key::Char`] は `'d'`）
-    Control,
-}
-
-/// キー入力 1 回
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct KeyInput {
-    pub key: Key,
-    pub modifier: Modifier,
-    /// 単調に増える時刻（`jk` で抜けるときの待ち時間に使う）
-    pub at: Millis,
-}
-
-impl KeyInput {
-    /// 修飾なしのキー
-    #[must_use]
-    pub const fn plain(key: Key, at: Millis) -> Self {
-        Self {
-            key,
-            modifier: Modifier::None,
-            at,
-        }
-    }
-}
 
 /// キーの流儀
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -317,25 +264,8 @@ impl fmt::Display for Notice {
     }
 }
 
-/// [`Grid::handle`] の結果
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reaction {
-    /// 受け取った。依頼を順に当てる（空のこともある）
-    Handled(Vec<Command>),
-    /// 受け取らない。キーをそのまま渡す（入力欄への文字入力・アプリのショートカット）
-    PassThrough,
-}
-
-impl Reaction {
-    /// 依頼の並び（[`Reaction::PassThrough`] なら空）
-    #[must_use]
-    pub fn commands(&self) -> &[Command] {
-        match self {
-            Self::Handled(commands) => commands,
-            Self::PassThrough => &[],
-        }
-    }
-}
+/// [`Grid::handle`] の結果。受け取らなかったキー（入力欄への文字入力・アプリのショートカット）はそのまま渡す
+pub type Reaction = crate::key::Reaction<Command>;
 
 /// 選んでいる範囲の形
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

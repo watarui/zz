@@ -3,11 +3,12 @@
 //! 回数・次のキーを待つ前置き（`g` `r` `f` `m` `'` `i` `a` `]` `[`）・オペレータの組み立てをここで受け、
 //! 動きそのものは機能ごとのファイル（モーション・オペレータ・Visual など）に渡す。
 
+use crate::key::{Key, MAX_COUNT};
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Overwrite, Prompt, ScreenPosition, TabRequest};
 use crate::vim::ex::Joining;
-use crate::vim::input::{Key, Wrap};
+use crate::vim::input::Wrap;
 use crate::vim::state::{
     CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RegisterName, RepeatPlace, Scope,
     Visual, VisualKind,
@@ -15,9 +16,6 @@ use crate::vim::state::{
 
 use super::Step;
 use super::motion::Motion;
-
-/// 回数の上限（`99999` まで）
-const MAX_COUNT: usize = 99_999;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn normal_key(&mut self, key: Key, control: bool) {
@@ -51,7 +49,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // Enter は `+`（次の行の最初の空白でない文字。Vim と同じ）
             Key::Enter => '+',
             Key::Char(ch) => ch,
-            Key::Escape => return,
+            // Esc は上で済ませた。表のためのキー（Delete など）は入口（`Step::key`）で受け取らないので来ない
+            Key::Escape
+            | Key::Delete
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::F2 => return,
             // `Ctrl-I`（新しい位置へ戻る）は持っていないので、何もしない（打ちかけのコマンドはやめる）
             Key::Tab => return self.clear_pending(),
         };

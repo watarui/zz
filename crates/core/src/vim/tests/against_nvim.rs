@@ -57,10 +57,11 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 use super::Harness;
+use crate::key::Key;
 use crate::text::Buffer;
+use crate::vim::Settings;
 use crate::vim::state::{Mode, Operator, Register, RegisterKind, Registers, Replace, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
-use crate::vim::{Key, Settings};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
 struct Rng(u64);

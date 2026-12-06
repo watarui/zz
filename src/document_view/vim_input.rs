@@ -7,7 +7,8 @@
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
-use zz_core::vim::{Event, Key, KeyInput, Millis, ModeKind, Modifier};
+use zz_core::key::{Key, KeyInput, Millis, Modifier};
+use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
 

@@ -358,25 +358,8 @@ fn preview(text: &str) -> String {
     }
 }
 
-/// [`super::Vim::handle`] の結果
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reaction {
-    /// Vim が受け取った。依頼を順に当てる（空のこともある）
-    Handled(Vec<Command>),
-    /// Vim は受け取らない。キーをそのままエディタに渡す（Insert モードの文字入力など）
-    PassThrough,
-}
-
-impl Reaction {
-    /// 依頼の並び（[`Reaction::PassThrough`] なら空）
-    #[must_use]
-    pub fn commands(&self) -> &[Command] {
-        match self {
-            Self::Handled(commands) => commands,
-            Self::PassThrough => &[],
-        }
-    }
-}
+/// [`super::Vim::handle`] の結果。受け取らなかったキー（Insert モードの文字入力など）はそのままエディタに渡す
+pub type Reaction = crate::key::Reaction<Command>;
 
 #[cfg(test)]
 mod tests {

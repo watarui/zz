@@ -12,11 +12,11 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
+use crate::key::{KeyInput, Millis};
 use crate::mode::ModeKind;
 use crate::search::{CaseSensitivity, Direction, lower, upper};
 
 use super::command::Prompt;
-use super::input::{KeyInput, Millis};
 use super::text::{Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）

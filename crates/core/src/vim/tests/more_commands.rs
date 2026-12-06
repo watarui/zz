@@ -2,8 +2,9 @@
 
 use super::Harness;
 use crate::config::TabWidth;
+use crate::key::{Key, Modifier};
 use crate::vim::state::{Register, RegisterKind};
-use crate::vim::{Command, Key, ModeKind, Modifier, Settings};
+use crate::vim::{Command, ModeKind, Settings};
 
 /// カーソルのある行（1 始まり）
 fn line(vim: &Harness) -> usize {

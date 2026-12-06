@@ -378,7 +378,8 @@ fn m_quote_sets_the_context_mark() {
 /// 何千行に当てても、エディタへの編集は 1 回で済む）
 #[test]
 fn replays_ask_for_a_single_edit() {
-    use crate::vim::{Event, Key, KeyInput, Millis, View, Wrap};
+    use crate::key::{Key, KeyInput, Millis};
+    use crate::vim::{Event, View, Wrap};
     let press = |vim: &mut Harness, keys: &str| -> Vec<Command> {
         let mut last = Vec::new();
         for ch in keys.chars() {

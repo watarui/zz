@@ -286,7 +286,7 @@ fn a_new_external_selection_in_visual_puts_the_head_on_its_right_end() {
 /// Visual で Shift を押しながらの矢印でないキー（Shift-Enter など）は受け取らない
 #[test]
 fn shift_with_a_key_other_than_an_arrow_is_not_taken_in_visual() {
-    use crate::vim::{Key, Modifier};
+    use crate::key::{Key, Modifier};
 
     let mut vim = Harness::new("a|b\ncd");
     vim.keys("v");

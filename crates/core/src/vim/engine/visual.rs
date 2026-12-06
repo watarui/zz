@@ -7,10 +7,10 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
 use crate::vim::ex::Joining;
-use crate::vim::input::{Key, KeyInput, Modifier};
 use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 

@@ -54,11 +54,12 @@ mod visual;
 
 use std::ops::Range;
 
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::{Patched, TextSource};
 
 use super::Vim;
 use super::command::{Command, Notice, Reaction};
-use super::input::{Event, Key, KeyInput, Modifier, View};
+use super::input::{Event, View};
 use super::state::{LastVisual, MacroStep, Mode, Pending, RegisterName, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 
@@ -149,6 +150,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let (key, control) = match (input.key, input.modifier) {
             (_, Modifier::Platform | Modifier::Shift) => return false,
+            // 表のためのキーは使わない（Shell も渡さない。PageDown / PageUp は Ctrl-f / Ctrl-b にして渡す）
+            (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _) => {
+                return false;
+            }
             (Key::Char('[' | 'c'), Modifier::Control) => (Key::Escape, false),
             (key, modifier) => (key, modifier == Modifier::Control),
         };

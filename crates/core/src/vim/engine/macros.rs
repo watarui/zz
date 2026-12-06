@@ -5,9 +5,10 @@
 //! （[`Replay`]）。キーが失敗したら（モーションが動けない・検索で見つからないなど）、そこで止める
 //! （Vim と同じ。`100@a` で、行が尽きるまで繰り返せる）。
 
+use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::command::Command;
-use crate::vim::input::{Event, Key, KeyInput, Millis};
+use crate::vim::input::Event;
 use crate::vim::state::{CharCommand, MacroRecording, MacroStep, Prefix};
 
 use super::Step;

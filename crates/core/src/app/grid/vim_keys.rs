@@ -5,11 +5,9 @@ use std::iter;
 
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, Command, FindRequest, Grid, Key, KeyInput, Mode, Modifier, Place, Shape, Step};
+use super::{Caret, Command, FindRequest, Grid, Mode, Place, Shape, Step};
+use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::sheet::CellPos;
-
-/// 回数の上限（`99999` まで）
-const MAX_COUNT: usize = 99_999;
 
 /// 次のキーの意味を変える前置き
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -20,11 +20,12 @@ use std::ops::Range;
 use proptest::prelude::*;
 
 use super::*;
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::Buffer;
 use crate::text::shorten::display_width;
+use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
 use crate::vim::state::{MacroStep, Mark, Memory, RegisterKind};
-use crate::vim::{Key, KeyInput, Millis, ModeKind, Modifier};
 
 /// 待ちに入るキーと、その待ち
 struct Case {

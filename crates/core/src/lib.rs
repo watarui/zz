@@ -10,6 +10,7 @@ pub mod env_path;
 pub mod git;
 pub mod i18n;
 pub mod jsonc;
+pub mod key;
 pub mod layout;
 pub mod metrics;
 mod mode;

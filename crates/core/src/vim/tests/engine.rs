@@ -35,7 +35,7 @@ fn register_text(vim: &Harness) -> Option<&str> {
 
 mod motion {
     use super::Harness;
-    use crate::vim::{Key, Modifier};
+    use crate::key::{Key, Modifier};
 
     #[test]
     fn hjkl() {
@@ -234,6 +234,36 @@ mod motion {
         vim.press((Key::Char('s'), Modifier::Platform), 10);
         assert!(!vim.last_handled);
         assert_eq!(vim.text.as_str(), "abc");
+    }
+
+    /// 表のためのキー（Delete・Home・End・PageUp・PageDown・F2）は、どのモードでも受け取らず、打ちかけのキーも残す
+    #[test]
+    fn keys_used_only_by_the_table_pass_through() {
+        let table_keys = [
+            Key::Delete,
+            Key::Home,
+            Key::End,
+            Key::PageUp,
+            Key::PageDown,
+            Key::F2,
+        ];
+        let mut vim = Harness::new("a|b\ncd");
+        vim.keys("d");
+        for key in table_keys {
+            vim.press((key, Modifier::None), 10);
+            assert!(!vim.last_handled, "{key:?}");
+        }
+        vim.keys("d");
+        let mut without = Harness::new("a|b\ncd");
+        without.keys("dd");
+        assert_eq!(vim.marked(), without.marked());
+        assert_eq!(vim.text.as_str(), "cd");
+        vim.keys("i");
+        for key in table_keys {
+            vim.press((key, Modifier::Control), 10);
+            assert!(!vim.last_handled, "{key:?}");
+        }
+        assert_eq!(vim.mode(), crate::vim::ModeKind::Insert);
     }
 
     #[test]
@@ -565,10 +595,9 @@ mod mode {
 
 mod escape_sequence {
     use super::Harness;
+    use crate::key::{Key, KeyInput, Millis, Modifier};
     use crate::text::Buffer;
-    use crate::vim::{
-        Command, Event, Key, KeyInput, Millis, ModeKind, Modifier, Settings, cursor_leaving_insert,
-    };
+    use crate::vim::{Command, Event, ModeKind, Settings, cursor_leaving_insert};
 
     #[test]
     fn jk_returns_to_normal() {

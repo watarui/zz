@@ -8,6 +8,7 @@ use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, FindRequest, Reaction, View};
+use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::CellPos;
 use zz_core::sheet::follow::followed_row;
@@ -110,7 +111,7 @@ impl DocumentView {
             }
             // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
             Command::OpenCommandLine => {
-                let colon = vim::KeyInput::plain(vim::Key::Char(':'), self.now());
+                let colon = KeyInput::plain(Key::Char(':'), self.now());
                 self.send(vim::Event::Key(colon), window, cx);
             }
             Command::Notify(notice) => {

@@ -1,70 +1,8 @@
-//! Vim に渡す入力（キー・イベント・画面の情報）
+//! Vim に渡す入力（イベント・画面の情報）。キーの型は表と共通（[`crate::key`]）
 
 use std::ops::{Range, RangeInclusive};
 
-/// 押されたキー
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Key {
-    /// 文字のキー（Shift を反映済み。`G` など）
-    Char(char),
-    Escape,
-    Enter,
-    Backspace,
-    /// Insert モードでは `smarttab`（次の字下げの幅の倍数の列まで空白を入れる）。ほかのモードでは何もしない
-    Tab,
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
-/// 修飾キー。Vim が見るのは Control だけで、Cmd（Linux では keyd で変換した Ctrl 系）が付いたキーは
-/// アプリのショートカットとしてエディタに任せる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Modifier {
-    #[default]
-    None,
-    /// Ctrl（`Ctrl-r` なら [`Key::Char`] は `'r'`）
-    Control,
-    /// アプリのショートカットの修飾キー（macOS の Cmd）
-    Platform,
-    /// Shift と矢印キー（範囲を選ぶ）。文字のキーの Shift は [`Key::Char`] に反映済みなので使わない
-    Shift,
-}
-
-/// 単調に増える時刻（ミリ秒）。`jk` で抜けるときの待ち時間に使う。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct Millis(pub u64);
-
-/// キー入力 1 回
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct KeyInput {
-    pub key: Key,
-    pub modifier: Modifier,
-    pub at: Millis,
-}
-
-impl KeyInput {
-    /// 修飾なしのキー
-    #[must_use]
-    pub const fn plain(key: Key, at: Millis) -> Self {
-        Self {
-            key,
-            modifier: Modifier::None,
-            at,
-        }
-    }
-
-    /// Ctrl 付きの文字
-    #[must_use]
-    pub const fn control(ch: char, at: Millis) -> Self {
-        Self {
-            key: Key::Char(ch),
-            modifier: Modifier::Control,
-            at,
-        }
-    }
-}
+use crate::key::KeyInput;
 
 /// Vim に起きたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

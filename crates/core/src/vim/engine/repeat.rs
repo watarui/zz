@@ -6,10 +6,11 @@
 
 use std::ops::Range;
 
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Reaction};
-use crate::vim::input::{Event, Key, KeyInput, Millis, Modifier, View, Viewport, Wrap};
+use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{Change, Mode, Recording, Visual, VisualKind};
 use crate::vim::text::VimText;
 

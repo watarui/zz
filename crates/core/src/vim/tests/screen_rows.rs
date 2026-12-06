@@ -7,10 +7,11 @@
 use proptest::prelude::*;
 
 use super::Harness;
+use crate::key::{Key, KeyInput, Millis};
 use crate::vim::harness::FixedWidth;
 use crate::vim::state::MacroStep;
 use crate::vim::text::DisplayColumn;
-use crate::vim::{Key, KeyInput, Millis, ScreenRow, ScreenRows};
+use crate::vim::{ScreenRow, ScreenRows};
 
 /// 46 文字（20 列で 20 / 20 / 6 文字の 3 段）・`short`・36 文字（20 / 16 の 2 段）
 const TEXT: &str =

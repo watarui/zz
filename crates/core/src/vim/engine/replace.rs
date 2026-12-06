@@ -11,8 +11,9 @@
 
 use std::ops::Range;
 
+use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
-use crate::vim::input::{Event, Key, KeyInput, Millis};
+use crate::vim::input::Event;
 use crate::vim::state::{AutoIndent, Mode, Recording, Replace, ReplaceStart, Replaced};
 use crate::vim::text::DisplayColumn;
 
