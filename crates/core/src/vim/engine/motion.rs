@@ -629,15 +629,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .push(Command::ScrollLines(if down { signed } else { -signed }));
     }
 
-    /// `Ctrl-d` `Ctrl-u`（半画面）、`Ctrl-f` `Ctrl-b`（1 画面）。表示とカーソルを同じ行数だけ動かす。
-    pub(super) fn scroll_page(&mut self, ch: char) {
+    /// `Ctrl-d` `Ctrl-u`（`half`。半画面）、`Ctrl-f` `Ctrl-b`（1 画面）。表示とカーソルを同じ行数だけ動かす。
+    pub(super) fn scroll_page(&mut self, half: bool, direction: Direction) {
         let count = self.vim.pending.count.take();
-        let lines = scroll_lines(
-            matches!(ch, 'd' | 'u'),
-            self.view.viewport.page_lines,
-            count,
-        );
-        let down = matches!(ch, 'd' | 'f');
+        let lines = scroll_lines(half, self.view.viewport.page_lines, count);
+        let down = direction == Direction::Forward;
         let cursor = self.cursor();
         let line = self.text.line(cursor);
         let target_line = if down {

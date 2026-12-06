@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
+use crate::vim::keymap::PutSide;
 use crate::vim::state::{Mode, Register, RegisterKind, RegisterName, Taken, Visual, VisualKind};
 
 use super::Step;
@@ -41,8 +42,12 @@ pub(super) enum PutOver {
 }
 
 impl PutOver {
-    pub(super) fn of(key: char) -> Self {
-        if key == 'P' { Self::Keep } else { Self::Swap }
+    /// Visual の `p`（`After`）は入れ替え、`P` はレジスタを変えない
+    pub(super) const fn of(side: PutSide) -> Self {
+        match side {
+            PutSide::After => Self::Swap,
+            PutSide::Before => Self::Keep,
+        }
     }
 }
 

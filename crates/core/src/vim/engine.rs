@@ -10,7 +10,8 @@
 //! | ファイル | 中身 |
 //! |---|---|
 //! | `engine.rs` | `Step` の定義、イベントの振り分け、キーの入口、どの機能も使う基本の操作 |
-//! | `engine/normal.rs` | Normal / Visual モードのキーの振り分け（回数・`g` などの前置き・`r` `f` `m` のあとの 1 文字・Ctrl）と Normal モードのコマンド |
+//! | `engine/normal.rs` | Normal / Visual モードのキーの振り分け（回数・`g` などの前置き・`r` `f` `m` のあとの 1 文字・Ctrl）。どのキーが何かは [`super::keymap`] の表で引く |
+//! | `engine/key_command.rs` | 表でコマンド（`i` `o` `x` `p` `u` `n` `gt` `zt` `ZZ` `Ctrl-d` …）に当たったキーの実行と、そのあとの片付け |
 //! | `engine/motion.rs` | モーション（`hjkl` `w` `e` `f` `%` `H` `M` `L` `gg` `G` `{` `}` …）の行き先とスクロール（`Ctrl-d` など） |
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
 //! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
@@ -61,6 +62,7 @@ use crate::text::{Patched, TextSource};
 use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, View};
+use super::keymap;
 use super::state::{LastVisual, MacroStep, Mode, Pending, RegisterName, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 
@@ -129,15 +131,12 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     out: Vec<Command>,
 }
 
-/// Normal / Visual モードで Vim が使う Ctrl のキー（`Ctrl-R` やり直す・`Ctrl-V` 矩形選択・
-/// `Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` `Ctrl-E` `Ctrl-Y` スクロール・`Ctrl-A` `Ctrl-X` 数を足す / 引く）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
+/// Normal / Visual モードで Vim が使う Ctrl のキー（キーの割り当ての表に Ctrl の行があるもの。
+/// [`keymap::takes_control`]）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
 /// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
-fn uses_control(key: Key) -> bool {
+fn takes_control(key: Key) -> bool {
     match key {
-        Key::Char(ch) => matches!(
-            ch,
-            'r' | 'v' | 'd' | 'u' | 'f' | 'b' | 'e' | 'y' | 'a' | 'x'
-        ),
+        Key::Char(ch) => keymap::takes_control(keymap::VIM, ch),
         _ => true,
     }
 }
@@ -177,7 +176,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Mode::CommandLine(_) => false,
             // Vim が使わない Ctrl のキーは受け取らず、打ちかけのキーも残す。アプリのショートカット
             // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる
-            Mode::Normal | Mode::Visual(_) if control && !uses_control(key) => false,
+            Mode::Normal | Mode::Visual(_) if control && !takes_control(key) => false,
             Mode::Normal | Mode::Visual(_) => {
                 self.settle_jump_after_insert();
                 self.record_macro_step(MacroStep::Key(input));

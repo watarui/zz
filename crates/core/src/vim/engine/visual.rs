@@ -9,15 +9,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
-use crate::vim::command::{Command, Prompt};
+use crate::vim::command::Command;
 use crate::vim::ex::Joining;
+use crate::vim::keymap::BlockReach;
 use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
 use super::motion::MotionKind;
 use super::operator::shift_direction;
-use super::register::PutOver;
 
 /// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
 fn visual_selection<T: TextSource + ?Sized>(text: &VimText<'_, T>, visual: Visual) -> Range<usize> {
@@ -104,43 +104,30 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         });
     }
 
-    /// Visual モードで、モーション・前置き・オペレータのどれでもなかったキー
-    pub(super) fn visual_command(&mut self, ch: char, visual: Visual) {
-        if visual.kind == VisualKind::Block && self.block_command(ch, visual) {
-            return;
-        }
-        match ch {
-            'v' | 'V' => {
-                let kind = if ch == 'v' {
-                    VisualKind::Char
-                } else {
-                    VisualKind::Line
-                };
-                if visual.kind == kind {
-                    self.exit_visual();
-                } else {
-                    self.set_visual(Visual { kind, ..visual });
-                }
+    /// `v` `V` `Ctrl-v`: その種類の Visual を始める。Visual の中なら種類を変え（両端は保つ）、同じ種類なら抜ける
+    pub(super) fn switch_visual(&mut self, kind: VisualKind) {
+        match self.vim.mode.visual() {
+            Some(visual) if visual.kind == kind => self.exit_visual(),
+            Some(visual) => self.set_visual(Visual { kind, ..visual }),
+            None => {
+                let cursor = self.cursor();
+                self.set_visual(Visual {
+                    kind,
+                    anchor: cursor,
+                    head: cursor,
+                });
             }
-            'o' => self.set_visual(Visual {
+        }
+    }
+
+    /// Visual の `o`: 選択の両端を入れ替える（カーソルが反対の端へ行く）
+    pub(super) fn swap_visual_ends(&mut self) {
+        if let Some(visual) = self.vim.mode.visual() {
+            self.set_visual(Visual {
                 anchor: visual.head,
                 head: visual.anchor,
                 ..visual
-            }),
-            'x' => self.apply_visual_operator(Operator::Delete),
-            's' => self.apply_visual_operator(Operator::Change),
-            'X' | 'D' | 'Y' | 'C' | 'S' | 'R' => self.apply_to_visual_lines(ch, visual),
-            'p' | 'P' => self.put_over_visual(visual, PutOver::of(ch)),
-            '~' => self.change_visual_case(Operator::ToggleCase),
-            'u' => self.change_visual_case(Operator::Lowercase),
-            'U' => self.change_visual_case(Operator::Uppercase),
-            'J' => self.join_visual(visual, Joining::Spaced),
-            'n' | 'N' => self.search_again(ch == 'N'),
-            _ => {
-                if let Some(prompt) = Prompt::from_key(ch) {
-                    self.open_command_line(prompt, None);
-                }
-            }
+            });
         }
     }
 
@@ -152,17 +139,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.join_lines((upper - lower + 1).max(2), Some(lower), joining);
     }
 
-    /// 大文字の `X` `D`（消す）`Y`（ヤンク）`C` `S` `R`（変更）: 選んだ行全体に当てる。矩形では、`D` `C` は
-    /// 矩形の左端から行末まで、`X` `Y` は矩形のまま（`x` `y` と同じ）。`S` `R` は矩形でも行全体（Vim と同じ）
-    fn apply_to_visual_lines(&mut self, ch: char, visual: Visual) {
-        let operator = match ch {
-            'X' | 'D' => Operator::Delete,
-            'Y' => Operator::Yank,
-            _ => Operator::Change,
-        };
-        match (visual.kind, ch) {
-            (VisualKind::Block, 'X' | 'Y') => {}
-            (VisualKind::Block, 'D' | 'C') => {
+    /// 大文字の `X` `D`（消す）`Y`（ヤンク）`C` `S` `R`（変更）: 選んだ行全体に当てる。矩形では `block` まで:
+    /// `D` `C` は矩形の左端から行末まで、`X` `Y` は矩形のまま（`x` `y` と同じ）。`S` `R` は矩形でも行全体（Vim と同じ）
+    pub(super) fn apply_to_visual_lines(
+        &mut self,
+        operator: Operator,
+        block: BlockReach,
+        visual: Visual,
+    ) {
+        match (visual.kind, block) {
+            (VisualKind::Block, BlockReach::AsIs) => {}
+            (VisualKind::Block, BlockReach::ToLineEnd) => {
                 self.vim.memory.desired_column = Some(DisplayColumn::End);
             }
             _ => {

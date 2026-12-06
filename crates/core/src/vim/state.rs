@@ -330,17 +330,6 @@ impl Operator {
         }
     }
 
-    /// `g` のあとのキー（`gu` `gU` `g~`）
-    #[must_use]
-    pub const fn from_g_key(ch: char) -> Option<Self> {
-        match ch {
-            'u' => Some(Self::Lowercase),
-            'U' => Some(Self::Uppercase),
-            '~' => Some(Self::ToggleCase),
-            _ => None,
-        }
-    }
-
     /// 大文字・小文字を変えるなら、そのキー（`guu` の 2 つ目の `u` など）
     #[must_use]
     pub const fn case_key(self) -> Option<char> {
@@ -485,18 +474,6 @@ impl Find {
             (Direction::Forward, FindStop::Before) => 't',
             (Direction::Backward, FindStop::Before) => 'T',
         }
-    }
-
-    #[must_use]
-    pub const fn from_key(ch: char) -> Option<Self> {
-        let (direction, stop) = match ch {
-            'f' => (Direction::Forward, FindStop::On),
-            'F' => (Direction::Backward, FindStop::On),
-            't' => (Direction::Forward, FindStop::Before),
-            'T' => (Direction::Backward, FindStop::Before),
-            _ => return None,
-        };
-        Some(Self { direction, stop })
     }
 
     #[must_use]
@@ -951,44 +928,6 @@ pub struct Memory {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-
-    const OPERATORS: [Operator; 8] = [
-        Operator::Delete,
-        Operator::Yank,
-        Operator::Change,
-        Operator::Indent,
-        Operator::Outdent,
-        Operator::Lowercase,
-        Operator::Uppercase,
-        Operator::ToggleCase,
-    ];
-
-    /// オペレータのキーを読み直すと、元のオペレータに戻る（`g` で始まるものは `g` のあとのキーで）
-    #[test]
-    fn operator_keys_round_trip() {
-        for operator in OPERATORS {
-            let key = operator.key();
-            let parsed = match key.strip_prefix('g') {
-                Some(rest) => rest.chars().next().and_then(Operator::from_g_key),
-                None => key.chars().next().and_then(Operator::from_key),
-            };
-            assert_eq!(parsed, Some(operator), "{key}");
-            // 大文字・小文字を変えるものだけ、`guu` の 2 つ目のキーを持つ
-            assert_eq!(operator.case_key().is_some(), key.starts_with('g'), "{key}");
-        }
-    }
-
-    #[test]
-    fn find_keys_round_trip_and_reverse() {
-        for key in ['f', 'F', 't', 'T'] {
-            let find = Find::from_key(key).unwrap();
-            assert_eq!(find.key(), key);
-            assert_eq!(find.reversed().reversed(), find);
-            assert_ne!(find.reversed().key(), key);
-            assert_eq!(find.reversed().stop, find.stop);
-        }
-        assert_eq!(Find::from_key('x'), None);
-    }
 
     #[test]
     fn mode_names_are_distinct_and_visual_modes_are_marked() {

@@ -10,7 +10,6 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::text::TextSource;
 use crate::vim::state::{
     AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual,
-    VisualKind,
 };
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
@@ -71,26 +70,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         block_ranges(&self.text, visual, self.vim.memory.desired_column)
     }
 
-    /// `Ctrl-v`: 矩形選択を始める（ほかの Visual モードなら矩形に変える）。矩形選択の中なら抜ける
-    pub(super) fn toggle_block_visual(&mut self) {
-        match self.vim.mode.visual() {
-            Some(Visual {
-                kind: VisualKind::Block,
-                ..
-            }) => self.exit_visual(),
-            visual => {
-                let cursor = self.cursor();
-                let (anchor, head) = visual.map_or((cursor, cursor), |v| (v.anchor, v.head));
-                self.set_visual(Visual {
-                    kind: VisualKind::Block,
-                    anchor,
-                    head,
-                });
-            }
-        }
-    }
-
-    /// 矩形選択だけのコマンド。処理したら true。
+    /// 矩形選択だけのコマンド（キーの割り当ての表に載せない）。処理したら true。
     pub(super) fn block_command(&mut self, ch: char, visual: Visual) -> bool {
         match ch {
             'I' => self.block_insert(visual, BlockEdge::Left),
@@ -111,7 +91,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     ..visual
                 });
             }
-            'p' | 'P' => self.put_over_block(visual, PutOver::of(ch)),
+            'p' => self.put_over_block(visual, PutOver::Swap),
+            'P' => self.put_over_block(visual, PutOver::Keep),
             _ => return false,
         }
         true
@@ -555,6 +536,7 @@ enum BlockEdge {
 mod tests {
     use super::*;
     use crate::text::Buffer;
+    use crate::vim::state::VisualKind;
     use proptest::prelude::*;
 
     fn block(anchor: usize, head: usize) -> Visual {

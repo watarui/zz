@@ -10,11 +10,11 @@
 
 use crate::search::Direction;
 
-use super::command::{ScreenPosition, TabRequest};
+use super::command::{Prompt, ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
 pub use super::ex::Joining;
-pub use super::state::{CharCommand, Find, FindStop, MarkJump, Operator, Scope};
+pub use super::state::{CharCommand, Find, FindStop, MarkJump, Operator, Scope, VisualKind};
 
 /// キーの割り当ての 1 行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +58,15 @@ pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
         places,
         bound,
         hint: None,
+    }
+}
+
+/// Ctrl と文字のキーの行（前置きなし・説明なし）
+#[must_use]
+pub const fn ctrl(ch: char, places: Places, bound: Bound) -> Binding {
+    Binding {
+        chord: Chord::Control(ch),
+        ..key(ch, places, bound)
     }
 }
 
@@ -162,22 +171,92 @@ pub enum Bound {
 pub enum KeyCommand {
     /// 入力に入る（`i` `a` `I` `A` `gi` `gI`）。回数があれば、抜けるときに入力した文字列をその回数にする
     Insert(InsertAt),
+    /// 置換モードに入る（`R`）
+    ReplaceMode,
+    /// 下（Forward）/ 上に行を開いて入力に入る（`o` `O`）
+    OpenLine(Direction),
+    /// Visual に入る（`v` `V` `Ctrl-v`）。Visual では種類を変え、同じ種類なら抜ける
+    Visual(VisualKind),
+    /// 選択の両端を入れ替える（Visual の `o`）
+    SwapVisualEnds,
     /// 直前の選択を選び直す（`gv`）
     Reselect,
+    /// 選んだ行全体にオペレータを当てる（Visual の `X` `D` `Y` `C` `S` `R`。矩形のときの範囲は `block`）
+    VisualLines {
+        operator: Operator,
+        block: BlockReach,
+    },
+    /// カーソルの文字を回数分消す（`x` `X`）。空の行では何もしない（`dl` とは違う）。Visual では選択を消す
+    DeleteChar(Direction),
+    /// モーションにオペレータを当てる（`s` `Y` `D` `C`）。Visual では選択に当てる（Visual の `s`）
+    Operate(Operator, Motion),
+    /// カーソルの行から回数分の行にオペレータを当てる（`S`）
+    OperateLines(Operator),
+    /// カーソルの文字の大文字・小文字を入れ替えて進む（Normal の `~`）
+    ToggleCaseChar,
     /// 行をつなぐ（`J` は空白 1 つで、`gJ` はそのまま。Visual では選んだ行）
     Join(Joining),
-    /// 次 / 前のタブ（`gt` `gT`。回数の読み方は [`tab_requests`]）
-    Tab(Direction),
+    /// 直前の置換をこの行に繰り返す（`&`）
+    RepeatSubstitute,
+    /// 貼る（`p` `P`。Visual では選択に貼る）
+    Put(PutSide),
+    /// 数を足す・引く（`Ctrl-a` `Ctrl-x`）。`progressive` は Visual の `g Ctrl-a` `g Ctrl-x`（行ごとに増やす）
+    Increment { sign: Sign, progressive: bool },
+    /// 元に戻す（`u`）
+    Undo,
+    /// やり直す（`Ctrl-r`）
+    Redo,
+    /// 直前の `f` `F` `t` `T` を繰り返す（`;`。逆向きは `,`）
+    RepeatFind { reversed: bool },
+    /// 直前の検索を繰り返す（`n`。逆向きは `N`）。オペレータのあとは見つけた所までに当てる
+    SearchAgain { reversed: bool },
+    /// カーソルの単語を探す（`*` `#`）
+    SearchWord(Direction),
+    /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
+    CommandLine(Prompt),
     /// 検索バーを開く（`g/`。Vim の `/` はコマンドラインのまま）
     OpenFindBar,
+    /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
+    Macro,
+    /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b`）
+    ScrollPage { half: bool, direction: Direction },
+    /// 表示を回数分の行だけスクロールする（`Ctrl-e` `Ctrl-y`）
+    ScrollView(Direction),
     /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`。回数があれば、その行へ動いてから）
     ScrollCursorTo(ScreenPosition),
+    /// 次 / 前のタブ（`gt` `gT`。回数の読み方は [`tab_requests`]）
+    Tab(Direction),
     /// 書いて閉じる（`ZZ`。`:x`）
     SaveAndClose,
     /// 書かずに閉じる（`ZQ`。`:q!`）
     CloseWithoutSaving,
     /// Visual・オペレータのあとの `gI`: 入力に入らず行頭へ動く（Neovim と同じ。案内に出さない）
     LineStartOnly,
+}
+
+/// 矩形の Visual で、大文字の `X` `D` `Y` `C` `S` `R` が当てる範囲（文字・行の Visual では、どれも行全体）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockReach {
+    /// 矩形のまま（`X` `Y`。`x` `y` と同じ）
+    AsIs,
+    /// 矩形の左端から行末まで（`D` `C`）
+    ToLineEnd,
+    /// 行全体（`S` `R`。Vim と同じ）
+    WholeLines,
+}
+
+/// 貼る側（`p` は後ろ、`P` は前）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutSide {
+    After,
+    Before,
+}
+
+/// 数を足すか引くか（`Ctrl-a` `Ctrl-x`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Add,
+    Subtract,
 }
 
 /// 入力をどこから始めるか
@@ -276,7 +355,9 @@ pub enum ScreenLine {
 
 const ALL: Places = Places::ALL;
 const NORMAL: Places = Places::NORMAL;
+const VISUAL: Places = Places::VISUAL;
 const NO_OPERATOR: Places = Places::NO_OPERATOR;
+const NOT_VISUAL: Places = Places::NOT_VISUAL;
 const NOT_NORMAL: Places = Places::NOT_NORMAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
@@ -289,6 +370,39 @@ const fn command(ch: char, places: Places, command: KeyCommand) -> Binding {
 
 const fn operator(ch: char, operator: Operator) -> Binding {
     key(ch, ALL, Bound::Operator(operator))
+}
+
+/// 次の 1 文字を待つキー
+const fn waits(ch: char, places: Places, command: CharCommand) -> Binding {
+    key(ch, places, Bound::Char(command))
+}
+
+/// `f` `F` `t` `T`
+const fn find(ch: char, direction: Direction, stop: FindStop) -> Binding {
+    waits(ch, ALL, CharCommand::Find(Find { direction, stop }))
+}
+
+/// モーションにオペレータを当てるコマンド（`s` `Y` `D` `C`）
+const fn operate(ch: char, places: Places, operator: Operator, motion: Motion) -> Binding {
+    command(ch, places, KeyCommand::Operate(operator, motion))
+}
+
+/// Visual の大文字の `X` `D` `Y` `C` `S` `R`
+const fn visual_lines(ch: char, operator: Operator, block: BlockReach) -> Binding {
+    command(ch, VISUAL, KeyCommand::VisualLines { operator, block })
+}
+
+/// Normal・Visual の Ctrl のキー（オペレータのあとでは、打ちかけを捨てるだけ）
+const fn control(ch: char, command: KeyCommand) -> Binding {
+    ctrl(ch, NO_OPERATOR, Bound::Command(command))
+}
+
+const fn scroll_page(half: bool, direction: Direction) -> KeyCommand {
+    KeyCommand::ScrollPage { half, direction }
+}
+
+const fn increment(sign: Sign, progressive: bool) -> KeyCommand {
+    KeyCommand::Increment { sign, progressive }
 }
 
 /// `z` のあとの `t` `z` `b`（オペレータのあと `dz` は、次のキーごと捨てる）
@@ -326,6 +440,90 @@ pub const VIM: &[Binding] = &[
     motion('-', Motion::LineFirstNonBlank(Direction::Backward)),
     motion('_', Motion::CurrentLineFirstNonBlank),
     motion('|', Motion::Column),
+    // 前置き（次のキーで意味が決まる）。オペレータのあとの `z`（`dzt`）も次のキーまで読み、打ちかけごと捨てる
+    key('g', ALL, Bound::Lead(Lead::G)),
+    key('z', ALL, Bound::Lead(Lead::Scroll)),
+    key('Z', NORMAL, Bound::Lead(Lead::Z)),
+    key(']', ALL, Bound::Lead(Lead::Bracket(Direction::Forward))),
+    key('[', ALL, Bound::Lead(Lead::Bracket(Direction::Backward))),
+    // 次の 1 文字を待つ。オペレータのあとの `"`（`d"a`）は、Vim と同じく打ちかけごと捨てる
+    find('f', Direction::Forward, FindStop::On),
+    find('F', Direction::Backward, FindStop::On),
+    find('t', Direction::Forward, FindStop::Before),
+    find('T', Direction::Backward, FindStop::Before),
+    waits('\'', ALL, CharCommand::JumpMark(MarkJump::Line)),
+    waits('`', ALL, CharCommand::JumpMark(MarkJump::Exact)),
+    waits('r', NO_OPERATOR, CharCommand::Replace),
+    waits('m', NO_OPERATOR, CharCommand::SetMark),
+    waits('"', NO_OPERATOR, CharCommand::Register),
+    waits('@', NORMAL, CharCommand::Play),
+    // オペレータ（Visual なら選択に当てる。大文字・小文字の `u` `U` `~` は Visual だけ）
+    operator('d', Operator::Delete),
+    operator('y', Operator::Yank),
+    operator('c', Operator::Change),
+    operator('>', Operator::Indent),
+    operator('<', Operator::Outdent),
+    key('u', VISUAL, Bound::Operator(Operator::Lowercase)),
+    key('U', VISUAL, Bound::Operator(Operator::Uppercase)),
+    key('~', VISUAL, Bound::Operator(Operator::ToggleCase)),
+    // テキストオブジェクト（`diw` `va(`）
+    key('i', NOT_NORMAL, Bound::TextObject(Scope::Inner)),
+    key('a', NOT_NORMAL, Bound::TextObject(Scope::Around)),
+    // 入力に入る
+    command('i', NORMAL, KeyCommand::Insert(InsertAt::Cursor)),
+    command('a', NORMAL, KeyCommand::Insert(InsertAt::After)),
+    command('I', NORMAL, KeyCommand::Insert(InsertAt::FirstNonBlank)),
+    command('A', NORMAL, KeyCommand::Insert(InsertAt::LineEnd)),
+    command('R', NORMAL, KeyCommand::ReplaceMode),
+    command('o', NORMAL, KeyCommand::OpenLine(Direction::Forward)),
+    command('O', NORMAL, KeyCommand::OpenLine(Direction::Backward)),
+    // Visual
+    command('v', NO_OPERATOR, KeyCommand::Visual(VisualKind::Char)),
+    command('V', NO_OPERATOR, KeyCommand::Visual(VisualKind::Line)),
+    command('o', VISUAL, KeyCommand::SwapVisualEnds),
+    visual_lines('X', Operator::Delete, BlockReach::AsIs),
+    visual_lines('D', Operator::Delete, BlockReach::ToLineEnd),
+    visual_lines('Y', Operator::Yank, BlockReach::AsIs),
+    visual_lines('C', Operator::Change, BlockReach::ToLineEnd),
+    visual_lines('S', Operator::Change, BlockReach::WholeLines),
+    visual_lines('R', Operator::Change, BlockReach::WholeLines),
+    // 編集（Visual の `x` `s` は選択に当てる）
+    command('x', NO_OPERATOR, KeyCommand::DeleteChar(Direction::Forward)),
+    command('X', NORMAL, KeyCommand::DeleteChar(Direction::Backward)),
+    operate('s', NO_OPERATOR, Operator::Change, Motion::Right),
+    command('S', NORMAL, KeyCommand::OperateLines(Operator::Change)),
+    // Neovim と同じく `y$`（Vim の `yy` ではない）
+    operate('Y', NORMAL, Operator::Yank, Motion::LineEnd),
+    operate('D', NORMAL, Operator::Delete, Motion::LineEnd),
+    operate('C', NORMAL, Operator::Change, Motion::LineEnd),
+    command('~', NORMAL, KeyCommand::ToggleCaseChar),
+    command('J', NO_OPERATOR, KeyCommand::Join(Joining::Spaced)),
+    command('&', NORMAL, KeyCommand::RepeatSubstitute),
+    command('p', NO_OPERATOR, KeyCommand::Put(PutSide::After)),
+    command('P', NO_OPERATOR, KeyCommand::Put(PutSide::Before)),
+    command('u', NORMAL, KeyCommand::Undo),
+    // 探す
+    command(';', ALL, KeyCommand::RepeatFind { reversed: false }),
+    command(',', ALL, KeyCommand::RepeatFind { reversed: true }),
+    command('n', ALL, KeyCommand::SearchAgain { reversed: false }),
+    command('N', ALL, KeyCommand::SearchAgain { reversed: true }),
+    command('*', NORMAL, KeyCommand::SearchWord(Direction::Forward)),
+    command('#', NORMAL, KeyCommand::SearchWord(Direction::Backward)),
+    command('/', ALL, KeyCommand::CommandLine(Prompt::SearchForward)),
+    command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
+    command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
+    command('q', NO_OPERATOR, KeyCommand::Macro),
+    // Ctrl（`d` のあとの `Ctrl-r` もやり直す）
+    ctrl('r', NOT_VISUAL, Bound::Command(KeyCommand::Redo)),
+    control('v', KeyCommand::Visual(VisualKind::Block)),
+    control('a', increment(Sign::Add, false)),
+    control('x', increment(Sign::Subtract, false)),
+    control('d', scroll_page(true, Direction::Forward)),
+    control('u', scroll_page(true, Direction::Backward)),
+    control('f', scroll_page(false, Direction::Forward)),
+    control('b', scroll_page(false, Direction::Backward)),
+    control('e', KeyCommand::ScrollView(Direction::Forward)),
+    control('y', KeyCommand::ScrollView(Direction::Backward)),
     // `g` のあと
     motion('g', Motion::FirstLine(None))
         .after(Lead::G)
@@ -378,6 +576,9 @@ pub const VIM: &[Binding] = &[
     operator('~', Operator::ToggleCase)
         .after(Lead::G)
         .hint(crate::text!("Swap case")),
+    // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
+    ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
+    ctrl('x', VISUAL, Bound::Command(increment(Sign::Subtract, true))).after(Lead::G),
     // `Z` のあと
     command('Z', NORMAL, KeyCommand::SaveAndClose)
         .after(Lead::Z)
@@ -427,6 +628,15 @@ pub fn listed(
     })
 }
 
+/// Ctrl と `ch` を Vim が取るか（表に Ctrl の行があるか。場所と前置きは見ない）。取らないキーは
+/// アプリのショートカットに任せる
+#[must_use]
+pub fn takes_control(bindings: &[Binding], ch: char) -> bool {
+    bindings
+        .iter()
+        .any(|binding| binding.chord == Chord::Control(ch))
+}
+
 /// `gt`（`Forward`）`gT` の頼み: `{N}gt` は N 番目のタブ、回数なしの `gt` は次のタブ、
 /// `{N}gT` は N 個前のタブ（端で反対へ回る）
 #[must_use]
@@ -446,5 +656,64 @@ pub(super) fn place(mode: &Mode, pending: &Pending) -> Option<Place> {
         (Mode::Normal, None) => Some(Place::Normal),
         (Mode::Visual(_), None) => Some(Place::Visual),
         (Mode::Insert(_) | Mode::Replace(_) | Mode::CommandLine(_), _) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OPERATORS: [Operator; 8] = [
+        Operator::Delete,
+        Operator::Yank,
+        Operator::Change,
+        Operator::Indent,
+        Operator::Outdent,
+        Operator::Lowercase,
+        Operator::Uppercase,
+        Operator::ToggleCase,
+    ];
+
+    /// オペレータの書き方（[`Operator::key`]。打ちかけのキーの表示に使う）を表で引くと、元のオペレータに戻る
+    /// （`g` で始まるものは `g` のあとのキーで）
+    #[test]
+    fn operator_keys_match_the_table() {
+        for operator in OPERATORS {
+            let key = operator.key();
+            let (lead, rest) = match key.strip_prefix('g') {
+                Some(rest) => (Some(Lead::G), rest),
+                None => (None, key),
+            };
+            let ch = rest.chars().next().unwrap();
+            let bound = lookup(VIM, lead, Chord::Char(ch), Place::Normal);
+            assert_eq!(bound, Some(Bound::Operator(operator)), "{key}");
+            // 大文字・小文字を変えるものだけ、`guu` の 2 つ目のキーを持つ
+            assert_eq!(operator.case_key().is_some(), key.starts_with('g'), "{key}");
+        }
+    }
+
+    /// `f` `F` `t` `T` の書き方（[`Find::key`]）を表で引くと、同じ `Find` に戻る。逆向きは 2 回で元に戻る
+    #[test]
+    fn find_keys_match_the_table_and_reverse() {
+        for direction in [Direction::Forward, Direction::Backward] {
+            for stop in [FindStop::On, FindStop::Before] {
+                let find = Find { direction, stop };
+                let key = find.key();
+                let bound = lookup(VIM, None, Chord::Char(key), Place::Normal);
+                assert_eq!(bound, Some(Bound::Char(CharCommand::Find(find))), "{key}");
+                assert_eq!(find.reversed().reversed(), find);
+                assert_ne!(find.reversed().key(), key);
+                assert_eq!(find.reversed().stop, find.stop);
+            }
+        }
+    }
+
+    /// コマンドラインの印（[`Prompt::symbol`]）を表で引くと、そのコマンドラインを開く
+    #[test]
+    fn prompt_symbols_match_the_table() {
+        for prompt in [Prompt::SearchForward, Prompt::SearchBackward, Prompt::Ex] {
+            let bound = lookup(VIM, None, Chord::Char(prompt.symbol()), Place::Normal);
+            assert_eq!(bound, Some(Bound::Command(KeyCommand::CommandLine(prompt))));
+        }
     }
 }

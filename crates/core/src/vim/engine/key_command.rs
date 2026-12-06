@@ -1,21 +1,55 @@
 //! キーの割り当ての表で、モーションでもオペレータでもないコマンド（[`KeyCommand`]）に当たったキーを実行する
 //!
 //! 表が決めるのは「どのキーか」だけで、実行のあとの片付け（打ちかけのキーを捨てる）の規則はここに残す。
-//! ほとんどのコマンドは実行のあとに打ちかけを捨てる。
+//! ほとんどのコマンドは実行のあとに打ちかけを捨てる。捨てないのは、次のキーを待つ `q` と、モーションとして
+//! 動く `;` `,`（片付けはモーションの側がする）。
 
+use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Overwrite, ScreenPosition};
-use crate::vim::keymap::{InsertAt, KeyCommand, tab_requests};
-use crate::vim::state::{OnLeave, RepeatPlace};
+use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};
+use crate::vim::state::{OnLeave, Operator, RepeatPlace};
 
 use super::Step;
+use super::register::PutOver;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 表のコマンドを実行し、打ちかけのキーを捨てる
     pub(super) fn run_command(&mut self, command: KeyCommand) {
         match command {
+            // 次のキー（記録先のレジスタ）を待つので、打ちかけを残す
+            KeyCommand::Macro => return self.macro_q(),
+            KeyCommand::RepeatFind { reversed } => return self.repeat_find(reversed),
             KeyCommand::Insert(at) => self.insert_at(at),
+            KeyCommand::ReplaceMode => {
+                let count = self.take_count();
+                self.enter_replace(count);
+            }
+            KeyCommand::OpenLine(direction) => {
+                let count = self.take_count();
+                self.open_line(direction, count);
+            }
+            KeyCommand::Visual(kind) => self.switch_visual(kind),
+            KeyCommand::SwapVisualEnds => self.swap_visual_ends(),
             KeyCommand::Reselect => self.reselect_visual(),
+            KeyCommand::VisualLines { operator, block } => {
+                if let Some(visual) = self.vim.mode.visual() {
+                    self.apply_to_visual_lines(operator, block, visual);
+                }
+            }
+            KeyCommand::DeleteChar(direction) => self.delete_char(direction),
+            KeyCommand::Operate(operator, motion) => {
+                if self.vim.mode.visual().is_some() {
+                    self.apply_visual_operator(operator);
+                } else {
+                    self.apply_motion(motion, Some(operator));
+                }
+            }
+            KeyCommand::OperateLines(operator) => self.apply_to_lines(operator),
+            KeyCommand::ToggleCaseChar => {
+                let count = self.take_count();
+                self.toggle_case(count);
+            }
             KeyCommand::Join(joining) => {
                 if let Some(visual) = self.vim.mode.visual() {
                     self.join_visual(visual, joining);
@@ -24,13 +58,51 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     self.join_lines(count, None, joining);
                 }
             }
+            // 直前の置換をこの行に繰り返す（Neovim と同じく `:&&`。フラグも引き継ぐ）。`:s` と同じく `.` では繰り返さない
+            KeyCommand::RepeatSubstitute => {
+                let line = self.text.line(self.cursor());
+                self.clear_pending();
+                self.repeat_substitute(line..line + 1, true);
+                self.vim.memory.recording = None;
+            }
+            KeyCommand::Put(side) => {
+                if let Some(visual) = self.vim.mode.visual() {
+                    self.put_over_visual(visual, PutOver::of(side));
+                } else {
+                    let count = self.take_count();
+                    self.put(side == PutSide::After, count);
+                }
+            }
+            KeyCommand::Increment { sign, progressive } => match self.vim.mode.visual() {
+                Some(visual) => self.increment_visual(visual, sign == Sign::Add, progressive),
+                None => self.increment(sign == Sign::Add),
+            },
+            KeyCommand::Undo => {
+                let count = self.take_count();
+                self.out.extend(std::iter::repeat_n(Command::Undo, count));
+            }
+            KeyCommand::Redo => {
+                let count = self.take_count();
+                self.out.extend(std::iter::repeat_n(Command::Redo, count));
+            }
+            KeyCommand::SearchAgain { reversed } => self.search_again(reversed),
+            KeyCommand::SearchWord(direction) => self.search_word_under_cursor(direction),
+            // オペレータのあと（`d/foo` `c?bar`）なら、確定したら見つけた所までに当てる
+            KeyCommand::CommandLine(prompt) => {
+                let operator = self.vim.pending.operator.map(|(operator, _)| operator);
+                self.open_command_line(prompt, operator);
+            }
+            KeyCommand::OpenFindBar => self.out.push(Command::OpenFindBar),
+            KeyCommand::ScrollPage { half, direction } => self.scroll_page(half, direction),
+            KeyCommand::ScrollView(direction) => {
+                self.scroll_view(direction == Direction::Forward);
+            }
+            KeyCommand::ScrollCursorTo(position) => self.scroll_cursor_to(position),
             KeyCommand::Tab(direction) => {
                 let count = self.vim.pending.count;
                 let requests = tab_requests(direction, count);
                 self.out.extend(requests.into_iter().map(Command::Tabs));
             }
-            KeyCommand::OpenFindBar => self.out.push(Command::OpenFindBar),
-            KeyCommand::ScrollCursorTo(position) => self.scroll_cursor_to(position),
             KeyCommand::SaveAndClose => self
                 .out
                 .extend([Command::Write(Overwrite::Guarded), Command::Close]),
@@ -65,6 +137,40 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.clear_pending();
         self.enter_insert(at, OnLeave::Nothing);
         self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
+    }
+
+    /// `x`（`Forward`）`X`: 回数分の文字を消す。空の行では何もしない。Visual の `x` は選択を消す
+    fn delete_char(&mut self, direction: Direction) {
+        if self.vim.mode.visual().is_some() {
+            self.apply_visual_operator(Operator::Delete);
+            return;
+        }
+        let line_range = self.text.line_range(self.text.line(self.cursor()));
+        if line_range.is_empty() {
+            return;
+        }
+        let motion = match direction {
+            Direction::Forward => Motion::Right,
+            Direction::Backward => Motion::Left,
+        };
+        self.apply_motion(motion, Some(Operator::Delete));
+    }
+
+    /// `;` `,`（`reversed`）: 直前の `f` `F` `t` `T` を繰り返す。覚えがなければ打ちかけを捨てる
+    fn repeat_find(&mut self, reversed: bool) {
+        let Some((find, target)) = self.vim.memory.last_find else {
+            self.clear_pending();
+            return;
+        };
+        let find = if reversed { find.reversed() } else { find };
+        self.apply_motion(
+            Motion::FindChar {
+                find,
+                target,
+                repeated: true,
+            },
+            None,
+        );
     }
 
     /// `zt` `zz` `zb`: カーソルの行を画面の上・真ん中・下へ（回数があれば、その行へ動いてから。列は保つ）

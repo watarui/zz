@@ -214,15 +214,6 @@ impl Prompt {
             Self::Ex => ':',
         }
     }
-
-    pub(super) const fn from_key(ch: char) -> Option<Self> {
-        match ch {
-            '/' => Some(Self::SearchForward),
-            '?' => Some(Self::SearchBackward),
-            ':' => Some(Self::Ex),
-            _ => None,
-        }
-    }
 }
 
 /// `:set` で切り替えられる表示の設定
@@ -364,14 +355,6 @@ pub type Reaction = crate::key::Reaction<Command>;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn prompt_symbol_round_trips_through_its_key() {
-        for prompt in [Prompt::SearchForward, Prompt::SearchBackward, Prompt::Ex] {
-            assert_eq!(Prompt::from_key(prompt.symbol()), Some(prompt));
-        }
-        assert_eq!(Prompt::from_key('x'), None);
-    }
 
     /// 結果を知らせるもの（何行ヤンクした・置換した・レジスタと印の一覧）はエラーの色にしない
     #[test]
