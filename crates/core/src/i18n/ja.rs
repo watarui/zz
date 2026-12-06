@@ -43,6 +43,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
     ),
     (
+        "A Ctrl key typed after g z Z ] [ or after a key that waits for a character (f t r m q @ and so on) works as if typed alone (g Ctrl-d scrolls)",
+        "g z Z ] [ や、1 文字を待つキー（f t r m q @ など）のあとの Ctrl のキーは、それだけを打ったのと同じに効く（g Ctrl-d はスクロールする）",
+    ),
+    (
         "A bracket text object takes the pair around the cursor or a later pair on the same line",
         "括弧のテキストオブジェクトは、カーソルを囲む組か、同じ行の後ろの組を選ぶ",
     ),
@@ -788,6 +792,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim also treats O as o outside blocks. Swapping only the left and right is rarely needed",
         "Neovim も矩形のほかでは O を o と同じに扱う。左右だけを入れ替えたいことはめったにない",
+    ),
+    (
+        "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does",
+        "Neovim はオペレータごと捨てて何もしない。めったに打たないので、zz は Ctrl-r だけのときと同じくやり直す",
+    ),
+    (
+        "Neovim cancels the pending key and does nothing (r Ctrl-d puts in the control character). Rarely typed, so not matched",
+        "Neovim は打ちかけを捨てて何もしない（r Ctrl-d は制御文字で置き換える）。めったに打たないので合わせない",
     ),
     (
         "Neovim changes a character you did not type there. A quirk that silently changes another place",

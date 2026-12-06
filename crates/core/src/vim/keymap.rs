@@ -433,8 +433,8 @@ pub enum ScreenLine {
 const ALL: Places = Places::ALL;
 const NORMAL: Places = Places::NORMAL;
 const VISUAL: Places = Places::VISUAL;
+const OPERATOR: Places = Places::OPERATOR;
 const NO_OPERATOR: Places = Places::NO_OPERATOR;
-const NOT_VISUAL: Places = Places::NOT_VISUAL;
 const NOT_NORMAL: Places = Places::NOT_NORMAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
@@ -592,8 +592,12 @@ pub const VIM: &[Binding] = &[
     command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
     command('q', NO_OPERATOR, KeyCommand::Macro),
-    // Ctrl（`d` のあとの `Ctrl-r` もやり直す）
-    ctrl('r', NOT_VISUAL, Bound::Command(KeyCommand::Redo)),
+    // Ctrl
+    ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
+    // `d` のあとの `Ctrl-r` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
+    ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)).differs(crate::text!(
+        "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
+    )),
     control('v', KeyCommand::Visual(VisualKind::Block)),
     control('a', increment(Sign::Add, false)),
     control('x', increment(Sign::Subtract, false)),

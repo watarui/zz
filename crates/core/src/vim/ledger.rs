@@ -418,6 +418,16 @@ pub const NOTES: &[Note] = &[
             "Word pairs come from a plugin and depend on the file type. zz does not change Vim keys by language"
         ),
     ),
+    note(
+        &["g Ctrl-d", "] Ctrl-a", "f Ctrl-r", "r Ctrl-d"],
+        crate::text!(
+            "A Ctrl key typed after g z Z ] [ or after a key that waits for a character (f t r m q @ and so on) works as if typed alone (g Ctrl-d scrolls)"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "Neovim cancels the pending key and does nothing (r Ctrl-d puts in the control character). Rarely typed, so not matched"
+        ),
+    ),
     // Neovim と違う。差分テストの外
     note(
         &["/", "?", ":s", ":g"],

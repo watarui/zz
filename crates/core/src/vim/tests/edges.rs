@@ -173,6 +173,23 @@ fn redo_only_in_normal_mode() {
     assert_eq!(vim.text.as_str(), "ab");
 }
 
+/// 前置き・1 文字を待つキー・オペレータ（とテキストオブジェクトの `i`）のあとの Ctrl のキーは、それだけを
+/// 打ったのと同じに効き、打ちかけは残らない。Neovim 0.12.6 はどれも何もしないが、追わないと決めた違い
+/// （台帳の `vim::ledger::NOTES` と、表の `Ctrl-r` のオペレータのあとの行）
+#[test]
+fn a_control_key_after_a_pending_key_works_as_if_typed_alone() {
+    for keys in ["g<C-r>", "]<C-r>", "f<C-r>", "q<C-r>", "d<C-r>", "di<C-r>"] {
+        let mut vim = Harness::new("|ab");
+        vim.keys("xu");
+        vim.keys(keys);
+        assert_eq!(vim.text.as_str(), "b", "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+    }
+    let mut vim = Harness::new("x |5 y");
+    vim.keys("g<C-a>");
+    assert_eq!(vim.text.as_str(), "x 6 y");
+}
+
 /// 空の行の `a` は行頭に入る（次の行へ進まない）。何も打たずに抜けたら 1 文字左（回数があっても）
 #[test]
 fn append_on_an_empty_line_and_without_typing() {
