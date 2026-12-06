@@ -914,8 +914,8 @@ pub const NOTES: &[Note] = &[
         RARELY_USED,
     ),
     note(
-        &["=", "gq", "gw", "!"],
-        crate::text!("Operators that reindent, format or filter through a command"),
+        &["=", "!"],
+        crate::text!("Operators that reindent or filter through a command"),
         Stance::Rejected,
         crate::text!("They need rules per language. :{range}! and the AI cover them"),
     ),

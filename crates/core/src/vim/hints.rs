@@ -392,7 +392,7 @@ pub const PLAY: &[KeyHint] = &[
     hint(":", crate::text!("Repeat the last Ex command")),
 ];
 
-/// 同じオペレータを重ねるキー（`dd` `>>` `guu`）: 行に当てる
+/// 同じオペレータを重ねるキー（`dd` `>>` `guu`。`g` のあとなら `gugu` の `u`）: 行に当てる
 const fn line_key(operator: Operator) -> KeyHint {
     let keys = match operator {
         Operator::Delete => "d",
@@ -404,6 +404,8 @@ const fn line_key(operator: Operator) -> KeyHint {
         Operator::Uppercase => "U",
         Operator::ToggleCase => "~",
         Operator::Rot13 => "?",
+        Operator::Format => "q",
+        Operator::FormatKeepCursor => "w",
     };
     hint(keys, crate::text!("The whole line"))
 }
@@ -452,7 +454,11 @@ impl Waiting {
             Self::Operator(operator) => KeyHints {
                 contents: Vec::new(),
                 more: 0,
-                entries: [&[line_key(operator)], OPERATOR_TARGETS].concat(),
+                entries: match operator {
+                    // `gww` は `gw` と `w`（次の語まで）。`gwgw` は `g` のあとの案内に出る
+                    Operator::FormatKeepCursor => OPERATOR_TARGETS.to_vec(),
+                    _ => [&[line_key(operator)], OPERATOR_TARGETS].concat(),
+                },
                 note: Some(crate::text!("Any other motion or text object works too")),
             },
             Self::TextObject => listed(&[TEXT_OBJECTS]),

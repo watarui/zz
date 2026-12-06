@@ -127,6 +127,394 @@ fn rot13_operator_shifts_ascii_letters() {
     ]);
 }
 
+/// [`check`] を、整形する幅を `:set tw={width}` で決めてから
+fn check_with_width(width: usize, cases: &[(&str, &str, &str)]) {
+    let keys: Vec<String> = cases
+        .iter()
+        .map(|(_, keys, _)| format!(":set tw={width}<CR>{keys}"))
+        .collect();
+    let cases: Vec<(&str, &str, &str)> = cases
+        .iter()
+        .zip(&keys)
+        .map(|((before, _, after), keys)| (*before, keys.as_str(), *after))
+        .collect();
+    check(&cases);
+}
+
+/// `gq`: 段落を 1 行につないで幅で折り返し、カーソルを整形した最後の行の頭へ
+#[test]
+fn gq_joins_paragraphs_and_breaks_them_at_the_width() {
+    check_with_width(
+        10,
+        &[
+            ("a|aa bbb ccc ddd eee", "gqq", "aaa bbb\nccc ddd\n|eee"),
+            (
+                "a|aa bbb ccc ddd eee   ",
+                "gqq",
+                "aaa bbb\nccc ddd\n|eee   ",
+            ),
+            ("a|aaaaaaaaaaaaa bbb ccc", "gqq", "aaaaaaaaaaaaaa\n|bbb ccc"),
+            (
+                "aaa bbbbbbbbbbbbbb| ccc",
+                "gqq",
+                "aaa\nbbbbbbbbbbbbbb\n|ccc",
+            ),
+            ("  a|aa  bbb   ccc", "gqq", "  aaa  bbb\n  |ccc"),
+            (
+                "a|aa\n    bbb\n  ccc ddd eee fff",
+                "gqip",
+                "aaa bbb\nccc ddd\n|eee fff",
+            ),
+            ("a|aa\n\tbbb ccc ddd eee", "gqip", "aaa bbb\nccc ddd\n|eee"),
+            // 字下げのタブはそのまま（Neovim は `expandtab` なら空白に直す。`noexpandtab` と同じ）
+            (
+                "\ta|aa bbb ccc ddd eee",
+                "gqq",
+                "\taaa\n\tbbb\n\tccc\n\tddd\n\t|eee",
+            ),
+            // 空白のない所では折らない
+            (
+                "日本語 テキ|スト 日本語 テキスト",
+                "gqq",
+                "日本語\nテキスト\n日本語\n|テキスト",
+            ),
+            ("日本語の|テキスト\nです", "gqip", "日本語のテキスト\n|です"),
+            // nroff のマクロの行は段落を区切る
+            ("a|aa bbb\n.PP\nccc ddd", "gqG", "aaa bbb\n.PP\n|ccc ddd"),
+            ("a|aa bbb\n.P\nccc ddd", "gqG", "aaa bbb\n.P\n|ccc ddd"),
+            ("a|aa bbb\n.Px\nccc ddd", "gqG", "aaa bbb\n.Px ccc\n|ddd"),
+            (
+                "a|aa bbb\n.SH x\nccc ddd",
+                "gqG",
+                "aaa bbb\n.SH x\n|ccc ddd",
+            ),
+        ],
+    );
+    check_with_width(
+        30,
+        &[
+            ("a|aa (bbb\n) ccc", "gqip", "|aaa (bbb) ccc"),
+            ("a|aa.\nbbb", "gqip", "|aaa. bbb"),
+        ],
+    );
+    // 幅が 0（既定）なら 79
+    check_with_width(
+        0,
+        &[
+            ("a|aa bbb", "gqq", "|aaa bbb"),
+            ("\n|\naaa", "gqq", "\n|\naaa"),
+            ("a|aa\n\nbbb", "gqG", "aaa\n\n|bbb"),
+            ("|  \naaa", "gqj", "  \n|aaa"),
+        ],
+    );
+    let long = "aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt";
+    check(&[(
+        &format!("{long} u|uu vvv"),
+        "gqq",
+        &format!("{long}\n|uuu vvv"),
+    )]);
+}
+
+/// `gq` のモーション・回数・`.`・Visual
+#[test]
+fn gq_takes_motions_counts_repeat_and_visual() {
+    check_with_width(
+        10,
+        &[
+            (
+                "aaa bbb ccc d|dd eee\n\nfff ggg hhh iii",
+                "gqG",
+                "aaa bbb\nccc ddd\neee\n\nfff ggg\n|hhh iii",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\n\nfff",
+                "gq}",
+                "aaa bbb\nccc ddd\neee\n|\nfff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\n\nfff",
+                "gqap",
+                "aaa bbb\nccc ddd\neee\n|\nfff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\n\n\nfff ggg",
+                "gq2}",
+                "aaa bbb\nccc ddd\neee\n\n\n|fff ggg",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\nfff",
+                "2gqq",
+                "aaa bbb\nccc ddd\n|eee fff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\nfff",
+                "gqj",
+                "aaa bbb\nccc ddd\n|eee fff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\nfff",
+                "gqgq",
+                "aaa bbb\nccc ddd\n|eee\nfff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\nfff",
+                "gqq.",
+                "aaa bbb\nccc ddd\n|eee\nfff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\nfff",
+                "gqqj.",
+                "aaa bbb\nccc ddd\neee\n|fff",
+            ),
+            (
+                "aaa bbb\nccc ddd eee f|ff",
+                "gqk",
+                "aaa bbb\nccc ddd\n|eee fff",
+            ),
+            (
+                "aaa bbb\nccc ddd eee f|ff",
+                "gqgg",
+                "aaa bbb\nccc ddd\n|eee fff",
+            ),
+            ("aaa bbb c|cc ddd eee", "gql", "aaa bbb\nccc ddd\n|eee"),
+            ("aaa bbb c|cc ddd eee", "gqiw", "aaa bbb\nccc ddd\n|eee"),
+            // Visual
+            ("aaa bbb ccc d|dd eee", "vgq", "aaa bbb\nccc ddd\n|eee"),
+            (
+                "aaa bbb ccc d|dd eee\nfff",
+                "Vjgq",
+                "aaa bbb\nccc ddd\n|eee fff",
+            ),
+        ],
+    );
+}
+
+/// `gq`: コメントの記号（Neovim の既定の `comments`）を折り返した行に付け直す
+#[test]
+fn gq_repeats_comment_leaders() {
+    check_with_width(
+        10,
+        &[
+            (
+                "// a|aa bbb ccc ddd eee",
+                "gqq",
+                "// aaa bbb\n// ccc ddd\n|// eee",
+            ),
+            (
+                "  // a|aa bbb ccc ddd eee",
+                "gqq",
+                "  // aaa\n  // bbb\n  // ccc\n  // ddd\n  |// eee",
+            ),
+            (
+                "# aaa bbb ccc d|dd\n# eee",
+                "gqip",
+                "# aaa bbb\n# ccc ddd\n|# eee",
+            ),
+            ("#a|aa bbb ccc ddd eee", "gqq", "#aaa bbb\nccc ddd\n|eee"),
+            (
+                "> > a|aa bbb ccc ddd",
+                "gqq",
+                "> > aaa\n> > bbb\n> > ccc\n|> > ddd",
+            ),
+            (
+                "> > a|aa\n> > bbb ccc ddd\n> eee",
+                "gqip",
+                "> > aaa\n> > bbb\n> > ccc\n> > ddd\n|> eee",
+            ),
+            // 3 部分のコメント（`/*` `*` `*/`）
+            (
+                "/* a|aa bbb ccc ddd eee */",
+                "gqq",
+                "/* aaa bbb\n * ccc ddd\n |* eee */",
+            ),
+            (
+                "/* a|aa bbb ccc ddd eee",
+                "gqq",
+                "/* aaa bbb\n * ccc ddd\n |* eee",
+            ),
+            (
+                "/* aaa\n * b|bb ccc ddd eee fff\n */",
+                "gqip",
+                "/* aaa bbb\n * ccc ddd\n * eee fff\n |*/",
+            ),
+            (
+                " * b|bb ccc ddd eee fff",
+                "gqq",
+                " * bbb ccc\n * ddd eee\n |* fff",
+            ),
+            // 最初の行だけの記号（`-` `•`）は、次の行から同じ幅の空白に
+            (
+                "  - a|aa bbb ccc ddd eee",
+                "gqq",
+                "  - aaa\n    bbb\n    ccc\n    ddd\n    |eee",
+            ),
+            (
+                "• a|aa bbb ccc ddd eee",
+                "gqq",
+                "• aaa bbb\n  ccc ddd\n  |eee",
+            ),
+            ("- aaa\n  b|bb\n- ccc", "gqip", "- aaa bbb\n|- ccc"),
+            // 文の後ろの `//` のコメントは、次の行の `//` とつなぐ
+            (
+                "x = 1; // a|aa\n// bbb ccc ddd eee",
+                "gqip",
+                "x = 1; //\naaa bbb\nccc ddd\n|eee",
+            ),
+            (
+                "x = 1; // a|aa\n# bbb ccc ddd eee",
+                "gqip",
+                "x = 1; //\naaa\n# bbb ccc\n|# ddd eee",
+            ),
+        ],
+    );
+    check_with_width(20, &[("# aaa\n# # b|bb", "gqip", "|# aaa # bbb")]);
+}
+
+/// `gw`: `gq` と同じに整形し、カーソルはもとの文字の所（つないだり折り返したりして動いた先）に置く
+#[test]
+fn gw_formats_and_keeps_the_cursor_on_its_character() {
+    check_with_width(
+        10,
+        &[
+            ("aaa bbb c|cc ddd eee", "gww", "aaa bbb\nc|cc ddd\neee"),
+            ("aaa bbb ccc ddd e|ee", "gww", "aaa bbb\nccc ddd\ne|ee"),
+            // 折り返しで消えた空白の上なら、前の行の最後の文字
+            ("aaa bbb| ccc ddd eee", "gww", "aaa bb|b\nccc ddd\neee"),
+            ("aaa bbb ccc| ddd eee", "gww", "aaa bbb\nccc| ddd\neee"),
+            ("aaa bbb ccc ddd eee", "gwip", "|aaa bbb\nccc ddd\neee"),
+            (
+                "a|aa bbb ccc ddd eee\n\nfff",
+                "gw}",
+                "a|aa bbb\nccc ddd\neee\n\nfff",
+            ),
+            (
+                "a|aa bbb ccc ddd eee\nfff",
+                "gwgw",
+                "a|aa bbb\nccc ddd\neee\nfff",
+            ),
+            (
+                "aaa bbb\nccc ddd eee f|ff",
+                "gwgg",
+                "aaa bbb\nccc ddd\neee f|ff",
+            ),
+            ("aaa bbb c|cc ddd eee", "gw$", "aaa bbb\nc|cc ddd\neee"),
+            ("aaa bbb c|cc ddd eee", "gwiw", "aaa bbb\nc|cc ddd\neee"),
+            (
+                "  # aaa bbb ccc d|dd\n# eee",
+                "gwip",
+                "  # aaa\n  # bbb\n  # ccc\n  # d|dd\n  # eee",
+            ),
+            // Visual
+            ("aaa bbb ccc d|dd eee", "Vgw", "aaa bbb\nccc d|dd\neee"),
+            (
+                "aaa bbb ccc d|dd eee\nfff",
+                "vjgw",
+                "aaa bbb\nccc ddd\neee ff|f",
+            ),
+        ],
+    );
+    // つないだ行の頭の空白・記号の上なら、つないだ所のあたり
+    check_with_width(
+        30,
+        &[
+            ("aaa\n  bb|b ccc\nddd", "gwip", "aaa bb|b ccc ddd"),
+            ("aaa\n | bbb ccc\nddd", "gwip", "aaa| bbb ccc ddd"),
+            ("a\n    | b", "gwip", "a| b"),
+            ("a\n  |   b", "gwip", "|a b"),
+            ("# aaa\n# b|bb\nccc", "gwip", "# aaa b|bb\nccc"),
+            ("# aaa\n|# bbb\nccc", "gwip", "# aaa |bbb\nccc"),
+            ("# aaa\n#| bbb\nccc", "gwip", "# aaa |bbb\nccc"),
+        ],
+    );
+}
+
+/// `gww` は `gw` と `w`（次の語まで）。行に当てる `gwgw` と違い、最後の行で回数を付けても失敗しない
+#[test]
+fn gww_is_gw_with_the_word_motion() {
+    check_with_width(
+        5,
+        &[
+            ("aaa| bbb ccc", "2gww", "aa|a\nbbb\nccc"),
+            ("aaa| bbb ccc", "2gqq", "aaa| bbb ccc"),
+            ("aaa| bbb ccc\nddd", "3gww", "aa|a\nbbb\nccc\nddd"),
+            // 空の行からの `w` は次の行の頭で止まり、空の行だけに当たる（`gq` のカーソルは次の行へ）
+            ("aaa bbb\n|\n  ccc ddd", "gqw", "aaa bbb\n\n  |ccc ddd"),
+            ("aaa bbb\n|\n  ccc ddd", "gww", "aaa bbb\n|\n  ccc ddd"),
+        ],
+    );
+}
+
+/// 整形の細かい決まり: 3 部分のコメントが前の行に残す所で終わる、長くなった段落を先に折り返す、Visual の `gw` の
+/// `.` のカーソル、折り返せなかった行の最後の文字に戻ったカーソルの上下に動く列
+#[test]
+fn formatting_follows_the_details_of_neovim() {
+    check_with_width(8, &[("/*| */ bb )", "gw{", "/*| */ bb\n)")]);
+    check_with_width(
+        1,
+        &[(
+            "bb // dddddddd (e) %\ndddddddd\n|*",
+            "vipgq",
+            "bb\n//\ndddddddd\n(e)\n%\ndddddddd\n|*",
+        )],
+    );
+    // `.` は今のカーソルから選び直し、カーソルはそこに残す
+    check_with_width(
+        3,
+        &[
+            (
+                "aaa bbb| ccc\nddd eee fff",
+                "vlgwj.",
+                "aaa\nbbb\nccc\n|ddd\neee\nfff",
+            ),
+            (
+                "aaa bbb| ccc\nddd eee fff",
+                "Vgw0j.",
+                "aaa\nbbb\n|ccc\nddd eee fff",
+            ),
+        ],
+    );
+    // 折り返せなかった最後の行の最後の文字なら、上下に動く列は幅（Neovim が古いまま残す列）
+    check_with_width(
+        5,
+        &[
+            (
+                "aaa bbbbbb|b\nxxxxxxxxxxxxxxxxxxxx",
+                "gwgwG",
+                "aaa\nbbbbbbb\nxxxxx|xxxxxxxxxxxxxxx",
+            ),
+            (
+                "aaa bbbbbb|b\nxxxxxxxxxxxxxxxxxxxx",
+                "gwgwk",
+                "aa|a\nbbbbbbb\nxxxxxxxxxxxxxxxxxxxx",
+            ),
+            // 幅の列が全角の文字の 2 桁目なら、古い列は残らない
+            (
+                "aaa テスト|。\nxxxxxxxxxxxxxxxxxxxx",
+                "gwgwj",
+                "aaa\nテスト。\nxxxxxx|xxxxxxxxxxxxxx",
+            ),
+            (
+                "aaa aテスト|。\nxxxxxxxxxxxxxxxxxxxx",
+                "gwgwj",
+                "aaa\naテスト。\nxxxxx|xxxxxxxxxxxxxxx",
+            ),
+            (
+                "    x1 日本語 テスト|。",
+                "gwaW<ge",
+                "    x1\n    日本語\nテスト|。",
+            ),
+        ],
+    );
+    check_with_width(
+        1,
+        &[(
+            "aaaa bbbb cccccc|cc\nxxxxxxxxxxxxxxxxxxxx",
+            "gwwG",
+            "aaaa\nbbbb\ncccccccc\nxxxxxx|xxxxxxxxxxxxxx",
+        )],
+    );
+}
+
 /// `i(` などは、カーソルを囲む組がなければ同じ行の後ろの組を選ぶが、その前に閉じていない閉じ括弧があれば
 /// 選ばない（Neovim の `findmatchlimit`。カーソルの上の閉じ括弧は数えない）
 #[test]
@@ -151,5 +539,20 @@ fn joining_past_a_blank_line_looks_only_at_the_line_just_before() {
         ("a \n\nb", "3J", "a | b"),
         ("a\n\n\nb", "4J", "a| b"),
         ("a\n \n)b", "3J", "a|)b"),
+    ]);
+}
+
+/// オペレータのあとの `w` は、空の行からなら次の行の頭で止まる（Neovim の `fwd_word`。次の行が字下げして
+/// あっても、空の行だけに当たる）
+#[test]
+fn word_motion_after_an_operator_stops_at_the_next_line_from_an_empty_line() {
+    check(&[
+        ("|\n    c %\nx", "dw", "    |c %\nx"),
+        ("|\n    c %\nx", ">w", "|\n    c %\nx"),
+        ("|\n    c %\nx", "cwZ<Esc>", "|Z\n    c %\nx"),
+        ("|\n    c %\nx", "2dw", "|%\nx"),
+        ("|\n   \n  foo", "dw", "  | \n  foo"),
+        ("abc| \n  def", "dw", "ab|c\n  def"),
+        ("|\n    c %\nx", "yw$p", "\n|\n    c %\nx"),
     ]);
 }

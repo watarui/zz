@@ -1,4 +1,4 @@
-//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?`）を範囲に当てる
+//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?` `gq` `gw`）を範囲に当てる
 //!
 //! 範囲はモーション・テキストオブジェクト・Visual モードの選択から来る。矩形選択は `block.rs`。
 
@@ -11,6 +11,7 @@ use crate::vim::state::{Mode, OnLeave, Operator};
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
+use super::format::FormatCursor;
 use super::motion::MotionKind;
 use crate::vim::state::Taken;
 
@@ -107,6 +108,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.apply_operator(operator, cursor, target, MotionKind::Linewise, false);
     }
 
+    /// 行をまたぐ文字単位の範囲 `lower..upper`（終わりは `last_line`）の始まりより前と終わりより後ろが空白だけか。
+    /// そうなら `d` は行単位（空白だけの行を残さない。Vim の `:help d`）
+    fn blank_around(&self, lower: usize, upper: usize, last_line: usize, kind: MotionKind) -> bool {
+        let first_line = self.text.line(lower);
+        if kind == MotionKind::Linewise
+            || last_line <= first_line
+            || lower > self.text.indent_end(first_line)
+        {
+            return false;
+        }
+        let after = if kind == MotionKind::Inclusive {
+            self.text.next(upper)
+        } else {
+            upper
+        };
+        let line_end = self.text.line_range(last_line).end;
+        let rest = self.text.substring(after.min(line_end)..line_end);
+        rest.trim_matches([' ', '\t']).is_empty()
+    }
+
     /// `from` から `to` までにオペレータを当てる。`visual` なら包含の範囲に改行も含める。
     pub(super) fn apply_operator(
         &mut self,
@@ -126,6 +147,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let (lower, mut upper) = (from.min(to), from.max(to));
         let (first_line, mut last_line) = (self.text.line(lower), self.text.line(upper));
+        // 排他的なモーションの終わりを前の行までに縮めたか（Neovim の `end_adjusted`。`gq}` のカーソル）
+        let mut end_adjusted = false;
         // 排他的なモーションが次の行の行頭で終わったら、前の行の行末で終える（`d/}` は改行を残し、
         // `>b` で前の行へ戻ったら前の行だけ）。そのうえで始まりより前が空白だけなら行単位にする
         // （空行の `dw`、行頭からの `d}`）。Vim の `:help exclusive` と `:help exclusive-linewise`
@@ -136,6 +159,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             last_line -= 1;
             upper = self.text.line_range(last_line).end;
+            end_adjusted = true;
             if lower <= self.text.indent_end(first_line) {
                 kind = MotionKind::Linewise;
                 // こうして行単位になった `d` は、保っていた列ではなく最初の空白でない文字へ置く
@@ -145,27 +169,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         }
-        // `d` で行をまたぐ文字単位の範囲は、始まりより前と終わりより後ろが空白だけなら行単位（空白だけの行を
-        // 残さない。Vim の `:help d`）
         if operator == Operator::Delete
             && !visual
-            && kind != MotionKind::Linewise
-            && last_line > first_line
-            && lower <= self.text.indent_end(first_line)
+            && self.blank_around(lower, upper, last_line, kind)
         {
-            let after = if kind == MotionKind::Inclusive {
-                self.text.next(upper)
-            } else {
-                upper
-            };
-            let line_end = self.text.line_range(last_line).end;
-            let rest = self.text.substring(after.min(line_end)..line_end);
-            if rest.trim_matches([' ', '\t']).is_empty() {
-                kind = MotionKind::Linewise;
-            }
+            kind = MotionKind::Linewise;
         }
         if let Some(direction) = shift_direction(operator) {
             self.shift_lines(first_line, last_line, direction, 1, first_line, landing);
+            return;
+        }
+        // 整形は行に当てる
+        if let Some(cursor) = FormatCursor::of(operator, end_adjusted, self.cursor()) {
+            self.format_lines(first_line, last_line, cursor);
             return;
         }
         let is_case = operator.case_key().is_some();
@@ -221,7 +237,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Operator::Lowercase
             | Operator::Uppercase
             | Operator::ToggleCase
-            | Operator::Rot13 => {}
+            | Operator::Rot13
+            | Operator::Format
+            | Operator::FormatKeepCursor => {}
         }
     }
 
@@ -278,7 +296,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
             // apply_operator で処理している
-            Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => {}
+            Operator::Lowercase
+            | Operator::Uppercase
+            | Operator::ToggleCase
+            | Operator::Rot13
+            | Operator::Format
+            | Operator::FormatKeepCursor => {}
         }
     }
 

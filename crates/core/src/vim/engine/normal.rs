@@ -70,9 +70,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.vim.pending.count = Some(count.min(MAX_COUNT));
             return;
         }
-        // `guu` `gUU` `g~~`（`gugu` などは `g` の処理で受ける）
+        // `guu` `gUU` `g~~` `gqq`（`gugu` などは `g` の処理で受ける。`gww` は `gw` と `w`）
         if let Some((operator, _)) = self.vim.pending.operator
-            && operator.case_key() == Some(ch)
+            && operator.line_key() == Some(ch)
         {
             self.operator_key(operator);
             return;

@@ -128,6 +128,8 @@ pub enum ExCommand {
     SetCase(CaseOption, Toggle),
     /// `:set tabstop=4`
     SetTabStop(TabWidth),
+    /// `:set textwidth=79`（`gq` `gw` で整形する幅。0 なら 79）
+    SetTextWidth(usize),
 }
 
 /// 検索で大文字小文字をどう扱うかの設定（Vim の `ignorecase` と `smartcase`）
@@ -526,6 +528,11 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
     for prefix in ["ts=", "tabstop="] {
         if let Some(width) = argument.strip_prefix(prefix) {
             return tab_width(width).map(ExCommand::SetTabStop);
+        }
+    }
+    for prefix in ["tw=", "textwidth="] {
+        if let Some(width) = argument.strip_prefix(prefix) {
+            return width.parse().ok().map(ExCommand::SetTextWidth);
         }
     }
     let (name, toggle) = if let Some(name) = argument.strip_suffix('!') {

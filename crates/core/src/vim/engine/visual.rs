@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::key::{Key, KeyInput, Modifier};
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::ex::Joining;
@@ -16,6 +16,7 @@ use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
+use super::format::FormatCursor;
 use super::motion::MotionKind;
 use super::operator::shift_direction;
 
@@ -171,6 +172,34 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if operator.case_key().is_some() {
             self.change_visual_case(operator);
             self.clear_pending();
+            return;
+        }
+        // 整形は選んだ行に当てる（矩形でも）。`gw` のカーソルは動く側の端（Neovim と同じ）
+        if matches!(operator, Operator::Format | Operator::FormatKeepCursor) {
+            self.clear_pending();
+            self.vim.memory.desired_column = None;
+            if let Some(recording) = &mut self.vim.memory.recording {
+                recording.operated = true;
+                // `.` は今のカーソルから選び直す（[`Self::visual_selection_keys`]）。そのときの `gw` のカーソルは
+                // `.` を打った所（Neovim と同じ）なので、選び直したら端を入れ替えて（`o`）そこを動く側にする
+                if operator == Operator::FormatKeepCursor {
+                    let at = recording
+                        .keys
+                        .first()
+                        .map_or(Millis::default(), |key| key.at);
+                    recording
+                        .keys
+                        .insert(0, KeyInput::plain(Key::Char('o'), at));
+                }
+            }
+            let cursor = if operator == Operator::Format {
+                FormatCursor::LastLine { next_line: false }
+            } else {
+                FormatCursor::Keep(visual.head)
+            };
+            let first = self.text.line(visual.lower());
+            let last = self.text.line(visual.upper());
+            self.format_lines(first, last, cursor);
             return;
         }
         // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）

@@ -355,13 +355,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let mut offset = from;
                 for index in 0..count {
                     let next = text.word_forward(offset, big);
-                    // オペレータの最後の 1 回で次の行へ進む場合は、行末で止める（`dw` で改行を消さない）
+                    // オペレータの最後の 1 回で次の行へ進む場合は、行末で止める（`dw` で改行を消さない）。空の行
+                    // からなら次の行の頭で止める（Neovim の `fwd_word` は最初の 1 文字で行をまたいだら止まる。
+                    // 次の行が字下げしてあっても、空の行の `dw` はその行だけを消す）
                     offset = if operator.is_some()
                         && index == count - 1
                         && text.line(next) > text.line(offset)
                     {
                         let end = text.line_range(text.line(offset)).end;
-                        if end > offset { end } else { next }
+                        if end > offset { end } else { end + 1 }
                     } else {
                         next
                     };

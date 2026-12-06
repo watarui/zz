@@ -46,12 +46,28 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
+/// Normal の `g`。rot13 の `g?` は、帯に収まるよう案内に出さない（表の説明）
+const fn g_in_normal(prefix: &'static str) -> Case {
+    Case {
+        unlisted: "?",
+        ..case(prefix, Waiting::G(Place::Normal))
+    }
+}
+
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
 /// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
         unlisted: "I",
         ..case(prefix, Waiting::G(place))
+    }
+}
+
+/// Visual モードの `g`: `gI` のほか、rot13 の `g?` も案内に出さない
+const fn g_in_visual(prefix: &'static str) -> Case {
+    Case {
+        unlisted: "I ?",
+        ..case(prefix, Waiting::G(Place::Visual))
     }
 }
 
@@ -63,15 +79,21 @@ const fn operator(prefix: &'static str, operator: Operator) -> Case {
 }
 
 const CASES: &[Case] = &[
-    case("g", Waiting::G(Place::Normal)),
-    case("2g", Waiting::G(Place::Normal)),
-    g_without_insert("vg", Place::Visual),
-    g_without_insert("Vg", Place::Visual),
+    g_in_normal("g"),
+    g_in_normal("2g"),
+    g_in_visual("vg"),
+    g_in_visual("Vg"),
     g_without_insert("dg", Place::AfterOperator(Operator::Delete)),
     g_without_insert("gug", Place::AfterOperator(Operator::Lowercase)),
     g_without_insert("gUg", Place::AfterOperator(Operator::Uppercase)),
     g_without_insert("g~g", Place::AfterOperator(Operator::ToggleCase)),
-    g_without_insert("g?g", Place::AfterOperator(Operator::Rot13)),
+    Case {
+        // rot13 は `g` のあとの案内に出さない（表の説明）ので、`g?g?` の `?` も出ない
+        unlisted: "I ?",
+        ..case("g?g", Waiting::G(Place::AfterOperator(Operator::Rot13)))
+    },
+    g_without_insert("gqg", Place::AfterOperator(Operator::Format)),
+    g_without_insert("gwg", Place::AfterOperator(Operator::FormatKeepCursor)),
     case("Z", Waiting::Close),
     case("z", Waiting::Scroll),
     case("vz", Waiting::Scroll),
@@ -87,6 +109,8 @@ const CASES: &[Case] = &[
     operator("gU", Operator::Uppercase),
     operator("g~", Operator::ToggleCase),
     operator("g?", Operator::Rot13),
+    operator("gq", Operator::Format),
+    operator("gw", Operator::FormatKeepCursor),
     case("di", Waiting::TextObject),
     case("ya", Waiting::TextObject),
     case("vi", Waiting::TextObject),

@@ -36,6 +36,7 @@ mod block;
 mod command_line;
 mod edit;
 mod execute;
+mod format;
 mod global;
 mod increment;
 mod insert;

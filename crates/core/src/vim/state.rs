@@ -311,6 +311,10 @@ pub enum Operator {
     ToggleCase,
     /// `g?`: 英字を 13 文字ずらす（rot13）
     Rot13,
+    /// `gq`: 行を整形する（カーソルは整形した最後の行へ）
+    Format,
+    /// `gw`: 行を整形する（カーソルは動かさない）
+    FormatKeepCursor,
 }
 
 impl Operator {
@@ -326,6 +330,8 @@ impl Operator {
             Self::Uppercase => "gU",
             Self::ToggleCase => "g~",
             Self::Rot13 => "g?",
+            Self::Format => "gq",
+            Self::FormatKeepCursor => "gw",
         }
     }
 
@@ -338,6 +344,16 @@ impl Operator {
             Self::ToggleCase => Some('~'),
             Self::Rot13 => Some('?'),
             _ => None,
+        }
+    }
+
+    /// `g` で始まるオペレータを行に当てる 2 つ目のキー（`guu` の `u`、`gqq` の `q`）。`gw` にはない（`gww` は
+    /// `gw` と `w` で、次の語までに当てる。ふつうは今の行になる。Neovim と同じ）
+    #[must_use]
+    pub const fn line_key(self) -> Option<char> {
+        match self {
+            Self::Format => Some('q'),
+            _ => self.case_key(),
         }
     }
 
@@ -931,6 +947,8 @@ pub struct Memory {
     pub last_macro: Option<char>,
     /// 直前に確定した Ex コマンド（`@:` で繰り返す）
     pub last_ex: Option<String>,
+    /// `gq` `gw` で整形する幅（Vim の 'textwidth'。`:set tw`。0 なら [`crate::vim::format::DEFAULT_TEXT_WIDTH`]）
+    pub text_width: usize,
 }
 
 #[cfg(test)]

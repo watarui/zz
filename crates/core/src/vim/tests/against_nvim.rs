@@ -61,6 +61,7 @@
 //!
 //! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
 //! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
+//! `ZZ_VIM_FORMAT=1` なら、整形（`gq` `gw`）だけを、コメントの記号の多いテキストで比べる（[`format_case`]）。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -245,7 +246,7 @@ const VISUAL_OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "it", "at", "ip", "ap", "i<",
     "a<",
 ];
-const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?"];
+const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
@@ -331,6 +332,11 @@ fn replace_command(rng: &mut Rng) -> String {
 fn operator_command(rng: &mut Rng) -> String {
     let register = register(rng);
     let operator = rng.pick(OPERATORS);
+    let (width, unset) = if matches!(operator, "gq" | "gw") {
+        text_width(rng)
+    } else {
+        (String::new(), "")
+    };
     let mut count = count(rng);
     let target = match rng.below(3) {
         0 => motion(rng),
@@ -352,7 +358,20 @@ fn operator_command(rng: &mut Rng) -> String {
     if target == "0" {
         count = "";
     }
-    format!("{register}{count}{operator}{target}{rest}")
+    format!("{width}{register}{count}{operator}{target}{rest}{unset}")
+}
+
+/// `gq` `gw` の前に、整形する幅を半分の割合で狭く決める（短い行でも折り返すように）。あとで 0 に戻すキーも
+/// 返す（Neovim は幅を決めると Insert モードで打った文字も折り返すが、zz は折り返さない）
+fn text_width(rng: &mut Rng) -> (String, &'static str) {
+    if rng.chance(50) {
+        (
+            format!(":set tw={}<CR>", 3 + rng.below(20)),
+            ":set tw=0<CR>",
+        )
+    } else {
+        (String::new(), "")
+    }
 }
 
 fn visual_command(rng: &mut Rng) -> String {
@@ -374,7 +393,7 @@ fn visual_command(rng: &mut Rng) -> String {
         .collect();
     let mut actions = vec![
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
-        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "gp", "gP", "g?",
+        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "gp", "gP", "g?", "gq", "gw",
     ];
     // `I` `A` は矩形だけ（テキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
     if start == "<C-v>" && !object {
@@ -396,7 +415,12 @@ fn visual_command(rng: &mut Rng) -> String {
     } else {
         ""
     };
-    format!("{start}{moves}{register}{action}{rest}")
+    let (width, unset) = if matches!(action, "gq" | "gw") {
+        text_width(rng)
+    } else {
+        (String::new(), "")
+    };
+    format!("{width}{start}{moves}{register}{action}{rest}{unset}")
 }
 
 fn command(rng: &mut Rng) -> String {
@@ -444,7 +468,17 @@ fn command(rng: &mut Rng) -> String {
 }
 
 fn case(rng: &mut Rng, wide: bool) -> Case {
-    let mut lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng, wide)).collect();
+    let lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng, wide)).collect();
+    let commands = |rng: &mut Rng| (0..=rng.below(3)).map(|_| command(rng)).collect();
+    case_on(rng, lines, commands)
+}
+
+/// 行 `lines`（最後の空の行は外す）にカーソルを置き、`commands` でコマンドを作った例
+fn case_on(
+    rng: &mut Rng,
+    mut lines: Vec<String>,
+    commands: impl FnOnce(&mut Rng) -> Vec<String>,
+) -> Case {
     while lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
@@ -455,12 +489,69 @@ fn case(rng: &mut Rng, wide: bool) -> Case {
     } else {
         starts[rng.below(starts.len())]
     };
-    let commands = (0..=rng.below(3)).map(|_| command(rng)).collect();
+    let commands = commands(rng);
     Case {
         lines,
         cursor: (row, column),
         commands,
     }
+}
+
+/// 整形を比べるときの語（`ZZ_VIM_FORMAT=1`）。コメントの記号（Neovim の既定の `comments`）を多めに
+const FORMAT_WORDS: &[&str] = &[
+    "//",
+    "#",
+    ">",
+    "*",
+    "/*",
+    "*/",
+    "-",
+    "•",
+    "%",
+    "aaa",
+    "bb",
+    "c",
+    "dddddddd",
+    "日本語",
+    "end.",
+    "(e)",
+    ")",
+];
+
+/// 整形を比べる例: 記号の多い行に、幅を決めて `gq` `gw` を当てる
+fn format_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(5))
+        .map(|_| {
+            let words: Vec<&str> = (0..rng.below(7)).map(|_| rng.pick(FORMAT_WORDS)).collect();
+            format!("{}{}", rng.pick(INDENTS), words.join(" "))
+        })
+        .collect();
+    case_on(rng, lines, |rng| {
+        (0..=rng.below(2)).map(|_| format_command(rng)).collect()
+    })
+}
+
+/// 幅を決めて整形し、幅を 0 に戻す（[`text_width`] の説明）
+fn format_command(rng: &mut Rng) -> String {
+    let operator = rng.pick(&["gq", "gw"]);
+    let keys = match rng.below(6) {
+        0 => format!("{}{operator}{}", count(rng), &operator[1..]),
+        1 => format!(
+            "{operator}{}",
+            rng.pick(&[
+                "ip", "ap", "j", "k", "G", "gg", "}", "{", "l", "w", "$", "2j"
+            ])
+        ),
+        2 => format!(
+            "{}{}{operator}",
+            rng.pick(&["v", "V", "<C-v>"]),
+            rng.pick(&["", "j", "k", "jj", "ip", "G", "w"])
+        ),
+        3 => ".".to_string(),
+        4 => format!("{}.", rng.pick(&["j", "k", "w", "G"])),
+        _ => format!("{operator}{operator}"),
+    };
+    format!(":set tw={}<CR>{keys}:set tw=0<CR>", rng.below(25))
 }
 
 /// Vim の文字列（`"…"`）の中身。`<Esc>` などは `\<Esc>` にする
@@ -1752,7 +1843,11 @@ fn against_nvim() {
     let cases: usize = setting("ZZ_VIM_CASES", 500);
     let seed: u64 = setting("ZZ_VIM_SEED", 1);
     let wide = setting("ZZ_VIM_WIDE", 1) != 0;
-    let sample = random_sample(cases, seed, wide, &dir);
+    let sample = if setting("ZZ_VIM_FORMAT", 0) == 0 {
+        random_sample(cases, seed, &dir, |rng| case(rng, wide))
+    } else {
+        random_sample(cases, seed, &dir, format_case)
+    };
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!(
         "{} / {cases} 件を Neovim で動かした（ほかは Neovim が止まった）。違ってよいと決めた操作をしたので比べなかった件数:",
@@ -1779,7 +1874,7 @@ fn a_sample_of_random_cases_matches_nvim() {
         return;
     };
     let (cases, seed) = (200, 2);
-    let sample = random_sample(cases, seed, true, &dir);
+    let sample = random_sample(cases, seed, &dir, |rng| case(rng, true));
     let _ = std::fs::remove_dir_all(&dir);
     // Neovim が動かずに、比べないまま通らないように
     assert!(
@@ -1807,15 +1902,15 @@ struct Sample {
     report: Vec<String>,
 }
 
-/// 種 `seed` から `cases` 件の例を作って Neovim と比べる
-fn random_sample(cases: usize, seed: u64, wide: bool, dir: &Path) -> Sample {
+/// 種 `seed` から `cases` 件の例を `make` で作って Neovim と比べる
+fn random_sample(cases: usize, seed: u64, dir: &Path, make: impl Fn(&mut Rng) -> Case) -> Sample {
     // xorshift の種は 0 にしない
     let mut rng = Rng(seed.max(1));
     let mut found: Vec<Case> = Vec::new();
     let mut skipped: Vec<(Skip, usize)> = Skip::ALL.iter().map(|&skip| (skip, 0)).collect();
     let (mut ran, mut failures) = (0, 0);
     for _ in 0..cases {
-        let case = case(&mut rng, wide);
+        let case = make(&mut rng);
         let Some(expected) = run_nvim(&case, dir) else {
             continue;
         };

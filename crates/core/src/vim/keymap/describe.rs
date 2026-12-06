@@ -90,6 +90,8 @@ const fn operator_text(operator: Operator) -> &'static str {
         Operator::Uppercase => crate::text!("Make uppercase"),
         Operator::ToggleCase => crate::text!("Swap case"),
         Operator::Rot13 => crate::text!("Shift letters by 13 (rot13)"),
+        Operator::Format => crate::text!("Format the lines"),
+        Operator::FormatKeepCursor => crate::text!("Format the lines and keep the cursor"),
     }
 }
 

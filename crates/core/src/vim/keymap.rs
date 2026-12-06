@@ -654,7 +654,13 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     operator('~', Operator::ToggleCase)
         .after(Lead::G),
+    // `g` のあとの案内は帯に収まる 20 行までなので、めったに使わない rot13 は出さない
     operator('?', Operator::Rot13)
+        .after(Lead::G)
+        .unlisted(),
+    operator('q', Operator::Format)
+        .after(Lead::G),
+    operator('w', Operator::FormatKeepCursor)
         .after(Lead::G),
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
@@ -916,7 +922,7 @@ mod tests {
         assert_eq!(taken, "abdefruvxy");
     }
 
-    const OPERATORS: [Operator; 9] = [
+    const OPERATORS: [Operator; 11] = [
         Operator::Delete,
         Operator::Yank,
         Operator::Change,
@@ -926,6 +932,8 @@ mod tests {
         Operator::Uppercase,
         Operator::ToggleCase,
         Operator::Rot13,
+        Operator::Format,
+        Operator::FormatKeepCursor,
     ];
 
     /// オペレータの書き方（[`Operator::key`]。打ちかけのキーの表示に使う）を表で引くと、元のオペレータに戻る
@@ -941,8 +949,9 @@ mod tests {
             let ch = rest.chars().next().unwrap();
             let bound = lookup(VIM, lead, Chord::Char(ch), Place::Normal);
             assert_eq!(bound, Some(Bound::Operator(operator)), "{key}");
-            // 大文字・小文字を変えるものだけ、`guu` の 2 つ目のキーを持つ
-            assert_eq!(operator.case_key().is_some(), key.starts_with('g'), "{key}");
+            // `g` で始まるものだけ（`gw` のほか）、`guu` の 2 つ目のキーを持つ
+            let doubled = key.starts_with('g') && key != "gw";
+            assert_eq!(operator.line_key().is_some(), doubled, "{key}");
         }
     }
 

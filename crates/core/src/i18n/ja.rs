@@ -558,6 +558,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Force an operator to work by characters, lines or a block (zz drops the operator)",
         "オペレータを文字単位・行単位・矩形で当てさせる（zz はオペレータを捨てる）",
     ),
+    ("Format the lines", "行を整形する"),
+    (
+        "Format the lines and keep the cursor",
+        "行を整形し、カーソルを動かさない",
+    ),
     (
         "Forward to a character on the line",
         "行の中の、次に打つ文字まで進む",
@@ -753,6 +758,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "改行と字下げをエディタコンポーネントに任せている",
     ),
     ("Line ending for saving", "保存する改行コード"),
+    (
+        "Line width for gq and gw (0 means 79)",
+        "gq と gw で整形する幅（0 なら 79）",
+    ),
     ("Linux", "Linux"),
     (
         "List marks (m sets, ' jumps)",
@@ -1035,8 +1044,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Open…", "開く…"),
     (
-        "Operators that reindent, format or filter through a command",
-        "字下げし直す・整形する・外部コマンドに通すオペレータ",
+        "Operators that reindent or filter through a command",
+        "字下げし直す・外部コマンドに通すオペレータ",
     ),
     ("Other :set options", "ほかの :set の項目"),
     ("Other Vim keys", "ほかの Vim のキー"),

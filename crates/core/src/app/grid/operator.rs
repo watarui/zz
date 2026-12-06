@@ -29,7 +29,9 @@ impl Operator {
             | Vim::Lowercase
             | Vim::Uppercase
             | Vim::ToggleCase
-            | Vim::Rot13 => None,
+            | Vim::Rot13
+            | Vim::Format
+            | Vim::FormatKeepCursor => None,
         }
     }
 

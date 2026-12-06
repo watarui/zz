@@ -287,6 +287,11 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Ignore case in search (noic to match case)"),
     ),
     entry("set tabstop=4", &["set ts=4"], crate::text!("Tab width")),
+    entry(
+        "set textwidth=79",
+        &["set tw=79"],
+        crate::text!("Line width for gq and gw (0 means 79)"),
+    ),
 ];
 
 /// `:` のあとに打った文字（`text`）に合う候補。空なら全部。

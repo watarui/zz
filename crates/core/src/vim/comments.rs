@@ -1,12 +1,15 @@
-//! コメントの記号。`J` でつなぐ行の先頭の記号を消すのに使う（Neovim の既定の `formatoptions` の `j`）。
+//! コメントの記号。`J` でつなぐ行の先頭の記号を消すのと（Neovim の既定の `formatoptions` の `j`）、`gq` で
+//! 段落を分けて折り返した行に記号を付け直すのに使う（`q`）。
 //!
 //! 記号は Neovim の filetype がないときの既定の `comments`（`s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•`）。
 //! zz は言語で Vim の動きを変えないので、どの言語でもこれを使う。
 
 /// 3 部分のコメント（`/*` `*` `*/`）のどこか。ほかは 1 行のコメント
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
     Line,
+    /// 最初の行だけの記号（`f`。`-` `•`。`gq` で折り返した行には付けず、同じ幅の空白にする）
+    FirstOnly,
     Start,
     Middle,
     End,
@@ -31,7 +34,7 @@ const fn part(text: &'static str, kind: Kind, blank: bool, nests: bool) -> Part 
     }
 }
 
-/// 並びも `comments` と同じ（先に書いたものから当てる）。`f`（最初の行だけ）と字下げの数は `J` に関係しない
+/// 並びも `comments` と同じ（先に書いたものから当てる）。字下げの数（`s1` の `1`）は `gq` が使う所に書く
 const PARTS: [Part; 10] = [
     part("/*", Kind::Start, false, false),
     part("*", Kind::Middle, true, false),
@@ -41,8 +44,8 @@ const PARTS: [Part; 10] = [
     part("%", Kind::Line, false, false),
     part("XCOMM", Kind::Line, false, false),
     part(">", Kind::Line, false, true),
-    part("-", Kind::Line, true, false),
-    part("•", Kind::Line, true, false),
+    part("-", Kind::FirstOnly, true, false),
+    part("•", Kind::FirstOnly, true, false),
 ];
 
 const fn is_white(byte: u8) -> bool {
@@ -107,6 +110,26 @@ fn leader(line: &str, with_space: bool) -> Option<(usize, &'static Part)> {
         }
     }
     first.map(|part| (length, part))
+}
+
+/// `gq` が見る行頭のコメントの記号（Neovim の `get_leader_len` で、後ろの空白も含めたもの）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Leader {
+    /// 行頭からの長さ（バイト。行頭の空白・入れ子の記号・後ろの空白を含む）
+    pub len: usize,
+    /// 最初の記号の種類
+    pub kind: Kind,
+    /// 最初の記号
+    pub text: &'static str,
+}
+
+/// 行頭のコメントの記号（`gq` 用。[`Leader`]）。なければ `None`
+pub(super) fn format_leader(line: &str) -> Option<Leader> {
+    leader(line, true).map(|(len, part)| Leader {
+        len,
+        kind: part.kind,
+        text: part.text,
+    })
 }
 
 /// `J` でつなぐ行から消す、行頭のコメントの記号の長さ（バイト。行頭の空白を含め、`with_space` なら後ろの空白も）。
