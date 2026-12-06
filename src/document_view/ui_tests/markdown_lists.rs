@@ -32,19 +32,19 @@ fn insert_mode_enter_continues_and_ends_items(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", "9. cat\n- [x] dog\n", |_| {});
     keys(cx, "A<enter>ten<esc>jA<enter>owl<esc>");
     assert_eq!(text(&view, cx), "9. cat\n10. ten\n- [x] dog\n- [ ] owl\n");
-    // 印だけの項目でもう 1 度 Enter を押すと、字下げがあれば 1 段浅くし、なければ印を消して項目を終える
-    let (view, cx) = open(cx, "a.md", "- cat\n    - kit\n", |_| {});
+    // 印だけの項目でもう 1 度 Enter を押すと、字下げがあれば 1 段浅くし（親の字下げへ）、なければ印を消して項目を終える
+    let (view, cx) = open(cx, "a.md", "1. cat\n   - kit\n", |_| {});
     keys(cx, "jA<enter><enter>dog<esc>");
     assert_eq!(
         text(&view, cx),
-        "- cat\n    - kit\n- dog\n",
+        "1. cat\n   - kit\n- dog\n",
         "{}",
         summary(&view, cx)
     );
     keys(cx, "A<enter><enter>end<esc>");
     assert_eq!(
         text(&view, cx),
-        "- cat\n    - kit\n- dog\nend\n",
+        "1. cat\n   - kit\n- dog\nend\n",
         "{}",
         summary(&view, cx)
     );
@@ -61,18 +61,35 @@ fn insert_mode_continuation_is_undone_at_once(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "- cat\n", "{}", summary(&view, cx));
 }
 
+/// Tab は上の項目の中身の始まりまで下げ（`- ` の下は 2、`1. ` の下は 3）、Shift-Tab は親の字下げへ戻す。
+/// 字下げの幅の設定（既定 4）にはよらない
 #[gpui_kit::test]
 fn insert_mode_tabs_shift_items(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", "- cat\n", |_| {});
     keys(cx, "A<enter><tab>dog<esc>");
     assert_eq!(
         text(&view, cx),
-        "- cat\n    - dog\n",
+        "- cat\n  - dog\n",
         "{}",
         summary(&view, cx)
     );
     keys(cx, "A<s-tab><s-tab>!<esc>");
     assert_eq!(text(&view, cx), "- cat\n- dog!\n", "{}", summary(&view, cx));
+    let (view, cx) = open(cx, "a.md", "1. cat\n- dog\n", |_| {});
+    keys(cx, "jA<tab>!<esc>");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n   - dog!\n",
+        "{}",
+        summary(&view, cx)
+    );
+    keys(cx, "A<s-tab>?<esc>");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n- dog!?\n",
+        "{}",
+        summary(&view, cx)
+    );
     // 項目でない行の Shift-Tab は、今までどおりエディタが字下げを戻す
     let (view, cx) = open(cx, "a.md", "        cat\n", |_| {});
     keys(cx, "A<s-tab><esc>");
@@ -91,8 +108,8 @@ fn without_vim_enter_and_tabs_work_on_items(cx: &mut TestAppContext) {
         summary(&view, cx)
     );
     keys(cx, "<tab>");
-    assert_eq!(text(&view, cx), "1. cat\n    2. dog\n");
-    assert_eq!(selected(&view, cx), 17..17);
+    assert_eq!(text(&view, cx), "1. cat\n   2. dog\n");
+    assert_eq!(selected(&view, cx), 16..16);
     keys(cx, "<s-tab>");
     assert_eq!(text(&view, cx), "1. cat\n2. dog\n");
     assert_eq!(selected(&view, cx), 13..13);
@@ -108,8 +125,21 @@ fn without_vim_enter_and_tabs_work_on_items(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "1. cat\n2. dog\n\n\n");
     // 字下げのある印だけの項目で Enter を押すと、1 段浅くする
     let (view, cx) = open(cx, "a.md", "- cat\n", without_vim);
-    keys(cx, "<end><enter><tab><enter>");
+    keys(cx, "<end><enter><tab>");
+    assert_eq!(text(&view, cx), "- cat\n  - \n", "{}", summary(&view, cx));
+    keys(cx, "<enter>");
     assert_eq!(text(&view, cx), "- cat\n- \n", "{}", summary(&view, cx));
+    // 上の項目で行き先が決まる（`1. ` の下は 3。自分の印の幅の 2 ではない）
+    let (view, cx) = open(cx, "a.md", "1. cat\n- dog\n", without_vim);
+    keys(cx, "<down><end><tab>");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n   - dog\n",
+        "{}",
+        summary(&view, cx)
+    );
+    keys(cx, "<s-tab>");
+    assert_eq!(text(&view, cx), "1. cat\n- dog\n", "{}", summary(&view, cx));
     let (view, cx) = open(cx, "a.md", "- cat\n", without_vim);
     keys(cx, "<end><enter>");
     assert_eq!(text(&view, cx), "- cat\n- \n");
