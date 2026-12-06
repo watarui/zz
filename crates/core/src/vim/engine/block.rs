@@ -470,7 +470,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                         }
                     })
                     .collect();
-                // `gp` は最初の行の、貼ったものの後ろへ（Neovim と同じ）
+                // カーソルは最初の行の貼った最後の文字へ。`gp` は貼ったものの後ろへ（Neovim と同じ）
                 let landing = put_cursor.landing(BlockEnd::Top);
                 self.put_block_at(&pieces, first, left, &ranges, landing);
             }
@@ -560,7 +560,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 /// 矩形を貼ったあと、`gp` `gP` でカーソルを置く行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockEnd {
-    /// 最初の行（1 行の文字列を矩形選択の各行に貼ったとき。Neovim と同じ）
+    /// 最初の行（1 行の文字列を矩形選択の各行に貼ったとき。Neovim と同じ。`p` `P` も、その行の貼った最後の文字へ）
     Top,
     /// 最後の行
     Bottom,
@@ -571,6 +571,8 @@ pub(super) enum BlockEnd {
 pub(super) enum BlockLanding {
     /// 入れた矩形の左上（`p` `P`）
     TopLeft,
+    /// 最初の行の、入れた最後の文字（1 行の文字列を矩形選択の各行に貼った `p` `P`）
+    TopLast,
     /// その行の、入れたものの後ろ（`gp` `gP`。行末なら最後の文字）
     End(BlockEnd),
     /// 最後の行の、入れたものの後ろ（行末でも丸めない。Insert モードの `Ctrl-R`）
@@ -580,9 +582,10 @@ pub(super) enum BlockLanding {
 impl PutCursor {
     /// 矩形を貼ったあとのカーソル（`gp` `gP` なら `end` の行の、入れたものの後ろ）
     pub(super) const fn landing(self, end: BlockEnd) -> BlockLanding {
-        match self {
-            Self::On => BlockLanding::TopLeft,
-            Self::Past => BlockLanding::End(end),
+        match (self, end) {
+            (Self::On, BlockEnd::Top) => BlockLanding::TopLast,
+            (Self::On, BlockEnd::Bottom) => BlockLanding::TopLeft,
+            (Self::Past, end) => BlockLanding::End(end),
         }
     }
 }
@@ -594,6 +597,8 @@ struct BlockPut {
     top_left: usize,
     /// 最初の行の、入れたものの後ろ
     top_end: usize,
+    /// 最初の行の、入れた最後の文字（入れたものがなければ [`Self::top_end`]）
+    top_last: usize,
     /// 最後の行の、入れたものの後ろ（短い分の右を埋めた空白も入れたもの。Neovim と同じ）
     bottom_end: usize,
     /// [`Self::bottom_end`] と同じだが、行末でも丸めない（Insert モードのカーソル）
@@ -604,6 +609,7 @@ impl BlockPut {
     const fn landing(&self, landing: BlockLanding) -> usize {
         match landing {
             BlockLanding::TopLeft => self.top_left,
+            BlockLanding::TopLast => self.top_last,
             BlockLanding::End(BlockEnd::Top) => self.top_end,
             BlockLanding::End(BlockEnd::Bottom) => self.bottom_end,
             BlockLanding::Typing => self.bottom_typing,
@@ -685,13 +691,19 @@ fn block_put_edits<T: TextSource + ?Sized>(
         } else {
             range.start + text.len()
         };
+        let last = if text.is_empty() {
+            at
+        } else {
+            after.previous(at)
+        };
         (
             after.clamp_normal(at).saturating_add_signed(shift),
             at.saturating_add_signed(shift),
+            after.clamp_normal(last).saturating_add_signed(shift),
         )
     };
     let last_line = first_line + pieces.len().saturating_sub(1);
-    let ((top_left, _), (top_end, _), (bottom_end, bottom_typing)) = (
+    let ((top_left, _, _), (top_end, _, top_last), (bottom_end, bottom_typing, _)) = (
         on_line(first_line, true),
         on_line(first_line, false),
         on_line(last_line, false),
@@ -701,6 +713,7 @@ fn block_put_edits<T: TextSource + ?Sized>(
         edits,
         top_left,
         top_end,
+        top_last,
         bottom_end,
         bottom_typing,
     }

@@ -12,7 +12,7 @@
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
 use crate::vim::format::display_width;
-use crate::vim::state::Mode;
+use crate::vim::state::{Mode, OnLeave};
 
 use super::Step;
 use super::insert::shifted;
@@ -81,15 +81,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let (span, replacement) = changed_span(&original, &new_line);
             let range = line_range.start + span.start..line_range.start + span.end;
             self.shift_insert_starts(&range, replacement.len());
-            if let Mode::Insert(insert) = &mut self.vim.mode
-                && let Some(start) = &mut insert.start
-            {
-                // 字下げの中か、最初の空白でない文字の上でずらしたら、この行の入力の始まりは行頭へ（Neovim と同じ）
-                *start = if column <= body_start && *start > line_range.start {
-                    line_range.start
-                } else {
-                    shifted(*start, &range, replacement.len())
-                };
+            if let Mode::Insert(insert) = &mut self.vim.mode {
+                if let Some(start) = &mut insert.start {
+                    // 字下げの中か、最初の空白でない文字の上でずらしたら、この行の入力の始まりは行頭へ（Neovim と同じ）
+                    *start = if column <= body_start && *start > line_range.start {
+                        line_range.start
+                    } else {
+                        shifted(*start, &range, replacement.len())
+                    };
+                }
+                // 矩形の `I` `A` で抜けたあとに戻る所（入力を始めた所）も、字下げの伸び縮みの分ずらす（ずらさないと
+                // 文字の途中を指しうる。Neovim は `Ctrl-T` のあと行頭から同じバイト数の所へ戻るが、矩形の中の
+                // `Ctrl-T` `Ctrl-D` は差分テストで比べない）
+                if let OnLeave::ReplicateBlock(block) = &mut insert.on_leave
+                    && let Some(at) = &mut block.leave_at
+                {
+                    *at = shifted(*at, &range, replacement.len());
+                }
             }
             self.replace(range, replacement.to_string());
         }
