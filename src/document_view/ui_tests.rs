@@ -44,6 +44,7 @@ mod selection_summary;
 mod shared_text;
 mod status_menus;
 mod toggles;
+mod tracked_read_only;
 mod vim_macros;
 mod vim_screen_rows;
 mod vim_scroll;

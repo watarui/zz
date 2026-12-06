@@ -3,6 +3,8 @@
 //! git で管理されているファイルなら、ブランチのアイコンとブランチ名を出す。押すとメニューが開き、
 //! リポジトリ・ブランチ・ファイルの状態・最後のコミットを見せ、`HEAD` と比べられる。
 //! 情報は開いたとき・保存したとき・タブやウインドウを選び直したときに読み直す（`git` は裏で動かす）。
+//! 読んだファイルの状態は付帯情報にも渡す（設定の `files.read_only_tracked` で、開いたファイルが管理されて
+//! いれば読み取り専用にする）。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -12,8 +14,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, IntoElement as _, ParentElement as _, Styled as _, Task,
-    div,
+    Window, div,
 };
+use zz_core::app::document::DocumentEvent;
 use zz_core::git::{GitInfo, Head};
 
 use super::DocumentView;
@@ -33,10 +36,12 @@ pub(super) struct GitStatus {
 }
 
 impl GitStatus {
-    /// git の情報を裏で読み直す（`reading` がなければ忘れる）。読み終えて変わっていたら描き直す
+    /// git の情報を裏で読み直す（`reading` がなければ忘れる）。読み終えて変わっていたら描き直す。
+    /// 読んだファイルの状態は付帯情報に渡す（開いてから初めて届いたものだけで、読み取り専用にするかを決める）
     fn refresh(
         &mut self,
         reading: Option<crate::host::HostFuture<Option<GitInfo>>>,
+        window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) {
         let Some(reading) = reading else {
@@ -44,13 +49,15 @@ impl GitStatus {
             self.reading = None;
             return;
         };
-        self.reading = Some(cx.spawn(async move |this, cx| {
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             let info = reading.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let status = info.as_ref().map(|info| info.file);
                 if this.git.info != info {
                     this.git.info = info;
                     cx.notify();
                 }
+                this.send_document(DocumentEvent::GitRead(status), window, cx);
             });
         }));
     }
@@ -83,9 +90,9 @@ impl GitStatus {
 
 impl DocumentView {
     /// 開いているファイルの git の情報を読み直す（`git` は [`Host`](crate::host::Host) 越しに動かす）
-    pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let reading = self.document.path().map(|path| self.host.git_status(path));
-        self.git.refresh(reading, cx);
+        self.git.refresh(reading, window, cx);
     }
 
     /// git の表示（差分の一覧では出さない）

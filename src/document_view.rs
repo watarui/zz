@@ -387,7 +387,7 @@ impl DocumentView {
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
         self.refresh_file_mode();
-        self.refresh_git(cx);
+        self.refresh_git(window, cx);
     }
 }
 
@@ -427,7 +427,7 @@ impl DocumentView {
 
     /// タブやウインドウに戻ってきた。ほかのところでコミット・コピーしたかもしれないので読み直す
     pub fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.refresh_git(cx);
+        self.refresh_git(window, cx);
         self.read_clipboard(window, cx);
     }
 
