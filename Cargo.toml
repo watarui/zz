@@ -10,8 +10,42 @@ members = ["crates/core", "xtask"]
 default-members = [".", "crates/core", "xtask"]
 
 [dependencies]
-# GPUI と部品集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている
-gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
+# GPUI と部品集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている。
+# Tree-sitter の文法は全部入りの `tree-sitter-languages` から、選んでも色が付かない（エディタコンポーネントに
+# 色の付け方がない）C#・Swift・CMake・GraphQL・Protocol Buffers を除いて並べる。メニューにない Astro・Svelte・
+# EJS・ERB・JSDoc（JavaScript の埋め込み）も、全部入りと同じく入れておく
+gpui-kit = { version = "=0.12.0", features = [
+    "tree-sitter-astro",
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-ejs",
+    "tree-sitter-elixir",
+    "tree-sitter-erb",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-jsdoc",
+    "tree-sitter-kotlin",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-php",
+    "tree-sitter-python",
+    "tree-sitter-ruby",
+    "tree-sitter-rust",
+    "tree-sitter-scala",
+    "tree-sitter-sql",
+    "tree-sitter-svelte",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+    "tree-sitter-zig",
+] }
 # gpui-kit の文法の一覧にない Nix の文法（Tree-sitter）。起動のときに登録する（src/highlight.rs の register_grammars）
 tree-sitter-nix = "0.3.0"
 zz-core = { path = "crates/core" }
@@ -25,7 +59,8 @@ smol = "2.0.2"
 
 # 画面を出さずにウインドウを動かすテスト（キーやクリックを送って、状態を確かめる）。macOS と Linux で動かす
 [dev-dependencies]
-gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
+# 文法の feature は [dependencies] のものと合わさる
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 # Shell と Core の差分テストで、Core の側をエディタの代わりの道具（Harness）で動かす
 zz-core = { path = "crates/core", features = ["test-support"] }
 # セッションの形式（session.json）が書いて読むと元に戻ることのプロパティテスト（zz-core と同じ版）
