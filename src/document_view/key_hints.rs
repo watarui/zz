@@ -19,7 +19,6 @@ use gpui_kit::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
-use zz_core::config::Keymap;
 use zz_core::i18n::{Language, translate};
 use zz_core::vim::{KEY_HINT_DELAY, KeyHints, Waiting};
 
@@ -94,10 +93,7 @@ impl DocumentView {
     /// 今、案内を出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
     /// 表表示では表の Vim の待ちを読む
     fn key_hint_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
-        match self.config.keymap {
-            Keymap::Vim => {}
-            Keymap::Plain => return None,
-        }
+        let vim = self.active_vim()?;
         if !self.config.vim.key_hints {
             return None;
         }
@@ -108,7 +104,7 @@ impl DocumentView {
         }
         match self.body.table().map(|pane| pane.read(cx)) {
             Some(pane) => Some((pane.waiting()?, pane.pending_keys())),
-            None => Some((self.vim.machine.waiting()?, self.vim.machine.pending_keys())),
+            None => Some((vim.waiting()?, vim.pending_keys())),
         }
     }
 

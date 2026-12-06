@@ -85,7 +85,6 @@ use sort_bar::SortBar;
 pub use filter::FILTER_CONTEXT;
 pub(super) use input::Clip;
 pub use menus::sort_items;
-pub(super) use menus::sort_label;
 pub use sort_bar::SORT_CONTEXT;
 
 gpui_kit::actions!(

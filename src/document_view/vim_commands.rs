@@ -11,7 +11,7 @@ use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline, Redo, 
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::AppConfig;
 use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
@@ -385,14 +385,21 @@ impl DocumentView {
         });
     }
 
+    /// Vim のキーで動かしているなら、Vim を Normal モードに戻す（書きかけの状態を残さない。表を出す・しまう、
+    /// キーの流儀を切り替えたとき）。Vim を使わないときは、状態機械に何も渡さない（カーソルを動かさない）
+    pub(super) fn reset_vim_to_normal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_vim().is_some() {
+            self.send(Event::Activated, window, cx);
+        }
+    }
+
     /// OS のクリップボードを読んで Vim に知らせる（ほかでコピーしたものを `p` と `"+p` で貼れるように）。
     /// クリップボードとつながない設定（`vim.clipboard = "never"`）でも、`"+` のために読む（`p` には入れない）。
     /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったとき・
     /// このタブでコピーしたとき・マウスでボタンを押したあとに読む
     pub(super) fn read_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.config.keymap {
-            Keymap::Vim => {}
-            Keymap::Plain => return,
+        if self.active_vim().is_none() {
+            return;
         }
         // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send` は、終わりに
         // 今の選択を自分で置いたものとして覚えるので、あとから見ても変わったことに気づけない

@@ -1,6 +1,6 @@
 //! タブ 1 つ分の画面（エディタ・Vim・ステータスバー・検索バー・AI・表表示）。
 //!
-//! 状態機械は `zz-core` のもの（Vim は [`Vim`](zz_core::vim::Vim)、付帯情報は [`Document`]、ほかに検索バー・AI・表）。
+//! 状態機械は `zz-core` のもの（Vim は [`Vim`]、付帯情報は [`Document`]、ほかに検索バー・AI・表）。
 //! ここは起きたこと（キー・マウス・テキストの変化）を状態機械に渡し、返った依頼（`Command`）を
 //! エディタコンポーネント（`EditorState`）に当てる解釈器。テキスト本体はエディタコンポーネントが持つ。
 //!
@@ -96,11 +96,13 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
-use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
+use zz_core::app::document::{
+    Access, Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot,
+};
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
-use zz_core::vim::{Event, ModeKind, Toggle, VimOption};
+use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::highlight::ColumnColors;
 use crate::host::Host;
@@ -513,12 +515,21 @@ impl DocumentView {
         )
     }
 
-    /// Vim のキーで動かしているなら、そのモード（[`Keymap::Plain`] なら `None`）
-    fn active_vim_mode(&self) -> Option<ModeKind> {
+    /// Vim のキーで動かしているなら、Vim の状態機械（[`Keymap::Plain`] なら `None`）。
+    ///
+    /// タブの画面がキーの流儀で分けるのはここだけにする（流儀が変わったかを見る `set_config` と、表に流儀を渡す所を除く）。
+    /// Vim を使わないときも状態機械はあるが、そのモード・打ちかけのキー・検索の強調・Visual の端は見せも使いもせず、
+    /// Normal に戻すこともしない（このメソッドを通して読む）
+    fn active_vim(&self) -> Option<&Vim> {
         match self.config.keymap {
-            Keymap::Vim => Some(self.vim.mode()),
+            Keymap::Vim => Some(&self.vim.machine),
             Keymap::Plain => None,
         }
+    }
+
+    /// Vim のキーで動かしているなら、そのモード（[`Keymap::Plain`] なら `None`）
+    fn active_vim_mode(&self) -> Option<ModeKind> {
+        self.active_vim().map(Vim::mode)
     }
 
     /// 行・列（1 始まり）にカーソルを置く。範囲の外は端に丸める
@@ -653,7 +664,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<Div>, Option<AnyElement>, Vec<AnyElement>) {
-        let editor = self.render_editor(cx);
+        // 本文の右クリックメニュー（読み取り専用のタブでは、テキストを変える項目を選べなくする）
+        let read_only = self.document.access() == Access::ReadOnly;
+        let editor = self
+            .render_editor(cx)
+            .context_menu(context_menu::context_menu(read_only));
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),

@@ -120,6 +120,23 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     }
 }
 
+/// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-f` / `Ctrl-b`（1 画面。Vim と同じ）。
+/// Ctrl の一部を別のキーに割り当て直している環境では、Ctrl-f / Ctrl-b が届かないため。
+/// 入口で読み替えるので、`.` とマクロにも `Ctrl-f` / `Ctrl-b` として残る（どのモードでも同じ。
+/// Insert・置換・コマンドラインのモードでは受け取らず、エディタに任せる）
+fn paged(input: KeyInput) -> KeyInput {
+    let ch = match (input.key, input.modifier) {
+        (Key::PageDown, Modifier::None) => 'f',
+        (Key::PageUp, Modifier::None) => 'b',
+        _ => return input,
+    };
+    KeyInput {
+        key: Key::Char(ch),
+        modifier: Modifier::Control,
+        ..input
+    }
+}
+
 /// 1 回の [`Vim::handle`] の間の作業場所。状態（`vim`）を書き換え、エディタへの依頼を `out` に積む
 struct Step<'v, 'a, T: TextSource + ?Sized> {
     vim: &'v mut Vim,
@@ -145,13 +162,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     fn key(&mut self, input: KeyInput) -> bool {
+        let input = paged(input);
         if input.modifier == Modifier::Shift {
             // Insert モードの Shift-Tab は、リストの項目の行なら字下げを浅くする（でなければエディタに任せる）
             return self.list_key(input.key, input.modifier) || self.shift_arrow(input);
         }
         let (key, control) = match (input.key, input.modifier) {
             (_, Modifier::Platform | Modifier::Shift) => return false,
-            // 表のためのキーは使わない（Shell も渡さない。PageDown / PageUp は Ctrl-f / Ctrl-b にして渡す）
+            // 表のためのキーと、修飾キーの付いた PageDown / PageUp は使わない（Shell も渡さない）
             (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _) => {
                 return false;
             }

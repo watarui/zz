@@ -20,23 +20,14 @@ use crate::rope_text::RopeText;
 
 /// 共通のキー（[`key_input`]）のうち、Vim に渡すもの。渡さないキーは `None`（エディタやアプリに任せる）。
 ///
-/// - `PageDown` / `PageUp` は Vim の Ctrl-f / Ctrl-b（1 画面）として渡す。Ctrl の一部を別のキーに割り当て直している
-///   環境では、Ctrl-f / Ctrl-b が届かないため。修飾キーが付いていれば渡さない
+/// - `PageDown` / `PageUp` は修飾キーなしだけ渡す（Vim の入口が Ctrl-f / Ctrl-b として読む）
 /// - Delete・Home・End・F2（表のためのキー）は渡さない
 /// - Tab は修飾キーなしと Shift だけ渡す（Shift-Tab は Insert モードのリストの項目の行だけ Vim が受け、ほかは
 ///   受け取らずにエディタの字下げを戻すのに任せる）
 /// - Shift は矢印と Tab にだけ残す（範囲を選ぶ・字下げを戻す）。Shift-Enter などは Shift を落とす
 fn vim_key(input: KeyInput) -> Option<KeyInput> {
-    let page = |ch| {
-        Some(KeyInput {
-            key: Key::Char(ch),
-            modifier: Modifier::Control,
-            ..input
-        })
-    };
     match (input.key, input.modifier) {
-        (Key::PageDown, Modifier::None) => page('f'),
-        (Key::PageUp, Modifier::None) => page('b'),
+        (Key::PageDown | Key::PageUp, Modifier::None) => Some(input),
         (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _)
         | (Key::Tab, Modifier::Control | Modifier::Platform) => None,
         (Key::Escape | Key::Enter | Key::Backspace, Modifier::Shift) => Some(KeyInput {
@@ -268,10 +259,11 @@ mod tests {
         assert_eq!(input("ctrl-tab"), None);
     }
 
+    /// `PageDown` / `PageUp` はそのまま渡す（`Ctrl-f` / `Ctrl-b` に読み替えるのは Vim の入口）。修飾キーが付いていれば渡さない
     #[test]
-    fn page_keys_scroll_one_screen() {
-        assert_eq!(input("pagedown"), Some((Key::Char('f'), Modifier::Control)));
-        assert_eq!(input("pageup"), Some((Key::Char('b'), Modifier::Control)));
+    fn page_keys_go_to_vim_without_modifiers() {
+        assert_eq!(input("pagedown"), Some((Key::PageDown, Modifier::None)));
+        assert_eq!(input("pageup"), Some((Key::PageUp, Modifier::None)));
         assert_eq!(input("shift-pagedown"), None);
         assert_eq!(input("ctrl-pageup"), None);
     }

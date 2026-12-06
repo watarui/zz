@@ -7,11 +7,18 @@
 //! 見るのは製品のコードだけ。テストのコード（`#[cfg(test)]` を付けたモジュール・関数など）は、画面を組み立てるために
 //! 上の層（キーの割り当てなど）を使うので見ない。ソースの読み方は Core と同じもの（`zz_core::layering`）。
 //! モジュールのファイルは `mod name;` の宣言をたどって集める（テストのモジュールの宣言はたどらない）。
+//!
+//! モジュールの中（`document_view` の 40 ファイルあまりと `workspace`）の向きは、層ではなく 4 つの決まりで見る
+//! （「モジュールの中の向き」の節）。`impl DocumentView` のメソッドを `self` 越しに呼び合うことは、ソースのパスに
+//! 出ないので見えない。見るのは `super::` `crate::document_view::` などで型・関数・定数を名指しした所だけ。
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use zz_core::layering::{code_only, crate_references, declared_modules, without_test_items};
+use zz_core::layering::{
+    CodePath, code_only, crate_references, declared_modules, paths, without_test_items,
+};
 
 /// モジュールの層（下から順）
 const LAYERS: &[&[&str]] = &[
@@ -165,5 +172,360 @@ fn module_files_follow_declarations_but_not_tests() {
     assert!(
         files.iter().all(|file| !file.contains("ui_tests")),
         "{files:?}"
+    );
+}
+
+// MARK: モジュールの中の向き
+//
+// `main.rs` の直下のモジュールの中（`document_view` の `grid/host.rs` など）どうしの向きの決まり:
+//
+// 1. 輪がない: どのモジュールでも、子のモジュールどうしの参照に輪がない（子の中のファイルはまとめて 1 つに数え、
+//    親のファイルは数えない。親は子の型を持ち、子は親の型（`DocumentView` など）に `impl` を書くので、親と子は
+//    互いに使う）
+// 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
+// 3. 表の殻は 1 枚: `document_view` の `grid` の中で、タブの画面（`TAB_VIEW`）を使うのは `grid/host.rs` だけ
+// 4. 表の中身は外を知らない: `grid` の中（`host.rs` を除く）が `grid` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
+
+/// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
+/// `key_input`（GPUI のキーの変換）・`messages`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `hosted`
+/// （タブの持ち方）
+const BASES: &[(&str, &[&str])] = &[
+    (
+        "document_view",
+        &["editor", "key_input", "messages", "shared_text"],
+    ),
+    ("workspace", &["hosted"]),
+];
+
+/// タブの画面そのもの（`document_view.rs` の解釈器と、本文の種類・外への知らせ）
+const TAB_VIEW: &[&str] = &["DocumentView", "Body", "ViewEvent"];
+
+/// 表の中身（`grid/host.rs` を除く `grid`）が、土台のほかに `grid` の外から使うもの（今ある例外。増やさない）:
+/// 親の、入力欄の案内を作る関数の型と、一致したセルの色の濃さ（本文の検索の印と同じ）
+const TABLE_REACHES_OUT: &[(&str, &str)] = &[
+    ("", "Label"),
+    ("search_marks", "FOUND_ALPHA"),
+    ("search_marks", "CURRENT_FOUND_ALPHA"),
+];
+
+/// モジュールの中の 1 つ（`document_view` の中の `grid/host.rs` なら `["grid", "host"]`。親のファイルは `[]`）
+type Inner = Vec<String>;
+
+/// 1 つのモジュール（`main.rs` の直下）の中のファイルと、そこに書いたパス
+struct Tree {
+    module: &'static str,
+    files: BTreeMap<Inner, (String, Vec<CodePath>)>,
+}
+
+/// モジュールの中の参照: `from` の `at`（ファイルと行）が、`to` の `item` を使う
+struct Use {
+    from: Inner,
+    to: Inner,
+    item: Option<String>,
+    at: String,
+}
+
+impl Use {
+    fn describe(&self) -> String {
+        let name = |inner: &Inner| {
+            if inner.is_empty() {
+                "（親）".to_string()
+            } else {
+                inner.join("/")
+            }
+        };
+        let item = self
+            .item
+            .as_deref()
+            .map_or_default(|item| format!(" の {item}"));
+        format!(
+            "{}: {} → {}{item}",
+            self.at,
+            name(&self.from),
+            name(&self.to)
+        )
+    }
+}
+
+impl Tree {
+    fn read(src: &Path, module: &'static str) -> Self {
+        let files = files_of(src, module)
+            .into_iter()
+            .map(|file| {
+                let relative = file.strip_prefix(src).unwrap_or(&file);
+                let mut inner: Inner = relative
+                    .with_extension("")
+                    .iter()
+                    .skip(1)
+                    .map(|part| part.to_string_lossy().into_owned())
+                    .collect();
+                if inner.last().is_some_and(|last| last == "mod") {
+                    inner.pop();
+                }
+                let read = paths(&production_code(&file));
+                (inner, (relative.display().to_string(), read))
+            })
+            .collect();
+        Self { module, files }
+    }
+
+    fn has_child(&self, module: &[String], name: &str) -> bool {
+        let mut child = module.to_vec();
+        child.push(name.to_string());
+        self.files.contains_key(&child)
+    }
+
+    /// `from` に書いたパスが指す、この中のモジュールと名前（外を指すなら `None`）。名前がモジュールの `use` で
+    /// 子から持ち込んだもの（`pub use` で出し直したものも）なら、持ち込んだ元のモジュールにする（`follow`）
+    fn resolve(
+        &self,
+        from: &[String],
+        segments: &[String],
+        follow: bool,
+    ) -> Option<(Inner, Option<String>)> {
+        let (mut module, rest) = match segments.first()?.as_str() {
+            "crate" if segments.get(1).is_some_and(|name| name == self.module) => {
+                (Vec::new(), segments.get(2..)?)
+            }
+            "super" => {
+                let ups = segments.iter().take_while(|name| *name == "super").count();
+                (
+                    from.get(..from.len().checked_sub(ups)?)?.to_vec(),
+                    &segments[ups..],
+                )
+            }
+            "self" => (from.to_vec(), &segments[1..]),
+            head if self.has_child(from, head) => (from.to_vec(), segments),
+            _ => return None,
+        };
+        for name in rest {
+            if self.has_child(&module, name) {
+                module.push(name.clone());
+                continue;
+            }
+            let imported = if follow {
+                self.imported(&module, name)
+            } else {
+                None
+            };
+            return Some((imported.unwrap_or(module), Some(name.clone())));
+        }
+        Some((module, None))
+    }
+
+    /// `module` が子のモジュールから `use` で持ち込んだ名前なら、その子
+    fn imported(&self, module: &[String], name: &str) -> Option<Inner> {
+        let (_, paths) = self.files.get(module)?;
+        paths
+            .iter()
+            .filter(|path| {
+                path.alias
+                    .as_ref()
+                    .or(path.segments.last())
+                    .is_some_and(|bound| bound == name)
+            })
+            .find_map(|path| match self.resolve(module, &path.segments, false)? {
+                (to, Some(_)) if to.len() > module.len() => Some(to),
+                _ => None,
+            })
+    }
+
+    /// この中の参照（自分の中を指すものは除く）
+    fn uses(&self) -> Vec<Use> {
+        let mut uses = Vec::new();
+        for (from, (file, paths)) in &self.files {
+            for path in paths {
+                let Some((to, item)) = self.resolve(from, &path.segments, true) else {
+                    continue;
+                };
+                if to != *from {
+                    uses.push(Use {
+                        from: from.clone(),
+                        to,
+                        item,
+                        at: format!("{file}:{}", path.line),
+                    });
+                }
+            }
+        }
+        uses
+    }
+}
+
+/// `parent` の子どうしの輪（輪になる子の名前の組。子の中のファイルは子にまとめ、`parent` のファイルは数えない）
+fn cycles_under(parent: &[String], uses: &[Use]) -> Vec<BTreeSet<String>> {
+    let child_of = |inner: &Inner| {
+        (inner.len() > parent.len() && inner.starts_with(parent))
+            .then(|| inner[parent.len()].clone())
+    };
+    let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for used in uses {
+        if let (Some(from), Some(to)) = (child_of(&used.from), child_of(&used.to))
+            && from != to
+        {
+            edges.entry(from).or_default().insert(to);
+        }
+    }
+    let reach = |start: &String| {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![start.clone()];
+        while let Some(next) = pending.pop() {
+            for to in edges.get(&next).into_iter().flatten() {
+                if seen.insert(to.clone()) {
+                    pending.push(to.clone());
+                }
+            }
+        }
+        seen
+    };
+    let mut cycles: Vec<BTreeSet<String>> = Vec::new();
+    for start in edges.keys() {
+        let mutual: BTreeSet<String> = reach(start)
+            .into_iter()
+            .filter(|other| reach(other).contains(start))
+            .collect();
+        if !mutual.is_empty() && !cycles.contains(&mutual) {
+            cycles.push(mutual);
+        }
+    }
+    cycles
+}
+
+fn tree(module: &'static str) -> Tree {
+    Tree::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), module)
+}
+
+/// 決まり 1（子のモジュールを持つ、すべてのモジュール）
+#[test]
+fn modules_have_no_cycles_inside() {
+    let trees: Vec<Tree> = LAYERS
+        .iter()
+        .flat_map(|layer| layer.iter())
+        .map(|&module| tree(module))
+        .filter(|tree| tree.files.len() > 1)
+        .collect();
+    let names: Vec<&str> = trees.iter().map(|tree| tree.module).collect();
+    assert!(
+        ["document_view", "workspace"]
+            .iter()
+            .all(|module| names.contains(module)),
+        "{names:?}"
+    );
+    let mut found = Vec::new();
+    for tree in &trees {
+        let uses = tree.uses();
+        for parent in tree.files.keys() {
+            for cycle in cycles_under(parent, &uses) {
+                let within = |inner: &Inner| {
+                    inner.len() > parent.len()
+                        && inner.starts_with(parent)
+                        && cycle.contains(&inner[parent.len()])
+                };
+                let edges: Vec<String> = uses
+                    .iter()
+                    .filter(|used| within(&used.from) && within(&used.to))
+                    .filter(|used| used.from[parent.len()] != used.to[parent.len()])
+                    .map(Use::describe)
+                    .collect();
+                let mut place = vec![tree.module.to_string()];
+                place.extend(parent.iter().cloned());
+                let members: Vec<&str> = cycle.iter().map(String::as_str).collect();
+                found.push(format!(
+                    "{} の中: {}\n  {}",
+                    place.join("/"),
+                    members.join("・"),
+                    edges.join("\n  ")
+                ));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "子のモジュールどうしに輪がある:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 決まり 2
+#[test]
+fn bases_use_nothing_but_their_parent() {
+    let mut found = Vec::new();
+    for &(module, bases) in BASES {
+        let tree = tree(module);
+        for &base in bases {
+            assert!(
+                tree.files.contains_key(&vec![base.to_string()]),
+                "{module}/{base} がない"
+            );
+        }
+        found.extend(
+            tree.uses()
+                .iter()
+                .filter(|used| {
+                    used.from
+                        .first()
+                        .is_some_and(|from| bases.contains(&from.as_str()))
+                })
+                .filter(|used| !used.to.is_empty() && used.to.first() != used.from.first())
+                .map(Use::describe),
+        );
+    }
+    assert!(
+        found.is_empty(),
+        "土台は親のほかを使わない:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 表（`grid`）の中身のファイルか。`host.rs` は殻（タブの画面の側）なので `false`
+fn inside_table(inner: &Inner) -> bool {
+    inner.first().is_some_and(|first| first == "grid") && *inner != ["grid", "host"]
+}
+
+/// 決まり 3
+#[test]
+fn only_the_table_host_touches_the_tab_view() {
+    let uses = tree("document_view").uses();
+    let shells: BTreeSet<String> = uses
+        .iter()
+        .filter(|used| used.from.first().is_some_and(|first| first == "grid"))
+        .filter(|used| {
+            used.to.is_empty()
+                && used
+                    .item
+                    .as_deref()
+                    .is_some_and(|item| TAB_VIEW.contains(&item))
+        })
+        .map(|used| used.from.join("/"))
+        .collect();
+    assert_eq!(shells, BTreeSet::from(["grid/host".to_string()]));
+}
+
+/// 決まり 4
+#[test]
+fn the_table_reaches_out_only_to_the_bases() {
+    let (_, bases) = BASES[0];
+    let found: Vec<String> = tree("document_view")
+        .uses()
+        .iter()
+        .filter(|used| inside_table(&used.from))
+        .filter(|used| used.to.first().is_none_or(|first| first != "grid"))
+        .filter(|used| {
+            !used
+                .to
+                .first()
+                .is_some_and(|first| bases.contains(&first.as_str()))
+        })
+        .filter(|used| {
+            !TABLE_REACHES_OUT.iter().any(|&(module, item)| {
+                used.to.join("/") == module && used.item.as_deref() == Some(item)
+            })
+        })
+        .map(Use::describe)
+        .collect();
+    assert!(
+        found.is_empty(),
+        "表の中は、表の外の土台のほかを使わない:\n{}",
+        found.join("\n")
     );
 }

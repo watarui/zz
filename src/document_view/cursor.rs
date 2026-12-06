@@ -20,10 +20,10 @@ use gpui_kit::{
     ShapedLine, SharedString, Styled as _, Task, TextAlign, TextRun, Window, canvas, fill, font,
     point, px, size,
 };
-use zz_core::config::{CursorBlinking, Keymap};
+use zz_core::config::CursorBlinking;
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
 use zz_core::text::{floor_char_boundary, last_char_on_line, next_char};
-use zz_core::vim::ModeKind;
+use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use super::editor::editor_background;
@@ -264,11 +264,7 @@ impl DocumentView {
     /// テキストの中の文字の境界にして返す（描くときにテキストを切り出すので、外のままだと落ちる）
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
         let state = self.state.read(cx);
-        let visual_head = match self.config.keymap {
-            Keymap::Vim => self.vim.machine.visual_head(),
-            Keymap::Plain => None,
-        };
-        if let Some(head) = visual_head {
+        if let Some(head) = self.active_vim().and_then(Vim::visual_head) {
             return floor_char_boundary(&RopeText(state.text()), head);
         }
         let offset = state.cursor();

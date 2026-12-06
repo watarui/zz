@@ -1,4 +1,4 @@
-//! 表のセルの見た目: 色・見出し（列の番号と固定した行）・行番号・セル・書いているセル。
+//! 表のセルの見た目: 見出し（列の番号と固定した行）・行番号・セル・書いているセル。
 //!
 //! [`GridDelegate`]（描くための写し）を読んで描き、`DataTable` の問い（列の数・行の数・列の幅）に答える。
 //! 押す・ドラッグ・右クリックは、表の中で起きたこと（`Ui`）として表（`GridPane`）が当てる（タブの画面に頼むことは
@@ -22,14 +22,8 @@ use zz_core::sheet::{CellPos, measure, sort};
 use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, fitted_width, row_height, shown};
-use super::render::GridDelegate;
+use super::render::{Colors, GridDelegate};
 use super::{cell_id, column_header_id, row_number_id};
-use crate::document_view::editor::editor_background;
-// 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
-use crate::document_view::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
-
-/// 見出しの地に混ぜる文字の色の割合
-const HEAD_TINT: f32 = 0.08;
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///
@@ -38,45 +32,6 @@ const HEAD_TINT: f32 = 0.08;
 fn header_overhang(cx: &App) -> Pixels {
     let size = Size::Size(row_height(cx.theme().mono_font_size));
     -size.table_cell_padding().right
-}
-
-/// 表を描く色
-#[derive(Clone, Copy)]
-pub(super) struct Colors {
-    /// マス目の線
-    pub(super) line: Hsla,
-    /// 見出し（列の番号・行番号・固定した行）の地。本文と見分けられるよう、少しだけ色を変える
-    pub(super) head: Hsla,
-    /// 見出しと行番号の文字
-    pub(super) muted: Hsla,
-    pub(super) foreground: Hsla,
-    pub(super) background: Hsla,
-    pub(super) selection: Hsla,
-    pub(super) cursor: Hsla,
-    /// 検索の一致を含むセルに重ねる色と、選んでいる一致を含むセルに重ねる濃い色
-    pub(super) found: Hsla,
-    pub(super) current_found: Hsla,
-}
-
-impl Colors {
-    pub(super) fn new(cx: &App) -> Self {
-        let theme = cx.theme();
-        let style = &theme.highlight_theme.style;
-        let foreground = style.editor_foreground.unwrap_or(theme.foreground);
-        let background = editor_background(cx);
-        Self {
-            line: theme.table_row_border,
-            // 本文の色に文字の色を少し混ぜる（暗い配色では明るく、明るい配色では暗くなる）
-            head: background.blend(foreground.opacity(HEAD_TINT)),
-            muted: theme.table_head_foreground,
-            foreground,
-            background,
-            selection: theme.selection,
-            cursor: theme.caret,
-            found: theme.warning.opacity(FOUND_ALPHA),
-            current_found: theme.warning.opacity(CURRENT_FOUND_ALPHA),
-        }
-    }
 }
 
 impl GridDelegate {

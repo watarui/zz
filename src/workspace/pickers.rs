@@ -12,14 +12,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{App, Context, Entity, Window};
+use gpui_kit::{App, Context, Window};
 use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::tabs::DocumentId;
 use zz_core::config::NonBlank;
 
 use super::Workspace;
+use super::hosted::TabText;
 use super::palette_host::Purpose;
-use crate::document_view::DocumentView;
 use crate::host::Host;
 use crate::i18n::tf;
 use crate::palette_view::{PaletteContent, PreviewSource};
@@ -33,14 +33,6 @@ const DIRECTORY_LIMIT: usize = 2000;
 struct FilePreviews {
     host: Arc<dyn Host>,
     tabs: HashMap<DocumentId, TabText>,
-}
-
-/// タブの中身のありか
-pub(super) enum TabText {
-    /// 画面を作ってある
-    View(Entity<DocumentView>),
-    /// まだ画面を作っていないタブの、保存しておいた本文
-    Saved(Arc<str>),
 }
 
 impl PreviewSource for FilePreviews {

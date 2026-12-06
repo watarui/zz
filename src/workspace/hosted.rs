@@ -6,8 +6,9 @@
 //! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても何も失わない）。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui_kit::{App, Subscription};
+use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
     Changes, CloseCheck, Document, Location, Title, Verdict, WriteTarget,
 };
@@ -16,6 +17,7 @@ use zz_core::config::{TabStyle, TabTitle};
 use zz_core::text::Buffer;
 use zz_core::vim::Overwrite;
 
+use crate::document_view::DocumentView;
 use crate::pane::Pane;
 use crate::session::SavedTab;
 
@@ -28,6 +30,14 @@ pub(super) enum Hosted {
     },
     /// セッションから戻したが、まだ選ばれていないので画面を作っていない
     Deferred(Deferred),
+}
+
+/// タブの中身のありか（ファイルの検索のプレビューに見せる）
+pub(super) enum TabText {
+    /// 画面を作ってある
+    View(Entity<DocumentView>),
+    /// まだ画面を作っていないタブの、保存しておいた本文
+    Saved(Arc<str>),
 }
 
 /// まだ画面を作っていないタブの、保存しておいた中身
@@ -163,14 +173,10 @@ impl Hosted {
     }
 
     /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）
-    pub(super) fn tab_text(&self) -> Option<super::pickers::TabText> {
+    pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
-            Self::Shown { pane, .. } => pane.document().cloned().map(super::pickers::TabText::View),
-            Self::Deferred(deferred) => deferred
-                .saved
-                .text
-                .clone()
-                .map(super::pickers::TabText::Saved),
+            Self::Shown { pane, .. } => pane.document().cloned().map(TabText::View),
+            Self::Deferred(deferred) => deferred.saved.text.clone().map(TabText::Saved),
         }
     }
 
