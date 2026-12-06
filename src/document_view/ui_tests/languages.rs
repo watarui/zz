@@ -34,6 +34,41 @@ fn rule_highlighted_language_renders_and_edits(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "# c\nort = 1\n");
 }
 
+/// インデントの線は、言語が plain text なら出さず、ほかの言語なら出す。言語を切り替えたら合わせる
+/// （エディタコンポーネントから読み出す窓口がないので、zz が入れた値を見る。線そのものは人が見る）
+#[gpui_kit::test]
+fn indent_guides_are_shown_except_for_plain_text(cx: &mut TestAppContext) {
+    use gpui_kit::Entity;
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+
+    use super::super::DocumentView;
+
+    let guides = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.indent_guides_applied)
+    };
+    let choose = |view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str| {
+        let language = crate::languages::current().by_name(name).unwrap();
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let choice = LanguageChoice::of(&language, false);
+                view.send_document(DocumentEvent::Choose(choice), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    let (view, cx) = open(cx, "a.txt", "a\n    b\n", |_| {});
+    assert!(!guides(&view, cx), "plain text では出さない");
+    choose(&view, cx, "Rust");
+    assert!(guides(&view, cx), "ほかの言語にしたら出す");
+    choose(&view, cx, zz_core::syntax::PLAIN_NAME);
+    assert!(!guides(&view, cx), "plain text に戻したら消す");
+    let (view, cx) = open(cx, "a.rs", "fn f() {\n    g();\n}\n", |_| {});
+    assert!(
+        guides(&view, cx),
+        "ほかの言語のファイルは開いたときから出す"
+    );
+}
+
 /// 定義ファイルを読み直して設定を当てると、開いているタブは同じ名前の新しい定義で色を付け直す
 #[gpui_kit::test]
 fn reloaded_definition_replaces_the_open_tab_language(cx: &mut TestAppContext) {
