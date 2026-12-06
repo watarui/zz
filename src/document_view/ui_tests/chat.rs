@@ -230,6 +230,60 @@ fn a_new_chat_is_a_markdown_scratchpad_ready_to_type(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "## You\n\nhello");
 }
 
+// MARK: 書き始めの行へマウスで戻る
+
+/// 本文の `offset` の所を押す
+fn click_at(view: &Entity<DocumentView>, cx: &mut VisualTestContext, offset: usize) {
+    render(cx);
+    let point = view.read_with(cx, |view, cx| {
+        view.state
+            .read(cx)
+            .range_to_bounds(&(offset..offset))
+            .expect("the line is laid out")
+            .center()
+    });
+    cx.simulate_click(point, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// 新しいチャットの書き始めの行（見出しの下の、改行で終わるテキストの後ろの空の行）から離れても、押せば戻れる。
+/// ほかのテキストの後ろの空の行のように、上の行へ置き直さない
+#[gpui_kit::test]
+fn a_click_returns_to_the_line_to_write_in_a_new_chat(cx: &mut TestAppContext) {
+    const NEW: &str = "## You\n\n";
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    let (view, cx) = show(
+        cx,
+        zz_core::config::AppConfig::default(),
+        |config, window, cx| DocumentView::chat(config, host, window, cx),
+    );
+    keys(cx, "gg");
+    assert_eq!(text_cursor(&view, cx), 0);
+    click_at(&view, cx, NEW.len());
+    assert_eq!(text_cursor(&view, cx), NEW.len(), "{}", summary(&view, cx));
+    assert_eq!(vim_mode(&view, cx), ModeKind::Normal);
+    keys(cx, "ihello<esc>");
+    assert_eq!(text(&view, cx), "## You\n\nhello");
+}
+
+/// 返事を足したあとの、次の発言を書く行も同じ（チャットを始めるタブでなく、ファイルのタブでも）
+#[gpui_kit::test]
+fn a_click_returns_to_the_line_for_the_next_turn_after_a_reply(cx: &mut TestAppContext) {
+    let (host, view, cx) = send(cx, QUESTION, |_| {});
+    reply(&host, cx);
+    assert_eq!(text(&view, cx), REPLIED);
+    keys(cx, "gg");
+    click_at(&view, cx, REPLIED.len());
+    assert_eq!(
+        text_cursor(&view, cx),
+        REPLIED.len(),
+        "{}",
+        summary(&view, cx)
+    );
+    keys(cx, "imore<esc>");
+    assert_eq!(text(&view, cx), format!("{REPLIED}more"));
+}
+
 // MARK: 返事が届いたときに、利用者がしていることを邪魔しない
 
 /// `text` のファイルを開いて送る（返事はまだ）

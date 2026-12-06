@@ -11,6 +11,8 @@
 //! - 返事を足すときは、利用者がしていることを邪魔しない: フォーカス・Vim のモードと打ちかけのキー・選択は
 //!   そのまま。カーソルを末尾へ移すのは、送ってから何もしていないときだけ（[`DocumentView::chat_editing`]）
 //! - 日本語入力の変換中に届いた返事は、変換が終わってから足す（[`DocumentView::resume_chat`]）
+//! - 次の発言を書き始める行（見出しの下の、改行で終わるテキストの後ろの空の行）は、離れても押して戻れる
+//!   （[`DocumentView::is_place_to_write`]）
 
 use std::sync::Arc;
 
@@ -27,6 +29,7 @@ use super::editor::TextChange;
 use super::messages::{Notice, Severity};
 use crate::host::{AiJob, Host};
 use crate::i18n::t;
+use crate::rope_text::RopeText;
 
 gpui_kit::actions!(
     zz,
@@ -75,6 +78,13 @@ impl DocumentView {
         this.restore_cursor(end, cx);
         this.send(Event::SelectionChanged, window, cx);
         this
+    }
+
+    /// `offset` が、このテキストで利用者が書く所として置く行か（今はチャットの次の発言を書き始める行だけ）。
+    /// 改行で終わるテキストの後ろの空の行でも、ここなら押して入れる（[`Self::check_selection`] は置き直さない）
+    pub(super) fn is_place_to_write(&self, offset: usize, cx: &App) -> bool {
+        let text = RopeText(self.state.read(cx).text());
+        zz_core::transform::ai_chat::is_next_turn_start(&text, offset)
     }
 
     /// 返事を待っている間、ステータスバーに出す文

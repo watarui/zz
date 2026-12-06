@@ -6,6 +6,8 @@
 //! 見出し（`## You` / `## AI`）は読む人と AI のための目印で、厳密な構造ではない。発言や返事の中に同じ行が
 //! 出てきても区別しない（エスケープもしない）。AI には全体をそのまま渡し、どう読むかは任せる。
 
+use crate::text::TextSource;
+
 /// 利用者の発言の見出し（返事のあとに、次の入力用として足す）
 pub const USER_HEADING: &str = "## You";
 
@@ -16,6 +18,19 @@ pub const AI_HEADING: &str = "## AI";
 #[must_use]
 pub fn new_chat() -> String {
     format!("{USER_HEADING}\n\n")
+}
+
+/// `offset` が、利用者が次の発言を書き始める行か: テキストが利用者の見出しと空行で終わるときの末尾
+/// （[`new_chat`] と、返事を足したあとの形）。改行で終わるテキストの後ろの空の行だが、チャットではここが書く所
+#[must_use]
+pub fn is_next_turn_start<T: TextSource + ?Sized>(text: &T, offset: usize) -> bool {
+    let Some(heading) = text.line_count().checked_sub(3) else {
+        return false;
+    };
+    offset == text.len()
+        && text.line(heading) == USER_HEADING
+        && text.line(heading + 1).is_empty()
+        && text.line(heading + 2).is_empty()
 }
 
 /// 標準入力に渡す文章: 短い前置きと、会話の全体
@@ -83,6 +98,7 @@ fn trim_blank_lines(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::Buffer;
     use proptest::prelude::*;
 
     #[test]
@@ -145,6 +161,33 @@ mod tests {
         assert_eq!(new_chat(), "## You\n\n");
     }
 
+    /// 次の発言を書き始める行は、利用者の見出しと空行のあとの末尾だけ
+    #[test]
+    fn the_next_turn_starts_after_the_user_heading_and_a_blank_line() {
+        let chat = new_chat();
+        assert!(is_next_turn_start(&Buffer::new(chat.as_str()), chat.len()));
+        for (text, offset, expected) in [
+            ("q\n\n## AI\n\nr\n\n## You\n\n", 21, true),
+            // 末尾でない（見出しの下の空行・見出しの行）
+            ("## You\n\n", 7, false),
+            ("## You\n\n", 0, false),
+            // 空行がない・空行が多い・見出しが行の頭にない・ほかの見出し
+            ("## You\n", 7, false),
+            ("## You\n\n\n", 9, false),
+            ("q ## You\n\n", 10, false),
+            ("## AI\n\n", 7, false),
+            // ふつうのテキスト
+            ("a\nb\n", 4, false),
+            ("", 0, false),
+        ] {
+            assert_eq!(
+                is_next_turn_start(&Buffer::new(text), offset),
+                expected,
+                "{text:?} {offset}"
+            );
+        }
+    }
+
     proptest! {
         /// 返事を足したあとのテキストは、足す前のテキストで始まり、次の入力の行で終わる。
         /// 返事の本文はそのまま入り、見出しの前は空行になる
@@ -160,6 +203,7 @@ mod tests {
             let after = format!("{text}{suffix}");
             prop_assert!(after.starts_with(&text));
             prop_assert!(after.ends_with("\n\n## You\n\n"));
+            prop_assert!(is_next_turn_start(&Buffer::new(after.as_str()), after.len()));
             let heading = format!("## AI\n\n{}\n\n## You\n\n", reply_body(&output));
             prop_assert!(after.ends_with(&heading));
             let before_heading = &after[..after.len() - heading.len()];
