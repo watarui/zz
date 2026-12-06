@@ -289,3 +289,18 @@ fn block_outdent_removes_a_tab_as_one_step() {
     vim.keys("<C-v>j<");
     assert_eq!(vim.marked(), "a|\tb\nc\td");
 }
+
+/// Normal の Space と Backspace は、`l` と `h` と同じく行の端で止まる（Neovim は 'whichwrap' の既定で次の行・
+/// 前の行へ移る。台帳では「違う」と出す）
+#[test]
+fn space_and_backspace_stop_at_the_line_ends() {
+    for (text, keys, expected) in [
+        ("ab|c\ndef", " ", "ab|c\ndef"),
+        ("abc\n|def", "<BS>", "abc\n|def"),
+        ("a|bc\ndef", "  ", "ab|c\ndef"),
+    ] {
+        let mut vim = Harness::new(text);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
+    }
+}

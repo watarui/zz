@@ -190,6 +190,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Branch: {}", "ブランチ: {}"),
     (
+        "Break the line; the new line keeps the indent",
+        "改行する。新しい行は今の行の字下げを引き継ぐ",
+    ),
+    (
         "Can be built from the same row data as gj and gk",
         "gj gk と同じ段の情報で作れる",
     ),
@@ -476,7 +480,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Diff: Unified / Split", "差分: 上下 / 左右"),
     ("Discard", "やめる"),
     ("Discard changes and reload", "変更を捨てて読み直す"),
-    ("Do not move across lines", "行をまたいで動かない"),
     ("Does", "すること"),
     ("Does nothing", "何もしない"),
     (
@@ -850,8 +853,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim は失敗しても保つ列を変える。zz は「失敗したら何も変えない」の 1 つの規則にする",
     ),
     (
-        "Neovim's whichwrap is not copied. Rarely relied on",
-        "Neovim の whichwrap はまねない。めったに頼らない",
+        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason.",
+        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（6 章に書いた）。「違う」と「zz 独自」には理由を添える。",
     ),
     (
         "Never silently put another register. Undo covers the history",
@@ -1150,9 +1153,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Running: {}", "実行中: {}"),
     ("Same as Ctrl-f and Ctrl-b", "Ctrl-f Ctrl-b と同じ"),
     ("Same as above", "同上"),
+    ("Same as h", "h と同じ"),
     (
-        "Same as h j k l, h and + (after g too)",
-        "h j k l・h・+ と同じ（g のあとも）",
+        "Same as h j k l and + (after g too)",
+        "h j k l・+ と同じ（g のあとも）",
     ),
     (
         "Same as o (goes to the opposite corner)",
@@ -1323,6 +1327,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Status", "状態"),
     ("Stop", "取り消し"),
     ("Stop AI Chat", "AI の返事を待つのをやめる"),
+    (
+        "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on",
+        "行末で止まる（Neovim は次の行へ進む）。めったに頼らない",
+    ),
+    (
+        "Stops at the start of the line (Neovim goes back to the end of the line above). Rarely relied on",
+        "行頭で止まる（Neovim は上の行の終わりへ戻る）。めったに頼らない",
+    ),
     (
         "Subtract from the number under the cursor",
         "カーソルの数から引く",
@@ -1698,6 +1710,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("macOS", "macOS"),
     ("not generated", "作らない"),
     ("on request", "要望が出たら"),
+    ("partly differs (see 6)", "一部違う（6 章）"),
     ("planned", "入れるつもり"),
     ("rejected", "入れない"),
     ("same", "同じ"),

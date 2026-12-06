@@ -3,13 +3,18 @@
 //! - [`OTHER_KEYS`]: 表に載らないキー（回数・`.`・Esc・矢印・Insert の中のキーなど。エンジンのコードが受ける）
 //! - [`NOTES`]: 表の外の決めごと（Neovim と意図して違う挙動・まだないもの・入れないもの）と、その理由
 //!
+//! Neovim と違う決めごとは、それが当たる台帳の行（割り当ての表・[`OTHER_KEYS`]・Ex コマンド）を [`Row`] で指す。
+//! 指された行は、行の由来が「同じ」でも台帳に「一部違う」と出る（1 章の行だけを読んでも「まったく同じ」と
+//! 取り違えない）。
+//!
 //! Neovim との差分テスト（`vim/tests/against_nvim.rs`）との結び目は [`Skip`] の 1 つ。差分テストが「比べない」と
 //! 決める見分け 1 つにつき変種 1 つで、どの変種にも [`NOTES`] の項目がちょうど 1 つある（テストが見張る）。
 //! 理由の正本はここで、差分テストは見分けだけを持つ。
 //!
 //! 文（`about` と `reason`）はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
-use super::keymap::Origin;
+use super::ex_catalog::ExEntry;
+use super::keymap::{Binding, Chord, Lead, Origin, Places};
 
 /// 待ちの案内の一覧（テキストオブジェクト・レジスタ・印・マクロ）。台帳はこれも並べる
 pub use super::hints::{JUMP_MARK, PLAY, RECORD, REGISTERS, SET_MARK, TEXT_OBJECTS};
@@ -29,13 +34,118 @@ pub struct OtherKey {
 /// 割り当ての表の外の決めごと 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Note {
-    /// 関係するキーや機能（1 つずつ Markdown のコードとして出す。空なら「—」）
+    /// 関係するキーや機能（1 つずつ Markdown のコードとして出す。空なら「—」）。打つ例（`gu0`）でもよい
     pub keys: &'static [&'static str],
+    /// Neovim と違う決めごと（[`Stance::Differs`]）が当たる台帳の行。行の「Neovim」の欄に「一部違う」と出す
+    pub rows: &'static [Row],
     /// zz がどうするか・何の機能か（英語。`crate::text!`）
     pub about: &'static str,
     pub stance: Stance,
     /// 理由（英語。`crate::text!`）
     pub reason: &'static str,
+}
+
+impl Note {
+    /// 当たる台帳の行を決める
+    const fn on(self, rows: &'static [Row]) -> Self {
+        Self { rows, ..self }
+    }
+}
+
+/// 台帳の行（割り当ての表・表に載らないキー・Ex コマンドのどれか 1 つ以上）を指すもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    /// 割り当ての表（`keymap::VIM`）の行: 前置きとキーが同じで、効く場所が重なるもの
+    Vim {
+        lead: Option<Lead>,
+        chord: Chord,
+        places: Places,
+    },
+    /// 表に載らないキー（[`OTHER_KEYS`]）の行: このキーを持ち、モードが同じもの
+    Other {
+        key: &'static str,
+        mode: &'static str,
+    },
+    /// Ex コマンド（`ex_catalog::EX_COMMANDS`）の行: 見せる名前（`:` のあと）が同じもの
+    Ex(&'static str),
+}
+
+impl Row {
+    /// 割り当ての表の、前置きのない文字のキーの行（どの場所でも）
+    const fn key(ch: char) -> Self {
+        Self::key_in(ch, Places::ALL)
+    }
+
+    /// 割り当ての表の、前置きのない文字のキーの、その場所の行
+    const fn key_in(ch: char, places: Places) -> Self {
+        Self::Vim {
+            lead: None,
+            chord: Chord::Char(ch),
+            places,
+        }
+    }
+
+    /// 割り当ての表の、前置きのない Ctrl のキーの行
+    const fn ctrl(ch: char) -> Self {
+        Self::Vim {
+            lead: None,
+            chord: Chord::Control(ch),
+            places: Places::ALL,
+        }
+    }
+
+    /// 割り当ての表の、前置き `lead` のあとの文字のキーの行
+    const fn after(lead: Lead, ch: char) -> Self {
+        Self::Vim {
+            lead: Some(lead),
+            chord: Chord::Char(ch),
+            places: Places::ALL,
+        }
+    }
+
+    /// 表に載らないキーの行
+    const fn other(key: &'static str, mode: &'static str) -> Self {
+        Self::Other { key, mode }
+    }
+
+    /// 割り当ての表の行 `binding` に当たるか
+    #[must_use]
+    pub fn is_binding(self, binding: &Binding) -> bool {
+        match self {
+            Self::Vim {
+                lead,
+                chord,
+                places,
+            } => lead == binding.lead && chord == binding.chord && places.overlaps(binding.places),
+            Self::Other { .. } | Self::Ex(_) => false,
+        }
+    }
+
+    /// 表に載らないキーの行 `other` に当たるか
+    #[must_use]
+    pub fn is_other_key(self, other: &OtherKey) -> bool {
+        match self {
+            Self::Other { key, mode } => mode == other.mode && other.keys.contains(&key),
+            Self::Vim { .. } | Self::Ex(_) => false,
+        }
+    }
+
+    /// Ex コマンドの行 `entry` に当たるか
+    #[must_use]
+    pub fn is_ex(self, entry: &ExEntry) -> bool {
+        match self {
+            Self::Ex(command) => command == entry.command,
+            Self::Vim { .. } | Self::Other { .. } => false,
+        }
+    }
+}
+
+/// Neovim と違う決めごと（[`Stance::Differs`]）のどれかが、`is_row` で見分ける台帳の行を指しているか
+#[must_use]
+pub fn noted(is_row: impl Fn(Row) -> bool) -> bool {
+    NOTES.iter().any(|note| {
+        matches!(note.stance, Stance::Differs(_)) && note.rows.iter().any(|&row| is_row(row))
+    })
 }
 
 /// zz の立場
@@ -137,8 +247,10 @@ const fn other(
     }
 }
 
+const NORMAL: &str = crate::text!("Normal");
 const NORMAL_VISUAL: &str = crate::text!("Normal / Visual");
 const INSERT: &str = crate::text!("Insert");
+const REPLACE: &str = crate::text!("Replace");
 
 /// 表に載らない Vim のキー
 pub const OTHER_KEYS: &[OtherKey] = &[
@@ -150,7 +262,7 @@ pub const OTHER_KEYS: &[OtherKey] = &[
     ),
     other(
         &["."],
-        crate::text!("Normal"),
+        NORMAL,
         crate::text!("Repeat the last change"),
         Origin::Neovim,
     ),
@@ -161,10 +273,18 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
-        &["Left", "Down", "Up", "Right", "Backspace", "Enter"],
+        &["Left", "Down", "Up", "Right", "Enter"],
         NORMAL_VISUAL,
-        crate::text!("Same as h j k l, h and + (after g too)"),
+        crate::text!("Same as h j k l and + (after g too)"),
         Origin::Neovim,
+    ),
+    other(
+        &["Backspace"],
+        NORMAL_VISUAL,
+        crate::text!("Same as h"),
+        Origin::Differs(crate::text!(
+            "Stops at the start of the line (Neovim goes back to the end of the line above). Rarely relied on"
+        )),
     ),
     other(
         &["PageDown", "PageUp"],
@@ -215,6 +335,12 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
+        &["Enter"],
+        INSERT,
+        crate::text!("Break the line; the new line keeps the indent"),
+        Origin::Neovim,
+    ),
+    other(
         &[],
         INSERT,
         crate::text!("Other keys are left to the editor component"),
@@ -224,7 +350,7 @@ pub const OTHER_KEYS: &[OtherKey] = &[
     ),
     other(
         &["Backspace", "Ctrl-w", "Ctrl-u"],
-        crate::text!("Replace"),
+        REPLACE,
         crate::text!("Characters type over the text; these keys bring back the original"),
         Origin::Neovim,
     ),
@@ -246,11 +372,25 @@ const fn note(
 ) -> Note {
     Note {
         keys,
+        rows: &[],
         about,
         stance,
         reason,
     }
 }
+
+const G: Lead = Lead::G;
+const SCROLL: Lead = Lead::Scroll;
+/// 置換モードの行（Normal の `R` と、置換モードの中のキー）
+const REPLACE_MODE: &[Row] = &[
+    Row::key_in('R', Places::NORMAL),
+    Row::other("Backspace", REPLACE),
+];
+/// テキストオブジェクトの行（Visual・オペレータのあとの `i` `a`）
+const TEXT_OBJECT: &[Row] = &[
+    Row::key_in('i', Places::NOT_NORMAL),
+    Row::key_in('a', Places::NOT_NORMAL),
+];
 
 const fn skipped(skip: Skip) -> Stance {
     Stance::Differs(Compared::Skipped(skip))
@@ -270,9 +410,13 @@ pub const NOTES: &[Note] = &[
         ),
         skipped(Skip::BlockPutPastLineEnd),
         crate::text!("Rarely used. zz only makes sure it does not crash or break UTF-8"),
-    ),
+    )
+    .on(&[
+        Row::key_in('p', Places::VISUAL),
+        Row::key_in('P', Places::VISUAL),
+    ]),
     note(
-        &["<C-v>"],
+        &["Ctrl-v"],
         crate::text!(
             "Block columns count characters (a full-width one is one column), and a full-width character is never split"
         ),
@@ -280,7 +424,8 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim counts display columns and turns a full-width character at the edge into spaces. zz keeps characters intact"
         ),
-    ),
+    )
+    .on(&[Row::ctrl('v')]),
     note(
         &["gu0", "g~h", "gU^", "g~{"],
         crate::text!(
@@ -288,7 +433,8 @@ pub const NOTES: &[Note] = &[
         ),
         skipped(Skip::CaseOperatorAtLineStart),
         crate::text!("Neovim changes one character (the whole line on later lines). A Vim quirk"),
-    ),
+    )
+    .on(&[Row::after(G, 'u'), Row::after(G, 'U'), Row::after(G, '~')]),
     note(
         &[":2,$>"],
         crate::text!(
@@ -308,7 +454,17 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim updates the remembered column even when the motion fails. zz keeps one rule: a failed motion changes nothing"
         ),
-    ),
+    )
+    .on(&[
+        Row::key('$'),
+        Row::after(G, '_'),
+        Row::key('b'),
+        Row::key('B'),
+        Row::after(G, 'e'),
+        Row::after(G, 'E'),
+        Row::key('/'),
+        Row::key('?'),
+    ]),
     note(
         &["rQR<BS>"],
         crate::text!(
@@ -318,7 +474,8 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim changes a character you did not type there. A quirk that silently changes another place"
         ),
-    ),
+    )
+    .on(REPLACE_MODE),
     note(
         &["2R<CR><C-u>", "2R<Tab><BS><C-w>"],
         crate::text!(
@@ -326,7 +483,8 @@ pub const NOTES: &[Note] = &[
         ),
         skipped(Skip::CountedReplace),
         crate::text!("Neovim only acts differently when it retypes the count. Rarely typed"),
-    ),
+    )
+    .on(REPLACE_MODE),
     note(
         &["R<C-w><Tab><BS>"],
         crate::text!(
@@ -336,7 +494,8 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed"
         ),
-    ),
+    )
+    .on(REPLACE_MODE),
     note(
         &[":>", ":<"],
         crate::text!("After :> or :<, j and k go on from the column the cursor moved to"),
@@ -344,7 +503,8 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim moves the cursor to the first non-blank but keeps the column from before for j and k. A Vim quirk"
         ),
-    ),
+    )
+    .on(&[Row::Ex(">"), Row::Ex("<")]),
     note(
         &["C", "ciw"],
         crate::text!(
@@ -354,7 +514,8 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim empties the register. Keeping it is more useful, and one rule covers d and c: nothing deleted, registers unchanged"
         ),
-    ),
+    )
+    .on(&[Row::key_in('C', Places::NORMAL), Row::key('c')]),
     note(
         &["ci(", "da["],
         crate::text!(
@@ -364,25 +525,29 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Neovim also takes a pair on a later line. zz does not silently change distant lines"
         ),
-    ),
+    )
+    .on(TEXT_OBJECT),
     note(
         &["daw", "caw"],
         crate::text!("aw and aW stay on the line when only blanks follow the cursor"),
         skipped(Skip::AroundWordPastTheLine),
         crate::text!("Neovim reaches for a word on the next line. A Vim quirk"),
-    ),
+    )
+    .on(&[Row::key_in('a', Places::NOT_NORMAL)]),
     note(
         &["3J"],
         crate::text!("On the last line, joining three or more lines does nothing (like 2J)"),
         skipped(Skip::JoinFromLastLine),
         crate::text!("Neovim moves to the line start. A Vim quirk"),
-    ),
+    )
+    .on(&[Row::key('J'), Row::after(G, 'J')]),
     note(
         &["guiW3."],
         crate::text!("A counted . that repeats a text object change ignores the count"),
         skipped(Skip::CountedObjectRepeat),
         crate::text!("Counted text objects are not supported"),
-    ),
+    )
+    .on(&[Row::other(".", NORMAL)]),
     note(
         &[],
         crate::text!("The empty line after a final line break does not count as a line"),
@@ -397,19 +562,27 @@ pub const NOTES: &[Note] = &[
         ),
         NOT_GENERATED,
         crate::text!("The editor component has no public way to group its history"),
-    ),
+    )
+    .on(&[
+        Row::key_in('u', Places::NORMAL),
+        Row::ctrl('r'),
+        Row::Ex("u"),
+        Row::Ex("red"),
+    ]),
     note(
         &["Enter"],
         crate::text!("In Insert mode, Enter keeps the blanks after the cursor"),
         NOT_GENERATED,
         crate::text!("Line breaks and indentation are left to the editor component"),
-    ),
+    )
+    .on(&[Row::other("Enter", INSERT)]),
     note(
         &["."],
         crate::text!("Repeating typed text that had a Tab inserts the same text"),
         NOT_GENERATED,
         crate::text!("Neovim retypes the keys, so the number of spaces changes with the column"),
-    ),
+    )
+    .on(&[Row::other(".", NORMAL)]),
     note(
         &["%"],
         crate::text!("Only the built-in % (brackets). No word pairs such as if / endif"),
@@ -417,7 +590,8 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Word pairs come from a plugin and depend on the file type. zz does not change Vim keys by language"
         ),
-    ),
+    )
+    .on(&[Row::key('%')]),
     note(
         &["g Ctrl-d", "] Ctrl-a", "f Ctrl-r", "r Ctrl-d"],
         crate::text!(
@@ -436,7 +610,15 @@ pub const NOTES: &[Note] = &[
         ),
         OUT_OF_SCOPE,
         crate::text!("The same syntax as the find bar"),
-    ),
+    )
+    .on(&[
+        Row::key('/'),
+        Row::key('?'),
+        Row::Ex("s"),
+        Row::Ex("%s"),
+        Row::Ex("g"),
+        Row::Ex("v"),
+    ]),
     note(
         &["Ctrl-a"],
         crate::text!(
@@ -444,25 +626,22 @@ pub const NOTES: &[Note] = &[
         ),
         OUT_OF_SCOPE,
         crate::text!("It is the usual Select All on Linux"),
-    ),
-    note(
-        &["Space", "Backspace"],
-        crate::text!("Do not move across lines"),
-        OUT_OF_SCOPE,
-        crate::text!("Neovim's whichwrap is not copied. Rarely relied on"),
-    ),
+    )
+    .on(&[Row::ctrl('a')]),
     note(
         &["q", "@"],
         crate::text!("Macros are kept apart from registers (\"ap does not put a macro)"),
         OUT_OF_SCOPE,
         crate::text!("Keeps recording and playback inside the Vim state machine"),
-    ),
+    )
+    .on(&[Row::key('q'), Row::key('@')]),
     note(
         &["m", "'", "`"],
         crate::text!("Marks do not move with edits"),
         OUT_OF_SCOPE,
         crate::text!("Rarely a problem"),
-    ),
+    )
+    .on(&[Row::key('m'), Row::key('\''), Row::key('`')]),
     note(
         &["zt", "zb", "Ctrl-e", "Ctrl-y"],
         crate::text!("Leave 3 lines above and below the cursor"),
@@ -470,7 +649,13 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "The editor component scrolls back to keep 3 lines around the cursor, so zz uses the same number"
         ),
-    ),
+    )
+    .on(&[
+        Row::after(SCROLL, 't'),
+        Row::after(SCROLL, 'b'),
+        Row::ctrl('e'),
+        Row::ctrl('y'),
+    ]),
     note(
         &["/", "*", ":noh"],
         crate::text!(
@@ -478,31 +663,36 @@ pub const NOTES: &[Note] = &[
         ),
         OUT_OF_SCOPE,
         crate::text!("Many matches in a large file must not freeze the screen"),
-    ),
+    )
+    .on(&[Row::key('/'), Row::key('*'), Row::Ex("noh")]),
     note(
         &["*", "#"],
         crate::text!("Word boundaries are ASCII word characters"),
         OUT_OF_SCOPE,
         crate::text!("Finds English words inside Japanese sentences"),
-    ),
+    )
+    .on(&[Row::key('*'), Row::key('#')]),
     note(
         &["w", "b", "e"],
         crate::text!("々 〆 〇 count as kanji"),
         OUT_OF_SCOPE,
         crate::text!("Natural for Japanese (in Vim, 人々 splits into two words)"),
-    ),
+    )
+    .on(&[Row::key('w'), Row::key('b'), Row::key('e')]),
     note(
         &["ci\""],
         crate::text!("Between two strings, the next string is taken"),
         OUT_OF_SCOPE,
         crate::text!("Vim pairs quotes counting from the line start. The zz way is more natural"),
-    ),
+    )
+    .on(TEXT_OBJECT),
     note(
         &["\"a", "\"0", "\"_"],
         crate::text!("Writing to a named register, \"0 or \"_ leaves the OS clipboard alone"),
         OUT_OF_SCOPE,
         crate::text!("Naming a register means you want to keep the clipboard"),
-    ),
+    )
+    .on(&[Row::key('"')]),
     note(
         &["R"],
         crate::text!(
@@ -510,13 +700,15 @@ pub const NOTES: &[Note] = &[
         ),
         OUT_OF_SCOPE,
         crate::text!("The editor component has no public way to type over text"),
-    ),
+    )
+    .on(REPLACE_MODE),
     note(
         &["gj", "gk"],
         crate::text!("Move by the display rows of zz (wrapped at word boundaries)"),
         OUT_OF_SCOPE,
         crate::text!("The point is to move by the rows you see"),
-    ),
+    )
+    .on(&[Row::after(G, 'j'), Row::after(G, 'k')]),
     // 入れるつもり
     note(
         &["Ctrl-o", "Ctrl-i"],
@@ -703,6 +895,31 @@ mod tests {
     fn all_skips_are_listed_once() {
         for (index, skip) in Skip::ALL.iter().enumerate() {
             assert!(!Skip::ALL[index + 1..].contains(skip), "{skip:?}");
+        }
+    }
+
+    /// 決めごとが指す行は、どれも台帳にある（キー・場所・モード・名前を打ち間違えて、どこも指さない行はない）
+    #[test]
+    fn every_row_a_note_points_to_exists() {
+        use crate::vim::ex_catalog::EX_COMMANDS;
+        use crate::vim::keymap::VIM;
+        for note in NOTES {
+            for &row in note.rows {
+                let exists = VIM.iter().any(|binding| row.is_binding(binding))
+                    || OTHER_KEYS.iter().any(|key| row.is_other_key(key))
+                    || EX_COMMANDS.iter().any(|entry| row.is_ex(entry));
+                assert!(exists, "{row:?}（{}）", note.about);
+            }
+        }
+    }
+
+    /// 行を指すのは Neovim と違う決めごとだけ（まだないもの・入れないものは、今ある行の印にしない）
+    #[test]
+    fn only_differences_point_to_rows() {
+        for note in NOTES {
+            if !matches!(note.stance, Stance::Differs(_)) {
+                assert!(note.rows.is_empty(), "{note:?}");
+            }
         }
     }
 

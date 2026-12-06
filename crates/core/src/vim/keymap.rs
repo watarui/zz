@@ -43,10 +43,12 @@ pub struct Binding {
 }
 
 /// Neovim の既定との関係（キーの台帳に出す）。行の由来は「キー → 割り当て先」が Neovim と同じかだけを言い、
-/// 細かい挙動の違いは台帳の決めごと（`vim::ledger::NOTES`）に書く
+/// 細かい挙動の違いは台帳の決めごと（`vim::ledger::NOTES`）に書く。決めごとが行を指していれば（`Note::rows`）、
+/// 台帳はその行に「一部違う」と出す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// Neovim の既定と同じキーで、同じ意味（差分テストで守る）
+    /// Neovim の既定と同じキーで、同じ意味。Neovim と比べて確かめているのは、差分テスト
+    /// （`vim/tests/against_nvim.rs`）が作るキーだけ
     Neovim,
     /// Neovim にもあるキーだが、意図して違える。理由（英語。`crate::text!`）
     Differs(&'static str),
@@ -491,7 +493,10 @@ pub const VIM: &[Binding] = &[
     // モーション
     motion('h', Motion::Left),
     motion('l', Motion::Right),
-    motion(' ', Motion::Right),
+    // 行末で次の行へ移らない（`l` と同じ。Neovim は 'whichwrap' の既定で移る）
+    motion(' ', Motion::Right).differs(crate::text!(
+        "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on"
+    )),
     motion('k', Motion::Up),
     motion('j', Motion::Down),
     motion('w', Motion::WordForward { big: false }),

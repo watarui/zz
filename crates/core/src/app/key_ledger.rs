@@ -136,9 +136,11 @@ impl Doc {
         escape(self.t(english))
     }
 
-    /// Neovim との関係のセル
-    fn origin(&self, origin: Origin) -> String {
+    /// Neovim との関係のセル。`noted` は、6 章の決めごと（`ledger::NOTES`）がこの行を指しているか
+    /// （同じキーでも細かい所が違うので、「同じ」でなく「一部違う」と出す）
+    fn origin(&self, origin: Origin, noted: bool) -> String {
         match origin {
+            Origin::Neovim if noted => self.cell(crate::text!("partly differs (see 6)")),
             Origin::Neovim => self.cell(crate::text!("same")),
             Origin::Differs(reason) => {
                 format!(
@@ -165,6 +167,9 @@ impl Doc {
         self.paragraph(crate::text!(
             "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
         ));
+        self.paragraph(crate::text!(
+            "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason."
+        ));
     }
 
     fn vim_keys(&mut self) {
@@ -187,7 +192,7 @@ impl Doc {
                         code(&key_name(binding.lead, binding.chord)),
                         where_of(binding.places),
                         self.cell(keymap::describe(binding.bound)),
-                        self.origin(binding.origin),
+                        self.origin(binding.origin, ledger::noted(|row| row.is_binding(binding))),
                     ]
                 })
                 .collect();
@@ -214,7 +219,7 @@ impl Doc {
                     codes(key.keys),
                     self.cell(key.mode),
                     self.cell(key.about),
-                    self.origin(key.origin),
+                    self.origin(key.origin, ledger::noted(|row| row.is_other_key(key))),
                 ]
             })
             .collect();
@@ -356,7 +361,7 @@ impl Doc {
                     code(&format!(":{}", entry.command)),
                     aliases.join(" "),
                     self.cell(entry.description),
-                    self.origin(entry.origin),
+                    self.origin(entry.origin, ledger::noted(|row| row.is_ex(entry))),
                 ]
             })
             .collect();
@@ -655,6 +660,98 @@ mod tests {
         }
         for note in ledger::NOTES {
             assert!(text.contains(&escape(note.reason)), "{}", note.reason);
+        }
+    }
+
+    /// 6 章の決めごとが指す行は、1・2・4 章の「Neovim」の欄が「同じ」でない（由来が同じ行は「一部違う」）
+    #[test]
+    fn rows_a_difference_points_to_are_not_shown_as_same() {
+        let text = markdown(Language::En, &shortcuts());
+        let part = |from: &str, to: &str| {
+            let start = text.find(from).unwrap();
+            &text[start..start + text[start..].find(to).unwrap()]
+        };
+        let first = part("## 1.", "## 2.");
+        let second = part("## 2.", "### Text objects");
+        let fourth = part("## 4.", "## 5.");
+        // 行の頭（キーの列から）で引いた行の、最後のセル
+        let neovim = |chapter: &str, head: &str| -> Vec<String> {
+            let lines: Vec<&str> = chapter
+                .lines()
+                .filter(|line| line.starts_with(head))
+                .collect();
+            assert!(!lines.is_empty(), "{head}");
+            lines
+                .iter()
+                .map(|line| cells(line).pop().unwrap())
+                .collect()
+        };
+        let check = |origin: Origin, cells: Vec<String>, head: &str| {
+            for cell in cells {
+                assert_ne!(cell, "same", "{head}");
+                if origin == Origin::Neovim {
+                    assert_eq!(cell, "partly differs (see 6)", "{head}");
+                }
+            }
+        };
+        let mut marked = 0;
+        for binding in keymap::VIM {
+            if ledger::noted(|row| row.is_binding(binding)) {
+                let key = code(&key_name(binding.lead, binding.chord));
+                let head = format!("| {key} | {} |", where_of(binding.places));
+                check(binding.origin, neovim(first, &head), &head);
+                marked += 1;
+            }
+        }
+        for key in ledger::OTHER_KEYS {
+            if ledger::noted(|row| row.is_other_key(key)) {
+                let head = format!("| {} | {} |", codes(key.keys), key.mode);
+                check(key.origin, neovim(second, &head), &head);
+                marked += 1;
+            }
+        }
+        for entry in EX_COMMANDS {
+            if ledger::noted(|row| row.is_ex(entry)) {
+                let head = format!("| {} |", code(&format!(":{}", entry.command)));
+                check(entry.origin, neovim(fourth, &head), &head);
+                marked += 1;
+            }
+        }
+        assert!(marked > 30, "{marked}");
+    }
+
+    /// 印の出ない行で、6 章に項目のあるキーはない: 6 章のキーが 1・2・4 章の行の名前（`u` `Ctrl-r` `:noh`）なら、
+    /// その項目は、その名前の行を指している。同じ名前でも意味の違う行（Visual の `u`）までは指さなくてよい。
+    /// 打つ例（`gu0` `ci(`）は行の名前でないので見ない
+    #[test]
+    fn keys_in_chapter_six_point_to_their_rows() {
+        let differences = ledger::NOTES
+            .iter()
+            .filter(|note| matches!(note.stance, Stance::Differs(_)));
+        for note in differences {
+            for &key in note.keys {
+                let bindings: Vec<_> = keymap::VIM
+                    .iter()
+                    .filter(|binding| key_name(binding.lead, binding.chord) == key)
+                    .collect();
+                let others: Vec<_> = ledger::OTHER_KEYS
+                    .iter()
+                    .filter(|other| other.keys.contains(&key))
+                    .collect();
+                let commands: Vec<_> = EX_COMMANDS
+                    .iter()
+                    .filter(|entry| format!(":{}", entry.command) == key)
+                    .collect();
+                if bindings.is_empty() && others.is_empty() && commands.is_empty() {
+                    continue;
+                }
+                let points = note.rows.iter().any(|&row| {
+                    bindings.iter().any(|binding| row.is_binding(binding))
+                        || others.iter().any(|other| row.is_other_key(other))
+                        || commands.iter().any(|entry| row.is_ex(entry))
+                });
+                assert!(points, "{key}（{}）", note.about);
+            }
         }
     }
 
