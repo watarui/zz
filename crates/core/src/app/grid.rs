@@ -7,7 +7,8 @@
 //! 画面は当たったあとのテキストから索引（[`Sheet`]）を作り直して [`Event::TextChanged`] で知らせる。
 //! 置き換えのあとにすること（足した行にカーソルを置く・そのセルを書き始める）は、その知らせを受けてからする
 //! （足した行は、当たるまで索引にないため）。自分が頼んでいない変化（元に戻す・置換・AI の
-//! 書き換え）なら、変わったセルに付いていく。
+//! 書き換え）なら、変わったセルに付いていく。ただし、表で編集する前のテキストに戻ったとき（元に戻した）は、
+//! 編集する前にカーソルがあったセルへ戻る（並べ替えを元に戻すと、並べ替える前に選んでいたセル）。
 //!
 //! キーは 2 通り（[`Keymap`]）。Vim では `hjkl` で動き、`i` `a` で書き始め、`dd` `yy` `p` `v` `V` が使える。
 //! Vim を使わないときは表計算ソフトと同じで、矢印で動き、打った文字でそのまま書き始める。
@@ -61,7 +62,7 @@ use crate::vim::{ModeKind, TabRequest};
 
 use super::document::Access;
 use operator::Register;
-use sync::After;
+use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
     GRID_NOTES, GridNote, GridOtherKey, KeyRow, OTHER_KEYS as GRID_OTHER_KEYS, PlaceMeaning,
@@ -152,6 +153,7 @@ pub enum Event<'a> {
     Do(Action),
     /// テキストが変わった（索引は作り直してある）。`offset` は変わり始めた位置で、
     /// 自分が頼んでいない変化（元に戻すなど）なら、そのセルへ付いていく
+    /// （表で編集する前のテキストに戻ったときは、編集する前にカーソルがあったセルへ戻る）
     TextChanged {
         offset: usize,
     },
@@ -328,6 +330,10 @@ pub struct Grid {
     register: Register,
     /// 頼んだ置き換えが当たるのを待っている間だけ `Some`
     after: Option<After>,
+    /// 頼んだ置き換えの前のテキストとカーソル。当たったら `returns` に入れる（待っている間だけ `Some`）
+    leaving: Option<Return>,
+    /// 当たった置き換えの前のテキストとカーソル（新しいものが後ろ）。元に戻したときに戻る先
+    returns: Vec<Return>,
 }
 
 impl Default for Grid {
@@ -347,6 +353,8 @@ impl Grid {
             pending: Pending::default(),
             register: Register::default(),
             after: None,
+            leaving: None,
+            returns: Vec::new(),
         }
     }
 

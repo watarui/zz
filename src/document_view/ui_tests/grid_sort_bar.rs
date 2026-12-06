@@ -5,11 +5,14 @@
 //! 書き方の読み方と並べ替えの決まりは `zz_core::sheet::sort`・`zz_core::sheet::edit` のテストで確かめている。
 //! ここでは画面とのつなぎ込みを確かめる。
 
+use gpui_kit::base::input::Undo;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::{PEOPLE, act, body, cell, colored, cursor, keys, message, open, table, text};
+use super::{
+    PEOPLE, act, body, cell, colored, cursor, keys, message, open, table, text, text_cursor,
+};
 use crate::actions::{HideSort, ShowFilter, ShowSort, ToggleReadOnly, ToggleTable};
 use crate::test_support::summary;
 
@@ -101,6 +104,47 @@ fn enter_sorts_by_all_keys_in_one_undoable_edit_and_reports(cx: &mut TestAppCont
     // 元に戻すは 1 回
     keys(cx, "u");
     assert_eq!(text(&view, cx), PEOPLE);
+}
+
+/// 並べ替えて元に戻すと、並べ替える前に選んでいたセル（同じ行の同じ列）へ戻る。並べ替えたあとで動いていても、
+/// `u` でも、メニュー・ショートカットの元に戻す（エディタコンポーネントに回す）でも同じ。
+/// 元に戻しても編集済みのまま（テキスト表示と同じ。開いたときの中身に戻っても、編集済みの印は消えない）
+#[gpui_kit::test]
+fn undo_returns_to_the_cell_selected_before_sorting(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    cx.update(|window, cx| window.click(cell(1, 1), cx));
+    cx.run_until_parked();
+    act(cx, ShowSort);
+    keys(cx, "city<enter>");
+    assert_eq!(
+        text(&view, cx),
+        "name,city\ndan,kyoto\nbob,osaka\nann,tokyo\ncid,tokyo\neve,tokyo\n"
+    );
+    assert_eq!(cursor(&view, cx), (1, 1), "並べ替えてもカーソルは同じ場所");
+    keys(cx, "jj");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), PEOPLE);
+    assert_eq!(
+        cursor(&view, cx),
+        (1, 1),
+        "ann の city（変わり始めた (1, 0) ではない）"
+    );
+    let ann_city = "name,city\nann,".len();
+    assert_eq!(
+        text_cursor(&view, cx),
+        ann_city,
+        "エディタのカーソルも同じセル"
+    );
+    // やり直して、別のセルを押してから、メニュー・ショートカットの元に戻す
+    keys(cx, "<c-r>");
+    assert_ne!(text(&view, cx), PEOPLE);
+    cx.update(|window, cx| window.click(cell(4, 0), cx));
+    cx.run_until_parked();
+    act(cx, Undo);
+    assert_eq!(text(&view, cx), PEOPLE);
+    assert_eq!(cursor(&view, cx), (1, 1));
+    assert_eq!(text_cursor(&view, cx), ann_city);
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
 }
 
 #[gpui_kit::test]
