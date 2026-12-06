@@ -101,6 +101,7 @@ fn run(requests: Vec<Request>) {
     });
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        highlight::register_grammars();
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `stall:` の行を書く
         telemetry::watchdog::start(cx);
         keymap::bind(cx);

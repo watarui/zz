@@ -17,7 +17,7 @@ use crate::sheet::Delimiter;
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
 
 /// 組み込みの言語の定義（メニューに並べる順）
-pub(crate) const BUILTIN: [&str; 36] = [
+pub(crate) const BUILTIN: [&str; 37] = [
     include_str!("../../syntaxes/csv.toml"),
     include_str!("../../syntaxes/tsv.toml"),
     include_str!("../../syntaxes/json.toml"),
@@ -49,6 +49,7 @@ pub(crate) const BUILTIN: [&str; 36] = [
     include_str!("../../syntaxes/zig.toml"),
     include_str!("../../syntaxes/scala.toml"),
     include_str!("../../syntaxes/elixir.toml"),
+    include_str!("../../syntaxes/nix.toml"),
     include_str!("../../syntaxes/diff.toml"),
     include_str!("../../syntaxes/make.toml"),
     include_str!("../../syntaxes/cmake.toml"),
@@ -367,6 +368,8 @@ mod tests {
             ("icon.svg", "XML"),
             ("main.rs", "Rust"),
             ("tool.py", "Python"),
+            ("flake.nix", "Nix"),
+            ("default.NIX", "Nix"),
             (".gitignore", "Plain Text"),
             ("notes", "Plain Text"),
         ];
@@ -472,6 +475,7 @@ mod tests {
             Some(Delimiter::Comma)
         );
         assert_eq!(languages.by_name("Shell").unwrap().grammar(), Some("bash"));
+        assert_eq!(languages.by_name("nix").unwrap().grammar(), Some("nix"));
         assert!(languages.by_name("Env").unwrap().rules().is_some());
     }
 

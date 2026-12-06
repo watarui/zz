@@ -2,7 +2,8 @@
 //!
 //! 色の付け方は言語の定義（`zz_core::syntax::Engine`）で決まる:
 //!
-//! - `Grammar` / `Plain`: エディタコンポーネントの Tree-sitter に任せる（ここでは言語名を渡すだけ）
+//! - `Grammar` / `Plain`: エディタコンポーネントの Tree-sitter に任せる（ここでは言語名を渡すだけ）。
+//!   gpui-kit の文法の一覧にない文法は、起動のときに [`register_grammars`] で足す
 //! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`、色は設定・テーマファイル・組み込みの
 //!   順に決める（[`ColumnColors`]）
 //! - `Rules`: 定義ファイルの正規表現のルール（`zz_core::syntax::rules`）。色はテーマの `syntax` から名前で引く
@@ -21,6 +22,7 @@ use gpui_kit::base::input::{
     InputHighlighterFactory, Rope,
 };
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
 use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
 use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
@@ -47,6 +49,25 @@ pub fn editor_language(language: &Language) -> String {
         Engine::Table(Delimiter::Tab) => "tsv".to_string(),
         Engine::Rules(_) => format!("{RULES_PREFIX}{}", language.name()),
     }
+}
+
+/// gpui-kit の文法の一覧にない Tree-sitter の文法を、エディタコンポーネントの文法の一覧に足す
+/// （起動のときに 1 回。言語の定義ファイルの `grammar` の名前で引かれる）。
+///
+/// 色の付け方（highlights）と、中に別の言語を埋め込む所（injections。Nix の `buildPhase = ''…''` の
+/// シェルなど）は、文法の crate に入っているものを使う
+pub fn register_grammars() {
+    LanguageRegistry::singleton().register(
+        "nix",
+        &GrammarConfig::new(
+            "nix",
+            tree_sitter_nix::LANGUAGE.into(),
+            vec![SharedString::from("bash")],
+            tree_sitter_nix::HIGHLIGHTS_QUERY,
+            tree_sitter_nix::INJECTIONS_QUERY,
+            "",
+        ),
+    );
 }
 
 /// ハイライトを差し込む言語か（列ごとの色か、ルール）。
@@ -463,6 +484,7 @@ scope = "number"
         let name = |language: &str| editor_language(&languages.by_name(language).unwrap());
         assert_eq!(editor_language(&languages.plain()), "text");
         assert_eq!(name("Shell"), "bash");
+        assert_eq!(name("Nix"), "nix");
         assert_eq!(name("CSV"), "csv");
         assert_eq!(name("TSV"), "tsv");
         assert_eq!(name("Config"), "zz-rules:Config");
@@ -471,6 +493,104 @@ scope = "number"
                 || editor_language(language).starts_with(RULES_PREFIX);
             assert_eq!(plugs_in(language), plugged, "{}", language.name());
         }
+    }
+
+    /// 組み込みの言語の `grammar` の名前は、どれもエディタコンポーネントの文法の一覧で文法まで引ける
+    /// （gpui-kit にない文法は [`register_grammars`] で足す）
+    #[test]
+    fn every_builtin_grammar_name_has_a_registered_grammar() {
+        register_grammars();
+        let registry = LanguageRegistry::singleton();
+        for language in Languages::builtin().all() {
+            if let Some(grammar) = language.grammar() {
+                assert!(
+                    registry
+                        .language(grammar)
+                        .is_some_and(|config| config.has_grammar()),
+                    "{} の文法 {grammar:?}",
+                    language.name()
+                );
+            }
+        }
+    }
+
+    /// Tree-sitter の色の名前を、種類（名前の頭。`string.special.path` なら `string`）ごとに違う色にするテーマ
+    struct Kinds;
+
+    /// 見分ける種類と、その色の色相
+    const KINDS: [(&str, f32); 6] = [
+        ("comment", 0.0),
+        ("keyword", 0.15),
+        ("string", 0.3),
+        ("number", 0.45),
+        ("function", 0.6),
+        ("property", 0.75),
+    ];
+
+    impl HighlightStyleResolver for Kinds {
+        fn style(&self, name: &str) -> Option<HighlightStyle> {
+            let kind = name.split('.').next()?;
+            let (_, hue) = KINDS.iter().find(|(known, _)| *known == kind)?;
+            Some(HighlightStyle {
+                color: Some(gpui_kit::hsla(*hue, 1.0, 0.5, 1.0)),
+                ..HighlightStyle::default()
+            })
+        }
+    }
+
+    /// エディタコンポーネントの Tree-sitter の文法 `grammar` で `text` に色を付け、
+    /// `text` の中の `part`（最初に現れる所）の先頭に付いた色の種類を返す関数を作る
+    fn grammar_kinds(grammar: &str, text: &str) -> impl Fn(&str) -> Option<&'static str> {
+        use gpui_kit::component::highlighter::SyntaxHighlighter;
+
+        let rope = Rope::from(text);
+        let mut highlighter = SyntaxHighlighter::new(grammar);
+        // 文法か色の付け方を読めなければ、`text`（色を付けない）に落ちる
+        assert_eq!(highlighter.language().as_ref(), grammar);
+        assert!(highlighter.update(None, &rope, None));
+        let styles = highlighter.styles(&(0..rope.len()), &Kinds);
+        let text = text.to_string();
+        move |part| {
+            let start = text.find(part).unwrap();
+            let (_, style) = styles.iter().find(|(range, _)| range.contains(&start))?;
+            KINDS
+                .iter()
+                .find(|(kind, _)| Kinds.style(kind).as_ref() == Some(style))
+                .map(|(kind, _)| *kind)
+        }
+    }
+
+    /// Nix: 代表的なコードが、期待の種類の色に塗られる。`buildPhase = ''…''` の中はシェルの文法で塗る
+    #[test]
+    fn nix_grammar_paints_representative_code() {
+        register_grammars();
+        let kind = grammar_kinds(
+            "nix",
+            "# build\n\
+             { pkgs ? import <nixpkgs> { } }:\n\
+             let\n  answer = 42;\nin\n\
+             pkgs.mkShell {\n  \
+               name = \"zz-${toString answer}\";\n  \
+               src = ./.;\n  \
+               buildPhase = ''\n    echo hello\n  '';\n\
+             }\n",
+        );
+        assert_eq!(kind("# build"), Some("comment"));
+        assert_eq!(kind("let"), Some("keyword"));
+        assert_eq!(kind("in\n"), Some("keyword"));
+        assert_eq!(kind("import"), Some("function"));
+        assert_eq!(kind("mkShell"), Some("function"));
+        assert_eq!(kind("<nixpkgs>"), Some("string"));
+        assert_eq!(kind("42"), Some("number"));
+        assert_eq!(kind("\"zz-"), Some("string"));
+        assert_eq!(kind("./."), Some("string"));
+        assert_eq!(kind("name ="), Some("property"));
+        assert_eq!(kind("echo"), Some("function"), "シェルのコマンド名");
+        assert_eq!(
+            kind("hello"),
+            Some("string"),
+            "引数は Nix の文字列の色のまま"
+        );
     }
 
     /// 表の色: クォートの中の改行をまたいでも同じ列の色で、列の番号は色の数で繰り返す
