@@ -171,6 +171,23 @@ impl DocumentView {
             log::debug!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
             window.focus(&handle, cx);
         }
+        self.keep_selection_painted(window, cx);
+    }
+
+    /// 置き場所にフォーカスがある間も、エディタコンポーネントに選択を塗らせる（[`DocumentView::start`] で頼んだもの）。
+    ///
+    /// エディタコンポーネントは右クリックのメニューを開くと、選択を塗るフォーカスの置き場所をメニューに付け替え、閉じても
+    /// 戻さない。そのままでは、置き場所にフォーカスのある Normal・Visual モードで選択（Visual・すべてを選択・
+    /// ドラッグ・Shift + 矢印）を塗らなくなるので、置き場所にフォーカスを置くたびに確かめて頼み直す
+    fn keep_selection_painted(&self, window: &Window, cx: &mut Context<Self>) {
+        let holder = &self.focus.holder;
+        if !holder.is_focused(window) || self.state.read(cx).has_selection_focus(window, cx) {
+            return;
+        }
+        log::debug!("selection focus -> holder");
+        let holder = holder.clone();
+        self.state
+            .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
     }
 
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ

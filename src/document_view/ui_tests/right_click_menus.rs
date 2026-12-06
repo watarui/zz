@@ -12,11 +12,12 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
+use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
 use super::super::grid::{self, Clicked};
-use super::{act, cell, keys, table, text};
+use super::{act, cell, keys, mode, painted, selected, table, text};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -203,4 +204,33 @@ fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
         Some("-name")
     );
     assert_eq!(text(&view, cx), csv, "打った文字は表に届かない");
+}
+
+/// Normal モードで本文のメニューの「すべてを選択」を押すと、全文を選んで Visual モードに入り、選択を塗る。
+/// メニューを閉じたあとも、選んだ範囲（`v`・Shift + 矢印・ドラッグ）を塗る（エディタコンポーネントはメニューを開くと、
+/// 選択を塗るフォーカスの置き場所をメニューに付け替える。閉じたら置き場所に戻す）
+#[gpui_kit::test]
+fn selections_are_painted_after_the_text_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.txt", "abc def\nghi\n", |_| {});
+    choose(cx, "input-state".into(), "Select All");
+    assert_eq!(selected(&view, cx), 0..12);
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(0..12));
+    keys(cx, "<esc>");
+    let _ = right_click_menu(cx, "input-state".into());
+    keys(cx, "ggvl");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(0..2));
+    keys(cx, "<esc>");
+    let _ = right_click_menu(cx, "input-state".into());
+    keys(cx, "gg<s-right><s-right>");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(0..3));
+    keys(cx, "<esc>");
+    let _ = right_click_menu(cx, "input-state".into());
+    super::normal_mode_selection::drag_across_the_first_line(&view, cx);
+    let chosen = selected(&view, cx);
+    assert!(!chosen.is_empty(), "{chosen:?}");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(chosen));
 }

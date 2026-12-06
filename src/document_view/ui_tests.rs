@@ -35,6 +35,7 @@ mod measure;
 mod measure_large;
 mod mode_badge;
 mod multi_cursor;
+mod normal_mode_selection;
 mod read_only_entries;
 mod replace_mode;
 mod right_click_menus;
@@ -173,6 +174,23 @@ fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, 
 /// 本文の選択（エディタコンポーネントの選択。複数あるときは、最後に動かしたもの）
 fn selected(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
     view.read_with(cx, |view, cx| view.state.read(cx).selected_range())
+}
+
+/// エディタコンポーネントが選択の色で塗る範囲（1 つだけ選んでいるとき。塗らなければ `None`）。描いてから読む
+fn painted(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Option<std::ops::Range<usize>> {
+    let ranges: Vec<_> = cx.update(|window, cx| {
+        window.render_frame(cx);
+        view.read(cx)
+            .painted_selections(window, cx)
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect()
+    });
+    assert!(ranges.len() <= 1, "{ranges:?}");
+    ranges.into_iter().next()
 }
 
 /// 本文のカーソル（バイトオフセット）
