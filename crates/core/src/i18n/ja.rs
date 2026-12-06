@@ -699,6 +699,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "It would make these keys zz-only and skip more cases in the diff test",
         "これらのキーが zz だけの動きになり、差分テストで比べない例が増える",
     ),
+    (
+        "Japanese puts no space between sentences",
+        "日本語は文の間に空白を置かない",
+    ),
     ("Join lines", "行をつなぐ"),
     (
         "Join lines with a space (the selected lines in Visual)",
@@ -1913,6 +1917,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("{} · {}", "{}・{}"),
     ("⋯ {} lines", "⋯ {} 行"),
+    (
+        "。！？ end a sentence even with no space after them (closing 」』） may follow)",
+        "。！？ は後ろに空白がなくても文の終わり（閉じの 」』） が続いてもよい）",
+    ),
     ("々 〆 〇 count as kanji", "々 〆 〇 を漢字として数える"),
 ];
 

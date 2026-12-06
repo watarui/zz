@@ -842,7 +842,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         && matches!(vim.vim.mode, Mode::Visual(_))
         && vim.vim.pending.prefix.is_none()
         && matches!(key, "*" | "#");
-    let checks: [(Skip, bool); 9] = [
+    let checks: [(Skip, bool); 10] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -864,6 +864,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::JoinFromLastLine, joins_from_the_last_line(vim, key)),
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
         (Skip::StarRightAfterFind, star_right_after_find),
+        (Skip::WideSentenceEnd, wide_sentence_end(vim, key)),
     ];
     checks
         .into_iter()
@@ -1187,6 +1188,25 @@ fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
         .is_empty()
 }
 
+/// 次に `key` を打つと、文のモーション・テキストオブジェクト（`(` `)` `is` `as`、`(` `)` を含む変更を繰り返す
+/// `.` も）が当たり、テキストに全角の `。` `！` `？` がある（zz は文の終わりの記号とし、Neovim はしない。後ろに
+/// 空白や行末が続いても、文の終わりかどうかが違う）
+fn wide_sentence_end(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    let normal = matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
+    let motion = normal && pending.prefix.is_none() && matches!(key, "(" | ")");
+    let repeated = key == "."
+        && normal
+        && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
+            change
+                .keys
+                .iter()
+                .any(|input| matches!(plain_char(input), Some('(' | ')')))
+        });
+    let object = matches!(object_about_to_be_selected(vim, key), Some((_, 's')));
+    (motion || repeated || object) && vim.text.as_str().contains(['。', '！', '？'])
+}
+
 /// 修飾キーのない文字のキー
 fn plain_char(input: &KeyInput) -> Option<char> {
     match (input.key, input.modifier) {
@@ -1499,6 +1519,7 @@ fn every_skip_has_a_case() {
             Skip::CountedObjectRepeat => ("|a b c d e", "daw2."),
             Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
             Skip::StarRightAfterFind => ("|ab ab", "vfb*"),
+            Skip::WideSentenceEnd => ("|テスト。foo", ")"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

@@ -210,6 +210,9 @@ pub enum Skip {
     /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
     /// 失敗すると探さない
     StarRightAfterFind,
+    /// 全角の `。` `！` `？` があるテキストで、文のモーション・テキストオブジェクト（`(` `)` `is` `as`。繰り返す
+    /// `.` も）を使う。zz は文の終わりの記号とし（後ろに空白がなくても）、Neovim はしない
+    WideSentenceEnd,
 }
 
 impl Skip {
@@ -232,6 +235,7 @@ impl Skip {
         Self::CountedObjectRepeat,
         Self::EmptyLastLine,
         Self::StarRightAfterFind,
+        Self::WideSentenceEnd,
     ];
 }
 
@@ -723,6 +727,20 @@ pub const NOTES: &[Note] = &[
         crate::text!("Natural for Japanese (in Vim, 人々 splits into two words)"),
     )
     .on(&[Row::key('w'), Row::key('b'), Row::key('e')]),
+    note(
+        &["(", ")", "is", "as"],
+        crate::text!(
+            "。！？ end a sentence even with no space after them (closing 」』） may follow)"
+        ),
+        skipped(Skip::WideSentenceEnd),
+        crate::text!("Japanese puts no space between sentences"),
+    )
+    .on(&[
+        Row::key('('),
+        Row::key(')'),
+        Row::key_in('i', Places::NOT_NORMAL),
+        Row::key_in('a', Places::NOT_NORMAL),
+    ]),
     note(
         &["ci\""],
         crate::text!("Between two strings, the next string is taken"),
