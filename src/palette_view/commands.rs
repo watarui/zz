@@ -2,8 +2,15 @@
 //!
 //! 打った文字での絞り込みと並べ替えは、一覧のコンポーネントに任せず `zz-core` のあいまい検索
 //! （[`fuzzy`]）でする。一覧には並べ替えた項目だけを渡す（`filterable(false)`）ので、一覧が返す行の番号は
-//! 並べ替えたあとの何番目か（[`Commands::chosen`] で項目に戻す）。一致した文字は強調して見せる。
+//! 並べ替えたあとの何番目か（[`Commands::chosen`] で項目に戻す）。
+//!
+//! 一致した文字は、あいまい検索が返した位置（[`fuzzy::highlights`] で書記素の境界に広げたもの）を
+//! 少し太くして見せる（[`Marked`]）。色は増やさない: 名前は行の文字の色のまま、薄い添え書きは
+//! 一覧の文字の色まで濃くする。ファイルの検索とテーマの選択も同じ形で強調する。
 
+#[cfg(test)]
+use std::fmt::Write as _;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::{
@@ -12,8 +19,8 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 use gpui_kit::{
-    Action, AnyElement, HighlightStyle, Hsla, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, StyledText, div,
+    Action, AnyElement, FontWeight, HighlightStyle, Hsla, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, StyledText, div,
 };
 use zz_core::search::fuzzy::{self, Query, Ranked};
 
@@ -21,11 +28,29 @@ use super::PaletteEvent;
 use crate::i18n::t;
 use crate::palette;
 
-/// 一覧の文字の色（添え書きの薄い色と、一致した文字の強調の色）
+/// 一覧の文字の色（添え書きの薄い色と、一覧のふつうの文字の色）
 #[derive(Clone, Copy)]
 pub(super) struct Colors {
     pub(super) muted: Hsla,
-    pub(super) matched: Hsla,
+    pub(super) text: Hsla,
+}
+
+impl Colors {
+    /// 名前の中の一致した文字（太さだけ変え、色は行の文字の色のまま。選んでいる行でも同じ）
+    pub(super) fn matched_title() -> HighlightStyle {
+        HighlightStyle {
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..HighlightStyle::default()
+        }
+    }
+
+    /// 薄い添え書きの中の一致した文字（太くして、一覧のふつうの文字の色まで濃くする）
+    pub(super) fn matched_detail(self) -> HighlightStyle {
+        HighlightStyle {
+            color: Some(self.text),
+            ..Self::matched_title()
+        }
+    }
 }
 
 /// コマンドパレットの中身
@@ -70,6 +95,19 @@ impl Commands {
             .collect()
     }
 
+    /// 並べている行の名前と添え書き（強調する文字を `[…]` で囲む。並べる順）
+    #[cfg(test)]
+    pub(super) fn marked_rows(&self) -> Vec<String> {
+        self.shown
+            .iter()
+            .filter_map(|ranked| self.entries.get(ranked.index).map(|entry| (entry, ranked)))
+            .map(|(entry, ranked)| {
+                let (title, detail) = marked(entry, &ranked.positions);
+                Marked::bracketed_row(&title, &detail)
+            })
+            .collect()
+    }
+
     pub(super) fn list(&self, command: Command, colors: Colors) -> AnyElement {
         let items = self.shown.iter().filter_map(|ranked| {
             let entry = self.entries.get(ranked.index)?;
@@ -98,11 +136,15 @@ pub(super) fn entry_row(
     positions: &[(usize, usize)],
     colors: Colors,
 ) -> CommandItem {
-    row(
+    let (title, detail) = marked(entry, positions);
+    row(title, detail, entry_action(entry), colors)
+}
+
+/// 項目の行に出す名前（[`palette::Entry::texts`] の 0 番目）と添え書き（1 番目）と、それぞれの強調する文字
+fn marked(entry: &palette::Entry, positions: &[(usize, usize)]) -> (Marked, Marked) {
+    (
         Marked::new(entry.english.clone(), positions, 0),
         Marked::new(entry.label.clone(), positions, 1),
-        entry_action(entry),
-        colors,
     )
 }
 
@@ -114,10 +156,10 @@ fn entry_action(entry: &palette::Entry) -> Option<Rc<dyn Action>> {
     }
 }
 
-/// 行に出す文と、強調する文字の位置（バイト）
+/// 行に出す文と、強調する範囲（バイト。書記素の境界で、昇順）
 pub(super) struct Marked {
     text: SharedString,
-    at: Vec<usize>,
+    ranges: Vec<Range<usize>>,
 }
 
 impl Marked {
@@ -128,14 +170,9 @@ impl Marked {
         positions: &[(usize, usize)],
         nth: usize,
     ) -> Self {
-        Self {
-            text: text.into(),
-            at: positions
-                .iter()
-                .filter(|(text, _)| *text == nth)
-                .map(|(_, at)| *at)
-                .collect(),
-        }
+        let text = text.into();
+        let ranges = fuzzy::highlights(positions, nth, &text);
+        Self { text, ranges }
     }
 
     /// 強調しない文
@@ -143,21 +180,38 @@ impl Marked {
         Self::new(text, &[], 0)
     }
 
-    /// 一致した文字を `color` で描く文
-    pub(super) fn styled(&self, color: Hsla) -> StyledText {
-        let style = HighlightStyle {
-            color: Some(color),
-            ..HighlightStyle::default()
-        };
-        let highlights: Vec<_> = self
-            .at
-            .iter()
-            .filter_map(|&at| {
-                let ch = self.text.get(at..)?.chars().next()?;
-                Some((at..at + ch.len_utf8(), style))
-            })
-            .collect();
+    /// 一致した文字を `style` で描く文
+    pub(super) fn styled(&self, style: HighlightStyle) -> StyledText {
+        let highlights = self.ranges.iter().map(|range| (range.clone(), style));
         StyledText::new(self.text.clone()).with_highlights(highlights)
+    }
+
+    /// 強調する文字を `[…]` で囲んだ文（テストで、どこを強調するかを読む）
+    #[cfg(test)]
+    pub(super) fn bracketed(&self) -> String {
+        let mut text = String::new();
+        let mut done = 0;
+        for range in &self.ranges {
+            let _ = write!(
+                text,
+                "{}[{}]",
+                &self.text[done..range.start],
+                &self.text[range.clone()]
+            );
+            done = range.end;
+        }
+        text.push_str(&self.text[done..]);
+        text
+    }
+
+    /// 行の名前と添え書き（添え書きが空なら名前だけ）を `[…]` で囲んで並べた文
+    #[cfg(test)]
+    pub(super) fn bracketed_row(title: &Self, detail: &Self) -> String {
+        if detail.text.is_empty() {
+            title.bracketed()
+        } else {
+            format!("{} | {}", title.bracketed(), detail.bracketed())
+        }
     }
 }
 
@@ -186,14 +240,18 @@ pub(super) fn row(
                         .min_w_0()
                         .gap_3()
                         .items_baseline()
-                        .child(div().flex_shrink_0().child(title.styled(colors.matched)))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .child(title.styled(Colors::matched_title())),
+                        )
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .text_xs()
                                 .text_color(colors.muted)
-                                .child(detail.styled(colors.matched)),
+                                .child(detail.styled(colors.matched_detail())),
                         ),
                 )
                 .children(keys.map(|keys| div().flex_shrink_0().child(keys)))

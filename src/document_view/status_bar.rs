@@ -2,6 +2,7 @@
 //!
 //! 知らせそのもの（出す・消す）は `messages`。
 
+use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::{ActiveTheme, h_flex, tooltip::Tooltip};
 use gpui_kit::{
     App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
@@ -118,15 +119,25 @@ impl DocumentView {
         }
     }
 
-    /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 選択の要約・位置とメニュー）
-    pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let position = self.body.table().map_or_else(
+    /// ステータスバーに出す位置 `行:列`（どちらも 1 始まり。`zz 名前:行:列` で開くときの書き方と同じ形）。
+    /// テキストは行と列（文字で数える）、表表示は表の行と列。差分の一覧は一覧の中の行と列（ふつうの文書と同じ）。
+    ///
+    /// 選んでいる間も、カーソルを描いている所の位置を出す（選んだ広さは選択の要約が出す）。Vim の Visual モードでは、
+    /// エディタコンポーネントの選択の端はカーソルの文字の後ろにあるので、描いているブロックカーソルの文字で数える
+    pub(super) fn position(&self, cx: &App) -> String {
+        self.body.table().map_or_else(
             || {
-                let position = self.state.read(cx).cursor_position();
-                crate::i18n::tf!("Ln {}, Col {}", position.line + 1, position.character + 1)
+                let offset = self.shown_cursor(cx);
+                let position = self.state.read(cx).text().offset_to_position(offset);
+                format!("{}:{}", position.line + 1, position.character + 1)
             },
             GridPane::position,
-        );
+        )
+    }
+
+    /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 選択の要約・位置とメニュー）
+    pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let position = self.position(cx);
         let summary = self
             .selection_summary(cx)
             // 幅が足りなければ、折り返さずに切り詰める（縮むのは要約だけ）

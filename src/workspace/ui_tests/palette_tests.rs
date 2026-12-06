@@ -458,6 +458,42 @@ fn file_finder_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
 }
 
+/// 開いているパレットの行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと。並べる順）
+fn palette_marked(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .palette
+            .as_ref()
+            .map_or_else(Vec::new, |open| open.view.read(cx).marked_rows())
+    })
+}
+
+/// ウインドウから開いたどのパレット（コマンド・ファイルの検索・テーマ）も、本物の一覧で一致した文字を強調する
+#[gpui_kit::test]
+fn every_palette_marks_the_matched_characters(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, TogglePalette);
+    input(cx, "tab cy");
+    assert_eq!(
+        palette_marked(&workspace, cx).first().map(String::as_str),
+        Some("[tab] bar: [cy]cle style | Cycle Tab Bar Style")
+    );
+    press(cx, "escape");
+    act(cx, ToggleFileFinder);
+    input(cx, "btx");
+    assert_eq!(palette_marked(&workspace, cx), ["[b].[tx]t | /w/"]);
+    press(cx, "escape");
+    act(cx, SelectTheme);
+    input(cx, "zz d");
+    assert_eq!(palette_marked(&workspace, cx), ["[zz] [D]ark"]);
+}
+
 #[gpui_kit::test]
 fn escape_on_the_theme_picker_writes_nothing(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

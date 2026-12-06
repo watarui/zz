@@ -290,6 +290,17 @@ impl PaletteView {
         }
     }
 
+    /// 並べている行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと。並べる順。Vim の `:` なら空）
+    #[cfg(test)]
+    pub fn marked_rows(&self) -> Vec<String> {
+        match &self.content {
+            Content::Commands(commands) => commands.marked_rows(),
+            Content::Files(files) => files.marked_rows(),
+            Content::Themes(themes) => themes.marked_rows(),
+            Content::Ex(_) => Vec::new(),
+        }
+    }
+
     /// コマンドの一覧に並べている名前（並べる順。ほかの種類なら空）。ウインドウのテストで確かめる
     #[cfg(test)]
     pub fn command_names(&self) -> Vec<String> {
@@ -327,7 +338,7 @@ impl Render for PaletteView {
         let top = self.placement.top();
         let colors = commands::Colors {
             muted: cx.theme().muted_foreground,
-            matched: cx.theme().list_highlight_foreground,
+            text: cx.theme().popover_foreground,
         };
         let command = self.command(cx);
         let (list, preview) = match &self.content {

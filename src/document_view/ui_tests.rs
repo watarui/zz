@@ -42,6 +42,7 @@ mod search_marks;
 mod selection_summary;
 mod shared_text;
 mod status_menus;
+mod status_position;
 mod toggles;
 mod vim_macros;
 mod vim_screen_rows;

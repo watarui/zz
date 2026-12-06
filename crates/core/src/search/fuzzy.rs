@@ -27,8 +27,16 @@
 //!
 //! 語の順を問わないので、`table: sort z to a` と打つと `table: sort a to z` も満点で一致する。打った順に
 //! 現れるほう（`z to a`）を上にするのが [`Match::ordered`]。
+//!
+//! # 強調
+//!
+//! 一致した文字の位置（[`Match::positions`]・[`Ranked::positions`]）は文字（`char`）の頭のバイトの位置。
+//! 画面で強調する範囲は [`highlights`] が書記素（見た目の 1 文字）の境界に広げて返す（Shell は照合をやり直さない）。
 
 use std::cmp::Reverse;
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::lower;
 
@@ -187,6 +195,42 @@ pub fn rank(query: &Query, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec
             positions: found.positions,
         })
         .collect()
+}
+
+/// `nth` 番目の文字列 `text` の中で、強調する範囲（バイト。昇順で、重ならず、隣り合わない）。
+///
+/// `positions` は [`Match::positions`]・[`Ranked::positions`] と同じ形（何番目の文字列か・バイトの位置）で、
+/// そのうち `nth` 番目の文字列のものを使う。一致した文字を含む書記素（見た目の 1 文字）を丸ごと強調する:
+/// 濁点を別の文字（U+3099）で書いた「が」の「か」に一致したら、濁点まで含める（見た目の 1 文字の途中で
+/// 色や太さを変えない）。隣り合う書記素は 1 つの範囲につなぐ。`text` の外の位置は無視する
+#[must_use]
+pub fn highlights(positions: &[(usize, usize)], nth: usize, text: &str) -> Vec<Range<usize>> {
+    let mut wanted: Vec<usize> = positions
+        .iter()
+        .filter(|(at_text, _)| *at_text == nth)
+        .map(|(_, at)| *at)
+        .collect();
+    wanted.sort_unstable();
+    let mut wanted = wanted.into_iter().peekable();
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for (start, grapheme) in text.grapheme_indices(true) {
+        if wanted.peek().is_none() {
+            break;
+        }
+        let end = start + grapheme.len();
+        let mut hit = false;
+        while wanted.next_if(|&at| at < end).is_some() {
+            hit = true;
+        }
+        if !hit {
+            continue;
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => ranges.push(start..end),
+        }
+    }
+    ranges
 }
 
 /// 探される文字列の 1 文字
@@ -385,6 +429,47 @@ mod tests {
         );
     }
 
+    /// 強調する範囲（`text` 番目の文字列の中の文字）
+    fn highlighted(query: &str, texts: &[&str], nth: usize) -> Vec<String> {
+        let positions = Query::new(query)
+            .matches(texts)
+            .map_or_else(Vec::new, |found| found.positions);
+        highlights(&positions, nth, texts[nth])
+            .into_iter()
+            .map(|range| texts[nth][range].to_string())
+            .collect()
+    }
+
+    /// 強調する範囲は、続いて一致した文字をまとめたもの。日本語も文字の境界で切る
+    #[test]
+    fn highlights_join_neighbouring_matches() {
+        assert_eq!(
+            highlighted("tab cy", &["tab bar: cycle style"], 0),
+            ["tab", "cy"]
+        );
+        let wrap = ["editor: toggle soft wrap", "折り返しの切り替え"];
+        assert_eq!(highlighted("折返", &wrap, 1), ["折", "返"]);
+        assert_eq!(highlighted("折り", &wrap, 1), ["折り"]);
+        // ほかの文字列の位置は使わない
+        assert_eq!(highlighted("折り", &wrap, 0), Vec::<String>::new());
+        assert_eq!(highlights(&[(0, 0)], 0, ""), Vec::<Range<usize>>::new());
+    }
+
+    /// 一致した文字を含む書記素（見た目の 1 文字）を丸ごと強調する
+    #[test]
+    fn highlights_cover_whole_graphemes() {
+        // 濁点を別の文字で書いた「が」（か + U+3099）の「か」に一致したら、濁点ごと
+        let decomposed = "か\u{3099}き.txt";
+        assert_eq!(highlighted("か", &[decomposed], 0), ["か\u{3099}"]);
+        assert_eq!(highlighted("かき", &[decomposed], 0), ["か\u{3099}き"]);
+        assert_eq!(highlighted("e", &["cafe\u{301} menu"], 0), ["e\u{301}"]);
+        // 肌の色を付けた絵文字も 1 文字
+        let thumbs = "👍🏽 ok";
+        assert_eq!(highlights(&[(0, 0)], 0, thumbs), vec![0.."👍🏽".len()]);
+        // 文字の途中や外の位置でも落ちない
+        assert_eq!(highlights(&[(0, 1), (0, 99)], 0, "折り"), vec![0..3]);
+    }
+
     #[test]
     fn ranks_by_score_then_preference_then_shortness() {
         let candidates = vec![
@@ -464,6 +549,30 @@ mod tests {
 
     fn borrowed(texts: &[String]) -> Vec<&str> {
         texts.iter().map(String::as_str).collect()
+    }
+
+    /// 書記素が 1 文字でないもの（濁点・アクセントを別の文字で書いたもの）を混ぜた文字列
+    fn composed_text() -> impl Strategy<Value = String> {
+        "[abA :折返しかe\u{3099}\u{301}]{0,10}"
+    }
+
+    fn composed_texts() -> impl Strategy<Value = Vec<String>> {
+        prop::collection::vec(composed_text(), 1..4)
+    }
+
+    /// `text` 番目の文字列で一致した文字（位置の順に拾い、小文字にそろえる）
+    fn picked(found: &Match, texts: &[&str], text: usize) -> Vec<char> {
+        found
+            .positions_in(text)
+            .filter_map(|at| texts[text].get(at..)?.chars().next())
+            .map(lower)
+            .collect()
+    }
+
+    /// `word` が `chars` に順に現れるか
+    fn is_subsequence_of(word: &[char], chars: &[char]) -> bool {
+        let mut rest = chars.iter();
+        word.iter().all(|wanted| rest.any(|ch| ch == wanted))
     }
 
     /// 打った文字が `text` に順に現れるか（比べるための素朴な実装）
@@ -548,6 +657,75 @@ mod tests {
             let letters = query.split_whitespace().map(|word| word.chars().count());
             prop_assert!(found.positions.len() <= letters.clone().sum::<usize>());
             prop_assert!(found.positions.len() >= letters.max().unwrap_or(0));
+        }
+
+        /// 1 語なら、一致した位置の文字を順に拾うと、打った文字（小文字にそろえたもの）になる。位置は 1 つの文字列の中
+        #[test]
+        fn picked_characters_spell_a_single_word(
+            word in "[abA折返しかe\u{3099}\u{301}]{1,5}",
+            texts in composed_texts(),
+        ) {
+            let texts = borrowed(&texts);
+            let Some(found) = Query::new(&word).matches(&texts) else {
+                return Ok(());
+            };
+            let typed: Vec<char> = word.chars().map(lower).collect();
+            let spelled: Vec<usize> = (0..texts.len())
+                .filter(|&text| found.positions_in(text).next().is_some())
+                .collect();
+            prop_assert_eq!(spelled.len(), 1);
+            prop_assert_eq!(picked(&found, &texts, spelled[0]), typed);
+        }
+
+        /// 語がいくつあっても、どの語も、どれか 1 つの文字列で一致した位置の文字を順に拾ったものの中に順に現れる
+        #[test]
+        fn every_word_is_spelled_by_the_picked_characters_of_one_text(
+            query in composed_text(),
+            texts in composed_texts(),
+        ) {
+            let texts = borrowed(&texts);
+            let Some(found) = Query::new(&query).matches(&texts) else {
+                return Ok(());
+            };
+            for word in query.split_whitespace() {
+                let word: Vec<char> = word.chars().map(lower).collect();
+                prop_assert!(
+                    (0..texts.len()).any(|text| is_subsequence_of(&word, &picked(&found, &texts, text))),
+                    "{:?} は {:?} のどこにも順に現れない", word, found.positions
+                );
+            }
+        }
+
+        /// 強調する範囲は、書記素の境界で切った、昇順で隣り合わない範囲。一致した位置をすべて含み、
+        /// 範囲の中のどの書記素にも一致した位置がある（余分に強調しない）
+        #[test]
+        fn highlights_are_whole_graphemes_around_the_matches(
+            query in composed_text(),
+            texts in composed_texts(),
+        ) {
+            let texts = borrowed(&texts);
+            let Some(found) = Query::new(&query).matches(&texts) else {
+                return Ok(());
+            };
+            for (nth, text) in texts.iter().enumerate() {
+                let ranges = highlights(&found.positions, nth, text);
+                let graphemes: Vec<Range<usize>> = text
+                    .grapheme_indices(true)
+                    .map(|(at, grapheme)| at..at + grapheme.len())
+                    .collect();
+                prop_assert!(ranges.iter().all(|range| range.start < range.end));
+                prop_assert!(ranges.windows(2).all(|pair| pair[0].end < pair[1].start));
+                for range in &ranges {
+                    prop_assert!(graphemes.iter().any(|g| g.start == range.start));
+                    prop_assert!(graphemes.iter().any(|g| g.end == range.end));
+                }
+                for at in found.positions_in(nth) {
+                    prop_assert!(ranges.iter().any(|range| range.contains(&at)));
+                }
+                for grapheme in graphemes.iter().filter(|g| ranges.iter().any(|r| r.contains(&g.start))) {
+                    prop_assert!(found.positions_in(nth).any(|at| grapheme.contains(&at)));
+                }
+            }
         }
 
         /// 並べた結果は、一致する候補をちょうど 1 回ずつ含み、点数の高い順
