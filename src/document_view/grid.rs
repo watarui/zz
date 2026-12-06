@@ -30,7 +30,8 @@
 //!
 //! モジュールの分担:
 //! - このファイル: 表表示の間だけ持つ状態（[`GridPane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
-//!   アクション・要素の ID などの語彙
+//!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
+//!   読めるよう `crate::actions` に置く）
 //! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
 //!   解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所（`grid/` で `DocumentView` の名前が
 //!   出るのはここだけ）
@@ -82,23 +83,15 @@ use input::Drag;
 use render::GridDelegate;
 use sort_bar::SortBar;
 
-pub use filter::FILTER_CONTEXT;
 pub(super) use input::Clip;
 pub use menus::sort_items;
 pub(super) use menus::sort_label;
-pub use sort_bar::SORT_CONTEXT;
 
+// 列ごとの並べ替え（右クリックメニューの「この列で並べ替え」とパレットに、値の一覧から並べる。
+// 表のほかの Action は `crate::actions`）
 gpui_kit::actions!(
     zz,
     [
-        /// CSV / TSV を表で見せるか、テキストで見せるかを切り替える
-        ToggleTable,
-        InsertRowAbove,
-        InsertRowBelow,
-        DeleteRows,
-        InsertColumnLeft,
-        InsertColumnRight,
-        DeleteColumns,
         /// カーソルの列の値で、行を昇順に並べ替える（数は数として、ほかは文字列として）
         SortAscending,
         SortDescending,
@@ -114,31 +107,8 @@ gpui_kit::actions!(
         /// 文字数で並べ替える
         SortShortestFirst,
         SortLongestFirst,
-        /// 絞り込みの入力欄を開く
-        ShowFilter,
-        /// 絞り込みをやめて、入力欄を閉じる
-        HideFilter,
-        /// カーソルのセルと同じ値の行だけにする
-        FilterByCell,
-        /// 並べ替えの入力欄を開く（複数の列で並べ替える）
-        ShowSort,
-        /// 何も変えずに、並べ替えの入力欄を閉じる
-        HideSort,
-        /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
-        CopyAsMarkdown,
-        /// カーソルのある行を見出しの行にする（列の番号の下に固定し、並べ替えで動かさない）
-        UseRowAsHeader,
-        /// 見出しの行を持たない表として扱う（どの行も本文として並べ替え・絞り込む）
-        NoHeaderRow,
-        /// すべての列の幅を、中身が見える幅にする
-        FitColumnWidths,
-        /// すべての列の幅を、表を開いたときの幅に戻す
-        ResetColumnWidths,
     ]
 );
-
-/// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
-pub const CONTEXT: &str = "CsvTable";
 
 /// セルの要素の ID（行と列から作る。列は 65536 より少ないものとして詰める）
 pub(super) fn cell_id(pos: CellPos) -> ElementId {

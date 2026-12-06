@@ -7,16 +7,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
-
-gpui_kit::actions!(
-    zz,
-    [
-        ToggleWrap,
-        ToggleLineNumbers,
-        ToggleInvisibles,
-        ToggleReadOnly,
-    ]
-);
+use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
 
 impl DocumentView {
     pub(super) fn toggle_wrap(

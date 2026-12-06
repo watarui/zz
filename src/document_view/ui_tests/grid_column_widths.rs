@@ -6,9 +6,9 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Pixels, TestAppContext, VisualTestContext, px};
 
-use super::super::ToggleReadOnly;
-use super::super::grid::{FitColumnWidths, ResetColumnWidths, column_header_id};
+use super::super::grid::column_header_id;
 use super::{cell, colored, cursor, message, open, table, text};
+use crate::actions::{FitColumnWidths, ResetColumnWidths, ToggleReadOnly};
 use crate::palette::{Scope, entries};
 use crate::test_support::{act, keys};
 

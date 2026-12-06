@@ -13,14 +13,13 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
+use crate::actions::{DeleteRows, InsertRowBelow, ShowSort, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
     act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
 };
 
 use super::super::find_bar::REPLACEMENT_ID;
-use super::super::grid::ShowSort;
-use super::super::{DeleteRows, InsertRowBelow, ToggleReadOnly};
 use super::{ask_ai, message, mode, open, open_in, plain_table, table, text, without_vim};
 
 /// 止めたときの知らせ
@@ -574,7 +573,7 @@ fn read_only_blocks_typing_and_pasting_without_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
         config.keymap = zz_core::config::Keymap::Plain;
     });
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     keys(cx, "xyz<enter><bs>");
     assert_eq!(text(&view, cx), "abc\n");
     cx.write_to_clipboard(ClipboardItem::new_string("P".to_string()));
@@ -582,7 +581,7 @@ fn read_only_blocks_typing_and_pasting_without_vim(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "abc\n");
     // 戻すと打てる
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     keys(cx, "x");
     assert_eq!(text(&view, cx), "xabc\n");
 }
@@ -593,7 +592,7 @@ fn read_only_blocks_typing_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "i");
     assert_eq!(mode(&view, cx), ModeKind::Insert);
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     keys(cx, "xyz");
     assert_eq!(text(&view, cx), "abc\n");
 }
@@ -607,7 +606,7 @@ fn read_only_blocks_ex_commands_that_edit(cx: &mut TestAppContext) {
             .with_file("/w/other.txt", "inserted\n"),
     );
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     keys(cx, ":r other.txt<enter>");
     assert_eq!(text(&view, cx), "b\na\n");
     assert_eq!(
@@ -637,7 +636,7 @@ fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
         config.keymap = zz_core::config::Keymap::Plain;
     });
     keys(cx, "x");
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     cx.update(|window, cx| view.update(cx, |view, cx| view.revert(window, cx)));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "abc\n");

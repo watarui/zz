@@ -31,15 +31,13 @@ use gpui_kit::{
 use zz_core::app::diff::{Granularity, Side};
 use zz_core::sheet::Delimiter;
 
-use super::super::grid::{
-    FitColumnWidths, NoHeaderRow, ResetColumnWidths, SortAscending, UseRowAsHeader,
-};
-use super::super::{
-    DocumentView, HideFilter, HideFind, ShowFilter, ShowFind, ToggleInvisibles, ToggleTable,
-    ToggleWrap,
-};
+use super::super::DocumentView;
+use super::super::grid::SortAscending;
 use super::{colored, open_in, table};
-use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
+use crate::actions::{
+    FitColumnWidths, HideFilter, HideFind, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,
+    ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleTable, ToggleWrap, UseRowAsHeader,
+};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, click, keys, render};

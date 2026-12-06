@@ -12,11 +12,12 @@ use zz_core::app::document::Access;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
-use super::super::{DocumentView, ToggleReadOnly};
+use super::super::DocumentView;
 use super::{
     colored, count_close_requests, keys, message, mode, open, open_in, open_scratch, path, save,
     text, text_cursor,
 };
+use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::act;
 

@@ -63,24 +63,10 @@ mod ui_tests;
 mod vim_commands;
 mod vim_input;
 
-pub use ai_bar::{CONTEXT as AI_BAR_CONTEXT, HideAi, ShowAi};
-pub use chat::{SendChat, StopChat};
-pub use command_line::{CONTEXT as COMMAND_LINE_CONTEXT, CancelCommandLine};
-pub use find_bar::{
-    CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
-    FocusPreviousFindField, HideFind, ShowFind, ShowReplace, UseSelectionForFind,
-};
 #[cfg(test)]
 pub use focus::FocusPlace;
-pub use grid::{
-    CONTEXT as TABLE_CONTEXT, CopyAsMarkdown, DeleteColumns, DeleteRows, FILTER_CONTEXT,
-    FilterByCell, FitColumnWidths, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, NoHeaderRow, ResetColumnWidths, SORT_CONTEXT, ShowFilter,
-    ShowSort, ToggleTable, UseRowAsHeader, sort_items,
-};
-pub use multi_cursor::SelectNextOccurrence;
+pub use grid::sort_items;
 pub use status_menus::FileAction;
-pub use toggles::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -102,6 +88,7 @@ use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::{Event, ModeKind, Toggle, VimOption};
 
+use crate::actions::TABLE_CONTEXT;
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;

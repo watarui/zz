@@ -8,8 +8,9 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
-use super::super::{DocumentView, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
+use super::super::DocumentView;
 use super::{TABLE, act, keys, message, open, press, table};
+use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
 use crate::host::memory::MemoryHost;
 
 /// 表示の切り替えのショートカット（macOS は Ctrl-Cmd、Linux は Ctrl-Alt。`keymap` と同じ）

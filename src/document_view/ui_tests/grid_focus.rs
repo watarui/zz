@@ -10,16 +10,19 @@ use gpui_kit::{Action, Entity, MouseButton, TestAppContext, VisualTestContext, p
 use zz_core::vim::ModeKind;
 
 use super::super::grid::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    ResetColumnWidths, ShowFilter, ShowSort, SortAToZ, SortAscending, SortDescending,
-    SortLargestFirst, SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst,
-    SortSmallestFirst, SortZToA, ToggleTable, UseRowAsHeader, column_header_id, row_number_id,
+    SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
+    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_header_id,
+    row_number_id,
 };
-use super::super::{DocumentView, FocusPlace, ShowFind};
+use super::super::{DocumentView, FocusPlace};
 use super::{
     PEOPLE, TABLE, body, cell, colored, cursor, draft, message, mode, open, plain_table, selection,
     table, text, text_cursor,
+};
+use crate::actions::{
+    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    ResetColumnWidths, ShowFilter, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
 };
 use crate::test_support::{act, keys, primary};
 

@@ -4,8 +4,7 @@ use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Action, App, Window};
 
-use super::{ShowAi, ShowFind, ShowReplace};
-use crate::actions::TogglePalette;
+use crate::actions::{ShowAi, ShowFind, ShowReplace, TogglePalette};
 use crate::i18n::t;
 
 /// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く

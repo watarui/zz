@@ -22,17 +22,7 @@ const EX_BAR_WIDTH: Pixels = px(720.);
 const EX_BAR_TOP: Pixels = px(11.);
 
 use super::DocumentView;
-
-gpui_kit::actions!(
-    zz,
-    [
-        /// コマンドラインを閉じる（`Escape`）
-        CancelCommandLine,
-    ]
-);
-
-/// コマンドラインのキーの文脈
-pub const CONTEXT: &str = "VimCommandLine";
+use crate::actions::{COMMAND_LINE_CONTEXT, CancelCommandLine};
 
 /// コマンドラインの入力欄（テストで位置を読む）
 pub(super) const INPUT_ID: &str = "command-line-input";
@@ -166,7 +156,7 @@ impl DocumentView {
     ) -> impl gpui_kit::IntoElement + use<> {
         let ex = prompt == Prompt::Ex;
         h_flex()
-            .key_context(CONTEXT)
+            .key_context(COMMAND_LINE_CONTEXT)
             .flex_1()
             .min_w_0()
             .on_action(cx.listener(Self::cancel_command_line))

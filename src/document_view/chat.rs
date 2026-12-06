@@ -27,19 +27,10 @@ use zz_core::vim::{Event, ModeKind};
 use super::DocumentView;
 use super::editor::TextChange;
 use super::messages::{Notice, Severity};
+use crate::actions::{SendChat, StopChat};
 use crate::host::{AiJob, Host};
 use crate::i18n::t;
 use crate::rope_text::RopeText;
-
-gpui_kit::actions!(
-    zz,
-    [
-        /// 今のタブのテキストの全体を会話として AI に送り、返事を末尾に書き足す
-        SendChat,
-        /// AI の返事を待つのをやめる
-        StopChat,
-    ]
-);
 
 /// AI とのチャット: 状態機械と、動かしている外部コマンド
 #[derive(Default)]

@@ -10,8 +10,9 @@ use std::ops::Range;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
-use super::super::{DocumentView, ShowFind};
+use super::super::DocumentView;
 use super::{act, keys, open, selected, text};
+use crate::actions::ShowFind;
 use crate::test_support::render;
 
 const NONE: [Range<usize>; 0] = [];

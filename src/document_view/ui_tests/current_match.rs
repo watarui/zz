@@ -15,9 +15,10 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::search::marks::MarkKind::{self, Current, Match};
 
+use super::super::DocumentView;
 use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
-use super::super::{DocumentView, ShowFind};
 use super::{act, keys, open, selected, summary, text, without_vim};
+use crate::actions::ShowFind;
 use crate::test_support::{click, render};
 
 /// 描いてから、塗っている一致と種類を読む

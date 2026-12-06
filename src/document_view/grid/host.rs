@@ -26,12 +26,14 @@ use zz_core::vim::{self, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, Effect, FilterByCell, FitColumnWidths, GridData,
-    GridPane, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
-    InsertRowBelow, NoHeaderRow, Outcome, Request, ResetColumnWidths, ShowFilter, ShowSort,
-    SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
-    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable, UseRowAsHeader,
-    parse_sheet,
+    Effect, GridData, GridPane, Outcome, Request, SortAToZ, SortAscending, SortDescending,
+    SortLargestFirst, SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst,
+    SortSmallestFirst, SortZToA, parse_sheet,
+};
+use crate::actions::{
+    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    ResetColumnWidths, ShowFilter, ShowSort, ToggleTable, UseRowAsHeader,
 };
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;

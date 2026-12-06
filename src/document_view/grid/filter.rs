@@ -17,11 +17,9 @@ use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
 use super::{Effect, GridData, GridPane, Outcome};
+use crate::actions::FILTER_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::{t, tf};
-
-/// 絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
-pub const FILTER_CONTEXT: &str = "CsvFilter";
 
 /// 絞り込みの条件と入力欄
 pub(super) struct FilterBar {

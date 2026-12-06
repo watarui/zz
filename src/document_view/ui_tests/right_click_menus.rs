@@ -10,8 +10,9 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
-use super::super::{DocumentView, FilterByCell, NoHeaderRow, ToggleReadOnly};
+use super::super::DocumentView;
 use super::{act, cell, table};
+use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 
 /// ファイルを開いた画面を、根の画面（`Root`）の中に置いて見えないウインドウに出す。Linux の右クリックメニュー

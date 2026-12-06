@@ -3,9 +3,10 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
+use super::super::DocumentView;
 use super::super::grid::{SortAscending, SortDescending, column_header_id, row_number_id};
-use super::super::{DocumentView, FilterByCell, HideFilter, ShowFilter};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
+use crate::actions::{FilterByCell, HideFilter, ShowFilter};
 use crate::test_support::{act, keys, primary};
 
 // MARK: 並べ替え

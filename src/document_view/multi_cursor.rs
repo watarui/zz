@@ -12,15 +12,8 @@ use zz_core::search::occurrence;
 
 use super::DocumentView;
 use super::messages::Severity;
+use crate::actions::SelectNextOccurrence;
 use crate::i18n::t;
-
-gpui_kit::actions!(
-    zz,
-    [
-        /// カーソルのある語を選ぶ。選んでいれば、同じ文字列の次の出現を選択に足す
-        SelectNextOccurrence,
-    ]
-);
 
 impl DocumentView {
     pub(super) fn select_next_occurrence(

@@ -380,10 +380,9 @@ mod tests {
     #[gpui_kit::test]
     fn familiar_keys_on_both_oses(cx: &mut TestAppContext) {
         use crate::actions::{
-            CloseTab, NewTab, OpenFile, Quit, ReopenClosedTab, Save, ToggleFileFinder,
+            CloseTab, NewTab, OpenFile, Quit, ReopenClosedTab, Save, ShowFind, ToggleFileFinder,
             TogglePalette,
         };
-        use crate::document_view::ShowFind;
         use gpui_kit::base::input::{Copy, Cut, Paste};
         // Action・macOS・Linux
         let familiar: [(&dyn Action, &str, &str); 12] = [

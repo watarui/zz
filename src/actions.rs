@@ -7,6 +7,10 @@
 //! 差分の見せ方の Action（[`ToggleDiffLayout`] など）もここに置く。受けるのは差分のタブ（`diff_view`）と、
 //! AI のバーに埋め込む差分の一覧（`diff_rows`）の 2 つで、`diff_rows` はタブの画面（`document_view`）の部品なので、
 //! 差分のタブ（タブの画面を使う上の層）に置くと依存が輪になる。
+//!
+//! タブの画面（`document_view`）が受ける Action と、タブの画面が付けるキーの文脈の名前も、ここに置く（受け口は
+//! 機能ごとのモジュール）。コマンドの表（[`crate::registry`]）はこれらを使い、タブの画面は表から右クリックの
+//! メニューを作るので、表をタブの画面より下の層に置くため。
 
 use std::path::PathBuf;
 
@@ -82,6 +86,98 @@ gpui_kit::actions!(
         PreviousDiffChange,
     ]
 );
+
+// MARK: タブの画面が受ける Action
+
+gpui_kit::actions!(
+    zz,
+    [
+        // 検索バー（`document_view::find_bar`）
+        /// 検索バーを開く
+        ShowFind,
+        /// 検索・置換バーを開く
+        ShowReplace,
+        HideFind,
+        FindNext,
+        FindPrevious,
+        /// 選択中の文字列を検索語にする
+        UseSelectionForFind,
+        /// 次の入力欄へ（Tab。欄は 2 つなので、もう一方の欄へ）
+        FocusNextFindField,
+        /// 前の入力欄へ（Shift-Tab。欄は 2 つなので、もう一方の欄へ）
+        FocusPreviousFindField,
+        // AI に頼むバー（`document_view::ai_bar`）
+        /// AI に頼むバーを開く
+        ShowAi,
+        /// AI に頼むバーを閉じる（待っていれば取り消す）
+        HideAi,
+        // AI とのチャット（`document_view::chat`）
+        /// 今のタブのテキストの全体を会話として AI に送り、返事を末尾に書き足す
+        SendChat,
+        /// AI の返事を待つのをやめる
+        StopChat,
+        // 同じ語を選ぶ（`document_view::multi_cursor`）
+        /// カーソルのある語を選ぶ。選んでいれば、同じ文字列の次の出現を選択に足す
+        SelectNextOccurrence,
+        // Vim のコマンドライン（`document_view::command_line`）
+        /// コマンドラインを閉じる（`Escape`）
+        CancelCommandLine,
+        // 表示の切り替え（`document_view::toggles`）
+        ToggleWrap,
+        ToggleLineNumbers,
+        ToggleInvisibles,
+        ToggleReadOnly,
+        // 表表示（`document_view::grid`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
+        /// CSV / TSV を表で見せるか、テキストで見せるかを切り替える
+        ToggleTable,
+        InsertRowAbove,
+        InsertRowBelow,
+        DeleteRows,
+        InsertColumnLeft,
+        InsertColumnRight,
+        DeleteColumns,
+        /// 絞り込みの入力欄を開く
+        ShowFilter,
+        /// 絞り込みをやめて、入力欄を閉じる
+        HideFilter,
+        /// カーソルのセルと同じ値の行だけにする
+        FilterByCell,
+        /// 並べ替えの入力欄を開く（複数の列で並べ替える）
+        ShowSort,
+        /// 何も変えずに、並べ替えの入力欄を閉じる
+        HideSort,
+        /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
+        CopyAsMarkdown,
+        /// カーソルのある行を見出しの行にする（列の番号の下に固定し、並べ替えで動かさない）
+        UseRowAsHeader,
+        /// 見出しの行を持たない表として扱う（どの行も本文として並べ替え・絞り込む）
+        NoHeaderRow,
+        /// すべての列の幅を、中身が見える幅にする
+        FitColumnWidths,
+        /// すべての列の幅を、表を開いたときの幅に戻す
+        ResetColumnWidths,
+    ]
+);
+
+// MARK: タブの画面のキーの文脈
+
+/// 検索バーのキーの文脈（`Escape` で閉じる）
+pub const FIND_BAR_CONTEXT: &str = "FindBar";
+
+/// AI のバーのキーの文脈（`Escape` で閉じる）
+pub const AI_BAR_CONTEXT: &str = "AiBar";
+
+/// Vim のコマンドラインのキーの文脈
+pub const COMMAND_LINE_CONTEXT: &str = "VimCommandLine";
+
+/// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
+pub const TABLE_CONTEXT: &str = "CsvTable";
+
+/// 表の絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
+pub const FILTER_CONTEXT: &str = "CsvFilter";
+
+/// 表の並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
+pub const SORT_CONTEXT: &str = "CsvSort";
 
 /// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]

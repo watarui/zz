@@ -6,11 +6,12 @@ use gpui_kit::TestAppContext;
 use gpui_kit::base::input::Undo;
 
 use super::{open_scratch, text};
+use crate::actions::ShowFind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press};
 
+use super::super::DocumentView;
 use super::super::editor::TextChange;
-use super::super::{DocumentView, ShowFind};
 
 fn lent(view: &gpui_kit::Entity<DocumentView>, cx: &mut gpui_kit::VisualTestContext) -> Arc<str> {
     view.read_with(cx, DocumentView::text)

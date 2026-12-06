@@ -27,8 +27,8 @@
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・アクセス権・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
 //! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menus` で作る
-//! - タブ以外の右クリックのメニュー（エディタ・表のセル・ステータスバー）: その場の値を持つ項目が多いうえ、
-//!   画面（`document_view`）はこの表より下の層で、表を読めない。画面の側で作る
+//! - タブ以外の右クリックのメニュー（エディタ・表のセル・ステータスバー）: その場の値を持つ項目が多いので、
+//!   画面（`document_view`）の側で作る
 
 use gpui_kit::base::actions::{SelectDown, SelectUp};
 use gpui_kit::base::input::{
@@ -38,22 +38,20 @@ use gpui_kit::base::input::{
 use gpui_kit::{Action, OsAction};
 
 use crate::actions::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
-    CompareWithHead, CompareWithSaved, CopyPath, CycleTabStyle, NewChat, NewTab, NextDiffChange,
-    NextTab, OpenFile, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
-    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, RevealInFileManager, Save, SaveAs,
-    SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
-    SelectTab7, SelectTab8, SelectTheme, ShowKeys, ToggleDiffLayout, ToggleDiffScope,
-    ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
-};
-use crate::document_view::{
-    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, CopyAsMarkdown, DeleteColumns,
-    DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCell, FindNext, FindPrevious,
-    FitColumnWidths, FocusNextFindField, FocusPreviousFindField, HideAi, HideFilter, HideFind,
-    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    ResetColumnWidths, SORT_CONTEXT, SelectNextOccurrence, SendChat, ShowAi, ShowFilter, ShowFind,
-    ShowReplace, ShowSort, StopChat, TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers,
-    ToggleReadOnly, ToggleTable, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, CloseOtherTabs, CloseTab,
+    CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
+    CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
+    FIND_BAR_CONTEXT, FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
+    FocusPreviousFindField, HideAi, HideFilter, HideFind, HideSort, InsertColumnLeft,
+    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewChat, NewTab, NextDiffChange, NextTab,
+    NoHeaderRow, OpenFile, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
+    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager,
+    SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, SendChat,
+    ShowAi, ShowFilter, ShowFind, ShowKeys, ShowReplace, ShowSort, StopChat, TABLE_CONTEXT,
+    ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder, ToggleInvisibles, ToggleLineNumbers,
+    TogglePalette, TogglePin, ToggleReadOnly, ToggleTable, ToggleVim, ToggleWrap, UseRowAsHeader,
+    UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
