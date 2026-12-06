@@ -1,7 +1,8 @@
 //! キーの案内: Vim が続きのキーを待ったまま少し間が空いたら、次に打てるキーと短い説明を、
 //! ステータスバーのすぐ上の帯に並べる。
 //!
-//! 何を待っているか・その待ちで何が打てるか・どれだけ間を空けるかは Core（[`zz_core::vim::Waiting`]）が決める。
+//! 何を待っているか・その待ちで何が打てるか・どれだけ間を空けるかは Core（[`zz_core::vim::Waiting`]。表表示では
+//! 表の状態機械の [`zz_core::app::grid::Grid::waiting`]）が決める。
 //! ここは、待ちが変わったらタイマーを掛け直し、切れたら帯を出すだけ。すぐ次を打つ人には一度も見えない。
 //! 次のキー・Esc・フォーカスの移動で待ちが変わる（なくなる）ので、帯も消える。
 //!
@@ -90,20 +91,25 @@ fn lines(hints: &KeyHints, language: Language) -> Lines {
 }
 
 impl DocumentView {
-    /// 今、案内を出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文（表ではない）にフォーカスがあるときだけ
+    /// 今、案内を出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
+    /// 表表示では表の Vim の待ちを読む
     fn key_hint_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
         match self.config.keymap {
             Keymap::Vim => {}
             Keymap::Plain => return None,
         }
-        if !self.config.vim.key_hints || self.shows_table() {
+        if !self.config.vim.key_hints {
             return None;
         }
+        // 表表示では、セルを書いていない間はタブのフォーカスの置き場所にフォーカスがある
         let on_editor = self.state.read(cx).focus_handle(cx).is_focused(window);
         if !(on_editor || self.focus.holder.is_focused(window)) {
             return None;
         }
-        Some((self.vim.machine.waiting()?, self.vim.machine.pending_keys()))
+        match self.body.table() {
+            Some(pane) => Some((pane.waiting()?, pane.pending_keys())),
+            None => Some((self.vim.machine.waiting()?, self.vim.machine.pending_keys())),
+        }
     }
 
     /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
@@ -139,19 +145,24 @@ impl DocumentView {
         if !self.key_hints.shown {
             return None;
         }
+        if let Some(pane) = self.body.table() {
+            return pane.key_hints();
+        }
         let state = self.state.read(cx);
         self.vim.machine.key_hints(&RopeText(state.text()))
     }
 
     /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
-    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）
+    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）。表表示では、本文は表の下に
+    /// 隠れているので重ならないとみなす（ステータスバーのすぐ上に出す）
     fn measure_key_hints(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let state = self.state.clone();
-        let cursor = self.shown_cursor(cx);
+        let cursor = self.body.table().is_none().then(|| self.shown_cursor(cx));
         canvas(
             move |band, window, cx| {
-                let caret = state.read(cx).range_to_bounds(&(cursor..cursor));
+                let caret =
+                    cursor.and_then(|cursor| state.read(cx).range_to_bounds(&(cursor..cursor)));
                 let covered = caret.is_some_and(|caret| {
                     caret.bottom() > band.top() && caret.top() < band.bottom()
                 });

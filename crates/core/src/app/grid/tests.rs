@@ -12,6 +12,8 @@ use crate::key::{Key, Modifier};
 use crate::sheet::Delimiter;
 use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
+use crate::vim::keymap::{Chord, Operator as VimOperator};
+use crate::vim::{Place, Waiting};
 
 struct Harness {
     grid: Grid,
@@ -898,6 +900,234 @@ fn notices_read_in_english() {
         Reaction::Handled(vec![Command::CloseEditor]).commands(),
         [Command::CloseEditor]
     );
+}
+
+// MARK: テキストの Vim と同じキーの割り当て（タブ・案内・差し替え）
+
+/// タブの頼みだけを取り出す
+fn tab_requests(grid: &mut Harness) -> Vec<TabRequest> {
+    mem::take(&mut grid.log)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Tabs(request) => Some(request),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `gt` は次のタブ（`{N}gt` は N 番目）、`gT` は前のタブ（`{N}gT` は N 個前）を頼む。テキストの Vim と同じ。
+/// 表は変わらず、Visual とオペレータのあとでは効かない（打ちかけを捨てるだけ）
+#[test]
+fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jlgt");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
+    grid.keys("gT");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Previous]);
+    grid.keys("3gt");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Go(2)]);
+    grid.keys("2gT");
+    assert_eq!(
+        tab_requests(&mut grid),
+        [TabRequest::Previous, TabRequest::Previous]
+    );
+    assert_eq!(grid.cursor(), (1, 1));
+    assert_eq!(grid.grid.pending_keys(), "");
+    grid.keys("vgt");
+    assert_eq!(tab_requests(&mut grid), []);
+    assert_eq!(grid.grid.mode(), ModeKind::Visual);
+    grid.keys("<Esc>dgtj");
+    assert_eq!(tab_requests(&mut grid), []);
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (2, 1));
+}
+
+/// 案内の行のキー（`( ) b` のように空白で区切る）
+fn hinted_keys(grid: &Harness) -> Vec<&'static str> {
+    let hints = grid.grid.key_hints();
+    hints.map_or_else(Vec::new, |hints| {
+        hints.entries.iter().map(|hint| hint.keys).collect()
+    })
+}
+
+/// `g` のあとの案内は、表で受け付けるキーだけ（本文の Vim の `gu` `gj` などは出さない）。待ちは本文の Vim と同じ形
+#[test]
+fn g_hints_list_only_the_keys_the_table_takes() {
+    let cases = [
+        ("g", Place::Normal, vec!["g", "t", "T"]),
+        ("2g", Place::Normal, vec!["g", "t", "T"]),
+        ("vg", Place::Visual, vec!["g"]),
+        ("Vg", Place::Visual, vec!["g"]),
+        ("dg", Place::AfterOperator(VimOperator::Delete), vec!["g"]),
+        ("yg", Place::AfterOperator(VimOperator::Yank), vec!["g"]),
+        ("cg", Place::AfterOperator(VimOperator::Change), vec!["g"]),
+    ];
+    for (keys, place, listed) in cases {
+        let mut grid = Harness::new(TABLE);
+        grid.keys(keys);
+        assert_eq!(grid.grid.waiting(), Some(Waiting::G(place)), "{keys}");
+        assert_eq!(hinted_keys(&grid), listed, "{keys}");
+    }
+    // 案内の説明は本文の Vim と同じ文
+    let mut grid = Harness::new(TABLE);
+    grid.keys("g");
+    let entries = grid.grid.key_hints().map(|hints| hints.entries);
+    let descriptions: Vec<&str> = entries
+        .iter()
+        .flatten()
+        .map(|hint| hint.description)
+        .collect();
+    assert_eq!(
+        descriptions,
+        ["Go to the first line", "Next tab", "Previous tab"]
+    );
+}
+
+/// 待っていないとき（オペレータのあと・書いている途中も）は、案内を出さない
+#[test]
+fn hints_are_only_for_the_g_prefix() {
+    for keys in ["", "2", "d", "2d3", "v", "i", "dz"] {
+        let mut grid = Harness::new(TABLE);
+        grid.keys(keys);
+        assert_eq!(grid.grid.waiting(), None, "{keys:?}");
+        assert_eq!(grid.grid.key_hints(), None, "{keys:?}");
+    }
+}
+
+/// 待ち `prefix` のあとで `ch` を打つと受け付けるか。受け付けないとは、打ちかけを捨てるだけで何も変わらないこと
+/// （テキスト・カーソル・モード・選択・入力欄・レジスタ・画面への頼み・クリップボードが同じ）。
+/// 左上のセルを消して（`p` が貼れ、`u` が戻せるように）、3 行目の真ん中（`2gg` も動くように）から始める
+fn grid_accepts(prefix: &str, ch: char) -> bool {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("xjjl");
+    grid.keys(prefix);
+    let observe = |grid: &Harness| {
+        (
+            grid.text.clone(),
+            grid.cursor(),
+            grid.grid.mode(),
+            grid.selection(),
+            grid.editor.clone(),
+            grid.grid.register.clone(),
+            grid.log.clone(),
+            grid.clipboard.clone(),
+        )
+    };
+    let before = observe(&grid);
+    grid.keys(&ch.to_string());
+    let rejected = grid.grid.pending_keys().is_empty() && observe(&grid) == before;
+    !rejected
+}
+
+/// 案内に出るキーは受け付け、出ない ASCII の 1 文字は受け付けない（本文の Vim の案内のテストと同じ考え方）。
+/// 例外は回数の数字だけ（表では `g` のあとの数字も回数に足す。`g3g` は `3gg`。`0` は回数を打ちかけのときだけ）
+#[test]
+fn g_hints_match_the_keys_the_table_takes() {
+    let cases = [
+        ("g", "123456789"),
+        ("2g", "0123456789"),
+        ("vg", "123456789"),
+        ("Vg", "123456789"),
+        ("dg", "123456789"),
+        ("2dg", "123456789"),
+        ("yg", "123456789"),
+        ("cg", "123456789"),
+    ];
+    for (prefix, digits) in cases {
+        let mut grid = Harness::new(TABLE);
+        grid.keys(prefix);
+        let listed = hinted_keys(&grid).concat();
+        let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
+        let mut expected: Vec<char> = digits.chars().chain(listed.chars()).collect();
+        expected.sort_unstable();
+        assert_eq!(accepted, String::from_iter(expected), "{prefix} のあと");
+    }
+}
+
+/// 前置きなしの ASCII の 1 文字のうち、表が受け付けるもの（テキストの割り当てを読み替えた結果）。読み替えで
+/// 受け付けるキーが増えたり減ったりしたら、ここで分かる
+#[test]
+fn keys_the_table_takes_from_the_text_bindings() {
+    let cases = [
+        ("", "$/0123456789:?ACDGINOPSVY^abcdghijklnopsuvwxy"),
+        ("vk", "$/0123456789:?CDGNOPSVX^bcdghjklnopsvwxy"),
+        ("Vk", "$/0123456789:?CDGNOPSVX^bcdghjklnopsvwxy"),
+        ("d", "$123456789Gdegjklw"),
+        ("y", "$123456789Gegjklwy"),
+        ("c", "$123456789Gcegjklw"),
+    ];
+    for (prefix, taken) in cases {
+        let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
+        assert_eq!(accepted, taken, "{prefix:?} のあと");
+    }
+}
+
+/// 読み替えると今の表と違ってしまうので、表の側で動きを保っているキー: 空白は何もしない（テキストでは右へ）、
+/// Visual の `Y` `R` は何もしない（テキストでは行全体に当てる）、Visual の `O` は `o` と同じく両端を入れ替える
+/// （テキストの表では矩形だけのキー）
+#[test]
+fn keys_kept_unlike_the_text_vim() {
+    for prefix in ["", "v", "d", "2"] {
+        let mut grid = Harness::new(TABLE);
+        grid.keys(prefix);
+        let mode = grid.grid.mode();
+        grid.keys(" ");
+        assert_eq!(grid.cursor(), (0, 0), "{prefix:?}");
+        assert_eq!(grid.grid.mode(), mode, "{prefix:?}");
+        assert_eq!(grid.grid.pending_keys(), "", "{prefix:?}");
+        assert_eq!(grid.text, TABLE);
+    }
+    for key in ["Y", "R"] {
+        let mut grid = Harness::new(TABLE);
+        grid.keys("vjl");
+        grid.keys(key);
+        assert_eq!(grid.selection(), Some((0, 0, 1, 1)), "{key}");
+        assert_eq!(grid.text, TABLE, "{key}");
+        assert_eq!(grid.editor, None, "{key}");
+        grid.keys("<Esc>Gp");
+        assert_eq!(grid.text, TABLE, "{key}: ヤンクしていない");
+    }
+    let mut grid = Harness::new(TABLE);
+    grid.keys("lvjlO");
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
+    grid.keys("h");
+    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+}
+
+/// キーの割り当ての表を差し替えると、表のキーと案内も変わる（`h` `l` と `t` `T` を入れ替えた表）
+#[test]
+fn swapped_bindings_change_the_table_keys_and_hints() {
+    let swap = |ch: char| match ch {
+        'h' => 'l',
+        'l' => 'h',
+        't' => 'T',
+        'T' => 't',
+        other => other,
+    };
+    let swapped: Vec<Binding> = crate::vim::keymap::VIM
+        .iter()
+        .map(|binding| match binding.chord {
+            Chord::Char(ch) => Binding {
+                chord: Chord::Char(swap(ch)),
+                ..*binding
+            },
+            Chord::Control(_) => *binding,
+        })
+        .collect();
+    let mut grid = Harness::new(TABLE);
+    grid.grid.set_settings(Settings {
+        bindings: Box::leak(swapped.into_boxed_slice()),
+        ..Settings::default()
+    });
+    grid.keys("h");
+    assert_eq!(grid.cursor(), (0, 1), "h で右へ");
+    grid.keys("l");
+    assert_eq!(grid.cursor(), (0, 0), "l で左へ");
+    grid.keys("g");
+    assert_eq!(hinted_keys(&grid), ["g", "T", "t"]);
+    grid.keys("T");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
 }
 
 // MARK: Vim を使わないとき

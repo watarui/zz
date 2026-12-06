@@ -220,14 +220,40 @@ fn nothing_is_shown_without_vim(cx: &mut TestAppContext) {
     assert!(!drawn(cx));
 }
 
-/// 表表示は表のキーで動くので、本文の Vim の案内は出さない
+/// 表表示では表のキーの案内を出す: `g` のあとは、表で受け付ける `gg` `gt` `gT` だけ（本文の Vim の `gu` などは出さない）。
+/// 帯はステータスバーのすぐ上。次のキーで消える
 #[gpui_kit::test]
-fn nothing_is_shown_in_the_table_view(cx: &mut TestAppContext) {
+fn pausing_after_g_in_the_table_view_shows_the_keys_the_table_takes(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    keys(cx, "g");
+    keys(cx, "jg");
+    assert!(!drawn(cx), "打った直後は出さない");
     pause(cx);
+    assert_eq!(
+        hints(&view, cx),
+        Some(vec![
+            ("g", "Go to the first line"),
+            ("t", "Next tab"),
+            ("T", "Previous tab"),
+        ])
+    );
+    render(cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
+        let bottom = band.origin.y + band.size.height;
+        assert!(
+            (bottom - status_top).abs() <= gpui_kit::px(1.),
+            "{band:?} {status_top:?}"
+        );
+    });
+    keys(cx, "g");
     assert_eq!(hints(&view, cx), None);
     assert!(!drawn(cx));
+    assert_eq!(super::cursor(&view, cx), (0, 0));
+    // オペレータのあとの `g` も、表で受け付けるものだけ
+    keys(cx, "dg");
+    pause(cx);
+    assert_eq!(hints(&view, cx), Some(vec![("g", "Go to the first line")]));
 }
 
 /// フォーカスがほかへ移ったら（検索バーを開いた）消える

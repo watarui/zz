@@ -3,14 +3,17 @@
 //!
 //! 表の状態機械そのものの仕様は `zz-core` のテストにある。ここでは画面とのつなぎ込みを確かめる。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
-use zz_core::vim::ModeKind;
+use zz_core::vim::{ModeKind, TabRequest};
 
 use super::super::grid::{TABLE_ID, column_header_id, row_number_id};
-use super::super::{DeleteColumns, InsertRowBelow, ToggleTable};
+use super::super::{DeleteColumns, InsertRowBelow, ToggleTable, ViewEvent};
 use super::{
     TABLE, big, cell, colored, cursor, draft, mode, open, open_restored, plain_table, selection,
     shows, table, text,
@@ -327,6 +330,35 @@ fn command_line_moves_to_row(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\nz,h,i\nj,k,l\n");
     keys(cx, "x");
     assert_eq!(text(&view, cx), "a,b,c\nd,e,f\n,h,i\nj,k,l\n");
+}
+
+/// `gt` `gT`（回数つきも）は、テキストの Vim と同じくタブの並びに頼む（タブを切り替えるのは画面の外の
+/// タブの並び。同じ頼みでテキストの `gt` が切り替わることは、ウインドウのテストが確かめている）。表はそのまま
+#[gpui_kit::test]
+fn gt_and_capital_gt_ask_for_the_next_and_previous_tab(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let recorded = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ViewEvent, _| {
+            if let ViewEvent::Tabs(request) = event {
+                recorded.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
+    keys(cx, "jl");
+    keys(cx, "gt");
+    assert_eq!(asked.take(), [TabRequest::Next]);
+    keys(cx, "gT");
+    assert_eq!(asked.take(), [TabRequest::Previous]);
+    keys(cx, "3gt");
+    assert_eq!(asked.take(), [TabRequest::Go(2)]);
+    keys(cx, "2gT");
+    assert_eq!(asked.take(), [TabRequest::Previous, TabRequest::Previous]);
+    assert_eq!(cursor(&view, cx), (1, 1));
+    assert_eq!(text(&view, cx), TABLE);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
 // MARK: 配置
