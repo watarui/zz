@@ -6,6 +6,7 @@
 //! - [`mod@file`] — ファイルの読み書き
 //! - [`session`] — タブの並びとスクラッチパッドの保存・復元
 //! - [`config_file`] — 設定ファイルを読む
+//! - [`registry`] — コマンドの表（ID・Action・既定のキー。キーの割り当てはここから作る）
 //! - [`keymap`] — キーの割り当て
 //! - [`host`] — ウインドウが外界（ファイル・設定・データフォルダ）に頼むことの入口（テストでは差し替える）
 //!
@@ -40,6 +41,7 @@ mod palette_view;
 mod pane;
 mod paths;
 mod recent_file;
+mod registry;
 mod rope_text;
 mod session;
 mod shell_command;

@@ -16,7 +16,7 @@ use super::*;
 
 /// 表から作る、その OS の割り当て（割り当てる順）
 fn bindings(os: Os, cx: &App) -> Vec<KeyBinding> {
-    let (bindings, problems) = key_bindings(&table(), os, cx);
+    let (bindings, problems) = key_bindings(&registry::commands(), os, cx);
     assert_eq!(problems, Vec::<String>::new(), "{os:?}");
     bindings
 }
