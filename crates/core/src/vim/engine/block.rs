@@ -8,13 +8,15 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
+use crate::vim::keymap::PutSide;
 use crate::vim::state::{
-    AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual,
+    AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, Removal, ShortLines,
+    Visual,
 };
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
-use super::register::PutOver;
+use super::register::{PutCursor, PutOver, line_after_put};
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::Taken;
 
@@ -70,6 +72,39 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         block_ranges(&self.text, visual, self.vim.memory.desired_column)
     }
 
+    /// 矩形でヤンク・削除してレジスタに入れる文字列（`columns` は [`Self::block_columns`]、`ranges` は
+    /// [`Self::block_ranges`]。上下に動くときの列を消す前に求めたもの。行を改行でつなぐ）。矩形の左端に届かない
+    /// 短い行は、矩形の幅の空白にする（Neovim の `block_prep` と同じ。左端でちょうど終わる行は空のまま。`$` の
+    /// 矩形の幅は、いちばん長い行の終わりから左端までより 1 つ多い）
+    fn block_register_text(
+        &self,
+        visual: Visual,
+        (left, right): (usize, Option<usize>),
+        ranges: &[Range<usize>],
+    ) -> String {
+        let first = self.text.line(visual.lower());
+        let line_length = |line: usize| self.text.column(self.text.line_range(line).end);
+        let width = match right {
+            Some(right) => right + 1 - left,
+            None => (first..first + ranges.len())
+                .map(line_length)
+                .max()
+                .map_or(0, |longest| (longest + 1).saturating_sub(left)),
+        };
+        let pieces: Vec<String> = ranges
+            .iter()
+            .zip(first..)
+            .map(|(range, line)| {
+                if range.is_empty() && line_length(line) < left {
+                    " ".repeat(width)
+                } else {
+                    self.text.substring(range.clone())
+                }
+            })
+            .collect();
+        pieces.join("\n")
+    }
+
     /// 矩形選択だけのコマンド。`I` `A` は割り当ての表に載せない。`O` `p` `P` は表の行（両端の入れ替え・貼り付け）
     /// より先に、矩形の意味で受ける。処理したら true。
     pub(super) fn block_command(&mut self, ch: char, visual: Visual) -> bool {
@@ -92,8 +127,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     ..visual
                 });
             }
-            'p' => self.put_over_block(visual, PutOver::Swap),
-            'P' => self.put_over_block(visual, PutOver::Keep),
+            'p' => self.put_key(PutSide::After, PutCursor::On),
+            'P' => self.put_key(PutSide::Before, PutCursor::On),
             _ => return false,
         }
         true
@@ -167,28 +202,45 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 2 行以上の矩形と `y` は、空でもレジスタに入れる（Neovim と同じ）
     pub(super) fn apply_block_operator(&mut self, operator: Operator, visual: Visual) {
         let ranges = self.block_ranges(visual);
-        let (left, _) = self.block_columns(visual);
+        let columns = self.block_columns(visual);
+        let left = columns.0;
         let first = self.text.line(visual.lower());
         let last = self.text.line(visual.upper());
+        let taken_text = self.block_register_text(visual, columns, &ranges);
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
         let Some(top) = ranges.first().cloned() else {
             return;
         };
+        // 読むだけのレジスタには書けない（`read_only.rs`）。変更は消さずに各行へ入れる
+        if self.writes_read_only(operator) {
+            self.vim.failed = true;
+            if operator == Operator::Change {
+                self.begin_block_insert(
+                    top.start,
+                    (first, last),
+                    Column::At(left),
+                    ShortLines::Skip,
+                    None,
+                );
+            } else {
+                let target = self.text.clamp_normal(top.start);
+                self.move_cursor(target);
+            }
+            return;
+        }
         let nothing_to_delete = matches!(operator, Operator::Delete | Operator::Change)
             && ranges.len() == 1
             && top.is_empty();
         if !nothing_to_delete {
-            let pieces: Vec<String> = ranges
-                .iter()
-                .map(|range| self.text.substring(range.clone()))
-                .collect();
+            // 2 行以上にかかる矩形は行をまたいだものとして `"1` へ、1 行なら `"-` へ（Neovim と同じ）
+            let taken = self.taken(operator, ranges.len() > 1);
             self.store_register(
                 Register {
-                    text: pieces.join("\n"),
+                    text: taken_text,
                     kind: RegisterKind::Blockwise,
                 },
-                Taken::of(operator),
+                taken,
                 ranges.clone(),
             );
         }
@@ -197,6 +249,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor(target);
             return;
         }
+        self.save_line_for_visual(visual);
         self.delete_ranges(&ranges);
         if operator == Operator::Change {
             self.begin_block_insert(
@@ -352,7 +405,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 矩形でヤンクした内容を、カーソルの列から下の行へ 1 行ずつ貼る（`p` `P`）。
     /// 回数を付けたら、矩形を回数分だけ横に並べる（短い行は矩形の幅まで空白で埋めてから次を並べる。Vim と同じ）
-    pub(super) fn put_block(&mut self, content: &str, after: bool, count: usize) {
+    pub(super) fn put_block(
+        &mut self,
+        content: &str,
+        after: bool,
+        count: usize,
+        put_cursor: PutCursor,
+    ) {
         let pieces: Vec<&str> = content.split('\n').collect();
         let width = pieces
             .iter()
@@ -373,37 +432,68 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let first_line = self.text.line(cursor);
         let column = self.text.column(cursor)
             + usize::from(after && !self.text.line_range(first_line).is_empty());
-        self.put_block_at(&pieces, first_line, column, &[]);
+        self.put_block_at(
+            &pieces,
+            first_line,
+            column,
+            &[],
+            put_cursor.landing(BlockEnd::Bottom),
+        );
+    }
+
+    /// Insert モードの `Ctrl-R` で矩形のレジスタ（`content`）を貼る: カーソルの列から下の行へ入れ、カーソルは最後の
+    /// 行の入れたものの後ろ（Neovim の `PUT_CURSEND`）。貼ったあとのカーソルを返す
+    pub(super) fn put_block_typing(&mut self, content: &str) -> usize {
+        let pieces: Vec<&str> = content.split('\n').collect();
+        let cursor = self.view.selection.start;
+        let first_line = self.text.line(cursor);
+        let column = self.text.column(cursor);
+        let put = block_put_edits(&self.text, &pieces, first_line, column, &[]);
+        let target = put.landing(BlockLanding::Typing);
+        for (range, text) in put.edits {
+            self.replace(range, text);
+        }
+        self.move_cursor(target);
+        target
     }
 
     /// 矩形選択の `p` `P`: 矩形をレジスタの内容で置き換える（Vim と同じ）。
     /// 1 行の文字列なら各行の矩形を同じ文字列に、矩形のレジスタならその矩形に入れ替える。行単位なら矩形を消して
-    /// 矩形の下（`P` は上）の行に、複数行の文字列なら矩形を消して左上から貼る
-    fn put_over_block(&mut self, visual: Visual, put: PutOver) {
+    /// 矩形の下（`side` が `Before` なら上）の行に、複数行の文字列なら矩形を消して左上から貼る
+    pub(super) fn put_over_block(
+        &mut self,
+        visual: Visual,
+        side: PutSide,
+        put: PutOver,
+        put_cursor: PutCursor,
+    ) {
         let Some(register) = self.register_to_put() else {
             return;
         };
         let ranges = self.block_ranges(visual);
-        let (left, _) = self.block_columns(visual);
+        let columns = self.block_columns(visual);
+        let left = columns.0;
         let first = self.text.line(visual.lower());
         let last = self.text.line(visual.upper());
+        let taken_text = self.block_register_text(visual, columns, &ranges);
+        self.save_line_for_visual(visual);
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
         let Some(top) = ranges.first().cloned() else {
             return;
         };
         if put == PutOver::Swap {
-            let pieces: Vec<String> = ranges
-                .iter()
-                .map(|range| self.text.substring(range.clone()))
-                .collect();
             self.store_register_to(
                 None,
                 Register {
-                    text: pieces.join("\n"),
+                    text: taken_text,
                     kind: RegisterKind::Blockwise,
                 },
-                Taken::Delete,
+                Taken::Delete(if ranges.len() > 1 {
+                    Removal::LINES
+                } else {
+                    Removal::in_line(false)
+                }),
                 ranges.clone(),
             );
         }
@@ -411,7 +501,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match register.kind {
             RegisterKind::Blockwise => {
                 let pieces: Vec<&str> = text.split('\n').collect();
-                self.put_block_at(&pieces, first, left, &ranges);
+                let landing = put_cursor.landing(BlockEnd::Bottom);
+                self.put_block_at(&pieces, first, left, &ranges, landing);
             }
             RegisterKind::Charwise if !text.contains('\n') => {
                 // 矩形の左端に届かない短い行には貼らない（Vim と同じ。矩形のレジスタなら空白で埋めて貼る）
@@ -425,22 +516,34 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                         }
                     })
                     .collect();
-                self.put_block_at(&pieces, first, left, &ranges);
+                // カーソルは最初の行の貼った最後の文字へ。`gp` は貼ったものの後ろへ（Neovim と同じ）
+                let landing = put_cursor.landing(BlockEnd::Top);
+                self.put_block_at(&pieces, first, left, &ranges, landing);
             }
             RegisterKind::Charwise => {
                 // 下の行の矩形を消し、最初の行の矩形を貼るものと入れ替える。カーソルは貼った先頭の文字へ
-                let target = self.after(top.clone(), text, |after| after.clamp_normal(top.start));
+                // （`gp` は貼ったものの後ろへ。下の行の矩形は貼ったものより後ろなので、消しても位置は変わらない）
+                let target = self.after(top.clone(), text, |after| match put_cursor {
+                    PutCursor::On => after.clamp_normal(top.start),
+                    PutCursor::Past => after.clamp_normal(top.start + text.len()),
+                });
                 self.delete_ranges(ranges.get(1..).unwrap_or_default());
                 self.replace(top, text);
                 self.move_cursor(target);
             }
             RegisterKind::Linewise => {
-                let below = put == PutOver::Swap;
+                let below = side == PutSide::After;
                 let line = if below { last } else { first };
+                let lines = text.matches('\n').count();
+                let ended_with_newline = self.text.ends_with_newline();
                 let (position, content, first_line) =
                     self.lines_insertion(text.to_string(), line, below);
-                let target = self.after(position..position, &content, |after| {
-                    after.first_non_blank(first_line)
+                // `gp` `gP` は貼った最後の行の次の行の頭へ（矩形の行の中を消しても、行の頭は動かない）
+                let target = self.after(position..position, &content, |after| match put_cursor {
+                    PutCursor::On => after.first_non_blank(first_line),
+                    PutCursor::Past => {
+                        line_after_put(after, first_line + lines, ended_with_newline)
+                    }
                 });
                 if below {
                     // 矩形より後ろに入れるので、先に入れても矩形の位置はずれない。
@@ -460,47 +563,115 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 矩形の内容（`pieces`。上の行から）を、`first_line` 行の `column` 列から下の行へ 1 行ずつ入れる。
     /// `selected`（矩形選択の行ごとの範囲。上の行から）の行は、その範囲と入れ替える（入れるものがなければ消すだけ）。
-    /// 行が足りなければ末尾に足し、短い行は空白で埋める。カーソルは入れた矩形の左上へ
+    /// 行が足りなければ末尾に足し、短い行は空白で埋める。カーソルは `landing`
     fn put_block_at(
         &mut self,
         pieces: &[&str],
         first_line: usize,
         column: usize,
         selected: &[Range<usize>],
+        landing: BlockLanding,
     ) {
-        let (edits, target) = block_put_edits(&self.text, pieces, first_line, column, selected);
-        for (range, text) in edits {
+        let put = block_put_edits(&self.text, pieces, first_line, column, selected);
+        let target = put.landing(landing);
+        for (range, text) in put.edits {
             self.replace(range, text);
         }
         self.move_cursor(target);
     }
 
     /// 文字の Visual の `p` `P` で矩形のレジスタ（`content`）を貼る: 選択（`selected`）を消し、消した所の列から
-    /// 下の行へ矩形として貼る（Vim と同じ。カーソルは貼った矩形の左上へ）
-    pub(super) fn put_block_over_characters(&mut self, selected: Range<usize>, content: &str) {
+    /// 下の行へ矩形として貼る（Vim と同じ。カーソルは貼った矩形の左上へ。`gp` `gP` は最後の行の貼ったものの後ろへ）
+    pub(super) fn put_block_over_characters(
+        &mut self,
+        selected: Range<usize>,
+        content: &str,
+        put_cursor: PutCursor,
+    ) {
         let pieces: Vec<&str> = content.split('\n').collect();
         let deleted = self.text.patched(selected.clone(), "");
         let deleted = VimText::new(&deleted);
         let first_line = deleted.line(selected.start);
         let column = deleted.column(selected.start);
-        let (edits, target) = block_put_edits(&deleted, &pieces, first_line, column, &[]);
+        let put = block_put_edits(&deleted, &pieces, first_line, column, &[]);
+        let target = put.landing(put_cursor.landing(BlockEnd::Bottom));
         self.replace(selected, "");
-        for (range, text) in edits {
+        for (range, text) in put.edits {
             self.replace(range, text);
         }
         self.move_cursor(target);
     }
 }
 
-/// 矩形の内容（`pieces`）を `text` の `first_line` 行の `column` 列から下の行へ入れる編集（前から順に当てる）と、
-/// 当てたあとのカーソルの位置（入れた矩形の左上）。`selected` は [`Step::put_block_at`] と同じ
+/// 矩形を貼ったあと、`gp` `gP` でカーソルを置く行
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlockEnd {
+    /// 最初の行（1 行の文字列を矩形選択の各行に貼ったとき。Neovim と同じ。`p` `P` も、その行の貼った最後の文字へ）
+    Top,
+    /// 最後の行
+    Bottom,
+}
+
+/// 矩形を貼ったあとのカーソル
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlockLanding {
+    /// 入れた矩形の左上（`p` `P`）
+    TopLeft,
+    /// 最初の行の、入れた最後の文字（1 行の文字列を矩形選択の各行に貼った `p` `P`）
+    TopLast,
+    /// その行の、入れたものの後ろ（`gp` `gP`。行末なら最後の文字）
+    End(BlockEnd),
+    /// 最後の行の、入れたものの後ろ（行末でも丸めない。Insert モードの `Ctrl-R`）
+    Typing,
+}
+
+impl PutCursor {
+    /// 矩形を貼ったあとのカーソル（`gp` `gP` なら `end` の行の、入れたものの後ろ）
+    pub(super) const fn landing(self, end: BlockEnd) -> BlockLanding {
+        match (self, end) {
+            (Self::On, BlockEnd::Top) => BlockLanding::TopLast,
+            (Self::On, BlockEnd::Bottom) => BlockLanding::TopLeft,
+            (Self::Past, end) => BlockLanding::End(end),
+        }
+    }
+}
+
+/// 矩形を貼る編集（前から順に当てる）と、当てたあとのカーソルの位置
+struct BlockPut {
+    edits: Vec<(Range<usize>, String)>,
+    /// 入れた矩形の左上
+    top_left: usize,
+    /// 最初の行の、入れたものの後ろ
+    top_end: usize,
+    /// 最初の行の、入れた最後の文字（入れたものがなければ [`Self::top_end`]）
+    top_last: usize,
+    /// 最後の行の、入れたものの後ろ（短い分の右を埋めた空白も入れたもの。Neovim と同じ）
+    bottom_end: usize,
+    /// [`Self::bottom_end`] と同じだが、行末でも丸めない（Insert モードのカーソル）
+    bottom_typing: usize,
+}
+
+impl BlockPut {
+    const fn landing(&self, landing: BlockLanding) -> usize {
+        match landing {
+            BlockLanding::TopLeft => self.top_left,
+            BlockLanding::TopLast => self.top_last,
+            BlockLanding::End(BlockEnd::Top) => self.top_end,
+            BlockLanding::End(BlockEnd::Bottom) => self.bottom_end,
+            BlockLanding::Typing => self.bottom_typing,
+        }
+    }
+}
+
+/// 矩形の内容（`pieces`）を `text` の `first_line` 行の `column` 列から下の行へ入れる編集と、当てたあとのカーソルの
+/// 位置（[`BlockPut`]）。`selected` は [`Step::put_block_at`] と同じ
 fn block_put_edits<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     pieces: &[&str],
     first_line: usize,
     column: usize,
     selected: &[Range<usize>],
-) -> (Vec<(Range<usize>, String)>, usize) {
+) -> BlockPut {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     // 行が足りなければ末尾に空行を足す
     let missing = (first_line + pieces.len()).saturating_sub(text.last_line() + 1);
@@ -543,18 +714,55 @@ fn block_put_edits<T: TextSource + ?Sized>(
         }
         lines.push((range, text));
     }
-    // 最初の行の編集だけを当てて位置を決める（下の行の編集は最初の行の位置を変えない）
-    let (top_range, top_text) = lines
-        .iter()
-        .rev()
-        .find(|(range, _)| extended.line(range.start) == first_line)
-        .cloned()
-        .unwrap_or((0..0, String::new()));
-    let patched = extended.patched(top_range, &top_text);
-    let after = VimText::new(&patched);
-    let target = after.clamp_normal(after.offset(first_line, Column::At(column)));
+    // ある行の編集だけを当てて、その行の位置を決める（下の行の編集は上の行の位置を変えない。上の行の編集の
+    // 伸び縮みの分はずらす）。入れるものがない行は、その行の行末
+    let on_line = |line: usize, top_left: bool| {
+        let (range, text) = lines
+            .iter()
+            .find(|(range, _)| extended.line(range.start) == line)
+            .cloned()
+            .unwrap_or_else(|| {
+                let end = extended.line_range(line).end;
+                (end..end, String::new())
+            });
+        let shift: isize = lines
+            .iter()
+            .filter(|(range, _)| extended.line(range.start) < line)
+            .map(|(range, text)| text.len().cast_signed() - range.len().cast_signed())
+            .sum();
+        let patched = extended.patched(range.clone(), &text);
+        let after = VimText::new(&patched);
+        let at = if top_left {
+            after.offset(line, Column::At(column))
+        } else {
+            range.start + text.len()
+        };
+        let last = if text.is_empty() {
+            at
+        } else {
+            after.previous(at)
+        };
+        (
+            after.clamp_normal(at).saturating_add_signed(shift),
+            at.saturating_add_signed(shift),
+            after.clamp_normal(last).saturating_add_signed(shift),
+        )
+    };
+    let last_line = first_line + pieces.len().saturating_sub(1);
+    let ((top_left, _, _), (top_end, _, top_last), (bottom_end, bottom_typing, _)) = (
+        on_line(first_line, true),
+        on_line(first_line, false),
+        on_line(last_line, false),
+    );
     edits.extend(lines);
-    (edits, target)
+    BlockPut {
+        edits,
+        top_left,
+        top_end,
+        top_last,
+        bottom_end,
+        bottom_typing,
+    }
 }
 
 /// 矩形のどちらの端から入力するか（`I` は左端、`A` は右端の後ろ）

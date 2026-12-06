@@ -8,7 +8,8 @@ use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, Sear
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::state::{
-    CaseOptions, CommandLine, Highlight, LastSearch, SearchOffset, SmartCase, Visual, VisualKind,
+    CaseOptions, CommandLine, Highlight, LastSearch, SearchOffset, SearchSource, SmartCase, Visual,
+    VisualKind,
 };
 
 use super::Step;
@@ -183,11 +184,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !input.is_empty() {
             self.vim.memory.search_offset = offset;
         }
+        // 前のパターンで探し直したなら、パターンの作り方も前のまま
+        let source = if typed.is_empty() {
+            self.vim
+                .memory
+                .last_search
+                .as_ref()
+                .map_or(SearchSource::Typed, |search| search.source)
+        } else {
+            SearchSource::Typed
+        };
         self.vim.memory.last_search = Some(LastSearch {
             pattern: pattern.clone(),
             direction,
             smart_case: SmartCase::Applies,
             highlight: Highlight::Shown,
+            source,
         });
         let offset = self.vim.memory.search_offset;
         let found = self.search_target(
@@ -203,6 +215,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.remove_cursor_moves();
                 // 行単位の `>` `<` の着地は、探す前の列（探しているあいだにカーソルは動いている）
                 self.vim.memory.desired_column = Some(self.kept_column(origin));
+                // 開く前に `dv` などで決めた範囲の形
+                self.force = line.force;
+                // 探して消したものは、1 行の中でも `"1` へ（Neovim の `use_reg_one`）
+                self.register_one = true;
                 self.apply_operator(operator, origin, target, kind, false);
             }
             (Some((target, _)), None) => {
@@ -232,6 +248,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             direction,
             smart_case: SmartCase::Ignored,
             highlight: Highlight::Shown,
+            source: if whole {
+                SearchSource::Word
+            } else {
+                SearchSource::WordPart
+            },
         });
         self.vim.memory.search_offset = SearchOffset::default();
         self.search_repeatedly(&pattern, SmartCase::Ignored, range.start, direction);
@@ -259,6 +280,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             direction,
             smart_case: SmartCase::Applies,
             highlight: Highlight::Shown,
+            source: SearchSource::Selection,
         });
         self.vim.memory.search_offset = SearchOffset::default();
         // 選択を抜けたカーソル（行末の改行の上なら、その前の文字）から探す
@@ -354,6 +376,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let cursor = self.cursor();
         if let Some((operator, _)) = self.vim.pending.operator {
+            self.register_one = true;
             self.apply_operator(operator, cursor, target, kind, false);
         } else {
             self.remember_jump(cursor);

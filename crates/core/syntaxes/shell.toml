@@ -2,4 +2,5 @@ name = "Shell"
 extensions = ["sh", "bash", "zsh", "ksh", "command"]
 file_names = [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".envrc"]
 first_line = '^#!.*\b(sh|bash|zsh|ksh|dash|ash)\b'
+line_comment = "#"
 grammar = "bash"

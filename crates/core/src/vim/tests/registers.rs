@@ -1,11 +1,16 @@
-//! レジスタ（`"a`〜`"z`・`"A`〜`"Z`・`"0`・`"_`・`"+`）。期待値は Neovim（`nvim --clean --headless`）で確かめた。
+//! レジスタ（`"a`〜`"z`・`"A`〜`"Z`・`"0`・`"1`〜`"9`・`"-`・`"_`・`"+`・読むだけの `".` `":` `"/` `"%`）。期待値は Neovim（`nvim --clean --headless`）で
+//! 確かめた。
 
 use proptest::prelude::*;
 
 use super::Harness;
 use crate::config::ClipboardSync;
+use crate::search::Direction;
 use crate::vim::command::Command;
-use crate::vim::state::{Register, RegisterKind, RegisterName, Registers, Taken};
+use crate::vim::state::{
+    Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SearchSource,
+    SmartCase, Taken,
+};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
@@ -128,11 +133,25 @@ fn putting_an_empty_register_fails() {
     assert_eq!(vim.messages, Vec::<String>::new());
 }
 
-/// zz が持たないレジスタ（番号・`"-`・読むだけのもの）は、貼らずに E354 を知らせる（`"1p` で別のものを貼らない）。
-/// 書くときは知らせて名前のないレジスタへ（消したものを失わない）。Vim にもない名前は Vim と同じく `"` ごと捨てる
+/// zz が持たないレジスタ（`"#` `"=`）は、貼らずに E354 を知らせる（別のものを貼らない）。
+/// 書くときは知らせて、名前を付けなかったときと同じに書く（消したものを失わない）。Vim にもない名前は Vim と同じく
+/// `"` ごと捨てる。読むだけのレジスタ（`".` `":` `"/` `"%`）は、空なら E29・E30・E35・E32 を知らせる
 #[test]
 fn unsupported_registers_fail_loudly() {
-    for key in ['1', '9', '-', '.', ':', '/', '%', '#', '='] {
+    for (key, message) in [
+        ('.', "E29: No inserted text yet"),
+        (':', "E30: No previous command line"),
+        ('/', "E35: No previous regular expression"),
+        ('%', "E32: No file name"),
+    ] {
+        let mut vim = Harness::new("|foo\nbar");
+        vim.keys("yy");
+        vim.keys(&format!("\"{key}p"));
+        assert_eq!(vim.marked(), "|foo\nbar", "{key}");
+        assert_eq!(vim.messages, [message]);
+        assert!(vim.vim.failed);
+    }
+    for key in ['#', '='] {
         let mut vim = Harness::new("|foo\nbar");
         vim.keys("yy");
         vim.keys(&format!("\"{key}p"));
@@ -144,9 +163,9 @@ fn unsupported_registers_fail_loudly() {
         assert!(vim.vim.failed);
     }
     let mut vim = Harness::new("|foo\nbar");
-    vim.keys("\"1ddp");
-    assert_eq!(vim.marked(), "bar\n|foo");
-    assert_eq!(vim.messages, ["E354: Invalid register name: '1'"]);
+    vim.keys("\"#ddp\"1p");
+    assert_eq!(vim.marked(), "bar\nfoo\n|foo");
+    assert_eq!(vim.messages, ["E354: Invalid register name: '#'"]);
     // Vim にもない名前（`"?`）は捨て、続く `p` はふつうの `p`（Neovim と同じ）
     let mut vim = Harness::new("|foo\nbar");
     vim.keys("yy\"?p");
@@ -215,12 +234,18 @@ fn pending_register_is_shown() {
 
 #[test]
 fn register_names_round_trip_through_their_keys() {
-    for key in ['"', 'a', 'z', 'A', 'Z', '0', '_', '+'] {
+    for key in ['"', 'a', 'z', 'A', 'Z', '0', '1', '9', '-', '_', '+'] {
         let name = RegisterName::parse(key).unwrap();
         assert_eq!(name.key(), key);
     }
     assert_eq!(RegisterName::parse('*'), Some(RegisterName::Clipboard));
-    for key in ['1', '9', '-', '.', ':', '/', '%', '#', '='] {
+    assert_eq!(RegisterName::parse('5'), Some(RegisterName::Numbered('5')));
+    for key in ['.', ':', '/', '%'] {
+        let name = RegisterName::parse(key).unwrap();
+        assert_eq!(name, RegisterName::ReadOnly(key));
+        assert_eq!(name.key(), key);
+    }
+    for key in ['#', '='] {
         assert_eq!(
             RegisterName::parse(key),
             Some(RegisterName::Unsupported(key))
@@ -285,7 +310,12 @@ proptest! {
         before in prop::collection::vec((any_name(), any_register()), 0..5),
         name in any_name(),
         register in any_register(),
-        taken in prop_oneof![Just(Taken::Yank), Just(Taken::Delete)],
+        taken in prop_oneof![
+            Just(Taken::Yank),
+            Just(Taken::Delete(Removal::LINES)),
+            Just(Taken::Delete(Removal::in_line(false))),
+            Just(Taken::Delete(Removal::in_line(true))),
+        ],
         sync in prop_oneof![
             Just(ClipboardSync::Always),
             Just(ClipboardSync::Yank),
@@ -305,20 +335,23 @@ proptest! {
             ClipboardSync::Yank => yank,
             ClipboardSync::Never => false,
         };
-        if name == Some(RegisterName::BlackHole) {
+        if matches!(name, Some(RegisterName::BlackHole | RegisterName::ReadOnly(_))) {
             prop_assert_eq!(&registers, &old);
             prop_assert_eq!(copied, None);
             return Ok(());
         }
         let expected = match name {
             Some(RegisterName::Append(letter)) => match old.named.get(&letter) {
-                Some(previous) => previous.clone().appended(register),
-                None => register,
+                Some(previous) => previous.clone().appended(register.clone()),
+                None => register.clone(),
             },
-            _ => register,
+            _ => register.clone(),
         };
-        // zz が持たないレジスタからは読めない（書いたものは名前のないレジスタへ）
-        if !matches!(name, Some(RegisterName::Unsupported(_))) {
+        // zz が持たないレジスタからは読めない（書いたものは名前のないレジスタへ）。番号のレジスタに入れて
+        // ずらしたら、1 つ後ろへ動いている（下で確かめる）
+        let moved = matches!(name, Some(RegisterName::Numbered(_)))
+            && matches!(taken, Taken::Delete(removal) if removal.numbered);
+        if !matches!(name, Some(RegisterName::Unsupported(_))) && !moved {
             prop_assert_eq!(registers.get(name), Some(&expected));
         }
         prop_assert_eq!(registers.unnamed.as_ref(), Some(&expected));
@@ -332,10 +365,38 @@ proptest! {
         if !to_clipboard {
             prop_assert_eq!(&registers.clipboard, &old.clipboard);
         }
-        // `"0` を変えるのは、名前なしのヤンクと `"0` だけ
-        let to_yanked = matches!(name, Some(RegisterName::Yanked)) || yank && unnamed;
+        // `"0` を変えるのは、名前なしのヤンクと `"0` `""` だけ
+        let to_yanked = matches!(name, Some(RegisterName::Yanked | RegisterName::Unnamed))
+            || yank && unnamed;
         if !to_yanked {
             prop_assert_eq!(&registers.yanked, &old.yanked);
+        }
+        // 消したものは `"1` にずらして入れるか、名前を付けずに 1 行の中から消したなら `"-` へ
+        let removal = match taken {
+            Taken::Yank => None,
+            Taken::Delete(removal) => Some(removal),
+        };
+        if removal.is_some_and(|removal| removal.numbered) {
+            prop_assert_eq!(registers.numbered[0].as_ref(), Some(&register));
+            let shifted = if let Some(RegisterName::Numbered(digit)) = name {
+                // `"3dd` は `"3` に入れてからずらすので、`"4` にも同じものが入る
+                let slot = digit.to_digit(10).unwrap() as usize;
+                let mut before = old.numbered.clone();
+                before[slot - 1] = Some(register.clone());
+                before
+            } else {
+                old.numbered.clone()
+            };
+            prop_assert_eq!(&registers.numbered[1..], &shifted[..8]);
+        } else if !matches!(name, Some(RegisterName::Numbered(_))) {
+            prop_assert_eq!(&registers.numbered, &old.numbered);
+        }
+        let small = removal.is_some_and(|removal| !removal.lines)
+            && matches!(name, None | Some(RegisterName::Unsupported(_)));
+        if small {
+            prop_assert_eq!(registers.small_delete.as_ref(), Some(&register));
+        } else if name != Some(RegisterName::SmallDelete) {
+            prop_assert_eq!(&registers.small_delete, &old.small_delete);
         }
     }
 
@@ -386,5 +447,48 @@ proptest! {
             vim.keys(command);
         }
         prop_assert_eq!(&vim.vim.memory.registers, &before);
+    }
+}
+
+/// `"/` は Neovim の書き方: `*` `#` のパターンは `\<word\>` に戻し（漢字などの語も）、`g*` `g#` は単語のまま、
+/// Visual の `*` `#` は `\V` と選んだ文字列（`\` と探す向きの区切りの前に `\`、改行は `\n`）。`/` で打った
+/// パターンはそのまま返す（どれも、そのあと `/` Enter で探し直したものも同じ）
+#[test]
+fn searches_are_given_back_in_vim_syntax() {
+    let search = |pattern: &str, direction, source| LastSearch {
+        pattern: pattern.to_string(),
+        direction,
+        smart_case: SmartCase::Applies,
+        highlight: Highlight::Shown,
+        source,
+    };
+    let forward = Direction::Forward;
+    let backward = Direction::Backward;
+    let cases = [
+        (
+            r"(?-u:\b)foo_1(?-u:\b)",
+            forward,
+            SearchSource::Word,
+            r"\<foo_1\>",
+        ),
+        ("日本語", forward, SearchSource::Word, r"\<日本語\>"),
+        ("foo_1", forward, SearchSource::WordPart, "foo_1"),
+        ("日本語", forward, SearchSource::WordPart, "日本語"),
+        (
+            r"a\.b/c\\d",
+            forward,
+            SearchSource::Selection,
+            r"\Va.b\/c\\d",
+        ),
+        ("a?b\nc/", backward, SearchSource::Selection, r"\Va\?b\nc/"),
+        (r"(?-u:\b)x", forward, SearchSource::Typed, r"(?-u:\b)x"),
+        (r"a\.b", forward, SearchSource::Typed, r"a\.b"),
+    ];
+    for (pattern, direction, source, expected) in cases {
+        assert_eq!(
+            search(pattern, direction, source).vim_pattern(),
+            expected,
+            "{pattern}"
+        );
     }
 }

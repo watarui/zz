@@ -417,8 +417,14 @@ fn typing_at_many_cursors(cx: &mut TestAppContext) {
 fn typing_at_many_cursors_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
     keys(cx, "i");
-    press(cx, &primary("d"));
-    press(cx, &primary("d"));
+    // Linux の Insert モードの Ctrl-D は Vim の字下げを戻すキーなので、Super-D で選ぶ（`multi_cursor.rs` と同じ）
+    let select_next = if cfg!(target_os = "macos") {
+        primary("d")
+    } else {
+        "super-d".to_string()
+    };
+    press(cx, &select_next);
+    press(cx, &select_next);
     keys(cx, "x<tab><bs><esc>");
     assert_eq!(text(&view, cx), "x    bar x   \n");
     matches_upstream(&view, cx, "foo bar foo\n", vim_undo);

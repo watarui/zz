@@ -236,6 +236,9 @@ pub enum KeyCommand {
     OpenLine(Direction),
     /// Visual に入る（`v` `V` `Ctrl-v`）。Visual では種類を変え、同じ種類なら抜ける
     Visual(VisualKind),
+    /// オペレータのあとの `v` `V` `Ctrl-v`: 次のモーション・テキストオブジェクトの範囲を文字・行・矩形にする
+    /// （文字単位のモーションに `v` なら、包含と排他を入れ替える）
+    ForceMotion(VisualKind),
     /// 選択の両端を入れ替える（Visual の `o`）
     SwapVisualEnds,
     /// 直前の選択を選び直す（`gv`）
@@ -258,10 +261,14 @@ pub enum KeyCommand {
     RepeatSubstitute,
     /// 貼る（`p` `P`。Visual では選択に貼る）
     Put(PutSide),
+    /// 貼って、カーソルを貼ったものの後ろへ（`gp` `gP`。Visual では選択に貼る）
+    PutPast(PutSide),
     /// 数を足す・引く（`Ctrl-a` `Ctrl-x`）。`progressive` は Visual の `g Ctrl-a` `g Ctrl-x`（行ごとに増やす）
     Increment { sign: Sign, progressive: bool },
     /// 元に戻す（`u`）
     Undo,
+    /// 最後に変えた 1 行を、変える前に戻す（`U`）
+    UndoLine,
     /// やり直す（`Ctrl-r`）
     Redo,
     /// 直前の `f` `F` `t` `T` を繰り返す（`;`。逆向きは `,`）
@@ -589,6 +596,8 @@ pub const VIM: &[Binding] = &[
     // Visual
     command('v', NO_OPERATOR, KeyCommand::Visual(VisualKind::Char)),
     command('V', NO_OPERATOR, KeyCommand::Visual(VisualKind::Line)),
+    command('v', OPERATOR, KeyCommand::ForceMotion(VisualKind::Char)),
+    command('V', OPERATOR, KeyCommand::ForceMotion(VisualKind::Line)),
     command('o', VISUAL, KeyCommand::SwapVisualEnds),
     // 矩形では左右の角を入れ替える（矩形だけのキーとして表より先に見る。`engine/block.rs`）
     command('O', VISUAL, KeyCommand::SwapVisualEnds),
@@ -613,6 +622,7 @@ pub const VIM: &[Binding] = &[
     command('p', NO_OPERATOR, KeyCommand::Put(PutSide::After)),
     command('P', NO_OPERATOR, KeyCommand::Put(PutSide::Before)),
     command('u', NORMAL, KeyCommand::Undo),
+    command('U', NORMAL, KeyCommand::UndoLine),
     // 探す
     command(';', ALL, KeyCommand::RepeatFind { reversed: false }),
     command(',', ALL, KeyCommand::RepeatFind { reversed: true }),
@@ -634,6 +644,7 @@ pub const VIM: &[Binding] = &[
         "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
     )),
     control('v', KeyCommand::Visual(VisualKind::Block)),
+    ctrl('v', OPERATOR, Bound::Command(KeyCommand::ForceMotion(VisualKind::Block))),
     control('a', increment(Sign::Add, false)),
     control('x', increment(Sign::Subtract, false)),
     control('d', scroll_page(true, Direction::Forward)),
@@ -651,8 +662,10 @@ pub const VIM: &[Binding] = &[
     motion('E', Motion::WordEndBackward { big: true })
         .after(Lead::G)
         .unlisted(),
+    // `g` のあとの案内は帯に収まる数（20）までなので、`$` とほぼ同じ `g_` は出さない
     motion('_', Motion::LastNonBlank)
-        .after(Lead::G),
+        .after(Lead::G)
+        .unlisted(),
     motion('j', Motion::ScreenRow(Direction::Forward))
         .after(Lead::G),
     motion('k', Motion::ScreenRow(Direction::Backward))
@@ -661,7 +674,7 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     motion('$', Motion::ScreenRowEnd)
         .after(Lead::G),
-    // `g` のあとの案内は帯に収まる数（20）までなので、`g0` から思いつく `g^` と、めったに使わない `gM` は出さない
+    // 同じく、`g0` から思いつく `g^` と、めったに使わない `gM` は出さない
     motion('^', Motion::ScreenRowStart { first_non_blank: true })
         .after(Lead::G)
         .unlisted(),
@@ -674,8 +687,15 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert))
         .after(Lead::G),
+    // 同じく、`I` から思いつく `gI`、`gp` `g*` の逆向きの `gP` `g#` は出さない（`gT` は表の案内にも出るので出す）
     command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
+        .after(Lead::G)
+        .unlisted(),
+    command('p', NO_OPERATOR, KeyCommand::PutPast(PutSide::After))
         .after(Lead::G),
+    command('P', NO_OPERATOR, KeyCommand::PutPast(PutSide::Before))
+        .after(Lead::G)
+        .unlisted(),
     command('t', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Forward)))
         .after(Lead::G),
     command('T', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)))
@@ -683,7 +703,8 @@ pub const VIM: &[Binding] = &[
     command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward))
         .after(Lead::G),
     command('#', ALL, KeyCommand::SearchWordPart(Direction::Backward))
-        .after(Lead::G),
+        .after(Lead::G)
+        .unlisted(),
     command('n', ALL, KeyCommand::SelectMatch(Direction::Forward))
         .after(Lead::G),
     // `g` のあとの案内は帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない
@@ -707,6 +728,19 @@ pub const VIM: &[Binding] = &[
     operator('U', Operator::Uppercase)
         .after(Lead::G),
     operator('~', Operator::ToggleCase)
+        .after(Lead::G),
+    // 同じく、めったに使わない rot13 は出さない
+    operator('?', Operator::Rot13)
+        .after(Lead::G)
+        .unlisted(),
+    operator('q', Operator::Format)
+        .after(Lead::G),
+    // 同じ理由で、`gq` とほぼ同じ `gw` も出さない
+    operator('w', Operator::FormatKeepCursor)
+        .after(Lead::G)
+        .unlisted(),
+    // オペレータのあと（`dgc` `gcgc`）は、カーソルの行を含むコメントの行（`engine/comment.rs`）
+    operator('c', Operator::Comment)
         .after(Lead::G),
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
@@ -1011,7 +1045,7 @@ mod tests {
         assert_eq!(taken, "^abdefruvxy");
     }
 
-    const OPERATORS: [Operator; 8] = [
+    const OPERATORS: [Operator; 12] = [
         Operator::Delete,
         Operator::Yank,
         Operator::Change,
@@ -1020,6 +1054,10 @@ mod tests {
         Operator::Lowercase,
         Operator::Uppercase,
         Operator::ToggleCase,
+        Operator::Rot13,
+        Operator::Format,
+        Operator::FormatKeepCursor,
+        Operator::Comment,
     ];
 
     /// オペレータの書き方（[`Operator::key`]。打ちかけのキーの表示に使う）を表で引くと、元のオペレータに戻る
@@ -1035,8 +1073,9 @@ mod tests {
             let ch = rest.chars().next().unwrap();
             let bound = lookup(VIM, lead, Chord::Char(ch), Place::Normal);
             assert_eq!(bound, Some(Bound::Operator(operator)), "{key}");
-            // 大文字・小文字を変えるものだけ、`guu` の 2 つ目のキーを持つ
-            assert_eq!(operator.case_key().is_some(), key.starts_with('g'), "{key}");
+            // `g` で始まるものだけ（`gw` のほか）、`guu` の 2 つ目のキーを持つ
+            let doubled = key.starts_with('g') && key != "gw";
+            assert_eq!(operator.line_key().is_some(), doubled, "{key}");
         }
     }
 

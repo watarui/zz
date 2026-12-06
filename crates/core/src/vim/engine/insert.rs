@@ -2,7 +2,8 @@
 //!
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
-//! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）だけ。
+//! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）と、`Ctrl-R`（レジスタを入れる。
+//! `engine/insert_register.rs`）と、`Ctrl-T` `Ctrl-D`（字下げをずらす。`engine/insert_shift.rs`）だけ。
 //! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
 //! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
@@ -119,7 +120,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードのキー。エディタコンポーネントに任せるなら false
     pub(super) fn insert_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
         let cursor = self.view.selection.start;
+        // `Ctrl-R` のあとのキーは、Esc もレジスタの名前として受ける（Neovim と同じ）
+        if let Mode::Insert(insert) = &self.vim.mode
+            && let Some(how) = insert.register
+        {
+            self.insert_register_key(how, key, control, input);
+            return true;
+        }
         if key == Key::Escape {
+            self.vim.memory.line_undo.before_escape = None;
             let indent = self.untouched_auto_indent(cursor, cursor);
             let repeat = self.insert_repeat();
             let cursor = match indent.clone() {
@@ -146,6 +155,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.after_leaving_insert(leave_at, indent);
             return true;
         }
+        if control && let Key::Char(ch @ ('t' | 'd')) = key {
+            self.shift_insert_line(ch == 't', input);
+            return true;
+        }
         let (Key::Char(ch), false) = (key, control) else {
             return self.insert_other_key(key, control, cursor);
         };
@@ -167,6 +180,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let previous = self.text.previous(cursor);
             if self.text.char_at(previous) == Some(first) {
                 let block = matches!(insert.on_leave, OnLeave::ReplicateBlock(_));
+                self.undo_escape_save();
                 let indent = self.untouched_auto_indent(previous, cursor);
                 let repeat = self.insert_repeat();
                 let leave_at = self.leave_insert(previous);
@@ -203,6 +217,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .escape_sequences
             .iter()
             .any(|sequence| sequence.first() == ch);
+        self.save_line_before_char(cursor, starts_sequence);
         if let Mode::Insert(insert) = &mut self.vim.mode {
             // 矢印で動いたあとは、打ち始めた所が新しい入力の始まり（Vim と同じ）
             insert.start.get_or_insert(cursor);
@@ -211,6 +226,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 insert.typed();
             }
             insert.pending_escape = starts_sequence.then_some((ch, input.at));
+            insert.last_char = Some(ch);
         }
         false
     }
@@ -220,6 +236,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`Command::BreakLine`]）、
     /// その行の字下げを消す。字下げは新しい行へ移る（Vim と同じ）
     fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize) -> bool {
+        if control && key == Key::Char('r') {
+            self.wait_for_register();
+            return true;
+        }
+        self.save_line_before_key(key, control, cursor);
         let strip = if key == Key::Enter && !control {
             self.untouched_auto_indent(cursor, cursor)
         } else {
@@ -229,6 +250,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return false;
         };
         insert.pending_escape = None;
+        insert.last_char = None;
         match key {
             // エディタが改行して、次の行に字下げを入れる
             Key::Enter => insert.broke_line(),
@@ -298,7 +320,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 入力の始まりより前を置き換えた（`replaced` を長さ `inserted` の文字列に。消しただけなら 0）: `.` とマクロの
     /// 記録・回数付きの入力・矩形の挿入で覚えた入力の始まりを、置き換えたあとのテキストの位置へずらす（[`shifted`]）
-    fn shift_insert_starts(&mut self, replaced: &Range<usize>, inserted: usize) {
+    pub(super) fn shift_insert_starts(&mut self, replaced: &Range<usize>, inserted: usize) {
         let shift = |start: &mut usize| *start = shifted(*start, replaced, inserted);
         if let Some(Recording {
             insert_start: Some(start),
@@ -400,7 +422,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 今の Insert モードで、自動で入れた字下げに何も打たずに抜けるなら、消す字下げの範囲（[`untouched_indent`]）
-    fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
+    pub(super) fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
         let Mode::Insert(Insert { on_leave, .. }) = &self.vim.mode else {
             return None;
         };
@@ -414,12 +436,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             start: Some(offset),
             on_leave,
             repeat: None,
+            register: None,
+            last_char: None,
         });
         self.vim.memory.desired_column = None;
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.insert_start = Some(offset);
         }
         self.record_macro_insert_start(offset);
+        self.save_line_on_next_change();
         self.move_cursor(offset);
     }
 
@@ -429,6 +454,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line(self.cursor());
         let line_range = self.text.line_range(line);
         let indent = self.text.indentation(line);
+        // 行を足すので、`U` で戻す行は忘れる（Neovim と同じ。足した行で打てば、その行を覚える）
+        self.forget_line_undo();
         let at = match direction {
             Direction::Forward => {
                 let at = line_range.end + 1 + indent.len();
@@ -470,6 +497,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             RepeatPlace::Inline if typed.is_empty() => return,
             RepeatPlace::Inline => (end, typed.repeat(repeat.times)),
             RepeatPlace::NewLines => {
+                // 行を足すので、`U` で戻す行は忘れる（Neovim は 1 行ずつ開く）
+                self.forget_line_undo();
                 let indent = if typed.is_empty() {
                     String::new()
                 } else {

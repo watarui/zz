@@ -1,3 +1,4 @@
 name = "TOML"
 extensions = ["toml"]
+line_comment = "#"
 grammar = "toml"

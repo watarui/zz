@@ -107,7 +107,8 @@ pub fn add(line: &str, from: usize, delta: i64) -> Option<(Range<usize>, String)
         Radix::Hex | Radix::Binary => {
             let prefix = &line[found.range.start..found.digits.start];
             let radix = if found.radix == Radix::Hex { 16 } else { 2 };
-            format!("{prefix}{}", add_unsigned(digits, radix, delta))
+            let cased = &line[found.range.start..found.digits.end];
+            format!("{prefix}{}", add_unsigned(digits, cased, radix, delta))
         }
     };
     Some((found.range, text))
@@ -129,11 +130,12 @@ fn add_decimal(digits: &str, negative: bool, delta: i64) -> String {
 }
 
 /// 16 進数・2 進数。符号はなく、64 ビットで回る（Vim と同じ）。桁数を保ち、16 進数の英字は元の最後の英字の大小に合わせる
-fn add_unsigned(digits: &str, radix: u32, delta: i64) -> String {
+/// （`cased` は前置きを含む数。数に英字がなければ `0X` の `X` の大小。Vim と同じ）
+fn add_unsigned(digits: &str, cased: &str, radix: u32, delta: i64) -> String {
     let value = u64::from_str_radix(digits, radix).unwrap_or(u64::MAX);
     let result = value.wrapping_add_signed(delta);
     let width = digits.len();
-    let upper = digits
+    let upper = cased
         .chars()
         .rev()
         .find(char::is_ascii_alphabetic)
@@ -191,6 +193,11 @@ mod tests {
         assert_eq!(added("0xFe", 0, 1).as_deref(), Some("0xff"));
         assert_eq!(added("0XAB", 0, 1).as_deref(), Some("0XAC"));
         assert_eq!(added("0x0", 0, -1).as_deref(), Some("0xffffffffffffffff"));
+        // 数に英字がなければ `0X` の `X` の大小（Neovim で確かめた）
+        assert_eq!(added("0X1", 0, 9).as_deref(), Some("0XA"));
+        assert_eq!(added("0x1", 0, 9).as_deref(), Some("0xa"));
+        assert_eq!(added("0X1", 0, -2).as_deref(), Some("0XFFFFFFFFFFFFFFFF"));
+        assert_eq!(added("0Xa", 0, 20).as_deref(), Some("0X1e"));
         assert_eq!(added("0b011", 0, 1).as_deref(), Some("0b100"));
         assert_eq!(added("0b10", 0, -1).as_deref(), Some("0b01"));
     }

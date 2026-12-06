@@ -24,7 +24,8 @@ use crate::text::{TextSource, floor_char_boundary, line_end};
 use super::Vim;
 use super::keymap::{self, Binding, Bound, Lead, Place, place};
 use super::state::{
-    CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, Register,
+    CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, READ_ONLY_REGISTERS,
+    Register,
 };
 
 /// 続きのキーを待ち始めてから案内を出すまでの間。すぐ次を打つ人には見えない
@@ -49,8 +50,8 @@ pub struct ContentHint {
 }
 
 /// 中身つきの行の上限。これより多ければ、最後の 1 行を残りの件数（[`KeyHints::more`]）に使う。
-/// いちばん長い表（レジスタの 6 行）と合わせても 20 行に収まる
-pub const CONTENT_ROWS: usize = 14;
+/// いちばん長い表（レジスタの 8 行）と合わせても 20 行に収まる
+pub const CONTENT_ROWS: usize = 12;
 
 /// 中身の先頭として出す表示幅（半角を 1、全角を 2 と数える。切り詰めの `…` を含む）
 pub const PREVIEW_WIDTH: usize = 30;
@@ -111,7 +112,7 @@ impl Vim {
     #[must_use]
     pub fn key_hints<T: TextSource + ?Sized>(&self, text: &T) -> Option<KeyHints> {
         let waiting = self.waiting()?;
-        let sources = sources(waiting, &self.memory);
+        let sources = sources(waiting, &self.memory, self.settings.file_name.as_deref());
         // 多すぎるときは、最後の 1 行を残りの件数に使う
         let shown = if sources.len() > CONTENT_ROWS {
             CONTENT_ROWS - 1
@@ -142,24 +143,42 @@ enum Source<'a> {
     Macro(&'a [MacroStep]),
     /// 直前の Ex コマンド（`@:`）
     Ex(&'a str),
+    /// 読むだけのレジスタの中身（`".` `":` `"%` `"/`）
+    Text(String),
 }
 
-/// 待ちで中身つきで出すもの（キーと出どころ）。出す順に並べる
-fn sources(waiting: Waiting, memory: &Memory) -> Vec<(char, Source<'_>)> {
+/// 待ちで中身つきで出すもの（キーと出どころ）。出す順に並べる（レジスタは `:reg` と同じ順）。`file_name` は `"%`
+fn sources<'a>(
+    waiting: Waiting,
+    memory: &'a Memory,
+    file_name: Option<&str>,
+) -> Vec<(char, Source<'a>)> {
     match waiting {
         Waiting::Register => {
             let registers = &memory.registers;
+            let numbered = ('1'..='9').zip(&registers.numbered);
             let named = registers
                 .named
                 .iter()
                 .map(|(name, register)| (*name, register));
             [('"', &registers.unnamed), ('0', &registers.yanked)]
                 .into_iter()
+                .chain(numbered)
                 .filter_map(|(key, register)| Some((key, register.as_ref()?)))
                 .chain(named)
+                .chain(
+                    registers
+                        .small_delete
+                        .as_ref()
+                        .map(|register| ('-', register)),
+                )
                 .chain(registers.clipboard.as_ref().map(|register| ('+', register)))
                 .filter(|(_, register)| !register.text.is_empty())
                 .map(|(key, register)| (key, Source::Register(register)))
+                .chain(READ_ONLY_REGISTERS.into_iter().filter_map(|key| {
+                    let text = memory.read_only_register(key, file_name)?;
+                    (!text.is_empty()).then_some((key, Source::Text(text)))
+                }))
                 .collect()
         }
         Waiting::JumpMark => memory
@@ -202,6 +221,7 @@ impl Source<'_> {
             }
             Self::Macro(steps) => preview(&typed_keys(steps)),
             Self::Ex(command) => preview(command),
+            Self::Text(text) => preview(text),
         }
     }
 }
@@ -367,8 +387,16 @@ pub const REGISTERS: &[KeyHint] = &[
     hint("a-z", crate::text!("Named register")),
     hint("A-Z", crate::text!("Append to a named register")),
     hint("0", crate::text!("Last yank")),
+    hint(
+        "1-9 -",
+        crate::text!("Deleted text (1 is the newest, - was within a line)"),
+    ),
     hint("_", crate::text!("Black hole (keeps nothing)")),
     hint("+ *", crate::text!("OS clipboard")),
+    hint(
+        ". : % /",
+        crate::text!("Read-only: last insert, command line, file name, search"),
+    ),
 ];
 
 pub const SET_MARK: &[KeyHint] = &[
@@ -393,17 +421,21 @@ pub const PLAY: &[KeyHint] = &[
     hint(":", crate::text!("Repeat the last Ex command")),
 ];
 
-/// 同じオペレータを重ねるキー（`dd` `>>` `guu`）: 行に当てる
+/// 同じオペレータを重ねるキー（`dd` `>>` `guu`。`g` のあとなら `gugu` の `u`）: 行に当てる
 const fn line_key(operator: Operator) -> KeyHint {
     let keys = match operator {
         Operator::Delete => "d",
         Operator::Yank => "y",
-        Operator::Change => "c",
+        // `cc` `gcc`
+        Operator::Change | Operator::Comment => "c",
         Operator::Indent => ">",
         Operator::Outdent => "<",
         Operator::Lowercase => "u",
         Operator::Uppercase => "U",
         Operator::ToggleCase => "~",
+        Operator::Rot13 => "?",
+        Operator::Format => "q",
+        Operator::FormatKeepCursor => "w",
     };
     hint(keys, crate::text!("The whole line"))
 }
@@ -417,6 +449,11 @@ fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
         .filter_map(|binding| {
             let keys = binding.chord.label()?;
             match (binding.bound, place) {
+                // オペレータのあとの `gc` は、どのオペレータのあとでもコメントの行（`gcgc` も）
+                (Bound::Operator(Operator::Comment), Place::AfterOperator(_)) => Some(hint(
+                    keys,
+                    crate::text!("The commented lines around the cursor"),
+                )),
                 (Bound::Operator(operator), Place::AfterOperator(pending)) => {
                     (operator == pending).then(|| line_key(operator))
                 }
@@ -452,7 +489,11 @@ impl Waiting {
             Self::Operator(operator) => KeyHints {
                 contents: Vec::new(),
                 more: 0,
-                entries: [&[line_key(operator)], OPERATOR_TARGETS].concat(),
+                entries: match operator {
+                    // `gww` は `gw` と `w`（次の語まで）。`gwgw` は `g` のあとの案内に出る
+                    Operator::FormatKeepCursor => OPERATOR_TARGETS.to_vec(),
+                    _ => [&[line_key(operator)], OPERATOR_TARGETS].concat(),
+                },
                 note: Some(crate::text!("Any other motion or text object works too")),
             },
             Self::TextObject => listed(&[TEXT_OBJECTS]),

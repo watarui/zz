@@ -51,14 +51,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let mut substitutions = 0;
         let mut changed_lines = 0;
         let mut last_changed = None;
+        // 最初に置き換えた行の、変える前の中身（`U`）
+        let mut first_original = None;
         for line in command.lines.clone() {
             let content = self.text.line_text(line);
+            let original = content.clone();
             let (result, count) =
                 substitute_line(&query, content, &replacement, command.occurrences);
             if count > 0 {
                 substitutions += count;
                 changed_lines += 1;
                 last_changed = Some(line);
+                first_original.get_or_insert((line, original));
             }
             replaced_lines.push(result);
         }
@@ -70,6 +74,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let end = self.text.line_range(command.lines.end - 1).end;
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
+        // Neovim は最初に置き換える行だけを、変える前に覚える（覚えるときのカーソルは行頭）
+        if let Some((line, original)) = first_original {
+            self.save_line_as(line, original, 0);
+        }
         // カーソルは最後に置き換えた行。置き換えで増えた改行（`\r`）の分だけ下へずれる
         let added: usize = replaced_lines[..=last_changed - command.lines.start]
             .iter()

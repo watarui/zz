@@ -1,3 +1,4 @@
 name = "SQL"
 extensions = ["sql"]
+line_comment = "--"
 grammar = "sql"

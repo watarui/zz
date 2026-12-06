@@ -252,9 +252,12 @@ key_table! {
     insert_primary_w_closes_the_tab_only_on_macos: Insert, Primary("w"), ClosedTab, Text("abc \nghi\n", Insert);
     no_vim_primary_w_closes_the_tab: NoVim, Primary("w"), ClosedTab, ClosedTab;
 
-    // ---- Insert の Ctrl-W（単語）と Ctrl-U（行頭まで）は、どちらの OS でも Vim ----
+    // ---- Insert の Ctrl-W（単語）・Ctrl-U（行頭まで）・Ctrl-R（レジスタ）・Ctrl-T Ctrl-D（字下げ）は、どちらの OS でも Vim ----
+    insert_ctrl_t_indents_the_line: Insert, Plain("<c-t>"), Text("    abc def\nghi\n", Insert), Text("    abc def\nghi\n", Insert);
+    insert_ctrl_d_outdents_the_line: Normal, Plain(">>A<c-d>"), Text("abc def\nghi\n", Insert), Text("abc def\nghi\n", Insert);
     insert_ctrl_w_deletes_the_word_before_the_cursor: Insert, Plain("<c-w>"), Text("abc \nghi\n", Insert), Text("abc \nghi\n", Insert);
     insert_ctrl_u_deletes_to_the_start_of_the_line: Insert, Plain("<c-u>"), Text("\nghi\n", Insert), Text("\nghi\n", Insert);
+    insert_ctrl_r_inserts_a_register: Normal, Plain("yiwA<c-r>\""), Text("abc defabc\nghi\n", Insert), Text("abc defabc\nghi\n", Insert);
     // Insert の Ctrl-O は Normal のコマンドを 1 つ打って戻る（Linux でもファイルを開かない）
     insert_ctrl_o_runs_one_normal_command: Insert, Plain("<c-o>0x"), Text("xabc def\nghi\n", Insert), Text("xabc def\nghi\n", Insert);
     insert_escape_leaves_insert: Insert, Plain("<esc>"), Mode(Normal), Mode(Normal);
@@ -277,6 +280,13 @@ key_table! {
     // ---- レジスタ: `"` の前置き ----
     normal_named_register_yanks_and_puts: Normal, Plain("\"ayyj\"ap"), Text("abc def\nghi\nabc def\n", Normal), Text("abc def\nghi\nabc def\n", Normal);
     normal_black_hole_register_keeps_the_unnamed_register: Normal, Plain("yyj\"_ddP"), Text("abc def\nabc def\n", Normal), Text("abc def\nabc def\n", Normal);
+
+    // ---- オペレータのあとの `v` `V` `Ctrl-V`（範囲の形を決める）は、どちらの OS でも Vim ----
+    normal_d_v_j_deletes_by_characters: Normal, Plain("ldvj"), Text("ahi\n", Normal), Text("ahi\n", Normal);
+    normal_d_ctrl_v_j_deletes_a_block: Normal, Plain("d<c-v>j"), Text("bc def\nhi\n", Normal), Text("bc def\nhi\n", Normal);
+
+    // ---- 回数付きのテキストオブジェクト（`d2aw` `2di(` `d2ip`）は、どちらの OS でも Vim ----
+    normal_d_2aw_deletes_two_words: Normal, Plain("d2aw"), Text("\nghi\n", Normal), Text("\nghi\n", Normal);
 
     // ---- Visual の `$` は改行の位置まで（`v$d` で次の行とつながる） ----
     visual_dollar_then_d_joins_the_next_line: Visual, Plain("$d"), Text("ghi\n", Normal), Text("ghi\n", Normal);

@@ -25,7 +25,9 @@ use crate::text::Buffer;
 use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
-use crate::vim::state::{Highlight, LastSearch, MacroStep, Mark, Memory, RegisterKind, SmartCase};
+use crate::vim::state::{
+    Highlight, LastSearch, MacroStep, Mark, Memory, RegisterKind, SearchSource, SmartCase,
+};
 
 /// 待ちに入るキーと、その待ち
 struct Case {
@@ -46,25 +48,35 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE` `g8`（案内を帯に収まる数にする）
+/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE` `g8` `gI` `gP` `g#` `g_`（案内を帯に収まる数に
+/// する）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
 const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "^ M N E 8",
+        unlisted: "? w ^ M N E 8 I P # _",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
 
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` `g8` も [`g`] と同じく出さない）
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` `g8` `g#` `g_`
+/// も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
         // `g8` はオペレータのあとでは受け付けない
         unlisted: if matches!(place, Place::AfterOperator(_)) {
-            "I ^ M N E"
+            "I ^ M N E # _"
         } else {
-            "I ^ M N E 8"
+            "I ^ M N E 8 # _"
         },
         ..case(prefix, Waiting::G(place))
+    }
+}
+
+/// Visual モードの `g`: [`g_without_insert`] のほか、rot13 の `g?` と `gw` も案内に出さない
+const fn g_in_visual(prefix: &'static str) -> Case {
+    Case {
+        unlisted: "I ? w ^ M N E 8 P # _",
+        ..case(prefix, Waiting::G(Place::Visual))
     }
 }
 
@@ -78,12 +90,26 @@ const fn operator(prefix: &'static str, operator: Operator) -> Case {
 const CASES: &[Case] = &[
     g("g"),
     g("2g"),
-    g_without_insert("vg", Place::Visual),
-    g_without_insert("Vg", Place::Visual),
+    g_in_visual("vg"),
+    g_in_visual("Vg"),
     g_without_insert("dg", Place::AfterOperator(Operator::Delete)),
     g_without_insert("gug", Place::AfterOperator(Operator::Lowercase)),
     g_without_insert("gUg", Place::AfterOperator(Operator::Uppercase)),
     g_without_insert("g~g", Place::AfterOperator(Operator::ToggleCase)),
+    Case {
+        // rot13 は `g` のあとの案内に出さない（表の説明）ので、`g?g?` の `?` も出ない
+        unlisted: "I ? ^ M N E # _",
+        ..case("g?g", Waiting::G(Place::AfterOperator(Operator::Rot13)))
+    },
+    g_without_insert("gqg", Place::AfterOperator(Operator::Format)),
+    Case {
+        // `gw` も `g` のあとの案内に出さないので、`gwgw` の `w` も出ない
+        unlisted: "I w ^ M N E # _",
+        ..case(
+            "gwg",
+            Waiting::G(Place::AfterOperator(Operator::FormatKeepCursor)),
+        )
+    },
     case("Z", Waiting::Close),
     case("z", Waiting::Scroll),
     case("vz", Waiting::Scroll),
@@ -98,13 +124,16 @@ const CASES: &[Case] = &[
     operator("gu", Operator::Lowercase),
     operator("gU", Operator::Uppercase),
     operator("g~", Operator::ToggleCase),
+    operator("g?", Operator::Rot13),
+    operator("gq", Operator::Format),
+    operator("gw", Operator::FormatKeepCursor),
     case("di", Waiting::TextObject),
     case("ya", Waiting::TextObject),
     case("vi", Waiting::TextObject),
     case("va", Waiting::TextObject),
     Case {
         // Vim にはあるが zz が持たないレジスタ。選べるが、使うと E354 になるので出さない
-        unlisted: "1-9 - . : / % # =",
+        unlisted: "# =",
         ..case("\"", Waiting::Register)
     },
     case("m", Waiting::SetMark),
@@ -166,6 +195,7 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         direction: crate::search::Direction::Forward,
         smart_case: SmartCase::Applies,
         highlight: Highlight::Shown,
+        source: SearchSource::Typed,
     });
     let register = Register {
         text: "x".to_string(),
@@ -406,6 +436,27 @@ fn the_yank_register_and_the_known_clipboard_are_listed() {
         contents(&hints),
         [('"', "one "), ('0', "one "), ('+', "one ")]
     );
+}
+
+/// 読むだけのレジスタは、中身があれば最後に `:reg` と同じ順（`.` `:` `%` `/`）で出す。`"/` は Vim の書き方
+#[test]
+fn read_only_registers_are_listed_last() {
+    let settings = crate::vim::Settings {
+        file_name: Some("/w/a.md".to_string()),
+        ..crate::vim::Settings::default()
+    };
+    let mut harness = Harness::with_settings("|one\n", settings);
+    harness.keys("ixy<Esc>*:s/o/O/<CR>");
+    let hints = hints_after(&mut harness, "\"");
+    assert_eq!(
+        contents(&hints),
+        [('.', "xy"), (':', "s/o/O/"), ('%', "/w/a.md"), ('/', "o")]
+    );
+    // 空の入力（`i<Esc>`）は出さない
+    let mut harness = Harness::new("|one\n");
+    harness.keys("i<Esc>");
+    let hints = hints_after(&mut harness, "\"");
+    assert_eq!(contents(&hints), []);
 }
 
 #[test]
@@ -733,13 +784,13 @@ fn special_keys_are_written_the_vim_way() {
 /// 中身のあるものが多いときは、上限の 1 つ手前まで出して、残りの件数を数える。表と合わせても 20 行まで
 #[test]
 fn too_many_contents_are_cut_and_the_rest_is_counted() {
-    // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード = 29
+    // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード + `":` + `"/` = 31
     let harness = waiting_harness(TEXTS[0], "\"");
     let hints = harness.vim.key_hints(&harness.text).expect("waiting");
     assert_eq!(hints.contents.len(), CONTENT_ROWS - 1);
-    assert_eq!(hints.more, 29 - (CONTENT_ROWS - 1));
+    assert_eq!(hints.more, 31 - (CONTENT_ROWS - 1));
     let keys: String = hints.contents.iter().map(|row| row.key).collect();
-    assert_eq!(keys, "\"0abcdefghijk");
+    assert_eq!(keys, "\"0abcdefghi");
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
         let hints = harness.vim.key_hints(&harness.text).expect("waiting");
@@ -770,7 +821,8 @@ fn exactly_the_limit_is_listed_in_full() {
 fn every_key_with_contents_is_accepted_by_the_engine() {
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
-        let sources = sources(case.waiting, &harness.vim.memory);
+        let file_name = Some("/w/a.md");
+        let sources = sources(case.waiting, &harness.vim.memory, file_name);
         for (key, _) in sources {
             assert!(
                 accepted_somewhere(case.prefix, key),

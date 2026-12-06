@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::key::{Key, KeyInput, Modifier};
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::ex::Joining;
@@ -16,6 +16,7 @@ use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
+use super::format::FormatCursor;
 use super::motion::MotionKind;
 use super::operator::shift_direction;
 
@@ -173,10 +174,46 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         }
+        // 整形は選んだ行に当てる（矩形でも）。`gw` のカーソルは動く側の端（Neovim と同じ）
+        if matches!(operator, Operator::Format | Operator::FormatKeepCursor) {
+            self.clear_pending();
+            self.vim.memory.desired_column = None;
+            if let Some(recording) = &mut self.vim.memory.recording {
+                recording.operated = true;
+                // `.` は今のカーソルから選び直す（[`Self::visual_selection_keys`]）。そのときの `gw` のカーソルは
+                // `.` を打った所（Neovim と同じ）なので、選び直したら端を入れ替えて（`o`）そこを動く側にする
+                if operator == Operator::FormatKeepCursor {
+                    let at = recording
+                        .keys
+                        .first()
+                        .map_or(Millis::default(), |key| key.at);
+                    recording
+                        .keys
+                        .insert(0, KeyInput::plain(Key::Char('o'), at));
+                }
+            }
+            let cursor = if operator == Operator::Format {
+                FormatCursor::LastLine { next_line: false }
+            } else {
+                FormatCursor::Keep(visual.head)
+            };
+            let first = self.text.line(visual.lower());
+            let last = self.text.line(visual.upper());
+            if first == last {
+                self.save_line_at(visual.head);
+            }
+            self.format_lines(first, last, cursor);
+            return;
+        }
+        if operator == Operator::Comment {
+            self.comment_selection(visual, self.text.line(visual.upper()));
+            return;
+        }
         // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）
         if let Some(direction) = shift_direction(operator) {
             let times = self.take_count();
             self.clear_pending();
+            self.save_line_for_visual(visual);
             if visual.kind == VisualKind::Block {
                 self.shift_block(visual, direction, times);
             } else {
@@ -207,7 +244,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 選択に当てたあとのカーソルの位置（選択の先頭）。行単位なら、起点の行の行頭とカーソルの前の方
     /// （`Vjy` は起点の行の行頭、`Vky` は上の行のカーソルの列。Vim と同じ）
-    fn visual_start(&self, visual: Visual) -> usize {
+    pub(super) fn visual_start(&self, visual: Visual) -> usize {
         match visual.kind {
             VisualKind::Line => {
                 let anchor_line = self.text.line_range(self.text.line(visual.anchor)).start;
@@ -252,6 +289,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(visual) = self.vim.mode.visual() else {
             return;
         };
+        self.save_line_for_visual(visual);
         if visual.kind == VisualKind::Block {
             self.transform_block(visual, transform);
             return;

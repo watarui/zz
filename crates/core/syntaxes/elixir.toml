@@ -1,3 +1,4 @@
 name = "Elixir"
 extensions = ["ex", "exs"]
+line_comment = "#"
 grammar = "elixir"

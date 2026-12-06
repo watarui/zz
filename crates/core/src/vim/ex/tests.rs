@@ -309,7 +309,7 @@ mod never_panics {
             Just("18446744073709551616".to_string()),
             prop::sample::select(vec![
                 "s", "g", "v", "d", "y", "j", "m", "t", "sort", "retab", "norm", "r", "w", "q",
-                "e", "b", "set", "noh", ">", "<", "ts=", "wrap",
+                "e", "b", "set", "noh", ">", "<", "ts=", "tw=", "wrap",
             ])
             .prop_map(str::to_string),
             "[0-9]{1,3}",

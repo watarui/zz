@@ -1,3 +1,4 @@
 name = "C"
 extensions = ["c", "h"]
+line_comment = "//"
 grammar = "c"

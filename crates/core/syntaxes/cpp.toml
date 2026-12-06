@@ -1,3 +1,4 @@
 name = "C++"
 extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]
+line_comment = "//"
 grammar = "cpp"

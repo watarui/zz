@@ -3,6 +3,7 @@ name = "Config"
 extensions = ["conf", "cfg", "cnf", "ini"]
 file_names = ["ssh_config", "sshd_config"]
 paths = [".ssh/config", ".ssh/config.d/*", "ssh_config.d/*", "sshd_config.d/*"]
+line_comment = "#"
 
 # A line that starts with # or ; is a comment
 [[rules]]

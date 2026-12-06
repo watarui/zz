@@ -92,6 +92,30 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.record_macro_step(MacroStep::Key(key));
     }
 
+    /// 記録中に Insert モードの `Ctrl-R` でレジスタを入れる（`keys` は `Ctrl-R` からレジスタの名前まで）前: ここまでに
+    /// 打った文字列（入力の始まりから `cursor` まで）とキーを足す。再生ではキーを打ち直し、そのときのレジスタを
+    /// 入れる（Neovim と同じ）。入れたあとで、入力の始まりを入れたものの後ろへ置き直す
+    /// （[`Self::record_macro_insert_start`]）。`Ctrl-O` から戻ってまだ何も打っていなければ、このキーから残す
+    pub(super) fn record_macro_insert_keys(&mut self, cursor: usize, keys: &[KeyInput]) {
+        if !self.recording_macro() {
+            return;
+        }
+        let Some(start) = self
+            .vim
+            .memory
+            .macro_recording
+            .as_mut()
+            .map(|recording| *recording.insert_start.get_or_insert(cursor))
+        else {
+            return;
+        };
+        let typed = self.text.substring(start..cursor);
+        self.record_macro_step(MacroStep::Typed(typed));
+        for key in keys {
+            self.record_macro_step(MacroStep::Key(*key));
+        }
+    }
+
     /// `q`: 記録中なら止める（止める `q` は記録に入れない）。でなければ、記録先のレジスタを待つ
     pub(super) fn macro_q(&mut self) {
         if self.vim.macro_depth > 0 {

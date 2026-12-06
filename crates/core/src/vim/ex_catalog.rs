@@ -292,6 +292,11 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     .differs(crate::text!(
         "zz has one width for indenting and tabs, so this also changes the tab width (:set ts)"
     )),
+    entry(
+        "set textwidth=79",
+        &["set tw=79"],
+        crate::text!("Line width for gq and gw (0 means 79)"),
+    ),
 ];
 
 /// `:` のあとに打った文字（`text`）に合う候補。空なら全部。

@@ -1,4 +1,5 @@
 name = "Lua"
 extensions = ["lua"]
 first_line = '^#!.*\blua\b'
+line_comment = "--"
 grammar = "lua"

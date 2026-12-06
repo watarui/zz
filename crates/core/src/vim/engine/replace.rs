@@ -14,7 +14,7 @@ use std::ops::Range;
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::input::Event;
-use crate::vim::state::{AutoIndent, Mode, Recording, Replace, ReplaceStart, Replaced};
+use crate::vim::state::{AutoIndent, Inserted, Mode, Recording, Replace, ReplaceStart, Replaced};
 use crate::vim::text::DisplayColumn;
 
 use super::Step;
@@ -47,6 +47,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             indent: AutoIndent::Kept,
         });
         self.vim.memory.desired_column = None;
+        self.save_line_on_next_change();
         // 何も打たずに抜けても直前の変更にする（`i<Esc>` と同じ）
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.operated = true;
@@ -85,6 +86,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn replace_key(&mut self, key: Key, control: bool, input: KeyInput) {
         let cursor = self.view.selection.start;
         match (key, control) {
+            (Key::Escape, _) => self.vim.memory.line_undo.before_escape = None,
+            (Key::Char(_), false) => {}
+            _ => self.save_line_before_key(key, control, cursor),
+        }
+        match (key, control) {
             (Key::Escape, _) => self.leave_replace(cursor, None, input),
             (Key::Char(ch), false) => {
                 if self.replace_char(ch, cursor, input) {
@@ -117,6 +123,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if cursor == replace.cursor && self.view.selection.is_empty() {
             return;
         }
+        // 外で動いた（矢印など）ので、次に打つときにその行を覚える（Neovim の `arrow_used`）
+        self.vim.memory.line_undo.on_next_change = true;
         *replace = Replace {
             stack: Vec::new(),
             start,
@@ -161,6 +169,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     Replaced::Char(original) => original,
                     Replaced::Added | Replaced::LineBreak { .. } => String::new(),
                 };
+                self.undo_escape_save();
                 self.leave_replace(previous, Some((previous..cursor, restored)), input);
                 return true;
             }
@@ -169,6 +178,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .escape_sequences
             .iter()
             .any(|sequence| sequence.first() == ch);
+        self.save_line_before_char(cursor, starts_sequence);
+        let Mode::Replace(replace) = &mut self.vim.mode else {
+            return false;
+        };
         // 脱出シーケンスの 1 文字目かもしれない文字は、続けて抜けたら戻すので、まだ打ったことにしない
         if !starts_sequence || replace.pending_escape.is_some() {
             replace.indent = AutoIndent::Kept;
@@ -434,8 +447,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         replace.pending_escape = None;
         replace.cursor = cursor;
-        let (count, indent) = (replace.count, replace.indent);
+        let (count, indent, start) = (replace.count, replace.indent, replace.start);
         let keys = std::mem::take(&mut replace.keys);
+        // `".` は上書きした文字列（回数の分は含めない）。Neovim は置換モードで打ったものも入力として覚え、`".p` は
+        // Insert モードで打ち直す（打ったキーを打ち直すので、Backspace などを打っていれば違う。台帳の `NOTES`）
+        let typed = self
+            .start_offset(start)
+            .filter(|&from| from <= cursor)
+            .map_or_else(String::new, |from| self.text.substring(from..cursor));
+        let inserted = Inserted {
+            pieces: Vec::new(),
+            text: typed,
+        };
         if let Some((range, text)) = &undo {
             self.replace(range.clone(), text.clone());
             self.move_cursor(cursor);
@@ -445,8 +468,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 replace.count = 1;
             }
             self.repeat_replace(&keys, count, input);
+            // 打ち直した回の Esc が覚えたもの（回数の分）を戻す
+            self.vim.memory.last_inserted = Some(inserted);
             return;
         }
+        self.vim.memory.last_inserted = Some(inserted);
         let (range, text) = undo.unwrap_or((cursor..cursor, String::new()));
         let strip = match indent {
             AutoIndent::Untouched => {

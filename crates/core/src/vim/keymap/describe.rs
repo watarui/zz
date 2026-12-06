@@ -107,6 +107,10 @@ const fn operator_text(operator: Operator) -> &'static str {
         Operator::Lowercase => crate::text!("Make lowercase"),
         Operator::Uppercase => crate::text!("Make uppercase"),
         Operator::ToggleCase => crate::text!("Swap case"),
+        Operator::Rot13 => crate::text!("Shift letters by 13 (rot13)"),
+        Operator::Format => crate::text!("Format the lines"),
+        Operator::FormatKeepCursor => crate::text!("Format the lines and keep the cursor"),
+        Operator::Comment => crate::text!("Comment or uncomment the lines"),
     }
 }
 
@@ -173,6 +177,15 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::Visual(VisualKind::Char) => crate::text!("Select characters (Visual)"),
         KeyCommand::Visual(VisualKind::Line) => crate::text!("Select lines (Visual Line)"),
         KeyCommand::Visual(VisualKind::Block) => crate::text!("Select a block (Visual Block)"),
+        KeyCommand::ForceMotion(VisualKind::Char) => crate::text!(
+            "Make the operator work by characters (a characterwise motion switches inclusive / exclusive)"
+        ),
+        KeyCommand::ForceMotion(VisualKind::Line) => {
+            crate::text!("Make the operator work by lines")
+        }
+        KeyCommand::ForceMotion(VisualKind::Block) => {
+            crate::text!("Make the operator work on a block")
+        }
         KeyCommand::SwapVisualEnds => crate::text!("Go to the other end of the selection"),
         KeyCommand::Reselect => crate::text!("Reselect the last selection"),
         KeyCommand::VisualLines { operator, block } => visual_lines_text(operator, block),
@@ -193,8 +206,15 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::Put(PutSide::Before) => {
             crate::text!("Put before the cursor (over the selection in Visual)")
         }
+        KeyCommand::PutPast(PutSide::After) => {
+            crate::text!("Put after the cursor and move past it (over the selection in Visual)")
+        }
+        KeyCommand::PutPast(PutSide::Before) => {
+            crate::text!("Put before the cursor and move past it (over the selection in Visual)")
+        }
         KeyCommand::Increment { sign, progressive } => increment_text(sign, progressive),
         KeyCommand::Undo => crate::text!("Undo"),
+        KeyCommand::UndoLine => crate::text!("Undo all the changes on the last changed line"),
         KeyCommand::Redo => crate::text!("Redo"),
         KeyCommand::RepeatFind { reversed: false } => {
             crate::text!("Repeat the last character find")

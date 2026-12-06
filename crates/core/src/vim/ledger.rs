@@ -177,13 +177,16 @@ pub enum Compared {
 /// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。理由は [`NOTES`] の項目に書く
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Skip {
-    /// 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp`）。Neovim は行末を越えた列を矩形の右端に使う
-    /// （落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる）
+    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。`$` でヤンクした矩形を貼ると、
+    /// Neovim は矩形の左端に届かない行を矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は
+    /// 空白の行も含めた、いちばん広い行まで埋める）。落ちないことと UTF-8 の境目を壊さないことは
+    /// `vim/tests/edges.rs` で確かめる
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
-    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの先頭の
-    /// `g~{`。繰り返す `.` も）
+    /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの
+    /// 先頭の `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` と、コメントでない行の `gUgc` も。繰り返す
+    /// `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
     BackwardsExRange,
@@ -211,8 +214,6 @@ pub enum Skip {
     AroundWordPastTheLine,
     /// 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。繰り返す `.` も）。Neovim は行頭へ動く
     JoinFromLastLine,
-    /// テキストオブジェクト（文のほか）の変更を回数付きの `.` で繰り返す（`guiW3.`）。回数付きのテキストオブジェクトになる
-    CountedObjectRepeat,
     /// 編集で最後の行が空になったあとのキー。zz は改行で終わるテキストの後ろの空の行を行と数えないが、
     /// 差分テストは Neovim に 1 行として渡すので比べても意味がない
     EmptyLastLine,
@@ -223,6 +224,35 @@ pub enum Skip {
     /// 全角の `。` `！` `？` があるテキストで、文のモーション・テキストオブジェクト（`(` `)` `is` `as`。繰り返す
     /// `.` も）を使う。zz は文の終わりの記号とし（後ろに空白がなくても）、Neovim はしない
     WideSentenceEnd,
+    /// ASCII でない語の文字（全角の英字・漢字・かななど）がある行で、Normal の `*` `#`（オペレータのあとも）を打つ。
+    /// zz は ASCII の語の文字だけを語の境目に数えるので長い語の途中でも止まり、Neovim は止まらない（`ｆｏ` の中の `ｏ`）
+    WideWordStar,
+    /// Insert モードの `Ctrl-R` で、矩形のレジスタか、自動で入れた字下げに何も打っていない行（`o` の直後）・
+    /// 回数付きの入力に行単位のレジスタを貼る（打たずに貼るもの）。矩形の `c` の中で何行かを入れる。
+    /// `Ctrl-R` で貼った入力を回数付きの `.` で繰り返す。Neovim は矩形の幅を行末より先まで覚え、`o` の直後は
+    /// 字下げの前に貼って字下げを残し、回数の分だけ貼り直し、矩形の `c` は最初の行に入れたものを下の行にも写す
+    RegisterPutInInsert,
+    /// Insert モードの `Ctrl-T` `Ctrl-D` を、回数付きの入力（`3A` `2o`）か矩形の挿入の中で打つ。それを含む入力を
+    /// 回数付きの `.` で繰り返す。Neovim は回数の分だけキーを打ち直して何度もずらし、矩形では字下げの一部を
+    /// ほかの行に写す
+    CountedInsertShift,
+    /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
+    /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
+    QuoteBetweenStrings,
+    /// Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った置換モードの入力を、`".`（`".p`、Insert モードの `Ctrl-R .`）で
+    /// 入力し直す。zz は上書きした文字列を入れ、Neovim は打ったキーを Insert モードで打ち直す（Backspace は前の
+    /// 文字を消し、Tab は次のタブ位置まで埋める）
+    ReplaceKeysRetyped,
+    /// 失敗したコマンド（鳴らすもの）のすぐあとの `gc`（`t(gcc`。Visual の `gc` も）。Neovim の `gc` は割り当て
+    /// （マッピング）で、失敗したコマンドが先読みして置き換えた `gc` を捨てる（`beep_flush`）
+    MappingAfterFailure,
+    /// テキストが空のとき（すべての行を消したあと）に行を消す・変える（`dd` `cc` `S`）。Neovim は行のないバッファと
+    /// して何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は空の行を 1 つ消したとして `"1` に入れる
+    EmptyText,
+    /// Insert モードの `Ctrl-R` で打ったように入れた改行を含む入力を、`.` か `".`（`".p`、Insert モードの
+    /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
+    /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
+    LineBreakRetyped,
 }
 
 impl Skip {
@@ -242,10 +272,17 @@ impl Skip {
         Self::BracketObjectPastTheLine,
         Self::AroundWordPastTheLine,
         Self::JoinFromLastLine,
-        Self::CountedObjectRepeat,
         Self::EmptyLastLine,
         Self::StarRightAfterFind,
         Self::WideSentenceEnd,
+        Self::WideWordStar,
+        Self::RegisterPutInInsert,
+        Self::CountedInsertShift,
+        Self::QuoteBetweenStrings,
+        Self::ReplaceKeysRetyped,
+        Self::MappingAfterFailure,
+        Self::EmptyText,
+        Self::LineBreakRetyped,
     ];
 }
 
@@ -280,6 +317,22 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         &["."],
         NORMAL,
         crate::text!("Repeat the last change"),
+        Origin::Neovim,
+    ),
+    other(
+        &["\"1-\"9", "\"-"],
+        NORMAL_VISUAL,
+        crate::text!(
+            "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line"
+        ),
+        Origin::Neovim,
+    ),
+    other(
+        &["\".", "\":", "\"/", "\"%"],
+        NORMAL_VISUAL,
+        crate::text!(
+            "Read-only registers: the last insert (\".p types it again), command line, search pattern and file name"
+        ),
         Origin::Neovim,
     ),
     other(
@@ -325,6 +378,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
+        &["dgc", "gcgc"],
+        crate::text!("After an operator"),
+        crate::text!(
+            "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)"
+        ),
+        Origin::Neovim,
+    ),
+    other(
         &["Esc", "Ctrl-[", "Ctrl-c"],
         INSERT,
         crate::text!("Back to Normal"),
@@ -348,6 +409,22 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         &["Ctrl-w", "Ctrl-u"],
         INSERT,
         crate::text!("Delete the word before the cursor / back to the start of the line"),
+        Origin::Neovim,
+    ),
+    other(
+        &["Ctrl-r"],
+        INSERT,
+        crate::text!(
+            "Insert a register as typed (Ctrl-r a); Ctrl-r Ctrl-o puts it as is, Ctrl-r Ctrl-p fixes its indent"
+        ),
+        Origin::Neovim,
+    ),
+    other(
+        &["Ctrl-t", "Ctrl-d"],
+        INSERT,
+        crate::text!(
+            "Indent / outdent the line by the indent width; 0 Ctrl-d deletes the typed 0 and all the indent"
+        ),
         Origin::Neovim,
     ),
     other(
@@ -455,12 +532,12 @@ const RARELY_USED: &str = crate::text!("Rarely used");
 pub const NOTES: &[Note] = &[
     // Neovim と違う。差分テストで見つけたら比べない
     differs(
-        &["<C-v>jjp", "$<C-v>jjp"],
+        &["$<C-v>jjy<C-v>jjp"],
         crate::text!(
-            "Putting with `p` over a block selection (`Ctrl-v`) that reaches past the end of a line (a line shorter than the block, or a block made with `$`) pads the short lines with spaces when the text put is a block (on c of the three lines `abcd`, `x`, `abcd`: `<C-v>jjy` and then `<C-v>jjp` makes line 2 `x` and 2 spaces)"
+            "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`)"
         ),
         crate::text!(
-            "Does not pad short lines (line 2 stays `x`). The cursor may also end up in another place than in Neovim"
+            "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`). The cursor may also end up in another place than in Neovim"
         ),
         skipped(Skip::BlockPutPastLineEnd),
         crate::text!(
@@ -486,19 +563,24 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::ctrl('v')]),
     differs(
-        &["gu0", "g~h", "gU^", "g~{"],
+        &["gu0", "g~h", "gU^", "g~{", "g~v~", "gUgc"],
         crate::text!(
-            "With the cursor at the line start, a case operator with a motion that goes nowhere (`gu0`, `g~h`, `gU^`, or `g~{` at the start of the text) changes the character under the cursor on line 1 and the whole line on later lines"
+            "With the cursor at the line start, a case operator (`gu` `gU` `g~` `g?`) with a motion that goes nowhere (`gu0`, `g~h`, `gU^`, or `g~{` at the start of the text), with a range made empty by `v` (`g~v~`), or with `gc` on a line that is not a comment (`gUgc`) changes the character under the cursor on line 1 and the whole line on later lines"
         ),
         crate::text!(
-            "Changes nothing (the motion does not move, so there is nothing to apply it to)"
+            "Changes nothing (the range is empty, so there is nothing to apply it to)"
         ),
         skipped(Skip::CaseOperatorAtLineStart),
         crate::text!(
             "A Vim quirk that changes text you did not expect with a motion that does not move. Matching it gains nothing"
         ),
     )
-    .on(&[Row::after(G, 'u'), Row::after(G, 'U'), Row::after(G, '~')]),
+    .on(&[
+        Row::after(G, 'u'),
+        Row::after(G, 'U'),
+        Row::after(G, '~'),
+        Row::after(G, '?'),
+    ]),
     differs(
         &[":3,1d", ":2,$>"],
         crate::text!(
@@ -656,20 +738,6 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('J'), Row::after(G, 'J')]),
     differs(
-        &["daw2."],
-        crate::text!(
-            "Repeating a text object change with a counted `.` applies it to that many objects (in `a b c d e`: `daw2.` gives `d e`)"
-        ),
-        crate::text!(
-            "The count is ignored and one object is repeated (the same keys give `c d e`)"
-        ),
-        skipped(Skip::CountedObjectRepeat),
-        crate::text!(
-            "zz has no counted text objects (`2daw`), so `.` does not use the count either"
-        ),
-    )
-    .on(&[Row::other(".", NORMAL)]),
-    differs(
         &["S<Esc>kj"],
         crate::text!(
             "An emptied last line (`S<Esc>` on line 2 of `a`, `b`) stays a line: `k` goes up and `j` comes back to it"
@@ -697,6 +765,94 @@ pub const NOTES: &[Note] = &[
         Row::key_in('*', Places::VISUAL),
         Row::key_in('#', Places::VISUAL),
     ]),
+    differs(
+        &["o<C-r>a", "3i<C-r>a"],
+        crate::text!(
+            "When `Ctrl-r` in Insert mode puts several lines or a block without typing them: right after `o` the automatic indent stays after the put lines; in a counted insert (`3i`, or a counted `.`) they are put again for the count; a block keeps the width it was selected with; and in a block change (`c` on a `Ctrl-v` selection) what went into the first line is copied to the lines below"
+        ),
+        crate::text!(
+            "Right after `o` the unused indent goes away; in a counted insert they are put once; a block is as wide as its longest line; several lines go into a block change once"
+        ),
+        skipped(Skip::RegisterPutInInsert),
+        crate::text!("Details of putting without typing that are rarely met. Matching them gains little"),
+    )
+    .on(&[Row::other("Ctrl-r", INSERT)]),
+    differs(
+        &["3A<C-t>", "2o<C-d>", "<C-v>jI<C-t>"],
+        crate::text!(
+            "`Ctrl-t` and `Ctrl-d` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines"
+        ),
+        crate::text!(
+            "Shift the line once; the typed text is repeated or copied without the shift"
+        ),
+        skipped(Skip::CountedInsertShift),
+        crate::text!(
+            "Rarely typed. zz repeats the text that went in, not the keys"
+        ),
+    )
+    .on(&[Row::other("Ctrl-t", INSERT)]),
+    differs(
+        &["ci\""],
+        crate::text!(
+            "Between two strings (on x in `\"a\" x \"b\"`), `ci\"` takes what lies between them (x and the spaces around it) as the inside of quotes and changes it"
+        ),
+        crate::text!("Changes the next string (b)"),
+        skipped(Skip::QuoteBetweenStrings),
+        crate::text!(
+            "Changing what lies outside the strings is of no use. Taking the next string is more natural"
+        ),
+    )
+    .on(TEXT_OBJECT),
+    differs(
+        &["R<Tab><Esc>\".p"],
+        crate::text!(
+            "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-r .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)"
+        ),
+        crate::text!(
+            "After Replace mode with Backspace, `Ctrl-w`, `Ctrl-u` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)"
+        ),
+        skipped(Skip::ReplaceKeysRetyped),
+        crate::text!(
+            "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed"
+        ),
+    )
+    .on(&[Row::other("\".", NORMAL_VISUAL)]),
+    differs(
+        &["kyyjI<C-r>\"<Esc>gg."],
+        crate::text!(
+            "`.` and `\".p` (or `Ctrl-r .` in Insert mode) type the last insert again, so a line break that `Ctrl-r` typed gets the indent of the line where it is repeated, and the blanks after the cursor go away (on c of `  ab` and `cd`: `kyyjI<C-r>\"<Esc>` puts `  ab` above `cd`, and `gg.` then indents the new second line by 4 spaces)"
+        ),
+        crate::text!(
+            "Inserts the same text that went in, with the indent it got the first time (the same `gg.` indents it by 2 spaces)"
+        ),
+        skipped(Skip::LineBreakRetyped),
+        crate::text!(
+            "The `.` of zz remembers the text that went in, not the keys (as with Tab). Repeating a line break that `Ctrl-r` typed is rare"
+        ),
+    )
+    .on(&[Row::other("Ctrl-r", INSERT)]),
+    differs(
+        &["t(gcc"],
+        crate::text!(
+            "`gc` right after a command that fails does nothing: `gc` is a mapping, and a failed command (`t(` on a line without `(`) throws away the keys it has already read ahead (`t(gcc` leaves the line as it is)"
+        ),
+        crate::text!("`gc` works as usual (`t(gcc` comments the line)"),
+        skipped(Skip::MappingAfterFailure),
+        crate::text!("A quirk of mappings in Neovim. Matching it gains nothing"),
+    )
+    .on(&[Row::after(G, 'c')]),
+    differs(
+        &["ddS<C-r>1"],
+        crate::text!(
+            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back)"
+        ),
+        crate::text!(
+            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line)"
+        ),
+        skipped(Skip::EmptyText),
+        crate::text!("Rarely met. Gives the same result as long as the text has a line"),
+    )
+    .on(&[Row::other("\"1-\"9", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
         &["u", "Ctrl-r"],
@@ -755,6 +911,46 @@ pub const NOTES: &[Note] = &[
         RARELY_USED,
     )
     .on(&[Row::other("Ctrl-o", INSERT)]),
+    differs(
+        &["\"%p"],
+        crate::text!(
+            "`\"%` holds the name of the file as it was opened, often relative to the current folder (after `nvim notes/a.md`, `\"%p` puts `notes/a.md`)"
+        ),
+        crate::text!(
+            "Holds the full path of the file (it changes when the file is saved under another name)"
+        ),
+        NOT_GENERATED,
+        crate::text!("zz opens files by their full path and has no current folder for each tab"),
+    )
+    .on(&[Row::other("\"%", NORMAL_VISUAL)]),
+    differs(
+        &["Vj:s/a/b/", "\":p", "@:"],
+        crate::text!(
+            "After `:` from Visual mode, `\":` and `@:` hold the command with `'<,'>` in front (after `Vj:s/a/b/`, `@:` runs it again on the lines last selected)"
+        ),
+        crate::text!(
+            "They hold the command without `'<,'>` (`@:` then works on the cursor line)"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks"
+        ),
+    )
+    .on(&[Row::other("\":", NORMAL_VISUAL)]),
+    differs(
+        &["gc", "gcc"],
+        crate::text!(
+            "`gc` and `gcc` use the `commentstring` of the file type, which may be a block comment: each line is wrapped in `<!-- -->` in Markdown and HTML, and in `/* */` in CSS. With no `commentstring`, `gc` warns"
+        ),
+        crate::text!(
+            "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, `gc` tells so and does nothing"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "Line comments cover code. Block comments can be added (wrap and unwrap each line)"
+        ),
+    )
+    .on(&[Row::after(G, 'c')]),
     differs(
         &["%"],
         crate::text!(
@@ -899,7 +1095,7 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Only ASCII word characters count for boundaries. A Japanese word is found even inside a longer one (`*` on 日本 also stops in 日本語)"
         ),
-        OUT_OF_SCOPE,
+        skipped(Skip::WideWordStar),
         crate::text!(
             "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. ASCII words are found at word boundaries, as in Neovim"
         ),
@@ -915,18 +1111,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Natural word breaks for Japanese"),
     )
     .on(&[Row::key('w'), Row::key('b'), Row::key('e')]),
-    differs(
-        &["ci\""],
-        crate::text!(
-            "Between two strings (on x in `\"a\" x \"b\"`), `ci\"` takes what lies between them (x and the spaces around it) as the inside of quotes and changes it"
-        ),
-        crate::text!("Changes the next string (b)"),
-        OUT_OF_SCOPE,
-        crate::text!(
-            "Changing what lies outside the strings is of no use. Taking the next string is more natural"
-        ),
-    )
-    .on(TEXT_OBJECT),
     differs(
         &["\"a", "\"0", "\"_"],
         crate::text!(
@@ -1060,30 +1244,12 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["gc", "gcc"],
-        crate::text!("Toggle comments (a default of Neovim only)"),
-        Stance::OnRequest,
-        crate::text!("Needs the comment marks of each language"),
-    ),
-    note(
-        &["Ctrl-r"],
-        crate::text!("In Insert mode, put a register (Ctrl-r a)"),
-        Stance::OnRequest,
+        &["^ Ctrl-d"],
         crate::text!(
-            "Pasting the clipboard covers the usual case (Cmd-V; Shift-Insert on Linux)"
+            "In Insert mode, `^ Ctrl-d` deletes all the indent of the line and gives it back on the next line (for a label in code)"
         ),
-    ),
-    note(
-        &["Ctrl-t", "Ctrl-d"],
-        crate::text!("In Insert mode, indent / outdent the line"),
         Stance::OnRequest,
-        crate::text!(">> and << in Normal (and Tab / Shift-Tab on Markdown list items) cover it"),
-    ),
-    note(
-        &["gp", "gP"],
-        crate::text!("Put and leave the cursor after the text"),
-        Stance::OnRequest,
-        crate::text!("Easy to add on top of p and P"),
+        crate::text!("Rarely typed. `0 Ctrl-d` deletes all the indent"),
     ),
     note(
         &["R Ctrl-o"],
@@ -1094,14 +1260,6 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)"
         ),
-    ),
-    note(
-        &["dv", "dV", "d Ctrl-v"],
-        crate::text!(
-            "Force an operator to work by characters, lines or a block (zz drops the operator)"
-        ),
-        Stance::OnRequest,
-        crate::text!("Rarely typed. Selecting first with v, V or Ctrl-v does the same"),
     ),
     note(
         &["Ctrl-n", "Ctrl-p"],
@@ -1233,12 +1391,6 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["gq", "gw", "g?"],
-        crate::text!("Operators that format text to the line width (`gq` `gw`) or rot13 it (`g?`)"),
-        Stance::Rejected,
-        crate::text!("They need rules per language. An outside command through :{range}! covers them"),
-    ),
-    note(
         &["="],
         crate::text!(
             "The `=` operator reindents lines by the indent rules of the file type (a script for each language). With none, it uses the rules for C: the inside of `{` `}` is indented, and a plain line of prose loses its indent"
@@ -1257,12 +1409,6 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Left out for now to keep things simple. `:!` with a range does the same (`:1,5!sort`)"
         ),
-    ),
-    note(
-        &["U"],
-        crate::text!("Undo all the changes on the last changed line"),
-        Stance::Rejected,
-        crate::text!("The editor history has no steps per line. u covers it"),
     ),
     note(
         &["'[", "']"],
@@ -1321,18 +1467,6 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)"
         ),
-    ),
-    note(
-        &["3daw", "2di("],
-        crate::text!("Counted text objects (the sentence objects is and as do take a count)"),
-        Stance::Rejected,
-        RARELY_USED,
-    ),
-    note(
-        &["\"1-\"9", "\"-", "\".", "\":", "\"/", "\"%"],
-        crate::text!("Numbered, small-delete and read-only registers (they give E354)"),
-        Stance::Rejected,
-        crate::text!("Never silently put another register. Undo covers the history"),
     ),
 ];
 

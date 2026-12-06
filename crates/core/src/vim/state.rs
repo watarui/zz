@@ -35,8 +35,12 @@ pub struct Settings {
     /// キーの割り当て（Normal・Visual・オペレータのあとで、どのキーが何か。既定は [`keymap::VIM`]）
     pub bindings: &'static [Binding],
     /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
-    /// zz が言語で Vim の動きを変えるのはここだけ
+    /// zz が言語で Vim の動きを変えるのはここと `line_comment` だけ
     pub lists: Lists,
+    /// `gc` で付け外しする行のコメントの記号（`//` `#` `--`。言語で決まる）。ない言語では `gc` は知らせて何もしない
+    pub line_comment: Option<String>,
+    /// `"%` で読むファイルの名前（絶対パス）。保存していなければ `None`
+    pub file_name: Option<String>,
 }
 
 impl Default for Settings {
@@ -48,6 +52,8 @@ impl Default for Settings {
             clipboard: ClipboardSync::Always,
             bindings: keymap::VIM,
             lists: Lists::Off,
+            line_comment: None,
+            file_name: None,
         }
     }
 }
@@ -132,6 +138,64 @@ pub struct Insert {
     pub on_leave: OnLeave,
     /// 回数付きで入ったなら、抜けるときに入力した文字列を足す回数と場所
     pub repeat: Option<InsertRepeat>,
+    /// `Ctrl-R` を打って、レジスタの名前を待っているなら、その入れ方
+    pub register: Option<RegisterInsert>,
+    /// 直前のキーが（Ctrl の付かない）文字なら、その文字（`0 Ctrl-D` で使う。Neovim の `lastc`）
+    pub last_char: Option<char>,
+}
+
+/// Insert モードの `Ctrl-R` でレジスタを入れる入れ方（Neovim の `ins_reg`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterInsert {
+    /// `Ctrl-R`: 打ったように入れる（改行で字下げし、Tab は空白にする）。ただし名前付き・`"0`・`"+` で何行かに
+    /// わたるものは、`Ctrl-R Ctrl-O` と同じく貼る
+    Typed,
+    /// `Ctrl-R Ctrl-R`: 制御文字も文字のまま入れる（zz は `Ctrl-R` でも制御文字を打たないので同じ）
+    Literally,
+    /// `Ctrl-R Ctrl-O`: 字下げせずに貼る（行単位なら上の行に。`gP` と同じ）
+    NoIndent,
+    /// `Ctrl-R Ctrl-P`: 貼って、貼った行の字下げを今の行に合わせる
+    FixIndent,
+}
+
+impl RegisterInsert {
+    /// この入れ方で、レジスタ `name` の中身 `register` を打たずに貼るか。Neovim 0.12 は英数字・`*` `+` の
+    /// レジスタを「文字のまま入れる」ものとし、何行かあれば貼る。文字単位の `"-` はいつも貼る
+    /// （[`Self::times`]）
+    #[must_use]
+    pub fn puts(self, name: RegisterName, register: &Register) -> bool {
+        let literal = matches!(
+            name,
+            RegisterName::Named(_)
+                | RegisterName::Append(_)
+                | RegisterName::Yanked
+                | RegisterName::Numbered(_)
+                | RegisterName::Clipboard
+        );
+        let lines = match register.kind {
+            RegisterKind::Linewise => register.text.matches('\n').count(),
+            RegisterKind::Charwise | RegisterKind::Blockwise => register.text.split('\n').count(),
+        };
+        matches!(self, Self::NoIndent | Self::FixIndent)
+            || (literal && lines > 1)
+            || small_delete_put(name, register)
+    }
+
+    /// 貼るなら、続けて貼る回数。`Ctrl-R` `Ctrl-R Ctrl-R` で文字単位の `"-` を貼るときは、行の数だけ全体を
+    /// 貼る（Neovim の `insert_reg` は行ごとに全体を貼る）。ほかは 1 回
+    #[must_use]
+    pub fn times(self, name: RegisterName, register: &Register) -> usize {
+        if matches!(self, Self::Typed | Self::Literally) && small_delete_put(name, register) {
+            register.text.split('\n').count()
+        } else {
+            1
+        }
+    }
+}
+
+/// 文字単位の `"-`（Insert モードの `Ctrl-R` で、打たずに貼る）
+fn small_delete_put(name: RegisterName, register: &Register) -> bool {
+    name == RegisterName::SmallDelete && register.kind == RegisterKind::Charwise
 }
 
 /// 置換モード（`R`）の状態。打った文字はエディタに任せず、Vim がカーソルの文字を上書きする
@@ -286,6 +350,8 @@ pub struct CommandLine {
     pub visual: Option<Visual>,
     /// オペレータのあとの `/` `?` なら、そのオペレータ。確定したら見つけた所までに当てる（`d/foo`）
     pub operator: Option<Operator>,
+    /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（[`Pending::force`]。`dv/foo`）
+    pub force: Option<VisualKind>,
     /// `/` `?` の前に打った回数（`3/foo` は 3 つ目の一致へ。オペレータの前の回数も掛ける）。ほかは 1
     pub count: usize,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
@@ -319,6 +385,14 @@ pub enum Operator {
     Uppercase,
     /// `g~`
     ToggleCase,
+    /// `g?`: 英字を 13 文字ずらす（rot13）
+    Rot13,
+    /// `gq`: 行を整形する（カーソルは整形した最後の行へ）
+    Format,
+    /// `gw`: 行を整形する（カーソルは動かさない）
+    FormatKeepCursor,
+    /// `gc`: 行のコメントを付け外しする（`engine/comment.rs`）
+    Comment,
 }
 
 impl Operator {
@@ -333,17 +407,33 @@ impl Operator {
             Self::Lowercase => "gu",
             Self::Uppercase => "gU",
             Self::ToggleCase => "g~",
+            Self::Rot13 => "g?",
+            Self::Format => "gq",
+            Self::FormatKeepCursor => "gw",
+            Self::Comment => "gc",
         }
     }
 
-    /// 大文字・小文字を変えるなら、そのキー（`guu` の 2 つ目の `u` など）
+    /// 文字ごとに変える（大文字・小文字・rot13）なら、そのキー（`guu` の 2 つ目の `u` など）
     #[must_use]
     pub const fn case_key(self) -> Option<char> {
         match self {
             Self::Lowercase => Some('u'),
             Self::Uppercase => Some('U'),
             Self::ToggleCase => Some('~'),
+            Self::Rot13 => Some('?'),
             _ => None,
+        }
+    }
+
+    /// `g` で始まるオペレータを行に当てる 2 つ目のキー（`guu` の `u`、`gqq` の `q`、`gcc` の `c`）。`gw` にはない
+    /// （`gww` は `gw` と `w` で、次の語までに当てる。ふつうは今の行になる。Neovim と同じ）
+    #[must_use]
+    pub const fn line_key(self) -> Option<char> {
+        match self {
+            Self::Format => Some('q'),
+            Self::Comment => Some('c'),
+            _ => self.case_key(),
         }
     }
 
@@ -352,12 +442,13 @@ impl Operator {
     /// `upper` `lower`）で変える（`ß` は `ẞ`。結合文字はそのまま）。
     ///
     /// 大文字にできる文字は小文字として扱う: `g~` は大文字にし、`gu` は変えない（大文字にも小文字にもなる
-    /// titlecase の `ǅ` は、`gu` で `ǅ` のまま、`g~` で `Ǆ`）
+    /// titlecase の `ǅ` は、`gu` で `ǅ` のまま、`g~` で `Ǆ`）。`g?` は ASCII の英字だけを 13 文字ずらす（Neovim と同じ）
     #[must_use]
     pub fn convert_case(self, text: &str) -> String {
         let convert: fn(char) -> char = match self {
             Self::Uppercase => upper,
             Self::Lowercase => |ch| if upper(ch) == ch { lower(ch) } else { ch },
+            Self::Rot13 => rot13,
             _ => |ch| match upper(ch) {
                 unchanged if unchanged == ch => lower(ch),
                 changed => changed,
@@ -371,6 +462,18 @@ impl Operator {
         }
         converted
     }
+}
+
+/// ASCII の英字を 13 文字ずらす（ほかの文字は変えない。2 回で元に戻る）
+const fn rot13(ch: char) -> char {
+    let base = match ch {
+        'a'..='z' => b'a',
+        'A'..='Z' => b'A',
+        _ => return ch,
+    };
+    // 英字なので 1 バイト
+    let byte = ch as u8;
+    ((byte - base + 13) % 26 + base) as char
 }
 
 /// テキストオブジェクトの `i`（内側）と `a`（周りも含む）
@@ -513,6 +616,9 @@ pub struct Pending {
     pub count: Option<usize>,
     /// オペレータと、その前に入力した回数
     pub operator: Option<(Operator, Option<usize>)>,
+    /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（次のモーション・テキストオブジェクトの範囲を
+    /// 文字・行・矩形にする。Neovim の `motion_force`）
+    pub force: Option<VisualKind>,
     pub prefix: Option<Prefix>,
 }
 
@@ -531,6 +637,12 @@ impl Pending {
         if let Some((operator, count)) = self.operator {
             result.extend(count.map(|count| count.to_string()));
             result.push_str(operator.key());
+        }
+        match self.force {
+            Some(VisualKind::Char) => result.push('v'),
+            Some(VisualKind::Line) => result.push('V'),
+            Some(VisualKind::Block) => result.push_str("^V"),
+            None => {}
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
@@ -611,12 +723,12 @@ impl Register {
 
 /// レジスタの名前（`"` のあとの 1 文字）。
 ///
-/// 番号のレジスタ（`"1`〜`"9`）・小さな削除（`"-`）・読むだけのレジスタ（`".` `":` `"/` `"%` `"#` `"=`）は
-/// 持たない（[`RegisterName::Unsupported`]。貼らずに E354 を知らせる。別のものを貼らない）。
-/// Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく `"` ごと捨てる
+/// 読むだけのレジスタのうち `"#` `"=` は持たない（[`RegisterName::Unsupported`]。貼らずに E354 を知らせる。
+/// 別のものを貼らない）。Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく `"` ごと捨てる
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RegisterName {
-    /// `""`（名前のないレジスタ。前置きなしと同じ）
+    /// `""`（名前のないレジスタ。読むときは前置きなしと同じ。書くときは `"0` にも書き、`"-` には書かない。
+    /// Neovim と同じ）
     Unnamed,
     /// `"a`〜`"z`
     Named(char),
@@ -624,12 +736,20 @@ pub enum RegisterName {
     Append(char),
     /// `"0`: 最後に名前を付けずにヤンクしたもの
     Yanked,
+    /// `"1`〜`"9`（中身は `'1'`〜`'9'`）: 消したもの（`"1` が新しい。[`Removal`]）
+    Numbered(char),
+    /// `"-`: 名前を付けずに 1 行の中から消したもの（[`Removal`]）
+    SmallDelete,
     /// `"_`: 何も覚えない（名前のないレジスタも変えない）
     BlackHole,
     /// `"+` `"*`: OS のクリップボード（zz は 1 つだけなので `*` も同じ）
     Clipboard,
-    /// Vim にはあるが zz が持たないレジスタ（`"1` `"-` `".` など）。貼るときは E354 を知らせて何もしない。
-    /// 書くときは E354 を知らせて、名前のないレジスタに書く（消したものを失わない）
+    /// 読むだけのレジスタ（中身は名前の文字）: `".` 最後に入力したもの、`":` 最後に確定した Ex コマンド、
+    /// `"/` 最後の検索のパターン、`"%` ファイルの名前。書けない（ヤンク・削除は鳴らして何もせず、変更は
+    /// 消さずに入力を始める。Neovim と同じ）
+    ReadOnly(char),
+    /// Vim にはあるが zz が持たないレジスタ（`"#` `"=`）。貼るときは E354 を知らせて何もしない。
+    /// 書くときは E354 を知らせて、名前を付けなかったときと同じに書く（消したものを失わない）
     Unsupported(char),
 }
 
@@ -641,9 +761,12 @@ impl RegisterName {
             'a'..='z' => Self::Named(ch),
             'A'..='Z' => Self::Append(ch.to_ascii_lowercase()),
             '0' => Self::Yanked,
+            '1'..='9' => Self::Numbered(ch),
+            '-' => Self::SmallDelete,
             '_' => Self::BlackHole,
             '+' | '*' => Self::Clipboard,
-            '1'..='9' | '-' | '.' | ':' | '/' | '%' | '#' | '=' => Self::Unsupported(ch),
+            '.' | ':' | '/' | '%' => Self::ReadOnly(ch),
+            '#' | '=' => Self::Unsupported(ch),
             _ => return None,
         })
     }
@@ -656,9 +779,11 @@ impl RegisterName {
             Self::Named(letter) => letter,
             Self::Append(letter) => letter.to_ascii_uppercase(),
             Self::Yanked => '0',
+            Self::Numbered(digit) => digit,
+            Self::SmallDelete => '-',
             Self::BlackHole => '_',
             Self::Clipboard => '+',
-            Self::Unsupported(key) => key,
+            Self::ReadOnly(key) | Self::Unsupported(key) => key,
         }
     }
 }
@@ -672,6 +797,10 @@ pub struct Registers {
     pub unnamed: Option<Register>,
     /// `"0`
     pub yanked: Option<Register>,
+    /// `"1`〜`"9`（`"1` が先頭）
+    pub numbered: [Option<Register>; 9],
+    /// `"-`
+    pub small_delete: Option<Register>,
     /// `"a`〜`"z`
     pub named: std::collections::BTreeMap<char, Register>,
     /// `"+`: OS のクリップボードの、最後に知っている中身（自分で書いたもの・Shell が知らせたもの）。
@@ -685,18 +814,50 @@ pub struct Registers {
 pub enum Taken {
     Yank,
     /// 削除・変更・Visual モードの貼り付けで置き換えた文字列
-    Delete,
+    Delete(Removal),
 }
 
-impl Taken {
+/// 消した文字列を、番号のレジスタと `"-` のどちらに入れるか（Neovim の `op_delete`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removal {
+    /// 行単位か、行をまたいで消した（`"-` には入れない）
+    pub lines: bool,
+    /// `"1` に入れ、番号のレジスタを 1 つずつずらす（`"9` は消える）。行単位・行をまたいで消したものと、
+    /// `%` `(` `)` `{` `}` `` ` `` `/` `?` `n` `N` `*` `#` で消したもの（Vi と同じ）
+    pub numbered: bool,
+}
+
+impl Removal {
+    /// 行単位か行をまたいで消した
+    pub const LINES: Self = Self {
+        lines: true,
+        numbered: true,
+    };
+
+    /// 1 行の中から消した。`numbered` は `"1` にも入れる（`%` などで消した）か
     #[must_use]
-    pub fn of(operator: Operator) -> Self {
-        if operator == Operator::Yank {
-            Self::Yank
-        } else {
-            Self::Delete
+    pub const fn in_line(numbered: bool) -> Self {
+        Self {
+            lines: false,
+            numbered,
         }
     }
+
+    /// 行単位か、消した文字列 `text` が行をまたぐなら [`Self::LINES`]、でなければ [`Self::in_line`]
+    #[must_use]
+    pub fn of(linewise: bool, text: &str, numbered: bool) -> Self {
+        if linewise || text.contains('\n') {
+            Self::LINES
+        } else {
+            Self::in_line(numbered)
+        }
+    }
+}
+
+/// 番号のレジスタ（`'1'`〜`'9'`）の、[`Registers::numbered`] での位置
+fn slot(digit: char) -> Option<usize> {
+    let number = usize::try_from(digit.to_digit(10)?).ok()?;
+    number.checked_sub(1)
 }
 
 impl Registers {
@@ -709,21 +870,29 @@ impl Registers {
                 self.named.get(&letter)
             }
             Some(RegisterName::Yanked) => self.yanked.as_ref(),
-            Some(RegisterName::BlackHole | RegisterName::Unsupported(_)) => None,
+            Some(RegisterName::Numbered(digit)) => self.numbered.get(slot(digit)?)?.as_ref(),
+            Some(RegisterName::SmallDelete) => self.small_delete.as_ref(),
+            Some(
+                RegisterName::BlackHole | RegisterName::ReadOnly(_) | RegisterName::Unsupported(_),
+            ) => None,
             Some(RegisterName::Clipboard) => self.clipboard.as_ref(),
         }
     }
 
-    /// ヤンク・削除（`taken`）した `register` を `name` に書く（Vim と同じ）:
-    /// - 前置きなし・`""`: 名前のないレジスタに。ヤンクなら `"0` にも。設定（`sync`）がつなぐと決めていれば
-    ///   OS のクリップボードにも（[`ClipboardSync::Yank`] はヤンクだけ）
-    /// - `"a`: `a` と名前のないレジスタに（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
-    /// - `"0`: `"0` と名前のないレジスタに
-    /// - `"+`: クリップボードと名前のないレジスタに（`sync` に関わらず）
-    /// - `"_`: どこにも書かない
-    /// - zz が持たない名前（`"1` など）: 前置きなしと同じ
+    /// ヤンク・削除（`taken`）した `register` を `name` に書く（Neovim と同じ）:
+    /// - 前置きなし: ヤンクなら `"0` に。設定（`sync`）がつなぐと決めていれば OS のクリップボードにも
+    ///   （[`ClipboardSync::Yank`] はヤンクだけ）
+    /// - `""`: `"0` に（消したものも）。クリップボードは前置きなしと同じ
+    /// - `"a`: `a` に（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
+    /// - `"0` `"1`〜`"9` `"-`: そのレジスタに
+    /// - `"+`: クリップボードに（`sync` に関わらず）
+    /// - `"_` と読むだけのレジスタ（`".` など。オペレータは書く前に断る）: どこにも書かない（番号のレジスタも
+    ///   ずらさない）
+    /// - zz が持たない名前（`"#` など）: 前置きなしと同じ
     ///
-    /// OS のクリップボードに書くなら、その中身を返す
+    /// 消したものは、名前に関わらず（`"_` を除く）、[`Removal::numbered`] なら番号のレジスタをずらして `"1` に入れ、
+    /// 前置きなしで 1 行の中から消したなら `"-` にも入れる。名前のないレジスタは最後に書いたものと同じ中身
+    /// （`"A` で足したなら足したあとの `a`）。OS のクリップボードに書くなら、その中身を返す
     pub fn write(
         &mut self,
         name: Option<RegisterName>,
@@ -732,10 +901,10 @@ impl Registers {
         sync: ClipboardSync,
     ) -> Option<Register> {
         let mut copied = None;
-        let stored = match name {
-            Some(RegisterName::BlackHole) => return None,
+        let mut stored = match name {
+            Some(RegisterName::BlackHole | RegisterName::ReadOnly(_)) => return None,
             None | Some(RegisterName::Unnamed | RegisterName::Unsupported(_)) => {
-                if taken == Taken::Yank {
+                if taken == Taken::Yank || name == Some(RegisterName::Unnamed) {
                     self.yanked = Some(register.clone());
                 }
                 let sync = match sync {
@@ -746,29 +915,53 @@ impl Registers {
                 if sync {
                     copied = Some(register.clone());
                 }
-                register
+                register.clone()
             }
             Some(RegisterName::Named(letter)) => {
                 self.named.insert(letter, register.clone());
-                register
+                register.clone()
             }
             Some(RegisterName::Append(letter)) => {
                 let joined = match self.named.remove(&letter) {
-                    Some(old) => old.appended(register),
-                    None => register,
+                    Some(old) => old.appended(register.clone()),
+                    None => register.clone(),
                 };
                 self.named.insert(letter, joined.clone());
                 joined
             }
             Some(RegisterName::Yanked) => {
                 self.yanked = Some(register.clone());
-                register
+                register.clone()
+            }
+            Some(RegisterName::Numbered(digit)) => {
+                if let Some(slot) = slot(digit).and_then(|slot| self.numbered.get_mut(slot)) {
+                    *slot = Some(register.clone());
+                }
+                register.clone()
+            }
+            Some(RegisterName::SmallDelete) => {
+                self.small_delete = Some(register.clone());
+                register.clone()
             }
             Some(RegisterName::Clipboard) => {
                 copied = Some(register.clone());
-                register
+                register.clone()
             }
         };
+        if let Taken::Delete(removal) = taken {
+            if removal.numbered {
+                self.numbered.rotate_right(1);
+                self.numbered[0] = Some(register.clone());
+                // `"A` で足したなら、名前のないレジスタは足したあとの `a` のまま
+                if !matches!(name, Some(RegisterName::Append(_))) {
+                    stored = register.clone();
+                }
+            }
+            if !removal.lines && matches!(name, None | Some(RegisterName::Unsupported(_))) {
+                self.small_delete = Some(register.clone());
+                stored = register;
+            }
+        }
         if let Some(copied) = &copied {
             self.clipboard = Some(copied.clone());
         }
@@ -798,7 +991,7 @@ impl Registers {
         self.clipboard = Some(register);
     }
 
-    /// `:reg` に並べる中身（`""` `"0` `"a`〜`"z` `"+` の順。空のものは出さない）。
+    /// `:reg` に並べる中身（`""` `"0` `"1`〜`"9` `"a`〜`"z` `"-` `"+` の順。Neovim と同じ。空のものは出さない）。
     /// `names` が空でなければ、そこに書いた名前だけ（`:reg a0`）
     #[must_use]
     pub fn listing(&self, names: &str) -> Vec<(char, String)> {
@@ -813,9 +1006,13 @@ impl Registers {
         };
         add('"', self.unnamed.as_ref());
         add('0', self.yanked.as_ref());
+        for (digit, register) in ('1'..='9').zip(&self.numbered) {
+            add(digit, register.as_ref());
+        }
         for (letter, register) in &self.named {
             add(*letter, Some(register));
         }
+        add('-', self.small_delete.as_ref());
         add('+', self.clipboard.as_ref());
         shown
     }
@@ -825,17 +1022,65 @@ impl Registers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub keys: Vec<KeyInput>,
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`MacroStep::Typed`]）と、貼ったキー
+    /// （[`MacroStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
+    pub pieces: Vec<MacroStep>,
     pub inserted: Option<String>,
+}
+
+/// 最後に入力したもの（`".`。Neovim の `get_last_insert`）。Insert モードを抜けるときに、`.` で繰り返す入力と
+/// 同じ形で覚える（[`Change::pieces`] と [`Change::inserted`]。置換モード（`R`）は上書きした文字列、`r{char}` は
+/// その 1 文字）。回数の分は含めない（`3ixy<Esc>` は `xy`）
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Inserted {
+    pub pieces: Vec<MacroStep>,
+    pub text: String,
+}
+
+impl Inserted {
+    /// 入力した文字列（`Ctrl-R Ctrl-O` などのキーは除く。`:reg` と案内で見せる）
+    #[must_use]
+    pub fn flat(&self) -> String {
+        let mut text = String::new();
+        for piece in &self.pieces {
+            if let MacroStep::Typed(typed) = piece {
+                text.push_str(typed);
+            }
+        }
+        text.push_str(&self.text);
+        text
+    }
+}
+
+/// 読むだけのレジスタ（[`RegisterName::ReadOnly`]）を並べる順（`:reg` と案内。Neovim と同じ）
+pub const READ_ONLY_REGISTERS: [char; 4] = ['.', ':', '%', '/'];
+
+impl Memory {
+    /// 読むだけのレジスタ `key` の中身: `".` は入力した文字列、`":` は Ex コマンド、`"/` は Vim の書き方の
+    /// パターン（[`LastSearch::vim_pattern`]）、`"%` は `file_name`。まだなければ `None`
+    #[must_use]
+    pub fn read_only_register(&self, key: char, file_name: Option<&str>) -> Option<String> {
+        match key {
+            '.' => self.last_inserted.as_ref().map(Inserted::flat),
+            ':' => self.last_ex.clone(),
+            '/' => self.last_search.as_ref().map(LastSearch::vim_pattern),
+            '%' => file_name.map(str::to_string),
+            _ => None,
+        }
+    }
 }
 
 /// 記録中の変更
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Recording {
     pub keys: Vec<KeyInput>,
-    /// Insert モードに入った位置
+    /// Insert モードに入った位置（`Ctrl-R` で貼ったら、貼ったものの後ろ）
     pub insert_start: Option<usize>,
-    /// ヤンク以外のオペレータを当てた。テキストが変わらなくても直前の変更になる
-    /// （字下げのない行の `<<` のあとの `.` は `<<`。Vim と同じ）
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`Change::pieces`]）
+    pub pieces: Vec<MacroStep>,
+    /// ヤンク以外のオペレータを当てたか、Normal モードで貼った（`p` `P` `gp` `gP`）。テキストが変わらなくても
+    /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
+    /// Vim と同じ）
     pub operated: bool,
 }
 
@@ -873,6 +1118,77 @@ pub struct LastSearch {
     pub smart_case: SmartCase,
     /// 一致する所を強調表示するか（Vim の 'hlsearch'。`:noh` で消え、次に探すとまた出る）
     pub highlight: Highlight,
+    /// パターンをどう作ったか（`"/` を Vim の書き方で返すため）
+    pub source: SearchSource,
+}
+
+/// 検索のパターンをどう作ったか（[`LastSearch::vim_pattern`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchSource {
+    /// `/` `?` `:s` `:g` で打った
+    #[default]
+    Typed,
+    /// `*` `#`（単語全体）
+    Word,
+    /// `g*` `g#`（単語の一部も）
+    WordPart,
+    /// Visual モードの `*` `#`（選んだ文字列）
+    Selection,
+}
+
+/// `*` `#` のパターン（`(?-u:\b)word(?-u:\b)`。[`SmartCase::Ignored`]）の境目の書き方
+const WORD_BOUNDARY: &str = r"(?-u:\b)";
+
+impl LastSearch {
+    /// `"/` の中身: パターン。`*` `#` `g*` `g#` と Visual モードの `*` `#` で探したものは、zz の正規表現から
+    /// Neovim が作るパターンに戻す: `*` `#` は `\<word\>`（漢字などの境目を付けないパターンも）、`g*` `g#` は
+    /// 単語のまま、Visual モードの `*` `#` は `\V` のあとに選んだ文字列（`\` と探す向きの区切り `/` `?` の前に
+    /// `\`、改行は `\n`。Neovim の既定の割り当て）。そのあとの `/` Enter で探し直したものも同じ
+    #[must_use]
+    pub fn vim_pattern(&self) -> String {
+        let escaped = match self.source {
+            SearchSource::Typed => return self.pattern.clone(),
+            SearchSource::Word => self
+                .pattern
+                .strip_prefix(WORD_BOUNDARY)
+                .and_then(|rest| rest.strip_suffix(WORD_BOUNDARY))
+                .unwrap_or(&self.pattern),
+            SearchSource::WordPart | SearchSource::Selection => &self.pattern,
+        };
+        // `regex::escape` で付けた `\` を外す
+        let mut plain = String::new();
+        let mut chars = escaped.chars();
+        while let Some(ch) = chars.next() {
+            plain.push(if ch == '\\' {
+                chars.next().unwrap_or(ch)
+            } else {
+                ch
+            });
+        }
+        match self.source {
+            SearchSource::Word => format!(r"\<{plain}\>"),
+            SearchSource::Selection => {
+                let separator = match self.direction {
+                    Direction::Forward => '/',
+                    Direction::Backward => '?',
+                };
+                let mut pattern = String::from(r"\V");
+                for ch in plain.chars() {
+                    match ch {
+                        '\n' => pattern.push_str(r"\n"),
+                        '\\' => pattern.push_str(r"\\"),
+                        _ if ch == separator => {
+                            pattern.push('\\');
+                            pattern.push(ch);
+                        }
+                        _ => pattern.push(ch),
+                    }
+                }
+                pattern
+            }
+            SearchSource::Typed | SearchSource::WordPart => plain,
+        }
+    }
 }
 
 /// 検索のパターンの後ろに付けたオフセット（`/foo/e+1` の `e+1`。Vim の `:help search-offset`）。
@@ -901,6 +1217,32 @@ pub enum Highlight {
 pub enum SmartCase {
     Applies,
     Ignored,
+}
+
+/// `U` で戻す行（Neovim の `b_u_line_ptr` `b_u_line_lnum` `b_u_line_colnr`）
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LineUndo {
+    pub saved: Option<SavedLine>,
+    /// Insert / 置換モードで、次にテキストを変えるときに行を覚えるか（入ったときと、矢印で動いたあと。Neovim の
+    /// `ins_need_undo` と `arrow_used`）
+    pub on_next_change: bool,
+    /// 脱出シーケンス（`jk`）の 1 文字目を打つ前に行を覚えたなら、その前の覚え。続けて抜けたら、打たなかった
+    /// ことになるので戻す
+    pub before_escape: Option<Remembered>,
+}
+
+/// 覚えていた行（なければ `None`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remembered(pub Option<SavedLine>);
+
+/// 1 行だけを変えたときに覚えた、変える前の行
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedLine {
+    /// 行番号。あとで上に行を足したり消したりしても動かさない（Neovim と同じく、`U` はその番号の行を戻す）
+    pub line: usize,
+    pub text: String,
+    /// `U` のあとのカーソルの列（行頭からのバイト数）。覚えたときのカーソルの列
+    pub column: usize,
 }
 
 /// モードをまたいで覚えておくもの
@@ -939,8 +1281,14 @@ pub struct Memory {
     pub last_macro: Option<char>,
     /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）
     pub last_recorded: Option<char>,
-    /// 直前に確定した Ex コマンド（`@:` で繰り返す）
+    /// 直前に確定した Ex コマンド（`@:` で繰り返す。`":` で読む）
     pub last_ex: Option<String>,
+    /// 最後に入力したもの（`".` で読む。[`Inserted`]）
+    pub last_inserted: Option<Inserted>,
+    /// `gq` `gw` で整形する幅（Vim の 'textwidth'。`:set tw`。0 なら [`crate::vim::format::DEFAULT_TEXT_WIDTH`]）
+    pub text_width: usize,
+    /// `U` で戻す行
+    pub line_undo: LineUndo,
 }
 
 #[cfg(test)]
@@ -983,6 +1331,11 @@ mod tests {
         assert_eq!(Operator::ToggleCase.convert_case("AbC"), "aBc");
         // 1 文字どうし（`:s` の `\U` と同じ。`ß` は `SS` ではなく `ẞ`）
         assert_eq!(Operator::ToggleCase.convert_case("ß"), "ẞ");
+        // rot13 は ASCII の英字だけ
+        assert_eq!(
+            Operator::Rot13.convert_case("Hello, Zz! éß 語"),
+            "Uryyb, Mm! éß 語"
+        );
     }
 
     proptest! {
@@ -991,6 +1344,13 @@ mod tests {
         fn toggle_case_twice_is_identity_for_ascii(text in "[a-zA-Z0-9 _.-]{0,30}") {
             let toggle = |text: &str| Operator::ToggleCase.convert_case(text);
             prop_assert_eq!(toggle(&toggle(&text)), text);
+        }
+
+        /// rot13 を 2 回すると元に戻る
+        #[test]
+        fn rot13_twice_is_identity(text in "\\PC{0,30}") {
+            let rot13 = |text: &str| Operator::Rot13.convert_case(text);
+            prop_assert_eq!(rot13(&rot13(&text)), text);
         }
     }
 }

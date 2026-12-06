@@ -11,14 +11,18 @@ use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Prompt, Reaction};
 use crate::vim::input::{Event, View, Viewport, Wrap};
-use crate::vim::state::{Change, CommandLine, Mode, Recording, Visual, VisualKind};
+use crate::vim::state::{
+    Change, CommandLine, Inserted, MacroStep, Mode, Recording, Visual, VisualKind,
+};
 use crate::vim::text::VimText;
 
 use super::Step;
 use super::insert::untouched_indent;
+use super::line_undo::save_line_before_inserting;
+use super::read_only::{names_read_only, type_inserted};
 
 /// `before` と `after` の違う所: `before` の中の範囲と、そこに入る `after` の文字列（前後の同じ所を除く。文字の境界に合わせる）
-fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
+pub(super) fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
     let mut prefix = before
         .bytes()
         .zip(after.bytes())
@@ -63,6 +67,29 @@ fn with_count(keys: &[KeyInput], count: usize, at: Millis) -> Vec<KeyInput> {
         .map(|digit| KeyInput::plain(Key::Char(digit), at))
         .chain(rest.iter().copied())
         .collect()
+}
+
+/// 番号のレジスタ（`"1`〜`"8`）を前に付けた変更を `.` で繰り返すときは、次の番号のレジスタを使う
+/// （`"1p..` は `"2p` `"3p` を貼る。`"9` はそのまま。Vim と同じ）。前に付けたレジスタは、記録の頭の回数と、
+/// Visual の選択を作り直すキー（[`Step::visual_selection_keys`]）のあとにある
+fn next_numbered(keys: &mut [KeyInput]) {
+    let leading = |key: &KeyInput| match (key.key, key.modifier) {
+        (Key::Char(ch), Modifier::None) => {
+            ch.is_ascii_digit() || matches!(ch, 'v' | 'V' | 'j' | 'l' | '$')
+        }
+        (Key::Char('v'), Modifier::Control) => true,
+        _ => false,
+    };
+    let start = keys.iter().take_while(|key| leading(key)).count();
+    if let Some([quote, name, ..]) = keys.get_mut(start..)
+        && quote.key == Key::Char('"')
+        && quote.modifier == Modifier::None
+        && name.modifier == Modifier::None
+        && let Key::Char(digit @ '1'..='8') = name.key
+        && let Some(next) = char::from_u32(u32::from(digit) + 1)
+    {
+        name.key = Key::Char(next);
+    }
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -164,6 +191,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if changed {
                     memory.last_change = Some(Change {
                         keys: recording.keys.clone(),
+                        pieces: Vec::new(),
                         inserted: None,
                     });
                 }
@@ -185,26 +213,81 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する
+    /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する。入力したものは `".` にも覚える
     pub(super) fn record_inserted_text(&mut self, end: usize) {
         let Some(Recording {
             keys,
             insert_start: Some(start),
+            pieces,
             ..
         }) = self.vim.memory.recording.take()
         else {
+            // `.` の記録がない入力（オペレータのあとの検索 `c/foo<CR>` から入った）も、`".` には入力の始まりから
+            // 覚える
+            if let Mode::Insert(insert) = &self.vim.mode
+                && let Some(start) = insert.start
+            {
+                self.vim.memory.last_inserted = Some(Inserted {
+                    text: self.text.substring(start..end),
+                    ..Inserted::default()
+                });
+            }
             return;
         };
         // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
         let inserted = self.text.substring(start..end);
+        self.vim.memory.last_inserted = Some(Inserted {
+            pieces: pieces.clone(),
+            text: inserted.clone(),
+        });
         self.vim.memory.last_change = Some(Change {
             keys,
+            pieces,
             inserted: Some(inserted),
         });
     }
 
+    /// Insert モードの `Ctrl-R` で貼る（`keys` は `Ctrl-R` からレジスタの名前まで）前: `.` の記録に、ここまでに打った
+    /// 文字列（入力の始まりから `cursor` まで）と貼るキーを足す。貼ったあとで、入力の始まりを貼ったものの後ろへ
+    /// 置き直す（[`Self::restart_recorded_insert`]）。`Ctrl-O` から戻ってまだ何も打っていなければ、このキーから
+    /// 残す（[`Self::start_typing`]。Neovim と同じ）
+    pub(super) fn record_insert_keys(&mut self, cursor: usize, keys: &[KeyInput]) {
+        let Some(Recording {
+            insert_start,
+            pieces,
+            ..
+        }) = &mut self.vim.memory.recording
+        else {
+            return;
+        };
+        let start = *insert_start.get_or_insert(cursor);
+        pieces.push(MacroStep::Typed(self.text.substring(start..cursor)));
+        pieces.extend(keys.iter().copied().map(MacroStep::Key));
+    }
+
+    /// `.` の記録で、入力の始まりがまだなければ（`Ctrl-O` から戻ってまだ何も打っていない。
+    /// [`Self::start_typing`]）`at` にする（`Ctrl-R` で打ったように入れる前）
+    pub(super) fn start_recorded_insert(&mut self, at: usize) {
+        if let Some(recording) = &mut self.vim.memory.recording {
+            recording.insert_start.get_or_insert(at);
+        }
+    }
+
+    /// `.` の記録で、入力の始まりを `at` に置き直す（`Ctrl-R` で貼ったものの後ろ・`Ctrl-T` `Ctrl-D` のあと）
+    pub(super) fn restart_recorded_insert(&mut self, at: usize) {
+        if let Some(Recording {
+            insert_start: Some(start),
+            ..
+        }) = &mut self.vim.memory.recording
+        {
+            *start = at;
+        }
+    }
+
     /// `.`: 記録したキーを、テキストに当てながら順に処理し直す。
     /// 回数を付けたら、元の回数の代わりに使う（`s<Esc>2.` は `2s`、`ix<Esc>3.` は `3ix<Esc>`。Vim と同じ）。
+    /// 番号のレジスタは次の番号にする（[`next_numbered`]。繰り返した変更が直前の変更になるので、続けて `.` を
+    /// 打てば番号が進む）。
     ///
     /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す。
     fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) {
@@ -214,6 +297,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(count) = count {
             change.keys = with_count(&change.keys, count, input.at);
         }
+        next_numbered(&mut change.keys);
         let mut replay = Replay::new(self);
         // オペレータのあとの検索（`d/foo<CR>`）は、コマンドラインに打った文字をため、Enter で確定する
         // （入力欄は開かない）
@@ -235,9 +319,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         self.out
             .retain(|command| !matches!(command, Command::OpenCommandLine(_)));
+        // 読むだけのレジスタへの変更（`".cw`）は、消さずに入力を始めて鳴らしたところで止まり、Insert モードのまま
+        // （Neovim は鳴らすときに残りのキーを捨てる）
+        if self.vim.failed && names_read_only(&change.keys) {
+            return;
+        }
         if matches!(self.vim.mode, Mode::Insert(_)) {
             let inserted = change.inserted.unwrap_or_default();
-            self.out.extend(replay.type_text(self.vim, &inserted));
+            self.out.extend(type_inserted(
+                self.vim,
+                &mut replay,
+                &change.pieces,
+                &inserted,
+            ));
             let escape = KeyInput::plain(Key::Escape, input.at);
             self.out.extend(replay.run(self.vim, Event::Key(escape)));
         }
@@ -389,6 +483,16 @@ impl<'a> Replay<'a> {
         others
     }
 
+    /// 今のカーソル
+    pub(super) fn cursor(&self) -> usize {
+        self.selection.start
+    }
+
+    /// 今のカーソルの行
+    pub(super) fn cursor_line(&self) -> usize {
+        VimText::new(&self.buffer).line(self.selection.start)
+    }
+
     /// 行を追い始める。返すのは今の行ごとの名札（行番号の順）
     pub(super) fn track_lines(&mut self) -> Vec<u64> {
         let tags = LineTags::new(self.buffer.line_count());
@@ -439,6 +543,8 @@ impl<'a> Replay<'a> {
                 recording.insert_start.get_or_insert(start);
             }
         }
+        let text = VimText::new(&self.buffer);
+        save_line_before_inserting(&mut vim.memory.line_undo, &text, at, inserted);
         let commands = vec![
             Command::Replace {
                 range: start..at,

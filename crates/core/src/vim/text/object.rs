@@ -180,13 +180,15 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         Some(lower..upper)
     }
 
-    /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。
-    pub fn tag_object(&self, offset: usize, scope: Scope) -> Option<Range<usize>> {
+    /// `it` `at`: カーソルを囲むタグの組の、内側から数えて `count` 番目（1 なら一番内側。足りなければ `None`。
+    /// Neovim の `current_tagblock`）。`it` はタグの中身、`at` はタグごと。
+    pub fn tag_object(&self, offset: usize, scope: Scope, count: usize) -> Option<Range<usize>> {
         // 組は閉じタグの順にでき、内側の組ほど先に閉じる。カーソルを囲む最初の組が一番内側
         let (open, close) = self
             .tag_pairs()
             .into_iter()
-            .find(|(open, close)| open.start <= offset && offset < close.end)?;
+            .filter(|(open, close)| open.start <= offset && offset < close.end)
+            .nth(count.saturating_sub(1))?;
         Some(if scope == Scope::Around {
             open.start..close.end
         } else {
@@ -246,6 +248,54 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             open_position,
             self.matching_close(open_position, open, close)?,
         ))
+    }
+
+    /// `2i(` など、回数（2 以上）を付けた括弧の組（Neovim の `current_block`）: カーソルの手前の閉じていない
+    /// 開き括弧から数えて `count` 番目に外側の開き括弧の組。手前になければ、同じ行の後ろへ開き括弧を `count` 回
+    /// 探した組。足りなければ `None`
+    pub fn counted_bracket_pair(
+        &self,
+        offset: usize,
+        open: char,
+        close: char,
+        count: usize,
+    ) -> Option<(usize, usize)> {
+        if count <= 1 {
+            return self.bracket_pair(offset, open, close);
+        }
+        // 開き括弧の上なら、その括弧も手前に数える（[`Self::bracket_pair`] と同じ）
+        let from = if self.char_at(offset) == Some(open) {
+            self.next(offset)
+        } else {
+            offset
+        };
+        let open_at = match self.unclosed_open_before(from, open, close) {
+            Some(first) => self.outer_open(first, open, close, count - 1)?,
+            None => self.later_open(offset, open, close, count)?,
+        };
+        Some((open_at, self.matching_close(open_at, open, close)?))
+    }
+
+    /// `open_at` の開き括弧から `times` 回、外側の閉じていない開き括弧へ（Neovim の `findmatch` で後ろへ探す）
+    pub(super) fn outer_open(
+        &self,
+        open_at: usize,
+        open: char,
+        close: char,
+        times: usize,
+    ) -> Option<usize> {
+        (0..times).try_fold(open_at, |at, _| self.unclosed_open_before(at, open, close))
+    }
+
+    /// `from` から `times` 回、同じ行の後ろの開き括弧へ（[`Self::open_later_on_the_line`]）
+    pub(super) fn later_open(
+        &self,
+        from: usize,
+        open: char,
+        close: char,
+        times: usize,
+    ) -> Option<usize> {
+        (0..times).try_fold(from, |at, _| self.open_later_on_the_line(at, open, close))
     }
 
     /// `open_position` の開き括弧と組になる閉じ括弧

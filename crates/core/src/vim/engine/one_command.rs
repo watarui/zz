@@ -9,7 +9,7 @@
 //! 戻る位置は Neovim に合わせる（Neovim は戻るまでの間、行末の後ろにもカーソルを置ける）:
 //! - 行末で `Ctrl-O` を押して（そのあと `0` `^` で動いていなければ）同じ番号の行の最後の文字の上にいるか、
 //!   上下に動くときの列がカーソルより右
-//!   （`$` のあと・短い行へ `j`）で最後の文字の上にいるなら、行末へ
+//!   （`$` `g$` のあと・短い行へ `j`）で最後の文字の上にいるなら、行末へ
 //! - 消して（`x` `dw` `D` `vld` …）行末に残ったら、行末へ。`~` で行の最後の文字を変えたときも
 //! - `dd` `<<` `Vd` などで列を保って移り、行末より右なら行末へ（`Landing::Kept`）。`J` で空白だけの行を
 //!   つないだら、つないだ所（行末）へ
@@ -23,7 +23,8 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::Event;
-use crate::vim::state::{Insert, Mode, OneCommand, Recording, Visual};
+use crate::vim::keymap::Lead;
+use crate::vim::state::{Insert, Mode, OneCommand, Pending, Prefix, Recording, Visual};
 use crate::vim::text::DisplayColumn;
 
 use super::Step;
@@ -104,8 +105,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `Ctrl-O` のあとのイベントを処理し終えた: コマンドを打ち終えたなら Insert モードへ戻る。
-    /// `visual` はイベントの前の Visual モードの選択
-    pub(super) fn finish_one_command(&mut self, event: Event<'_>, visual: Option<Visual>) {
+    /// `visual` `pending` はイベントの前の Visual モードの選択と入力途中のキー
+    pub(super) fn finish_one_command(
+        &mut self,
+        event: Event<'_>,
+        visual: Option<Visual>,
+        pending: Pending,
+    ) {
         let Some(one) = self.vim.one_command else {
             return;
         };
@@ -134,13 +140,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             return;
         }
-        let key = match event {
-            Event::Key(input) => Some(input),
+        // 貼るキー（`p` `P` `gp` `gP`）か。オペレータのあとの `ip` `ap` と、`rp` `fp` の `p` は貼るキーでない
+        let put_key = match event {
+            Event::Key(input) if pending.operator.is_none() => {
+                matches!(pending.prefix, None | Some(Prefix::Lead(Lead::G))).then_some(input)
+            }
             _ => None,
         };
-        let target = self.insert_position(one, key, visual);
+        let target = self.insert_position(one, put_key, visual, pending);
         self.vim.mode = Mode::Insert(Insert::default());
         self.vim.memory.desired_column = None;
+        // `U` で戻す行は、Insert モードに入ったときと同じく、次にテキストを変えるときに覚える（Neovim の
+        // `ins_need_undo`）
+        self.save_line_on_next_change();
         // 打ち始めた所から `.` に残す（[`Self::start_typing`]。マクロも同じ）
         self.vim.memory.recording = Some(Recording {
             keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
@@ -152,12 +164,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 戻る Insert モードのカーソル（モジュールの説明の決まり）。コマンドのあとのカーソルをエディタや Shell が
-    /// 決める（元に戻す・タブを移るなど）なら `None`（動かさない）
+    /// 決める（元に戻す・タブを移るなど）なら `None`（動かさない）。`key` はコマンドを打ち終えたキー（オペレータの
+    /// あとと、文字を待っていたあとなら `None`）
     fn insert_position(
         &self,
         one: OneCommand,
         key: Option<KeyInput>,
         visual: Option<Visual>,
+        pending: Pending,
     ) -> Option<usize> {
         let known = self.out.iter().all(|command| {
             matches!(
@@ -229,7 +243,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = text.line(target);
         let range = text.line_range(line);
         let on_last = target < range.end && target == text.last_char_start(line);
+        // `g$` は Neovim では段の最後の列へ動き、戻るまでの間は行末の後ろにも行ける
+        let screen_row_end = pending.prefix == Some(Prefix::Lead(Lead::G))
+            && key.is_some_and(|input| input.key == Key::Char('$'));
         let right_of = match self.vim.memory.desired_column {
+            _ if screen_row_end => true,
             Some(DisplayColumn::End) => true,
             Some(DisplayColumn::At(column)) => {
                 column > text.display_column(target, self.tab_width())

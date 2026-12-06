@@ -15,14 +15,19 @@
 //! | `engine/motion.rs` | モーション（`hjkl` `w` `e` `f` `%` `H` `M` `L` `gg` `G` `{` `}` …）の行き先とスクロール（`Ctrl-d` など） |
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
 //! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
+//! | `engine/comment.rs` | コメントの付け外し（`gc` `gcc`、オペレータのあとの `gc`） |
 //! | `engine/edit.rs` | オペレータを使わない小さな編集（`r` `~` `J`） |
+//! | `engine/line_undo.rs` | `U`（最後に変えた 1 行を戻す）と、そのために変える前の行を覚える |
 //! | `engine/increment.rs` | 数を足す・引く（`Ctrl-A` `Ctrl-X`。Visual の `g Ctrl-A` で連番） |
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
+//! | `engine/insert_register.rs` | Insert モードの `Ctrl-R`（レジスタを打ったように入れる・貼る） |
+//! | `engine/insert_shift.rs` | Insert モードの `Ctrl-T` `Ctrl-D`（行の字下げをずらす） |
 //! | `engine/one_command.rs` | Insert モードの `Ctrl-O`（Normal モードのコマンドを 1 つ打って Insert モードへ戻る） |
 //! | `engine/replace.rs` | 置換モード（`R`。打った文字で上書きし、Backspace で戻す） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
+//! | `engine/read_only.rs` | 読むだけのレジスタ（`".` `":` `"/` `"%`。`".p` で入力し直す・書こうとしたら断る） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`） |
@@ -35,12 +40,17 @@
 
 mod block;
 mod command_line;
+mod comment;
 mod edit;
 mod execute;
+mod format;
 mod global;
 mod increment;
 mod insert;
+mod insert_register;
+mod insert_shift;
 mod key_command;
+mod line_undo;
 mod lines;
 mod macros;
 mod marks;
@@ -48,6 +58,7 @@ mod motion;
 mod normal;
 mod one_command;
 mod operator;
+mod read_only;
 mod register;
 mod repeat;
 mod replace;
@@ -76,14 +87,18 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     vim.failed = false;
     let one_command = vim.one_command.is_some();
     let visual = vim.mode.visual();
+    let pending = vim.pending;
     let cursor = vim
         .mode
         .visual()
         .map_or(view.selection.start, |visual| visual.head);
     let register = vim.pending.register;
+    let force = vim.pending.force;
     let mut step = Step {
         vim,
         register,
+        force,
+        register_one: false,
         text: VimText::at_cursor(view.text, cursor),
         view,
         out: Vec::new(),
@@ -121,7 +136,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     };
     // Insert モードの `Ctrl-O` のあと: コマンドを打ち終えたら Insert モードへ戻る
     if handled && one_command {
-        step.finish_one_command(event, visual);
+        step.finish_one_command(event, visual, pending);
     }
     if handled {
         Reaction::Handled(step.out)
@@ -153,6 +168,12 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     /// このキーで当てるコマンドのレジスタ（前のキーまでに `"a` などで選んだもの。打ちかけのキーを捨てても、
     /// このキーの間は残す）
     register: Option<RegisterName>,
+    /// このキーで当てるオペレータの範囲の形（前のキーまでに `dv` などで決めたもの。[`Pending::force`]。
+    /// テキストオブジェクトや検索の確定は、打ちかけを捨ててから当てるので、このキーの間は残す）
+    force: Option<VisualKind>,
+    /// このキーのモーションで消したものは、1 行の中でも `"1` に入れる（`%` `(` `)` `{` `}` `` ` `` `/` `?` `n` `N`
+    /// `*` `#`。Neovim の `use_reg_one`。[`crate::vim::state::Removal::numbered`]）
+    register_one: bool,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<Command>,
@@ -187,14 +208,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             (key, modifier) => (key, modifier == Modifier::Control),
         };
         match self.vim.mode {
-            Mode::Insert(_) if control && key == Key::Char('o') => {
+            // `Ctrl-R` のあとの `Ctrl-O` はレジスタの入れ方（`Ctrl-R Ctrl-O a`）
+            Mode::Insert(ref insert)
+                if control && key == Key::Char('o') && insert.register.is_none() =>
+            {
                 self.insert_one_command(input);
                 true
             }
-            Mode::Insert(_) => {
+            Mode::Insert(ref insert) => {
+                // `Ctrl-R` のあとのレジスタの名前は、打った文字ではない（入れたなら `insert_register.rs` が入力の
+                // 始まりを置く）
+                let register_name = insert.register.is_some();
                 let pending = self.escape_pending();
                 let handled = self.insert_key(key, control, input);
-                self.start_typing(key, control, pending);
+                if !register_name {
+                    self.start_typing(key, control, pending);
+                }
                 handled
             }
             // 受け取ったキーだけ `.` とマクロに記録する（矢印などエディタに任せたキーは、Insert モードと同じく残さない）

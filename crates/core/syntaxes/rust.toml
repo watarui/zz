@@ -1,3 +1,4 @@
 name = "Rust"
 extensions = ["rs"]
+line_comment = "//"
 grammar = "rust"

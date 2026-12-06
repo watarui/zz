@@ -1,3 +1,4 @@
 name = "Kotlin"
 extensions = ["kt", "kts"]
+line_comment = "//"
 grammar = "kotlin"

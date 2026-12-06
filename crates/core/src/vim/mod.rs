@@ -12,6 +12,7 @@ mod comments;
 mod engine;
 mod ex;
 pub mod ex_catalog;
+mod format;
 mod highlight;
 mod hints;
 mod input;

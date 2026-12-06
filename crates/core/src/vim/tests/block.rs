@@ -131,14 +131,15 @@ fn blockwise(text: &str) -> Register {
     }
 }
 
-/// 矩形選択の `p`: 1 行の文字列なら、各行の矩形を同じ文字列で置き換える。消した矩形はレジスタへ
+/// 矩形選択の `p`: 1 行の文字列なら、各行の矩形を同じ文字列で置き換える。消した矩形はレジスタへ。カーソルは
+/// 最初の行の貼った最後の文字へ（Neovim と同じ）
 #[test]
 fn put_characters_over_a_block_replaces_each_line() {
     let mut vim = Harness::new("|TEXT\naaavvaaa\nbbbvvbbb\ncccvvccc");
     vim.keys("yiwj3l");
     vim.control('v');
     vim.keys("ljjp");
-    assert_eq!(vim.marked(), "TEXT\naaa|TEXTaaa\nbbbTEXTbbb\ncccTEXTccc");
+    assert_eq!(vim.marked(), "TEXT\naaaTEX|Taaa\nbbbTEXTbbb\ncccTEXTccc");
     assert_eq!(vim.mode(), ModeKind::Normal);
     assert_eq!(
         vim.vim.memory.registers.unnamed,
@@ -242,6 +243,25 @@ fn insert_reaches_lines_that_end_at_the_block() {
     let mut vim = block("a|b\nx\nab", "jjI-");
     vim.keys("<Esc>");
     assert_eq!(vim.text.as_str(), "a-b\nx-\na-b");
+}
+
+/// 矩形の `I` の中で `Ctrl-T` `Ctrl-D` で行をずらしたら、抜けたときは、字下げの伸び縮みの分ずらした入力の始まりへ
+/// 戻る（全角の文字の途中を指さない。Neovim は `Ctrl-T` のあと行頭から同じバイト数の所へ戻るが、矩形の中の
+/// `Ctrl-T` `Ctrl-D` は差分テストで比べない）
+#[test]
+fn shifting_the_line_in_a_block_insert_leaves_where_typing_started() {
+    for (before, keys, after) in [
+        ("日本語 x1| -", "<C-v>I<C-t>Z<Esc>", "    日本語 x1|Z -"),
+        (
+            "        日本語 x|1 -",
+            "<C-v>I<C-d>Z<Esc>",
+            "    日本語 x|Z1 -",
+        ),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
 }
 
 #[test]

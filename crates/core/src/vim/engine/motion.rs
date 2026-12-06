@@ -47,6 +47,21 @@ impl Motion {
                 | Self::Percent(_)
         )
     }
+
+    /// このモーションで消したものは、1 行の中でも `"1` へ入れる（括弧・文・段落・`` ` `` の印。Neovim の
+    /// `use_reg_one`。[`crate::vim::state::Removal::numbered`]）
+    const fn deletes_to_register_one(self) -> bool {
+        matches!(
+            self,
+            Self::MatchingBracket
+                | Self::Sentence(_)
+                | Self::Paragraph(_)
+                | Self::Mark {
+                    jump: MarkJump::Exact,
+                    ..
+                }
+        )
+    }
 }
 
 /// モーションの範囲の扱い
@@ -242,12 +257,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // `>` `<` の着地は、`$` `g_` `{N}|` なら動いた先の列、ほかは動く前の列（Neovim の `curswant` を
             // 決めるモーションと決めないモーション）。`d` は、行をまたいで行単位になった `2D` も、ほかの行単位の
             // `d` と同じく動く前の列（Neovim は文字単位のモーションの `>` `<` には `nostartofline` の列を使わず、
-            // 行単位になった `d` には使う）
+            // 行単位になった `d` には使う）。オペレータのあとの `V` で行単位にしたなら動く前の列（`>V$`）
             if super::operator::shift_direction(operator).is_some()
+                && self.force != Some(VisualKind::Line)
                 && let Some(column) = self.shift_landing(motion, count, target)
             {
                 self.vim.memory.desired_column = Some(column);
             }
+            self.register_one = motion.deletes_to_register_one();
             self.apply_operator(operator, from, target, kind, false);
             self.clear_pending();
             return;
@@ -367,13 +384,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let mut offset = from;
                 for index in 0..count {
                     let next = text.word_forward(offset, big);
-                    // オペレータの最後の 1 回で次の行へ進む場合は、行末で止める（`dw` で改行を消さない）
+                    // オペレータの最後の 1 回で次の行へ進む場合は、行末で止める（`dw` で改行を消さない）。空の行
+                    // からなら次の行の頭で止める（Neovim の `fwd_word` は最初の 1 文字で行をまたいだら止まる。
+                    // 次の行が字下げしてあっても、空の行の `dw` はその行だけを消す）
                     offset = if operator.is_some()
                         && index == count - 1
                         && text.line(next) > text.line(offset)
                     {
                         let end = text.line_range(text.line(offset)).end;
-                        if end > offset { end } else { next }
+                        if end > offset { end } else { end + 1 }
                     } else {
                         next
                     };

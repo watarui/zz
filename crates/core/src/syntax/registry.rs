@@ -89,6 +89,13 @@ impl Language {
         self.0.delimiter()
     }
 
+    /// 行のコメントの記号（`//` `#` `--`。Vim の `gc` が付け外す）。囲むコメントしかない言語（Markdown・HTML・CSS）
+    /// とコメントのない言語は `None`
+    #[must_use]
+    pub fn line_comment(&self) -> Option<&str> {
+        self.0.line_comment()
+    }
+
     /// 同じ読み込みで作った定義か。
     ///
     /// 等しさ（`==`）は名前で決めるので、定義ファイルを読み直した言語とも等しい。
@@ -506,6 +513,29 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(languages.detect_path("a.note").lists(), Lists::Markdown);
+    }
+
+    /// 組み込みの言語の行のコメントの記号（Neovim の各 ftplugin の `commentstring` と同じもの。囲むコメントは持たない）
+    #[test]
+    fn builtin_languages_have_their_line_comment_marks() {
+        let languages = Languages::builtin();
+        let cases = [
+            ("a.rs", Some("//")),
+            ("a.ts", Some("//")),
+            ("a.py", Some("#")),
+            ("a.yaml", Some("#")),
+            ("Makefile", Some("#")),
+            ("a.lua", Some("--")),
+            ("a.sql", Some("--")),
+            ("a.md", None),
+            ("a.html", None),
+            ("a.css", None),
+            ("a.json", None),
+            ("a.txt", None),
+        ];
+        for (path, mark) in cases {
+            assert_eq!(languages.detect_path(path).line_comment(), mark, "{path}");
+        }
     }
 
     #[test]

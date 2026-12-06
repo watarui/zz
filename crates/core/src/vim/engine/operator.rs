@@ -1,18 +1,20 @@
-//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる
+//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?` `gq` `gw` `gc`）を範囲に当てる
 //!
 //! 範囲はモーション・テキストオブジェクト・Visual モードの選択から来る。矩形選択は `block.rs`。
+//! オペレータのあとの `v` `V` `Ctrl-V`（`dvj` `dVw` `d Ctrl-V j`）は、範囲の形を変えてから当てる
+//! （[`Step::forced`]）。
 
 use std::ops::Range;
 
 use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
-use crate::vim::state::{Mode, OnLeave, Operator};
+use crate::vim::state::{Mode, OnLeave, Operator, Visual, VisualKind};
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
+use super::format::FormatCursor;
 use super::motion::MotionKind;
-use crate::vim::state::Taken;
 
 /// 行単位の `d` `>` `<` のあとにカーソルを置く列
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +89,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         match self.vim.pending.operator {
+            // オペレータのあとの `gc` は、コメントの行のかたまり（`dgc`。`gcgc` も行ではなくかたまり）
+            Some((pending, _)) if operator == Operator::Comment => self.comment_object(pending),
             Some((pending, _)) if pending == operator => self.apply_to_lines(operator),
             None => {
                 let count = self.vim.pending.count.take();
@@ -108,8 +112,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let last = (line + lines).min(self.text.last_line());
         // Vim は最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルはそこと元の位置の前の方）。
-        // ヤンクだけは動かない（`yy` `Y` のあとのカーソルはそのまま）
-        let target = if operator == Operator::Yank {
+        // ヤンクは動かず（`yy` `Y` のあとのカーソルはそのまま）、`>>` `<<` は上下に動くときの列へ動く
+        // （`U` のあとのカーソルが、その列と元の位置の前の方になる。Neovim の `nostartofline`）
+        let target = if matches!(
+            operator,
+            Operator::Yank | Operator::Indent | Operator::Outdent
+        ) {
             let column = Column::At(self.text.column(cursor));
             self.text.clamp_normal(self.text.offset(last, column))
         } else {
@@ -118,15 +126,122 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.apply_operator(operator, cursor, target, MotionKind::Linewise, false);
     }
 
+    /// 行をまたぐ文字単位の範囲 `lower..upper`（終わりは `last_line`）の始まりより前と終わりより後ろが空白だけか。
+    /// そうなら `d` は行単位（空白だけの行を残さない。Vim の `:help d`）
+    fn blank_around(&self, lower: usize, upper: usize, last_line: usize, kind: MotionKind) -> bool {
+        let first_line = self.text.line(lower);
+        if kind == MotionKind::Linewise
+            || last_line <= first_line
+            || lower > self.text.indent_end(first_line)
+        {
+            return false;
+        }
+        let after = if kind == MotionKind::Inclusive {
+            self.text.next(upper)
+        } else {
+            upper
+        };
+        let line_end = self.text.line_range(last_line).end;
+        let rest = self.text.substring(after.min(line_end)..line_end);
+        rest.trim_matches([' ', '\t']).is_empty()
+    }
+
+    /// オペレータのあとの `v` `V`（[`Step::force`]）で、`to` で終わる `kind` の範囲の形を変える
+    /// （Neovim の `motion_force`）。`v` は行単位なら排他的な文字単位にし、文字単位なら包含と排他を入れ替える。
+    /// `V` は行単位にする。
+    ///
+    /// 排他的な範囲が行末（最後の文字の後ろ）で終わるなら、先に最後の文字までの包含にしておく（Neovim はそう
+    /// 持つ。`adjust_cursor`。`dvw` `dvl` はそこから入れ替える）。行単位のモーション（`j` `k` `G`）の行き先は、
+    /// 短い行では最後の文字（Neovim の `coladvance` は Normal モードでは行末に置かない。`dvj`）
+    pub(super) fn forced(
+        &self,
+        to: usize,
+        kind: MotionKind,
+        force: VisualKind,
+    ) -> (usize, MotionKind) {
+        let line = self.text.line_range(self.text.line(to));
+        let (to, kind) = if kind == MotionKind::Exclusive && to == line.end && to > line.start {
+            (self.text.previous(to), MotionKind::Inclusive)
+        } else if kind == MotionKind::Linewise {
+            (self.text.clamp_normal(to), kind)
+        } else {
+            (to, kind)
+        };
+        let kind = match (force, kind) {
+            (VisualKind::Line, _) => MotionKind::Linewise,
+            (_, MotionKind::Linewise | MotionKind::Inclusive) => MotionKind::Exclusive,
+            (_, MotionKind::Exclusive) => MotionKind::Inclusive,
+        };
+        (to, kind)
+    }
+
+    /// オペレータのあとの `v` `V` `Ctrl-V`（[`Step::force`]）を当てる。矩形なら、動く前と動いた先を角にした矩形の
+    /// Visual でオペレータを当て終えて `None`。ほかは範囲の終わりと種類（`v` `V` で変えたもの）と、形を決めたか。
+    /// `visual`（Visual モードの選択に当てる）なら何もしない
+    fn apply_force(
+        &mut self,
+        operator: Operator,
+        (from, to): (usize, usize),
+        kind: MotionKind,
+        visual: bool,
+    ) -> Option<(usize, MotionKind, bool)> {
+        let force = match self.force.take().filter(|_| !visual) {
+            // 整形は矩形でも行に当てる。`gw` のカーソルは動く前の所へ戻すので、行単位と同じに扱う（Neovim と同じ）
+            Some(VisualKind::Block)
+                if matches!(operator, Operator::Format | Operator::FormatKeepCursor) =>
+            {
+                Some(VisualKind::Line)
+            }
+            force => force,
+        };
+        match force {
+            // `gc` は矩形の行に当てる（どの行までかは `comment_block`）
+            Some(VisualKind::Block) if operator == Operator::Comment => {
+                self.comment_block(from, to, kind);
+                None
+            }
+            // 動かない排他的・行単位のモーション（`d Ctrl-V gc` で、カーソルの行がコメントでない・最初の空白でない
+            // 文字の上の `d Ctrl-V d` `d Ctrl-V _`）は、矩形にしても範囲が空: `d` `c` は何も消さない（Neovim は
+            // 行単位のモーションも排他的に数える。`oap->empty`）
+            Some(VisualKind::Block)
+                if matches!(kind, MotionKind::Exclusive | MotionKind::Linewise)
+                    && from == to
+                    && matches!(operator, Operator::Delete | Operator::Change) =>
+            {
+                Some((to, MotionKind::Exclusive, false))
+            }
+            Some(VisualKind::Block) => {
+                let (to, _) = self.forced(to, kind, VisualKind::Char);
+                self.clear_pending();
+                self.vim.mode = Mode::Visual(Visual {
+                    kind: VisualKind::Block,
+                    anchor: from,
+                    head: to,
+                });
+                self.apply_visual_operator(operator);
+                None
+            }
+            Some(force) => {
+                let (to, kind) = self.forced(to, kind, force);
+                Some((to, kind, true))
+            }
+            None => Some((to, kind, false)),
+        }
+    }
+
     /// `from` から `to` までにオペレータを当てる。`visual` なら包含の範囲に改行も含める。
     pub(super) fn apply_operator(
         &mut self,
         operator: Operator,
         from: usize,
         to: usize,
-        mut kind: MotionKind,
+        kind: MotionKind,
         visual: bool,
     ) {
+        let Some((to, mut kind, forced)) = self.apply_force(operator, (from, to), kind, visual)
+        else {
+            return;
+        };
         self.clear_pending();
         let mut landing = self.kept_landing(self.cursor());
         self.vim.memory.desired_column = None;
@@ -137,6 +252,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let (lower, mut upper) = (from.min(to), from.max(to));
         let (first_line, mut last_line) = (self.text.line(lower), self.text.line(upper));
+        // 排他的なモーションの終わりを前の行までに縮めたか（Neovim の `end_adjusted`。`gq}` のカーソル）
+        let mut end_adjusted = false;
         // 排他的なモーションが次の行の行頭で終わったら、前の行の行末で終える（`d/}` は改行を残し、
         // `>b` で前の行へ戻ったら前の行だけ）。そのうえで始まりより前が空白だけなら行単位にする
         // （空行の `dw`、行頭からの `d}`）。Vim の `:help exclusive` と `:help exclusive-linewise`
@@ -147,6 +264,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             last_line -= 1;
             upper = self.text.line_range(last_line).end;
+            end_adjusted = true;
             if lower <= self.text.indent_end(first_line) {
                 kind = MotionKind::Linewise;
                 // こうして行単位になった `d` は、保っていた列ではなく最初の空白でない文字へ置く
@@ -156,27 +274,38 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         }
-        // `d` で行をまたぐ文字単位の範囲は、始まりより前と終わりより後ろが空白だけなら行単位（空白だけの行を
-        // 残さない。Vim の `:help d`）
+        // 形を決めた範囲は行単位にしない（Neovim の `motion_force`）
         if operator == Operator::Delete
             && !visual
-            && kind != MotionKind::Linewise
-            && last_line > first_line
-            && lower <= self.text.indent_end(first_line)
+            && !forced
+            && self.blank_around(lower, upper, last_line, kind)
         {
-            let after = if kind == MotionKind::Inclusive {
-                self.text.next(upper)
-            } else {
-                upper
-            };
-            let line_end = self.text.line_range(last_line).end;
-            let rest = self.text.substring(after.min(line_end)..line_end);
-            if rest.trim_matches([' ', '\t']).is_empty() {
-                kind = MotionKind::Linewise;
-            }
+            kind = MotionKind::Linewise;
         }
+        // 読むだけのレジスタには書けない（`read_only.rs`）
+        if self.writes_read_only(operator) {
+            let landing = (!end_adjusted).then_some(landing);
+            self.refuse_read_only_range(operator, kind, visual, (lower, upper), landing);
+            return;
+        }
+        if operator == Operator::Comment {
+            // 空の排他的な範囲（行頭での `gc0`）は何もしない。ただしテキストの先頭では 1 行目に当てる（Neovim の
+            // `'[` `']` は、排他的な範囲の終わりを 1 文字戻せないときだけ空にならない）
+            if kind == MotionKind::Exclusive && lower == upper && lower > 0 {
+                return;
+            }
+            self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
+            self.toggle_comments(first_line, last_line, lower);
+            return;
+        }
+        self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
         if let Some(direction) = shift_direction(operator) {
             self.shift_lines(first_line, last_line, direction, 1, first_line, landing);
+            return;
+        }
+        // 整形は行に当てる
+        if let Some(cursor) = FormatCursor::of(operator, end_adjusted, self.cursor()) {
+            self.format_lines(first_line, last_line, cursor);
             return;
         }
         let is_case = operator.case_key().is_some();
@@ -204,9 +333,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.convert_case(operator, lower..upper, lower);
             return;
         }
-        let range = lower..upper;
+        self.apply_charwise(operator, lower..upper);
+    }
+
+    /// 文字単位の範囲に `y` `d` `c` を当てる（空の範囲の `d` `c` はレジスタを変えない）
+    fn apply_charwise(&mut self, operator: Operator, range: Range<usize>) {
+        let lower = range.start;
         if !range.is_empty() || operator == Operator::Yank {
-            self.store_charwise(range.clone(), Taken::of(operator));
+            self.store_charwise(range.clone(), operator);
         }
         match operator {
             Operator::Yank => {
@@ -226,12 +360,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.enter_insert(lower, OnLeave::Nothing);
             }
-            // 字下げと大文字・小文字は上で処理している
+            // 字下げと大文字・小文字・コメントは上で処理している
             Operator::Indent
             | Operator::Outdent
             | Operator::Lowercase
             | Operator::Uppercase
-            | Operator::ToggleCase => {}
+            | Operator::ToggleCase
+            | Operator::Rot13
+            | Operator::Format
+            | Operator::FormatKeepCursor
+            | Operator::Comment => {}
         }
     }
 
@@ -246,7 +384,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ) {
         let register = self.linewise_register(first, last);
         let from = self.lines_span(first, last);
-        self.store_register(register, Taken::of(operator), vec![from]);
+        let taken = self.taken(operator, true);
+        self.store_register(register, taken, vec![from]);
         match operator {
             // ヤンクのあとは `cursor`（元の位置とモーションの先の前の方。`ygg` は 1 行目の保ちたい列、
             // `yk` は上の行の同じ列。Neovim と同じ）
@@ -288,11 +427,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
             // apply_operator で処理している
-            Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase => {}
+            Operator::Lowercase
+            | Operator::Uppercase
+            | Operator::ToggleCase
+            | Operator::Rot13
+            | Operator::Format
+            | Operator::FormatKeepCursor
+            | Operator::Comment => {}
         }
     }
 
-    /// `gu` `gU` `g~`: 範囲の大文字・小文字を変えて、`cursor` にカーソルを置く
+    /// `gu` `gU` `g~` `g?`: 範囲の大文字・小文字を変えて（rot13 も）、`cursor` にカーソルを置く
     pub(super) fn convert_case(&mut self, operator: Operator, range: Range<usize>, cursor: usize) {
         self.vim.mode = Mode::Normal;
         let converted = operator.convert_case(&self.text.substring(range.clone()));

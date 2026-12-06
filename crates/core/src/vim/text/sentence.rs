@@ -110,7 +110,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         self.char_at(at).filter(|&ch| ch != '\n')
     }
 
-    fn is_line_start(&self, at: usize) -> bool {
+    pub(super) fn is_line_start(&self, at: usize) -> bool {
         self.line_range(self.line(at)).start == at
     }
 

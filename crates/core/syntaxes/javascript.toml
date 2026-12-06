@@ -1,4 +1,5 @@
 name = "JavaScript"
 extensions = ["js", "mjs", "cjs", "jsx"]
 first_line = '^#!.*\b(node|deno|bun)\b'
+line_comment = "//"
 grammar = "javascript"

@@ -362,7 +362,16 @@ fn pausing_after_a_quote_shows_the_registers_with_their_contents(cx: &mut TestAp
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     keys(cx, "\"");
     pause(cx);
-    assert_eq!(contents(&view, cx), [], "何も入れていなければ表だけ");
+    // ファイルの名前（`"%`。読むだけのレジスタ）はいつも出る
+    let file = view.read_with(cx, |view, _| {
+        view.path().map(|path| path.display().to_string())
+    });
+    let file = file.expect("a file");
+    assert_eq!(
+        contents(&view, cx),
+        [('%', file.clone())],
+        "何も入れていなければファイルの名前と表だけ"
+    );
     assert!(drawn(cx));
     keys(cx, "ayy");
     assert_eq!(hints(&view, cx), None);
@@ -370,7 +379,10 @@ fn pausing_after_a_quote_shows_the_registers_with_their_contents(cx: &mut TestAp
     assert!(!drawn(cx), "打った直後は出さない");
     pause(cx);
     let first = "first line↵".to_string();
-    assert_eq!(contents(&view, cx), [('"', first.clone()), ('a', first)]);
+    assert_eq!(
+        contents(&view, cx),
+        [('"', first.clone()), ('a', first), ('%', file)]
+    );
     let table = hints(&view, cx).expect("the hints are shown");
     assert!(table.contains(&("a-z", "Named register")), "{table:?}");
     assert!(drawn(cx));
