@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | [`tab_bar`] | タイトルバー・タブの描画・右クリックメニュー | `tabs`（読むだけ）・`tab_bar` |
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
-//! | [`palette_host`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`config`（読むだけ） |
+//! | [`palette_host`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`pickers`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く | （入口を通す） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
@@ -34,6 +34,7 @@ use gpui_kit::{
 };
 use zz_core::app::closed::ClosedTabs;
 use zz_core::app::document::{Document, Verdict};
+use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
 use zz_core::cli::Launch;
@@ -93,6 +94,8 @@ pub struct Workspace {
     palette: Option<OpenPalette>,
     /// 最近使ったファイル（パレットとメニューから開き直す）
     recent: RecentFiles,
+    /// パレットから最近実行したコマンド（パレットを開いたときに上に並べる）
+    recent_commands: RecentCommands,
     /// この起動の間に閉じた、ファイルのあるタブ（開き直すために覚える。セッションには残さない）
     closed: ClosedTabs,
     /// セッションの書き出しを待っている処理
@@ -157,6 +160,7 @@ impl Workspace {
             tab_bar: TabBarState::new(),
             palette: None,
             recent: RecentFiles::load(&config, host.clone()),
+            recent_commands: host.load_recent_commands(),
             closed: ClosedTabs::default(),
             persisting: None,
             session_writer: Arc::default(),

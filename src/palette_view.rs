@@ -5,6 +5,8 @@
 //! ウインドウはそれを解釈して、タブを移る・コマンドを実行する・テーマを書く・閉じる（Entity を捨てる）。
 //!
 //! 検索欄と一覧は 4 種類とも同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
+//! 絞り込みと並べ替えはどの種類も自前でする（一覧のコンポーネントの絞り込みは使わない）。打つたびに
+//! [`PaletteView::narrowed`] が種類ごとに並べ直し、一覧には並べたものだけを渡す。
 //! - コマンドの一覧（項目は [`crate::palette`]）と、一覧の 1 行の形 — [`commands`]
 //! - ファイルの検索（一覧の下にプレビュー） — [`files`]
 //! - テーマの選択（今のテーマの行から始め、選んでいる行を試しに当てる） — [`themes`]
@@ -18,7 +20,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Styled as _, Subscription, TestSupportExt as _, Window, div, px,
 };
@@ -68,8 +70,12 @@ impl Placement {
 
 /// 開くときに渡す中身
 pub enum PaletteContent {
-    /// コマンドの一覧（並べる順）
-    Commands(Vec<palette::Entry>),
+    /// コマンドの一覧（並べる順）と、そのうち最近使ったものの番号（新しい順。入力が空なら上に並べ、
+    /// 入力があれば点数が同じときだけ上にする）
+    Commands {
+        entries: Vec<palette::Entry>,
+        recent: Vec<usize>,
+    },
     /// ファイルの検索の候補と、候補の中身を読む入口
     Files {
         candidates: Vec<Candidate>,
@@ -89,8 +95,12 @@ pub enum PaletteContent {
 
 /// パレットで選ばれたこと。ウインドウが解釈する
 pub enum PaletteEvent {
-    /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）
-    Run(palette::Run),
+    /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）。`id` はコマンドの表の ID
+    /// （最近使ったものとして覚える。値で増える項目は `None`）
+    Run {
+        run: palette::Run,
+        id: Option<&'static str>,
+    },
     /// ファイルの検索で、開いているタブを選んだ
     SelectTab(DocumentId),
     /// ファイルの検索で、開いていないファイルを選んだ（新しいタブで開く）
@@ -109,6 +119,8 @@ pub struct PaletteView {
     /// 検索欄と一覧
     state: Entity<CommandState>,
     content: Content,
+    /// 中身を並べた入力欄の文字（[`Self::narrow_to_query`]）
+    query: String,
     placement: Placement,
     /// 開いた直後に選ぶ行（テーマの選択の、今のテーマ）。一覧のコンポーネントは描くときに行を受け取って
     /// 先頭を選ぶので、最初に描いたあとで選び直す（[`Self::select_initial_row`]）
@@ -118,7 +130,7 @@ pub struct PaletteView {
 
 /// 開いている中身（種類ごとの状態）
 enum Content {
-    Commands(Vec<palette::Entry>),
+    Commands(commands::Commands),
     Files(files::Files),
     Themes(themes::Themes),
     Ex(ex::Ex),
@@ -137,18 +149,16 @@ impl PaletteView {
         let state = cx.new(|cx| CommandState::new(window, cx));
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        let mut subscriptions = vec![Self::close_on_escape(window.window_handle(), cx)];
+        let subscriptions = vec![Self::close_on_escape(window.window_handle(), cx)];
         let mut initial_row = None;
         let content = match content {
-            PaletteContent::Commands(entries) => Content::Commands(entries),
+            PaletteContent::Commands { entries, recent } => {
+                Content::Commands(commands::Commands::new(entries, recent))
+            }
             PaletteContent::Files {
                 candidates,
                 previews,
-            } => {
-                // 一覧の絞り込みが変わったら描き直す（候補が 0 件になったらプレビューを隠すため）
-                subscriptions.push(cx.observe(&state, |_, _, cx| cx.notify()));
-                Content::Files(files::Files::new(candidates, previews, window, cx))
-            }
+            } => Content::Files(files::Files::new(candidates, previews, window, cx)),
             PaletteContent::Themes { names, current } => {
                 let themes = themes::Themes::new(names, current);
                 initial_row = themes.current_row();
@@ -162,6 +172,7 @@ impl PaletteView {
         Self {
             state,
             content,
+            query: String::new(),
             placement,
             initial_row,
             _subscriptions: subscriptions,
@@ -201,12 +212,11 @@ impl PaletteView {
         })
     }
 
-    /// `row` 行目で決めた
+    /// `row` 行目（並べたあとの何番目か）で決めた
     fn confirm(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.narrow_to_query(cx);
         let event = match &self.content {
-            Content::Commands(entries) => entries
-                .get(row)
-                .map(|entry| PaletteEvent::Run(entry.run.clone())),
+            Content::Commands(commands) => commands.chosen(row),
             Content::Files(files) => files.chosen(row),
             Content::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
             Content::Ex(ex) => {
@@ -219,7 +229,7 @@ impl PaletteView {
                         return;
                     }
                     Some(ExChoice::Submit(text)) => Some(PaletteEvent::SubmitEx(text)),
-                    Some(ExChoice::Command(index)) => ex.run(index).map(PaletteEvent::Run),
+                    Some(ExChoice::Command(index)) => ex.run(index),
                     None => return,
                 }
             }
@@ -230,17 +240,44 @@ impl PaletteView {
 
     /// 選んでいる行が変わった（ファイルのプレビュー・テーマの試し当て）
     fn selected(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // 打って選び直された知らせは、打った文字の知らせより先に来る。古い並びの行を当てないよう、先に並べ直す
+        self.narrow_to_query(cx);
         match &mut self.content {
             Content::Files(files) => {
                 files.show_preview(row, window, cx);
                 cx.notify();
             }
             Content::Themes(themes) => {
-                if let Some(name) = themes.name(row) {
+                if let Some(name) = themes.preview(row) {
                     cx.emit(PaletteEvent::PreviewTheme(name));
                 }
             }
             Content::Commands(_) | Content::Ex(_) => {}
+        }
+    }
+
+    /// 入力欄の文字が変わった: 並べ直して描き直す。
+    ///
+    /// 一覧は並べ直しても選んでいる行（先頭）の番号が変わらないので、選んだことの知らせが来ないことがある。
+    /// 先頭に来た候補のプレビュー・試し当てはここでもする（同じ候補なら何もしない）
+    fn narrowed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected(0, window, cx);
+        cx.notify();
+    }
+
+    /// 入力欄の文字に合わせて、種類ごとに並べ直す（並べた文字と同じなら何もしない）
+    fn narrow_to_query(&mut self, cx: &App) {
+        let query = self.state.read(cx).query(cx);
+        if self.query == query.as_ref() {
+            return;
+        }
+        self.query = query.to_string();
+        match &mut self.content {
+            Content::Commands(commands) => commands.narrow(&self.query),
+            Content::Files(files) => files.narrow(&self.query),
+            Content::Themes(themes) => themes.narrow(&self.query),
+            // `:` は描くたびに入力欄の文字から候補を作る
+            Content::Ex(_) => {}
         }
     }
 
@@ -253,20 +290,19 @@ impl PaletteView {
         }
     }
 
-    /// コマンドの一覧に並べている名前（ほかの種類なら空）。ウインドウのテストで確かめる
+    /// コマンドの一覧に並べている名前（並べる順。ほかの種類なら空）。ウインドウのテストで確かめる
     #[cfg(test)]
     pub fn command_names(&self) -> Vec<String> {
         match &self.content {
-            Content::Commands(entries) => {
-                entries.iter().map(|entry| entry.english.clone()).collect()
-            }
+            Content::Commands(commands) => commands.names(),
             Content::Files(_) | Content::Themes(_) | Content::Ex(_) => Vec::new(),
         }
     }
 
-    /// 選んだ行で決める・取り消して閉じる・選んでいる行が変わる、をつないだ一覧
+    /// 選んだ行で決める・取り消して閉じる・選んでいる行が変わる・打った文字が変わる、をつないだ一覧
     fn command(&self, cx: &Context<Self>) -> Command {
-        let (confirm, cancel, select) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+        let (confirm, cancel) = (cx.weak_entity(), cx.weak_entity());
+        let (select, query) = (cx.weak_entity(), cx.weak_entity());
         Command::new(&self.state)
             // 外側の枠も線を引かない（パレットの入れ物が影だけで浮かせる）
             .bordered(false)
@@ -279,6 +315,9 @@ impl PaletteView {
             .on_select(move |index, window, cx| {
                 let _ = select.update(cx, |this, cx| this.selected(index.row, window, cx));
             })
+            .on_query(move |_, window, cx| {
+                let _ = query.update(cx, |this, cx| this.narrowed(window, cx));
+            })
     }
 }
 
@@ -286,27 +325,26 @@ impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.select_initial_row(window, cx);
         let top = self.placement.top();
-        let muted = cx.theme().muted_foreground;
+        let colors = commands::Colors {
+            muted: cx.theme().muted_foreground,
+            matched: cx.theme().list_highlight_foreground,
+        };
         let command = self.command(cx);
         let (list, preview) = match &self.content {
-            Content::Commands(entries) => (commands::list(command, entries, muted), None),
+            Content::Commands(commands) => (commands.list(command, colors), None),
             Content::Files(files) => (
-                files.list(command, muted),
+                files.list(command, colors),
                 // 候補がないときは、前に選んでいた候補のプレビューを残さない
-                (self.state.read(cx).matched_count() > 0).then(|| {
+                files.has_candidates().then(|| {
                     let height = files::preview_height(window.viewport_size().height, top);
                     files.render_preview(height, cx)
                 }),
             ),
             Content::Themes(themes) => (themes.list(command), None),
             Content::Ex(ex) => {
+                // 打つたびに（描くたびに）入力欄の文字から候補を作り直す
                 let query = self.state.read(cx).query(cx);
-                // 打つたびに候補を作り直す（一覧の絞り込みは使わない）
-                let refresh = cx.weak_entity();
-                let command = command.on_query(move |_, _, cx| {
-                    let _ = refresh.update(cx, |_, cx| cx.notify());
-                });
-                (ex.list(command, &query, muted), None)
+                (ex.list(command, &query, colors), None)
             }
         };
         let theme = cx.theme();

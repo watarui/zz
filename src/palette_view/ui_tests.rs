@@ -13,7 +13,7 @@ use zz_core::app::finder::{Candidate, Preview, Source};
 use zz_core::app::tabs::DocumentId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
-use crate::actions::{CloseTab, NewTab};
+use crate::actions::{CloseTab, CycleTabStyle, NewTab};
 use crate::palette::{Entry, Run};
 use crate::test_support::{input, press};
 
@@ -22,8 +22,16 @@ type Events = Rc<RefCell<Vec<String>>>;
 
 fn describe(event: &PaletteEvent) -> String {
     match event {
-        PaletteEvent::Run(Run::Action(action)) => format!("run {}", action.name()),
-        PaletteEvent::Run(_) => "run".to_string(),
+        PaletteEvent::Run { run, id } => {
+            let run = match run {
+                Run::Action(action) => format!("run {}", action.name()),
+                _ => "run".to_string(),
+            };
+            match id {
+                Some(id) => format!("{run} as {id}"),
+                None => run,
+            }
+        }
         PaletteEvent::SelectTab(id) => format!("tab {}", id.get()),
         PaletteEvent::OpenPath(path) => format!("open {}", path.display()),
         PaletteEvent::PreviewTheme(name) => format!("preview {name}"),
@@ -66,6 +74,7 @@ fn entry(english: &str, run: Run) -> Entry {
         label: String::new(),
         english: english.to_string(),
         keywords: Vec::new(),
+        id: None,
         run,
     }
 }
@@ -77,9 +86,17 @@ fn commands() -> Vec<Entry> {
     ]
 }
 
+/// 最近使ったものがないコマンドパレット
+fn listed(entries: Vec<Entry>) -> PaletteContent {
+    PaletteContent::Commands {
+        entries,
+        recent: Vec::new(),
+    }
+}
+
 #[gpui_kit::test]
 fn enter_runs_the_narrowed_command(cx: &mut TestAppContext) {
-    let (_, events, cx) = open(cx, PaletteContent::Commands(commands()));
+    let (_, events, cx) = open(cx, listed(commands()));
     input(cx, "new tab");
     press(cx, "enter");
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
@@ -89,17 +106,93 @@ fn enter_runs_the_narrowed_command(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn commands_are_found_by_their_japanese_name_in_english(cx: &mut TestAppContext) {
     let entries = crate::palette::entries(crate::palette::Scope::Diff);
-    let (_, events, cx) = open(cx, PaletteContent::Commands(entries));
+    let (_, events, cx) = open(cx, listed(entries));
     let japanese = zz_core::i18n::translate(zz_core::i18n::Language::Ja, "New Tab");
     assert_ne!(japanese, "New Tab");
     input(cx, japanese);
+    press(cx, "enter");
+    // 表に載ったコマンドは、最近使ったものとして覚えるための ID も返す
+    assert_eq!(
+        taken(&events),
+        [format!("run {} as workspace.new_tab", NewTab.name())]
+    );
+}
+
+/// 並べている名前（並べる順）
+fn names(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, _| view.command_names())
+}
+
+/// 語ごとのあいまい検索: `tab cy` で `tab bar: cycle style` が出て、先頭に来る
+#[gpui_kit::test]
+fn words_find_commands_by_fuzzy_match(cx: &mut TestAppContext) {
+    let entries = crate::palette::entries(crate::palette::Scope::Document { others: &[] });
+    let (view, events, cx) = open(cx, listed(entries));
+    input(cx, "tab cy");
+    assert_eq!(
+        names(&view, cx).first().map(String::as_str),
+        Some("tab bar: cycle style")
+    );
+    press(cx, "enter");
+    assert_eq!(
+        taken(&events),
+        [format!(
+            "run {} as tab_bar.cycle_style",
+            CycleTabStyle.name()
+        )]
+    );
+}
+
+/// 入力が空のときは最近使ったもの（新しい順）を上に出し、残りは元の順。
+/// 打ち始めたら一致の良い順で、最近使ったかどうかは点数が同じときだけ効く
+#[gpui_kit::test]
+fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
+    let entries = vec![
+        entry("tab: close", Run::Action(Box::new(CloseTab))),
+        entry("workspace: new tab", Run::Action(Box::new(NewTab))),
+        entry("tab bar: cycle style", Run::Action(Box::new(CycleTabStyle))),
+    ];
+    let content = PaletteContent::Commands {
+        entries,
+        recent: vec![2, 1],
+    };
+    let (view, events, cx) = open(cx, content);
+    assert_eq!(
+        names(&view, cx),
+        ["tab bar: cycle style", "workspace: new tab", "tab: close"]
+    );
+    // `tab c` は `tab: close` と `tab bar: cycle style` が同点（最近使ったほうが上）。
+    // `workspace: new tab` は `c` が語の頭でないので点が低く、最近使っていても下
+    input(cx, "tab c");
+    assert_eq!(
+        names(&view, cx),
+        ["tab bar: cycle style", "tab: close", "workspace: new tab"]
+    );
+    press(cx, "enter");
+    assert_eq!(taken(&events), [format!("run {}", CycleTabStyle.name())]);
+}
+
+/// 一致の良い順に並べ直す（語の頭から続けて一致するものが、離れて一致するものより上）
+#[gpui_kit::test]
+fn commands_are_ordered_by_how_well_they_match(cx: &mut TestAppContext) {
+    let (view, events, cx) = open(cx, listed(commands()));
+    assert_eq!(names(&view, cx), ["tab: close", "workspace: new tab"]);
+    // `nt` は `workspace: new tab` の語の頭 2 つ。`tab: close` には `n` がない
+    input(cx, "nt");
+    assert_eq!(names(&view, cx), ["workspace: new tab"]);
+    press(cx, "backspace");
+    press(cx, "backspace");
+    // `ta` はどちらも語の頭から続けて一致する（同点）ので、名前の短い順
+    input(cx, "ta");
+    assert_eq!(names(&view, cx), ["tab: close", "workspace: new tab"]);
+    press(cx, "down");
     press(cx, "enter");
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
 }
 
 #[gpui_kit::test]
 fn escape_dismisses(cx: &mut TestAppContext) {
-    let (_, events, cx) = open(cx, PaletteContent::Commands(commands()));
+    let (_, events, cx) = open(cx, listed(commands()));
     input(cx, "tab");
     press(cx, "escape");
     assert_eq!(taken(&events), ["dismissed"]);
@@ -143,6 +236,17 @@ fn themes_move_from_the_current_theme(cx: &mut TestAppContext) {
     press(cx, "up");
     press(cx, "up");
     assert_eq!(taken(&events), ["preview Light", "preview Dark"]);
+}
+
+/// テーマもあいまい検索で絞り込み、先頭に来たテーマを試しに当てる
+#[gpui_kit::test]
+fn themes_narrow_by_fuzzy_match_and_preview_the_first(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, three_themes_at_light());
+    taken(&events);
+    input(cx, "slz");
+    assert_eq!(taken(&events), ["preview Solarized"]);
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose Solarized"]);
 }
 
 /// 候補の名前をそのまま中身にする
@@ -216,6 +320,18 @@ fn two_files() -> PaletteContent {
 fn files_preview_the_first_candidate_left_after_narrowing(cx: &mut TestAppContext) {
     let (view, events, cx) = open(cx, two_files());
     cx.simulate_input("b.t");
+    assert_eq!(preview_text(&view, cx), "contents of b.txt");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["open /w/b.txt"]);
+}
+
+/// ファイルもあいまい検索で絞り込む。先頭の行のまま候補が入れ替わっても、プレビューは先頭の候補に合わせる
+/// （こちらは 1 文字ずつ描き直す `input` で打つ）
+#[gpui_kit::test]
+fn files_narrow_by_fuzzy_match_and_preview_the_first(cx: &mut TestAppContext) {
+    let (view, events, cx) = open(cx, two_files());
+    assert_eq!(preview_text(&view, cx), "contents of memo");
+    input(cx, "btx");
     assert_eq!(preview_text(&view, cx), "contents of b.txt");
     press(cx, "enter");
     assert_eq!(taken(&events), ["open /w/b.txt"]);

@@ -379,6 +379,46 @@ fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 2);
 }
 
+/// 開いているコマンドパレットに並ぶ名前（並べる順）
+fn palette_names(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .palette
+            .as_ref()
+            .map_or_else(Vec::new, |open| open.view.read(cx).command_names())
+    })
+}
+
+/// パレットから実行したコマンドを保存し、次に開いたときは入力が空なら一番上に出す
+#[gpui_kit::test]
+fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    run_from_palette(cx, "workspace: new tab");
+    run_from_palette(cx, "tab bar: cycle style");
+    assert_eq!(
+        host.recent_commands(),
+        ["tab_bar.cycle_style", "workspace.new_tab"]
+    );
+    act(cx, TogglePalette);
+    assert_eq!(
+        palette_names(&workspace, cx)[..2],
+        ["tab bar: cycle style", "workspace: new tab"]
+    );
+}
+
+/// 保存しておいた最近のコマンドを起動のときに読み、パレットの上に出す
+#[gpui_kit::test]
+fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_recent_commands(&["tab.toggle_pin"]));
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, TogglePalette);
+    assert_eq!(
+        palette_names(&workspace, cx).first().map(String::as_str),
+        Some("tab: toggle pin")
+    );
+}
+
 #[gpui_kit::test]
 fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));

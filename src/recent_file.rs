@@ -1,32 +1,47 @@
-//! 最近使ったファイルの一覧の保存・復元（データフォルダの `recent.json`。パスの配列を新しい順に書く）。
+//! 最近使ったものの一覧の保存・復元（データフォルダの JSON。どちらも新しい順の配列）。
+//! - 最近使ったファイル: `recent.json`（パスの配列）
+//! - コマンドパレットで最近使ったコマンド: `recent_commands.json`（コマンドの表の ID の配列）
 //!
-//! 並びのきまり（重複なし・上限）は `zz-core` の [`Recent`] が持つ。
+//! 並びのきまり（重複なし・上限）は `zz-core` の [`Recent`] と [`RecentCommands`] が持つ。
 
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use zz_core::app::recent::Recent;
+use zz_core::app::recent_commands::RecentCommands;
 
 const FILE_NAME: &str = "recent.json";
+const COMMANDS_FILE_NAME: &str = "recent_commands.json";
 
-fn path() -> Option<PathBuf> {
-    crate::paths::data_dir().map(|dir| dir.join(FILE_NAME))
+fn path(name: &str) -> Option<PathBuf> {
+    crate::paths::data_dir().map(|dir| dir.join(name))
 }
 
 /// 読む。ないときは空の一覧。読めなければ、ログに残して空の一覧
 /// （次の書き出しで置き換わるが、一覧は開き直せば戻るので退避まではしない）
 pub fn load(limit: usize) -> Recent {
-    let paths = path().map_or_else(Vec::new, |path| match read(&path) {
-        Ok(paths) => paths,
+    Recent::from_saved(load_list(FILE_NAME), limit)
+}
+
+/// 最近使ったコマンドを読む。ないとき・読めないときは、[`load`] と同じく空の一覧
+/// （使い直せば戻るので退避まではしない）
+pub fn load_commands() -> RecentCommands {
+    RecentCommands::from_saved(load_list(COMMANDS_FILE_NAME))
+}
+
+/// データフォルダの `name` の配列を読む。ないとき・読めないときは空（読めなければログに残す）
+fn load_list<T: DeserializeOwned>(name: &str) -> Vec<T> {
+    path(name).map_or_else(Vec::new, |path| match read(&path) {
+        Ok(items) => items,
         Err(error) => {
             log::warn!("cannot read {}: {error}", path.display());
             Vec::new()
         }
-    });
-    Recent::from_saved(paths, limit)
+    })
 }
 
 /// 一覧を読む。ないときは空。壊れていれば理由
-fn read(path: &Path) -> Result<Vec<PathBuf>, String> {
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -36,13 +51,22 @@ fn read(path: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// 書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
 pub fn save(recent: &Recent) -> std::io::Result<()> {
-    let Some(path) = path() else {
+    save_list(FILE_NAME, recent.paths())
+}
+
+/// 最近使ったコマンドを書き出す
+pub fn save_commands(recent: &RecentCommands) -> std::io::Result<()> {
+    save_list(COMMANDS_FILE_NAME, recent.ids())
+}
+
+fn save_list<T: serde::Serialize>(name: &str, items: &[T]) -> std::io::Result<()> {
+    let Some(path) = path(name) else {
         return Ok(());
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let json = serde_json::to_string(recent.paths()).map_err(std::io::Error::other)?;
+    let json = serde_json::to_string(items).map_err(std::io::Error::other)?;
     crate::file::write_replacing(&path, json.as_bytes())
 }
 
@@ -56,14 +80,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE_NAME);
-        assert_eq!(read(&path), Ok(Vec::new()));
+        assert_eq!(read::<PathBuf>(&path), Ok(Vec::new()));
         std::fs::write(&path, r#"["/w/a.txt","/w/b.txt"]"#).unwrap();
         assert_eq!(
             read(&path),
             Ok(vec![PathBuf::from("/w/a.txt"), PathBuf::from("/w/b.txt")])
         );
         std::fs::write(&path, r#"["/w/a.txt","#).unwrap();
-        assert!(read(&path).is_err());
+        assert!(read::<PathBuf>(&path).is_err());
+        // コマンドの ID の一覧も同じ形（文字列の配列）
+        std::fs::write(&path, r#"["tab.close","zz.open_log"]"#).unwrap();
+        assert_eq!(
+            read::<String>(&path),
+            Ok(vec!["tab.close".to_string(), "zz.open_log".to_string()])
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

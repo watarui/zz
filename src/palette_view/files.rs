@@ -6,6 +6,9 @@
 //!
 //! 候補の中身はパレットからは読めない（開いているタブの保存前の中身・ディスクのファイル）ので、
 //! 読む入口（[`PreviewSource`]）も一緒に受け取る。
+//!
+//! 打った文字での絞り込みと並べ替えはコマンドの一覧と同じく `zz-core` のあいまい検索
+//! （ファイル名・フォルダ・出どころの語と比べる）。一覧が返す行の番号は、並べ替えたあとの何番目か。
 
 use std::path::Path;
 
@@ -21,7 +24,9 @@ use gpui_kit::{
     ParentElement as _, Pixels, Styled as _, TestSupportExt as _, Window, div, px, relative,
 };
 use zz_core::app::finder::{Candidate, Preview, Source};
+use zz_core::search::fuzzy::{self, Query, Ranked};
 
+use super::commands::{Colors, Marked};
 use super::{PaletteEvent, PaletteView};
 use crate::i18n::t;
 
@@ -49,9 +54,13 @@ pub trait PreviewSource {
 /// 開いているファイルの検索
 pub(super) struct Files {
     candidates: Vec<Candidate>,
+    /// 候補ごとの、名前に添えるフォルダ（`~/…/`。保存していないタブは空）
+    folders: Vec<String>,
+    /// 今の入力で並べた候補（並べる順）
+    shown: Vec<Ranked>,
     previews: Box<dyn PreviewSource>,
-    /// プレビューしている行
-    shown: Option<usize>,
+    /// プレビューしている候補（[`Self::candidates`] の何番目か）
+    previewing: Option<usize>,
     /// プレビュー（エディタコンポーネントを読み取り専用で使い、言語の色分けをそのまま借りる）
     editor: Entity<EditorState>,
 }
@@ -73,19 +82,61 @@ impl Files {
             editor.set_readonly(true, cx);
             editor
         });
+        let folders = candidates
+            .iter()
+            .map(|candidate| {
+                candidate
+                    .path
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .map_or_else(String::new, |dir| {
+                        format!("{}/", crate::paths::abbreviate_home(dir))
+                    })
+            })
+            .collect();
         let mut files = Self {
             candidates,
+            folders,
+            shown: Vec::new(),
             previews,
-            shown: None,
+            previewing: None,
             editor,
         };
+        files.narrow("");
         files.show_preview(0, window, cx);
         files
     }
 
+    /// 打った文字で絞り込み、一致の良い順に並べ直す（同点なら元の順: 開いているタブ・最近使ったもの・同じフォルダ）
+    pub(super) fn narrow(&mut self, query: &str) {
+        let texts: Vec<Vec<&str>> = self
+            .candidates
+            .iter()
+            .zip(&self.folders)
+            .map(|(candidate, folder)| {
+                vec![
+                    candidate.name.as_str(),
+                    folder.as_str(),
+                    source_keyword(&candidate.source),
+                ]
+            })
+            .collect();
+        self.shown = fuzzy::rank(&Query::new(query), &texts, &[]);
+    }
+
+    /// 並べた候補が 1 つでもあるか（なければプレビューを隠す）
+    pub(super) fn has_candidates(&self) -> bool {
+        !self.shown.is_empty()
+    }
+
+    /// 並べた `row` 行目の候補（[`Self::candidates`] の何番目か）
+    fn index_at(&self, row: usize) -> Option<usize> {
+        self.shown.get(row).map(|ranked| ranked.index)
+    }
+
     /// `row` 行目で決めたときのイベント（開いていればそのタブ、なければ新しいタブで開く）
     pub(super) fn chosen(&self, row: usize) -> Option<PaletteEvent> {
-        let candidate = self.candidates.get(row)?;
+        let candidate = self.candidates.get(self.index_at(row)?)?;
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) => Some(PaletteEvent::SelectTab(*id)),
             (_, Some(path)) => Some(PaletteEvent::OpenPath(path.clone())),
@@ -93,13 +144,16 @@ impl Files {
         }
     }
 
-    /// `row` の候補をプレビューに出す（出している行なら何もしない）
+    /// 並べた `row` 行目の候補をプレビューに出す（出している候補なら何もしない）
     pub(super) fn show_preview(&mut self, row: usize, window: &mut Window, cx: &mut App) {
-        if self.shown == Some(row) {
+        let Some(index) = self.index_at(row) else {
+            return;
+        };
+        if self.previewing == Some(index) {
             return;
         }
-        self.shown = Some(row);
-        let candidate = self.candidates.get(row);
+        self.previewing = Some(index);
+        let candidate = self.candidates.get(index);
         let language = candidate
             .and_then(|candidate| candidate.path.as_deref())
             .map_or_else(|| PLAIN.to_string(), preview_language);
@@ -123,41 +177,45 @@ impl Files {
         self.editor.read(cx).value().to_string()
     }
 
-    pub(super) fn list(&self, command: Command, muted: gpui_kit::Hsla) -> AnyElement {
-        let items = self.candidates.iter().map(|candidate| {
-            let name = candidate.name.clone();
-            let folder = candidate
-                .path
-                .as_deref()
-                .and_then(Path::parent)
-                .map(|dir| format!("{}/", crate::paths::abbreviate_home(dir)));
-            let (icon, keyword) = match candidate.source {
-                Source::Tab(_) => (IconName::File, "tab"),
-                Source::Recent => (IconName::Clock, "recent"),
-                Source::Directory => (IconName::Folder, "folder"),
+    pub(super) fn list(&self, command: Command, colors: Colors) -> AnyElement {
+        let items = self.shown.iter().filter_map(|ranked| {
+            let candidate = self.candidates.get(ranked.index)?;
+            let name = Marked::new(candidate.name.clone(), &ranked.positions, 0);
+            let folder = Marked::new(self.folders[ranked.index].clone(), &ranked.positions, 1);
+            let icon = match candidate.source {
+                Source::Tab(_) => IconName::File,
+                Source::Recent => IconName::Clock,
+                Source::Directory => IconName::Folder,
             };
-            CommandItem::new()
-                .label(name.clone())
-                .keywords(folder.clone().into_iter().chain([keyword.to_string()]))
-                .child(move |_, _| {
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(div().flex_shrink_0().child(name.clone()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(folder.clone().unwrap_or_default()),
-                        )
-                        .child(Icon::new(icon).xsmall().text_color(muted).flex_shrink_0())
-                })
+            Some(
+                CommandItem::new()
+                    .label(candidate.name.clone())
+                    .child(move |_, _| {
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(div().flex_shrink_0().child(name.styled(colors.matched)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(colors.muted)
+                                    .child(folder.styled(colors.matched)),
+                            )
+                            .child(
+                                Icon::new(icon)
+                                    .xsmall()
+                                    .text_color(colors.muted)
+                                    .flex_shrink_0(),
+                            )
+                    }),
+            )
         });
         command
             .items(items)
+            .filterable(false)
             .placeholder(t("Search files (open tabs, recent files, same folder)"))
             .max_h(px(LIST_HEIGHT))
             .into_any_element()
@@ -185,6 +243,15 @@ impl Files {
             // 出している / 隠しているかを、画面を出さないテストで確かめられるように
             .test_support()
             .into_any_element()
+    }
+}
+
+/// 出どころで探すための語（`tab` と打てば開いているタブ、など）
+fn source_keyword(source: &Source) -> &'static str {
+    match source {
+        Source::Tab(_) => "tab",
+        Source::Recent => "recent",
+        Source::Directory => "folder",
     }
 }
 

@@ -1,4 +1,5 @@
-//! タイトルバー: 左にタブの並び、右端に常に見えるボタンの組。タブの右クリックメニューもここ。
+//! タイトルバー: 左にタブの並び、右端に常に見えるボタンの組。タブの右クリックメニューもここ
+//! （項目はコマンドの表 [`crate::registry`] に書き、ここではまとまりの順と区切りだけを決める）。
 //!
 //! タブが多くて収まらないときは、タブの並びだけを横にスクロールする（右端のボタンは隠れない）。
 //! スクロールの状態は [`TabBarState`] が持ち、[`Workspace`] のほかの所からは触らない。
@@ -23,7 +24,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    Action, AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
@@ -31,25 +32,16 @@ use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
 use zz_core::config::TabStyle;
 
-use super::actions::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, RevealInFileManager, TogglePin,
-};
 use super::hosted::Hosted;
 use super::{Open, Workspace};
 use crate::i18n::{t, tf};
+use crate::registry::{self, TabMenuGroup, TabMenuState};
 
 /// タイトルバーの高さ（タブの高さ 32px と下の線 1px）
 pub(super) const TITLE_BAR_HEIGHT: Pixels = px(33.);
 
 /// 左右の矢印で、タブの並びを送る幅
 const SCROLL_STEP: Pixels = px(240.);
-
-/// ファイルマネージャで見せる操作の名前
-const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
-    zz_core::text!("Reveal in Finder")
-} else {
-    zz_core::text!("Reveal in File Manager")
-};
 
 /// タブの並びの横スクロール
 pub(super) struct TabBarState {
@@ -394,19 +386,88 @@ impl Workspace {
 
     /// タブを右クリックしたときのメニュー（選んでいるタブが対象）
     fn show_tab_menu(&self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let pinned = tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned;
-        let no_path = self.active_path(cx).is_none();
-        NativeMenu::new()
-            .menu_with_check(t("Pin"), pinned, Box::new(TogglePin))
-            .separator()
-            .menu_with_disabled(t("Close Tab"), pinned, Box::new(CloseTab))
-            .menu(t("Close Other Tabs"), Box::new(CloseOtherTabs))
-            .menu(t("Close Tabs to the Right"), Box::new(CloseTabsToRight))
-            .separator()
-            .menu_with_disabled(t("Copy Path"), no_path, Box::new(CopyPath))
-            .menu_with_disabled(t(REVEAL_LABEL), no_path, Box::new(RevealInFileManager))
+        let clicked = Clicked {
+            pinned: tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned,
+            has_path: self.active_path(cx).is_some(),
+        };
+        tab_menu(clicked)
+            .into_iter()
+            .fold(NativeMenu::new(), |menu, entry| match entry {
+                MenuEntry::Item {
+                    label,
+                    action,
+                    look,
+                } => match look {
+                    Look::Plain => menu.menu(label, action),
+                    Look::Checked => menu.menu_with_check(label, true, action),
+                    Look::Disabled => menu.menu_with_disabled(label, true, action),
+                },
+                MenuEntry::Separator => menu.separator(),
+            })
             .show(position, window, cx);
     }
+}
+
+/// 右クリックしたタブの様子（メニューの項目の見せ方を決める）
+#[derive(Debug, Clone, Copy)]
+struct Clicked {
+    pinned: bool,
+    has_path: bool,
+}
+
+/// タブの右クリックメニューの項目。メニュー（`NativeMenu`）は中を読めないので、並びをデータにしてテストで確かめる
+enum MenuEntry {
+    Item {
+        label: &'static str,
+        action: Box<dyn Action>,
+        look: Look,
+    },
+    Separator,
+}
+
+/// 項目の見せ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plain,
+    /// 印を付ける
+    Checked,
+    /// 選べない
+    Disabled,
+}
+
+impl Clicked {
+    fn look(self, state: TabMenuState) -> Look {
+        match state {
+            TabMenuState::CheckedWhenPinned if self.pinned => Look::Checked,
+            TabMenuState::DisabledWhenPinned if self.pinned => Look::Disabled,
+            TabMenuState::DisabledWithoutPath if !self.has_path => Look::Disabled,
+            _ => Look::Plain,
+        }
+    }
+}
+
+/// タブの右クリックメニューの並び: まとまり（ピン留め・閉じる・ファイル）の順に、間に区切りを入れ、
+/// まとまりの中はコマンドの表の順
+fn tab_menu(clicked: Clicked) -> Vec<MenuEntry> {
+    let commands = registry::commands();
+    let mut entries = Vec::new();
+    for group in [TabMenuGroup::Pin, TabMenuGroup::Close, TabMenuGroup::File] {
+        if !entries.is_empty() {
+            entries.push(MenuEntry::Separator);
+        }
+        entries.extend(commands.iter().filter_map(|command| {
+            let place = command
+                .tab_menu
+                .as_ref()
+                .filter(|place| place.group == group)?;
+            Some(MenuEntry::Item {
+                label: t(place.label),
+                action: command.action.boxed_clone(),
+                look: clicked.look(place.state),
+            })
+        }));
+    }
+    entries
 }
 
 /// マウスを載せると、全部の名前を出す（ファイルならフルパス。ホームフォルダの下は `~/…`）。
@@ -445,6 +506,69 @@ impl Render for DraggedTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// メニューの並びを読める形に（`[x]` は印・`(…)` は選べない・`---` は区切り。`→` の右は送る Action）
+    fn layout(clicked: Clicked) -> Vec<String> {
+        tab_menu(clicked)
+            .into_iter()
+            .map(|entry| match entry {
+                MenuEntry::Item {
+                    label,
+                    action,
+                    look,
+                } => {
+                    let label = match look {
+                        Look::Plain => label.to_string(),
+                        Look::Checked => format!("[x] {label}"),
+                        Look::Disabled => format!("({label})"),
+                    };
+                    format!("{label} → {}", action.name())
+                }
+                MenuEntry::Separator => "---".to_string(),
+            })
+            .collect()
+    }
+
+    /// タブの右クリックメニューの並びと見せ方（コマンドの表から作る。表を直したら、ここで並びの変化に気づく）
+    #[test]
+    fn tab_menu_layout() {
+        let reveal = format!("{} → zz::RevealInFileManager", registry::REVEAL_LABEL);
+        let file_tab = Clicked {
+            pinned: false,
+            has_path: true,
+        };
+        assert_eq!(
+            layout(file_tab),
+            [
+                "Pin → zz::TogglePin",
+                "---",
+                "Close Tab → zz::CloseTab",
+                "Close Other Tabs → zz::CloseOtherTabs",
+                "Close Tabs to the Right → zz::CloseTabsToRight",
+                "---",
+                "Copy Path → zz::CopyPath",
+                &reveal,
+            ]
+        );
+        // ピン留めしたスクラッチパッド: 印が付き、閉じられず、パスの項目も選べない
+        let pinned_scratch = Clicked {
+            pinned: true,
+            has_path: false,
+        };
+        assert_eq!(
+            layout(pinned_scratch),
+            [
+                "[x] Pin → zz::TogglePin",
+                "---",
+                "(Close Tab) → zz::CloseTab",
+                "Close Other Tabs → zz::CloseOtherTabs",
+                "Close Tabs to the Right → zz::CloseTabsToRight",
+                "---",
+                "(Copy Path) → zz::CopyPath",
+                &format!("({}) → zz::RevealInFileManager", registry::REVEAL_LABEL),
+            ]
+        );
+    }
 
     #[test]
     fn scrolling_stays_between_both_ends() {
