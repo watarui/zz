@@ -43,6 +43,9 @@
 //! - 全角の文字がある行にかかる矩形選択（[`block_over_wide_characters`]）: zz は矩形の列を書記素の数で数える
 //!   （全角も 1 列。上下の移動で保つ列は見た目の列）。Neovim は見た目の列で数え、矩形の端にかかった全角の
 //!   文字を空白に割る。`ZZ_VIM_WIDE=0` なら全角の文字を使わない
+//! - 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`。それを繰り返す `.` も。
+//!   [`case_operator_at_line_start`]）: Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、
+//!   ほかの行では行全体を変える。めったに使わない Vim の癖なので、まねずに何も変えない
 //! - 置換モード（`R`）の 2 つの癖（[`replace_quirk`]）: `r` のあとの `R` で消すキーと、回数付きの `R` で
 //!   改行・行をまたいで消すキー
 //! - 消すものがない `c`（空の範囲の `c`: 空の行の `C` `ciw` など。1 行だけの空の矩形の `c` `s` `C`）は、
@@ -706,7 +709,7 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 }
 
 /// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 全角の文字の行にかかる矩形
-/// （[`block_over_wide_characters`]）、次の行より後ろの組を選ぶ括弧の
+/// （[`block_over_wide_characters`]）、行頭の `gu0`（[`case_operator_at_line_start`]）、次の行より後ろの組を選ぶ括弧の
 /// テキストオブジェクト（[`bracket_object_past_the_line`]）、次の行へ広がる `aw`
 /// （[`around_word_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
 /// （[`counted_object_repeat`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
@@ -717,11 +720,50 @@ fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
         return replace_quirk(vim, replace, key, replaced_char);
     }
     block_over_wide_characters(vim)
+        || case_operator_at_line_start(vim, key)
         || bracket_object_past_the_line(vim, key)
         || around_word_past_the_line(vim, key)
         || counted_object_repeat(vim, key)
         || joins_from_the_last_line(vim, key)
         || block_put_past_line_end(vim, key)
+}
+
+/// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `h`、
+/// 最初の空白でない文字が行頭の `^`）で当たる（それを繰り返す `.` も）。Neovim は空の範囲の終わりを 1 文字
+/// 戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は何も変えない
+fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    if vim.vim.mode != Mode::Normal || pending.prefix.is_some() {
+        return false;
+    }
+    let motion = match (pending.operator, key) {
+        (Some((Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase, _)), _) => {
+            key.chars().next()
+        }
+        (None, ".") => {
+            let Some(change) = &vim.vim.memory.last_change else {
+                return false;
+            };
+            let keys: Vec<Option<char>> = change.keys.iter().map(plain_char).collect();
+            let case_operator = keys
+                .windows(2)
+                .any(|pair| matches!(pair, [Some('g'), Some('u' | 'U' | '~')]));
+            if !case_operator {
+                return false;
+            }
+            keys.last().copied().flatten()
+        }
+        _ => return false,
+    };
+    let cursor = vim.selection.start;
+    let text = VimText::new(&vim.text);
+    let line = text.line(cursor);
+    text.line_range(line).start == cursor
+        && match motion {
+            Some('0' | 'h') => true,
+            Some('^') => text.first_non_blank(line) == cursor,
+            _ => false,
+        }
 }
 
 /// 矩形の Visual で、矩形の行に全角の文字がある（zz は矩形の列を書記素の数で数え、Neovim は見た目の列で
@@ -1153,6 +1195,30 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
         ("|\nfoo", "diw"),
         ("|  \nfoo", "diW"),
         ("a |b\nc d", "dawj."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 大文字・小文字のオペレータは、行頭から動かないモーション（`0` `h` `^`）を付けたときだけ比べない
+#[test]
+fn only_case_operators_with_motions_that_stay_at_the_line_start_are_skipped() {
+    for (marked, keys) in [
+        ("\n|[e]", "g~^"),
+        ("\n|abc def", "g~0"),
+        ("\n|abc def", "gUh"),
+        ("|abc def", "gU0"),
+        ("\n|[e] x", "\"0g~^"),
+        ("ab|c\nabc", "gU0j0."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("\nx|abc def", "gU0"),
+        ("\n  |[e] x", "g~^"),
+        ("\n|abc def", "d0"),
+        ("\n|abc", "gUl"),
+        ("ab|c\nabc", "gU0j$."),
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
