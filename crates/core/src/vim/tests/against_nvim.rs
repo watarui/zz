@@ -45,6 +45,10 @@
 //!   レジスタを変えない（[`changed_nothing`]）。Neovim は空にする（`d` は変えない）。「1 行の中で消すものが
 //!   なければ、`d` でも `c` でもレジスタを変えない」の 1 つの規則にした。違いが見えるのは、あとで貼ったとき
 //!   なので、そのあとの `p` `P` から比べない
+//! - 括弧のテキストオブジェクト（`i(` `a[` `i{` `a<` など。それを繰り返す `.` も）で、カーソルを囲む組も
+//!   同じ行の後ろの組もないとき（[`bracket_object_past_the_line`]）: Neovim は次の行より後ろの組を探して選ぶ
+//!   （`:help i(` の find the next）。zz は離れた行を黙って変えないよう、同じ行の後ろまでにした
+//!   （`VimText::bracket_pair`）
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
@@ -63,10 +67,12 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 use super::Harness;
-use crate::key::Key;
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::Buffer;
 use crate::vim::Settings;
-use crate::vim::state::{Mode, Operator, Register, RegisterKind, Registers, Replace, VisualKind};
+use crate::vim::state::{
+    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, VisualKind,
+};
 use crate::vim::text::{DisplayColumn, VimText};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
@@ -669,13 +675,71 @@ fn key_tokens(keys: &str) -> Vec<&str> {
     out
 }
 
-/// 次に `key` を打つと、違ってよいと決めた操作になる: 矩形選択の `p` `P` で、矩形が行末を越える（`$` で
-/// 選んだか、矩形の右端に届かない行がある）。`rp` の `p` なども数えるが、外しすぎても困らない。
-/// 置換モードは [`replace_quirk`]（`replaced_char` はそれまでに `r` を打ったか）
+/// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 次の行より後ろの組を選ぶ括弧の
+/// テキストオブジェクト（[`bracket_object_past_the_line`]）、矩形が行末を越える矩形選択の `p` `P`
+/// （[`block_put_past_line_end`]）。置換モードは [`replace_quirk`]（`replaced_char` はそれまでに `r` を打ったか）
 fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, replaced_char);
     }
+    bracket_object_past_the_line(vim, key) || block_put_past_line_end(vim, key)
+}
+
+/// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
+/// zz は同じ行までしか探さない）: `di(` などの `(`、またはそれを繰り返す `.` で、カーソルを囲む組も同じ行の
+/// 後ろの組もなく、次の行より後ろに組がある
+fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    let object = match pending.prefix {
+        Some(Prefix::TextObject(_)) => key.chars().next(),
+        None if key == "." && pending.operator.is_none() && vim.vim.mode == Mode::Normal => {
+            repeated_object(vim)
+        }
+        _ => None,
+    };
+    let (open, close) = match object {
+        Some('(' | ')' | 'b') => ('(', ')'),
+        Some('[' | ']') => ('[', ']'),
+        Some('{' | '}' | 'B') => ('{', '}'),
+        Some('<' | '>') => ('<', '>'),
+        _ => return false,
+    };
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    let text = VimText::new(&vim.text);
+    if text.bracket_pair(cursor, open, close).is_some() {
+        return false;
+    }
+    let line_end = text.line_range(text.line(cursor)).end;
+    vim.text.as_str()[line_end..]
+        .find(open)
+        .is_some_and(|at| text.bracket_pair(line_end + at, open, close).is_some())
+}
+
+/// 直前の変更（`.` で繰り返すもの）でオペレータのあとに選んだテキストオブジェクト（`d2iw` `gUa(` の `w` `(`）
+fn repeated_object(vim: &Harness) -> Option<char> {
+    let change = vim.vim.memory.last_change.as_ref()?;
+    let plain = |input: &KeyInput| match (input.key, input.modifier) {
+        (Key::Char(ch), Modifier::None) => Some(ch),
+        _ => None,
+    };
+    change.keys.windows(3).find_map(|keys| {
+        let [before, scope, object] = keys else {
+            return None;
+        };
+        let before = plain(before)?;
+        let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~')
+            || before.is_ascii_digit();
+        (after_operator && matches!(plain(scope)?, 'i' | 'a')).then_some(plain(object)?)
+    })
+}
+
+/// 次に `key` を打つと、矩形選択の `p` `P` で矩形が行末を越える（`$` で選んだか、矩形の右端に届かない行が
+/// ある）。`rp` の `p` なども数えるが、外しすぎても困らない
+fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
     let Some(visual) = vim.vim.mode.visual() else {
         return false;
     };
@@ -853,6 +917,40 @@ fn only_pastes_after_changes_with_nothing_to_delete_are_skipped() {
         "AZ<Esc>.p",
     ] {
         assert!(!skipped(keys), "{keys}");
+    }
+}
+
+/// `run_zz_noting` で、違ってよいと決めた操作をしたので比べない例か
+fn skipped(marked: &str, keys: &str) -> bool {
+    run_zz_noting(&Case::from_marked(marked, keys)).is_some_and(|(_, known)| known)
+}
+
+/// 括弧のテキストオブジェクトは、囲む組も同じ行の後ろの組もなく、次の行より後ろに組があるときだけ比べない
+#[test]
+fn only_bracket_objects_that_would_reach_past_the_line_are_skipped() {
+    for (marked, keys) in [
+        ("f|oo.bar\nx.] (b c)", "ca(Z<Esc>"),
+        ("|\n[e] (b c)", "g~a("),
+        ("|\nx1 <i>t</i>", "\"bgUa<"),
+        ("{d} foo.ba|r\n    {d} 0x1f [e]", "gUi["),
+        ("|x\n(a)", "vi(d"),
+        ("|x\n(a)", "dib"),
+        // 繰り返し（`.`）も
+        ("(|a)\nx\n(b)", "di(j."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    // 囲む組・同じ行の後ろの組があるとき、どこにも組がないときは比べる
+    for (marked, keys) in [
+        ("(a|b)", "di("),
+        ("(a\n|b)", "di("),
+        ("|x (a)", "di("),
+        ("|x\ny", "di("),
+        ("|x\n(b", "di("),
+        ("|x\n(a)", "di{"),
+        ("(|a)\nx (b)", "di(j."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
 }
 
