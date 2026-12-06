@@ -18,6 +18,7 @@ use crate::config::{AppConfig, TabWidth};
 use crate::encoding::{
     DecodedDocument, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
+use crate::git::FileStatus;
 use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
@@ -194,6 +195,9 @@ pub enum DocumentEvent {
     ToggleReadOnly,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし（どの行も本文として並べ替え・絞り込む）
     SetCsvHeaderLine(Option<usize>),
+    /// ファイルの git の状態を読んだ（`None` はリポジトリの外か、読めなかった）。ファイルを開いてから初めて
+    /// 届いたもので、設定（`files.read_only_tracked`）が ON なら、管理されているファイルを読み取り専用にする
+    GitRead(Option<FileStatus>),
 }
 
 /// ドキュメントが Shell にしてほしいこと
@@ -220,6 +224,8 @@ pub enum DocumentNotice {
     EditBlocked,
     /// 読み取り専用のタブのファイルに書こうとした（保存・`:w`）
     SaveBlocked,
+    /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
+    TrackedReadOnly,
 }
 
 impl DocumentNotice {
@@ -231,6 +237,7 @@ impl DocumentNotice {
             Self::Editable => Message::new("Switched to editable"),
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
+            Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
         }
     }
 }
@@ -359,6 +366,21 @@ pub struct Document {
     csv_header_line: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
     next_change: ChangeSource,
+    /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
+    tracked_check: TrackedCheck,
+}
+
+/// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
+///
+/// git は裏で動かすので、開いてから結果が届くまでは編集できる。その間に打った文字は残し、管理されていれば
+/// それでも読み取り専用にする（保存していない変更は、読み取り専用を解けば保存できる）。届く前に利用者が
+/// 読み取り専用を切り替えたら、それに従う
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackedCheck {
+    /// ファイルを開いて、まだ git の状態が届いていない
+    Waiting,
+    /// 決めた・決めない（届いた・利用者が切り替えた・ファイルを開いたのではない）
+    Done,
 }
 
 /// テキストの変化が何によるものか。
@@ -397,6 +419,7 @@ impl Document {
             version: 0,
             csv_header_line: Some(0),
             next_change: ChangeSource::Edit,
+            tracked_check: TrackedCheck::Done,
         }
     }
 
@@ -452,7 +475,8 @@ impl Document {
         }
     }
 
-    /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語
+    /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語。
+    /// git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
     #[must_use]
     pub fn from_file(path: PathBuf, document: &DecodedDocument, language: Language) -> Self {
         let cell_delimiter = language.delimiter();
@@ -464,6 +488,7 @@ impl Document {
             cell_delimiter,
             original_line_endings: judged.original,
             location: Location::File(path),
+            tracked_check: TrackedCheck::Waiting,
             ..Self::scratch()
         }
     }
@@ -710,6 +735,8 @@ impl Document {
                     Access::ReadOnly => (Access::Editable, DocumentNotice::Editable),
                 };
                 self.access = access;
+                // git の状態が届く前でも、利用者が決めたものに従う
+                self.tracked_check = TrackedCheck::Done;
                 vec![Notify(notice), Persist]
             }
             DocumentEvent::SetCsvHeaderLine(line) => {
@@ -719,7 +746,24 @@ impl Document {
                 self.csv_header_line = line;
                 vec![Persist]
             }
+            DocumentEvent::GitRead(status) => self.git_read(status, config),
         }
+    }
+
+    /// git の状態が届いた: ファイルを開いてから初めてなら、設定が ON で管理されているファイル（追加前・無視は
+    /// 管理の外）を読み取り専用にする。読み直すたび（保存・タブを選び直す）に届くが、2 度目からは何もしない
+    fn git_read(&mut self, status: Option<FileStatus>, config: &AppConfig) -> Vec<DocumentCommand> {
+        let waiting = std::mem::replace(&mut self.tracked_check, TrackedCheck::Done);
+        let tracked = status.is_some_and(FileStatus::is_tracked);
+        // 待っている間は、利用者が読み取り専用を切り替えていないので編集できる
+        if waiting == TrackedCheck::Done || !tracked || !config.files.read_only_tracked {
+            return Vec::new();
+        }
+        self.access = Access::ReadOnly;
+        vec![
+            DocumentCommand::Notify(DocumentNotice::TrackedReadOnly),
+            DocumentCommand::Persist,
+        ]
     }
 
     /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう
