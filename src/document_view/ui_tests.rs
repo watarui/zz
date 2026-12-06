@@ -38,6 +38,7 @@ mod mode_badge;
 mod multi_cursor;
 mod read_only_entries;
 mod replace_mode;
+mod right_click_menus;
 mod saving;
 mod search_line;
 mod search_marks;
