@@ -420,12 +420,13 @@ fn build(
         let (config, host) = (config.clone(), host.clone());
         cx.new(|cx| DocumentView::listing(config, host, listing, window, cx))
     };
-    // 一覧は保存せず、`:` はパレットにしないので、残りの知らせ（書き出し・パレット）は来ても捨てる
+    // 一覧は保存せず、`:` はパレットにせず、表にもしない（落としたファイルはウインドウの受け口に届く）ので、
+    // 残りの知らせ（書き出し・パレット・表に落としたファイル）は来ても捨てる
     let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
         cx.subscribe(view, |_, _, event: &ViewEvent, cx| match event {
             ViewEvent::CloseRequested => cx.emit(DiffEvent::CloseRequested),
             ViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
-            ViewEvent::PersistRequested | ViewEvent::ExPalette(_) => {}
+            ViewEvent::PersistRequested | ViewEvent::ExPalette(_) | ViewEvent::FilesDropped(_) => {}
         })
     };
     let listings = {

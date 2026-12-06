@@ -15,8 +15,8 @@ use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels,
-    ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, canvas, div,
+    AnyElement, App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
+    ParentElement, Pixels, ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, canvas, div,
 };
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
@@ -27,6 +27,7 @@ use zz_core::sheet::shown::Shown;
 use super::cells::Colors;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
 use super::{DocumentView, GridData, GridPane, TABLE_ID};
+use crate::document_view::ViewEvent;
 
 /// `DataTable` に渡す、描くための写し。
 ///
@@ -301,7 +302,12 @@ impl DocumentView {
                         .test_support()
                         .absolute()
                         .inset_0()
+                        // 下に隠したエディタへのマウスを遮る。遮るとウインドウのファイルの受け口にも
+                        // 届かないので、落とされたファイルはここで受けてウインドウへ渡す
                         .occlude()
+                        .on_drop(cx.listener(|_, dropped: &ExternalPaths, _, cx| {
+                            cx.emit(ViewEvent::FilesDropped(dropped.paths().to_vec()));
+                        }))
                         .bg(colors.background)
                         .font_family(theme.mono_font_family.clone())
                         .text_size(theme.mono_font_size)

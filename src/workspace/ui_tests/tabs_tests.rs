@@ -6,7 +6,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{AnyWindowHandle, ExternalPaths, FileDropEvent, TestAppContext, point, px};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AnyWindowHandle, ExternalPaths, FileDropEvent, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px,
+};
 
 use super::{
     Shown, act, active_path, active_text, empty_tabs, input, last_told, open, open_path, open_with,
@@ -264,6 +268,16 @@ fn files_that_cannot_be_opened_are_reported_and_the_rest_open(cx: &mut TestAppCo
     );
 }
 
+/// ファイルを `position` に落とす（Finder などから落とすのと同じ）
+fn drop_files(cx: &mut VisualTestContext, position: Point<Pixels>, paths: &[&str]) {
+    cx.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(paths.iter().map(PathBuf::from).collect()),
+    });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    cx.run_until_parked();
+}
+
 /// Finder などからファイルを落とすと、それぞれ新しいタブで開く
 #[gpui_kit::test]
 fn dropping_files_on_the_window_opens_each_in_a_tab(cx: &mut TestAppContext) {
@@ -274,14 +288,38 @@ fn dropping_files_on_the_window_opens_each_in_a_tab(cx: &mut TestAppContext) {
     );
     let (workspace, cx) = open(cx, &host, None);
     render(cx);
-    let position = point(px(400.), px(300.));
-    let paths = vec![PathBuf::from("/w/a.txt"), PathBuf::from("/w/b.txt")];
-    cx.simulate_event(FileDropEvent::Entered {
-        position,
-        paths: ExternalPaths(paths.into_iter().collect()),
-    });
-    cx.simulate_event(FileDropEvent::Submit { position });
-    cx.run_until_parked();
+    drop_files(cx, point(px(400.), px(300.)), &["/w/a.txt", "/w/b.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+}
+
+/// CSV の表の上に落としても開く（表の層は下のエディタへのマウスを遮るが、落としたファイルは通す）
+#[gpui_kit::test]
+fn dropping_files_on_a_table_opens_each_in_a_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.csv", "a,b\nc,d\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.csv");
+    render(cx);
+    let table = cx.update(|window, _| window.find("csv-table").bounds());
+    drop_files(cx, table.center(), &["/w/b.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+}
+
+/// 差分のタブの上に落としても開く
+#[gpui_kit::test]
+fn dropping_files_on_a_diff_tab_opens_each_in_a_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/b.txt", "beta\n"));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    set_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    render(cx);
+    drop_files(cx, point(px(400.), px(300.)), &["/w/b.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
 }
