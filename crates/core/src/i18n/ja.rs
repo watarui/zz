@@ -120,10 +120,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("After ] or [", "] か [ のあと"),
     ("After an operator", "オペレータのあと"),
     ("After g", "g のあと"),
-    (
-        "After leaving Insert mode can do two jobs",
-        "Insert を抜けるときの仕事を 2 つ持てる形にしてから",
-    ),
     ("After z", "z のあと"),
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
@@ -482,10 +478,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Discard changes and reload", "変更を捨てて読み直す"),
     ("Does", "すること"),
     ("Does nothing", "何もしない"),
-    (
-        "Done for Visual and Visual Block",
-        "文字単位と矩形の Visual は済み",
-    ),
     ("Down", "下へ"),
     ("Down one display row", "表示の 1 段下へ"),
     (
@@ -619,10 +611,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Replace mode, erasing after Ctrl-W or Ctrl-U went back to the line above, going back to a blank line with Ctrl-W or Ctrl-U involved, or typing after Ctrl-W and Backspace in a counted R may end up unlike Neovim",
         "置換モードで、Ctrl-W・Ctrl-U で前の行へ戻ったあとに消すこと、Ctrl-W・Ctrl-U がからんで空白だけの行へ戻ること、回数付きの R で Ctrl-W と Backspace のあとに打つことの結果は Neovim と違ってよい",
-    ),
-    (
-        "In Visual Line, move to the line break",
-        "行単位の Visual で、改行の位置へ動く",
     ),
     (
         "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)",
@@ -1148,10 +1136,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Remapping keys, Vim script and plugins",
         "キーの割り当て直し・Vim script・プラグイン",
     ),
-    (
-        "Remove the automatic indent when leaving without typing",
-        "何も打たずに抜けたら、自動の字下げを消す",
-    ),
     ("Reopen", "開き直す"),
     ("Reopen Closed Tab", "閉じたタブを開き直す"),
     ("Reopen with Encoding", "指定して開き直す"),
@@ -1618,7 +1602,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("To the next word", "次の単語まで"),
     ("To the start of the line", "行頭まで"),
     ("To the top line of the screen", "画面のいちばん上の行へ"),
-    ("Together with the jump list", "ジャンプリストと一緒に"),
     ("Toggle Executable", "実行できるかを切り替え"),
     ("Toggle Invisibles", "不可視文字を切り替え"),
     ("Toggle Line Numbers", "行番号を切り替え"),
@@ -1727,10 +1710,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "When a block put reaches past the line end, the put text and the cursor may differ from Neovim",
         "矩形が行末を越えるときの貼り付けは、貼ったテキストとカーソルが Neovim と違ってよい",
-    ),
-    (
-        "When the jump goes nowhere new, go one jump further back",
-        "戻った先が今と同じなら、もう 1 つ前へ戻る",
     ),
     ("Where", "場所"),
     (

@@ -750,24 +750,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("A difference you notice. Counting the steps in the Shell is one idea"),
     ),
     note(
-        &["''"],
-        crate::text!("When the jump goes nowhere new, go one jump further back"),
-        Stance::Planned,
-        crate::text!("Together with the jump list"),
-    ),
-    note(
-        &["Vl", "V$"],
-        crate::text!("In Visual Line, move to the line break"),
-        Stance::Planned,
-        crate::text!("Done for Visual and Visual Block"),
-    ),
-    note(
-        &["<C-v>A"],
-        crate::text!("Remove the automatic indent when leaving without typing"),
-        Stance::Planned,
-        crate::text!("After leaving Insert mode can do two jobs"),
-    ),
-    note(
         &["vi\"i\"", "va\"a\""],
         crate::text!(
             "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)"
