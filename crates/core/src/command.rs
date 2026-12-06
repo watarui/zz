@@ -41,7 +41,7 @@ macro_rules! command_ids {
     };
 }
 
-// 並びはコマンドの表と同じ（表の行の順は表が決める。ここの順に意味はない）
+// 並びはコマンドの表と同じ。キーの優先などに効く行の順は表が決め、ここの順は `ALL` の並びと大小にだけ効く
 command_ids! {
     // アプリとタブ
     Quit => "zz.quit",
@@ -214,7 +214,7 @@ mod tests {
             "workspace.",
             "Workspace.save",
             "workspace.save ",
-            "ai.new_chat",
+            "tab.no_such_command",
         ] {
             assert_eq!(CommandId::parse(id), None, "{id:?}");
         }

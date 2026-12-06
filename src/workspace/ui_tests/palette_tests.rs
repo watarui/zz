@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext, px};
 use zz_core::app::tabs::DocumentId;
+use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
@@ -398,7 +399,7 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
     run_from_palette(cx, "tab bar: cycle style");
     assert_eq!(
         host.recent_commands(),
-        ["tab_bar.cycle_style", "workspace.new_tab"]
+        [CommandId::CycleTabStyle, CommandId::NewTab]
     );
     act(cx, TogglePalette);
     assert_eq!(
@@ -410,7 +411,7 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
 /// 保存しておいた最近のコマンドを起動のときに読み、パレットの上に出す
 #[gpui_kit::test]
 fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_recent_commands(&["tab.toggle_pin"]));
+    let host = Arc::new(MemoryHost::default().with_recent_commands(&[CommandId::TogglePin]));
     let (workspace, cx) = open(cx, &host, None);
     act(cx, TogglePalette);
     assert_eq!(

@@ -121,7 +121,7 @@ impl Commands {
     }
 }
 
-/// 項目を選んだときのイベント（実行することと、最近使ったものとして覚える ID）
+/// 項目を選んだときのイベント（実行することと、最近使ったものとして覚えるコマンド）
 pub(super) fn run(entry: &palette::Entry) -> PaletteEvent {
     PaletteEvent::Run {
         run: entry.run.clone(),

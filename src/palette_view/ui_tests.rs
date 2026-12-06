@@ -28,7 +28,7 @@ fn describe(event: &PaletteEvent) -> String {
                 _ => "run".to_string(),
             };
             match id {
-                Some(id) => format!("{run} as {id}"),
+                Some(id) => format!("{run} as {}", id.as_str()),
                 None => run,
             }
         }
