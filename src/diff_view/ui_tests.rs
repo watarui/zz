@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{Direction, Layout, Listings, Scope, Side, Status};
+use zz_core::app::diff::{Direction, Granularity, Layout, Listings, Scope, Side, Status};
 use zz_core::config::AppConfig;
+use zz_core::sheet::Delimiter;
 use zz_core::transform::line_diff::Precision;
 
 use super::{
@@ -43,6 +44,26 @@ fn open_with<'a>(
     new: &str,
     config: AppConfig,
 ) -> (Entity<DiffView>, &'a mut VisualTestContext) {
+    open_as(cx, old, new, Granularity::Characters, config)
+}
+
+/// CSV どうしを比べる（比較のコマンドと同じく、行の中はセルごとに比べる）
+fn open_csv<'a>(
+    cx: &'a mut TestAppContext,
+    old: &str,
+    new: &str,
+    config: AppConfig,
+) -> (Entity<DiffView>, &'a mut VisualTestContext) {
+    open_as(cx, old, new, Granularity::Cells(Delimiter::Comma), config)
+}
+
+fn open_as<'a>(
+    cx: &'a mut TestAppContext,
+    old: &str,
+    new: &str,
+    granularity: Granularity,
+    config: AppConfig,
+) -> (Entity<DiffView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::keymap::bind(cx);
@@ -50,8 +71,9 @@ fn open_with<'a>(
     });
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     let (old, new) = (side("old.txt", old), side("new.txt", new));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| DiffView::new(old, new, config, host, window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DiffView::with_granularity(old, new, granularity, config, host, window, cx)
+    });
     cx.update(|window, cx| {
         window.activate_window();
         view.update(cx, |view, cx| view.activate(window, cx));
@@ -271,6 +293,36 @@ fn the_wrap_button_toggles_wrapping_of_the_unified_listing(cx: &mut TestAppConte
     click(cx, "diff-wrap");
     assert_eq!(wraps(&view, cx), [false]);
     click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [true]);
+}
+
+/// CSV どうしの差分は、CSV のタブと同じく既定で折り返さない（行が長く数も多いので、全行を幅で測ると画面が止まる）。
+/// ボタンで折り返せ、作り直しても選んだものを保つ
+#[gpui_kit::test]
+fn a_csv_diff_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
+    let config = AppConfig::default();
+    let (view, cx) = open_csv(cx, "id,name\n1,a\n2,b\n", "id,name\n1,a\n2,B\n", config);
+    assert_eq!(wraps(&view, cx), [false]);
+    click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
+    assert_eq!(wraps(&view, cx), [true]);
+    click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [false]);
+}
+
+/// CSV どうしの差分は、選んでいなければ `csv.soft_wrap` に従う（`editor.soft_wrap` ではない）
+#[gpui_kit::test]
+fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
+    let config = AppConfig::default();
+    let (view, cx) = open_csv(cx, "id,name\n1,a\n2,b\n", "id,name\n1,a\n2,B\n", config);
+    let mut config = AppConfig::default();
+    config.csv.soft_wrap = true;
+    config.editor.soft_wrap = false;
+    cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
     assert_eq!(wraps(&view, cx), [true]);
 }
 

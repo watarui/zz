@@ -484,6 +484,31 @@ fn cells_are_compared_only_between_documents_with_the_same_delimiter() {
     }
 }
 
+/// CSV / TSV どうしの差分は、表のタブと同じく `csv.soft_wrap` で折り返す（既定は折り返さない）。
+/// ほかは `editor.soft_wrap`（既定は折り返す）。利用者が選んだものは、どちらでも設定より優先する
+#[test]
+fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
+    let mut config = AppConfig::default();
+    let text = Diff::new(side("前", "a\n"), side("後", "b\n")).0;
+    let tables = [CSV, TSV].map(|granularity| {
+        Diff::with_granularity(side("前", "a\n"), side("後", "b\n"), granularity).0
+    });
+    let follow = Override::FollowConfig;
+    assert!(text.wraps(follow, &config));
+    for table in &tables {
+        assert!(!table.wraps(follow, &config), "表は既定で折り返さない");
+        assert!(table.wraps(Override::On, &config), "ボタンで折り返せる");
+    }
+    config.csv.soft_wrap = true;
+    config.editor.soft_wrap = false;
+    assert!(!text.wraps(follow, &config));
+    assert!(text.wraps(Override::On, &config));
+    for table in &tables {
+        assert!(table.wraps(follow, &config));
+        assert!(!table.wraps(Override::Off, &config));
+    }
+}
+
 /// CSV どうしでは、変わったセルを丸ごと、足したセルを区切り文字ごと。ふつうの比べ方（文字ごと）は今までどおり
 #[test]
 fn csv_lines_are_compared_by_cells() {

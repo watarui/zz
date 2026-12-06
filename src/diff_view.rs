@@ -232,9 +232,9 @@ impl DiffView {
         }
     }
 
-    /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定）
+    /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定。CSV / TSV どうしは表のタブと同じ設定）
     fn wraps(&self) -> bool {
-        self.wrap.resolve(self.config.editor.soft_wrap)
+        self.diff.wraps(self.wrap, &self.config)
     }
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）
