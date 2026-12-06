@@ -1,10 +1,32 @@
 //! テキストとの同期。テキストの置き換えを頼み（[`Command::Replace`]）、当たったという知らせ
 //! （[`Event::TextChanged`](super::Event::TextChanged)）を受けてから、あとにすること（[`After`]）をする。
 //! 自分が頼んでいない変化や、表の外（検索など）で決まった位置には、カーソルが付いていく。
+//! ただし、表で編集する前のテキストに戻ったら（元に戻した）、編集する前にカーソルがあったセルへ戻る（[`Return`]）。
+
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use super::{Caret, Command, Mode, Pending, Step};
 use crate::sheet::CellPos;
 use crate::transform::edit::Replacement;
+
+/// 覚えておく [`Return`] の数（古いものから捨てる）
+const RETURNS: usize = 100;
+
+/// 表が頼んだ置き換えの前のテキスト（の指紋）と、そのときのカーソル。元に戻してテキストがこの形に戻ったら、
+/// カーソルもここへ戻す（並べ替えなら、並べ替える前に選んでいたセル）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Return {
+    text: u64,
+    cursor: CellPos,
+}
+
+/// テキストの指紋。全文を持たずに、前と同じテキストに戻ったかを見分ける
+/// （偶然に重なっても、カーソルを置く場所を間違えるだけ）
+fn fingerprint(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// 頼んだ置き換えが当たったあとにすること
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +53,10 @@ impl Step<'_, '_> {
         match replacement {
             Some(replacement) if !self.replacing() => {
                 self.grid.after = Some(after);
+                self.grid.leaving = Some(Return {
+                    text: fingerprint(self.view.text),
+                    cursor: self.grid.cursor,
+                });
                 self.out.push(Command::Replace(replacement));
             }
             _ => self.settle(after),
@@ -62,33 +88,59 @@ impl Step<'_, '_> {
 
     pub(super) fn text_changed(&mut self, offset: usize) {
         if let Some(after) = self.grid.after.take() {
+            if let Some(leaving) = self.grid.leaving.take() {
+                let returns = &mut self.grid.returns;
+                if returns.len() == RETURNS {
+                    returns.remove(0);
+                }
+                returns.push(leaving);
+            }
             self.settle(after);
         } else {
             // 自分が頼んでいない変化（元に戻す・置換・AI の書き換え）
             if self.editing() {
                 self.out.push(Command::CloseEditor);
             }
-            self.jump(offset);
+            let pos = self
+                .returned_to()
+                .unwrap_or_else(|| self.sheet().locate(offset));
+            self.jump(pos);
         }
+    }
+
+    /// 表で編集する前のテキストに戻った（元に戻した）なら、編集する前にカーソルがあったセル。
+    /// 同じテキストから何度か編集していたら、いちばん新しい編集の前
+    fn returned_to(&self) -> Option<CellPos> {
+        if self.grid.returns.is_empty() {
+            return None;
+        }
+        let text = fingerprint(self.view.text);
+        self.grid
+            .returns
+            .iter()
+            .rev()
+            .find(|point| point.text == text)
+            .map(|point| point.cursor)
     }
 
     /// 表の外（検索など）で位置が決まった。書いている途中なら動かない
     pub(super) fn located(&mut self, offset: usize) {
         if !self.editing() {
-            self.jump(offset);
+            self.jump(self.sheet().locate(offset));
         }
     }
 
     /// 表表示にした。前の表示で待っていた用事は捨てる
     pub(super) fn opened(&mut self, offset: usize) {
         self.grid.after = None;
-        self.jump(offset);
+        self.grid.leaving = None;
+        self.jump(self.sheet().locate(offset));
     }
 
-    /// テキストのオフセットのセルへ、打ちかけのキーと選択を捨てて動く
-    fn jump(&mut self, offset: usize) {
+    /// セルへ、打ちかけのキーと選択を捨てて動く
+    fn jump(&mut self, pos: CellPos) {
         self.grid.pending = Pending::default();
         self.grid.mode = Mode::Normal;
-        self.grid.cursor = self.sheet().locate(offset);
+        self.grid.cursor = self.sheet().clamp(pos);
     }
 }

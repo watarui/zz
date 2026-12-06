@@ -224,7 +224,7 @@ impl Resolved {
     }
 }
 
-/// `column` 列目（0 始まり）だけで並べる書き方（並べ替えバーを開いたときに入れておく）。
+/// `column` 列目（0 始まり）だけで並べる書き方。
 /// 見出しの名前で書けなければ番号で、どちらでもその列を指せなければ空
 #[must_use]
 pub fn query_for(sheet: &Sheet, text: &str, header: Option<usize>, column: usize) -> String {

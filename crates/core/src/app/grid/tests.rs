@@ -1975,6 +1975,51 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     assert_eq!(grid.selection(), None);
 }
 
+/// 並べ替えを元に戻すと、並べ替える前に選んでいたセルへ戻る（変わり始めたセルではない）
+#[test]
+fn undoing_a_sort_returns_to_the_cell_before_sorting() {
+    let text = "name,city\nann,tokyo\nbob,osaka\ncid,kyoto\n";
+    let mut grid = Harness::new(text);
+    grid.keys("jl");
+    let keys = sort_keys(&grid, "city");
+    grid.send(Event::SortBy(&keys));
+    assert_eq!(grid.text, "name,city\ncid,kyoto\nbob,osaka\nann,tokyo\n");
+    // 並べ替えたあとで動いても
+    grid.keys("jj");
+    grid.keys("u");
+    assert_eq!(grid.text, text);
+    assert_eq!(
+        grid.cursor(),
+        (1, 1),
+        "ann の city（変わり始めた (1, 0) ではない）"
+    );
+    // やり直すと、変わったセルへ付いていく（これまでどおり）。もう一度元に戻すと、また同じセル
+    grid.keys("G0<C-r>");
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.keys("u");
+    assert_eq!(grid.cursor(), (1, 1));
+}
+
+/// 同じテキストから何度か編集していたら、元に戻したときは、いちばん新しい編集の前のセルへ戻る。
+/// 表で頼んでいない変化は、これまでどおり変わったセルへ付いていく
+#[test]
+fn undo_returns_to_the_latest_cell_left_from_that_text() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jldd");
+    grid.keys("u");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (1, 1), "消した行の頭ではなく、消す前のセル");
+    grid.keys("jjldd");
+    assert_eq!(grid.text, "a,b,c\nd,e,f\ng,h,i\n");
+    grid.keys("ggu");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (3, 2));
+    // 表の外で変わった（同じテキストに戻ったのでもない）
+    grid.text = "a,b,c\nd,e,f\nz,h,i\nj,k,l\n".to_string();
+    grid.send(Event::TextChanged { offset: 12 });
+    assert_eq!(grid.cursor(), (2, 0));
+}
+
 #[test]
 fn sorting_sorted_rows_still_reports_the_keys() {
     let mut grid = Harness::new("name,n\na,1\nb,2\n");
@@ -2104,6 +2149,7 @@ proptest! {
             prop_assert!(!grid.double_replace);
             prop_assert_eq!(grid.grid.is_editing(), grid.editor.is_some());
             prop_assert!(grid.grid.after.is_none(), "置き換えのあとの用事は残さない");
+            prop_assert!(grid.grid.leaving.is_none(), "置き換える前のセルも待たせない");
             if let Some(selection) = grid.grid.selection(&sheet) {
                 prop_assert!(selection.rect.bottom() < sheet.row_count());
                 prop_assert!(selection.rect.right() < sheet.column_count());

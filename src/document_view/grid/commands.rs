@@ -72,10 +72,7 @@ impl GridPane {
                 Command::Tabs(request) => outcome.push(Effect::Tabs(request)),
                 Command::Notify(notice) => outcome.push(Effect::Notify(notice)),
                 // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
-                Command::NotifySorted(sorted) => {
-                    self.remember_sort(cx);
-                    outcome.push(Effect::NotifySorted(sorted));
-                }
+                Command::NotifySorted(sorted) => outcome.push(Effect::NotifySorted(sorted)),
             }
         }
         // 置き換えを頼んだら、テキストが変わった知らせ（`text_changed`）のあとでまとめて合わせる。

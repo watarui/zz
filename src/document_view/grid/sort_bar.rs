@@ -18,7 +18,7 @@ use gpui_kit::{
 use zz_core::app::document::Access;
 use zz_core::app::grid::Event as GridEvent;
 use zz_core::sheet::edit::ColumnSort;
-use zz_core::sheet::sort::{Resolved, SortQuery, query_for};
+use zz_core::sheet::sort::{Resolved, SortQuery};
 
 use super::input::Ui;
 use super::{Effect, GridData, GridPane, Outcome};
@@ -33,8 +33,6 @@ pub(super) struct SortBar {
     parsed: SortQuery,
     /// 入力欄を出しているか
     open: bool,
-    /// 前に並べ替えた書き方（表表示の間だけ覚える。次に開いたときに入れておく）
-    last: Option<String>,
 }
 
 impl SortBar {
@@ -55,7 +53,6 @@ impl SortBar {
             input,
             parsed: SortQuery::default(),
             open: false,
-            last: None,
         };
         bar.label_inputs(t, window, cx);
         (bar, changed)
@@ -107,8 +104,8 @@ impl SortBar {
 }
 
 impl GridPane {
-    /// 並べ替えの入力欄を開いて、フォーカスを置く。前に並べ替えた書き方があればそれ、なければカーソルのある列を
-    /// 入れておく。もう開いていれば、打ちかけの中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
+    /// 並べ替えの入力欄を空で開いて（案内の書き方の例が見える）、フォーカスを置く。もう開いていれば、打ちかけの
+    /// 中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
     /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
     pub(super) fn show_sort(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
         if self.access == Access::ReadOnly {
@@ -120,18 +117,14 @@ impl GridPane {
                 .update(cx, |input, cx| input.focus(window, cx));
             return Outcome::default();
         }
-        let query = self.sort.last.clone().unwrap_or_else(|| {
-            let column = self.grid.cursor().column;
-            query_for(&self.data.sheet, &self.data.text, self.pinned(), column)
-        });
         self.sort.open = true;
-        self.sort.parsed = SortQuery::parse(&query);
-        // カーソルは末尾に置く（入れておいた鍵に、続けて次の鍵を打てるように）
+        self.sort.parsed = SortQuery::default();
+        // 前に開いたときの打ちかけ（閉じても入力欄に残っている）は消す
         self.sort.input.update(cx, |input, cx| {
-            input.set_value(query, window, cx);
+            input.set_value("", window, cx);
             input.focus(window, cx);
         });
-        // 見出しに印が出るので、描くための写しを入れ直す
+        // 見出しの印を描き直す（空なので出ない）
         self.sync_view(cx);
         Outcome::default()
     }
@@ -168,12 +161,6 @@ impl GridPane {
     /// 入力欄の中身を表の列に当てたもの
     pub(super) fn resolved_sort(&self) -> Resolved {
         self.sort.resolved(&self.data, self.pinned())
-    }
-
-    /// 並べ替えが当たった: 入力欄の書き方を覚える（次に開いたときに入れておく）。Enter のときではなく
-    /// ここで覚えるので、読み取り専用などで止められた書き方は残らない
-    pub(super) fn remember_sort(&mut self, cx: &App) {
-        self.sort.last = Some(self.sort.input.read(cx).value().to_string());
     }
 
     /// 並べ替えの入力欄（開いているときに、表の上に出す）。`on_close` は閉じるボタン

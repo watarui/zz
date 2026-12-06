@@ -10,15 +10,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
 use super::super::grid::{self, Clicked};
-use super::{act, cell, table};
+use super::{act, cell, keys, table, text};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
+use crate::test_support::set_clipboard;
 
 /// ファイルを開いた画面を、根の画面（`Root`）の中に置いて見えないウインドウに出す。Linux の右クリックメニュー
 /// （OS のメニューの代わりに描くもの）は `Root` が出す
@@ -162,4 +163,44 @@ fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
         right_click_menu(cx, cell(1, 0)),
         expected(true, true, false, false)
     );
+}
+
+/// `target` を右クリックして開いたメニューで、`label` の項目をマウスで押す
+fn choose(cx: &mut VisualTestContext, target: gpui_kit::ElementId, label: &str) {
+    cx.update(|window, cx| window.right_click(target, cx));
+    cx.run_until_parked();
+    let item = cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        window
+            .within("popup-menu")
+            .find_by_label(label)
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(item, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// 表のセルのメニューから絞り込み・並べ替えのバーを開くと、その入力欄にフォーカスが移って打てる
+/// （クリップボードに文字があっても。項目を押したあとでクリップボードを読み直すが、フォーカスは動かさない）
+#[gpui_kit::test]
+fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
+    let csv = "name,city\nann,tokyo\nbob,osaka\n";
+    let (view, cx) = open_in_root(cx, "p.csv", csv, table);
+    set_clipboard(cx, "copied");
+    choose(cx, cell(2, 1), "Filter…");
+    keys(cx, "osaka");
+    assert_eq!(
+        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        Some("osaka")
+    );
+    keys(cx, "<esc>");
+    choose(cx, cell(2, 1), "Sort…");
+    keys(cx, "-name");
+    assert_eq!(
+        view.read_with(cx, DocumentView::grid_sort_query).as_deref(),
+        Some("-name")
+    );
+    assert_eq!(text(&view, cx), csv, "打った文字は表に届かない");
 }
