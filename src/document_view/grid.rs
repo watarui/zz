@@ -51,7 +51,7 @@ use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
-use zz_core::vim::ModeKind;
+use zz_core::vim::{KeyHints, ModeKind, Waiting};
 
 use super::DocumentView;
 use filter::FilterBar;
@@ -233,6 +233,16 @@ impl GridPane {
     /// ステータスバーに出す入力途中のキー
     pub(super) fn pending_keys(&self) -> String {
         self.grid.pending_keys()
+    }
+
+    /// 続きのキーを待っているなら、その待ち（キーの案内を出す相手）
+    pub(super) fn waiting(&self) -> Option<Waiting> {
+        self.grid.waiting()
+    }
+
+    /// 今の待ちで出すキーの案内（表で受け付けるキーだけ）
+    pub(super) fn key_hints(&self) -> Option<KeyHints> {
+        self.grid.key_hints()
     }
 
     /// ステータスバーに出す位置（1 始まり）
