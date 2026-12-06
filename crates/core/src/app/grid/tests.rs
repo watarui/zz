@@ -383,6 +383,67 @@ fn w_and_b_move_to_next_and_previous_cell_across_rows() {
     assert_eq!(grid.cursor(), (0, 0));
 }
 
+/// キーの並びを打ったあとの、目に見えるものすべて（テキスト・カーソル・モード・選択・入力欄・レジスタ・画面への頼み・
+/// クリップボード・打ちかけ）。2 行目の真ん中から打つ
+fn observe_from_the_middle(keys: &str) -> impl PartialEq + std::fmt::Debug + use<> {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jl");
+    grid.keys(keys);
+    (
+        grid.text.clone(),
+        grid.cursor(),
+        grid.grid.mode(),
+        grid.selection(),
+        grid.editor.clone(),
+        grid.grid.register.clone(),
+        grid.log.clone(),
+        grid.clipboard.clone(),
+        grid.grid.pending_keys(),
+    )
+}
+
+/// `W` は `w`、`B` は `b`、`e` と `E` は次のセル（`w` と同じ）。セルには単語も WORD もないので、同じ動きにする。
+/// 回数・Visual・オペレータのあとも同じ（`dW` `dE` は `dw` `de` と同じく右のセルを切り取り、`dB` は `db` と同じく
+/// 受け付けない）
+#[test]
+fn capital_w_b_and_e_work_like_w_and_b() {
+    let uses = [
+        "{}",
+        "2{}",
+        "99{}",
+        "v{}",
+        "vj{}y",
+        "V{}d",
+        "d{}",
+        "2d{}",
+        "d2{}",
+        "y{}jp",
+        "c{}x<Esc>",
+    ];
+    for (key, like) in [("W", "w"), ("B", "b"), ("e", "w"), ("E", "w")] {
+        for used in uses {
+            assert_eq!(
+                observe_from_the_middle(&used.replace("{}", key)),
+                observe_from_the_middle(&used.replace("{}", like)),
+                "{used} の {key}"
+            );
+        }
+    }
+    let mut grid = Harness::new(TABLE);
+    grid.keys("WWW");
+    assert_eq!(grid.cursor(), (1, 0), "行の終わりからは次の行の先頭");
+    grid.keys("B");
+    assert_eq!(grid.cursor(), (0, 2));
+    grid.keys("0eE");
+    assert_eq!(grid.cursor(), (0, 2));
+    grid.keys("0dW");
+    assert_eq!(grid.text, ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    grid.keys("j2dE");
+    assert_eq!(grid.text, ",b,c\n,,f\ng,h,i\nj,k,l\n");
+    grid.keys("ldB");
+    assert_eq!(grid.text, ",b,c\n,,f\ng,h,i\nj,k,l\n", "dB は受け付けない");
+}
+
 #[test]
 fn moves_to_row_start_end_and_first_last_row() {
     let mut grid = Harness::new("a,b,c\nd\ng,h,i\n");
@@ -706,6 +767,31 @@ fn pastes_into_selected_range() {
     assert_eq!(grid.text, "a,b,c\na,a,f\na,a,i\na,b,c\n");
 }
 
+/// Visual の `Y` は、選んだ行をコピーする（表の Normal の `Y` と同じく行の単位。セルを選んでいても、かかる行ごと）。
+/// カーソルは `V` で選んで `y` したときと同じく、選んだ行の始めへ（列は保つ）
+#[test]
+fn visual_capital_y_copies_the_selected_rows() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("lvjY");
+    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    assert_eq!(grid.cursor(), (0, 1));
+    assert_eq!(grid.text, TABLE);
+    grid.keys("Gp");
+    assert_eq!(grid.text, "a,b,c\nd,e,f\ng,h,i\nj,k,l\na,b,c\nd,e,f\n");
+    // 行を選んでも同じ。3 行から知らせる。読み取り専用でもコピーできる
+    let mut grid = Harness::new(TABLE);
+    grid.access = Access::ReadOnly;
+    grid.keys("jVjjY");
+    assert_eq!(grid.notices(), [Notice::RowsYanked(3)]);
+    assert_eq!(grid.cursor(), (1, 0));
+    grid.access = Access::Editable;
+    grid.keys("ggP");
+    assert_eq!(
+        grid.text,
+        "d,e,f\ng,h,i\nj,k,l\na,b,c\nd,e,f\ng,h,i\nj,k,l\n"
+    );
+}
+
 #[test]
 fn shift_v_selects_rows() {
     let mut grid = Harness::new(TABLE);
@@ -942,6 +1028,26 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
     assert_eq!(grid.cursor(), (2, 1));
 }
 
+/// `g` のあとの数字は受け付けず、打ちかけ（回数・オペレータも）を捨てる。Vim と同じく `g3` は効かないので、
+/// `g3t` は何もしない（回数は `3gt` のように `g` の前に打つ）
+#[test]
+fn a_digit_after_g_drops_the_pending_keys() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jlg3t");
+    assert_eq!(tab_requests(&mut grid), []);
+    assert_eq!(grid.grid.pending_keys(), "");
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("2g0gt");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
+    grid.keys("dg3j");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (2, 1), "捨てたあとの j は動くだけ");
+    grid.keys("vg2gg");
+    assert_eq!(grid.selection(), Some((0, 1, 2, 1)), "g2 を捨てて gg");
+    grid.keys("<Esc>g3");
+    assert_eq!(grid.grid.pending_keys(), "");
+}
+
 /// 案内の行のキー（`( ) b` のように空白で区切る）
 fn hinted_keys(grid: &Harness) -> Vec<&'static str> {
     let hints = grid.grid.key_hints();
@@ -1020,27 +1126,16 @@ fn grid_accepts(prefix: &str, ch: char) -> bool {
 }
 
 /// 案内に出るキーは受け付け、出ない ASCII の 1 文字は受け付けない（本文の Vim の案内のテストと同じ考え方）。
-/// 例外は回数の数字だけ（表では `g` のあとの数字も回数に足す。`g3g` は `3gg`。`0` は回数を打ちかけのときだけ）
+/// 数字も受け付けない（`g` のあとの数字は打ちかけを捨てる。Vim と同じく `g3` は効かない）
 #[test]
 fn g_hints_match_the_keys_the_table_takes() {
-    let cases = [
-        ("g", "123456789"),
-        ("2g", "0123456789"),
-        ("vg", "123456789"),
-        ("Vg", "123456789"),
-        ("dg", "123456789"),
-        ("2dg", "123456789"),
-        ("yg", "123456789"),
-        ("cg", "123456789"),
-    ];
-    for (prefix, digits) in cases {
+    for prefix in ["g", "2g", "vg", "Vg", "dg", "2dg", "yg", "cg"] {
         let mut grid = Harness::new(TABLE);
         grid.keys(prefix);
-        let listed = hinted_keys(&grid).concat();
+        let mut listed: Vec<char> = hinted_keys(&grid).concat().chars().collect();
+        listed.sort_unstable();
         let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
-        let mut expected: Vec<char> = digits.chars().chain(listed.chars()).collect();
-        expected.sort_unstable();
-        assert_eq!(accepted, String::from_iter(expected), "{prefix} のあと");
+        assert_eq!(accepted, String::from_iter(listed), "{prefix} のあと");
     }
 }
 
@@ -1049,12 +1144,12 @@ fn g_hints_match_the_keys_the_table_takes() {
 #[test]
 fn keys_the_table_takes_from_the_text_bindings() {
     let cases = [
-        ("", "$/0123456789:?ACDGINOPSVY^abcdghijklnopsuvwxy"),
-        ("vk", "$/0123456789:?CDGNOPSVX^bcdghjklnopsvwxy"),
-        ("Vk", "$/0123456789:?CDGNOPSVX^bcdghjklnopsvwxy"),
-        ("d", "$123456789Gdegjklw"),
-        ("y", "$123456789Gegjklwy"),
-        ("c", "$123456789Gcegjklw"),
+        ("", "$/0123456789:?ABCDEGINOPSVWY^abcdeghijklnopsuvwxy"),
+        ("vk", "$/0123456789:?BCDEGNOPSVWXY^bcdeghjklnopsvwxy"),
+        ("Vk", "$/0123456789:?BCDEGNOPSVWXY^bcdeghjklnopsvwxy"),
+        ("d", "$123456789EGWdegjklw"),
+        ("y", "$123456789EGWegjklwy"),
+        ("c", "$123456789EGWcegjklw"),
     ];
     for (prefix, taken) in cases {
         let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
@@ -1063,7 +1158,7 @@ fn keys_the_table_takes_from_the_text_bindings() {
 }
 
 /// 読み替えると今の表と違ってしまうので、表の側で動きを保っているキー: 空白は何もしない（テキストでは右へ）、
-/// Visual の `Y` `R` は何もしない（テキストでは行全体に当てる）、Visual の `O` は `o` と同じく両端を入れ替える
+/// Visual の `R` は何もしない（テキストでは選んだ行全体を書き換える）、Visual の `O` は `o` と同じく両端を入れ替える
 /// （テキストの表では矩形だけのキー）
 #[test]
 fn keys_kept_unlike_the_text_vim() {
@@ -1077,16 +1172,13 @@ fn keys_kept_unlike_the_text_vim() {
         assert_eq!(grid.grid.pending_keys(), "", "{prefix:?}");
         assert_eq!(grid.text, TABLE);
     }
-    for key in ["Y", "R"] {
-        let mut grid = Harness::new(TABLE);
-        grid.keys("vjl");
-        grid.keys(key);
-        assert_eq!(grid.selection(), Some((0, 0, 1, 1)), "{key}");
-        assert_eq!(grid.text, TABLE, "{key}");
-        assert_eq!(grid.editor, None, "{key}");
-        grid.keys("<Esc>Gp");
-        assert_eq!(grid.text, TABLE, "{key}: ヤンクしていない");
-    }
+    let mut grid = Harness::new(TABLE);
+    grid.keys("vjlR");
+    assert_eq!(grid.selection(), Some((0, 0, 1, 1)));
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.editor, None);
+    grid.keys("<Esc>Gp");
+    assert_eq!(grid.text, TABLE, "ヤンクしていない");
     let mut grid = Harness::new(TABLE);
     grid.keys("lvjlO");
     assert_eq!(grid.cursor(), (0, 1));

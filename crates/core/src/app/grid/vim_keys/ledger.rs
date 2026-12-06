@@ -159,10 +159,12 @@ const fn motion_text(motion: Motion) -> &'static str {
     }
 }
 
+const COPY_SELECTED_ROWS: &str = crate::text!("Copy the selected rows");
+
 /// 範囲にオペレータを当てる。削除はセルを空にし、行ごとの範囲なら行を消す。書き直しは空にしてから書き始める
 const fn apply_text(operator: Operator, span: Span) -> &'static str {
     match (operator, span) {
-        (Operator::Delete, Span::Selection) => {
+        (Operator::Delete, Span::Selection | Span::SelectedRows) => {
             crate::text!("Cut the selection (selected rows are removed, cells are emptied)")
         }
         (Operator::Delete, Span::Cell | Span::Cells) => {
@@ -178,6 +180,7 @@ const fn apply_text(operator: Operator, span: Span) -> &'static str {
         (Operator::Delete, Span::ToFirstRow) => crate::text!("Delete rows up to the first row"),
         (Operator::Yank, Span::Selection) => crate::text!("Copy the selection"),
         (Operator::Yank, Span::Rows) => crate::text!("Copy the row (a count copies more)"),
+        (Operator::Yank, Span::SelectedRows) => COPY_SELECTED_ROWS,
         (Operator::Yank, _) => crate::text!("Copy (yank)"),
         (Operator::Change, Span::Cell) => crate::text!("Rewrite the cell"),
         (Operator::Change, Span::Selection) => crate::text!("Empty the selection and edit"),
@@ -250,13 +253,13 @@ pub struct GridNote {
     pub reason: &'static str,
 }
 
-/// 勧め
+/// 決めたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// 今のまま
+    /// 今のまま（テキストの Vim と違えておく）
     Keep,
-    /// Vim に寄せる（どう寄せるか。英語の `crate::text!`）。まだしていない
-    Align(&'static str),
+    /// Vim に寄せた（「表では今」の欄が寄せた動き）
+    Aligned,
 }
 
 const fn note(
@@ -279,10 +282,12 @@ const fn note(
 
 const VISUAL: &str = crate::text!("Visual");
 const NORMAL: &str = crate::text!("Normal");
+const ANYWHERE: &str = crate::text!("Anywhere");
 const DOES_NOTHING: &str = crate::text!("Does nothing");
+const NOT_ACCEPTED: &str = crate::text!("Not accepted");
 
-/// テキストと表で意味の違うキーのうち、決めたこと（ほかは [`key_rows`] の機械的な一覧のとおり）。
-/// 「表では今」の文だけは手で書くので、[`key_rows`] とずれたら [`key_rows`] が正しい
+/// テキストと表で意味の違うキーのうち、決めたこと（今のままにするか、Vim に寄せたか。ほかは [`key_rows`] の
+/// 機械的な一覧のとおり）。「表では今」の文だけは手で書くので、[`key_rows`] とずれたら [`key_rows`] が正しい
 pub const GRID_NOTES: &[GridNote] = &[
     note(
         &["Space"],
@@ -298,10 +303,10 @@ pub const GRID_NOTES: &[GridNote] = &[
         &["Y"],
         VISUAL,
         crate::text!("Yanks the selected lines"),
-        DOES_NOTHING,
-        Verdict::Align(crate::text!("Copy the selected rows")),
+        COPY_SELECTED_ROWS,
+        Verdict::Aligned,
         crate::text!(
-            "Y in Normal copies the row in the table too, so they would match. It destroys nothing"
+            "Y in Normal copies the row in the table too, so they match. It destroys nothing"
         ),
     ),
     note(
@@ -344,7 +349,7 @@ pub const GRID_NOTES: &[GridNote] = &[
     ),
     note(
         &["Ctrl-r", "d Ctrl-d"],
-        crate::text!("Anywhere"),
+        ANYWHERE,
         crate::text!("Looked up per place (Ctrl-r does nothing in Visual)"),
         crate::text!("Always the meaning in Normal"),
         Verdict::Keep,
@@ -355,24 +360,26 @@ pub const GRID_NOTES: &[GridNote] = &[
     note(
         &["g3t"],
         NORMAL,
-        crate::text!("Not accepted"),
-        crate::text!("The digit adds to the count (same as 3gt)"),
-        Verdict::Align(crate::text!("Drop the digits")),
-        crate::text!("An accident. Fix it the next time the table's key grammar is touched"),
+        NOT_ACCEPTED,
+        crate::text!("Not accepted (the digit drops the pending keys)"),
+        Verdict::Aligned,
+        crate::text!(
+            "The digit used to add to the count (as in 3gt) by accident. As in Vim, a count goes before g"
+        ),
     ),
     note(
         &["W", "B", "E", "e"],
-        NORMAL,
+        ANYWHERE,
         crate::text!("Move by WORD, or to the end of a word"),
-        crate::text!("Not accepted (only w, b and de)"),
-        Verdict::Align(crate::text!("W as w, B as b, e and E as the next cell")),
+        crate::text!("W as w, B as b, e and E as the next cell"),
+        Verdict::Aligned,
         crate::text!("Cells have no words or WORDs. Aliases keep the fingers going"),
     ),
     note(
         &["dh", "db", "d0", "d^"],
         crate::text!("After an operator"),
         crate::text!("Apply leftward"),
-        crate::text!("Not accepted"),
+        NOT_ACCEPTED,
         Verdict::Keep,
         crate::text!("The table has no leftward span yet. To be added when asked for"),
     ),
@@ -483,12 +490,8 @@ mod tests {
         for (ch, place) in [
             (' ', normal),
             (' ', visual),
-            ('Y', visual),
             ('R', visual),
-            ('W', normal),
-            ('B', normal),
-            ('E', normal),
-            ('e', normal),
+            ('B', after_d),
             ('h', after_d),
             ('b', after_d),
             ('0', after_d),
@@ -503,6 +506,33 @@ mod tests {
         }
     }
 
+    /// Vim に寄せたキーは、表でも寄せた先と同じ意味: `W` は `w`、`B` は `b`、`e` と `E` は `w`（オペレータのあとの
+    /// `de` `dE` も `dw` と同じく右のセル）。Visual の `Y` は選んだ行をコピーする
+    #[test]
+    fn keys_aligned_with_vim_mean_the_same_in_the_table() {
+        let table = |ch: char| -> Vec<(keymap::Place, Option<&'static str>)> {
+            row(None, Chord::Char(ch))
+                .places
+                .iter()
+                .map(|meaning| (meaning.place, meaning.table))
+                .collect()
+        };
+        for (ch, like) in [('W', 'w'), ('B', 'b'), ('e', 'w'), ('E', 'w')] {
+            assert_eq!(table(ch), table(like), "{ch}");
+        }
+        let copy = at(&row(None, Chord::Char('Y')), keymap::Place::Visual);
+        assert_eq!(
+            copy.and_then(|meaning| meaning.table),
+            Some(COPY_SELECTED_ROWS)
+        );
+        let aligned: Vec<&str> = GRID_NOTES
+            .iter()
+            .filter(|note| note.verdict == Verdict::Aligned)
+            .flat_map(|note| note.keys.iter().copied())
+            .collect();
+        assert_eq!(aligned, ["Y", "g3t", "W", "B", "E", "e"]);
+    }
+
     /// 決めたことの文は空でない
     #[test]
     fn notes_and_other_keys_are_filled() {
@@ -513,9 +543,6 @@ mod tests {
                 "{note:?}"
             );
             assert!(!note.keys.is_empty(), "{note:?}");
-            if let Verdict::Align(how) = note.verdict {
-                assert!(filled(how), "{note:?}");
-            }
         }
         for key in OTHER_KEYS {
             assert!(filled(key.about), "{key:?}");

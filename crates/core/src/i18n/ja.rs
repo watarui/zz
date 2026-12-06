@@ -127,10 +127,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("After z", "z のあと"),
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
-    (
-        "An accident. Fix it the next time the table's key grammar is touched",
-        "意図しない動き。次に表のキーの読み方に手を入れるときに直す",
-    ),
     ("Angle brackets", "山括弧"),
     (
         "Any other motion or text object works too",
@@ -413,6 +409,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の終わりまで切り取る（セルは空になる）",
     ),
     ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
+    ("Decision", "決めたこと"),
     ("Delete", "消す"),
     ("Delete Columns", "列を削除"),
     ("Delete Rows", "行を削除"),
@@ -503,7 +500,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Drop a half-typed command and the selection",
         "打ちかけのコマンドと選択をやめる",
     ),
-    ("Drop the digits", "数字を捨てる"),
     ("Easy to add on top of * and #", "* と # の上にすぐ足せる"),
     ("Easy to add on top of p and P", "p と P の上にすぐ足せる"),
     ("Edit", "編集"),
@@ -940,8 +936,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Not accepted", "受け付けない"),
     (
-        "Not accepted (only w, b and de)",
-        "受け付けない（w・b・de だけ）",
+        "Not accepted (the digit drops the pending keys)",
+        "受け付けない（数字で打ちかけを捨てる）",
     ),
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
@@ -1130,7 +1126,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Read-only tabs were not saved: {}",
         "読み取り専用のタブは保存していません: {}",
     ),
-    ("Recommended", "勧め"),
     ("Record a macro", "マクロを記録する"),
     ("Record a macro (after q)", "マクロを記録する（q のあと）"),
     (
@@ -1496,8 +1491,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "説明の文がそろったので作れる",
     ),
     (
-        "The digit adds to the count (same as 3gt)",
-        "数字が回数になる（3gt と同じ）",
+        "The digit used to add to the count (as in 3gt) by accident. As in Vim, a count goes before g",
+        "前は意図せず数字を回数にしていた（3gt と同じ）。Vim と同じく、回数は g の前に打つ",
     ),
     (
         "The editor binds these only inside its text fields. In Vim's Normal mode no field has focus, so they are bound everywhere too",
@@ -1785,7 +1780,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "名前付きのレジスタ・\"0・\"_ への書き込みは、OS のクリップボードを変えない",
     ),
     (
-        "Y in Normal copies the row in the table too, so they would match. It destroys nothing",
+        "Y in Normal copies the row in the table too, so they match. It destroys nothing",
         "表の Normal の Y も行をコピーするので、そろう。何も壊さない",
     ),
     ("Yanks the selected lines", "選んだ行をヤンクする"),
@@ -1798,7 +1793,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "[{}] must be a table",
         "[{}] はテーブルである必要があります",
     ),
-    ("align with Vim (not yet)", "Vim に寄せる（まだ）"),
+    ("aligned with Vim", "Vim に寄せた"),
     (
         "aw and aW stay on the line when only blanks follow the cursor",
         "カーソルの後ろが空白だけなら、aw aW は行の中にとどまる",

@@ -364,11 +364,7 @@ impl Doc {
             .map(|note| {
                 let verdict = match note.verdict {
                     grid::Verdict::Keep => self.cell(crate::text!("keep")),
-                    grid::Verdict::Align(how) => format!(
-                        "{}: {}",
-                        self.cell(crate::text!("align with Vim (not yet)")),
-                        self.cell(how)
-                    ),
+                    grid::Verdict::Aligned => self.cell(crate::text!("aligned with Vim")),
                 };
                 vec![
                     codes(note.keys),
@@ -386,7 +382,7 @@ impl Doc {
                 crate::text!("Mode"),
                 crate::text!("Text"),
                 crate::text!("Table now"),
-                crate::text!("Recommended"),
+                crate::text!("Decision"),
                 crate::text!("Why"),
             ],
             &rows,
