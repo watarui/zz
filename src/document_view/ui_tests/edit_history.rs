@@ -629,19 +629,20 @@ fn shortcuts_and_menu_in_normal_mode(cx: &mut TestAppContext) {
     );
 }
 
-/// Insert モードの `Ctrl-Y`: Linux ではエディタコンポーネントがやり直すに割り当てているので、zz の履歴でやり直す
-/// （上流の履歴ではない）。macOS では何もしない
+/// Insert モードの `Ctrl-Y` は、どの OS でも Vim の意味（上の行の同じ列の文字を写す）。Linux でもエディタコンポーネントの
+/// 割り当て（やり直す）には渡らない。写した文字も、入ってから抜けるまでの段に入る
 #[gpui_kit::test]
 fn ctrl_y_in_insert_mode(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, "xui<c-y>");
-    let expected = if cfg!(target_os = "macos") {
-        "abc\n"
-    } else {
-        "bc\n"
-    };
-    assert_eq!(text(&view, cx), expected);
-    assert_eq!(resynced(&view, cx), 0);
+    let (view, cx) = open(cx, "a.txt", "abcd\nx\n", |_| {});
+    keys(cx, "jxuA<c-y><c-y>z<esc>");
+    assert_eq!(text(&view, cx), "abcd\nxbcz\n");
+    undoes_in_steps(
+        &view,
+        cx,
+        &["abcd\nxbcz\n", "abcd\nx\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 /// ほかの入力欄（検索・コマンドライン・セル・絞り込み・並べ替え）に打っている間の元に戻すは、その入力欄のもの。

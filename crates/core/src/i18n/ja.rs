@@ -735,6 +735,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "左端 / 右端からすべての行に入力する。左右の角を入れ替える。行末まで広げる",
     ),
     (
+        "Insert the character above the cursor (at the same column of the line above)",
+        "カーソルの上の文字を入れる（上の行の同じ列の文字）",
+    ),
+    (
         "Insert where you last stopped typing",
         "最後に入力を終えた所から入力する",
     ),
@@ -1031,8 +1035,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
-        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v a x d u f b e y ^、Insert の Ctrl-w u o r t d。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-a は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-a はすべて選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file), Ctrl-t (new tab) and Ctrl-y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v a x d u f b e y ^、Insert の Ctrl-w u o r t d y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）・Ctrl-y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-a は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-a はすべて選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",

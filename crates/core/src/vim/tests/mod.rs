@@ -12,6 +12,7 @@ mod engine;
 mod ex_more;
 mod extra;
 mod hlsearch;
+mod insert_copy;
 mod insert_erase;
 mod insert_one_command;
 mod ledger_requests;

@@ -274,16 +274,30 @@ const VISUAL_OBJECTS: &[&str] = &[
 const OPERATORS: &[&str] = &[
     "d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw", "gc",
 ];
-/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ（`Ctrl-R .` は入力し直す）、`Ctrl-T` `Ctrl-D` で字下げをずらす）。Insert モードに
-/// 入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D`（画面送り）にならないよう、`Ctrl-D` の前は
-/// `a`（Normal なら Insert に入る）
+/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ（`Ctrl-R .` は入力し直す）、`Ctrl-T` `Ctrl-D` で字下げをずらし、
+/// `Ctrl-Y` で上の行の文字を写す）。Insert モードに入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D`
+/// `Ctrl-Y`（画面送り）にならないよう、その前は `a`（Normal なら Insert に入る）
 const TYPED: &[&str] = &[
-    "", "Z", "Z Z", "<C-r>\"", "Z<C-r>a", "<C-r>0", "<C-r>1", "Z<C-r>-", "<C-t>Z", "a<C-d>",
-    "a0<C-d>", "<C-r>.", "Z<C-r>/", "<C-r>:",
+    "",
+    "Z",
+    "Z Z",
+    "<C-r>\"",
+    "Z<C-r>a",
+    "<C-r>0",
+    "<C-r>1",
+    "Z<C-r>-",
+    "<C-t>Z",
+    "a<C-d>",
+    "a0<C-d>",
+    "<C-r>.",
+    "Z<C-r>/",
+    "<C-r>:",
+    "a<C-y>",
+    "a<C-y><C-y>",
 ];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
-    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u", "C-t", "C-d", "C-o",
+    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u", "C-t", "C-d", "C-o", "C-y",
 ];
 /// 置換モード（`R`）で打つもの（`j` `k` は入れない。`jk` で抜けるのは zz の設定）
 const REPLACED: &[&str] = &[

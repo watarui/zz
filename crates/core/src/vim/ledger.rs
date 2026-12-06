@@ -428,6 +428,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
+        &["Ctrl-y"],
+        INSERT,
+        crate::text!(
+            "Insert the character above the cursor (at the same column of the line above)"
+        ),
+        Origin::Neovim,
+    ),
+    other(
         &["Tab", "Backspace"],
         INSERT,
         crate::text!("Insert / delete by the indent width (smarttab)"),

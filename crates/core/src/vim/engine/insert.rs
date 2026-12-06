@@ -3,7 +3,8 @@
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
 //! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）と、`Ctrl-R`（レジスタを入れる。
-//! `engine/insert_register.rs`）と、`Ctrl-T` `Ctrl-D`（字下げをずらす。`engine/insert_shift.rs`）だけ。
+//! `engine/insert_register.rs`）と、`Ctrl-T` `Ctrl-D`（字下げをずらす。`engine/insert_shift.rs`）と、`Ctrl-Y`
+//! （上の行の文字を写す）だけ。
 //! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
 //! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
@@ -117,6 +118,35 @@ pub(super) fn erased<T: TextSource + ?Sized>(
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// Insert モードの Esc: 触っていない自動の字下げを消し、回数の分を打ち直して Normal モードへ
+    fn escape_insert(&mut self, cursor: usize) {
+        self.vim.memory.line_undo.before_escape = None;
+        let indent = self.untouched_auto_indent(cursor, cursor);
+        let repeat = self.insert_repeat();
+        let cursor = match indent.clone() {
+            Some(indent) => {
+                let start = indent.start;
+                self.replace(indent, "");
+                start
+            }
+            None => cursor,
+        };
+        let leave_at = self.leave_insert(cursor);
+        self.exit_insert(cursor);
+        if let Some(repeat) = repeat {
+            // 字下げを消したなら何も打っていない（行は空になり、その終わりは行頭）
+            let (typed, line_end) = match &indent {
+                Some(indent) => (String::new(), indent.start),
+                None => (
+                    self.text.substring(repeat.start.min(cursor)..cursor),
+                    self.text.line_range(self.text.line(cursor)).end,
+                ),
+            };
+            self.repeat_insert(repeat, cursor, line_end, &typed);
+        }
+        self.after_leaving_insert(leave_at, indent);
+    }
+
     /// Insert モードのキー。エディタコンポーネントに任せるなら false
     pub(super) fn insert_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
         let cursor = self.view.selection.start;
@@ -128,35 +158,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return true;
         }
         if key == Key::Escape {
-            self.vim.memory.line_undo.before_escape = None;
-            let indent = self.untouched_auto_indent(cursor, cursor);
-            let repeat = self.insert_repeat();
-            let cursor = match indent.clone() {
-                Some(indent) => {
-                    let start = indent.start;
-                    self.replace(indent, "");
-                    start
-                }
-                None => cursor,
-            };
-            let leave_at = self.leave_insert(cursor);
-            self.exit_insert(cursor);
-            if let Some(repeat) = repeat {
-                // 字下げを消したなら何も打っていない（行は空になり、その終わりは行頭）
-                let (typed, line_end) = match &indent {
-                    Some(indent) => (String::new(), indent.start),
-                    None => (
-                        self.text.substring(repeat.start.min(cursor)..cursor),
-                        self.text.line_range(self.text.line(cursor)).end,
-                    ),
-                };
-                self.repeat_insert(repeat, cursor, line_end, &typed);
-            }
-            self.after_leaving_insert(leave_at, indent);
+            self.escape_insert(cursor);
             return true;
         }
         if control && let Key::Char(ch @ ('t' | 'd')) = key {
             self.shift_insert_line(ch == 't', input);
+            return true;
+        }
+        if control && key == Key::Char('y') {
+            self.insert_char_above(cursor, input);
             return true;
         }
         let (Key::Char(ch), false) = (key, control) else {
@@ -316,6 +326,55 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             *start = (*start).min(range.start);
         }
         self.replace(range, "");
+    }
+
+    /// Insert の `Ctrl-Y`: 上の行の、カーソルと同じ見た目の列にかかる文字を `cursor` に入れる（Neovim の
+    /// `ins_copychar`。列がタブや全角の文字の途中ならその文字。タブは `expandtab` でもタブのまま）。上の行がない・
+    /// 上の行が短い・選択があるときは何もしない（キーは受け取る。Neovim は鳴らすだけで、マクロの再生も止めない）。
+    ///
+    /// `.` と回数付きの入力は入れた文字を繰り返し、マクロはキーを打ち直す（再生するときの上の行を読む）。
+    /// どちらも Neovim と同じ
+    fn insert_char_above(&mut self, cursor: usize, input: KeyInput) {
+        if let Mode::Insert(insert) = &mut self.vim.mode {
+            insert.pending_escape = None;
+            insert.last_char = None;
+        }
+        let key = KeyInput {
+            key: Key::Char('y'),
+            modifier: Modifier::Control,
+            at: input.at,
+        };
+        self.record_macro_insert_keys(cursor, &[key]);
+        let found = self.char_above(cursor);
+        let end = match found {
+            Some(ch) if self.view.selection.is_empty() => {
+                self.save_line_before_typing(cursor);
+                self.start_recorded_insert(cursor);
+                if let Mode::Insert(insert) = &mut self.vim.mode {
+                    insert.start.get_or_insert(cursor);
+                    insert.typed();
+                }
+                let end = cursor + ch.len_utf8();
+                self.replace(cursor..cursor, ch.to_string());
+                self.move_cursor(end);
+                end
+            }
+            _ => cursor,
+        };
+        self.record_macro_insert_start(end);
+    }
+
+    /// 上の行の、`cursor` と同じ見た目の列にかかる文字（Insert の `Ctrl-Y` で入れるもの）。なければ `None`
+    fn char_above(&self, cursor: usize) -> Option<char> {
+        let line = self.text.line(cursor).checked_sub(1)?;
+        let width = self.tab_width();
+        let column = self.text.display_column(cursor, width);
+        let at = self
+            .text
+            .display_offset(line, DisplayColumn::At(column), width);
+        (at < self.text.line_range(line).end)
+            .then(|| self.text.char_at(at))
+            .flatten()
     }
 
     /// 入力の始まりより前を置き換えた（`replaced` を長さ `inserted` の文字列に。消しただけなら 0）: `.` とマクロの
