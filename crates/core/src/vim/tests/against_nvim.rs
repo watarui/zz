@@ -50,6 +50,9 @@
 //!   同じ行の後ろの組もないとき（[`bracket_object_past_the_line`]）: Neovim は次の行より後ろの組を探して選ぶ
 //!   （`:help i(` の find the next）。zz は離れた行を黙って変えないよう、同じ行の後ろまでにした
 //!   （`VimText::bracket_pair`）
+//! - `aw` `aW`（それを繰り返す `.` も）で、カーソルから行末まで空白だけ（空の行も）のとき
+//!   （[`around_word_past_the_line`]）: Neovim は次の行の語まで広げる（空の行の `daw`、空白だけの行の `caw`
+//!   `>aw` など）。zz は行の中にとどめる（めったに使わない Vim の癖として、まねないと決めた）
 //! - 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。それを繰り返す `.` も。[`joins_from_the_last_line`]）:
 //!   Neovim は何もつながずに行頭へ動く（`2J` は何もしない）。めったに使わない Vim の癖なので、まねずに `2J` と
 //!   同じく何もしない
@@ -80,7 +83,7 @@ use crate::text::Buffer;
 use crate::vim::Settings;
 use crate::vim::keymap::Lead;
 use crate::vim::state::{
-    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, VisualKind,
+    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 
@@ -700,7 +703,8 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 }
 
 /// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 次の行より後ろの組を選ぶ括弧の
-/// テキストオブジェクト（[`bracket_object_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
+/// テキストオブジェクト（[`bracket_object_past_the_line`]）、次の行へ広がる `aw`
+/// （[`around_word_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
 /// （[`counted_object_repeat`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
 /// 矩形が行末を越える矩形選択の `p` `P`（[`block_put_past_line_end`]）。置換モードは [`replace_quirk`]
 /// （`replaced_char` はそれまでに `r` を打ったか）
@@ -709,6 +713,7 @@ fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
         return replace_quirk(vim, replace, key, replaced_char);
     }
     bracket_object_past_the_line(vim, key)
+        || around_word_past_the_line(vim, key)
         || counted_object_repeat(vim, key)
         || joins_from_the_last_line(vim, key)
         || block_put_past_line_end(vim, key)
@@ -723,21 +728,14 @@ fn counted_object_repeat(vim: &Harness, key: &str) -> bool {
         && pending.count.is_some()
         && pending.operator.is_none()
         && pending.prefix.is_none()
-        && repeated_object(vim).is_some_and(|object| object != 's')
+        && repeated_object(vim).is_some_and(|(_, object)| object != 's')
 }
 
 /// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
 /// zz は同じ行までしか探さない）: `di(` などの `(`、またはそれを繰り返す `.` で、カーソルを囲む組も同じ行の
 /// 後ろの組もなく、次の行より後ろに組がある
 fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
-    let pending = &vim.vim.pending;
-    let object = match pending.prefix {
-        Some(Prefix::TextObject(_)) => key.chars().next(),
-        None if key == "." && pending.operator.is_none() && vim.vim.mode == Mode::Normal => {
-            repeated_object(vim)
-        }
-        _ => None,
-    };
+    let object = object_about_to_be_selected(vim, key).map(|(_, object)| object);
     let (open, close) = match object {
         Some('(' | ')' | 'b') => ('(', ')'),
         Some('[' | ']') => ('[', ']'),
@@ -760,18 +758,55 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
         .is_some_and(|at| text.bracket_pair(line_end + at, open, close).is_some())
 }
 
-/// 直前の変更（`.` で繰り返すもの）でオペレータのあとに選んだテキストオブジェクト（`d2iw` `gUa(` の `w` `(`）
-fn repeated_object(vim: &Harness) -> Option<char> {
+/// 直前の変更（`.` で繰り返すもの）でオペレータのあとに選んだテキストオブジェクトの `i` `a` と文字
+/// （`d2iw` `gUa(` の `('i', 'w')` `('a', '(')`）
+fn repeated_object(vim: &Harness) -> Option<(char, char)> {
     let change = vim.vim.memory.last_change.as_ref()?;
     change.keys.windows(3).find_map(|keys| {
         let [before, scope, object] = keys else {
             return None;
         };
-        let before = plain_char(before)?;
+        let (before, scope) = (plain_char(before)?, plain_char(scope)?);
         let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~')
             || before.is_ascii_digit();
-        (after_operator && matches!(plain_char(scope)?, 'i' | 'a')).then_some(plain_char(object)?)
+        (after_operator && matches!(scope, 'i' | 'a')).then_some((scope, plain_char(object)?))
     })
+}
+
+/// 次に `key` を打つと選ぶテキストオブジェクトの `i` `a` と文字: `di` などのあとの文字か、それを繰り返す `.`
+fn object_about_to_be_selected(vim: &Harness, key: &str) -> Option<(char, char)> {
+    let pending = &vim.vim.pending;
+    match pending.prefix {
+        Some(Prefix::TextObject(scope)) => {
+            let scope = if scope == Scope::Inner { 'i' } else { 'a' };
+            Some((scope, key.chars().next()?))
+        }
+        None if key == "." && pending.operator.is_none() && vim.vim.mode == Mode::Normal => {
+            repeated_object(vim)
+        }
+        _ => None,
+    }
+}
+
+/// 次に `key` を打つと、`aw` `aW` が次の行へ広がるかもしれない（Neovim は広げ、zz は行の中にとどめる。
+/// 空の行の `daw`、空白だけの行の `caw` `>aw` など）: カーソルから行末まで空白だけ（空の行も）
+fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
+    if !matches!(
+        object_about_to_be_selected(vim, key),
+        Some(('a', 'w' | 'W'))
+    ) {
+        return false;
+    }
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    let text = VimText::new(&vim.text);
+    let line_end = text.line_range(text.line(cursor)).end;
+    vim.text.as_str()[cursor.min(line_end)..line_end]
+        .trim_matches([' ', '\t'])
+        .is_empty()
 }
 
 /// 修飾キーのない文字のキー
@@ -1071,6 +1106,31 @@ fn only_counted_repeats_of_text_object_changes_are_skipped() {
         ("|a. b. c. d. e.", "das2."),
         ("|a b c d e", "x3."),
         ("|ia b", "x2."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// `aw` `aW` は、カーソルから行末まで空白だけ（空の行も）のときだけ比べない（Neovim は次の行へ広げる）
+#[test]
+fn only_around_words_that_would_reach_past_the_line_are_skipped() {
+    for (marked, keys) in [
+        ("|  \nfoo", "daw"),
+        ("|\nfoo bar", ">aW"),
+        ("foo|  \nbar", "daw"),
+        ("|  ", "daw"),
+        ("|  \nfoo", "caWZ<Esc>"),
+        ("a |b\n\nc", "dawj."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("a |b c", "daw"),
+        ("a b|c", "daw"),
+        ("|  a", "daw"),
+        ("|\nfoo", "diw"),
+        ("|  \nfoo", "diW"),
+        ("a |b\nc d", "dawj."),
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
