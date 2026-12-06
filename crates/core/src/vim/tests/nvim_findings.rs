@@ -42,3 +42,25 @@ fn counted_line_end_delete_that_becomes_linewise_keeps_the_column_from_before_th
         ("  |abc\ndef", ">2$j", "      abc\n    de|f"),
     ]);
 }
+
+/// Visual の `d` `y` `c` `>` `<`（矩形も）は、選択に当てたら打ちかけの回数とレジスタを捨てる（次のキーに
+/// 残さない）。`"_` で当てたあとの `p` は、名前のないレジスタを貼る
+#[test]
+fn visual_operators_drop_the_pending_count_and_register() {
+    check(&[
+        ("|abcd\nefgh", "<C-v>j2dx", "|cd\nfgh"),
+        ("|abcd\nefgh", "<C-v>j2yx", "|bcd\nefgh"),
+        ("|abcd\nefgh", "<C-v>j2cZ<Esc>x", "|bcd\nZfgh"),
+        ("|abcd\nefgh", "yl<C-v>j\"_dp", "b|acd\nfgh"),
+        ("|abcd\nefgh", "yl<C-v>j\"_yp", "a|abcd\nefgh"),
+        ("|abcd\nefgh", "yl<C-v>j\"_cZ<Esc>p", "Z|abcd\nZfgh"),
+        ("|abcd\nefgh", "yl<C-v>j\"_>p", " |a   abcd\n    efgh"),
+        ("|abcd\nefgh", "yl<C-v>j\"_<p", "a|abcd\nefgh"),
+        ("|abcd\nefgh", "ylVj\"_>p", " |a   abcd\n    efgh"),
+        ("|    abcd\nefgh", "ylvj\"_<p", "a| bcd\nefgh"),
+        // 前から捨てていたもの
+        ("|abcd\nefgh", "<C-v>j2xx", "|cd\nfgh"),
+        ("|abcd\nefgh", "vj2dx", "|gh"),
+        ("|abcd\nefgh", "yl<C-v>j\"_~p", "A|abcd\nEfgh"),
+    ]);
+}
