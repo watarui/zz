@@ -381,6 +381,11 @@ impl<'a> Replay<'a> {
         self.buffer.line_count()
     }
 
+    /// 今のテキストとカーソル
+    pub(super) fn text_and_cursor(&self) -> (VimText<'_, Buffer>, usize) {
+        (VimText::new(&self.buffer), self.selection.start)
+    }
+
     /// 行の頭へカーソルを動かす依頼（当てたもの）
     pub(super) fn move_to_line(&mut self, line: usize) -> Command {
         let command = Command::MoveCursor(self.buffer.line_start(line));
@@ -401,9 +406,12 @@ impl<'a> Replay<'a> {
         } else {
             at
         };
-        // 打ったので、自動の字下げはもう消さない
+        // 打ったので、自動の字下げはもう消さない。`Ctrl-O` から戻った入力なら、ここから `.` に残す
         if !inserted.is_empty() {
             insert.typed();
+            if let Some(recording) = &mut vim.memory.recording {
+                recording.insert_start.get_or_insert(start);
+            }
         }
         let commands = vec![
             Command::Replace {

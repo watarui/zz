@@ -625,6 +625,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Ignored", "無視"),
     (
+        "In Insert mode, Ctrl-O . repeats the text typed before Ctrl-O (Neovim repeats the change before that)",
+        "Insert の Ctrl-O . は、Ctrl-O の前に打った入力を繰り返す（Neovim はその前の変更を繰り返す）",
+    ),
+    (
         "In Insert mode, Enter keeps the blanks after the cursor (outside Markdown list items)",
         "Insert の Enter は、カーソルの後ろの空白を残す（Markdown のリストの項目を除く）",
     ),
@@ -647,6 +651,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Replace mode, erasing after Ctrl-W or Ctrl-U went back to the line above, going back to a blank line with Ctrl-W or Ctrl-U involved, or typing after Ctrl-W and Backspace in a counted R may end up unlike Neovim",
         "置換モードで、Ctrl-W・Ctrl-U で前の行へ戻ったあとに消すこと、Ctrl-W・Ctrl-U がからんで空白だけの行へ戻ること、回数付きの R で Ctrl-W と Backspace のあとに打つことの結果は Neovim と違ってよい",
+    ),
+    (
+        "In Replace mode, run one Normal command (Insert mode has it)",
+        "置換モードで Normal のコマンドを 1 つ打つ（Insert にはある）",
     ),
     (
         "In Visual Line, move to the line break",
@@ -1001,8 +1009,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u o in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u o。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1170,8 +1178,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "めったに打たず、まねても得がない。Neovim の replace stack と入力の始まりの癖",
     ),
     (
+        "Rarely typed. Replace mode records . key by key, so coming back to it needs its own work",
+        "めったに打たない。置換モードは . をキーごとに記録するので、戻るには別の作りが要る",
+    ),
+    (
         "Rarely typed. Selecting first with v, V or Ctrl-v does the same",
         "めったに打たない。先に v・V・Ctrl-v で選べば同じことができる",
+    ),
+    (
+        "Rarely typed. zz records the typed text when Ctrl-O ends it, as with Esc",
+        "めったに打たない。zz は Esc と同じく、Ctrl-O で終えた入力を記録する",
     ),
     ("Rarely used", "めったに使わない"),
     (
@@ -1282,6 +1298,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Run a command on non-matching lines (:v/word/d)",
         "一致しない行ごとにコマンドを実行（:v/語/d）",
     ),
+    (
+        "Run one Normal command, then back to Insert",
+        "Normal のコマンドを 1 つ打って Insert に戻る",
+    ),
     ("Running: {}", "実行中: {}"),
     ("Same as Ctrl-f and Ctrl-b", "Ctrl-f Ctrl-b と同じ"),
     ("Same as above", "同上"),
@@ -1388,8 +1408,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Select characters (Visual)", "文字単位で選ぶ（Visual）"),
     ("Select lines (Visual Line)", "行単位で選ぶ（Visual Line）"),
     (
-        "Select mode; in Insert mode, one Normal command, completion and digraphs",
-        "Select モード。Insert の中の Normal の 1 コマンド・補完・ダイグラフ",
+        "Select mode; in Insert mode, completion and digraphs",
+        "Select モード。Insert の中の補完・ダイグラフ",
     ),
     ("Select rows", "行を選ぶ"),
     (

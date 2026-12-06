@@ -320,6 +320,12 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         )),
     ),
     other(
+        &["Ctrl-o"],
+        INSERT,
+        crate::text!("Run one Normal command, then back to Insert"),
+        Origin::Neovim,
+    ),
+    other(
         &["Ctrl-w", "Ctrl-u"],
         INSERT,
         crate::text!("Delete the word before the cursor / back to the start of the line"),
@@ -612,6 +618,15 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::other(".", NORMAL)]),
     note(
+        &["Ctrl-o ."],
+        crate::text!(
+            "In Insert mode, Ctrl-O . repeats the text typed before Ctrl-O (Neovim repeats the change before that)"
+        ),
+        NOT_GENERATED,
+        crate::text!("Rarely typed. zz records the typed text when Ctrl-O ends it, as with Esc"),
+    )
+    .on(&[Row::other("Ctrl-o", INSERT)]),
+    note(
         &["%"],
         crate::text!("Only the built-in % (brackets). No word pairs such as if / endif"),
         NOT_GENERATED,
@@ -869,6 +884,14 @@ pub const NOTES: &[Note] = &[
         crate::text!("Needs a record of the tab you came from. gt gT and :ls cover it for now"),
     ),
     note(
+        &["R Ctrl-o"],
+        crate::text!("In Replace mode, run one Normal command (Insert mode has it)"),
+        Stance::OnRequest,
+        crate::text!(
+            "Rarely typed. Replace mode records . key by key, so coming back to it needs its own work"
+        ),
+    ),
+    note(
         &["ga"],
         crate::text!("Show the code of the character under the cursor"),
         Stance::OnRequest,
@@ -916,8 +939,8 @@ pub const NOTES: &[Note] = &[
         crate::text!("New mappings that Vim does not have. Anything needed is decided one by one"),
     ),
     note(
-        &["gh", "Ctrl-o", "Ctrl-n", "Ctrl-p", "Ctrl-k"],
-        crate::text!("Select mode; in Insert mode, one Normal command, completion and digraphs"),
+        &["gh", "Ctrl-n", "Ctrl-p", "Ctrl-k"],
+        crate::text!("Select mode; in Insert mode, completion and digraphs"),
         Stance::Rejected,
         RARELY_USED,
     ),

@@ -113,7 +113,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `J` `gJ`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）。
-    /// つなぐ行がなければ（最後の行）何もせず `false`
+    /// つなぐ行がなければ（最後の行）何もせず `false`。カーソルは最後につないだ所（Insert モードの `Ctrl-O` の
+    /// コマンドなら、行末の後ろにも置く。Neovim と同じ）
     pub(super) fn join_lines(
         &mut self,
         count: usize,
@@ -132,8 +133,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
         let start = self.text.line_range(first).start;
         let range = start..self.text.line_range(last).end;
+        let past_end = self.vim.one_command.is_some();
         self.replace_and_move(range, result, |after| {
-            after.clamp_normal(start + join_point)
+            if past_end {
+                start + join_point
+            } else {
+                after.clamp_normal(start + join_point)
+            }
         });
         true
     }

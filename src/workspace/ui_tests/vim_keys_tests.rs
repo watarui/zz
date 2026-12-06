@@ -251,6 +251,8 @@ key_table! {
     // ---- Insert の Ctrl-W（単語）と Ctrl-U（行頭まで）は、どちらの OS でも Vim ----
     insert_ctrl_w_deletes_the_word_before_the_cursor: Insert, Plain("<c-w>"), Text("abc \nghi\n", Insert), Text("abc \nghi\n", Insert);
     insert_ctrl_u_deletes_to_the_start_of_the_line: Insert, Plain("<c-u>"), Text("\nghi\n", Insert), Text("\nghi\n", Insert);
+    // Insert の Ctrl-O は Normal のコマンドを 1 つ打って戻る（Linux でもファイルを開かない）
+    insert_ctrl_o_runs_one_normal_command: Insert, Plain("<c-o>0x"), Text("xabc def\nghi\n", Insert), Text("xabc def\nghi\n", Insert);
     insert_escape_leaves_insert: Insert, Plain("<esc>"), Mode(Normal), Mode(Normal);
     insert_ctrl_bracket_leaves_insert: Insert, Plain("<c-[>"), Mode(Normal), Mode(Normal);
     insert_ctrl_c_leaves_insert: Insert, Plain("<c-c>"), Mode(Normal), Mode(Normal);

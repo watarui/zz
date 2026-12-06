@@ -61,6 +61,8 @@
 //! 変わる。zz は入れた文字列を繰り返す）。1 文字を読むキー（`f` `t` `F` `T` `r`）の直後の、回数のない
 //! `]<Space>` `[<Space>`（Neovim はそれが失敗すると、直後のキーをマッピングとして読まないので何もしない。
 //! `]<Space>` が Neovim ではマッピングなのは Neovim の作りで、zz は空の行を足す。回数を付けて作る）。
+//! Insert モードの `Ctrl-O` のあとの `.`（Neovim は今の入力より前の変更を繰り返す。zz は `Ctrl-O` で終えた今の入力を
+//! 繰り返す）。`Ctrl-O` は、入力を始めて打ち、コマンドを 1 つ打って戻り、また打って抜ける形で作る（[`one_command`]）。
 //!
 //! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
 //! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
@@ -252,7 +254,7 @@ const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
-    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u",
+    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u", "C-o",
 ];
 /// 置換モード（`R`）で打つもの（`j` `k` は入れない。`jk` で抜けるのは zz の設定）
 const REPLACED: &[&str] = &[
@@ -430,6 +432,39 @@ fn blank_lines_command(rng: &mut Rng) -> String {
     format!("{}{} ", count(rng), rng.pick(&["]", "["]))
 }
 
+/// Insert モードの `Ctrl-O`: 入力を始めて打ち、`Ctrl-O` と Normal モードのコマンドを 1 つ打って戻り、また打って
+/// 抜ける。コマンドは Insert モードに入らないもの（Esc で終わらないもの。打ち終えて戻るのを比べる）と、
+/// コマンドラインを 1 回だけ使うもの。`.` は作らない（モジュールの説明の「作らないキー」）
+fn one_command(rng: &mut Rng) -> String {
+    let start = rng.pick(&["i", "a", "I", "A", "o", "O"]);
+    let before = rng.pick(TYPED);
+    let command = loop {
+        let command = match rng.below(6) {
+            0 | 1 => counted_motion(rng),
+            2 => {
+                let key = rng.pick(&["x", "X", "D", "J", "~", "p", "P", "Y", "rQ"]);
+                let register = if matches!(key, "x" | "X" | "D" | "p" | "P" | "Y") {
+                    register(rng)
+                } else {
+                    ""
+                };
+                format!("{register}{}{key}", count(rng))
+            }
+            3 => operator_command(rng),
+            4 => visual_command(rng),
+            _ => match rng.below(3) {
+                0 => format!("{}{}<CR>", rng.pick(&["/", "?"]), rng.pick(SEARCH_PATTERNS)),
+                1 => format!("{}<CR>", rng.pick(EX_COMMANDS)),
+                _ => rng.pick(&["*", "#", "n", "N", "dn"]).to_string(),
+            },
+        };
+        if !command.ends_with("<Esc>") && !command.contains("<CR>:") {
+            break command;
+        }
+    };
+    format!("{start}{before}<C-o>{command}{}", typed(rng))
+}
+
 /// コマンドが 1 文字を読むキー（`f` `t` `F` `T` `r` とその文字）で終わるかもしれない（違っても困らない）
 fn ends_with_char(keys: &str) -> bool {
     let before = keys.chars().rev().nth(1);
@@ -510,6 +545,12 @@ fn case(rng: &mut Rng, wide: bool) -> Case {
             keys.insert(0, '1');
         }
         commands.insert(at, keys);
+    }
+    // Insert モードの `Ctrl-O`（[`one_command`]）も、同じく別の乱数で
+    let mut one = Rng(rng.0 ^ 0x1656_67B1_9E37_79F9);
+    if one.chance(10) {
+        let at = one.below(commands.len() + 1);
+        commands.insert(at, one_command(&mut one));
     }
     Case {
         lines,
@@ -1815,6 +1856,37 @@ fn neovim_defaults_are_compared() {
             ("a|b\ncd", "v] d"),
             ("a|b\ncd", "d] x"),
             ("  a|b\ncd", "qq[ jqQ"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Insert モードの `Ctrl-O`: 戻る位置（行末で押した・上下に動くときの列・消して行末に残った・`~`・貼った後ろ・
+/// 矩形の挿入・自動の字下げ）と、`.`・マクロ
+#[test]
+fn insert_ctrl_o_is_compared() {
+    let Some(dir) = nvim_scratch("ctrl-o") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("ab|cd\nef gh", "A<C-o>jy<Esc>"),
+            ("ab\nc|d\nef\n\ngh", "A<C-o>ky<Esc>"),
+            ("ab|cd\nef gh", "ix<C-o>$y<Esc>"),
+            ("ab|cd\nef gh", "ix<C-o>2xy<Esc>"),
+            ("ab\nc|d\nef\n\ngh", "i<C-o>2Dy<Esc>"),
+            ("abc\nd|e", "A<C-o>ddy<Esc>"),
+            ("ab\nc|d\nef\n\ngh", "i<C-o>3~y<Esc>"),
+            ("ab|cd\nef gh", "ix<C-o>pZ<Esc>"),
+            ("ab|cd\nef gh", "ylA<C-o>Py<Esc>"),
+            ("ab|cd\nef gh", "A<C-o>vhdy<Esc>"),
+            ("    a|b\ncd", "o<C-o>ky<Esc>"),
+            ("a|bc\ndef\nghi", "<C-v>jIx<C-o>:<Esc>y<Esc>"),
+            ("ab|cd\nef gh", "3ix<C-o>0y<Esc>j."),
+            ("ab|cd\nef gh", "ix<C-o>x<Esc>."),
+            ("ab|cd\nef gh", "qqA!<C-o>0-<Esc>jq@q"),
         ],
         &dir,
     );

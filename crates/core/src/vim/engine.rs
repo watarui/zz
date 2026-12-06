@@ -20,6 +20,7 @@
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
+//! | `engine/one_command.rs` | Insert モードの `Ctrl-O`（Normal モードのコマンドを 1 つ打って Insert モードへ戻る） |
 //! | `engine/replace.rs` | 置換モード（`R`。打った文字で上書きし、Backspace で戻す） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
@@ -45,6 +46,7 @@ mod macros;
 mod marks;
 mod motion;
 mod normal;
+mod one_command;
 mod operator;
 mod register;
 mod repeat;
@@ -72,6 +74,8 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     view: &View<'_, T>,
 ) -> Reaction {
     vim.failed = false;
+    let one_command = vim.one_command.is_some();
+    let visual = vim.mode.visual();
     let cursor = vim
         .mode
         .visual()
@@ -113,6 +117,10 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             true
         }
     };
+    // Insert モードの `Ctrl-O` のあと: コマンドを打ち終えたら Insert モードへ戻る
+    if handled && one_command {
+        step.finish_one_command(event, visual);
+    }
     if handled {
         Reaction::Handled(step.out)
     } else {
@@ -177,7 +185,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             (key, modifier) => (key, modifier == Modifier::Control),
         };
         match self.vim.mode {
-            Mode::Insert(_) => self.insert_key(key, control, input),
+            Mode::Insert(_) if control && key == Key::Char('o') => {
+                self.insert_one_command(input);
+                true
+            }
+            Mode::Insert(_) => {
+                let pending = self.escape_pending();
+                let handled = self.insert_key(key, control, input);
+                self.start_typing(key, control, pending);
+                handled
+            }
             // 受け取ったキーだけ `.` とマクロに記録する（矢印などエディタに任せたキーは、Insert モードと同じく残さない）
             Mode::Replace(_) => {
                 match self.replace_takes(key, control) {
@@ -266,11 +283,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         })
     }
 
-    /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]）
+    /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]。Insert モードの
+    /// `Ctrl-O` のコマンドなら、行末の後ろにも置く）
     fn kept_landing(&self, from: usize) -> operator::Landing {
         operator::Landing::Kept {
             column: self.kept_column(from),
             tab_width: self.tab_width(),
+            past_end: self.vim.one_command.is_some(),
         }
     }
 

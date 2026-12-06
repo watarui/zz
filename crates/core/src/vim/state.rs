@@ -205,6 +205,14 @@ pub enum RepeatPlace {
     NewLines,
 }
 
+/// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っている（打ち終えたら Insert モードへ戻る）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneCommand {
+    /// 行末で `Ctrl-O` を押したなら、その行の番号。戻るとき、この番号の行の最後の文字の上にいたら行末へ
+    /// （Neovim の `ins_at_eol` と `o_lnum`）
+    pub end_of_line: Option<usize>,
+}
+
 impl Insert {
     /// 文字を打った・カーソルを動かした。自動で入れた字下げは、もう消さない
     pub fn typed(&mut self) {

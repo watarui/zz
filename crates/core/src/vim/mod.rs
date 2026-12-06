@@ -44,7 +44,7 @@ pub use state::Settings;
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use state::{Highlight, Memory, Mode, Pending, SmartCase, Typing};
+use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, Typing};
 
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`Command::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
@@ -100,6 +100,8 @@ pub struct Vim {
     failed: bool,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
+    /// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っているなら `Some`
+    one_command: Option<OneCommand>,
 }
 
 impl Default for Vim {
@@ -119,6 +121,7 @@ impl Vim {
             memory: Memory::default(),
             failed: false,
             macro_depth: 0,
+            one_command: None,
         }
     }
 
@@ -149,10 +152,15 @@ impl Vim {
             .map(|recording| recording.register)
     }
 
-    /// ステータスバーに出す入力途中のキー（例: `2d`）
+    /// ステータスバーに出す入力途中のキー（例: `2d`）。Insert モードの `Ctrl-O` のあとは、頭に `(insert)`
+    /// （コマンドを打ち終えたら Insert モードへ戻る。Vim の `-- (insert) --`）
     #[must_use]
     pub fn pending_keys(&self) -> String {
-        self.pending.describe()
+        let keys = self.pending.describe();
+        match self.one_command {
+            Some(_) => format!("(insert) {keys}").trim_end().to_string(),
+            None => keys,
+        }
     }
 
     /// 開いているコマンドラインの種類と入力中の文字列

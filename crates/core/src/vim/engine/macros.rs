@@ -69,22 +69,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 記録中に Insert モードを抜けた: 打った文字列と、抜ける Esc を足す（`jk` で抜けても Esc にする）
     pub(super) fn record_macro_insert(&mut self, end: usize) {
+        self.record_macro_insert_then(end, KeyInput::plain(Key::Escape, Millis(0)));
+    }
+
+    /// 記録中に Insert モードを抜けた: 打った文字列と、抜けたキー（Esc か `Ctrl-O`）を足す。
+    /// `Ctrl-O` から戻った Insert モードで何も打っていなければ、入力の始まりがないので、キーだけ足す
+    pub(super) fn record_macro_insert_then(&mut self, end: usize, key: KeyInput) {
         if !self.recording_macro() {
             return;
         }
-        let Some(start) = self
+        let start = self
             .vim
             .memory
             .macro_recording
             .as_mut()
-            .and_then(|recording| recording.insert_start.take())
-        else {
-            return;
-        };
-        // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
-        let typed = self.text.substring(start..end);
-        self.record_macro_step(MacroStep::Typed(typed));
-        self.record_macro_step(MacroStep::Key(KeyInput::plain(Key::Escape, Millis(0))));
+            .and_then(|recording| recording.insert_start.take());
+        if let Some(start) = start {
+            // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
+            let typed = self.text.substring(start..end);
+            self.record_macro_step(MacroStep::Typed(typed));
+        }
+        self.record_macro_step(MacroStep::Key(key));
     }
 
     /// `q`: 記録中なら止める（止める `q` は記録に入れない）。でなければ、記録先のレジスタを待つ

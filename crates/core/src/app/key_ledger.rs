@@ -433,7 +433,7 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u o in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -939,6 +939,33 @@ mod tests {
         let listed = format!("Ctrl-{} in Normal and Visual", taken.join(" "));
         let text = markdown(Language::En, &shortcuts());
         assert!(text.contains(&listed), "{listed}");
+    }
+
+    /// 5 章の Linux の段落に並べた Insert の Ctrl のキーは、Insert モードの Vim が受け取る Ctrl の文字のキーすべて
+    /// （Esc と同じ Ctrl-[ と Ctrl-c のほか。並びは問わない）
+    #[test]
+    fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes_in_insert() {
+        use std::collections::BTreeSet;
+
+        let taken: BTreeSet<String> = ('a'..='z')
+            .filter(|&ch| ch != 'c')
+            .filter(|&ch| {
+                let mut vim = crate::vim::harness::Harness::insert("ab|cd");
+                vim.control(ch);
+                vim.last_handled
+            })
+            .map(String::from)
+            .collect();
+        let text = markdown(Language::En, &shortcuts());
+        let listed: BTreeSet<String> = text
+            .split(" in Insert.")
+            .next()
+            .and_then(|before| before.rsplit("Ctrl-").next())
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        assert_eq!(listed, taken);
     }
 
     /// 3 章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）
