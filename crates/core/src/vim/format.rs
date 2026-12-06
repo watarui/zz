@@ -252,7 +252,7 @@ fn join(
 }
 
 /// 行の頭から `end` バイトまでの見た目の幅
-fn display_width(line: &str, end: usize, tab_width: usize) -> usize {
+pub(super) fn display_width(line: &str, end: usize, tab_width: usize) -> usize {
     line.get(..end)
         .unwrap_or(line)
         .graphemes(true)

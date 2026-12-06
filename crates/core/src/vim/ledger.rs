@@ -206,6 +206,11 @@ pub enum Skip {
     /// 編集で最後の行が空になったあとのキー。zz は改行で終わるテキストの後ろの空の行を行と数えないが、
     /// 差分テストは Neovim に 1 行として渡すので比べても意味がない
     EmptyLastLine,
+    /// Insert モードの `Ctrl-R` で、矩形のレジスタか、自動で入れた字下げに何も打っていない行（`o` の直後）・
+    /// 回数付きの入力に行単位のレジスタを貼る（打たずに貼るもの）。矩形の `c` の中で何行かを入れる。
+    /// `Ctrl-R` で貼った入力を回数付きの `.` で繰り返す。Neovim は矩形の幅を行末より先まで覚え、`o` の直後は
+    /// 字下げの前に貼って字下げを残し、回数の分だけ貼り直し、矩形の `c` は最初の行に入れたものを下の行にも写す
+    RegisterPutInInsert,
 }
 
 impl Skip {
@@ -227,6 +232,7 @@ impl Skip {
         Self::JoinFromLastLine,
         Self::CountedObjectRepeat,
         Self::EmptyLastLine,
+        Self::RegisterPutInInsert,
     ];
 }
 
@@ -323,6 +329,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         &["Ctrl-w", "Ctrl-u"],
         INSERT,
         crate::text!("Delete the word before the cursor / back to the start of the line"),
+        Origin::Neovim,
+    ),
+    other(
+        &["Ctrl-r"],
+        INSERT,
+        crate::text!(
+            "Insert a register as typed (Ctrl-r a); Ctrl-r Ctrl-o puts it as is, Ctrl-r Ctrl-p fixes its indent"
+        ),
         Origin::Neovim,
     ),
     other(
@@ -572,6 +586,17 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::EmptyLastLine),
         crate::text!("Gives the same result as editing the file in Neovim"),
     ),
+    note(
+        &["o<C-r>a", "3i<C-r>a"],
+        crate::text!(
+            "When Ctrl-r in Insert mode puts lines or a block: right after o the unused indent goes at once; with a count (3i, 3.) they are put once; a block is as wide as its longest line. In a block change (c), several lines go in once"
+        ),
+        skipped(Skip::RegisterPutInInsert),
+        crate::text!(
+            "Neovim leaves the indent after the cursor, puts them again for the count, keeps the width the block was selected with, and copies what went into the first line of a block change into the lines below. Rarely typed"
+        ),
+    )
+    .on(&[Row::other("Ctrl-r", INSERT)]),
     // Neovim と違う。差分テストはそのキーを作らない
     note(
         &["u", "Ctrl-r"],
@@ -829,14 +854,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Toggle comments (a default of Neovim only)"),
         Stance::OnRequest,
         crate::text!("Needs the comment marks of each language"),
-    ),
-    note(
-        &["Ctrl-r"],
-        crate::text!("In Insert mode, put a register (Ctrl-r a)"),
-        Stance::OnRequest,
-        crate::text!(
-            "Pasting the clipboard covers the usual case (Cmd-V; Shift-Insert on Linux)"
-        ),
     ),
     note(
         &["Ctrl-t", "Ctrl-d"],

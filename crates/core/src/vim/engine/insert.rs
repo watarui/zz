@@ -2,7 +2,8 @@
 //!
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
-//! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）だけ。
+//! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）と、`Ctrl-R`（レジスタを入れる。
+//! `engine/insert_register.rs`）だけ。
 //! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
 //! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
@@ -119,6 +120,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードのキー。エディタコンポーネントに任せるなら false
     pub(super) fn insert_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
         let cursor = self.view.selection.start;
+        // `Ctrl-R` のあとのキーは、Esc もレジスタの名前として受ける（Neovim と同じ）
+        if let Mode::Insert(insert) = &self.vim.mode
+            && let Some(how) = insert.register
+        {
+            self.insert_register_key(how, key, control, input);
+            return true;
+        }
         if key == Key::Escape {
             self.vim.memory.line_undo.before_escape = None;
             let indent = self.untouched_auto_indent(cursor, cursor);
@@ -223,6 +231,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`Command::BreakLine`]）、
     /// その行の字下げを消す。字下げは新しい行へ移る（Vim と同じ）
     fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize) -> bool {
+        if control && key == Key::Char('r') {
+            self.wait_for_register();
+            return true;
+        }
         self.save_line_before_key(key, control, cursor);
         let strip = if key == Key::Enter && !control {
             self.untouched_auto_indent(cursor, cursor)
@@ -302,7 +314,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 入力の始まりより前を置き換えた（`replaced` を長さ `inserted` の文字列に。消しただけなら 0）: `.` とマクロの
     /// 記録・回数付きの入力・矩形の挿入で覚えた入力の始まりを、置き換えたあとのテキストの位置へずらす（[`shifted`]）
-    fn shift_insert_starts(&mut self, replaced: &Range<usize>, inserted: usize) {
+    pub(super) fn shift_insert_starts(&mut self, replaced: &Range<usize>, inserted: usize) {
         let shift = |start: &mut usize| *start = shifted(*start, replaced, inserted);
         if let Some(Recording {
             insert_start: Some(start),
@@ -404,7 +416,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 今の Insert モードで、自動で入れた字下げに何も打たずに抜けるなら、消す字下げの範囲（[`untouched_indent`]）
-    fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
+    pub(super) fn untouched_auto_indent(&self, end: usize, cursor: usize) -> Option<Range<usize>> {
         let Mode::Insert(Insert { on_leave, .. }) = &self.vim.mode else {
             return None;
         };
@@ -418,6 +430,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             start: Some(offset),
             on_leave,
             repeat: None,
+            register: None,
         });
         self.vim.memory.desired_column = None;
         if let Some(recording) = &mut self.vim.memory.recording {

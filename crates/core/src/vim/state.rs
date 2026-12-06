@@ -132,6 +132,42 @@ pub struct Insert {
     pub on_leave: OnLeave,
     /// 回数付きで入ったなら、抜けるときに入力した文字列を足す回数と場所
     pub repeat: Option<InsertRepeat>,
+    /// `Ctrl-R` を打って、レジスタの名前を待っているなら、その入れ方
+    pub register: Option<RegisterInsert>,
+}
+
+/// Insert モードの `Ctrl-R` でレジスタを入れる入れ方（Neovim の `ins_reg`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterInsert {
+    /// `Ctrl-R`: 打ったように入れる（改行で字下げし、Tab は空白にする）。ただし名前付き・`"0`・`"+` で何行かに
+    /// わたるものは、`Ctrl-R Ctrl-O` と同じく貼る
+    Typed,
+    /// `Ctrl-R Ctrl-R`: 制御文字も文字のまま入れる（zz は `Ctrl-R` でも制御文字を打たないので同じ）
+    Literally,
+    /// `Ctrl-R Ctrl-O`: 字下げせずに貼る（行単位なら上の行に。`gP` と同じ）
+    NoIndent,
+    /// `Ctrl-R Ctrl-P`: 貼って、貼った行の字下げを今の行に合わせる
+    FixIndent,
+}
+
+impl RegisterInsert {
+    /// この入れ方で、レジスタ `name` の中身 `register` を打たずに貼るか。Neovim 0.12 は英数字・`*` `+` の
+    /// レジスタを「文字のまま入れる」ものとし、何行かあれば貼る
+    #[must_use]
+    pub fn puts(self, name: RegisterName, register: &Register) -> bool {
+        let literal = matches!(
+            name,
+            RegisterName::Named(_)
+                | RegisterName::Append(_)
+                | RegisterName::Yanked
+                | RegisterName::Clipboard
+        );
+        let lines = match register.kind {
+            RegisterKind::Linewise => register.text.matches('\n').count(),
+            RegisterKind::Charwise | RegisterKind::Blockwise => register.text.split('\n').count(),
+        };
+        matches!(self, Self::NoIndent | Self::FixIndent) || (literal && lines > 1)
+    }
 }
 
 /// 置換モード（`R`）の状態。打った文字はエディタに任せず、Vim がカーソルの文字を上書きする
@@ -848,6 +884,9 @@ impl Registers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub keys: Vec<KeyInput>,
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`MacroStep::Typed`]）と、貼ったキー
+    /// （[`MacroStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
+    pub pieces: Vec<MacroStep>,
     pub inserted: Option<String>,
 }
 
@@ -855,8 +894,10 @@ pub struct Change {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Recording {
     pub keys: Vec<KeyInput>,
-    /// Insert モードに入った位置
+    /// Insert モードに入った位置（`Ctrl-R` で貼ったら、貼ったものの後ろ）
     pub insert_start: Option<usize>,
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`Change::pieces`]）
+    pub pieces: Vec<MacroStep>,
     /// ヤンク以外のオペレータを当てた。テキストが変わらなくても直前の変更になる
     /// （字下げのない行の `<<` のあとの `.` は `<<`。Vim と同じ）
     pub operated: bool,

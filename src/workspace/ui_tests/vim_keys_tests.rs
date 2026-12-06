@@ -241,9 +241,10 @@ key_table! {
     insert_primary_w_closes_the_tab_only_on_macos: Insert, Primary("w"), ClosedTab, Text("abc \nghi\n", Insert);
     no_vim_primary_w_closes_the_tab: NoVim, Primary("w"), ClosedTab, ClosedTab;
 
-    // ---- Insert の Ctrl-W（単語）と Ctrl-U（行頭まで）は、どちらの OS でも Vim ----
+    // ---- Insert の Ctrl-W（単語）・Ctrl-U（行頭まで）・Ctrl-R（レジスタ）は、どちらの OS でも Vim ----
     insert_ctrl_w_deletes_the_word_before_the_cursor: Insert, Plain("<c-w>"), Text("abc \nghi\n", Insert), Text("abc \nghi\n", Insert);
     insert_ctrl_u_deletes_to_the_start_of_the_line: Insert, Plain("<c-u>"), Text("\nghi\n", Insert), Text("\nghi\n", Insert);
+    insert_ctrl_r_inserts_a_register: Normal, Plain("yiwA<c-r>\""), Text("abc defabc\nghi\n", Insert), Text("abc defabc\nghi\n", Insert);
     insert_escape_leaves_insert: Insert, Plain("<esc>"), Mode(Normal), Mode(Normal);
     insert_ctrl_bracket_leaves_insert: Insert, Plain("<c-[>"), Mode(Normal), Mode(Normal);
     insert_ctrl_c_leaves_insert: Insert, Plain("<c-c>"), Mode(Normal), Mode(Normal);

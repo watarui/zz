@@ -17,7 +17,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::key::Key;
 use crate::text::TextSource;
-use crate::vim::state::{LineUndo, Operator, Remembered, SavedLine, Visual, VisualKind};
+use crate::vim::state::{
+    LineUndo, Operator, RegisterKind, Remembered, SavedLine, Visual, VisualKind,
+};
 use crate::vim::text::VimText;
 
 use super::Step;
@@ -132,6 +134,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let text =
                 self.text.substring(start..range.start) + &self.text.substring(range.end..end);
             self.save_line_as(first, text, range.start - start);
+        }
+    }
+
+    /// `p` `P`（と Insert モードの `Ctrl-R` で貼るとき）で、種類が `kind` のレジスタを `cursor` に貼る前。文字単位なら
+    /// 貼る行を覚える。行単位なら覚えず（空のテキストに貼るときだけ、その空の行）、矩形なら最後の行に貼るときだけ
+    /// （Neovim が変える前に覚える行の範囲が 1 行になるとき）
+    pub(super) fn save_line_for_put(&mut self, kind: RegisterKind, cursor: usize) {
+        let last_line = self.text.last_line();
+        let saves = match kind {
+            RegisterKind::Charwise => true,
+            RegisterKind::Linewise => last_line == 0 && self.text.line_range(0).is_empty(),
+            RegisterKind::Blockwise => self.text.line(cursor) == last_line,
+        };
+        if saves {
+            self.save_line_at(cursor);
         }
     }
 

@@ -190,17 +190,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let cursor = self.cursor();
         let line = self.text.line(cursor);
-        // `U` で戻すために覚えるのは、文字単位なら貼る行。行単位なら覚えず（空のテキストに貼るときだけ、その
-        // 空の行）、矩形なら最後の行に貼るときだけ（Neovim が変える前に覚える行の範囲が 1 行になるとき）
-        let last_line = self.text.last_line();
-        let saves_line = match register.kind {
-            RegisterKind::Charwise => true,
-            RegisterKind::Linewise => last_line == 0 && self.text.line_range(0).is_empty(),
-            RegisterKind::Blockwise => line == last_line,
-        };
-        if saves_line {
-            self.save_line_at(cursor);
-        }
+        self.save_line_for_put(register.kind, cursor);
         if register.kind == RegisterKind::Blockwise {
             self.put_block(&register.text, after, count, put_cursor);
             return;

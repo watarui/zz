@@ -54,7 +54,7 @@
 //!
 //! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に
 //! `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS のクリップボードなので比べない。番号付きのレジスタ（`"1`）は
-//! zz にないので作らない。
+//! zz にないので作らない。Insert モードでは `Ctrl-R` で `"` `a` `0` のレジスタも入れる。
 //!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
 //! 変わる。zz は入れた文字列を繰り返す）。
@@ -76,7 +76,8 @@ use crate::vim::command::Prompt;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, Visual, VisualKind,
+    MacroStep, Mode, OnLeave, Operator, Prefix, Register, RegisterInsert, RegisterKind,
+    RegisterName, Registers, Replace, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 
@@ -247,7 +248,8 @@ const VISUAL_OBJECTS: &[&str] = &[
     "a<",
 ];
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw"];
-const TYPED: &[&str] = &["", "Z", "Z Z"];
+/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れる）
+const TYPED: &[&str] = &["", "Z", "Z Z", "<C-r>\"", "Z<C-r>a", "<C-r>0"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
     "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u",
@@ -893,7 +895,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 8] = [
+    let checks: [(Skip, bool); 9] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -914,6 +916,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::CountedObjectRepeat, counted_object_repeat(vim, key)),
         (Skip::JoinFromLastLine, joins_from_the_last_line(vim, key)),
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
+        (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
     ];
     checks
         .into_iter()
@@ -1240,6 +1243,63 @@ fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
     })
 }
 
+/// 次に `key` を打つと、Insert モードの `Ctrl-R` が行か矩形を貼って、Neovim と違ってよいものになる
+/// （[`Skip::RegisterPutInInsert`]）: 矩形を貼る、`o` の直後の字下げに何も打っていない行か回数付きの入力で行を
+/// 貼る、矩形の `c` の中で何行かを入れる、行か矩形を貼った入力を回数付きの `.` で繰り返す
+fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
+    match &vim.vim.mode {
+        Mode::Insert(insert) => {
+            let Some(how) = insert.register else {
+                return false;
+            };
+            let mut chars = key.chars();
+            let (Some(name), None) = (chars.next(), chars.next()) else {
+                return false;
+            };
+            // 矩形の `c` の中で何行かを入れる（打っても貼っても）
+            let block_change = matches!(&insert.on_leave, OnLeave::ReplicateBlock(block) if block.leave_at.is_none())
+                && RegisterName::parse(name)
+                    .and_then(|name| vim.vim.memory.registers.get(Some(name)))
+                    .is_some_and(|register| register.text.trim_end_matches('\n').contains('\n'));
+            block_change
+                || put_kind(vim, how, name).is_some_and(|kind| match kind {
+                    RegisterKind::Blockwise => true,
+                    RegisterKind::Linewise => {
+                        insert.on_leave == OnLeave::StripAutoIndent || insert.repeat.is_some()
+                    }
+                    RegisterKind::Charwise => false,
+                })
+        }
+        Mode::Normal => {
+            let pending = &vim.vim.pending;
+            key == "."
+                && pending.count.is_some()
+                && pending.operator.is_none()
+                && pending.prefix.is_none()
+                && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
+                    // 貼るキーは `Ctrl-R`（`Ctrl-O` `Ctrl-P`）と名前。名前は今のレジスタで見る
+                    change.pieces.iter().any(|piece| match piece {
+                        MacroStep::Key(KeyInput {
+                            key: Key::Char(name),
+                            modifier: Modifier::None,
+                            ..
+                        }) => put_kind(vim, RegisterInsert::NoIndent, *name)
+                            .is_some_and(|kind| kind != RegisterKind::Charwise),
+                        _ => false,
+                    })
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Insert モードの `Ctrl-R`（入れ方 `how`）でレジスタ `name` を打たずに貼るなら、その形
+fn put_kind(vim: &Harness, how: RegisterInsert, name: char) -> Option<RegisterKind> {
+    let name = RegisterName::parse(name)?;
+    let register = vim.vim.memory.registers.get(Some(name))?;
+    (!register.text.is_empty() && how.puts(name, register)).then_some(register.kind)
+}
+
 /// 置換モードで、違ってよいと決めたものになるキー:
 /// - `r` のあとの `R` で消すキー（[`Skip::ReplaceAfterChar`]。Neovim は `r` の replace stack を、あいだに
 ///   別の変更があっても残していて、打っていない文字を変える）
@@ -1338,10 +1398,16 @@ fn changed_nothing(vim: &Harness, key: &str, text: &str, registers: &Registers) 
 
 /// 次に `key` を打つと貼る（Normal と Visual の `p` `P` `gp` `gP`。`"a` などは前置きなので、そのあとの `p` `P`）
 fn pastes(vim: &Harness, key: &str) -> bool {
-    matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
-        && matches!(vim.vim.pending.prefix, None | Some(Prefix::Lead(Lead::G)))
-        && vim.vim.pending.operator.is_none()
-        && matches!(key, "p" | "P")
+    match &vim.vim.mode {
+        // Insert モードの `Ctrl-R` のあとのレジスタの名前
+        Mode::Insert(insert) => insert.register.is_some(),
+        Mode::Normal | Mode::Visual(_) => {
+            matches!(vim.vim.pending.prefix, None | Some(Prefix::Lead(Lead::G)))
+                && vim.vim.pending.operator.is_none()
+                && matches!(key, "p" | "P")
+        }
+        _ => false,
+    }
 }
 
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
@@ -1493,6 +1559,7 @@ fn every_skip_has_a_case() {
             Skip::JoinFromLastLine => ("a|b", "3J"),
             Skip::CountedObjectRepeat => ("|a b c d e", "daw2."),
             Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
+            Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

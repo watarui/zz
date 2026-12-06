@@ -11,7 +11,7 @@ use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Reaction};
 use crate::vim::input::{Event, View, Viewport, Wrap};
-use crate::vim::state::{Change, Mode, Recording, Visual, VisualKind};
+use crate::vim::state::{Change, MacroStep, Mode, Recording, Visual, VisualKind};
 use crate::vim::text::VimText;
 
 use super::Step;
@@ -19,7 +19,7 @@ use super::insert::untouched_indent;
 use super::line_undo::save_line_before_inserting;
 
 /// `before` と `after` の違う所: `before` の中の範囲と、そこに入る `after` の文字列（前後の同じ所を除く。文字の境界に合わせる）
-fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
+pub(super) fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
     let mut prefix = before
         .bytes()
         .zip(after.bytes())
@@ -165,6 +165,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 if changed {
                     memory.last_change = Some(Change {
                         keys: recording.keys.clone(),
+                        pieces: Vec::new(),
                         inserted: None,
                     });
                 }
@@ -182,6 +183,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(Recording {
             keys,
             insert_start: Some(start),
+            pieces,
             ..
         }) = self.vim.memory.recording.take()
         else {
@@ -191,8 +193,36 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let inserted = self.text.substring(start..end);
         self.vim.memory.last_change = Some(Change {
             keys,
+            pieces,
             inserted: Some(inserted),
         });
+    }
+
+    /// Insert モードの `Ctrl-R` で貼る（`keys` は `Ctrl-R` からレジスタの名前まで）前: `.` の記録に、ここまでに打った
+    /// 文字列（入力の始まりから `cursor` まで）と貼るキーを足す。貼ったあとで、入力の始まりを貼ったものの後ろへ
+    /// 置き直す（[`Self::restart_recorded_insert`]）
+    pub(super) fn record_insert_keys(&mut self, cursor: usize, keys: &[KeyInput]) {
+        let Some(Recording {
+            insert_start: Some(start),
+            pieces,
+            ..
+        }) = &mut self.vim.memory.recording
+        else {
+            return;
+        };
+        pieces.push(MacroStep::Typed(self.text.substring(*start..cursor)));
+        pieces.extend(keys.iter().copied().map(MacroStep::Key));
+    }
+
+    /// `.` の記録で、入力の始まりを `at` に置き直す（`Ctrl-R` で貼ったものの後ろ）
+    pub(super) fn restart_recorded_insert(&mut self, at: usize) {
+        if let Some(Recording {
+            insert_start: Some(start),
+            ..
+        }) = &mut self.vim.memory.recording
+        {
+            *start = at;
+        }
     }
 
     /// `.`: 記録したキーを、テキストに当てながら順に処理し直す。
@@ -211,6 +241,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.out.extend(replay.run(self.vim, Event::Key(*key)));
         }
         if matches!(self.vim.mode, Mode::Insert(_)) {
+            for piece in &change.pieces {
+                let commands = match piece {
+                    MacroStep::Typed(text) => replay.type_text(self.vim, text),
+                    MacroStep::Key(key) => replay.run(self.vim, Event::Key(*key)),
+                    MacroStep::Submitted(_) | MacroStep::Cancelled => Vec::new(),
+                };
+                self.out.extend(commands);
+            }
             let inserted = change.inserted.unwrap_or_default();
             self.out.extend(replay.type_text(self.vim, &inserted));
             let escape = KeyInput::plain(Key::Escape, input.at);

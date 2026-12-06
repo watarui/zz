@@ -397,6 +397,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
     }
 
+    /// Insert モードの `Ctrl-R` で矩形のレジスタ（`content`）を貼る: カーソルの列から下の行へ入れ、カーソルは最後の
+    /// 行の入れたものの後ろ（Neovim の `PUT_CURSEND`）。貼ったあとのカーソルを返す
+    pub(super) fn put_block_typing(&mut self, content: &str) -> usize {
+        let pieces: Vec<&str> = content.split('\n').collect();
+        let cursor = self.view.selection.start;
+        let first_line = self.text.line(cursor);
+        let column = self.text.column(cursor);
+        let put = block_put_edits(&self.text, &pieces, first_line, column, &[]);
+        let target = put.landing(BlockLanding::Typing);
+        for (range, text) in put.edits {
+            self.replace(range, text);
+        }
+        self.move_cursor(target);
+        target
+    }
+
     /// 矩形選択の `p` `P`: 矩形をレジスタの内容で置き換える（Vim と同じ）。
     /// 1 行の文字列なら各行の矩形を同じ文字列に、矩形のレジスタならその矩形に入れ替える。行単位なら矩形を消して
     /// 矩形の下（`side` が `Before` なら上）の行に、複数行の文字列なら矩形を消して左上から貼る
@@ -557,6 +573,8 @@ pub(super) enum BlockLanding {
     TopLeft,
     /// その行の、入れたものの後ろ（`gp` `gP`。行末なら最後の文字）
     End(BlockEnd),
+    /// 最後の行の、入れたものの後ろ（行末でも丸めない。Insert モードの `Ctrl-R`）
+    Typing,
 }
 
 impl PutCursor {
@@ -578,6 +596,8 @@ struct BlockPut {
     top_end: usize,
     /// 最後の行の、入れたものの後ろ（短い分の右を埋めた空白も入れたもの。Neovim と同じ）
     bottom_end: usize,
+    /// [`Self::bottom_end`] と同じだが、行末でも丸めない（Insert モードのカーソル）
+    bottom_typing: usize,
 }
 
 impl BlockPut {
@@ -586,6 +606,7 @@ impl BlockPut {
             BlockLanding::TopLeft => self.top_left,
             BlockLanding::End(BlockEnd::Top) => self.top_end,
             BlockLanding::End(BlockEnd::Bottom) => self.bottom_end,
+            BlockLanding::Typing => self.bottom_typing,
         }
     }
 }
@@ -664,10 +685,13 @@ fn block_put_edits<T: TextSource + ?Sized>(
         } else {
             range.start + text.len()
         };
-        after.clamp_normal(at).saturating_add_signed(shift)
+        (
+            after.clamp_normal(at).saturating_add_signed(shift),
+            at.saturating_add_signed(shift),
+        )
     };
     let last_line = first_line + pieces.len().saturating_sub(1);
-    let (top_left, top_end, bottom_end) = (
+    let ((top_left, _), (top_end, _), (bottom_end, bottom_typing)) = (
         on_line(first_line, true),
         on_line(first_line, false),
         on_line(last_line, false),
@@ -678,6 +702,7 @@ fn block_put_edits<T: TextSource + ?Sized>(
         top_left,
         top_end,
         bottom_end,
+        bottom_typing,
     }
 }
 

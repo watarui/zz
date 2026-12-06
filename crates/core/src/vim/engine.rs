@@ -21,6 +21,7 @@
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
+//! | `engine/insert_register.rs` | Insert モードの `Ctrl-R`（レジスタを打ったように入れる・貼る） |
 //! | `engine/replace.rs` | 置換モード（`R`。打った文字で上書きし、Backspace で戻す） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
@@ -41,6 +42,7 @@ mod format;
 mod global;
 mod increment;
 mod insert;
+mod insert_register;
 mod key_command;
 mod line_undo;
 mod lines;

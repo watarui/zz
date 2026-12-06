@@ -722,3 +722,233 @@ fn capital_u_puts_the_cursor_where_the_line_was_remembered() {
         ("a|bc def", "vlldU", "a|bc def"),
     ]);
 }
+
+/// Insert モードの `Ctrl-R`: レジスタを打ったように入れる。`Ctrl-R Ctrl-R` も同じ。1 行なら `Ctrl-R Ctrl-O`
+/// `Ctrl-R Ctrl-P` も同じ。空のレジスタ・名前でないキー（Esc も）は何もせず、Insert モードのまま
+#[test]
+fn insert_ctrl_r_types_a_register() {
+    check(&[
+        ("a|b x", "yiwwi<C-r>\"<Esc>", "ab a|bx"),
+        ("a|b x", "yiwA<C-r>\"<Esc>", "ab xa|b"),
+        ("a|b x", "yiwwiZ<C-r>\"Y<Esc>", "ab Zab|Yx"),
+        ("a|b x", "\"ayiwwi<C-r>a<Esc>", "ab a|bx"),
+        ("a|b x", "\"ayiwwi<C-r>A<Esc>", "ab a|bx"),
+        ("a|b x", "\"+yiwwi<C-r>+<Esc>", "ab a|bx"),
+        ("a|b x", "yiwwi<C-r><C-r>\"<Esc>", "ab a|bx"),
+        ("a|b x", "yiwwi<C-r><C-o>\"<Esc>", "ab a|bx"),
+        ("a|b x", "yiwwi<C-r><C-p>\"<Esc>", "ab a|bx"),
+        ("a|b x", "yiwwi<C-r>q<Esc>", "ab| x"),
+        ("a|b x", "yiwwi<C-r>_<Esc>", "ab| x"),
+        ("a|b x", "yiwwi<C-r><Esc><Esc>", "ab| x"),
+        ("a|b x", "yiwwi<C-r><Esc>x<Esc>", "ab |xx"),
+        ("a|b x", "yiwwi<C-r><C-r><C-r>\"<Esc>", "ab |\"x"),
+        // Tab は次の字下げの位置までの空白（`smarttab`）。`Ctrl-R Ctrl-O` はそのまま貼る
+        ("a|\tb", "ylA<C-r>\"<Esc>", "a\tb  | "),
+        ("a|\tb", "\"aylA<C-r>a<Esc>", "a\tb  | "),
+        ("a|\tb", "\"aylA<C-r><C-o>a<Esc>", "a\tb|\t"),
+        // 打ったものなので、`Ctrl-W` は入力の始まりで 1 度止まる
+        ("ab x|y", "yiwA<C-r>\"<C-w><Esc>", "ab x|y"),
+        ("ab x|y", "yiwA<C-r>\"<C-w><C-w><Esc>", "ab| "),
+    ]);
+}
+
+/// 打ったように入れる改行は Enter と同じ: 改行の前の字下げを次の行にも入れ（Tab は空白にする）、改行の後ろに
+/// 続く文字の前の空白は消す。自動で入れた字下げに何も打っていなければ、改行で消し、抜けるときにも消す。
+/// 名前のないレジスタは何行あっても打ち、名前付き・`"0` も 1 行なら打つ（行単位なら最後に改行を打つ）
+#[test]
+fn insert_ctrl_r_breaks_lines_like_enter() {
+    check(&[
+        ("a|b\n  cd", "yyji<C-r>\"<Esc>", "ab\n ab\n| cd"),
+        ("a|b\n  cd", "yjji<C-r>\"<Esc>", "ab\n ab\n   cd\n  | cd"),
+        (
+            "  a|b\n  cd\nx",
+            "yjGi<C-r>\"<Esc>",
+            "  ab\n  cd\n  ab\n    cd\n   | x",
+        ),
+        (
+            "  a|b\n  cd\nx",
+            "yjGA<C-r>\"<Esc>",
+            "  ab\n  cd\nx  ab\n  cd\n|",
+        ),
+        (
+            "  a|b\n  cd\nx",
+            "yjGA<C-r>\"Z<Esc>",
+            "  ab\n  cd\nx  ab\n  cd\n  |Z",
+        ),
+        (
+            "  a|b\n  cd\nx",
+            "vjyGA<C-r>\"<Esc>",
+            "  ab\n  cd\nxb\n  c|d",
+        ),
+        ("  x|y\nab", "jyykA<C-r>\"Z<Esc>", "  xyab\n  |Z\nab"),
+        ("  x|y\n\nab", "yjkA<C-r>\"Z<Esc>", "  xy  xy\n\n  |Z\n\nab"),
+        (
+            "  x|y\n  \nab",
+            "yjkA<C-r>\"Z<Esc>",
+            "  xy  xy\n    \n    |Z\n  \nab",
+        ),
+        ("  x|y\nab", "jyyko<C-r>\"<Esc>", "  xy\n  ab\n|\nab"),
+        ("  x|y\nab", "jyyko<C-r>\"Z<Esc>", "  xy\n  ab\n  |Z\nab"),
+        ("    a|b\nx", "yyjo<C-r>\"<Esc>", "    ab\nx\n    ab\n|"),
+        ("\tx|y\nq", "vjy$a<C-r>\"<Esc>", "\txyy\n    |q\nq"),
+        ("a|b\ncd\nef", "<C-v>jlyGi<C-r>\"<Esc>", "ab\ncd\neb\n|df"),
+        ("a|b\ncd\nef", "yyGi<C-r>0<Esc>", "ab\ncd\neab\n|f"),
+        ("  x|y\nab", "jyyko<C-r>0<Esc>", "  xy\n  ab\n|\nab"),
+        ("ab\nx|y", "vkyjA<C-r>\"<C-w><C-w><Esc>", "ab\nxy|b"),
+    ]);
+}
+
+/// 名前付き・`"0`・`"+` のレジスタで何行かにわたるものと、`Ctrl-R Ctrl-O` は打たずに貼る（`gP` と同じ。行単位なら
+/// 今の行の上に貼り、カーソルは今の行の頭）。`o` の直後に行を貼って抜けたら、残った字下げは消す。
+/// `Ctrl-R Ctrl-P` は貼った行（文字単位なら 2 行目から）の字下げを今の行に合わせる
+#[test]
+fn insert_ctrl_r_puts_registers_of_several_lines() {
+    check(&[
+        ("\tx|y\nq", "vj\"ay$a<C-r>a<Esc>", "\txyy\n|q\nq"),
+        ("a|b\ncd\nef", "vj\"ayGi<C-r>a<Esc>", "ab\ncd\neb\nc|df"),
+        ("a|b\ncd\nef", "vj\"ayGiZ<C-r>aY<Esc>", "ab\ncd\neZb\ncd|Yf"),
+        ("a|b\ncd\nef", "vj\"ayGA<C-r>a<Esc>", "ab\ncd\nefb\nc|d"),
+        ("a|b\ncd\nef", "\"ayjGi<C-r>a<Esc>", "ab\ncd\nab\ncd\n|ef"),
+        ("a|b\ncd\nef", "\"ayjGA<C-r>aZ<Esc>", "ab\ncd\nab\ncd\n|Zef"),
+        ("a|b\ncd\nef", "yjGi<C-r>0<Esc>", "ab\ncd\nab\ncd\n|ef"),
+        (
+            "  x|y\nab\ncd",
+            "jyjko<C-r>0<Esc>",
+            "  xy\nab\ncd\n|\nab\ncd",
+        ),
+        // 矩形はカーソルの列から下の行へ。カーソルは最後の行の貼ったものの後ろ
+        ("a|b\ncd\nef", "<C-v>j\"ayGi<C-r>a<Esc>", "ab\ncd\nebf\n |d"),
+        (
+            "a|b\ncd\nef",
+            "<C-v>j\"ayGA<C-r>a<Esc>",
+            "ab\ncd\nefb\n  |d",
+        ),
+        (
+            "a|b\ncd\nef",
+            "<C-v>j\"ayGiZ<C-r>aY<Esc>",
+            "ab\ncd\neZbf\n  d|Y",
+        ),
+        ("a|b\ncd\nef", "<C-v>j\"ayggi<C-r>a<Esc>", "abb\nc|dd\nef"),
+        (
+            "a|bc\ncd\nef",
+            "<C-v>j\"ayggA<C-r>a<Esc>",
+            "abcb\ncd |d\nef",
+        ),
+        ("a|b\ncd\nef", "<C-v>jyGi<C-r>0<Esc>", "ab\ncd\nebf\n |d"),
+        ("a|b\ncd\nef", "vjyGi<C-r><C-o>\"<Esc>", "ab\ncd\neb\nc|df"),
+        (
+            "a|b\ncd\nef",
+            "yjGi<C-r><C-o>\"<Esc>",
+            "ab\ncd\nab\ncd\n|ef",
+        ),
+        (
+            "a|b\ncd\nef",
+            "yjGi<C-r><C-o>\"Z<Esc>",
+            "ab\ncd\nab\ncd\n|Zef",
+        ),
+        ("a|b\ncd\nef", "yyGi<C-r><C-o>0<Esc>", "ab\ncd\nab\n|ef"),
+        ("\tx|y\nq", "vj\"ay$a<C-r><C-p>a<Esc>", "\txyy\n    |q\nq"),
+        (
+            "  a|b\n  cd\nx",
+            "vjyGA<C-r><C-p>\"<Esc>",
+            "  ab\n  cd\nxb\nc|d",
+        ),
+        (
+            "  x|y\n  a\n    b\nq",
+            "jyjGA<C-r><C-p>\"<Esc>",
+            "  xy\n  a\n    b\na\n  b\n|q",
+        ),
+        (
+            "  x|y\n  a\n    b\nq",
+            "jyjkA<C-r><C-p>\"<Esc>",
+            "  a\n    b\n|  xy\n  a\n    b\nq",
+        ),
+        (
+            "  x|y\n  a\n    b\nq",
+            "jyjkA<C-r><C-p>\"Z<Esc>",
+            "  a\n    b\n|Z  xy\n  a\n    b\nq",
+        ),
+        (
+            "  x|y\na\n    b\nq",
+            "jvjykA<C-r><C-p>\"<Esc>",
+            "  xya\n | \na\n    b\nq",
+        ),
+        (
+            "  x|y\na\n    b\nq",
+            "jvjykA<C-r><C-p>\"Z<Esc>",
+            "  xya\n  |Z\na\n    b\nq",
+        ),
+    ]);
+}
+
+/// `.` は、打ったように入れたものを打った文字列として繰り返し、貼ったものは貼り直す（そのときのレジスタを読む）。
+/// マクロはどちらもキーを打ち直す。`U` は最初に変えた行を覚える（行単位で貼ったときは覚え直さない）
+#[test]
+fn insert_ctrl_r_repeats_with_dot_macros_and_counts() {
+    check(&[
+        ("a|b x", "yiwwi<C-r>\"<Esc>.", "ab aa|bbx"),
+        ("a|b x", "yiwwi<C-r>\"<Esc>yl$.", "ab aba|bx"),
+        ("a|b x", "yiw3i<C-r>\"<Esc>", "ababa|bab x"),
+        ("a|b x", "yiw3i<C-r>\"Z<Esc>", "abZabZab|Zab x"),
+        ("a|b x", "yiwwi<C-r>\"<Esc>3.", "ab aababa|bbx"),
+        (
+            "a|b\ncd\nef",
+            "vj\"ayGi<C-r>a<Esc>.",
+            "ab\ncd\neb\ncb\nc|ddf",
+        ),
+        (
+            "a|b\ncd\nef",
+            "vj\"ayGi<C-r>a<Esc>\"ayl.",
+            "ab\ncd\neb\nc|ddf",
+        ),
+        (
+            "a|b\ncd\nef",
+            "vj\"ayGi<C-r>aZ<Esc>\"ayl.",
+            "ab\ncd\neb\ncdZ|ZZf",
+        ),
+        (
+            "a|b\ncd\nef",
+            "vj\"ayGi<C-r>a<Esc>2.",
+            "ab\ncd\neb\ncb\ncdb\nc|ddf",
+        ),
+        (
+            "a|b\ncd\nef",
+            "\"ayjGi<C-r>a<Esc>.",
+            "ab\ncd\nab\ncd\nab\ncd\n|ef",
+        ),
+        (
+            "a|b\ncd\nef",
+            "\"ayjGiZ<C-r>aY<Esc>.",
+            "ab\ncd\nab\ncd\nab\ncd\n|YZYeZf",
+        ),
+        (
+            "a|b\ncd\nef",
+            "yjGi<C-r><C-o>\"<Esc>.",
+            "ab\ncd\nab\ncd\nab\ncd\n|ef",
+        ),
+        ("a|b\ncd\nef", "yyGi<C-r>0<Esc>.", "ab\ncd\neab\nab\n|f"),
+        (
+            "a|b\ncd\nef",
+            "<C-v>jyGi<C-r>0<Esc>.",
+            "ab\ncd\nebf\n bd\n |d",
+        ),
+        ("a|b x", "qqyiwwi<C-r>\"<Esc>q0@q", "ab a|babx"),
+        ("ab x", "qqwi<C-r>\"<Esc>q0yiw0@q", "ab a|bRx"),
+        ("ab x", "qqwi<C-r>a<Esc>q0\"ayiw0@q", "ab a|bx"),
+        ("a|b x", "yiwwi<C-r>\"<Esc>U", "ab |x"),
+        ("a|b x", "yiwwiZ<C-r>\"<Esc>U", "ab |x"),
+        ("a|b x", "yiwwi<C-r>\"<Esc>bU", "ab |x"),
+        ("a|b\ncd\nef", "vj\"ayGi<C-r>a<Esc>U", "ab\ncd\ne|f\ncdf"),
+        ("a|b\ncd\nef", "\"ayjGi<C-r>a<Esc>U", "ab\ncd\nab\ncd\n|ef"),
+        (
+            "a|b\ncd\nef",
+            "\"ayjGiZ<C-r>a<Esc>U",
+            "ab\ncd\ne|f\ncd\neZf",
+        ),
+        (
+            "a|b\ncd\nef",
+            "\"ayjGiZ<C-r>aY<Esc>U",
+            "ab\ncd\ne|f\ncd\nYeZf",
+        ),
+    ]);
+}

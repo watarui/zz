@@ -609,10 +609,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert で行を字下げする / 字下げを戻す",
     ),
     (
-        "In Insert mode, put a register (Ctrl-r a)",
-        "Insert でレジスタを貼る（Ctrl-r a）",
-    ),
-    (
         "In Replace mode after r, erasing back past where typing started does not undo what r replaced",
         "r のあとの置換モードで、打ち始めより前を消しても、r で置き換えた文字は戻さない",
     ),
@@ -653,6 +649,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Insert a file (:r !date for command output)",
         "ファイルを読み込む（:r !date でコマンドの出力）",
+    ),
+    (
+        "Insert a register as typed (Ctrl-r a); Ctrl-r Ctrl-o puts it as is, Ctrl-r Ctrl-p fixes its indent",
+        "レジスタを打ったように入れる（Ctrl-r a）。Ctrl-r Ctrl-o はそのまま貼り、Ctrl-r Ctrl-p は字下げを合わせて貼る",
     ),
     ("Insert after the cursor", "カーソルの後ろから入力する"),
     ("Insert at the end of the line", "行末から入力する"),
@@ -875,6 +875,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim は空白のまま残す（Backspace で戻ったときは zz も同じ）。replace stack の癖で、めったに打たない",
     ),
     (
+        "Neovim leaves the indent after the cursor, puts them again for the count, keeps the width the block was selected with, and copies what went into the first line of a block change into the lines below. Rarely typed",
+        "Neovim は字下げをカーソルの後ろに残し、回数の分だけ貼り直し、矩形は選んだときの幅を覚え、矩形の c で最初の行に入れたものを下の行にも写す。めったに打たない",
+    ),
+    (
         "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab",
         "Neovim は差分モードのときだけ変更の間を動く。zz はどのタブでも、行番号の横に印を付けた変更（git の HEAD との違い）の間を動く",
     ),
@@ -969,8 +973,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u r。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1071,10 +1075,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルの前に貼る（行は上に）",
     ),
     ("Paste over the selection", "選んだ範囲に貼る"),
-    (
-        "Pasting the clipboard covers the usual case (Cmd-V; Shift-Insert on Linux)",
-        "ふだんはクリップボードの貼り付けで足りる（Cmd-V。Linux では Shift-Insert）",
-    ),
     (
         "Patterns use the Rust regex syntax (as in the find bar), not the Vim one",
         "パターンは Vim の書き方でなく、Rust の regex の書き方（検索バーと同じ）",
@@ -1736,6 +1736,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("WORD (up to whitespace)", "WORD（空白まで）"),
     ("What", "内容"),
+    (
+        "When Ctrl-r in Insert mode puts lines or a block: right after o the unused indent goes at once; with a count (3i, 3.) they are put once; a block is as wide as its longest line. In a block change (c), several lines go in once",
+        "Insert の Ctrl-r が行や矩形を貼るとき: o の直後の使わなかった字下げはすぐ消す。回数（3i・3.）があっても 1 回だけ貼る。矩形の幅はいちばん長い行の幅。矩形の c の中では、何行かを入れても 1 か所だけ",
+    ),
     (
         "When a block put reaches past the line end, the put text and the cursor may differ from Neovim",
         "矩形が行末を越えるときの貼り付けは、貼ったテキストとカーソルが Neovim と違ってよい",
