@@ -12,6 +12,7 @@
 //! 同じ入力なら同じ出力（日付・版・OS を入れない）。
 
 use crate::app::grid;
+use crate::command::CommandId;
 use crate::i18n::{Language, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{self, Chord, Lead, Operator, Origin, Place, Places};
@@ -21,8 +22,8 @@ use crate::vim::{KeyHint, ledger::Note};
 /// アプリのショートカット 1 つ（Shell がコマンドの表から作って渡す。Core は Action を知らない）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shortcut {
-    /// コマンドの ID（`workspace.new_tab`）
-    pub id: &'static str,
+    /// コマンド（台帳には ID の `workspace.new_tab` を出す）
+    pub id: CommandId,
     /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
     pub label: Option<&'static str>,
     /// 割り当てたキー（空ならキーなし。パレットからだけ）
@@ -439,8 +440,8 @@ impl Doc {
         let mut rows = Vec::new();
         for shortcut in shortcuts {
             let command = match shortcut.label {
-                Some(label) => format!("{} {}", self.cell(label), code(shortcut.id)),
-                None => code(shortcut.id),
+                Some(label) => format!("{} {}", self.cell(label), code(shortcut.id.as_str())),
+                None => code(shortcut.id.as_str()),
             };
             if shortcut.keys.is_empty() {
                 rows.push(vec![
@@ -617,7 +618,7 @@ mod tests {
     fn shortcuts() -> Vec<Shortcut> {
         vec![
             Shortcut {
-                id: "workspace.new_tab",
+                id: CommandId::NewTab,
                 label: Some(crate::text!("New Tab")),
                 keys: vec![ShortcutKey {
                     macos: vec!["cmd-t".to_string()],
@@ -627,7 +628,7 @@ mod tests {
                 }],
             },
             Shortcut {
-                id: "zz.show_keys",
+                id: CommandId::ShowKeys,
                 label: Some(crate::text!("Show Keys")),
                 keys: Vec::new(),
             },

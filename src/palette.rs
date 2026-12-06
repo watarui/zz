@@ -12,6 +12,7 @@
 use crate::i18n::{t, tf};
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::command::CommandId;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::i18n::{Language, translate};
 
@@ -45,8 +46,8 @@ impl Clone for Run {
 }
 
 pub struct Entry {
-    /// コマンドの表の ID（最近使った順に並べる鍵）。値で増える項目は `None`（最近使ったものとして覚えない）
-    pub id: Option<&'static str>,
+    /// コマンド（最近使った順に並べる鍵）。値で増える項目は `None`（最近使ったものとして覚えない）
+    pub id: Option<CommandId>,
     /// 今の言語の名前（名前に添えて出す。探すときにも一致させる）
     pub label: String,
     /// 主に出す名前（`分類: すること`）

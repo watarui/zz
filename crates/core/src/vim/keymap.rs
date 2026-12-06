@@ -17,6 +17,10 @@
 
 use crate::search::Direction;
 
+/// 表で引くキー。矢印・Backspace・Enter は、引く前に `h` `l` `k` `j` `+` に読み替える（エンジンの入口）ので、
+/// 文字だけで足りる
+pub use crate::key::Chord;
+
 use super::command::{Prompt, ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
@@ -132,31 +136,6 @@ pub const fn ctrl(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
         chord: Chord::Control(ch),
         ..key(ch, places, bound)
-    }
-}
-
-/// 表で引くキー。矢印・Backspace・Enter は、引く前に `h` `l` `k` `j` `+` に読み替える（エンジンの入口）ので、
-/// 文字だけで足りる
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Chord {
-    Char(char),
-    /// Ctrl と文字（`Ctrl-r` なら `'r'`）
-    Control(char),
-}
-
-impl Chord {
-    /// 案内に出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
-    #[must_use]
-    pub fn label(self) -> Option<&'static str> {
-        const PRINTABLE: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
-        match self {
-            Self::Char(' ') => Some("Space"),
-            Self::Char(ch) => {
-                let at = PRINTABLE.find(ch)?;
-                PRINTABLE.get(at..at + ch.len_utf8())
-            }
-            Self::Control(_) => None,
-        }
     }
 }
 

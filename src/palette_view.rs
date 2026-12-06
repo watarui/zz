@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use zz_core::app::ex_palette::ExChoice;
 use zz_core::app::finder::Candidate;
 use zz_core::app::tabs::DocumentId;
+use zz_core::command::CommandId;
 use zz_core::config::NonBlank;
 
 use crate::palette;
@@ -95,11 +96,11 @@ pub enum PaletteContent {
 
 /// パレットで選ばれたこと。ウインドウが解釈する
 pub enum PaletteEvent {
-    /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）。`id` はコマンドの表の ID
+    /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）。`id` はそのコマンド
     /// （最近使ったものとして覚える。値で増える項目は `None`）
     Run {
         run: palette::Run,
-        id: Option<&'static str>,
+        id: Option<CommandId>,
     },
     /// ファイルの検索で、開いているタブを選んだ
     SelectTab(DocumentId),

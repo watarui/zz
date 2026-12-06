@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tabs::DocumentId;
+use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
@@ -54,7 +55,7 @@ pub struct MemoryHost {
     /// 最後に書き出された最近使ったファイル
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
-    recent_commands: Mutex<Vec<String>>,
+    recent_commands: Mutex<Vec<CommandId>>,
     /// 設定ファイル
     config: Mutex<ConfigFile>,
     /// 設定ファイルへの書き込み（節・キー・値）
@@ -279,13 +280,13 @@ impl MemoryHost {
     }
 
     /// 前の起動でパレットから使ったコマンドを置く（新しい順）
-    pub fn with_recent_commands(self, ids: &[&str]) -> Self {
-        *lock(&self.recent_commands) = ids.iter().map(ToString::to_string).collect();
+    pub fn with_recent_commands(self, ids: &[CommandId]) -> Self {
+        *lock(&self.recent_commands) = ids.to_vec();
         self
     }
 
     /// 最後に書き出された、パレットで最近使ったコマンド（新しい順）
-    pub fn recent_commands(&self) -> Vec<String> {
+    pub fn recent_commands(&self) -> Vec<CommandId> {
         lock(&self.recent_commands).clone()
     }
 
