@@ -1,0 +1,652 @@
+//! 元に戻す・やり直すの履歴（Undo / Redo）。
+//!
+//! テキストの実体は持たない。テキストに起きた編集（[`TextPatch`] の列。当てた順）を受け取って段（元に戻す 1 回で
+//! 戻るまとまり）に分け、元に戻す・やり直すときに当てるパッチの列（[`Replay`]）を返す状態機械。
+//!
+//! - **段の区切り**: 明示の区切り（[`EditHistory::begin`] から [`EditHistory::commit`] まで。入れ子にでき、
+//!   いちばん外が閉じたところで 1 段になる）の中の編集は 1 段。区切りの外の編集は、打鍵の自動結合の規則
+//!   （[`joins`]）でつながる間を 1 段にまとめる。[`EditHistory::seal`] は、次の編集を新しい段にする
+//!   （カーソルを動かした・保存したなど、Shell が「ここで切る」と知っているとき）。
+//! - **版**（[`Revision`]）: テキストの状態ごとの番号。編集のたびに新しい番号になり、元に戻す・やり直すで前の状態に
+//!   戻れば、そのときの番号に戻る。保存した時の版と比べれば「変更なし」が分かる（番号が同じならテキストも同じ）。
+//! - **上限**（[`MAX_HISTORY_BYTES`]）: 段が持つ文字列のバイト数の合計が上限を超えたら、古い段から捨てる。
+//!   捨てた段より前の版には戻れなくなる（保存した時の版がそこにあれば、もう「変更なし」にはならない）。
+//!   いちばん新しい段は、上限より大きくても捨てない（1 回の大きな編集も 1 回は戻せる）。
+//!
+//! 1 回の編集は、カーソルの数だけのパッチ（当てた順）。複数のカーソルの編集は、後ろの位置から当てる
+//! （前の位置は後ろの編集でずれない）。
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::ops::Range;
+
+use super::{TextSource, common_prefix};
+
+/// 段が持つ文字列のバイト数の合計の上限（置き換える前と後の文字列の長さの和を数える）
+pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
+
+/// テキストに対する 1 回の置き換え: `offset..offset + old.len()` を `new` に置き換えた。
+///
+/// 作るときに、範囲がテキストの中にあり、端が文字の境界にあることを確かめる（[`TextPatch::new`]）。
+/// 置き換える前の文字列は、そのテキストから写す
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextPatch {
+    offset: usize,
+    old: String,
+    new: String,
+}
+
+/// パッチを作れない・当てられないわけ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatchError {
+    /// 範囲がテキストの外か、始まりが終わりより後ろ
+    OutOfRange,
+    /// 範囲の端が文字の途中
+    NotCharBoundary,
+    /// 当てる先のテキストの、置き換える所の文字列がパッチと違う
+    Mismatch,
+}
+
+impl fmt::Display for PatchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OutOfRange => "the range is outside the text",
+            Self::NotCharBoundary => "the range does not fall on character boundaries",
+            Self::Mismatch => "the text does not match the patch",
+        })
+    }
+}
+
+impl std::error::Error for PatchError {}
+
+impl TextPatch {
+    /// `text` の `range` を `new` に置き換える編集（置き換える前の文字列は `text` から写す。写すのは範囲の分だけ）
+    ///
+    /// # Errors
+    ///
+    /// 範囲がテキストの外か逆向きなら [`PatchError::OutOfRange`]、端が文字の途中なら [`PatchError::NotCharBoundary`]
+    pub fn new<T: TextSource + ?Sized>(
+        text: &T,
+        range: Range<usize>,
+        new: impl Into<String>,
+    ) -> Result<Self, PatchError> {
+        if range.start > range.end || range.end > text.len() {
+            return Err(PatchError::OutOfRange);
+        }
+        if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
+            return Err(PatchError::NotCharBoundary);
+        }
+        Ok(Self {
+            offset: range.start,
+            old: text.slice(range),
+            new: new.into(),
+        })
+    }
+
+    /// 置き換えた位置
+    #[must_use]
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// 置き換える前の文字列
+    #[must_use]
+    pub fn old_text(&self) -> &str {
+        &self.old
+    }
+
+    /// 置き換えた後の文字列
+    #[must_use]
+    pub fn new_text(&self) -> &str {
+        &self.new
+    }
+
+    /// 当てる前のテキストで、置き換える範囲
+    #[must_use]
+    pub fn old_range(&self) -> Range<usize> {
+        self.offset..self.offset + self.old.len()
+    }
+
+    /// 当てた後のテキストで、置き換えた文字列の範囲
+    #[must_use]
+    pub fn new_range(&self) -> Range<usize> {
+        self.offset..self.offset + self.new.len()
+    }
+
+    /// 当てた後のテキストを、当てる前に戻すパッチ
+    #[must_use]
+    pub fn inverse(&self) -> Self {
+        Self {
+            offset: self.offset,
+            old: self.new.clone(),
+            new: self.old.clone(),
+        }
+    }
+
+    /// 何も変えないパッチか（置き換える前と後が同じ）
+    #[must_use]
+    pub fn is_noop(&self) -> bool {
+        self.old == self.new
+    }
+
+    /// 持っている文字列のバイト数（履歴の上限に数えるもの）
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.old.len() + self.new.len()
+    }
+
+    /// 当てた後のテキストで、最初に変わる位置（前と後の文字列の、先頭から同じ所は変わらない）。変えないなら `None`
+    #[must_use]
+    pub fn first_change(&self) -> Option<usize> {
+        (!self.is_noop()).then(|| self.offset + common_prefix(&self.old, &self.new))
+    }
+
+    /// `text` に当てる
+    ///
+    /// # Errors
+    ///
+    /// 範囲が `text` の外なら [`PatchError::OutOfRange`]、端が文字の途中なら [`PatchError::NotCharBoundary`]、
+    /// 置き換える所の文字列が違えば [`PatchError::Mismatch`]（どれも `text` は変えない）
+    pub fn apply(&self, text: &mut String) -> Result<(), PatchError> {
+        let range = self.old_range();
+        match text.get(range.clone()) {
+            Some(found) if found == self.old => {
+                text.replace_range(range, &self.new);
+                Ok(())
+            }
+            Some(_) => Err(PatchError::Mismatch),
+            None if range.end > text.len() => Err(PatchError::OutOfRange),
+            None => Err(PatchError::NotCharBoundary),
+        }
+    }
+}
+
+/// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Revision(u64);
+
+/// 元に戻す・やり直すで当てるパッチの列（当てる順）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replay {
+    patches: Vec<TextPatch>,
+}
+
+impl Replay {
+    /// 当てるパッチ（当てる順）
+    #[must_use]
+    pub fn patches(&self) -> &[TextPatch] {
+        &self.patches
+    }
+
+    /// 当てた後のテキストで、最初に変わる位置（カーソルを置く所）。どのパッチも触らない所より前は変わらない。
+    /// 段の中で書いてから元に戻した所があると、本当に違う所より手前になることがある。何も変えないなら `None`
+    #[must_use]
+    pub fn first_change(&self) -> Option<usize> {
+        self.patches
+            .iter()
+            .filter_map(TextPatch::first_change)
+            .min()
+    }
+
+    /// `text` に順に当てる
+    ///
+    /// # Errors
+    ///
+    /// 当てられないパッチがあれば、そのわけ（[`TextPatch::apply`]）。そこまでのパッチは当てたまま
+    pub fn apply(&self, text: &mut String) -> Result<(), PatchError> {
+        self.patches.iter().try_for_each(|patch| patch.apply(text))
+    }
+}
+
+/// 打鍵 1 回の形（区切りの外の編集を自動でつなぐときに見る）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stroke {
+    /// 1 文字を打った（改行を除く）
+    Typing,
+    /// 1 文字を前へ消した（Backspace）
+    Backspace,
+    /// 1 文字を後ろへ消した（Delete）
+    DeleteForward,
+}
+
+/// 打鍵の自動結合の規則: 区切りの外で続けて起きた編集 `next` を、直前の編集 `previous` につなぐなら、その打鍵の形。
+/// つながないなら `None`。
+///
+/// `previous` は、つないできた段の最後の編集（つないだ打鍵は、カーソルごとに 1 つのパッチにまとめてある）。
+/// 1 回の編集はカーソルの数だけのパッチ（当てた順。後ろの位置から）で、カーソルの数が同じで、どのカーソルでも
+/// 次のどれか同じ形のときだけつなぐ:
+///
+/// - 打つ: 前の編集が挿入（改行を含まない）で、その終わりに 1 文字（改行を除く）を入れた。
+///   ただし、空白の後に空白でない文字を打ったら、語の始まりとして切る
+/// - Backspace: 前の編集が削除で、その位置の直前の 1 文字を消した
+/// - Delete: 前の編集が削除で、同じ位置から 1 文字を消した
+///
+/// ほかは切る: 改行・まとめて入った文字（貼り付け・日本語入力の確定・括弧の自動の閉じ）・選択の置き換え・
+/// 離れた位置・カーソルの数が変わった
+#[must_use]
+pub fn joins(previous: &[TextPatch], next: &[TextPatch]) -> Option<Stroke> {
+    let stroke = continued_stroke(previous, next)?;
+    let starts_word = |(before, after): (&TextPatch, &TextPatch)| {
+        before.new.ends_with(char::is_whitespace) && !after.new.starts_with(char::is_whitespace)
+    };
+    if stroke == Stroke::Typing && previous.iter().zip(next).any(starts_word) {
+        return None;
+    }
+    Some(stroke)
+}
+
+/// どのカーソルでも同じ形の打鍵でつながるなら、その形（[`joins`] の空白の規則は見ない。区切りの中で
+/// パッチをまとめるときにも使う）
+fn continued_stroke(previous: &[TextPatch], next: &[TextPatch]) -> Option<Stroke> {
+    if previous.is_empty()
+        || previous.len() != next.len()
+        || !back_to_front(previous)
+        || !back_to_front(next)
+    {
+        return None;
+    }
+    let mut found = None;
+    for ((before, shift), after) in previous.iter().zip(shifts(previous)).zip(next) {
+        let stroke = stroke_after(before, shift, after)?;
+        if found.is_some_and(|found| found != stroke) {
+            return None;
+        }
+        found = Some(stroke);
+    }
+    found
+}
+
+/// 1 回の編集のパッチが、後ろの位置から順に並び、重ならない（あとのパッチは、前のパッチの範囲より前にある）
+fn back_to_front(edit: &[TextPatch]) -> bool {
+    edit.windows(2)
+        .all(|pair| pair[1].offset + pair[1].old.len() <= pair[0].offset)
+}
+
+/// 1 回の編集の、パッチごとのずれ: そのパッチより後に当てた（前の位置の）パッチで、そのパッチの所が何バイトずれたか
+fn shifts(edit: &[TextPatch]) -> Vec<isize> {
+    let mut shifts = vec![0; edit.len()];
+    let mut shift = 0isize;
+    for (index, patch) in edit.iter().enumerate().rev() {
+        shifts[index] = shift;
+        shift += signed(patch.new.len()) - signed(patch.old.len());
+    }
+    shifts
+}
+
+fn signed(value: usize) -> isize {
+    isize::try_from(value).unwrap_or(isize::MAX)
+}
+
+/// 前のパッチ `before`（今のテキストでは `shift` バイトずれた所にある）に、続くパッチ `after` が打鍵としてつながるなら、その形
+fn stroke_after(before: &TextPatch, shift: isize, after: &TextPatch) -> Option<Stroke> {
+    let start = before.offset.checked_add_signed(shift)?;
+    let typed = after.old.is_empty() && is_one_char(&after.new) && !has_newline(&after.new);
+    let erased = after.new.is_empty() && is_one_char(&after.old);
+    if typed && before.old.is_empty() && !before.new.is_empty() && !has_newline(&before.new) {
+        return (after.offset == start + before.new.len()).then_some(Stroke::Typing);
+    }
+    if erased && before.new.is_empty() && !before.old.is_empty() {
+        if after.offset + after.old.len() == start {
+            return Some(Stroke::Backspace);
+        }
+        if after.offset == start {
+            return Some(Stroke::DeleteForward);
+        }
+    }
+    None
+}
+
+fn is_one_char(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some() && chars.next().is_none()
+}
+
+fn has_newline(text: &str) -> bool {
+    text.contains(['\n', '\r'])
+}
+
+/// つないだ打鍵 `next` を、前の編集 `previous` のパッチにまとめる（[`continued_stroke`] が `stroke` を返した組）
+fn merge(previous: &mut [TextPatch], next: &[TextPatch], stroke: Stroke) {
+    for (before, after) in previous.iter_mut().zip(next) {
+        match stroke {
+            Stroke::Typing => before.new.push_str(&after.new),
+            // 直前の文字を消した: 前の削除の範囲を前へ広げる
+            Stroke::Backspace => {
+                before.offset -= after.old.len();
+                before.old.insert_str(0, &after.old);
+            }
+            Stroke::DeleteForward => before.old.push_str(&after.old),
+        }
+    }
+}
+
+/// 区切りの外でつないでいる打鍵の形
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run {
+    /// 打っている
+    Typing,
+    /// 1 回だけ消した（前へか後ろへかはまだ決まらない）
+    Erasing,
+    /// 前へ消している
+    Backspace,
+    /// 後ろへ消している
+    DeleteForward,
+}
+
+impl Run {
+    /// 新しい段を始めた編集が、打鍵としてつなげるものなら、その形
+    fn opening(edit: &[TextPatch]) -> Option<Self> {
+        let typed = |patch: &TextPatch| {
+            patch.old.is_empty() && is_one_char(&patch.new) && !has_newline(&patch.new)
+        };
+        let erased = |patch: &TextPatch| patch.new.is_empty() && is_one_char(&patch.old);
+        if edit.iter().all(typed) {
+            Some(Self::Typing)
+        } else if edit.iter().all(erased) {
+            Some(Self::Erasing)
+        } else {
+            None
+        }
+    }
+
+    /// この形でつないできた段に、`stroke` の打鍵を続けられるか（消す向きは途中で変えない）
+    fn accepts(self, stroke: Stroke) -> bool {
+        matches!(
+            (self, stroke),
+            (Self::Typing, Stroke::Typing)
+                | (Self::Erasing | Self::Backspace, Stroke::Backspace)
+                | (Self::Erasing | Self::DeleteForward, Stroke::DeleteForward)
+        )
+    }
+
+    fn after(stroke: Stroke) -> Self {
+        match stroke {
+            Stroke::Typing => Self::Typing,
+            Stroke::Backspace => Self::Backspace,
+            Stroke::DeleteForward => Self::DeleteForward,
+        }
+    }
+}
+
+/// 次の編集をどこに足すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tail {
+    /// 次の編集は新しい段にする
+    Sealed,
+    /// 最後の段は、区切りの外でつないできた打鍵
+    Run(Run),
+    /// 明示の区切りが `depth`（1 以上）重に開いている。`started` なら最後の段がその区切りの段
+    Group { depth: usize, started: bool },
+}
+
+/// 履歴の 1 段（元に戻す 1 回で戻るまとまり）
+#[derive(Debug, Clone)]
+struct Step {
+    /// 当てた順のパッチ
+    patches: Vec<TextPatch>,
+    /// 最後の編集のパッチの数（`patches` の後ろから数える）。次の打鍵をつなぐか比べる相手
+    last_edit: usize,
+    /// この段を当てる前の版
+    before: Revision,
+    /// この段を当てた後の版
+    after: Revision,
+    /// 持っている文字列のバイト数
+    bytes: usize,
+}
+
+impl Step {
+    fn new(edit: Vec<TextPatch>, before: Revision, after: Revision) -> Self {
+        Self {
+            last_edit: edit.len(),
+            bytes: edit.iter().map(TextPatch::bytes).sum(),
+            patches: edit,
+            before,
+            after,
+        }
+    }
+
+    fn last_edit(&self) -> &[TextPatch] {
+        &self.patches[self.patches.len() - self.last_edit..]
+    }
+}
+
+/// 元に戻す・やり直すの履歴。使い方はモジュールの説明
+#[derive(Debug, Clone)]
+pub struct EditHistory {
+    /// 元に戻せる段（古い順）
+    undo: VecDeque<Step>,
+    /// やり直せる段（最後が次にやり直すもの）
+    redo: Vec<Step>,
+    /// 今のテキストの版
+    revision: Revision,
+    /// 最後に振った版の番号
+    issued: u64,
+    /// 次の編集をどこに足すか
+    tail: Tail,
+    /// 段が持つ文字列のバイト数の合計（元に戻せる段とやり直せる段）
+    bytes: usize,
+    /// バイト数の上限
+    limit: usize,
+}
+
+impl Default for EditHistory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 編集を今の段のどこに足すか
+enum Placement {
+    /// 最後の編集のパッチにまとめる
+    Merge(Stroke),
+    /// 最後の段に、別の編集として足す（開いている区切りの段）
+    Append,
+    /// 新しい段にする
+    NewStep,
+}
+
+impl EditHistory {
+    /// 空の履歴（上限は [`MAX_HISTORY_BYTES`]）
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_limit(MAX_HISTORY_BYTES)
+    }
+
+    /// 段が持つ文字列のバイト数の上限を `limit` にした、空の履歴
+    #[must_use]
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+            revision: Revision(0),
+            issued: 0,
+            tail: Tail::Sealed,
+            bytes: 0,
+            limit,
+        }
+    }
+
+    /// 今のテキストの版
+    #[must_use]
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// 元に戻せる段があるか
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// やり直せる段があるか
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// 段が持つ文字列のバイト数の合計
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// 明示の区切りが開いているか
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        matches!(self.tail, Tail::Group { .. })
+    }
+
+    /// 明示の区切りを開く。[`Self::commit`] で閉じるまでの編集は 1 段になる（前の段にはつながない）。
+    /// 入れ子にでき、いちばん外が閉じたところで段が閉じる
+    pub fn begin(&mut self) {
+        self.tail = match self.tail {
+            Tail::Group { depth, started } => Tail::Group {
+                depth: depth + 1,
+                started,
+            },
+            Tail::Sealed | Tail::Run(_) => Tail::Group {
+                depth: 1,
+                started: false,
+            },
+        };
+    }
+
+    /// 明示の区切りを閉じる。開いていなければ何もしない。閉じた段には、あとの編集をつながない
+    pub fn commit(&mut self) {
+        self.tail = match self.tail {
+            Tail::Group { depth, started } if depth > 1 => Tail::Group {
+                depth: depth - 1,
+                started,
+            },
+            Tail::Group { .. } => Tail::Sealed,
+            other => other,
+        };
+    }
+
+    /// 次の編集を新しい段にする（打鍵のつながりを切る）。明示の区切りの中では何もしない
+    pub fn seal(&mut self) {
+        if let Tail::Run(_) = self.tail {
+            self.tail = Tail::Sealed;
+        }
+    }
+
+    /// 1 か所の編集を記録する（[`Self::record_edit`]）
+    pub fn record(&mut self, patch: TextPatch) {
+        self.record_edit(vec![patch]);
+    }
+
+    /// 1 回の編集（カーソルの数だけのパッチ。当てた順）を記録する。明示の区切りが開いていればその段に足し、
+    /// 開いていなければ、打鍵の自動結合の規則（[`joins`]）でつながれば前の段に、つながらなければ新しい段にする。
+    /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る
+    pub fn record_edit(&mut self, patches: Vec<TextPatch>) {
+        let edit: Vec<TextPatch> = patches
+            .into_iter()
+            .filter(|patch| !patch.is_noop())
+            .collect();
+        if edit.is_empty() {
+            self.seal();
+            return;
+        }
+        for step in self.redo.drain(..) {
+            self.bytes -= step.bytes;
+        }
+        let before = self.revision;
+        let after = self.issue();
+        let added: usize = edit.iter().map(TextPatch::bytes).sum();
+        let placement = self.placement(&edit);
+        self.tail = match (self.tail, &placement) {
+            (Tail::Group { depth, .. }, _) => Tail::Group {
+                depth,
+                started: true,
+            },
+            (_, Placement::Merge(stroke)) => Tail::Run(Run::after(*stroke)),
+            _ => Run::opening(&edit).map_or(Tail::Sealed, Tail::Run),
+        };
+        match (placement, self.undo.back_mut()) {
+            (Placement::Merge(stroke), Some(step)) => {
+                let start = step.patches.len() - step.last_edit;
+                merge(&mut step.patches[start..], &edit, stroke);
+                step.after = after;
+                step.bytes += added;
+            }
+            (Placement::Append, Some(step)) => {
+                step.last_edit = edit.len();
+                step.patches.extend(edit);
+                step.after = after;
+                step.bytes += added;
+            }
+            _ => self.undo.push_back(Step::new(edit, before, after)),
+        }
+        self.revision = after;
+        self.bytes += added;
+        self.trim();
+    }
+
+    /// 編集 `edit` を足す所
+    fn placement(&self, edit: &[TextPatch]) -> Placement {
+        let last = self.undo.back().map(Step::last_edit);
+        match (self.tail, last) {
+            (Tail::Group { started: true, .. }, Some(last)) => {
+                continued_stroke(last, edit).map_or(Placement::Append, Placement::Merge)
+            }
+            (Tail::Run(run), Some(last)) => joins(last, edit)
+                .filter(|stroke| run.accepts(*stroke))
+                .map_or(Placement::NewStep, Placement::Merge),
+            _ => Placement::NewStep,
+        }
+    }
+
+    /// 上限を超えていれば、古い段から捨てる（いちばん新しい段は残す）
+    fn trim(&mut self) {
+        while self.bytes > self.limit && self.undo.len() > 1 {
+            if let Some(step) = self.undo.pop_front() {
+                self.bytes -= step.bytes;
+            }
+        }
+    }
+
+    /// 新しい版の番号
+    fn issue(&mut self) -> Revision {
+        self.issued += 1;
+        Revision(self.issued)
+    }
+
+    /// 最後の段を元に戻す。当てるパッチの列を返す（戻す段がなければ `None`）。開いている区切りは閉じる
+    pub fn undo(&mut self) -> Option<Replay> {
+        self.tail = Tail::Sealed;
+        let step = self.undo.pop_back()?;
+        self.revision = step.before;
+        let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
+        self.redo.push(step);
+        Some(Replay { patches })
+    }
+
+    /// 最後に元に戻した段をやり直す。当てるパッチの列を返す（やり直す段がなければ `None`）。開いている区切りは閉じる
+    pub fn redo(&mut self) -> Option<Replay> {
+        self.tail = Tail::Sealed;
+        let step = self.redo.pop()?;
+        self.revision = step.after;
+        let patches = step.patches.clone();
+        self.undo.push_back(step);
+        Some(Replay { patches })
+    }
+
+    /// 履歴を捨てる（テキストを履歴の外で置き換えたとき）。今のテキストには新しい版を振る。
+    /// 開いている区切りは開いたまま
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.bytes = 0;
+        self.tail = match self.tail {
+            Tail::Group { depth, .. } => Tail::Group {
+                depth,
+                started: false,
+            },
+            Tail::Sealed | Tail::Run(_) => Tail::Sealed,
+        };
+        self.revision = self.issue();
+    }
+}
+
+#[cfg(test)]
+mod tests;

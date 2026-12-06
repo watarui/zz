@@ -235,7 +235,8 @@ impl DocumentView {
     }
 
     /// `:norm キー`。各行で `{行}G0` のあとにキーを押し、最後に Esc で抜ける。
-    /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）
+    /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）。
+    /// 影の履歴では、全部の行の変更を 1 段にする
     pub(super) fn run_normal(
         &mut self,
         lines: Vec<usize>,
@@ -245,6 +246,7 @@ impl DocumentView {
     ) {
         let count = |this: &Self, cx: &Context<Self>| this.state.read(cx).text().lines_len();
         let mut shift: isize = 0;
+        Self::open_history_group_later(cx);
         for line in lines {
             let Some(target) = line.checked_add_signed(shift) else {
                 break;
@@ -273,5 +275,6 @@ impl DocumentView {
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);
         }
+        Self::close_history_group_later(cx);
     }
 }

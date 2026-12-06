@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0f3f388bd41bbf2094224d9da225c98b1daee7532ba2f1cc943366739eb68138 # shrinks to line = "bいaa", edits = [(7277, 380, "b")]
+cc 5d44704dae7bb57d651bfc8fd2697b122c9de4c9734ec08fe879133d49190b2f # shrinks to old = "😀い", new = "い"
+cc 251ac711c1fd173099327458616f6519f0fbef1d20f9a1f71b578b67da29e221 # shrinks to old = "é", new = "a©"
+cc 3c1d1a1ad8c2fd069b94a8ac40258b4553a564086b1007b0d4f398d30b5072eb # shrinks to line = "éああéé", edits = [(32492, 2, "©")]
+cc 167cceacd4c2c6d07b3434c692ec53310350dc1093e2341799bcdcc6c58fa3f9 # shrinks to old = "いあ", new = "あ"
