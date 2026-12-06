@@ -110,6 +110,20 @@ pub enum Lead {
     Bracket(Direction),
 }
 
+impl Lead {
+    /// 打ちかけのキーとして見せる書き方（`g` `Z` `z` `]` `[`）
+    #[must_use]
+    pub const fn key(self) -> char {
+        match self {
+            Self::G => 'g',
+            Self::Z => 'Z',
+            Self::Scroll => 'z',
+            Self::Bracket(Direction::Forward) => ']',
+            Self::Bracket(Direction::Backward) => '[',
+        }
+    }
+}
+
 /// キーを打つ場所（受け付けるキーが違う）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

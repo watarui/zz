@@ -321,18 +321,6 @@ impl Operator {
         }
     }
 
-    #[must_use]
-    pub const fn from_key(ch: char) -> Option<Self> {
-        match ch {
-            'd' => Some(Self::Delete),
-            'y' => Some(Self::Yank),
-            'c' => Some(Self::Change),
-            '>' => Some(Self::Indent),
-            '<' => Some(Self::Outdent),
-            _ => None,
-        }
-    }
-
     /// 大文字・小文字を変えるなら、そのキー（`guu` の 2 つ目の `u` など）
     #[must_use]
     pub const fn case_key(self) -> Option<char> {
@@ -531,11 +519,7 @@ impl Pending {
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
-            Some(Prefix::Lead(Lead::G)) => result.push('g'),
-            Some(Prefix::Lead(Lead::Z)) => result.push('Z'),
-            Some(Prefix::Lead(Lead::Scroll)) => result.push('z'),
-            Some(Prefix::Lead(Lead::Bracket(Direction::Forward))) => result.push(']'),
-            Some(Prefix::Lead(Lead::Bracket(Direction::Backward))) => result.push('['),
+            Some(Prefix::Lead(lead)) => result.push(lead.key()),
             Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
             Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
             Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
