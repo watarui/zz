@@ -15,6 +15,7 @@
 //! | モジュール | 役割 |
 //! | --- | --- |
 //! | `editor` | エディタコンポーネントの用意と、選択・スクロールなどの操作。テキストを変える唯一の入口（`change_text`。読み取り専用の判定） |
+//! | `edit_history` | 影の履歴（テキストに起きた編集を Core の履歴に記録する。元に戻すにはまだ使わない） |
 //! | `key_input` | GPUI のキーを zz-core のキーに直す（Vim と表で共通） |
 //! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
 //! | `vim_commands` | Vim の状態機械と、その Shell 側の持ち物（`VimSide`: コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンド・キーの時刻）。Vim に起きたことを渡し、返った依頼（`Command`）を当てる解釈器。クリップボードの読み込み |
@@ -35,6 +36,7 @@ mod annotations;
 mod command_line;
 mod context_menu;
 pub(super) mod cursor;
+mod edit_history;
 mod editor;
 mod ex_effects;
 mod find_bar;
@@ -72,7 +74,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::{
     Theme,
-    input::{EditorState, InputEvent},
+    input::{EditorState, InputEditsEvent, InputEvent},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -185,6 +187,8 @@ pub struct DocumentView {
     selection_summary: SummaryMemo,
     /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
     applied: Applied,
+    /// 影の履歴（テキストに起きた編集の記録）
+    history: edit_history::EditRecorder,
 
     /// Vim の状態機械と、その Shell 側の持ち物（コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンドなど）
     vim: VimSide,
@@ -314,6 +318,7 @@ impl DocumentView {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
             applied: Applied::new(&config, &document, column_colors),
+            history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(vim_commands::vim_settings(&config, &document), command_line),
             focus: FocusState::new(cx),
             selection: SelectionWatch::default(),
@@ -343,7 +348,7 @@ impl DocumentView {
         state: &Entity<EditorState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> [Subscription; 3] {
+    ) -> [Subscription; 4] {
         let weak = cx.entity().downgrade();
         [
             cx.subscribe_in(state, window, |this, _, event: &InputEvent, window, cx| {
@@ -356,6 +361,10 @@ impl DocumentView {
                     _ => {}
                 }
                 cx.notify();
+            }),
+            // 範囲つきの変化の知らせ（`InputEvent::Change` の直前に届く）を、影の履歴に記録する
+            cx.subscribe(state, |this, _, event: &InputEditsEvent, _| {
+                this.history.record(event.edits());
             }),
             // エディタコンポーネントの状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
             cx.observe_in(state, window, |this, _, window, cx| {

@@ -213,6 +213,8 @@ impl DocumentView {
         }
         // 版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない
         self.forget_text_copy();
+        // 頼み 1 回の変更を、影の履歴の 1 段にする
+        Self::open_history_group_later(cx);
         match change {
             TextChange::Replace { range, text } => {
                 self.state.update(cx, |state, cx| {
@@ -236,6 +238,7 @@ impl DocumentView {
                     .send_to_editor(|| handle.dispatch_action(action, window, cx));
             }
         }
+        Self::close_history_group_later(cx);
         Verdict::Allow
     }
 
