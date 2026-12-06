@@ -1,11 +1,12 @@
 //! 表表示のキー・マウス・クリップボードの操作を、状態機械の出来事（`GridEvent`）に直す。
 
-use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, MouseDownEvent, Window};
+use gpui_kit::{Context, Focusable as _, KeystrokeEvent, MouseDownEvent, Window};
 use zz_core::app::grid::{Event as GridEvent, Shape};
-use zz_core::key::{Key, KeyInput, Millis, Modifier};
+use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 
 use super::DocumentView;
+use crate::document_view::key_input::key_input;
 
 /// マウスのボタンを押したまま動かして選んでいるもの
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,56 +24,9 @@ pub(in crate::document_view) enum Clip {
     SelectAll,
 }
 
-/// GPUI のキーを表のキーに直す。表に渡さないキー（アプリのショートカットなど）は `None`
-fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
-    let modifiers = keystroke.modifiers;
-    if modifiers.platform || modifiers.alt || modifiers.function {
-        return None;
-    }
-    let key = match keystroke.key.as_str() {
-        "escape" => Key::Escape,
-        "enter" => Key::Enter,
-        // Ctrl-Tab / Ctrl-Shift-Tab はタブの切り替えに割り当てている
-        "tab" if modifiers.control => return None,
-        "tab" => Key::Tab,
-        "backspace" => Key::Backspace,
-        // Shift-Delete はカットに割り当てている
-        "delete" if modifiers.shift => return None,
-        "delete" => Key::Delete,
-        "left" => Key::Left,
-        "right" => Key::Right,
-        "up" => Key::Up,
-        "down" => Key::Down,
-        "home" => Key::Home,
-        "end" => Key::End,
-        "pageup" => Key::PageUp,
-        "pagedown" => Key::PageDown,
-        "f2" => Key::F2,
-        // Ctrl-Shift-文字は表（Vim のキー）では使わない。Linux ではアプリのショートカット（Ctrl-Shift-F の絞り込み・
-        // Ctrl-Shift-P のパレットなど）なので、Shift を落として Ctrl-文字として取らない
-        _ if modifiers.control && modifiers.shift => return None,
-        key => {
-            // Ctrl 付きは修飾なしの文字（Ctrl-d なら d）、それ以外は Shift を反映した文字
-            let text = if modifiers.control {
-                key
-            } else {
-                keystroke.key_char.as_deref()?
-            };
-            let mut chars = text.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) => Key::Char(ch),
-                _ => return None,
-            }
-        }
-    };
-    let modifier = if modifiers.control {
-        Modifier::Control
-    } else if modifiers.shift && !matches!(key, Key::Char(_)) {
-        Modifier::Shift
-    } else {
-        Modifier::None
-    };
-    Some(KeyInput { key, modifier, at })
+/// 共通のキー（`key_input`）のうち、表に渡すもの。アプリのショートカット（Cmd 付き）は渡さない
+fn table_key(input: KeyInput) -> Option<KeyInput> {
+    (input.modifier != Modifier::Platform).then_some(input)
 }
 
 /// キーを押したときにフォーカスのある場所
@@ -123,7 +77,7 @@ impl DocumentView {
         if !focus.takes_keys() {
             return false;
         }
-        let Some(input) = key_input(&event.keystroke, self.now()) else {
+        let Some(input) = key_input(&event.keystroke, self.now()).and_then(table_key) else {
             return false;
         };
         self.clear_message();
@@ -240,11 +194,17 @@ impl DocumentView {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::Keystroke;
+    use zz_core::key::{Key, Millis};
+
     use super::*;
 
+    /// 表に渡るキー
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
         let keystroke = Keystroke::parse(keys).unwrap();
-        key_input(&keystroke, Millis(0)).map(|input| (input.key, input.modifier))
+        key_input(&keystroke, Millis(0))
+            .and_then(table_key)
+            .map(|input| (input.key, input.modifier))
     }
 
     #[test]

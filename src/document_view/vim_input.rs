@@ -1,8 +1,8 @@
 //! Vim のキーの横取り。
 //!
 //! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す
-//! （渡したあと、返った依頼を当てるのは `vim_commands`）。
-//! キーをどこへ回すか（[`route`]）と、GPUI のキーの読み替え（[`key_input`]）は GPUI の画面に触らない関数にして、
+//! （渡したあと、返った依頼を当てるのは `vim_commands`）。表表示のときは表に回す（`grid_key`）。
+//! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`vim_key`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
 
 use gpui_kit::base::input::{Redo, Undo};
@@ -11,65 +11,34 @@ use zz_core::key::{Key, KeyInput, Millis, Modifier};
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
+use super::key_input::key_input;
 
-/// GPUI のキーを Vim のキーに直す。Vim に渡さないキー（Alt 付き・ファンクションキーなど）は `None`。
-fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
-    let modifiers = keystroke.modifiers;
-    if modifiers.alt || modifiers.function {
-        return None;
-    }
-    let arrow = matches!(keystroke.key.as_str(), "left" | "right" | "up" | "down");
-    let modifier = if modifiers.platform {
-        Modifier::Platform
-    } else if modifiers.control {
-        Modifier::Control
-    } else if modifiers.shift && arrow {
-        Modifier::Shift
-    } else {
-        Modifier::None
-    };
-    // PageDown / PageUp は Vim の Ctrl-f / Ctrl-b（1 画面）として扱う。
-    // Ctrl の一部を別のキーに割り当て直している環境では、Ctrl-f / Ctrl-b が届かないため
-    let page = match keystroke.key.as_str() {
-        "pagedown" => Some('f'),
-        "pageup" => Some('b'),
-        _ => None,
-    };
-    if let (Some(ch), false) = (page, modifiers.modified()) {
-        return Some(KeyInput {
+/// 共通のキー（[`key_input`]）のうち、Vim に渡すもの。渡さないキーは `None`（エディタやアプリに任せる）。
+///
+/// - `PageDown` / `PageUp` は Vim の Ctrl-f / Ctrl-b（1 画面）として渡す。Ctrl の一部を別のキーに割り当て直している
+///   環境では、Ctrl-f / Ctrl-b が届かないため。修飾キーが付いていれば渡さない
+/// - Delete・Home・End・F2（表のためのキー）は渡さない
+/// - Tab は修飾キーなしだけ渡す（Shift-Tab の字下げを戻すのはエディタに任せる）
+/// - Shift は矢印にだけ残す（範囲を選ぶ）。Shift-Enter などは Shift を落とす
+fn vim_key(input: KeyInput) -> Option<KeyInput> {
+    let page = |ch| {
+        Some(KeyInput {
             key: Key::Char(ch),
             modifier: Modifier::Control,
-            at,
-        });
-    }
-    let key = match keystroke.key.as_str() {
-        "escape" => Key::Escape,
-        "enter" => Key::Enter,
-        "backspace" => Key::Backspace,
-        // Shift-Tab（字下げを戻す）と Ctrl-Tab（タブの切り替え）はエディタとアプリに任せる
-        "tab" if !modifiers.modified() => Key::Tab,
-        "left" => Key::Left,
-        "right" => Key::Right,
-        "up" => Key::Up,
-        "down" => Key::Down,
-        // Vim に Ctrl-Shift-文字のコマンドはない。Linux ではアプリのショートカット（Ctrl-Shift-P のパレット・
-        // Ctrl-Shift-S の名前を付けて保存など）なので、Shift を落として Ctrl-文字として取らない
-        _ if modifier == Modifier::Control && modifiers.shift => return None,
-        key => {
-            // Ctrl 付きは修飾なしの文字（Ctrl-r なら r）、それ以外は Shift を反映した文字
-            let text = if modifier == Modifier::None {
-                keystroke.key_char.as_deref()?
-            } else {
-                key
-            };
-            let mut chars = text.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) => Key::Char(ch),
-                _ => return None,
-            }
-        }
+            ..input
+        })
     };
-    Some(KeyInput { key, modifier, at })
+    match (input.key, input.modifier) {
+        (Key::PageDown, Modifier::None) => page('f'),
+        (Key::PageUp, Modifier::None) => page('b'),
+        (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _)
+        | (Key::Tab, Modifier::Shift | Modifier::Control | Modifier::Platform) => None,
+        (Key::Escape | Key::Enter | Key::Backspace, Modifier::Shift) => Some(KeyInput {
+            modifier: Modifier::None,
+            ..input
+        }),
+        _ => Some(input),
+    }
 }
 
 /// 本文にフォーカスがあるときのキーの回し先
@@ -140,7 +109,9 @@ fn route(
             KeyRoute::Undo
         };
     }
-    key_input(keystroke, at).map_or(KeyRoute::Pass, KeyRoute::Vim)
+    key_input(keystroke, at)
+        .and_then(vim_key)
+        .map_or(KeyRoute::Pass, KeyRoute::Vim)
 }
 
 impl DocumentView {
@@ -213,9 +184,12 @@ impl DocumentView {
 mod tests {
     use super::*;
 
+    /// Vim に渡るキー
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
         let keystroke = Keystroke::parse(keys).unwrap();
-        key_input(&keystroke, Millis(0)).map(|input| (input.key, input.modifier))
+        key_input(&keystroke, Millis(0))
+            .and_then(vim_key)
+            .map(|input| (input.key, input.modifier))
     }
 
     /// Ctrl-Shift-文字はアプリのショートカット（Linux の Ctrl-Shift-P のパレットなど）。Ctrl-文字は Vim に渡す
@@ -245,6 +219,16 @@ mod tests {
     fn page_keys_scroll_one_screen() {
         assert_eq!(input("pagedown"), Some((Key::Char('f'), Modifier::Control)));
         assert_eq!(input("pageup"), Some((Key::Char('b'), Modifier::Control)));
+        assert_eq!(input("shift-pagedown"), None);
+        assert_eq!(input("ctrl-pageup"), None);
+    }
+
+    /// 表のためのキーは Vim に渡さない（エディタに任せる）
+    #[test]
+    fn keys_used_only_by_the_table_are_not_passed() {
+        for keys in ["delete", "home", "end", "f2", "shift-home", "ctrl-delete"] {
+            assert_eq!(input(keys), None, "{keys}");
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@
 //! | モジュール | 役割 |
 //! | --- | --- |
 //! | `editor` | エディタコンポーネントの用意と、選択・スクロールなどの操作。テキストを変える唯一の入口（`change_text`。読み取り専用の判定） |
+//! | `key_input` | GPUI のキーを zz-core のキーに直す（Vim と表で共通） |
 //! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
 //! | `vim_commands` | Vim に起きたことを渡し、返った依頼（`Command`）を当てる解釈器。クリップボードの読み込み |
 //! | `ex_effects` | Ex コマンドの依頼のうち、ファイルや外部コマンドを扱うもの |
@@ -41,6 +42,7 @@ mod git_menu;
 mod grid;
 mod invisibles;
 mod key_hints;
+mod key_input;
 mod messages;
 mod multi_cursor;
 mod saving;
