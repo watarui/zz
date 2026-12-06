@@ -119,10 +119,12 @@ const CASES: &[Case] = &[
     case("d]", Waiting::Bracket(Direction::Forward)),
 ];
 
-/// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行
+/// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行、
+/// 引用符の外の括弧の中（`[(` `])` などは引用符の中からは外の括弧を探さない。Neovim と同じ）
 pub(in crate::vim) const TEXTS: &[&str] = &[
     "First line here.\n<a>{ [ ( \"x 'y `z wW|wW zz` y' x\" ) ] }</a> One. Two words here.\nthird Line\n\nnext paragraph\nlast\n",
     "top\n    some <fo|O bar> baz\nbottom\n",
+    "f(a {b |c} d)\n",
 ];
 
 /// 印・マクロ・直前の選択・変更の一覧を用意して、`prefix` を打ったところ

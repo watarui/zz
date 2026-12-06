@@ -76,6 +76,14 @@ const fn motion_text(motion: Motion) -> &'static str {
         Motion::Mark { jump, .. } => mark_text(jump),
         Motion::Change(Forward) => crate::text!("Next change"),
         Motion::Change(Backward) => crate::text!("Previous change"),
+        Motion::Unclosed {
+            open, direction, ..
+        } => match (open, direction) {
+            ('(', Backward) => crate::text!("Back to the enclosing ("),
+            (_, Backward) => crate::text!("Back to the enclosing {"),
+            ('(', Forward) => crate::text!("To the enclosing )"),
+            (_, Forward) => crate::text!("To the enclosing }"),
+        },
     }
 }
 

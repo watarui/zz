@@ -868,12 +868,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Easy to add on top of p and P"),
     ),
     note(
-        &["[(", "[{", "])", "]}"],
-        crate::text!("Jump to the unclosed bracket around the cursor"),
-        Stance::OnRequest,
-        crate::text!("Can be built from the bracket search of the text objects"),
-    ),
-    note(
         &["Ctrl-^"],
         crate::text!("Go back to the previous tab (the alternate file)"),
         Stance::OnRequest,

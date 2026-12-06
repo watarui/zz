@@ -422,6 +422,12 @@ pub enum Motion {
     },
     /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
     Change(Direction),
+    /// `[(` `[{`（Backward）`])` `]}`（Forward）: 回数分外側の、閉じていない括弧
+    Unclosed {
+        open: char,
+        close: char,
+        direction: Direction,
+    },
 }
 
 /// 画面に見えている行のどこへ行くか
@@ -445,6 +451,14 @@ const NOT_VISUAL: Places = Places::NOT_VISUAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
     key(ch, ALL, Bound::Motion(motion))
+}
+
+const fn unclosed(open: char, close: char, direction: Direction) -> Motion {
+    Motion::Unclosed {
+        open,
+        close,
+        direction,
+    }
 }
 
 const fn command(ch: char, places: Places, command: KeyCommand) -> Binding {
@@ -680,6 +694,14 @@ pub const VIM: &[Binding] = &[
     motion('c', Motion::Change(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward))
         .differs(CHANGES_IN_ANY_TAB),
+    motion(')', unclosed('(', ')', Direction::Forward))
+        .after(Lead::Bracket(Direction::Forward)),
+    motion('}', unclosed('{', '}', Direction::Forward))
+        .after(Lead::Bracket(Direction::Forward)),
+    motion('(', unclosed('(', ')', Direction::Backward))
+        .after(Lead::Bracket(Direction::Backward)),
+    motion('{', unclosed('{', '}', Direction::Backward))
+        .after(Lead::Bracket(Direction::Backward)),
 ];
 
 /// `]c` `[c` を Neovim と違えた理由

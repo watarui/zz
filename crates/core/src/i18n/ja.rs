@@ -161,6 +161,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Back to just after a character on the line",
         "行の中の、次に打つ文字の手前まで戻る",
     ),
+    ("Back to the enclosing (", "カーソルを囲む ( へ戻る"),
+    ("Back to the enclosing {", "カーソルを囲む { へ戻る"),
     (
         "Back to the end of the previous WORD",
         "前の WORD（空白区切り）の終わりへ",
@@ -184,10 +186,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Break the line; the new line keeps the indent",
         "改行する。新しい行は今の行の字下げを引き継ぐ",
-    ),
-    (
-        "Can be built from the bracket search of the text objects",
-        "テキストオブジェクトの括弧の探し方で作れる",
     ),
     (
         "Can be built from the same row data as gj and gk",
@@ -719,10 +717,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "印の位置そのものへ飛ぶ",
     ),
     ("Jump to the line of a mark", "印の行へ飛ぶ"),
-    (
-        "Jump to the unclosed bracket around the cursor",
-        "カーソルを囲む、閉じていない括弧へ飛ぶ",
-    ),
     (
         "Keeps recording and playback inside the Vim state machine",
         "記録と再生を Vim の状態機械の中で閉じる",
@@ -1617,6 +1611,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("To that percentage of the file", "ファイルのその割合の行へ"),
     ("To the bottom line of the screen", "画面のいちばん下の行へ"),
     ("To the column given by the count", "回数の桁へ"),
+    ("To the enclosing )", "カーソルを囲む ) へ"),
+    ("To the enclosing }", "カーソルを囲む } へ"),
     ("To the end of the WORD", "WORD の終わりまで"),
     ("To the end of the line", "行末まで"),
     ("To the end of the paragraph", "段落の終わりまで"),

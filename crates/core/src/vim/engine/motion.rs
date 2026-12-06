@@ -29,6 +29,7 @@ impl Motion {
                 | Self::Sentence(_)
                 | Self::Mark { .. }
                 | Self::Change(_)
+                | Self::Unclosed { .. }
         )
     }
 
@@ -137,6 +138,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let operator = explicit.or(self.vim.pending.operator.map(|(operator, _)| operator));
         let remembers = match motion {
             Motion::Sentence(_)
+            | Motion::Unclosed { .. }
             | Motion::Mark {
                 jump: MarkJump::Exact,
                 ..
@@ -512,6 +514,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let target_line =
                     crate::vim::change_line(self.view.changes, line, direction, count)?;
                 (text.line_range(target_line).start, MotionKind::Exclusive)
+            }
+            // 回数分を探し切れなければ、最後に見つけた括弧へ（1 つもなければ失敗。Neovim と同じ）
+            Motion::Unclosed {
+                open,
+                close,
+                direction,
+            } => {
+                let forward = direction == Direction::Forward;
+                let mut found = None;
+                for _ in 0..count {
+                    let at = found.unwrap_or(from);
+                    let Some(next) = text.unclosed_bracket(at, open, close, forward) else {
+                        break;
+                    };
+                    found = Some(next);
+                }
+                (found?, MotionKind::Exclusive)
             }
             Motion::Percent(percent) => {
                 // 行は切り上げ（`100%` は必ず最終行）。100 を超えると失敗する（Vim と同じ）
