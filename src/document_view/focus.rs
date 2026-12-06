@@ -3,22 +3,21 @@
 //! 文字入力を受けるエディタコンポーネントにフォーカスがあると、macOS も Linux（Wayland）もキーを IME に渡す。
 //! Vim の Insert モード以外ではフォーカスを「置き場所」（[`FocusState::holder`]）に移し、日本語入力がオンのままでも
 //! `j` などが変換に取られずに届くようにする。その代わり、エディタコンポーネントにフォーカスがないと効かないもの
-//! （メニューからのコピー・ペースト・元に戻す、ドラッグでの選択）をここで橋渡しする。
+//! （メニューからのコピー・ペースト、ドラッグでの選択）をここで橋渡しする。元に戻す・やり直すのアクションは、
+//! フォーカスがどこでも本文なら捕捉の段で受け、Core の履歴で当てる（エディタコンポーネントには回さない）。
 //!
 //! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
-
-use std::cell::Cell;
-use std::rc::Rc;
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{
     Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, WeakEntity, Window,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
 };
 use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
 
 use super::command_line::ExUi;
+use super::edit_history::UndoDirection;
 use super::grid::{Clip, Request};
 use super::{Body, DocumentView};
 
@@ -30,9 +29,6 @@ pub(super) struct FocusState {
     mouse_pressed: bool,
     /// メニューのアクションをエディタに回している最中か（[`DocumentView::forward`]）
     forwarding: bool,
-    /// このタブを更新しながら、エディタコンポーネントにアクションを送っている最中か（[`Self::send_to_editor`]）。
-    /// 元に戻す / やり直すの受け手（[`undo_listener`]）がこのタブを借りずに読めるよう、共有の `Cell` にする
-    sending: Rc<Cell<bool>>,
 }
 
 impl FocusState {
@@ -41,17 +37,7 @@ impl FocusState {
             holder: cx.focus_handle(),
             mouse_pressed: false,
             forwarding: false,
-            sending: Rc::default(),
         }
-    }
-
-    /// このタブを更新しながら、エディタコンポーネントにアクションを送る（[`DocumentView::change_text`]）。
-    /// 送っている間に、エディタコンポーネントが受けずに流してきた元に戻す / やり直すは受け流す（[`undo_listener`]）
-    pub(super) fn send_to_editor<R>(&self, send: impl FnOnce() -> R) -> R {
-        let sending = self.sending.replace(true);
-        let result = send();
-        self.sending.set(sending);
-        result
     }
 
     pub(super) fn mouse_pressed(&self) -> bool {
@@ -228,29 +214,33 @@ impl DocumentView {
         self.forward(action, window, cx);
     }
 
-    /// メニューから来た元に戻す / やり直すをエディタに回す。Vim の Insert モード以外では、ショートカット
-    /// （`u` や Cmd-Z）と同じく、変わった所の先頭にカーソルを置いて Vim に知らせる
-    /// （[`DocumentView::undo_or_redo`]。エディタに任せると、戻した文字の後ろ、行末なら改行の上に残る）
-    fn forward_undo(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.typing_directly() {
-            self.forward_edit(action, window, cx);
+    /// 本文（エディタコンポーネント・フォーカスの置き場所・表）にフォーカスがあるか。このタブのほかの入力欄
+    /// （検索・置換・コマンドライン・表のセル・絞り込み・並べ替え）にあれば false
+    fn body_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.holder.is_focused(window)
+            || self.state.read(cx).focus_handle(cx).is_focused(window)
+            || self
+                .body
+                .table()
+                .is_some_and(|pane| pane.read(cx).table_focused(window, cx))
+    }
+
+    /// 本文に届いた元に戻す / やり直すのアクション（メニューバー・右クリックメニュー・パレット・エディタコンポーネントの
+    /// 割り当てのキー・表の割り当てのキー）を、Core の履歴で当てる（[`DocumentView::undo_or_redo`]）。
+    ///
+    /// 捕捉の段（フォーカスのある要素より先）で受けて止めるので、エディタコンポーネント（上流の履歴）には届かない。
+    /// 本文にフォーカスがないとき（このタブのほかの入力欄）は受けずに流す（入力欄は自分の履歴で戻す）
+    fn capture_undo(
+        &mut self,
+        direction: UndoDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.body_has_focus(window, cx) {
             return;
         }
-        if self.admit_edit(cx) == Verdict::Block {
-            return;
-        }
-        // 今の画面を処理している最中なので、後回しにする（`forward` と同じ）
-        if !self.focus.start_forwarding() {
-            return;
-        }
-        let action = action.boxed_clone();
-        let this = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.undo_or_redo(&*action, window, cx);
-                this.focus.finish_forwarding();
-            });
-        });
+        cx.stop_propagation();
+        self.undo_or_redo(direction, window, cx);
     }
 
     /// メニューから来たアクションをエディタに回す。
@@ -295,14 +285,17 @@ impl DocumentView {
             }))
     }
 
-    /// 編集のアクション（メニューやショートカットから来る）を受ける。表表示なら表に、そうでなければエディタに回す
-    pub(super) fn with_edit_actions(&self, element: Div, cx: &mut Context<Self>) -> Div {
-        let view = cx.entity().downgrade();
-        let sending = &self.focus.sending;
+    /// 編集のアクション（メニューやショートカットから来る）を受ける。元に戻す・やり直すは本文なら Core の履歴で
+    /// 当て、切り取り・貼り付けなどは表表示なら表に、そうでなければエディタに回す
+    pub(super) fn with_edit_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
-            // エディタにフォーカスがない（Insert モード以外の）ときにメニューから選ばれたら、エディタに回す
-            .on_action(undo_listener::<Undo>(view.clone(), sending.clone()))
-            .on_action(undo_listener::<Redo>(view, sending.clone()))
+            // 元に戻す / やり直すは、本文なら Core の履歴で当てる（エディタコンポーネントの履歴は使わない）
+            .capture_action(cx.listener(|this, _: &Undo, window, cx| {
+                this.capture_undo(UndoDirection::Undo, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| {
+                this.capture_undo(UndoDirection::Redo, window, cx);
+            }))
             // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
             // （エディタに回すときは、回したアクションがここをもう一度通ったときの読み直しだけが読む）。
             // 差分の一覧では、省略の行・空き行を除いて自分で写す（エディタコンポーネントには回さない）
@@ -384,24 +377,6 @@ impl DocumentView {
         } else {
             FocusPlace::Elsewhere
         }
-    }
-}
-
-/// メニューから来た元に戻す / やり直すを受ける（[`DocumentView::forward_undo`]）。
-///
-/// このタブを借りる `cx.listener` にしないのは、[`DocumentView::change_text`] がこのタブを更新しながら
-/// エディタコンポーネントに元に戻すを送るから。エディタコンポーネントは最後に描いたときに読み取り専用なら
-/// 受けずにここへ流す（読み取り専用を解いてから次に描くまでの間。キーは GPUI が描いてから配るので、
-/// 起きるのはメニューのアクションが続けて届いたとき）。流れてきたものは受け流す（元に戻さない。描いたあとは受ける）
-fn undo_listener<A: Action>(
-    view: WeakEntity<DocumentView>,
-    sending: Rc<Cell<bool>>,
-) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    move |action, window, cx| {
-        if sending.get() {
-            return;
-        }
-        let _ = view.update(cx, |this, cx| this.forward_undo(action, window, cx));
     }
 }
 

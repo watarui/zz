@@ -7,7 +7,7 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline, Redo, Undo};
+use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
@@ -20,6 +20,7 @@ use zz_core::vim::{
 };
 
 use super::command_line::ExUi;
+use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::saving::AfterSave;
 use super::{DocumentView, ViewEvent, annotations};
@@ -152,6 +153,8 @@ impl DocumentView {
     ) -> bool {
         // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
         let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.machine.clone());
+        // Vim に渡す元に戻す履歴は、今のテキストに追いついたもの（マクロの中の `u` を写しで当てる）
+        self.catch_up_history(cx);
         let reaction = {
             let state = self.state.read(cx);
             let rows = EditorRows(state);
@@ -168,6 +171,7 @@ impl DocumentView {
                 } else {
                     Wrap::Off
                 },
+                history: Some(self.history.history()),
             };
             let mode = self.vim.mode();
             let _span = crate::telemetry::span("vim.key");
@@ -197,19 +201,18 @@ impl DocumentView {
                 return true;
             }
         }
-        let mut commands = commands.into_iter().peekable();
-        while let Some(command) = commands.next() {
-            // `:wq` `:x`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
-            // やめたとき・書けなかったときは閉じない（続けて当てると、保存のダイアログと閉じる確認が同時に出て、
-            // 確認で閉じると中身を失う）
-            if let Command::Write(overwrite) = command
-                && commands.next_if_eq(&Command::Close).is_some()
-            {
-                self.save_then(AfterSave::Close, overwrite, window, cx);
-                continue;
-            }
-            self.apply(command, window, cx);
+        // 元に戻す履歴の段: キー 1 つで当てる依頼の全部を 1 段にする。Insert・置換モードに入ったなら、抜けるまでを
+        // 1 段にする（入る前に開くので `cw` の消す編集も、抜けたあとで閉じるので抜ける Esc で当てる編集も入る）
+        let edits = commands.iter().any(Command::edits_text);
+        self.open_typing_step(cx);
+        if edits {
+            self.begin_history_step(cx);
         }
+        self.apply_all(commands, window, cx);
+        if edits {
+            self.commit_history_step(cx);
+        }
+        self.close_typing_step(cx);
         self.expect_current_selection(cx);
         // フォーカスを持っていない画面（作ったばかりで、まだ選ばれていないタブなど）は、自分からフォーカスを取らない。
         // 見せるときに `activate` が置く。
@@ -224,8 +227,27 @@ impl DocumentView {
         true
     }
 
-    /// Vim の依頼を 1 つ当てる（effects as data の解釈器）
-    fn apply(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+    /// Vim の依頼を並んだ順に当てる
+    fn apply_all(&mut self, commands: Vec<Command>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut commands = commands.into_iter().peekable();
+        while let Some(command) = commands.next() {
+            // `:wq` `:x`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
+            // やめたとき・書けなかったときは閉じない（続けて当てると、保存のダイアログと閉じる確認が同時に出て、
+            // 確認で閉じると中身を失う）
+            if let Command::Write(overwrite) = command
+                && commands.next_if_eq(&Command::Close).is_some()
+            {
+                self.save_then(AfterSave::Close, overwrite, window, cx);
+                continue;
+            }
+            if !self.apply(command, window, cx) {
+                break;
+            }
+        }
+    }
+
+    /// Vim の依頼を 1 つ当てる（effects as data の解釈器）。続きの依頼を当ててよければ true
+    fn apply(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match command {
             Command::MoveCursor(offset) => self.select(offset..offset, cx),
             Command::Select(range) => self.select(range, cx),
@@ -252,8 +274,10 @@ impl DocumentView {
             Command::IndentBackspace { start, fill } => {
                 self.backspace_in_indent(start, fill, window, cx);
             }
-            Command::Undo => self.undo_or_redo(&Undo, window, cx),
-            Command::Redo => self.undo_or_redo(&Redo, window, cx),
+            // 履歴のとおりに当てられなかったら、続きは当てない（マクロの中の `u` のあとの依頼は、Vim が戻した後の
+            // テキストで求めたもので、戻していないテキストに当てると違う所を変える）
+            Command::Undo => return self.undo_or_redo(UndoDirection::Undo, window, cx),
+            Command::Redo => return self.undo_or_redo(UndoDirection::Redo, window, cx),
             Command::OpenCommandLine(prompt) => {
                 self.fill_command_line(window, cx);
                 if prompt == zz_core::vim::Prompt::Ex && self.vim.ex_ui != ExUi::Bar {
@@ -298,6 +322,7 @@ impl DocumentView {
             Command::Filter { range, command } => self.filter(range, command, window, cx),
             Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
         }
+        true
     }
 
     /// Insert モードの Enter をエディタに任せ（次の行の字下げはエディタが決める）、改行した行に残った字下げ

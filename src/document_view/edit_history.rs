@@ -1,35 +1,49 @@
-//! 影の履歴: エディタコンポーネントのテキストに起きた編集を、Core の履歴（[`EditHistory`]）に記録する。
+//! 元に戻す・やり直す: 本文のテキストに起きた編集を Core の履歴（[`EditHistory`]）に記録し、元に戻す・やり直すを
+//! その履歴で当てる（[`DocumentView::undo_or_redo`]）。
 //!
-//! 元に戻す・やり直すは、まだエディタコンポーネント（上流）の履歴で動かしている。Core の履歴に切り替える前に、
-//! 記録だけを並べて走らせ、上流の履歴と食い違わないか（記録し損ねた編集がないか）を UI テストで突き合わせる
-//! （`ui_tests/edit_history.rs`）。運用時も記録だけはする（元に戻すには使わない）。
+//! エディタコンポーネント（上流）も自分の履歴を持つが、本文では使わない。本文に届く元に戻す・やり直すのキーと
+//! アクションは、どれもここへ回す（`vim_input` の `route`・[`DocumentView::with_edit_actions`]・表）。
 //!
-//! - **記録の口は 1 つ**: エディタコンポーネントの、範囲つきの変化の知らせ（`InputEditsEvent`）。zz が当てた編集も、
-//!   エディタコンポーネントが直に書いた編集（打鍵・IME の確定・Backspace・改行・貼り付け・カット）も、ここから入る。
-//!   知らせの編集ごとの範囲から、直前に持っていたテキストの写し（Rope の写しは安い）の範囲だけを切り出して
-//!   パッチにする。1 つの知らせに複数の編集（複数のカーソル）があれば、当てた順（後ろの位置から）に並び、
-//!   それぞれの編集の後のテキストが付いてくるので、前の編集の後のテキストから次の編集の前の文字列を切り出す。
+//! - **記録の口は 2 つ**:
+//!   - **zz が当てた編集**（`change_text`・元に戻す・やり直す）は、当てた直後に同期で追いつく
+//!     （[`DocumentView::catch_up_history`]: 写しと今のテキストの差分を 1 回の編集として記録する）。同じ更新の中で
+//!     編集と元に戻すが続いても（`:norm xu`・`u` を含むマクロ）、元に戻すときの履歴はテキストに追いついている
+//!   - **エディタコンポーネントが直に書いた編集**（打鍵・IME の確定・Backspace・改行・貼り付け・カット）は、範囲つきの
+//!     変化の知らせ（`InputEditsEvent`）から記録する。知らせの編集ごとの範囲から、直前に持っていたテキストの写し
+//!     （Rope の写しは安い）の範囲だけを切り出してパッチにする。1 つの知らせに複数の編集（複数のカーソル）があれば、
+//!     当てた順（後ろの位置から）に並び、それぞれの編集の後のテキストが付いてくるので、前の編集の後のテキストから
+//!     次の編集の前の文字列を切り出す
+//! - **追いついたあとの古い知らせは読み飛ばす**: 知らせは今の更新が終わってから届く。同期で追いついたなら、それまでに
+//!   出た知らせの編集はもう記録してある。追いついたときに後回しの仕事で印を積み（後回しの仕事と知らせは同じ列に、
+//!   積んだ順に並ぶ）、印が流れるまでに届いた知らせは記録しない（[`EditRecorder::stale`]）。印より後に出た知らせは、
+//!   印が流れてから届くので記録する
 //! - **大きな範囲は縮める**: IME の確定・ファイルの読み直し・すべて置換は、全文の範囲で知らせが来る。範囲が
-//!   [`SHRINK_ABOVE`] より大きければ、前後のテキストの先頭と末尾の同じ所を削ってから記録する（[`diff_patch`]）。
-//! - **段の区切り**: zz がテキストを変える頼み（`change_text`）1 回を 1 段にする（上流と同じ粒度）。変化の知らせは
-//!   今の更新が終わってから届くので、区切りの開閉も後回しにして、知らせと同じ列に並べる
-//!   （[`DocumentView::open_history_group_later`]）。区切りの外の編集（エディタコンポーネントが直に書いたもの）は、
-//!   Core の打鍵の自動結合の規則でまとめる。
-//! - **上流の Undo / Redo**: それで起きた変更も、ほかの編集と同じく新しい段として記録する（Emacs の undo と同じ形）。
-//!   影の履歴は上流の履歴を真似ないので、上流の Undo を何度走らせても、影の履歴を全部戻せば最初のテキストに戻る。
-//!   切り替えたら上流の Undo は走らないので、この扱いは要らなくなる（消すコードはない）。
+//!   [`SHRINK_ABOVE`] より大きければ、前後のテキストの先頭と末尾の同じ所を削ってから記録する（[`diff_patch`]）
+//! - **段の区切り**: 明示の区切り（開く・閉じるも同期。どちらも先に追いつく）は、`change_text` 1 回、Vim に渡した
+//!   キー 1 つで当てる依頼の全部（`send`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで。区切りの
+//!   外の編集（Vim を使わないときの打鍵など）は、Core の打鍵の自動結合の規則でまとめ、テキストを変えずにカーソルが
+//!   動いたら切る。保存したときも切る
+//! - **当てる前に確かめる**: 元に戻すパッチの、置き換える所の文字列が今のテキストと違えば（記録し損ねた編集がある）、
+//!   当てずに履歴を捨てて知らせる。黙って違うテキストにしない
+//! - **Vim にも渡す**: Vim にキーを渡すとき、今のテキストに追いついた履歴を渡す（`send`）。マクロ・`:g` の再生の
+//!   中の `u` `Ctrl-R` は、Vim が履歴の写しで同じように戻し、続きのキーを戻した後のテキストで動かす
+//!   （`zz_core::vim::View::history`）。ここが当てる元に戻すと、写しで当てた元に戻すは同じテキストになる
 //!
-//! 打鍵 1 回あたりの仕事は編集の大きさに比例する: 範囲の分だけ Rope から写し、全文を比べない・全文を写さない。
-//! 縮めるときだけ前後の Rope を比べるが、片方を写してから編集した Rope どうしは編集の外の塊を共有していて、
-//! 中身を比べずに済む（比べるのはほぼ塊の数だけ）。
+//! 打鍵 1 回あたりの仕事は編集の大きさに比例する: 知らせは範囲の分だけ Rope から写し、全文を写さない。追いつくときと
+//! 縮めるときは前後の Rope を比べるが、片方を写してから編集した Rope どうしは編集の外の塊を共有していて、中身を
+//! 比べずに済む（比べるのはほぼ塊の数だけ。10 MB のテキストで 0.2 ms ほど。Vim にキーを渡すたびに 1 回は追いつく）。
 
-use gpui_kit::Context;
-use gpui_kit::base::input::Rope;
+use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::component::input::InputEdit;
+use gpui_kit::{Context, Window};
+use zz_core::app::document::Verdict;
 use zz_core::text::TextSource as _;
-use zz_core::text::history::{EditHistory, TextPatch};
+use zz_core::text::history::{EditHistory, PatchError, Replay, Revision, TextPatch};
+use zz_core::vim::ModeKind;
 
 use super::DocumentView;
+use super::messages::Severity;
+use crate::i18n::t;
 use crate::rope_text::{RopeText, diff_patch};
 
 /// 知らせの範囲（置き換える前と後の長さの和）がこれより大きければ、前後のテキストを比べて縮めてから記録する。
@@ -39,11 +53,30 @@ use crate::rope_text::{RopeText, diff_patch};
 /// 共有している塊なら中身を見ずに済む
 pub(super) const SHRINK_ABOVE: usize = 4 * 1024;
 
-/// エディタコンポーネントのテキストに起きた編集を記録する係
+/// 元に戻すパッチが今のテキストに当てられず、履歴を捨てたときの知らせ（英語。対訳表のキー）
+const HISTORY_CLEARED: &str = zz_core::text!(
+    "The undo history did not match the text, so it was cleared (nothing was undone)"
+);
+
+/// 元に戻すか、やり直すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UndoDirection {
+    Undo,
+    Redo,
+}
+
+/// 本文のテキストに起きた編集を記録する係
 pub(super) struct EditRecorder {
     history: EditHistory,
-    /// 最後に届いた知らせの後のテキスト（次の知らせの、置き換える前の文字列を切り出す）
+    /// 履歴が知っている最後のテキスト（次の知らせの、置き換える前の文字列を切り出す。追いつくときに比べる）
     last: Rope,
+    /// 同期で追いついたときに積んだ印のうち、まだ流れていないものの数。0 でなければ、届いた知らせはもう記録した
+    /// 編集のものなので読み飛ばす
+    stale: usize,
+    /// 最後に見たカーソルと、そのときの版（テキストを変えずにカーソルが動いたかを見る）
+    cursor: Option<(Revision, usize)>,
+    /// Insert・置換モードの段の区切りを開いているか（[`DocumentView::open_typing_step`]）
+    typing: bool,
     /// 知らせの範囲が写しと合わず、写しとの差分で記録し直した回数（記録し損ねた編集がある印。テストでは 0）
     resynced: usize,
 }
@@ -54,12 +87,45 @@ impl EditRecorder {
         Self {
             history: EditHistory::new(),
             last: text,
+            stale: 0,
+            cursor: None,
+            typing: false,
             resynced: 0,
         }
     }
 
-    /// 変化の知らせ 1 つ（当てた順の編集と、それぞれの後のテキスト）を、1 回の編集として記録する
+    /// 変化の知らせを受けたあとのカーソル（その編集で動いたもの）を覚える
+    pub(super) fn edited_at(&mut self, cursor: usize) {
+        self.cursor = Some((self.history.revision(), cursor));
+    }
+
+    /// エディタコンポーネントの状態が変わった（`text` と `cursor` は今のもの）。テキストを変えずにカーソルが動いたら、
+    /// 打鍵のつながりを切る（Vim を使わないときに、離れた所へ動いてから戻って打った文字を、前の打鍵とまとめない）。
+    ///
+    /// 状態の変化の知らせは、テキストの変化の知らせより先に届くことがある（同じ更新の中の知らせは 1 つにまとまる）。
+    /// テキストの長さが写しと違えば、まだ記録していない編集で動いたカーソルなので切らない
+    pub(super) fn moved(&mut self, cursor: usize, text: &Rope) {
+        if text.len() != self.last.len() {
+            return;
+        }
+        let revision = self.history.revision();
+        let seen = self.cursor.replace((revision, cursor));
+        if seen.is_some_and(|(before, at)| before == revision && at != cursor) {
+            self.history.seal();
+        }
+    }
+
+    /// 履歴が知っている最後のテキストの版
+    pub(super) fn revision(&self) -> Revision {
+        self.history.revision()
+    }
+
+    /// 変化の知らせ 1 つ（当てた順の編集と、それぞれの後のテキスト）を、1 回の編集として記録する。
+    /// 同期で追いついたあとの古い知らせなら、もう記録してあるので読み飛ばす
     pub(super) fn record(&mut self, edits: &[(InputEdit, Rope)]) {
+        if self.stale > 0 {
+            return;
+        }
         let _span = crate::telemetry::span("history.record");
         let mut before = self.last.clone();
         let mut patches = Vec::with_capacity(edits.len());
@@ -104,17 +170,56 @@ impl EditRecorder {
         diff_patch(before, after)
     }
 
-    /// 明示の区切りを開く / 閉じる（[`DocumentView::open_history_group_later`] が、知らせのあとに呼ぶ）
-    fn begin(&mut self) {
-        self.history.begin();
+    /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false
+    fn catch_up(&mut self, text: &Rope) -> bool {
+        let _span = crate::telemetry::span("history.catch_up");
+        let patch = diff_patch(&self.last, text);
+        self.last = text.clone();
+        let Some(patch) = patch else {
+            return false;
+        };
+        self.history.record(patch);
+        true
     }
 
-    fn commit(&mut self) {
-        self.history.commit();
+    /// 最後の段を元に戻す（やり直す）。当てるパッチの列と、それを今のテキスト `text`（追いついたもの）に当てた後の
+    /// テキストを返す（戻す段がなければ `None`）。当てられないパッチがあれば、履歴を捨てて、そのわけを返す
+    fn step(
+        &mut self,
+        direction: UndoDirection,
+        text: &Rope,
+    ) -> Result<Option<(Replay, Rope)>, PatchError> {
+        let replay = match direction {
+            UndoDirection::Undo => self.history.undo(),
+            UndoDirection::Redo => self.history.redo(),
+        };
+        let Some(replay) = replay else {
+            return Ok(None);
+        };
+        let mut after = text.clone();
+        for patch in replay.patches() {
+            if let Err(error) = patch.check(&RopeText(&after)) {
+                self.history.clear();
+                return Err(error);
+            }
+            after.replace(patch.old_range(), patch.new_text());
+        }
+        Ok(Some((replay, after)))
     }
 
-    /// テストが突き合わせる、記録した履歴
-    #[cfg(test)]
+    /// 元に戻すパッチをエディタコンポーネントに当て終えた（`actual` が当てた後のテキスト）。履歴はもう当てた後の版に
+    /// あるので、記録せずに写しにする。当てた後のテキストが `expected` と違えば記録し損ねたものとして数え、false
+    fn applied(&mut self, expected: &Rope, actual: Rope) -> bool {
+        let differs = diff_patch(expected, &actual).is_some();
+        if differs {
+            self.resynced += 1;
+            log::warn!("undoing gave a different text than the history expected");
+        }
+        self.last = actual;
+        !differs
+    }
+
+    /// 記録した履歴（Vim に渡す。マクロの中の `u` を写しで当てる）
     pub(super) fn history(&self) -> &EditHistory {
         &self.history
     }
@@ -124,33 +229,144 @@ impl EditRecorder {
     pub(super) fn resynced(&self) -> usize {
         self.resynced
     }
+
+    /// テストで、テキストに起きていない編集を履歴にだけ記録する（履歴とテキストが食い違った所を作る）
+    #[cfg(test)]
+    pub(super) fn record_phantom(&mut self, patch: TextPatch) {
+        self.history.record(patch);
+        self.history.seal();
+    }
 }
 
-/// 影の履歴の段の区切り
+/// 記録と段の区切り
 impl DocumentView {
-    /// 影の履歴の区切りを、今までに出た変化の知らせを記録したあとで開く。変化の知らせは今の更新が終わってから
-    /// 届くので、すぐに開くと、前に出た知らせまで区切りに入る。後回しの仕事は知らせと同じ列に並ぶので、
-    /// 開く・テキストを変える・閉じる（[`Self::close_history_group_later`]）の順に呼べば、その間の知らせだけが入る
-    pub(super) fn open_history_group_later(cx: &mut Context<Self>) {
+    /// 履歴を今のテキストに追いつかせる（zz が当てた編集を、当てた直後に記録する。エディタコンポーネントが直に書いて
+    /// まだ知らせが届いていない編集も、ここで記録する）。記録したなら、それまでに出た変化の知らせは、届いても
+    /// 読み飛ばす（差分がなければ、まだ届いていない知らせがあっても、合わせて何も変えない編集なので、届いたら
+    /// そのまま記録してよい）
+    pub(super) fn catch_up_history(&mut self, cx: &mut Context<Self>) {
+        let text = self.state.read(cx).text().clone();
+        if self.history.catch_up(&text) {
+            self.skip_queued_notices(cx);
+        }
+    }
+
+    /// 今までに出た変化の知らせを、届いても読み飛ばす（印を後回しの仕事で積み、流れたら下ろす。知らせと同じ列に
+    /// 並ぶので、印より前に出た知らせだけが読み飛ばされる）
+    fn skip_queued_notices(&mut self, cx: &mut Context<Self>) {
+        self.history.stale += 1;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = view.update(cx, |this, _| this.history.begin());
+            let _ = view.update(cx, |this, _| this.history.stale -= 1);
         });
     }
 
-    /// 影の履歴の区切りを、今までに出た変化の知らせを記録したあとで閉じる（[`Self::open_history_group_later`]）
-    pub(super) fn close_history_group_later(cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
-        cx.defer(move |cx| {
-            let _ = view.update(cx, |this, _| this.history.commit());
+    /// 明示の区切りを開く。それまでの編集は区切りの外のものとして、先に記録する
+    pub(super) fn begin_history_step(&mut self, cx: &mut Context<Self>) {
+        self.catch_up_history(cx);
+        self.history.history.begin();
+    }
+
+    /// 明示の区切りを閉じる。区切りの中の編集を記録してから閉じる
+    pub(super) fn commit_history_step(&mut self, cx: &mut Context<Self>) {
+        self.catch_up_history(cx);
+        self.history.history.commit();
+    }
+
+    /// Vim の Insert・置換モードに入ったなら、抜けるまでの編集を 1 段にする区切りを開く（Vim に渡したキーの依頼を
+    /// 当てる前に呼ぶ。入ったキーの編集も同じ段に入る: `cw` の消す編集）。
+    ///
+    /// Insert モードの `Ctrl-O` は Normal モードのコマンドを 1 つ待つ間に区切りを閉じ、戻ったら開き直す（Neovim と同じく、
+    /// `Ctrl-O` の前と後は別の段）
+    pub(super) fn open_typing_step(&mut self, cx: &mut Context<Self>) {
+        if self.types_in_vim() && !self.history.typing {
+            self.history.typing = true;
+            self.begin_history_step(cx);
+        }
+    }
+
+    /// Vim の Insert・置換モードを抜けた（Vim を使わない設定に切り替えた）なら、開いている区切りを閉じる（Vim に
+    /// 渡したキーの依頼を当てたあとに呼ぶ。抜ける Esc で当てる編集も同じ段に入る）
+    pub(super) fn close_typing_step(&mut self, cx: &mut Context<Self>) {
+        if !self.types_in_vim() && self.history.typing {
+            self.history.typing = false;
+            self.commit_history_step(cx);
+        }
+    }
+
+    /// Vim のキーで動かしていて、Insert・置換モードか
+    fn types_in_vim(&self) -> bool {
+        self.active_vim_mode().is_some_and(ModeKind::types_text)
+    }
+
+    /// 次の編集を新しい段にする（保存した。区切りの中では何もしない）。それまでの編集を記録してから切り、
+    /// 今の版を返す（保存したテキストの版）
+    pub(super) fn seal_history(&mut self, cx: &mut Context<Self>) -> Revision {
+        self.catch_up_history(cx);
+        self.history.history.seal();
+        self.history.revision()
+    }
+}
+
+/// 元に戻す・やり直す
+impl DocumentView {
+    /// 元に戻す / やり直す（Core の履歴で）。カーソルを変わり始めた所へ置く（Vim と同じ。Vim のキーで動かしていて
+    /// 打つモードでなければ、置いたことを Vim に知らせ、Normal モードで置ける位置に直してもらう）。
+    ///
+    /// 読み取り専用のタブと、日本語の変換中は戻さない。当てる前に、履歴を今のテキストに追いつかせる。
+    ///
+    /// 履歴のとおりに当てた（戻す段がなかったときも）なら true。戻さなかった・履歴と違うテキストになったなら false
+    /// （Vim の依頼の続きは、戻した後のテキストで求めたものなので当てない。[`DocumentView::send`]）
+    pub(super) fn undo_or_redo(
+        &mut self,
+        direction: UndoDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.admit_edit(cx) == Verdict::Block {
+            return false;
+        }
+        // 変換中の文字はテキストに入っているが、確定するまで知らせが出ない。戻すと変換が壊れる
+        if self.state.read(cx).is_composing() {
+            return false;
+        }
+        self.catch_up_history(cx);
+        let text = self.state.read(cx).text().clone();
+        let (replay, expected) = match self.history.step(direction, &text) {
+            Ok(Some(found)) => found,
+            Ok(None) => return true,
+            Err(error) => {
+                log::warn!("cannot {direction:?}: {error}; the history was cleared");
+                self.notify_message(t(HISTORY_CLEARED), Severity::Error);
+                cx.notify();
+                return false;
+            }
+        };
+        self.forget_text_copy();
+        self.state.update(cx, |state, cx| {
+            for patch in replay.patches() {
+                state.set_selected_range(patch.old_range(), cx);
+                state.replace(patch.new_text().to_string(), window, cx);
+            }
         });
+        let actual = self.state.read(cx).text().clone();
+        let as_expected = self.history.applied(&expected, actual);
+        // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
+        self.skip_queued_notices(cx);
+        if let Some(offset) = replay.first_change() {
+            self.place_cursor(offset, cx);
+            if !self.typing_directly() && !self.shows_table() {
+                self.send(zz_core::vim::Event::SelectionChanged, window, cx);
+            }
+        }
+        cx.notify();
+        as_expected
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::base::input::RopeExt as _;
 
     /// 編集（置き換える範囲と文字列）を当てた後のテキストと、その知らせ
     fn edited(text: &Rope, range: std::ops::Range<usize>, new: &str) -> (InputEdit, Rope) {
@@ -229,5 +445,41 @@ mod tests {
         recorder.record(&[edit]);
         assert_eq!(recorder.resynced(), 1);
         assert_eq!(undone(&recorder), "abc\n");
+    }
+
+    /// 追いついたあとに届いた古い知らせは記録しない（同じ編集を 2 度記録しない）。印が流れたあとの知らせは記録する
+    #[test]
+    fn notices_queued_before_catching_up_are_skipped() {
+        let text = Rope::from("abc\n");
+        let mut recorder = EditRecorder::new(text.clone());
+        let (edit, after) = edited(&text, 0..1, "");
+        recorder.catch_up(&after);
+        recorder.stale += 1;
+        recorder.record(&[(edit, after.clone())]);
+        recorder.stale -= 1;
+        assert_eq!(
+            recorder.history().clone().undo().unwrap().patches().len(),
+            1
+        );
+        let later = edited(&after, 0..0, "x");
+        recorder.record(&[later]);
+        assert_eq!(recorder.last.to_string(), "xbc\n");
+        assert_eq!(undone(&recorder), "abc\n");
+        assert_eq!(recorder.resynced(), 0);
+    }
+
+    /// 元に戻すパッチが今のテキストと合わなければ、当てずに履歴を捨てる（黙って違うテキストにしない）
+    #[test]
+    fn a_patch_that_does_not_match_clears_the_history() {
+        let text = Rope::from("abc\n");
+        let mut recorder = EditRecorder::new(text.clone());
+        let (_, after) = edited(&text, 0..1, "X");
+        recorder.catch_up(&after);
+        // 記録し損ねた編集（履歴は `Xbc` だと思っているが、本当は `Ybc`）
+        let (_, missed) = edited(&after, 0..1, "Y");
+        let result = recorder.step(UndoDirection::Undo, &missed);
+        assert!(matches!(result, Err(PatchError::Mismatch)));
+        assert!(!recorder.history().can_undo());
+        assert!(!recorder.history().can_redo());
     }
 }

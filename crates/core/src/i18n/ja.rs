@@ -58,10 +58,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする）",
     ),
     (
-        "A difference you notice. One idea is for zz to count the history steps taken in an Insert session and undo that many at once",
-        "使っていて気づく違い。Insert の間に積んだ履歴の段の数を zz が数えておき、その数だけまとめて戻す案がある",
-    ),
-    (
         "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)",
         "失敗したモーション（テキストの先頭の `b`、見つからない `/` の検索、最後の行の `2$`）でも、`j` `k` で保つ列を今の列に変える（`a` `bcd` の 2 行の a の上で `$bj` は 2 行目の行頭へ）",
     ),
@@ -72,6 +68,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again",
         "`qa` で記録したマクロは、レジスタ a の中身（キーを並べた文字）になる。`\"ap` で貼って直し、`\"ay$` で取り込み直して使える",
+    ),
+    (
+        "A macro that plays another macro which undoes goes on after the undo (register b holds `u` and register a holds `@bx`: `@a` undoes, then `x` deletes)",
+        "元に戻すマクロを中で再生するマクロは、戻したあとも続ける（レジスタ b が `u`、レジスタ a が `@bx` なら、`@a` は戻してから `x` で消す）",
     ),
     (
         "A mark with an uppercase letter (`mA`) remembers the file too: `'A` jumps there from any other file",
@@ -133,10 +133,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "After replacing a character with `r`, going back with Backspace in Replace mode (`R`) past where typing started also restores what `r` replaced (on a of `abc`: `rQlR<BS>` gives `abc`)",
         "`r` で 1 文字を置き換えたあと、置換モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
-    ),
-    (
-        "After typing in Insert mode and leaving with Esc, `u` undoes the whole Insert session (everything typed from entering to leaving). `Ctrl-r` redoes by the same unit",
-        "Insert で打って Esc で抜けたあとの `u` は、その Insert の間（入ってから抜けるまで）に打ったものをまとめて戻す。`Ctrl-r` も同じまとまりでやり直す",
     ),
     ("After z", "z のあと"),
     ("Also", "ほかの書き方"),
@@ -551,6 +547,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)",
         "Insert で空白の前で Enter を打つと、カーソルの後ろの空白を消す（`foo  bar` の foo の直後で Enter を打つと、次の行は `bar`）",
     ),
+    (
+        "Everything from entering Insert mode to leaving it is one undo step, even when the cursor moves in between (the same `u` gives back `abc`)",
+        "Insert モードに入ってから抜けるまでを、途中でカーソルを動かしても 1 段にする（同じ `u` で `abc` に戻る）",
+    ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
@@ -759,10 +759,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Invalid value for {}", "{} の値が不正です"),
     (
-        "It is the usual Select All on Linux, where Ctrl is the shortcut modifier",
-        "Ctrl でショートカットを打つ Linux では、ふつうの「すべて選択」だから",
-    ),
-    (
         "It needs indent rules for each language, which zz does not have. Without them, `=` could only copy the indent of the line above, which is of no use. `>` and `<` shift lines by hand",
         "言語ごとの字下げの決まりが要るが、zz にはない。決まりがなければ `=` は前の行の字下げを写すことしかできず、役に立たない。字下げは `>` `<` で手で変える",
     ),
@@ -927,6 +923,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Moving the cursor when nothing happened is a Vim quirk. Matching it gains nothing",
         "何も起きないのにカーソルが動くのは Vim の癖。まねても得がない",
     ),
+    (
+        "Moving the cursor with the arrow keys or the mouse in Insert mode starts a new undo step (`ixy<Left>z<Esc>` on `abc`, then `u`, leaves `xyabc`)",
+        "Insert モードの中で矢印キーやマウスでカーソルを動かすと、そこで元に戻すの段を切る（`abc` で `ixy<Left>z<Esc>` のあとの `u` は `xyabc` に戻す）",
+    ),
     ("Named register", "名前付きのレジスタ"),
     (
         "Natural word breaks for Japanese",
@@ -1031,16 +1031,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). Ctrl-a stays Select All.",
-        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v x d u f b e y ^、Insert の Ctrl-w u o r t d。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Ctrl-a はすべて選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v a x d u f b e y ^、Insert の Ctrl-w u o r t d。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-a は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-a はすべて選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
         "Linux では Ctrl-X / C / V が Vim のキーなので、昔からある Insert キーのショートカットを代わりにする",
-    ),
-    (
-        "On Linux, it is Select All of the app and never reaches Vim (adding to a number is macOS only; to select everything with Vim keys, use `ggVG`)",
-        "Linux ではアプリの「すべて選択」で、Vim には届かない（数に足すのは macOS だけ。Vim のキーで全体を選ぶなら `ggVG`）",
     ),
     (
         "On a Markdown list item: Enter continues the item (on an empty item, moves it one level out, or ends the list at the top level); Tab / Shift-Tab move the item one level in / out",
@@ -1200,6 +1196,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Rarely met. Gives the same result as long as the text has a line",
         "めったに出会わない。テキストに行があれば同じ結果になる",
+    ),
+    (
+        "Rarely met. To go on, zz would have to bring its copy of the undo history up to the text after every key of the outer macro. Stopping never changes the wrong place",
+        "めったにない。続けるには、外のマクロのキーごとに、zz が持つ元に戻す履歴の写しをテキストに追いつかせる必要がある。やめれば違う所を変えることはない",
     ),
     (
         "Rarely typed, and Neovim follows no clear rule here either. Matching it gains nothing",
@@ -1570,6 +1570,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行頭で止まる（Neovim は上の行の終わりへ戻る）。めったに頼らない",
     ),
     (
+        "Stops at the undo inside the inner macro: it undoes, but the keys after it are not played (the same `@a` only undoes). A `u` in the macro you play yourself goes on as in Neovim",
+        "中のマクロの元に戻すでやめる: 戻すが、そのあとのキーは再生しない（同じ `@a` は戻すだけ）。自分で再生するマクロの中の `u` は、Neovim と同じく続ける",
+    ),
+    (
         "Subtract from the number under the cursor",
         "カーソルの数から引く",
     ),
@@ -1684,10 +1688,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "エディタはこれらを入力欄の中でしか割り当てない。Vim の Normal モードではどの入力欄にもフォーカスがないので、どこでも効くように割り当てる",
     ),
     (
-        "The editor component (an upstream library) does not let zz group its history steps from outside (undoing a whole Insert session is planned)",
-        "エディタコンポーネント（上流のライブラリ）が、履歴の段をまとめる操作を外から呼べる形で出していない（Insert の間をまとめて戻すのは入れるつもり）",
-    ),
-    (
         "The editor component (an upstream library) does not let zz put committed text in by typing over",
         "エディタコンポーネント（上流のライブラリ）が、確定した文字を上書きで入れる操作を外から呼べる形で出していない",
     ),
@@ -1771,6 +1771,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The text view lists them; the table view does not yet. The table words for each key are ready, so it can be built",
         "テキストの表示では一覧を出すが、表表示ではまだ出さない。キーごとの表の言葉の説明がそろったので作れる",
+    ),
+    (
+        "The undo history did not match the text, so it was cleared (nothing was undone)",
+        "元に戻す履歴がテキストと合わなかったので、履歴を捨てました（何も戻していません）",
     ),
     ("The whole line", "行全体"),
     ("Theme set to {}", "テーマを {} にしました"),
@@ -1858,10 +1862,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Undo all the changes on the last changed line",
         "最後に変えた行の変更をまとめて戻す",
-    ),
-    (
-        "Undoes one step of the editor history at a time (a run of typed or deleted characters and the like; one key at a time in Replace mode)",
-        "エディタの履歴を 1 段ずつ戻す（続けて打った文字や消した文字などのまとまりごと。置換モードでは 1 キーずつ）",
     ),
     ("Unified View", "上下に並べる"),
     (
@@ -2078,10 +2078,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "空の行（消すものがない）で `C` か `ciw` を打つと、無名レジスタを空にするので、あとの `p` は何も貼らない。`D` `diw` は触らない",
     ),
     (
-        "`Ctrl-a` adds 1 to the number under or after the cursor (`Ctrl-x` subtracts)",
-        "`Ctrl-a` は、カーソルの上か後ろの数に 1 を足す（`Ctrl-x` は引く）",
-    ),
-    (
         "`Ctrl-l` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)",
         "`Ctrl-l` は検索の強調を隠し（`:nohlsearch`）、画面を描き直す（Neovim だけの既定。Vim では描き直すだけ）",
     ),
@@ -2138,10 +2134,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`j` `k` は、カーソルが見えている所から動くほうが分かりやすい",
     ),
     (
-        "`u` undoes everything typed in one Insert session (from entering Insert mode to leaving it) at once",
-        "`u` は、1 回の Insert の間（入ってから抜けるまで）に打ったものをまとめて戻す",
-    ),
-    (
         "`zf` folds lines into one line on the screen, and `zo` `zc` open and close folds (also `za`, `zR`, `zM` and the like)",
         "`zf` で行を畳んで画面の 1 行にし、`zo` `zc` で開く・閉じる（ほかに `za` `zR` `zM` など）",
     ),
@@ -2174,6 +2166,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks",
         "zz は選んだ行に当てるが、コマンドラインに `'<,'>` を書かない。`'<,'>` を付けるには選択の印が要る",
+    ),
+    (
+        "zz cuts the steps where Insert mode starts and ends, and does not watch the cursor in between. Moving away and typing more before leaving is rare, and one step per visit is the simpler rule",
+        "zz は Insert モードに入る所と抜ける所で段を切り、その間のカーソルは見ない。抜ける前に離れた所へ動いてまた打つことは少なく、入るごとに 1 段のほうが分かりやすい",
     ),
     (
         "zz decided it does not need splits. They would change how tabs, focus and reopening the last files work, which touches the design of all of zz",

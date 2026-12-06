@@ -114,6 +114,8 @@ impl DocumentView {
             return false;
         }
         let encoding = self.document.encoding();
+        // 保存の前と後の打鍵を 1 段にまとめない（保存した版を履歴に残し、元に戻して保存した時に戻れるように）
+        let revision = self.seal_history(cx);
         let text = self.text(cx);
         // 変わっていない行は、読み込んだときの改行コードのまま書く（比べるのは上限の時刻まで）
         let deadline = Instant::now() + line_endings::TIME_LIMIT;
@@ -126,6 +128,7 @@ impl DocumentView {
                 self.send_document(
                     DocumentEvent::Saved {
                         path,
+                        revision,
                         encoding,
                         original_line_endings,
                         detected,

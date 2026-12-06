@@ -263,7 +263,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if let Some(event) = unfinished {
                 out.extend(replay.run(self.vim, event));
             }
-            if played >= MAX_STEPS {
+            // 元に戻すを当てられなかったら、次の行へも進まない（違うテキストの上で続きを当てない）
+            if played >= MAX_STEPS || replay.diverged() {
                 break;
             }
         }

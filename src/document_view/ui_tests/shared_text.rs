@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
-use gpui_kit::base::input::Undo;
 
 use super::{open_scratch, text};
 use crate::actions::ShowFind;
@@ -11,6 +10,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press};
 
 use super::super::DocumentView;
+use super::super::edit_history::UndoDirection;
 use super::super::editor::TextChange;
 
 fn lent(view: &gpui_kit::Entity<DocumentView>, cx: &mut gpui_kit::VisualTestContext) -> Arc<str> {
@@ -38,7 +38,7 @@ fn moving_the_cursor_lends_the_same_copy(cx: &mut TestAppContext) {
 }
 
 /// 自分で置き換えた直後（変化の知らせが届いて版が上がる前）に借りても、古い写しを貸さない。
-/// 元に戻す（エディタに送るアクション）も同じ
+/// 元に戻すも同じ
 #[gpui_kit::test]
 fn a_copy_lent_right_after_a_replacement_has_the_new_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -52,8 +52,8 @@ fn a_copy_lent_right_after_a_replacement_has_the_new_text(cx: &mut TestAppContex
             // 長さの変わらない置き換えでも
             view.change_text(replace(0..1, "Y"), window, cx);
             assert_eq!(&*view.text(cx), "YXc");
-            view.change_text(TextChange::Action(&Undo), window, cx);
-            assert_ne!(&*view.text(cx), "YXc");
+            view.undo_or_redo(UndoDirection::Undo, window, cx);
+            assert_eq!(&*view.text(cx), "aXc");
             assert!(!Arc::ptr_eq(&before, &view.text(cx)));
         });
     });

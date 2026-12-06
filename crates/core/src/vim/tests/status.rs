@@ -67,7 +67,7 @@ fn new_settings_take_effect_on_the_next_key() {
 
 /// Vim が使わない Ctrl のキー（Ctrl-S など）は受け取らず、アプリのショートカットに任せる。
 /// Linux ではアプリのショートカットの修飾キーも Ctrl なので、受け取ると保存などが効かなくなる
-/// （Ctrl-A は Vim が数を足すのに使う。Linux の全選択とぶつかるので、Shell が Linux では渡さない）
+/// （Ctrl-A は Vim が数を足すのに使う。Linux の全選択より先に、どの OS でも Vim が受ける）
 #[test]
 fn unused_control_keys_are_left_to_app_shortcuts() {
     for ch in ['s', 'w', 't', 'k', 'o', 'q', 'z', 'g', '1'] {

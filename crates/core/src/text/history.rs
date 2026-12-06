@@ -141,6 +141,27 @@ impl TextPatch {
         (!self.is_noop()).then(|| self.offset + common_prefix(&self.old, &self.new))
     }
 
+    /// `text` に当てられるか（範囲が中にあり、端が文字の境界で、置き換える所の文字列がパッチと同じ）。
+    /// 写すのは範囲の分だけ
+    ///
+    /// # Errors
+    ///
+    /// 当てられなければ、そのわけ（[`Self::apply`] と同じ）
+    pub fn check<T: TextSource + ?Sized>(&self, text: &T) -> Result<(), PatchError> {
+        let range = self.old_range();
+        if range.end > text.len() {
+            return Err(PatchError::OutOfRange);
+        }
+        if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
+            return Err(PatchError::NotCharBoundary);
+        }
+        if text.slice(range) == self.old {
+            Ok(())
+        } else {
+            Err(PatchError::Mismatch)
+        }
+    }
+
     /// `text` に当てる
     ///
     /// # Errors
@@ -161,8 +182,9 @@ impl TextPatch {
     }
 }
 
-/// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）。
+/// 既定は、空の履歴の最初のテキストの版
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Revision(u64);
 
 /// 元に戻す・やり直すで当てるパッチの列（当てる順）
@@ -458,7 +480,7 @@ impl EditHistory {
         Self {
             undo: VecDeque::new(),
             redo: Vec::new(),
-            revision: Revision(0),
+            revision: Revision::default(),
             issued: 0,
             tail: Tail::Sealed,
             bytes: 0,
@@ -611,9 +633,13 @@ impl EditHistory {
         Revision(self.issued)
     }
 
-    /// 最後の段を元に戻す。当てるパッチの列を返す（戻す段がなければ `None`）。開いている区切りは閉じる
+    /// 最後の段を元に戻す。当てるパッチの列を返す（戻す段がなければ `None`）。
+    ///
+    /// 明示の区切りが開いていれば、区切りは開いたまま「この区切りの段はまだ始まっていない」に戻る: 区切りの中で
+    /// それまでにした変更があればそれを戻し、なければ前の段を戻す。そのあとの区切りの中の編集は、新しい 1 段になる
+    /// （Neovim の `:norm` やマクロ・Insert モードの `Ctrl-O` の中の `u` と同じ）
     pub fn undo(&mut self) -> Option<Replay> {
-        self.tail = Tail::Sealed;
+        self.tail = self.restarted();
         let step = self.undo.pop_back()?;
         self.revision = step.before;
         let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
@@ -621,9 +647,10 @@ impl EditHistory {
         Some(Replay { patches })
     }
 
-    /// 最後に元に戻した段をやり直す。当てるパッチの列を返す（やり直す段がなければ `None`）。開いている区切りは閉じる
+    /// 最後に元に戻した段をやり直す。当てるパッチの列を返す（やり直す段がなければ `None`）。
+    /// 明示の区切りが開いていれば、[`Self::undo`] と同じく開いたまま、あとの編集を新しい段にする
     pub fn redo(&mut self) -> Option<Replay> {
-        self.tail = Tail::Sealed;
+        self.tail = self.restarted();
         let step = self.redo.pop()?;
         self.revision = step.after;
         let patches = step.patches.clone();
@@ -637,14 +664,20 @@ impl EditHistory {
         self.undo.clear();
         self.redo.clear();
         self.bytes = 0;
-        self.tail = match self.tail {
+        self.tail = self.restarted();
+        self.revision = self.issue();
+    }
+
+    /// 次の編集を新しい段にする所: 明示の区切りが開いていれば、深さを保って「まだ始まっていない」に戻し、
+    /// 開いていなければ打鍵のつながりを切る
+    fn restarted(&self) -> Tail {
+        match self.tail {
             Tail::Group { depth, .. } => Tail::Group {
                 depth,
                 started: false,
             },
             Tail::Sealed | Tail::Run(_) => Tail::Sealed,
-        };
-        self.revision = self.issue();
+        }
     }
 }
 

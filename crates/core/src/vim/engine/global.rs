@@ -79,6 +79,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             out.extend(commands.into_iter().filter(|command| {
                 !matches!(command, Command::OpenCommandLine(_) | Command::Notify(_))
             }));
+            // 元に戻すを当てられなかったら、次の行へ進まない（違うテキストの上で続きを当てない）
+            if replay.diverged() {
+                break;
+            }
         }
         self.vim.macro_depth -= 1;
         self.out.extend(replay.coalesce(out, false));

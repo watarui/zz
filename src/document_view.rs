@@ -15,7 +15,7 @@
 //! | モジュール | 役割 |
 //! | --- | --- |
 //! | `editor` | エディタコンポーネントの用意と、選択・スクロールなどの操作。テキストを変える唯一の入口（`change_text`。読み取り専用の判定） |
-//! | `edit_history` | 影の履歴（テキストに起きた編集を Core の履歴に記録する。元に戻すにはまだ使わない） |
+//! | `edit_history` | 元に戻す・やり直す（テキストに起きた編集を Core の履歴に記録し、その履歴で当てる。上流の履歴は使わない） |
 //! | `key_input` | GPUI のキーを zz-core のキーに直す（Vim と表で共通） |
 //! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
 //! | `vim_commands` | Vim の状態機械と、その Shell 側の持ち物（`VimSide`: コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンド・キーの時刻）。Vim に起きたことを渡し、返った依頼（`Command`）を当てる解釈器。クリップボードの読み込み |
@@ -187,7 +187,7 @@ pub struct DocumentView {
     selection_summary: SummaryMemo,
     /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
     applied: Applied,
-    /// 影の履歴（テキストに起きた編集の記録）
+    /// 元に戻す履歴（テキストに起きた編集の記録）
     history: edit_history::EditRecorder,
 
     /// Vim の状態機械と、その Shell 側の持ち物（コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンドなど）
@@ -362,9 +362,10 @@ impl DocumentView {
                 }
                 cx.notify();
             }),
-            // 範囲つきの変化の知らせ（`InputEvent::Change` の直前に届く）を、影の履歴に記録する
-            cx.subscribe(state, |this, _, event: &InputEditsEvent, _| {
+            // 範囲つきの変化の知らせ（`InputEvent::Change` の直前に届く）を、元に戻す履歴に記録する
+            cx.subscribe(state, |this, state, event: &InputEditsEvent, cx| {
                 this.history.record(event.edits());
+                this.history.edited_at(state.read(cx).cursor());
             }),
             // エディタコンポーネントの状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
             cx.observe_in(state, window, |this, _, window, cx| {
@@ -404,7 +405,8 @@ impl DocumentView {
         // 新しい版の写しを 1 つだけ作って共有する
         self.text_copy.forget();
         self.selection_summary.forget();
-        self.send_document(DocumentEvent::TextChanged, window, cx);
+        let revision = self.history.revision();
+        self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
         self.occurrences.clear();
         self.send_find(FindEvent::TextChanged, window, cx);
@@ -416,6 +418,10 @@ impl DocumentView {
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        {
+            let state = self.state.read(cx);
+            self.history.moved(state.cursor(), state.text());
+        }
         self.check_selection(window, cx);
         self.sync_cursor(cx);
         // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す
@@ -638,7 +644,7 @@ impl Render for DocumentView {
             // 表表示のときだけ効くショートカット（コピーなど）のための文脈
             .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT));
         let root = Self::with_mouse_tracking(root, cx);
-        let root = self.with_edit_actions(root, cx);
+        let root = Self::with_edit_actions(root, cx);
         let root = self.with_ignored_edit_notice(root, cx);
         let root = Self::with_table_actions(root, cx);
         Self::with_feature_actions(root, cx)

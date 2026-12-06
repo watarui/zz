@@ -254,6 +254,7 @@ impl Harness {
             viewport: self.viewport.clone(),
             changes: &self.changes,
             wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
+            history: None,
         };
         let reaction = self.vim.handle(event, &view);
         self.apply(reaction.commands());

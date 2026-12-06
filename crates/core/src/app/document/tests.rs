@@ -1,10 +1,26 @@
 use super::*;
 use crate::encoding::DetectedLineEndings;
 use crate::text::Buffer;
+use crate::text::history::{EditHistory, TextPatch};
 use crate::vim::Command;
 
 fn config() -> AppConfig {
     AppConfig::default()
+}
+
+/// `edits` 回編集したテキストの版（空の履歴から。回数が違えば違う版）
+fn revision(edits: usize) -> Revision {
+    let mut history = EditHistory::new();
+    for _ in 0..edits {
+        history.record(TextPatch::new(&Buffer::new(""), 0..0, "x").unwrap());
+        history.seal();
+    }
+    history.revision()
+}
+
+/// 編集して、テキストが版 `revision(edits)` になった
+fn edited(edits: usize) -> DocumentEvent {
+    DocumentEvent::TextChanged(revision(edits))
 }
 
 /// 組み込みの言語を名前で引く
@@ -128,6 +144,7 @@ fn saving_replaces_the_mixed_record() {
     file.handle(
         DocumentEvent::Saved {
             path: PathBuf::from("/tmp/a.txt"),
+            revision: Revision::default(),
             encoding: TextEncoding::Utf8,
             original_line_endings: original,
             detected: Language::default(),
@@ -150,10 +167,80 @@ fn moving_the_cursor_alone_does_not_ask_to_persist() {
     assert_eq!(commands, []);
 }
 
+/// 保存していない変更があるかは、テキストの版で決める: 元に戻して保存した時の版に戻れば、変更はない
+#[test]
+fn going_back_to_the_saved_revision_has_no_changes() {
+    let mut file = from_file(
+        "/tmp/a.txt",
+        &loaded("abc", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    file.handle(edited(1), &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
+    // 元に戻した（読み込んだときの版）
+    file.handle(DocumentEvent::TextChanged(Revision::default()), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+    // 保存したら、その版が変更なしの版
+    file.handle(edited(2), &config());
+    file.handle(
+        DocumentEvent::Saved {
+            path: PathBuf::from("/tmp/a.txt"),
+            revision: revision(2),
+            encoding: TextEncoding::Utf8,
+            original_line_endings: None,
+            detected: Language::default(),
+        },
+        &config(),
+    );
+    assert_eq!(file.changes(), Changes::Saved);
+    file.handle(DocumentEvent::TextChanged(Revision::default()), &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
+    file.handle(edited(2), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+}
+
+/// 文字コード・改行コードを変えたら、テキストを元に戻しても保存するまで変更あり
+#[test]
+fn a_format_change_stays_unsaved_after_undoing_the_text() {
+    let mut file = from_file(
+        "/tmp/a.txt",
+        &loaded("abc", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    file.handle(edited(1), &config());
+    file.handle(
+        DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+        &config(),
+    );
+    file.handle(DocumentEvent::TextChanged(Revision::default()), &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
+}
+
+/// 保存していない変更を残して戻したタブは、どの版がファイルと同じか分からないので、保存するまで変更あり
+#[test]
+fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
+    let mut file = from_file(
+        "/tmp/a.txt",
+        &loaded("abc", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    file.handle(edited(1), &config());
+    let mut restored = Document::restore(file.snapshot());
+    assert_eq!(restored.changes(), Changes::Unsaved);
+    restored.handle(DocumentEvent::TextChanged(Revision::default()), &config());
+    assert_eq!(restored.changes(), Changes::Unsaved);
+    // 保存したまま戻したタブは、戻したときのテキストが変更なしの版
+    let saved = Document::restore(
+        from_file(
+            "/tmp/b.txt",
+            &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+        )
+        .snapshot(),
+    );
+    assert_eq!(saved.changes(), Changes::Saved);
+}
+
 #[test]
 fn text_change_marks_unsaved_and_bumps_version() {
     let mut document = Document::scratch();
-    let commands = document.handle(DocumentEvent::TextChanged, &config());
+    let commands = document.handle(edited(1), &config());
     assert_eq!(
         commands,
         [DocumentCommand::Highlight, DocumentCommand::Persist]
@@ -187,7 +274,7 @@ fn scratch_encoding_change_stays_saved() {
 #[test]
 fn load_file() {
     let mut document = Document::scratch();
-    document.handle(DocumentEvent::TextChanged, &config());
+    document.handle(edited(1), &config());
     let commands = document.handle(
         DocumentEvent::Loaded {
             path: PathBuf::from("/tmp/x.csv"),
@@ -224,7 +311,7 @@ fn text_change_from_reload_keeps_the_document_saved() {
         "/tmp/a.txt",
         &loaded("abc", TextEncoding::Utf8, LineEnding::Lf),
     );
-    document.handle(DocumentEvent::TextChanged, &config());
+    document.handle(edited(1), &config());
     assert_eq!(document.changes(), Changes::Unsaved);
     document.handle(
         DocumentEvent::Loaded {
@@ -235,11 +322,11 @@ fn text_change_from_reload_keeps_the_document_saved() {
         &config(),
     );
     let version = document.version();
-    let commands = document.handle(DocumentEvent::TextChanged, &config());
+    let commands = document.handle(edited(2), &config());
     assert_eq!(document.changes(), Changes::Saved);
     assert!(commands.contains(&DocumentCommand::Highlight));
     assert!(document.version() > version, "テキストは変わった");
-    document.handle(DocumentEvent::TextChanged, &config());
+    document.handle(edited(3), &config());
     assert_eq!(document.changes(), Changes::Unsaved);
 }
 
@@ -255,10 +342,11 @@ fn detects_language_from_content_without_extension() {
 #[test]
 fn save_as_detects_language() {
     let mut document = Document::scratch();
-    document.handle(DocumentEvent::TextChanged, &config());
+    document.handle(edited(1), &config());
     document.handle(
         DocumentEvent::Saved {
             path: PathBuf::from("/tmp/x.tsv"),
+            revision: revision(1),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
             detected: language("TSV"),
@@ -636,7 +724,7 @@ fn toggling_before_the_git_read_wins() {
 fn edits_before_the_git_read_stay_unsaved_in_a_read_only_tab() {
     let on = read_only_tracked();
     let mut document = opened();
-    document.handle(DocumentEvent::TextChanged, &on);
+    document.handle(edited(1), &on);
     document.handle(tracked(), &on);
     assert_eq!(document.access(), Access::ReadOnly);
     assert_eq!(document.changes(), Changes::Unsaved);
@@ -746,7 +834,7 @@ fn restore_from_saved_metadata() {
         "/tmp/a.csv",
         &loaded("a", TextEncoding::ShiftJis, LineEnding::Crlf),
     );
-    document.handle(DocumentEvent::TextChanged, &config());
+    document.handle(edited(1), &config());
     document.handle(DocumentEvent::ToggleReadOnly, &config());
     document.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::Off),
@@ -778,6 +866,7 @@ fn saving_a_file_keeps_its_language() {
     let commands = document.handle(
         DocumentEvent::Saved {
             path: PathBuf::from("/tmp/notes.tsv"),
+            revision: Revision::default(),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
             detected: language("TSV"),
@@ -836,7 +925,7 @@ fn close_check_conditions() {
         scratch.close_check(&Buffer::new(" \n\t")),
         CloseCheck::Close
     );
-    scratch.handle(DocumentEvent::TextChanged, &config());
+    scratch.handle(edited(1), &config());
     assert_eq!(
         scratch.close_check(&Buffer::new("\nmemo")),
         CloseCheck::Confirm(Loss::ScratchContent)
@@ -846,7 +935,7 @@ fn close_check_conditions() {
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
     );
     assert_eq!(file.close_check(&Buffer::new("x")), CloseCheck::Close);
-    file.handle(DocumentEvent::TextChanged, &config());
+    file.handle(edited(1), &config());
     assert_eq!(
         file.close_check(&Buffer::new("")),
         CloseCheck::Confirm(Loss::UnsavedChanges)
@@ -873,7 +962,7 @@ fn a_generated_tab_is_disposable_until_written_in() {
     assert!(generated.is_disposable());
     // 書いたら、読み取り専用に戻しても使い捨てではない
     generated.handle(DocumentEvent::ToggleReadOnly, &config());
-    generated.handle(DocumentEvent::TextChanged, &config());
+    generated.handle(edited(1), &config());
     generated.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(!generated.is_disposable());
     assert_eq!(

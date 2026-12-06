@@ -440,6 +440,7 @@ fn replays_ask_for_a_single_edit() {
                 viewport: vim.viewport.clone(),
                 changes: &[],
                 wrap: Wrap::Off,
+                history: None,
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
             last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
@@ -469,6 +470,7 @@ fn replays_ask_for_a_single_edit() {
         viewport: vim.viewport.clone(),
         changes: &[],
         wrap: Wrap::Off,
+        history: None,
     };
     let reaction = vim
         .vim
@@ -482,4 +484,73 @@ fn replays_ask_for_a_single_edit() {
         }
     }
     assert_eq!(text, "Ya\nb\nYc\nYd\n");
+}
+
+/// マクロの中の `u` は、エディタが渡した元に戻す履歴（[`crate::vim::View::history`]）の写しで戻し、続きのキーを
+/// 戻した後のテキストと、戻した所に置いたカーソルで動かす（Neovim と同じ。エディタは依頼を並んだ順に当てるので、
+/// 続きの編集の位置は戻した後のテキストのもの）。写しのパッチがテキストと合わなければ、`u` のあとは当てない
+#[test]
+fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
+    use crate::key::{Key, KeyInput, Millis};
+    use crate::text::Buffer;
+    use crate::text::history::{EditHistory, TextPatch};
+    use crate::vim::{Event, View, Wrap};
+    // マクロ `a` は `ux`（記録する間の `u` と `x` は Harness が当てる。ここでは記録だけを使う）
+    let mut vim = Harness::new("|abc ef\n");
+    vim.keys("qauxq");
+    vim.text = Buffer::new("abc ef\n".to_string());
+    vim.selection = 0..0;
+    // 最後の段は、`abc def` の `d` を消した編集
+    let history_of = |new: &str| {
+        let mut history = EditHistory::new();
+        let before = Buffer::new("abc def\n".to_string());
+        history.record(TextPatch::new(&before, 4..5, new).unwrap());
+        history.seal();
+        history
+    };
+    let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<Command> {
+        let mut last = Vec::new();
+        for ch in keys.chars() {
+            let view = View {
+                text: &vim.text,
+                selection: vim.selection.clone(),
+                viewport: vim.viewport.clone(),
+                changes: &[],
+                wrap: Wrap::Off,
+                history: Some(history),
+            };
+            let input = KeyInput::plain(Key::Char(ch), Millis(0));
+            last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
+        }
+        last
+    };
+    let edits_after_undo = |commands: &[Command]| -> Vec<Command> {
+        commands
+            .iter()
+            .skip_while(|command| **command != Command::Undo)
+            .filter(|command| matches!(command, Command::Replace { .. }))
+            .cloned()
+            .collect()
+    };
+    let commands = play(&mut vim, "@a", &history_of(""));
+    assert_eq!(
+        edits_after_undo(&commands),
+        [Command::Replace {
+            range: 4..5,
+            text: String::new()
+        }],
+        "戻した `d` を消す（再生の前のカーソルの `a` ではない）: {commands:?}"
+    );
+    // 履歴の最後の段（`d` を `Z` にした）が今のテキストと合わない: `u` は頼むが、続きは当てない
+    let commands = play(&mut vim, "@a", &history_of("Z"));
+    assert!(commands.contains(&Command::Undo), "{commands:?}");
+    assert_eq!(edits_after_undo(&commands), [], "{commands:?}");
+    // 入れ子（`c` が `@bx`、`b` が `u`）: 中の再生には履歴を渡さないので、中の `u` は頼むが、外の再生もそこでやめる
+    // （台帳の違い。外の `x` を当てない）
+    vim.keys("qbuqqc@bxq");
+    vim.text = Buffer::new("abc ef\n".to_string());
+    vim.selection = 0..0;
+    let commands = play(&mut vim, "@c", &history_of(""));
+    assert!(commands.contains(&Command::Undo), "{commands:?}");
+    assert_eq!(edits_after_undo(&commands), [], "{commands:?}");
 }

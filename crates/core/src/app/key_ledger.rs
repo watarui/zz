@@ -435,7 +435,7 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). Ctrl-a stays Select All."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -982,13 +982,12 @@ mod tests {
     }
 
     /// 5 章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
-    /// もの。`keymap::takes_control`）のうち、Linux では全選択になる Ctrl-a のほかすべて（表の順）
+    /// もの。`keymap::takes_control`）すべて（表の順）
     #[test]
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes() {
         let mut taken: Vec<String> = Vec::new();
         for binding in keymap::VIM {
             if let Chord::Control(ch) = binding.chord
-                && ch != 'a'
                 && !taken.contains(&ch.to_string())
             {
                 taken.push(ch.to_string());

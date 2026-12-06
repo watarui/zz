@@ -857,14 +857,14 @@ pub const NOTES: &[Note] = &[
     differs(
         &["u", "Ctrl-r"],
         crate::text!(
-            "After typing in Insert mode and leaving with Esc, `u` undoes the whole Insert session (everything typed from entering to leaving). `Ctrl-r` redoes by the same unit"
+            "Moving the cursor with the arrow keys or the mouse in Insert mode starts a new undo step (`ixy<Left>z<Esc>` on `abc`, then `u`, leaves `xyabc`)"
         ),
         crate::text!(
-            "Undoes one step of the editor history at a time (a run of typed or deleted characters and the like; one key at a time in Replace mode)"
+            "Everything from entering Insert mode to leaving it is one undo step, even when the cursor moves in between (the same `u` gives back `abc`)"
         ),
         NOT_GENERATED,
         crate::text!(
-            "The editor component (an upstream library) does not let zz group its history steps from outside (undoing a whole Insert session is planned)"
+            "zz cuts the steps where Insert mode starts and ends, and does not watch the cursor in between. Moving away and typing more before leaving is rare, and one step per visit is the simpler rule"
         ),
     )
     .on(&[
@@ -873,6 +873,20 @@ pub const NOTES: &[Note] = &[
         Row::Ex("u"),
         Row::Ex("red"),
     ]),
+    differs(
+        &["@a"],
+        crate::text!(
+            "A macro that plays another macro which undoes goes on after the undo (register b holds `u` and register a holds `@bx`: `@a` undoes, then `x` deletes)"
+        ),
+        crate::text!(
+            "Stops at the undo inside the inner macro: it undoes, but the keys after it are not played (the same `@a` only undoes). A `u` in the macro you play yourself goes on as in Neovim"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "Rarely met. To go on, zz would have to bring its copy of the undo history up to the text after every key of the outer macro. Stopping never changes the wrong place"
+        ),
+    )
+    .on(&[Row::key('@')]),
     differs(
         &["Enter"],
         crate::text!(
@@ -994,18 +1008,6 @@ pub const NOTES: &[Note] = &[
         Row::Ex("g"),
         Row::Ex("v"),
     ]),
-    differs(
-        &["Ctrl-a"],
-        crate::text!(
-            "`Ctrl-a` adds 1 to the number under or after the cursor (`Ctrl-x` subtracts)"
-        ),
-        crate::text!(
-            "On Linux, it is Select All of the app and never reaches Vim (adding to a number is macOS only; to select everything with Vim keys, use `ggVG`)"
-        ),
-        OUT_OF_SCOPE,
-        crate::text!("It is the usual Select All on Linux, where Ctrl is the shortcut modifier"),
-    )
-    .on(&[Row::ctrl('a')]),
     differs(
         &["q", "@"],
         crate::text!(
@@ -1172,16 +1174,6 @@ pub const NOTES: &[Note] = &[
         Stance::Planned,
         crate::text!(
             "Widely used. When it comes, `Ctrl-o` in Normal mode goes to Vim (on Linux it now opens a file)"
-        ),
-    ),
-    note(
-        &["u"],
-        crate::text!(
-            "`u` undoes everything typed in one Insert session (from entering Insert mode to leaving it) at once"
-        ),
-        Stance::Planned,
-        crate::text!(
-            "A difference you notice. One idea is for zz to count the history steps taken in an Insert session and undo that many at once"
         ),
     ),
     note(
