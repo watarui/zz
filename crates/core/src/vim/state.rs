@@ -17,7 +17,7 @@ use crate::mode::ModeKind;
 use crate::search::{CaseSensitivity, Direction, lower, upper};
 
 use super::command::Prompt;
-use super::keymap::Lead;
+use super::keymap::{self, Binding, Lead};
 use super::text::{Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -31,6 +31,8 @@ pub struct Settings {
     pub shift_width: TabWidth,
     /// レジスタと OS のクリップボードのつなぎ方
     pub clipboard: ClipboardSync,
+    /// キーの割り当て（Normal・Visual・オペレータのあとで、どのキーが何か。既定は [`keymap::VIM`]）
+    pub bindings: &'static [Binding],
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             escape_timeout_ms: 200,
             shift_width: TabWidth::DEFAULT,
             clipboard: ClipboardSync::Always,
+            bindings: keymap::VIM,
         }
     }
 }

@@ -120,7 +120,7 @@ const CASES: &[Case] = &[
 ];
 
 /// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行
-const TEXTS: &[&str] = &[
+pub(in crate::vim) const TEXTS: &[&str] = &[
     "First line here.\n<a>{ [ ( \"x 'y `z wW|wW zz` y' x\" ) ] }</a> One. Two words here.\nthird Line\n\nnext paragraph\nlast\n",
     "top\n    some <fo|O bar> baz\nbottom\n",
 ];
@@ -163,9 +163,10 @@ fn memory_without_recording(harness: &Harness) -> Memory {
     }
 }
 
-/// 待ちで `key` を打つと受け付けるか。受け付けないとは、打ちかけを捨てるだけで何も変わらないこと
-/// （モード・覚えているもの・テキスト・選択が同じで、エディタへの依頼もない。誤りの知らせだけなら受け付けていない）
-fn accepts(text: &str, prefix: &str, key: char) -> bool {
+/// 待ちで `press` を打つと受け付けるか。受け付けないとは、打ちかけを捨てるだけで何も変わらないこと
+/// （モード・覚えているもの・テキスト・選択が同じで、エディタへの依頼もない。誤りの知らせだけなら受け付けていない）。
+/// キーの割り当ての表のテストも使う
+pub(in crate::vim) fn accepts(text: &str, prefix: &str, press: (Key, Modifier)) -> bool {
     let mut harness = waiting_harness(text, prefix);
     let before = (
         harness.vim.mode.clone(),
@@ -175,7 +176,7 @@ fn accepts(text: &str, prefix: &str, key: char) -> bool {
         harness.others.len(),
     );
     let messages = harness.messages.len();
-    harness.press((Key::Char(key), Modifier::None), 10);
+    harness.press(press, 10);
     let after = (
         harness.vim.mode.clone(),
         memory_without_recording(&harness),
@@ -189,7 +190,9 @@ fn accepts(text: &str, prefix: &str, key: char) -> bool {
 }
 
 fn accepted_somewhere(prefix: &str, key: char) -> bool {
-    TEXTS.iter().any(|text| accepts(text, prefix, key))
+    TEXTS
+        .iter()
+        .any(|text| accepts(text, prefix, (Key::Char(key), Modifier::None)))
 }
 
 /// 表の書き方（空白で区切る。`a-z` は範囲）を、1 文字ずつのキーにする

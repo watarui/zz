@@ -7,6 +7,9 @@
 //! 行は「前置き（[`Lead`]）・キー（[`Chord`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・案内の説明」の 5 つ。
 //! 同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は入力、Visual・オペレータのあとの `i` は
 //! テキストオブジェクト）。引くのは前から線形に（行は 100 ほどで、キー 1 回に 1〜2 回しか引かない）。
+//!
+//! エンジンは表を [`super::Settings`] の `bindings` 越しに読む（定数を直に見ない）ので、別の表を渡せば割り当てが変わる。
+//! 案内（[`super::Waiting::hints`]）も同じ表から作る。
 
 use crate::search::Direction;
 
@@ -662,6 +665,165 @@ pub(super) fn place(mode: &Mode, pending: &Pending) -> Option<Place> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::key::{Key, Modifier};
+    use crate::vim::Settings;
+    use crate::vim::harness::Harness;
+    use crate::vim::hints::tests::{TEXTS, accepts};
+
+    /// 行を試す前の下ごしらえ。覚えがないと何もしないキーが動くように、`f`（`;` `,`）・置換（`&`）・検索（`n` `N`）を
+    /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-a` `Ctrl-x`）、消して戻す
+    /// （`u` と `Ctrl-r` の履歴）
+    const SETUP: &str = "mzfx:s/e/E/<CR>/e<CR>`zi7<Esc>xu";
+
+    fn lead_keys(lead: Option<Lead>) -> &'static str {
+        match lead {
+            None => "",
+            Some(Lead::G) => "g",
+            Some(Lead::Z) => "Z",
+            Some(Lead::Scroll) => "z",
+            Some(Lead::Bracket(Direction::Forward)) => "]",
+            Some(Lead::Bracket(Direction::Backward)) => "[",
+        }
+    }
+
+    const fn press(chord: Chord) -> (Key, Modifier) {
+        match chord {
+            Chord::Char(ch) => (Key::Char(ch), Modifier::None),
+            Chord::Control(ch) => (Key::Char(ch), Modifier::Control),
+        }
+    }
+
+    fn accepted_somewhere(prefix: &str, chord: Chord) -> bool {
+        TEXTS.iter().any(|text| accepts(text, prefix, press(chord)))
+    }
+
+    /// 同じ前置きとキーで、効く場所が重なる 2 行がない（重なると、後ろの行はどこでも引かれない）
+    #[test]
+    fn rows_do_not_overlap() {
+        for (index, first) in VIM.iter().enumerate() {
+            for second in &VIM[index + 1..] {
+                let same_key = first.lead == second.lead && first.chord == second.chord;
+                assert!(
+                    !(same_key && first.places.overlaps(second.places)),
+                    "{first:?} と {second:?}"
+                );
+            }
+        }
+    }
+
+    /// どの行も、効く場所で打てばエンジンが受け付ける。場所に入るキーは、Normal は無し、Visual は `vh`（両端を
+    /// 違えて、直前の選択（右へ 1 文字）とも違える。`o` `gv` が動くように）、オペレータのあとは `d`
+    /// （オペレータの行は、同じオペレータを重ねたとき（`dd` `gugu`）だけ効くので、そのオペレータ）
+    #[test]
+    fn every_row_works_where_it_is_placed() {
+        let mut not_working = Vec::new();
+        for binding in VIM {
+            let operator = match binding.bound {
+                Bound::Operator(operator) => operator,
+                _ => Operator::Delete,
+            };
+            let places = [
+                (Place::Normal, ""),
+                (Place::Visual, "vh"),
+                (Place::AfterOperator(operator), operator.key()),
+            ];
+            for (place, keys) in places {
+                let prefix = format!("{keys}{}", lead_keys(binding.lead));
+                if binding.places.contains(place)
+                    && !accepted_somewhere(&format!("{SETUP}{prefix}"), binding.chord)
+                {
+                    not_working.push((prefix, binding.chord));
+                }
+            }
+        }
+        assert_eq!(
+            not_working,
+            [],
+            "効かない行（場所に入るキーと、その行のキー）"
+        );
+    }
+
+    /// 表にない最初のキー（ASCII の 1 文字）は、受け付けない。例外は表に載せないと決めたものだけ:
+    /// 回数の数字・`.`（繰り返し）・矩形の Visual だけのキー・同じオペレータを重ねるキー（`guu`）
+    #[test]
+    fn keys_not_in_the_table_do_nothing() {
+        let cases = [
+            (Place::Normal, "", ".123456789"),
+            (Place::Visual, "vh", "123456789"),
+            (Place::Visual, "<C-v>h", "123456789AIO"),
+            (Place::AfterOperator(Operator::Delete), "d", "123456789"),
+            (
+                Place::AfterOperator(Operator::Lowercase),
+                "gu",
+                "123456789u",
+            ),
+        ];
+        for (place, keys, outside) in cases {
+            let prefix = format!("{SETUP}{keys}");
+            let accepted: String = (' '..='~')
+                .map(Chord::Char)
+                .filter(|&chord| lookup(VIM, None, chord, place).is_none())
+                .filter(|&chord| accepted_somewhere(&prefix, chord))
+                .filter_map(|chord| match chord {
+                    Chord::Char(ch) => Some(ch),
+                    Chord::Control(_) => None,
+                })
+                .collect();
+            assert_eq!(accepted, outside, "{keys:?} のあと");
+        }
+    }
+
+    /// 表は差し替えられる: `h` `l` と `j` `k` を入れ替えた表を渡すと、`h` で右へ動き、案内も入れ替わる
+    #[test]
+    fn the_table_can_be_swapped() {
+        let swap = |ch: char| match ch {
+            'h' => 'l',
+            'l' => 'h',
+            'j' => 'k',
+            'k' => 'j',
+            other => other,
+        };
+        let swapped: Vec<Binding> = VIM
+            .iter()
+            .map(|binding| match binding.chord {
+                Chord::Char(ch) => Binding {
+                    chord: Chord::Char(swap(ch)),
+                    ..*binding
+                },
+                Chord::Control(_) => *binding,
+            })
+            .collect();
+        let settings = Settings {
+            bindings: Box::leak(swapped.into_boxed_slice()),
+            ..Settings::default()
+        };
+        let mut harness = Harness::with_settings("a|bc\nd", settings);
+        harness.keys("h");
+        assert_eq!(harness.marked(), "ab|c\nd");
+        let hints = harness.vim.key_hints(&harness.text);
+        assert_eq!(hints, None);
+        harness.keys("g");
+        let entries = harness
+            .vim
+            .key_hints(&harness.text)
+            .map_or_else(Vec::new, |hints| hints.entries);
+        let keys: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|entry| (entry.keys, entry.description))
+            .filter(|(_, description)| description.contains("display row"))
+            .collect();
+        assert_eq!(
+            keys,
+            [("k", "Down one display row"), ("j", "Up one display row")]
+        );
+    }
+
+    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 10 文字（やり直す・矩形選択・スクロール・数を足す / 引く）
+    #[test]
+    fn control_keys_taken_are_the_ten_vim_uses() {
+        let taken: String = (' '..='~').filter(|&ch| takes_control(VIM, ch)).collect();
+        assert_eq!(taken, "abdefruvxy");
+    }
 
     const OPERATORS: [Operator; 8] = [
         Operator::Delete,

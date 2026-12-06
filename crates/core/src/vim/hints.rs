@@ -130,7 +130,7 @@ impl Vim {
         Some(KeyHints {
             contents,
             more,
-            ..waiting.hints(keymap::VIM)
+            ..waiting.hints(self.settings.bindings)
         })
     }
 }
@@ -463,6 +463,7 @@ impl Waiting {
     }
 }
 
-// 対訳表のテストは、ファイルの中のテストより前だけを読む。上の表の文を読ませるため、最後に置く
+// 対訳表のテストは、ファイルの中のテストより前だけを読む。上の表の文を読ませるため、最後に置く。
+// キーの割り当ての表のテストが、受け付けるかの確かめ方を借りる
 #[cfg(test)]
-mod tests;
+pub(in crate::vim) mod tests;

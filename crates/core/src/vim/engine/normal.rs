@@ -15,7 +15,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 今の場所でキーの割り当ての表を引く（Insert などでは `None`）
     fn lookup(&self, lead: Option<Lead>, chord: Chord) -> Option<Bound> {
         let place = keymap::place(&self.vim.mode, &self.vim.pending)?;
-        keymap::lookup(keymap::VIM, lead, chord, place)
+        keymap::lookup(self.vim.settings.bindings, lead, chord, place)
     }
 
     pub(super) fn normal_key(&mut self, key: Key, control: bool) {

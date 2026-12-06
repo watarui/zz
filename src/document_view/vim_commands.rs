@@ -85,6 +85,7 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
         escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
         shift_width: document.tab_width(config),
         clipboard: config.vim.clipboard,
+        bindings: zz_core::vim::keymap::VIM,
     }
 }
 

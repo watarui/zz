@@ -131,18 +131,18 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     out: Vec<Command>,
 }
 
-/// Normal / Visual モードで Vim が使う Ctrl のキー（キーの割り当ての表に Ctrl の行があるもの。
-/// [`keymap::takes_control`]）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
-/// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
-fn takes_control(key: Key) -> bool {
-    match key {
-        Key::Char(ch) => keymap::takes_control(keymap::VIM, ch),
-        _ => true,
-    }
-}
-
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     // MARK: キーの入口
+
+    /// Normal / Visual モードで Vim が使う Ctrl のキー（キーの割り当ての表に Ctrl の行があるもの。
+    /// [`keymap::takes_control`]）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
+    /// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
+    fn takes_control(&self, key: Key) -> bool {
+        match key {
+            Key::Char(ch) => keymap::takes_control(self.vim.settings.bindings, ch),
+            _ => true,
+        }
+    }
 
     fn key(&mut self, input: KeyInput) -> bool {
         if input.modifier == Modifier::Shift {
@@ -176,7 +176,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Mode::CommandLine(_) => false,
             // Vim が使わない Ctrl のキーは受け取らず、打ちかけのキーも残す。アプリのショートカット
             // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる
-            Mode::Normal | Mode::Visual(_) if control && !takes_control(key) => false,
+            Mode::Normal | Mode::Visual(_) if control && !self.takes_control(key) => false,
             Mode::Normal | Mode::Visual(_) => {
                 self.settle_jump_after_insert();
                 self.record_macro_step(MacroStep::Key(input));
