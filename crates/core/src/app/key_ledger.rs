@@ -15,7 +15,7 @@ use crate::app::grid;
 use crate::i18n::{Language, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{self, Chord, Lead, Operator, Origin, Place, Places};
-use crate::vim::ledger::{self, Compared, Row, Stance};
+use crate::vim::ledger::{self, Row, Stance};
 use crate::vim::{KeyHint, ledger::Note};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表から作って渡す。Core は Action を知らない）
@@ -74,18 +74,19 @@ type Belongs = fn(Option<Lead>) -> bool;
 /// Neovim と意図して違う決めごとを並べる章（1・2・4 章の「一部違う」が、この章の行の番号を指す）
 const DIFFERENCES: usize = 6;
 
-/// 6 章に並ぶ決めごと（Neovim と意図して違うもの）。並びが 6 章の行の番号になる
-fn differences() -> impl Iterator<Item = &'static Note> {
-    ledger::NOTES
-        .iter()
-        .filter(|note| matches!(note.stance, Stance::Differs(_)))
+/// 6 章に並ぶ決めごと（Neovim と意図して違うもの）と、その「zz では」の文。並びが 6 章の行の番号になる
+fn differences() -> impl Iterator<Item = (&'static Note, &'static str)> {
+    ledger::NOTES.iter().filter_map(|note| match note.stance {
+        Stance::Differs { zz, .. } => Some((note, zz)),
+        Stance::Planned | Stance::OnRequest | Stance::Rejected => None,
+    })
 }
 
 /// 6 章の行のうち、`is_row` で見分ける台帳の行を指す決めごとの連番（1 から）
 fn differences_on(is_row: impl Fn(Row) -> bool) -> Vec<usize> {
     differences()
         .enumerate()
-        .filter(|(_, note)| note.rows.iter().any(|&row| is_row(row)))
+        .filter(|(_, (note, _))| note.rows.iter().any(|&row| is_row(row)))
         .map(|(index, _)| index + 1)
         .collect()
 }
@@ -491,34 +492,24 @@ impl Doc {
             crate::text!("Different from Neovim on purpose"),
         );
         self.paragraph(crate::text!(
-            "Diff test: zz is compared with Neovim on random keys. Skipped = cases that hit this difference are not compared; not generated = the test does not type these keys."
+            "The automatic comparison with Neovim (the diff test) also treats these differences as allowed."
         ));
         let rows: Vec<Vec<String>> = differences()
-            .map(|note| {
-                let test = match note.stance {
-                    Stance::Differs(Compared::Skipped(_)) => self.cell(crate::text!("skipped")),
-                    Stance::Differs(Compared::NotGenerated) => {
-                        self.cell(crate::text!("not generated"))
-                    }
-                    Stance::Differs(Compared::OutOfScope)
-                    | Stance::Planned
-                    | Stance::OnRequest
-                    | Stance::Rejected => String::new(),
-                };
+            .map(|(note, zz)| {
                 vec![
                     codes(note.keys),
-                    self.cell(note.about),
+                    self.cell(note.neovim),
+                    self.cell(zz),
                     self.cell(note.reason),
-                    test,
                 ]
             })
             .collect();
         self.table(
             &[
                 crate::text!("Keys"),
-                crate::text!("zz does"),
+                crate::text!("In Neovim"),
+                crate::text!("In zz"),
                 crate::text!("Why"),
-                crate::text!("Diff test"),
             ],
             &rows,
         );
@@ -537,7 +528,7 @@ impl Doc {
             rows.extend(notes.map(|note: &Note| {
                 vec![
                     codes(note.keys),
-                    self.cell(note.about),
+                    self.cell(note.neovim),
                     self.cell(status),
                     self.cell(note.reason),
                 ]
@@ -546,7 +537,7 @@ impl Doc {
         self.table(
             &[
                 crate::text!("Keys"),
-                crate::text!("What"),
+                crate::text!("In Neovim"),
                 crate::text!("Status"),
                 crate::text!("Why"),
             ],
@@ -728,6 +719,72 @@ mod tests {
         }
     }
 
+    /// 6 章の表の列は「キー・Neovim では・zz では・理由」、7 章は「キー・Neovim では・状態・理由」で、どの決めごとも
+    /// 自分の行の番号のところに、その並びで出る（理由が上の行と同じなら「同上」）
+    #[test]
+    fn chapters_six_and_seven_show_each_note_in_its_columns() {
+        let text = markdown(Language::En, &shortcuts());
+        // 章の表の行（見出しの行と、番号の付いた行）
+        let table = |chapter: usize| -> Vec<Vec<String>> {
+            let part = text.split(&format!("\n## {chapter}. ")).nth(1).unwrap();
+            let part = part.split("\n## ").next().unwrap();
+            part.lines()
+                .filter(|line| line.starts_with('|') && !line.starts_with("| ---"))
+                .map(cells)
+                .collect()
+        };
+        // 決めごとから組み立てた行（`cells` は `\|` を `|` に戻すので、ここもそろえる）
+        let expected = |number: String, note: &Note, third: &str, above: Option<&Note>| {
+            let keys = if note.keys.is_empty() {
+                NONE.to_string()
+            } else {
+                codes(note.keys).replace("\\|", "|")
+            };
+            let repeated = above.is_some_and(|above| above.reason == note.reason)
+                && note.reason.chars().count() >= REPEATED_FROM;
+            let reason = if repeated {
+                "Same as above"
+            } else {
+                note.reason
+            };
+            vec![
+                number,
+                keys,
+                note.neovim.to_string(),
+                third.to_string(),
+                reason.to_string(),
+            ]
+        };
+
+        let sixth = table(DIFFERENCES);
+        assert_eq!(sixth[0], ["No.", "Keys", "In Neovim", "In zz", "Why"]);
+        let notes: Vec<(&Note, &str)> = differences().collect();
+        assert_eq!(sixth.len(), notes.len() + 1);
+        for (index, &(note, zz)) in notes.iter().enumerate() {
+            let above = index.checked_sub(1).map(|above| notes[above].0);
+            let number = format!("{DIFFERENCES}-{}", index + 1);
+            assert_eq!(sixth[index + 1], expected(number, note, zz, above));
+        }
+
+        let seventh = table(7);
+        assert_eq!(seventh[0], ["No.", "Keys", "In Neovim", "Status", "Why"]);
+        let mut rows = 0;
+        let mut above = None;
+        for (stance, status) in [
+            (Stance::Planned, "planned"),
+            (Stance::OnRequest, "on request"),
+            (Stance::Rejected, "rejected"),
+        ] {
+            for note in ledger::NOTES.iter().filter(|note| note.stance == stance) {
+                rows += 1;
+                let number = format!("7-{rows}");
+                assert_eq!(seventh[rows], expected(number, note, status, above));
+                above = Some(note);
+            }
+        }
+        assert_eq!(seventh.len(), rows + 1);
+    }
+
     /// 6 章の決めごとが指す行は、1・2・4 章の「Neovim」の欄が「同じ」でない。由来が同じ行は「一部違う」で、
     /// 指している決めごとの 6 章の行の番号をすべて並べる（`partly differs (6-3, 6-21)`）
     #[test]
@@ -756,7 +813,7 @@ mod tests {
         let pointing = |is_row: &dyn Fn(Row) -> bool| -> Vec<String> {
             ledger::NOTES
                 .iter()
-                .filter(|note| matches!(note.stance, Stance::Differs(_)))
+                .filter(|note| matches!(note.stance, Stance::Differs { .. }))
                 .enumerate()
                 .filter(|(_, note)| note.rows.iter().any(|&row| is_row(row)))
                 .map(|(index, _)| format!("6-{}", index + 1))
@@ -869,7 +926,7 @@ mod tests {
     fn keys_in_chapter_six_point_to_their_rows() {
         let differences = ledger::NOTES
             .iter()
-            .filter(|note| matches!(note.stance, Stance::Differs(_)));
+            .filter(|note| matches!(note.stance, Stance::Differs { .. }));
         for note in differences {
             for &key in note.keys {
                 let bindings: Vec<_> = keymap::VIM
@@ -892,7 +949,7 @@ mod tests {
                         || others.iter().any(|other| row.is_other_key(other))
                         || commands.iter().any(|entry| row.is_ex(entry))
                 });
-                assert!(points, "{key}（{}）", note.about);
+                assert!(points, "{key}（{}）", note.neovim);
             }
         }
     }
