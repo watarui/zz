@@ -6,7 +6,11 @@
 //!
 //! どの行も、3 つの保存済みのファイルのタブ（真ん中を選んでいる）で始める。中身を変えていないファイルなので、
 //! タブを閉じても確認は出ない。
+//!
+//! 最後に、表表示（CSV）のタブにフォーカスがあるときの `gt` `gT` `{N}gt` を確かめる（表のキーはテキストの Vim と
+//! 別の機能が受け、同じタブの頼みを出す）。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
@@ -14,7 +18,7 @@ use zz_core::app::find::Panel;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::vim::ModeKind;
 
-use super::{active_text, file, open_with, selected, session, tab_ids};
+use super::{active_path, active_text, file, open_path, open_with, selected, session, tab_ids};
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys as keys_in, press, primary};
@@ -279,4 +283,88 @@ fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
     keys_in(cx, "x");
     press(cx, &primary("z"));
     assert_eq!(active_text(&workspace, cx).as_deref(), Some(MIDDLE));
+}
+
+// ---- 表表示（CSV）のタブでも、`gt` `gT` `{N}gt` でタブを移る（表のキーはテキストの Vim と別の機能が受ける） ----
+
+/// 表で開く CSV の中身
+const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\n";
+
+/// テキストのタブ `a` `b` `c` `d`（`c` を選んでいる）のあとに CSV を表で開き、表のカーソルを 2 行目の 2 列目に動かす。
+/// タブの並びは `a` `b` `c` 表 `d`（表は 4 番目。次・前・2 番目がどれも違うタブになる）。表の画面を返す
+fn open_table_among_tabs(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "a\n")
+            .with_file("/w/b.txt", "b\n")
+            .with_file("/w/c.txt", "c\n")
+            .with_file("/w/d.txt", "d\n")
+            .with_file("/w/t.csv", TABLE),
+    );
+    let tabs = vec![
+        file(1, "/w/a.txt"),
+        file(2, "/w/b.txt"),
+        file(3, "/w/c.txt"),
+        file(4, "/w/d.txt"),
+    ];
+    let config = AppConfig {
+        keymap: Keymap::Vim,
+        ..AppConfig::default()
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), config);
+    open_path(&workspace, cx, "/w/t.csv");
+    let table = active_view(&workspace, cx).expect("the table tab is selected");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4]);
+    // キーが表に届いている（表のカーソルが動く）
+    keys_in(cx, "jl");
+    assert_eq!(grid_cursor(&table, cx), "grid=1:1");
+    (workspace, table, cx)
+}
+
+/// 表のカーソル（`summary` の `grid=行:列`。表表示でなければ `grid=-`）
+fn grid_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    let summary = view.read_with(cx, DocumentView::summary);
+    summary
+        .split_whitespace()
+        .find(|word| word.starts_with("grid="))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// 表にフォーカスがあるときに `keys` を打つと `path` のタブに移り、表はそのまま残る
+fn table_keys_select(cx: &mut TestAppContext, keys: &str, path: &str) {
+    let (workspace, table, cx) = open_table_among_tabs(cx);
+    keys_in(cx, keys);
+    assert_eq!(
+        active_path(&workspace, cx),
+        Some(PathBuf::from(path)),
+        "{keys}"
+    );
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4], "{keys}");
+    assert_eq!(grid_cursor(&table, cx), "grid=1:1", "{keys}");
+    assert_eq!(
+        table.read_with(cx, |view, cx| view.text(cx).to_string()),
+        TABLE
+    );
+}
+
+#[gpui_kit::test]
+fn table_gt_selects_the_next_tab(cx: &mut TestAppContext) {
+    table_keys_select(cx, "gt", "/w/d.txt");
+}
+
+#[gpui_kit::test]
+fn table_capital_gt_selects_the_previous_tab(cx: &mut TestAppContext) {
+    table_keys_select(cx, "gT", "/w/c.txt");
+}
+
+#[gpui_kit::test]
+fn table_count_gt_selects_that_tab(cx: &mut TestAppContext) {
+    table_keys_select(cx, "2gt", "/w/b.txt");
 }
