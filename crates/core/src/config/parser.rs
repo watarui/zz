@@ -92,6 +92,12 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     });
     reader.section(&root, "files", &mut config.files, |r, t, files| {
         r.field(t, "files.recent", &mut files.recent, int_in(1..=1000));
+        r.field(
+            t,
+            "files.read_only_tracked",
+            &mut files.read_only_tracked,
+            boolean,
+        );
     });
     reader.section(&root, "ai", &mut config.ai, |r, t, ai| {
         r.field(t, "ai.command", &mut ai.command, non_blank);
@@ -694,6 +700,20 @@ command_color = "#666666"
             "不正なら既定（折り返さない）"
         );
         assert_eq!(keys(&outcome), ["csv.soft_wrap"]);
+    }
+
+    #[test]
+    fn reads_read_only_for_tracked_files() {
+        assert!(!parse("").unwrap().config.files.read_only_tracked);
+        let outcome = parse("[files]\nread_only_tracked = true").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(outcome.config.files.read_only_tracked);
+        let outcome = parse("[files]\nread_only_tracked = \"yes\"").unwrap();
+        assert!(
+            !outcome.config.files.read_only_tracked,
+            "不正なら既定（読み取り専用にしない）"
+        );
+        assert_eq!(keys(&outcome), ["files.read_only_tracked"]);
     }
 
     #[test]
