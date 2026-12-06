@@ -5,7 +5,11 @@
 //!
 //! 割り当てる順は、表の行の順・行の中で書いた順・キーごとに文脈の順。GPUI は同じキーならあとに割り当てたものを
 //! 優先し、パレットのキーの欄にもあとのものを出す。macOS のメニューバーは逆に、アクションの割り当てのうち
-//! 文脈なしの先のものを項目の横に出す。どちらも順に意味がある（できあがる割り当ては `listing_tests` が固定する）。
+//! 文脈なしの先のものを項目の横に出す。どちらも順に意味がある。
+//!
+//! テストは、できあがる割り当ての全部の一覧を持たない。見張るのは、表の不変条件（書き間違いがない・同じ文脈の
+//! 同じキーを 2 つの Action に割り当てない・文脈の重なる同じキーは決めたものだけ）と、OS ごとのキーの作り方と、
+//! 指が覚えている少数のキー。表に行を足すだけなら、テストを直さなくてよい。
 //!
 //! Vim のキーは Action ではなく、タブの画面が先に横取りする（`document_view::vim_input`）。
 //! 表に書くのは、Vim を使っていてもいなくても効くアプリのショートカット。
@@ -98,13 +102,14 @@ pub fn bind(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod listing_tests;
-
-#[cfg(test)]
 mod tests {
-    use gpui_kit::{Action, TestAppContext};
+    use std::collections::BTreeMap;
+
+    use gpui_kit::{Action, OperatingSystem, TestAppContext};
 
     use super::*;
+
+    // MARK: 書き方をその OS のキーにする（表の中身ではなく、作り方）
 
     #[test]
     fn primary_is_cmd_on_macos_and_ctrl_on_linux() {
@@ -144,71 +149,32 @@ mod tests {
         assert_eq!(keystrokes(Keys::Exact("escape"), Os::Linux), ["escape"]);
     }
 
-    /// macOS のメニューバーの項目の横に出るキー。gpui の macOS のメニューと同じく、アクションの割り当てを
-    /// 割り当てた順に見て、文脈なしか、gpui が見る既定の文脈（`Workspace` `Pane` `Editor`）で効く最初のもの
-    /// （gpui-component が先に割り当てるコピーなどは `Input` `Root` の文脈なので、この表の順で決まる）
-    fn macos_menu_key(bindings: &[KeyBinding], action: &dyn Action) -> Option<String> {
-        use gpui_kit::{KeyContext, OperatingSystem};
-        let mut context = KeyContext::new_with_defaults(OperatingSystem::Mac);
-        for name in ["Workspace", "Pane", "Editor"] {
-            context.add(name);
-        }
-        let contexts = [context];
+    // MARK: できあがる割り当て（表の不変条件と、少数の抜き取り。全部の一覧は持たない）
+
+    /// 表から作る、その OS の割り当て（割り当てる順）
+    fn bindings(os: Os, cx: &App) -> Vec<KeyBinding> {
+        let (bindings, problems) = key_bindings(&registry::commands(), os, cx);
+        assert_eq!(problems, Vec::<String>::new(), "{os:?}");
         bindings
+    }
+
+    /// 割り当て 1 つのキー（その OS の書き方）
+    fn keys_of(binding: &KeyBinding, os: Os) -> String {
+        let written_for = match os {
+            Os::MacOs => OperatingSystem::Mac,
+            Os::Linux => OperatingSystem::Linux,
+        };
+        let keys: Vec<String> = binding
+            .keystrokes()
             .iter()
-            .filter(|binding| binding.action().partial_eq(action))
-            .find(|binding| {
-                binding
-                    .predicate()
-                    .is_none_or(|predicate| predicate.eval(&contexts))
-            })
-            .map(|binding| {
-                let keys: Vec<String> = binding
-                    .keystrokes()
-                    .iter()
-                    .map(|keystroke| keystroke.unparse(OperatingSystem::Mac))
-                    .collect();
-                keys.join(" ")
-            })
+            .map(|keystroke| keystroke.unparse(written_for))
+            .collect();
+        keys.join(" ")
     }
 
-    /// 編集メニューのコピー・カット・貼り付けの横には、Linux 向けの Ctrl-Insert などではなく Cmd-C / X / V を出す
-    #[gpui_kit::test]
-    fn macos_edit_menu_shows_cmd_keys_for_the_clipboard(cx: &mut TestAppContext) {
-        use gpui_kit::base::input::{Copy, Cut, Paste};
-        cx.update(|cx| {
-            let (bindings, _) = key_bindings(&registry::commands(), Os::MacOs, cx);
-            let shown = |action: &dyn Action| macos_menu_key(&bindings, action);
-            assert_eq!(shown(&Copy).as_deref(), Some("cmd-c"));
-            assert_eq!(shown(&Cut).as_deref(), Some("cmd-x"));
-            assert_eq!(shown(&Paste).as_deref(), Some("cmd-v"));
-        });
-    }
-
-    /// 閉じたタブを開き直すキーは、macOS では Cmd-Shift-T、Linux では Ctrl-Shift-T（Super でも受ける）
-    #[gpui_kit::test]
-    fn reopen_closed_tab_is_primary_shift_t_on_both_oses(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let keys = |os: Os| -> Vec<String> {
-                let written_for = match os {
-                    Os::MacOs => gpui_kit::OperatingSystem::Mac,
-                    Os::Linux => gpui_kit::OperatingSystem::Linux,
-                };
-                let (bindings, _) = key_bindings(&registry::commands(), os, cx);
-                bindings
-                    .iter()
-                    .filter(|binding| {
-                        binding
-                            .action()
-                            .partial_eq(&crate::actions::ReopenClosedTab)
-                    })
-                    .flat_map(KeyBinding::keystrokes)
-                    .map(|keystroke| keystroke.unparse(written_for))
-                    .collect()
-            };
-            assert_eq!(keys(Os::MacOs), ["cmd-shift-t"]);
-            assert_eq!(keys(Os::Linux), ["super-shift-t", "ctrl-shift-t"]);
-        });
+    /// 割り当て 1 つの文脈（文脈なしは `None`）
+    fn context_of(binding: &KeyBinding) -> Option<String> {
+        binding.predicate().map(|predicate| predicate.to_string())
     }
 
     /// 表のキーと文脈に書き間違いがない（どちらの OS でも、すべて GPUI の割り当てになる）
@@ -226,6 +192,188 @@ mod tests {
                 assert_eq!(problems, Vec::<String>::new(), "{os:?}");
                 assert_eq!(bindings.len(), expected, "{os:?}");
             }
+        });
+    }
+
+    /// 同じ文脈の同じキーに、別々の Action を割り当てない（あとのものだけが効き、先のものは死ぬ）
+    #[gpui_kit::test]
+    fn no_key_is_bound_to_two_actions_in_the_same_context(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            for os in [Os::MacOs, Os::Linux] {
+                let mut seen: BTreeMap<(String, Option<String>), &str> = BTreeMap::new();
+                let mut conflicts = Vec::new();
+                let bindings = bindings(os, cx);
+                for binding in &bindings {
+                    let action = binding.action().name();
+                    let slot = (keys_of(binding, os), context_of(binding));
+                    if let Some(previous) = seen.insert(slot.clone(), action)
+                        && previous != action
+                    {
+                        conflicts.push(format!("{slot:?}: {previous} / {action}"));
+                    }
+                }
+                assert_eq!(conflicts, Vec::<String>::new(), "{os:?}");
+            }
+        });
+    }
+
+    /// 2 つの文脈が、同じところで効きうるか。文脈なしはどこでも効く。`A > Input` は `Input` の中で効く
+    fn overlaps(a: Option<&str>, b: Option<&str>) -> bool {
+        match (a, b) {
+            (None, _) | (_, None) => true,
+            (Some(a), Some(b)) => {
+                a == b || a.ends_with(&format!(" > {b}")) || b.ends_with(&format!(" > {a}"))
+            }
+        }
+    }
+
+    #[test]
+    fn contexts_overlap_when_one_is_global_or_nested_in_the_other() {
+        assert!(overlaps(None, Some("Input")));
+        assert!(overlaps(Some("Input"), Some("Input")));
+        assert!(overlaps(Some("Command > Input"), Some("Input")));
+        assert!(overlaps(Some("Input"), Some("FindBar > Input")));
+        assert!(!overlaps(Some("FindBar"), Some("AiBar")));
+        assert!(!overlaps(Some("Command"), Some("Input")));
+    }
+
+    /// `Action (文脈)`
+    fn action_in_context(binding: &KeyBinding) -> String {
+        let action = binding.action().name();
+        match context_of(binding) {
+            Some(context) => format!("{action} ({context})"),
+            None => action.to_string(),
+        }
+    }
+
+    /// 同じキーを、文脈が重なりうる別々の Action に割り当てたもの（キーの順。キーごとに割り当てた順）
+    fn shared_keys(bindings: &[KeyBinding], os: Os) -> Vec<String> {
+        let mut keys: BTreeMap<String, Vec<&KeyBinding>> = BTreeMap::new();
+        for binding in bindings {
+            keys.entry(keys_of(binding, os)).or_default().push(binding);
+        }
+        keys.into_iter()
+            .filter(|(_, bound)| {
+                bound.iter().enumerate().any(|(index, a)| {
+                    bound[index + 1..].iter().any(|b| {
+                        a.action().name() != b.action().name()
+                            && overlaps(context_of(a).as_deref(), context_of(b).as_deref())
+                    })
+                })
+            })
+            .map(|(key, bound)| {
+                let actions: Vec<String> = bound.iter().map(|b| action_in_context(b)).collect();
+                format!("{key}: {}", actions.join(", "))
+            })
+            .collect()
+    }
+
+    /// 文脈の重なる同じキーを別々の Action に割り当てるのは、決めたものだけ（重なる所ではあとのものが効き、
+    /// 先のものは隠れるので、割り当てた順まで見る）。macOS は一覧の上下（一覧の中の入力欄）と Emacs 風のキー
+    /// （入力欄）。一覧の中の入力欄では深さが同じなので、あとに割り当てた入力欄のほうが効く
+    #[gpui_kit::test]
+    fn keys_shared_by_overlapping_contexts_on_macos(cx: &mut TestAppContext) {
+        let shown = cx.update(|cx| shared_keys(&bindings(Os::MacOs, cx), Os::MacOs));
+        assert_eq!(
+            shown,
+            [
+                "ctrl-n: ui::SelectDown (Command), ui::SelectDown (Command > Input), ui::SelectDown (List), ui::SelectDown (List > Input), ui::SelectDown (PopupMenu), input::MoveDown (Input)",
+                "ctrl-p: ui::SelectUp (Command), ui::SelectUp (Command > Input), ui::SelectUp (List), ui::SelectUp (List > Input), ui::SelectUp (PopupMenu), input::MoveUp (Input)",
+            ]
+        );
+    }
+
+    /// Linux で文脈の重なる同じキーは Ctrl-P だけ: ファイルの検索（文脈なし）と一覧の上（一覧の中）。文脈なしは
+    /// 一番深い文脈と同じ深さに数えるので、一覧の中ではあとに割り当てた一覧の上のほうが効く
+    #[gpui_kit::test]
+    fn keys_shared_by_overlapping_contexts_on_linux(cx: &mut TestAppContext) {
+        let shown = cx.update(|cx| shared_keys(&bindings(Os::Linux, cx), Os::Linux));
+        assert_eq!(
+            shown,
+            [
+                "ctrl-p: zz::ToggleFileFinder, ui::SelectUp (Command), ui::SelectUp (Command > Input), ui::SelectUp (List), ui::SelectUp (List > Input), ui::SelectUp (PopupMenu)",
+            ]
+        );
+    }
+
+    /// 指が覚えている少数のキーの抜き取り（どれも文脈なしで受ける）。表のほかの行のキーは期待値で持たず、
+    /// 上の不変条件だけで見張る
+    #[gpui_kit::test]
+    fn familiar_keys_on_both_oses(cx: &mut TestAppContext) {
+        use crate::actions::{
+            CloseTab, NewTab, OpenFile, Quit, ReopenClosedTab, Save, ToggleFileFinder,
+            TogglePalette,
+        };
+        use crate::document_view::ShowFind;
+        use gpui_kit::base::input::{Copy, Cut, Paste};
+        // Action・macOS・Linux
+        let familiar: [(&dyn Action, &str, &str); 12] = [
+            (&Save, "cmd-s", "ctrl-s"),
+            (&OpenFile, "cmd-o", "ctrl-o"),
+            (&NewTab, "cmd-t", "ctrl-t"),
+            (&CloseTab, "cmd-w", "ctrl-w"),
+            (&ReopenClosedTab, "cmd-shift-t", "ctrl-shift-t"),
+            (&ShowFind, "cmd-f", "ctrl-f"),
+            (&TogglePalette, "cmd-shift-p", "ctrl-shift-p"),
+            (&ToggleFileFinder, "cmd-p", "ctrl-p"),
+            (&Copy, "cmd-c", "ctrl-insert"),
+            (&Cut, "cmd-x", "shift-delete"),
+            (&Paste, "cmd-v", "shift-insert"),
+            (&Quit, "cmd-q", "ctrl-q"),
+        ];
+        cx.update(|cx| {
+            for os in [Os::MacOs, Os::Linux] {
+                let bindings = bindings(os, cx);
+                let missing: Vec<String> = familiar
+                    .iter()
+                    .filter_map(|&(action, macos, linux)| {
+                        let key = match os {
+                            Os::MacOs => macos,
+                            Os::Linux => linux,
+                        };
+                        let bound = bindings.iter().any(|binding| {
+                            binding.predicate().is_none()
+                                && keys_of(binding, os) == key
+                                && binding.action().partial_eq(action)
+                        });
+                        (!bound).then(|| format!("{key}: {}", action.name()))
+                    })
+                    .collect();
+                assert_eq!(missing, Vec::<String>::new(), "{os:?}");
+            }
+        });
+    }
+
+    /// macOS のメニューバーの項目の横に出るキー。gpui の macOS のメニューと同じく、アクションの割り当てを
+    /// 割り当てた順に見て、文脈なしか、gpui が見る既定の文脈（`Workspace` `Pane` `Editor`）で効く最初のもの
+    /// （gpui-component が先に割り当てるコピーなどは `Input` `Root` の文脈なので、この表の順で決まる）
+    fn macos_menu_key(bindings: &[KeyBinding], action: &dyn Action) -> Option<String> {
+        let mut context = gpui_kit::KeyContext::new_with_defaults(OperatingSystem::Mac);
+        for name in ["Workspace", "Pane", "Editor"] {
+            context.add(name);
+        }
+        let contexts = [context];
+        bindings
+            .iter()
+            .filter(|binding| binding.action().partial_eq(action))
+            .find(|binding| {
+                binding
+                    .predicate()
+                    .is_none_or(|predicate| predicate.eval(&contexts))
+            })
+            .map(|binding| keys_of(binding, Os::MacOs))
+    }
+
+    /// 編集メニューのコピー・カット・貼り付けの横には、Linux 向けの Ctrl-Insert などではなく Cmd-C / X / V を出す
+    #[gpui_kit::test]
+    fn macos_edit_menu_shows_cmd_keys_for_the_clipboard(cx: &mut TestAppContext) {
+        use gpui_kit::base::input::{Copy, Cut, Paste};
+        cx.update(|cx| {
+            let bindings = bindings(Os::MacOs, cx);
+            let shown = |action: &dyn Action| macos_menu_key(&bindings, action);
+            assert_eq!(shown(&Copy).as_deref(), Some("cmd-c"));
+            assert_eq!(shown(&Cut).as_deref(), Some("cmd-x"));
+            assert_eq!(shown(&Paste).as_deref(), Some("cmd-v"));
         });
     }
 }

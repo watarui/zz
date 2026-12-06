@@ -13,7 +13,8 @@
 //! キーは表の行の順に、行の中では書いた順に割り当てる。GPUI は同じキーで文脈の深さが同じなら、あとに
 //! 割り当てたものを使う（文脈なしは、いちばん深い文脈と同じ深さに数える）。そのため、同じキーを文脈の重なる
 //! 別々のコマンドに割り当てるときは、先に効かせたいほうを後ろの行に置く（一覧の上下は、Linux の Ctrl-P の
-//! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。どれも `keymap` のテストが期待値で見張る。
+//! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。文脈の重なる同じキーは決めたものだけにし、
+//! その順を `keymap` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
 //!
 //! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーとタブの右クリックメニューはまとまり（[`MenuGroup`]・
 //! [`TabMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの順と、メニューの骨組み（区切り・
@@ -279,27 +280,31 @@ impl Command {
 
     /// パレットの `group` に並べる（選ばれたら行の Action を送る）
     fn palette(
+        self,
+        group: PaletteGroup,
+        name: &'static str,
+        label: &'static str,
+        keywords: &'static [&'static str],
+    ) -> Self {
+        self.palette_runs(group, name, label, keywords, PaletteRun::Action)
+    }
+
+    /// パレットの `group` に並べ、選ばれたら行の Action を送る代わりに `run` をする
+    fn palette_runs(
         mut self,
         group: PaletteGroup,
         name: &'static str,
         label: &'static str,
         keywords: &'static [&'static str],
+        run: PaletteRun,
     ) -> Self {
         self.palette = Some(PaletteItem {
             group,
             name,
             label,
             keywords,
-            run: PaletteRun::Action,
+            run,
         });
-        self
-    }
-
-    /// パレットで選ばれたときに、行の Action を送る代わりに `run` をする（[`Command::palette`] のあとに書く）
-    fn palette_runs(mut self, run: PaletteRun) -> Self {
-        if let Some(item) = &mut self.palette {
-            item.run = run;
-        }
         self
     }
 
@@ -735,54 +740,51 @@ pub fn commands() -> Vec<Command> {
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
         command("editor.toggle_soft_wrap", ToggleWrap)
             .key(Toggle("w"))
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle soft wrap",
                 zz_core::text!("Toggle Soft Wrap"),
                 &[],
+                PaletteRun::Document(DocumentEvent::SetOption(VimOption::Wrap, vim::Toggle::Flip)),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
-                VimOption::Wrap,
-                vim::Toggle::Flip,
-            )))
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Soft Wrap")),
         command("editor.toggle_line_numbers", ToggleLineNumbers)
             .key(Toggle("l"))
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle line numbers",
                 zz_core::text!("Toggle Line Numbers"),
                 &[],
+                PaletteRun::Document(DocumentEvent::SetOption(
+                    VimOption::LineNumbers,
+                    vim::Toggle::Flip,
+                )),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
-                VimOption::LineNumbers,
-                vim::Toggle::Flip,
-            )))
             .menu(
                 MenuGroup::ViewToggles,
                 zz_core::text!("Toggle Line Numbers"),
             ),
         command("editor.toggle_invisibles", ToggleInvisibles)
             .key(Toggle("i"))
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle invisibles",
                 zz_core::text!("Toggle Invisibles"),
                 &["whitespace list"],
+                PaletteRun::Document(DocumentEvent::SetOption(
+                    VimOption::Invisibles,
+                    vim::Toggle::Flip,
+                )),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
-                VimOption::Invisibles,
-                vim::Toggle::Flip,
-            )))
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Invisibles")),
         command("editor.toggle_read_only", ToggleReadOnly)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle read only",
                 zz_core::text!("Toggle Read-Only"),
                 &["lock"],
+                PaletteRun::Document(DocumentEvent::ToggleReadOnly),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::ToggleReadOnly))
             .menu(MenuGroup::FileReadOnly, zz_core::text!("Toggle Read-Only")),
         // MARK: 表（CSV / TSV）
         command("table.toggle", ToggleTable)
@@ -898,43 +900,43 @@ pub fn commands() -> Vec<Command> {
         // MARK: 比べる（パレットからは、Action ではなく選んでいるタブを直に比べる。ほかのタブと比べるものは
         // パレットでは値で増える項目として並べる）
         command("diff.compare_with_saved", CompareWithSaved)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "diff: compare with saved",
                 zz_core::text!("Compare: Saved File"),
                 &["diff"],
+                PaletteRun::Compare(Compare::Saved),
             )
-            .palette_runs(PaletteRun::Compare(Compare::Saved))
             .menu(MenuGroup::FileCompare, zz_core::text!("With Saved File")),
         command("git.compare_with_head", CompareWithHead)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "git: compare with HEAD",
                 zz_core::text!("Compare: Last Commit (HEAD)"),
                 &["diff"],
+                PaletteRun::Compare(Compare::Head),
             )
-            .palette_runs(PaletteRun::Compare(Compare::Head))
             .menu(
                 MenuGroup::FileCompare,
                 zz_core::text!("With Last Commit (HEAD)"),
             ),
         command("diff.compare_with_clipboard", CompareWithClipboard)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "diff: compare with clipboard",
                 zz_core::text!("Compare: Clipboard"),
                 &["diff"],
+                PaletteRun::Compare(Compare::Clipboard),
             )
-            .palette_runs(PaletteRun::Compare(Compare::Clipboard))
             .menu(MenuGroup::FileCompare, zz_core::text!("With Clipboard")),
         command("diff.compare_with_file", CompareWithFile)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "diff: compare with file",
                 zz_core::text!("Compare: Choose File"),
                 &["diff"],
+                PaletteRun::Compare(Compare::File),
             )
-            .palette_runs(PaletteRun::Compare(Compare::File))
             .menu(MenuGroup::FileCompare, zz_core::text!("With File…")),
         // MARK: 差分のタブ
         command("diff.toggle_layout", ToggleDiffLayout)
@@ -1035,6 +1037,35 @@ mod tests {
         assert!(!is_well_formed("tab.bar.cycle"));
         assert!(!is_well_formed("Tab.next"));
         assert!(!is_well_formed(".next"));
+    }
+
+    /// パレット・メニューバー・タブの右クリックメニューに出すものには名前がある。パレットの名前は
+    /// `分類: すること` で、分類は ID と同じ（ID の `_` は空白）
+    #[test]
+    fn every_place_has_a_name_and_palette_names_share_the_id_category() {
+        let mut problems = Vec::new();
+        for command in commands() {
+            if let Some(item) = &command.palette {
+                let category = command.id.split('.').next().map(|c| c.replace('_', " "));
+                let named = item.name.split_once(": ").is_some_and(|(head, rest)| {
+                    Some(head.to_string()) == category && !rest.is_empty()
+                });
+                if !named || item.label.is_empty() {
+                    problems.push(format!(
+                        "パレット: {} {:?} {:?}",
+                        command.id, item.name, item.label
+                    ));
+                }
+            }
+            let menu_labels = [
+                command.menu.as_ref().map(|place| place.label),
+                command.tab_menu.as_ref().map(|place| place.label),
+            ];
+            if menu_labels.contains(&Some("")) {
+                problems.push(format!("メニュー: {}", command.id));
+            }
+        }
+        assert_eq!(problems, Vec::<String>::new());
     }
 
     /// 同じ Action を 2 つのコマンドに書かない（Action からコマンドが 1 つに決まる）

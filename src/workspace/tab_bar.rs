@@ -507,67 +507,67 @@ impl Render for DraggedTab {
 mod tests {
     use super::*;
 
-    /// メニューの並びを読める形に（`[x]` は印・`(…)` は選べない・`---` は区切り。`→` の右は送る Action）
-    fn layout(clicked: Clicked) -> Vec<String> {
-        tab_menu(clicked)
-            .into_iter()
-            .map(|entry| match entry {
-                MenuEntry::Item {
-                    label,
-                    action,
-                    look,
-                } => {
-                    let label = match look {
-                        Look::Plain => label.to_string(),
-                        Look::Checked => format!("[x] {label}"),
-                        Look::Disabled => format!("({label})"),
-                    };
-                    format!("{label} → {}", action.name())
-                }
-                MenuEntry::Separator => "---".to_string(),
-            })
-            .collect()
+    /// 右クリックしたタブの様子の 4 通り（ピン留め・ファイルの有無）
+    fn every_clicked() -> [Clicked; 4] {
+        [(false, true), (true, true), (false, false), (true, false)]
+            .map(|(pinned, has_path)| Clicked { pinned, has_path })
     }
 
-    /// タブの右クリックメニューの並びと見せ方（コマンドの表から作る。表を直したら、ここで並びの変化に気づく）
+    /// 項目の見せ方は、表に書いた見せ方と右クリックしたタブ（ピン留め・ファイルの有無）で決まる
     #[test]
-    fn tab_menu_layout() {
-        let reveal = format!("{} → zz::RevealInFileManager", registry::REVEAL_LABEL);
-        let file_tab = Clicked {
-            pinned: false,
-            has_path: true,
-        };
+    fn looks_follow_the_clicked_tab() {
+        use Look::{Checked, Disabled, Plain};
+        let states = [
+            TabMenuState::Plain,
+            TabMenuState::CheckedWhenPinned,
+            TabMenuState::DisabledWhenPinned,
+            TabMenuState::DisabledWithoutPath,
+        ];
+        let looks = every_clicked().map(|clicked| states.map(|state| clicked.look(state)));
         assert_eq!(
-            layout(file_tab),
+            looks,
             [
-                "Pin → zz::TogglePin",
-                "---",
-                "Close Tab → zz::CloseTab",
-                "Close Other Tabs → zz::CloseOtherTabs",
-                "Close Tabs to the Right → zz::CloseTabsToRight",
-                "---",
-                "Copy Path → zz::CopyPath",
-                &reveal,
+                [Plain, Plain, Plain, Plain],
+                [Plain, Checked, Disabled, Plain],
+                [Plain, Plain, Plain, Disabled],
+                [Plain, Checked, Disabled, Disabled],
             ]
         );
-        // ピン留めしたスクラッチパッド: 印が付き、閉じられず、パスの項目も選べない
-        let pinned_scratch = Clicked {
-            pinned: true,
-            has_path: false,
-        };
-        assert_eq!(
-            layout(pinned_scratch),
-            [
-                "[x] Pin → zz::TogglePin",
-                "---",
-                "(Close Tab) → zz::CloseTab",
-                "Close Other Tabs → zz::CloseOtherTabs",
-                "Close Tabs to the Right → zz::CloseTabsToRight",
-                "---",
-                "(Copy Path) → zz::CopyPath",
-                &format!("({}) → zz::RevealInFileManager", registry::REVEAL_LABEL),
-            ]
-        );
+    }
+
+    /// コマンドの表でタブのメニューに置くとしたものは、どのタブでもちょうど 1 回出る。区切りは項目の間だけで、
+    /// 同じ名前の項目が 2 つない（まとまりを足したのに [`tab_menu`] に並べ忘れる・まとまりが空になると見つかる）
+    #[test]
+    fn every_command_for_the_tab_menu_is_placed_once_between_separators() {
+        let mut placed: Vec<&str> = registry::commands()
+            .iter()
+            .filter(|command| command.tab_menu.is_some())
+            .map(|command| command.action.name())
+            .collect();
+        placed.sort_unstable();
+        for clicked in every_clicked() {
+            let entries = tab_menu(clicked);
+            let mut shown: Vec<&str> = Vec::new();
+            let mut labels = std::collections::BTreeSet::new();
+            for entry in &entries {
+                if let MenuEntry::Item { label, action, .. } = entry {
+                    shown.push(action.name());
+                    assert!(labels.insert(*label), "{label} が 2 つある");
+                }
+            }
+            shown.sort_unstable();
+            assert_eq!(shown, placed, "{clicked:?}");
+            let separators: Vec<bool> = entries
+                .iter()
+                .map(|entry| matches!(entry, MenuEntry::Separator))
+                .collect();
+            assert!(
+                separators.first() != Some(&true)
+                    && separators.last() != Some(&true)
+                    && !separators.windows(2).any(|pair| pair[0] && pair[1]),
+                "{clicked:?}: {separators:?}"
+            );
+        }
     }
 
     #[test]

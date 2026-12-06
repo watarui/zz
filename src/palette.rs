@@ -265,11 +265,47 @@ fn file_entries() -> Vec<Entry> {
 }
 
 #[cfg(test)]
-mod listing_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 並んだ項目を、表の行は一覧（[`PaletteGroup`]）の名前に、値で増える項目は `(values)` にして、
+    /// 続く同じものを 1 つにまとめる（一覧の中身ではなく、一覧の並びだけを見る）
+    fn groups(scope: Scope<'_>) -> Vec<String> {
+        let commands = registry::commands();
+        let mut groups: Vec<String> = Vec::new();
+        for entry in entries(scope) {
+            let group = entry
+                .id
+                .and_then(|id| commands.iter().find(|command| command.id == id))
+                .and_then(|command| command.palette.as_ref())
+                .map_or_else(
+                    || "(values)".to_string(),
+                    |item| format!("{:?}", item.group),
+                );
+            if groups.last() != Some(&group) {
+                groups.push(group);
+            }
+        }
+        groups
+    }
+
+    /// 選んでいるタブで効く一覧だけを、どのタブでも効く操作を先にして並べる
+    #[test]
+    fn each_tab_lists_its_own_groups_after_the_workspace() {
+        let others = [(DocumentId::new(1), "memo".to_string())];
+        assert_eq!(
+            groups(Scope::Document { others: &others }),
+            [
+                "Workspace",
+                "Document",
+                "Table",
+                "(values)",
+                "Compare",
+                "(values)"
+            ]
+        );
+        assert_eq!(groups(Scope::Diff), ["Workspace", "Diff"]);
+    }
 
     /// どのタブでも、主に出す名前と今の言語の名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）
     #[test]
