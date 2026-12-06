@@ -12,6 +12,8 @@ default-members = [".", "crates/core", "xtask"]
 [dependencies]
 # GPUI と部品集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
+# gpui-kit の文法の一覧にない Nix の文法（Tree-sitter）。起動のときに登録する（src/highlight.rs の register_grammars）
+tree-sitter-nix = "0.3.0"
 zz-core = { path = "crates/core" }
 # スクラッチパッド・タブの並びの保存（session.json）
 serde = { version = "1.0.229", features = ["derive"] }
