@@ -104,7 +104,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Marks => self.list_marks(),
             ExCommand::WorkingDirectory => self.out.push(Command::ShowDirectory),
-            ExCommand::Chat => self.out.push(Command::Chat),
             ExCommand::Read { to, source } => self.read_into(to, source),
             ExCommand::Shell(command) => self.out.push(Command::RunShell(command)),
             ExCommand::Filter { lines, command } => {

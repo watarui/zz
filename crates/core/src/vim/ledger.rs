@@ -373,14 +373,6 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         )),
     ),
     other(
-        &["Enter", "Shift-Enter"],
-        INSERT,
-        crate::text!(
-            "In a tab opened with New AI Chat: Enter sends the chat; Shift-Enter breaks the line"
-        ),
-        Origin::Own(crate::text!("As in chat apps. :chat also sends")),
-    ),
-    other(
         &[],
         INSERT,
         crate::text!("Other keys are left to the editor component"),
@@ -1244,7 +1236,7 @@ pub const NOTES: &[Note] = &[
         &["gq", "gw", "g?"],
         crate::text!("Operators that format text to the line width (`gq` `gw`) or rot13 it (`g?`)"),
         Stance::Rejected,
-        crate::text!("They need rules per language. :{range}! and the AI cover them"),
+        crate::text!("They need rules per language. An outside command through :{range}! covers them"),
     ),
     note(
         &["="],

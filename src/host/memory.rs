@@ -69,10 +69,10 @@ pub struct MemoryHost {
     home: Option<PathBuf>,
 }
 
-/// 動かすよう頼まれた外部コマンド（AI のコマンドも）と、その結果を渡す口（待っている側が捨てられると送れなくなる）
+/// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
 struct PendingCommand {
     command: String,
-    /// 標準入力に渡すもの（AI なら指示文）
+    /// 標準入力に渡すもの
     input: String,
     result: smol::channel::Sender<Result<String, String>>,
 }
@@ -191,7 +191,7 @@ impl MemoryHost {
             .collect()
     }
 
-    /// `index` 番目に頼まれた外部コマンドの、標準入力に渡すもの（AI なら指示文）
+    /// `index` 番目に頼まれた外部コマンドの、標準入力に渡すもの
     pub fn command_input(&self, index: usize) -> Option<String> {
         lock(&self.commands)
             .get(index)
@@ -454,18 +454,6 @@ impl Host for MemoryHost {
 
     fn run_command(&self, command: &str, input: String, _directory: &Path) -> super::CommandOutput {
         self.pending(command.to_string(), input)
-    }
-
-    fn run_ai(&self, job: super::AiJob) -> super::CommandOutput {
-        match job {
-            super::AiJob::Prompt { command, prompt } => self.pending(command, prompt),
-            super::AiJob::WithFile {
-                command,
-                prompt,
-                file_name,
-                ..
-            } => self.pending(format!("{command} ({file_name})"), prompt),
-        }
     }
 
     /// 置いた情報をすぐ返す（本物と同じく、待つのは画面のスレッドで）

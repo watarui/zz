@@ -7,9 +7,7 @@
 //! テストは機能ごとに `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
 
 mod against_core;
-mod ai_bar;
 mod base_folder;
-mod chat;
 mod clipboard_keys;
 mod column_colors;
 mod context_menu;
@@ -287,15 +285,4 @@ const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve
 
 fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
     view.read_with(cx, DocumentView::grid_body_rows)
-}
-
-// MARK: AI のバーを使うテストの補助関数
-
-/// AI のバーを開いて指示を打ち、Enter で頼む
-fn ask_ai(cx: &mut VisualTestContext, instruction: &str) {
-    act(cx, crate::actions::ShowAi);
-    cx.update(|window, cx| window.input(instruction, cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.press("enter", cx));
-    cx.run_until_parked();
 }

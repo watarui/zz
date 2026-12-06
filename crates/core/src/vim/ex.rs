@@ -105,8 +105,6 @@ pub enum ExCommand {
     Marks,
     /// `:pwd`
     WorkingDirectory,
-    /// `:chat`（このタブを AI とのチャットとして送る）
-    Chat,
     /// `:r ファイル` `:r !コマンド`。`to` は差し込む先の上にある行の数（既定はカーソルの行の下）
     Read {
         to: usize,
@@ -325,7 +323,6 @@ impl ExCommand {
             )),
             "marks" => Some(Self::Marks),
             "pw" | "pwd" => bare(Self::WorkingDirectory),
-            "chat" if argument.is_empty() => Some(Self::Chat),
             "r" | "read" => {
                 let source = match argument.strip_prefix('!') {
                     Some(command) if !command.trim_matches(is_space).is_empty() => {

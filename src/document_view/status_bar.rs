@@ -74,11 +74,6 @@ impl DocumentView {
             }
             None => pending,
         };
-        // AI の返事を待っている間は、知らせの前に出す（知らせは時間で消えるが、これは返事が届くまで出す）
-        let pending = match self.chat_status() {
-            Some(asking) => format!("{pending} {asking}").trim_start().to_string(),
-            None => pending,
-        };
         status_text(pending, self.messages.text())
     }
 

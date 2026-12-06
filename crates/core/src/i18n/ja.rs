@@ -98,35 +98,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "文は、後ろに空白か行末がある `.` `!` `?` で終わる。`。！？` では終わらないので、空白のない日本語の文章で `)` を打つと次の段落まで飛ぶ",
     ),
     ("A to Z", "A から Z"),
-    ("AI bar", "AI バー"),
-    (
-        "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
-        "AI: {} KB を超えるテキストは書き換えられません（質問には答えられます）。範囲を選んでから頼んでください",
-    ),
-    (
-        "AI: Cannot send a chat from the table view",
-        "AI: 表表示からはチャットを送れません",
-    ),
-    (
-        "AI: Cannot send a chat over {} KB",
-        "AI: {} KB を超えるチャットは送れません",
-    ),
-    ("AI: No changes", "AI: 変更はありませんでした"),
-    ("AI: Nothing to send", "AI: 送るものがありません"),
-    (
-        "AI: Still waiting for the reply",
-        "AI: 前の返事をまだ待っています",
-    ),
-    (
-        "AI: Stopped waiting for the reply",
-        "AI: 返事を待つのをやめました",
-    ),
-    ("AI: The reply was empty", "AI: 返事が空でした"),
-    (
-        "AI: The text has changed, so the result was not applied",
-        "AI: テキストが変わったため適用できませんでした",
-    ),
-    ("AI: {}", "AI: {}"),
     (
         "Add a blank line above (a count adds more)",
         "上に空の行を足す（回数でその行数）",
@@ -174,23 +145,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Append to a named register",
         "名前付きのレジスタの後ろに足す",
     ),
-    ("Apply (Ctrl+Enter)", "適用（Ctrl+Enter）"),
-    ("Apply (⌘↩)", "適用（⌘↩）"),
     ("Apply leftward", "左へ向けて当てる"),
     ("Apply to the selected cells", "選んだセルに当てる"),
     ("Apply to the selected lines", "選んだ行の全体に当てる"),
     ("Around a text object", "テキストオブジェクトの周りも含めて"),
-    (
-        "As in chat apps. :chat also sends",
-        "チャットのアプリと同じ。:chat でも送れる",
-    ),
-    (
-        "As in chat apps. Shift-Enter breaks the line. With Vim on, only in Insert mode (Enter in Normal mode stays a Vim key)",
-        "チャットのアプリと同じ。Shift-Enter で改行する。Vim では Insert モードのときだけ（Normal モードの Enter は Vim のキーのまま）",
-    ),
     ("Ascending", "昇順"),
-    ("Ask AI", "AI に頼む"),
-    ("Asking AI…", "AI に問い合わせています…"),
     ("Back to Normal", "Normal に戻る"),
     (
         "Back to a character on the line",
@@ -238,10 +197,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Cannot compare: the tab has not been saved",
         "保存していないので比べられません",
-    ),
-    (
-        "Cannot create the working folder: {}",
-        "作業フォルダを作れません: {}",
     ),
     ("Cannot create {}: {}", "{} を作れません: {}"),
     (
@@ -294,7 +249,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Cannot save: {}", "保存できません: {}"),
     ("Cannot start {}: {}", "{} を起動できません: {}"),
-    ("Cannot write the text: {}", "テキストを置けません: {}"),
     (
         "Cannot write the theme to the settings file: {}",
         "テーマを設定ファイルに書けません: {}",
@@ -350,7 +304,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close all tabs", "すべてのタブを閉じる"),
     ("Close tab", "タブを閉じる"),
     ("Close tab without saving", "保存せずにタブを閉じる"),
-    ("Close the AI Bar", "AI バーを閉じる"),
     ("Close the Find Bar", "検索バーを閉じる"),
     ("Close the Sort Panel", "表の並べ替えの欄を閉じる"),
     ("Close the Vim Command Line", "Vim のコマンドラインを閉じる"),
@@ -398,9 +351,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Copy and paste work with other apps as they are. Naming a register means you want to keep the clipboard",
         "ほかのアプリとのコピー・貼り付けがそのまま通じる。レジスタを名指しするのは、クリップボードを残したいとき",
     ),
-    ("Copy answer", "答えをコピー"),
     ("Copy as Markdown", "Markdown の表としてコピー"),
-    ("Copy instruction", "指示をコピー"),
     ("Copy lines", "行をコピー"),
     (
         "Copy lines (:t. below, :t0 to the top)",
@@ -439,7 +390,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "列を文字の数で数え（全角も 1 列）、文字を割らない（同じキーで b と ス だけを消し、`acde` と `テト` になる）",
     ),
     ("Curly braces", "波括弧"),
-    ("Current", "今"),
     ("Cut", "カット"),
     (
         "Cut cells from the cursor rightward (they are emptied)",
@@ -518,7 +468,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Different from Neovim on purpose",
         "わざと Neovim と違えているもの",
     ),
-    ("Discard", "やめる"),
     ("Discard changes and reload", "変更を捨てて読み直す"),
     ("Does", "すること"),
     (
@@ -586,14 +535,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)",
         "Insert で空白の前で Enter を打つと、カーソルの後ろの空白を消す（`foo  bar` の foo の直後で Enter を打つと、次の行は `bar`）",
-    ),
-    (
-        "Enter in Insert mode sends it to the AI. Shift-Enter breaks the line",
-        "Insert モードの Enter で AI に送ります。Shift-Enter で改行します",
-    ),
-    (
-        "Enter sends it to the AI. Shift-Enter breaks the line",
-        "Enter で AI に送ります。Shift-Enter で改行します",
     ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
@@ -738,10 +679,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)",
         "回数付きの `R`（`2R`）で、改行・行頭を越えて消す・Tab のあとに消す、のどれかをすると、Esc で回数分を打ち直すときに 1 回目と違う動きをする（`x` `abc` の 2 行目の行頭で `2R<CR><C-u><Esc>` は、空の行を 1 つ残す）",
     ),
-    (
-        "In a tab opened with New AI Chat: Enter sends the chat; Shift-Enter breaks the line",
-        "「AI との新しいチャット」で開いたタブでは、Enter でチャットを送り、Shift-Enter で改行する",
-    ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),
     ("Indent width (>> <<)", "字下げの幅（>> <<）"),
@@ -786,10 +723,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ったときと同じ文字を入れる（同じ `j0l.` は空白 4 つ）",
     ),
     ("Inside a text object", "テキストオブジェクトの内側"),
-    (
-        "Instruction for AI (Enter to run, Shift+Enter for a new line)",
-        "AI への指示（Enter で実行、Shift+Enter で改行）",
-    ),
     ("Invalid regular expression", "不正な正規表現"),
     ("Invalid regular expression: /{}/", "不正な正規表現: /{}/"),
     (
@@ -988,7 +921,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Never silently put another register. Undo covers the history",
         "黙って別のレジスタを貼らない。履歴は元に戻すで足りる",
     ),
-    ("New AI Chat", "AI との新しいチャット"),
     ("New Tab", "新しいタブ"),
     ("New tab", "新しいタブ"),
     ("Newest First", "新しい順"),
@@ -1028,10 +960,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Not a problem when you set a mark and soon jump back. Moving them with edits needs a way to fix up the marks on every change",
         "印を付けてすぐ戻る使い方なら困らない。編集に合わせて動かすには、変更のたびに印を直す仕組みが要る",
     ),
-    (
-        "Not a second key after Cmd-K: Cmd-K is for AI, and Cmd-K alone would then wait for the next key",
-        "Cmd-K に続けて打つキーにはしない。Cmd-K は AI に使っており、続きのキーを作ると Cmd-K だけで次のキーを待つようになる",
-    ),
     ("Not accepted", "受け付けない"),
     (
         "Not accepted (the digit drops the pending keys)",
@@ -1039,6 +967,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
+    (
+        "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one",
+        "VS Code の Cmd-K Shift-Enter のような 2 打鍵にはしない。zz のショートカットはどれも 1 打鍵で、次のキーを待つキーを作らない",
+    ),
     ("Not valid TOML: {}", "TOML として読めません: {}"),
     (
         "Not wrapping (click to wrap at the window width)",
@@ -1339,7 +1271,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Reveal in Finder", "Finder で表示"),
     ("Rewrite the cell", "セルを書き直す"),
     ("Right", "右へ"),
-    ("Run", "実行"),
     ("Run / cancel", "実行する / やめる"),
     (
         "Run a command (with a range, filters the lines through it)",
@@ -1491,15 +1422,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Selects like other apps (Neovim moves by word or screen)",
         "ほかのアプリと同じく選ぶ（Neovim は単語・画面単位で動く）",
     ),
-    ("Send AI Chat", "AI にチャットを送る"),
-    (
-        "Send this tab to the AI chat",
-        "このタブを AI とのチャットとして送る",
-    ),
-    (
-        "Sends the AI chat without a modifier key (the same as ai: send chat in the palette)",
-        "修飾キーなしで AI とのチャットを送る（パレットの ai: send chat と同じ）",
-    ),
     ("Sentence", "文"),
     ("Set a mark (after m)", "印を付ける（m のあと）"),
     ("Set a mark here", "ここに印を付ける"),
@@ -1579,8 +1501,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Stays on the line (deletes only the trailing blanks: `ab`)",
         "その行の中にとどまる（行末の空白だけを消して `ab`）",
     ),
-    ("Stop", "取り消し"),
-    ("Stop AI Chat", "AI の返事を待つのをやめる"),
     (
         "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on",
         "行末で止まる（Neovim は次の行へ進む）。めったに頼らない",
@@ -1650,10 +1570,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Text objects (after i or a)",
         "テキストオブジェクト（i か a のあと）",
-    ),
-    (
-        "Text of a tab opened with New AI Chat",
-        "「AI との新しいチャット」で開いたタブの本文",
     ),
     (
         "The OS text input keys keep working (on macOS, the Emacs-like Ctrl-A / E / K and so on)",
@@ -1785,10 +1701,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "待っている間にテキストが変わったので、当てませんでした",
     ),
     (
-        "The text has changed, so the result was not applied",
-        "テキストが変わったため適用できませんでした",
-    ),
-    (
         "The text now ends with a line break, and the empty line after it does not count as a line (the same `S<Esc>kj` stays on line 1)",
         "テキストが改行で終わる形になり、その後ろの空の行は行に数えない（同じ `S<Esc>kj` は 1 行目にとどまる）",
     ),
@@ -1803,8 +1715,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "漢字として数える（人々 で 1 語。`w` は次の語へ）",
     ),
     (
-        "They need rules per language. :{range}! and the AI cover them",
-        "言語ごとの規則が要る。:{範囲}! と AI で足りる",
+        "They need rules per language. An outside command through :{range}! covers them",
+        "言語ごとの規則が要る。:{範囲}! で外部コマンドに通せば足りる",
     ),
     (
         "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere",

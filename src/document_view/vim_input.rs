@@ -82,29 +82,17 @@ fn types_text(keystroke: &Keystroke) -> bool {
 ///   Enter・Tab・Shift-Tab は、先にリストの項目かを見る
 /// - Vim ON: Insert・置換モード以外ではエディタにフォーカスがなく、エディタコンポーネントのショートカットが効かないので、
 ///   元に戻す / やり直すだけエディタコンポーネントに送る。ほかは Vim のキーに直せるものを Vim に渡す
-/// - チャットを始めたタブ（`chat`）: 本文に打つとき（Vim OFF か Insert モード）の Enter は横取りせず、送るキーの
-///   割り当て（文脈 `CHAT_CONTEXT`）に任せる。Shift-Enter が、ほかのタブの Enter（改行。リストの項目なら続ける）になる
 fn route(
     keystroke: &Keystroke,
     vim: Option<ModeKind>,
-    chat: bool,
     has_selection: bool,
     at: Millis,
 ) -> KeyRoute {
     let modifiers = keystroke.modifiers;
-    // Enter か Shift-Enter（ほかの修飾キーとの組み合わせは含めない）
-    let enter = keystroke.key == "enter"
-        && !(modifiers.control || modifiers.alt || modifiers.platform || modifiers.function);
-    if chat && enter && !modifiers.shift && matches!(vim, None | Some(ModeKind::Insert)) {
-        return KeyRoute::Pass;
-    }
     let Some(mode) = vim else {
         let deselects = keystroke.key == "escape" && !modifiers.modified() && has_selection;
         if deselects {
             return KeyRoute::Deselect;
-        }
-        if chat && enter {
-            return KeyRoute::List(KeyInput::plain(Key::Enter, at));
         }
         return key_input(keystroke, at)
             .filter(|input| {
@@ -160,8 +148,7 @@ impl DocumentView {
         let vim = self.active_vim_mode();
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
-        let chat = self.chat.sends_on_enter();
-        let handled = match route(&event.keystroke, vim, chat, has_selection, self.vim.now()) {
+        let handled = match route(&event.keystroke, vim, has_selection, self.vim.now()) {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
                 self.select(cursor..cursor, cx);
@@ -336,38 +323,7 @@ mod tests {
 
     fn routed(keys: &'static str, vim: Option<ModeKind>, has_selection: bool) -> KeyRoute {
         let keystroke = Keystroke::parse(keys).unwrap();
-        route(&keystroke, vim, false, has_selection, Millis(0))
-    }
-
-    /// チャットを始めたタブで
-    fn routed_in_chat(keys: &'static str, vim: Option<ModeKind>) -> KeyRoute {
-        let keystroke = Keystroke::parse(keys).unwrap();
-        route(&keystroke, vim, true, false, Millis(0))
-    }
-
-    /// チャットを始めたタブ: 本文に打つとき（Vim OFF・Insert モード）の Enter は送るキーの割り当てに任せ、Shift-Enter が
-    /// 改行（Vim OFF ならリストの項目かを先に見る。Vim は Shift を落とした Enter）。Normal・置換モードは変えない
-    #[test]
-    fn in_a_chat_enter_is_left_to_sending_and_shift_enter_breaks_the_line() {
-        let enter = KeyInput::plain(Key::Enter, Millis(0));
-        assert_eq!(routed_in_chat("enter", None), KeyRoute::Pass);
-        assert_eq!(routed_in_chat("shift-enter", None), KeyRoute::List(enter));
-        let insert = Some(ModeKind::Insert);
-        assert_eq!(routed_in_chat("enter", insert), KeyRoute::Pass);
-        assert_eq!(routed_in_chat("shift-enter", insert), KeyRoute::Vim(enter));
-        for mode in [ModeKind::Normal, ModeKind::Replace, ModeKind::Visual] {
-            assert_eq!(
-                routed_in_chat("enter", Some(mode)),
-                KeyRoute::Vim(enter),
-                "{mode:?}"
-            );
-        }
-        // ほかの修飾キーとの組み合わせは、ほかのタブと同じ
-        assert_eq!(routed_in_chat("ctrl-enter", None), KeyRoute::Pass);
-        assert!(matches!(
-            routed_in_chat("ctrl-enter", insert),
-            KeyRoute::Vim(_)
-        ));
+        route(&keystroke, vim, has_selection, Millis(0))
     }
 
     #[test]

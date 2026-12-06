@@ -4,7 +4,7 @@
 //! 送り方をまとめる（Vim や付帯情報の依頼を当てる側は、ここの関数を通してエディタコンポーネントを動かす）。
 //!
 //! Shell がテキストを変えるのは [`DocumentView::change_text`] だけで、読み取り専用のタブで止めるかもそこで決める
-//! （[`DocumentView::admit_edit`]）。Vim・検索バー・AI・表は、それぞれの状態機械を操作の前に戻すために前もって
+//! （[`DocumentView::admit_edit`]）。Vim・検索バー・表は、それぞれの状態機械を操作の前に戻すために前もって
 //! 止めるが、待っている間に読み取り専用になった外部コマンドの結果のように前もって止められないものも、ここで止まる。
 //!
 //! 利用者がエディタコンポーネントに直接する編集（Vim を使わないときや Insert モードの打鍵・Backspace・改行）は、
@@ -242,8 +242,8 @@ impl DocumentView {
     /// 利用者の編集を通すか。止めたら知らせる（Shell の読み取り専用の判定はここだけ。Vim と表は、状態機械を
     /// 操作の前に戻すために Core の側でも前もって止める）。
     ///
-    /// テキストを変えるのは [`Self::change_text`] だが、メニューの編集（あとでエディタコンポーネントに回す）と
-    /// AI の書き換え（止めるならバーを閉じない）は、状態を動かす前にここで尋ねる
+    /// テキストを変えるのは [`Self::change_text`] だが、メニューの編集（あとでエディタコンポーネントに回す）は、
+    /// 状態を動かす前にここで尋ねる
     pub(super) fn admit_edit(&mut self, cx: &mut Context<Self>) -> Verdict {
         let verdict = self.document.judge_edit();
         if verdict == Verdict::Block {

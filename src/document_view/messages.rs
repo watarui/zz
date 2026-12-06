@@ -6,7 +6,6 @@
 //! ここはタイマー（GPUI の `Task`）を仕掛けて持つだけ。
 
 use gpui_kit::{Context, Task};
-use zz_core::app::ai::AiNotice;
 use zz_core::app::document::DocumentNotice;
 use zz_core::app::find::FindNotice;
 pub(super) use zz_core::app::status_message::Severity;
@@ -21,16 +20,6 @@ use super::DocumentView;
 pub(super) trait Notice {
     fn text(&self) -> String;
     fn severity(&self) -> Severity;
-}
-
-impl Notice for AiNotice {
-    fn text(&self) -> String {
-        crate::i18n::render(&self.message())
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::of_error(self.is_error())
-    }
 }
 
 impl Notice for FindNotice {
@@ -200,8 +189,6 @@ mod tests {
         assert_eq!(DocumentNotice::ReadOnly.severity(), Severity::Info);
         assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
         assert_eq!(DocumentNotice::TrackedReadOnly.severity(), Severity::Info);
-        assert_eq!(AiNotice::NoChange.severity(), Severity::Info);
-        assert_eq!(AiNotice::TextChanged.severity(), Severity::Error);
         assert_eq!(
             zz_core::vim::Notice::LinesYanked(3).severity(),
             Severity::Info

@@ -106,9 +106,6 @@ pub trait Host: Send + Sync {
     /// 返した Future を捨てるとプロセスも止まる
     fn run_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput;
 
-    /// AI のコマンド（設定の `[ai]`）を動かす。返した Future を捨てるとプロセスも止まる
-    fn run_ai(&self, job: AiJob) -> CommandOutput;
-
     /// `path` のファイルが git のリポジトリの中なら、その情報（ステータスバーの git の表示）。
     /// リポジトリの外にある・`git` がないときは `None`。返した Future を捨てると `git` も止まる
     fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>>;
@@ -119,20 +116,6 @@ pub trait Host: Send + Sync {
 
     /// ホームフォルダ（`$HOME`）。決まっていなければ `None`
     fn home_dir(&self) -> Option<PathBuf>;
-}
-
-/// AI に頼むこと
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AiJob {
-    /// 指示文（テキストを含む）を標準入力で渡す
-    Prompt { command: String, prompt: String },
-    /// 大きなテキスト: 写しだけを置いた空のフォルダで動かし、AI にそのファイルを読ませる
-    WithFile {
-        command: String,
-        prompt: String,
-        file_name: String,
-        contents: String,
-    },
 }
 
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
@@ -280,23 +263,6 @@ impl Host for Disk {
         let (command, directory) = (command.to_string(), directory.to_path_buf());
         let env = self.child_env.clone();
         Box::pin(async move { crate::shell_command::run(&command, &input, &directory, &env).await })
-    }
-
-    fn run_ai(&self, job: AiJob) -> CommandOutput {
-        let env = self.child_env.clone();
-        match job {
-            AiJob::Prompt { command, prompt } => {
-                Box::pin(crate::ai_process::run(command, prompt, env))
-            }
-            AiJob::WithFile {
-                command,
-                prompt,
-                file_name,
-                contents,
-            } => Box::pin(crate::ai_process::run_with_file(
-                command, prompt, file_name, contents, env,
-            )),
-        }
     }
 
     fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>> {

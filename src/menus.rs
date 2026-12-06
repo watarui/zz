@@ -60,7 +60,6 @@ fn menus(recent: &[PathBuf]) -> [Menu; 5] {
             group(MenuGroup::EditUndo),
             group(MenuGroup::EditClipboard),
             group(MenuGroup::EditFind),
-            group(MenuGroup::EditAi),
         ])),
         Menu::new(t("View")).items(sections([
             group(MenuGroup::ViewPickers),

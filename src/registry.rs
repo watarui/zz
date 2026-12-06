@@ -39,20 +39,19 @@ use gpui_kit::base::input::{
 use gpui_kit::{Action, OsAction};
 
 use crate::actions::{
-    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, CloseOtherTabs, CloseTab,
-    CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
-    CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
-    FIND_BAR_CONTEXT, FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, HideAi, HideFilter, HideFind, HideSort, InsertColumnLeft,
-    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewChat, NewTab, NextDiffChange, NextTab,
-    NoHeaderRow, OpenFile, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
-    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager,
-    SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
-    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, SendChat,
-    ShowAi, ShowFilter, ShowFind, ShowKeys, ShowReplace, ShowSort, StopChat, TABLE_CONTEXT,
-    ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder, ToggleInvisibles, ToggleLineNumbers,
-    TogglePalette, TogglePin, ToggleReadOnly, ToggleTable, ToggleVim, ToggleWrap, UseRowAsHeader,
-    UseSelectionForFind,
+    COMMAND_LINE_CONTEXT, CancelCommandLine, CloseOtherTabs, CloseTab, CloseTabsToRight,
+    CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, CopyAsMarkdown,
+    CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
+    FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
+    FocusPreviousFindField, HideFilter, HideFind, HideSort, InsertColumnLeft, InsertColumnRight,
+    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
+    OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
+    Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
+    SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
+    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
+    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
+    ToggleInvisibles, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly, ToggleTable,
+    ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -111,7 +110,7 @@ pub enum Basis {
 pub enum PaletteGroup {
     /// どのタブでも効く操作（タブ・設定・アプリ）
     Workspace,
-    /// 文書のタブで効く操作（保存・ファイルの場所・検索・AI・表示の切り替え）
+    /// 文書のタブで効く操作（保存・ファイルの場所・検索・表示の切り替え）
     Document,
     /// 文書のタブの表表示（CSV / TSV）
     Table,
@@ -182,8 +181,6 @@ pub enum MenuGroup {
     EditClipboard,
     /// Edit: 検索・置換
     EditFind,
-    /// Edit: AI
-    EditAi,
     /// View: パレット・ファイルの検索・テーマを選ぶ一覧
     ViewPickers,
     /// View: 表示の切り替え
@@ -248,7 +245,7 @@ pub enum EditorMenuGroup {
     Undo,
     /// カット・コピー・貼り付け・すべて選ぶ
     Clipboard,
-    /// 検索・置換・AI
+    /// 検索・置換
     Find,
     /// コマンドパレット
     Palette,
@@ -525,12 +522,7 @@ const LISTS: &[Option<&str>] = &[
 /// 検索・置換バーの入力欄（エディタコンポーネントが入力欄に割り当てる Tab と、ウインドウの Tab より先に受ける）
 const FIND_FIELDS: &[Option<&str>] = &[Some("FindBar > Input")];
 
-/// チャットを始めたタブの本文（エディタ）。同じタブの中のバーの入力欄（検索・AI・コマンドライン）は含めない
-/// （`>` は子孫を表すので、本文のエディタだけが持つ `mode == editor` で見分ける）。文脈の名前は `CHAT_CONTEXT`
-const CHAT_TEXT: &[Option<&str>] = &[Some("AiChat > Input && mode == editor")];
-
 const FIND_BAR: &[Option<&str>] = &[Some(FIND_BAR_CONTEXT)];
-const AI_BAR: &[Option<&str>] = &[Some(AI_BAR_CONTEXT)];
 const COMMAND_LINE: &[Option<&str>] = &[Some(COMMAND_LINE_CONTEXT)];
 const TABLE: &[Option<&str>] = &[Some(TABLE_CONTEXT)];
 const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
@@ -542,16 +534,11 @@ const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
 /// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 10] = [
+    let names: [(&[Option<&str>], &'static str); 8] = [
         (INPUT_ONLY, zz_core::text!("Text fields")),
         (LISTS, zz_core::text!("Lists")),
         (FIND_FIELDS, zz_core::text!("Find bar fields")),
-        (
-            CHAT_TEXT,
-            zz_core::text!("Text of a tab opened with New AI Chat"),
-        ),
         (FIND_BAR, zz_core::text!("Find bar")),
-        (AI_BAR, zz_core::text!("AI bar")),
         (COMMAND_LINE, zz_core::text!("Vim command line")),
         (TABLE, zz_core::text!("Table view")),
         (FILTER, zz_core::text!("Table filter")),
@@ -584,10 +571,6 @@ const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
 const LIST_UP_DOWN: &str = zz_core::text!(
     "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
 );
-/// チャットを始めたタブの Enter
-const CHAT_ENTER_SENDS: &str = zz_core::text!(
-    "As in chat apps. Shift-Enter breaks the line. With Vim on, only in Insert mode (Enter in Normal mode stays a Vim key)"
-);
 /// macOS の入力欄の Emacs 風のキー
 const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
     "Emacs-style keys of macOS text fields. On Linux, Ctrl is the shortcut modifier, so they are not bound"
@@ -615,12 +598,6 @@ pub fn commands() -> Vec<Command> {
                 &["scratch"],
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("New Tab")),
-        command("ai.new_chat", NewChat).palette(
-            PaletteGroup::Workspace,
-            "ai: new chat",
-            zz_core::text!("New AI Chat"),
-            &["claude"],
-        ),
         command("workspace.open_file", OpenFile)
             .key(PrimaryOrSuper("o"))
             .palette(
@@ -791,14 +768,14 @@ pub fn commands() -> Vec<Command> {
         command("tab.select_last", SelectLastTab)
             .key(PrimaryOrSuper("9"))
             .about(zz_core::text!("Select Last Tab")),
-        // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
-        // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
+        // ピン留めは VS Code の Cmd-K Shift-Enter のような 2 打鍵にしない（zz のショートカットはどれも 1 打鍵で、
+        // 前置きのキーを作ると、そのキーだけのときに次のキーを待って遅れる）
         command("tab.toggle_pin", TogglePin)
             .key_in_because(
                 GLOBAL,
                 PrimaryOrSuper("alt-p"),
                 zz_core::text!(
-                    "Not a second key after Cmd-K: Cmd-K is for AI, and Cmd-K alone would then wait for the next key"
+                    "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one"
                 ),
             )
             .palette(
@@ -1025,38 +1002,6 @@ pub fn commands() -> Vec<Command> {
                 MenuGroup::EditClipboard,
                 zz_core::text!("Select Next Occurrence"),
             ),
-        // MARK: AI
-        command("ai.ask", ShowAi)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("k"))
-            .palette(
-                PaletteGroup::Document,
-                "ai: ask",
-                zz_core::text!("Ask AI"),
-                &["claude"],
-            )
-            .menu(MenuGroup::EditAi, zz_core::text!("Ask AI"))
-            .editor_menu(
-                EditorMenuGroup::Find,
-                zz_core::text!("Ask AI"),
-                EditorMenuState::DisabledWhenReadOnly,
-            ),
-        command("ai.close", HideAi)
-            .key_in(AI_BAR, Exact("escape"))
-            .about(zz_core::text!("Close the AI Bar")),
-        command("ai.send_chat", SendChat)
-            .key_in_because(CHAT_TEXT, Exact("enter"), CHAT_ENTER_SENDS)
-            .palette(
-                PaletteGroup::Document,
-                "ai: send chat",
-                zz_core::text!("Send AI Chat"),
-                &["claude"],
-            ),
-        command("ai.stop_chat", StopChat).palette(
-            PaletteGroup::Document,
-            "ai: stop chat",
-            zz_core::text!("Stop AI Chat"),
-            &["claude", "cancel"],
-        ),
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
         command("editor.toggle_soft_wrap", ToggleWrap)
             .key(Toggle("w"))
@@ -1489,16 +1434,6 @@ mod tests {
             }
         }
         assert_eq!(problems, Vec::<String>::new());
-    }
-
-    /// チャットを始めたタブの本文の文脈は、タブの画面が付ける文脈の名前から始まる
-    #[test]
-    fn the_chat_text_context_starts_with_the_chat_context() {
-        let prefix = format!("{} > ", crate::actions::CHAT_CONTEXT);
-        assert!(
-            CHAT_TEXT[0].is_some_and(|context| context.starts_with(&prefix)),
-            "{CHAT_TEXT:?}"
-        );
     }
 
     /// キーの台帳に出すもの: 文脈の組にはどれも呼び名があり（文脈なしを含むものは「どこでも」）、zz が決めたキーの
