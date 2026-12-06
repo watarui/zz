@@ -18,6 +18,8 @@ const LAYERS: &[&[&str]] = &[
     &[
         "text", "encoding", "i18n", "mode", "jsonc", "metrics", "env_path", "key",
     ],
+    // アプリの操作の識別子（`key` と `i18n` だけを使う）
+    &["command"],
     // 設定の解析・検索・git の読み方・コマンドラインの引数の読み方
     &["config", "search", "git", "cli"],
     // テキストの変換（置き換え・差分・外部コマンドの出力の当て方）・表示の計算（設定を読む）

@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod cli;
+pub mod command;
 pub mod config;
 pub mod encoding;
 pub mod env_path;

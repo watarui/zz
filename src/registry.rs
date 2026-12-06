@@ -1363,46 +1363,32 @@ pub fn commands() -> Vec<Command> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
+
+    use zz_core::command::CommandId;
 
     use super::*;
 
-    /// `分類.すること`（小文字の英数字と `_`）
-    fn is_well_formed(id: &str) -> bool {
-        let parts: Vec<&str> = id.split('.').collect();
-        parts.len() == 2
-            && parts.iter().all(|part| {
-                !part.is_empty()
-                    && part
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-            })
-    }
-
-    /// ID は `分類.すること` の形で、表の中で重ならない
+    /// 表の ID はどれもコマンドの識別子（[`CommandId`]）で、どの識別子も表にちょうど 1 回ずつ出る
+    /// （ID の形は Core の `command` が見る）
     #[test]
-    fn ids_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
+    fn every_command_id_appears_once() {
+        let mut counts: BTreeMap<CommandId, usize> =
+            CommandId::ALL.iter().map(|&command| (command, 0)).collect();
         let mut problems = Vec::new();
         for command in commands() {
-            if !is_well_formed(command.id) {
-                problems.push(format!("ID の形: {}", command.id));
-            }
-            if !seen.insert(command.id) {
-                problems.push(format!("ID が重なる: {}", command.id));
+            match CommandId::parse(command.id) {
+                Some(known) => *counts.entry(known).or_default() += 1,
+                None => problems.push(format!("識別子にない: {}", command.id)),
             }
         }
+        problems.extend(
+            counts
+                .into_iter()
+                .filter(|&(_, count)| count != 1)
+                .map(|(command, count)| format!("{}: {count} 回", command.as_str())),
+        );
         assert_eq!(problems, Vec::<String>::new());
-    }
-
-    #[test]
-    fn well_formed_ids_are_category_dot_action() {
-        assert!(is_well_formed("tab_bar.cycle_style"));
-        assert!(is_well_formed("tab.select_1"));
-        assert!(!is_well_formed("tab-bar.cycle"));
-        assert!(!is_well_formed("tab.bar.cycle"));
-        assert!(!is_well_formed("Tab.next"));
-        assert!(!is_well_formed(".next"));
     }
 
     /// パレット・メニューバー・タブの右クリックメニューに出すものには名前がある。パレットの名前は
