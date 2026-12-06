@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::Language;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 /// `--help` で出す使い方
@@ -26,7 +27,8 @@ Options:
       --diff OLD NEW   Compare two files in a diff tab. The window shows only
                        the diff: the tabs of the last session are not restored
                        (and the session is left untouched)
-      --keys           Print the list of keys as Markdown and exit
+      --keys [ja|en]   Print the list of keys as Markdown and exit. In the
+                       language of the settings, or in the one given
   -h, --help           Print this help and exit
   -V, --version        Print the version and exit
   --                   Treat every following argument as a file
@@ -43,8 +45,8 @@ pub enum Invocation {
     Help,
     /// 版を出して終わる
     Version,
-    /// キーの台帳（Markdown）を出して終わる
-    Keys,
+    /// キーの台帳（Markdown）を出して終わる。言語を書いたらその言語（設定ファイルは読まない）、なければ設定の言語
+    Keys(Option<Language>),
     /// ウインドウを出して、順に開く（空なら何も開かない）
     Run(Vec<Request>),
 }
@@ -122,6 +124,7 @@ impl std::fmt::Display for UsageError {
 /// 引数（プログラムの名前を除いたもの）を読む。
 ///
 /// - `--help` `-h` / `--version` `-V` / `--keys` は、どこにあっても（`--` より前なら）それだけを行う。先にあるほうが勝つ
+/// - `--keys` のすぐ後ろの `ja` `en` は言語（ほかのものは見ない）
 /// - `--diff` は続く 2 つをそのままファイルの名前として読む（`-` で始まっていても）
 /// - `+数字` は次のファイルの行。数字でない `+…` はファイルの名前
 /// - `--` のあとはすべてファイルの名前。`-` 1 文字もファイルの名前として読む
@@ -151,7 +154,14 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                 "--" => options = false,
                 "-h" | "--help" => return Ok(Invocation::Help),
                 "-V" | "--version" => return Ok(Invocation::Version),
-                "--keys" => return Ok(Invocation::Keys),
+                "--keys" => {
+                    let language = rest.next().and_then(|next| match next.to_str() {
+                        Some("ja") => Some(Language::Ja),
+                        Some("en") => Some(Language::En),
+                        _ => None,
+                    });
+                    return Ok(Invocation::Keys(language));
+                }
                 "--diff" => {
                     let (Some(old), Some(new)) = (rest.next(), rest.next()) else {
                         return Err(UsageError::DiffNeedsTwoFiles);
@@ -320,15 +330,40 @@ mod tests {
 
     #[test]
     fn keys_prints_the_key_list_wherever_it_is() {
-        assert_eq!(parse(&args(&["--keys"])), Ok(Invocation::Keys));
-        assert_eq!(parse(&args(&["a.txt", "--keys"])), Ok(Invocation::Keys));
-        assert_eq!(parse(&args(&["--keys", "--help"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["--keys"])), Ok(Invocation::Keys(None)));
+        assert_eq!(
+            parse(&args(&["a.txt", "--keys"])),
+            Ok(Invocation::Keys(None))
+        );
+        assert_eq!(
+            parse(&args(&["--keys", "--help"])),
+            Ok(Invocation::Keys(None))
+        );
+        assert_eq!(
+            parse(&args(&["--keys", "a.txt"])),
+            Ok(Invocation::Keys(None))
+        );
         assert_eq!(parse(&args(&["-h", "--keys"])), Ok(Invocation::Help));
         // `--` のあとはファイルの名前
         assert_eq!(
             parse(&args(&["--", "--keys"])),
             Ok(run(vec![open("--keys")]))
         );
+    }
+
+    #[test]
+    fn keys_takes_the_language_right_after_it() {
+        assert_eq!(
+            parse(&args(&["--keys", "ja"])),
+            Ok(Invocation::Keys(Some(Language::Ja)))
+        );
+        assert_eq!(
+            parse(&args(&["a.txt", "--keys", "en"])),
+            Ok(Invocation::Keys(Some(Language::En)))
+        );
+        // すぐ後ろでなければ、ファイルの名前と同じく見ない
+        assert_eq!(parse(&args(&["ja", "--keys"])), Ok(Invocation::Keys(None)));
+        assert_eq!(parse(&args(&["--keys", "fr"])), Ok(Invocation::Keys(None)));
     }
 
     #[test]
@@ -511,6 +546,7 @@ mod tests {
             "--version",
             "-V",
             "--keys",
+            "[ja|en]",
             "--",
             "+LINE",
         ] {
@@ -751,6 +787,7 @@ mod tests {
             Just("--help".to_string()),
             Just("-V".to_string()),
             Just("--keys".to_string()),
+            Just("ja".to_string()),
             "[-+:a0-9./ あ]{0,8}",
             any::<String>(),
         ]

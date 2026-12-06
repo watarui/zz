@@ -61,6 +61,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
 use zz_core::cli::{self, Invocation, Launch, Request};
+use zz_core::i18n::Language;
 
 use actions::Quit;
 use workspace::Workspace;
@@ -79,7 +80,7 @@ fn main() -> ExitCode {
         Ok(Invocation::Version) => {
             let _ = writeln!(std::io::stdout(), "zz {}", env!("CARGO_PKG_VERSION"));
         }
-        Ok(Invocation::Keys) => print_keys(),
+        Ok(Invocation::Keys(language)) => print_keys(language),
         Ok(Invocation::Run(requests)) => run(requests),
         Err(error) => {
             let _ = write!(std::io::stderr(), "zz: {error}\n\n{}", cli::USAGE);
@@ -89,11 +90,11 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// キーの台帳（Markdown）を標準出力に書く。言語は設定ファイルの `ui.language`（読めなければ既定）。
-/// 設定ファイルのひな形は書かない
-fn print_keys() {
-    let (config, _) = config_file::load().or_defaults();
-    let markdown = zz_core::app::key_ledger::markdown(config.ui.language, &keymap::shortcuts());
+/// キーの台帳（Markdown）を標準出力に書く。言語は `language`、なければ設定ファイルの `ui.language`
+/// （読めなければ既定）。設定ファイルのひな形は書かない
+fn print_keys(language: Option<Language>) {
+    let language = language.unwrap_or_else(|| config_file::load().or_defaults().0.ui.language);
+    let markdown = zz_core::app::key_ledger::markdown(language, &keymap::shortcuts());
     let _ = write!(std::io::stdout(), "{markdown}");
 }
 
