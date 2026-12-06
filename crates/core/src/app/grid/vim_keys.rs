@@ -79,6 +79,8 @@ enum Span {
     RowEnd,
     /// カーソルの行から下へ回数分の行（`dd` `Y`）
     Rows,
+    /// 選んでいる範囲にかかる行（Visual の `Y`。セルを選んでいても行ごと）
+    SelectedRows,
     /// カーソルの行から回数分下の行まで（`dj`）
     Down,
     /// 回数分上の行からカーソルの行まで（`dk`）
@@ -124,7 +126,8 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<GridKey> {
     }
 }
 
-/// Normal・Visual のモーション → カーソルの動き
+/// Normal・Visual のモーション → カーソルの動き。セルには単語も WORD もないので、`w` `W` と語の終わりへの `e` `E` は
+/// 次のセル、`b` `B` は前のセル
 const fn moved(motion: keymap::Motion) -> Option<Motion> {
     use keymap::Motion as M;
     Some(match motion {
@@ -132,8 +135,8 @@ const fn moved(motion: keymap::Motion) -> Option<Motion> {
         M::Right => Motion::Right,
         M::Up => Motion::Up,
         M::Down => Motion::Down,
-        M::WordForward { big: false } => Motion::NextCell,
-        M::WordBackward { big: false } => Motion::PreviousCell,
+        M::WordForward { .. } | M::WordEnd { .. } => Motion::NextCell,
+        M::WordBackward { .. } => Motion::PreviousCell,
         M::LineStart | M::FirstNonBlank => Motion::RowStart,
         M::LineEnd => Motion::RowEnd,
         M::FirstLine(_) => Motion::FirstRow,
@@ -142,11 +145,11 @@ const fn moved(motion: keymap::Motion) -> Option<Motion> {
     })
 }
 
-/// オペレータのあとのモーション → オペレータを当てる範囲
+/// オペレータのあとのモーション → オペレータを当てる範囲（`w` `W` `e` `E` は右のセル。`b` `B` は受け付けない）
 const fn reach(motion: keymap::Motion) -> Option<Span> {
     use keymap::Motion as M;
     Some(match motion {
-        M::Right | M::WordForward { big: false } | M::WordEnd { big: false } => Span::Cells,
+        M::Right | M::WordForward { .. } | M::WordEnd { .. } => Span::Cells,
         M::LineEnd => Span::RowEnd,
         M::Down => Span::Down,
         M::Up => Span::Up,
@@ -185,10 +188,15 @@ fn normal_command(command: KeyCommand) -> Option<GridKey> {
     })
 }
 
-/// Visual のコマンド（オペレータを当てるものは、どれも選んでいる範囲に当てる）
+/// Visual のコマンド（オペレータを当てるものは、選んでいる範囲に当てる。選んだ行全体にヤンクする `Y` だけは、
+/// 表の Normal の `Y` と同じく行をコピーする）
 fn visual_command(command: KeyCommand) -> Option<GridKey> {
     Some(match command {
         KeyCommand::SwapVisualEnds => GridKey::SwapEnds,
+        KeyCommand::VisualLines {
+            operator: keymap::Operator::Yank,
+            ..
+        } => GridKey::Apply(Operator::Yank, Span::SelectedRows),
         KeyCommand::Operate(operator, _)
         | KeyCommand::OperateLines(operator)
         | KeyCommand::VisualLines { operator, .. } => {
@@ -243,9 +251,9 @@ fn meaning(
     place: keymap::Place,
 ) -> Option<GridKey> {
     match (lead, ch, place) {
-        // 空白はテキストでは右へ動き、Visual の `Y` `R` はテキストでは選んだ行全体に当てる。表ではどれも何もしない
+        // 空白はテキストでは右へ動き、Visual の `R` はテキストでは選んだ行全体を書き換える。表ではどちらも何もしない
         // （Visual の `X` `D` `C` `S` は選択に当てる）
-        (None, ' ', _) | (None, 'Y' | 'R', keymap::Place::Visual) => None,
+        (None, ' ', _) | (None, 'R', keymap::Place::Visual) => None,
         _ => keymap::lookup(bindings, lead, Chord::Char(ch), place)
             .and_then(|bound| translated(bound, place)),
     }
@@ -377,11 +385,18 @@ impl Step<'_, '_> {
 
     fn vim_char(&mut self, ch: char) {
         let pending = self.grid.pending;
-        if let Some(digit) = ch.to_digit(10)
-            && (digit != 0 || pending.count.is_some())
-        {
-            self.grid.pending.count = Some(push_digit(pending.count, digit));
-            return;
+        match (ch.to_digit(10), pending.prefix) {
+            // 前置き（`g`）のあとの数字は受け付けず、打ちかけを捨てる（Vim と同じく `g3` は効かない。回数は `3gt` の
+            // ように前置きの前に打つ）
+            (Some(_), Some(_)) => {
+                self.grid.pending = Pending::default();
+                return;
+            }
+            (Some(digit), None) if digit != 0 || pending.count.is_some() => {
+                self.grid.pending.count = Some(push_digit(pending.count, digit));
+                return;
+            }
+            _ => {}
         }
         let key = self
             .grid
@@ -462,6 +477,10 @@ impl Step<'_, '_> {
             Span::Cells => self.cells(times),
             Span::RowEnd => self.cells(self.sheet().last().column + 1),
             Span::Rows => self.lines(times),
+            Span::SelectedRows => {
+                let rect = self.target().rect;
+                self.rows(rect.top(), rect.bottom())
+            }
             Span::Down => self.rows(row, self.shown().below(row, times)),
             Span::Up => self.rows(self.shown().above(row, times), row),
             Span::ToLastRow => self.rows(row, last_row(self.view, count)),

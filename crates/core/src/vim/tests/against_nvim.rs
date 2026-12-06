@@ -720,10 +720,33 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 struct Typed {
     /// `r` を打った（Neovim はそのあとの `R` まで replace stack を残す）
     replaced_char: bool,
-    /// 今の置換モードで Tab を打った（置換モードを抜けたら忘れる）
-    replace_tab: bool,
-    /// 今の置換モードで `Ctrl-W` `Ctrl-U` と Tab をどう打ったか（置換モードを抜けたら忘れる）
+    /// 今の置換モードで打ったもの（置換モードを抜けたら忘れる）
+    replace: ReplaceTyped,
+}
+
+/// 今の置換モードで打ったもの
+#[derive(Debug, Clone, Copy, Default)]
+struct ReplaceTyped {
+    /// Tab を打った
+    tab: bool,
+    /// `Ctrl-W` `Ctrl-U` と Tab をどう打ったか
     word_erase: WordErase,
+    /// `Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったか（[`Skip::WordEraseCombination`]）
+    word_erase_back: WordEraseBack,
+    /// `Ctrl-W` `Ctrl-U` のあとに Backspace を打った（[`Skip::WordEraseCombination`]）
+    back_after_word_erase: bool,
+}
+
+/// 今の置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったか（[`Skip::WordEraseCombination`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum WordEraseBack {
+    /// 戻っていない
+    #[default]
+    None,
+    /// 直前のキーで戻った
+    Just,
+    /// それより前に戻った
+    Before,
 }
 
 /// 今の置換モードで打った `Ctrl-W` `Ctrl-U` と、そのあとの Tab（[`Skip::TabAfterWordErase`]）
@@ -742,15 +765,35 @@ impl Typed {
     /// 次に `key` を打つ（打つ前のモードで覚える）
     fn note(&mut self, vim: &Harness, key: &str) {
         let mode = &vim.vim.mode;
-        let replacing = matches!(mode, Mode::Replace(_));
         self.replaced_char |= key == "r" && matches!(mode, Mode::Normal | Mode::Visual(_));
-        self.replace_tab = replacing && (self.replace_tab || key == "<Tab>");
-        self.word_erase = match (replacing, self.word_erase, key) {
-            (false, _, _) => WordErase::None,
-            (true, WordErase::None, "<C-w>" | "<C-u>") => WordErase::Erased,
-            (true, WordErase::Erased, "<Tab>") => WordErase::TabAfter,
-            (true, state, _) => state,
+        self.replace = if matches!(mode, Mode::Replace(_)) {
+            self.replace.after(vim, key)
+        } else {
+            ReplaceTyped::default()
         };
+    }
+}
+
+impl ReplaceTyped {
+    /// 置換モードで、次に `key` を打ったあと（打つ前のカーソルで見る）
+    fn after(self, vim: &Harness, key: &str) -> Self {
+        Self {
+            tab: self.tab || key == "<Tab>",
+            word_erase: match (self.word_erase, key) {
+                (WordErase::None, "<C-w>" | "<C-u>") => WordErase::Erased,
+                (WordErase::Erased, "<Tab>") => WordErase::TabAfter,
+                (state, _) => state,
+            },
+            word_erase_back: if matches!(key, "<C-w>" | "<C-u>") && back_to_line_above(vim) {
+                WordEraseBack::Just
+            } else if self.word_erase_back == WordEraseBack::None {
+                WordEraseBack::None
+            } else {
+                WordEraseBack::Before
+            },
+            back_after_word_erase: self.back_after_word_erase
+                || key == "<BS>" && self.word_erase != WordErase::None,
+        }
     }
 }
 
@@ -1110,21 +1153,63 @@ fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
 /// - `Ctrl-W` `Ctrl-U` のあとに打った Tab を消すキー（[`Skip::TabAfterWordErase`]。入力の始まりより前まで
 ///   戻っていたら、Neovim は Tab で上書きした元の文字を空白のまま残す。`Ctrl-W` が戻らなかったときも比べないが、
 ///   外しすぎても困らない）
+/// - `Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったあとの `Ctrl-W` `Ctrl-U` とすぐあとの消すキー、空白だけの行へ
+///   戻る消すキー（それか前に `Ctrl-W` `Ctrl-U`）、回数付きの `R` で `Ctrl-W` `Ctrl-U` のあとに Backspace を
+///   打ってから打つ文字・Tab（[`Skip::WordEraseCombination`]。Neovim は前の行へ戻ると replace stack と入力の
+///   始まりがずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる。前の行へ戻るキーそのものと、
+///   Backspace だけで戻るのは比べる）
 fn replace_quirk(vim: &Harness, replace: &Replace, key: &str, typed: Typed) -> Option<Skip> {
-    let erases = matches!(key, "<BS>" | "<C-w>" | "<C-u>");
-    let text = VimText::new(&vim.text);
-    let cursor = vim.selection.start;
-    let at_line_start = text.line_range(text.line(cursor)).start == cursor;
+    let erases = erases(key);
     if erases && typed.replaced_char {
         Some(Skip::ReplaceAfterChar)
-    } else if replace.count > 1 && (key == "<CR>" || erases && (at_line_start || typed.replace_tab))
+    } else if replace.count > 1
+        && (key == "<CR>" || erases && (at_line_start(vim) || typed.replace.tab))
     {
         Some(Skip::CountedReplace)
-    } else if erases && typed.word_erase == WordErase::TabAfter {
+    } else if erases && typed.replace.word_erase == WordErase::TabAfter {
         Some(Skip::TabAfterWordErase)
+    } else if erases
+        && match typed.replace.word_erase_back {
+            WordEraseBack::None => false,
+            WordEraseBack::Just => true,
+            WordEraseBack::Before => key != "<BS>",
+        }
+        || erases
+            && back_to_blank_line(vim)
+            && (key != "<BS>" || typed.replace.word_erase != WordErase::None)
+        || replace.count > 1 && typed.replace.back_after_word_erase && !erases && key != "<Esc>"
+    {
+        Some(Skip::WordEraseCombination)
     } else {
         None
     }
+}
+
+/// 置換モードで消すキー（Backspace・`Ctrl-W`・`Ctrl-U`）
+fn erases(key: &str) -> bool {
+    matches!(key, "<BS>" | "<C-w>" | "<C-u>")
+}
+
+/// カーソルが行頭にある
+fn at_line_start(vim: &Harness) -> bool {
+    let text = VimText::new(&vim.text);
+    let cursor = vim.selection.start;
+    text.line_range(text.line(cursor)).start == cursor
+}
+
+/// カーソルが 2 行目から後ろの行頭にある（消すキーで前の行へ戻る）
+fn back_to_line_above(vim: &Harness) -> bool {
+    let text = VimText::new(&vim.text);
+    let cursor = vim.selection.start;
+    let line = text.line(cursor);
+    line > 0 && text.line_range(line).start == cursor
+}
+
+/// カーソルが行頭にあり、前の行が空白だけ（空も。消すキーで空白だけの行へ戻る）
+fn back_to_blank_line(vim: &Harness) -> bool {
+    let text = VimText::new(&vim.text);
+    let line = text.line(vim.selection.start);
+    back_to_line_above(vim) && text.indent_end(line - 1) == text.line_range(line - 1).end
 }
 
 /// 次に `key` を打つと `c` をするかもしれない: オペレータの `c` の続きのキー・`c` `s` `C` そのもの・`.`
@@ -1305,6 +1390,7 @@ fn every_skip_has_a_case() {
             Skip::ReplaceAfterChar => ("|abc", "rQlRZ<BS><BS>"),
             Skip::CountedReplace => ("|abc", "2RZ<CR>"),
             Skip::TabAfterWordErase => ("x|ab", "R<C-w><Tab><BS>"),
+            Skip::WordEraseCombination => (" | ", "R<CR><C-w><BS>"),
             Skip::ShiftCommandColumn => ("  a|bc", ":<<CR>"),
             Skip::ChangedNothing => ("|\nab", "CZ<Esc>p"),
             Skip::BracketObjectPastTheLine => ("|x\n(a)", "di("),
@@ -1498,7 +1584,9 @@ fn only_cases_with_a_failed_motion_that_neovim_remembers_are_skipped() {
 }
 
 /// 置換モードは、`r` のあとの `R` で消すキーと、回数付きの `R` の改行・行頭からの消すキー・Tab のあとの
-/// 消すキーと、`Ctrl-W` `Ctrl-U` のあとに打った Tab を消すキーだけ比べない
+/// 消すキーと、`Ctrl-W` `Ctrl-U` のあとに打った Tab を消すキーと、`Ctrl-W` `Ctrl-U` で前の行へ戻ったあとの
+/// 消すキー・`Ctrl-W` `Ctrl-U` がからんで空白だけの行へ戻る消すキーと、回数付きの `R` で `Ctrl-W` `Ctrl-U` と
+/// Backspace のあとに打つ文字だけ比べない
 #[test]
 fn only_replace_quirks_are_skipped() {
     for (marked, keys) in [
@@ -1512,8 +1600,28 @@ fn only_replace_quirks_are_skipped() {
     ] {
         assert!(skipped(marked, keys).is_some(), "{marked:?} {keys:?}");
     }
+    // 差分テスト（seed 7・11 × 5000）で見つけた 4 つと、nvim で縮めて見つけた同じ形（前の行へ戻った `Ctrl-W` の
+    // すぐあとの Backspace・あとの `Ctrl-W`、回数付きの `R` で `Ctrl-W` と Backspace のあとに打つ文字）
+    for (marked, keys) in [
+        ("ab cd| ef", "R<CR><C-w><BS><Esc>"),
+        ("ab cd\n|ef", "R<C-w>Z<C-w><Esc>"),
+        (" | ", "R<CR><C-w><BS><Esc>"),
+        ("  ,\n|\n ", "R<C-u>語<C-u><Esc>"),
+        ("   | ", "R<CR><BS><C-u><Esc>"),
+        ("why?' -7 -7| ｆｏｏ", "2R<C-w><BS><Tab><Esc>"),
+        ("ab cd| x", "2R<C-w><BS>Z<Esc>"),
+    ] {
+        assert_eq!(
+            skipped(marked, keys),
+            Some(Skip::WordEraseCombination),
+            "{marked:?} {keys:?}"
+        );
+    }
     // 回数のない `R`、Tab を打っていない回数付きの `R`（前の置換モードで打った Tab は忘れる）、`Ctrl-W` の前に
-    // 打った Tab・Backspace で戻ってから打った Tab・前の置換モードの `Ctrl-W` のあとの Tab は比べる
+    // 打った Tab・Backspace で戻ってから打った Tab・前の置換モードの `Ctrl-W` のあとの Tab は比べる。
+    // `Ctrl-W` `Ctrl-U` で前の行へ戻るキーそのもの・戻ったあと文字を打ってからの Backspace・空白だけでない行へ
+    // 戻る消すキー・Backspace だけで前の行へ戻るのは比べ、回数のない `R` の `Ctrl-W` と Backspace のあとも比べる。
+    // 回数付きの `R` でも、`Ctrl-W` と Backspace のあとにすぐ抜けるなら比べる。前の置換モードで戻ったことは忘れる
     for (marked, keys) in [
         ("|abc", "RZ<BS><Esc>"),
         ("|abc", "R<Tab><BS><Esc>"),
@@ -1522,6 +1630,19 @@ fn only_replace_quirks_are_skipped() {
         ("x|ab", "R<Tab><C-w><Esc>"),
         ("xy  |ab", "R<BS><BS><BS><BS><Tab><BS><Esc>"),
         ("x|ab", "R<C-w><Esc>R<Tab><BS><Esc>"),
+        ("   | ", "R<CR><BS><Esc>"),
+        (" | ", "R<CR><BS><BS><Esc>"),
+        ("ab cd| ef", "R<CR><C-w><Esc>"),
+        ("ab cd| ef", "R<CR><C-w>Z<BS><Esc>"),
+        ("  ,\n|\n ", "R<C-u>語<BS><Esc>"),
+        ("  x| y", "R<CR><BS><C-u><Esc>"),
+        ("ab\nc|d", "R<C-w><BS><Esc>"),
+        ("ab cd\n|ef", "R<BS>Z<C-u><Esc>"),
+        ("ab cd| ef", "R<CR>xy<C-w><Esc>"),
+        ("ab cd| x", "R<C-w><BS><Tab><Esc>"),
+        ("ab cd| x", "2R<C-w><BS><Esc>"),
+        ("ab cd| x", "2R<C-w><Tab><Esc>"),
+        ("ab\n|cd", "R<C-u><Esc>j$R<C-w><Esc>"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
