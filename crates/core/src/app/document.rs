@@ -441,6 +441,17 @@ impl Document {
         }
     }
 
+    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド。作ったときから読み取り専用なので、
+    /// 切り替えの知らせは出さない
+    #[must_use]
+    pub fn generated(language: Language) -> Self {
+        Self {
+            language,
+            access: Access::ReadOnly,
+            ..Self::scratch()
+        }
+    }
+
     /// 保存しておいた付帯情報から戻す。混在の記録はない（ファイルを読んで作り直したら
     /// [`Self::set_original_line_endings`] で渡す）
     #[must_use]
@@ -889,13 +900,25 @@ impl Document {
         }
     }
 
+    /// 使い捨てのタブか: 読むだけで、作ったときのまま（利用者の編集がない）のスクラッチパッド。中身は zz が
+    /// 作ったもの（キーの台帳・差分の一覧）なので、閉じても失うものがなく、作り直せるので次の起動に残さない。
+    /// 編集できるようにして書けば、ふつうのスクラッチパッドになる
+    #[must_use]
+    pub fn is_disposable(&self) -> bool {
+        self.location == Location::Scratch
+            && self.access == Access::ReadOnly
+            && self.changes == Changes::Saved
+    }
+
     /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のあるスクラッチパッドは確かめる。
-    /// 中身がないのは、空白だけのものと、何も書いていない新しいチャット（利用者の発言の見出しだけ）
+    /// 中身がないのは、空白だけのものと、何も書いていない新しいチャット（利用者の発言の見出しだけ）。
+    /// 使い捨てのタブ（[`Self::is_disposable`]）は確かめない
     #[must_use]
     pub fn close_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
         match (&self.location, self.changes) {
             (Location::File(_), Changes::Unsaved) => CloseCheck::Confirm(Loss::UnsavedChanges),
             (Location::File(_), Changes::Saved) => CloseCheck::Close,
+            (Location::Scratch, _) if self.is_disposable() => CloseCheck::Close,
             (Location::Scratch, _) => {
                 let mut written = (0..text.line_count())
                     .map(|line| text.line(line))

@@ -180,7 +180,7 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     ),
     entry(
         "10",
-        &["goto"],
+        &[],
         crate::text!("Go to that line (:$ for the last line)"),
     ),
     entry(
@@ -286,7 +286,7 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         &["set ic", "set noic", "set smartcase", "set scs"],
         crate::text!("Ignore case in search (noic to match case)"),
     ),
-    entry("set tabstop=4", &["set ts="], crate::text!("Tab width")),
+    entry("set tabstop=4", &["set ts=4"], crate::text!("Tab width")),
 ];
 
 /// `:` のあとに打った文字（`text`）に合う候補。空なら全部。
@@ -360,6 +360,26 @@ mod tests {
         assert!(commands("%s/a/b/").contains(&"s"));
         assert!(commands("'<,'>sort").contains(&"sort"));
         assert_eq!(commands("3,5d"), commands("d"));
+    }
+
+    /// 引数を続けないコマンドは、見せる名前でも、ほかの名前でも、打てば実行できる（読み取りが受け付ける）
+    #[test]
+    fn every_name_without_an_argument_runs() {
+        let lines = super::super::ex::Lines {
+            current: 0,
+            last: 20,
+            visual: None,
+            marks: Vec::new(),
+        };
+        for entry in EX_COMMANDS.iter().filter(|entry| entry.argument.is_none()) {
+            for name in std::iter::once(&entry.command).chain(entry.aliases) {
+                assert!(
+                    super::super::ex::ExCommand::parse(name, &lines).is_ok(),
+                    "{name} ({})",
+                    entry.command
+                );
+            }
+        }
     }
 
     /// Neovim と違うコマンド・zz だけのコマンドには理由がある。zz だけの `:tabstyle` `:chat` も並ぶ

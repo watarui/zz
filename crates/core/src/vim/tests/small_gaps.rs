@@ -173,7 +173,7 @@ fn inner_block_leaves_blank_lines_before_the_closing_bracket() {
     ]);
 }
 
-/// 中身のない組（`{}`）と、選択がもう中身を覆っているときの Visual は、選択を変えない
+/// 中身のない組（`{}`）と、選択がもう中身を覆っていて外側の組もないときの Visual は、選択を変えない
 #[test]
 fn inner_block_in_visual_keeps_a_selection_that_already_covers_it() {
     check(&[
@@ -183,5 +183,125 @@ fn inner_block_in_visual_keeps_a_selection_that_already_covers_it() {
         ("f{ab|}", "vi{d", "f{|}"),
         ("f({a|b})", "vi{i(d", "f(|)"),
         ("|f{ab}x", "vi{d", "f{|}x"),
+        // 外側の組があっても、中身のない組は広げない
+        ("((|))", "vi(d", "((|)"),
+        ("(f|())", "vi(d", "(f|))"),
+        ("|{\n}", "vi{d", "|\n}"),
+    ]);
+}
+
+// MARK: Visual で重ねるテキストオブジェクト
+
+/// 選択が 1 文字より広い Visual で `iw` `aw` を重ねると、動く側の端を単語か空白のかたまり 1 つ分広げる
+/// （行をまたぐ。端が前なら前へ）。行単位の選択は文字単位になり、矩形の選択は矩形のまま
+#[test]
+fn words_in_visual_grow_the_selection() {
+    check(&[
+        ("a|a bb cc dd", "viwiwd", "|bb cc dd"),
+        ("a|a bb cc dd", "viwiwiwd", "| cc dd"),
+        ("a|a bb cc dd", "viwiwiwiwd", "|cc dd"),
+        ("a|a bb cc dd", "vawawd", "|cc dd"),
+        ("a|a bb cc dd", "vawawawd", "|dd"),
+        ("aa bb c|c dd", "viwoiwd", "aa bb| dd"),
+        ("aa bb c|c dd", "viwoiwiwd", "aa | dd"),
+        ("aa bb c|c dd", "vawoawd", "aa |dd"),
+        ("aa bb c|c dd", "vhiwd", "aa bb| dd"),
+        ("aa bb c|c dd", "vhawd", "aa | dd"),
+        ("aa b|b cc", "vliwd", "aa |b"),
+        ("aa b|b cc", "vlawd", "aa |b"),
+        ("aa b|b cc dd", "vlliwd", "aa b| dd"),
+        ("a.b|b.c d", "viWiWd", "|d"),
+        ("a.b|b.c d", "vaWaWd", "|"),
+        ("a.b|b.c d", "viwiwd", "a.|c d"),
+        ("  a|a bb", "vawawd", " | "),
+        ("aa  bb|", "viwiwd", "aa | "),
+        // 行をまたぐ
+        ("a|a bb\ncc dd", "viwiwiwd", "|\ncc dd"),
+        ("a|a bb\ncc dd", "vawawd", "|\ncc dd"),
+        ("a|a bb\ncc dd", "viwiwiwiwd", "| dd"),
+        ("aa b|b\ncc dd", "vawawd", "aa|dd"),
+        // 行単位は文字単位に、矩形は矩形のまま
+        ("aa b|b cc\ndd", "Vjiwd", "|"),
+        ("aa b|b cc", "<C-v>liwd", "aa |b"),
+        ("aa b|b\ncc dd", "<C-v>iwjd", "aa| \ncc "),
+        ("aa b|b\ncc dd", "<C-v>liwjd", "|a\nc"),
+    ]);
+}
+
+/// 選択が 1 文字より広い Visual で `i(` `a(` などを重ねると、選択の前の端より前で閉じていない括弧の組を選ぶ。
+/// `i(` で中身が今の選択より広くなければ、外側の組の中身にする
+#[test]
+fn brackets_in_visual_grow_the_selection() {
+    check(&[
+        ("f(a, (b|b), c)", "vi(i(d", "f(|)"),
+        ("f(a, (b|b), c)", "vi(i(i(d", "f(|)"),
+        ("f(a, (b|b), c)", "va(a(d", "|f"),
+        ("f(a, (b|b), c)", "va(a(a(d", "f(a, |, c)"),
+        ("f(a, (b|b), c)", "vi(a(d", "f(a, |, c)"),
+        ("f(a, (b|b), c)", "va(i(d", "f(|)"),
+        ("f(a, (b|b), c)", "vlli(d", "f(a, (|), c)"),
+        ("f(a, (b|b), c)", "vhhi(d", "f(|)"),
+        ("f(a, (b|b), c)", "vi(oi(d", "f(|)"),
+        ("f(a, (b|b), c)", "va(oa(d", "|f"),
+        ("((|a))", "vi(i(d", "((|))"),
+        ("((|a))", "va(a(d", "|"),
+        ("x (a b|b c) y", "vhhhi(d", "x (|) y"),
+        ("{\n  {\n    a|b\n  }\n}", "vi{i{d", "{\n|}"),
+        ("{\n  {\n    a|b\n  }\n}", "va{a{d", "|"),
+        ("f([a|a])", "vi[i(d", "f(|)"),
+        ("f([a|a])", "va[a(d", "|f"),
+        // 前で閉じていない組がなければ、同じ行の後ろの組
+        ("x (a|b) ()", "vllli(d", "x (|) ()"),
+        ("a|b ()", "vli(d", "a|()"),
+    ]);
+}
+
+/// Visual の `ip` `ap`: 選択が複数の行にわたるか、行単位の選択の行から段落が始まるなら、動く側の端を段落か
+/// 空白の行のかたまり 1 つ分広げる（種類はそのまま）。そうでなければ段落を行単位で選ぶ
+#[test]
+fn paragraphs_in_visual_grow_the_selection() {
+    check(&[
+        ("a\n\nb|\n\nc", "vipipd", "a\n\n|c"),
+        ("|a\n\nb\n\nc", "vipipd", "|b\n\nc"),
+        ("|a\n\nb\n\nc", "vapapd", "|c"),
+        ("a\n\n|b\n\nc", "vipipipd", "a\n|"),
+        ("a\n\n|b\n\nc", "vipoipd", "a\n\n|c"),
+        ("a\nb|\n\nc", "Vjipd", "|a"),
+        ("|a\nb\n\nc\n\nd", "vjipd", "|c\n\nd"),
+        ("|a\nb\n\nc\n\nd", "vjapd", "|\n\nd"),
+        ("|a\n\nb", "Vipd", "|b"),
+        ("|a\nb\n\nc", "Vipd", "|\nc"),
+        ("a\n|\nb\n\nc", "Vipipd", "a\n|c"),
+        ("a\n|\nb\n\nc", "vipipd", "a\n|\nc"),
+        ("|a\nb\n\nc\n\nd", "Vipipd", "|c\n\nd"),
+        ("|a\nb\n\nc\n\nd", "Vapapd", "|d"),
+        ("a\n\nb\n\n|c", "vipoipipd", "a\n\nb\n|"),
+        ("a\n\nb\n\n|c", "vapoapd", "|a"),
+    ]);
+}
+
+/// Visual の `it` `at`: 選択が 1 文字より広ければ、選択を囲むタグの組を選び、`it` で中身が今の選択と同じなら
+/// タグごと選ぶ。選択が 1 文字でも、中身がカーソルの 1 文字だけならタグごと、中身がなければ閉じタグの頭の
+/// 1 文字を選ぶ
+#[test]
+fn tags_in_visual_grow_the_selection() {
+    check(&[
+        ("<a><b>x|y</b></a>", "vititd", "<a>|</a>"),
+        ("<a><b>x|y</b></a>", "vitititd", "|"),
+        ("<a><b>x|y</b></a>", "vatatd", "|"),
+        ("<a> <b>x|y</b> </a>", "vatatd", "|"),
+        ("<a> <b>x|y</b> </a>", "vititd", "<a> | </a>"),
+        ("<a> <b>x|y</b> </a>", "vitititd", "<a>|</a>"),
+        ("<a><b>x|y</b></a>", "vllllitd", "<a>|</a>"),
+        ("<a><b>x|y</b></a>", "vhhhhitd", "<a>|</a>"),
+        ("<a>\n  <b>x|y</b>\n</a>", "vititd", "<a>\n | \n</a>"),
+        ("<a>\n  <b>x|y</b>\n</a>", "vitititd", "<a>|</a>"),
+        // 選択が 1 文字
+        ("<a><b>|x</b></a>", "vitd", "<a>|</a>"),
+        ("<b>|</b>", "vitd", "|"),
+        ("<b><|/b>", "vitd", "<b>|/b>"),
+        ("|<b></b>", "vitd", "<b>|/b>"),
+        ("<b>x<|/b>", "vitd", "<b>|</b>"),
+        ("<a><b>|</b>x</a>", "vitd", "<a>|x</a>"),
     ]);
 }

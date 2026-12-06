@@ -211,7 +211,9 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::Tab(Backward) => crate::text!("Previous tab"),
         KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
         KeyCommand::CloseWithoutSaving => crate::text!("Close tab without saving"),
-        KeyCommand::LineStartOnly => crate::text!("To the start of the line"),
+        KeyCommand::LineStartOnly => {
+            crate::text!("Only moves to the start of the line (an operator is dropped)")
+        }
     }
 }
 

@@ -875,6 +875,47 @@ fn untouched_new_chat_closes_without_asking() {
     );
 }
 
+/// zz が作った読むだけのタブ（キーの台帳）は使い捨て: 知らせなしに読み取り専用で、中身があっても確かめずに
+/// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
+#[test]
+fn a_generated_tab_is_disposable_until_written_in() {
+    let text = Buffer::new("# zz keys\n\nmany lines\n");
+    let mut generated = Document::generated(Language::default());
+    assert_eq!(generated.access(), Access::ReadOnly);
+    assert!(generated.is_disposable());
+    assert_eq!(generated.close_check(&text), CloseCheck::Close);
+    // 読み取り専用を解くと、中身のあるスクラッチパッドとして確かめる。戻せば使い捨てに戻る
+    generated.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(!generated.is_disposable());
+    assert_eq!(
+        generated.close_check(&text),
+        CloseCheck::Confirm(Loss::ScratchContent)
+    );
+    generated.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(generated.is_disposable());
+    // 書いたら、読み取り専用に戻しても使い捨てではない
+    generated.handle(DocumentEvent::ToggleReadOnly, &config());
+    generated.handle(DocumentEvent::TextChanged, &config());
+    generated.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(!generated.is_disposable());
+    assert_eq!(
+        generated.close_check(&text),
+        CloseCheck::Confirm(Loss::ScratchContent)
+    );
+    // ふつうのスクラッチパッドとファイルは使い捨てではない（読み取り専用にしても）
+    let mut scratch = Document::scratch();
+    assert!(!scratch.is_disposable());
+    let mut file = from_file(
+        "/tmp/a.md",
+        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    file.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(!file.is_disposable());
+    // 空のスクラッチパッドを読み取り専用にしたものは使い捨て（失うものも、戻すものもない）
+    scratch.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(scratch.is_disposable());
+}
+
 /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
 #[test]
 fn a_restored_document_takes_the_mixed_record_made_from_the_file() {

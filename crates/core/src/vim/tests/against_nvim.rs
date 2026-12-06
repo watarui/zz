@@ -42,6 +42,8 @@
 //!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
 //!   コマンドは比べない（[`Skip::EmptyLastLine`]。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
+//! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
+//!   （台帳の「入れるつもり」）
 //!
 //! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたらその例を比べない
 //! （打つ前に見分けるのは [`known_difference`]、打ったあとで決まるものは [`run_zz_noting`]）。見分けは
@@ -73,7 +75,7 @@ use crate::vim::command::Prompt;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, VisualKind,
+    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 
@@ -238,6 +240,11 @@ const OBJECTS: &[&str] = &[
 ];
 /// 回数も付けるテキストオブジェクト（文）
 const SENTENCE_OBJECTS: &[&str] = &["is", "as"];
+/// Visual で選択を作り直すか広げるテキストオブジェクト（文のほか）。引用符は作らない（モジュールの説明）
+const VISUAL_OBJECTS: &[&str] = &[
+    "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "it", "at", "ip", "ap", "i<",
+    "a<",
+];
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
@@ -350,13 +357,16 @@ fn operator_command(rng: &mut Rng) -> String {
 
 fn visual_command(rng: &mut Rng) -> String {
     let start = rng.pick(&["v", "V", "<C-v>"]);
-    // 動かすキーのほか、文のテキストオブジェクト（選択を作り直すか広げる）
-    let mut sentence = false;
-    let moves: String = (0..=rng.below(2))
+    // 動かすキーのほか、テキストオブジェクト（選択を作り直すか広げる。重ねることもある）
+    let mut object = false;
+    let moves: String = (0..=rng.below(3))
         .map(|_| {
             if rng.chance(15) {
-                sentence = true;
+                object = true;
                 format!("{}{}", count(rng), rng.pick(SENTENCE_OBJECTS))
+            } else if rng.chance(25) {
+                object = true;
+                rng.pick(VISUAL_OBJECTS).to_string()
             } else {
                 motion(rng)
             }
@@ -366,8 +376,8 @@ fn visual_command(rng: &mut Rng) -> String {
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
         "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
     ];
-    // `I` `A` は矩形だけ（文のテキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
-    if start == "<C-v>" && !sentence {
+    // `I` `A` は矩形だけ（テキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
+    if start == "<C-v>" && !object {
         actions.extend(["I", "A"]);
     }
     let action = rng.pick(&actions);
@@ -952,7 +962,8 @@ fn counted_object_repeat(vim: &Harness, key: &str) -> bool {
 
 /// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
 /// zz は同じ行までしか探さない）: `di(` などの `(`、またはそれを繰り返す `.` で、カーソルを囲む組も同じ行の
-/// 後ろの組もなく、次の行より後ろに組がある
+/// 後ろの組もなく、次の行より後ろに組がある。選択が 1 文字より広い Visual では、カーソルの代わりに選択の
+/// 前の端から探す
 fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
     let object = object_about_to_be_selected(vim, key).map(|(_, object)| object);
     let (open, close) = match object {
@@ -962,15 +973,19 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
         Some('<' | '>') => ('<', '>'),
         _ => return false,
     };
-    let cursor = vim
-        .vim
-        .mode
-        .visual()
-        .map_or(vim.selection.start, |visual| visual.head);
+    let visual = vim.vim.mode.visual();
+    let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
     let text = VimText::new(&vim.text);
-    if text.bracket_pair(cursor, open, close).is_some() {
+    let found = match visual {
+        Some(visual) if visual.anchor != visual.head => text
+            .visual_bracket_pair(visual.lower(), open, close)
+            .is_some(),
+        _ => text.bracket_pair(cursor, open, close).is_some(),
+    };
+    if found {
         return false;
     }
+    let cursor = visual.map_or(cursor, Visual::lower);
     let line_end = text.line_range(text.line(cursor)).end;
     vim.text.as_str()[line_end..]
         .find(open)
@@ -1008,7 +1023,8 @@ fn object_about_to_be_selected(vim: &Harness, key: &str) -> Option<(char, char)>
 }
 
 /// 次に `key` を打つと、`aw` `aW` が次の行へ広がるかもしれない（Neovim は広げ、zz は行の中にとどめる。
-/// 空の行の `daw`、空白だけの行の `caw` `>aw` など）: カーソルから行末まで空白だけ（空の行も）
+/// 空の行の `daw`、空白だけの行の `caw` `>aw` など）: カーソルから行末まで空白だけ（空の行も）。選択が 1 文字より
+/// 広い Visual で重ねるときは、Neovim と同じく行をまたいで広げる
 fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
     if !matches!(
         object_about_to_be_selected(vim, key),
@@ -1016,11 +1032,11 @@ fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
     ) {
         return false;
     }
-    let cursor = vim
-        .vim
-        .mode
-        .visual()
-        .map_or(vim.selection.start, |visual| visual.head);
+    let visual = vim.vim.mode.visual();
+    if visual.is_some_and(|visual| visual.anchor != visual.head) {
+        return false;
+    }
+    let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
     let text = VimText::new(&vim.text);
     let line_end = text.line_range(text.line(cursor)).end;
     vim.text.as_str()[cursor.min(line_end)..line_end]

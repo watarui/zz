@@ -43,6 +43,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
     ),
     (
+        ">> and << in Normal (and Tab / Shift-Tab on Markdown list items) cover it",
+        "Normal の >> と <<（Markdown のリストの項目では Tab / Shift-Tab）で足りる",
+    ),
+    (
         "A Ctrl key typed after g z Z ] [ or after a key that waits for a character (f t r m q @ and so on) works as if typed alone (g Ctrl-d scrolls)",
         "g z Z ] [ や、1 文字を待つキー（f t r m q @ など）のあとの Ctrl のキーは、それだけを打ったのと同じに効く（g Ctrl-d はスクロールする）",
     ),
@@ -130,7 +134,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert を抜けるときの仕事を 2 つ持てる形にしてから",
     ),
     ("After z", "z のあと"),
-    ("Also", "別名"),
+    ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
     (
         "An accident. Fix it the next time the table's key grammar is touched",
@@ -189,6 +193,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "矩形の列は文字の数で数え（全角も 1 列）、全角の文字を割らない",
     ),
     ("Branch: {}", "ブランチ: {}"),
+    (
+        "Break the line; the new line keeps the indent",
+        "改行する。新しい行は今の行の字下げを引き継ぐ",
+    ),
+    (
+        "Can be built from the bracket search of the text objects",
+        "テキストオブジェクトの括弧の探し方で作れる",
+    ),
     (
         "Can be built from the same row data as gj and gk",
         "gj gk と同じ段の情報で作れる",
@@ -409,7 +421,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の終わりまで切り取る（セルは空になる）",
     ),
     ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
-    ("Decided differences", "決めた違い"),
     ("Delete", "消す"),
     ("Delete Columns", "列を削除"),
     ("Delete Rows", "行を削除"),
@@ -476,7 +487,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Diff: Unified / Split", "差分: 上下 / 左右"),
     ("Discard", "やめる"),
     ("Discard changes and reload", "変更を捨てて読み直す"),
-    ("Do not move across lines", "行をまたいで動かない"),
     ("Does", "すること"),
     ("Does nothing", "何もしない"),
     (
@@ -498,6 +508,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ちかけのコマンドと選択をやめる",
     ),
     ("Drop the digits", "数字を捨てる"),
+    ("Easy to add on top of * and #", "* と # の上にすぐ足せる"),
+    ("Easy to add on top of p and P", "p と P の上にすぐ足せる"),
     ("Edit", "編集"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
@@ -551,6 +563,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Folder of the current file", "今のファイルのフォルダ"),
     ("Folding", "折りたたみ"),
     (
+        "Force an operator to work by characters, lines or a block (zz drops the operator)",
+        "オペレータを文字単位・行単位・矩形で当てさせる（zz はオペレータを捨てる）",
+    ),
+    (
         "Forward to a character on the line",
         "行の中の、次に打つ文字まで進む",
     ),
@@ -561,6 +577,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Gives the same result as editing the file in Neovim",
         "Neovim でファイルを編集したときと同じ結果にする",
+    ),
+    (
+        "Go back to the previous tab (the alternate file)",
+        "前にいたタブへ戻る（代わりのファイル）",
     ),
     ("Go to tab by number (:b 3)", "番号のタブへ移る（:b 3）"),
     (
@@ -584,8 +604,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Ignored", "無視"),
     (
-        "In Insert mode, Enter keeps the blanks after the cursor",
-        "Insert の Enter は、カーソルの後ろの空白を残す",
+        "In Insert mode, Enter keeps the blanks after the cursor (outside Markdown list items)",
+        "Insert の Enter は、カーソルの後ろの空白を残す（Markdown のリストの項目を除く）",
+    ),
+    (
+        "In Insert mode, indent / outdent the line",
+        "Insert で行を字下げする / 字下げを戻す",
+    ),
+    (
+        "In Insert mode, put a register (Ctrl-r a)",
+        "Insert でレジスタを貼る（Ctrl-r a）",
     ),
     (
         "In Replace mode after r, erasing back past where typing started does not undo what r replaced",
@@ -598,6 +626,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Visual Line, move to the line break",
         "行単位の Visual で、改行の位置へ動く",
+    ),
+    (
+        "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)",
+        "Visual で選択が 1 文字より広いとき、引用符のオブジェクトを重ねると広げる（i\" は引用符も、a\" は次の文字列を選ぶ）",
     ),
     (
         "In a block, swaps the left and right corners (otherwise the same as o)",
@@ -688,6 +720,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Jump to the line of a mark", "印の行へ飛ぶ"),
     (
+        "Jump to the unclosed bracket around the cursor",
+        "カーソルを囲む、閉じていない括弧へ飛ぶ",
+    ),
+    (
         "Keeps recording and playback inside the Vim state machine",
         "記録と再生を Vim の状態機械の中で閉じる",
     ),
@@ -745,7 +781,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Many matches in a large file must not freeze the screen",
         "大きなファイルの大量の一致で画面を止めない",
     ),
-    ("Marks do not move with edits", "印は編集に合わせて動かない"),
+    (
+        "Marks, and the last selection that gv selects again, do not move with edits (lines added or deleted above them)",
+        "印と、gv で選び直す直前の選択は、編集に合わせて動かない（上で行を足したり消したりしても）",
+    ),
     ("Match case", "大文字小文字を区別"),
     ("Mode", "モード"),
     ("Modified", "変更あり"),
@@ -779,6 +818,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Natural for Japanese (in Vim, 人々 splits into two words)",
         "日本語として自然なほう（Vim では「人々」が 2 語に分かれる）",
+    ),
+    ("Needs a place to show it", "出す場所が要る"),
+    (
+        "Needs a record of the tab you came from. gt gT and :ls cover it for now",
+        "どのタブから来たかを覚える仕組みが要る。今は gt gT と :ls で足りる",
     ),
     (
         "Needs the comment marks of each language",
@@ -818,6 +862,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はレジスタを空にする。残すほうが役に立ち、「消すものがなければ d でも c でもレジスタを変えない」の 1 つの規則になる",
     ),
     (
+        "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt",
+        "Neovim は選択の端が引用符の上か、引用符のすぐ内側かで広げ方を変える。zz は引用符の組の決め方が違う（ci\"）ので、引用符のオブジェクトを作り直す必要がある",
+    ),
+    (
         "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed",
         "Neovim は空白のまま残す（Backspace で戻ったときは zz も同じ）。replace stack の癖で、めったに打たない",
     ),
@@ -850,8 +898,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim は失敗しても保つ列を変える。zz は「失敗したら何も変えない」の 1 つの規則にする",
     ),
     (
-        "Neovim's whichwrap is not copied. Rarely relied on",
-        "Neovim の whichwrap はまねない。めったに頼らない",
+        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason.",
+        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（6 章に書いた）。「違う」と「zz 独自」には理由を添える。",
     ),
     (
         "Never silently put another register. Undo covers the history",
@@ -910,12 +958,20 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+    ),
+    (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
         "Linux では Ctrl-X / C / V が Vim のキーなので、昔からある Insert キーのショートカットを代わりにする",
     ),
     (
         "On Linux, Select All of the app; Vim never gets it (adding to a number is macOS only; in Vim, select all with ggVG)",
         "Linux ではアプリの全選択で、Vim には渡さない（数を足すのは macOS だけ。Vim で全部選ぶなら ggVG）",
+    ),
+    (
+        "On a Markdown list item: Enter continues the item (on an empty item, moves it one level out, or ends the list at the top level); Tab / Shift-Tab move the item one level in / out",
+        "Markdown のリストの項目では: Enter で項目を続ける（印だけの項目なら 1 段浅くし、いちばん外側なら項目を終える）。Tab / Shift-Tab で項目を 1 段深く / 浅くする",
     ),
     (
         "On the last line, joining three or more lines does nothing (like 2J)",
@@ -930,12 +986,20 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表表示のときだけ使えます",
     ),
     (
+        "Only moves to the start of the line (an operator is dropped)",
+        "行頭へ動くだけ（オペレータは捨てる）",
+    ),
+    (
         "Only one of \"grammar\", \"table\" and \"rules\" can be used",
         "\"grammar\" \"table\" \"rules\" は、どれか 1 つだけ書けます",
     ),
     (
         "Only the built-in % (brackets). No word pairs such as if / endif",
         "組み込みの %（括弧）だけ。if / endif のような語の組はない",
+    ),
+    (
+        "Only when the language is Markdown. Neovim does not continue lists (its formatoptions have no r or o)",
+        "言語が Markdown のときだけ。Neovim はリストを続けない（formatoptions に r も o もない）",
     ),
     ("Open File", "ファイルを開く"),
     ("Open Log", "ログを開く"),
@@ -996,6 +1060,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Paste over the selection", "選んだ範囲に貼る"),
     (
+        "Pasting the clipboard covers the usual case (Cmd-V; Shift-Insert on Linux)",
+        "ふだんはクリップボードの貼り付けで足りる（Cmd-V。Linux では Shift-Insert）",
+    ),
+    (
         "Patterns use the Rust regex syntax (as in the find bar), not the Vim one",
         "パターンは Vim の書き方でなく、Rust の regex の書き方（検索バーと同じ）",
     ),
@@ -1031,12 +1099,20 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルの後ろに貼る（Visual では選択と置き換える）",
     ),
     (
+        "Put and leave the cursor after the text",
+        "貼って、カーソルを貼ったものの後ろに置く",
+    ),
+    (
         "Put before the cursor (over the selection in Visual)",
         "カーソルの前に貼る（Visual では選択と置き換える）",
     ),
     ("Quit zz", "zz を終了"),
     ("Quoted string", "引用符の中"),
     ("Rarely a problem", "めったに困らない"),
+    (
+        "Rarely typed. Selecting first with v, V or Ctrl-v does the same",
+        "めったに打たない。先に v・V・Ctrl-v で選べば同じことができる",
+    ),
     ("Rarely used", "めったに使わない"),
     (
         "Rarely used. zz only makes sure it does not crash or break UTF-8",
@@ -1150,9 +1226,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Running: {}", "実行中: {}"),
     ("Same as Ctrl-f and Ctrl-b", "Ctrl-f Ctrl-b と同じ"),
     ("Same as above", "同上"),
+    ("Same as h", "h と同じ"),
     (
-        "Same as h j k l, h and + (after g too)",
-        "h j k l・h・+ と同じ（g のあとも）",
+        "Same as h j k l and + (after g too)",
+        "h j k l・+ と同じ（g のあとも）",
     ),
     (
         "Same as o (goes to the opposite corner)",
@@ -1223,6 +1300,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "検索のオフセット・回数付きの検索・一致をテキストオブジェクトにする",
     ),
     ("Search tabs and files", "タブとファイルを検索"),
+    (
+        "Search the word under the cursor, also inside longer words",
+        "カーソルの単語を、長い単語の一部も含めて検索する",
+    ),
     ("Select All", "すべてを選択"),
     ("Select Last Tab", "最後のタブを選ぶ"),
     ("Select Next Occurrence", "次の同じ語を選ぶ"),
@@ -1293,6 +1374,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行番号を出す（nonumber で消す）",
     ),
     ("Show registers", "レジスタの中身"),
+    (
+        "Show the code of the character under the cursor",
+        "カーソルの文字のコードを出す",
+    ),
     ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
     (
@@ -1323,6 +1408,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Status", "状態"),
     ("Stop", "取り消し"),
     ("Stop AI Chat", "AI の返事を待つのをやめる"),
+    (
+        "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on",
+        "行末で止まる（Neovim は次の行へ進む）。めったに頼らない",
+    ),
+    (
+        "Stops at the start of the line (Neovim goes back to the end of the line above). Rarely relied on",
+        "行頭で止まる（Neovim は上の行の終わりへ戻る）。めったに頼らない",
+    ),
     (
         "Subtract from the number under the cursor",
         "カーソルの数から引く",
@@ -1416,6 +1509,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The editor component scrolls back to keep 3 lines around the cursor, so zz uses the same number",
         "エディタコンポーネントがカーソルの上下に 3 行を残してスクロールし直すので、同じ行数にそろえる",
+    ),
+    (
+        "The editor history has no steps per line. u covers it",
+        "エディタの履歴に行ごとの段がない。u で足りる",
     ),
     (
         "The empty line after a final line break does not count as a line",
@@ -1554,6 +1651,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Undo", "取り消す"),
     (
+        "Undo all the changes on the last changed line",
+        "最後に変えた行の変更をまとめて戻す",
+    ),
+    (
         "Undo goes back one step of the editor history (not one Insert session; in Replace mode, one key)",
         "元に戻すはエディタの履歴の 1 段ずつ（Insert 1 回分ではない。置換モードではキー 1 つずつ）",
     ),
@@ -1624,6 +1725,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Where", "場所"),
     (
+        "Where the table differs from the text",
+        "表がテキストと違う所",
+    ),
+    (
         "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on).",
         "場所の N は Normal、V は Visual、O はオペレータ（d・c・y など）のあと。",
     ),
@@ -1641,8 +1746,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("With Last Commit (HEAD)", "最後のコミット（HEAD）と"),
     ("With Saved File", "保存されているファイルと"),
     (
-        "With Vim on, the table view reads the same Vim keys in terms of cells and rows. Keys missing here do nothing in the table.",
-        "Vim を使うとき、表表示は同じ Vim のキーをセルと行に読み替える。ここにないキーは、表では何もしない。",
+        "With Vim on, the table view reads the same Vim keys in terms of cells and rows. A key gets one row for each set of places where it does the same. — means the key does nothing there, and keys missing here do nothing in the table.",
+        "Vim を使うとき、表表示は同じ Vim のキーをセルと行に読み替える。キーは、同じことをする場所ごとに 1 行にする。— はそこでは何もしないこと。ここにないキーも、表では何もしない。",
     ),
     (
         "Without Vim, typing a character starts editing the cell (like a spreadsheet)",
@@ -1687,7 +1792,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "[{}] must be a table",
         "[{}] はテーブルである必要があります",
     ),
-    ("align with Vim", "Vim に寄せる"),
+    ("align with Vim (not yet)", "Vim に寄せる（まだ）"),
     (
         "aw and aW stay on the line when only blanks follow the cursor",
         "カーソルの後ろが空白だけなら、aw aW は行の中にとどまる",
@@ -1698,6 +1803,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("macOS", "macOS"),
     ("not generated", "作らない"),
     ("on request", "要望が出たら"),
+    ("partly differs (see 6)", "一部違う（6 章）"),
     ("planned", "入れるつもり"),
     ("rejected", "入れない"),
     ("same", "同じ"),

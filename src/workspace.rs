@@ -33,7 +33,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{Document, DocumentEvent, Verdict};
+use zz_core::app::document::{Document, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
@@ -121,8 +121,8 @@ pub enum Open {
     Scratch,
     /// AI とのチャットを始めるスクラッチパッド
     Chat,
-    /// キーの台帳（読み取り専用の Markdown のスクラッチパッド。今の表示言語で作る）
-    Keys,
+    /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
+    Keys(String),
     File(PathBuf, DecodedDocument),
     /// 保存しておいたタブ
     Restored {
@@ -257,6 +257,19 @@ impl Workspace {
     fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         for path in paths {
             self.open_path(path, window, cx);
+        }
+    }
+
+    /// キーの台帳を今の表示言語で開く。同じ中身の台帳のタブ（使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
+    fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = key_ledger::markdown(crate::i18n::language(), &crate::keymap::shortcuts());
+        let open = self.hosted_in_order().find_map(|(tab, hosted)| {
+            let view = hosted.pane()?.document()?.read(cx);
+            (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
+        });
+        match open {
+            Some(id) => self.send(TabsEvent::Select(id), window, cx),
+            None => self.open(Open::Keys(text), window, cx),
         }
     }
 
@@ -424,15 +437,11 @@ impl Workspace {
         let view = cx.new(|cx| match open {
             Open::Scratch => DocumentView::scratch(config, host, String::new(), window, cx),
             Open::Chat => DocumentView::chat(config, host, window, cx),
-            Open::Keys => {
-                let text =
-                    key_ledger::markdown(crate::i18n::language(), &crate::keymap::shortcuts());
-                let mut view = DocumentView::scratch(config, host, text, window, cx);
-                if let Some(markdown) = crate::languages::current().by_name("Markdown") {
-                    view.send_document(DocumentEvent::SetLanguage(markdown), window, cx);
-                }
-                view.send_document(DocumentEvent::ToggleReadOnly, window, cx);
-                view
+            Open::Keys(text) => {
+                let markdown = crate::languages::current()
+                    .by_name("Markdown")
+                    .unwrap_or_default();
+                DocumentView::generated(config, host, text, markdown, window, cx)
             }
             Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
             Open::Restored {
@@ -717,7 +726,7 @@ impl Workspace {
             TabRequest::CloseAll => self.close_unpinned(window, cx),
             TabRequest::Style(None) => self.cycle_tab_style(cx),
             TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
-            TabRequest::Help => self.open(Open::Keys, window, cx),
+            TabRequest::Help => self.open_keys(window, cx),
         }
     }
 }
@@ -794,7 +803,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
             .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
-                this.open(Open::Keys, window, cx);
+                this.open_keys(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);

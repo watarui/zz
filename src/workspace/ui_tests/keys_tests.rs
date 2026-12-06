@@ -1,60 +1,102 @@
 //! キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`）。
 //!
-//! 台帳の中身（章・行・理由）は Core の `app::key_ledger` のテストにある。ここでは、開くと読み取り専用の
-//! Markdown のタブになり、先頭が台帳の見出しであることを確かめる。
+//! 台帳の中身（章・行・理由）は Core の `app::key_ledger` のテストにある。ここでは、開くと読むだけの Markdown の
+//! タブになり（知らせは出さない）、もう開いていればそのタブへ移り、閉じるときに確かめず、セッションに残らない
+//! ことを確かめる。
 
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
+use zz_core::app::tabs::DocumentId;
 
 use super::{
-    act, active_text, input, open_with, press, tab_ids, wait_for_persist, with_vim, without_vim,
+    act, active_text, input, open_with, press, selected, tab_ids, wait_for_persist, with_vim,
+    without_vim,
 };
-use crate::actions::TogglePalette;
+use crate::actions::{CloseTab, SelectTab1, ShowKeys, TogglePalette};
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
 
 /// 台帳の見出し（テストは英語で動く）
 const HEADING: &str = "# zz keys\n";
 
-/// 選んでいるタブが、読み取り専用の Markdown の台帳か。書き出したセッションの最後のタブで確かめる
-fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, host: &MemoryHost) {
+/// 選んでいるタブが、読むだけの Markdown の台帳で、ステータスバーに知らせが出ていないか
+fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let text = active_text(workspace, cx).unwrap_or_default();
     assert!(text.starts_with(HEADING), "{}", &text[..text.len().min(80)]);
-    wait_for_persist(cx);
-    let saved = host.last_session().expect("the session is written");
-    let keys = saved.tabs.last().expect("the keys tab is saved");
-    assert_eq!(keys.snapshot.language.name(), "Markdown");
-    assert_eq!(keys.snapshot.access, Access::ReadOnly);
+    let (language, access, message) = workspace.read_with(cx, |workspace, cx| {
+        let view = workspace.active().expect("a document tab").read(cx);
+        let (snapshot, ..) = view.saved_parts(cx);
+        (
+            snapshot.language.name().to_string(),
+            snapshot.access,
+            view.shown_message(),
+        )
+    });
+    assert_eq!(language, "Markdown");
+    assert_eq!(access, Access::ReadOnly);
+    assert_eq!(message, None, "開いただけで知らせない");
 }
 
-/// パレットの `zz: show keys` は、台帳を読み取り専用の Markdown の新しいタブで開く。打っても書き換わらない
+/// パレットの `zz: show keys` は、台帳を読むだけの Markdown の新しいタブで開く（読み取り専用にした知らせは
+/// 出さない）。打っても書き換わらない
 #[gpui_kit::test]
-fn show_keys_opens_the_key_list_read_only(cx: &mut TestAppContext) {
+fn show_keys_opens_the_key_list_read_only_without_a_notice(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     act(cx, TogglePalette);
     input(cx, "zz: show keys");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
-    assert_keys_tab(&workspace, cx, &host);
+    assert_keys_tab(&workspace, cx);
     let before = active_text(&workspace, cx);
     input(cx, "typed");
     assert_eq!(active_text(&workspace, cx), before);
 }
 
-/// Vim の `:help` と `:h` も同じタブを開く（引数は見ない。開くたびに新しいタブ）
+/// Vim の `:help` と `:h` も台帳を開く（引数は見ない）。もう開いていれば、新しく開かずにそのタブへ移る
 #[gpui_kit::test]
-fn colon_help_opens_the_key_list(cx: &mut TestAppContext) {
+fn colon_help_goes_to_the_open_key_list(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
-    for command in ["help", "h dd"] {
-        press(cx, ":");
-        input(cx, command);
-        press(cx, "enter");
-        cx.run_until_parked();
-        assert_keys_tab(&workspace, cx, &host);
-    }
-    assert_eq!(tab_ids(&workspace, cx).len(), 3);
+    press(cx, ":");
+    input(cx, "help");
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert_keys_tab(&workspace, cx);
+    let keys = selected(&workspace, cx);
+    act(cx, SelectTab1);
+    assert_ne!(selected(&workspace, cx), keys);
+    press(cx, ":");
+    input(cx, "h dd");
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+    assert_eq!(selected(&workspace, cx), keys);
+    assert_keys_tab(&workspace, cx);
+    // パレットからも同じタブ
+    act(cx, SelectTab1);
+    act(cx, ShowKeys);
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+    assert_eq!(selected(&workspace, cx), keys);
+}
+
+/// 台帳のタブは作り直せるので、セッションに残さない（選んでいても、近くの残すタブを選んだことにする）。
+/// 閉じるときも確かめない
+#[gpui_kit::test]
+fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    let first = tab_ids(&workspace, cx)[0];
+    act(cx, ShowKeys);
+    assert_keys_tab(&workspace, cx);
+    wait_for_persist(cx);
+    let saved = host.last_session().expect("the session is written");
+    let ids: Vec<u128> = saved.tabs.iter().map(|saved| saved.tab.id.get()).collect();
+    assert_eq!(ids, [first]);
+    assert_eq!(saved.selected.map(DocumentId::get), Some(first));
+    act(cx, CloseTab);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [first]);
 }

@@ -182,7 +182,22 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
 
     /// `it` `at`: カーソルを囲む一番内側のタグの組。`it` はタグの中身、`at` はタグごと。
     pub fn tag_object(&self, offset: usize, scope: Scope) -> Option<Range<usize>> {
+        // 組は閉じタグの順にでき、内側の組ほど先に閉じる。カーソルを囲む最初の組が一番内側
+        let (open, close) = self
+            .tag_pairs()
+            .into_iter()
+            .find(|(open, close)| open.start <= offset && offset < close.end)?;
+        Some(if scope == Scope::Around {
+            open.start..close.end
+        } else {
+            open.end..close.start
+        })
+    }
+
+    /// テキストの中のタグの組（開きタグと閉じタグの範囲）。閉じタグの順に並ぶ
+    pub(super) fn tag_pairs(&self) -> Vec<(Range<usize>, Range<usize>)> {
         let text = self.substring(0..self.len());
+        let mut pairs = Vec::new();
         let mut open_tags: Vec<(String, Range<usize>)> = Vec::new();
         for captures in TAG.captures_iter(&text) {
             let (Some(whole), Some(name)) = (captures.get(0), captures.get(2)) else {
@@ -205,17 +220,9 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             };
             let open = open_tags[index].1.clone();
             open_tags.truncate(index);
-            let close = whole.range();
-            // 組は閉じタグの順にでき、内側の組ほど先に閉じる。カーソルを囲む最初の組が一番内側
-            if open.start <= offset && offset < close.end {
-                return Some(if scope == Scope::Around {
-                    open.start..close.end
-                } else {
-                    open.end..close.start
-                });
-            }
+            pairs.push((open, whole.range()));
         }
-        None
+        pairs
     }
 
     /// `i(` `a{` などの括弧の組（開き括弧と閉じ括弧の位置）。カーソルを囲む組を、行をまたいで探す。
@@ -268,25 +275,87 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             }
             position = self.previous(position);
         }?;
-        depth = 0;
-        position = self.next(open_position);
-        let close_position = loop {
-            if position >= self.len() {
-                break None;
-            }
+        Some((
+            open_position,
+            self.matching_close(open_position, open, close)?,
+        ))
+    }
+
+    /// `open_position` の開き括弧と組になる閉じ括弧
+    pub(super) fn matching_close(
+        &self,
+        open_position: usize,
+        open: char,
+        close: char,
+    ) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut position = self.next(open_position);
+        while position < self.len() {
             let ch = self.char_at(position);
             if ch == Some(open) {
                 depth += 1;
             }
             if ch == Some(close) {
                 if depth == 0 {
-                    break Some(position);
+                    return Some(position);
                 }
                 depth -= 1;
             }
             position = self.next(position);
-        }?;
-        Some((open_position, close_position))
+        }
+        None
+    }
+
+    /// `from` より前（`from` の文字は数えない）で閉じていない開き括弧（Neovim の `findmatch` で後ろへ探す）
+    pub(super) fn unclosed_open_before(
+        &self,
+        from: usize,
+        open: char,
+        close: char,
+    ) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut position = from;
+        while position > 0 {
+            position = self.previous(position);
+            let ch = self.char_at(position);
+            if ch == Some(close) {
+                depth += 1;
+            }
+            if ch == Some(open) {
+                if depth == 0 {
+                    return Some(position);
+                }
+                depth -= 1;
+            }
+        }
+        None
+    }
+
+    /// 同じ行の `from` より後ろの、手前の閉じ括弧と組にならない最初の開き括弧（Neovim の `findmatchlimit` で
+    /// 前へ探す。Neovim は次の行より後ろも探すが、[`Self::bracket_pair`] と同じく同じ行に限る）
+    pub(super) fn open_later_on_the_line(
+        &self,
+        from: usize,
+        open: char,
+        close: char,
+    ) -> Option<usize> {
+        let end = self.line_range(self.line(from)).end;
+        let mut depth = 0usize;
+        let mut position = self.next(from);
+        while position < end {
+            let ch = self.char_at(position);
+            if ch == Some(close) {
+                depth += 1;
+            }
+            if ch == Some(open) {
+                if depth == 0 {
+                    return Some(position);
+                }
+                depth -= 1;
+            }
+            position = self.next(position);
+        }
+        None
     }
 
     /// 括弧の組の内側（`i(` `i{`）。Neovim の `current_block` と同じ決め方:

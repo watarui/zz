@@ -9,11 +9,13 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{Patched, TextSource};
 
+mod grow;
 mod object;
 mod screen;
 mod sentence;
 mod word;
 
+pub use grow::ParagraphGrowth;
 pub use object::InnerBlock;
 pub use screen::ScreenMove;
 pub use sentence::SentenceObject;
