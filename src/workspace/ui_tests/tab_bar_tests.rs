@@ -1,4 +1,4 @@
-//! タブバーのマウスの操作（選ぶ・閉じる・中ボタン・右クリック・並べ替え・左右のスクロール）。
+//! タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリック・並べ替え・左右のスクロール）。
 //!
 //! タブの要素は、タブの並び（`tab-strip`）の中で並びの番号（0 始まり）を ID に持つ。
 //! 右クリックのメニュー（OS のメニュー）とパスのツールチップは、画面を出さないテストでは出ないので確かめない。
@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::{ClickOptions, ElementSnapshot, TestWindowExt as _};
 use gpui_kit::{ElementId, MouseButton, TestAppContext, VisualTestContext, px, size};
+use zz_core::app::tabs::Pin;
 
 use super::{
     act, empty_tabs, open, pinned, render, scratch, selected, session, tab_ids, wait_for_persist,
@@ -110,6 +111,43 @@ fn a_pinned_tab_has_no_close_button(cx: &mut TestAppContext) {
     render(cx);
     let found = cx.update(|window, _| [1, 2].map(|id| window.try_find(close_button(id)).is_some()));
     assert_eq!(found, [false, true]);
+}
+
+/// ピン留めしたタブのピンを押すと、そのタブのピンを外す（選んでいるタブは変えない）。外したタブは閉じるボタンに戻る
+#[gpui_kit::test]
+fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(
+        vec![
+            pinned(scratch(1, "")),
+            pinned(scratch(2, "")),
+            scratch(3, ""),
+        ],
+        3,
+    );
+    let (workspace, cx) = open(cx, &host, Some(saved));
+    render(cx);
+    click(cx, ElementId::from(("unpin", 1u64)));
+    // 外したタブは、ピン留めの列のすぐ右へ
+    assert_eq!(tab_ids(&workspace, cx), [2, 1, 3]);
+    let pins = workspace.read_with(cx, |workspace, _| {
+        workspace
+            .tabs
+            .tabs()
+            .iter()
+            .map(|tab| tab.pin == Pin::Pinned)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(pins, [true, false, false]);
+    assert_eq!(selected(&workspace, cx), 3);
+    render(cx);
+    let found = cx.update(|window, _| {
+        [
+            window.try_find(close_button(1)).is_some(),
+            window.try_find(ElementId::from(("unpin", 1u64))).is_some(),
+        ]
+    });
+    assert_eq!(found, [true, false]);
 }
 
 /// 中ボタン（ホイール）のクリックで閉じる。ピン留めしたタブは閉じない
