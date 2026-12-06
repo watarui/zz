@@ -1,4 +1,4 @@
-//! キーの語彙: 押されたキー・修飾キー・時刻・受け取ったかどうか・回数の上限。
+//! キーの語彙: 押されたキー・修飾キー・割り当ての表で引く文字のキー・時刻・受け取ったかどうか・回数の上限。
 //!
 //! テキストの Vim（[`crate::vim`]）と表（[`crate::app::grid`]）は、同じ型でキーを受け取る。
 //! Shell は GPUI のキーをここの型に 1 か所で直してから、それぞれが使わないキーを除いて渡す。
@@ -38,6 +38,30 @@ pub enum Modifier {
     Control,
     /// アプリのショートカットの修飾キー（macOS の Cmd）。Vim も表も受け取らず、エディタやアプリに任せる
     Platform,
+}
+
+/// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::vim::keymap`]）で引くキー
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Chord {
+    Char(char),
+    /// Ctrl と文字（`Ctrl-r` なら `'r'`）
+    Control(char),
+}
+
+impl Chord {
+    /// 案内に出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
+    #[must_use]
+    pub fn label(self) -> Option<&'static str> {
+        const PRINTABLE: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        match self {
+            Self::Char(' ') => Some("Space"),
+            Self::Char(ch) => {
+                let at = PRINTABLE.find(ch)?;
+                PRINTABLE.get(at..at + ch.len_utf8())
+            }
+            Self::Control(_) => None,
+        }
+    }
 }
 
 /// 単調に増える時刻（ミリ秒）。`jk` で抜けるときの待ち時間に使う。
