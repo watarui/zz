@@ -226,7 +226,10 @@ const ENTRIES: &[Entry] = &[
         file: "a.csv",
         text: "n\nb\na\n",
         configure: table,
-        before: |_, cx| act(cx, ShowSort),
+        before: |_, cx| {
+            act(cx, ShowSort);
+            keys(cx, "n");
+        },
         after: |_, cx| keys(cx, "<enter>"),
         notifies: true,
     },

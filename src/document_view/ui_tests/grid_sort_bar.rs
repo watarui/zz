@@ -1,6 +1,6 @@
 //! 表の並べ替えバー: 開く → 鍵を打つ（見出しに順番と向きの印。テキストは変わらない）→ Enter で 1 回で並べ替えて
-//! 知らせる（元に戻すも 1 回）。Esc では何も変えない。読めない語はバーに出して当てない。前に並べ替えた書き方を
-//! 覚えている。読み取り専用のタブでは開かない。絞り込みバーと同時に使える。
+//! 知らせる（元に戻すも 1 回）。Esc では何も変えない。読めない語はバーに出して当てない。いつも空で開く
+//! （案内に書き方の例が見える）。読み取り専用のタブでは開かない。絞り込みバーと同時に使える。
 //!
 //! 書き方の読み方と並べ替えの決まりは `zz_core::sheet::sort`・`zz_core::sheet::edit` のテストで確かめている。
 //! ここでは画面とのつなぎ込みを確かめる。
@@ -46,7 +46,7 @@ fn mark(column: usize, mark: &str) -> (usize, String) {
 }
 
 #[gpui_kit::test]
-fn opens_with_the_cursor_column_and_marks_headers_while_typing(cx: &mut TestAppContext) {
+fn opens_empty_and_marks_headers_while_typing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     assert!(!is_open(&view, cx));
     assert_eq!(marks(&view, cx), []);
@@ -55,12 +55,19 @@ fn opens_with_the_cursor_column_and_marks_headers_while_typing(cx: &mut TestAppC
     assert!(is_open(&view, cx) && is_focused(&view, cx));
     assert_eq!(
         query(&view, cx),
-        "city",
-        "カーソルのある列の名前を入れておく"
+        "",
+        "空で開く（カーソルのある列の名前も入れない）"
     );
-    assert_eq!(marks(&view, cx), [mark(1, "①↑")]);
-    // 続けて次の鍵を打てる（カーソルは末尾）。打っている間、テキストも並びも変わらない
-    keys(cx, " -name");
+    let placeholders = view.read_with(cx, DocumentView::placeholders);
+    assert!(
+        placeholders
+            .iter()
+            .any(|placeholder| placeholder.as_ref() == "Sort (e.g. Age  -Date  Name:az  3:num)"),
+        "空なので案内（書き方の例）が見える: {placeholders:?}"
+    );
+    assert_eq!(marks(&view, cx), []);
+    // 打っている間、見出しに印を出す。テキストも並びも変わらない
+    keys(cx, "city -name");
     assert_eq!(query(&view, cx), "city -name");
     assert_eq!(marks(&view, cx), [mark(0, "②↓"), mark(1, "①↑")]);
     assert_eq!(error(&view, cx), None);
@@ -74,7 +81,7 @@ fn enter_sorts_by_all_keys_in_one_undoable_edit_and_reports(cx: &mut TestAppCont
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     act(cx, ShowSort);
-    keys(cx, " -name<enter>");
+    keys(cx, "city -name<enter>");
     assert_eq!(
         text(&view, cx),
         BY_CITY_THEN_NAME_DOWN,
@@ -100,17 +107,16 @@ fn enter_sorts_by_all_keys_in_one_undoable_edit_and_reports(cx: &mut TestAppCont
 fn escape_closes_without_changing_anything(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, ShowSort);
-    assert_eq!(query(&view, cx), "name");
-    keys(cx, " -city<esc>");
+    keys(cx, "name -city<esc>");
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
     assert_eq!(marks(&view, cx), []);
     assert_eq!(text(&view, cx), PEOPLE);
     assert_eq!(message(&view, cx).0, "");
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0), "キーは表に届く");
-    // やめた書き方は覚えない（次に開くと、カーソルのある列）
+    // やめた書き方は残さない（次に開くと空）
     act(cx, ShowSort);
-    assert_eq!(query(&view, cx), "name");
+    assert_eq!(query(&view, cx), "");
     act(cx, HideSort);
     assert!(!is_open(&view, cx));
 }
@@ -120,7 +126,7 @@ fn unreadable_word_is_shown_and_enter_does_not_apply(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(1, 1), cx));
     act(cx, ShowSort);
-    keys(cx, " nope");
+    keys(cx, "city nope");
     assert_eq!(error(&view, cx).as_deref(), Some("No such column: nope"));
     assert_eq!(marks(&view, cx), [mark(1, "①↑")], "読めた鍵の印は出す");
     keys(cx, "<enter>");
@@ -148,20 +154,16 @@ fn unreadable_word_is_shown_and_enter_does_not_apply(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn reopening_starts_from_the_previous_sort(cx: &mut TestAppContext) {
+fn reopening_after_sorting_starts_empty(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     act(cx, ShowSort);
-    keys(cx, " -name<enter>");
+    keys(cx, "city -name<enter>");
     cx.update(|window, cx| window.click(cell(3, 0), cx));
     act(cx, ShowSort);
-    assert_eq!(query(&view, cx), "city -name", "前に並べ替えた書き方");
-    assert_eq!(marks(&view, cx), [mark(0, "②↓"), mark(1, "①↑")]);
-    // 鍵を消して Enter: 何も変えずに閉じる
-    for _ in 0.."city -name".len() {
-        keys(cx, "<bs>");
-    }
+    assert_eq!(query(&view, cx), "", "前に並べ替えた書き方も入れない");
     assert_eq!(marks(&view, cx), []);
+    // 空のまま Enter: 何も変えずに閉じる
     keys(cx, "<enter>");
     assert!(!is_open(&view, cx));
     assert_eq!(text(&view, cx), BY_CITY_THEN_NAME_DOWN);
@@ -172,7 +174,7 @@ fn selected_rows_are_the_only_rows_sorted(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     keys(cx, "jVj");
     act(cx, ShowSort);
-    keys(cx, "<bs><bs><bs><bs>-1<enter>");
+    keys(cx, "-1<enter>");
     assert_eq!(
         text(&view, cx),
         "name,city\nbob,osaka\nann,tokyo\ncid,tokyo\ndan,kyoto\neve,tokyo\n"
@@ -188,7 +190,7 @@ fn works_together_with_the_filter_bar(cx: &mut TestAppContext) {
     // 絞り込みの入力欄を開いたまま、並べ替えバーを開ける
     act(cx, ShowSort);
     assert!(is_open(&view, cx) && is_focused(&view, cx));
-    keys(cx, "<bs><bs><bs><bs>-city name<enter>");
+    keys(cx, "-city name<enter>");
     assert_eq!(
         text(&view, cx),
         "name,city\nann,tokyo\ncid,tokyo\neve,tokyo\nbob,osaka\ndan,kyoto\n",
@@ -230,7 +232,7 @@ fn text_view_has_no_sort_bar(cx: &mut TestAppContext) {
     // 表にしてから開き、テキスト表示に戻すとバーも消える（書きかけは当てない）
     act(cx, ToggleTable);
     act(cx, ShowSort);
-    keys(cx, " -city");
+    keys(cx, "-city");
     act(cx, ToggleTable);
     assert!(!is_open(&view, cx));
     assert_eq!(text(&view, cx), PEOPLE);
@@ -240,8 +242,8 @@ fn text_view_has_no_sort_bar(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn marks_follow_the_header_when_the_text_changes(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    cx.update(|window, cx| window.click(cell(1, 1), cx));
     act(cx, ShowSort);
+    keys(cx, "city");
     assert_eq!(marks(&view, cx), [mark(1, "①↑")]);
     // バーを開いたまま、表の見出しのセルを書き換える
     cx.update(|window, cx| window.click(cell(0, 1), cx));
@@ -257,7 +259,7 @@ fn marks_follow_the_header_when_the_text_changes(cx: &mut TestAppContext) {
 fn showing_again_keeps_the_draft_and_only_focuses(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, ShowSort);
-    keys(cx, " -city");
+    keys(cx, "name -city");
     act(cx, ShowSort);
     assert_eq!(query(&view, cx), "name -city");
     assert!(is_open(&view, cx) && is_focused(&view, cx));
@@ -266,21 +268,17 @@ fn showing_again_keeps_the_draft_and_only_focuses(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(is_open(&view, cx) && !is_focused(&view, cx));
     act(cx, ShowSort);
-    assert_eq!(
-        query(&view, cx),
-        "name -city",
-        "カーソルの列（city）で入れ直さない"
-    );
+    assert_eq!(query(&view, cx), "name -city", "空で開き直さない");
     assert!(is_focused(&view, cx));
     assert_eq!(marks(&view, cx), [mark(0, "①↑"), mark(1, "②↓")]);
 }
 
-/// バーを開いたあとで読み取り専用になり、Enter で止められた書き方は覚えない
+/// バーを開いたあとで読み取り専用になったら、Enter でも並べ替えず、止めたことを知らせる
 #[gpui_kit::test]
-fn blocked_sort_is_not_remembered(cx: &mut TestAppContext) {
+fn sort_blocked_by_read_only_changes_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, ShowSort);
-    keys(cx, " -city");
+    keys(cx, "name -city");
     act(cx, ToggleReadOnly);
     keys(cx, "<enter>");
     assert_eq!(text(&view, cx), PEOPLE);
@@ -288,21 +286,15 @@ fn blocked_sort_is_not_remembered(cx: &mut TestAppContext) {
         message(&view, cx),
         ("Cannot edit: the tab is read-only".to_string(), true)
     );
+    // 編集できるようにして開き直すと、空から打って並べ替えられる
     act(cx, ToggleReadOnly);
     act(cx, ShowSort);
-    assert_eq!(
-        query(&view, cx),
-        "name",
-        "止められた書き方ではなく、カーソルのある列"
-    );
-    // 当たった書き方は覚える
-    keys(cx, " -city<enter>");
+    assert_eq!(query(&view, cx), "");
+    keys(cx, "name -city<enter>");
     assert_eq!(
         message(&view, cx).0,
         "Sorted by name, then city (Descending)"
     );
-    act(cx, ShowSort);
-    assert_eq!(query(&view, cx), "name -city");
 }
 
 /// 絞り込みバーと並べ替えバーの両方を開いているときの Esc は、並べ替えバーだけを閉じる
@@ -313,7 +305,7 @@ fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut Tes
     keys(cx, "tokyo");
     act(cx, ShowSort);
     assert!(is_open(&view, cx) && is_focused(&view, cx));
-    keys(cx, " -city<esc>");
+    keys(cx, "-city<esc>");
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
     assert_eq!(
         view.read_with(cx, DocumentView::grid_filter).as_deref(),
@@ -349,12 +341,12 @@ fn header_row_below_the_first_names_columns_and_stays_in_place(cx: &mut TestAppC
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     cx.run_until_parked();
     act(cx, ShowSort);
+    keys(cx, "n");
     assert_eq!(
-        query(&view, cx),
-        "n",
-        "見出しの行（2 行目）の名前。1 行目の 2026 ではない"
+        marks(&view, cx),
+        [mark(1, "①↑")],
+        "見出しの行（2 行目）の名前で指せる"
     );
-    assert_eq!(marks(&view, cx), [mark(1, "①↑")]);
     keys(cx, ":num -name<enter>");
     assert_eq!(
         text(&view, cx),
@@ -368,7 +360,7 @@ fn header_row_below_the_first_names_columns_and_stays_in_place(cx: &mut TestAppC
     );
     // 1 行目の名前では指せない
     act(cx, ShowSort);
-    keys(cx, " exported");
+    keys(cx, "exported");
     assert_eq!(
         error(&view, cx).as_deref(),
         Some("No such column: exported")

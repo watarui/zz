@@ -125,10 +125,10 @@ fn sort_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0));
-    // Enter: カーソルの列（名前。もう並んでいる）で並べ替えて閉じる
+    // Enter: 打った鍵（名前。もう並んでいる）で並べ替えて閉じる
     act(cx, ShowSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
-    keys(cx, "<enter>");
+    keys(cx, "name<enter>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(text(&view, cx), PEOPLE);
     let (row, column) = cursor(&view, cx);
@@ -579,13 +579,10 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     press_input(cx, "sort-hide");
     assert_eq!(place(&view, cx), FocusPlace::SortInput, "押し直しても");
-    keys(cx, " -name");
-    let query = view.read_with(cx, DocumentView::grid_sort_query);
-    assert!(
-        query
-            .as_deref()
-            .is_some_and(|query| query.ends_with(" -name")),
-        "{query:?}"
+    keys(cx, "-name");
+    assert_eq!(
+        view.read_with(cx, DocumentView::grid_sort_query).as_deref(),
+        Some("-name")
     );
     assert_eq!(text(&view, cx), PEOPLE, "打った文字は表に届かない");
     assert_eq!(cursor(&view, cx), (1, 1));
