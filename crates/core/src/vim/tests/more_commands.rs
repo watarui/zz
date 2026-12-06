@@ -438,3 +438,51 @@ fn page_motion() {
     vim.press((Key::Char('b'), Modifier::Control), 10);
     assert_eq!(line(&vim), 1);
 }
+
+/// `PageDown` / `PageUp`（修飾キーなし）は、どのモードでも `Ctrl-f` / `Ctrl-b` と同じ（Vim の入口で読み替える）。
+/// 状態（`.` とマクロの記録も）・エディタへの依頼・受け取ったかどうかが、`Ctrl-f` / `Ctrl-b` を打ったときと同じ
+#[test]
+fn page_keys_are_read_as_ctrl_f_and_ctrl_b() {
+    let text = (1..=100)
+        .map(|i| format!("line{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let start = format!("|{text}");
+    let (mut paged, mut ctrl) = (Harness::new(&start), Harness::new(&start));
+    paged.viewport.page_lines = 20;
+    ctrl.viewport.page_lines = 20;
+    let page = |paged: &mut Harness, ctrl: &mut Harness, key: Key| {
+        let ch = if key == Key::PageDown { 'f' } else { 'b' };
+        paged.press((key, Modifier::None), 10);
+        ctrl.press((Key::Char(ch), Modifier::Control), 10);
+        assert_eq!(paged.vim, ctrl.vim, "{key:?}");
+        assert_eq!(paged.marked(), ctrl.marked(), "{key:?}");
+        assert_eq!(paged.others, ctrl.others, "{key:?}");
+        assert_eq!(paged.last_handled, ctrl.last_handled, "{key:?}");
+    };
+    let keys = |paged: &mut Harness, ctrl: &mut Harness, keys: &str| {
+        paged.keys(keys);
+        ctrl.keys(keys);
+    };
+    page(&mut paged, &mut ctrl, Key::PageDown);
+    assert_eq!(line(&paged), 19);
+    // 回数・マクロ・Visual・オペレータのあと
+    keys(&mut paged, &mut ctrl, "2");
+    page(&mut paged, &mut ctrl, Key::PageUp);
+    keys(&mut paged, &mut ctrl, "qa");
+    page(&mut paged, &mut ctrl, Key::PageDown);
+    keys(&mut paged, &mut ctrl, "qv");
+    page(&mut paged, &mut ctrl, Key::PageDown);
+    keys(&mut paged, &mut ctrl, "<Esc>d");
+    page(&mut paged, &mut ctrl, Key::PageUp);
+    keys(&mut paged, &mut ctrl, "@a");
+    page(&mut paged, &mut ctrl, Key::PageDown);
+    assert!(paged.last_handled);
+    // Insert と置換のモードでは受け取らない（エディタに任せる）
+    keys(&mut paged, &mut ctrl, "i");
+    page(&mut paged, &mut ctrl, Key::PageDown);
+    assert!(!paged.last_handled);
+    keys(&mut paged, &mut ctrl, "<Esc>R");
+    page(&mut paged, &mut ctrl, Key::PageUp);
+    assert!(!paged.last_handled);
+}

@@ -236,7 +236,8 @@ mod motion {
         assert_eq!(vim.text.as_str(), "abc");
     }
 
-    /// 表のためのキー（Delete・Home・End・PageUp・PageDown・F2）は、どのモードでも受け取らず、打ちかけのキーも残す
+    /// 表のためのキー（Delete・Home・End・F2）と、修飾キーの付いた PageUp・PageDown は、どのモードでも受け取らず、
+    /// 打ちかけのキーも残す（修飾キーのない PageUp・PageDown は Ctrl-b / Ctrl-f。`more_commands.rs`）
     #[test]
     fn keys_used_only_by_the_table_pass_through() {
         let table_keys = [
@@ -250,7 +251,11 @@ mod motion {
         let mut vim = Harness::new("a|b\ncd");
         vim.keys("d");
         for key in table_keys {
-            vim.press((key, Modifier::None), 10);
+            let modifier = match key {
+                Key::PageUp | Key::PageDown => Modifier::Control,
+                _ => Modifier::None,
+            };
+            vim.press((key, modifier), 10);
             assert!(!vim.last_handled, "{key:?}");
         }
         vim.keys("d");
