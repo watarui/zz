@@ -246,8 +246,6 @@ fn meaning(
         // 空白はテキストでは右へ動き、Visual の `Y` `R` はテキストでは選んだ行全体に当てる。表ではどれも何もしない
         // （Visual の `X` `D` `C` `S` は選択に当てる）
         (None, ' ', _) | (None, 'Y' | 'R', keymap::Place::Visual) => None,
-        // Visual の `O`: テキストの表では矩形の Visual だけのキー（表に行がない）。表では `o` と同じく両端を入れ替える
-        (None, 'O', keymap::Place::Visual) => Some(GridKey::SwapEnds),
         _ => keymap::lookup(bindings, lead, Chord::Char(ch), place)
             .and_then(|bound| translated(bound, place)),
     }
