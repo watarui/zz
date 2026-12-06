@@ -46,6 +46,9 @@
 //! - 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`。それを繰り返す `.` も。
 //!   [`case_operator_at_line_start`]）: Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、
 //!   ほかの行では行全体を変える。めったに使わない Vim の癖なので、まねずに何も変えない
+//! - 失敗した `$` `g_`（最後の行で回数を付けたとき。`D` `C` `Y` の中の `$` も。[`moves_to_line_end`]）: Neovim は
+//!   失敗しても保ちたい列を行末にする（そのあとの `k` `>ip` が行末へ行く）。めったに使わない Vim の癖なので
+//!   まねない。失敗したら、その例は比べない
 //! - 置換モード（`R`）の 2 つの癖（[`replace_quirk`]）: `r` のあとの `R` で消すキーと、回数付きの `R` で
 //!   改行・行をまたいで消すキー
 //! - 消すものがない `c`（空の範囲の `c`: 空の行の `C` `ciw` など。1 行だけの空の矩形の `c` `s` `C`）は、
@@ -671,7 +674,9 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
                     vim.vim.memory.registers.clone(),
                 )
             });
+            let line_end = moves_to_line_end(&vim, key);
             vim.keys(key);
+            known |= line_end && vim.vim.failed;
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -726,6 +731,21 @@ fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
         || counted_object_repeat(vim, key)
         || joins_from_the_last_line(vim, key)
         || block_put_past_line_end(vim, key)
+}
+
+/// 次に `key` を打つと、`$` `g_` で動く（`D` `C` `Y` の中の `$` も）。失敗したら（最後の行で回数を付けたとき）、
+/// Neovim は失敗しても保ちたい列を行末にする（そのあとの `k` `>ip` が行末へ行く）。zz は失敗したら何も変えない
+/// （めったに使わない Vim の癖として、まねないと決めた。失敗したかは打ったあとに確かめる）
+fn moves_to_line_end(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    match vim.vim.mode {
+        Mode::Normal | Mode::Visual(_) => match (pending.prefix, key) {
+            (None, "$") | (Some(Prefix::Lead(Lead::G)), "_") => true,
+            (None, "D" | "C" | "Y") => pending.operator.is_none(),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `h`、
@@ -1195,6 +1215,28 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
         ("|\nfoo", "diw"),
         ("|  \nfoo", "diW"),
         ("a |b\nc d", "dawj."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 失敗した `$` `g_`（`D` `C` `Y` の中の `$` も）のあとは比べない。成功したときと、ほかのモーションの失敗は比べる
+#[test]
+fn only_cases_with_a_failed_line_end_motion_are_skipped() {
+    for (marked, keys) in [
+        ("| ", "3g_>ip"),
+        ("ab\n|c", "3$k"),
+        ("a|b", "2D"),
+        ("a|b", "\"a2Yx"),
+        ("a\n|b", "v3$d"),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("a|b\nc", "2D"),
+        ("|ab\nc", "3$"),
+        ("|ab", "$"),
+        ("ab\n|c", "3jk"),
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
