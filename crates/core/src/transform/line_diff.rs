@@ -52,7 +52,9 @@ impl Precision {
     }
 }
 
-fn passed(deadline: Option<Instant>) -> bool {
+/// 上限の時刻を過ぎたか（`None` なら過ぎない）。Core のコードで時計を読むのはここだけ（差分の打ち切りの判定。
+/// 上限の時刻は呼ぶ側が作る。`similar` も上限まで中で時計を読む）
+pub(crate) fn passed(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 

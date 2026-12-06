@@ -11,6 +11,7 @@
 
 use crate::i18n::Message;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -528,14 +529,16 @@ impl Document {
         }
     }
 
-    /// 今のテキストを保存するときの改行コード（変わっていない行は読み込んだときの改行コードのまま）
+    /// 今のテキストを保存するときの改行コード（変わっていない行は読み込んだときの改行コードのまま）。
+    /// 読み込んだときの行と比べるのは `deadline` まで（`None` なら最後まで。目安は [`line_endings::TIME_LIMIT`]）
     #[must_use]
-    pub fn save_line_endings(&self, text: &str) -> SaveLineEndings {
+    pub fn save_line_endings(&self, text: &str, deadline: Option<Instant>) -> SaveLineEndings {
         line_endings::for_save(
             text,
             self.cell_delimiter,
             self.line_endings,
             self.original_line_endings.as_ref(),
+            deadline,
         )
     }
 

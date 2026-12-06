@@ -4,9 +4,11 @@
 //! 別のファイルへの名前を付けて保存は通す（[`Document::judge_write`](zz_core::app::document::Document::judge_write)）。
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Changes, DocumentEvent, DocumentNotice, Verdict, WriteTarget};
+use zz_core::sheet::line_endings;
 use zz_core::vim::Overwrite;
 
 use super::messages::Severity;
@@ -113,8 +115,9 @@ impl DocumentView {
         }
         let encoding = self.document.encoding();
         let text = self.text(cx);
-        // 変わっていない行は、読み込んだときの改行コードのまま書く
-        let line_endings = self.document.save_line_endings(&text);
+        // 変わっていない行は、読み込んだときの改行コードのまま書く（比べるのは上限の時刻まで）
+        let deadline = Instant::now() + line_endings::TIME_LIMIT;
+        let line_endings = self.document.save_line_endings(&text, Some(deadline));
         match self.host.save_file(&path, &text, encoding, &line_endings) {
             Ok(()) => {
                 let original_line_endings = self.document.after_save(&text, &line_endings);

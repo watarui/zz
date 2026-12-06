@@ -52,7 +52,7 @@ fn choosing_a_line_ending_drops_the_mixed_record() {
     assert!(!file.snapshot().mixed_line_endings);
     assert_eq!(file.changes(), Changes::Unsaved);
     assert_eq!(
-        file.save_line_endings("a\nb\nc\n"),
+        file.save_line_endings("a\nb\nc\n", None),
         SaveLineEndings::Uniform(LineEnding::Crlf)
     );
     assert_eq!(
@@ -73,14 +73,14 @@ fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
     file.handle(DocumentEvent::SetLanguage(Language::default()), &config());
     assert_eq!(file.line_ending_status(), LineEndingStatus::Split(split));
     assert_eq!(
-        file.save_line_endings("a,\"x\ny\"\nb,c\n"),
+        file.save_line_endings("a,\"x\ny\"\nb,c\n", None),
         SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
     );
     // 付帯情報を残して戻しても同じ既定（記録はない）で、セルの中の改行も読み込んだときの区切り文字で見分ける
     let restored = Document::restore(file.snapshot());
     assert_eq!(restored.line_endings(), split);
     assert_eq!(
-        restored.save_line_endings("a,\"x\ny\"\nb,c\n"),
+        restored.save_line_endings("a,\"x\ny\"\nb,c\n", None),
         SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
     );
 }
@@ -104,7 +104,7 @@ fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
         let file = from_file(path, &decoded(saved));
         assert_eq!(file.line_endings(), split, "{path}");
         let restored = Document::restore(file.snapshot());
-        let save = restored.save_line_endings(text);
+        let save = restored.save_line_endings(text, None);
         assert_eq!(save.apply(text), saved, "{path}");
         // 既定だけで書けたので、混在の記録は持たない
         assert_eq!(restored.after_save(text, &save), None, "{path}");
@@ -118,7 +118,7 @@ fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
 #[test]
 fn saving_replaces_the_mixed_record() {
     let mut file = from_file("/tmp/a.txt", &decoded("a\r\nb\n"));
-    let save = file.save_line_endings("a\nb\n");
+    let save = file.save_line_endings("a\nb\n", None);
     assert_eq!(
         save,
         SaveLineEndings::PerLine(vec![LineEnding::Crlf, LineEnding::Lf])
@@ -880,14 +880,14 @@ fn untouched_new_chat_closes_without_asking() {
 fn a_restored_document_takes_the_mixed_record_made_from_the_file() {
     let file = from_file("/tmp/a.txt", &decoded("a\r\nb\n"));
     let per_line = SaveLineEndings::PerLine(vec![LineEnding::Crlf, LineEnding::Lf]);
-    assert_eq!(file.save_line_endings("a\nb\n"), per_line);
+    assert_eq!(file.save_line_endings("a\nb\n", None), per_line);
     let original = file.after_save("a\nb\n", &per_line);
     assert!(original.is_some());
     // 戻しただけでは混在の記録がないので、多いほうにそろえて書く
     let mut restored = Document::restore(file.snapshot());
-    assert_ne!(restored.save_line_endings("a\nb\n"), per_line);
+    assert_ne!(restored.save_line_endings("a\nb\n", None), per_line);
     restored.set_original_line_endings(original);
-    assert_eq!(restored.save_line_endings("a\nb\n"), per_line);
+    assert_eq!(restored.save_line_endings("a\nb\n", None), per_line);
     assert_eq!(
         restored.line_ending_status(),
         LineEndingStatus::Mixed(LineEnding::Crlf)

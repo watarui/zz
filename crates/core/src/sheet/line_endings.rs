@@ -4,6 +4,8 @@
 //! 既定だけでは元どおりに書けない混在したファイルは、改行ごとの記録（[`OriginalLineEndings`]）を持つ。
 //! 保存するときは、読み込んだときの行と比べて、変わっていない行の改行コードを引き継ぎ、増えた行は既定で書く。
 //! CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける（`line_breaks`）。
+//! 大きなテキストでは比べるのに時間がかかるので、上限の時刻（`deadline`）を渡せる。時刻を作るのは呼ぶ側
+//! （Core は時計から時刻を作らない。目安は [`TIME_LIMIT`]）。`None` なら最後まで比べるので、結果は入力だけで決まる。
 //!
 //! 改行の種類を見分けるのに表の読み方を使うので、型（`encoding`）ではなく表（`sheet`）の側に置く。
 
@@ -16,9 +18,11 @@ use crate::encoding::line_ending::line_hashes;
 use crate::encoding::{
     BreakKind, DetectedLineEndings, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings,
 };
+use crate::transform::line_diff::passed;
 
-/// 保存のときの行の差分にかける時間の上限。超えたら、同じと分かった行だけ引き継ぎ、ほかは既定で書く
-const DIFF_DEADLINE: Duration = Duration::from_millis(200);
+/// 保存のときの行の差分にかける時間の上限の目安（呼ぶ側が上限の時刻を作るときに足す）。
+/// 過ぎたら、同じと分かった行だけ引き継ぎ、ほかは既定で書く
+pub const TIME_LIMIT: Duration = Duration::from_millis(200);
 
 /// 読み込んだときの判定
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,13 +127,15 @@ fn majority(endings: impl Iterator<Item = LineEnding>) -> Option<LineEnding> {
         .map(|(ending, _)| ending)
 }
 
-/// 保存するときの改行コード。`text` は今のテキスト（LF）
+/// 保存するときの改行コード。`text` は今のテキスト（LF）。読み込んだときの行と比べるのは `deadline` まで
+/// （`None` なら最後まで）
 #[must_use]
 pub(crate) fn for_save(
     text: &str,
     delimiter: Option<Delimiter>,
     defaults: LineEndings,
     original: Option<&OriginalLineEndings>,
+    deadline: Option<Instant>,
 ) -> SaveLineEndings {
     if original.is_none() && (delimiter.is_none() || defaults.is_uniform()) {
         return SaveLineEndings::Uniform(defaults.line);
@@ -137,7 +143,7 @@ pub(crate) fn for_save(
     let kinds = line_breaks(text, delimiter);
     let mut endings: Vec<LineEnding> = kinds.iter().map(|kind| defaults.of(*kind)).collect();
     if let Some(original) = original {
-        inherit(text, &kinds, original, &mut endings);
+        inherit(text, &kinds, original, deadline, &mut endings);
     }
     collapse(endings, defaults.line)
 }
@@ -148,6 +154,7 @@ fn inherit(
     text: &str,
     kinds: &[BreakKind],
     original: &OriginalLineEndings,
+    deadline: Option<Instant>,
     endings: &mut [LineEnding],
 ) {
     let mut keep = |old: usize, new: usize| {
@@ -164,11 +171,9 @@ fn inherit(
         }
         return;
     }
-    let deadline = Instant::now() + DIFF_DEADLINE;
-    let ops =
-        capture_diff_slices_deadline(Algorithm::Myers, original.lines(), &lines, Some(deadline));
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, original.lines(), &lines, deadline);
     // 上限を超えた差分は粗い（合わせきれなかった所が大きな置き換えになる）ので、置き換えの中は既定のまま
-    let rough = Instant::now() >= deadline;
+    let rough = passed(deadline);
     for op in ops {
         let (old_index, new_index, len) = match op {
             DiffOp::Equal {
@@ -248,7 +253,13 @@ mod tests {
 
     /// 編集したテキストを保存したときのバイト列
     fn write(text: &str, delimiter: Option<Delimiter>, judged: &Judged) -> String {
-        let save = for_save(text, delimiter, judged.defaults, judged.original.as_ref());
+        let save = for_save(
+            text,
+            delimiter,
+            judged.defaults,
+            judged.original.as_ref(),
+            None,
+        );
         String::from_utf8(encode(text, TextEncoding::Utf8, &save).unwrap()).unwrap()
     }
 
@@ -352,17 +363,39 @@ mod tests {
     fn saving_collapses_to_one_ending_when_every_break_uses_it() {
         let excel = split(Crlf, Lf);
         assert_eq!(
-            for_save("a,b\nc,d\n", CSV, excel, None),
+            for_save("a,b\nc,d\n", CSV, excel, None, None),
             SaveLineEndings::Uniform(Crlf)
         );
         assert_eq!(
-            for_save("\"a\nb\"\nc\n", CSV, excel, None),
+            for_save("\"a\nb\"\nc\n", CSV, excel, None, None),
             SaveLineEndings::PerLine(vec![Lf, Crlf, Crlf])
         );
         assert_eq!(
-            for_save("a,b", CSV, excel, None),
+            for_save("a,b", CSV, excel, None, None),
             SaveLineEndings::Uniform(Crlf)
         );
+    }
+
+    /// 上限の時刻を過ぎた差分は粗いので、行の中を編集した行も既定で書く（前後の同じと分かった行は引き継ぐ）。
+    /// 上限がなければ最後まで比べて、編集した行も元の改行コードのまま
+    #[test]
+    fn a_passed_deadline_writes_edited_lines_with_the_default() {
+        let (_, judged) = read("a\r\nb\nc\r\nd\n", None);
+        let edited = "a\nB\nc\nd\n";
+        let save = |deadline| {
+            for_save(
+                edited,
+                None,
+                judged.defaults,
+                judged.original.as_ref(),
+                deadline,
+            )
+            .apply(edited)
+        };
+        assert_eq!(save(None), "a\r\nB\nc\r\nd\n");
+        let now = Instant::now();
+        let past = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
+        assert_eq!(save(Some(past)), "a\r\nB\r\nc\r\nd\n");
     }
 
     #[test]
