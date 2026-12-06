@@ -201,8 +201,6 @@ pub enum Skip {
     AroundWordPastTheLine,
     /// 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。繰り返す `.` も）。Neovim は行頭へ動く
     JoinFromLastLine,
-    /// テキストオブジェクト（文のほか）の変更を回数付きの `.` で繰り返す（`guiW3.`）。回数付きのテキストオブジェクトになる
-    CountedObjectRepeat,
     /// 編集で最後の行が空になったあとのキー。zz は改行で終わるテキストの後ろの空の行を行と数えないが、
     /// 差分テストは Neovim に 1 行として渡すので比べても意味がない
     EmptyLastLine,
@@ -237,7 +235,6 @@ impl Skip {
         Self::BracketObjectPastTheLine,
         Self::AroundWordPastTheLine,
         Self::JoinFromLastLine,
-        Self::CountedObjectRepeat,
         Self::EmptyLastLine,
         Self::RegisterPutInInsert,
         Self::CountedInsertShift,
@@ -590,13 +587,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Neovim moves to the line start. A Vim quirk"),
     )
     .on(&[Row::key('J'), Row::after(G, 'J')]),
-    note(
-        &["guiW3."],
-        crate::text!("A counted . that repeats a text object change ignores the count"),
-        skipped(Skip::CountedObjectRepeat),
-        crate::text!("Counted text objects are not supported"),
-    )
-    .on(&[Row::other(".", NORMAL)]),
     note(
         &[],
         crate::text!("The empty line after a final line break does not count as a line"),
@@ -981,12 +971,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Other :set options"),
         Stance::Rejected,
         crate::text!("The settings file and :set ts cover them"),
-    ),
-    note(
-        &["3daw", "2di("],
-        crate::text!("Counted text objects (the sentence objects is and as do take a count)"),
-        Stance::Rejected,
-        RARELY_USED,
     ),
     note(
         &["\"1-\"9", "\"-", "\".", "\":", "\"/", "\"%"],

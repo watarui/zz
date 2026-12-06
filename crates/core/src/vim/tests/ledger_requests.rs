@@ -1107,3 +1107,146 @@ fn forced_motions_repeat_with_dot() {
         ("a|bc def\nghi", "g?vej.", "aoc def\ng|ui"),
     ]);
 }
+
+/// 回数を付けた `iw` `aw` `iW` `aW`: 単語と空白のかたまりを回数の分だけ選ぶ（`aw` は単語ごとに後ろの空白も。行を
+/// またぐ）。後ろの空白を含められなければ前の空白を含める。足りなければ、止まった所へカーソルが動いて何も
+/// しない。Visual は選び直すか、動く側の端を回数の分だけ広げる（どれも Neovim と同じ）
+#[test]
+fn counted_word_objects_take_that_many_words() {
+    check(&[
+        ("a|b cd ef gh", "d2aw", "|ef gh"),
+        ("a|b cd ef gh", "2daw", "|ef gh"),
+        ("a|b cd ef gh", "d3aw", "|gh"),
+        ("a|b cd ef gh", "d2iw", "|cd ef gh"),
+        ("a|b cd ef gh", "d3iw", "| ef gh"),
+        ("a|b cd ef gh", "d4iw", "|ef gh"),
+        ("ab cd ef g|h", "d2aw", "ab cd ef g|h"),
+        ("ab cd e|f gh", "d2aw", "ab c|d"),
+        ("ab cd. e|f gh.", "d2aw", "ab cd.|."),
+        ("ab cd e|f\ngh ij", "d2aw", "ab cd |ij"),
+        ("ab cd e|f\ngh ij", "d3aw", "ab c|d"),
+        ("ab cd e|f\ngh ij", "d2iw", "ab cd | ij"),
+        ("ab cd e|f\ngh ij", "d3iw", "ab cd |ij"),
+        ("ab |  cd ef", "d2aw", "a|b"),
+        ("ab |  cd ef", "d2iw", "ab| ef"),
+        ("ab |  cd ef", "d3iw", "ab|ef"),
+        ("  a|b cd", "d2aw", " | "),
+        ("ab c|d", "d2aw", "ab c|d"),
+        ("ab c|d", "d2iw", "ab c|d"),
+        ("ab c|d\n\nef", "d3aw", "ab cd\n\ne|f"),
+        ("ab c|d\n\nef", "d3iw", "ab| "),
+        ("ab c|d\n\nef gh", "d3iw", "ab | gh"),
+        ("ab c|d\n\nef gh", "d3aw", "a|b"),
+        ("ab c|d\n\nef gh", "d4aw", "ab cd\n\nef g|h"),
+        ("ab c|d\n  ef gh", "d2aw", "ab| gh"),
+        ("ab c|d\n  ef gh", "d3iw", "ab | gh"),
+        ("ab c|d\n  ef gh", "v3iwd", "ab | gh"),
+        ("a|b.cd ef", "d2iW", "|ef"),
+        ("a|b.cd ef", "d2aW", "|"),
+        ("a|b.cd ef", "c2iwZ<Esc>", "|Zcd ef"),
+        ("a|b cd ef gh", "y2awP", "ab cd| ab cd ef gh"),
+        ("a|b cd ef gh", "v2awd", "|ef gh"),
+        ("a|b cd ef gh", "v2iwd", "|cd ef gh"),
+        ("a|b cd ef gh", "viw2awd", "| gh"),
+        ("ab cd ef g|h", "v2awd", "ab cd ef| "),
+        ("ab cd e|f gh", "vh2iwd", "ab | gh"),
+        ("[e] |0x1f", "V3awg?", "|[r] 0k1s"),
+        ("a|b cd ef gh", "gU2aw", "|AB CD ef gh"),
+        ("a|b cd ef gh", "2daw.", "|"),
+        ("a|b cd ef gh ij kl mn", "daw3.", "|ij kl mn"),
+        ("a|b cd ef gh ij kl mn", "2daw3.", "|kl mn"),
+    ]);
+}
+
+/// 回数を付けた括弧のテキストオブジェクト: カーソルを囲む組から数えて回数番目に外側の組（囲む組がなければ、
+/// 同じ行の後ろへ回数の分だけ探した組）。足りなければ何もしない（Neovim と同じ）
+#[test]
+fn counted_bracket_objects_take_an_outer_pair() {
+    check(&[
+        ("(a (b |c) d)", "d2i(", "(|)"),
+        ("(a (b |c) d)", "d2a(", "|"),
+        ("(a (b |c) d)", "d3i(", "(a (b |c) d)"),
+        ("(a (b |c) d)", "2di(", "(|)"),
+        ("(a (|b c) d)", "d2i(", "(|)"),
+        ("(a |(b c) d)", "d2i(", "(|)"),
+        ("(a (b c|) d)", "d2i(", "(|)"),
+        ("x (a (b |c) d) y", "c2a(Z<Esc>", "x |Z y"),
+        ("|x (a) (b)", "d2i(", "|x (a) (b)"),
+        ("|x ((a))", "d2i(", "x ((|))"),
+        ("|x ((a))", "d2a(", "x (|)"),
+        ("{\n  a {\n    |b\n  }\n}", "d2i{", "{\n|}"),
+        ("{\n  a {\n    |b\n  }\n}", "d2a{", "|"),
+        ("(a [b (|c) d] e)", "d2i(", "(|)"),
+        ("(a (b |c) d)", "v2i(d", "(|)"),
+        ("(a (b |c) d)", "v2a(d", "|"),
+        ("(a (b |c) d)", "vi(2i(d", "(|)"),
+        ("(a (b |c) d)", "va(2a(d", "(a | d)"),
+        ("(a (b |c) d)", "y2i(P", "(a (b c) |da (b c) d)"),
+        ("(a (b (|c) d) e)", "d2i(.", "(|)"),
+        ("(a (b (|c) d) e)", "di(2.", "(a (|) e)"),
+        ("<a <b |c> d>", "d2i<", "<|>"),
+        ("[a [b |c] d]", "d2a[", "|"),
+    ]);
+}
+
+/// 回数を付けた `ip` `ap`: 段落と空白の行のかたまりを回数の分だけ選ぶ（`ap` は段落ごとに後ろの空白の行も）。
+/// 足りなければ何もしない。Visual で広げるときは、端に着いたらそこで止まる（Neovim と同じ）
+#[test]
+fn counted_paragraph_objects_take_that_many_paragraphs() {
+    check(&[
+        ("|a\nb\n\nc\n\nd\ne", "d2ip", "|c\n\nd\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "d3ip", "|\nd\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "d4ip", "|d\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "d5ip", "|"),
+        ("|a\nb\n\nc\n\nd\ne", "d6ip", "|a\nb\n\nc\n\nd\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "d2ap", "|d\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "d3ap", "|"),
+        ("|a\nb\n\nc\n\nd\ne", "d4ap", "|a\nb\n\nc\n\nd\ne"),
+        ("a\nb\n|\nc\n\nd\ne", "d2ip", "a\nb\n|\nd\ne"),
+        ("a\nb\n|\nc\n\nd\ne", "d3ip", "a\nb\n|d\ne"),
+        ("a\nb\n|\nc\n\nd\ne", "d2ap", "a\n|b"),
+        ("a\nb\n|\nc\n\nd\ne", "d3ap", "a\nb\n|\nc\n\nd\ne"),
+        ("a\nb\n\nc\n\n|d\ne", "d2ap", "a\nb\n\nc\n\n|d\ne"),
+        ("a\nb\n\nc\n\n|d\ne", "d2ip", "a\nb\n\nc\n\n|d\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "v2ipd", "|c\n\nd\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "v2apd", "|d\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "vip2ipd", "|\nd\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "vap2apd", "|"),
+        ("|a\nb\n\nc\n\nd\ne", "V2ipd", "|c\n\nd\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "Vj2ipd", "|\nd\ne"),
+        ("a\nb\n\nc\n\nd\n|e", "vk2ipd", "a\nb\n\n|"),
+        ("a\nb\n\nc\n\nd\n|e", "vk5ipd", "|"),
+        ("|a\nb\n\nc\n\nd\ne", "vj9ipd", "|"),
+        (
+            "|a\nb\n\nc\n\nd\ne",
+            "y2apP",
+            "|a\nb\n\nc\n\na\nb\n\nc\n\nd\ne",
+        ),
+        ("|a\nb\n\nc\n\nd\ne", "2dap", "|d\ne"),
+        ("|a\nb\n\nc\n\nd\ne", "dap2.", "|"),
+    ]);
+}
+
+/// 回数を付けた `it` `at` は回数番目に外側のタグの組、`i"` は引用符も含める（`a"` は回数を使わない。Neovim と同じ）
+#[test]
+fn counted_tag_and_quote_objects() {
+    check(&[
+        ("<a>x <b>y |z</b> w</a>", "d2it", "<a>|</a>"),
+        ("<a>x <b>y |z</b> w</a>", "d2at", "|"),
+        ("<a>x <b>y |z</b> w</a>", "d3it", "<a>x <b>y |z</b> w</a>"),
+        ("<a>x <b>y |z</b> w</a>", "v2itd", "<a>|</a>"),
+        ("<a>x <b>y |z</b> w</a>", "vit2itd", "<a>|</a>"),
+        ("<a>x <b>y |z</b> w</a>", "vat2atd", "<a>x | w</a>"),
+        ("<a>x <b>y |z</b> w</a>", "vat2itd", "<a>x | w</a>"),
+        ("<a><b><c>|x</c></b></a>", "d2it", "<a><b>|</b></a>"),
+        ("<a><b><c>|x</c></b></a>", "d3at", "|"),
+        ("<a><b><c>|x</c></b></a>", "vit2itd", "<a>|</a>"),
+        ("a \"b |c\" d", "d2i\"", "a | d"),
+        ("a \"b |c\" d", "d2a\"", "a |d"),
+        ("a \"b |c\" d", "c2i\"Z<Esc>", "a |Z d"),
+        ("a \"b |c\"", "d2i\"", "a| "),
+        ("a |\"b c\" d", "d2i\"", "a | d"),
+        ("a \"b |c\" d", "v2i\"d", "a | d"),
+        ("a 'b |c' d", "d3i'", "a | d"),
+    ]);
+}

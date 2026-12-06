@@ -47,10 +47,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("A configurable prefix key", "設定できる前置きのキー"),
     (
-        "A counted . that repeats a text object change ignores the count",
-        "テキストオブジェクトの変更を回数付きの . で繰り返すと、回数は効かない",
-    ),
-    (
         "A difference you notice. Counting the steps in the Shell is one idea",
         "打っていて気づく違い。Shell で段数を数える案がある",
     ),
@@ -380,14 +376,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Count: {}  Sum: {}  Avg: {}",
         "個数: {}  合計: {}  平均: {}",
-    ),
-    (
-        "Counted text objects (the sentence objects is and as do take a count)",
-        "回数付きのテキストオブジェクト（文の is as は回数を受ける）",
-    ),
-    (
-        "Counted text objects are not supported",
-        "回数付きのテキストオブジェクトは入れていない",
     ),
     (
         "Ctrl-t and Ctrl-d in a counted insert (3A, 3., 2o) or a block insert shift the line once; the text typed is repeated or copied without the shift",

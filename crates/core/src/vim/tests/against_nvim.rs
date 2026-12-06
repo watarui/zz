@@ -35,7 +35,6 @@
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
 //! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
 //!   （Neovim は 'autoindent' のとき消す）
-//! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない（文の `is` `as` だけは回数も作る）
 //! - 前置き・1 文字を待つキー・オペレータのあとの Ctrl のキー（`g<C-d>` `f<C-r>` `d<C-r>`）: zz はそれだけを
 //!   打ったのと同じに効く（Neovim は何もしない）
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
@@ -51,6 +50,7 @@
 //! [`against_nvim`] は終わりに、変種ごとに比べなかった件数を出す。
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
+//! テキストオブジェクトには、オペレータのあとでも Visual でも、ときどき回数を付ける（`2daw` `v3ip`）。
 //!
 //! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に
 //! `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS のクリップボードなので比べない。番号付きのレジスタ（`"1`）は
@@ -242,7 +242,7 @@ const OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
     "it", "at", "ip", "ap", "i<", "a<", "is", "as",
 ];
-/// 回数も付けるテキストオブジェクト（文）
+/// Visual で重ねる文のテキストオブジェクト
 const SENTENCE_OBJECTS: &[&str] = &["is", "as"];
 /// Visual で選択を作り直すか広げるテキストオブジェクト（文のほか）。引用符は作らない（モジュールの説明）
 const VISUAL_OBJECTS: &[&str] = &[
@@ -348,13 +348,7 @@ fn operator_command(rng: &mut Rng) -> String {
     let mut count = count(rng);
     let target = match rng.below(3) {
         0 => motion(rng),
-        1 => {
-            let object = rng.pick(OBJECTS);
-            if !SENTENCE_OBJECTS.contains(&object) {
-                count = "";
-            }
-            object.to_string()
-        }
+        1 => rng.pick(OBJECTS).to_string(),
         // `dd` `>>` `guu` `gUU` `g~~`
         _ => operator.chars().last().unwrap().to_string(),
     };
@@ -403,7 +397,7 @@ fn visual_command(rng: &mut Rng) -> String {
                 format!("{}{}", count(rng), rng.pick(SENTENCE_OBJECTS))
             } else if rng.chance(25) {
                 object = true;
-                rng.pick(VISUAL_OBJECTS).to_string()
+                format!("{}{}", count(rng), rng.pick(VISUAL_OBJECTS))
             } else {
                 motion(rng)
             }
@@ -912,7 +906,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 11] = [
+    let checks: [(Skip, bool); 10] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -930,7 +924,6 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
             Skip::AroundWordPastTheLine,
             around_word_past_the_line(vim, key),
         ),
-        (Skip::CountedObjectRepeat, counted_object_repeat(vim, key)),
         (Skip::JoinFromLastLine, joins_from_the_last_line(vim, key)),
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
         (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
@@ -1151,22 +1144,10 @@ fn block_over_wide_characters(vim: &Harness) -> bool {
         .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2))
 }
 
-/// 次に `key` を打つと、回数付きの `.` でテキストオブジェクト（文のほか）の変更を繰り返す: `.` の回数は
-/// オペレータの回数になり（`3.` で `diw` は `d3iw`）、zz にない回数付きのテキストオブジェクトになる
-fn counted_object_repeat(vim: &Harness, key: &str) -> bool {
-    let pending = &vim.vim.pending;
-    key == "."
-        && vim.vim.mode == Mode::Normal
-        && pending.count.is_some()
-        && pending.operator.is_none()
-        && pending.prefix.is_none()
-        && repeated_object(vim).is_some_and(|(_, object)| object != 's')
-}
-
 /// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
 /// zz は同じ行までしか探さない）: `di(` などの `(`、またはそれを繰り返す `.` で、カーソルを囲む組も同じ行の
-/// 後ろの組もなく、次の行より後ろに組がある。選択が 1 文字より広い Visual では、カーソルの代わりに選択の
-/// 前の端から探す
+/// 後ろの組もなく（回数を付けたら、その数だけ外側・後ろの組がなく）、次の行より後ろに組がある。選択が 1 文字
+/// より広い Visual では、カーソルの代わりに選択の前の端から探す
 fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
     let object = object_about_to_be_selected(vim, key).map(|(_, object)| object);
     let (open, close) = match object {
@@ -1179,11 +1160,14 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
     let visual = vim.vim.mode.visual();
     let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
     let text = VimText::new(&vim.text);
+    let count = object_count(vim, key);
     let found = match visual {
         Some(visual) if visual.anchor != visual.head => text
-            .visual_bracket_pair(visual.lower(), open, close)
+            .visual_bracket_pair(visual.lower(), open, close, count)
             .is_some(),
-        _ => text.bracket_pair(cursor, open, close).is_some(),
+        _ => text
+            .counted_bracket_pair(cursor, open, close, count)
+            .is_some(),
     };
     if found {
         return false;
@@ -1195,6 +1179,30 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
         .is_some_and(|at| text.bracket_pair(line_end + at, open, close).is_some())
 }
 
+/// 次に `key` を打つと選ぶテキストオブジェクトに付く回数: `d2i(` などのオペレータと前の回数をかけたもの。
+/// 繰り返す `.` なら、`.` の回数か、直前の変更の頭の回数
+fn object_count(vim: &Harness, key: &str) -> usize {
+    let pending = &vim.vim.pending;
+    let operator_count = pending.operator.and_then(|(_, count)| count);
+    if key != "." || pending.prefix.is_some() {
+        return operator_count.unwrap_or(1) * pending.count.unwrap_or(1);
+    }
+    pending.count.unwrap_or_else(|| {
+        let keys = vim
+            .vim
+            .memory
+            .last_change
+            .as_ref()
+            .map(|change| &change.keys);
+        let digits: String = keys
+            .into_iter()
+            .flatten()
+            .map_while(|key| plain_char(key).filter(char::is_ascii_digit))
+            .collect();
+        digits.parse().unwrap_or(1)
+    })
+}
+
 /// 直前の変更（`.` で繰り返すもの）でオペレータのあとに選んだテキストオブジェクトの `i` `a` と文字
 /// （`d2iw` `gUa(` の `('i', 'w')` `('a', '(')`）
 fn repeated_object(vim: &Harness) -> Option<(char, char)> {
@@ -1204,8 +1212,11 @@ fn repeated_object(vim: &Harness) -> Option<(char, char)> {
             return None;
         };
         let (before, scope) = (plain_char(before)?, plain_char(scope)?);
-        let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~' | '?')
-            || before.is_ascii_digit();
+        // オペレータか回数のあと（オペレータのあとの `v` `V` で形を決めたものも）
+        let after_operator = matches!(
+            before,
+            'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~' | '?' | 'v' | 'V'
+        ) || before.is_ascii_digit();
         (after_operator && matches!(scope, 'i' | 'a')).then_some((scope, plain_char(object)?))
     })
 }
@@ -1688,7 +1699,6 @@ fn every_skip_has_a_case() {
             Skip::BracketObjectPastTheLine => ("|x\n(a)", "di("),
             Skip::AroundWordPastTheLine => ("|  \nfoo", "daw"),
             Skip::JoinFromLastLine => ("a|b", "3J"),
-            Skip::CountedObjectRepeat => ("|a b c d e", "daw2."),
             Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
@@ -1746,29 +1756,6 @@ fn only_joins_of_three_or_more_lines_from_the_last_line_are_skipped() {
         ("a|b\nc\nd", "3J"),
         ("|a\nb\nc\n  dd", "2Jj$."),
         ("|a\nb\nc", "v3J"),
-    ] {
-        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
-    }
-}
-
-/// 回数付きの `.` は、テキストオブジェクト（文の `is` `as` のほか）の変更を繰り返すときだけ比べない
-/// （回数付きのテキストオブジェクトになる）
-#[test]
-fn only_counted_repeats_of_text_object_changes_are_skipped() {
-    for (marked, keys) in [
-        ("|  [e]", "guiW3."),
-        ("|a b c d e", "daw2."),
-        ("|a (b) (c)", "di(2."),
-        ("|\"a\" b", "ci\"Z<Esc>2."),
-    ] {
-        assert!(skipped(marked, keys).is_some(), "{marked:?} {keys:?}");
-    }
-    for (marked, keys) in [
-        ("|a b c d e", "daw."),
-        ("|a b c d e", "dw2."),
-        ("|a. b. c. d. e.", "das2."),
-        ("|a b c d e", "x3."),
-        ("|ia b", "x2."),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
