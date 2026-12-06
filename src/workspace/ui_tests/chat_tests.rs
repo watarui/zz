@@ -54,7 +54,7 @@ fn a_chat_is_an_ordinary_tab_opened_and_sent_from_the_palette(cx: &mut TestAppCo
     );
 }
 
-/// 新しいチャットのタブを開くと、送り方をステータスバーで知らせる（Vim なら `:chat`、使わないならパレット）
+/// 新しいチャットのタブを開くと、送り方をステータスバーで知らせる（Vim なら Insert モードの Enter）
 #[gpui_kit::test]
 fn a_new_chat_tells_how_to_send_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -62,18 +62,18 @@ fn a_new_chat_tells_how_to_send_it(cx: &mut TestAppContext) {
     run_from_palette(cx, "ai: new chat");
     assert_eq!(
         last_told(&workspace, cx).as_deref(),
-        Some("To send it to the AI, type :chat")
+        Some("Enter in Insert mode sends it to the AI. Shift-Enter breaks the line")
     );
 }
 
 #[gpui_kit::test]
-fn a_new_chat_without_vim_points_to_the_palette(cx: &mut TestAppContext) {
+fn a_new_chat_without_vim_tells_enter_sends_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     run_from_palette(cx, "ai: new chat");
     assert_eq!(
         last_told(&workspace, cx).as_deref(),
-        Some("To send it to the AI, choose \"ai: send chat\" in the command palette")
+        Some("Enter sends it to the AI. Shift-Enter breaks the line")
     );
 }
 
@@ -96,5 +96,22 @@ fn colon_chat_sends_the_chat(cx: &mut TestAppContext) {
     assert_eq!(
         active_text(&workspace, cx).as_deref(),
         Some("## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\n")
+    );
+}
+
+/// パレットで開いた新しいチャットは、知らせのとおり Insert モードの Enter で送れる
+#[gpui_kit::test]
+fn a_new_chat_is_sent_with_enter(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    run_from_palette(cx, "ai: new chat");
+    press(cx, "i");
+    input(cx, "hello");
+    press(cx, "enter");
+    let prompt = host.command_input(0).unwrap_or_default();
+    assert!(prompt.contains("## You\n\nhello"), "{prompt}");
+    assert_eq!(
+        active_text(&workspace, cx).as_deref(),
+        Some("## You\n\nhello")
     );
 }

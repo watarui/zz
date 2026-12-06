@@ -208,7 +208,7 @@ impl Chat {
     fn send(&mut self, text: &str, selection: Range<usize>) -> Vec<ChatCommand> {
         let refusal = if self.is_waiting() {
             Some(ChatNotice::StillWaiting)
-        } else if text.trim().is_empty() {
+        } else if text.trim().is_empty() || ai_chat::awaits_the_next_turn(text) {
             Some(ChatNotice::NothingToSend)
         } else if text.len() > MAX_CHAT_BYTES {
             Some(ChatNotice::TooLarge)
@@ -387,6 +387,21 @@ mod tests {
             chat.handle(blank),
             [ChatCommand::Notify(ChatNotice::NothingToSend)]
         );
+        // 利用者の見出しの下がまだ空（新しいチャット・返事のあと）
+        for text in [
+            "## You\n\n",
+            "## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\n  \n",
+        ] {
+            let empty_turn = ChatEvent::Send {
+                text,
+                selection: 0..0,
+            };
+            assert_eq!(
+                chat.handle(empty_turn),
+                [ChatCommand::Notify(ChatNotice::NothingToSend)],
+                "{text:?}"
+            );
+        }
         let huge = "a".repeat(MAX_CHAT_BYTES + 1);
         let too_large = ChatEvent::Send {
             text: &huge,

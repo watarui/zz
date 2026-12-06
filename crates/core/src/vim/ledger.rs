@@ -348,6 +348,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         )),
     ),
     other(
+        &["Enter", "Shift-Enter"],
+        INSERT,
+        crate::text!(
+            "In a tab opened with New AI Chat: Enter sends the chat; Shift-Enter breaks the line"
+        ),
+        Origin::Own(crate::text!("As in chat apps. :chat also sends")),
+    ),
+    other(
         &[],
         INSERT,
         crate::text!("Other keys are left to the editor component"),
@@ -802,14 +810,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Hints after an operator in the table view"),
         Stance::Planned,
         crate::text!("The table descriptions are ready, so it can be built"),
-    ),
-    note(
-        &["Cmd-Enter", "Ctrl-Enter"],
-        crate::text!("Send the AI chat"),
-        Stance::Planned,
-        crate::text!(
-            "The AI bar applies with the same key, so it needs its own context and a check on a real machine. Use :chat for now"
-        ),
     ),
     // 要望が出たら
     note(

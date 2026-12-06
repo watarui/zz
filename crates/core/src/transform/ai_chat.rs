@@ -33,6 +33,16 @@ pub fn is_next_turn_start<T: TextSource + ?Sized>(text: &T, offset: usize) -> bo
         && text.line(heading + 2).is_empty()
 }
 
+/// 利用者の発言がまだない会話か: 空白でない最後の行が利用者の見出し（[`new_chat`] と、返事を足したあとの形）。
+/// 送っても答えるものがない
+#[must_use]
+pub fn awaits_the_next_turn(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(|line| line.trim_end() == USER_HEADING)
+}
+
 /// 標準入力に渡す文章: 短い前置きと、会話の全体
 #[must_use]
 pub(crate) fn prompt(conversation: &str) -> String {
@@ -185,6 +195,23 @@ mod tests {
                 expected,
                 "{text:?} {offset}"
             );
+        }
+    }
+
+    /// 利用者の発言がまだないのは、空白でない最後の行が利用者の見出しのときだけ
+    #[test]
+    fn the_next_turn_is_awaited_only_under_a_last_user_heading() {
+        for (text, expected) in [
+            ("## You\n\n", true),
+            ("q\n\n## AI\n\nr\n\n## You\n\n", true),
+            ("q\n\n## AI\n\nr\n\n## You \n \n\n", true),
+            ("## You\n\nq", false),
+            ("q\n\n## AI\n\nr\n\n", false),
+            // 行の頭にない見出しは見出しでない
+            ("q ## You\n", false),
+            ("", false),
+        ] {
+            assert_eq!(awaits_the_next_turn(text), expected, "{text:?}");
         }
     }
 

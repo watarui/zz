@@ -277,10 +277,10 @@ impl Workspace {
     fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open(Open::Chat, window, cx);
         let how = match self.config.keymap {
-            Keymap::Vim => t("To send it to the AI, type :chat"),
-            Keymap::Plain => {
-                t("To send it to the AI, choose \"ai: send chat\" in the command palette")
+            Keymap::Vim => {
+                t("Enter in Insert mode sends it to the AI. Shift-Enter breaks the line")
             }
+            Keymap::Plain => t("Enter sends it to the AI. Shift-Enter breaks the line"),
         };
         self.inform(how, cx);
     }

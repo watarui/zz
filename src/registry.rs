@@ -525,6 +525,10 @@ const LISTS: &[Option<&str>] = &[
 /// 検索・置換バーの入力欄（エディタコンポーネントが入力欄に割り当てる Tab と、ウインドウの Tab より先に受ける）
 const FIND_FIELDS: &[Option<&str>] = &[Some("FindBar > Input")];
 
+/// チャットを始めたタブの本文（エディタ）。同じタブの中のバーの入力欄（検索・AI・コマンドライン）は含めない
+/// （`>` は子孫を表すので、本文のエディタだけが持つ `mode == editor` で見分ける）。文脈の名前は `CHAT_CONTEXT`
+const CHAT_TEXT: &[Option<&str>] = &[Some("AiChat > Input && mode == editor")];
+
 const FIND_BAR: &[Option<&str>] = &[Some(FIND_BAR_CONTEXT)];
 const AI_BAR: &[Option<&str>] = &[Some(AI_BAR_CONTEXT)];
 const COMMAND_LINE: &[Option<&str>] = &[Some(COMMAND_LINE_CONTEXT)];
@@ -538,10 +542,14 @@ const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
 /// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 9] = [
+    let names: [(&[Option<&str>], &'static str); 10] = [
         (INPUT_ONLY, zz_core::text!("Text fields")),
         (LISTS, zz_core::text!("Lists")),
         (FIND_FIELDS, zz_core::text!("Find bar fields")),
+        (
+            CHAT_TEXT,
+            zz_core::text!("Text of a tab opened with New AI Chat"),
+        ),
         (FIND_BAR, zz_core::text!("Find bar")),
         (AI_BAR, zz_core::text!("AI bar")),
         (COMMAND_LINE, zz_core::text!("Vim command line")),
@@ -575,6 +583,10 @@ const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
 /// 一覧の Ctrl-N / Ctrl-P
 const LIST_UP_DOWN: &str = zz_core::text!(
     "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
+);
+/// チャットを始めたタブの Enter
+const CHAT_ENTER_SENDS: &str = zz_core::text!(
+    "As in chat apps. Shift-Enter breaks the line. With Vim on, only in Insert mode (Enter in Normal mode stays a Vim key)"
 );
 /// macOS の入力欄の Emacs 風のキー
 const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
@@ -1031,12 +1043,14 @@ pub fn commands() -> Vec<Command> {
         command("ai.close", HideAi)
             .key_in(AI_BAR, Exact("escape"))
             .about(zz_core::text!("Close the AI Bar")),
-        command("ai.send_chat", SendChat).palette(
-            PaletteGroup::Document,
-            "ai: send chat",
-            zz_core::text!("Send AI Chat"),
-            &["claude"],
-        ),
+        command("ai.send_chat", SendChat)
+            .key_in_because(CHAT_TEXT, Exact("enter"), CHAT_ENTER_SENDS)
+            .palette(
+                PaletteGroup::Document,
+                "ai: send chat",
+                zz_core::text!("Send AI Chat"),
+                &["claude"],
+            ),
         command("ai.stop_chat", StopChat).palette(
             PaletteGroup::Document,
             "ai: stop chat",
@@ -1475,6 +1489,16 @@ mod tests {
             }
         }
         assert_eq!(problems, Vec::<String>::new());
+    }
+
+    /// チャットを始めたタブの本文の文脈は、タブの画面が付ける文脈の名前から始まる
+    #[test]
+    fn the_chat_text_context_starts_with_the_chat_context() {
+        let prefix = format!("{} > ", crate::actions::CHAT_CONTEXT);
+        assert!(
+            CHAT_TEXT[0].is_some_and(|context| context.starts_with(&prefix)),
+            "{CHAT_TEXT:?}"
+        );
     }
 
     /// キーの台帳に出すもの: 文脈の組にはどれも呼び名があり（文脈なしを含むものは「どこでも」）、zz が決めたキーの

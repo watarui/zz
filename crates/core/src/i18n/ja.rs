@@ -145,6 +145,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Apply to the selected cells", "選んだセルに当てる"),
     ("Apply to the selected lines", "選んだ行の全体に当てる"),
     ("Around a text object", "テキストオブジェクトの周りも含めて"),
+    (
+        "As in chat apps. :chat also sends",
+        "チャットのアプリと同じ。:chat でも送れる",
+    ),
+    (
+        "As in chat apps. Shift-Enter breaks the line. With Vim on, only in Insert mode (Enter in Normal mode stays a Vim key)",
+        "チャットのアプリと同じ。Shift-Enter で改行する。Vim では Insert モードのときだけ（Normal モードの Enter は Vim のキーのまま）",
+    ),
     ("Ascending", "昇順"),
     ("Ask AI", "AI に頼む"),
     ("Asking AI…", "AI に問い合わせています…"),
@@ -527,6 +535,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "選んだ範囲を空にして書き始める",
     ),
     ("Encoding for saving", "保存する文字コード"),
+    (
+        "Enter in Insert mode sends it to the AI. Shift-Enter breaks the line",
+        "Insert モードの Enter で AI に送ります。Shift-Enter で改行します",
+    ),
+    (
+        "Enter sends it to the AI. Shift-Enter breaks the line",
+        "Enter で AI に送ります。Shift-Enter で改行します",
+    ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
@@ -635,6 +651,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In a counted R, a line break, erasing back over the line start, or erasing after a Tab may end up unlike Neovim",
         "回数付きの R で、改行・行頭を越えて消す・Tab のあとに消すときの結果は Neovim と違ってよい",
+    ),
+    (
+        "In a tab opened with New AI Chat: Enter sends the chat; Shift-Enter breaks the line",
+        "「AI との新しいチャット」で開いたタブでは、Enter でチャットを送り、Shift-Enter で改行する",
     ),
     ("Indent", "字下げする"),
     ("Insert", "Insert"),
@@ -1345,7 +1365,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかのアプリと同じく選ぶ（Neovim は単語・画面単位で動く）",
     ),
     ("Send AI Chat", "AI にチャットを送る"),
-    ("Send the AI chat", "AI チャットを送る"),
     (
         "Send this tab to the AI chat",
         "このタブを AI とのチャットとして送る",
@@ -1482,8 +1501,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "テキストオブジェクト（i か a のあと）",
     ),
     (
-        "The AI bar applies with the same key, so it needs its own context and a check on a real machine. Use :chat for now",
-        "AI に頼むバーが同じキーで「適用」するので、文脈の切り分けと実機での確かめが要る。今は :chat で送る",
+        "Text of a tab opened with New AI Chat",
+        "「AI との新しいチャット」で開いたタブの本文",
     ),
     ("The LSP mappings of Neovim", "Neovim の LSP の割り当て"),
     (
@@ -1587,14 +1606,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("This line and the previous", "この行と前の行"),
     ("To a character on the line", "行の中の、次に打つ文字まで"),
     ("To a search match", "検索で見つけた所まで"),
-    (
-        "To send it to the AI, choose \"ai: send chat\" in the command palette",
-        "AI に送るには、コマンドパレットで「ai: send chat」を選びます",
-    ),
-    (
-        "To send it to the AI, type :chat",
-        "AI に送るには :chat と打ちます",
-    ),
     ("To that percentage of the file", "ファイルのその割合の行へ"),
     ("To the bottom line of the screen", "画面のいちばん下の行へ"),
     ("To the column given by the count", "回数の桁へ"),
