@@ -433,7 +433,7 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r t d in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-t (new tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r t d in Insert. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-t (new tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {

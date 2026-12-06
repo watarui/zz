@@ -1,4 +1,5 @@
-//! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D）: 同じ文字列の選択を足していき、打つとまとめて書き換える。
+//! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D、Vim の Insert モードでは Super-D）: 同じ文字列の選択を足していき、
+//! 打つとまとめて書き換える。
 
 use gpui_kit::{TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
@@ -9,6 +10,16 @@ use crate::actions::SelectNextOccurrence;
 /// 次の同じ語を選ぶ（ショートカット）
 fn select_next(cx: &mut VisualTestContext) {
     press(cx, &primary("d"));
+}
+
+/// Vim の Insert モードで次の同じ語を選ぶ。Linux の Ctrl-D は Vim の字下げを戻すキー（Linux 版の Vim と同じ）なので、
+/// Super-D で選ぶ（`registry` の `PrimaryOrSuper`）
+fn select_next_in_insert(cx: &mut VisualTestContext) {
+    if cfg!(target_os = "macos") {
+        select_next(cx);
+    } else {
+        press(cx, "super-d");
+    }
 }
 
 #[gpui_kit::test]
@@ -90,8 +101,8 @@ fn a_cursor_away_from_any_word_selects_nothing(cx: &mut TestAppContext) {
 fn works_in_vim_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
     keys(cx, "i");
-    select_next(cx);
-    select_next(cx);
+    select_next_in_insert(cx);
+    select_next_in_insert(cx);
     keys(cx, "x<esc>");
     assert_eq!(text(&view, cx), "x bar x\n");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
@@ -103,8 +114,8 @@ fn works_in_vim_insert_mode(cx: &mut TestAppContext) {
 fn tab_and_backspace_reach_every_cursor_in_vim_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
     keys(cx, "i");
-    select_next(cx);
-    select_next(cx);
+    select_next_in_insert(cx);
+    select_next_in_insert(cx);
     keys(cx, "x<tab>");
     assert_eq!(text(&view, cx), "x     bar x    \n");
     keys(cx, "<bs><esc>");
@@ -132,8 +143,8 @@ fn is_refused_in_vim_normal_mode(cx: &mut TestAppContext) {
 fn enter_on_blank_lines_breaks_at_every_cursor(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "  foo\n  foo\n", |_| {});
     keys(cx, "wi");
-    select_next(cx);
-    select_next(cx);
+    select_next_in_insert(cx);
+    select_next_in_insert(cx);
     // 1 回目の Enter で選んだ語を改行と字下げに置き換え、2 回目は字下げだけの行で押す
     keys(cx, "<enter><enter>x<esc>");
     assert_eq!(text(&view, cx), "  \n  \n  x\n  \n  \n  x\n");
@@ -144,8 +155,8 @@ fn enter_on_blank_lines_breaks_at_every_cursor(cx: &mut TestAppContext) {
 fn leaving_insert_mode_with_jk_removes_the_j_at_every_cursor(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
     keys(cx, "i");
-    select_next(cx);
-    select_next(cx);
+    select_next_in_insert(cx);
+    select_next_in_insert(cx);
     keys(cx, "xjk");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert_eq!(text(&view, cx), "x bar x\n");

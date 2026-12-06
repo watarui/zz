@@ -981,8 +981,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r t d in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-t (new tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u r t d。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）・Ctrl-t（新しいタブ）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r t d in Insert. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-t (new tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u r t d。このため Ctrl-f（検索）・Ctrl-d（Super-d ならテキストでも効く）・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）・Ctrl-t（新しいタブ）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
