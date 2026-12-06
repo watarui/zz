@@ -9,7 +9,7 @@ use crate::vim::command::{Prompt, ScreenPosition};
 
 use super::{
     BlockReach, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Lead, MarkJump, Motion,
-    Operator, PutSide, Scope, ScreenLine, Sign, VisualKind,
+    Operator, PutSide, Scope, ScreenLine, Sign, TabMove, VisualKind,
 };
 
 /// 割り当て先が何をするか（英語。`crate::text!`）。案内とキーの台帳の両方がこれを出す
@@ -74,8 +74,26 @@ const fn motion_text(motion: Motion) -> &'static str {
         Motion::LastNonBlank => crate::text!("Last non-blank character of the line"),
         Motion::Column => crate::text!("To the column given by the count"),
         Motion::Mark { jump, .. } => mark_text(jump),
+        Motion::ScreenRowStart {
+            first_non_blank: false,
+        } => crate::text!("Start of the screen line"),
+        Motion::ScreenRowStart {
+            first_non_blank: true,
+        } => crate::text!("First non-blank character of the screen line"),
+        Motion::ScreenRowEnd => crate::text!("End of the screen line"),
+        Motion::LineMiddle(_) => {
+            crate::text!("Middle of the line (with a count, that percentage of its width)")
+        }
         Motion::Change(Forward) => crate::text!("Next change"),
         Motion::Change(Backward) => crate::text!("Previous change"),
+        Motion::Unclosed {
+            open, direction, ..
+        } => match (open, direction) {
+            ('(', Backward) => crate::text!("Back to the enclosing ("),
+            (_, Backward) => crate::text!("Back to the enclosing {"),
+            ('(', Forward) => crate::text!("To the enclosing )"),
+            (_, Forward) => crate::text!("To the enclosing }"),
+        },
     }
 }
 
@@ -121,7 +139,9 @@ const fn char_text(command: CharCommand) -> &'static str {
         CharCommand::SetMark => crate::text!("Set a mark here"),
         CharCommand::JumpMark(jump) => mark_text(jump),
         CharCommand::Record => crate::text!("Record a macro"),
-        CharCommand::Play => crate::text!("Play a macro"),
+        CharCommand::Play => {
+            crate::text!("Play a macro (in Visual Line, once on each selected line)")
+        }
         CharCommand::Register => crate::text!("Choose a register for the next command"),
     }
 }
@@ -202,19 +222,18 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::RepeatFind { reversed: true } => {
             crate::text!("Repeat the last character find, the other way")
         }
-        KeyCommand::SearchAgain { reversed: false } => crate::text!("Next search match"),
-        KeyCommand::SearchAgain { reversed: true } => crate::text!("Previous search match"),
-        KeyCommand::SearchWord(Forward) => {
-            crate::text!("Search forward for the word under the cursor")
-        }
-        KeyCommand::SearchWord(Backward) => {
-            crate::text!("Search backward for the word under the cursor")
-        }
+        KeyCommand::SearchAgain { .. }
+        | KeyCommand::SearchWord(_)
+        | KeyCommand::SearchWordPart(_)
+        | KeyCommand::SelectMatch(_)
+        | KeyCommand::SearchSelection(_) => search_text(command),
         KeyCommand::CommandLine(Prompt::SearchForward) => crate::text!("Search forward"),
         KeyCommand::CommandLine(Prompt::SearchBackward) => crate::text!("Search backward"),
         KeyCommand::CommandLine(Prompt::Ex) => crate::text!("Type an Ex command"),
-        KeyCommand::OpenFindBar => crate::text!("Open the find bar"),
         KeyCommand::Macro => crate::text!("Record a macro (again to stop recording)"),
+        KeyCommand::PlayRecorded => crate::text!(
+            "Play the last recorded macro (in Visual Line, once on each selected line)"
+        ),
         KeyCommand::ScrollPage { half, direction } => scroll_page_text(half, direction),
         KeyCommand::ScrollView(Forward) => crate::text!("Scroll the view down a line"),
         KeyCommand::ScrollView(Backward) => crate::text!("Scroll the view up a line"),
@@ -227,12 +246,80 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::ScrollCursorTo(ScreenPosition::Bottom) => {
             crate::text!("Scroll the cursor line to the bottom")
         }
-        KeyCommand::Tab(Forward) => crate::text!("Next tab"),
-        KeyCommand::Tab(Backward) => crate::text!("Previous tab"),
+        KeyCommand::Tab(tab) => tab_text(tab),
         KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
         KeyCommand::CloseWithoutSaving => crate::text!("Close tab without saving"),
         KeyCommand::LineStartOnly => {
             crate::text!("Only moves to the start of the line (an operator is dropped)")
+        }
+        KeyCommand::BlankLines(Forward) => {
+            crate::text!("Add a blank line below (a count adds more)")
+        }
+        KeyCommand::BlankLines(Backward) => {
+            crate::text!("Add a blank line above (a count adds more)")
+        }
+        KeyCommand::CharacterCode => {
+            crate::text!("Show the code of the character under the cursor (decimal, hex, octal)")
+        }
+        KeyCommand::CharacterBytes => {
+            crate::text!("Show the UTF-8 bytes of the character under the cursor")
+        }
+    }
+}
+
+/// `n` `N` `*` `#` `g*` `g#` `gn` `gN`（ほかのコマンドには文がない）
+const fn search_text(command: KeyCommand) -> &'static str {
+    use Direction::{Backward, Forward};
+    match command {
+        KeyCommand::SearchAgain { reversed: false } => crate::text!("Next search match"),
+        KeyCommand::SearchAgain { reversed: true } => crate::text!("Previous search match"),
+        KeyCommand::SearchWord(Forward) => {
+            crate::text!("Search forward for the word under the cursor")
+        }
+        KeyCommand::SearchWord(Backward) => {
+            crate::text!("Search backward for the word under the cursor")
+        }
+        KeyCommand::SearchWordPart(Forward) => {
+            crate::text!("Search forward for the word under the cursor, also inside longer words")
+        }
+        KeyCommand::SearchWordPart(Backward) => {
+            crate::text!("Search backward for the word under the cursor, also inside longer words")
+        }
+        KeyCommand::SelectMatch(Forward) => {
+            crate::text!("Select the next match of the last search")
+        }
+        KeyCommand::SelectMatch(Backward) => {
+            crate::text!("Select the previous match of the last search")
+        }
+        KeyCommand::SearchSelection(Forward) => {
+            crate::text!("Search forward for the selected text")
+        }
+        KeyCommand::SearchSelection(Backward) => {
+            crate::text!("Search backward for the selected text")
+        }
+        _ => "",
+    }
+}
+
+/// `gt` `gT` `]b` `[b` `]B` `[B`
+const fn tab_text(tab: TabMove) -> &'static str {
+    match tab {
+        TabMove::Neighbor(Direction::Forward) => crate::text!("Next tab"),
+        TabMove::Neighbor(Direction::Backward) => crate::text!("Previous tab"),
+        TabMove::Cycle(Direction::Forward) => {
+            crate::text!("Next tab (a count moves that many tabs)")
+        }
+        TabMove::Cycle(Direction::Backward) => {
+            crate::text!("Previous tab (a count moves that many tabs)")
+        }
+        TabMove::End(Direction::Forward) => {
+            crate::text!("Last tab (with a count, the tab of that number)")
+        }
+        TabMove::End(Direction::Backward) => {
+            crate::text!("First tab (with a count, the tab of that number)")
+        }
+        TabMove::Alternate => {
+            crate::text!("Tab you came from (Ctrl-6 too. With a count, the tab of that number)")
         }
     }
 }

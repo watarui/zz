@@ -8,8 +8,8 @@ use crate::config::ClipboardSync;
 use crate::search::Direction;
 use crate::vim::command::Command;
 use crate::vim::state::{
-    Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SmartCase,
-    Taken,
+    Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SearchSource,
+    SmartCase, Taken,
 };
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
@@ -450,27 +450,43 @@ proptest! {
     }
 }
 
-/// `"/` は Vim の書き方: `*` `#` のパターンは `\<word\>` に戻し（そのあと `/` Enter で探し直したものも）、`/` で
-/// 打ったパターンはそのまま返す
+/// `"/` は Neovim の書き方: `*` `#` のパターンは `\<word\>` に戻し（漢字などの語も）、`g*` `g#` は単語のまま、
+/// Visual の `*` `#` は `\V` と選んだ文字列（`\` と探す向きの区切りの前に `\`、改行は `\n`）。`/` で打った
+/// パターンはそのまま返す（どれも、そのあと `/` Enter で探し直したものも同じ）
 #[test]
-fn word_searches_are_given_back_in_vim_syntax() {
-    let search = |pattern: &str, smart_case| LastSearch {
+fn searches_are_given_back_in_vim_syntax() {
+    let search = |pattern: &str, direction, source| LastSearch {
         pattern: pattern.to_string(),
-        direction: Direction::Forward,
-        smart_case,
+        direction,
+        smart_case: SmartCase::Applies,
         highlight: Highlight::Shown,
+        source,
     };
+    let forward = Direction::Forward;
+    let backward = Direction::Backward;
     let cases = [
-        (r"(?-u:\b)foo_1(?-u:\b)", SmartCase::Ignored, r"\<foo_1\>"),
-        ("日本語", SmartCase::Ignored, r"\<日本語\>"),
-        (r"a\.b", SmartCase::Ignored, r"\<a.b\>"),
-        (r"(?-u:\b)x(?-u:\b)", SmartCase::Applies, r"\<x\>"),
-        (r"(?-u:\b)x", SmartCase::Applies, r"(?-u:\b)x"),
-        (r"a\.b", SmartCase::Applies, r"a\.b"),
+        (
+            r"(?-u:\b)foo_1(?-u:\b)",
+            forward,
+            SearchSource::Word,
+            r"\<foo_1\>",
+        ),
+        ("日本語", forward, SearchSource::Word, r"\<日本語\>"),
+        ("foo_1", forward, SearchSource::WordPart, "foo_1"),
+        ("日本語", forward, SearchSource::WordPart, "日本語"),
+        (
+            r"a\.b/c\\d",
+            forward,
+            SearchSource::Selection,
+            r"\Va.b\/c\\d",
+        ),
+        ("a?b\nc/", backward, SearchSource::Selection, r"\Va\?b\nc/"),
+        (r"(?-u:\b)x", forward, SearchSource::Typed, r"(?-u:\b)x"),
+        (r"a\.b", forward, SearchSource::Typed, r"a\.b"),
     ];
-    for (pattern, smart_case, expected) in cases {
+    for (pattern, direction, source, expected) in cases {
         assert_eq!(
-            search(pattern, smart_case).vim_pattern(),
+            search(pattern, direction, source).vim_pattern(),
             expected,
             "{pattern}"
         );

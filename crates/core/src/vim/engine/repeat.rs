@@ -9,9 +9,11 @@ use std::ops::Range;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
-use crate::vim::command::{Command, Reaction};
+use crate::vim::command::{Command, Prompt, Reaction};
 use crate::vim::input::{Event, View, Viewport, Wrap};
-use crate::vim::state::{Change, Inserted, MacroStep, Mode, Recording, Visual, VisualKind};
+use crate::vim::state::{
+    Change, CommandLine, Inserted, MacroStep, Mode, Recording, Visual, VisualKind,
+};
 use crate::vim::text::VimText;
 
 use super::Step;
@@ -196,8 +198,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 memory.recording = None;
             }
             // 入力途中のキーがある間（`d2` `V3>` の `3`）と、Insert・置換モードを抜けるまでは記録を続ける。
-            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直す（[`Self::record_key`]）
-            Mode::Normal | Mode::Insert(_) | Mode::Replace(_) | Mode::Visual(_) => {}
+            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直す（[`Self::record_key`]）。
+            // オペレータのあとの検索（`d/foo`）も、確定するまで続ける（打った文字は確定したときに足す）
+            Mode::Normal
+            | Mode::Insert(_)
+            | Mode::Replace(_)
+            | Mode::Visual(_)
+            | Mode::CommandLine(CommandLine {
+                prompt: Prompt::SearchForward | Prompt::SearchBackward,
+                operator: Some(_),
+                ..
+            }) => {}
             Mode::CommandLine(_) => memory.recording = None,
         }
     }
@@ -238,18 +249,28 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードの `Ctrl-R` で貼る（`keys` は `Ctrl-R` からレジスタの名前まで）前: `.` の記録に、ここまでに打った
     /// 文字列（入力の始まりから `cursor` まで）と貼るキーを足す。貼ったあとで、入力の始まりを貼ったものの後ろへ
-    /// 置き直す（[`Self::restart_recorded_insert`]）
+    /// 置き直す（[`Self::restart_recorded_insert`]）。`Ctrl-O` から戻ってまだ何も打っていなければ、このキーから
+    /// 残す（[`Self::start_typing`]。Neovim と同じ）
     pub(super) fn record_insert_keys(&mut self, cursor: usize, keys: &[KeyInput]) {
         let Some(Recording {
-            insert_start: Some(start),
+            insert_start,
             pieces,
             ..
         }) = &mut self.vim.memory.recording
         else {
             return;
         };
-        pieces.push(MacroStep::Typed(self.text.substring(*start..cursor)));
+        let start = *insert_start.get_or_insert(cursor);
+        pieces.push(MacroStep::Typed(self.text.substring(start..cursor)));
         pieces.extend(keys.iter().copied().map(MacroStep::Key));
+    }
+
+    /// `.` の記録で、入力の始まりがまだなければ（`Ctrl-O` から戻ってまだ何も打っていない。
+    /// [`Self::start_typing`]）`at` にする（`Ctrl-R` で打ったように入れる前）
+    pub(super) fn start_recorded_insert(&mut self, at: usize) {
+        if let Some(recording) = &mut self.vim.memory.recording {
+            recording.insert_start.get_or_insert(at);
+        }
     }
 
     /// `.` の記録で、入力の始まりを `at` に置き直す（`Ctrl-R` で貼ったものの後ろ・`Ctrl-T` `Ctrl-D` のあと）
@@ -278,9 +299,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         next_numbered(&mut change.keys);
         let mut replay = Replay::new(self);
+        // オペレータのあとの検索（`d/foo<CR>`）は、コマンドラインに打った文字をため、Enter で確定する
+        // （入力欄は開かない）
+        let mut typed = String::new();
         for key in &change.keys {
-            self.out.extend(replay.run(self.vim, Event::Key(*key)));
+            if !matches!(self.vim.mode, Mode::CommandLine(_)) {
+                self.out.extend(replay.run(self.vim, Event::Key(*key)));
+                continue;
+            }
+            match key.key {
+                Key::Char(ch) => typed.push(ch),
+                Key::Enter => {
+                    let submitted = std::mem::take(&mut typed);
+                    let commands = replay.run(self.vim, Event::CommandLineSubmitted(&submitted));
+                    self.out.extend(commands);
+                }
+                _ => {}
+            }
         }
+        self.out
+            .retain(|command| !matches!(command, Command::OpenCommandLine(_)));
         // 読むだけのレジスタへの変更（`".cw`）は、消さずに入力を始めて鳴らしたところで止まり、Insert モードのまま
         // （Neovim は鳴らすときに残りのキーを捨てる）
         if self.vim.failed && names_read_only(&change.keys) {
@@ -468,6 +506,16 @@ impl<'a> Replay<'a> {
         self.lines.as_ref()?.tags.iter().position(|&t| t == tag)
     }
 
+    /// 今のテキストの行の数
+    pub(super) fn line_count(&self) -> usize {
+        self.buffer.line_count()
+    }
+
+    /// 今のテキストとカーソル
+    pub(super) fn text_and_cursor(&self) -> (VimText<'_, Buffer>, usize) {
+        (VimText::new(&self.buffer), self.selection.start)
+    }
+
     /// 行の頭へカーソルを動かす依頼（当てたもの）
     pub(super) fn move_to_line(&mut self, line: usize) -> Command {
         let command = Command::MoveCursor(self.buffer.line_start(line));
@@ -488,9 +536,12 @@ impl<'a> Replay<'a> {
         } else {
             at
         };
-        // 打ったので、自動の字下げはもう消さない
+        // 打ったので、自動の字下げはもう消さない。`Ctrl-O` から戻った入力なら、ここから `.` に残す
         if !inserted.is_empty() {
             insert.typed();
+            if let Some(recording) = &mut vim.memory.recording {
+                recording.insert_start.get_or_insert(start);
+            }
         }
         let text = VimText::new(&self.buffer);
         save_line_before_inserting(&mut vim.memory.line_undo, &text, at, inserted);

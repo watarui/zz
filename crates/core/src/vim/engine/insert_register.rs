@@ -7,8 +7,9 @@
 //! `Ctrl-R Ctrl-P` は貼った行の字下げを今の行に合わせる。`Ctrl-R Ctrl-R` は `Ctrl-R` と同じ（zz は `Ctrl-R` でも
 //! 制御文字を打たずに文字のまま入れるため）。
 //!
-//! 名前でないキー（Esc も）と空のレジスタは何もしない（Insert モードのまま。Neovim と同じ）。選択があるときも
-//! 何もしない（`Ctrl-W` と同じ）。
+//! 名前でないキー（Esc も）と空のレジスタは何もしない（Insert モードのまま。Neovim は鳴らすだけなので、マクロの
+//! 再生も止めない。貼る `Ctrl-R Ctrl-O` `Ctrl-R Ctrl-P` で空なら、`p` と同じく E353 でマクロも止まる）。
+//! 選択があるときも何もしない（`Ctrl-W` と同じ）。
 //!
 //! `.` は、打ったように入れたものは打った文字列として繰り返し、貼ったものは貼るキーを打ち直す（そのときの
 //! レジスタを読む）。マクロはどちらもキーを打ち直す。どれも Neovim と同じ。
@@ -54,7 +55,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 });
             }
             (Key::Char(name), false) => self.insert_register(how, name, input),
-            _ => self.vim.failed = true,
+            // 名前でないキー（Esc も）は何もしない（モジュールの説明）
+            _ => {}
         }
     }
 
@@ -91,7 +93,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         keys: &[KeyInput],
     ) -> usize {
         let Some(name) = RegisterName::parse(key) else {
-            self.vim.failed = true;
             return cursor;
         };
         if let RegisterName::Unsupported(key) = name {
@@ -107,15 +108,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             },
             _ => match self.vim.memory.registers.get(Some(name)) {
                 Some(register) if !register.text.is_empty() => register.clone(),
-                // `"_` は何も入れず、知らせもしない
                 _ if name == RegisterName::BlackHole => return cursor,
+                // 空なら何もしない。`Ctrl-R Ctrl-O` `Ctrl-R Ctrl-P` は貼るので、`p` と同じく E353（マクロも止まる）
                 _ => {
-                    self.vim.failed = true;
+                    if matches!(how, RegisterInsert::NoIndent | RegisterInsert::FixIndent) {
+                        self.notify(Notice::NothingInRegister(key.to_ascii_lowercase()));
+                    }
                     return cursor;
                 }
             },
         };
         if !how.puts(name, &register) {
+            self.start_recorded_insert(cursor);
             return self.type_register(&register.text, cursor);
         }
         let register = Register {

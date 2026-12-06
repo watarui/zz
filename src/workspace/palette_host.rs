@@ -17,6 +17,7 @@ use gpui_kit::{
     Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::tabs::TabsEvent;
+use zz_core::command::CommandId;
 
 use super::Workspace;
 use super::actions::{SelectTheme, ToggleFileFinder, TogglePalette};
@@ -96,7 +97,7 @@ impl Workspace {
     }
 
     /// パレットから実行したコマンドを最近使ったものとして覚え、並びが変わったら保存する
-    fn remember_command(&mut self, id: &str) {
+    fn remember_command(&mut self, id: CommandId) {
         if self.recent_commands.ran(id)
             && let Err(error) = self.host.save_recent_commands(&self.recent_commands)
         {
@@ -173,7 +174,7 @@ impl Workspace {
             PaletteEvent::Dismissed => self.close_palette(window, cx),
             PaletteEvent::Run { run, id } => {
                 self.close_palette(window, cx);
-                if let Some(id) = id {
+                if let Some(id) = *id {
                     self.remember_command(id);
                 }
                 self.run_command(run.clone(), window, cx);

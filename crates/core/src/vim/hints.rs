@@ -96,8 +96,8 @@ pub enum Waiting {
     Record,
     /// `@`
     Play,
-    /// `]`（次へ）`[`（前へ）
-    Bracket(Direction),
+    /// `]`（次へ）`[`（前へ）。打った場所で受け付けるキーが違う（`]b` は Normal だけ）
+    Bracket(Direction, Place),
 }
 
 impl Vim {
@@ -202,7 +202,7 @@ fn sources<'a>(
         | Waiting::TextObject
         | Waiting::SetMark
         | Waiting::Record
-        | Waiting::Bracket(_) => Vec::new(),
+        | Waiting::Bracket(..) => Vec::new(),
     }
 }
 
@@ -334,7 +334,7 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
         // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、案内するものがない
         Some(Prefix::Lead(Lead::Scroll)) if operator.is_some() => return None,
         Some(Prefix::Lead(Lead::Scroll)) => Waiting::Scroll,
-        Some(Prefix::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction),
+        Some(Prefix::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction, place),
         Some(Prefix::TextObject(_)) => Waiting::TextObject,
         Some(Prefix::Char(command)) => match command {
             CharCommand::Register => Waiting::Register,
@@ -407,6 +407,7 @@ pub const SET_MARK: &[KeyHint] = &[
 pub const JUMP_MARK: &[KeyHint] = &[
     hint("a-z", crate::text!("Jump to a mark")),
     hint("' `", crate::text!("Jump back to where you were")),
+    hint("< >", crate::text!("Start / end of the last selection")),
 ];
 
 pub const RECORD: &[KeyHint] = &[
@@ -481,10 +482,10 @@ impl Waiting {
         };
         match self {
             Self::G(place) => after(Lead::G, place),
-            // `Z` は Normal でだけ待つ。`z` `]` `[` はどこで打っても同じキーを受け付ける
+            // `Z` は Normal でだけ待つ。`z` はどこで打っても同じキーを受け付ける
             Self::Close => after(Lead::Z, Place::Normal),
             Self::Scroll => after(Lead::Scroll, Place::Normal),
-            Self::Bracket(direction) => after(Lead::Bracket(direction), Place::Normal),
+            Self::Bracket(direction, place) => after(Lead::Bracket(direction), place),
             Self::Operator(operator) => KeyHints {
                 contents: Vec::new(),
                 more: 0,

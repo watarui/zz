@@ -72,6 +72,39 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         block_ranges(&self.text, visual, self.vim.memory.desired_column)
     }
 
+    /// 矩形でヤンク・削除してレジスタに入れる文字列（`columns` は [`Self::block_columns`]、`ranges` は
+    /// [`Self::block_ranges`]。上下に動くときの列を消す前に求めたもの。行を改行でつなぐ）。矩形の左端に届かない
+    /// 短い行は、矩形の幅の空白にする（Neovim の `block_prep` と同じ。左端でちょうど終わる行は空のまま。`$` の
+    /// 矩形の幅は、いちばん長い行の終わりから左端までより 1 つ多い）
+    fn block_register_text(
+        &self,
+        visual: Visual,
+        (left, right): (usize, Option<usize>),
+        ranges: &[Range<usize>],
+    ) -> String {
+        let first = self.text.line(visual.lower());
+        let line_length = |line: usize| self.text.column(self.text.line_range(line).end);
+        let width = match right {
+            Some(right) => right + 1 - left,
+            None => (first..first + ranges.len())
+                .map(line_length)
+                .max()
+                .map_or(0, |longest| (longest + 1).saturating_sub(left)),
+        };
+        let pieces: Vec<String> = ranges
+            .iter()
+            .zip(first..)
+            .map(|(range, line)| {
+                if range.is_empty() && line_length(line) < left {
+                    " ".repeat(width)
+                } else {
+                    self.text.substring(range.clone())
+                }
+            })
+            .collect();
+        pieces.join("\n")
+    }
+
     /// 矩形選択だけのコマンド。`I` `A` は割り当ての表に載せない。`O` `p` `P` は表の行（両端の入れ替え・貼り付け）
     /// より先に、矩形の意味で受ける。処理したら true。
     pub(super) fn block_command(&mut self, ch: char, visual: Visual) -> bool {
@@ -169,9 +202,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 2 行以上の矩形と `y` は、空でもレジスタに入れる（Neovim と同じ）
     pub(super) fn apply_block_operator(&mut self, operator: Operator, visual: Visual) {
         let ranges = self.block_ranges(visual);
-        let (left, _) = self.block_columns(visual);
+        let columns = self.block_columns(visual);
+        let left = columns.0;
         let first = self.text.line(visual.lower());
         let last = self.text.line(visual.upper());
+        let taken_text = self.block_register_text(visual, columns, &ranges);
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
         let Some(top) = ranges.first().cloned() else {
@@ -198,15 +233,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && ranges.len() == 1
             && top.is_empty();
         if !nothing_to_delete {
-            let pieces: Vec<String> = ranges
-                .iter()
-                .map(|range| self.text.substring(range.clone()))
-                .collect();
             // 2 行以上にかかる矩形は行をまたいだものとして `"1` へ、1 行なら `"-` へ（Neovim と同じ）
             let taken = self.taken(operator, ranges.len() > 1);
             self.store_register(
                 Register {
-                    text: pieces.join("\n"),
+                    text: taken_text,
                     kind: RegisterKind::Blockwise,
                 },
                 taken,
@@ -440,9 +471,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let ranges = self.block_ranges(visual);
-        let (left, _) = self.block_columns(visual);
+        let columns = self.block_columns(visual);
+        let left = columns.0;
         let first = self.text.line(visual.lower());
         let last = self.text.line(visual.upper());
+        let taken_text = self.block_register_text(visual, columns, &ranges);
         self.save_line_for_visual(visual);
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
@@ -450,14 +483,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         if put == PutOver::Swap {
-            let pieces: Vec<String> = ranges
-                .iter()
-                .map(|range| self.text.substring(range.clone()))
-                .collect();
             self.store_register_to(
                 None,
                 Register {
-                    text: pieces.join("\n"),
+                    text: taken_text,
                     kind: RegisterKind::Blockwise,
                 },
                 Taken::Delete(if ranges.len() > 1 {

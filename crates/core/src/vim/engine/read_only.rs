@@ -7,7 +7,8 @@
 //!   `do_put` の `'.'`（`stuff_inserted`）と同じ。Visual モードの `".p` も入力し直す（文字単位・矩形は `c` で、
 //!   行単位は行を消して置いた空の行に。[`Step::put_last_inserted_over`]）。`r{char}` の 1 文字も入力したものに
 //!   なる。まだ何も入力していなければ E29 で入力し直さないが、`gp` `gP` のあとの `l`（行単位の選択なら `j0`）は
-//!   打つ（Neovim はキーを捨てたあとで `l` を積む）
+//!   打つ（Neovim はキーを捨てたあとで `l` を積む）。`.` はその `".p` を繰り返す（打ち直すキーがないので、
+//!   Neovim でも `".p` が直前の変更に残る）
 //! - `":`: 最後に確定した Ex コマンド（`:` だけの Enter と、閉じたコマンドラインでは変わらない）
 //! - `"/`: 最後の検索のパターン。`*` `#` で探したものは Vim の書き方（`\<word\>`）で返す
 //! - `"%`: ファイルの名前（[`crate::vim::Settings::file_name`]）
@@ -23,7 +24,7 @@ use crate::vim::Vim;
 use crate::vim::command::{Command, Notice};
 use crate::vim::input::Event;
 use crate::vim::state::{
-    MacroStep, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
+    Change, MacroStep, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
     RegisterKind, RegisterName, Visual, VisualKind,
 };
 
@@ -133,9 +134,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 最後に入力したものがない `".p` などを断る（E29）。Neovim は打ち直すキーを捨てるが、そのあとにカーソルを
-    /// 動かすキー `moves`（`".gp` の `l` `j0`）は打つ（どれかが失敗したら、残りは捨てる）
+    /// 動かすキー `moves`（`".gp` の `l` `j0`）は打つ（どれかが失敗したら、残りは捨てる）。`.` はこの `".p` を
+    /// 繰り返す（モジュールの説明）
     fn refuse_retyping(&mut self, moves: &[char]) {
         self.notify(Notice::NoInsertedText);
+        if let Some(recording) = &self.vim.memory.recording {
+            self.vim.memory.last_change = Some(Change {
+                keys: recording.keys.clone(),
+                pieces: Vec::new(),
+                inserted: None,
+            });
+        }
         if moves.is_empty() {
             return;
         }

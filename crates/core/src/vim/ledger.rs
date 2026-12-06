@@ -9,9 +9,14 @@
 //!
 //! Neovim との差分テスト（`vim/tests/against_nvim.rs`）との結び目は [`Skip`] の 1 つ。差分テストが「比べない」と
 //! 決める見分け 1 つにつき変種 1 つで、どの変種にも [`NOTES`] の項目がちょうど 1 つある（テストが見張る）。
-//! 理由の正本はここで、差分テストは見分けだけを持つ。
+//! 理由の正本はここで、差分テストは見分けだけを持つ。差分テストでの扱い（[`Compared`]）は開発の側の仕組みで、
+//! 台帳の表には出さない。
 //!
-//! 文（`about` と `reason`）はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
+//! 決めごとの文は、台帳の表の列と同じ並びで持つ: Neovim では（どんな場面で何を打つと何が起きるか）・zz では（同じ
+//! 場面で zz は。Neovim と違えているものだけ）・理由。Neovim と違えているものは、Neovim の文と zz の文の両方が
+//! ないと書けない（[`Note::neovim`] と [`Stance::Differs`] の `zz`）。
+//!
+//! 文（`neovim` `zz` `reason`）はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
 use super::ex_catalog::ExEntry;
 use super::keymap::{Binding, Chord, Lead, Origin, Places};
@@ -34,14 +39,14 @@ pub struct OtherKey {
 /// 割り当ての表の外の決めごと 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Note {
-    /// 関係するキーや機能（1 つずつ Markdown のコードとして出す。空なら「—」）。打つ例（`gu0`）でもよい
+    /// 関係するキー（1 つずつ Markdown のコードとして出す。空なら「—」）。違いが出る打つ例（`gu0`）でもよい
     pub keys: &'static [&'static str],
     /// Neovim と違う決めごと（[`Stance::Differs`]）が当たる台帳の行。行の「Neovim」の欄に「一部違う」と出す
     pub rows: &'static [Row],
-    /// zz がどうするか・何の機能か（英語。`crate::text!`）
-    pub about: &'static str,
+    /// Neovim では: どんな場面で何を打つと、何が起きるか（英語。`crate::text!`）。違いが出る例を添える
+    pub neovim: &'static str,
     pub stance: Stance,
-    /// 理由（英語。`crate::text!`）
+    /// 理由（英語。`crate::text!`）。入れていないものは、入れたときの得と損を利用者の言葉で
     pub reason: &'static str,
 }
 
@@ -144,7 +149,12 @@ impl Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stance {
     /// 入っているが、Neovim と意図して違う
-    Differs(Compared),
+    Differs {
+        /// zz では: [`Note::neovim`] と同じ場面で、zz では何が起きるか（英語。`crate::text!`）
+        zz: &'static str,
+        /// 差分テストでの扱い（台帳の表には出さない）
+        compared: Compared,
+    },
     /// まだない。入れるつもり
     Planned,
     /// まだない。要望が出たら入れる
@@ -167,13 +177,16 @@ pub enum Compared {
 /// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。理由は [`NOTES`] の項目に書く
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Skip {
-    /// 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp`）。Neovim は行末を越えた列を矩形の右端に使う
-    /// （落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる）
+    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。`$` でヤンクした矩形を貼ると、
+    /// Neovim は矩形の左端に届かない行を矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は
+    /// 空白の行も含めた、いちばん広い行まで埋める）。落ちないことと UTF-8 の境目を壊さないことは
+    /// `vim/tests/edges.rs` で確かめる
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
-    /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
-    /// `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` と、コメントでない行の `gUgc` も。繰り返す `.` も）
+    /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの
+    /// 先頭の `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` と、コメントでない行の `gUgc` も。繰り返す
+    /// `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
     BackwardsExRange,
@@ -204,6 +217,16 @@ pub enum Skip {
     /// 編集で最後の行が空になったあとのキー。zz は改行で終わるテキストの後ろの空の行を行と数えないが、
     /// 差分テストは Neovim に 1 行として渡すので比べても意味がない
     EmptyLastLine,
+    /// Visual の `f` `t` `F` `T` とその文字のすぐあとの `*` `#`。Neovim は `f` の文字を読むときに次のキーの割り当て
+    /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
+    /// 失敗すると探さない
+    StarRightAfterFind,
+    /// 全角の `。` `！` `？` があるテキストで、文のモーション・テキストオブジェクト（`(` `)` `is` `as`。繰り返す
+    /// `.` も）を使う。zz は文の終わりの記号とし（後ろに空白がなくても）、Neovim はしない
+    WideSentenceEnd,
+    /// ASCII でない語の文字（全角の英字・漢字・かななど）がある行で、Normal の `*` `#`（オペレータのあとも）を打つ。
+    /// zz は ASCII の語の文字だけを語の境目に数えるので長い語の途中でも止まり、Neovim は止まらない（`ｆｏ` の中の `ｏ`）
+    WideWordStar,
     /// Insert モードの `Ctrl-R` で、矩形のレジスタか、自動で入れた字下げに何も打っていない行（`o` の直後）・
     /// 回数付きの入力に行単位のレジスタを貼る（打たずに貼るもの）。矩形の `c` の中で何行かを入れる。
     /// `Ctrl-R` で貼った入力を回数付きの `.` で繰り返す。Neovim は矩形の幅を行末より先まで覚え、`o` の直後は
@@ -226,6 +249,10 @@ pub enum Skip {
     /// テキストが空のとき（すべての行を消したあと）に行を消す・変える（`dd` `cc` `S`）。Neovim は行のないバッファと
     /// して何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は空の行を 1 つ消したとして `"1` に入れる
     EmptyText,
+    /// Insert モードの `Ctrl-R` で打ったように入れた改行を含む入力を、`.` か `".`（`".p`、Insert モードの
+    /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
+    /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
+    LineBreakRetyped,
 }
 
 impl Skip {
@@ -246,12 +273,16 @@ impl Skip {
         Self::AroundWordPastTheLine,
         Self::JoinFromLastLine,
         Self::EmptyLastLine,
+        Self::StarRightAfterFind,
+        Self::WideSentenceEnd,
+        Self::WideWordStar,
         Self::RegisterPutInInsert,
         Self::CountedInsertShift,
         Self::QuoteBetweenStrings,
         Self::ReplaceKeysRetyped,
         Self::MappingAfterFailure,
         Self::EmptyText,
+        Self::LineBreakRetyped,
     ];
 }
 
@@ -369,6 +400,12 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         )),
     ),
     other(
+        &["Ctrl-o"],
+        INSERT,
+        crate::text!("Run one Normal command, then back to Insert"),
+        Origin::Neovim,
+    ),
+    other(
         &["Ctrl-w", "Ctrl-u"],
         INSERT,
         crate::text!("Delete the word before the cursor / back to the start of the line"),
@@ -436,17 +473,36 @@ pub const OTHER_KEYS: &[OtherKey] = &[
     ),
 ];
 
+/// zz にないもの（7 章）。文は台帳の表の列の順（Neovim では・理由）
 const fn note(
     keys: &'static [&'static str],
-    about: &'static str,
+    neovim: &'static str,
     stance: Stance,
     reason: &'static str,
 ) -> Note {
     Note {
         keys,
         rows: &[],
-        about,
+        neovim,
         stance,
+        reason,
+    }
+}
+
+/// Neovim と意図して違うもの（6 章）。文は台帳の表の列の順（Neovim では・zz では・理由）。`compared` は
+/// 差分テストでの扱い（表には出さない）
+const fn differs(
+    keys: &'static [&'static str],
+    neovim: &'static str,
+    zz: &'static str,
+    compared: Compared,
+    reason: &'static str,
+) -> Note {
+    Note {
+        keys,
+        rows: &[],
+        neovim,
+        stance: Stance::Differs { zz, compared },
         reason,
     }
 }
@@ -464,67 +520,91 @@ const TEXT_OBJECT: &[Row] = &[
     Row::key_in('a', Places::NOT_NORMAL),
 ];
 
-const fn skipped(skip: Skip) -> Stance {
-    Stance::Differs(Compared::Skipped(skip))
+const fn skipped(skip: Skip) -> Compared {
+    Compared::Skipped(skip)
 }
 
-const NOT_GENERATED: Stance = Stance::Differs(Compared::NotGenerated);
-const OUT_OF_SCOPE: Stance = Stance::Differs(Compared::OutOfScope);
+const NOT_GENERATED: Compared = Compared::NotGenerated;
+const OUT_OF_SCOPE: Compared = Compared::OutOfScope;
 const RARELY_USED: &str = crate::text!("Rarely used");
 
 /// 割り当ての表の外の決めごと（Neovim と意図して違うもの → 入れるつもり → 要望が出たら → 入れない の順）
 pub const NOTES: &[Note] = &[
     // Neovim と違う。差分テストで見つけたら比べない
-    note(
-        &["y$<C-v>jjp"],
+    differs(
+        &["$<C-v>jjy<C-v>jjp"],
         crate::text!(
-            "When a block put reaches past the line end, the put text and the cursor may differ from Neovim"
+            "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`)"
+        ),
+        crate::text!(
+            "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`). The cursor may also end up in another place than in Neovim"
         ),
         skipped(Skip::BlockPutPastLineEnd),
-        crate::text!("Rarely used. zz only makes sure it does not crash or break UTF-8"),
+        crate::text!(
+            "Rarely used, and matching it is not worth the effort. zz only makes sure it does not crash or break characters"
+        ),
     )
     .on(&[
         Row::key_in('p', Places::VISUAL),
         Row::key_in('P', Places::VISUAL),
     ]),
-    note(
-        &["Ctrl-v"],
+    differs(
+        &["<C-v>jld"],
         crate::text!(
-            "Block columns count characters (a full-width one is one column), and a full-width character is never split"
+            "When a block (`Ctrl-v`) covers full-width characters, columns are counted by display width (a full-width character is 2 columns), and a character half inside the block is split into a space (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)"
+        ),
+        crate::text!(
+            "Counts columns by characters (a full-width character is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)"
         ),
         skipped(Skip::BlockOverWideCharacters),
         crate::text!(
-            "Neovim counts display columns and turns a full-width character at the edge into spaces. zz keeps characters intact"
+            "Splitting a character into a space breaks the text. zz keeps characters intact"
         ),
     )
     .on(&[Row::ctrl('v')]),
-    note(
+    differs(
         &["gu0", "g~h", "gU^", "g~{", "g~v~", "gUgc"],
         crate::text!(
-            "At the line start, a case operator with a motion that does not move (or an empty range made with v, as in g~v~) changes nothing"
+            "With the cursor at the line start, a case operator (`gu` `gU` `g~` `g?`) with a motion that goes nowhere (`gu0`, `g~h`, `gU^`, or `g~{` at the start of the text), with a range made empty by `v` (`g~v~`), or with `gc` on a line that is not a comment (`gUgc`) changes the character under the cursor on line 1 and the whole line on later lines"
+        ),
+        crate::text!(
+            "Changes nothing (the range is empty, so there is nothing to apply it to)"
         ),
         skipped(Skip::CaseOperatorAtLineStart),
-        crate::text!("Neovim changes one character (the whole line on later lines). A Vim quirk"),
-    )
-    .on(&[Row::after(G, 'u'), Row::after(G, 'U'), Row::after(G, '~'), Row::after(G, '?')]),
-    note(
-        &[":2,$>"],
         crate::text!(
-            "A range that starts past the last line (:2,$ in a one-line text) is E16 and does nothing"
+            "A Vim quirk that changes text you did not expect with a motion that does not move. Matching it gains nothing"
+        ),
+    )
+    .on(&[
+        Row::after(G, 'u'),
+        Row::after(G, 'U'),
+        Row::after(G, '~'),
+        Row::after(G, '?'),
+    ]),
+    differs(
+        &[":3,1d", ":2,$>"],
+        crate::text!(
+            "A backwards range (`:3,1d` in a 3-line text, `:2,$>` in a one-line text) asks whether to swap it (y/n) and takes the next key as the answer (y swaps and runs it; `:2,$>` still has no line 2, so E16)"
+        ),
+        crate::text!(
+            "Swaps and runs it without asking (`:3,1d` deletes lines 1 to 3). `:2,$>`, which still goes past the last line after the swap, is E16 (invalid range) at once and does nothing"
         ),
         skipped(Skip::BackwardsExRange),
         crate::text!(
-            "A typo must not change the last line (Neovim takes it as a backwards range and asks whether to swap it)"
+            "A backwards range is almost always meant to be swapped. Without the question, the next key is never taken as an answer"
         ),
     ),
-    note(
+    differs(
         &["$", "g_", "b", "B", "ge", "gE", "/", "?"],
         crate::text!(
-            "A failed motion (a counted $ on the last line, b at the start of the text, a search with no match) changes neither the cursor nor the remembered column"
+            "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)"
+        ),
+        crate::text!(
+            "A failed motion changes nothing (the same `$bj` goes to the end of line 2)"
         ),
         skipped(Skip::FailedMotion),
         crate::text!(
-            "Neovim updates the remembered column even when the motion fails. zz keeps one rule: a failed motion changes nothing"
+            "One rule is easier to follow: a failed motion does nothing"
         ),
     )
     .on(&[
@@ -537,167 +617,255 @@ pub const NOTES: &[Note] = &[
         Row::key('/'),
         Row::key('?'),
     ]),
-    note(
-        &["rQR<BS>"],
+    differs(
+        &["rQlR<BS>"],
         crate::text!(
-            "In Replace mode after r, erasing back past where typing started does not undo what r replaced"
+            "After replacing a character with `r`, going back with Backspace in Replace mode (`R`) past where typing started also restores what `r` replaced (on a of `abc`: `rQlR<BS>` gives `abc`)"
+        ),
+        crate::text!(
+            "Before where typing started, the cursor only moves and no character changes (the same keys leave `Qbc`)"
         ),
         skipped(Skip::ReplaceAfterChar),
         crate::text!(
-            "Neovim changes a character you did not type there. A quirk that silently changes another place"
+            "A quirk that silently changes a character you did not type in Replace mode. Matching it gains nothing"
         ),
     )
     .on(REPLACE_MODE),
-    note(
-        &["2R<CR><C-u>", "2R<Tab><BS><C-w>"],
+    differs(
+        &["2R<CR><C-u><Esc>", "2R<Tab><BS><C-w><Esc>"],
         crate::text!(
-            "In a counted R, a line break, erasing back over the line start, or erasing after a Tab may end up unlike Neovim"
+            "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)"
+        ),
+        crate::text!(
+            "The result may differ from Neovim (the same keys leave two empty lines)"
         ),
         skipped(Skip::CountedReplace),
-        crate::text!("Neovim only acts differently when it retypes the count. Rarely typed"),
+        crate::text!(
+            "Rarely typed, and Neovim itself acts differently the first time and when retyping. Matching it gains nothing"
+        ),
     )
     .on(REPLACE_MODE),
-    note(
+    differs(
         &["R<C-w><Tab><BS>"],
         crate::text!(
-            "In Replace mode, after Ctrl-W or Ctrl-U goes back past where typing started, erasing a Tab gives back the characters it replaced"
+            "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back past where typing started, typing a Tab and erasing it with Backspace leaves spaces instead of the character the Tab replaced (on a of `xyzabcdefg`: `R<C-w><Tab><BS><Esc>` gives 3 spaces and `yzabcdefg`)"
+        ),
+        crate::text!(
+            "Gives back the character the Tab replaced (the same keys give `xyzabcdefg` back). After going back with Backspace instead, zz leaves spaces as Neovim does"
         ),
         skipped(Skip::TabAfterWordErase),
         crate::text!(
-            "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed"
+            "Rarely typed, and matching it gains nothing (Backspace in Replace mode is the key that gives back the original, so the result of zz makes more sense)"
         ),
     )
     .on(REPLACE_MODE),
-    note(
+    differs(
         &["R<CR><C-w><BS>", "R<C-u>a<C-u>", "2R<C-w><BS>a"],
         crate::text!(
-            "In Replace mode, erasing after Ctrl-W or Ctrl-U went back to the line above, going back to a blank line with Ctrl-W or Ctrl-U involved, or typing after Ctrl-W and Backspace in a counted R may end up unlike Neovim"
+            "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back to the line above, erasing or typing more may turn original characters into spaces or go further back (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1; at the start of line 2 of `ab cd`, `ef`: `R<C-u>a<C-u>` goes back to the start of line 1)"
+        ),
+        crate::text!(
+            "Ends up unlike Neovim (the first keys delete d, leaving `ab c` on line 1; `R<C-u>a<C-u>` stops at the end of line 1). An original character on the line above may be lost"
         ),
         skipped(Skip::WordEraseCombination),
         crate::text!(
-            "Rarely typed, and matching gains nothing: quirks of the replace stack of Neovim and of where it starts typing"
+            "Rarely typed, and Neovim follows no clear rule here either. Matching it gains nothing"
         ),
     )
     .on(REPLACE_MODE),
-    note(
+    differs(
         &[":>", ":<"],
-        crate::text!("After :> or :<, j and k go on from the column the cursor moved to"),
+        crate::text!(
+            "`:>` and `:<` move the cursor to the first non-blank of the shifted line, but the next `j` or `k` goes to the column from before (on d of `abcdef` with a longer line below: `:>` then `j` lands on the 4th character of the line below, the column where d was)"
+        ),
+        crate::text!(
+            "The next `j` or `k` goes on from the column the cursor moved to (the same keys land on the 5th character, the column of the cursor after the shift)"
+        ),
         skipped(Skip::ShiftCommandColumn),
         crate::text!(
-            "Neovim moves the cursor to the first non-blank but keeps the column from before for j and k. A Vim quirk"
+            "`j` and `k` are easier to follow when they move from where you see the cursor"
         ),
     )
     .on(&[Row::Ex(">"), Row::Ex("<")]),
-    note(
+    differs(
         &["C", "ciw"],
         crate::text!(
-            "A change with nothing to delete (C on an empty line, ciw on a blank) leaves the registers alone"
+            "`C` or `ciw` on an empty line (nothing to delete) empties the unnamed register, so a later `p` puts nothing. `D` and `diw` leave it alone"
+        ),
+        crate::text!(
+            "Like `d`, a change with nothing to delete leaves the registers alone (`p` still puts what you copied before)"
         ),
         skipped(Skip::ChangedNothing),
         crate::text!(
-            "Neovim empties the register. Keeping it is more useful, and one rule covers d and c: nothing deleted, registers unchanged"
+            "Losing what you copied when nothing was deleted is a loss. One rule then covers d and c: nothing deleted, registers unchanged"
         ),
     )
     .on(&[Row::key_in('C', Places::NORMAL), Row::key('c')]),
-    note(
+    differs(
         &["ci(", "da["],
         crate::text!(
-            "A bracket text object takes the pair around the cursor or a later pair on the same line"
+            "With the cursor outside any brackets and no brackets later on its line, `ci(`, `da[` and the like look for a pair on later lines and act on it, however far away"
+        ),
+        crate::text!(
+            "Does nothing (only the pair around the cursor or a later pair on the same line is taken)"
         ),
         skipped(Skip::BracketObjectPastTheLine),
-        crate::text!(
-            "Neovim also takes a pair on a later line. zz does not silently change distant lines"
-        ),
+        crate::text!("Never silently change a distant line you may not see"),
     )
     .on(TEXT_OBJECT),
-    note(
+    differs(
         &["daw", "caw"],
-        crate::text!("aw and aW stay on the line when only blanks follow the cursor"),
+        crate::text!(
+            "`daw` on blanks at the end of a line deletes them, the line break and the first word of the next line, joining the lines (`ab` and 2 spaces, then `foo bar`: gives `ab bar`)"
+        ),
+        crate::text!("Stays on the line (deletes only the trailing blanks: `ab`)"),
         skipped(Skip::AroundWordPastTheLine),
-        crate::text!("Neovim reaches for a word on the next line. A Vim quirk"),
+        crate::text!(
+            "When you only want to delete trailing blanks, losing a word of the next line gets in the way"
+        ),
     )
     .on(&[Row::key_in('a', Places::NOT_NORMAL)]),
-    note(
+    differs(
         &["3J"],
-        crate::text!("On the last line, joining three or more lines does nothing (like 2J)"),
+        crate::text!(
+            "`3J` (joining three or more lines) on the last line joins nothing, as there is no line below, but moves the cursor to the line start (`J` and `2J` do not move it)"
+        ),
+        crate::text!("Does nothing (like `J` and `2J`)"),
         skipped(Skip::JoinFromLastLine),
-        crate::text!("Neovim moves to the line start. A Vim quirk"),
+        crate::text!(
+            "Moving the cursor when nothing happened is a Vim quirk. Matching it gains nothing"
+        ),
     )
     .on(&[Row::key('J'), Row::after(G, 'J')]),
-    note(
-        &[],
-        crate::text!("The empty line after a final line break does not count as a line"),
-        skipped(Skip::EmptyLastLine),
-        crate::text!("Gives the same result as editing the file in Neovim"),
-    ),
-    note(
-        &["o<C-r>a", "3i<C-r>a"],
+    differs(
+        &["S<Esc>kj"],
         crate::text!(
-            "When Ctrl-r in Insert mode puts lines or a block: right after o the unused indent goes at once; with a count (3i, 3.) they are put once; a block is as wide as its longest line. In a block change (c), several lines go in once"
+            "An emptied last line (`S<Esc>` on line 2 of `a`, `b`) stays a line: `k` goes up and `j` comes back to it"
         ),
-        skipped(Skip::RegisterPutInInsert),
         crate::text!(
-            "Neovim leaves the indent after the cursor, puts them again for the count, keeps the width the block was selected with, and copies what went into the first line of a block change into the lines below. Rarely typed"
+            "The text now ends with a line break, and the empty line after it does not count as a line (the same `S<Esc>kj` stays on line 1)"
+        ),
+        skipped(Skip::EmptyLastLine),
+        crate::text!(
+            "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. An emptied last line cannot be told apart from it"
+        ),
+    ),
+    differs(
+        &["vfx*"],
+        crate::text!(
+            "In Visual mode, `*` and `#` typed right after `f` and its character search the selection from before `f` moved (and nothing when `f` fails)"
+        ),
+        crate::text!("Search the selection after `f` moved, as at any other time"),
+        skipped(Skip::StarRightAfterFind),
+        crate::text!(
+            "Neovim expands its `*` mapping while `f` reads its character. A quirk of its mappings"
         ),
     )
+    .on(&[
+        Row::key_in('*', Places::VISUAL),
+        Row::key_in('#', Places::VISUAL),
+    ]),
+    differs(
+        &["o<C-r>a", "3i<C-r>a"],
+        crate::text!(
+            "When `Ctrl-r` in Insert mode puts several lines or a block without typing them: right after `o` the automatic indent stays after the put lines; in a counted insert (`3i`, or a counted `.`) they are put again for the count; a block keeps the width it was selected with; and in a block change (`c` on a `Ctrl-v` selection) what went into the first line is copied to the lines below"
+        ),
+        crate::text!(
+            "Right after `o` the unused indent goes away; in a counted insert they are put once; a block is as wide as its longest line; several lines go into a block change once"
+        ),
+        skipped(Skip::RegisterPutInInsert),
+        crate::text!("Details of putting without typing that are rarely met. Matching them gains little"),
+    )
     .on(&[Row::other("Ctrl-r", INSERT)]),
-    note(
+    differs(
         &["3A<C-t>", "2o<C-d>", "<C-v>jI<C-t>"],
         crate::text!(
-            "Ctrl-t and Ctrl-d in a counted insert (3A, 3., 2o) or a block insert shift the line once; the text typed is repeated or copied without the shift"
+            "`Ctrl-t` and `Ctrl-d` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines"
+        ),
+        crate::text!(
+            "Shift the line once; the typed text is repeated or copied without the shift"
         ),
         skipped(Skip::CountedInsertShift),
         crate::text!(
-            "Neovim types the keys again for the count and shifts each time, and in a block copies part of the indent into the other lines. Rarely typed"
+            "Rarely typed. zz repeats the text that went in, not the keys"
         ),
     )
     .on(&[Row::other("Ctrl-t", INSERT)]),
-    note(
+    differs(
         &["ci\""],
-        crate::text!("Between two strings, the next string is taken"),
+        crate::text!(
+            "Between two strings (on x in `\"a\" x \"b\"`), `ci\"` takes what lies between them (x and the spaces around it) as the inside of quotes and changes it"
+        ),
+        crate::text!("Changes the next string (b)"),
         skipped(Skip::QuoteBetweenStrings),
-        crate::text!("Vim pairs quotes counting from the line start. The zz way is more natural"),
+        crate::text!(
+            "Changing what lies outside the strings is of no use. Taking the next string is more natural"
+        ),
     )
     .on(TEXT_OBJECT),
-    note(
-        &["R<BS>a<Esc>\".p"],
+    differs(
+        &["R<Tab><Esc>\".p"],
         crate::text!(
-            "After Replace mode with Backspace, Ctrl-w, Ctrl-u or Tab, \". holds the text it left"
+            "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-r .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)"
+        ),
+        crate::text!(
+            "After Replace mode with Backspace, `Ctrl-w`, `Ctrl-u` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)"
         ),
         skipped(Skip::ReplaceKeysRetyped),
         crate::text!(
-            "Neovim keeps the keys and types them again in Insert mode, where Backspace erases. Rarely typed"
+            "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed"
         ),
     )
     .on(&[Row::other("\".", NORMAL_VISUAL)]),
-    note(
-        &["t(gcc"],
-        crate::text!("gc right after a command that failed works"),
-        skipped(Skip::MappingAfterFailure),
+    differs(
+        &["kyyjI<C-r>\"<Esc>gg."],
         crate::text!(
-            "In Neovim gc is a mapping, and a failed command throws away the mapped keys it has already read ahead. A quirk"
+            "`.` and `\".p` (or `Ctrl-r .` in Insert mode) type the last insert again, so a line break that `Ctrl-r` typed gets the indent of the line where it is repeated, and the blanks after the cursor go away (on c of `  ab` and `cd`: `kyyjI<C-r>\"<Esc>` puts `  ab` above `cd`, and `gg.` then indents the new second line by 4 spaces)"
+        ),
+        crate::text!(
+            "Inserts the same text that went in, with the indent it got the first time (the same `gg.` indents it by 2 spaces)"
+        ),
+        skipped(Skip::LineBreakRetyped),
+        crate::text!(
+            "The `.` of zz remembers the text that went in, not the keys (as with Tab). Repeating a line break that `Ctrl-r` typed is rare"
         ),
     )
+    .on(&[Row::other("Ctrl-r", INSERT)]),
+    differs(
+        &["t(gcc"],
+        crate::text!(
+            "`gc` right after a command that fails does nothing: `gc` is a mapping, and a failed command (`t(` on a line without `(`) throws away the keys it has already read ahead (`t(gcc` leaves the line as it is)"
+        ),
+        crate::text!("`gc` works as usual (`t(gcc` comments the line)"),
+        skipped(Skip::MappingAfterFailure),
+        crate::text!("A quirk of mappings in Neovim. Matching it gains nothing"),
+    )
     .on(&[Row::after(G, 'c')]),
-    note(
+    differs(
         &["ddS<C-r>1"],
         crate::text!(
-            "When the text is empty (every line deleted), dd, cc and S still put an empty line into \"1"
+            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back)"
+        ),
+        crate::text!(
+            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line)"
         ),
         skipped(Skip::EmptyText),
-        crate::text!(
-            "Neovim keeps no line in such a text and leaves the registers alone. zz always has a line. Rarely typed"
-        ),
+        crate::text!("Rarely met. Gives the same result as long as the text has a line"),
     )
     .on(&[Row::other("\"1-\"9", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
-    note(
+    differs(
         &["u", "Ctrl-r"],
         crate::text!(
-            "Undo goes back one step of the editor history (not one Insert session; in Replace mode, one key)"
+            "After typing in Insert mode and leaving with Esc, `u` undoes the whole Insert session (everything typed from entering to leaving). `Ctrl-r` redoes by the same unit"
+        ),
+        crate::text!(
+            "Undoes one step of the editor history at a time (a run of typed or deleted characters and the like; one key at a time in Replace mode)"
         ),
         NOT_GENERATED,
-        crate::text!("The editor component has no public way to group its history"),
+        crate::text!(
+            "The editor component (an upstream library) does not let zz group its history steps from outside (undoing a whole Insert session is planned)"
+        ),
     )
     .on(&[
         Row::key_in('u', Places::NORMAL),
@@ -705,80 +873,118 @@ pub const NOTES: &[Note] = &[
         Row::Ex("u"),
         Row::Ex("red"),
     ]),
-    note(
+    differs(
         &["Enter"],
         crate::text!(
-            "In Insert mode, Enter keeps the blanks after the cursor (outside Markdown list items)"
+            "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)"
+        ),
+        crate::text!(
+            "Keeps the blanks after the cursor (the next line is 2 spaces and `bar`), except on Markdown list items"
         ),
         NOT_GENERATED,
-        crate::text!("Line breaks and indentation are left to the editor component"),
+        crate::text!(
+            "Enter in Insert mode (the line break and the kept indent) is what the editor component (an upstream library) does. Removing the blanks would mean rebuilding Enter in zz"
+        ),
     )
     .on(&[Row::other("Enter", INSERT)]),
-    note(
+    differs(
         &["."],
-        crate::text!("Repeating typed text that had a Tab inserts the same text"),
+        crate::text!(
+            "With Tab typed as spaces (`expandtab`, as zz does), repeating with `.` typed text that had a Tab retypes the Tab, so the spaces reach the next tab stop from where it is repeated (`i<Tab><Esc>` at a line start puts 4 spaces; then `j0l.` puts 3 after the 1st character of the line below)"
+        ),
+        crate::text!("Inserts the same text that was typed (the same `j0l.` puts 4 spaces)"),
         NOT_GENERATED,
-        crate::text!("Neovim retypes the keys, so the number of spaces changes with the column"),
+        crate::text!(
+            "The `.` of zz remembers the text that went in, not the keys, so a repeat always inserts the same thing (not lined up to indent stops)"
+        ),
     )
     .on(&[Row::other(".", NORMAL)]),
-    note(
-        &["\"%p"],
-        crate::text!("\"% holds the full path of the file"),
-        NOT_GENERATED,
+    differs(
+        &["Ctrl-o ."],
         crate::text!(
-            "Neovim gives the name as it was opened (often relative to the current folder). zz opens files by their full path"
+            "In Insert mode, `Ctrl-o .` repeats the change made before this Insert session"
         ),
+        crate::text!(
+            "Repeats the text typed before `Ctrl-o` (zz records the typed text when `Ctrl-o` ends it, as with Esc)"
+        ),
+        NOT_GENERATED,
+        RARELY_USED,
+    )
+    .on(&[Row::other("Ctrl-o", INSERT)]),
+    differs(
+        &["\"%p"],
+        crate::text!(
+            "`\"%` holds the name of the file as it was opened, often relative to the current folder (after `nvim notes/a.md`, `\"%p` puts `notes/a.md`)"
+        ),
+        crate::text!(
+            "Holds the full path of the file (it changes when the file is saved under another name)"
+        ),
+        NOT_GENERATED,
+        crate::text!("zz opens files by their full path and has no current folder for each tab"),
     )
     .on(&[Row::other("\"%", NORMAL_VISUAL)]),
-    note(
+    differs(
         &["Vj:s/a/b/", "\":p", "@:"],
         crate::text!(
-            "After : from Visual mode, \": and @: keep the command without '<,'> (@: works on the cursor line)"
+            "After `:` from Visual mode, `\":` and `@:` hold the command with `'<,'>` in front (after `Vj:s/a/b/`, `@:` runs it again on the lines last selected)"
+        ),
+        crate::text!(
+            "They hold the command without `'<,'>` (`@:` then works on the cursor line)"
         ),
         NOT_GENERATED,
         crate::text!(
-            "zz applies the selected lines without writing '<,'> into the command line, and '<,'> needs the selection marks"
+            "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks"
         ),
     )
     .on(&[Row::other("\":", NORMAL_VISUAL)]),
-    note(
+    differs(
         &["gc", "gcc"],
         crate::text!(
-            "Only line comments (// # --). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, gc tells so and does nothing"
+            "`gc` and `gcc` use the `commentstring` of the file type, which may be a block comment: each line is wrapped in `<!-- -->` in Markdown and HTML, and in `/* */` in CSS. With no `commentstring`, `gc` warns"
+        ),
+        crate::text!(
+            "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, `gc` tells so and does nothing"
         ),
         NOT_GENERATED,
         crate::text!(
-            "Neovim wraps each line in the block comment of the file type (<!-- -->, /* */) and warns without one. Can be added"
+            "Line comments cover code. Block comments can be added (wrap and unwrap each line)"
         ),
     )
     .on(&[Row::after(G, 'c')]),
-    note(
+    differs(
         &["%"],
-        crate::text!("Only the built-in % (brackets). No word pairs such as if / endif"),
+        crate::text!(
+            "The matchit plugin, which Neovim loads by default, extends `%`: by file type it also jumps between word pairs such as `if` and `endif`, and between HTML tags"
+        ),
+        crate::text!("Only bracket pairs (`()` `[]` `{}`), as the built-in `%` of Neovim"),
         NOT_GENERATED,
         crate::text!(
-            "Word pairs come from a plugin and depend on the file type. zz does not change Vim keys by language"
+            "Word pairs depend on the file type, and zz does not change Vim keys by language"
         ),
     )
     .on(&[Row::key('%')]),
-    note(
+    differs(
         &["g Ctrl-d", "] Ctrl-a", "f Ctrl-r", "r Ctrl-d"],
         crate::text!(
-            "A Ctrl key typed after g z Z ] [ or after a key that waits for a character (f t r m q @ and so on) works as if typed alone (g Ctrl-d scrolls)"
+            "A Ctrl key after `g` `z` `Z` `]` `[` or after a key that waits for a character (`f` `t` `r` `m` `q` `@` and so on) drops the half-typed command and does nothing (`Ctrl-d` after `r` replaces with that control character)"
+        ),
+        crate::text!(
+            "Works as if the Ctrl key were typed alone (`]` `Ctrl-a` on a number adds 1; `g` `Ctrl-d` scrolls half a screen)"
         ),
         NOT_GENERATED,
-        crate::text!(
-            "Neovim cancels the pending key and does nothing (r Ctrl-d puts in the control character). Rarely typed, so not matched"
-        ),
+        crate::text!("Only typed by mistake. Matching it gains nothing"),
     ),
     // Neovim と違う。差分テストの外
-    note(
+    differs(
         &["/", "?", ":s", ":g"],
         crate::text!(
-            "Patterns use the Rust regex syntax (groups are plain parentheses; no \\< or \\c)"
+            "Search and substitute patterns use the Vim regex syntax (groups are `\\(` `\\)`, word boundaries `\\<` `\\>`, and `\\c` ignores case)"
+        ),
+        crate::text!(
+            "Uses the Rust regex syntax (groups are `(` `)`, word boundaries `\\b`, and `(?i)` ignores case). No `\\<` `\\>` `\\c`"
         ),
         OUT_OF_SCOPE,
-        crate::text!("The same syntax as the find bar"),
+        crate::text!("The same syntax as the find bar, so there is one syntax to learn"),
     )
     .on(&[
         Row::key('/'),
@@ -788,29 +994,44 @@ pub const NOTES: &[Note] = &[
         Row::Ex("g"),
         Row::Ex("v"),
     ]),
-    note(
+    differs(
         &["Ctrl-a"],
         crate::text!(
-            "On Linux, Select All of the app; Vim never gets it (adding to a number is macOS only; in Vim, select all with ggVG)"
+            "`Ctrl-a` adds 1 to the number under or after the cursor (`Ctrl-x` subtracts)"
+        ),
+        crate::text!(
+            "On Linux, it is Select All of the app and never reaches Vim (adding to a number is macOS only; to select everything with Vim keys, use `ggVG`)"
         ),
         OUT_OF_SCOPE,
-        crate::text!("It is the usual Select All on Linux"),
+        crate::text!("It is the usual Select All on Linux, where Ctrl is the shortcut modifier"),
     )
     .on(&[Row::ctrl('a')]),
-    note(
+    differs(
         &["q", "@"],
-        crate::text!("Macros are kept apart from registers (\"ap does not put a macro)"),
-        OUT_OF_SCOPE,
-        crate::text!("Keeps recording and playback inside the Vim state machine"),
-    )
-    .on(&[Row::key('q'), Row::key('@')]),
-    note(
-        &["m", "'", "`", "gv"],
         crate::text!(
-            "Marks, and the last selection that gv selects again, do not move with edits (lines added or deleted above them)"
+            "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again"
+        ),
+        crate::text!(
+            "Keeps macros apart from registers (`\"ap` does not put a macro, and text in a register does not become one)"
         ),
         OUT_OF_SCOPE,
-        crate::text!("Rarely a problem"),
+        crate::text!(
+            "zz keeps a macro as the keys typed and handles recording and playback within key handling. In exchange, you cannot put, edit and take back a macro"
+        ),
+    )
+    .on(&[Row::key('q'), Row::key('@')]),
+    differs(
+        &["m", "'", "`", "gv"],
+        crate::text!(
+            "Marks (`ma`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text"
+        ),
+        crate::text!(
+            "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "Not a problem when you set a mark and soon jump back. Moving them with edits needs a way to fix up the marks on every change"
+        ),
     )
     .on(&[
         Row::key('m'),
@@ -818,12 +1039,17 @@ pub const NOTES: &[Note] = &[
         Row::key('`'),
         Row::after(G, 'v'),
     ]),
-    note(
+    differs(
         &["zt", "zb", "Ctrl-e", "Ctrl-y"],
-        crate::text!("Leave 3 lines above and below the cursor"),
+        crate::text!(
+            "`zt` puts the cursor line at the very top of the screen and `zb` at the very bottom (`scrolloff` is 0 by default). With `Ctrl-e` and `Ctrl-y` the cursor can reach the edge rows"
+        ),
+        crate::text!(
+            "Keeps 3 lines above and below the cursor (`zt` shows 3 lines above it, `zb` 3 below; with `Ctrl-e` and `Ctrl-y` the cursor stays 3 lines inside the edges)"
+        ),
         OUT_OF_SCOPE,
         crate::text!(
-            "The editor component scrolls back to keep 3 lines around the cursor, so zz uses the same number"
+            "The editor component (an upstream library) scrolls back to keep 3 lines around the cursor, so zz uses the same number"
         ),
     )
     .on(&[
@@ -832,96 +1058,147 @@ pub const NOTES: &[Note] = &[
         Row::ctrl('e'),
         Row::ctrl('y'),
     ]),
-    note(
+    differs(
         &["/", "*", ":noh"],
         crate::text!(
-            "Search highlight is always on (no :set hls) and only the visible part is painted"
+            "Highlights every match of the search (`hlsearch` is on by default). `:noh` hides it until the next search, and `:set nohls` turns it off"
+        ),
+        crate::text!(
+            "Highlight is always on and cannot be turned off (no `:set hls` or `:set nohls`; `:noh` hides it until the next search, as in Neovim). Only the visible part is painted"
         ),
         OUT_OF_SCOPE,
         crate::text!("Many matches in a large file must not freeze the screen"),
     )
     .on(&[Row::key('/'), Row::key('*'), Row::Ex("noh")]),
-    note(
+    differs(
+        &["(", ")", "is", "as"],
+        crate::text!(
+            "A sentence ends at `.` `!` `?` followed by a space or the line end. 。！？ do not end one, so `)` in Japanese text without spaces jumps to the next paragraph"
+        ),
+        crate::text!(
+            "。！？ also end a sentence, even with no space after them (closing 」』） may follow)"
+        ),
+        skipped(Skip::WideSentenceEnd),
+        crate::text!("Japanese puts no space between sentences"),
+    )
+    .on(&[
+        Row::key('('),
+        Row::key(')'),
+        Row::key_in('i', Places::NOT_NORMAL),
+        Row::key_in('a', Places::NOT_NORMAL),
+    ]),
+    differs(
         &["*", "#"],
-        crate::text!("Word boundaries are ASCII word characters"),
-        OUT_OF_SCOPE,
-        crate::text!("Finds English words inside Japanese sentences"),
+        crate::text!(
+            "`*` and `#` find only matches with word boundaries on both sides. Japanese counts a run of one kind of character (kanji, hiragana, katakana) as one word, so `*` on 日本 skips the 日本 inside 日本語"
+        ),
+        crate::text!(
+            "Only ASCII word characters count for boundaries. A Japanese word is found even inside a longer one (`*` on 日本 also stops in 日本語)"
+        ),
+        skipped(Skip::WideWordStar),
+        crate::text!(
+            "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. ASCII words are found at word boundaries, as in Neovim"
+        ),
     )
     .on(&[Row::key('*'), Row::key('#')]),
-    note(
+    differs(
         &["w", "b", "e"],
-        crate::text!("々 〆 〇 count as kanji"),
+        crate::text!(
+            "々 〆 〇 count as symbols, so `w` on 人々 stops at 々 (人々 splits into two words)"
+        ),
+        crate::text!("They count as kanji (人々 is one word; `w` goes to the next word)"),
         OUT_OF_SCOPE,
-        crate::text!("Natural for Japanese (in Vim, 人々 splits into two words)"),
+        crate::text!("Natural word breaks for Japanese"),
     )
     .on(&[Row::key('w'), Row::key('b'), Row::key('e')]),
-    note(
+    differs(
         &["\"a", "\"0", "\"_"],
-        crate::text!("Writing to a named register, \"0 or \"_ leaves the OS clipboard alone"),
-        OUT_OF_SCOPE,
-        crate::text!("Naming a register means you want to keep the clipboard"),
-    )
-    .on(&[Row::key('"')]),
-    note(
-        &["R"],
         crate::text!(
-            "Text committed by a Japanese input method is inserted, not typed over. Only at the main cursor"
+            "By default (`clipboard` empty), neither yanks nor deletes touch the OS clipboard (only with `\"+`, as in `\"+y`)"
+        ),
+        crate::text!(
+            "Yanks and deletes without a register name also go to the OS clipboard (like `clipboard=unnamedplus` in Neovim; the `[vim] clipboard` setting changes this). With a named register, `\"0` or `\"_`, the OS clipboard is left alone"
         ),
         OUT_OF_SCOPE,
-        crate::text!("The editor component has no public way to type over text"),
+        crate::text!(
+            "Copy and paste work with other apps as they are. Naming a register means you want to keep the clipboard"
+        ),
+    )
+    .on(&[Row::key('"')]),
+    differs(
+        &["R"],
+        crate::text!(
+            "In Replace mode (`R`), text committed by a Japanese input method types over the characters after the cursor, one by one"
+        ),
+        crate::text!(
+            "Inserts it without typing over (the characters after it stay). With several cursors, only the main cursor gets it"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "The editor component (an upstream library) does not let zz put committed text in by typing over"
+        ),
     )
     .on(REPLACE_MODE),
-    note(
+    differs(
         &["gj", "gk"],
-        crate::text!("Move by the display rows of zz (wrapped at word boundaries)"),
+        crate::text!(
+            "On a wrapped line, move by screen rows. Lines wrap where they reach the window width (`linebreak` is off by default, so even in the middle of a word)"
+        ),
+        crate::text!(
+            "Move by the screen rows of zz (zz wraps at word breaks, so rows break in other places than in Neovim)"
+        ),
         OUT_OF_SCOPE,
-        crate::text!("The point is to move by the rows you see"),
+        crate::text!("The point of `gj` and `gk` is to move by the rows you see"),
     )
     .on(&[Row::after(G, 'j'), Row::after(G, 'k')]),
+    differs(
+        &["g0", "g^", "g$"],
+        crate::text!(
+            "`g0` `g^` `g$` go to the start, the first non-blank and the end of the screen row. Without wrapping, they use the columns shown on the screen (after scrolling sideways)"
+        ),
+        crate::text!(
+            "Use the screen rows of zz like `gj` and `gk`. Without wrapping, the whole line is one row (the same as `0` `^` `$`)"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!("The Vim keys of zz do not know the screen width or the horizontal scroll"),
+    )
+    .on(&[Row::after(G, '0'), Row::after(G, '^'), Row::after(G, '$')]),
     // 入れるつもり
     note(
         &["Ctrl-o", "Ctrl-i"],
-        crate::text!("Jump list"),
+        crate::text!(
+            "`Ctrl-o` goes back to where the cursor was before a jump (`gg`, `G`, `/`, `%`, `'a` and the like), and `Ctrl-i` goes forward again"
+        ),
         Stance::Planned,
-        crate::text!("Widely used. When it comes, Ctrl-O in Normal moves from Open File to Vim"),
+        crate::text!(
+            "Widely used. When it comes, `Ctrl-o` in Normal mode goes to Vim (on Linux it now opens a file)"
+        ),
     ),
     note(
         &["u"],
-        crate::text!("Undo one Insert session at a time"),
+        crate::text!(
+            "`u` undoes everything typed in one Insert session (from entering Insert mode to leaving it) at once"
+        ),
         Stance::Planned,
-        crate::text!("A difference you notice. Counting the steps in the Shell is one idea"),
-    ),
-    note(
-        &["''"],
-        crate::text!("When the jump goes nowhere new, go one jump further back"),
-        Stance::Planned,
-        crate::text!("Together with the jump list"),
-    ),
-    note(
-        &["Vl", "V$"],
-        crate::text!("In Visual Line, move to the line break"),
-        Stance::Planned,
-        crate::text!("Done for Visual and Visual Block"),
-    ),
-    note(
-        &["<C-v>A"],
-        crate::text!("Remove the automatic indent when leaving without typing"),
-        Stance::Planned,
-        crate::text!("After leaving Insert mode can do two jobs"),
+        crate::text!(
+            "A difference you notice. One idea is for zz to count the history steps taken in an Insert session and undo that many at once"
+        ),
     ),
     note(
         &["vi\"i\"", "va\"a\""],
         crate::text!(
-            "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)"
+            "In Visual mode, a quote object again grows the selection: `vi\"` then `i\"` takes the quotes too, and `va\"` then `a\"` adds the next string (on a of `\"ab\" \"cd\"`, `va\"a\"` selects both strings)"
         ),
         Stance::Planned,
         crate::text!(
-            "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt"
+            "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 6), so growing needs rules of its own"
         ),
     ),
     note(
-        &["Leader"],
-        crate::text!("A configurable prefix key"),
+        &["<Leader>"],
+        crate::text!(
+            "A prefix key for your own mappings (`<Leader>`, which is `\\` unless you set `mapleader`). Neovim puts no keys of its own on it"
+        ),
         Stance::Planned,
         crate::text!(
             "Requested. Space is the first candidate, so Space gets no new meaning meanwhile"
@@ -929,141 +1206,267 @@ pub const NOTES: &[Note] = &[
     ),
     note(
         &[],
-        crate::text!("Jump to any visible place with a couple of keys"),
+        crate::text!(
+            "No built-in way to jump to any place on the screen with a couple of keys (plugins add one)"
+        ),
         Stance::Planned,
-        crate::text!("Requested"),
+        crate::text!("Requested. You go to a place you see without counting words or lines"),
     ),
     note(
         &[],
-        crate::text!("Hints for the first key"),
-        Stance::Planned,
-        crate::text!("The descriptions are ready, so it can be built"),
-    ),
-    note(
-        &[],
-        crate::text!("Hints after an operator in the table view"),
-        Stance::Planned,
-        crate::text!("The table descriptions are ready, so it can be built"),
-    ),
-    note(
-        &["Cmd-Enter", "Ctrl-Enter"],
-        crate::text!("Send the AI chat"),
+        crate::text!(
+            "Shows no list of the keys you can type (only the keys typed so far, in a corner of the screen)"
+        ),
         Stance::Planned,
         crate::text!(
-            "The AI bar applies with the same key, so it needs its own context and a check on a real machine. Use :chat for now"
+            "zz already lists the keys that can follow `g`, `z`, an operator and the like. Every key has its description now, so the first keys can be listed too"
+        ),
+    ),
+    note(
+        &[],
+        crate::text!(
+            "Shows no list of the keys you can type after an operator (`d`, `c` and the like)"
+        ),
+        Stance::Planned,
+        crate::text!(
+            "The text view lists them; the table view does not yet. The table words for each key are ready, so it can be built"
         ),
     ),
     // 要望が出たら
     note(
-        &["g0", "g^", "g$", "gm"],
-        crate::text!("Start, first non-blank, end and middle of the display row"),
+        &["gm"],
+        crate::text!(
+            "`gm` goes half a window width to the right of the start of the screen row"
+        ),
         Stance::OnRequest,
-        crate::text!("Can be built from the same row data as gj and gk"),
-    ),
-    note(
-        &["(", ")", "is", "as"],
-        crate::text!("Treat 。！？ as the end of a sentence"),
-        Stance::OnRequest,
-        crate::text!("It would make these keys zz-only and skip more cases in the diff test"),
+        crate::text!(
+            "The Vim keys of zz do not know the window width. Passing it in from the window is a small new path (`gM`, the middle of the line, is in)"
+        ),
     ),
     note(
         &["^ Ctrl-d"],
         crate::text!(
-            "In Insert mode, delete all the indent of the line and give it back on the next line"
+            "In Insert mode, `^ Ctrl-d` deletes all the indent of the line and gives it back on the next line (for a label in code)"
         ),
         Stance::OnRequest,
-        crate::text!("Rarely typed. 0 Ctrl-d deletes all the indent"),
+        crate::text!("Rarely typed. `0 Ctrl-d` deletes all the indent"),
     ),
     note(
-        &["g*", "g#"],
-        crate::text!("Search the word under the cursor, also inside longer words"),
+        &["R Ctrl-o"],
+        crate::text!(
+            "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode"
+        ),
         Stance::OnRequest,
-        crate::text!("Easy to add on top of * and #"),
+        crate::text!(
+            "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)"
+        ),
     ),
     note(
-        &["[(", "[{", "])", "]}"],
-        crate::text!("Jump to the unclosed bracket around the cursor"),
+        &["Ctrl-n", "Ctrl-p"],
+        crate::text!(
+            "In Insert mode, `Ctrl-n` and `Ctrl-p` complete the word being typed from the words in the open files, with a list of candidates to choose from"
+        ),
         Stance::OnRequest,
-        crate::text!("Can be built from the bracket search of the text objects"),
+        crate::text!(
+            "Whether to add it needs discussion: the list of candidates needs a design of its own on the screen"
+        ),
     ),
     note(
-        &["Ctrl-^"],
-        crate::text!("Go back to the previous tab (the alternate file)"),
+        &["gx"],
+        crate::text!(
+            "`gx` opens the URL or file path under the cursor with the app the OS uses for it (a default of Neovim only)"
+        ),
         Stance::OnRequest,
-        crate::text!("Needs a record of the tab you came from. gt gT and :ls cover it for now"),
+        crate::text!(
+            "Handy for links in notes. It needs rules for what counts as a link, since it starts another app"
+        ),
     ),
     note(
-        &["ga"],
-        crate::text!("Show the code of the character under the cursor"),
+        &["Ctrl-l"],
+        crate::text!(
+            "`Ctrl-l` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)"
+        ),
         Stance::OnRequest,
-        crate::text!("Needs a place to show it"),
+        crate::text!("`:noh` does the same. A shorter key helps if you hide the highlight often"),
+    ),
+    note(
+        &["an", "in", "]n", "[n"],
+        crate::text!(
+            "In Visual mode and after an operator, `an` selects the syntax node around the selection and `in` the node inside it; in Visual mode, `]n` `[n` select the next or previous node. They need a parser for the file type (a default of Neovim only)"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "Handy for code, as the selection follows its structure. The Vim keys of zz would need to read the structure of the code, which they do not now"
+        ),
     ),
     // 入れない
     note(
         &["Ctrl-w"],
-        crate::text!("Split windows"),
+        crate::text!(
+            "In Normal mode, `Ctrl-w` and a key split the window, and move between and resize the split windows (`Ctrl-w s`, `Ctrl-w v`, `Ctrl-w w`)"
+        ),
         Stance::Rejected,
-        crate::text!("zz has no splits (decided they are not needed)"),
+        crate::text!(
+            "zz decided it does not need splits. They would change how tabs, focus and reopening the last files work, which touches the design of all of zz"
+        ),
     ),
     note(
         &["zf", "zo", "zc"],
-        crate::text!("Folding"),
+        crate::text!(
+            "`zf` folds lines into one line on the screen, and `zo` `zc` open and close folds (also `za`, `zR`, `zM` and the like)"
+        ),
         Stance::Rejected,
-        crate::text!("zz has no folding"),
+        crate::text!(
+            "The Vim keys, search and line numbers of zz would all have to know about hidden lines (`j` over a fold skips it), which touches the design of all of zz. The editor component (an upstream library) can fold, but zz does not use it"
+        ),
     ),
     note(
         &[":map", "vimrc"],
-        crate::text!("Remapping keys, Vim script and plugins"),
+        crate::text!(
+            "`:map` and its kin change what keys do, and a config file (`init.vim`, `init.lua`) and plugins in Vim script or Lua add commands and keys"
+        ),
         Stance::Rejected,
-        crate::text!("Beyond a lightweight editor"),
+        crate::text!(
+            "Your own keys and scripts would let you shape zz, but the key hints and this ledger could no longer say what a key does, which touches the design of all of zz. zz stays a light editor"
+        ),
     ),
     note(
-        &["gr", "K", "gO", "[d", "]d"],
-        crate::text!("The LSP mappings of Neovim"),
+        &["grn", "grr", "gri", "gra", "K", "gO", "[d", "]d"],
+        crate::text!(
+            "With a language server (LSP) for the file, keys rename a name (`grn`), list references (`grr`) and implementations (`gri`), offer fixes (`gra`), show documentation (`K`), list symbols (`gO`) and go to the next or previous problem (`]d` `[d`)"
+        ),
         Stance::Rejected,
-        crate::text!("zz is not an IDE"),
+        crate::text!(
+            "zz is not an IDE. Running a language server for each language touches the design of all of zz (programs to start, settings, places to show results)"
+        ),
     ),
     note(
-        &["*", "#", "@", "Q", "]b", "[b"],
-        crate::text!("Other defaults of Neovim only (* # @ Q in Visual, ]b [b and the like)"),
+        &["]q", "[q", "]Q", "[Q", "]l", "[l", "]L", "[L"],
+        crate::text!(
+            "`]q` `[q` go to the next or previous place, and `]Q` `[Q` to the last or first, in the quickfix list (places such as the results of `:grep` or the errors of `:make`); `]l` `[l` `]L` `[L` do the same in the location list of the window (defaults of Neovim only)"
+        ),
         Stance::Rejected,
-        crate::text!("New mappings that Vim does not have. Anything needed is decided one by one"),
+        crate::text!(
+            "zz has no list of places such as search results across files or build errors, so these keys would have nothing to go through"
+        ),
     ),
     note(
-        &["gh", "Ctrl-o", "Ctrl-n", "Ctrl-p", "Ctrl-k"],
-        crate::text!("Select mode; in Insert mode, one Normal command, completion and digraphs"),
+        &["]t", "[t", "]T", "[T"],
+        crate::text!(
+            "`]t` `[t` go to the next or previous match, and `]T` `[T` to the last or first, of a jump to a name (`:tag`, `Ctrl-]`) that looks the name up in a tags file made by a tool such as ctags (defaults of Neovim only)"
+        ),
         Stance::Rejected,
-        RARELY_USED,
+        crate::text!(
+            "zz does not read tags files. Jumping to where a name is defined needs them or a language server, and zz uses neither"
+        ),
     ),
     note(
-        &["=", "!"],
-        crate::text!("Operators that reindent or filter through a command"),
+        &["]a", "[a", "]A", "[A"],
+        crate::text!(
+            "`]a` `[a` go to the next or previous file, and `]A` `[A` to the last or first, of the argument list (the files given on the command line) (defaults of Neovim only)"
+        ),
         Stance::Rejected,
-        crate::text!("They need rules per language. :{range}! and the AI cover them"),
+        crate::text!(
+            "zz opens each file given on the command line in a tab, so `gt` and `gT` go through them"
+        ),
     ),
     note(
-        &["mA", "'[", "'.", "g;", "g,"],
-        crate::text!("Uppercase marks, automatic marks and the change list"),
-        Stance::Rejected,
-        RARELY_USED,
+        &["gh"],
+        crate::text!(
+            "Select mode (`gh`): typing replaces the selection, as in other editors"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "A new mode touches how modes are kept, how the first typed character goes in, Japanese input, `.` and the table view (about 600 to 1000 lines). Rarely used"
+        ),
     ),
     note(
-        &["/foo/e", "3/", "gn"],
-        crate::text!("Search offsets, counted searches and the match as a text object"),
+        &["Ctrl-k"],
+        crate::text!(
+            "In Insert mode, `Ctrl-k` and two characters type a special character (a digraph: `Ctrl-k` `e:` types ë, `Ctrl-k` `Co` types ©; over 1,300 pairs)"
+        ),
         Stance::Rejected,
+        crate::text!(
+            "The input method and the keyboard settings of the OS already type such characters. A table of over 1,300 pairs is not worth learning"
+        ),
+    ),
+    note(
+        &["="],
+        crate::text!(
+            "The `=` operator reindents lines by the indent rules of the file type (a script for each language). With none, it uses the rules for C: the inside of `{` `}` is indented, and a plain line of prose loses its indent"
+        ),
+        Stance::Rejected,
+        crate::text!(
+            "It needs indent rules for each language, which zz does not have. Without them, `=` could only copy the indent of the line above, which is of no use. `>` and `<` shift lines by hand"
+        ),
+    ),
+    note(
+        &["!"],
+        crate::text!(
+            "The `!` operator sends lines through a shell command and puts its output in their place (`!ip` and then `sort` sorts the paragraph)"
+        ),
+        Stance::Rejected,
+        crate::text!(
+            "Left out for now to keep things simple. `:!` with a range does the same (`:1,5!sort`)"
+        ),
+    ),
+    note(
+        &["'[", "']"],
+        crate::text!(
+            "`'[` and `']` jump to the first and last line of the text last changed or yanked (after `yip`, `'[` is the first line of the paragraph)"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "Neovim sets them differently for each command (`yw`, `dw`, `cw`, `p`, `>>`), so operators, puts and Insert mode each need their own handling"
+        ),
+    ),
+    note(
+        &["'.", "g;", "g,"],
+        crate::text!(
+            "`'.` jumps to the line of the last change, and `g;` `g,` go back and forth through the places of earlier changes"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "The history of changes lives in the editor component, outside the Vim keys of zz. They need a new path that tells the Vim keys where each change was"
+        ),
+    ),
+    note(
+        &["mA"],
+        crate::text!(
+            "A mark with an uppercase letter (`mA`) remembers the file too: `'A` jumps there from any other file"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "Marks are kept for each tab. They need a place shared by all tabs and a path to open a file and move to a position in it"
+        ),
+    ),
+    note(
+        &["/foo/;/bar"],
+        crate::text!(
+            "A `;` after the search offset starts another search from the match found (`/foo/;/bar` goes to the bar after the next foo)"
+        ),
+        Stance::OnRequest,
         RARELY_USED,
     ),
     note(
         &[":s///c", ":g//p"],
-        crate::text!("Confirming each replacement, printing matching lines and the like"),
+        crate::text!(
+            "`:s///c` asks at each match whether to replace it, and `:g//p` prints the matching lines"
+        ),
         Stance::Rejected,
-        crate::text!("Replace in the find bar covers it"),
+        crate::text!(
+            "The find bar covers both: it shows every match, and replaces the current one or moves on to the next"
+        ),
     ),
     note(
-        &[":set sw", ":set et"],
-        crate::text!("Other :set options"),
-        Stance::Rejected,
-        crate::text!("The settings file and :set ts cover them"),
+        &[":set et", ":set sts"],
+        crate::text!(
+            "`:set noet` makes the Tab key put in a tab character, and `:set sts=4` sets how far Tab and Backspace move apart from the indent width"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)"
+        ),
     ),
 ];
 
@@ -1077,7 +1480,9 @@ mod tests {
         for &skip in Skip::ALL {
             let notes = NOTES
                 .iter()
-                .filter(|note| note.stance == skipped(skip))
+                .filter(|note| {
+                    matches!(note.stance, Stance::Differs { compared, .. } if compared == skipped(skip))
+                })
                 .count();
             assert_eq!(notes, 1, "{skip:?}");
         }
@@ -1101,7 +1506,7 @@ mod tests {
                 let exists = VIM.iter().any(|binding| row.is_binding(binding))
                     || OTHER_KEYS.iter().any(|key| row.is_other_key(key))
                     || EX_COMMANDS.iter().any(|entry| row.is_ex(entry));
-                assert!(exists, "{row:?}（{}）", note.about);
+                assert!(exists, "{row:?}（{}）", note.neovim);
             }
         }
     }
@@ -1110,13 +1515,13 @@ mod tests {
     #[test]
     fn only_differences_point_to_rows() {
         for note in NOTES {
-            if !matches!(note.stance, Stance::Differs(_)) {
+            if !matches!(note.stance, Stance::Differs { .. }) {
                 assert!(note.rows.is_empty(), "{note:?}");
             }
         }
     }
 
-    /// 説明と理由は空でない（Neovim と同じでないキーには理由がある）
+    /// 説明と理由は空でない（Neovim と同じでないキーには理由がある。Neovim と違えているものは zz の文も）
     #[test]
     fn descriptions_and_reasons_are_not_empty() {
         let filled = |text: &str| !text.trim().is_empty();
@@ -1125,7 +1530,10 @@ mod tests {
             assert!(key.origin.reason().is_none_or(filled), "{key:?}");
         }
         for note in NOTES {
-            assert!(filled(note.about) && filled(note.reason), "{note:?}");
+            assert!(filled(note.neovim) && filled(note.reason), "{note:?}");
+            if let Stance::Differs { zz, .. } = note.stance {
+                assert!(filled(zz), "{note:?}");
+            }
             assert!(note.keys.iter().all(|key| filled(key)), "{note:?}");
         }
     }

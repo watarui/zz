@@ -24,7 +24,6 @@ use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::TextSource;
-use crate::transform::ai_chat;
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
@@ -910,9 +909,8 @@ impl Document {
             && self.changes == Changes::Saved
     }
 
-    /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のあるスクラッチパッドは確かめる。
-    /// 中身がないのは、空白だけのものと、何も書いていない新しいチャット（利用者の発言の見出しだけ）。
-    /// 使い捨てのタブ（[`Self::is_disposable`]）は確かめない
+    /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）スクラッチパッドは
+    /// 確かめる。使い捨てのタブ（[`Self::is_disposable`]）は確かめない
     #[must_use]
     pub fn close_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
         match (&self.location, self.changes) {
@@ -920,14 +918,7 @@ impl Document {
             (Location::File(_), Changes::Saved) => CloseCheck::Close,
             (Location::Scratch, _) if self.is_disposable() => CloseCheck::Close,
             (Location::Scratch, _) => {
-                let mut written = (0..text.line_count())
-                    .map(|line| text.line(line))
-                    .filter(|line| !line.trim().is_empty());
-                let blank = match (written.next(), written.next()) {
-                    (None, _) => true,
-                    (Some(only), None) => only.trim() == ai_chat::USER_HEADING,
-                    (Some(_), Some(_)) => false,
-                };
+                let blank = (0..text.line_count()).all(|line| text.line(line).trim().is_empty());
                 if blank {
                     CloseCheck::Close
                 } else {

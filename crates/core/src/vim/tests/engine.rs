@@ -1048,6 +1048,26 @@ mod text_object {
         assert_eq!(vim.text.as_str(), "f()");
     }
 
+    /// 囲む組がなければ同じ行の後ろの組を選ぶが、手前の閉じ括弧と組になる開き括弧は飛ばす。手前の開き括弧が
+    /// 閉じていないなら、後ろは探さない（期待値は Neovim 0.12 で確かめた）
+    #[test]
+    fn bracket_objects_after_the_cursor_count_stray_closing_brackets() {
+        for (before, after) in [
+            ("|a)b(c)", "a)b(c)"),
+            ("|x)y((z))", "x)y()"),
+            ("|a)b)c((d))", "a)b)c((d))"),
+            ("a|)b(c)", "a)b"),
+            ("|)(a)", ")"),
+            ("|a(b)c)d(e)", "ac)d(e)"),
+            ("(x |a (b)", "(x a (b)"),
+            ("|-i>t</i>", "-i>t</i>"),
+        ] {
+            let mut vim = Harness::new(before);
+            vim.keys(if before.contains('<') { "da<" } else { "da(" });
+            assert_eq!(vim.text.as_str(), after, "{before:?}");
+        }
+    }
+
     /// 閉じ括弧の前に文字があれば、その行の中身も含める（閉じ括弧の行を残すのは、閉じ括弧が行頭にあるときだけ）
     #[test]
     fn inner_braces_take_the_text_before_a_closing_brace_after_other_text() {

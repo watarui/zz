@@ -3,17 +3,23 @@
 //! 入力欄そのものは Shell が持ち、打った文字列をイベントで知らせてくる。確定したら、検索は `search.rs`、
 //! Ex コマンドは `execute.rs` に渡す。
 
+use crate::key::{Key, KeyInput, Millis};
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Prompt};
 use crate::vim::state::{CommandLine, Mode, Operator, SmartCase, Typing};
 
 use super::Step;
-use super::search::Quiet;
+use super::search::{Quiet, split_search};
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `operator` は、オペレータのあとの `/` `?`（`d/foo`）で、確定したら見つけた所までに当てる
+    /// `operator` は、オペレータのあとの `/` `?`（`d/foo`）で、確定したら見つけた所までに当てる。`/` `?` は
+    /// 前に打った回数を取っておく（`3/foo`）
     pub(super) fn open_command_line(&mut self, prompt: Prompt, operator: Option<Operator>) {
+        let count = match prompt {
+            Prompt::SearchForward | Prompt::SearchBackward => self.take_count(),
+            Prompt::Ex => 1,
+        };
         let origin = self.cursor();
         let visual = self.vim.mode.visual();
         self.vim.mode = Mode::CommandLine(CommandLine {
@@ -23,25 +29,36 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             visual,
             operator,
             force: self.vim.pending.force,
+            count,
             typing: Typing::NotYet,
         });
         self.out.push(Command::OpenCommandLine(prompt));
     }
 
-    /// 入力が変わった。検索なら、開いた位置から探して見つけた所を選ぶ（インクリメンタルサーチ）
+    /// 入力が変わった。検索なら、開いた位置から探して見つけた所を選ぶ（インクリメンタルサーチ。回数分探す。
+    /// オフセット（`/foo/e`）は当てない）
     pub(super) fn command_line_changed(&mut self, input: &str) {
         let Mode::CommandLine(line) = &mut self.vim.mode else {
             return;
         };
         input.clone_into(&mut line.text);
         line.typing = Typing::Started { target: None };
-        let (prompt, origin) = (line.prompt, line.origin);
+        let (prompt, origin, count) = (line.prompt, line.origin, line.count);
         let direction = match prompt {
             Prompt::Ex => return,
             Prompt::SearchForward => Direction::Forward,
             Prompt::SearchBackward => Direction::Backward,
         };
-        let found = self.find(input, SmartCase::Applies, origin, direction, Quiet::Yes);
+        let (pattern, _) = split_search(input, direction);
+        let mut found = None;
+        let mut from = origin;
+        for _ in 0..count {
+            found = self.find(pattern, SmartCase::Applies, from, direction, Quiet::Yes);
+            let Some(range) = &found else {
+                break;
+            };
+            from = range.start;
+        }
         if let Mode::CommandLine(line) = &mut self.vim.mode {
             line.typing = Typing::Started {
                 target: found.clone(),
@@ -55,6 +72,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(line) = self.close_command_line() else {
             return;
         };
+        // オペレータのあとの検索（`d/foo<CR>`）を `.` で繰り返せるよう、打った文字と Enter を記録に足す
+        // （記録が続いているのはそのときだけ。[`Self::finish_recording`]）
+        if let Some(recording) = &mut self.vim.memory.recording {
+            let at = recording.keys.last().map_or(Millis(0), |key| key.at);
+            let keys = input.chars().map(Key::Char).chain([Key::Enter]);
+            recording
+                .keys
+                .extend(keys.map(|key| KeyInput::plain(key, at)));
+        }
         match line.prompt {
             Prompt::Ex => {
                 self.submit_ex(&line, input);

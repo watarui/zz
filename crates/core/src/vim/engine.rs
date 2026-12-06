@@ -24,6 +24,7 @@
 //! | `engine/insert.rs` | Insert モードに入る・抜ける（`jk` で抜ける処理を含む） |
 //! | `engine/insert_register.rs` | Insert モードの `Ctrl-R`（レジスタを打ったように入れる・貼る） |
 //! | `engine/insert_shift.rs` | Insert モードの `Ctrl-T` `Ctrl-D`（行の字下げをずらす） |
+//! | `engine/one_command.rs` | Insert モードの `Ctrl-O`（Normal モードのコマンドを 1 つ打って Insert モードへ戻る） |
 //! | `engine/replace.rs` | 置換モード（`R`。打った文字で上書きし、Backspace で戻す） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
 //! | `engine/read_only.rs` | 読むだけのレジスタ（`".` `":` `"/` `"%`。`".p` で入力し直す・書こうとしたら断る） |
@@ -55,6 +56,7 @@ mod macros;
 mod marks;
 mod motion;
 mod normal;
+mod one_command;
 mod operator;
 mod read_only;
 mod register;
@@ -83,6 +85,9 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     view: &View<'_, T>,
 ) -> Reaction {
     vim.failed = false;
+    let one_command = vim.one_command.is_some();
+    let visual = vim.mode.visual();
+    let pending = vim.pending;
     let cursor = vim
         .mode
         .visual()
@@ -107,11 +112,13 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         Event::CommandLineSubmitted(input) => {
             step.record_macro_step(MacroStep::Submitted(input.to_string()));
             step.submit_command_line(input);
+            step.finish_recording();
             true
         }
         Event::CommandLineCancelled => {
             step.record_macro_step(MacroStep::Cancelled);
             step.cancel_command_line();
+            step.finish_recording();
             true
         }
         Event::Activated => {
@@ -127,6 +134,10 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             true
         }
     };
+    // Insert モードの `Ctrl-O` のあと: コマンドを打ち終えたら Insert モードへ戻る
+    if handled && one_command {
+        step.finish_one_command(event, visual, pending);
+    }
     if handled {
         Reaction::Handled(step.out)
     } else {
@@ -197,7 +208,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             (key, modifier) => (key, modifier == Modifier::Control),
         };
         match self.vim.mode {
-            Mode::Insert(_) => self.insert_key(key, control, input),
+            // `Ctrl-R` のあとの `Ctrl-O` はレジスタの入れ方（`Ctrl-R Ctrl-O a`）
+            Mode::Insert(ref insert)
+                if control && key == Key::Char('o') && insert.register.is_none() =>
+            {
+                self.insert_one_command(input);
+                true
+            }
+            Mode::Insert(ref insert) => {
+                // `Ctrl-R` のあとのレジスタの名前は、打った文字ではない（入れたなら `insert_register.rs` が入力の
+                // 始まりを置く）
+                let register_name = insert.register.is_some();
+                let pending = self.escape_pending();
+                let handled = self.insert_key(key, control, input);
+                if !register_name {
+                    self.start_typing(key, control, pending);
+                }
+                handled
+            }
             // 受け取ったキーだけ `.` とマクロに記録する（矢印などエディタに任せたキーは、Insert モードと同じく残さない）
             Mode::Replace(_) => {
                 match self.replace_takes(key, control) {
@@ -286,11 +314,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         })
     }
 
-    /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]）
+    /// 行単位の `d` `>` `<` `:m` `:t` のあと、`from` で保っていた列へ置く（[`operator::Landing`]。Insert モードの
+    /// `Ctrl-O` のコマンドなら、行末の後ろにも置く）
     fn kept_landing(&self, from: usize) -> operator::Landing {
         operator::Landing::Kept {
             column: self.kept_column(from),
             tab_width: self.tab_width(),
+            past_end: self.vim.one_command.is_some(),
         }
     }
 

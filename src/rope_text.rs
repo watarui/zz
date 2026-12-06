@@ -1,9 +1,11 @@
-//! エディタコンポーネントの Rope を、Core が読む [`TextSource`] として見せる
+//! エディタコンポーネントの Rope を、Core が読む [`TextSource`] として見せる。
+//! 2 つの Rope を比べる関数（最初に違う所・違う所だけのパッチ）も置く
 
 use std::borrow::Cow;
 use std::ops::Range;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
+use zz_core::text::history::TextPatch;
 use zz_core::text::{TextSource, floor_char_boundary};
 
 /// Rope を [`TextSource`] として読む（orphan rule のための newtype）
@@ -56,7 +58,8 @@ impl TextSource for RopeText<'_> {
 /// 2 つの Rope が最初に違う位置（`new` のバイトオフセット。文字の途中なら手前の境界）。同じなら `None`。
 ///
 /// 結果は行ごとに比べる `zz_core::text::first_difference` と同じ。こちらは塊をそのまま比べるので、
-/// 末尾の近くで違う大きなテキストでも、行の数だけ Rope を引かない（元に戻すたびに呼ぶ）
+/// 末尾の近くで違う大きなテキストでも、行の数だけ Rope を引かない（元に戻すたびに呼ぶ）。
+/// 両方が共有している塊（片方を写してから編集した、編集の外の塊）は、中身を比べずに同じとみなす
 pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
     let mut old_chunks = old.chunks().map(str::as_bytes);
     let mut new_chunks = new.chunks().map(str::as_bytes);
@@ -80,7 +83,7 @@ pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
         }
         let (before_head, before_rest) = before.split_at_checked(shared)?;
         let (after_head, after_rest) = after.split_at_checked(shared)?;
-        if before_head != after_head {
+        if !same_bytes(before_head, after_head) {
             let same = before_head
                 .iter()
                 .zip(after_head)
@@ -91,6 +94,68 @@ pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
         (before, after) = (before_rest, after_rest);
         offset += shared;
     }
+}
+
+/// 同じ長さのバイト列が同じか。同じ所を指していれば（共有している塊）、中身を比べない
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    std::ptr::eq(a, b) || a == b
+}
+
+/// 2 つの Rope の、末尾から同じ部分のバイト数（`limit` まで。`new` の文字の途中では切らない）。
+/// 塊を後ろから比べるので、写さない
+fn same_tail(old: &Rope, new: &Rope, limit: usize) -> usize {
+    let (mut old_chunks, _) = old.chunks_at(old.len());
+    let (mut new_chunks, _) = new.chunks_at(new.len());
+    let (mut before, mut after): (&[u8], &[u8]) = (&[], &[]);
+    let mut same = 0;
+    while same < limit {
+        while before.is_empty() {
+            let Some(chunk) = old_chunks.prev() else {
+                break;
+            };
+            before = chunk.as_bytes();
+        }
+        while after.is_empty() {
+            let Some(chunk) = new_chunks.prev() else {
+                break;
+            };
+            after = chunk.as_bytes();
+        }
+        let shared = before.len().min(after.len()).min(limit - same);
+        if shared == 0 {
+            break;
+        }
+        let (before_rest, before_tail) = before.split_at(before.len() - shared);
+        let (after_rest, after_tail) = after.split_at(after.len() - shared);
+        if !same_bytes(before_tail, after_tail) {
+            same += before_tail
+                .iter()
+                .rev()
+                .zip(after_tail.iter().rev())
+                .take_while(|(old, new)| old == new)
+                .count();
+            break;
+        }
+        (before, after) = (before_rest, after_rest);
+        same += shared;
+    }
+    // 文字の途中から同じなら、文字の始まりまで減らす（同じ部分はどちらでも文字の始まりから始まる）
+    while same > 0 && !new.is_char_boundary(new.len() - same) {
+        same -= 1;
+    }
+    same
+}
+
+/// `old` を `new` にする、違う所だけを置き換えるパッチ（同じなら `None`）。
+///
+/// 先頭の同じ所は [`first_difference`]、末尾の同じ所は塊を後ろから比べて求め、間だけを文字列に写す
+/// （大きなテキストの 1 文字が変わっても、写すのは数バイト）。比べる手間は同じ所の長さに比例するが、
+/// 共有している塊は中身を比べないので、片方を写してから編集した Rope どうしなら、ほぼ塊の数だけ
+pub fn diff_patch(old: &Rope, new: &Rope) -> Option<TextPatch> {
+    let start = first_difference(old, new)?;
+    let tail = same_tail(old, new, old.len().min(new.len()) - start);
+    let replacement = RopeText(new).slice(start..new.len() - tail);
+    TextPatch::new(&RopeText(old), start..old.len() - tail, replacement).ok()
 }
 
 #[cfg(test)]
@@ -250,6 +315,78 @@ mod tests {
                     "{line}"
                 );
             }
+        }
+    }
+
+    /// 違う所だけのパッチを `old` に当てると `new` になり、パッチはそれ以上縮まない（置き換える前と後の文字列の、
+    /// 最初の文字どうし・最後の文字どうしが違う。片方が空なら挿入か削除）
+    fn check_diff_patch(
+        old: &Rope,
+        new: &Rope,
+    ) -> Result<(), proptest::test_runner::TestCaseError> {
+        use proptest::prelude::*;
+        let mut text = old.to_string();
+        let Some(patch) = diff_patch(old, new) else {
+            prop_assert_eq!(text, new.to_string());
+            return Ok(());
+        };
+        patch.apply(&mut text).unwrap();
+        prop_assert!(*new == text.as_str(), "当てても新しいテキストにならない");
+        let (before, after) = (patch.old_text(), patch.new_text());
+        prop_assert!(
+            before.is_empty()
+                || after.is_empty()
+                || (before.chars().next() != after.chars().next()
+                    && before.chars().last() != after.chars().last()),
+            "{before:?} → {after:?}"
+        );
+        Ok(())
+    }
+
+    proptest::proptest! {
+        /// 文字は、先頭のバイトだけ同じもの（あ・い）と、末尾のバイトだけ同じもの（é・©）を混ぜる
+        #[test]
+        fn diff_patch_turns_the_old_text_into_the_new_one(
+            old in "[ab\nあいé©😀]{0,12}",
+            new in "[ab\nあいé©😀]{0,12}",
+        ) {
+            check_diff_patch(&Rope::from(old.as_str()), &Rope::from(new.as_str()))?;
+        }
+
+        /// 写してから編集した Rope（編集の外の塊を共有する。塊をまたぐ大きさ）でも同じ
+        #[test]
+        fn diff_patch_of_an_edited_copy(
+            line in "[ab\nあいé😀]{1,8}",
+            edits in proptest::collection::vec((0usize..100_000, 0usize..2_000, "[ab\nい©]{0,4}"), 1..4),
+        ) {
+            let text = line.repeat(4_000);
+            let old = Rope::from(text.as_str());
+            let mut new = old.clone();
+            for (at, len, replacement) in edits {
+                let start = floor_char_boundary(&RopeText(&new), at % (new.len() + 1));
+                let end = floor_char_boundary(&RopeText(&new), (start + len).min(new.len())).max(start);
+                new.replace(start..end, &replacement);
+            }
+            check_diff_patch(&old, &new)?;
+        }
+    }
+
+    /// 10 MB ほどのテキストの真ん中で 1 文字変えても、パッチは変えた所だけ（写すのは数バイト）。
+    /// 写してから編集した Rope どうしでも、別々に作った Rope どうしでも同じ
+    #[test]
+    fn diff_patch_of_a_large_text_holds_only_the_change() {
+        let line = "line of text あ\n";
+        let text = line.repeat(600_000);
+        let old = Rope::from(text.as_str());
+        // 真ん中の行の `l` を置き換える
+        let at = 300_000 * line.len();
+        let mut edited = old.clone();
+        edited.replace(at..at + 1, "xい");
+        let separate = Rope::from(edited.to_string().as_str());
+        for new in [&edited, &separate] {
+            let patch = diff_patch(&old, new).unwrap();
+            assert_eq!(patch.offset(), at);
+            assert_eq!(patch.bytes(), 1 + "xい".len());
         }
     }
 

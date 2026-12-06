@@ -11,11 +11,12 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
-use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SmartCase};
+use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};
 use crate::vim::text::Column;
 
 use super::Step;
 use super::operator::{Landing, shift_line};
+use super::repeat::Replay;
 use crate::vim::state::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -106,7 +107,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Marks => self.list_marks(),
             ExCommand::WorkingDirectory => self.out.push(Command::ShowDirectory),
-            ExCommand::Chat => self.out.push(Command::Chat),
             ExCommand::Read { to, source } => self.read_into(to, source),
             ExCommand::Shell(command) => self.out.push(Command::RunShell(command)),
             ExCommand::Filter { lines, command } => {
@@ -133,8 +133,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         // `J` と違い、カーソルはつないだ行の最初の空白でない文字（Vim と同じ）。つなぐのは行末より後ろ
-        // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る）
-        let target = self.text.indent_end(lines.start);
+        // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る。空の行だけを
+        // つないで空白だけの行のままなら、最後の文字）
+        let mut replay = Replay::new(self);
+        replay.apply(&self.out);
+        let target = replay
+            .text_and_cursor()
+            .0
+            .clamp_normal(self.text.indent_end(lines.start));
         self.remove_cursor_moves();
         self.move_cursor(target);
     }
@@ -154,14 +160,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）。直前の検索を使うなら、smartcase の扱いも引き継ぐ
     pub(super) fn ex_pattern(&mut self, pattern: &str) -> Option<(String, SmartCase)> {
         let last = self.vim.memory.last_search.as_ref();
-        let (pattern, smart_case) = if pattern.is_empty() {
+        let (pattern, smart_case, source) = if pattern.is_empty() {
             let Some(search) = last else {
                 self.notify(Notice::NoPreviousPattern);
                 return None;
             };
-            (search.pattern.clone(), search.smart_case)
+            (search.pattern.clone(), search.smart_case, search.source)
         } else {
-            (pattern.to_string(), SmartCase::Applies)
+            (pattern.to_string(), SmartCase::Applies, SearchSource::Typed)
         };
         let direction = last.map_or(Direction::Forward, |search| search.direction);
         self.vim.memory.last_search = Some(LastSearch {
@@ -169,6 +175,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             direction,
             smart_case,
             highlight: Highlight::Shown,
+            source,
         });
         Some((pattern, smart_case))
     }

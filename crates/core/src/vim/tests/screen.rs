@@ -63,23 +63,92 @@ fn gt_and_capital_gt_switch_tabs() {
     }
 }
 
+/// `]b` `[b` は回数分だけ次 / 前のタブ（Neovim の `:bnext` `:bprevious`。zz のバッファはタブ）、`]B` `[B` は
+/// 最後 / 最初のタブ（回数があればその番号のタブ。Neovim の `:blast` `:brewind` `:buffer N`）
 #[test]
-fn g_slash_opens_the_find_bar_only_in_normal_mode() {
-    let mut vim = Harness::new("|abc");
-    vim.keys("g/");
-    assert_eq!(vim.others, [Command::OpenFindBar]);
-    // Vim の `/` はコマンドラインのまま
-    let mut vim = Harness::new("|abc");
-    vim.keys("/");
-    assert_eq!(
-        vim.others,
-        [Command::OpenCommandLine(crate::vim::Prompt::SearchForward)]
-    );
-    for keys in ["vg/", "dg/"] {
+fn brackets_b_and_capital_b_switch_tabs() {
+    let cases: &[(&str, &[TabRequest])] = &[
+        ("]b", &[TabRequest::Next]),
+        ("[b", &[TabRequest::Previous]),
+        ("2]b", &[TabRequest::Next, TabRequest::Next]),
+        ("2[b", &[TabRequest::Previous, TabRequest::Previous]),
+        ("]B", &[TabRequest::Last]),
+        ("[B", &[TabRequest::Go(0)]),
+        ("3]B", &[TabRequest::Go(2)]),
+        ("3[B", &[TabRequest::Go(2)]),
+    ];
+    for (keys, requests) in cases {
         let mut vim = Harness::new("|abc");
         vim.keys(keys);
-        assert!(!vim.others.contains(&Command::OpenFindBar), "{keys}");
+        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        assert_eq!(vim.others, expected, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
     }
+    // Neovim と同じく Normal だけ。オペレータのあと・Visual では、打ちかけのキーごと捨てる
+    for keys in ["d]b", "v]b", "v[B"] {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        assert_eq!(vim.others, Vec::new(), "{keys}");
+        assert_eq!(vim.marked(), "|abc", "{keys}");
+    }
+}
+
+/// `Ctrl-^` は前に選んでいたタブ（Neovim の alternate file）、回数があればその番号のタブ（`:buffer N`）。
+/// Neovim と同じく Normal だけ。オペレータのあとは打ちかけのキーごと捨て、Visual では何もしない
+#[test]
+fn ctrl_caret_goes_back_to_the_tab_you_came_from() {
+    let cases: &[(&str, &[TabRequest])] = &[
+        ("<C-^>", &[TabRequest::Alternate]),
+        ("3<C-^>", &[TabRequest::Go(2)]),
+    ];
+    for (keys, requests) in cases {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        assert_eq!(vim.others, expected, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+    }
+    // 確かめた Neovim の結果: `d<C-^>x` は `x` だけ効き、`vl<C-^>d` は選んだまま `d` が効く
+    for (keys, after) in [("d<C-^>x", "a|cd"), ("vl<C-^>d", "a|d")] {
+        let mut vim = Harness::new("a|bcd");
+        vim.keys(keys);
+        let tabs = vim
+            .others
+            .iter()
+            .any(|command| matches!(command, Command::Tabs(_)));
+        assert!(!tabs, "{keys}");
+        assert_eq!(vim.marked(), after, "{keys}");
+    }
+}
+
+/// `ga` `g8` はカーソルの文字（合成する文字ごと）を調べてステータスバーに出す。空の行は `NUL`。Visual では
+/// カーソルの側の文字を調べ、選んだまま。`.` には残さない（どれも Neovim で確かめた）
+#[test]
+fn ga_and_g8_show_the_character_under_the_cursor() {
+    let cases = [
+        ("a|bc", "ga", "<b>  98,  Hex 62,  Octal 142"),
+        (
+            "a|e\u{301}b",
+            "ga",
+            "<e>  101,  Hex 65,  Octal 145 < \u{301}> 769, Hex 0301, Octal 1401",
+        ),
+        ("a|e\u{301}b", "g8", "65 + cc 81"),
+        ("ab\n|\ncd", "ga", "NUL"),
+        ("ab\n|\ncd", "g8", "NUL"),
+        ("|abc", "vlga", "<b>  98,  Hex 62,  Octal 142"),
+    ];
+    for (before, keys, message) in cases {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.messages, [message], "{keys:?} on {before:?}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys:?} on {before:?}");
+    }
+    let mut vim = Harness::new("|abc");
+    vim.keys("vlga");
+    assert_eq!(vim.mode(), crate::vim::ModeKind::Visual);
+    let mut vim = Harness::new("|abcd");
+    vim.keys("xga.");
+    assert_eq!(vim.marked(), "|cd");
 }
 
 #[test]

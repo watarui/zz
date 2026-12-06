@@ -1,20 +1,21 @@
-//! タブ 1 つ分の画面（エディタ・Vim・ステータスバー・検索バー・AI・表表示）。
+//! タブ 1 つ分の画面（エディタ・Vim・ステータスバー・検索バー・表表示）。
 //!
-//! 状態機械は `zz-core` のもの（Vim は [`Vim`]、付帯情報は [`Document`]、ほかに検索バー・AI・表）。
+//! 状態機械は `zz-core` のもの（Vim は [`Vim`]、付帯情報は [`Document`]、ほかに検索バー・表）。
 //! ここは起きたこと（キー・マウス・テキストの変化）を状態機械に渡し、返った依頼（`Command`）を
 //! エディタコンポーネント（`EditorState`）に当てる解釈器。テキスト本体はエディタコンポーネントが持つ。
 //!
 //! このファイルは [`DocumentView`] の定義・作り方・描き方（全体の流れ）だけを持ち、機能はモジュールに分けている。
 //! `DocumentView` が持つのは、土台（設定・外界・付帯情報・エディタコンポーネント）と、機能ごとの型が 1 つずつ
-//! （[`VimSide`] [`FindBar`] [`AiBar`] など）。新しい機能もフィールドを直に足さず、自分のモジュールに自分の型を持つ。
+//! （[`VimSide`] [`FindBar`] など）。新しい機能もフィールドを直に足さず、自分のモジュールに自分の型を持つ。
 //! 機能の中で済む処理はその型のメソッドにし、エディタ・フォーカス・知らせなど `DocumentView` 全体に触れる依頼は、
-//! 型がデータ（`AiEffect` など）で返して、ここで解釈する。機能のモジュールに `impl DocumentView` を書くのは、
+//! 型がデータ（`FindEffect` など）で返して、ここで解釈する。機能のモジュールに `impl DocumentView` を書くのは、
 //! この解釈器と、アクション・キー・マウスの入口だけ。本文の場所に出すものの種類（テキスト・差分の一覧・表）は
 //! [`Body`] で、種類を足すときはそこに足し、`match` が教える場所を直す:
 //!
 //! | モジュール | 役割 |
 //! | --- | --- |
 //! | `editor` | エディタコンポーネントの用意と、選択・スクロールなどの操作。テキストを変える唯一の入口（`change_text`。読み取り専用の判定） |
+//! | `edit_history` | 影の履歴（テキストに起きた編集を Core の履歴に記録する。元に戻すにはまだ使わない） |
 //! | `key_input` | GPUI のキーを zz-core のキーに直す（Vim と表で共通） |
 //! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
 //! | `vim_commands` | Vim の状態機械と、その Shell 側の持ち物（`VimSide`: コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンド・キーの時刻）。Vim に起きたことを渡し、返った依頼（`Command`）を当てる解釈器。クリップボードの読み込み |
@@ -28,15 +29,14 @@
 //! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::Listing`） |
 //! | `key_hints` | キーの案内（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
-//! | `find_bar` `ai_bar` `chat` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI に頼むバー、AI とのチャット、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
+//! | `find_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `grid` | CSV / TSV の表表示（`Body::Table`）。表（`GridPane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `grid/host.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
-mod ai_bar;
 mod annotations;
-mod chat;
 mod command_line;
 mod context_menu;
 pub(super) mod cursor;
+mod edit_history;
 mod editor;
 mod ex_effects;
 mod find_bar;
@@ -74,7 +74,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::{
     Theme,
-    input::{EditorState, InputEvent},
+    input::{EditorState, InputEditsEvent, InputEvent},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -94,7 +94,6 @@ use crate::actions::TABLE_CONTEXT;
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
-use ai_bar::AiBar;
 use cursor::Blink;
 use editor::editor_background;
 use find_bar::FindBar;
@@ -188,6 +187,8 @@ pub struct DocumentView {
     selection_summary: SummaryMemo,
     /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
     applied: Applied,
+    /// 影の履歴（テキストに起きた編集の記録）
+    history: edit_history::EditRecorder,
 
     /// Vim の状態機械と、その Shell 側の持ち物（コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンドなど）
     vim: VimSide,
@@ -218,10 +219,6 @@ pub struct DocumentView {
 
     /// 検索・置換バー
     find: FindBar,
-    /// AI に頼むバー
-    ai: AiBar,
-    /// AI とのチャット
-    chat: chat::AiChat,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -308,7 +305,6 @@ impl DocumentView {
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBar::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
-        let (ai, ai_subscription) = AiBar::new(window, cx);
         // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる
         let theme_changed = cx.observe_global_in::<Theme>(window, |this, _, cx| {
             this.sync_language(cx);
@@ -316,12 +312,13 @@ impl DocumentView {
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
             .chain(find_subscriptions)
-            .chain([command_line_subscription, ai_subscription, theme_changed])
+            .chain([command_line_subscription, theme_changed])
             .collect();
         let mut this = Self {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
             applied: Applied::new(&config, &document, column_colors),
+            history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(vim_commands::vim_settings(&config, &document), command_line),
             focus: FocusState::new(cx),
             selection: SelectionWatch::default(),
@@ -335,8 +332,6 @@ impl DocumentView {
             file_mode: None,
             git: GitStatus::default(),
             find,
-            ai,
-            chat: chat::AiChat::default(),
             body: Body::Text,
             config,
             host,
@@ -353,7 +348,7 @@ impl DocumentView {
         state: &Entity<EditorState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> [Subscription; 3] {
+    ) -> [Subscription; 4] {
         let weak = cx.entity().downgrade();
         [
             cx.subscribe_in(state, window, |this, _, event: &InputEvent, window, cx| {
@@ -366,6 +361,10 @@ impl DocumentView {
                     _ => {}
                 }
                 cx.notify();
+            }),
+            // 範囲つきの変化の知らせ（`InputEvent::Change` の直前に届く）を、影の履歴に記録する
+            cx.subscribe(state, |this, _, event: &InputEditsEvent, _| {
+                this.history.record(event.edits());
             }),
             // エディタコンポーネントの状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
             cx.observe_in(state, window, |this, _, window, cx| {
@@ -417,7 +416,6 @@ impl DocumentView {
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.resume_chat(window, cx);
         self.check_selection(window, cx);
         self.sync_cursor(cx);
         // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す
@@ -437,10 +435,9 @@ impl DocumentView {
         self.read_clipboard(window, cx);
     }
 
-    /// 入力欄（検索・置換・AI・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
+    /// 入力欄（検索・置換・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
     fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
-        self.ai.label_inputs(label, window, cx);
         if let Some(pane) = self.body.table() {
             pane.update(cx, |pane, cx| pane.label_inputs(label, window, cx));
         }
@@ -452,7 +449,6 @@ impl DocumentView {
 impl DocumentView {
     fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
         let mut placeholders = self.find.placeholders(cx);
-        placeholders.extend(self.ai.placeholders(cx));
         if let Some(pane) = self.body.table() {
             placeholders.extend(pane.read(cx).placeholders(cx));
         }
@@ -568,7 +564,7 @@ impl DocumentView {
     }
 
     /// 今の版の全文。版が同じなら前と同じ写し（同じ `Arc`）を貸すので、何度呼んでも写すのは版ごとに 1 回。
-    /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分・AI）は、ここから借りる
+    /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分）は、ここから借りる
     pub fn text(&self, cx: &App) -> Arc<str> {
         self.text_copy
             .get(self.document.version(), self.state.read(cx).text())
@@ -628,7 +624,6 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::telemetry::span("document.render");
         self.schedule_message_clear(cx);
-        let ai_bar = self.ai.render(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);
@@ -647,7 +642,6 @@ impl Render for DocumentView {
         let root = self.with_ignored_edit_notice(root, cx);
         let root = Self::with_table_actions(root, cx);
         Self::with_feature_actions(root, cx)
-            .children(ai_bar)
             .children(find_bar)
             .children(filter_bar)
             .children(sort_bar)
@@ -701,7 +695,7 @@ impl DocumentView {
         }
     }
 
-    /// 検索・AI・同じ語を選ぶ・表示の切り替えのアクションを受ける
+    /// 検索・同じ語を選ぶ・表示の切り替えのアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             .on_action(cx.listener(Self::show_find))
@@ -710,9 +704,6 @@ impl DocumentView {
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
-            .on_action(cx.listener(Self::show_ai))
-            .on_action(cx.listener(Self::send_chat))
-            .on_action(cx.listener(Self::stop_chat))
             .on_action(cx.listener(Self::select_next_occurrence))
             .on_action(cx.listener(Self::toggle_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))

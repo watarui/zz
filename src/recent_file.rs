@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::command::CommandId;
 
 const FILE_NAME: &str = "recent.json";
 const COMMANDS_FILE_NAME: &str = "recent_commands.json";
@@ -26,7 +27,12 @@ pub fn load(limit: usize) -> Recent {
 /// 最近使ったコマンドを読む。ないとき・読めないときは、[`load`] と同じく空の一覧
 /// （使い直せば戻るので退避まではしない）
 pub fn load_commands() -> RecentCommands {
-    RecentCommands::from_saved(load_list(COMMANDS_FILE_NAME))
+    commands_from(&load_list(COMMANDS_FILE_NAME))
+}
+
+/// 読んだ ID の並びから作る。コマンドの ID でないもの（手で書き換えたものなど）は読み飛ばす
+fn commands_from(ids: &[String]) -> RecentCommands {
+    RecentCommands::from_saved(ids.iter().filter_map(|id| CommandId::parse(id)))
 }
 
 /// データフォルダの `name` の配列を読む。ないとき・読めないときは空（読めなければログに残す）
@@ -56,7 +62,8 @@ pub fn save(recent: &Recent) -> std::io::Result<()> {
 
 /// 最近使ったコマンドを書き出す
 pub fn save_commands(recent: &RecentCommands) -> std::io::Result<()> {
-    save_list(COMMANDS_FILE_NAME, recent.ids())
+    let ids: Vec<&str> = recent.ids().iter().map(|id| id.as_str()).collect();
+    save_list(COMMANDS_FILE_NAME, &ids)
 }
 
 fn save_list<T: serde::Serialize>(name: &str, items: &[T]) -> std::io::Result<()> {
@@ -95,5 +102,21 @@ mod tests {
             Ok(vec!["tab.close".to_string(), "zz.open_log".to_string()])
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// コマンドの ID でないものは読み飛ばし、残りを新しい順のまま読む
+    #[test]
+    fn unknown_command_ids_are_skipped() {
+        let saved = [
+            "tab.close",
+            "tab.no_such_command",
+            "Tab.Close",
+            "zz.open_log",
+        ]
+        .map(String::from);
+        assert_eq!(
+            commands_from(&saved).ids(),
+            [CommandId::CloseTab, CommandId::OpenLog]
+        );
     }
 }

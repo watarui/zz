@@ -72,14 +72,6 @@ soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.
 recent = 100                     # How many recent files to remember (1-1000)
 read_only_tracked = false        # Open files tracked by git read-only (click the lock in the status bar to edit)
 
-[ai]
-# Command run by Cmd-K (Ctrl-K on Linux). Runs with $SHELL -c; the instruction and text are passed on stdin
-# The palette's "ai: send chat" uses it too: the whole text of the tab is passed to this command
-command = "claude -p --tools '' --strict-mcp-config --no-session-persistence"
-# Command for large files (over 500 KB). Runs in an empty folder holding only a copy of the file,
-# and the AI reads that file to answer (questions only; no rewriting)
-file_command = "claude -p --restricted --tools Read,Grep --allowedTools Read,Grep --strict-mcp-config --no-session-persistence"
-
 [log]
 level = "info"                   # Log verbosity (open it with "zz: open log" in the palette): "off" / "error" / "warn" / "info" / "debug" / "trace" (also records typed keys)
 "##;

@@ -277,11 +277,6 @@ impl DocumentView {
             // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
             Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
             Command::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
-            Command::OpenFindBar => self.send_find(
-                zz_core::app::find::FindEvent::Show(zz_core::app::find::Panel::Find),
-                window,
-                cx,
-            ),
             Command::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
@@ -294,7 +289,6 @@ impl DocumentView {
             }
             Command::Revert => self.revert(window, cx),
             Command::ShowDirectory => self.show_directory(),
-            Command::Chat => self.send_chat(&crate::actions::SendChat, window, cx),
             Command::Insert {
                 source,
                 at,

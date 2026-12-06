@@ -119,8 +119,6 @@ pub struct Workspace {
 /// 開くもの
 pub enum Open {
     Scratch,
-    /// AI とのチャットを始めるスクラッチパッド
-    Chat,
     /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
     Keys(String),
     File(PathBuf, DecodedDocument),
@@ -271,18 +269,6 @@ impl Workspace {
             Some(id) => self.send(TabsEvent::Select(id), window, cx),
             None => self.open(Open::Keys(text), window, cx),
         }
-    }
-
-    /// 新しいチャットのタブを開き、送り方をステータスバーで知らせる（送るのにキーがないので、気づけるように）
-    fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open(Open::Chat, window, cx);
-        let how = match self.config.keymap {
-            Keymap::Vim => t("To send it to the AI, type :chat"),
-            Keymap::Plain => {
-                t("To send it to the AI, choose \"ai: send chat\" in the command palette")
-            }
-        };
-        self.inform(how, cx);
     }
 
     /// 設定ファイルをタブで開く（なければひな形を作る）
@@ -436,7 +422,6 @@ impl Workspace {
         let (config, host) = (self.config.clone(), self.host.clone());
         let view = cx.new(|cx| match open {
             Open::Scratch => DocumentView::scratch(config, host, String::new(), window, cx),
-            Open::Chat => DocumentView::chat(config, host, window, cx),
             Open::Keys(text) => {
                 let markdown = crate::languages::current()
                     .by_name("Markdown")
@@ -709,13 +694,15 @@ impl Workspace {
         }
     }
 
-    /// Vim の `:ls` `:bn` `:b 3` `:enew` `:e ファイル` `:wa` `:qa`
+    /// Vim の `:ls` `:bn` `:b 3` `:b#` `:enew` `:e ファイル` `:wa` `:qa`
     fn tab_request(&mut self, request: TabRequest, window: &mut Window, cx: &mut Context<Self>) {
         match request {
             TabRequest::List => self.toggle_file_finder(window, cx),
             TabRequest::Next => self.send(TabsEvent::SelectNext, window, cx),
             TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
             TabRequest::Go(index) => self.select_index(index, window, cx),
+            TabRequest::Last => self.send(TabsEvent::SelectLast, window, cx),
+            TabRequest::Alternate => self.send(TabsEvent::SelectAlternate, window, cx),
             TabRequest::New => self.open(Open::Scratch, window, cx),
             TabRequest::Edit(name) => {
                 let home = self.host.home_dir();
@@ -746,9 +733,6 @@ impl Workspace {
         let root = root
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open(Open::Scratch, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &actions::NewChat, window, cx| {
-                this.open_chat(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);

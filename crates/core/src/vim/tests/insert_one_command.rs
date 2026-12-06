@@ -1,0 +1,175 @@
+//! Insert モードの `Ctrl-O`（Normal モードのコマンドを 1 つ打ち、Insert モードへ戻る）。
+//! 期待値は Neovim 0.12（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
+//! 戻った所がわかるよう、戻ってから `y` を打って Esc で抜ける
+
+use super::Harness;
+use crate::vim::ModeKind;
+
+/// （前のテキスト, キー, あとのテキスト）。カーソルは `|`。どれも Normal モードで終わる
+const CASES: &[(&str, &str, &str)] = &[
+    // 動くだけのコマンド: 動いた先から入力する。行末で押したら、行末に戻る
+    ("ab|cd\nef gh", "ix<C-o>0y<Esc>", "|yabxcd\nef gh"),
+    ("ab|cd\nef gh", "A<C-o>0y<Esc>", "|yabcd\nef gh"),
+    // 1 文字の行の行末で押して、その文字の上から戻る: 行末へ。`0` `^` で動いたら行末で押したことを忘れる
+    ("x|1", "OZ<C-o>hy<Esc>", "Z|y\nx1"),
+    ("x|1", "OZ<C-o>g0y<Esc>", "Z|y\nx1"),
+    ("x|1", "OZ<C-o>0y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o>^y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o>d0y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o>v0<Esc>y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o><C-v>0(g<C-a>Z<Esc>", "|ZZ\nx1"),
+    ("ab|cd\nef gh", "ix<C-o>hy<Esc>", "ab|yxcd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>wy<Esc>", "abxcd\n|yef gh"),
+    ("ab|cd\nef gh", "ix<C-o>ey<Esc>", "abxc|yd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>$y<Esc>", "abxcd|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>jy<Esc>", "abxcd\nef |ygh"),
+    ("ab|cd\nef gh", "ix<C-o>Gy<Esc>", "abxcd\nef |ygh"),
+    ("ab|cd\nef gh", "A<C-o>ggy<Esc>", "abcd|y\nef gh"),
+    // 行末で押して下の行へ: 列は行末のまま（下の行の最後の文字の前）。動けなければ行末へ戻る
+    ("ab|cd\nef gh", "A<C-o>jy<Esc>", "abcd\nef g|yh"),
+    ("ab|cd\nef gh", "A<C-o>ky<Esc>", "abcd|y\nef gh"),
+    ("ab\nc|d\nef\n\ngh", "A<C-o>ky<Esc>", "ab|y\ncd\nef\n\ngh"),
+    ("ab|cd\nef gh", "ix<C-o>fey<Esc>", "abx|ycd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>/e<CR>y<Esc>", "abxcd\n|yef gh"),
+    // 何もしないで戻る（Esc・コマンドラインを閉じる・打ちかけのキーを捨てる）
+    ("ab|cd\nef gh", "ix<C-o><Esc>y<Esc>", "abx|ycd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>:<Esc>y<Esc>", "abx|ycd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>2<Esc>y<Esc>", "abx|ycd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>d<Esc>y<Esc>", "abx|ycd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>dy<Esc>", "ab|xcd\nef gh"),
+    // 変えるコマンド。消して行末に残ったら、行末から
+    ("ab|cd\nef gh", "ix<C-o>2xy<Esc>", "abx|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>Dy<Esc>", "abx|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>dwy<Esc>", "abx|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>Xy<Esc>", "ab|ycd\nef gh"),
+    ("ab\nc|d\nef\n\ngh", "i<C-o>2Dy<Esc>", "ab\nc|y\n\ngh"),
+    ("ab\nc|d\nef\n\ngh", "i<C-o>d}y<Esc>", "ab\nc|y\n\ngh"),
+    ("ab|cd\nef gh", "ix<C-o>ddy<Esc>", "ef |ygh"),
+    ("ab|cd\nef gh", "A<C-o>ddy<Esc>", "ef gh|y"),
+    ("ab\nc|d\nef\n\ngh", "A<C-o>ddy<Esc>", "ab\nef|y\n\ngh"),
+    ("abc\nd|e", "A<C-o>ddy<Esc>", "ab|yc"),
+    ("ab|cd\nef gh", "i<C-o>~y<Esc>", "abC|yd\nef gh"),
+    ("ab\nc|d\nef\n\ngh", "i<C-o>3~y<Esc>", "ab\ncD|y\nef\n\ngh"),
+    ("ab|cd\nef gh", "ix<C-o>rZy<Esc>", "abx|yZd\nef gh"),
+    ("ab|cd\nef gh", "A<C-o>rZy<Esc>", "abcZ|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>Jy<Esc>", "abxcd|y ef gh"),
+    ("ab|c\n\nd", "i<C-o>3Jy<Esc>", "abc|y d"),
+    ("ab|c\n\nd", "i<C-o>gJy<Esc>", "abc|y\nd"),
+    ("ab|c\n \nd", "i<C-o>vjJy<Esc>", "abc|y\nd"),
+    ("    x1 \"q| r\"\n ", "I<C-o>Jy<Esc>", "    x1 \"q r\"|y"),
+    (
+        "    x1 \"q| r\"\n ",
+        "I<C-o>:j<CR>y<Esc>",
+        "    |yx1 \"q r\"",
+    ),
+    ("ab|cd\nef gh", "ix<C-o>>>y<Esc>", "   |y abxcd\nef gh"),
+    ("ab|cd\nef gh", "A<C-o>>>y<Esc>", "    |yabcd\nef gh"),
+    // 列を保って移り、行末より右なら行末へ
+    ("ab|cd\nef", "i<C-o>ddy<Esc>", "ef|y"),
+    ("  fo|o", "i<C-o><<y<Esc>", "foo|y"),
+    ("abcd|e\nfg", "i<C-o>Gy<Esc>", "abcde\nfg|y"),
+    ("ab|cd\nef gh", "ix<C-o>:s/a/A/<CR>y<Esc>", "|yAbxcd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>] y<Esc>", "abx|ycd\n\nef gh"),
+    // 貼り付け: 1 行の文字列なら貼った後ろから
+    ("ab|cd\nef gh", "ylix<C-o>py<Esc>", "abxcc|yd\nef gh"),
+    ("ab|cd\nef gh", "ylix<C-o>Py<Esc>", "abxc|ycd\nef gh"),
+    ("ab|cd\nef gh", "ylA<C-o>Py<Esc>", "abccd|y\nef gh"),
+    ("ab|cd\nef gh", "yyix<C-o>py<Esc>", "abxcd\n|yabcd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>\"ayyy<Esc>", "abx|ycd\nef gh"),
+    // Visual モードの間は待ち、抜けたら戻る
+    ("ab|cd\nef gh", "ix<C-o>vldy<Esc>", "abx|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>vl<Esc>y<Esc>", "abxc|yd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>v<Esc>y<Esc>", "abx|ycd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>Vdy<Esc>", "ef |ygh"),
+    ("ab|cd\nef gh", "ix<C-o>vjdy<Esc>", "abx|yh"),
+    ("ab|cd\nef gh", "A<C-o>vhdy<Esc>", "ab|y\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>vlly<Esc>", "ab|xcd\nef gh"),
+    ("ab|cd\nef", "i<C-o>Vdy<Esc>", "ef|y"),
+    // 選択が行末から始まっていたら（短い行へ `k`）、行末へ
+    ("ab\nde|f", "A<C-o>vky<Esc>", "a|b\ndef"),
+    ("ab\nde|f", "A<C-o>vkdy<Esc>", "ab|y"),
+    ("ab\nde|f", "A<C-o>vk~y<Esc>", "ab|y\nDEF"),
+    ("0x|1f\n ", "jIZ Z<C-o>vggUy<Esc>", "0x1f|y\n Z Z"),
+    // 何も打っていない自動の字下げは消す（列は字下げの後ろのまま）
+    ("    a|b\ncd", "o<C-o>:<Esc>y<Esc>", "    ab\n|y\ncd"),
+    ("    a|b\ncd", "o<C-o>ky<Esc>", "    |yab\n\ncd"),
+    // 矩形の挿入はほかの行にも入れ、`I` `A` なら矩形の左上から
+    (
+        "a|bc\ndef\nghi",
+        "<C-v>jIx<C-o>:<Esc>y<Esc>",
+        "a|yxbc\ndxef\nghi",
+    ),
+    (
+        "a|bc\ndef\nghi",
+        "<C-v>jcx<C-o>:<Esc>y<Esc>",
+        "ax|yc\ndxf\nghi",
+    ),
+    // 回数付きの入力の残りは足さない
+    ("ab|cd\nef gh", "3ix<C-o>0y<Esc>", "|yabxcd\nef gh"),
+    // `.` は、戻ってから打った入力を `i` で（何も打たなければ、コマンドか前の入力）
+    ("ab|cd\nef gh", "ix<C-o>0y<Esc>.", "|yyabxcd\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>0y<Esc>j.", "yabxcd\n|yef gh"),
+    ("ab|cd\nef gh", "3ix<C-o>0y<Esc>j.", "yabxcd\n|yef gh"),
+    ("ab|cd\nef gh", "ix<C-o>0<Esc>j.", "abxcd\n|xef gh"),
+    ("ab|cd\nef gh", "ix<C-o>x<Esc>.", "ab|d\nef gh"),
+    ("ab|cd\nef gh", "ix<C-o>xy<Esc>.", "abx|yyd\nef gh"),
+    // マクロも `Ctrl-O` ごと再生する
+    ("ab|cd\nef gh", "qaix<C-o>0y<Esc>qj@a", "yabxcd\n|yxef gh"),
+    ("ab|cd\nef gh", "qaA!<C-o>0-<Esc>jq@a", "-abcd!\n|-ef gh!"),
+];
+
+#[test]
+fn ctrl_o_runs_one_normal_command_and_comes_back() {
+    for (before, keys, after) in CASES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys:?} on {before:?}");
+    }
+}
+
+/// コマンドを待つ間は Normal モードで、ステータスバーに `(insert)` を出す。打ち終えたら Insert モード
+#[test]
+fn the_status_shows_insert_until_the_command_is_done() {
+    let mut vim = Harness::new("ab|cd");
+    vim.keys("i<C-o>");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.vim.pending_keys(), "(insert)");
+    vim.keys("2d");
+    assert_eq!(vim.vim.pending_keys(), "(insert) 2d");
+    vim.keys("l");
+    assert_eq!(vim.mode(), ModeKind::Insert);
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(vim.marked(), "ab|");
+}
+
+/// コマンドが自分で Insert モードに入ったら、そのまま（抜けたら Normal モード）
+#[test]
+fn a_command_that_starts_insert_mode_just_continues() {
+    let mut vim = Harness::new("ab|cd\nef");
+    vim.keys("ix<C-o>oy<Esc>");
+    assert_eq!(vim.marked(), "abxcd\n|y\nef");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    vim.keys("j.");
+    assert_eq!(vim.marked(), "abxcd\ny\nef\n|y");
+}
+
+/// 元に戻すとき、カーソルはエディタが置く（戻した所から入力する）
+#[test]
+fn undo_comes_back_where_the_editor_puts_the_cursor() {
+    let mut vim = Harness::new("ab|cd");
+    vim.keys("ix<C-o>uy<Esc>");
+    assert_eq!(vim.marked(), "ab|ycd");
+}
+
+/// 戻ってすぐ `jk` で抜けたら、何も打っていない（`.` はコマンドのまま。zz の設定の `jk` を Neovim の
+/// `inoremap jk <Esc>` と同じに）。`j` で始めて抜けなければ、`j` から `.` に残す
+#[test]
+fn leaving_with_jk_right_after_coming_back_types_nothing() {
+    let mut vim = Harness::new("ab|cd\nef");
+    vim.keys("i<C-o>xjk.");
+    assert_eq!(vim.marked(), "a|d\nef");
+    let mut vim = Harness::new("ab|cd\nef");
+    vim.keys("i<C-o>0jx<Esc>j.");
+    assert_eq!(vim.marked(), "jxabcd\nej|xf");
+}

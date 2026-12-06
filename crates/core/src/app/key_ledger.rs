@@ -12,17 +12,18 @@
 //! 同じ入力なら同じ出力（日付・版・OS を入れない）。
 
 use crate::app::grid;
+use crate::command::CommandId;
 use crate::i18n::{Language, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{self, Chord, Lead, Operator, Origin, Place, Places};
-use crate::vim::ledger::{self, Compared, Row, Stance};
+use crate::vim::ledger::{self, Row, Stance};
 use crate::vim::{KeyHint, ledger::Note};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表から作って渡す。Core は Action を知らない）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shortcut {
-    /// コマンドの ID（`workspace.new_tab`）
-    pub id: &'static str,
+    /// コマンド（台帳には ID の `workspace.new_tab` を出す）
+    pub id: CommandId,
     /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
     pub label: Option<&'static str>,
     /// 割り当てたキー（空ならキーなし。パレットからだけ）
@@ -74,18 +75,19 @@ type Belongs = fn(Option<Lead>) -> bool;
 /// Neovim と意図して違う決めごとを並べる章（1・2・4 章の「一部違う」が、この章の行の番号を指す）
 const DIFFERENCES: usize = 6;
 
-/// 6 章に並ぶ決めごと（Neovim と意図して違うもの）。並びが 6 章の行の番号になる
-fn differences() -> impl Iterator<Item = &'static Note> {
-    ledger::NOTES
-        .iter()
-        .filter(|note| matches!(note.stance, Stance::Differs(_)))
+/// 6 章に並ぶ決めごと（Neovim と意図して違うもの）と、その「zz では」の文。並びが 6 章の行の番号になる
+fn differences() -> impl Iterator<Item = (&'static Note, &'static str)> {
+    ledger::NOTES.iter().filter_map(|note| match note.stance {
+        Stance::Differs { zz, .. } => Some((note, zz)),
+        Stance::Planned | Stance::OnRequest | Stance::Rejected => None,
+    })
 }
 
 /// 6 章の行のうち、`is_row` で見分ける台帳の行を指す決めごとの連番（1 から）
 fn differences_on(is_row: impl Fn(Row) -> bool) -> Vec<usize> {
     differences()
         .enumerate()
-        .filter(|(_, note)| note.rows.iter().any(|&row| is_row(row)))
+        .filter(|(_, (note, _))| note.rows.iter().any(|&row| is_row(row)))
         .map(|(index, _)| index + 1)
         .collect()
 }
@@ -433,13 +435,13 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r t d in Insert. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-t (new tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). Ctrl-a stays Select All."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
             let command = match shortcut.label {
-                Some(label) => format!("{} {}", self.cell(label), code(shortcut.id)),
-                None => code(shortcut.id),
+                Some(label) => format!("{} {}", self.cell(label), code(shortcut.id.as_str())),
+                None => code(shortcut.id.as_str()),
             };
             if shortcut.keys.is_empty() {
                 rows.push(vec![
@@ -491,34 +493,24 @@ impl Doc {
             crate::text!("Different from Neovim on purpose"),
         );
         self.paragraph(crate::text!(
-            "Diff test: zz is compared with Neovim on random keys. Skipped = cases that hit this difference are not compared; not generated = the test does not type these keys."
+            "The automatic comparison with Neovim (the diff test) also treats these differences as allowed."
         ));
         let rows: Vec<Vec<String>> = differences()
-            .map(|note| {
-                let test = match note.stance {
-                    Stance::Differs(Compared::Skipped(_)) => self.cell(crate::text!("skipped")),
-                    Stance::Differs(Compared::NotGenerated) => {
-                        self.cell(crate::text!("not generated"))
-                    }
-                    Stance::Differs(Compared::OutOfScope)
-                    | Stance::Planned
-                    | Stance::OnRequest
-                    | Stance::Rejected => String::new(),
-                };
+            .map(|(note, zz)| {
                 vec![
                     codes(note.keys),
-                    self.cell(note.about),
+                    self.cell(note.neovim),
+                    self.cell(zz),
                     self.cell(note.reason),
-                    test,
                 ]
             })
             .collect();
         self.table(
             &[
                 crate::text!("Keys"),
-                crate::text!("zz does"),
+                crate::text!("In Neovim"),
+                crate::text!("In zz"),
                 crate::text!("Why"),
-                crate::text!("Diff test"),
             ],
             &rows,
         );
@@ -537,7 +529,7 @@ impl Doc {
             rows.extend(notes.map(|note: &Note| {
                 vec![
                     codes(note.keys),
-                    self.cell(note.about),
+                    self.cell(note.neovim),
                     self.cell(status),
                     self.cell(note.reason),
                 ]
@@ -546,7 +538,7 @@ impl Doc {
         self.table(
             &[
                 crate::text!("Keys"),
-                crate::text!("What"),
+                crate::text!("In Neovim"),
                 crate::text!("Status"),
                 crate::text!("Why"),
             ],
@@ -556,7 +548,7 @@ impl Doc {
 }
 
 /// 割り当ての表のキーの書き方: 前置きとキーを続ける（`gg` `ZZ`）。Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、
-/// 空白は `Space`
+/// 空白は `Space`（前置きのあとは `] Space`）
 fn key_name(lead: Option<Lead>, chord: Chord) -> String {
     let key = match chord {
         Chord::Char(' ') => "Space".to_string(),
@@ -565,7 +557,7 @@ fn key_name(lead: Option<Lead>, chord: Chord) -> String {
     };
     match (lead, chord) {
         (None, _) => key,
-        (Some(lead), Chord::Control(_)) => format!("{} {key}", lead.key()),
+        (Some(lead), Chord::Control(_) | Chord::Char(' ')) => format!("{} {key}", lead.key()),
         (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
     }
 }
@@ -626,7 +618,7 @@ mod tests {
     fn shortcuts() -> Vec<Shortcut> {
         vec![
             Shortcut {
-                id: "workspace.new_tab",
+                id: CommandId::NewTab,
                 label: Some(crate::text!("New Tab")),
                 keys: vec![ShortcutKey {
                     macos: vec!["cmd-t".to_string()],
@@ -636,7 +628,7 @@ mod tests {
                 }],
             },
             Shortcut {
-                id: "zz.show_keys",
+                id: CommandId::ShowKeys,
                 label: Some(crate::text!("Show Keys")),
                 keys: Vec::new(),
             },
@@ -728,6 +720,72 @@ mod tests {
         }
     }
 
+    /// 6 章の表の列は「キー・Neovim では・zz では・理由」、7 章は「キー・Neovim では・状態・理由」で、どの決めごとも
+    /// 自分の行の番号のところに、その並びで出る（理由が上の行と同じなら「同上」）
+    #[test]
+    fn chapters_six_and_seven_show_each_note_in_its_columns() {
+        let text = markdown(Language::En, &shortcuts());
+        // 章の表の行（見出しの行と、番号の付いた行）
+        let table = |chapter: usize| -> Vec<Vec<String>> {
+            let part = text.split(&format!("\n## {chapter}. ")).nth(1).unwrap();
+            let part = part.split("\n## ").next().unwrap();
+            part.lines()
+                .filter(|line| line.starts_with('|') && !line.starts_with("| ---"))
+                .map(cells)
+                .collect()
+        };
+        // 決めごとから組み立てた行（`cells` は `\|` を `|` に戻すので、ここもそろえる）
+        let expected = |number: String, note: &Note, third: &str, above: Option<&Note>| {
+            let keys = if note.keys.is_empty() {
+                NONE.to_string()
+            } else {
+                codes(note.keys).replace("\\|", "|")
+            };
+            let repeated = above.is_some_and(|above| above.reason == note.reason)
+                && note.reason.chars().count() >= REPEATED_FROM;
+            let reason = if repeated {
+                "Same as above"
+            } else {
+                note.reason
+            };
+            vec![
+                number,
+                keys,
+                note.neovim.to_string(),
+                third.to_string(),
+                reason.to_string(),
+            ]
+        };
+
+        let sixth = table(DIFFERENCES);
+        assert_eq!(sixth[0], ["No.", "Keys", "In Neovim", "In zz", "Why"]);
+        let notes: Vec<(&Note, &str)> = differences().collect();
+        assert_eq!(sixth.len(), notes.len() + 1);
+        for (index, &(note, zz)) in notes.iter().enumerate() {
+            let above = index.checked_sub(1).map(|above| notes[above].0);
+            let number = format!("{DIFFERENCES}-{}", index + 1);
+            assert_eq!(sixth[index + 1], expected(number, note, zz, above));
+        }
+
+        let seventh = table(7);
+        assert_eq!(seventh[0], ["No.", "Keys", "In Neovim", "Status", "Why"]);
+        let mut rows = 0;
+        let mut above = None;
+        for (stance, status) in [
+            (Stance::Planned, "planned"),
+            (Stance::OnRequest, "on request"),
+            (Stance::Rejected, "rejected"),
+        ] {
+            for note in ledger::NOTES.iter().filter(|note| note.stance == stance) {
+                rows += 1;
+                let number = format!("7-{rows}");
+                assert_eq!(seventh[rows], expected(number, note, status, above));
+                above = Some(note);
+            }
+        }
+        assert_eq!(seventh.len(), rows + 1);
+    }
+
     /// 6 章の決めごとが指す行は、1・2・4 章の「Neovim」の欄が「同じ」でない。由来が同じ行は「一部違う」で、
     /// 指している決めごとの 6 章の行の番号をすべて並べる（`partly differs (6-3, 6-21)`）
     #[test]
@@ -756,7 +814,7 @@ mod tests {
         let pointing = |is_row: &dyn Fn(Row) -> bool| -> Vec<String> {
             ledger::NOTES
                 .iter()
-                .filter(|note| matches!(note.stance, Stance::Differs(_)))
+                .filter(|note| matches!(note.stance, Stance::Differs { .. }))
                 .enumerate()
                 .filter(|(_, note)| note.rows.iter().any(|&row| is_row(row)))
                 .map(|(index, _)| format!("6-{}", index + 1))
@@ -869,7 +927,7 @@ mod tests {
     fn keys_in_chapter_six_point_to_their_rows() {
         let differences = ledger::NOTES
             .iter()
-            .filter(|note| matches!(note.stance, Stance::Differs(_)));
+            .filter(|note| matches!(note.stance, Stance::Differs { .. }));
         for note in differences {
             for &key in note.keys {
                 let bindings: Vec<_> = keymap::VIM
@@ -892,7 +950,7 @@ mod tests {
                         || others.iter().any(|other| row.is_other_key(other))
                         || commands.iter().any(|entry| row.is_ex(entry))
                 });
-                assert!(points, "{key}（{}）", note.about);
+                assert!(points, "{key}（{}）", note.neovim);
             }
         }
     }
@@ -941,6 +999,33 @@ mod tests {
         assert!(text.contains(&listed), "{listed}");
     }
 
+    /// 5 章の Linux の段落に並べた Insert の Ctrl のキーは、Insert モードの Vim が受け取る Ctrl の文字のキーすべて
+    /// （Esc と同じ Ctrl-[ と Ctrl-c のほか。並びは問わない）
+    #[test]
+    fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes_in_insert() {
+        use std::collections::BTreeSet;
+
+        let taken: BTreeSet<String> = ('a'..='z')
+            .filter(|&ch| ch != 'c')
+            .filter(|&ch| {
+                let mut vim = crate::vim::harness::Harness::insert("ab|cd");
+                vim.control(ch);
+                vim.last_handled
+            })
+            .map(String::from)
+            .collect();
+        let text = markdown(Language::En, &shortcuts());
+        let listed: BTreeSet<String> = text
+            .split(" in Insert.")
+            .next()
+            .and_then(|before| before.rsplit("Ctrl-").next())
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        assert_eq!(listed, taken);
+    }
+
     /// 3 章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）
     #[test]
     fn table_view_rows_always_name_the_key() {
@@ -966,17 +1051,15 @@ mod tests {
     #[test]
     fn japanese_translates_headings_descriptions_and_reasons() {
         let text = markdown(Language::Ja, &shortcuts());
-        let own = keymap::VIM
+        // Vim のキーの理由（Neovim と違うキー・zz だけのキー）
+        let reason = keymap::VIM
             .iter()
-            .find_map(|binding| match binding.origin {
-                Origin::Own(reason) => Some(reason),
-                _ => None,
-            })
+            .find_map(|binding| binding.origin.reason())
             .unwrap();
         for english in [
             crate::text!("Vim keys"),
             crate::text!("Go to the first line"),
-            own,
+            reason,
         ] {
             let japanese = translate(Language::Ja, english);
             assert_ne!(japanese, english);

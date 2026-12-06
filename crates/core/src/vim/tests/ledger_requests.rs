@@ -933,6 +933,20 @@ fn insert_ctrl_r_repeats_with_dot_macros_and_counts() {
             "ab\ncd\nebf\n bd\n |d",
         ),
         ("a|b x", "qqyiwwi<C-r>\"<Esc>q0@q", "ab a|babx"),
+        // 空のレジスタ・名前でないキーではマクロを止めない。貼る `Ctrl-R Ctrl-O` は E353 で止める
+        ("  foo.b|ar", "qaA<C-r>-Z<Esc>q0@a", "  foo.barZ|Z"),
+        ("  foo.b|ar", "qaA<C-r>(Z<Esc>q0@a", "  foo.barZ|Z"),
+        ("  foo.b|ar", "qaA<C-r><Esc>Z<Esc>q0@a", "  foo.barZ|Z"),
+        ("  foo.b|ar", "qaA<C-r><C-o>-Z<Esc>q0@a<Esc>", "  foo.bar|Z"),
+        ("  foo.b|ar", "qaA<C-o>h<C-r>-Z<Esc>q0@a", "  foo.bZ|Zar"),
+        // `Ctrl-O` から戻ってすぐの `Ctrl-R` は、入れたときだけ入力を始める（空のレジスタの名前は打った文字でない）
+        (
+            "ab|c",
+            "ylA<C-r>\"<C-o>h<C-r>1<Esc>o<C-r>.<Esc>",
+            "abcc\n|c",
+        ),
+        ("ab|c", "ylA<C-r>\"<C-o>h<C-r>1<Esc>0.", "abcc|c"),
+        ("ab|c", "ylA<C-r>\"<C-o>h<C-r>\"<Esc>0.", "|cabccc"),
         ("ab x", "qqwi<C-r>\"<Esc>q0yiw0@q", "ab a|bRx"),
         ("ab x", "qqwi<C-r>a<Esc>q0\"ayiw0@q", "ab a|bx"),
         ("a|b x", "yiwwi<C-r>\"<Esc>U", "ab |x"),
@@ -1014,10 +1028,21 @@ fn insert_ctrl_t_and_ctrl_d_keep_the_auto_indent_untouched() {
     ]);
 }
 
-/// `.` とマクロは `Ctrl-T` `Ctrl-D` を打ち直す（そのときの字下げからずらす）。`U` で行を戻せる
+/// `.` とマクロは `Ctrl-T` `Ctrl-D` を打ち直す（そのときの字下げからずらす）。`U` で行を戻せる。Insert モードの
+/// `Ctrl-O` から戻ってすぐに打っても、そこからの入力として残す
 #[test]
 fn insert_ctrl_t_and_ctrl_d_repeat_with_dot_and_macros() {
     check(&[
+        ("  foo.b|ar", "A<C-o>l<C-t>Z<Esc>.", "        foo.bar|ZZ"),
+        ("  foo.b|ar", "A<C-o>l<C-t><Esc>.", "        foo.b|ar"),
+        ("  foo.b|ar", "A<C-o>h<C-d>Z<Esc>.", "foo.b|ZZar"),
+        ("  foo.b|ar", "A<C-o>h0<C-d>Z<Esc>.", "foo.b|ZZar"),
+        (
+            "  foo.b|ar",
+            "qaA<C-o>h<C-t>Z<Esc>q0@a",
+            "        foo.bZ|Zar",
+        ),
+        ("  foo.b|ar", "qaA<C-o>h<C-t><Esc>q0@a", "        foo.|bar"),
         ("|abc\ndef", "A<C-t>Z<Esc>j.", "    abcZ\n    def|Z"),
         ("|abc\ndef", "AZ<C-t>Y<Esc>j.", "    abcZY\n    defZ|Y"),
         ("|abc", "o<C-t><C-t><Esc>.", "abc\n\n|"),
@@ -1114,13 +1139,24 @@ fn forced_motions_repeat_with_dot() {
     ]);
 }
 
-/// 形を決めたときの細かい所（差分テストで見つけた。Neovim で確かめた）: 動かない排他的なモーションを `Ctrl-V` で
-/// 矩形にしても、`d` `c` は何も消さない（`oap->empty`）。`V` で行単位にした `$` `g_` の `>` `<` は、動く前の列に着く
+/// 形を決めたときの細かい所（差分テストで見つけた。Neovim で確かめた）: 動かない排他的・行単位のモーション
+/// （最初の空白でない文字の上の `dd` `_`）を `Ctrl-V` で矩形にしても、`d` `c` は何も消さない（`oap->empty`。
+/// 行単位のモーションも排他的に数える。ほかのオペレータは 1 文字に当てる）。`V` で行単位にした `$` `g_` の `>` `<` は、
+/// 動く前の列に着く
 #[test]
 fn forced_motions_follow_the_details_of_neovim() {
     check(&[
         ("  foo.|bar", "c<C-v>/bar<CR>Z<Esc>", "  foo.|Zbar"),
         ("  foo.|bar", "d<C-v>/bar<CR>", "  foo.|bar"),
+        ("  |abc\nx", "d<C-v>d", "  |abc\nx"),
+        ("  |abc\nx", "c<C-v>cZ<Esc>j.", "  Zabc\n|Zx"),
+        ("|abc\nx", "d<C-v>_", "|abc\nx"),
+        ("|abc", "d<C-v>G", "|abc"),
+        ("e|nd.\n,", "+c<C-v>ca<C-d><Esc>", "end.\n|a,"),
+        ("  |abc\nx", "y<C-v>yP", "  |aabc\nx"),
+        ("  |abc\nx", "gU<C-v>gU", "  |Abc\nx"),
+        // 動いたなら、両端を含む矩形
+        ("a|bc\nxyz", "d<C-v>d", "|c\nxyz"),
         ("  foo.|bar", "cv/bar<CR>Z<Esc>", "  foo.|Zar"),
         (
             "x\nab|c def\ndefghijkl\nmnopqrstu",
@@ -1569,6 +1605,52 @@ fn percent_register_holds_the_file_name() {
     let mut vim = Harness::new("ab|c d");
     vim.keys("\"%p");
     assert_eq!(vim.messages, ["E32: No file name"]);
+}
+
+/// 矩形でヤンク・削除すると、矩形の左端に届かない短い行は矩形の幅の空白になる（Neovim の `block_prep`）。
+/// 左端でちょうど終わる行は空のまま、`$` の矩形の幅はいちばん長い行より 1 つ多い。main を取り込んだあとの
+/// 差分テストで、Insert の `Ctrl-R` で打つ矩形から見つけた
+#[test]
+fn block_registers_pad_lines_short_of_the_block() {
+    check(&[
+        (
+            "ab|cd\nx\nxyzw",
+            "<C-v>jjlyGo<Esc>p",
+            "abcd\nx\nxyzw\n|cd\n  \nzw",
+        ),
+        (
+            "ab|cd\nxy\nxyzw",
+            "<C-v>jjlyGo<Esc>p",
+            "abcd\nxy\nxyzw\n|cd\n\nzw",
+        ),
+        (
+            "a|bc\n\nxyz",
+            "<C-v>jj$yGo<Esc>p",
+            "abc\n\nxyz\n|bc\n   \nyz",
+        ),
+        ("a|bc\n\nxyz", "<C-v>jjlxGo<Esc>p", "a\n\nx\n|bc\n  \nyz"),
+        (
+            "a|bc\n\nxyz",
+            "<C-v>jjlcZ<Esc>Go<Esc>p",
+            "aZ\n\nxZ\n|bc\n  \nyz",
+        ),
+        (
+            "a|bc\n\nxyz",
+            "<C-v>jjly<C-v>jjpGo<Esc>p",
+            "abcc\n   \nxyzz\n|b\n \ny",
+        ),
+        // Insert の `Ctrl-R` は空白も打つ（次の行の字下げになる）
+        (
+            "a|bcde\n\nxyz",
+            "<C-v>jj$yGo<C-r>\"<Esc>",
+            "abcde\n\nxyz\nbcde\n     \n     y|z",
+        ),
+        (
+            "0x1f foo\n | x.]",
+            "[ c<C-v>?o<CR>Z<Esc>o<C-r>\"<Esc>",
+            "0Z\nx1f foo\n       \n        x.|]\n\n Z",
+        ),
+    ]);
 }
 
 /// [`check`] を、行のコメントの記号を `mark` にしてから（Neovim の `commentstring` は `{mark} %s`）

@@ -9,8 +9,10 @@
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
 //! - 選んでいる範囲の行数と文字数（[`selection_summary`]。ステータスバーに出す）。
 //! - 名前を表示幅に切り詰める（[`shorten`]。タブバーに出す）。
+//! - 元に戻す・やり直すの履歴（[`history`]。テキストに起きた編集を段にまとめ、戻すときに当てるパッチを返す）。
 
 mod boundary;
+pub mod history;
 pub mod selection_summary;
 pub mod shorten;
 

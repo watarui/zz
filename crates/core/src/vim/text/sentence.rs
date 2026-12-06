@@ -2,8 +2,11 @@
 //!
 //! 文の区切りは Neovim の `:help sentence` と同じ: `.` `!` `?` のあと（`)` `]` `"` `'` がいくつ続いてもよい）に
 //! 行末か空白・タブが来たら、文の終わり。段落とセクションの境目（空の行・行頭のフォームフィード・
-//! `.SH` `.PP` などの nroff のマクロ。[`VimText::starts_paragraph_or_section`]）も文の境目。日本語の `。` などは
-//! 文の終わりにしない（Neovim と同じ）。
+//! `.SH` `.PP` などの nroff のマクロ。[`VimText::starts_paragraph_or_section`]）も文の境目。
+//!
+//! zz だけの決めごととして、全角の `。` `！` `？` も文の終わりの記号にし、後ろに空白がなくても（閉じの `」` `』`
+//! `）` が続いてもよい。続く記号はまとめる）文が終わるとする。日本語は文の間に空白を置かない（Neovim は空白か
+//! 行末が続くときだけ区切る）。
 //!
 //! 細かい振る舞い（空白の扱い、回数、端で止まるか失敗するか、Visual で選択を広げる向き）まで Neovim と
 //! 合わせるため、Neovim の `findsent` と `current_sent`（`textobject.c`）の手順をそのまま移している。
@@ -56,14 +59,19 @@ const fn is_white(ch: Option<char>) -> bool {
     matches!(ch, Some(' ' | '\t'))
 }
 
-/// 文の終わりの記号
+/// 文の終わりの記号（全角の `。` `！` `？` も）
 const fn is_end_mark(ch: Option<char>) -> bool {
-    matches!(ch, Some('.' | '!' | '?'))
+    matches!(ch, Some('.' | '!' | '?')) || is_wide_end_mark(ch)
 }
 
-/// 文の終わりの記号のあとに続いてよい閉じの記号
+/// 全角の文の終わりの記号。後ろに空白がなくても文の終わり（日本語は文の間に空白を置かない）
+const fn is_wide_end_mark(ch: Option<char>) -> bool {
+    matches!(ch, Some('。' | '！' | '？'))
+}
+
+/// 文の終わりの記号のあとに続いてよい閉じの記号（全角の `」` `』` `）` も）
 const fn is_closing(ch: Option<char>) -> bool {
-    matches!(ch, Some(')' | ']' | '"' | '\''))
+    matches!(ch, Some(')' | ']' | '"' | '\'' | '」' | '』' | '）'))
 }
 
 /// Neovim の既定の 'paragraphs'（`.IP` `.LP` … の 2 文字ずつ）
@@ -282,7 +290,12 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
                     }
                 };
                 let next = self.sentence_char(after);
-                if moved == Moved::Stuck || is_white(next) || next.is_none() {
+                // 全角の記号なら、空白がなくても（続く記号の後ろで）文が終わる
+                if moved == Moved::Stuck
+                    || is_white(next)
+                    || next.is_none()
+                    || (is_wide_end_mark(ch) && !is_end_mark(next))
+                {
                     *at = after;
                     // 行末なら次の行へ
                     if self.sentence_char(*at).is_none() {

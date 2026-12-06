@@ -269,6 +269,14 @@ pub enum RepeatPlace {
     NewLines,
 }
 
+/// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っている（打ち終えたら Insert モードへ戻る）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneCommand {
+    /// 行末で `Ctrl-O` を押したなら、その行の番号。戻るとき、この番号の行の最後の文字の上にいたら行末へ
+    /// （Neovim の `ins_at_eol` と `o_lnum`。`0` `^` で動いたら忘れる）
+    pub end_of_line: Option<usize>,
+}
+
 impl Insert {
     /// 文字を打った・カーソルを動かした。自動で入れた字下げは、もう消さない
     pub fn typed(&mut self) {
@@ -344,6 +352,8 @@ pub struct CommandLine {
     pub operator: Option<Operator>,
     /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（[`Pending::force`]。`dv/foo`）
     pub force: Option<VisualKind>,
+    /// `/` `?` の前に打った回数（`3/foo` は 3 つ目の一致へ。オペレータの前の回数も掛ける）。ほかは 1
+    pub count: usize,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
     pub typing: Typing,
 }
@@ -1108,28 +1118,46 @@ pub struct LastSearch {
     pub smart_case: SmartCase,
     /// 一致する所を強調表示するか（Vim の 'hlsearch'。`:noh` で消え、次に探すとまた出る）
     pub highlight: Highlight,
+    /// パターンをどう作ったか（`"/` を Vim の書き方で返すため）
+    pub source: SearchSource,
+}
+
+/// 検索のパターンをどう作ったか（[`LastSearch::vim_pattern`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchSource {
+    /// `/` `?` `:s` `:g` で打った
+    #[default]
+    Typed,
+    /// `*` `#`（単語全体）
+    Word,
+    /// `g*` `g#`（単語の一部も）
+    WordPart,
+    /// Visual モードの `*` `#`（選んだ文字列）
+    Selection,
 }
 
 /// `*` `#` のパターン（`(?-u:\b)word(?-u:\b)`。[`SmartCase::Ignored`]）の境目の書き方
 const WORD_BOUNDARY: &str = r"(?-u:\b)";
 
 impl LastSearch {
-    /// `"/` の中身: パターン。`*` `#` で探したものは、zz の正規表現から Vim の書き方 `\<word\>` に戻す
-    /// （漢字などの境目を付けないパターンも。Neovim はどれも `\<` `\>` で囲む）。そのあとの `/` Enter で探し直した
-    /// もの（smartcase を使うが、パターンは同じ）も戻す
+    /// `"/` の中身: パターン。`*` `#` `g*` `g#` と Visual モードの `*` `#` で探したものは、zz の正規表現から
+    /// Neovim が作るパターンに戻す: `*` `#` は `\<word\>`（漢字などの境目を付けないパターンも）、`g*` `g#` は
+    /// 単語のまま、Visual モードの `*` `#` は `\V` のあとに選んだ文字列（`\` と探す向きの区切り `/` `?` の前に
+    /// `\`、改行は `\n`。Neovim の既定の割り当て）。そのあとの `/` Enter で探し直したものも同じ
     #[must_use]
     pub fn vim_pattern(&self) -> String {
-        let wrapped = self
-            .pattern
-            .strip_prefix(WORD_BOUNDARY)
-            .and_then(|rest| rest.strip_suffix(WORD_BOUNDARY));
-        if self.smart_case != SmartCase::Ignored && wrapped.is_none() {
-            return self.pattern.clone();
-        }
-        let word = wrapped.unwrap_or(&self.pattern);
+        let escaped = match self.source {
+            SearchSource::Typed => return self.pattern.clone(),
+            SearchSource::Word => self
+                .pattern
+                .strip_prefix(WORD_BOUNDARY)
+                .and_then(|rest| rest.strip_suffix(WORD_BOUNDARY))
+                .unwrap_or(&self.pattern),
+            SearchSource::WordPart | SearchSource::Selection => &self.pattern,
+        };
         // `regex::escape` で付けた `\` を外す
         let mut plain = String::new();
-        let mut chars = word.chars();
+        let mut chars = escaped.chars();
         while let Some(ch) = chars.next() {
             plain.push(if ch == '\\' {
                 chars.next().unwrap_or(ch)
@@ -1137,8 +1165,42 @@ impl LastSearch {
                 ch
             });
         }
-        format!(r"\<{plain}\>")
+        match self.source {
+            SearchSource::Word => format!(r"\<{plain}\>"),
+            SearchSource::Selection => {
+                let separator = match self.direction {
+                    Direction::Forward => '/',
+                    Direction::Backward => '?',
+                };
+                let mut pattern = String::from(r"\V");
+                for ch in plain.chars() {
+                    match ch {
+                        '\n' => pattern.push_str(r"\n"),
+                        '\\' => pattern.push_str(r"\\"),
+                        _ if ch == separator => {
+                            pattern.push('\\');
+                            pattern.push(ch);
+                        }
+                        _ => pattern.push(ch),
+                    }
+                }
+                pattern
+            }
+            SearchSource::Typed | SearchSource::WordPart => plain,
+        }
     }
+}
+
+/// 検索のパターンの後ろに付けたオフセット（`/foo/e+1` の `e+1`。Vim の `:help search-offset`）。
+/// 既定（どれもなし）は一致の始まり
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SearchOffset {
+    /// 行のオフセット（`/foo/+1` `/foo/-`）: 一致の行から [`Self::amount`] 行の行頭へ。行単位のモーションになる
+    pub line: bool,
+    /// 一致の終わり（最後の文字）から数える（`e`）。包含的なモーションになる
+    pub end: bool,
+    /// 一致から動く文字数（行のオフセットなら行数）。負なら前へ。行末の改行は数えない
+    pub amount: isize,
 }
 
 /// 直前の検索の一致を強調表示するか。検索（`/` `?` `n` `N` `*` `#`、`:s` `:g` `:v`）で出し、
@@ -1191,6 +1253,9 @@ pub struct Memory {
     pub last_find: Option<(Find, char)>,
     pub last_change: Option<Change>,
     pub last_search: Option<LastSearch>,
+    /// `/` `?` で付けたオフセット（`n` `N` も使う）。パターンを打ち直すと付け直し（なければ外す）、`*` `#` でも外す。
+    /// `:s` などで変えたパターンにも使う（Vim と同じ）
+    pub search_offset: SearchOffset,
     /// 直前の Visual モードの選択（`gv` と `:'<,'>` で使う）
     pub last_visual: Option<LastVisual>,
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
@@ -1214,6 +1279,8 @@ pub struct Memory {
     pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
+    /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）
+    pub last_recorded: Option<char>,
     /// 直前に確定した Ex コマンド（`@:` で繰り返す。`":` で読む）
     pub last_ex: Option<String>,
     /// 最後に入力したもの（`".` で読む。[`Inserted`]）

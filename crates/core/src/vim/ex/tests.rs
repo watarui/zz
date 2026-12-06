@@ -172,6 +172,10 @@ fn parses_tab_commands() {
     );
     assert_eq!(parse("tabn 1"), tabs(TabRequest::Go(0)));
     assert_eq!(parse("b 0"), None);
+    assert_eq!(parse("b#"), tabs(TabRequest::Alternate));
+    assert_eq!(parse("b #"), tabs(TabRequest::Alternate));
+    assert_eq!(parse("e#"), tabs(TabRequest::Alternate));
+    assert_eq!(parse("edit #"), tabs(TabRequest::Alternate));
     assert_eq!(parse("enew"), tabs(TabRequest::New));
     assert_eq!(parse("tabnew"), tabs(TabRequest::New));
     assert_eq!(
@@ -195,14 +199,6 @@ fn parses_tabstyle() {
     assert_eq!(parse("tabstyle flexible"), style(Some(TabStyle::Flexible)));
     assert_eq!(parse("tabstyle  minimal "), style(Some(TabStyle::Minimal)));
     assert_eq!(parse("tabstyle wide"), None);
-}
-
-/// `:chat` は引数を取らない
-#[test]
-fn parses_chat() {
-    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
-    assert_eq!(parse("chat"), Some(ExCommand::Chat));
-    assert_eq!(parse("chat hello"), None);
 }
 
 /// `:help` `:h` はキーの台帳を開く（`:help dd` の項目は見ない）

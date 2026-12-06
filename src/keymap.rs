@@ -63,12 +63,13 @@ fn key_bindings(commands: &[Command], os: Os, cx: &App) -> (Vec<KeyBinding>, Vec
     let mut bindings = Vec::new();
     let mut problems = Vec::new();
     for command in commands {
+        let id = command.id.as_str();
         for binding in &command.keys {
             for &context in binding.contexts {
                 let predicate = match context.map(KeyBindingContextPredicate::parse).transpose() {
                     Ok(predicate) => predicate.map(Rc::new),
                     Err(error) => {
-                        problems.push(format!("{}: context {context:?}: {error}", command.id));
+                        problems.push(format!("{id}: context {context:?}: {error}"));
                         continue;
                     }
                 };
@@ -83,7 +84,7 @@ fn key_bindings(commands: &[Command], os: Os, cx: &App) -> (Vec<KeyBinding>, Vec
                     ) {
                         Ok(binding) => bindings.push(binding),
                         Err(error) => {
-                            problems.push(format!("{}: {keystroke:?}: {error}", command.id));
+                            problems.push(format!("{id}: {keystroke:?}: {error}"));
                         }
                     }
                 }
@@ -138,6 +139,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use gpui_kit::{Action, OperatingSystem, TestAppContext};
+    use zz_core::command::CommandId;
 
     use super::*;
 
@@ -188,44 +190,44 @@ mod tests {
     fn shortcuts_list_every_command_with_keys_for_both_oses() {
         let shortcuts = shortcuts();
         assert_eq!(shortcuts.len(), registry::commands().len());
-        let find = |id: &str| shortcuts.iter().find(|shortcut| shortcut.id == id);
-        let save = find("workspace.save").expect("保存の行");
+        let find = |id: CommandId| shortcuts.iter().find(|shortcut| shortcut.id == id);
+        let save = find(CommandId::Save).expect("保存の行");
         assert_eq!(save.label, Some("Save"));
         assert_eq!(save.keys[0].macos, ["cmd-s"]);
         assert_eq!(save.keys[0].linux, ["super-s", "ctrl-s"]);
         assert_eq!(save.keys[0].scope, None);
         assert_eq!(save.keys[0].reason, None);
         // 理由と文脈の呼び名。macOS だけのキーは Linux では空。パレットにもメニューにもないコマンドは台帳での名前
-        let up = find("input.move_up").expect("入力欄の上の行");
+        let up = find(CommandId::InputMoveUp).expect("入力欄の上の行");
         assert_eq!(up.label, Some("Move Up"));
         assert_eq!(up.keys[0].linux, Vec::<String>::new());
         assert_eq!(up.keys[0].scope, Some("Text fields"));
         assert!(up.keys[0].reason.is_some());
         // キーのないコマンドも並べる
-        let show = find("zz.show_keys").expect("台帳を開く行");
+        let show = find(CommandId::ShowKeys).expect("台帳を開く行");
         assert_eq!(show.keys.len(), 0);
     }
 
     /// 台帳でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
     #[test]
     fn every_command_has_a_name_in_the_key_list() {
-        let unnamed: Vec<&str> = shortcuts()
+        let unnamed: Vec<CommandId> = shortcuts()
             .iter()
             .filter(|shortcut| shortcut.label.is_none())
             .map(|shortcut| shortcut.id)
             .collect();
-        assert_eq!(unnamed, Vec::<&str>::new());
+        assert_eq!(unnamed, Vec::<CommandId>::new());
     }
 
     /// キーのないコマンドはパレットにある（台帳の 5 章の前書きのとおり）
     #[test]
     fn commands_without_keys_are_in_the_palette() {
-        let missing: Vec<&str> = registry::commands()
+        let missing: Vec<CommandId> = registry::commands()
             .iter()
             .filter(|command| command.keys.is_empty() && command.palette.is_none())
             .map(|command| command.id)
             .collect();
-        assert_eq!(missing, Vec::<&str>::new());
+        assert_eq!(missing, Vec::<CommandId>::new());
     }
 
     // MARK: できあがる割り当て（表の不変条件と、少数の抜き取り。全部の一覧は持たない）
@@ -312,7 +314,7 @@ mod tests {
         assert!(overlaps(Some("Input"), Some("Input")));
         assert!(overlaps(Some("Command > Input"), Some("Input")));
         assert!(overlaps(Some("Input"), Some("FindBar > Input")));
-        assert!(!overlaps(Some("FindBar"), Some("AiBar")));
+        assert!(!overlaps(Some("FindBar"), Some("CsvTable")));
         assert!(!overlaps(Some("Command"), Some("Input")));
     }
 

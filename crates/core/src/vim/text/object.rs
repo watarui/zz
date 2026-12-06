@@ -227,26 +227,32 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         pairs
     }
 
-    /// `i(` `a{` などの括弧の組（開き括弧と閉じ括弧の位置）。カーソルを囲む組を、行をまたいで探す。
-    /// 囲む組がなければ、同じ行のカーソルの後ろにある最初の組（`foo(|a)` の手前の `f` で `ci(`。`i"` と同じく
-    /// 前へ探す）。その前に閉じていない閉じ括弧があれば、それと組になる開き括弧を飛ばす（`a|b) (c)` では
-    /// 選ばない。Neovim の `findmatchlimit` と同じ。カーソルの上の閉じ括弧は数えない）。
-    /// Neovim は次の行より後ろも探すが、離れた行を黙って変えないよう、同じ行に限る
+    /// `i(` `a{` などの括弧の組（開き括弧と閉じ括弧の位置）。カーソルを囲む組を、行をまたいで探す
+    /// （カーソルが開き括弧・閉じ括弧の上なら、その組）。
+    /// 手前に閉じていない開き括弧がなければ、同じ行のカーソルの後ろにある最初の組（`foo(|a)` の手前の `f` で
+    /// `ci(`。`i"` と同じく前へ探す。手前の閉じ括弧と組になる開き括弧は飛ばす: `|a)b(c)` では見つからない）。
+    /// 手前の開き括弧が閉じていないなら、後ろは探さない。Neovim は次の行より後ろも探すが、離れた行を黙って
+    /// 変えないよう、同じ行に限る
     pub fn bracket_pair(&self, offset: usize, open: char, close: char) -> Option<(usize, usize)> {
-        self.enclosing_bracket_pair(offset, open, close)
-            .or_else(|| {
-                // カーソルの上の開き括弧が閉じていなければ、後ろは探さない
-                let at = if self.char_at(offset) == Some(open) {
-                    offset
-                } else {
-                    self.open_later_on_the_line(offset, open, close)?
-                };
-                self.enclosing_bracket_pair(at, open, close)
-            })
+        // 開き括弧の上なら、その括弧も手前に数える（閉じ括弧の上なら、その括弧は数えない）
+        let from = if self.char_at(offset) == Some(open) {
+            self.next(offset)
+        } else {
+            offset
+        };
+        let open_position = match self.unclosed_open_before(from, open, close) {
+            Some(position) => position,
+            None => self.open_later_on_the_line(offset, open, close)?,
+        };
+        Some((
+            open_position,
+            self.matching_close(open_position, open, close)?,
+        ))
     }
 
-    /// `2i(` など、回数（2 以上）を付けた括弧の組（Neovim の `current_block`）: カーソルを囲む組から数えて
-    /// `count` 番目に外側の組。囲む組がなければ、同じ行の後ろへ開き括弧を `count` 回探した組。足りなければ `None`
+    /// `2i(` など、回数（2 以上）を付けた括弧の組（Neovim の `current_block`）: カーソルの手前の閉じていない
+    /// 開き括弧から数えて `count` 番目に外側の開き括弧の組。手前になければ、同じ行の後ろへ開き括弧を `count` 回
+    /// 探した組。足りなければ `None`
     pub fn counted_bracket_pair(
         &self,
         offset: usize,
@@ -257,10 +263,14 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         if count <= 1 {
             return self.bracket_pair(offset, open, close);
         }
-        let open_at = match self.enclosing_bracket_pair(offset, open, close) {
-            Some((first, _)) => self.outer_open(first, open, close, count - 1)?,
-            // カーソルの上の開き括弧が閉じていなければ、後ろは探さない（[`Self::bracket_pair`] と同じ）
-            None if self.char_at(offset) == Some(open) => return None,
+        // 開き括弧の上なら、その括弧も手前に数える（[`Self::bracket_pair`] と同じ）
+        let from = if self.char_at(offset) == Some(open) {
+            self.next(offset)
+        } else {
+            offset
+        };
+        let open_at = match self.unclosed_open_before(from, open, close) {
+            Some(first) => self.outer_open(first, open, close, count - 1)?,
             None => self.later_open(offset, open, close, count)?,
         };
         Some((open_at, self.matching_close(open_at, open, close)?))
@@ -286,44 +296,6 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         times: usize,
     ) -> Option<usize> {
         (0..times).try_fold(from, |at, _| self.open_later_on_the_line(at, open, close))
-    }
-
-    /// カーソルを囲む括弧の組（[`Self::bracket_pair`]）
-    fn enclosing_bracket_pair(
-        &self,
-        offset: usize,
-        open: char,
-        close: char,
-    ) -> Option<(usize, usize)> {
-        let mut depth = 0usize;
-        let mut position = offset;
-        // カーソルが閉じ括弧の上なら、その組を対象にする
-        if self.char_at(position) == Some(close) {
-            if offset == 0 {
-                return None;
-            }
-            position = self.previous(position);
-        }
-        let open_position = loop {
-            let ch = self.char_at(position);
-            if ch == Some(close) && position != offset {
-                depth += 1;
-            }
-            if ch == Some(open) {
-                if depth == 0 {
-                    break Some(position);
-                }
-                depth -= 1;
-            }
-            if position == 0 {
-                break None;
-            }
-            position = self.previous(position);
-        }?;
-        Some((
-            open_position,
-            self.matching_close(open_position, open, close)?,
-        ))
     }
 
     /// `open_position` の開き括弧と組になる閉じ括弧

@@ -165,7 +165,7 @@ impl DocumentView {
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
         // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
-        // （`change_text`。Vim・表・AI・置換・`:r`・読み直し）は通す。それを止めるのは `change_text`（読み直しは通す）。
+        // （`change_text`。Vim・表・置換・`:r`・読み直し）は通す。それを止めるのは `change_text`（読み直しは通す）。
         // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる
         let read_only = self.document.access() == Access::ReadOnly;
         let wrap = self.document.wraps(&self.config);

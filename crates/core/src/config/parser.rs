@@ -99,10 +99,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
             boolean,
         );
     });
-    reader.section(&root, "ai", &mut config.ai, |r, t, ai| {
-        r.field(t, "ai.command", &mut ai.command, non_blank);
-        r.field(t, "ai.file_command", &mut ai.file_command, non_blank);
-    });
     reader.section(&root, "ui", &mut config.ui, |r, t, ui| {
         r.field(t, "ui.language", &mut ui.language, choice);
     });

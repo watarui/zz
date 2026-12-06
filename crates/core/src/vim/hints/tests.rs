@@ -25,7 +25,9 @@ use crate::text::Buffer;
 use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
-use crate::vim::state::{MacroStep, Mark, Memory, RegisterKind};
+use crate::vim::state::{
+    Highlight, LastSearch, MacroStep, Mark, Memory, RegisterKind, SearchSource, SmartCase,
+};
 
 /// 待ちに入るキーと、その待ち
 struct Case {
@@ -46,27 +48,34 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// Normal の `g`。rot13 の `g?` と、`gq` とほぼ同じ `gw` は、帯に収まるよう案内に出さない（表の説明）
-const fn g_in_normal(prefix: &'static str) -> Case {
+/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE` `g8` `gI` `gP` `g#` `g_`（案内を帯に収まる数に
+/// する）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
+const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "? w",
+        unlisted: "? w ^ M N E 8 I P # _",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
 
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` `g8` `g#` `g_`
+/// も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
-        unlisted: "I",
+        // `g8` はオペレータのあとでは受け付けない
+        unlisted: if matches!(place, Place::AfterOperator(_)) {
+            "I ^ M N E # _"
+        } else {
+            "I ^ M N E 8 # _"
+        },
         ..case(prefix, Waiting::G(place))
     }
 }
 
-/// Visual モードの `g`: `gI` のほか、rot13 の `g?` と `gw` も案内に出さない
+/// Visual モードの `g`: [`g_without_insert`] のほか、rot13 の `g?` と `gw` も案内に出さない
 const fn g_in_visual(prefix: &'static str) -> Case {
     Case {
-        unlisted: "I ? w",
+        unlisted: "I ? w ^ M N E 8 P # _",
         ..case(prefix, Waiting::G(Place::Visual))
     }
 }
@@ -79,8 +88,8 @@ const fn operator(prefix: &'static str, operator: Operator) -> Case {
 }
 
 const CASES: &[Case] = &[
-    g_in_normal("g"),
-    g_in_normal("2g"),
+    g("g"),
+    g("2g"),
     g_in_visual("vg"),
     g_in_visual("Vg"),
     g_without_insert("dg", Place::AfterOperator(Operator::Delete)),
@@ -89,13 +98,13 @@ const CASES: &[Case] = &[
     g_without_insert("g~g", Place::AfterOperator(Operator::ToggleCase)),
     Case {
         // rot13 は `g` のあとの案内に出さない（表の説明）ので、`g?g?` の `?` も出ない
-        unlisted: "I ?",
+        unlisted: "I ? ^ M N E # _",
         ..case("g?g", Waiting::G(Place::AfterOperator(Operator::Rot13)))
     },
     g_without_insert("gqg", Place::AfterOperator(Operator::Format)),
     Case {
         // `gw` も `g` のあとの案内に出さないので、`gwgw` の `w` も出ない
-        unlisted: "I w",
+        unlisted: "I w ^ M N E # _",
         ..case(
             "gwg",
             Waiting::G(Place::AfterOperator(Operator::FormatKeepCursor)),
@@ -147,22 +156,28 @@ const CASES: &[Case] = &[
         unlisted: "A-Z",
         ..case("@", Waiting::Play)
     },
-    case("]", Waiting::Bracket(Direction::Forward)),
-    case("[", Waiting::Bracket(Direction::Backward)),
-    case("d]", Waiting::Bracket(Direction::Forward)),
+    case("]", Waiting::Bracket(Direction::Forward, Place::Normal)),
+    case("[", Waiting::Bracket(Direction::Backward, Place::Normal)),
+    case("v[", Waiting::Bracket(Direction::Backward, Place::Visual)),
+    case(
+        "d]",
+        Waiting::Bracket(Direction::Forward, Place::AfterOperator(Operator::Delete)),
+    ),
 ];
 
-/// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行
+/// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行、
+/// 引用符の外の括弧の中（`[(` `])` などは引用符の中からは外の括弧を探さない。Neovim と同じ）
 pub(in crate::vim) const TEXTS: &[&str] = &[
     "First line here.\n<a>{ [ ( \"x 'y `z wW|wW zz` y' x\" ) ] }</a> One. Two words here.\nthird Line\n\nnext paragraph\nlast\n",
     "top\n    some <fo|O bar> baz\nbottom\n",
+    "f(a {b |c} d)\n",
 ];
 
-/// 印・マクロ・直前の選択・変更の一覧を用意して、`prefix` を打ったところ
+/// 印・マクロ・直前の選択・直前の検索・変更の一覧を用意して、`prefix` を打ったところ
 fn waiting_harness(text: &str, prefix: &str) -> Harness {
     let mut harness = Harness::new(text);
-    // 直前の選択（`gv`）
-    harness.keys("vl<Esc>h");
+    // 直前の選択（`gv`。`'<` `'>` で飛んで動くよう、カーソルの前後にまたがる）
+    harness.keys("hvll<Esc>h");
     let memory = &mut harness.vim.memory;
     for name in ('a'..='z').chain(['\'', '^']) {
         memory.marks.insert(name, Mark { line: 0, column: 1 });
@@ -172,7 +187,16 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         memory.macros.insert(name, vec![step]);
     }
     memory.last_macro = Some('a');
+    memory.last_recorded = Some('a');
     memory.last_ex = Some("2".to_string());
+    // 直前の検索（`gn`）
+    memory.last_search = Some(LastSearch {
+        pattern: "e".to_string(),
+        direction: crate::search::Direction::Forward,
+        smart_case: SmartCase::Applies,
+        highlight: Highlight::Shown,
+        source: SearchSource::Typed,
+    });
     let register = Register {
         text: "x".to_string(),
         kind: RegisterKind::Charwise,
@@ -232,6 +256,9 @@ fn accepted_somewhere(prefix: &str, key: char) -> bool {
 fn expand(keys: &str) -> Vec<char> {
     keys.split(' ')
         .flat_map(|token| {
+            if token == "Space" {
+                return vec![' '];
+            }
             let chars: Vec<char> = token.chars().collect();
             if let [from, '-', to] = chars[..] {
                 return (from..=to).collect();
@@ -757,11 +784,11 @@ fn special_keys_are_written_the_vim_way() {
 /// 中身のあるものが多いときは、上限の 1 つ手前まで出して、残りの件数を数える。表と合わせても 20 行まで
 #[test]
 fn too_many_contents_are_cut_and_the_rest_is_counted() {
-    // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード + `":` = 30
+    // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード + `":` + `"/` = 31
     let harness = waiting_harness(TEXTS[0], "\"");
     let hints = harness.vim.key_hints(&harness.text).expect("waiting");
     assert_eq!(hints.contents.len(), CONTENT_ROWS - 1);
-    assert_eq!(hints.more, 30 - (CONTENT_ROWS - 1));
+    assert_eq!(hints.more, 31 - (CONTENT_ROWS - 1));
     let keys: String = hints.contents.iter().map(|row| row.key).collect();
     assert_eq!(keys, "\"0abcdefghi");
     for case in CASES {

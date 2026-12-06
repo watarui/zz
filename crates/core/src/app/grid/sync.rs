@@ -97,7 +97,7 @@ impl Step<'_, '_> {
             }
             self.settle(after);
         } else {
-            // 自分が頼んでいない変化（元に戻す・置換・AI の書き換え）
+            // 自分が頼んでいない変化（元に戻す・置換・ファイルの読み直し）
             if self.editing() {
                 self.out.push(Command::CloseEditor);
             }

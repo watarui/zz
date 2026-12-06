@@ -2,7 +2,7 @@
 //!
 //! 入口ごとに同じ操作を 2 回する。編集できるタブでは変わること（操作そのものが効いていて、確かめる意味が
 //! あること）と、読み取り専用にしたタブでは変わらず、止めたことを知らせることを確かめる。
-//! 待っている間に読み取り専用にした外部コマンドの結果・AI の書き換えも、当てずに止める。
+//! 待っている間に読み取り専用にした外部コマンドの結果も、当てずに止める。
 
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ use crate::test_support::{
 };
 
 use super::super::find_bar::REPLACEMENT_ID;
-use super::{ask_ai, message, mode, open, open_in, plain_table, table, text, without_vim};
+use super::{message, mode, open, open_in, plain_table, table, text, without_vim};
 
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
@@ -33,7 +33,7 @@ struct Entry {
     file: &'static str,
     text: &'static str,
     configure: fn(&mut AppConfig),
-    /// 読み取り専用にする前にすること（元に戻す編集をしておく・外部コマンドや AI を頼んでおく）
+    /// 読み取り専用にする前にすること（元に戻す編集をしておく・外部コマンドを頼んでおく）
     before: fn(&MemoryHost, &mut VisualTestContext),
     /// 読み取り専用にしたあとですること
     after: fn(&MemoryHost, &mut VisualTestContext),
@@ -59,7 +59,7 @@ fn replace_with_bar(cx: &mut VisualTestContext, button: &'static str) {
     click(cx, button);
 }
 
-/// 0 番目の外部コマンド（AI も）を `output` で終わらせる。読み取り専用で動かさなかったなら何もしない
+/// 0 番目の外部コマンドを `output` で終わらせる。読み取り専用で動かさなかったなら何もしない
 fn finish_first(host: &MemoryHost, cx: &mut VisualTestContext, output: &str) {
     let _ = host.finish_command(0, Ok(output.to_string()));
     cx.run_until_parked();
@@ -149,19 +149,6 @@ const ENTRIES: &[Entry] = &[
         configure: with_vim,
         before: nothing,
         after: |_, cx| replace_with_bar(cx, "replace-all"),
-        notifies: true,
-    },
-    // AI: 書き換えを確かめている間に読み取り専用にしてから当てる
-    Entry {
-        name: "ai apply",
-        file: "a.txt",
-        text: "cat cat\n",
-        configure: with_vim,
-        before: |host, cx| {
-            ask_ai(cx, "uppercase");
-            finish_first(host, cx, "<edit>\nCAT CAT\n</edit>");
-        },
-        after: |_, cx| press(cx, &primary("enter")),
         notifies: true,
     },
     // 表（CSV / TSV の表表示）: キー・メニュー・貼り付け・元に戻す

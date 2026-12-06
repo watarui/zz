@@ -105,8 +105,6 @@ pub enum ExCommand {
     Marks,
     /// `:pwd`
     WorkingDirectory,
-    /// `:chat`（このタブを AI とのチャットとして送る）
-    Chat,
     /// `:r ファイル` `:r !コマンド`。`to` は差し込む先の上にある行の数（既定はカーソルの行の下）
     Read {
         to: usize,
@@ -126,7 +124,7 @@ pub enum ExCommand {
     },
     /// `:set ignorecase` `:set smartcase`
     SetCase(CaseOption, Toggle),
-    /// `:set tabstop=4`
+    /// `:set tabstop=4`（`:set shiftwidth=4` も）
     SetTabStop(TabWidth),
     /// `:set textwidth=79`（`gq` `gw` で整形する幅。0 なら 79）
     SetTextWidth(usize),
@@ -327,7 +325,6 @@ impl ExCommand {
             )),
             "marks" => Some(Self::Marks),
             "pw" | "pwd" => bare(Self::WorkingDirectory),
-            "chat" if argument.is_empty() => Some(Self::Chat),
             "r" | "read" => {
                 let source = match argument.strip_prefix('!') {
                     Some(command) if !command.trim_matches(is_space).is_empty() => {
@@ -472,7 +469,7 @@ fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\t'
 }
 
-/// タブ（バッファ）を扱うコマンド: `:ls` `:bn` `:bp` `:b 3` `:enew` `:e ファイル`
+/// タブ（バッファ）を扱うコマンド: `:ls` `:bn` `:bp` `:b 3` `:b#` `:enew` `:e ファイル`
 fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
     let bare = |request: TabRequest| argument.is_empty().then_some(request);
     // 1 始まりの番号を、ここで 0 始まりの位置にする（`:b 0` は読めない）
@@ -491,6 +488,8 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
         }
         // `:tabn` だけなら次、`:tabn 3` なら 3 番目
         "tabn" | "tabnext" if argument.is_empty() => Some(TabRequest::Next),
+        // `#` は前に選んでいたタブ（Vim の alternate file。`Ctrl-^` と同じ）
+        "b" | "buffer" | "e" | "edit" if argument == "#" => Some(TabRequest::Alternate),
         "b" | "buffer" | "tabn" | "tabnext" => number(),
         "enew" | "tabnew" | "tabe" | "tabedit" | "new" if argument.is_empty() => {
             Some(TabRequest::New)
@@ -525,7 +524,8 @@ fn parse_target(argument: &str, lines: &Lines) -> Option<usize> {
 }
 
 fn parse_set(argument: &str) -> Option<ExCommand> {
-    for prefix in ["ts=", "tabstop="] {
+    // zz の字下げの幅はタブの幅と同じ 1 つなので、`:set sw` も同じ幅を変える
+    for prefix in ["ts=", "tabstop=", "sw=", "shiftwidth="] {
         if let Some(width) = argument.strip_prefix(prefix) {
             return tab_width(width).map(ExCommand::SetTabStop);
         }

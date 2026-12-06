@@ -4,9 +4,8 @@
 //! 送る側にはタブの画面（`document_view` のステータスバー・右クリックメニュー・git のメニュー）もあるので、
 //! どの画面にも属さない中立のモジュールに置く（タブの画面が上位のウインドウを知らずに済む）。
 //!
-//! 差分の見せ方の Action（[`ToggleDiffLayout`] など）もここに置く。受けるのは差分のタブ（`diff_view`）と、
-//! AI のバーに埋め込む差分の一覧（`diff_rows`）の 2 つで、`diff_rows` はタブの画面（`document_view`）の部品なので、
-//! 差分のタブ（タブの画面を使う上の層）に置くと依存が輪になる。
+//! 差分の見せ方の Action（[`ToggleDiffLayout`] など）もここに置く。受けるのは差分のタブ（`diff_view`）だが、
+//! コマンドの表（[`crate::registry`]）がキーを割り当てるのに使うので、差分のタブ（表より上の層）には置かない。
 //!
 //! タブの画面（`document_view`）が受ける Action と、タブの画面が付けるキーの文脈の名前も、ここに置く（受け口は
 //! 機能ごとのモジュール）。コマンドの表（[`crate::registry`]）はこれらを使い、タブの画面は表から右クリックの
@@ -18,8 +17,6 @@ gpui_kit::actions!(
     zz,
     [
         NewTab,
-        /// AI とのチャットを始める新しいタブ（Markdown のスクラッチパッド）を開く
-        NewChat,
         CloseTab,
         /// この起動の間に閉じた、ファイルのあるタブを開き直す（いちばん新しく閉じたものから）
         ReopenClosedTab,
@@ -106,16 +103,6 @@ gpui_kit::actions!(
         FocusNextFindField,
         /// 前の入力欄へ（Shift-Tab。欄は 2 つなので、もう一方の欄へ）
         FocusPreviousFindField,
-        // AI に頼むバー（`document_view::ai_bar`）
-        /// AI に頼むバーを開く
-        ShowAi,
-        /// AI に頼むバーを閉じる（待っていれば取り消す）
-        HideAi,
-        // AI とのチャット（`document_view::chat`）
-        /// 今のタブのテキストの全体を会話として AI に送り、返事を末尾に書き足す
-        SendChat,
-        /// AI の返事を待つのをやめる
-        StopChat,
         // 同じ語を選ぶ（`document_view::multi_cursor`）
         /// カーソルのある語を選ぶ。選んでいれば、同じ文字列の次の出現を選択に足す
         SelectNextOccurrence,
@@ -163,9 +150,6 @@ gpui_kit::actions!(
 
 /// 検索バーのキーの文脈（`Escape` で閉じる）
 pub const FIND_BAR_CONTEXT: &str = "FindBar";
-
-/// AI のバーのキーの文脈（`Escape` で閉じる）
-pub const AI_BAR_CONTEXT: &str = "AiBar";
 
 /// Vim のコマンドラインのキーの文脈
 pub const COMMAND_LINE_CONTEXT: &str = "VimCommandLine";

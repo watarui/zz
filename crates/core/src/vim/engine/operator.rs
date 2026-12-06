@@ -21,10 +21,12 @@ use super::motion::MotionKind;
 pub(super) enum Landing {
     /// 最初の空白でない文字（Ex の `:d` `:>`。Neovim と同じ）
     FirstNonBlank,
-    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）。見た目の列を `tab_width` で数える
+    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）。見た目の列を `tab_width` で数える。
+    /// `past_end` なら、列が行より右のとき行末の後ろに置く（Insert モードの `Ctrl-O` のコマンド。Neovim と同じ）
     Kept {
         column: DisplayColumn,
         tab_width: usize,
+        past_end: bool,
     },
 }
 
@@ -32,8 +34,17 @@ impl Landing {
     pub(super) fn on<T: TextSource + ?Sized>(self, text: &VimText<'_, T>, line: usize) -> usize {
         match self {
             Self::FirstNonBlank => text.first_non_blank(line),
-            Self::Kept { column, tab_width } => {
-                text.clamp_normal(text.display_offset(line, column, tab_width))
+            Self::Kept {
+                column,
+                tab_width,
+                past_end,
+            } => {
+                let offset = text.display_offset(line, column, tab_width);
+                if past_end {
+                    offset
+                } else {
+                    text.clamp_normal(offset)
+                }
             }
         }
     }
@@ -189,14 +200,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.comment_block(from, to, kind);
                 None
             }
-            // 動かない排他的なモーション（`d Ctrl-V gc` で、カーソルの行がコメントでない）は、矩形にしても範囲が空:
-            // `d` `c` は何も消さない（Neovim の `oap->empty`）
+            // 動かない排他的・行単位のモーション（`d Ctrl-V gc` で、カーソルの行がコメントでない・最初の空白でない
+            // 文字の上の `d Ctrl-V d` `d Ctrl-V _`）は、矩形にしても範囲が空: `d` `c` は何も消さない（Neovim は
+            // 行単位のモーションも排他的に数える。`oap->empty`）
             Some(VisualKind::Block)
-                if kind == MotionKind::Exclusive
+                if matches!(kind, MotionKind::Exclusive | MotionKind::Linewise)
                     && from == to
                     && matches!(operator, Operator::Delete | Operator::Change) =>
             {
-                Some((to, kind, false))
+                Some((to, MotionKind::Exclusive, false))
             }
             Some(VisualKind::Block) => {
                 let (to, _) = self.forced(to, kind, VisualKind::Char);
