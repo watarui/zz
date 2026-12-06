@@ -13,7 +13,8 @@
 //! キーは表の行の順に、行の中では書いた順に割り当てる。GPUI は同じキーで文脈の深さが同じなら、あとに
 //! 割り当てたものを使う（文脈なしは、いちばん深い文脈と同じ深さに数える）。そのため、同じキーを文脈の重なる
 //! 別々のコマンドに割り当てるときは、先に効かせたいほうを後ろの行に置く（一覧の上下は、Linux の Ctrl-P の
-//! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。どれも `keymap` のテストが期待値で見張る。
+//! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。文脈の重なる同じキーは決めたものだけにし、
+//! その順を `keymap` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
 //!
 //! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーとタブの右クリックメニューはまとまり（[`MenuGroup`]・
 //! [`TabMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの順と、メニューの骨組み（区切り・
@@ -1036,6 +1037,35 @@ mod tests {
         assert!(!is_well_formed("tab.bar.cycle"));
         assert!(!is_well_formed("Tab.next"));
         assert!(!is_well_formed(".next"));
+    }
+
+    /// パレット・メニューバー・タブの右クリックメニューに出すものには名前がある。パレットの名前は
+    /// `分類: すること` で、分類は ID と同じ（ID の `_` は空白）
+    #[test]
+    fn every_place_has_a_name_and_palette_names_share_the_id_category() {
+        let mut problems = Vec::new();
+        for command in commands() {
+            if let Some(item) = &command.palette {
+                let category = command.id.split('.').next().map(|c| c.replace('_', " "));
+                let named = item.name.split_once(": ").is_some_and(|(head, rest)| {
+                    Some(head.to_string()) == category && !rest.is_empty()
+                });
+                if !named || item.label.is_empty() {
+                    problems.push(format!(
+                        "パレット: {} {:?} {:?}",
+                        command.id, item.name, item.label
+                    ));
+                }
+            }
+            let menu_labels = [
+                command.menu.as_ref().map(|place| place.label),
+                command.tab_menu.as_ref().map(|place| place.label),
+            ];
+            if menu_labels.contains(&Some("")) {
+                problems.push(format!("メニュー: {}", command.id));
+            }
+        }
+        assert_eq!(problems, Vec::<String>::new());
     }
 
     /// 同じ Action を 2 つのコマンドに書かない（Action からコマンドが 1 つに決まる）
