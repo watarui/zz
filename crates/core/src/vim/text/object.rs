@@ -227,19 +227,19 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
 
     /// `i(` `a{` などの括弧の組（開き括弧と閉じ括弧の位置）。カーソルを囲む組を、行をまたいで探す。
     /// 囲む組がなければ、同じ行のカーソルの後ろにある最初の組（`foo(|a)` の手前の `f` で `ci(`。`i"` と同じく
-    /// 前へ探す）。Neovim は次の行より後ろも探すが、離れた行を黙って変えないよう、同じ行に限る
+    /// 前へ探す）。その前に閉じていない閉じ括弧があれば、それと組になる開き括弧を飛ばす（`a|b) (c)` では
+    /// 選ばない。Neovim の `findmatchlimit` と同じ。カーソルの上の閉じ括弧は数えない）。
+    /// Neovim は次の行より後ろも探すが、離れた行を黙って変えないよう、同じ行に限る
     pub fn bracket_pair(&self, offset: usize, open: char, close: char) -> Option<(usize, usize)> {
         self.enclosing_bracket_pair(offset, open, close)
             .or_else(|| {
-                let end = self.line_range(self.line(offset)).end;
-                let mut position = offset;
-                while position < end {
-                    if self.char_at(position) == Some(open) {
-                        return self.enclosing_bracket_pair(position, open, close);
-                    }
-                    position = self.next(position);
-                }
-                None
+                // カーソルの上の開き括弧が閉じていなければ、後ろは探さない
+                let at = if self.char_at(offset) == Some(open) {
+                    offset
+                } else {
+                    self.open_later_on_the_line(offset, open, close)?
+                };
+                self.enclosing_bracket_pair(at, open, close)
             })
     }
 

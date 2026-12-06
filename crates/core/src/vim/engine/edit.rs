@@ -11,8 +11,9 @@ use super::Step;
 
 /// 行をつないだ文字列と、最後につないだ所（行頭からのバイト数。カーソルを置く）。
 ///
-/// `Spaced` なら、つなぐ行の行頭の空白は消し、空白 1 つでつなぐ。ただし、どちらかが空、前の行が空白で終わる、
-/// 次の行が `)` で始まるときは空白を入れない。
+/// `Spaced` なら、つなぐ行の行頭の空白は消し、空白 1 つでつなぐ。ただし、つなぐ行かここまでつないだものが空、
+/// 前の行が空白で終わる、次の行が `)` で始まるときは空白を入れない（前の行が空白だけなら、その前の行の終わりは
+/// 見ない。Neovim の `do_join` の `endcurr1`）。
 ///
 /// 前の行がコメントの中で終わるなら、つなぐ行の先頭のコメントの記号を消す（Neovim の既定の `formatoptions` の
 /// `j`。`Spaced` なら記号の後ろの空白も）。
@@ -22,6 +23,7 @@ fn join(
     joining: Joining,
 ) -> (String, usize) {
     let mut previous_in_comment = comments::ends_in_comment(&first);
+    let mut previous_end = first.chars().next_back();
     let mut result = first;
     let mut join_point = 0;
     for line in rest {
@@ -40,8 +42,9 @@ fn join(
         let content = line.trim_start_matches([' ', '\t']);
         let needs_space = !content.is_empty()
             && !result.is_empty()
-            && !result.ends_with([' ', '\t'])
+            && !matches!(previous_end, Some(' ' | '\t'))
             && !content.starts_with(')');
+        previous_end = content.chars().next_back();
         join_point = result.len();
         if needs_space {
             result.push(' ');
@@ -148,6 +151,14 @@ mod tests {
         assert_eq!(join_all(&["a ", "b"]), ("a b".to_string(), 2));
         assert_eq!(join_all(&["", "b"]), ("b".to_string(), 0));
         assert_eq!(join_all(&["a", "   "]), ("a".to_string(), 1));
+    }
+
+    /// 空白だけの行をはさむと、その前の行が空白で終わっていても空白を入れる（Neovim と同じ）
+    #[test]
+    fn join_looks_only_at_the_line_just_before() {
+        assert_eq!(join_all(&["a ", "", "b"]), ("a  b".to_string(), 2));
+        assert_eq!(join_all(&[" ", " ", ","]), ("  ,".to_string(), 1));
+        assert_eq!(join_all(&["a", " ", ")b"]), ("a)b".to_string(), 1));
     }
 
     #[test]

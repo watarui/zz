@@ -1,4 +1,5 @@
 //! キーの台帳で「要望が出たら」「入れない」に置いていたオペレータ・貼り付け・レジスタを入れたもの。
+//! 新しいキーを差分テストに足して見つけた、ほかのキーの食い違いを直したものも（ファイルの終わり）。
 //! 期待値は Neovim 0.12（`nvim --clean` に `autoindent` `shiftwidth=4` `expandtab` などを足したもの。
 //! 差分テストの `ZZ_DEFAULTS`）で確かめた。差分テストと同じく、無名のレジスタに `R` を入れて始める。
 
@@ -123,5 +124,32 @@ fn rot13_operator_shifts_ascii_letters() {
         ("a|bc Hello zZ", "veg?", "a|op Hello zZ"),
         ("a|bc Hello zZ", "Vg?", "|nop Uryyb mM"),
         ("|abc\ndef\nghi", "<C-v>jlg?", "|noc\nqrf\nghi"),
+    ]);
+}
+
+/// `i(` などは、カーソルを囲む組がなければ同じ行の後ろの組を選ぶが、その前に閉じていない閉じ括弧があれば
+/// 選ばない（Neovim の `findmatchlimit`。カーソルの上の閉じ括弧は数えない）
+#[test]
+fn bracket_objects_do_not_jump_over_an_unmatched_closing_bracket() {
+    check(&[
+        ("|x (b c)", "yi(P", "x (b |cb c)"),
+        (" | ok!) (b c)", "yi(P", " |R ok!) (b c)"),
+        ("|) (b c)", "yi(P", ") (b |cb c)"),
+        ("a|b) (b c)", "yi(P", "a|Rb) (b c)"),
+        ("a|b) (b) (c)", "ci(Z", "a|b) (b) (c)"),
+    ]);
+}
+
+/// `J` は、空白だけの行をはさむと、その前の行が空白で終わっていても空白を入れてつなぐ（Neovim の `do_join` は
+/// 直前の行の終わりだけを見る）
+#[test]
+fn joining_past_a_blank_line_looks_only_at_the_line_just_before() {
+    check(&[
+        (" \n \n|,", "ggVGJ", " | ,"),
+        ("a\n  \nb", "3J", "a| b"),
+        ("a\n\nb", "3J", "a| b"),
+        ("a \n\nb", "3J", "a | b"),
+        ("a\n\n\nb", "4J", "a| b"),
+        ("a\n \n)b", "3J", "a|)b"),
     ]);
 }
