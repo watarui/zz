@@ -18,8 +18,8 @@ use gpui_kit::{
 use zz_core::app::diff::{self, Diff, Direction, Job, Lines};
 use zz_core::transform::line_diff::{Row, Side, UnifiedLine, Version, line_text};
 
+use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
-use crate::diff_view::{ToggleDiffLayout, ToggleDiffScope};
 
 /// 差分ビューアのキーの文脈
 pub const CONTEXT: &str = "DiffRows";

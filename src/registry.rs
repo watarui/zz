@@ -1,0 +1,972 @@
+//! コマンドの表（レジストリ）。キーの割り当て（[`crate::keymap`]）・コマンドパレットの項目
+//! （[`crate::palette`]）・macOS のメニューバー（[`crate::menus`]）は、この表から作る。
+//!
+//! コマンド 1 つを 1 行に書く: 安定した ID（`分類.すること`。設定でキーを差し替えるときや、
+//! 最近使った順に並べるときの名前）・送る Action・既定のキー（OS ごとの違いを含む）・
+//! パレットの項目（一覧・名前・探すための語）・メニューバーの項目（置くまとまり・名前）。
+//! コマンドを足す・キーを変えるときは、この表の行だけを直す（Action の型と受け口は機能のモジュールに書く）。
+//!
+//! # 表の順に意味がある所
+//!
+//! キーは表の行の順に、行の中では書いた順に割り当てる。GPUI は同じキーで文脈の深さが同じなら、あとに
+//! 割り当てたものを使う（文脈なしは、いちばん深い文脈と同じ深さに数える）。そのため、同じキーを文脈の重なる
+//! 別々のコマンドに割り当てるときは、先に効かせたいほうを後ろの行に置く（一覧の上下は、Linux の Ctrl-P の
+//! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。どれも `keymap` のテストが期待値で見張る。
+//!
+//! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーはまとまり（[`MenuGroup`]）ごとに、表の行の順に並べる。
+//! 一覧・まとまりどうしの順と、メニューの骨組み（区切り・入れ子のメニュー）は `palette` と `menus` が決める。
+//!
+//! # 入れないもの
+//!
+//! - Vim のキー: Action ではなく、タブの画面が先に横取りする（`document_view::vim_input`）
+//! - Ex コマンドの一覧（`:w` など）: Core の `vim::ex_catalog`。Vim の状態機械が解釈するもので、Action を送らない
+//! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・アクセス権・改行コード・言語）:
+//!   値の一覧から作る（`palette`）
+//! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menus` で作る
+//! - 右クリックのメニュー（タブ・エディタ・表のセル・ステータスバー）: その場の値を持つ項目が多く、画面の側で作る
+
+use gpui_kit::base::actions::{SelectDown, SelectUp};
+use gpui_kit::base::input::{
+    Backspace, Copy, Cut, Delete, DeleteToEndOfLine, MoveDown, MoveLeft, MoveRight, MoveUp, Paste,
+    Redo, SelectAll, Undo,
+};
+use gpui_kit::{Action, OsAction};
+
+use crate::actions::{
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile,
+    CompareWithHead, CompareWithSaved, CopyPath, CycleTabStyle, NewChat, NewTab, NextDiffChange,
+    NextTab, OpenFile, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
+    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, RevealInFileManager, Save, SaveAs,
+    SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
+    SelectTab7, SelectTab8, SelectTheme, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
+    TogglePalette, TogglePin, ToggleVim,
+};
+use crate::document_view::{
+    AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, CopyAsMarkdown, DeleteColumns,
+    DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCell, FindNext, FindPrevious,
+    FitColumnWidths, FocusNextFindField, FocusPreviousFindField, HideAi, HideFilter, HideFind,
+    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    ResetColumnWidths, SORT_CONTEXT, SelectNextOccurrence, SendChat, ShowAi, ShowFilter, ShowFind,
+    ShowReplace, ShowSort, StopChat, TABLE_CONTEXT, ToggleInvisibles, ToggleLineNumbers,
+    ToggleReadOnly, ToggleTable, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+};
+
+use zz_core::app::document::DocumentEvent;
+use zz_core::app::tabs::DocumentId;
+use zz_core::vim::{self, VimOption};
+
+// 表を短く書くため、キーの書き方の名前をそのまま使う
+use Keys::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, Toggle};
+
+/// キーの書き方（OS に依らない）。その OS のキーにするのは `keymap`。
+///
+/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`Keys::Primary`]）。Linux で Cmd キーを
+/// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`Keys::PrimaryOrSuper`]）、コピー / ペースト / カットは
+/// `Ctrl-Insert` / `Shift-Insert` / `Shift-Delete` でも受ける。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keys {
+    /// どの OS でもこのキー
+    Exact(&'static str),
+    /// macOS では Cmd、Linux では Ctrl を付ける
+    Primary(&'static str),
+    /// [`Keys::Primary`] に加えて、Linux では Super（Cmd キー）でも受ける
+    /// （Cmd を Ctrl 系に変換する設定でも、変換しないキーは Super のまま届くため）
+    PrimaryOrSuper(&'static str),
+    /// 表示の切り替えに使う修飾キー（macOS は Ctrl-Cmd、Linux は Ctrl-Alt）を付ける
+    Toggle(&'static str),
+    /// macOS と Linux で違うキー
+    PerOs {
+        macos: &'static str,
+        linux: &'static str,
+    },
+    /// macOS だけで受けるキー
+    MacOs(&'static str),
+}
+
+/// 既定のキー 1 つ
+pub struct Binding {
+    /// 割り当てる文脈（`None` は文脈なし）。この順に割り当てる
+    pub contexts: &'static [Option<&'static str>],
+    pub keys: Keys,
+}
+
+/// パレットのどの一覧に並べるか（パレットは、選んでいるタブで効く一覧だけを並べる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteGroup {
+    /// どのタブでも効く操作（タブ・設定・アプリ）
+    Workspace,
+    /// 文書のタブで効く操作（保存・ファイルの場所・検索・AI・表示の切り替え）
+    Document,
+    /// 文書のタブの表表示（CSV / TSV）
+    Table,
+    /// 選んでいる文書を比べて差分のタブを開く
+    Compare,
+    /// 差分のタブで効く操作（見せ方の切り替え）
+    Diff,
+}
+
+/// パレットで選ばれたときにすること
+pub enum PaletteRun {
+    /// 行の Action を送る
+    Action,
+    /// 選んでいるタブの付帯情報に渡す
+    Document(DocumentEvent),
+    /// 選んでいるタブを比べる
+    Compare(Compare),
+}
+
+/// 選んでいるタブと比べるもの（変更前として左 / 上に出す）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compare {
+    /// 保存されているファイル
+    Saved,
+    /// 最後のコミット（git の HEAD）
+    Head,
+    Clipboard,
+    /// 選んだファイル
+    File,
+    /// ほかのタブ
+    Tab(DocumentId),
+}
+
+/// コマンドパレットの項目 1 つ
+pub struct PaletteItem {
+    pub group: PaletteGroup,
+    /// 主に出す名前（`分類: すること` の小文字の英語）
+    pub name: &'static str,
+    /// 名前に添える英語の決まった文（今の言語に訳して出し、日本語の名前でも探せる）
+    pub label: &'static str,
+    /// 名前に出てこないが、探すときに一致させる語
+    pub keywords: &'static [&'static str],
+    pub run: PaletteRun,
+}
+
+/// メニューバーの項目を置くまとまり（メニューの中の、区切りで分けた 1 区画）。
+/// まとまりをどのメニューにどの順で並べるか（区切り・入れ子のメニュー・最近使ったファイル）は `menus` が決め、
+/// まとまりの中は表の行の順に並べる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuGroup {
+    /// zz: 設定・テーマや言語の定義のフォルダ
+    AppSettings,
+    /// zz: 終わる
+    AppQuit,
+    /// File: 新しいタブ・開く（このあとに最近使ったファイルのメニューが続く）
+    FileOpen,
+    /// File: 保存
+    FileSave,
+    /// File: Compare の入れ子のメニュー
+    FileCompare,
+    /// File: 読み取り専用
+    FileReadOnly,
+    /// File: タブを閉じる・開き直す
+    FileClose,
+    /// Edit: 取り消し・やり直し
+    EditUndo,
+    /// Edit: カット・コピー・貼り付け・選択
+    EditClipboard,
+    /// Edit: 検索・置換
+    EditFind,
+    /// Edit: AI
+    EditAi,
+    /// View: パレット・ファイルの検索・テーマを選ぶ一覧
+    ViewPickers,
+    /// View: 表示の切り替え
+    ViewToggles,
+    /// View: 差分のタブ
+    ViewDiff,
+    /// Tab: タブを移る・ピン留め
+    TabMove,
+    /// Tab: ほかのタブを閉じる
+    TabClose,
+    /// Tab: タブのファイル
+    TabFile,
+}
+
+/// メニューバーの項目 1 つ
+pub struct MenuPlace {
+    pub group: MenuGroup,
+    /// 英語の決まった文（今の言語に訳して出す）
+    pub label: &'static str,
+    /// macOS の標準の編集の操作（文字入力の欄では OS の操作として働く）
+    pub os_action: Option<OsAction>,
+}
+
+/// コマンド 1 つ（表の 1 行）
+pub struct Command {
+    /// 安定した ID（`分類.すること`）。表の中で重ならない
+    pub id: &'static str,
+    /// 実行するときに送る Action
+    pub action: Box<dyn Action>,
+    /// 既定のキー（割り当てる順）
+    pub keys: Vec<Binding>,
+    /// コマンドパレットの項目（パレットに並べないものは `None`）
+    pub palette: Option<PaletteItem>,
+    /// メニューバーの項目（メニューに置かないものは `None`）
+    pub menu: Option<MenuPlace>,
+}
+
+/// コマンドを作る（キーなどは続けて足す）
+fn command(id: &'static str, action: impl Action) -> Command {
+    Command {
+        id,
+        action: Box::new(action),
+        keys: Vec::new(),
+        palette: None,
+        menu: None,
+    }
+}
+
+impl Command {
+    /// 文脈なしで受けるキーを足す
+    fn key(self, keys: Keys) -> Self {
+        self.key_in(GLOBAL, keys)
+    }
+
+    /// `contexts` で受けるキーを足す
+    fn key_in(mut self, contexts: &'static [Option<&'static str>], keys: Keys) -> Self {
+        self.keys.push(Binding { contexts, keys });
+        self
+    }
+
+    /// パレットの `group` に並べる（選ばれたら行の Action を送る）
+    fn palette(
+        mut self,
+        group: PaletteGroup,
+        name: &'static str,
+        label: &'static str,
+        keywords: &'static [&'static str],
+    ) -> Self {
+        self.palette = Some(PaletteItem {
+            group,
+            name,
+            label,
+            keywords,
+            run: PaletteRun::Action,
+        });
+        self
+    }
+
+    /// パレットで選ばれたときに、行の Action を送る代わりに `run` をする（[`Command::palette`] のあとに書く）
+    fn palette_runs(mut self, run: PaletteRun) -> Self {
+        if let Some(item) = &mut self.palette {
+            item.run = run;
+        }
+        self
+    }
+
+    /// メニューバーの `group` に `label` で置く
+    fn menu(self, group: MenuGroup, label: &'static str) -> Self {
+        self.place_in_menu(group, label, None)
+    }
+
+    /// メニューバーの `group` に `label` で置き、macOS の標準の編集の操作 `os_action` として働かせる
+    fn menu_os(self, group: MenuGroup, label: &'static str, os_action: OsAction) -> Self {
+        self.place_in_menu(group, label, Some(os_action))
+    }
+
+    fn place_in_menu(
+        mut self,
+        group: MenuGroup,
+        label: &'static str,
+        os_action: Option<OsAction>,
+    ) -> Self {
+        self.menu = Some(MenuPlace {
+            group,
+            label,
+            os_action,
+        });
+        self
+    }
+}
+
+// MARK: キーの文脈
+
+/// エディタコンポーネントの文字入力の文脈
+const INPUT: Option<&str> = Some("Input");
+
+/// 文脈なし（どこにフォーカスがあっても）
+const GLOBAL: &[Option<&str>] = &[None];
+
+/// 文脈なしと、エディタコンポーネントの入力欄の中。入力欄が同じキーを持つとき（検索など）も、こちらを先に受ける
+/// （同じ深さならあとに割り当てたものが効く）
+const GLOBAL_AND_INPUT: &[Option<&str>] = &[None, INPUT];
+
+/// エディタコンポーネントの入力欄の中だけ
+const INPUT_ONLY: &[Option<&str>] = &[INPUT];
+
+/// 一覧（コマンドパレット・ファイルの検索・テーマ・メニュー）。入力欄にフォーカスがあっても届くよう、
+/// その中の文脈にも割り当てる
+const LISTS: &[Option<&str>] = &[
+    Some("Command"),
+    Some("Command > Input"),
+    Some("List"),
+    Some("List > Input"),
+    Some("PopupMenu"),
+];
+
+/// 検索・置換バーの入力欄（エディタコンポーネントが入力欄に割り当てる Tab と、ウインドウの Tab より先に受ける）
+const FIND_FIELDS: &[Option<&str>] = &[Some("FindBar > Input")];
+
+const FIND_BAR: &[Option<&str>] = &[Some(FIND_BAR_CONTEXT)];
+const AI_BAR: &[Option<&str>] = &[Some(AI_BAR_CONTEXT)];
+const COMMAND_LINE: &[Option<&str>] = &[Some(COMMAND_LINE_CONTEXT)];
+const TABLE: &[Option<&str>] = &[Some(TABLE_CONTEXT)];
+const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
+const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
+
+/// 表の操作をパレットで探すときに一致させる語
+const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
+
+// MARK: 表
+
+/// コマンドの表（キーを割り当てる順）
+#[expect(
+    clippy::too_many_lines,
+    reason = "表は 1 か所に並べて読む（コマンドごとに 1 行）"
+)]
+pub fn commands() -> Vec<Command> {
+    vec![
+        // MARK: アプリとタブ
+        command("zz.quit", Quit)
+            .key(PrimaryOrSuper("q"))
+            .menu(MenuGroup::AppQuit, zz_core::text!("Quit zz")),
+        command("workspace.new_tab", NewTab)
+            .key(PrimaryOrSuper("t"))
+            .palette(
+                PaletteGroup::Workspace,
+                "workspace: new tab",
+                zz_core::text!("New Tab"),
+                &["scratch"],
+            )
+            .menu(MenuGroup::FileOpen, zz_core::text!("New Tab")),
+        command("ai.new_chat", NewChat).palette(
+            PaletteGroup::Workspace,
+            "ai: new chat",
+            zz_core::text!("New AI Chat"),
+            &["claude"],
+        ),
+        command("workspace.open_file", OpenFile)
+            .key(PrimaryOrSuper("o"))
+            .palette(
+                PaletteGroup::Workspace,
+                "workspace: open file",
+                zz_core::text!("Open File"),
+                &[],
+            )
+            .menu(MenuGroup::FileOpen, zz_core::text!("Open…")),
+        command("command_palette.toggle", TogglePalette)
+            .key(PrimaryOrSuper("shift-p"))
+            .menu(MenuGroup::ViewPickers, zz_core::text!("Command Palette")),
+        command("file_finder.toggle", ToggleFileFinder)
+            .key(PrimaryOrSuper("p"))
+            .palette(
+                PaletteGroup::Workspace,
+                "file finder: toggle",
+                zz_core::text!("Find File"),
+                &["find file open recent"],
+            )
+            .menu(MenuGroup::ViewPickers, zz_core::text!("Find File")),
+        command("theme_selector.toggle", SelectTheme)
+            .palette(
+                PaletteGroup::Workspace,
+                "theme selector: toggle",
+                zz_core::text!("Select Theme"),
+                &["color scheme"],
+            )
+            .menu(MenuGroup::ViewPickers, zz_core::text!("Select Theme…")),
+        command("zz.open_settings", OpenSettings)
+            .key(PrimaryOrSuper(","))
+            .palette(
+                PaletteGroup::Workspace,
+                "zz: open settings",
+                zz_core::text!("Open Settings File"),
+                &["config preferences"],
+            )
+            .menu(MenuGroup::AppSettings, zz_core::text!("Settings…")),
+        command("zz.open_log", OpenLog).palette(
+            PaletteGroup::Workspace,
+            "zz: open log",
+            zz_core::text!("Open Log"),
+            &["debug performance report telemetry"],
+        ),
+        command("zz.open_themes_folder", OpenThemesFolder)
+            .palette(
+                PaletteGroup::Workspace,
+                "zz: open themes folder",
+                zz_core::text!("Open Themes Folder"),
+                &["color scheme plugin jsonc"],
+            )
+            .menu(MenuGroup::AppSettings, zz_core::text!("Open Themes Folder")),
+        command("zz.open_syntax_folder", OpenSyntaxFolder)
+            .palette(
+                PaletteGroup::Workspace,
+                "zz: open syntax folder",
+                zz_core::text!("Open Syntax Folder"),
+                &["language highlight plugin toml"],
+            )
+            .menu(MenuGroup::AppSettings, zz_core::text!("Open Syntax Folder")),
+        command("tab.close", CloseTab)
+            .key(PrimaryOrSuper("w"))
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: close",
+                zz_core::text!("Close Tab"),
+                &[],
+            )
+            .menu(MenuGroup::FileClose, zz_core::text!("Close Tab")),
+        command("tab.close_others", CloseOtherTabs)
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: close others",
+                zz_core::text!("Close Other Tabs"),
+                &[],
+            )
+            .menu(MenuGroup::TabClose, zz_core::text!("Close Other Tabs")),
+        command("tab.close_to_the_right", CloseTabsToRight)
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: close to the right",
+                zz_core::text!("Close Tabs to the Right"),
+                &[],
+            )
+            .menu(
+                MenuGroup::TabClose,
+                zz_core::text!("Close Tabs to the Right"),
+            ),
+        command("tab.reopen_closed", ReopenClosedTab)
+            .key(PrimaryOrSuper("shift-t"))
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: reopen closed",
+                zz_core::text!("Reopen Closed Tab"),
+                &[],
+            )
+            .menu(MenuGroup::FileClose, zz_core::text!("Reopen Closed Tab")),
+        command("tab.next", NextTab)
+            .key(PrimaryOrSuper("shift-]"))
+            .key(Exact("ctrl-tab"))
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: next",
+                zz_core::text!("Next Tab"),
+                &[],
+            )
+            .menu(MenuGroup::TabMove, zz_core::text!("Next Tab")),
+        command("tab.previous", PreviousTab)
+            .key(PrimaryOrSuper("shift-["))
+            .key(Exact("ctrl-shift-tab"))
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: previous",
+                zz_core::text!("Previous Tab"),
+                &[],
+            )
+            .menu(MenuGroup::TabMove, zz_core::text!("Previous Tab")),
+        command("tab.select_1", SelectTab1).key(PrimaryOrSuper("1")),
+        command("tab.select_2", SelectTab2).key(PrimaryOrSuper("2")),
+        command("tab.select_3", SelectTab3).key(PrimaryOrSuper("3")),
+        command("tab.select_4", SelectTab4).key(PrimaryOrSuper("4")),
+        command("tab.select_5", SelectTab5).key(PrimaryOrSuper("5")),
+        command("tab.select_6", SelectTab6).key(PrimaryOrSuper("6")),
+        command("tab.select_7", SelectTab7).key(PrimaryOrSuper("7")),
+        command("tab.select_8", SelectTab8).key(PrimaryOrSuper("8")),
+        command("tab.select_last", SelectLastTab).key(PrimaryOrSuper("9")),
+        // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
+        // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
+        command("tab.toggle_pin", TogglePin)
+            .key(PrimaryOrSuper("alt-p"))
+            .palette(
+                PaletteGroup::Workspace,
+                "tab: toggle pin",
+                zz_core::text!("Toggle Tab Pin"),
+                &[],
+            )
+            .menu(MenuGroup::TabMove, zz_core::text!("Toggle Pin")),
+        command("tab_bar.cycle_style", CycleTabStyle).palette(
+            PaletteGroup::Workspace,
+            "tab bar: cycle style",
+            zz_core::text!("Cycle Tab Bar Style"),
+            &["full flexible minimal shorten names width"],
+        ),
+        command("vim.toggle", ToggleVim)
+            .key(Toggle("v"))
+            .palette(
+                PaletteGroup::Workspace,
+                "vim: toggle",
+                zz_core::text!("Toggle Vim"),
+                &[],
+            )
+            .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Vim")),
+        // MARK: ファイル
+        command("workspace.save", Save)
+            .key(PrimaryOrSuper("s"))
+            .palette(
+                PaletteGroup::Document,
+                "workspace: save",
+                zz_core::text!("Save"),
+                &["write"],
+            )
+            .menu(MenuGroup::FileSave, zz_core::text!("Save")),
+        command("workspace.save_as", SaveAs)
+            .key(PrimaryOrSuper("shift-s"))
+            .palette(
+                PaletteGroup::Document,
+                "workspace: save as",
+                zz_core::text!("Save As"),
+                &[],
+            )
+            .menu(MenuGroup::FileSave, zz_core::text!("Save As…")),
+        command("file.copy_path", CopyPath)
+            .palette(
+                PaletteGroup::Document,
+                "file: copy path",
+                zz_core::text!("Copy Path"),
+                &[],
+            )
+            .menu(MenuGroup::TabFile, zz_core::text!("Copy Path")),
+        command("file.reveal_in_file_manager", RevealInFileManager)
+            .key(PrimaryOrSuper("alt-r"))
+            .palette(
+                PaletteGroup::Document,
+                "file: reveal in file manager",
+                zz_core::text!("Reveal in File Manager (Finder)"),
+                &["finder"],
+            )
+            .menu(MenuGroup::TabFile, zz_core::text!("Reveal in Finder")),
+        // MARK: 検索（エディタコンポーネントにも検索があるので、入力欄の中でもこちらを先に受ける）
+        command("search.find", ShowFind)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("f"))
+            .palette(
+                PaletteGroup::Document,
+                "search: find",
+                zz_core::text!("Find"),
+                &["search"],
+            )
+            .menu(MenuGroup::EditFind, zz_core::text!("Find")),
+        // 置換バー（macOS は Cmd-Option-F、Linux は Ctrl-H）
+        command("search.replace", ShowReplace)
+            .key_in(
+                GLOBAL_AND_INPUT,
+                PerOs {
+                    macos: "cmd-alt-f",
+                    linux: "ctrl-h",
+                },
+            )
+            .palette(
+                PaletteGroup::Document,
+                "search: replace",
+                zz_core::text!("Replace"),
+                &[],
+            )
+            .menu(MenuGroup::EditFind, zz_core::text!("Replace")),
+        command("search.find_next", FindNext).key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("g")),
+        command("search.find_previous", FindPrevious)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-g")),
+        command("search.use_selection_for_find", UseSelectionForFind)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("e")),
+        // 検索・置換バーの入力欄で、検索の欄と置換の欄の間をめぐる（置換の欄がなければ何もしない）
+        command("search.focus_next_field", FocusNextFindField).key_in(FIND_FIELDS, Exact("tab")),
+        command("search.focus_previous_field", FocusPreviousFindField)
+            .key_in(FIND_FIELDS, Exact("shift-tab")),
+        command("search.close", HideFind).key_in(FIND_BAR, Exact("escape")),
+        // MARK: 編集（エディタコンポーネントの Action）
+        // 表表示（CSV / TSV）では、セルを書いているとき以外はエディタコンポーネントにフォーカスがないので、
+        // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう表でも受ける
+        command("edit.undo", Undo)
+            .key_in(TABLE, Primary("z"))
+            .menu_os(MenuGroup::EditUndo, zz_core::text!("Undo"), OsAction::Undo),
+        command("edit.redo", Redo)
+            .key_in(TABLE, Primary("shift-z"))
+            .menu_os(MenuGroup::EditUndo, zz_core::text!("Redo"), OsAction::Redo),
+        // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
+        // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
+        // Vim のキーなので割り当てない）。macOS のメニューバーは文脈なしの最初のキーを出すので、Cmd を先にする。
+        // Ctrl-Insert などは、エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう文脈なしにも
+        command("edit.cut", Cut)
+            .key(MacOs("cmd-x"))
+            .key_in(GLOBAL_AND_INPUT, Exact("shift-delete"))
+            .key_in(TABLE, Primary("x"))
+            .menu_os(
+                MenuGroup::EditClipboard,
+                zz_core::text!("Cut"),
+                OsAction::Cut,
+            ),
+        command("edit.copy", Copy)
+            .key(MacOs("cmd-c"))
+            .key_in(GLOBAL_AND_INPUT, Exact("ctrl-insert"))
+            .key_in(TABLE, Primary("c"))
+            .menu_os(
+                MenuGroup::EditClipboard,
+                zz_core::text!("Copy"),
+                OsAction::Copy,
+            ),
+        command("edit.paste", Paste)
+            .key(MacOs("cmd-v"))
+            .key_in(GLOBAL_AND_INPUT, Exact("shift-insert"))
+            .key_in(TABLE, Primary("v"))
+            .menu_os(
+                MenuGroup::EditClipboard,
+                zz_core::text!("Paste"),
+                OsAction::Paste,
+            ),
+        command("edit.select_all", SelectAll)
+            .key_in(TABLE, Primary("a"))
+            .menu_os(
+                MenuGroup::EditClipboard,
+                zz_core::text!("Select All"),
+                OsAction::SelectAll,
+            ),
+        command("editor.select_next_occurrence", SelectNextOccurrence)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("d"))
+            .palette(
+                PaletteGroup::Document,
+                "editor: select next occurrence",
+                zz_core::text!("Select Next Occurrence"),
+                &["multi cursor"],
+            )
+            .menu(
+                MenuGroup::EditClipboard,
+                zz_core::text!("Select Next Occurrence"),
+            ),
+        // MARK: AI
+        command("ai.ask", ShowAi)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("k"))
+            .palette(
+                PaletteGroup::Document,
+                "ai: ask",
+                zz_core::text!("Ask AI"),
+                &["claude"],
+            )
+            .menu(MenuGroup::EditAi, zz_core::text!("Ask AI")),
+        command("ai.close", HideAi).key_in(AI_BAR, Exact("escape")),
+        command("ai.send_chat", SendChat).palette(
+            PaletteGroup::Document,
+            "ai: send chat",
+            zz_core::text!("Send AI Chat"),
+            &["claude"],
+        ),
+        command("ai.stop_chat", StopChat).palette(
+            PaletteGroup::Document,
+            "ai: stop chat",
+            zz_core::text!("Stop AI Chat"),
+            &["claude", "cancel"],
+        ),
+        // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
+        command("editor.toggle_soft_wrap", ToggleWrap)
+            .key(Toggle("w"))
+            .palette(
+                PaletteGroup::Document,
+                "editor: toggle soft wrap",
+                zz_core::text!("Toggle Soft Wrap"),
+                &[],
+            )
+            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
+                VimOption::Wrap,
+                vim::Toggle::Flip,
+            )))
+            .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Soft Wrap")),
+        command("editor.toggle_line_numbers", ToggleLineNumbers)
+            .key(Toggle("l"))
+            .palette(
+                PaletteGroup::Document,
+                "editor: toggle line numbers",
+                zz_core::text!("Toggle Line Numbers"),
+                &[],
+            )
+            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
+                VimOption::LineNumbers,
+                vim::Toggle::Flip,
+            )))
+            .menu(
+                MenuGroup::ViewToggles,
+                zz_core::text!("Toggle Line Numbers"),
+            ),
+        command("editor.toggle_invisibles", ToggleInvisibles)
+            .key(Toggle("i"))
+            .palette(
+                PaletteGroup::Document,
+                "editor: toggle invisibles",
+                zz_core::text!("Toggle Invisibles"),
+                &["whitespace list"],
+            )
+            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
+                VimOption::Invisibles,
+                vim::Toggle::Flip,
+            )))
+            .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Invisibles")),
+        command("editor.toggle_read_only", ToggleReadOnly)
+            .palette(
+                PaletteGroup::Document,
+                "editor: toggle read only",
+                zz_core::text!("Toggle Read-Only"),
+                &["lock"],
+            )
+            .palette_runs(PaletteRun::Document(DocumentEvent::ToggleReadOnly))
+            .menu(MenuGroup::FileReadOnly, zz_core::text!("Toggle Read-Only")),
+        // MARK: 表（CSV / TSV）
+        command("table.toggle", ToggleTable)
+            .key(Toggle("t"))
+            .palette(
+                PaletteGroup::Table,
+                "table: toggle",
+                zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+                &["csv tsv grid spreadsheet"],
+            )
+            .menu(
+                MenuGroup::ViewToggles,
+                zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+            ),
+        command("table.insert_row_above", InsertRowAbove).palette(
+            PaletteGroup::Table,
+            "table: insert row above",
+            zz_core::text!("Table: Insert Row Above"),
+            TABLE_KEYWORDS,
+        ),
+        command("table.insert_row_below", InsertRowBelow).palette(
+            PaletteGroup::Table,
+            "table: insert row below",
+            zz_core::text!("Table: Insert Row Below"),
+            TABLE_KEYWORDS,
+        ),
+        command("table.delete_rows", DeleteRows).palette(
+            PaletteGroup::Table,
+            "table: delete rows",
+            zz_core::text!("Table: Delete Rows"),
+            TABLE_KEYWORDS,
+        ),
+        command("table.insert_column_left", InsertColumnLeft).palette(
+            PaletteGroup::Table,
+            "table: insert column left",
+            zz_core::text!("Table: Insert Column Left"),
+            TABLE_KEYWORDS,
+        ),
+        command("table.insert_column_right", InsertColumnRight).palette(
+            PaletteGroup::Table,
+            "table: insert column right",
+            zz_core::text!("Table: Insert Column Right"),
+            TABLE_KEYWORDS,
+        ),
+        command("table.delete_columns", DeleteColumns).palette(
+            PaletteGroup::Table,
+            "table: delete columns",
+            zz_core::text!("Table: Delete Columns"),
+            TABLE_KEYWORDS,
+        ),
+        // 絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
+        command("table.filter_rows", ShowFilter)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-f"))
+            .palette(
+                PaletteGroup::Table,
+                "table: filter rows",
+                zz_core::text!("Table: Filter Rows"),
+                TABLE_KEYWORDS,
+            )
+            .menu(MenuGroup::ViewToggles, zz_core::text!("Filter Table")),
+        command("table.filter_by_cell_value", FilterByCell).palette(
+            PaletteGroup::Table,
+            "table: filter by cell value",
+            zz_core::text!("Table: Filter by Cell Value"),
+            TABLE_KEYWORDS,
+        ),
+        command("table.clear_filter", HideFilter)
+            .key_in(FILTER, Exact("escape"))
+            .palette(
+                PaletteGroup::Table,
+                "table: clear filter",
+                zz_core::text!("Table: Clear Filter"),
+                TABLE_KEYWORDS,
+            ),
+        // 並べ替えのパネル（列ごとの並べ替えは、パレットでは値で増える項目として並べる）
+        command("table.sort", ShowSort).palette(
+            PaletteGroup::Table,
+            "table: sort",
+            zz_core::text!("Table: Sort…"),
+            &["csv tsv table grid sort order multiple columns keys"],
+        ),
+        command("table.close_sort", HideSort).key_in(SORT, Exact("escape")),
+        command("table.copy_as_markdown", CopyAsMarkdown).palette(
+            PaletteGroup::Table,
+            "table: copy as markdown",
+            zz_core::text!("Table: Copy as Markdown"),
+            &["csv tsv table grid clipboard md"],
+        ),
+        command("table.use_this_row_as_header", UseRowAsHeader).palette(
+            PaletteGroup::Table,
+            "table: use this row as header",
+            zz_core::text!("Table: Use This Row as Header"),
+            &["csv tsv table grid heading title freeze pin first row"],
+        ),
+        command("table.no_header_row", NoHeaderRow).palette(
+            PaletteGroup::Table,
+            "table: no header row",
+            zz_core::text!("Table: No Header Row"),
+            &["csv tsv table grid heading title unfreeze unpin headerless"],
+        ),
+        command("table.fit_column_widths", FitColumnWidths).palette(
+            PaletteGroup::Table,
+            "table: fit column widths",
+            zz_core::text!("Table: Fit Column Widths"),
+            &["csv tsv table grid autofit auto size resize content"],
+        ),
+        command("table.reset_column_widths", ResetColumnWidths).palette(
+            PaletteGroup::Table,
+            "table: reset column widths",
+            zz_core::text!("Table: Reset Column Widths"),
+            &["csv tsv table grid default size resize"],
+        ),
+        // MARK: 比べる（パレットからは、Action ではなく選んでいるタブを直に比べる。ほかのタブと比べるものは
+        // パレットでは値で増える項目として並べる）
+        command("diff.compare_with_saved", CompareWithSaved)
+            .palette(
+                PaletteGroup::Compare,
+                "diff: compare with saved",
+                zz_core::text!("Compare: Saved File"),
+                &["diff"],
+            )
+            .palette_runs(PaletteRun::Compare(Compare::Saved))
+            .menu(MenuGroup::FileCompare, zz_core::text!("With Saved File")),
+        command("git.compare_with_head", CompareWithHead)
+            .palette(
+                PaletteGroup::Compare,
+                "git: compare with HEAD",
+                zz_core::text!("Compare: Last Commit (HEAD)"),
+                &["diff"],
+            )
+            .palette_runs(PaletteRun::Compare(Compare::Head))
+            .menu(
+                MenuGroup::FileCompare,
+                zz_core::text!("With Last Commit (HEAD)"),
+            ),
+        command("diff.compare_with_clipboard", CompareWithClipboard)
+            .palette(
+                PaletteGroup::Compare,
+                "diff: compare with clipboard",
+                zz_core::text!("Compare: Clipboard"),
+                &["diff"],
+            )
+            .palette_runs(PaletteRun::Compare(Compare::Clipboard))
+            .menu(MenuGroup::FileCompare, zz_core::text!("With Clipboard")),
+        command("diff.compare_with_file", CompareWithFile)
+            .palette(
+                PaletteGroup::Compare,
+                "diff: compare with file",
+                zz_core::text!("Compare: Choose File"),
+                &["diff"],
+            )
+            .palette_runs(PaletteRun::Compare(Compare::File))
+            .menu(MenuGroup::FileCompare, zz_core::text!("With File…")),
+        // MARK: 差分のタブ
+        command("diff.toggle_layout", ToggleDiffLayout)
+            .palette(
+                PaletteGroup::Diff,
+                "diff: toggle split / unified",
+                zz_core::text!("Diff: Toggle Unified / Split"),
+                &[],
+            )
+            .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Unified / Split")),
+        command("diff.toggle_scope", ToggleDiffScope)
+            .palette(
+                PaletteGroup::Diff,
+                "diff: toggle changes only / all lines",
+                zz_core::text!("Diff: Toggle Changes Only / All Lines"),
+                &[],
+            )
+            .menu(
+                MenuGroup::ViewDiff,
+                zz_core::text!("Diff: Changes Only / All Lines"),
+            ),
+        command("diff.next_change", NextDiffChange)
+            .palette(
+                PaletteGroup::Diff,
+                "diff: next change",
+                zz_core::text!("Diff: Next Change"),
+                &["]c"],
+            )
+            .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Next Change")),
+        command("diff.previous_change", PreviousDiffChange)
+            .palette(
+                PaletteGroup::Diff,
+                "diff: previous change",
+                zz_core::text!("Diff: Previous Change"),
+                &["[c"],
+            )
+            .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Previous Change")),
+        // MARK: Vim のコマンドライン
+        command("command_line.cancel", CancelCommandLine)
+            .key_in(COMMAND_LINE, Exact("escape"))
+            .key_in(COMMAND_LINE, Exact("ctrl-[")),
+        // MARK: 一覧と入力欄のキー
+        // 一覧で Ctrl-N / Ctrl-P で上下に選ぶ。Linux の Ctrl-P（ファイルの検索）より後ろに置き、一覧の中ではこちらを効かせる
+        command("list.select_down", SelectDown).key_in(LISTS, Exact("ctrl-n")),
+        command("list.select_up", SelectUp).key_in(LISTS, Exact("ctrl-p")),
+        // macOS の文字入力で使える Emacs 風のキー（エディタコンポーネントが持つ Ctrl-A / Ctrl-E のほか）。
+        // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない
+        command("input.delete_to_end_of_line", DeleteToEndOfLine)
+            .key_in(INPUT_ONLY, MacOs("ctrl-k")),
+        command("input.delete", Delete).key_in(INPUT_ONLY, MacOs("ctrl-d")),
+        command("input.backspace", Backspace).key_in(INPUT_ONLY, MacOs("ctrl-h")),
+        command("input.move_right", MoveRight).key_in(INPUT_ONLY, MacOs("ctrl-f")),
+        command("input.move_left", MoveLeft).key_in(INPUT_ONLY, MacOs("ctrl-b")),
+        command("input.move_down", MoveDown).key_in(INPUT_ONLY, MacOs("ctrl-n")),
+        command("input.move_up", MoveUp).key_in(INPUT_ONLY, MacOs("ctrl-p")),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+
+    /// `分類.すること`（小文字の英数字と `_`）
+    fn is_well_formed(id: &str) -> bool {
+        let parts: Vec<&str> = id.split('.').collect();
+        parts.len() == 2
+            && parts.iter().all(|part| {
+                !part.is_empty()
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            })
+    }
+
+    /// ID は `分類.すること` の形で、表の中で重ならない
+    #[test]
+    fn ids_are_unique_and_well_formed() {
+        let mut seen = BTreeSet::new();
+        let mut problems = Vec::new();
+        for command in commands() {
+            if !is_well_formed(command.id) {
+                problems.push(format!("ID の形: {}", command.id));
+            }
+            if !seen.insert(command.id) {
+                problems.push(format!("ID が重なる: {}", command.id));
+            }
+        }
+        assert_eq!(problems, Vec::<String>::new());
+    }
+
+    #[test]
+    fn well_formed_ids_are_category_dot_action() {
+        assert!(is_well_formed("tab_bar.cycle_style"));
+        assert!(is_well_formed("tab.select_1"));
+        assert!(!is_well_formed("tab-bar.cycle"));
+        assert!(!is_well_formed("tab.bar.cycle"));
+        assert!(!is_well_formed("Tab.next"));
+        assert!(!is_well_formed(".next"));
+    }
+
+    /// 同じ Action を 2 つのコマンドに書かない（Action からコマンドが 1 つに決まる）
+    #[test]
+    fn each_action_belongs_to_one_command() {
+        let mut seen = BTreeMap::new();
+        let mut problems = Vec::new();
+        for command in commands() {
+            let action = command.action.name();
+            if let Some(previous) = seen.insert(action, command.id) {
+                problems.push(format!("{action}: {previous} / {}", command.id));
+            }
+        }
+        assert_eq!(problems, Vec::<String>::new());
+    }
+}

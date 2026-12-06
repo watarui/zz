@@ -21,6 +21,8 @@ pub mod text;
 pub mod transform;
 pub mod vim;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod layering;
 #[cfg(test)]
 mod layering_tests;
 #[cfg(test)]

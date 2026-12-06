@@ -20,7 +20,8 @@ unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
 
 [features]
-# Shell のテストが、エディタの代わりの道具（`vim::harness::Harness`）を使うため。製品には入れない
+# Shell のテストが、エディタの代わりの道具（`vim::harness::Harness`）と、層のテストのソースの読み方
+# （`layering`）を使うため。製品には入れない
 test-support = []
 
 [dev-dependencies]
