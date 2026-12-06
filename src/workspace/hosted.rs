@@ -12,6 +12,7 @@ use zz_core::app::document::{
     Changes, CloseCheck, Document, Location, Title, Verdict, WriteTarget,
 };
 use zz_core::app::tabs::Tab;
+use zz_core::config::{TabStyle, TabTitle};
 use zz_core::text::Buffer;
 use zz_core::vim::Overwrite;
 
@@ -102,6 +103,17 @@ impl Hosted {
             Self::Shown { pane, .. } => pane.title(cx),
             Self::Deferred(deferred) => deferred.title.clone().render(crate::i18n::language()),
         }
+    }
+
+    /// タブバーに出す名前（`style` に合わせて切り詰める。選んでいるタブは全部。差分のタブは左右を別々に切る）
+    pub(super) fn label(&self, style: TabStyle, selected: bool, cx: &App) -> String {
+        if let Some(Pane::Diff(view)) = self.pane() {
+            return style
+                .label(view.read(cx).tab_title(), selected)
+                .into_owned();
+        }
+        let title = self.title(cx);
+        style.label(TabTitle::Name(&title), selected).into_owned()
     }
 
     /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）

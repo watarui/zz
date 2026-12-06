@@ -12,7 +12,7 @@ use zz_core::config::{AppConfig, TabStyle};
 use super::{
     act, file, input, last_told, open, open_with, press, reload_settings, render, scratch, session,
 };
-use crate::actions::{CycleTabStyle, SelectTab1, SelectTab2, TogglePalette};
+use crate::actions::{CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, TogglePalette};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -115,6 +115,31 @@ fn scratchpad_names_are_shortened_too(cx: &mut TestAppContext) {
         with_style(TabStyle::Flexible),
     );
     assert_eq!(labels(&workspace, cx)[0], "a memo a…tab bar");
+}
+
+/// 差分のタブの名前は、左右を別々に短くし、間の `↔` は残す
+#[gpui_kit::test]
+fn diff_tab_names_keep_the_arrow_between_both_sides(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/work/very-long-file-name.rs", "a\n"));
+    let tabs = vec![file(1, "/work/very-long-file-name.rs")];
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(tabs, 1)),
+        with_style(TabStyle::Flexible),
+    );
+    input(cx, "x");
+    act(cx, CompareWithSaved);
+    act(cx, SelectTab1);
+    assert_eq!(labels(&workspace, cx)[1], "ver…ed) ↔ ve….rs");
+    act(cx, CycleTabStyle);
+    assert_eq!(labels(&workspace, cx)[1], "v…) ↔ v…");
+    // 選べば全部出す
+    act(cx, SelectTab2);
+    assert_eq!(
+        labels(&workspace, cx)[1],
+        "very-long-file-name.rs (saved) ↔ very-long-file-name.rs"
+    );
 }
 
 /// パレットの項目で full → flexible → minimal → full と回り、今のスタイルを知らせる

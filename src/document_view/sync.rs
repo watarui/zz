@@ -8,7 +8,7 @@ use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
 use zz_core::config::AppConfig;
 use zz_core::vim::Event;
 
-use super::editor::{TextChange, tab_size};
+use super::editor::{TextChange, indent_guides, tab_size};
 use super::vim_commands::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight::{self, ColumnColors};
@@ -106,7 +106,7 @@ impl DocumentView {
         }
     }
 
-    /// 折り返し・行番号・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
+    /// 折り返し・行番号・インデントの線・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
     /// （エディタコンポーネントは、同じ値なら作り直さない。折り返しだけは、こちらで変わったときに限る）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
@@ -119,6 +119,9 @@ impl DocumentView {
         // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で
         // 本当の幅で折り返す
         let wrap_changed = std::mem::replace(&mut self.wrap_applied, wrap) != wrap;
+        // インデントの線は言語で決まる（言語のメニュー・名前を付けて保存・定義の読み直しで変わる）
+        let guides = indent_guides(self.document.language());
+        let guides_changed = std::mem::replace(&mut self.indent_guides_applied, guides) != guides;
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
         let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);
@@ -133,6 +136,9 @@ impl DocumentView {
                 state.set_soft_wrap(wrap, window, cx);
             }
             state.set_line_number(line_numbers, window, cx);
+            if guides_changed {
+                state.set_indent_guides(guides, window, cx);
+            }
             state.set_show_whitespaces(whitespaces, window, cx);
         });
         let view = cx.entity().downgrade();

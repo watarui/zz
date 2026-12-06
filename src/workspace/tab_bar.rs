@@ -23,8 +23,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
@@ -34,6 +34,7 @@ use zz_core::config::TabStyle;
 use super::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, RevealInFileManager, TogglePin,
 };
+use super::hosted::Hosted;
 use super::{Open, Workspace};
 use crate::i18n::{t, tf};
 
@@ -134,10 +135,8 @@ impl Workspace {
     }
 
     /// タブに出す名前（スタイルに合わせて切り詰めたもの。選んでいるタブは全部）
-    fn tab_label(&self, id: DocumentId, title: &str) -> String {
-        self.tab_style()
-            .label(title, id == self.tabs.selected())
-            .into_owned()
+    fn tab_label(&self, id: DocumentId, hosted: &Hosted, cx: &gpui_kit::App) -> String {
+        hosted.label(self.tab_style(), id == self.tabs.selected(), cx)
     }
 
     /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
@@ -162,7 +161,7 @@ impl Workspace {
     #[cfg(test)]
     pub(super) fn tab_labels(&self, cx: &gpui_kit::App) -> Vec<String> {
         let tabs = self.tabs.tabs().iter();
-        tabs.filter_map(|tab| Some(self.tab_label(tab.id, &self.panes.get(&tab.id)?.title(cx))))
+        tabs.filter_map(|tab| Some(self.tab_label(tab.id, self.panes.get(&tab.id)?, cx)))
             .collect()
     }
 
@@ -273,7 +272,7 @@ impl Workspace {
                         });
                     let id = tab.id;
                     let title = hosted.title(cx);
-                    let label = self.tab_label(id, &title);
+                    let label = self.tab_label(id, hosted, cx);
                     let shortened = label != title;
                     let unsaved = hosted.has_unsaved_changes(cx);
                     // ドラッグして別のタブの上に落とすと、その位置へ動かす
@@ -295,13 +294,19 @@ impl Workspace {
                                     this.child(div().size(px(6.)).rounded_full().bg(unsaved_color))
                                 }),
                         )
-                        // 右クリックでそのタブを選び、タブの操作のメニューを出す
+                        // 右クリックでそのタブを選び、選んだタブを描いてから、タブの操作のメニューを出す。
+                        // macOS と Windows のメニュー（OS のメニュー）は、出ている間は画面を描かず、選んだ
+                        // 項目の Action を、最後に描いた画面の中のフォーカスへ送る。選び直したタブを描く前に
+                        // 出すと、フォーカスが画面に見つからず、Action がワークスペースに届かない
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
                                 this.send(TabsEvent::Select(id), window, cx);
-                                this.show_tab_menu(event.position, window, cx);
+                                let position = event.position;
+                                cx.on_next_frame(window, move |this, window, cx| {
+                                    this.show_tab_menu(position, window, cx);
+                                });
                             }),
                         )
                         // ホイール（中ボタン）のクリックで閉じる（ピン留めしたタブは閉じない）
@@ -330,25 +335,7 @@ impl Workspace {
                         .map(|path| crate::paths::abbreviate_home(&path))
                         .or_else(|| shortened.then_some(title));
                     let item = with_tooltip(item, full_name);
-                    // ピン留めしたタブは閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）
-                    let item = match tab.pin {
-                        Pin::Pinned => item.prefix(
-                            div()
-                                .pl_3()
-                                .child(Icon::new(IconName::Pin).xsmall().text_color(pin_color)),
-                        ),
-                        Pin::Unpinned => item.suffix(
-                            Button::new(("close", id.get().try_into().unwrap_or(u64::MAX)))
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::X)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.request_close(id, window, cx);
-                                })),
-                        ),
-                    };
-                    Some(item)
+                    Some(Self::with_pin_or_close(item, id, tab.pin, pin_color, cx))
                 });
         // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
         // 上に隙間を残さない（ウインドウを掴むのは右端の空き）
@@ -367,6 +354,42 @@ impl Workspace {
             .on_click(cx.listener(|this, index: &usize, window, cx| {
                 this.send(TabsEvent::SelectIndex(*index), window, cx);
             }))
+    }
+
+    /// ピン留めしたタブには、閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）。
+    /// ピンを押すと、そのタブのピンを外す（選んでいるタブは変えない）
+    fn with_pin_or_close(
+        item: Tab,
+        id: DocumentId,
+        pin: Pin,
+        pin_color: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Tab {
+        let number = id.get().try_into().unwrap_or(u64::MAX);
+        match pin {
+            Pin::Pinned => item.prefix(
+                div().pl_2().child(
+                    Button::new(("unpin", number))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(IconName::Pin).text_color(pin_color))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.send(TabsEvent::TogglePin(id), window, cx);
+                        })),
+                ),
+            ),
+            Pin::Unpinned => item.suffix(
+                Button::new(("close", number))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.request_close(id, window, cx);
+                    })),
+            ),
+        }
     }
 
     /// タブを右クリックしたときのメニュー（選んでいるタブが対象）

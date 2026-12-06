@@ -25,7 +25,7 @@ pub use font::{FontChoice, FontFamilies, FontFamily};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
-pub use tab_style::TabStyle;
+pub use tab_style::{TabStyle, TabTitle};
 pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
 use crate::i18n::Language;

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::document::Override;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, TabTitle};
 use crate::i18n::Language;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
@@ -641,7 +641,16 @@ impl Diff {
     /// タブの名前（`左 ↔ 右`。向きを逆にしても変わらない）
     #[must_use]
     pub fn title(&self) -> String {
-        format!("{} ↔ {}", self.left().title, self.right().title)
+        self.tab_title().to_string()
+    }
+
+    /// タブの名前を、左右に分けたまま（タブバーで切り詰めるときは左右を別々に切る）
+    #[must_use]
+    pub fn tab_title(&self) -> TabTitle<'_> {
+        TabTitle::Pair {
+            left: &self.left().title,
+            right: &self.right().title,
+        }
     }
 }
 

@@ -429,6 +429,7 @@ impl Workspace {
                         });
                     }
                     ViewEvent::PersistRequested => this.schedule_persist(cx),
+                    ViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
                     ViewEvent::ExPalette(text) => {
                         let (text, view) = (text.clone(), emitter.clone());
                         Self::later(window, cx, move |this, window, cx| {

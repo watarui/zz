@@ -128,6 +128,9 @@ pub enum ViewEvent {
     ExPalette(String),
     /// 保存しておく中身が変わった（スクラッチパッド・セッションを書き出してほしい）
     PersistRequested,
+    /// 表の上にファイルが落とされた。ウインドウに落とされたときと同じく、それぞれタブで開いてほしい
+    /// （表の層は下のエディタへのマウスを遮るので、ウインドウの受け口には届かない）
+    FilesDropped(Vec<std::path::PathBuf>),
 }
 
 /// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。
@@ -149,6 +152,8 @@ pub struct DocumentView {
     selection_summary: SummaryMemo,
     /// エディタコンポーネントに最後に入れた、折り返すかどうか（変わったときだけ入れ直す）
     wrap_applied: bool,
+    /// エディタコンポーネントに最後に入れた、インデントの線を出すかどうか（言語で決める。変わったときだけ入れ直す）
+    indent_guides_applied: bool,
     /// エディタコンポーネントのハイライトに設定している言語
     highlighted: Language,
     /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -280,6 +285,7 @@ impl DocumentView {
             selection_summary: SummaryMemo::default(),
             // `editor::new_state` が作るときに渡した値
             wrap_applied: document.wraps(&config),
+            indent_guides_applied: editor::indent_guides(document.language()),
             highlighted: document.language().clone(),
             column_colors,
             vim: Vim::new(vim_commands::vim_settings(&config, &document)),

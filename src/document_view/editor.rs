@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
+use zz_core::syntax::Language;
 use zz_core::vim::ScreenPosition;
 
 use super::DocumentView;
@@ -101,7 +102,12 @@ pub(super) fn tab_size(width: TabWidth) -> TabSize {
     }
 }
 
-/// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅は付帯情報と設定から。
+/// インデントの線を出すか。字下げで構造を表す言語（plain text 以外）でだけ出す
+pub(super) fn indent_guides(language: &Language) -> bool {
+    !language.is_plain()
+}
+
+/// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅・インデントの線は付帯情報と設定から。
 /// 列の色は `column_colors`）
 pub(super) fn new_state(
     config: &AppConfig,
@@ -118,10 +124,12 @@ pub(super) fn new_state(
     let wrap = document.wraps(config);
     let line_numbers = document.shows_line_numbers(config);
     let tab = tab_size(document.tab_width(config));
+    let guides = indent_guides(language);
     cx.new(|cx| {
         let mut state = EditorState::new(window, cx)
             .language(editor_language)
             .line_number(line_numbers)
+            .indent_guides(guides)
             .tab_size(tab)
             .soft_wrap(wrap)
             .cursor_surrounding_lines(Some(SCROLL_MARGIN))

@@ -11,6 +11,7 @@ use zz_core::app::find::FindEvent;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
+use crate::rope_text::RopeText;
 
 /// 最後に見た選択とカーソル
 #[derive(Default)]
@@ -88,6 +89,18 @@ impl DocumentView {
             || matches!(self.vim.mode(), ModeKind::Command | ModeKind::Replace)
         {
             return;
+        }
+        // 改行で終わるテキストの後ろの空の行（エディタコンポーネントは行として描く）へ動いても、そこには入れず
+        // 最後の行へ置き直す（Vim は行として数えず、`j` `G` も行かない。入れると動きが途中で変わる）。
+        // Insert モードでは、打って足した行かもしれないので置き直さない
+        if selection.is_empty() && self.vim.mode() != ModeKind::Insert {
+            let placed = {
+                let text = RopeText(self.state.read(cx).text());
+                zz_core::vim::off_trailing_line(&text, selection.start)
+            };
+            if placed != selection.start {
+                self.place_cursor(placed, cx);
+            }
         }
         self.send(Event::SelectionChanged, window, cx);
     }
