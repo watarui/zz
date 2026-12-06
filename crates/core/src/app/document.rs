@@ -400,6 +400,23 @@ impl Document {
         }
     }
 
+    /// 差分の一覧（読み取り専用のスクラッチパッド）。折り返すかは作るときに決める（差分ビューアが、並べ方と
+    /// 選んだものから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
+    ///
+    /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
+    #[must_use]
+    pub fn listing(wrap: bool) -> Self {
+        let wrap = if wrap { Override::On } else { Override::Off };
+        Self {
+            access: Access::ReadOnly,
+            options: ViewOptions {
+                wrap,
+                ..ViewOptions::default()
+            },
+            ..Self::scratch()
+        }
+    }
+
     /// 保存しておいた付帯情報から戻す。混在の記録はない（ファイルを読んで作り直したら
     /// [`Self::set_original_line_endings`] で渡す）
     #[must_use]

@@ -9,15 +9,17 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{Direction, Layout, Listings, Scope, Side, Status};
+use zz_core::app::diff::{Direction, Granularity, Layout, Listings, Scope, Side, Status};
 use zz_core::config::AppConfig;
+use zz_core::sheet::Delimiter;
 use zz_core::transform::line_diff::Precision;
 
 use super::{
     DiffView, Half, NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope,
 };
+use crate::diff_toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, click, clipboard, clipboard_key, keys, press};
+use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, render};
 
 // ---- 補助 ----
 
@@ -43,6 +45,26 @@ fn open_with<'a>(
     new: &str,
     config: AppConfig,
 ) -> (Entity<DiffView>, &'a mut VisualTestContext) {
+    open_as(cx, old, new, Granularity::Characters, config)
+}
+
+/// CSV どうしを比べる（比較のコマンドと同じく、行の中はセルごとに比べる）
+fn open_csv<'a>(
+    cx: &'a mut TestAppContext,
+    old: &str,
+    new: &str,
+    config: AppConfig,
+) -> (Entity<DiffView>, &'a mut VisualTestContext) {
+    open_as(cx, old, new, Granularity::Cells(Delimiter::Comma), config)
+}
+
+fn open_as<'a>(
+    cx: &'a mut TestAppContext,
+    old: &str,
+    new: &str,
+    granularity: Granularity,
+    config: AppConfig,
+) -> (Entity<DiffView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::keymap::bind(cx);
@@ -50,8 +72,9 @@ fn open_with<'a>(
     });
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     let (old, new) = (side("old.txt", old), side("new.txt", new));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| DiffView::new(old, new, config, host, window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DiffView::with_granularity(old, new, granularity, config, host, window, cx)
+    });
     cx.update(|window, cx| {
         window.activate_window();
         view.update(cx, |view, cx| view.activate(window, cx));
@@ -274,6 +297,36 @@ fn the_wrap_button_toggles_wrapping_of_the_unified_listing(cx: &mut TestAppConte
     assert_eq!(wraps(&view, cx), [true]);
 }
 
+/// CSV どうしの差分は、CSV のタブと同じく既定で折り返さない（行が長く数も多いので、全行を幅で測ると画面が止まる）。
+/// ボタンで折り返せ、作り直しても選んだものを保つ
+#[gpui_kit::test]
+fn a_csv_diff_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
+    let config = AppConfig::default();
+    let (view, cx) = open_csv(cx, "id,name\n1,a\n2,b\n", "id,name\n1,a\n2,B\n", config);
+    assert_eq!(wraps(&view, cx), [false]);
+    click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
+    assert_eq!(wraps(&view, cx), [true]);
+    click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [false]);
+}
+
+/// CSV どうしの差分は、選んでいなければ `csv.soft_wrap` に従う（`editor.soft_wrap` ではない）
+#[gpui_kit::test]
+fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
+    let config = AppConfig::default();
+    let (view, cx) = open_csv(cx, "id,name\n1,a\n2,b\n", "id,name\n1,a\n2,B\n", config);
+    let mut config = AppConfig::default();
+    config.csv.soft_wrap = true;
+    config.editor.soft_wrap = false;
+    cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
+    assert_eq!(wraps(&view, cx), [true]);
+}
+
 /// ボタンで選んだ折り返しは、変更箇所だけ / 全行・向き・並べ方を切り替えて一覧を作り直しても保つ
 #[gpui_kit::test]
 fn the_chosen_wrapping_survives_rebuilding_the_listing(cx: &mut TestAppContext) {
@@ -313,6 +366,44 @@ fn side_by_side_never_wraps_and_the_wrap_button_is_disabled(cx: &mut TestAppCont
     cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
     cx.run_until_parked();
     assert_eq!(wraps(&view, cx), [false, false]);
+}
+
+/// 一覧を作り直して 1 回描いたあとの、上下の一覧のエディタコンポーネントの版（`DisplayMap::version`）。
+/// 版は段（折り返し）を作り直すたびに進むので、最初に描くまでに何回作り直したかが分かる。
+/// 段の数がテキストの行数と同じ（短い行は本当の幅では折り返さない）ことも確かめる
+fn version_after_rebuilding(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|window, cx| view.update(cx, |view, cx| view.rebuild(window, cx)));
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let views = view.views();
+        assert_eq!(views.len(), 1, "上下の一覧は 1 つ");
+        let listing = views[0].read(cx);
+        let map = listing.editor().read(cx).display_map();
+        assert_eq!(map.wrap_row_count(), listing.text(cx).split('\n').count());
+        map.version()
+    })
+}
+
+/// 設定と違う折り返しを選んだまま一覧を作り直しても、最初に配置する前に折り返しを入れない。
+/// エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、まだ幅がない（0）ので、
+/// 最初の配置で全文を幅 0（1 文字ずつの段）で折り返してから、本当の幅で折り返し直す（大きい差分ではそれで画面が止まる）。
+/// 初めから折り返す一覧（設定が折り返す）と、最初に描くまでの段の作り直しが同じ回数であることで確かめる
+#[gpui_kit::test]
+fn a_rebuilt_listing_is_not_wrapped_before_its_first_layout(cx: &mut TestAppContext) {
+    let old = lines("a long line of the old text", 20);
+    let new = old.replace(" 10\n", " ten\n");
+    let (view, cx) = open_with(cx, &old, &new, AppConfig::default());
+    assert_eq!(wraps(&view, cx), [true]);
+    let from_the_start = version_after_rebuilding(&view, cx);
+    // 設定は折り返さないが、ボタンで折り返しを選ぶ
+    let mut config = AppConfig::default();
+    config.editor.soft_wrap = false;
+    cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+    assert_eq!(wraps(&view, cx), [false]);
+    click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(version_after_rebuilding(&view, cx), from_the_start);
+    assert_eq!(wraps(&view, cx), [true]);
 }
 
 // ---- 設定 ----
@@ -485,7 +576,85 @@ fn switching_the_layout_does_not_compute_again(cx: &mut TestAppContext) {
         });
     });
     assert!(!computing(&view, cx));
+    cx.run_until_parked();
+    assert!(!computing(&view, cx));
     assert_eq!(shown(&view, cx).len(), 2);
+}
+
+/// 止まっていた画面のスレッドに、たまったクリックが一度に届いたときと同じく、描き直さずに続けて切り替える
+fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle]) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            for toggle in toggles {
+                match toggle {
+                    Toggle::Layout => view.on_toggle_layout(window, cx),
+                    Toggle::Wrap => view.on_toggle_wrap(window, cx),
+                }
+            }
+        });
+    });
+}
+
+/// 上のバーのボタン
+#[derive(Clone, Copy)]
+enum Toggle {
+    Layout,
+    Wrap,
+}
+
+/// 並べ方の切り替えが一度に届いたら、最後の並べ方で 1 回だけ作り直す。行って戻っただけなら作り直さない
+/// （1 回ごとに作り直すと、大きい差分では押した数だけ画面が止まり直す）
+#[gpui_kit::test]
+fn layout_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    keys(cx, "]c]c");
+    let before = view_ids(&view, cx);
+    queued(cx, &view, &[Toggle::Layout, Toggle::Layout]);
+    // 押した分だけ状態は変わる（ボタンの選ばれ方はすぐ変わる）が、一覧はまだ作り直さない
+    assert_eq!(state(&view, cx).0, Layout::Unified);
+    assert_eq!(view_ids(&view, cx), before);
+    cx.run_until_parked();
+    assert_eq!(
+        view_ids(&view, cx),
+        before,
+        "行って戻っただけなら作り直さない"
+    );
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    queued(cx, &view, &[Toggle::Layout; 3]);
+    assert_eq!(view_ids(&view, cx), before);
+    cx.run_until_parked();
+    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    // カーソルの行も、フォーカスも保つ
+    assert_eq!(cursor_lines(&view, cx), ["15", ""]);
+    assert!(listing_focused(&view, cx));
+}
+
+/// 折り返しの切り替えが一度に届いたら、最後の状態だけを当てる。並べ方の切り替えと混ざっても同じ
+#[gpui_kit::test]
+fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
+    assert_eq!(wraps(&view, cx), [true]);
+    let before = view_ids(&view, cx);
+    queued(cx, &view, &[Toggle::Wrap; 2]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [true]);
+    queued(cx, &view, &[Toggle::Wrap; 3]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(view_ids(&view, cx), before, "折り返しだけなら作り直さない");
+    // 折り返しを選んでから、左右・上下に行って戻る（作り直さない）。選んだものは当たる
+    queued(cx, &view, &[Toggle::Wrap, Toggle::Layout, Toggle::Layout]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(view_ids(&view, cx), before);
+    // 折り返しを選んでから左右にして上下に戻る、を作り直しを挟んで
+    queued(cx, &view, &[Toggle::Wrap, Toggle::Layout]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [false, false]);
+    act(cx, ToggleDiffLayout);
+    assert_eq!(wraps(&view, cx), [false]);
 }
 
 /// 計算中に向き・範囲・並べ方を切り替えたら、最後の切り替えの結果だけを出す（前に頼んだ計算の結果は当てない）

@@ -14,6 +14,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::document::Override;
+use crate::config::AppConfig;
 use crate::i18n::Language;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
@@ -615,6 +617,19 @@ impl Diff {
             State::Ready(ready) => ready.compared.counts,
             State::Computing(_) => Counts::default(),
         }
+    }
+
+    /// 上下に並べた一覧を折り返すか。`choice` は利用者が選んだもの（選んでいなければ設定に従う）。
+    ///
+    /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく `csv.soft_wrap`（既定は折り返さない。
+    /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`
+    #[must_use]
+    pub fn wraps(&self, choice: Override, config: &AppConfig) -> bool {
+        let default = match self.granularity {
+            Granularity::Cells(_) => config.csv.soft_wrap,
+            Granularity::Characters => config.editor.soft_wrap,
+        };
+        choice.resolve(default)
     }
 
     /// 同じ中身か（計算中なら `false`）

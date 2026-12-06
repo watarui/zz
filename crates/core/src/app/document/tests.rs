@@ -427,6 +427,24 @@ fn csv_and_tsv_wrap_by_their_own_setting() {
     assert!(document.wraps(&config));
 }
 
+/// 差分の一覧は読み取り専用で、作るときに決めた折り返しを、設定を変えても保つ（`:set wrap` では変えられる）
+#[test]
+fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
+    let mut config = AppConfig::default();
+    for wrap in [true, false] {
+        let mut document = Document::listing(wrap);
+        assert_eq!(document.access(), Access::ReadOnly);
+        assert_eq!(document.wraps(&config), wrap);
+        config.editor.soft_wrap = !config.editor.soft_wrap;
+        assert_eq!(document.wraps(&config), wrap, "設定には従わない");
+        document.handle(
+            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
+            &config,
+        );
+        assert_eq!(document.wraps(&config), !wrap);
+    }
+}
+
 #[test]
 fn table_view_only_for_csv_and_tsv() {
     let mut config = AppConfig::default();

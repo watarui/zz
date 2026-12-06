@@ -14,6 +14,7 @@
 //!
 //! - `measure_large_table` / `measure_huge_table`: 表での閲覧・編集・並べ替え・絞り込み・検索・保存（10 MB / 50 MB）
 //! - `measure_large_diff` / `measure_huge_diff`: 少し変えた CSV どうしの差分を開く・動く・切り替える
+//! - `measure_large_csv_diff_toggles`: CSV どうしの差分で、上のバーの折り返しと並べ方を往復する（1 回ずつと連打）
 //! - `measure_large_text` / `measure_large_text_without_wrapping` / `measure_large_csv_as_text`: 行の多いテキスト
 //! - `measure_large_single_line`: 改行のない 1 行
 //! - `measure_single_line_search`: 改行のない 1 行で、検索の一致を塗る所だけ
@@ -22,8 +23,13 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::diff::Side;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AppContext as _, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+};
+use zz_core::app::diff::{Granularity, Side};
+use zz_core::sheet::Delimiter;
 
 use super::super::grid::{
     FitColumnWidths, NoHeaderRow, ResetColumnWidths, SortAscending, UseRowAsHeader,
@@ -35,7 +41,7 @@ use super::super::{
 use super::{colored, open_in, table};
 use crate::diff_view::{DiffView, ToggleDiffLayout, ToggleDiffScope};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, render};
+use crate::test_support::{act, click, keys, render};
 
 const SIZE: usize = 10 * 1024 * 1024;
 
@@ -430,6 +436,187 @@ fn measure_diff(cx: &mut TestAppContext, old: &str) {
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_large_diff(cx: &mut TestAppContext) {
     measure_diff(cx, &wide_csv(SIZE));
+}
+
+/// 一覧の画面の折り返しの状態（上下なら 1 つ、左右なら左・右）
+fn listing_wraps(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<bool> {
+    view.read_with(cx, |view, cx| {
+        view.listing_views()
+            .iter()
+            .map(|listing| listing.read(cx).wraps())
+            .collect()
+    })
+}
+
+/// 待ち行列にたまったクリックが、止まっていた画面のスレッドに一度に届いたのと同じように、
+/// `ids` のボタンを描き直さずに続けて押す（ボタンの位置は、押す前に描いた画面のもの）
+fn burst(cx: &mut VisualTestContext, ids: &[&'static str]) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let positions: Vec<_> = ids
+            .iter()
+            .map(|id| window.find(*id).bounds().center())
+            .collect();
+        let modifiers = Modifiers::default();
+        for position in positions {
+            let (button, click_count) = (MouseButton::Left, 1);
+            let events = [
+                MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                }
+                .to_platform_input(),
+                MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                }
+                .to_platform_input(),
+            ];
+            for event in events {
+                window.dispatch_event(event, cx);
+            }
+        }
+    });
+}
+
+/// 10 万行 × 10 列ほどの CSV で、[`wide_csv`] とはどの行も違うもの（別のファイルどうしを比べたとき）
+fn other_csv(size: usize) -> String {
+    let mut text = String::with_capacity(size + 128);
+    text.push_str("year,industry,area,count,a,b,c,d,e,f\n");
+    let mut row = 0;
+    while text.len() < size {
+        let _ = writeln!(
+            text,
+            "{},industry {},area {},{},{},{},{},{},{},cat {}",
+            2000 + row % 27,
+            row % 89,
+            row % 31,
+            row * 3 % 1000,
+            row * 29 % 1000,
+            row * 31 % 1000,
+            row * 37 % 1000,
+            row * 41 % 1000,
+            row * 43 % 1000,
+            row % 7,
+        );
+        row += 1;
+    }
+    text
+}
+
+/// 少し変えた CSV どうし（変わった行は 1000 行に 1 行ほど）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_large_csv_diff_toggles(cx: &mut TestAppContext) {
+    let old = wide_csv(SIZE);
+    let new = super::measure::edited(&old);
+    measure_toggles(cx, old, new);
+}
+
+/// どの行も違う CSV どうし（別のファイルを比べた。変更箇所だけでも両方の全行が並び、計算は時間の上限で打ち切る）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_large_csv_diff_toggles_replaced(cx: &mut TestAppContext) {
+    measure_toggles(cx, wide_csv(SIZE), other_csv(SIZE));
+}
+
+/// CSV どうし（比較のコマンドで開くのと同じく、行の中はセルごとに比べる）の差分で、
+/// 上のバーの折り返しと並べ方を往復する。変更箇所だけと全行の両方で、1 回ずつと連打（描き直さずに 5 回）を測る。
+///
+/// テストの実行環境の文字の計測は何もしない偽物（`NoopTextSystem`。1 文字を決まった幅にするだけ）なので、
+/// 折り返しの計算（全行を幅で測る）は実機よりずっと軽く出る。実機の重さはログの `slow:` と `stall:` の行で見る
+fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
+    eprintln!(
+        "csv: {} / {} bytes, {} / {} lines",
+        old.len(),
+        new.len(),
+        old.lines().count(),
+        new.lines().count()
+    );
+    let side = |title: &str, text: String| Side {
+        title: title.to_string(),
+        text: text.into(),
+    };
+    let (old, new) = (side("old.csv", old), side("new.csv", new));
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
+    cx.update(|window, _| window.activate_window());
+    let started = Instant::now();
+    let view = cx.update(|window, cx| {
+        let config = zz_core::config::AppConfig::default();
+        let granularity = Granularity::Cells(Delimiter::Comma);
+        let view = cx
+            .new(|cx| DiffView::with_granularity(old, new, granularity, config, host, window, cx));
+        holder.update(cx, |holder, _| holder.0 = Some(view.clone()));
+        view
+    });
+    cx.run_until_parked();
+    render(cx);
+    let (status, rows) = view.read_with(cx, |view, cx| {
+        let rows = view
+            .listing_views()
+            .first()
+            .map_or(0, |listing| listing.read(cx).text(cx).lines().count());
+        (view.diff().status(), rows)
+    });
+    eprintln!(
+        "diff: computed (background) and drawn in {:?} ({status:?}, {rows} rows, wraps: {:?})",
+        started.elapsed(),
+        listing_wraps(&view, cx)
+    );
+    cx.update(|window, cx| view.update(cx, |view, cx| view.activate(window, cx)));
+    cx.run_until_parked();
+    let wraps = |cx: &mut VisualTestContext| {
+        eprintln!("{:<58} {:?}", "  wraps", listing_wraps(&view, cx));
+    };
+    let alternating = [
+        "diff-split",
+        "diff-unified",
+        "diff-split",
+        "diff-unified",
+        "diff-split",
+    ];
+    for scope in ["changes", "all lines"] {
+        let label = |what: &str| format!("diff ({scope}): {what}");
+        if scope == "all lines" {
+            // 選んだ折り返しのまま一覧を作り直す
+            timed(cx, &label("show all lines"), |cx| click(cx, "diff-scope"));
+            wraps(cx);
+        }
+        timed(cx, &label("wrap button"), |cx| click(cx, "diff-wrap"));
+        wraps(cx);
+        timed(cx, &label("wrap button again"), |cx| click(cx, "diff-wrap"));
+        wraps(cx);
+        timed(cx, &label("split"), |cx| click(cx, "diff-split"));
+        timed(cx, &label("unified"), |cx| click(cx, "diff-unified"));
+        timed(cx, &label("wrap button x5 at once"), |cx| {
+            burst(cx, &["diff-wrap"; 5]);
+        });
+        wraps(cx);
+        timed(cx, &label("split/unified x5 at once"), |cx| {
+            burst(cx, &alternating);
+        });
+        timed(cx, &label("unified"), |cx| click(cx, "diff-unified"));
+        timed(cx, &label("wrap button"), |cx| click(cx, "diff-wrap"));
+        wraps(cx);
+    }
+    eprintln!("{}", crate::telemetry::report());
 }
 
 #[gpui_kit::test]
