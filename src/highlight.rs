@@ -496,22 +496,32 @@ scope = "number"
         }
     }
 
-    /// 組み込みの言語の `grammar` の名前は、どれもエディタコンポーネントの文法の一覧で文法まで引ける
-    /// （gpui-kit にない文法は [`register_grammars`] で足す）
+    /// 組み込みの言語の `grammar` の名前は、どれもエディタコンポーネントの文法の一覧で文法まで引け、色の付け方
+    /// （highlights の問い合わせ）が空でなく、文法と一緒に読める（`text` に落ちない）。選んでも色が付かない言語を
+    /// メニューに並べない（gpui-kit にない文法は [`register_grammars`] で足す。Cargo.toml の gpui-kit の feature で
+    /// 文法を入れ忘れても落ちる）
     #[test]
-    fn every_builtin_grammar_name_has_a_registered_grammar() {
+    fn every_builtin_grammar_is_registered_with_highlights() {
+        use gpui_kit::component::highlighter::SyntaxHighlighter;
+
         register_grammars();
         let registry = LanguageRegistry::singleton();
         for language in Languages::builtin().all() {
-            if let Some(grammar) = language.grammar() {
-                assert!(
-                    registry
-                        .language(grammar)
-                        .is_some_and(|config| config.has_grammar()),
-                    "{} の文法 {grammar:?}",
-                    language.name()
-                );
-            }
+            let Some(grammar) = language.grammar() else {
+                continue;
+            };
+            let name = language.name();
+            let config = registry.language(grammar);
+            assert!(
+                config.as_ref().is_some_and(GrammarConfig::has_grammar),
+                "{name} の文法 {grammar:?}"
+            );
+            assert!(
+                config.is_some_and(|config| !config.highlights.trim().is_empty()),
+                "{name} の色の付け方が空"
+            );
+            let highlighter = SyntaxHighlighter::new(grammar);
+            assert_eq!(highlighter.language().as_ref(), grammar, "{name}");
         }
     }
 
