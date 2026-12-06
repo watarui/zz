@@ -262,7 +262,7 @@ impl Doc {
     fn table_view(&mut self) {
         self.heading(2, crate::text!("3. Table view (CSV / TSV)"));
         self.paragraph(crate::text!(
-            "With Vim on, the table view reads the same Vim keys in terms of cells and rows. Keys missing here do nothing in the table."
+            "With Vim on, the table view reads the same Vim keys in terms of cells and rows. A key gets one row for each set of places where it does the same. — means the key does nothing there, and keys missing here do nothing in the table."
         ));
         self.heading(3, crate::text!("Keys"));
         let mut rows = Vec::new();
@@ -280,14 +280,10 @@ impl Doc {
                     None => groups.push((vec![meaning.place], meaning.text, meaning.table)),
                 }
             }
-            for (index, (places, text, table)) in groups.into_iter().enumerate() {
-                let key = if index == 0 {
-                    key.clone()
-                } else {
-                    String::new()
-                };
+            // キーは行ごとに書く（空の欄の「—」は「そこでは何もしない」だけにする）
+            for (places, text, table) in groups {
                 rows.push(vec![
-                    key,
+                    key.clone(),
                     places_letters(&places),
                     text.map_or_else(String::new, |text| self.cell(text)),
                     table.map_or_else(String::new, |table| self.cell(table)),
@@ -303,7 +299,7 @@ impl Doc {
             ],
             &rows,
         );
-        self.heading(3, crate::text!("Decided differences"));
+        self.heading(3, crate::text!("Where the table differs from the text"));
         let rows: Vec<Vec<String>> = grid::GRID_NOTES
             .iter()
             .map(|note| {
@@ -311,7 +307,7 @@ impl Doc {
                     grid::Verdict::Keep => self.cell(crate::text!("keep")),
                     grid::Verdict::Align(how) => format!(
                         "{}: {}",
-                        self.cell(crate::text!("align with Vim")),
+                        self.cell(crate::text!("align with Vim (not yet)")),
                         self.cell(how)
                     ),
                 };
@@ -380,6 +376,9 @@ impl Doc {
         self.heading(2, crate::text!("5. App shortcuts"));
         self.paragraph(crate::text!(
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
+        ));
+        self.paragraph(crate::text!(
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -779,6 +778,45 @@ mod tests {
             markdown(Language::Ja, &shortcuts()),
             markdown(Language::Ja, &shortcuts())
         );
+    }
+
+    /// 5 章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
+    /// もの。`keymap::takes_control`）のうち、Linux では全選択になる Ctrl-a のほかすべて（表の順）
+    #[test]
+    fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes() {
+        let mut taken: Vec<String> = Vec::new();
+        for binding in keymap::VIM {
+            if let Chord::Control(ch) = binding.chord
+                && ch != 'a'
+                && !taken.contains(&ch.to_string())
+            {
+                taken.push(ch.to_string());
+            }
+        }
+        let listed = format!("Ctrl-{} in Normal and Visual", taken.join(" "));
+        let text = markdown(Language::En, &shortcuts());
+        assert!(text.contains(&listed), "{listed}");
+    }
+
+    /// 3 章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）
+    #[test]
+    fn table_view_rows_always_name_the_key() {
+        let text = markdown(Language::En, &shortcuts());
+        let chapter = text
+            .split("## 3. ")
+            .nth(1)
+            .and_then(|rest| rest.split("### ").nth(1))
+            .unwrap();
+        let rows: Vec<Vec<String>> = chapter
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .skip(2)
+            .map(cells)
+            .collect();
+        assert!(rows.len() > 50);
+        for row in rows {
+            assert_ne!(row[0], "—", "{row:?}");
+        }
     }
 
     /// 日本語で作ると、見出し・説明・理由が訳で出る

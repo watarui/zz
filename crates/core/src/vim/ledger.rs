@@ -341,6 +341,16 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
+        &["Enter", "Tab", "Shift-Tab"],
+        INSERT,
+        crate::text!(
+            "On a Markdown list item: Enter continues the item (on an empty item, moves it one level out, or ends the list at the top level); Tab / Shift-Tab move the item one level in / out"
+        ),
+        Origin::Own(crate::text!(
+            "Only when the language is Markdown. Neovim does not continue lists (its formatoptions have no r or o)"
+        )),
+    ),
+    other(
         &[],
         INSERT,
         crate::text!("Other keys are left to the editor component"),
@@ -571,7 +581,9 @@ pub const NOTES: &[Note] = &[
     ]),
     note(
         &["Enter"],
-        crate::text!("In Insert mode, Enter keeps the blanks after the cursor"),
+        crate::text!(
+            "In Insert mode, Enter keeps the blanks after the cursor (outside Markdown list items)"
+        ),
         NOT_GENERATED,
         crate::text!("Line breaks and indentation are left to the editor component"),
     )
@@ -636,12 +648,19 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('q'), Row::key('@')]),
     note(
-        &["m", "'", "`"],
-        crate::text!("Marks do not move with edits"),
+        &["m", "'", "`", "gv"],
+        crate::text!(
+            "Marks, and the last selection that gv selects again, do not move with edits (lines added or deleted above them)"
+        ),
         OUT_OF_SCOPE,
         crate::text!("Rarely a problem"),
     )
-    .on(&[Row::key('m'), Row::key('\''), Row::key('`')]),
+    .on(&[
+        Row::key('m'),
+        Row::key('\''),
+        Row::key('`'),
+        Row::after(G, 'v'),
+    ]),
     note(
         &["zt", "zb", "Ctrl-e", "Ctrl-y"],
         crate::text!("Leave 3 lines above and below the cursor"),
@@ -803,6 +822,58 @@ pub const NOTES: &[Note] = &[
         Stance::OnRequest,
         crate::text!("Needs the comment marks of each language"),
     ),
+    note(
+        &["Ctrl-r"],
+        crate::text!("In Insert mode, put a register (Ctrl-r a)"),
+        Stance::OnRequest,
+        crate::text!(
+            "Pasting the clipboard covers the usual case (Cmd-V; Shift-Insert on Linux)"
+        ),
+    ),
+    note(
+        &["Ctrl-t", "Ctrl-d"],
+        crate::text!("In Insert mode, indent / outdent the line"),
+        Stance::OnRequest,
+        crate::text!(">> and << in Normal (and Tab / Shift-Tab on Markdown list items) cover it"),
+    ),
+    note(
+        &["gp", "gP"],
+        crate::text!("Put and leave the cursor after the text"),
+        Stance::OnRequest,
+        crate::text!("Easy to add on top of p and P"),
+    ),
+    note(
+        &["g*", "g#"],
+        crate::text!("Search the word under the cursor, also inside longer words"),
+        Stance::OnRequest,
+        crate::text!("Easy to add on top of * and #"),
+    ),
+    note(
+        &["[(", "[{", "])", "]}"],
+        crate::text!("Jump to the unclosed bracket around the cursor"),
+        Stance::OnRequest,
+        crate::text!("Can be built from the bracket search of the text objects"),
+    ),
+    note(
+        &["Ctrl-^"],
+        crate::text!("Go back to the previous tab (the alternate file)"),
+        Stance::OnRequest,
+        crate::text!("Needs a record of the tab you came from. gt gT and :ls cover it for now"),
+    ),
+    note(
+        &["ga"],
+        crate::text!("Show the code of the character under the cursor"),
+        Stance::OnRequest,
+        crate::text!("Needs a place to show it"),
+    ),
+    note(
+        &["dv", "dV", "d Ctrl-v"],
+        crate::text!(
+            "Force an operator to work by characters, lines or a block (zz drops the operator)"
+        ),
+        Stance::OnRequest,
+        crate::text!("Rarely typed. Selecting first with v, V or Ctrl-v does the same"),
+    ),
     // 入れない
     note(
         &["Ctrl-w"],
@@ -845,6 +916,12 @@ pub const NOTES: &[Note] = &[
         crate::text!("Operators that reindent, format, rot13 or filter through a command"),
         Stance::Rejected,
         crate::text!("They need rules per language. :{range}! and the AI cover them"),
+    ),
+    note(
+        &["U"],
+        crate::text!("Undo all the changes on the last changed line"),
+        Stance::Rejected,
+        crate::text!("The editor history has no steps per line. u covers it"),
     ),
     note(
         &["mA", "'[", "'.", "g;", "g,"],
