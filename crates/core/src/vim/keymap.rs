@@ -207,8 +207,6 @@ impl Places {
     pub const ALL: Self = Self(7);
     /// Normal と Visual（オペレータのあとでは効かない）
     pub const NO_OPERATOR: Self = Self(3);
-    /// Normal とオペレータのあと（Visual では効かない）
-    pub const NOT_VISUAL: Self = Self(5);
     /// Visual とオペレータのあと（Normal では効かない）
     pub const NOT_NORMAL: Self = Self(6);
 
