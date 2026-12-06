@@ -7,12 +7,9 @@
 //! - 本文の場所に表を置く所と、絞り込み・並べ替えバー
 
 use gpui_kit::base::input::{Redo, Undo};
-use gpui_kit::component::{
-    ActiveTheme as _, FocusableExt as _, Sizable as _, Size, table::DataTable,
-};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, ExternalPaths, InteractiveElement as _,
-    IntoElement, KeystrokeEvent, ParentElement, Styled, TestSupportExt as _, Window, canvas, div,
+    IntoElement, KeystrokeEvent, ParentElement, Styled, Window, canvas, div,
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
@@ -25,16 +22,14 @@ use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::sheet::found::Matches;
 use zz_core::vim::{self, Toggle, VimOption};
 
-use super::cells::Colors;
 use super::input::{self, Ui};
-use super::metrics::row_height;
 use super::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, Effect, FilterByCell, FitColumnWidths, GridData,
     GridPane, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
     InsertRowBelow, NoHeaderRow, Outcome, Request, ResetColumnWidths, ShowFilter, ShowSort,
     SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
-    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TABLE_ID, ToggleTable,
-    UseRowAsHeader, parse_sheet,
+    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable, UseRowAsHeader,
+    parse_sheet,
 };
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
@@ -484,21 +479,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let searching = self.refresh_found_cells(cx);
-        let pane = self.body.table()?.read(cx);
-        let theme = cx.theme();
-        let colors = Colors::new(cx);
-        let height = row_height(theme.mono_font_size);
-        // 見出しは、列の番号と、その下に固定した行
-        let header_height = if pane.pinned().is_some() {
-            height * 2.
-        } else {
-            height
-        };
-        let table = DataTable::new(&pane.table)
-            .bordered(false)
-            .focus_ring(false)
-            .with_size(Size::Size(height))
-            .header_row_height(header_height);
+        let pane = self.body.table()?.clone();
         Some(
             div()
                 .relative()
@@ -508,8 +489,6 @@ impl DocumentView {
                 .child(div().absolute().inset_0().child(editor))
                 .child(
                     div()
-                        .id(TABLE_ID)
-                        .test_support()
                         .absolute()
                         .inset_0()
                         // 下に隠したエディタへのマウスを遮る。遮るとウインドウのファイルの受け口にも
@@ -518,11 +497,7 @@ impl DocumentView {
                         .on_drop(cx.listener(|_, dropped: &ExternalPaths, _, cx| {
                             cx.emit(ViewEvent::FilesDropped(dropped.paths().to_vec()));
                         }))
-                        .bg(colors.background)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_size(theme.mono_font_size)
-                        .text_color(colors.foreground)
-                        .child(table),
+                        .child(pane),
                 )
                 // 表のあとに置いて、表が配置したあとに確かめる
                 .children(searching.then(|| Self::watch_found_cells(cx)))
@@ -530,7 +505,11 @@ impl DocumentView {
         )
     }
 
-    /// 絞り込みの入力欄（開いているか、条件があるときに、表の上に出す）
+    /// 絞り込みの入力欄（開いているか、条件があるときに、表の上に出す）。
+    ///
+    /// 絞り込み・並べ替えのバーは、中身は表が作り、置くのはタブの画面（本文の場所の外、検索バーの下）。
+    /// 本文の場所は下に隠したエディタへのマウスを遮る（`occlude`）ので、その中に置くと、バーの余白を押したときに
+    /// 根の要素がフォーカスを置き場所へ移さなくなる
     pub(in crate::document_view) fn render_filter_bar(
         &self,
         cx: &mut Context<Self>,
@@ -645,7 +624,7 @@ impl DocumentView {
         cx: &App,
     ) -> Option<gpui_kit::Hsla> {
         let pane = self.body.table()?.read(cx);
-        let colors = Colors::new(cx);
+        let colors = super::cells::Colors::new(cx);
         pane.table.read(cx).delegate().found_color(pos, &colors)
     }
 

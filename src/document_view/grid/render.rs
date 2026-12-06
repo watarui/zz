@@ -1,4 +1,5 @@
-//! 表を `DataTable` に描かせる: 描くための写し（[`GridDelegate`]）と、その入れ直し・スクロール・検索の一致のセル。
+//! 表を `DataTable` に描かせる: 表の Entity の描画（`Render`）と、描くための写し（[`GridDelegate`]）・
+//! その入れ直し・スクロール・検索の一致のセル。
 //!
 //! セルの見た目（色・見出し・行番号・セル）と `DataTable` への答え方は `cells`。
 //!
@@ -11,16 +12,22 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme, input::TextareaState};
-use gpui_kit::{App, Entity, Pixels, ScrollStrategy, WeakEntity};
+use gpui_kit::component::{
+    ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
+};
+use gpui_kit::{
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
+    ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, Window, div,
+};
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
 use zz_core::sheet::shown::Shown;
 
-use super::metrics::{digits, estimate_widths, number_column_width};
-use super::{GridData, GridPane};
+use super::cells::Colors;
+use super::metrics::{digits, estimate_widths, number_column_width, row_height};
+use super::{GridData, GridPane, TABLE_ID};
 use crate::document_view::DocumentView;
 
 /// `DataTable` に渡す、描くための写し。
@@ -217,6 +224,35 @@ impl GridPane {
             pinned: self.pinned(),
             sort: self.sort.marked(&self.data, self.pinned()),
         }
+    }
+}
+
+impl Render for GridPane {
+    /// 表（`DataTable`）を描く。本文の場所に置くのはタブの画面（下に隠したエディタとファイルの受け口を重ねる）
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let colors = Colors::new(cx);
+        let height = row_height(theme.mono_font_size);
+        // 見出しは、列の番号と、その下に固定した行
+        let header_height = if self.pinned().is_some() {
+            height * 2.
+        } else {
+            height
+        };
+        let table = DataTable::new(&self.table)
+            .bordered(false)
+            .focus_ring(false)
+            .with_size(Size::Size(height))
+            .header_row_height(header_height);
+        div()
+            .id(TABLE_ID)
+            .test_support()
+            .size_full()
+            .bg(colors.background)
+            .font_family(theme.mono_font_family.clone())
+            .text_size(theme.mono_font_size)
+            .text_color(colors.foreground)
+            .child(table)
     }
 }
 
