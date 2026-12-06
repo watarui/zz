@@ -16,6 +16,7 @@ mod insert_erase;
 mod more_commands;
 mod mutation_gaps;
 mod neovim_gaps;
+mod nvim_findings;
 mod parity;
 mod registers;
 mod replace_mode;

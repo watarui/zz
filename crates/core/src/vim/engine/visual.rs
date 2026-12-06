@@ -162,7 +162,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.apply_visual_operator(operator);
     }
 
-    /// 選択範囲にオペレータを当てる（`d` `y` `c` `>` `<` `gu` …）
+    /// 選択範囲にオペレータを当てる（`d` `y` `c` `>` `<` `gu` …）。打ちかけのキー（回数・レジスタ）は捨てる
+    /// （レジスタはこのキーの間 `self.register` に残っていて、当てるときはそれを使う）
     pub(super) fn apply_visual_operator(&mut self, operator: Operator) {
         let Some(visual) = self.vim.mode.visual() else {
             return;
@@ -175,6 +176,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）
         if let Some(direction) = shift_direction(operator) {
             let times = self.take_count();
+            self.clear_pending();
             if visual.kind == VisualKind::Block {
                 self.shift_block(visual, direction, times);
             } else {
@@ -187,6 +189,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         if visual.kind == VisualKind::Block {
+            self.clear_pending();
             self.apply_block_operator(operator, visual);
             return;
         }

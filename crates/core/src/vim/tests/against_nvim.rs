@@ -1,4 +1,4 @@
-//! Neovim と比べる差分テスト（普段は動かさない）
+//! Neovim と比べる差分テスト（たくさん比べるのは手で動かす）
 //!
 //! zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
 //! `nvim --clean --headless` と [`Harness`] のテキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で
@@ -15,10 +15,20 @@
 //! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。Neovim でなければ動かさない。
 //! Nix の devShell では `ZZ_NVIM_BIN` に入れてある。
 //!
+//! ふだんの `cargo test` でも、Neovim があれば種を決めた少しの例（[`a_sample_of_random_cases_matches_nvim`]）と
+//! 決めた例（[`percent_is_compared_with_the_builtin_percent`]）を比べる（CI の Linux は devShell で動かすので
+//! 比べる。macOS の CI は Neovim がないので比べない）。違ってよいと決めていない違いがあれば落ちる。
+//!
 //! zz の Vim は、Vim と既定が違うものも Neovim の既定に合わせている（`Y` は `y$`、`nostartofline`、
 //! `formatoptions` の `j`、`smarttab`、`&` は `:&&`）。zz の設定で決まるもの（字下げの幅など。Neovim と既定が
 //! 同じものも、はっきりさせるために書く）は [`ZZ_DEFAULTS`] で Neovim の側を合わせる。filetype は決めない
 //! （中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない）。
+//!
+//! Neovim が `--clean` でも読み込むプラグイン matchit は読み込まない（`g:loaded_matchit`）。zz の `%` は
+//! Neovim に組み込みの `%`（`:help %` `:help N%`）に合わせる。zz はプラグインを対象にせず、matchit が足す
+//! 語の組（`if` と `endif` など）は filetype で決まるので、zz にはない。matchit を読み込むと、オペレータの
+//! あとの `%` を文字単位の Visual で当て（`d3%` `d50%` が行単位にならずに何もしない・文字に当たる、行を
+//! またぐ `d%` も行単位にならない）、括弧のない行の `d%` `>%` がカーソルの文字・行に当たる。
 //!
 //! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
@@ -26,24 +36,51 @@
 //!   （Neovim は 'autoindent' のとき消す）
 //! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない（文の `is` `as` だけは回数も作る）
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
-//!   Neovim に 1 行として渡すので、比べても意味がない
+//!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
+//!   コマンドは比べない（`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
 //!
 //! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたら比べない（[`known_difference`]）:
 //! - 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp` など）: Neovim は行末を越えた列を矩形の右端に
 //!   使う。zz は貼ったテキストとカーソルが違ってよいとした（落ちないことと UTF-8 の境目を壊さないことは
 //!   `vim/tests/edges.rs` で確かめる）
+//! - 全角の文字がある行にかかる矩形選択（[`block_over_wide_characters`]）: zz は矩形の列を書記素の数で数える
+//!   （全角も 1 列。上下の移動で保つ列は見た目の列）。Neovim は見た目の列で数え、矩形の端にかかった全角の
+//!   文字を空白に割る。`ZZ_VIM_WIDE=0` なら全角の文字を使わない
+//! - 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`。それを繰り返す `.` も。
+//!   [`case_operator_at_line_start`]）: Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、
+//!   ほかの行では行全体を変える。めったに使わない Vim の癖なので、まねずに何も変えない
+//! - 始めの行が最後の行より後ろの `:{N},$`（`:2,$>` を 1 行のテキストで。[`backwards_ex_range`]）: Neovim は
+//!   後ろ向きの範囲を入れ替えてよいかを聞き、次に打つキーを答えにする。zz は最後の行を越える範囲として
+//!   E16 にして何もしない（打ち間違いで最後の行を変えない）
+//! - 失敗した `$` `g_`（最後の行で回数を付けたとき。`D` `C` `Y` の中の `$` も。[`moves_to_line_end`]）: Neovim は
+//!   失敗しても保ちたい列を行末にする（そのあとの `k` `>ip` が行末へ行く）。めったに使わない Vim の癖なので
+//!   まねない。失敗したら、その例は比べない
 //! - 置換モード（`R`）の 2 つの癖（[`replace_quirk`]）: `r` のあとの `R` で消すキーと、回数付きの `R` で
 //!   改行・行をまたいで消すキー
 //! - 消すものがない `c`（空の範囲の `c`: 空の行の `C` `ciw` など。1 行だけの空の矩形の `c` `s` `C`）は、
 //!   レジスタを変えない（[`changed_nothing`]）。Neovim は空にする（`d` は変えない）。「1 行の中で消すものが
 //!   なければ、`d` でも `c` でもレジスタを変えない」の 1 つの規則にした。違いが見えるのは、あとで貼ったとき
 //!   なので、そのあとの `p` `P` から比べない
+//! - 括弧のテキストオブジェクト（`i(` `a[` `i{` `a<` など。それを繰り返す `.` も）で、カーソルを囲む組も
+//!   同じ行の後ろの組もないとき（[`bracket_object_past_the_line`]）: Neovim は次の行より後ろの組を探して選ぶ
+//!   （`:help i(` の find the next）。zz は離れた行を黙って変えないよう、同じ行の後ろまでにした
+//!   （`VimText::bracket_pair`）
+//! - `aw` `aW`（それを繰り返す `.` も）で、カーソルから行末まで空白だけ（空の行も）のとき
+//!   （[`around_word_past_the_line`]）: Neovim は次の行の語まで広げる（空の行の `daw`、空白だけの行の `caw`
+//!   `>aw` など）。zz は行の中にとどめる（めったに使わない Vim の癖として、まねないと決めた）
+//! - 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。それを繰り返す `.` も。[`joins_from_the_last_line`]）:
+//!   Neovim は何もつながずに行頭へ動く（`2J` は何もしない）。めったに使わない Vim の癖なので、まねずに `2J` と
+//!   同じく何もしない
+//! - テキストオブジェクト（文の `is` `as` のほか）の変更を回数付きの `.` で繰り返す（`guiW3.`。
+//!   [`counted_object_repeat`]）: `.` の回数はオペレータの回数になるので、作らないと決めた回数付きの
+//!   テキストオブジェクト（上）と同じになる
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
-//! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P` の前に `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS の
-//! クリップボードなので比べない。番号付きのレジスタ（`"1`）は zz にないので作らない。
+//! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に
+//! `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS のクリップボードなので比べない。番号付きのレジスタ（`"1`）は
+//! zz にないので作らない。
 //!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
 //! 変わる。zz は入れた文字列を繰り返す）。
@@ -57,10 +94,14 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 use super::Harness;
-use crate::key::Key;
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::Buffer;
 use crate::vim::Settings;
-use crate::vim::state::{Mode, Operator, Register, RegisterKind, Registers, Replace, VisualKind};
+use crate::vim::command::Prompt;
+use crate::vim::keymap::Lead;
+use crate::vim::state::{
+    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, VisualKind,
+};
 use crate::vim::text::{DisplayColumn, VimText};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
@@ -97,6 +138,20 @@ struct Case {
 }
 
 impl Case {
+    /// カーソルを `|` で書き込んだテキスト（行は `\n` で区切る）と、1 つのコマンドの例
+    fn from_marked(marked: &str, keys: &str) -> Self {
+        let offset = marked.find('|').unwrap_or(0);
+        let text = marked.replacen('|', "", 1);
+        let before = &text[..offset];
+        let line = before.matches('\n').count();
+        let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+        Self {
+            lines: text.split('\n').map(str::to_string).collect(),
+            cursor: (line, column),
+            commands: vec![keys.to_string()],
+        }
+    }
+
     fn text(&self) -> String {
         self.lines.join("\n")
     }
@@ -348,7 +403,17 @@ fn visual_command(rng: &mut Rng) -> String {
     } else {
         String::new()
     };
-    format!("{start}{moves}{action}{rest}")
+    // 選択に当てる操作の前のレジスタ（使わない操作でも、当てたら捨てる）。`p` には付けない（空のレジスタを
+    // 貼ることがある。`run_nvim` の `setreg` の説明）
+    let register = if matches!(
+        action,
+        "d" | "y" | "c" | "~" | "u" | "U" | ">" | "<" | "J" | "x" | "X" | "D" | "Y" | "C" | "S"
+    ) {
+        register(rng)
+    } else {
+        ""
+    };
+    format!("{start}{moves}{register}{action}{rest}")
 }
 
 fn command(rng: &mut Rng) -> String {
@@ -449,6 +514,58 @@ fn nvim_program() -> String {
     std::env::var("ZZ_NVIM_BIN").unwrap_or_else(|_| "nvim".to_string())
 }
 
+/// 比べる Neovim の版（`nvim --version` の 1 行目）。見つからない・Neovim でなければ、そのわけ
+fn nvim_version() -> Result<String, String> {
+    let program = nvim_program();
+    let version = Process::new(&program)
+        .arg("--version")
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .ok_or_else(|| format!("{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"))?;
+    let first = version.lines().next().unwrap_or_default().to_string();
+    // 基準は Neovim（Vim とは既定の設定とキーの割り当てが違う）
+    if first.starts_with("NVIM ") {
+        Ok(first)
+    } else {
+        Err(format!(
+            "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {first}"
+        ))
+    }
+}
+
+/// ふだんの `cargo test` で Neovim と比べるテストの入口: 比べる Neovim があれば、例を置く一時ディレクトリ
+/// （テストごとに別。終わったら消す）。`ZZ_NVIM_BIN` を決めていなくて `PATH` に Neovim がなければ `None`
+/// （比べない。macOS の CI など）。`ZZ_NVIM_BIN` を決めているのに Neovim でなければ落とす
+fn nvim_scratch(name: &str) -> Option<std::path::PathBuf> {
+    if let Err(reason) = nvim_version() {
+        assert!(std::env::var_os("ZZ_NVIM_BIN").is_none(), "{reason}");
+        eprintln!("{name}: Neovim と比べない（{reason}）");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("zz-against-nvim-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// `(テキスト, キー)` の例をそれぞれ Neovim と比べ、食い違ったものを並べる（Neovim が止まった例は数えない）
+fn differences(cases: &[(&str, &str)], dir: &Path) -> Vec<String> {
+    cases
+        .iter()
+        .filter_map(|&(marked, keys)| {
+            let case = Case::from_marked(marked, keys);
+            let (vim, zz) = differs(&case, dir)?;
+            let zz = zz.map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
+            Some(format!(
+                "keys {keys:?} before {marked:?} nvim {:?} zz {zz:?}",
+                vim.marked()
+            ))
+        })
+        .collect()
+}
+
 /// zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅とタブの幅は 4 で空白、`J` で空白を 2 つにしない、
 /// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
 const ZZ_DEFAULTS: &str = "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
@@ -469,6 +586,11 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         .args(["--cmd", "set fileencodings=utf-8"])
         // filetype を決めない（中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない）
         .args(["--cmd", "let g:did_load_filetypes = 1"])
+        // matchit を読み込まない（zz の `%` は組み込みの `%`。モジュールの説明）
+        .args(["--cmd", "let g:loaded_matchit = 1"])
+        // モードを表示しない（表示すると、エラーのあとで Visual モードに入るたびに、エラーを読ませるために
+        // 数秒待つ。テキストとカーソルは変わらない）
+        .args(["--cmd", "set noshowmode"])
         .args(["-c", ZZ_DEFAULTS])
         // レジスタを空にしない（空のレジスタでの Visual の `p` は、Neovim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
@@ -549,6 +671,11 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
         // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）
         let mut changed_nothing_before = false;
         for key in key_tokens(&case.commands.concat()) {
+            // 改行で終わらないテキストとして比べるなら、最後の行が空になったあとのコマンドは比べない
+            // （モジュールの説明。Insert モードで打っている間は、打ち終えて空でなくなることがあるので見ない）
+            known |= !ends_with_newline()
+                && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
+                && vim.text.as_str().ends_with('\n');
             known |= known_difference(&vim, key, replaced_char);
             known |= changed_nothing_before && pastes(&vim, key);
             replaced_char |= key == "r" && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
@@ -558,7 +685,9 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
                     vim.vim.memory.registers.clone(),
                 )
             });
+            let line_end = moves_to_line_end(&vim, key);
             vim.keys(key);
+            known |= line_end && vim.vim.failed;
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -595,13 +724,247 @@ fn key_tokens(keys: &str) -> Vec<&str> {
     out
 }
 
-/// 次に `key` を打つと、違ってよいと決めた操作になる: 矩形選択の `p` `P` で、矩形が行末を越える（`$` で
-/// 選んだか、矩形の右端に届かない行がある）。`rp` の `p` なども数えるが、外しすぎても困らない。
-/// 置換モードは [`replace_quirk`]（`replaced_char` はそれまでに `r` を打ったか）
+/// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 全角の文字の行にかかる矩形
+/// （[`block_over_wide_characters`]）、後ろ向きの Ex の範囲（[`backwards_ex_range`]）、行頭の `gu0`
+/// （[`case_operator_at_line_start`]）、次の行より後ろの組を選ぶ括弧の
+/// テキストオブジェクト（[`bracket_object_past_the_line`]）、次の行へ広がる `aw`
+/// （[`around_word_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
+/// （[`counted_object_repeat`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
+/// 矩形が行末を越える矩形選択の `p` `P`（[`block_put_past_line_end`]）。置換モードは [`replace_quirk`]
+/// （`replaced_char` はそれまでに `r` を打ったか）
 fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, replaced_char);
     }
+    block_over_wide_characters(vim)
+        || backwards_ex_range(vim, key)
+        || case_operator_at_line_start(vim, key)
+        || bracket_object_past_the_line(vim, key)
+        || around_word_past_the_line(vim, key)
+        || counted_object_repeat(vim, key)
+        || joins_from_the_last_line(vim, key)
+        || block_put_past_line_end(vim, key)
+}
+
+/// 次に `key` を打つと、始めの行が最後の行より後ろの `:{N},$`（後ろ向きの範囲）を送る。Neovim は入れ替えて
+/// よいかを聞いて、次に打つキーを答えにする。zz は最後の行を越える範囲として E16 にして何もしない
+fn backwards_ex_range(vim: &Harness, key: &str) -> bool {
+    let Mode::CommandLine(command_line) = &vim.vim.mode else {
+        return false;
+    };
+    if key != "<CR>" || command_line.prompt != Prompt::Ex {
+        return false;
+    }
+    let text = command_line.text.trim_start_matches(':');
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    let lines = VimText::new(&vim.text).last_line() + 1;
+    text[digits..].starts_with(",$")
+        && text[..digits]
+            .parse::<usize>()
+            .is_ok_and(|first| first > lines)
+}
+
+/// 次に `key` を打つと、`$` `g_` で動く（`D` `C` `Y` の中の `$` も）。失敗したら（最後の行で回数を付けたとき）、
+/// Neovim は失敗しても保ちたい列を行末にする（そのあとの `k` `>ip` が行末へ行く）。zz は失敗したら何も変えない
+/// （めったに使わない Vim の癖として、まねないと決めた。失敗したかは打ったあとに確かめる）
+fn moves_to_line_end(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    match vim.vim.mode {
+        Mode::Normal | Mode::Visual(_) => match (pending.prefix, key) {
+            (None, "$") | (Some(Prefix::Lead(Lead::G)), "_") => true,
+            (None, "D" | "C" | "Y") => pending.operator.is_none(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `h`、
+/// 最初の空白でない文字が行頭の `^`）で当たる（それを繰り返す `.` も）。Neovim は空の範囲の終わりを 1 文字
+/// 戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は何も変えない
+fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    if vim.vim.mode != Mode::Normal || pending.prefix.is_some() {
+        return false;
+    }
+    let motion = match (pending.operator, key) {
+        (Some((Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase, _)), _) => {
+            key.chars().next()
+        }
+        (None, ".") => {
+            let Some(change) = &vim.vim.memory.last_change else {
+                return false;
+            };
+            let keys: Vec<Option<char>> = change.keys.iter().map(plain_char).collect();
+            let case_operator = keys
+                .windows(2)
+                .any(|pair| matches!(pair, [Some('g'), Some('u' | 'U' | '~')]));
+            if !case_operator {
+                return false;
+            }
+            keys.last().copied().flatten()
+        }
+        _ => return false,
+    };
+    let cursor = vim.selection.start;
+    let text = VimText::new(&vim.text);
+    let line = text.line(cursor);
+    text.line_range(line).start == cursor
+        && match motion {
+            Some('0' | 'h') => true,
+            Some('^') => text.first_non_blank(line) == cursor,
+            _ => false,
+        }
+}
+
+/// 矩形の Visual で、矩形の行に全角の文字がある（zz は矩形の列を書記素の数で数え、Neovim は見た目の列で
+/// 数えるので、選ぶ文字が違う）
+fn block_over_wide_characters(vim: &Harness) -> bool {
+    let Some(visual) = vim.vim.mode.visual() else {
+        return false;
+    };
+    if visual.kind != VisualKind::Block {
+        return false;
+    }
+    let text = VimText::new(&vim.text);
+    let lines = text.line_range(text.line(visual.lower())).start
+        ..text.line_range(text.line(visual.upper())).end;
+    vim.text.as_str()[lines]
+        .chars()
+        .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2))
+}
+
+/// 次に `key` を打つと、回数付きの `.` でテキストオブジェクト（文のほか）の変更を繰り返す: `.` の回数は
+/// オペレータの回数になり（`3.` で `diw` は `d3iw`）、zz にない回数付きのテキストオブジェクトになる
+fn counted_object_repeat(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    key == "."
+        && vim.vim.mode == Mode::Normal
+        && pending.count.is_some()
+        && pending.operator.is_none()
+        && pending.prefix.is_none()
+        && repeated_object(vim).is_some_and(|(_, object)| object != 's')
+}
+
+/// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
+/// zz は同じ行までしか探さない）: `di(` などの `(`、またはそれを繰り返す `.` で、カーソルを囲む組も同じ行の
+/// 後ろの組もなく、次の行より後ろに組がある
+fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
+    let object = object_about_to_be_selected(vim, key).map(|(_, object)| object);
+    let (open, close) = match object {
+        Some('(' | ')' | 'b') => ('(', ')'),
+        Some('[' | ']') => ('[', ']'),
+        Some('{' | '}' | 'B') => ('{', '}'),
+        Some('<' | '>') => ('<', '>'),
+        _ => return false,
+    };
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    let text = VimText::new(&vim.text);
+    if text.bracket_pair(cursor, open, close).is_some() {
+        return false;
+    }
+    let line_end = text.line_range(text.line(cursor)).end;
+    vim.text.as_str()[line_end..]
+        .find(open)
+        .is_some_and(|at| text.bracket_pair(line_end + at, open, close).is_some())
+}
+
+/// 直前の変更（`.` で繰り返すもの）でオペレータのあとに選んだテキストオブジェクトの `i` `a` と文字
+/// （`d2iw` `gUa(` の `('i', 'w')` `('a', '(')`）
+fn repeated_object(vim: &Harness) -> Option<(char, char)> {
+    let change = vim.vim.memory.last_change.as_ref()?;
+    change.keys.windows(3).find_map(|keys| {
+        let [before, scope, object] = keys else {
+            return None;
+        };
+        let (before, scope) = (plain_char(before)?, plain_char(scope)?);
+        let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~')
+            || before.is_ascii_digit();
+        (after_operator && matches!(scope, 'i' | 'a')).then_some((scope, plain_char(object)?))
+    })
+}
+
+/// 次に `key` を打つと選ぶテキストオブジェクトの `i` `a` と文字: `di` などのあとの文字か、それを繰り返す `.`
+fn object_about_to_be_selected(vim: &Harness, key: &str) -> Option<(char, char)> {
+    let pending = &vim.vim.pending;
+    match pending.prefix {
+        Some(Prefix::TextObject(scope)) => {
+            let scope = if scope == Scope::Inner { 'i' } else { 'a' };
+            Some((scope, key.chars().next()?))
+        }
+        None if key == "." && pending.operator.is_none() && vim.vim.mode == Mode::Normal => {
+            repeated_object(vim)
+        }
+        _ => None,
+    }
+}
+
+/// 次に `key` を打つと、`aw` `aW` が次の行へ広がるかもしれない（Neovim は広げ、zz は行の中にとどめる。
+/// 空の行の `daw`、空白だけの行の `caw` `>aw` など）: カーソルから行末まで空白だけ（空の行も）
+fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
+    if !matches!(
+        object_about_to_be_selected(vim, key),
+        Some(('a', 'w' | 'W'))
+    ) {
+        return false;
+    }
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    let text = VimText::new(&vim.text);
+    let line_end = text.line_range(text.line(cursor)).end;
+    vim.text.as_str()[cursor.min(line_end)..line_end]
+        .trim_matches([' ', '\t'])
+        .is_empty()
+}
+
+/// 修飾キーのない文字のキー
+fn plain_char(input: &KeyInput) -> Option<char> {
+    match (input.key, input.modifier) {
+        (Key::Char(ch), Modifier::None) => Some(ch),
+        _ => None,
+    }
+}
+
+/// 次に `key` を打つと、最後の行で 3 行以上をつなごうとする `J` `gJ`（それを繰り返す `.` も）になる:
+/// Neovim はつなぐ行がないまま行頭へ動く（`2J` は何もしない）。zz は `2J` と同じく何もしない
+fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    if vim.vim.mode != Mode::Normal || pending.operator.is_some() {
+        return false;
+    }
+    let count = match (pending.prefix, key) {
+        (None | Some(Prefix::Lead(Lead::G)), "J") => pending.count,
+        (None, ".") => {
+            let Some(change) = &vim.vim.memory.last_change else {
+                return false;
+            };
+            let keys: Vec<Option<char>> = change.keys.iter().map(plain_char).collect();
+            let digits = keys
+                .iter()
+                .take_while(|ch| ch.is_some_and(|ch| ch.is_ascii_digit()))
+                .count();
+            if !matches!(keys[digits..], [Some('J')] | [Some('g'), Some('J')]) {
+                return false;
+            }
+            let recorded: String = keys[..digits].iter().flatten().collect();
+            pending.count.or_else(|| recorded.parse().ok())
+        }
+        _ => return false,
+    };
+    let text = VimText::at_cursor(&vim.text, vim.selection.start);
+    count.is_some_and(|count| count >= 3) && text.line(vim.selection.start) == text.last_line()
+}
+
+/// 次に `key` を打つと、矩形選択の `p` `P` で矩形が行末を越える（`$` で選んだか、矩形の右端に届かない行が
+/// ある）。`rp` の `p` なども数えるが、外しすぎても困らない
+fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
     let Some(visual) = vim.vim.mode.visual() else {
         return false;
     };
@@ -670,7 +1033,11 @@ fn pastes(vim: &Harness, key: &str) -> bool {
 
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
-    let expected = run_nvim(case, dir)?;
+    differs_from(case, run_nvim(case, dir)?)
+}
+
+/// zz が Neovim の結果 `expected` と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
+fn differs_from(case: &Case, expected: Outcome) -> Option<(Outcome, Option<Outcome>)> {
     let actual = run_zz_noting(case);
     if actual.as_ref().is_some_and(|(_, known)| *known) {
         return None;
@@ -727,16 +1094,7 @@ fn shrink(mut case: Case, dir: &Path) -> Case {
 
 /// 指定した 1 つの例を両方で動かして見せる
 fn compare_one(marked: &str, keys: &str, dir: &Path) {
-    let offset = marked.find('|').unwrap_or(0);
-    let text = marked.replacen('|', "", 1);
-    let before = &text[..offset];
-    let line = before.matches('\n').count();
-    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
-    let case = Case {
-        lines: text.split('\n').map(str::to_string).collect(),
-        cursor: (line, column),
-        commands: vec![keys.to_string()],
-    };
+    let case = Case::from_marked(marked, keys);
     let vim = run_nvim(&case, dir).map_or_else(|| "（止まった）".to_string(), |vim| vim.marked());
     let zz = run_zz(&case).map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
     println!(
@@ -791,28 +1149,226 @@ fn only_pastes_after_changes_with_nothing_to_delete_are_skipped() {
     }
 }
 
+/// `run_zz_noting` で、違ってよいと決めた操作をしたので比べない例か
+fn skipped(marked: &str, keys: &str) -> bool {
+    run_zz_noting(&Case::from_marked(marked, keys)).is_some_and(|(_, known)| known)
+}
+
+/// 括弧のテキストオブジェクトは、囲む組も同じ行の後ろの組もなく、次の行より後ろに組があるときだけ比べない
+#[test]
+fn only_bracket_objects_that_would_reach_past_the_line_are_skipped() {
+    for (marked, keys) in [
+        ("f|oo.bar\nx.] (b c)", "ca(Z<Esc>"),
+        ("|\n[e] (b c)", "g~a("),
+        ("|\nx1 <i>t</i>", "\"bgUa<"),
+        ("{d} foo.ba|r\n    {d} 0x1f [e]", "gUi["),
+        ("|x\n(a)", "vi(d"),
+        ("|x\n(a)", "dib"),
+        // 繰り返し（`.`）も
+        ("(|a)\nx\n(b)", "di(j."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    // 囲む組・同じ行の後ろの組があるとき、どこにも組がないときは比べる
+    for (marked, keys) in [
+        ("(a|b)", "di("),
+        ("(a\n|b)", "di("),
+        ("|x (a)", "di("),
+        ("|x\ny", "di("),
+        ("|x\n(b", "di("),
+        ("|x\n(a)", "di{"),
+        ("(|a)\nx (b)", "di(j."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// `J` `gJ` は、最後の行で 3 行以上をつなごうとするとき（それを繰り返す `.` も）だけ比べない
+#[test]
+fn only_joins_of_three_or_more_lines_from_the_last_line_are_skipped() {
+    for (marked, keys) in [
+        ("  |(b", "3J"),
+        ("a\n  b|c", "3J"),
+        ("a|b", "5J"),
+        ("a|b", "3gJ"),
+        ("|a\nb\nc\n  dd", "3Jj$."),
+        ("|a\nb\n  dd", "Jj$3."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("a|b", "2J"),
+        ("a|b\nc", "3J"),
+        ("a|b\nc\nd", "3J"),
+        ("|a\nb\nc\n  dd", "2Jj$."),
+        ("|a\nb\nc", "v3J"),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 回数付きの `.` は、テキストオブジェクト（文の `is` `as` のほか）の変更を繰り返すときだけ比べない
+/// （回数付きのテキストオブジェクトになる）
+#[test]
+fn only_counted_repeats_of_text_object_changes_are_skipped() {
+    for (marked, keys) in [
+        ("|  [e]", "guiW3."),
+        ("|a b c d e", "daw2."),
+        ("|a (b) (c)", "di(2."),
+        ("|\"a\" b", "ci\"Z<Esc>2."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("|a b c d e", "daw."),
+        ("|a b c d e", "dw2."),
+        ("|a. b. c. d. e.", "das2."),
+        ("|a b c d e", "x3."),
+        ("|ia b", "x2."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// `aw` `aW` は、カーソルから行末まで空白だけ（空の行も）のときだけ比べない（Neovim は次の行へ広げる）
+#[test]
+fn only_around_words_that_would_reach_past_the_line_are_skipped() {
+    for (marked, keys) in [
+        ("|  \nfoo", "daw"),
+        ("|\nfoo bar", ">aW"),
+        ("foo|  \nbar", "daw"),
+        ("|  ", "daw"),
+        ("|  \nfoo", "caWZ<Esc>"),
+        ("a |b\n\nc", "dawj."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("a |b c", "daw"),
+        ("a b|c", "daw"),
+        ("|  a", "daw"),
+        ("|\nfoo", "diw"),
+        ("|  \nfoo", "diW"),
+        ("a |b\nc d", "dawj."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 始めの行が最後の行より後ろの `:{N},$` は、比べない（後ろ向きの範囲で、Neovim は入れ替えてよいかを聞く）
+#[test]
+fn only_backwards_ex_ranges_are_skipped() {
+    assert!(skipped("a|b", ":2,$><CR>x"));
+    assert!(skipped("a|b\nc", ":3,$><CR>x"));
+    assert!(!skipped("a|b\nc", ":2,$><CR>x"));
+    assert!(!skipped("a|b", ":2<CR>x"));
+}
+
+/// 失敗した `$` `g_`（`D` `C` `Y` の中の `$` も）のあとは比べない。成功したときと、ほかのモーションの失敗は比べる
+#[test]
+fn only_cases_with_a_failed_line_end_motion_are_skipped() {
+    for (marked, keys) in [
+        ("| ", "3g_>ip"),
+        ("ab\n|c", "3$k"),
+        ("a|b", "2D"),
+        ("a|b", "\"a2Yx"),
+        ("a\n|b", "v3$d"),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("a|b\nc", "2D"),
+        ("|ab\nc", "3$"),
+        ("|ab", "$"),
+        ("ab\n|c", "3jk"),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 大文字・小文字のオペレータは、行頭から動かないモーション（`0` `h` `^`）を付けたときだけ比べない
+#[test]
+fn only_case_operators_with_motions_that_stay_at_the_line_start_are_skipped() {
+    for (marked, keys) in [
+        ("\n|[e]", "g~^"),
+        ("\n|abc def", "g~0"),
+        ("\n|abc def", "gUh"),
+        ("|abc def", "gU0"),
+        ("\n|[e] x", "\"0g~^"),
+        ("ab|c\nabc", "gU0j0."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("\nx|abc def", "gU0"),
+        ("\n  |[e] x", "g~^"),
+        ("\n|abc def", "d0"),
+        ("\n|abc", "gUl"),
+        ("ab|c\nabc", "gU0j$."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 矩形の Visual は、矩形の行に全角の文字があるときだけ比べない（矩形の列は書記素の数で数える）
+#[test]
+fn only_blocks_over_lines_with_wide_characters_are_skipped() {
+    for (marked, keys) in [
+        ("   | [e]\n  テスト。", "<C-v>+0rQ"),
+        ("  テスト。\n!? |a", "<C-v>ggx"),
+        ("  x.] ｆｏ|ｏ", "<C-v>Bf}rQ"),
+        ("|  \nｆｏｏ", "<C-v>jcZ<Esc>"),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("|ab\ncd", "<C-v>jd"),
+        ("|ab\ncd\nテスト", "<C-v>jd"),
+        ("|テスト\nab", "vjd"),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 改行で終わらないテキストとして比べるとき（`ZZ_VIM_EOL` なし）、最後の行が空になったあとのキーは比べない
+/// （最後の空の行を、Neovim は行として持ち、zz はテキストの終わりとして扱う。モジュールの説明）
+#[test]
+fn keys_after_the_last_line_becomes_empty_are_skipped() {
+    assert!(skipped("a\n|b", "S<Esc>k"));
+    assert!(skipped("a\n|b", "ddo<Esc>x"));
+    // 空にしたキーまでは比べる。最後でない行が空になっても比べる
+    assert!(!skipped("a\n|b", "S<Esc>"));
+    assert!(!skipped("|a\nb", "S<Esc>j"));
+}
+
+/// `%` は Neovim に組み込みの `%` と比べる（matchit を読み込まない。モジュールの説明）。Neovim があるときだけ
+#[test]
+fn percent_is_compared_with_the_builtin_percent() {
+    let Some(dir) = nvim_scratch("percent") else {
+        return;
+    };
+    let found = differences(
+        &[
+            // 回数付きの `%` は行単位（`N%`）
+            ("  why?' bar a (|b", "3c%Z Z<Esc>"),
+            ("  |-7", "\"a3d%"),
+            ("a\n|b\nc\nd", "d50%"),
+            // 括弧のない行の `%` は失敗する。行をまたぐ `d%` は行単位になる
+            ("009| foo", ">%"),
+            ("009| foo", "d%"),
+            ("  |(\na\n)\n  b", "d%"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[test]
 #[ignore = "Neovim が要る（手で動かす）"]
 fn against_nvim() {
-    let program = nvim_program();
-    let version = Process::new(&program)
-        .arg("--version")
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-    assert!(
-        version.is_some(),
-        "{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"
-    );
-    let version = version.unwrap_or_default();
-    // 基準は Neovim（Vim とは既定の設定とキーの割り当てが違う）
-    assert!(
-        version.starts_with("NVIM "),
-        "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {}",
-        version.lines().next().unwrap_or_default()
-    );
+    let version = nvim_version();
+    assert!(version.is_ok(), "{}", version.unwrap_err());
     let dir = std::env::temp_dir().join(format!("zz-against-nvim-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     if let (Ok(marked), Ok(keys)) = (std::env::var("ZZ_VIM_TEXT"), std::env::var("ZZ_VIM_KEYS")) {
@@ -823,27 +1379,83 @@ fn against_nvim() {
     let cases: usize = setting("ZZ_VIM_CASES", 500);
     let seed: u64 = setting("ZZ_VIM_SEED", 1);
     let wide = setting("ZZ_VIM_WIDE", 1) != 0;
+    let sample = random_sample(cases, seed, wide, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!(
+        "{} / {cases} 件を Neovim と比べた（ほかは Neovim が止まった）",
+        sample.ran
+    );
+    assert!(
+        sample.report.is_empty(),
+        "{} / {cases} 件が Neovim と違う。短くしたもの:\n{}",
+        sample.failures,
+        sample.report.join("\n")
+    );
+}
+
+/// ふだんの `cargo test` で、種を決めた少しの例を Neovim と比べる（Neovim があるときだけ。CI の Linux では
+/// devShell の Neovim と比べる）。作るキーや zz を変えて、決めていない違いが出たら気づくため。1 件に
+/// Neovim を 1 回起こすので、時間がかからないよう少しにする（たくさん比べるのは手で動かす [`against_nvim`]）。
+/// 落ちたら、並べた例を `ZZ_VIM_TEXT` `ZZ_VIM_KEYS` で 1 つずつ比べる
+#[test]
+fn a_sample_of_random_cases_matches_nvim() {
+    let Some(dir) = nvim_scratch("sample") else {
+        return;
+    };
+    let (cases, seed) = (200, 2);
+    let sample = random_sample(cases, seed, true, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    // Neovim が動かずに、比べないまま通らないように
+    assert!(
+        sample.ran * 10 >= cases * 9,
+        "Neovim で動いたのが {} / {cases} 件だけ",
+        sample.ran
+    );
+    assert!(
+        sample.report.is_empty(),
+        "{} / {cases} 件（ZZ_VIM_SEED={seed}）が Neovim と違う。短くしたもの:\n{}",
+        sample.failures,
+        sample.report.join("\n")
+    );
+}
+
+/// [`random_sample`] の結果
+struct Sample {
+    /// Neovim で動いた（止まらなかった）件数
+    ran: usize,
+    /// Neovim と違った件数
+    failures: usize,
+    /// 短くした違う例（40 件まで）の説明
+    report: Vec<String>,
+}
+
+/// 種 `seed` から `cases` 件の例を作って Neovim と比べる
+fn random_sample(cases: usize, seed: u64, wide: bool, dir: &Path) -> Sample {
     // xorshift の種は 0 にしない
     let mut rng = Rng(seed.max(1));
     let mut found: Vec<Case> = Vec::new();
-    let mut failures = 0;
+    let (mut ran, mut failures) = (0, 0);
     for _ in 0..cases {
         let case = case(&mut rng, wide);
-        if differs(&case, &dir).is_none() {
+        let Some(expected) = run_nvim(&case, dir) else {
+            continue;
+        };
+        ran += 1;
+        if differs_from(&case, expected).is_none() {
             continue;
         }
         failures += 1;
         if found.len() < 40 {
-            let small = shrink(case, &dir);
+            let small = shrink(case, dir);
             if !found.contains(&small) {
                 found.push(small);
             }
         }
     }
-    let report: Vec<String> = found
+    let report = found
         .iter()
         .filter_map(|case| {
-            let (vim, zz) = differs(case, &dir)?;
+            let (vim, zz) = differs(case, dir)?;
             let zz = zz.map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
             Some(format!(
                 "keys {:?}\n  before {:?}\n  nvim   {:?}\n  zz     {:?}",
@@ -854,10 +1466,9 @@ fn against_nvim() {
             ))
         })
         .collect();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        found.is_empty(),
-        "{failures} / {cases} 件が Neovim と違う。短くしたもの:\n{}",
-        report.join("\n")
-    );
+    Sample {
+        ran,
+        failures,
+        report,
+    }
 }

@@ -139,14 +139,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
     }
 
-    /// `x`（`Forward`）`X`: 回数分の文字を消す。空の行では何もしない。Visual の `x` は選択を消す
+    /// `x`（`Forward`）`X`: 回数分の文字を消す（`dl` `dh` と同じ。空の行でも、消すものはないが上下に動くときに
+    /// 保つ列を忘れ、`.` で繰り返せる。Neovim と同じ）。Visual の `x` は選択を消す
     fn delete_char(&mut self, direction: Direction) {
         if self.vim.mode.visual().is_some() {
             self.apply_visual_operator(Operator::Delete);
-            return;
-        }
-        let line_range = self.text.line_range(self.text.line(self.cursor()));
-        if line_range.is_empty() {
             return;
         }
         let motion = match direction {

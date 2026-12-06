@@ -203,7 +203,7 @@ pub enum KeyCommand {
         operator: Operator,
         block: BlockReach,
     },
-    /// カーソルの文字を回数分消す（`x` `X`）。空の行では何もしない（`dl` とは違う）。Visual では選択を消す
+    /// カーソルの文字を回数分消す（`x` `X`。`dl` `dh` と同じ）。Visual では選択を消す
     DeleteChar(Direction),
     /// モーションにオペレータを当てる（`s` `Y` `D` `C`）。Visual では選択に当てる（Visual の `s`）
     Operate(Operator, Motion),
