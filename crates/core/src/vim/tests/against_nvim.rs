@@ -20,6 +20,12 @@
 //! 同じものも、はっきりさせるために書く）は [`ZZ_DEFAULTS`] で Neovim の側を合わせる。filetype は決めない
 //! （中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない）。
 //!
+//! Neovim が `--clean` でも読み込むプラグイン matchit は読み込まない（`g:loaded_matchit`）。zz の `%` は
+//! Neovim に組み込みの `%`（`:help %` `:help N%`）に合わせる。zz はプラグインを対象にせず、matchit が足す
+//! 語の組（`if` と `endif` など）は filetype で決まるので、zz にはない。matchit を読み込むと、オペレータの
+//! あとの `%` を文字単位の Visual で当て（`d3%` `d50%` が行単位にならずに何もしない・文字に当たる、行を
+//! またぐ `d%` も行単位にならない）、括弧のない行の `d%` `>%` がカーソルの文字・行に当たる。
+//!
 //! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
 //! - 元に戻す（`u` `Ctrl-R`）: 戻す単位がエディタコンポーネントの履歴の 1 段ずつ
 //! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
@@ -97,6 +103,20 @@ struct Case {
 }
 
 impl Case {
+    /// カーソルを `|` で書き込んだテキスト（行は `\n` で区切る）と、1 つのコマンドの例
+    fn from_marked(marked: &str, keys: &str) -> Self {
+        let offset = marked.find('|').unwrap_or(0);
+        let text = marked.replacen('|', "", 1);
+        let before = &text[..offset];
+        let line = before.matches('\n').count();
+        let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+        Self {
+            lines: text.split('\n').map(str::to_string).collect(),
+            cursor: (line, column),
+            commands: vec![keys.to_string()],
+        }
+    }
+
     fn text(&self) -> String {
         self.lines.join("\n")
     }
@@ -449,6 +469,58 @@ fn nvim_program() -> String {
     std::env::var("ZZ_NVIM_BIN").unwrap_or_else(|_| "nvim".to_string())
 }
 
+/// 比べる Neovim の版（`nvim --version` の 1 行目）。見つからない・Neovim でなければ、そのわけ
+fn nvim_version() -> Result<String, String> {
+    let program = nvim_program();
+    let version = Process::new(&program)
+        .arg("--version")
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .ok_or_else(|| format!("{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"))?;
+    let first = version.lines().next().unwrap_or_default().to_string();
+    // 基準は Neovim（Vim とは既定の設定とキーの割り当てが違う）
+    if first.starts_with("NVIM ") {
+        Ok(first)
+    } else {
+        Err(format!(
+            "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {first}"
+        ))
+    }
+}
+
+/// ふだんの `cargo test` で Neovim と比べるテストの入口: 比べる Neovim があれば、例を置く一時ディレクトリ
+/// （テストごとに別。終わったら消す）。`ZZ_NVIM_BIN` を決めていなくて `PATH` に Neovim がなければ `None`
+/// （比べない。macOS の CI など）。`ZZ_NVIM_BIN` を決めているのに Neovim でなければ落とす
+fn nvim_scratch(name: &str) -> Option<std::path::PathBuf> {
+    if let Err(reason) = nvim_version() {
+        assert!(std::env::var_os("ZZ_NVIM_BIN").is_none(), "{reason}");
+        eprintln!("{name}: Neovim と比べない（{reason}）");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("zz-against-nvim-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// `(テキスト, キー)` の例をそれぞれ Neovim と比べ、食い違ったものを並べる（Neovim が止まった例は数えない）
+fn differences(cases: &[(&str, &str)], dir: &Path) -> Vec<String> {
+    cases
+        .iter()
+        .filter_map(|&(marked, keys)| {
+            let case = Case::from_marked(marked, keys);
+            let (vim, zz) = differs(&case, dir)?;
+            let zz = zz.map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
+            Some(format!(
+                "keys {keys:?} before {marked:?} nvim {:?} zz {zz:?}",
+                vim.marked()
+            ))
+        })
+        .collect()
+}
+
 /// zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅とタブの幅は 4 で空白、`J` で空白を 2 つにしない、
 /// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
 const ZZ_DEFAULTS: &str = "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
@@ -469,6 +541,8 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         .args(["--cmd", "set fileencodings=utf-8"])
         // filetype を決めない（中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない）
         .args(["--cmd", "let g:did_load_filetypes = 1"])
+        // matchit を読み込まない（zz の `%` は組み込みの `%`。モジュールの説明）
+        .args(["--cmd", "let g:loaded_matchit = 1"])
         .args(["-c", ZZ_DEFAULTS])
         // レジスタを空にしない（空のレジスタでの Visual の `p` は、Neovim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
@@ -727,16 +801,7 @@ fn shrink(mut case: Case, dir: &Path) -> Case {
 
 /// 指定した 1 つの例を両方で動かして見せる
 fn compare_one(marked: &str, keys: &str, dir: &Path) {
-    let offset = marked.find('|').unwrap_or(0);
-    let text = marked.replacen('|', "", 1);
-    let before = &text[..offset];
-    let line = before.matches('\n').count();
-    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
-    let case = Case {
-        lines: text.split('\n').map(str::to_string).collect(),
-        cursor: (line, column),
-        commands: vec![keys.to_string()],
-    };
+    let case = Case::from_marked(marked, keys);
     let vim = run_nvim(&case, dir).map_or_else(|| "（止まった）".to_string(), |vim| vim.marked());
     let zz = run_zz(&case).map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
     println!(
@@ -791,28 +856,34 @@ fn only_pastes_after_changes_with_nothing_to_delete_are_skipped() {
     }
 }
 
+/// `%` は Neovim に組み込みの `%` と比べる（matchit を読み込まない。モジュールの説明）。Neovim があるときだけ
+#[test]
+fn percent_is_compared_with_the_builtin_percent() {
+    let Some(dir) = nvim_scratch("percent") else {
+        return;
+    };
+    let found = differences(
+        &[
+            // 回数付きの `%` は行単位（`N%`）
+            ("  why?' bar a (|b", "3c%Z Z<Esc>"),
+            ("  |-7", "\"a3d%"),
+            ("a\n|b\nc\nd", "d50%"),
+            // 括弧のない行の `%` は失敗する。行をまたぐ `d%` は行単位になる
+            ("009| foo", ">%"),
+            ("009| foo", "d%"),
+            ("  |(\na\n)\n  b", "d%"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[test]
 #[ignore = "Neovim が要る（手で動かす）"]
 fn against_nvim() {
-    let program = nvim_program();
-    let version = Process::new(&program)
-        .arg("--version")
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-    assert!(
-        version.is_some(),
-        "{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"
-    );
-    let version = version.unwrap_or_default();
-    // 基準は Neovim（Vim とは既定の設定とキーの割り当てが違う）
-    assert!(
-        version.starts_with("NVIM "),
-        "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {}",
-        version.lines().next().unwrap_or_default()
-    );
+    let version = nvim_version();
+    assert!(version.is_ok(), "{}", version.unwrap_err());
     let dir = std::env::temp_dir().join(format!("zz-against-nvim-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     if let (Ok(marked), Ok(keys)) = (std::env::var("ZZ_VIM_TEXT"), std::env::var("ZZ_VIM_KEYS")) {
