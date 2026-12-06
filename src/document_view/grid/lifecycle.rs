@@ -43,12 +43,13 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 差分の一覧は表にしない
-        let wanted = self
-            .document
-            .table(&self.config)
-            .filter(|_| !self.is_listing());
-        let current = self.body.table().map(|pane| pane.data.sheet.delimiter());
+        let current = match &self.body {
+            // 差分の一覧は表にしない
+            Body::Listing(_) => return,
+            Body::Text => None,
+            Body::Table(pane) => Some(pane.data.sheet.delimiter()),
+        };
+        let wanted = self.document.table(&self.config);
         if wanted == current {
             return;
         }

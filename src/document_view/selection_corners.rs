@@ -60,13 +60,14 @@ impl Ground {
 }
 
 impl DocumentView {
-    /// 選択の角に重ねる扇形を描く。選択がない・エディタコンポーネントが選択を描かないときは `None`
+    /// 選択の角に重ねる扇形を描く。選択がない・エディタコンポーネントが選択を描かないときは `None`。
+    /// 表表示では呼ばない（[`DocumentView::render_body`]）
     pub(super) fn render_selection_corners(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.shows_table() || !window.is_window_active() {
+        if !window.is_window_active() {
             return None;
         }
         let state = self.state.read(cx);

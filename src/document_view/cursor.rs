@@ -137,9 +137,10 @@ impl DocumentView {
         }
     }
 
-    /// ここで描くカーソルの形と、点滅させるか。描かない（エディタコンポーネントに任せる・出さない）なら `None`
+    /// ここで描くカーソルの形と、点滅させるか。描かない（エディタコンポーネントに任せる・出さない）なら `None`。
+    /// 表表示では呼ばない（本文に重ねるものは描かない。[`DocumentView::render_body`]）
     pub(super) fn cursor_look(&self, window: &Window, cx: &App) -> Option<(Look, bool)> {
-        if self.shows_table() || !self.is_active(window, cx) {
+        if !self.is_active(window, cx) {
             return None;
         }
         let editor_focused = self.state.read(cx).focus_handle(cx).is_focused(window);

@@ -668,32 +668,39 @@ impl Render for DocumentView {
 }
 
 impl DocumentView {
-    /// 本文の場所に出すもの: 上の余白・本文（エディタか表）・本文に重ねて描くもの
+    /// 本文の場所に出すもの: 上の余白・本文（エディタか表）・本文に重ねて描くもの。
+    /// 本文に重ねるもの（検索の印・差分の印・改行の記号・選択の角・カーソル）は、テキストと差分の一覧でだけ描く
     fn render_body(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<Div>, Option<AnyElement>, Vec<AnyElement>) {
         let editor = self.render_editor(cx);
-        // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）。本文に重ねるものは出さない
-        if self.shows_table() {
-            return (None, self.render_grid(editor, cx), Vec::new());
+        match self.body {
+            // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
+            Body::Table(_) => (None, self.render_grid(editor, cx), Vec::new()),
+            Body::Text | Body::Listing(_) => {
+                let overlays = [
+                    self.render_search_marks(window, cx),
+                    self.render_annotations(window, cx),
+                    self.invisibles.render_newline_marks(
+                        &self.state,
+                        &self.config.invisibles,
+                        window,
+                        cx,
+                    ),
+                    self.render_selection_corners(window, cx),
+                    self.render_cursor(window, cx),
+                ];
+                // タブバーと本文の 1 行目の間に少し余白を置く
+                let top_margin = div().h(px(6.)).flex_none().bg(editor_background(cx));
+                (
+                    Some(top_margin),
+                    Some(editor.into_any_element()),
+                    overlays.into_iter().flatten().collect(),
+                )
+            }
         }
-        let overlays = [
-            self.render_search_marks(window, cx),
-            self.render_annotations(window, cx),
-            self.invisibles
-                .render_newline_marks(&self.state, &self.config.invisibles, window, cx),
-            self.render_selection_corners(window, cx),
-            self.render_cursor(window, cx),
-        ];
-        // タブバーと本文の 1 行目の間に少し余白を置く
-        let top_margin = div().h(px(6.)).flex_none().bg(editor_background(cx));
-        (
-            Some(top_margin),
-            Some(editor.into_any_element()),
-            overlays.into_iter().flatten().collect(),
-        )
     }
 
     /// 検索・AI・同じ語を選ぶ・表示の切り替えのアクションを受ける

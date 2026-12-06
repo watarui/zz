@@ -18,9 +18,9 @@ use gpui_kit::{
 use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
 
-use super::DocumentView;
 use super::command_line::ExUi;
 use super::grid::Clip;
+use super::{Body, DocumentView};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
 pub(super) struct FocusState {
@@ -89,14 +89,24 @@ impl FocusState {
     }
 }
 
-/// 本文の場所に見せているもの
+/// 本文の場所に見せているもの（フォーカスの置き先を決めるのに要る分だけ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Surface {
+    /// テキスト（差分の一覧も）
     Text,
     /// 表（`editing`: 入力欄でセルを書いている）
-    Table {
-        editing: bool,
-    },
+    Table { editing: bool },
+}
+
+impl Surface {
+    fn of(body: &Body) -> Self {
+        match body {
+            Body::Text | Body::Listing(_) => Self::Text,
+            Body::Table(pane) => Self::Table {
+                editing: pane.is_editing(),
+            },
+        }
+    }
 }
 
 /// フォーカスを置く先
@@ -153,13 +163,12 @@ impl DocumentView {
     /// Insert・置換モードではエディタに、コマンドラインを開いていればその入力欄に、
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let surface = self
-            .body
-            .table()
-            .map_or(Surface::Text, |pane| Surface::Table {
-                editing: pane.is_editing(),
-            });
-        let target = focus_target(surface, self.typing_directly(), self.vim.mode(), self.ex_ui);
+        let target = focus_target(
+            Surface::of(&self.body),
+            self.typing_directly(),
+            self.vim.mode(),
+            self.ex_ui,
+        );
         let handle = match (target, self.body.table()) {
             (FocusTarget::Leave, _) => return,
             (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
