@@ -15,7 +15,7 @@ use zz_core::app::grid::Event as GridEvent;
 use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
-use super::{DocumentView, FilterByCell, GridData, HideFilter, ShowFilter};
+use super::{DocumentView, FilterByCell, GridData, GridPane, HideFilter, ShowFilter};
 use crate::document_view::Label;
 use crate::i18n::{t, tf};
 
@@ -109,18 +109,53 @@ impl FilterBar {
     }
 }
 
+impl GridPane {
+    /// 絞り込みの条件を変えて、見せる行を決め直す。変わったら true（呼んだ側が `GridEvent::Filtered` を送る）
+    fn set_filter(&mut self, query: &str) -> bool {
+        if self.filter.query == query {
+            return false;
+        }
+        self.filter.query = query.to_string();
+        self.filter.parsed = Filter::parse(query);
+        self.refresh_shown();
+        true
+    }
+
+    /// 絞り込みの入力欄の中身を入れ替える（条件は入れ替えない。[`Self::set_filter`]）
+    fn fill_filter_input(&self, query: &str, window: &mut Window, cx: &mut App) {
+        self.filter.input.update(cx, |input, cx| {
+            if input.value() != query {
+                input.set_value(query.to_string(), window, cx);
+            }
+        });
+    }
+
+    /// 絞り込みの入力欄を開いて、フォーカスを置く（中身はすべて選ぶ）
+    fn show_filter(&mut self, window: &mut Window, cx: &mut App) {
+        self.filter.open = true;
+        self.filter.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
+    /// カーソルのセルと同じ値の行だけにする条件
+    fn cell_filter_query(&self) -> String {
+        let cursor = self.grid.cursor();
+        let value = self.data.sheet.value(&self.data.text, cursor);
+        Filter::query_for(cursor.column, &value)
+    }
+}
+
 impl DocumentView {
     /// 絞り込みの条件を変える（入力欄・メニューから）
     fn set_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = self.body.table_mut() else {
             return;
         };
-        if pane.filter.query == query {
+        if !pane.set_filter(query) {
             return;
         }
-        pane.filter.query = query.to_string();
-        pane.filter.parsed = Filter::parse(query);
-        pane.refresh_shown();
         self.grid_event(GridEvent::Filtered, window, cx);
         // 並ぶ行が変わったので、カーソルが動いていなくても見える位置へ
         self.reveal_grid_cursor(true, false, cx);
@@ -131,12 +166,7 @@ impl DocumentView {
         let Some(pane) = self.body.table() else {
             return;
         };
-        let input = pane.filter.input.clone();
-        input.update(cx, |input, cx| {
-            if input.value() != query {
-                input.set_value(query.to_string(), window, cx);
-            }
-        });
+        pane.fill_filter_input(query, window, cx);
         self.set_grid_filter(query, window, cx);
     }
 
@@ -151,11 +181,7 @@ impl DocumentView {
             self.notify_table_only(cx);
             return;
         };
-        pane.filter.open = true;
-        pane.filter.input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
+        pane.show_filter(window, cx);
         cx.notify();
     }
 
@@ -195,9 +221,7 @@ impl DocumentView {
             self.notify_table_only(cx);
             return;
         };
-        let cursor = pane.grid.cursor();
-        let value = pane.data.sheet.value(&pane.data.text, cursor);
-        let query = Filter::query_for(cursor.column, &value);
+        let query = pane.cell_filter_query();
         self.replace_grid_filter(&query, window, cx);
         cx.notify();
     }
