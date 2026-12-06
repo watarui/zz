@@ -93,6 +93,31 @@ fn visual_text_objects_forget_the_column_kept_for_vertical_moves() {
     ]);
 }
 
+/// 空の行の `x` `X` は `dl` `dh` と同じ（`:help x`）: 消すものはないが、上下に動くときに保つ列を忘れ、`.` で
+/// 繰り返せる（レジスタは変えない）
+#[test]
+fn deleting_a_char_on_an_empty_line_is_the_same_as_dl() {
+    check(&[
+        ("|\nab", "$xj", "\n|ab"),
+        ("|\nab", "$Xj", "\n|ab"),
+        ("|\nab", "$2xj", "\n|ab"),
+        ("|\nab", "$\"axj", "\n|ab"),
+        ("|\nab\ncd", "xj.", "\n|b\ncd"),
+        ("|\nab\ncd", "Xj$.", "\n|b\ncd"),
+        (
+            "日本語\n(b\n  {d} e|nd.\n ",
+            "S<Esc>X:2<CR>",
+            "日本語\n|(b\n\n ",
+        ),
+        // 回数・レジスタは残さない
+        ("|\nb\nc\nd", "3xj", "\n|b\nc\nd"),
+        ("|\nab", "jylk\"axp", "|a\nab"),
+        // 前から同じだったもの
+        ("|\nab", "$dlj", "\n|ab"),
+        ("|a\nbcdef", "$Xj", "a\n|bcdef"),
+    ]);
+}
+
 /// Visual の `d` `y` `c` `>` `<`（矩形も）は、選択に当てたら打ちかけの回数とレジスタを捨てる（次のキーに
 /// 残さない）。`"_` で当てたあとの `p` は、名前のないレジスタを貼る
 #[test]
