@@ -332,10 +332,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return false;
         }
         let cursor = self.view.selection.start;
-        let line = self.text.line_range(self.text.line(cursor));
+        let number = self.text.line(cursor);
+        let line = self.text.line_range(number);
         let width = self.vim.settings.shift_width;
         let text = self.text.substring(line.clone());
-        let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, width) else {
+        // 上の行（近い順）は、字下げの行き先を決める上の項目を探すのに使う
+        let above = (0..number).rev().map(|above| self.text.line_text(above));
+        let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, above, width)
+        else {
             return false;
         };
         let range = line.start + edit.range.start..line.start + edit.range.end;

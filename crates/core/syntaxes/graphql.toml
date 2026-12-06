@@ -1,3 +1,0 @@
-name = "GraphQL"
-extensions = ["graphql", "gql"]
-grammar = "graphql"

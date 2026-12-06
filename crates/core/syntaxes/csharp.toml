@@ -1,3 +1,0 @@
-name = "C#"
-extensions = ["cs"]
-grammar = "csharp"

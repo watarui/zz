@@ -34,15 +34,17 @@ fn enter_in_insert_mode_continues_and_ends_items() {
         ("- [x] d|one", "A<CR>next<Esc>", "- [x] done\n- [ ] nex|t"),
         // 中身の途中: 後ろは新しい項目の中身になる
         ("- foo|bar", "i<CR><Esc>", "- foo\n-| bar"),
-        // 印だけの項目でもう 1 度 Enter: 字下げがあれば 1 段浅くし、なければ印を消して項目を終える
+        // 印だけの項目でもう 1 度 Enter: 字下げがあれば 1 段浅くし（親の字下げへ）、なければ印を消して項目を終える
         ("- fo|o", "A<CR><CR>x<Esc>", "- foo\n|x"),
-        ("    - fo|o", "A<CR><CR>x<Esc>", "    - foo\n- |x"),
-        ("    - fo|o", "A<CR><CR><CR>x<Esc>", "    - foo\n|x"),
+        ("- a\n  - fo|o", "A<CR><CR>x<Esc>", "- a\n  - foo\n- |x"),
+        ("- a\n  - fo|o", "A<CR><CR><CR>x<Esc>", "- a\n  - foo\n|x"),
         (
-            "        1. fo|o",
+            "1. a\n   1. b\n      1. fo|o",
             "A<CR><CR>x<Esc>",
-            "        1. foo\n    2. |x",
+            "1. a\n   1. b\n      1. foo\n   2. |x",
         ),
+        // 上に親がなければ、印の幅だけ浅くする
+        ("    - fo|o", "A<CR><CR>x<Esc>", "    - foo\n  - |x"),
         // 項目でない行・印より前は、ふつうの Enter（エディタに任せる）
         ("fo|o", "A<CR>x<Esc>", "foo\n|x"),
         ("|- foo", "i<CR>x<Esc>", "\n|x- foo"),
@@ -59,16 +61,37 @@ fn open_line_does_not_continue_items() {
     ]);
 }
 
+/// Tab は上の項目の中身の始まりまで下げて子にし、Shift-Tab は親の字下げへ戻す（字下げの幅の設定ではなく、リストの形）
 #[test]
 fn tab_and_shift_tab_in_insert_mode_shift_the_item() {
     check(&[
-        ("- fo|o", "A<Tab>x<Esc>", "    - foo|x"),
-        ("- fo|o", "A<CR><Tab>x<Esc>", "- foo\n    - |x"),
-        ("    - fo|o", "A<S-Tab>x<Esc>", "- foo|x"),
+        ("- fo|o", "A<CR><Tab>x<Esc>", "- foo\n  - |x"),
+        ("1. fo|o", "A<CR><Tab>x<Esc>", "1. foo\n   2. |x"),
+        ("10. fo|o", "A<CR><Tab>x<Esc>", "10. foo\n    11. |x"),
+        ("- [ ] fo|o", "A<CR><Tab>x<Esc>", "- [ ] foo\n  - [ ] |x"),
+        ("- a\n  - fo|o", "A<S-Tab>x<Esc>", "- a\n- foo|x"),
         ("- fo|o", "A<CR><Tab><S-Tab>x<Esc>", "- foo\n- |x"),
+        // 上の項目で行き先が決まる（自分の印の幅ではない）
+        ("1. a\n- fo|o", "A<Tab>x<Esc>", "1. a\n   - foo|x"),
+        ("1. a\n   - fo|o", "A<S-Tab>x<Esc>", "1. a\n- foo|x"),
+        // 上の行は近い順に見る（いちばん近い兄弟 `- b` の子にする。`1. a` ではない）
+        ("1. a\n- b\n- |c", "A<Tab>x<Esc>", "1. a\n- b\n  - c|x"),
+        (
+            "- a\n  - b\n    - |c",
+            "A<S-Tab>x<Esc>",
+            "- a\n  - b\n  - c|x",
+        ),
+        // 上に項目がなければ、印の幅だけ下げる
+        ("- fo|o", "A<Tab>x<Esc>", "  - foo|x"),
         // 項目でない行の Tab は今までどおり（次の字下げの位置まで空白）
         ("fo|o", "A<Tab>x<Esc>", "foo |x"),
     ]);
+    // 字下げにタブ文字のある項目は、今までどおり字下げの幅（`:set ts`）1 つ分
+    let mut vim = Harness::with_settings("- a\n\t- fo|o", markdown());
+    vim.keys("A<Tab>x<Esc>");
+    assert_eq!(vim.marked(), "- a\n\t    - foo|x");
+    vim.keys("A<S-Tab><S-Tab>y<Esc>");
+    assert_eq!(vim.marked(), "- a\n- foox|y");
     // 項目でない行・字下げのない項目の Shift-Tab は受け取らない（エディタに任せる）
     for text in ["fo|o", "- fo|o"] {
         let mut vim = Harness::with_settings(text, markdown());
@@ -103,7 +126,7 @@ fn each_list_key_is_a_single_replacement() {
         ("- foo|", Key::Enter, Modifier::None),
         ("- |", Key::Enter, Modifier::None),
         ("- foo|", Key::Tab, Modifier::None),
-        ("    - foo|", Key::Tab, Modifier::Shift),
+        ("- a\n  - foo|", Key::Tab, Modifier::Shift),
     ] {
         let mut vim = Harness::insert_with_settings(before, markdown());
         let input = KeyInput {
@@ -129,8 +152,8 @@ fn each_list_key_is_a_single_replacement() {
 #[test]
 fn ctrl_u_still_stops_where_the_typing_started() {
     check(&[
-        ("- fo|o", "A<Tab>xy<C-u><Esc>", "    - fo|o"),
-        ("    - fo|o", "A<S-Tab>xy<C-u><Esc>", "- fo|o"),
+        ("- fo|o", "A<Tab>xy<C-u><Esc>", "  - fo|o"),
+        ("- a\n  - fo|o", "A<S-Tab>xy<C-u><Esc>", "- a\n- fo|o"),
     ]);
 }
 
@@ -141,11 +164,11 @@ fn repeat_inserts_what_was_typed() {
         // 続けた印と中身を、別の項目の後ろに入れる
         ("- a|\n- b", "A<CR>x<Esc>j.", "- a\n- x\n- b\n- |x"),
         // 入力の始まり（行末）より前に入れた字下げは、`.` に入らない（打った `x` だけ）
-        ("- a|\n- b", "A<Tab>x<Esc>j.", "    - ax\n- b|x"),
+        ("- a\n- b|\n- c", "A<Tab>x<Esc>j.", "- a\n  - bx\n- c|x"),
         // 印を消して終えた項目: 消した印の後ろから始めた入力も、消した所からの入力になる
         ("- a\n- |", "A<CR>x<Esc>k.", "- a|x\nx"),
         // 1 段浅くした項目も同じ（浅くした字下げは入力の始まりより前なので、`.` に入らない）
-        ("- a\n    - |", "A<CR>x<Esc>k.", "- a|x\n- x"),
+        ("- a\n  - |", "A<CR>x<Esc>k.", "- a|x\n- x"),
     ]);
 }
 
@@ -155,7 +178,7 @@ fn repeat_inserts_what_was_typed() {
 fn macros_record_the_typed_text() {
     check(&[
         ("- |a\n- b", "qaA<CR>x<Esc>jq@a", "- a\n- x\n- b\n- |x"),
-        ("- |a\n- b", "qaA<Tab>x<Esc>jq@a", "    - ax\n- b|x"),
+        ("- |a\n- b", "qaA<Tab>x<Esc>jq@a", "  - ax\n- b|x"),
     ]);
 }
 
@@ -175,8 +198,8 @@ fn leaving_right_after_a_new_item_keeps_the_marker() {
 #[test]
 fn list_keys_between_j_and_k_do_not_leave() {
     for (before, keys, after) in [
-        ("    - fo|o", "Aj<S-Tab>k", "- foojk|"),
-        ("- fo|o", "Aj<Tab>k", "    - foojk|"),
+        ("- a\n  - fo|o", "Aj<S-Tab>k", "- a\n- foojk|"),
+        ("- a\n- fo|o", "Aj<Tab>k", "- a\n  - foojk|"),
     ] {
         let mut vim = Harness::with_settings(before, markdown());
         vim.keys_with_interval(keys, 10);

@@ -18,7 +18,7 @@ use crate::transform::lists::Lists;
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
 
 /// 組み込みの言語の定義（メニューに並べる順）
-pub(crate) const BUILTIN: [&str; 38] = [
+pub(crate) const BUILTIN: [&str; 33] = [
     include_str!("../../syntaxes/csv.toml"),
     include_str!("../../syntaxes/tsv.toml"),
     include_str!("../../syntaxes/json.toml"),
@@ -41,10 +41,8 @@ pub(crate) const BUILTIN: [&str; 38] = [
     include_str!("../../syntaxes/ruby.toml"),
     include_str!("../../syntaxes/c.toml"),
     include_str!("../../syntaxes/cpp.toml"),
-    include_str!("../../syntaxes/csharp.toml"),
     include_str!("../../syntaxes/java.toml"),
     include_str!("../../syntaxes/kotlin.toml"),
-    include_str!("../../syntaxes/swift.toml"),
     include_str!("../../syntaxes/php.toml"),
     include_str!("../../syntaxes/lua.toml"),
     include_str!("../../syntaxes/zig.toml"),
@@ -54,9 +52,6 @@ pub(crate) const BUILTIN: [&str; 38] = [
     include_str!("../../syntaxes/lean.toml"),
     include_str!("../../syntaxes/diff.toml"),
     include_str!("../../syntaxes/make.toml"),
-    include_str!("../../syntaxes/cmake.toml"),
-    include_str!("../../syntaxes/graphql.toml"),
-    include_str!("../../syntaxes/proto.toml"),
 ];
 
 /// 1 つの言語（定義への参照。写すのは安い）。
@@ -386,6 +381,14 @@ mod tests {
             ("lakefile.lean", "Lean"),
             (".gitignore", "Plain Text"),
             ("notes", "Plain Text"),
+            // 選んでも色が付かない（エディタコンポーネントに色の付け方がない）言語は入れていない
+            ("Program.cs", "Plain Text"),
+            ("main.swift", "Plain Text"),
+            ("CMakeLists.txt", "Plain Text"),
+            ("build.cmake", "Plain Text"),
+            ("schema.graphql", "Plain Text"),
+            ("query.gql", "Plain Text"),
+            ("api.proto", "Plain Text"),
         ];
         for (name, expected) in cases {
             assert_eq!(name_of(name), expected, "{name}");

@@ -203,7 +203,16 @@ impl DocumentView {
             let line = text.line_of(selection.start);
             let start = text.line_start(line);
             let at = selection.start - start;
-            let edit = lists.key_edit(input.key, input.modifier, &text.line(line), at, width);
+            // 上の行（近い順）は、字下げの行き先を決める上の項目を探すのに使う
+            let above = (0..line).rev().map(|above| text.line(above));
+            let edit = lists.key_edit(
+                input.key,
+                input.modifier,
+                &text.line(line),
+                at,
+                above,
+                width,
+            );
             (start, edit)
         };
         let Some(edit) = edit else {

@@ -1,4 +1,0 @@
-name = "CMake"
-extensions = ["cmake"]
-file_names = ["CMakeLists.txt"]
-grammar = "cmake"
