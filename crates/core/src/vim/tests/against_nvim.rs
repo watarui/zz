@@ -52,6 +52,9 @@
 //! - 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。それを繰り返す `.` も。[`joins_from_the_last_line`]）:
 //!   Neovim は何もつながずに行頭へ動く（`2J` は何もしない）。めったに使わない Vim の癖なので、まねずに `2J` と
 //!   同じく何もしない
+//! - テキストオブジェクト（文の `is` `as` のほか）の変更を回数付きの `.` で繰り返す（`guiW3.`。
+//!   [`counted_object_repeat`]）: `.` の回数はオペレータの回数になるので、作らないと決めた回数付きの
+//!   テキストオブジェクト（上）と同じになる
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
@@ -680,7 +683,8 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 }
 
 /// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 次の行より後ろの組を選ぶ括弧の
-/// テキストオブジェクト（[`bracket_object_past_the_line`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
+/// テキストオブジェクト（[`bracket_object_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
+/// （[`counted_object_repeat`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
 /// 矩形が行末を越える矩形選択の `p` `P`（[`block_put_past_line_end`]）。置換モードは [`replace_quirk`]
 /// （`replaced_char` はそれまでに `r` を打ったか）
 fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
@@ -688,8 +692,21 @@ fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
         return replace_quirk(vim, replace, key, replaced_char);
     }
     bracket_object_past_the_line(vim, key)
+        || counted_object_repeat(vim, key)
         || joins_from_the_last_line(vim, key)
         || block_put_past_line_end(vim, key)
+}
+
+/// 次に `key` を打つと、回数付きの `.` でテキストオブジェクト（文のほか）の変更を繰り返す: `.` の回数は
+/// オペレータの回数になり（`3.` で `diw` は `d3iw`）、zz にない回数付きのテキストオブジェクトになる
+fn counted_object_repeat(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    key == "."
+        && vim.vim.mode == Mode::Normal
+        && pending.count.is_some()
+        && pending.operator.is_none()
+        && pending.prefix.is_none()
+        && repeated_object(vim).is_some_and(|object| object != 's')
 }
 
 /// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
@@ -1014,6 +1031,29 @@ fn only_joins_of_three_or_more_lines_from_the_last_line_are_skipped() {
         ("a|b\nc\nd", "3J"),
         ("|a\nb\nc\n  dd", "2Jj$."),
         ("|a\nb\nc", "v3J"),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 回数付きの `.` は、テキストオブジェクト（文の `is` `as` のほか）の変更を繰り返すときだけ比べない
+/// （回数付きのテキストオブジェクトになる）
+#[test]
+fn only_counted_repeats_of_text_object_changes_are_skipped() {
+    for (marked, keys) in [
+        ("|  [e]", "guiW3."),
+        ("|a b c d e", "daw2."),
+        ("|a (b) (c)", "di(2."),
+        ("|\"a\" b", "ci\"Z<Esc>2."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("|a b c d e", "daw."),
+        ("|a b c d e", "dw2."),
+        ("|a. b. c. d. e.", "das2."),
+        ("|a b c d e", "x3."),
+        ("|ia b", "x2."),
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
