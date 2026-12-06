@@ -355,6 +355,27 @@ fn the_tab_menu_has_no_path_for_a_tab_without_a_file(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("abd"));
 }
 
+/// ピン留めしたタブのメニューでは「Close Tab」を選べない（項目はコマンドの表から作る。Linux のメニューで確かめる）
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn the_tab_menu_of_a_pinned_tab_cannot_close_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![pinned(scratch(1, "")), scratch(2, "")], 1);
+    let (workspace, cx) = open_wrapped(
+        cx,
+        &host,
+        Some(saved),
+        AppConfig::default(),
+        gpui_kit::base::Root::new,
+    );
+    open_tab_menu(cx, 0);
+    assert_eq!(menu_item(cx, "Close Tab").disabled(), Some(true));
+    press(cx, "escape");
+    open_tab_menu(cx, 1);
+    assert_eq!(selected(&workspace, cx), 2);
+    assert_ne!(menu_item(cx, "Close Tab").disabled(), Some(true));
+}
+
 // ---- 並べ替え ----
 
 /// タブを別のタブの上へドラッグすると、その位置へ動かし、セッションにも残す

@@ -1,9 +1,11 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::keymap`]）・コマンドパレットの項目
-//! （[`crate::palette`]）・macOS のメニューバー（[`crate::menus`]）は、この表から作る。
+//! （[`crate::palette`]）・macOS のメニューバー（[`crate::menus`]）・タブの右クリックメニュー
+//! （`workspace::tab_bar`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 安定した ID（`分類.すること`。設定でキーを差し替えるときや、
 //! 最近使った順に並べるときの名前）・送る Action・既定のキー（OS ごとの違いを含む）・
-//! パレットの項目（一覧・名前・探すための語）・メニューバーの項目（置くまとまり・名前）。
+//! パレットの項目（一覧・名前・探すための語）・メニューバーの項目（置くまとまり・名前）・
+//! タブの右クリックメニューの項目（置くまとまり・名前・タブに合わせた見せ方）。
 //! コマンドを足す・キーを変えるときは、この表の行だけを直す（Action の型と受け口は機能のモジュールに書く）。
 //!
 //! # 表の順に意味がある所
@@ -13,8 +15,9 @@
 //! 別々のコマンドに割り当てるときは、先に効かせたいほうを後ろの行に置く（一覧の上下は、Linux の Ctrl-P の
 //! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。どれも `keymap` のテストが期待値で見張る。
 //!
-//! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーはまとまり（[`MenuGroup`]）ごとに、表の行の順に並べる。
-//! 一覧・まとまりどうしの順と、メニューの骨組み（区切り・入れ子のメニュー）は `palette` と `menus` が決める。
+//! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーとタブの右クリックメニューはまとまり（[`MenuGroup`]・
+//! [`TabMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの順と、メニューの骨組み（区切り・
+//! 入れ子のメニュー）は `palette` と `menus` と `workspace::tab_bar` が決める。
 //!
 //! # 入れないもの
 //!
@@ -23,7 +26,8 @@
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・アクセス権・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
 //! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menus` で作る
-//! - 右クリックのメニュー（タブ・エディタ・表のセル・ステータスバー）: その場の値を持つ項目が多く、画面の側で作る
+//! - タブ以外の右クリックのメニュー（エディタ・表のセル・ステータスバー）: その場の値を持つ項目が多いうえ、
+//!   画面（`document_view`）はこの表より下の層で、表を読めない。画面の側で作る
 
 use gpui_kit::base::actions::{SelectDown, SelectUp};
 use gpui_kit::base::input::{
@@ -55,8 +59,9 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::DocumentId;
 use zz_core::vim::{self, VimOption};
 
-// 表を短く書くため、キーの書き方の名前をそのまま使う
+// 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
 use Keys::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, Toggle};
+use TabMenuState::{CheckedWhenPinned, DisabledWhenPinned, DisabledWithoutPath, Plain};
 
 /// キーの書き方（OS に依らない）。その OS のキーにするのは `keymap`。
 ///
@@ -191,6 +196,47 @@ pub struct MenuPlace {
     pub os_action: Option<OsAction>,
 }
 
+/// タブの右クリックメニューの項目を置くまとまり（区切りで分けた 1 区画）。
+/// まとまりの順と区切りは `workspace::tab_bar` が決め、まとまりの中は表の行の順に並べる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabMenuGroup {
+    /// ピン留め
+    Pin,
+    /// タブを閉じる
+    Close,
+    /// タブのファイル
+    File,
+}
+
+/// タブの右クリックメニューの項目を、右クリックしたタブに合わせてどう見せるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabMenuState {
+    /// いつも選べる
+    Plain,
+    /// ピン留めしたタブでは印を付ける
+    CheckedWhenPinned,
+    /// ピン留めしたタブでは選べない
+    DisabledWhenPinned,
+    /// ファイルを持たないタブ（スクラッチパッド・差分）では選べない
+    DisabledWithoutPath,
+}
+
+/// タブの右クリックメニューの項目 1 つ
+pub struct TabMenuPlace {
+    pub group: TabMenuGroup,
+    /// 英語の決まった文（今の言語に訳して出す）
+    pub label: &'static str,
+    pub state: TabMenuState,
+}
+
+/// ファイルマネージャで見せる操作の、タブの右クリックメニューでの名前
+/// （メニューバーは macOS だけなので `Reveal in Finder` で書く）
+pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+    zz_core::text!("Reveal in Finder")
+} else {
+    zz_core::text!("Reveal in File Manager")
+};
+
 /// コマンド 1 つ（表の 1 行）
 pub struct Command {
     /// 安定した ID（`分類.すること`）。表の中で重ならない
@@ -203,6 +249,8 @@ pub struct Command {
     pub palette: Option<PaletteItem>,
     /// メニューバーの項目（メニューに置かないものは `None`）
     pub menu: Option<MenuPlace>,
+    /// タブの右クリックメニューの項目（置かないものは `None`）
+    pub tab_menu: Option<TabMenuPlace>,
 }
 
 /// コマンドを作る（キーなどは続けて足す）
@@ -213,6 +261,7 @@ fn command(id: &'static str, action: impl Action) -> Command {
         keys: Vec::new(),
         palette: None,
         menu: None,
+        tab_menu: None,
     }
 }
 
@@ -274,6 +323,16 @@ impl Command {
             group,
             label,
             os_action,
+        });
+        self
+    }
+
+    /// タブの右クリックメニューの `group` に `label` で置き、右クリックしたタブに合わせて `state` のように見せる
+    fn tab_menu(mut self, group: TabMenuGroup, label: &'static str, state: TabMenuState) -> Self {
+        self.tab_menu = Some(TabMenuPlace {
+            group,
+            label,
+            state,
         });
         self
     }
@@ -413,7 +472,12 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Close Tab"),
                 &[],
             )
-            .menu(MenuGroup::FileClose, zz_core::text!("Close Tab")),
+            .menu(MenuGroup::FileClose, zz_core::text!("Close Tab"))
+            .tab_menu(
+                TabMenuGroup::Close,
+                zz_core::text!("Close Tab"),
+                DisabledWhenPinned,
+            ),
         command("tab.close_others", CloseOtherTabs)
             .palette(
                 PaletteGroup::Workspace,
@@ -421,7 +485,12 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Close Other Tabs"),
                 &[],
             )
-            .menu(MenuGroup::TabClose, zz_core::text!("Close Other Tabs")),
+            .menu(MenuGroup::TabClose, zz_core::text!("Close Other Tabs"))
+            .tab_menu(
+                TabMenuGroup::Close,
+                zz_core::text!("Close Other Tabs"),
+                Plain,
+            ),
         command("tab.close_to_the_right", CloseTabsToRight)
             .palette(
                 PaletteGroup::Workspace,
@@ -432,6 +501,11 @@ pub fn commands() -> Vec<Command> {
             .menu(
                 MenuGroup::TabClose,
                 zz_core::text!("Close Tabs to the Right"),
+            )
+            .tab_menu(
+                TabMenuGroup::Close,
+                zz_core::text!("Close Tabs to the Right"),
+                Plain,
             ),
         command("tab.reopen_closed", ReopenClosedTab)
             .key(PrimaryOrSuper("shift-t"))
@@ -481,7 +555,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Toggle Tab Pin"),
                 &[],
             )
-            .menu(MenuGroup::TabMove, zz_core::text!("Toggle Pin")),
+            .menu(MenuGroup::TabMove, zz_core::text!("Toggle Pin"))
+            .tab_menu(TabMenuGroup::Pin, zz_core::text!("Pin"), CheckedWhenPinned),
         command("tab_bar.cycle_style", CycleTabStyle).palette(
             PaletteGroup::Workspace,
             "tab bar: cycle style",
@@ -523,7 +598,12 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Copy Path"),
                 &[],
             )
-            .menu(MenuGroup::TabFile, zz_core::text!("Copy Path")),
+            .menu(MenuGroup::TabFile, zz_core::text!("Copy Path"))
+            .tab_menu(
+                TabMenuGroup::File,
+                zz_core::text!("Copy Path"),
+                DisabledWithoutPath,
+            ),
         command("file.reveal_in_file_manager", RevealInFileManager)
             .key(PrimaryOrSuper("alt-r"))
             .palette(
@@ -532,7 +612,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Reveal in File Manager (Finder)"),
                 &["finder"],
             )
-            .menu(MenuGroup::TabFile, zz_core::text!("Reveal in Finder")),
+            .menu(MenuGroup::TabFile, zz_core::text!("Reveal in Finder"))
+            .tab_menu(TabMenuGroup::File, REVEAL_LABEL, DisabledWithoutPath),
         // MARK: 検索（エディタコンポーネントにも検索があるので、入力欄の中でもこちらを先に受ける）
         command("search.find", ShowFind)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("f"))
