@@ -5,8 +5,9 @@
 //! `marked` の `|` はカーソル。
 
 use super::Harness;
-use crate::vim::ModeKind;
+use crate::config::TabWidth;
 use crate::vim::harness::FixedWidth;
+use crate::vim::{Command, ModeKind};
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {
@@ -770,4 +771,21 @@ fn gn_keeps_the_remembered_column() {
         (text, "/foo<CR>0vgn>", "|    x foo\nabcdefgh\nfoo"),
         (text, "/foo<CR>$Vgn>", "    x fo|o\n    abcdefgh\n    foo"),
     ]);
+}
+
+/// `:set sw=2` `:set shiftwidth=2` は `>>` `<<` の幅を変える（zz の字下げの幅はタブの幅と同じ 1 つなので、
+/// `:set ts` と同じくタブの幅も変える）
+#[test]
+fn set_shiftwidth_changes_the_one_width() {
+    for (command, width, expected) in [
+        (":set sw=2<CR>", 2, "  x"),
+        (":set shiftwidth=8<CR>", 8, "        x"),
+    ] {
+        let mut vim = Harness::new("|x");
+        vim.keys(command);
+        let width = Command::SetTabWidth(TabWidth::new(width).unwrap());
+        assert!(vim.others.contains(&width), "{command}");
+        vim.keys(">>");
+        assert_eq!(vim.text.as_str(), expected, "{command}");
+    }
 }

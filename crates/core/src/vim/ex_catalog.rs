@@ -287,6 +287,14 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Ignore case in search (noic to match case)"),
     ),
     entry("set tabstop=4", &["set ts=4"], crate::text!("Tab width")),
+    entry(
+        "set shiftwidth=4",
+        &["set sw=4"],
+        crate::text!("Indent width (>> <<)"),
+    )
+    .differs(crate::text!(
+        "zz has one width for indenting and tabs, so this also changes the tab width (:set ts)"
+    )),
 ];
 
 /// `:` のあとに打った文字（`text`）に合う候補。空なら全部。

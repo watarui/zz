@@ -647,6 +647,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "回数付きの R で、改行・行頭を越えて消す・Tab のあとに消すときの結果は Neovim と違ってよい",
     ),
     ("Indent", "字下げする"),
+    ("Indent width (>> <<)", "字下げの幅（>> <<）"),
     ("Insert", "Insert"),
     (
         "Insert / delete by the indent width (smarttab)",
@@ -1879,6 +1880,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz has no working directory, so it shows the folder of the current file",
         "zz には作業フォルダがないので、今のファイルのフォルダを出す",
+    ),
+    (
+        "zz has one width for indenting and tabs, so this also changes the tab width (:set ts)",
+        "zz の字下げの幅はタブの幅と同じ 1 つなので、タブの幅（:set ts）も変わる",
     ),
     ("zz is not an IDE", "zz は IDE ではない"),
     ("zz keys", "zz のキー"),

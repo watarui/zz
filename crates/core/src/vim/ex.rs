@@ -126,7 +126,7 @@ pub enum ExCommand {
     },
     /// `:set ignorecase` `:set smartcase`
     SetCase(CaseOption, Toggle),
-    /// `:set tabstop=4`
+    /// `:set tabstop=4`（`:set shiftwidth=4` も）
     SetTabStop(TabWidth),
 }
 
@@ -523,7 +523,8 @@ fn parse_target(argument: &str, lines: &Lines) -> Option<usize> {
 }
 
 fn parse_set(argument: &str) -> Option<ExCommand> {
-    for prefix in ["ts=", "tabstop="] {
+    // zz の字下げの幅はタブの幅と同じ 1 つなので、`:set sw` も同じ幅を変える
+    for prefix in ["ts=", "tabstop=", "sw=", "shiftwidth="] {
         if let Some(width) = argument.strip_prefix(prefix) {
             return tab_width(width).map(ExCommand::SetTabStop);
         }

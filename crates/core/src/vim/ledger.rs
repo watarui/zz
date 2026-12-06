@@ -984,7 +984,7 @@ pub const NOTES: &[Note] = &[
         crate::text!("Replace in the find bar covers it"),
     ),
     note(
-        &[":set sw", ":set et"],
+        &[":set et", ":set sts"],
         crate::text!("Other :set options"),
         Stance::Rejected,
         crate::text!("The settings file and :set ts cover them"),
