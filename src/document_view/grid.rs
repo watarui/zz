@@ -60,7 +60,8 @@ use std::sync::Arc;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
 use gpui_kit::{
-    App, ElementId, Entity, FocusHandle, Focusable as _, Pixels, Point, Subscription, Window,
+    App, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Point, Subscription,
+    Window,
 };
 use zz_core::app::document::Access;
 use zz_core::app::grid::{Action as GridAction, FindRequest, Grid, Notice};
@@ -171,6 +172,8 @@ fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
 /// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報・右クリックメニューに触れるものだけ
 #[derive(Default)]
 pub(super) struct Outcome(Vec<Effect>);
+
+impl EventEmitter<Outcome> for GridPane {}
 
 impl From<Effect> for Outcome {
     fn from(effect: Effect) -> Self {

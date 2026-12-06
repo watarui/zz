@@ -147,30 +147,27 @@ enum Body {
     Text,
     /// 差分の一覧（テキストに重ねて描く印を持つ）
     Listing(annotations::Annotations),
-    /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`GridPane` は大きいので箱に入れる
-    Table(Box<grid::GridPane>),
+    /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`_outcomes` は、表の中で始まったことの
+    /// 知らせ（表が頼むこと）の購読
+    Table {
+        pane: Entity<grid::GridPane>,
+        _outcomes: Subscription,
+    },
 }
 
 impl Body {
     /// 表表示なら、表
-    fn table(&self) -> Option<&grid::GridPane> {
+    fn table(&self) -> Option<&Entity<grid::GridPane>> {
         match self {
-            Self::Table(pane) => Some(pane),
-            Self::Text | Self::Listing(_) => None,
-        }
-    }
-
-    fn table_mut(&mut self) -> Option<&mut grid::GridPane> {
-        match self {
-            Self::Table(pane) => Some(pane),
+            Self::Table { pane, .. } => Some(pane),
             Self::Text | Self::Listing(_) => None,
         }
     }
 
     /// 表表示なら表を取り出して、テキストに戻す（表でなければそのまま）
-    fn take_table(&mut self) -> Option<Box<grid::GridPane>> {
+    fn take_table(&mut self) -> Option<Entity<grid::GridPane>> {
         match std::mem::replace(self, Self::Text) {
-            Self::Table(pane) => Some(pane),
+            Self::Table { pane, .. } => Some(pane),
             other => {
                 *self = other;
                 None
@@ -182,7 +179,7 @@ impl Body {
     fn listing(&self) -> Option<&annotations::Annotations> {
         match self {
             Self::Listing(annotations) => Some(annotations),
-            Self::Text | Self::Table(_) => None,
+            Self::Text | Self::Table { .. } => None,
         }
     }
 }
@@ -437,8 +434,8 @@ impl DocumentView {
     fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
         self.ai.label_inputs(label, window, cx);
-        if let Some(grid) = self.body.table() {
-            grid.label_inputs(label, window, cx);
+        if let Some(pane) = self.body.table() {
+            pane.update(cx, |pane, cx| pane.label_inputs(label, window, cx));
         }
     }
 }
@@ -449,8 +446,8 @@ impl DocumentView {
     fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
         let mut placeholders = self.find.placeholders(cx);
         placeholders.extend(self.ai.placeholders(cx));
-        if let Some(grid) = self.body.table() {
-            placeholders.extend(grid.placeholders(cx));
+        if let Some(pane) = self.body.table() {
+            placeholders.extend(pane.read(cx).placeholders(cx));
         }
         placeholders
     }
@@ -498,7 +495,7 @@ impl DocumentView {
         let visible = state
             .visible_row_range()
             .map_or_else(|| "-".to_string(), |rows| format!("{rows:?}"));
-        let grid = self.grid_cursor().map_or_else(
+        let grid = self.grid_cursor(cx).map_or_else(
             || "-".to_string(),
             |(row, column)| format!("{row}:{column}"),
         );
@@ -511,7 +508,7 @@ impl DocumentView {
         format!(
             "mode={:?} cursor={cursor} (line {line}, column {column}) selection={:?} visible={visible} \
              grid={grid} message={message:?}{error}\ntext={text:?}",
-            self.shown_mode(),
+            self.shown_mode(cx),
             state.selected_range(),
         )
     }
@@ -659,7 +656,7 @@ impl DocumentView {
         let editor = self.render_editor(cx);
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
-            Body::Table(_) => (None, self.render_table(editor, cx), Vec::new()),
+            Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
             Body::Text | Body::Listing(_) => {
                 let overlays = [
                     self.render_search_marks(window, cx),

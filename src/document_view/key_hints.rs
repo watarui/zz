@@ -106,7 +106,7 @@ impl DocumentView {
         if !(on_editor || self.focus.holder.is_focused(window)) {
             return None;
         }
-        match self.body.table() {
+        match self.body.table().map(|pane| pane.read(cx)) {
             Some(pane) => Some((pane.waiting()?, pane.pending_keys())),
             None => Some((self.vim.machine.waiting()?, self.vim.machine.pending_keys())),
         }
@@ -146,7 +146,7 @@ impl DocumentView {
             return None;
         }
         if let Some(pane) = self.body.table() {
-            return pane.key_hints();
+            return pane.read(cx).key_hints();
         }
         let state = self.state.read(cx);
         self.vim.machine.key_hints(&RopeText(state.text()))

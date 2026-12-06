@@ -11,8 +11,8 @@ use gpui_kit::component::{
     ActiveTheme as _, FocusableExt as _, Sizable as _, Size, table::DataTable,
 };
 use gpui_kit::{
-    Action, AnyElement, App, Context, Div, ExternalPaths, InteractiveElement as _, IntoElement,
-    KeystrokeEvent, ParentElement, Styled, TestSupportExt as _, Window, canvas, div,
+    Action, AnyElement, App, AppContext as _, Context, Div, ExternalPaths, InteractiveElement as _,
+    IntoElement, KeystrokeEvent, ParentElement, Styled, TestSupportExt as _, Window, canvas, div,
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
@@ -45,7 +45,7 @@ use crate::i18n::t;
 impl DocumentView {
     /// 表表示にしているか
     pub(in crate::document_view) fn shows_table(&self) -> bool {
-        matches!(self.body, Body::Table(_))
+        matches!(self.body, Body::Table { .. })
     }
 
     fn grid_settings(&self) -> Settings {
@@ -61,8 +61,8 @@ impl DocumentView {
     /// 設定が変わった（キーの流儀・`jk` の設定）
     pub(in crate::document_view) fn sync_grid_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.grid_settings();
-        if let Some(pane) = self.body.table_mut() {
-            pane.grid.set_settings(settings);
+        if let Some(pane) = self.body.table() {
+            pane.update(cx, |pane, _| pane.grid.set_settings(settings));
             cx.notify();
         }
     }
@@ -77,14 +77,14 @@ impl DocumentView {
             // 差分の一覧は表にしない
             Body::Listing(_) => return,
             Body::Text => None,
-            Body::Table(pane) => Some(pane.data.sheet.delimiter()),
+            Body::Table { pane, .. } => Some(pane.read(cx).data.sheet.delimiter()),
         };
         let wanted = self.document.table(&self.config);
         if wanted == current {
             // 出したままなら、付帯情報の写し（読み取り専用か・見出しの行）を入れ直す
             let (access, header_line) = (self.document.access(), self.document.csv_header_line());
-            if let Some(pane) = self.body.table_mut() {
-                pane.set_document(access, header_line, cx);
+            if let Some(pane) = self.body.table() {
+                pane.update(cx, |pane, cx| pane.set_document(access, header_line, cx));
             }
             return;
         }
@@ -116,7 +116,22 @@ impl DocumentView {
             window,
             cx,
         );
-        self.body = Body::Table(Box::new(pane));
+        let pane = cx.new(|_| pane);
+        let outcomes = cx.subscribe_in(
+            &pane,
+            window,
+            |this, pane, outcome: &Outcome, window, cx| {
+                // しまったあとに届いた知らせは捨てる
+                if this.body.table() == Some(pane) {
+                    this.apply_table(outcome, window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.body = Body::Table {
+            pane,
+            _outcomes: outcomes,
+        };
         self.table_event(GridEvent::Opened { offset }, window, cx);
         if self.is_active(window, cx) {
             self.sync_focus(window, cx);
@@ -133,6 +148,7 @@ impl DocumentView {
         // 表のカーソルがあったセルから続ける。確定で変わったかもしれないので、今のテキストで位置を決める
         let offset = {
             let text = self.text(cx);
+            let pane = pane.read(cx);
             let sheet = parse_sheet(&text, pane.data.sheet.delimiter());
             pane.entry.resume(&sheet, &text, pane.grid.cursor())
         };
@@ -155,10 +171,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane) = self.body.table_mut() else {
+        let Some(pane) = self.body.table().cloned() else {
             return false;
         };
-        let Some(outcome) = pane.handle(event, window, cx) else {
+        let Some(outcome) = pane.update(cx, |pane, cx| pane.handle(event, window, cx)) else {
             return false;
         };
         self.apply_table(&outcome, window, cx);
@@ -213,7 +229,8 @@ impl DocumentView {
                 // 中身は表が作り、出すのはここ（項目の Action は、フォーカスのあるタブに届く）
                 Effect::ContextMenu(position) => {
                     if let Some(pane) = self.body.table() {
-                        pane.context_menu().show(*position, window, cx);
+                        let menu = pane.read(cx).context_menu();
+                        menu.show(*position, window, cx);
                     }
                 }
             }
@@ -227,7 +244,7 @@ impl DocumentView {
         let offset = self
             .body
             .table()
-            .and_then(|pane| pane.editor_offset(self.state.read(cx)));
+            .and_then(|pane| pane.read(cx).editor_offset(self.state.read(cx)));
         if let Some(offset) = offset {
             self.place_cursor(offset, cx);
         }
@@ -236,7 +253,7 @@ impl DocumentView {
             || self
                 .body
                 .table()
-                .is_some_and(|pane| pane.has_focus(window, cx));
+                .is_some_and(|pane| pane.read(cx).has_focus(window, cx));
         if owns_focus {
             self.sync_focus(window, cx);
         }
@@ -249,14 +266,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.body.table().is_none() {
-            return;
-        }
-        let text = self.text(cx);
-        let Some(pane) = self.body.table_mut() else {
+        let Some(pane) = self.body.table().cloned() else {
             return;
         };
-        let outcome = pane.text_changed(text, window, cx);
+        let text = self.text(cx);
+        let outcome = pane.update(cx, |pane, cx| pane.text_changed(text, window, cx));
         self.apply_table(&outcome, window, cx);
     }
 
@@ -298,7 +312,8 @@ impl DocumentView {
         let Some(pane) = self.body.table() else {
             return false;
         };
-        if !pane.takes_keys(self.focus.holder.is_focused(window), window, cx) {
+        let on_holder = self.focus.holder.is_focused(window);
+        if !pane.read(cx).takes_keys(on_holder, window, cx) {
             return false;
         }
         let Some(input) = key_input(&event.keystroke, self.vim.now()).and_then(input::table_key)
@@ -317,10 +332,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane) = self.body.table_mut() else {
+        let Some(pane) = self.body.table().cloned() else {
             return false;
         };
-        let outcome = pane.run(request, window, cx);
+        let outcome = pane.update(cx, |pane, cx| pane.run(request, window, cx));
         self.apply_table(&outcome, window, cx);
         cx.notify();
         true
@@ -328,10 +343,10 @@ impl DocumentView {
 
     /// 表の中で起きたこと（マウス・表の入力欄）を表に渡し、頼まれたことを当てる
     pub(super) fn table_ui(&mut self, ui: Ui, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table_mut() else {
+        let Some(pane) = self.body.table().cloned() else {
             return;
         };
-        let outcome = pane.ui(ui, window, cx);
+        let outcome = pane.update(cx, |pane, cx| pane.ui(ui, window, cx));
         self.apply_table(&outcome, window, cx);
         cx.notify();
     }
@@ -342,10 +357,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.body.table_mut() else {
+        let Some(pane) = self.body.table().cloned() else {
             return;
         };
-        let outcome = pane.ui(Ui::Released, window, cx);
+        let outcome = pane.update(cx, |pane, cx| pane.ui(Ui::Released, window, cx));
         self.apply_table(&outcome, window, cx);
     }
 
@@ -426,10 +441,13 @@ impl DocumentView {
             return false;
         };
         let matches = self.find.open_matches();
-        pane.refresh_found(
-            matches.map(|(ranges, current)| Matches { ranges, current }),
-            cx,
-        );
+        // 描いている最中に呼ぶので、描き直しは頼まない
+        pane.update(cx, |pane, cx| {
+            pane.refresh_found(
+                matches.map(|(ranges, current)| Matches { ranges, current }),
+                cx,
+            );
+        });
         matches.is_some()
     }
 
@@ -444,7 +462,7 @@ impl DocumentView {
                         let stale = this
                             .body
                             .table()
-                            .is_some_and(|pane| !pane.found_covers_view(cx));
+                            .is_some_and(|pane| !pane.read(cx).found_covers_view(cx));
                         stale && this.refresh_found_cells(cx)
                     })
                     .unwrap_or(false);
@@ -466,7 +484,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let searching = self.refresh_found_cells(cx);
-        let pane = self.body.table()?;
+        let pane = self.body.table()?.read(cx);
         let theme = cx.theme();
         let colors = Colors::new(cx);
         let height = row_height(theme.mono_font_size);
@@ -520,7 +538,7 @@ impl DocumentView {
         let on_close = cx.listener(|this, _, window, cx| {
             this.table_request(Request::HideFilter, window, cx);
         });
-        self.body.table()?.filter_bar(on_close, cx)
+        self.body.table()?.read(cx).filter_bar(on_close, cx)
     }
 
     /// 並べ替えの入力欄（開いているときに、表の上に出す）
@@ -531,7 +549,7 @@ impl DocumentView {
         let on_close = cx.listener(|this, _, window, cx| {
             this.table_request(Request::HideSort, window, cx);
         });
-        self.body.table()?.sort_bar(on_close, cx)
+        self.body.table()?.read(cx).sort_bar(on_close, cx)
     }
 }
 
@@ -539,57 +557,61 @@ impl DocumentView {
 #[cfg(test)]
 impl DocumentView {
     /// 表のカーソル（行・列）
-    pub(in crate::document_view) fn grid_cursor(&self) -> Option<(usize, usize)> {
-        let cursor = self.body.table()?.grid.cursor();
+    pub(in crate::document_view) fn grid_cursor(&self, cx: &App) -> Option<(usize, usize)> {
+        let cursor = self.body.table()?.read(cx).grid.cursor();
         Some((cursor.row, cursor.column))
     }
 
     /// 選んでいる範囲（上・左・下・右）
-    pub(in crate::document_view) fn grid_selection(&self) -> Option<(usize, usize, usize, usize)> {
-        let pane = self.body.table()?;
+    pub(in crate::document_view) fn grid_selection(
+        &self,
+        cx: &App,
+    ) -> Option<(usize, usize, usize, usize)> {
+        let pane = self.body.table()?.read(cx);
         let rect = pane.grid.selection(&pane.data.sheet)?.rect;
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
     }
 
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
     pub(in crate::document_view) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
-        self.body
-            .table()
-            .map_or_else(Vec::new, |pane| pane.table.read(cx).delegate().body_rows())
+        self.body.table().map_or_else(Vec::new, |pane| {
+            pane.read(cx).table.read(cx).delegate().body_rows()
+        })
     }
 
     /// 絞り込みの条件（入力欄の文字列）
-    pub(in crate::document_view) fn grid_filter(&self) -> Option<String> {
+    pub(in crate::document_view) fn grid_filter(&self, cx: &App) -> Option<String> {
         self.body
             .table()
-            .map(|pane| pane.filter.query().to_string())
+            .map(|pane| pane.read(cx).filter.query().to_string())
     }
 
     /// 絞り込みの入力欄にフォーカスがあるか
     pub(in crate::document_view) fn grid_filter_focused(&self, window: &Window, cx: &App) -> bool {
         self.body
             .table()
-            .is_some_and(|pane| pane.filter.is_focused(window, cx))
+            .is_some_and(|pane| pane.read(cx).filter.is_focused(window, cx))
     }
 
     /// 表の `DataTable` にフォーカスがあるか
     pub(in crate::document_view) fn grid_table_focused(&self, window: &Window, cx: &App) -> bool {
         use gpui_kit::Focusable as _;
-        self.body
-            .table()
-            .is_some_and(|pane| pane.table.read(cx).focus_handle(cx).is_focused(window))
+        self.body.table().is_some_and(|pane| {
+            let table = pane.read(cx).table.read(cx);
+            table.focus_handle(cx).is_focused(window)
+        })
     }
 
     /// 固定して描いている見出しの行（描くための写しの行。表表示でなければ `None`）
     pub(in crate::document_view) fn grid_pinned(&self, cx: &App) -> Option<usize> {
         self.body
             .table()
-            .and_then(|pane| pane.table.read(cx).delegate().pinned)
+            .and_then(|pane| pane.read(cx).table.read(cx).delegate().pinned)
     }
 
     /// 書いている途中のセルの、入力欄の中身
     pub(in crate::document_view) fn grid_draft(&self, cx: &App) -> Option<String> {
-        let pane = self.body.table()?;
+        let pane = self.body.table()?.read(cx);
         pane.grid
             .is_editing()
             .then(|| pane.editor.read(cx).value().to_string())
@@ -604,6 +626,7 @@ impl DocumentView {
             return Vec::new();
         };
         let mut cells: Vec<_> = pane
+            .read(cx)
             .table
             .read(cx)
             .delegate()
@@ -621,7 +644,7 @@ impl DocumentView {
         pos: zz_core::sheet::CellPos,
         cx: &App,
     ) -> Option<gpui_kit::Hsla> {
-        let pane = self.body.table()?;
+        let pane = self.body.table()?.read(cx);
         let colors = Colors::new(cx);
         pane.table.read(cx).delegate().found_color(pos, &colors)
     }
@@ -632,27 +655,29 @@ impl DocumentView {
         cx: &App,
     ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
         self.body.table().map_or((0..0, 0..0), |pane| {
-            let table = pane.table.read(cx);
+            let table = pane.read(cx).table.read(cx);
             let visible = table.visible_range();
             (visible.rows().clone(), visible.cols().clone())
         })
     }
 
     /// 並べ替えバーを開いているか
-    pub(in crate::document_view) fn grid_sort_open(&self) -> bool {
-        self.body.table().is_some_and(|pane| pane.sort.is_open())
+    pub(in crate::document_view) fn grid_sort_open(&self, cx: &App) -> bool {
+        self.body
+            .table()
+            .is_some_and(|pane| pane.read(cx).sort.is_open())
     }
 
     /// 並べ替えの入力欄の中身
     pub(in crate::document_view) fn grid_sort_query(&self, cx: &App) -> Option<String> {
-        self.body.table().map(|pane| pane.sort.query(cx))
+        self.body.table().map(|pane| pane.read(cx).sort.query(cx))
     }
 
     /// 並べ替えの入力欄にフォーカスがあるか
     pub(in crate::document_view) fn grid_sort_focused(&self, window: &Window, cx: &App) -> bool {
         self.body
             .table()
-            .is_some_and(|pane| pane.sort.is_focused(window, cx))
+            .is_some_and(|pane| pane.read(cx).sort.is_focused(window, cx))
     }
 
     /// 見出しに出している並べ替えの印（列と印。列の順）
@@ -660,6 +685,7 @@ impl DocumentView {
         let Some(pane) = self.body.table() else {
             return Vec::new();
         };
+        let pane = pane.read(cx);
         let delegate = pane.table.read(cx).delegate();
         (0..pane.data.sheet.column_count())
             .filter_map(|column| Some((column, delegate.sort_mark(column)?)))
@@ -667,8 +693,8 @@ impl DocumentView {
     }
 
     /// バーに出している、読めない語の誤り（英語の文）
-    pub(in crate::document_view) fn grid_sort_error(&self) -> Option<String> {
-        let pane = self.body.table()?;
+    pub(in crate::document_view) fn grid_sort_error(&self, cx: &App) -> Option<String> {
+        let pane = self.body.table()?.read(cx);
         if !pane.sort.is_open() {
             return None;
         }

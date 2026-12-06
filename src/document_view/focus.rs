@@ -99,11 +99,11 @@ pub(super) enum Surface {
 }
 
 impl Surface {
-    fn of(body: &Body) -> Self {
+    fn of(body: &Body, cx: &App) -> Self {
         match body {
             Body::Text | Body::Listing(_) => Self::Text,
-            Body::Table(pane) => Self::Table {
-                editing: pane.is_editing(),
+            Body::Table { pane, .. } => Self::Table {
+                editing: pane.read(cx).is_editing(),
             },
         }
     }
@@ -164,7 +164,7 @@ impl DocumentView {
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let target = focus_target(
-            Surface::of(&self.body),
+            Surface::of(&self.body, cx),
             self.typing_directly(),
             self.vim.mode(),
             self.vim.ex_ui,
@@ -173,7 +173,7 @@ impl DocumentView {
             (FocusTarget::Leave, _) => return,
             (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
             (FocusTarget::CommandLine, _) => self.vim.command_line.read(cx).focus_handle(cx),
-            (FocusTarget::CellEditor, Some(pane)) => pane.cell_editor_focus(cx),
+            (FocusTarget::CellEditor, Some(pane)) => pane.read(cx).cell_editor_focus(cx),
             (FocusTarget::CellEditor, None) | (FocusTarget::Holder, _) => self.focus.holder.clone(),
         };
         // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
@@ -371,7 +371,7 @@ impl DocumentView {
             FocusPlace::Holder
         } else if focused(self.state.read(cx).focus_handle(cx)) {
             FocusPlace::Editor
-        } else if table.is_some_and(|pane| focused(pane.cell_editor_focus(cx))) {
+        } else if table.is_some_and(|pane| focused(pane.read(cx).cell_editor_focus(cx))) {
             FocusPlace::CellEditor
         } else if self.grid_filter_focused(window, cx) {
             FocusPlace::FilterInput

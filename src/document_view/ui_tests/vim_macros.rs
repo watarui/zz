@@ -15,10 +15,10 @@ fn a_macro_replays_typed_text_on_each_line(cx: &mut TestAppContext) {
     keys(cx, "qaI- <esc>jq");
     // 記録している間は、ステータスバーに出す
     keys(cx, "qb");
-    let status = view.read_with(cx, |view, _| view.status());
+    let status = view.read_with(cx, super::super::DocumentView::status);
     assert!(status.starts_with("Recording @b"), "{status}");
     keys(cx, "q");
-    let status = view.read_with(cx, |view, _| view.status());
+    let status = view.read_with(cx, super::super::DocumentView::status);
     assert!(!status.contains("Recording"), "{status}");
     // 2 回目で最後の行の下へ動けずに止まる
     keys(cx, "5@a");

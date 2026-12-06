@@ -104,7 +104,7 @@ fn replace_mode_draws_an_underline_cursor_and_its_own_status(cx: &mut TestAppCon
     render(cx);
     let look = cx.update(|window, cx| view.read(cx).cursor_look(window, cx));
     assert_eq!(look, Some((Look::Underline, true)));
-    let (shown, badge) = view.read_with(cx, |view, cx| (view.shown_mode(), view.mode_badge(cx)));
+    let (shown, badge) = view.read_with(cx, |view, cx| (view.shown_mode(cx), view.mode_badge(cx)));
     assert_eq!(shown.to_string(), "REPLACE");
     let replace = cx.update(|_, cx| crate::theme::mode_badge(ModeKind::Replace, cx));
     assert!(badge.is_some());

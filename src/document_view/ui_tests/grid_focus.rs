@@ -34,7 +34,7 @@ fn shows_table(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool 
 
 /// 絞り込みの条件（入力欄の文字列）
 fn filter(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, |view, _| view.grid_filter())
+    view.read_with(cx, DocumentView::grid_filter)
 }
 
 /// 引用符のない CSV で、セルの先頭のバイトオフセット
