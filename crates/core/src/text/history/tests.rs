@@ -295,15 +295,53 @@ fn an_empty_group_makes_no_step() {
     assert_eq!(t.history.revision(), revision);
 }
 
-/// 元に戻すと、開いている区切りは閉じる（上流と同じ）
+/// 区切りの中で元に戻すと、区切りの中でそれまでにした変更を戻し、区切りは開いたまま。そのあとの編集は新しい 1 段
+/// （Neovim の `:norm xux`: `bcd` が `cd` になり、`u` で `bcd`、もう 1 回で `abcd`）
 #[test]
-fn undo_closes_an_open_group() {
-    let mut t = Typist::new("");
+fn undo_in_an_open_group_keeps_it_open_and_starts_a_new_step() {
+    let mut t = Typist::new("abcd");
+    t.replace(0..1, "");
     t.history.begin();
-    t.type_at(0, "ab");
+    t.replace(0..1, "");
     assert!(t.undo());
-    assert_eq!(t.text, "");
+    assert_eq!(t.text, "bcd");
+    assert!(t.history.is_open());
+    t.replace(0..1, "");
+    t.history.commit();
     assert!(!t.history.is_open());
+    assert_eq!(t.text, "cd");
+    assert_eq!(t.undo_steps(), ["bcd", "abcd"]);
+}
+
+/// 区切りの中でまだ何もしていなければ、元に戻すのは前の段（Neovim の `:norm xu` は前の `x` を戻さず、
+/// 区切りの中の `x` だけを戻す。`:norm u` は前の段を戻す）。やり直すも区切りを開いたまま
+#[test]
+fn undo_at_the_start_of_an_open_group_undoes_the_step_before() {
+    let mut t = Typist::new("abc");
+    t.replace(0..1, "");
+    t.history.begin();
+    assert!(t.undo());
+    assert_eq!(t.text, "abc");
+    assert!(t.history.is_open());
+    assert!(t.redo());
+    assert_eq!(t.text, "bc");
+    assert!(t.history.is_open());
+    t.type_at(0, "x");
+    t.history.commit();
+    assert_eq!(t.undo_steps(), ["bc", "abc"]);
+}
+
+/// 区切りの中の `u` のあとに何もしなければ、閉じても段は増えない（`:norm xu` は何も変えない）
+#[test]
+fn a_group_whose_change_was_undone_leaves_no_step() {
+    let mut t = Typist::new("abc");
+    t.replace(0..1, "");
+    t.history.begin();
+    t.replace(0..1, "");
+    assert!(t.undo());
+    t.history.commit();
+    assert_eq!(t.text, "bc");
+    assert_eq!(t.undo_steps(), ["abc"]);
 }
 
 // MARK: やり直す・版
