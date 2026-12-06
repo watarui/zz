@@ -16,7 +16,6 @@ use zz_core::sheet::edit::{Order, Sort};
 use zz_core::sheet::sort::Sorted;
 
 use super::DocumentView;
-use super::grid::sort_label;
 
 /// 状態機械が返す知らせ: 見せる文（今の言語）と重さ
 pub(super) trait Notice {
@@ -93,7 +92,7 @@ impl Notice for Sorted {
 }
 
 /// 並べ替えた鍵の並びを、その言語の文にする: `Sorted by Age, then Date (Newest First)`。
-/// 鍵の数だけ言葉をつなぐので、鍵ごとに訳してからつなぐ。並べ方の言葉はメニューと同じ（[`sort_label`]）で、
+/// 鍵の数だけ言葉をつなぐので、鍵ごとに訳してからつなぐ。並べ方の言葉はメニューと同じ（[`Sort::label`]）で、
 /// 自動の昇順は、ふつうの並べ方なので書かない。言語を引数で受けるのは、どちらの言語の文もテストで確かめるため
 fn sorted_text(sorted: &Sorted, language: Language) -> String {
     let keys: Vec<String> = sorted
@@ -103,7 +102,7 @@ fn sorted_text(sorted: &Sorted, language: Language) -> String {
             if *sort == Sort::from(Order::Ascending) {
                 return name.clone();
             }
-            let label = translate(language, sort_label(*sort));
+            let label = translate(language, sort.label());
             zz_core::message!("{} ({})", name, label).render(language)
         })
         .collect();

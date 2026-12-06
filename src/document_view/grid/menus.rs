@@ -22,28 +22,11 @@ use crate::i18n::t;
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
 pub type SortItem = (&'static str, &'static str, Box<dyn gpui_kit::Action>);
 
-/// 並べ方の名前（英語。出す所で訳す）。メニュー・コマンドパレット・並べ替えたあとの知らせが、ここの言葉を使う
-pub fn sort_label(sort: Sort) -> &'static str {
-    use {Order::Ascending as Up, Order::Descending as Down};
-    match (sort.by, sort.order) {
-        (SortBy::Auto, Up) => zz_core::text!("Ascending"),
-        (SortBy::Auto, Down) => zz_core::text!("Descending"),
-        (SortBy::Text, Up) => zz_core::text!("A to Z"),
-        (SortBy::Text, Down) => zz_core::text!("Z to A"),
-        (SortBy::Number, Up) => zz_core::text!("Smallest First"),
-        (SortBy::Number, Down) => zz_core::text!("Largest First"),
-        (SortBy::Date, Up) => zz_core::text!("Oldest First"),
-        (SortBy::Date, Down) => zz_core::text!("Newest First"),
-        (SortBy::Length, Up) => zz_core::text!("Shortest First"),
-        (SortBy::Length, Down) => zz_core::text!("Longest First"),
-    }
-}
-
 /// 並べ替えの項目（メニューとコマンドパレットに、この順で並べる）。`None` は区切り
 pub fn sort_items() -> Vec<Option<SortItem>> {
     use {Order::Ascending as Up, Order::Descending as Down};
     fn item(by: SortBy, order: Order, action: Box<dyn gpui_kit::Action>) -> SortItem {
-        let label = sort_label(Sort::new(by, order));
+        let label = Sort::new(by, order).label();
         (label, label, action)
     }
     vec![

@@ -188,6 +188,25 @@ impl Sort {
     pub const fn new(by: SortBy, order: Order) -> Self {
         Self { by, order }
     }
+
+    /// 並べ方の名前（英語。Shell が今の言語に訳す）。メニュー・コマンドパレット・並べ替えたあとの知らせが、
+    /// この言葉を使う
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        use {Order::Ascending as Up, Order::Descending as Down};
+        match (self.by, self.order) {
+            (SortBy::Auto, Up) => crate::text!("Ascending"),
+            (SortBy::Auto, Down) => crate::text!("Descending"),
+            (SortBy::Text, Up) => crate::text!("A to Z"),
+            (SortBy::Text, Down) => crate::text!("Z to A"),
+            (SortBy::Number, Up) => crate::text!("Smallest First"),
+            (SortBy::Number, Down) => crate::text!("Largest First"),
+            (SortBy::Date, Up) => crate::text!("Oldest First"),
+            (SortBy::Date, Down) => crate::text!("Newest First"),
+            (SortBy::Length, Up) => crate::text!("Shortest First"),
+            (SortBy::Length, Down) => crate::text!("Longest First"),
+        }
+    }
 }
 
 impl From<Order> for Sort {
