@@ -3,8 +3,8 @@
 use gpui_kit::{TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
-use super::super::SelectNextOccurrence;
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
+use crate::actions::SelectNextOccurrence;
 
 /// 次の同じ語を選ぶ（ショートカット）
 fn select_next(cx: &mut VisualTestContext) {

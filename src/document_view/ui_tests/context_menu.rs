@@ -9,8 +9,8 @@ use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{ClipboardItem, TestAppContext};
 use zz_core::vim::ModeKind;
 
-use super::super::ToggleReadOnly;
 use super::{act, clipboard, keys, message, mode, open, selected, text, text_cursor};
+use crate::actions::ToggleReadOnly;
 
 /// 読み取り専用のタブで、テキストを変えようとしたときの知らせ
 const READ_ONLY: &str = "Cannot edit: the tab is read-only";

@@ -11,10 +11,9 @@ use gpui_kit::{
 };
 use zz_core::vim::ModeKind;
 
-use super::super::{
-    DocumentView, SelectNextOccurrence, SendChat, ShowFind, StopChat, ToggleReadOnly,
-};
+use super::super::DocumentView;
 use super::{TABLE, colored, keys, open_in, selected, show, table, text, text_cursor};
+use crate::actions::{SelectNextOccurrence, SendChat, ShowFind, StopChat, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, render, summary};
 

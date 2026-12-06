@@ -11,12 +11,12 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::super::grid::CopyAsMarkdown;
-use super::super::{DocumentView, ShowFilter, ToggleReadOnly};
+use super::super::DocumentView;
 use super::{
     PEOPLE, act, body, cell, clipboard, colored, cursor, keys, message, open, selection, table,
     text,
 };
+use crate::actions::{CopyAsMarkdown, ShowFilter, ToggleReadOnly};
 use crate::palette::{Run, Scope, entries};
 
 /// [`PEOPLE`] のすべて

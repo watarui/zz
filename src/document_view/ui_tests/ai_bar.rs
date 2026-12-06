@@ -63,7 +63,7 @@ fn hiding_the_ai_bar_cancels_the_running_command(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/data.csv", "a,1\n"));
     let (view, cx) = open_in(cx, &host, "/w/data.csv", colored);
     ask_ai(cx, "uppercase");
-    act(cx, super::super::HideAi);
+    act(cx, crate::actions::HideAi);
     assert_eq!(ai_stage(&view, cx), Stage::Hidden);
     assert!(!host.finish_command(0, Ok("<edit>\nA,1\n</edit>".to_string())));
     cx.run_until_parked();

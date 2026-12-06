@@ -28,29 +28,11 @@ use zz_core::text::TextSource;
 use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Label};
+use crate::actions::{
+    FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField, FocusPreviousFindField, HideFind,
+    ShowFind, ShowReplace, UseSelectionForFind,
+};
 use crate::i18n::{t, tf};
-
-gpui_kit::actions!(
-    zz,
-    [
-        /// 検索バーを開く
-        ShowFind,
-        /// 検索・置換バーを開く
-        ShowReplace,
-        HideFind,
-        FindNext,
-        FindPrevious,
-        /// 選択中の文字列を検索語にする
-        UseSelectionForFind,
-        /// 次の入力欄へ（Tab。欄は 2 つなので、もう一方の欄へ）
-        FocusNextFindField,
-        /// 前の入力欄へ（Shift-Tab。欄は 2 つなので、もう一方の欄へ）
-        FocusPreviousFindField,
-    ]
-);
-
-/// 検索バーのキーの文脈（`Escape` で閉じる）
-pub const CONTEXT: &str = "FindBar";
 
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
 pub(super) const PATTERN_ID: &str = "find-pattern";
@@ -437,7 +419,7 @@ impl FindBar {
         let theme = cx.theme();
         Some(
             v_flex()
-                .key_context(CONTEXT)
+                .key_context(FIND_BAR_CONTEXT)
                 .on_action(cx.listener(|this, _: &FocusNextFindField, window, cx| {
                     this.find.move_field(window, cx);
                 }))

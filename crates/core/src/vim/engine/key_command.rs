@@ -8,7 +8,7 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Overwrite, ScreenPosition};
 use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};
-use crate::vim::state::{OnLeave, Operator, RepeatPlace};
+use crate::vim::state::{OnLeave, RepeatPlace};
 
 use super::Step;
 use super::register::PutOver;
@@ -37,7 +37,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     self.apply_to_visual_lines(operator, block, visual);
                 }
             }
-            KeyCommand::DeleteChar(direction) => self.delete_char(direction),
+            // `x` `X` は `dl` `dh` と同じ（空の行でも、消すものはないが上下に動くときに保つ列を忘れ、`.` で
+            // 繰り返せる。Neovim と同じ）。Visual の `x` は選択を消す
             KeyCommand::Operate(operator, motion) => {
                 if self.vim.mode.visual().is_some() {
                     self.apply_visual_operator(operator);
@@ -137,20 +138,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.clear_pending();
         self.enter_insert(at, OnLeave::Nothing);
         self.repeat_insert_on_leave(at, count, RepeatPlace::Inline);
-    }
-
-    /// `x`（`Forward`）`X`: 回数分の文字を消す（`dl` `dh` と同じ。空の行でも、消すものはないが上下に動くときに
-    /// 保つ列を忘れ、`.` で繰り返せる。Neovim と同じ）。Visual の `x` は選択を消す
-    fn delete_char(&mut self, direction: Direction) {
-        if self.vim.mode.visual().is_some() {
-            self.apply_visual_operator(Operator::Delete);
-            return;
-        }
-        let motion = match direction {
-            Direction::Forward => Motion::Right,
-            Direction::Backward => Motion::Left,
-        };
-        self.apply_motion(motion, Some(Operator::Delete));
     }
 
     /// `;` `,`（`reversed`）: 直前の `f` `F` `t` `T` を繰り返す。覚えがなければ打ちかけを捨てる

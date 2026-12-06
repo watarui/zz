@@ -33,22 +33,10 @@ use zz_core::vim::Event;
 
 use super::editor::TextChange;
 use super::{DocumentView, Label};
+use crate::actions::{AI_BAR_CONTEXT, HideAi, ShowAi};
 use crate::diff_rows::DiffRows;
 use crate::host::{AiJob, Host};
 use crate::i18n::t;
-
-gpui_kit::actions!(
-    zz,
-    [
-        /// AI に頼むバーを開く
-        ShowAi,
-        /// AI に頼むバーを閉じる（待っていれば取り消す）
-        HideAi,
-    ]
-);
-
-/// AI のバーのキーの文脈（`Escape` で閉じる）
-pub const CONTEXT: &str = "AiBar";
 
 /// 書き換えの差分を見せる高さ
 const REVIEW_HEIGHT: f32 = 320.;
@@ -404,7 +392,7 @@ impl AiBar {
         let theme = cx.theme();
         Some(
             v_flex()
-                .key_context(CONTEXT)
+                .key_context(AI_BAR_CONTEXT)
                 .on_action(cx.listener(DocumentView::hide_ai))
                 .gap_1()
                 .px_3()

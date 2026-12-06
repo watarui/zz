@@ -1,7 +1,6 @@
 //! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`Request`]）を表に当てる所
 //! （並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行・絞り込み・並べ替えバー・列の幅）。
 
-use gpui_kit::base::input::{Copy, Cut, Paste};
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
 use zz_core::app::document::Access;
@@ -10,13 +9,13 @@ use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
 use super::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, Effect, FilterByCell, GridPane, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, Outcome,
-    Request, ShowFilter, ShowSort, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
+    Effect, GridPane, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
     SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA, ToggleTable, UseRowAsHeader,
+    SortZToA,
 };
+use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
+use crate::registry::{self, CellMenuGroup, CellMenuState};
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
@@ -45,13 +44,90 @@ pub fn sort_items() -> Vec<Option<SortItem>> {
 }
 
 /// 右クリックメニューの「この列で並べ替え」の中身
-fn sort_menu(read_only: bool) -> NativeMenu {
+fn sort_entries(read_only: bool) -> Vec<Entry> {
     sort_items()
         .into_iter()
-        .fold(NativeMenu::new(), |menu, item| match item {
-            Some((label, _, action)) => menu.menu_with_disabled(t(label), read_only, action),
-            None => menu.separator(),
+        .map(|item| match item {
+            Some((label, _, action)) => Entry::Item {
+                label: t(label),
+                action,
+                disabled: read_only,
+            },
+            None => Entry::Separator,
         })
+        .collect()
+}
+
+/// 右クリックしたときの表の様子（メニューの項目の見せ方を決める）
+#[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "互いに関わらない 4 つの様子で、それぞれが別の項目を選べなくする"
+)]
+pub(in crate::document_view) struct Clicked {
+    pub(in crate::document_view) read_only: bool,
+    /// 絞り込んでいるか
+    pub(in crate::document_view) filtering: bool,
+    /// カーソルの行が見出しの行か
+    pub(in crate::document_view) on_header_row: bool,
+    pub(in crate::document_view) has_header_row: bool,
+}
+
+impl Clicked {
+    /// 表に `state` と書いた項目を選べなくするか（もうそうなっている項目は選べなくして、今の扱いが分かるようにする）
+    fn disables(self, state: CellMenuState) -> bool {
+        match state {
+            CellMenuState::Plain => false,
+            CellMenuState::DisabledWhenReadOnly => self.read_only,
+            CellMenuState::DisabledWithoutFilter => !self.filtering,
+            CellMenuState::DisabledOnHeaderRow => self.on_header_row,
+            CellMenuState::DisabledWithoutHeaderRow => !self.has_header_row,
+        }
+    }
+}
+
+/// 表のセルのメニューの並び: まとまりの順に、間に区切りを入れ、まとまりの中はコマンドの表の順。
+/// 並べ替えの区画の頭に「この列で並べ替え」（値の一覧から作る入れ子のメニュー）を置く
+pub(in crate::document_view) fn cell_menu(clicked: Clicked) -> Vec<Entry> {
+    let commands = registry::commands();
+    let group = |group| -> Vec<Entry> {
+        commands
+            .iter()
+            .filter_map(|command| {
+                let place = command
+                    .cell_menu
+                    .as_ref()
+                    .filter(|place| place.group == group)?;
+                Some(Entry::Item {
+                    label: t(place.label),
+                    action: command.action.boxed_clone(),
+                    disabled: clicked.disables(place.state),
+                })
+            })
+            .collect()
+    };
+    let joined = |groups: &[CellMenuGroup]| -> Vec<Entry> {
+        groups.iter().flat_map(|&each| group(each)).collect()
+    };
+    let sort_by_column = Entry::Submenu {
+        label: t("Sort by This Column"),
+        entries: sort_entries(clicked.read_only),
+    };
+    sections([
+        joined(&[
+            CellMenuGroup::Copy,
+            CellMenuGroup::CopyAs,
+            CellMenuGroup::Paste,
+        ]),
+        group(CellMenuGroup::Rows),
+        group(CellMenuGroup::Columns),
+        std::iter::once(sort_by_column)
+            .chain(group(CellMenuGroup::Sort))
+            .collect(),
+        joined(&[CellMenuGroup::FilterByCell, CellMenuGroup::Filter]),
+        group(CellMenuGroup::HeaderRow),
+        group(CellMenuGroup::View),
+    ])
 }
 
 /// 右クリックした場所
@@ -157,57 +233,123 @@ impl GridPane {
     }
 
     /// 表の右クリックメニュー。項目は Action で、フォーカスのあるタブの画面に届く
-    /// （押せるかどうかは、付帯情報の写し（読み取り専用か・見出しの行）で決める）
+    /// （押せるかどうかは、付帯情報の写し（読み取り専用か・見出しの行）と絞り込みで決める）
     pub(super) fn context_menu(&self) -> NativeMenu {
-        let read_only = self.access == Access::ReadOnly;
-        let header = self.header_line;
-        let unfiltered = !self.filter.is_filtering();
-        let cursor_row = self.grid.cursor().row;
-        NativeMenu::new()
-            .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
-            .menu(t("Copy"), Box::new(Copy))
-            .menu(t("Copy as Markdown"), Box::new(CopyAsMarkdown))
-            .menu_with_disabled(t("Paste"), read_only, Box::new(Paste))
-            .separator()
-            .menu_with_disabled(t("Insert Row Above"), read_only, Box::new(InsertRowAbove))
-            .menu_with_disabled(t("Insert Row Below"), read_only, Box::new(InsertRowBelow))
-            .menu_with_disabled(t("Delete Rows"), read_only, Box::new(DeleteRows))
-            .separator()
-            .menu_with_disabled(
-                t("Insert Column Left"),
-                read_only,
-                Box::new(InsertColumnLeft),
-            )
-            .menu_with_disabled(
-                t("Insert Column Right"),
-                read_only,
-                Box::new(InsertColumnRight),
-            )
-            .menu_with_disabled(t("Delete Columns"), read_only, Box::new(DeleteColumns))
-            .separator()
-            .submenu(t("Sort by This Column"), sort_menu(read_only))
-            .menu_with_disabled(t("Sort…"), read_only, Box::new(ShowSort))
-            .separator()
-            .menu(t("Filter by This Cell's Value"), Box::new(FilterByCell))
-            .menu(t("Filter…"), Box::new(ShowFilter))
-            .menu_with_disabled(t("Clear Filter"), unfiltered, Box::new(HideFilter))
-            .separator()
-            // もうそうなっている項目は押せなくして、今の扱いが分かるようにする
-            .menu_with_disabled(
-                t("Use This Row as Header"),
-                header == Some(cursor_row),
-                Box::new(UseRowAsHeader),
-            )
-            .menu_with_disabled(t("No Header Row"), header.is_none(), Box::new(NoHeaderRow))
-            .separator()
-            .menu(t("Show as Colored Text"), Box::new(ToggleTable))
+        native(NativeMenu::new(), cell_menu(self.clicked()))
+    }
+
+    /// 右クリックしたときの表の様子
+    fn clicked(&self) -> Clicked {
+        Clicked {
+            read_only: self.access == Access::ReadOnly,
+            filtering: self.filter.is_filtering(),
+            on_header_row: self.header_line == Some(self.grid.cursor().row),
+            has_header_row: self.header_line.is_some(),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document_view::context_menu::tests::shown_actions;
     use zz_core::sheet::Rect;
+
+    /// 右クリックしたときの表の様子の 16 通り（読み取り専用・絞り込み・見出しの行の上・見出しの行の有無）
+    fn every_clicked() -> Vec<Clicked> {
+        (0..16)
+            .map(|bits: u8| Clicked {
+                read_only: bits & 1 != 0,
+                filtering: bits & 2 != 0,
+                on_header_row: bits & 4 != 0,
+                has_header_row: bits & 8 != 0,
+            })
+            .collect()
+    }
+
+    /// 項目を選べるかは、表に書いた見せ方と右クリックしたときの表の様子で決まる
+    #[test]
+    fn disabled_items_follow_the_clicked_table() {
+        let states = [
+            CellMenuState::Plain,
+            CellMenuState::DisabledWhenReadOnly,
+            CellMenuState::DisabledWithoutFilter,
+            CellMenuState::DisabledOnHeaderRow,
+            CellMenuState::DisabledWithoutHeaderRow,
+        ];
+        let clicked = |read_only, filtering, on_header_row, has_header_row| Clicked {
+            read_only,
+            filtering,
+            on_header_row,
+            has_header_row,
+        };
+        let disables = |clicked: Clicked| states.map(|state| clicked.disables(state));
+        // 書き換えられて、絞り込んでいて、見出しの行のほかを右クリックした: どれも選べる
+        assert_eq!(disables(clicked(false, true, false, true)), [false; 5]);
+        assert_eq!(
+            disables(clicked(true, true, false, true)),
+            [false, true, false, false, false]
+        );
+        assert_eq!(
+            disables(clicked(false, false, false, true)),
+            [false, false, true, false, false]
+        );
+        assert_eq!(
+            disables(clicked(false, true, true, true)),
+            [false, false, false, true, false]
+        );
+        assert_eq!(
+            disables(clicked(false, true, false, false)),
+            [false, false, false, false, true]
+        );
+    }
+
+    /// コマンドの表で表のセルのメニューに置くとしたものは、どの様子でもちょうど 1 回出る。区切りは項目の間だけで、
+    /// 同じ名前の項目が 2 つない（まとまりを足したのに [`cell_menu`] に並べ忘れる・まとまりが空になると見つかる）
+    #[test]
+    fn every_command_for_the_cell_menu_is_placed_once_between_separators() {
+        let mut placed: Vec<&str> = registry::commands()
+            .iter()
+            .filter(|command| command.cell_menu.is_some())
+            .map(|command| command.action.name())
+            .collect();
+        placed.sort_unstable();
+        for clicked in every_clicked() {
+            assert_eq!(shown_actions(&cell_menu(clicked)), placed, "{clicked:?}");
+        }
+    }
+
+    /// 「この列で並べ替え」の中身は並べ替えの項目（[`sort_items`]）と同じ並びで、読み取り専用のタブでは選べない
+    #[test]
+    fn the_sort_submenu_lists_every_sort_item() {
+        for clicked in every_clicked() {
+            // 項目は Action の名前と選べないか、区切りは `None`
+            let expected: Vec<Option<(&str, bool)>> = sort_items()
+                .into_iter()
+                .map(|item| item.map(|(_, _, action)| (action.name(), clicked.read_only)))
+                .collect();
+            // 入れ子の中の入れ子は名前で出す（Action の名前と違うので、食い違いとして見える）
+            let submenus: Vec<Vec<Option<(&str, bool)>>> = cell_menu(clicked)
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Submenu { entries, .. } => Some(
+                        entries
+                            .iter()
+                            .map(|entry| match entry {
+                                Entry::Item {
+                                    action, disabled, ..
+                                } => Some((action.name(), *disabled)),
+                                Entry::Submenu { label, .. } => Some((*label, false)),
+                                Entry::Separator => None,
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(submenus, [expected], "{clicked:?}");
+        }
+    }
 
     fn selection(shape: Shape, a: (usize, usize), b: (usize, usize)) -> Selection {
         let rect = Rect::new(CellPos::new(a.0, a.1), CellPos::new(b.0, b.1));

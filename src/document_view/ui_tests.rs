@@ -38,6 +38,7 @@ mod mode_badge;
 mod multi_cursor;
 mod read_only_entries;
 mod replace_mode;
+mod right_click_menus;
 mod saving;
 mod search_line;
 mod search_marks;
@@ -292,7 +293,7 @@ fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
 
 /// AI のバーを開いて指示を打ち、Enter で頼む
 fn ask_ai(cx: &mut VisualTestContext, instruction: &str) {
-    act(cx, super::ShowAi);
+    act(cx, crate::actions::ShowAi);
     cx.update(|window, cx| window.input(instruction, cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.press("enter", cx));

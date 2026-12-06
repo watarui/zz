@@ -164,13 +164,13 @@ fn normal_command(command: KeyCommand) -> Option<GridKey> {
         }
         KeyCommand::Insert(InsertAt::After | InsertAt::LineEnd) => GridKey::Edit(Caret::End),
         KeyCommand::OpenLine(direction) => GridKey::OpenRow(side(direction)),
-        KeyCommand::DeleteChar(Direction::Forward) => GridKey::Apply(Operator::Delete, Span::Cells),
         KeyCommand::Operate(keymap::Operator::Change, _)
         | KeyCommand::OperateLines(keymap::Operator::Change) => {
             GridKey::Apply(Operator::Change, Span::Cell)
         }
-        KeyCommand::Operate(keymap::Operator::Delete, keymap::Motion::LineEnd) => {
-            GridKey::Apply(Operator::Delete, Span::RowEnd)
+        // オペレータのあとのモーションと同じく読む（`x` は `dl` で右のセル、`D` は `d$`。`X` は `dh` で受け付けない）
+        KeyCommand::Operate(keymap::Operator::Delete, motion) => {
+            GridKey::Apply(Operator::Delete, reach(motion)?)
         }
         // 表では行をヤンクする（テキストの `Y` は `y$`）
         KeyCommand::Operate(keymap::Operator::Yank, keymap::Motion::LineEnd) => {
@@ -189,7 +189,6 @@ fn normal_command(command: KeyCommand) -> Option<GridKey> {
 fn visual_command(command: KeyCommand) -> Option<GridKey> {
     Some(match command {
         KeyCommand::SwapVisualEnds => GridKey::SwapEnds,
-        KeyCommand::DeleteChar(_) => GridKey::Apply(Operator::Delete, Span::Selection),
         KeyCommand::Operate(operator, _)
         | KeyCommand::OperateLines(operator)
         | KeyCommand::VisualLines { operator, .. } => {
@@ -247,8 +246,6 @@ fn meaning(
         // 空白はテキストでは右へ動き、Visual の `Y` `R` はテキストでは選んだ行全体に当てる。表ではどれも何もしない
         // （Visual の `X` `D` `C` `S` は選択に当てる）
         (None, ' ', _) | (None, 'Y' | 'R', keymap::Place::Visual) => None,
-        // Visual の `O`: テキストの表では矩形の Visual だけのキー（表に行がない）。表では `o` と同じく両端を入れ替える
-        (None, 'O', keymap::Place::Visual) => Some(GridKey::SwapEnds),
         _ => keymap::lookup(bindings, lead, Chord::Char(ch), place)
             .and_then(|bound| translated(bound, place)),
     }

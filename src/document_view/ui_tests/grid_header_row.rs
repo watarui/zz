@@ -10,11 +10,13 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::super::grid::{NoHeaderRow, SortAscending, UseRowAsHeader};
-use super::super::{
-    DocumentView, FilterByCell, InsertRowAbove, InsertRowBelow, ToggleReadOnly, ToggleTable,
-};
+use super::super::DocumentView;
+use super::super::grid::SortAscending;
 use super::{PEOPLE, body, cell, colored, cursor, message, open, table, text};
+use crate::actions::{
+    FilterByCell, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
+    UseRowAsHeader,
+};
 use crate::palette::{Scope, entries};
 use crate::test_support::{act, keys};
 

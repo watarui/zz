@@ -12,12 +12,13 @@ use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
+use super::super::ViewEvent;
 use super::super::grid::{TABLE_ID, column_header_id, row_number_id};
-use super::super::{DeleteColumns, InsertRowBelow, ToggleTable, ViewEvent};
 use super::{
     TABLE, big, cell, colored, cursor, draft, mode, open, open_restored, plain_table, selection,
     shows, table, text,
 };
+use crate::actions::{DeleteColumns, InsertRowBelow, ToggleTable};
 use crate::test_support::{act, clipboard, clipboard_key, keys, primary};
 
 // MARK: キーで動かす・書く
@@ -444,7 +445,7 @@ fn large_table_is_editable(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn read_only_does_not_edit(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     keys(cx, "sddx");
     assert_eq!(text(&view, cx), TABLE);
     assert_eq!(draft(&view, cx), None);

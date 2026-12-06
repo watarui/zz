@@ -156,10 +156,6 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::SwapVisualEnds => crate::text!("Go to the other end of the selection"),
         KeyCommand::Reselect => crate::text!("Reselect the last selection"),
         KeyCommand::VisualLines { operator, block } => visual_lines_text(operator, block),
-        KeyCommand::DeleteChar(Forward) => {
-            crate::text!("Delete the character under the cursor (the selection in Visual)")
-        }
-        KeyCommand::DeleteChar(Backward) => crate::text!("Delete the character before the cursor"),
         KeyCommand::Operate(operator, motion) => operate_text(operator, motion),
         KeyCommand::OperateLines(Operator::Change) => crate::text!("Change the whole line"),
         KeyCommand::OperateLines(operator) => operator_text(operator),
@@ -273,6 +269,10 @@ const fn visual_lines_text(operator: Operator, block: BlockReach) -> &'static st
 /// モーションにオペレータを当てるコマンド（`s` `Y` `D` `C`。表にない組み合わせは、オペレータの説明）
 const fn operate_text(operator: Operator, motion: Motion) -> &'static str {
     match (operator, motion) {
+        (Operator::Delete, Motion::Right) => {
+            crate::text!("Delete the character under the cursor (the selection in Visual)")
+        }
+        (Operator::Delete, Motion::Left) => crate::text!("Delete the character before the cursor"),
         (Operator::Change, Motion::Right) => {
             crate::text!("Change the character under the cursor (the selection in Visual)")
         }

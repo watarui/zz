@@ -22,11 +22,9 @@ use zz_core::sheet::sort::{Resolved, SortQuery, query_for};
 
 use super::input::Ui;
 use super::{Effect, GridData, GridPane, Outcome};
+use crate::actions::SORT_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::t;
-
-/// 並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
-pub const SORT_CONTEXT: &str = "CsvSort";
 
 /// 並べ替えの入力欄と、その中身を読んだもの
 pub(super) struct SortBar {

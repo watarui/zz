@@ -9,10 +9,11 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::{KEY_HINT_DELAY, ModeKind};
 
+use super::super::DocumentView;
 use super::super::key_hints::BAND_ID;
 use super::super::status_bar::MODE_BADGE_ID;
-use super::super::{DocumentView, ShowFind};
 use super::{TABLE, act, keys, mode, open, table, text, without_vim};
+use crate::actions::ShowFind;
 use crate::test_support::render;
 
 const TEXT: &str = "first line\nsecond \"quoted\" line\nthird line\n";

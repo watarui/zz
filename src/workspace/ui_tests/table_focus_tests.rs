@@ -11,8 +11,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, Keymap};
 
 use super::{act, active_path, file, input, open_path, open_with, palette_open, press, session};
-use crate::actions::{SelectTab1, SelectTab2, TogglePalette};
-use crate::document_view::{DocumentView, FocusPlace, ShowFilter};
+use crate::actions::{SelectTab1, SelectTab2, ShowFilter, TogglePalette};
+use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
 use crate::workspace::Workspace;

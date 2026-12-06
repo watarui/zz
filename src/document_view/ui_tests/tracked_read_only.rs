@@ -11,8 +11,9 @@ use zz_core::app::document::Access;
 use zz_core::config::AppConfig;
 use zz_core::git::{FileStatus, GitInfo, Head};
 
-use super::super::{DocumentView, ToggleReadOnly};
+use super::super::DocumentView;
 use super::{message, open_in, text, without_vim};
+use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, summary};
 

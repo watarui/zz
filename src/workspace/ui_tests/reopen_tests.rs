@@ -16,9 +16,8 @@ use super::{
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, ReopenClosedTab,
-    SaveAs, SelectTab1, TogglePalette,
+    SaveAs, SelectTab1, ShowFind, TogglePalette,
 };
-use crate::document_view::ShowFind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
 use crate::workspace::Workspace;

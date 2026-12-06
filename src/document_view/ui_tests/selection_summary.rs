@@ -9,9 +9,10 @@ use gpui_kit::base::input::SelectAll;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 
+use super::super::DocumentView;
 use super::super::status_bar::{FIXED_ID, MODE_BADGE_ID, RIGHT_ID, SUMMARY_ID};
-use super::super::{DocumentView, HideFilter, SelectNextOccurrence};
 use super::{PEOPLE, act, keys, open, primary, selected, table, without_vim};
+use crate::actions::{HideFilter, SelectNextOccurrence};
 use crate::test_support::{input, render};
 
 /// ステータスバーに出す選択の要約

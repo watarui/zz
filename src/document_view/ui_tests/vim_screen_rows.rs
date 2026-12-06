@@ -9,8 +9,9 @@ use gpui_kit::base::input::DisplayPoint;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 
-use super::super::{DocumentView, ToggleWrap};
+use super::super::DocumentView;
 use super::{act, keys, open_scratch, summary, text};
+use crate::actions::ToggleWrap;
 use crate::host::memory::MemoryHost;
 
 /// 長い 1 行目（`word ` の繰り返し。`indent` 個の空白で始める）と、短い 2・3 行目

@@ -263,9 +263,8 @@ pub enum KeyCommand {
         operator: Operator,
         block: BlockReach,
     },
-    /// カーソルの文字を回数分消す（`x` `X`。`dl` `dh` と同じ）。Visual では選択を消す
-    DeleteChar(Direction),
-    /// モーションにオペレータを当てる（`s` `Y` `D` `C`）。Visual では選択に当てる（Visual の `s`）
+    /// モーションにオペレータを当てる（`x` `X` `s` `Y` `D` `C`。`x` は `dl`）。Visual では選択に当てる
+    /// （Visual の `x` `s`）
     Operate(Operator, Motion),
     /// カーソルの行から回数分の行にオペレータを当てる（`S`）
     OperateLines(Operator),
@@ -433,8 +432,8 @@ pub enum ScreenLine {
 const ALL: Places = Places::ALL;
 const NORMAL: Places = Places::NORMAL;
 const VISUAL: Places = Places::VISUAL;
+const OPERATOR: Places = Places::OPERATOR;
 const NO_OPERATOR: Places = Places::NO_OPERATOR;
-const NOT_VISUAL: Places = Places::NOT_VISUAL;
 const NOT_NORMAL: Places = Places::NOT_NORMAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
@@ -459,7 +458,7 @@ const fn find(ch: char, direction: Direction, stop: FindStop) -> Binding {
     waits(ch, ALL, CharCommand::Find(Find { direction, stop }))
 }
 
-/// モーションにオペレータを当てるコマンド（`s` `Y` `D` `C`）
+/// モーションにオペレータを当てるコマンド（`x` `X` `s` `Y` `D` `C`）
 const fn operate(ch: char, places: Places, operator: Operator, motion: Motion) -> Binding {
     command(ch, places, KeyCommand::Operate(operator, motion))
 }
@@ -567,8 +566,8 @@ pub const VIM: &[Binding] = &[
     visual_lines('S', Operator::Change, BlockReach::WholeLines),
     visual_lines('R', Operator::Change, BlockReach::WholeLines),
     // 編集（Visual の `x` `s` は選択に当てる）
-    command('x', NO_OPERATOR, KeyCommand::DeleteChar(Direction::Forward)),
-    command('X', NORMAL, KeyCommand::DeleteChar(Direction::Backward)),
+    operate('x', NO_OPERATOR, Operator::Delete, Motion::Right),
+    operate('X', NORMAL, Operator::Delete, Motion::Left),
     operate('s', NO_OPERATOR, Operator::Change, Motion::Right),
     command('S', NORMAL, KeyCommand::OperateLines(Operator::Change)),
     // Neovim と同じく `y$`（Vim の `yy` ではない）
@@ -592,8 +591,12 @@ pub const VIM: &[Binding] = &[
     command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
     command('q', NO_OPERATOR, KeyCommand::Macro),
-    // Ctrl（`d` のあとの `Ctrl-r` もやり直す）
-    ctrl('r', NOT_VISUAL, Bound::Command(KeyCommand::Redo)),
+    // Ctrl
+    ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
+    // `d` のあとの `Ctrl-r` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
+    ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)).differs(crate::text!(
+        "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
+    )),
     control('v', KeyCommand::Visual(VisualKind::Block)),
     control('a', increment(Sign::Add, false)),
     control('x', increment(Sign::Subtract, false)),

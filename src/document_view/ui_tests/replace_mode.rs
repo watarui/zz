@@ -89,7 +89,7 @@ fn composed_text_is_inserted_and_typing_continues_after_it(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn read_only_does_not_enter_replace_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     keys(cx, "Rx");
     assert_eq!(vim_mode(&view, cx), ModeKind::Normal);
     assert_eq!(text(&view, cx), "abc\n");

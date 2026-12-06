@@ -3,8 +3,9 @@
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::super::{DocumentView, ShowFind, ShowReplace};
+use super::super::DocumentView;
 use super::{act, keys, open, press, text, without_vim};
+use crate::actions::{ShowFind, ShowReplace};
 
 /// フォーカスのある欄と、2 つの欄の中身（検索語・置換文字列）
 fn fields(

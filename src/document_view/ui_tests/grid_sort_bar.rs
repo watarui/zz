@@ -8,9 +8,9 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::super::grid::{HideSort, ShowSort};
-use super::super::{DocumentView, ShowFilter, ToggleReadOnly, ToggleTable};
+use super::super::DocumentView;
 use super::{PEOPLE, act, body, cell, colored, cursor, keys, message, open, table, text};
+use crate::actions::{HideSort, ShowFilter, ShowSort, ToggleReadOnly, ToggleTable};
 use crate::test_support::summary;
 
 /// `city` の昇順、同じなら `name` の降順に並べた [`PEOPLE`]

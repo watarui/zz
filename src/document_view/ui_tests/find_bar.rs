@@ -6,9 +6,10 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
 use zz_core::vim::ModeKind;
 
+use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
-use super::super::{DocumentView, ShowFind};
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
+use crate::actions::ShowFind;
 use crate::test_support::click;
 
 /// 置換バーを開くキー（`keymap` と同じ）
@@ -311,7 +312,7 @@ fn replacing_with_a_regex_uses_the_captured_groups(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn replace_in_a_read_only_tab_changes_nothing_and_keeps_the_selection(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat cat\n", |_| {});
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     find_and_replace(cx, "cat", "longer");
     click(cx, "replace");
     assert_eq!(text(&view, cx), "cat cat\n");
@@ -326,7 +327,7 @@ fn replace_in_a_read_only_tab_changes_nothing_and_keeps_the_selection(cx: &mut T
 #[gpui_kit::test]
 fn replace_all_in_a_read_only_tab_does_not_claim_to_have_replaced(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat cat\n", |_| {});
-    act(cx, super::super::ToggleReadOnly);
+    act(cx, crate::actions::ToggleReadOnly);
     find_and_replace(cx, "cat", "dog");
     click(cx, "replace-all");
     assert_eq!(text(&view, cx), "cat cat\n");

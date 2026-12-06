@@ -133,7 +133,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Ctrl を押したキー: 前置きのあとの行（`g Ctrl-a`）があればそれを、なければ前置きなしの行を引く。
-    /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-d` はスクロールする）
+    /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-d` はスクロールする。Neovim は何もしないが、
+    /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）
     fn control_key(&mut self, key: Key) {
         let Key::Char(ch) = key else {
             return;
