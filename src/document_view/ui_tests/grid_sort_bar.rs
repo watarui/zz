@@ -144,7 +144,10 @@ fn undo_returns_to_the_cell_selected_before_sorting(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), PEOPLE);
     assert_eq!(cursor(&view, cx), (1, 1));
     assert_eq!(text_cursor(&view, cx), ann_city);
-    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    assert!(
+        !view.read_with(cx, |view, _| view.has_unsaved_changes()),
+        "開いたときの版に戻ったので、保存していない変更はない"
+    );
 }
 
 #[gpui_kit::test]

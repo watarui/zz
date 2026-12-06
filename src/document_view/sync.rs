@@ -91,6 +91,8 @@ impl DocumentView {
     /// キーの流儀を切り替えた。Vim なら Normal モードから始め、フォーカスとカーソルの形を合わせる
     fn keymap_switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_vim_to_normal(window, cx);
+        // Insert モードのまま Vim なしにしたなら、Insert モードの段の区切りを閉じる
+        self.close_typing_step(cx);
         self.cursor.forget();
         self.sync_cursor(cx);
         if self.is_active(window, cx) {

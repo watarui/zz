@@ -532,13 +532,12 @@ fn undo_key_right_after_leaving_read_only_undoes(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "cat cat\n", "{}", summary(&view, cx));
 }
 
-/// 読み取り専用を解いてから次に描くまでの間にメニューの元に戻すが届いても、このタブを二重に借りない（落ちない）。
+/// 読み取り専用を解いてから次に描くまでの間にメニューの元に戻すが届いても、落ちずにすぐ元に戻る。
 ///
-/// メニューのアクションはキーと違い、描き直さずに配られる。このタブは元に戻すをエディタコンポーネントに送る
-/// 間（[`DocumentView::change_text`]）このタブを借りていて、読み取り専用で描いたエディタコンポーネントは受けずに
-/// このタブの画面へ流す。流れてきたものは受け流す（元に戻さない）。次に描いたあとは元に戻せる
+/// メニューのアクションはキーと違い、描き直さずに配られる。元に戻すはこのタブの画面が先に受けて
+/// zz の履歴で戻すので、エディタコンポーネントがまだ読み取り専用で描かれていても関わらない
 #[gpui_kit::test]
-fn menu_undo_right_after_leaving_read_only_does_not_lease_the_tab_twice(cx: &mut TestAppContext) {
+fn menu_undo_right_after_leaving_read_only_undoes_at_once(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "cat cat\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", with_vim);
     keys(cx, "x");
@@ -550,9 +549,9 @@ fn menu_undo_right_after_leaving_read_only_does_not_lease_the_tab_twice(cx: &mut
         window.dispatch_action(Box::new(Undo), cx);
     });
     cx.run_until_parked();
-    assert_eq!(text(&view, cx), "at cat\n", "{}", summary(&view, cx));
-    act(cx, Undo);
     assert_eq!(text(&view, cx), "cat cat\n", "{}", summary(&view, cx));
+    act(cx, Undo);
+    assert_eq!(text(&view, cx), "cat cat\n", "戻すものはもうない");
 }
 
 // MARK: 入口ごとの個別のテスト

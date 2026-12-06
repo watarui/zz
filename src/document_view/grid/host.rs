@@ -8,7 +8,6 @@
 //! - どちらの `Outcome` も、並んだ順に当てる解釈器（`apply_table`）に通す
 //! - 本文の場所に表（の Entity）を置く所と、絞り込み・並べ替えバーを置く所
 
-use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, ExternalPaths, InteractiveElement as _,
     IntoElement, KeystrokeEvent, ParentElement, Styled, Window, canvas, div,
@@ -34,6 +33,7 @@ use crate::actions::{
     InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
     ResetColumnWidths, ShowFilter, ShowSort, ToggleTable, UseRowAsHeader,
 };
+use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
 use crate::document_view::messages::Severity;
@@ -176,11 +176,12 @@ impl DocumentView {
                     };
                     self.change_text(change, window, cx);
                 }
+                // 表は戻したあとに続けて編集を頼まないので、戻せたかは見ない
                 Effect::Undo => {
-                    self.change_text(TextChange::Action(&Undo), window, cx);
+                    self.undo_or_redo(UndoDirection::Undo, window, cx);
                 }
                 Effect::Redo => {
-                    self.change_text(TextChange::Action(&Redo), window, cx);
+                    self.undo_or_redo(UndoDirection::Redo, window, cx);
                 }
                 Effect::Find(request) => {
                     let event = match request {

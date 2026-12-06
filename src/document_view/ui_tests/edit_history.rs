@@ -1,110 +1,92 @@
-//! 影の履歴（`edit_history`）を、上流（エディタコンポーネント）の履歴と突き合わせる: テキストを変える道のどれからも、
-//! 編集を記録し損ねないか。
+//! 元に戻す・やり直す（`edit_history`）: テキストを変える道のどれから編集しても、zz の履歴で 1 段ずつ戻り、やり直せる。
 //!
-//! 道ごとに編集してから、(1) 知らせの範囲が写しと合わずに記録し直したことがない (2) 影の履歴を 1 段ずつ戻した
-//! テキストが、上流の Undo を 1 回ずつ走らせたテキストと同じ (3) 全部戻すと最初のテキスト、を確かめる
-//! （[`matches_upstream`]）。影の履歴は元に戻すのに使っていないので、写しを戻して比べる。上流の Undo で起きた変更も
-//! 影の履歴に新しい段として入るので、上流の Undo のあとにも、全部戻すと最初のテキストになることを確かめる。
+//! 道ごとに編集してから、元に戻すを 1 回ずつ走らせたテキストの列が期待どおりで、戻すものがなくなったら変わらず、
+//! やり直すで逆の順にたどれることを確かめる（[`undoes_in_steps`]）。あわせて、知らせの範囲が写しと合わずに記録し直した
+//! ことがない（記録し損ねた編集がない）ことも見る。
 //!
-//! 段の区切りが上流と違う道（`:norm` を 1 段にする・空白のあとで打鍵を区切る など）は、違いをテストに書く。
+//! 段の区切りは Neovim に合わせる（Vim のキーで動かすときの期待値は `nvim --clean --headless` で確かめたもの）。
+//! Vim を使わないときは、Core の打鍵の自動結合の規則で区切る。後半は、元に戻す・やり直すの入口（キー・メニュー・
+//! ほかの入力欄）と、同じ更新の中の編集と元に戻す（`:norm`・マクロの中の `u`）。
 
-use gpui_kit::base::input::{Cut, Paste, Undo};
+use gpui_kit::base::input::{Cut, Paste, Redo, Undo};
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
-use zz_core::text::history::EditHistory;
 
 use super::super::DocumentView;
 use super::super::find_bar::REPLACEMENT_ID;
-use super::{TABLE, open, table, text, without_vim};
+use super::{TABLE, message, open, table, text, without_vim};
+use crate::rope_text::RopeText;
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
 
-/// 影の履歴の写し
-fn shadow(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> EditHistory {
-    view.read_with(cx, |view, _| view.history.history().clone())
-}
+/// 履歴がテキストと合わず、捨てたときの知らせ
+const HISTORY_CLEARED: &str =
+    "The undo history did not match the text, so it was cleared (nothing was undone)";
 
 /// 知らせの範囲が写しと合わず、差分で記録し直した回数（記録し損ねた編集があれば 1 以上）
 fn resynced(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, _| view.history.resynced())
 }
 
-/// 今のテキストから、影の履歴を `steps` 段戻したテキスト（戻せる段がなくなったらそこまで）
-fn undone(view: &Entity<DocumentView>, cx: &mut VisualTestContext, steps: usize) -> String {
-    let mut history = shadow(view, cx);
-    let mut text = text(view, cx);
-    for _ in 0..steps {
-        let Some(replay) = history.undo() else { break };
-        replay
-            .apply(&mut text)
-            .expect("影の履歴がテキストと合っている");
-    }
-    text
-}
-
-/// 影の履歴を全部戻したテキスト
-fn undone_all(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    undone(view, cx, usize::MAX)
-}
-
-/// 影の履歴の段の数
-fn steps(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    let mut history = shadow(view, cx);
-    std::iter::from_fn(|| history.undo()).count()
-}
-
-/// 影の履歴を 1 段ずつ戻したテキストが、上流の Undo（`undo`）を 1 回ずつ走らせたテキストと同じで、全部戻すと
-/// `initial` になる。上流の Undo のあとも記録し損ねがなく、影の履歴を全部戻すと `initial` になる
-fn matches_upstream(
+/// 今のテキストが `trail[0]` で、`undo` を 1 回ずつ走らせると `trail` の順にたどり、戻すものがなくなったら変わらない。
+/// そこから `redo` を 1 回ずつ走らせると逆の順にたどり、やり直すものがなくなったら変わらない。
+/// 編集と、元に戻す・やり直すで、記録し損ねた編集がない
+fn undoes_in_steps(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
-    initial: &str,
+    trail: &[&str],
     undo: impl Fn(&mut VisualTestContext),
+    redo: impl Fn(&mut VisualTestContext),
 ) {
     assert_eq!(resynced(view, cx), 0, "記録し損ねた編集がある");
-    let mut history = shadow(view, cx);
-    let mut expected = text(view, cx);
-    let mut step = 0;
-    while let Some(replay) = history.undo() {
-        step += 1;
-        replay
-            .apply(&mut expected)
-            .expect("影の履歴がテキストと合っている");
+    assert_eq!(text(view, cx), trail[0], "編集したテキスト");
+    for (step, expected) in trail.iter().enumerate().skip(1) {
         undo(cx);
-        assert_eq!(text(view, cx), expected, "{step} 段目");
+        assert_eq!(text(view, cx), *expected, "{step} 回目の元に戻す");
     }
-    assert!(step > 0, "何も記録していない");
-    assert_eq!(expected, initial, "影の履歴を全部戻すと最初のテキスト");
     undo(cx);
-    assert_eq!(
-        text(view, cx),
-        initial,
-        "上流の履歴にもそれより前の段がない"
-    );
-    assert_eq!(resynced(view, cx), 0, "上流の Undo の変更を記録し損ねた");
-    assert_eq!(
-        undone_all(view, cx),
-        initial,
-        "上流の Undo のあとも全部戻せる"
-    );
+    assert_eq!(text(view, cx), trail[trail.len() - 1], "戻すものはもうない");
+    for (step, expected) in trail.iter().rev().enumerate().skip(1) {
+        redo(cx);
+        assert_eq!(text(view, cx), *expected, "{step} 回目のやり直し");
+    }
+    redo(cx);
+    assert_eq!(text(view, cx), trail[0], "やり直すものはもうない");
+    assert_eq!(resynced(view, cx), 0, "元に戻す・やり直すで記録し損ねた");
 }
 
-/// Vim の `u`（Insert モードなら抜けてから）
+/// Vim の `u`
 fn vim_undo(cx: &mut VisualTestContext) {
-    keys(cx, "<esc>u");
+    keys(cx, "u");
 }
 
-/// アプリのショートカットの元に戻す（Vim を使わないとき、エディタコンポーネントに直に届く）
+/// Vim の `Ctrl-R`
+fn vim_redo(cx: &mut VisualTestContext) {
+    keys(cx, "<c-r>");
+}
+
+/// アプリのショートカットの元に戻す（macOS は Cmd-Z、Linux は Ctrl-Z）
 fn shortcut_undo(cx: &mut VisualTestContext) {
     press(cx, &primary("z"));
 }
 
-/// 日本語入力で `marked` を変換中にしてから、`committed` に確定する
-fn compose(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str, committed: &str) {
+/// アプリのショートカットのやり直す（macOS は Cmd-Shift-Z、Linux は Ctrl-Shift-Z）
+fn shortcut_redo(cx: &mut VisualTestContext) {
+    press(cx, &primary("shift-z"));
+}
+
+/// 日本語入力で `marked` を変換中にする
+fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
     let state = view.read_with(cx, |view, _| view.state.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
             state.replace_and_mark_text_in_range(None, marked, None, window, cx);
         });
     });
+    cx.run_until_parked();
+}
+
+/// 変換中の文字を `committed` に確定する
+fn commit(view: &Entity<DocumentView>, cx: &mut VisualTestContext, committed: &str) {
+    let state = view.read_with(cx, |view, _| view.state.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
             state.replace_text_in_range(None, committed, window, cx);
@@ -113,30 +95,36 @@ fn compose(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str
     cx.run_until_parked();
 }
 
+/// 日本語入力で `marked` を変換中にしてから、`committed` に確定する
+fn compose(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str, committed: &str) {
+    mark(view, cx, marked);
+    commit(view, cx, committed);
+}
+
 // MARK: Vim の操作
 
 #[gpui_kit::test]
 fn vim_delete_word(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar baz\n", |_| {});
     keys(cx, "dwwdw");
-    assert_eq!(text(&view, cx), "bar \n");
-    matches_upstream(&view, cx, "foo bar baz\n", vim_undo);
+    let trail = ["bar \n", "bar baz\n", "foo bar baz\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
 #[gpui_kit::test]
 fn vim_put(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo\nbar\n", |_| {});
     keys(cx, "yyjpP");
-    assert_eq!(text(&view, cx), "foo\nbar\nfoo\nfoo\n");
-    matches_upstream(&view, cx, "foo\nbar\n", vim_undo);
+    let trail = ["foo\nbar\nfoo\nfoo\n", "foo\nbar\nfoo\n", "foo\nbar\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
 #[gpui_kit::test]
 fn vim_substitute(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a a\nb a\n", |_| {});
     keys(cx, ":%s/a/xy/g<enter>");
-    assert_eq!(text(&view, cx), "xy xy\nb xy\n");
-    matches_upstream(&view, cx, "a a\nb a\n", vim_undo);
+    let trail = ["xy xy\nb xy\n", "a a\nb a\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
 /// 日本語と絵文字のテキストで、文字の途中で切らない
@@ -144,47 +132,78 @@ fn vim_substitute(cx: &mut TestAppContext) {
 fn vim_edits_on_multibyte_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "日本語😀 テキスト\n絵文字\n", |_| {});
     keys(cx, "xlrあdwjx");
-    assert_eq!(text(&view, cx), "本😀 テキスト\n絵字\n");
-    matches_upstream(&view, cx, "日本語😀 テキスト\n絵文字\n", vim_undo);
+    let trail = [
+        "本😀 テキスト\n絵字\n",
+        "本😀 テキスト\n絵文字\n",
+        "本あ😀 テキスト\n絵文字\n",
+        "本語😀 テキスト\n絵文字\n",
+        "日本語😀 テキスト\n絵文字\n",
+    ];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+}
+
+/// `U` は 1 段の変更で、`u` で `U` の前に戻る（Neovim と同じ）
+#[gpui_kit::test]
+fn undo_line_is_a_change_of_its_own(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "xxU");
+    let trail = ["abc\n", "c\n", "bc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
 // MARK: Insert モード
 
-/// Insert モードで打った文字は、エディタコンポーネントが直に入れる（上流は続けて打った文字を 1 段にまとめる）
+/// Insert モードに入ってから抜けるまでが 1 段（打った文字はエディタコンポーネントが直に入れる）
 #[gpui_kit::test]
 fn insert_mode_typing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "ixyz<esc>Ade<esc>");
-    assert_eq!(text(&view, cx), "xyzabcde\n");
-    matches_upstream(&view, cx, "abc\n", vim_undo);
+    let trail = ["xyzabcde\n", "xyzabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
-/// 上流との違い: 影の履歴は空白のあとで打鍵を区切る（上流は続けて打った間は 1 段）
+/// 空白を挟んで打っても、入ってから抜けるまでは 1 段（Neovim と同じ）
 #[gpui_kit::test]
-fn insert_mode_typing_is_cut_after_a_space(cx: &mut TestAppContext) {
+fn insert_session_is_one_step(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "ifoo bar<esc>");
-    assert_eq!(text(&view, cx), "foo barabc\n");
-    assert_eq!(resynced(&view, cx), 0);
-    assert_eq!(undone(&view, cx, 1), "foo abc\n");
-    assert_eq!(undone_all(&view, cx), "abc\n");
-    vim_undo(cx);
-    assert_eq!(text(&view, cx), "abc\n", "上流は 1 段");
+    undoes_in_steps(&view, cx, &["foo barabc\n", "abc\n"], vim_undo, vim_redo);
 }
 
-/// 上流との違い: 影の履歴はカーソルが動いたことを知らないので、離れてから戻って続きを打つと、前の打鍵とまとめる
-/// （上流はカーソルが動いたら区切る）。Insert モードを抜けて `a` で入り直したときも同じ
+/// 抜けてから入り直して打った文字は、別の段
 #[gpui_kit::test]
-fn typing_after_leaving_and_coming_back_joins(cx: &mut TestAppContext) {
+fn typing_after_leaving_and_coming_back_is_another_step(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "ixy<esc>az<esc>");
-    assert_eq!(text(&view, cx), "xyzabc\n");
-    assert_eq!(resynced(&view, cx), 0);
-    assert_eq!(undo_trail(&view, cx, None), ["xyzabc\n", "abc\n"]);
-    assert_eq!(
-        undo_trail(&view, cx, Some(&vim_undo)),
-        ["xyzabc\n", "xyabc\n", "abc\n"]
-    );
+    let trail = ["xyzabc\n", "xyabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+}
+
+/// Neovim との違い（台帳）: Insert モードの中で矢印キーでカーソルを動かしても、入ってから抜けるまでは 1 段
+/// （Neovim は動かした所で段を切る: 同じキーのあとの `u` は `xyabc` に戻る）
+#[gpui_kit::test]
+fn moving_in_insert_mode_stays_in_one_step(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "ixy<left>z<esc>");
+    undoes_in_steps(&view, cx, &["xzyabc\n", "abc\n"], vim_undo, vim_redo);
+}
+
+/// `cw` の消す編集と、そのあと打った文字は 1 段
+#[gpui_kit::test]
+fn change_word_is_one_step(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "cwxy<esc>");
+    undoes_in_steps(&view, cx, &["xy def\n", "abc def\n"], vim_undo, vim_redo);
+}
+
+/// Insert モードの `Ctrl-O u` は、それまでに打った文字を戻し、そのあと打った文字は新しい段（Neovim と同じ）
+#[gpui_kit::test]
+fn undo_with_ctrl_o_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "Ax<c-o>u");
+    assert_eq!(text(&view, cx), "abc\n");
+    keys(cx, "y<esc>");
+    undoes_in_steps(&view, cx, &["abcy\n", "abc\n"], vim_undo, vim_redo);
 }
 
 /// Enter で入る改行と字下げ（Vim が頼む改行）と、その後に打った文字
@@ -192,34 +211,44 @@ fn typing_after_leaving_and_coming_back_joins(cx: &mut TestAppContext) {
 fn enter_with_auto_indent(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "    abc\n", |_| {});
     keys(cx, "A<enter>x<esc>");
-    assert_eq!(text(&view, cx), "    abc\n    x\n");
-    matches_upstream(&view, cx, "    abc\n", vim_undo);
+    undoes_in_steps(
+        &view,
+        cx,
+        &["    abc\n    x\n", "    abc\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 #[gpui_kit::test]
 fn insert_mode_backspace(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abcd\n    ef\n", |_| {});
     keys(cx, "A<bs><bs><esc>jI<bs><esc>");
-    assert_eq!(text(&view, cx), "ab\nef\n");
-    matches_upstream(&view, cx, "abcd\n    ef\n", vim_undo);
+    let trail = ["ab\nef\n", "ab\n    ef\n", "abcd\n    ef\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
-/// `jk` で抜けると、打った `j` を消す（Vim が頼む編集）
+/// `jk` で抜けると、打った `j` を消す（Vim が頼む編集）。消す編集も同じ段
 #[gpui_kit::test]
 fn leaving_insert_mode_with_jk(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "    abc\nd\n", |_| {});
     keys(cx, "Ixyjkojk");
-    assert_eq!(text(&view, cx), "    xyabc\n\nd\n");
-    matches_upstream(&view, cx, "    abc\nd\n", vim_undo);
+    let trail = ["    xyabc\n\nd\n", "    xyabc\nd\n", "    abc\nd\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
-/// Markdown の箇条書きの Enter（次の項目の印を Vim が頼んで入れる）
+/// Markdown の箇条書きの Enter（次の項目の印を Vim が頼んで入れ、空の項目で Enter すると印を消す）
 #[gpui_kit::test]
 fn markdown_list_continuation(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", "- cat\n", |_| {});
     keys(cx, "A<enter>dog<enter><enter>end<esc>");
-    assert_eq!(text(&view, cx), "- cat\n- dog\nend\n");
-    matches_upstream(&view, cx, "- cat\n", vim_undo);
+    undoes_in_steps(
+        &view,
+        cx,
+        &["- cat\n- dog\nend\n", "- cat\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 // MARK: Vim を使わないとき
@@ -228,49 +257,25 @@ fn markdown_list_continuation(cx: &mut TestAppContext) {
 fn plain_typing_and_erasing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", without_vim);
     keys(cx, "xyz<bs><bs><right><del><enter>q");
-    assert_eq!(text(&view, cx), "xa\nqc\n");
-    matches_upstream(&view, cx, "abc\n", shortcut_undo);
-}
-
-/// 段の列（今のテキストから、1 段ずつ戻したテキスト）。`undo` を渡せば上流の Undo を走らせて、渡さなければ影の履歴で
-fn undo_trail(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-    undo: Option<&dyn Fn(&mut VisualTestContext)>,
-) -> Vec<String> {
-    let mut trail = vec![text(view, cx)];
-    loop {
-        let next = match undo {
-            Some(undo) => {
-                undo(cx);
-                text(view, cx)
-            }
-            None => undone(view, cx, trail.len()),
-        };
-        if trail.last() == Some(&next) {
-            return trail;
-        }
-        trail.push(next);
-    }
+    let trail = [
+        "xa\nqc\n", "xa\nc\n", "xac\n", "xabc\n", "xyzabc\n", "abc\n",
+    ];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
 }
 
 /// コードのファイルで打つ（括弧と引用符はエディタコンポーネントが閉じる）。
 ///
-/// 上流との違い: 影の履歴は空白のあとで区切り、エディタコンポーネントが閉じた括弧（2 文字の挿入）を前後の打鍵と
-/// まとめない。上流は続けて打った間を 1 段にし、閉じた括弧の中へカーソルが戻る所・閉じ括弧を打って越える所で区切る
+/// 続けて打った文字は空白のあとで区切る。エディタコンポーネントが閉じた括弧（2 文字の挿入）は 1 段で、前後の打鍵と
+/// まとめない（1 回戻すと開き括弧と閉じ括弧が一緒に消える）
 #[gpui_kit::test]
 fn plain_typing_in_code(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.rs", "\n", without_vim);
     keys(cx, "fn f(x: &str) {<enter>\"a\"");
-    assert_eq!(text(&view, cx), "fn f(x: &str) {\n    \"a\"\n}\n");
-    assert_eq!(resynced(&view, cx), 0);
-    let typed = [
+    let trail = [
         "fn f(x: &str) {\n    \"a\"\n}\n",
         "fn f(x: &str) {\n    \"\"\n}\n",
         "fn f(x: &str) {\n    \n}\n",
         "fn f(x: &str) {}\n",
-    ];
-    let shadow = [
         "fn f(x: &str) \n",
         "fn f(x: &str)\n",
         "fn f(x: )\n",
@@ -279,14 +284,30 @@ fn plain_typing_in_code(cx: &mut TestAppContext) {
         "fn \n",
         "\n",
     ];
-    let upstream = ["fn f(x: &str)\n", "fn f()\n", "\n"];
-    assert_eq!(undo_trail(&view, cx, None), [&typed[..], &shadow].concat());
-    assert_eq!(
-        undo_trail(&view, cx, Some(&shortcut_undo)),
-        [&typed[..], &upstream].concat()
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
+}
+
+/// テキストを変えずにカーソルを動かしたら、続けて打った文字を前の打鍵とまとめない
+#[gpui_kit::test]
+fn moving_the_cursor_cuts_plain_typing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", without_vim);
+    keys(cx, "xy<left><right>z");
+    let trail = ["xyzabc\n", "xyabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
+}
+
+/// 保存したら、続けて打った文字を前の打鍵とまとめない
+#[gpui_kit::test]
+fn saving_cuts_plain_typing(cx: &mut TestAppContext) {
+    let host = std::sync::Arc::new(
+        crate::host::memory::MemoryHost::default().with_file("/w/a.txt", "abc\n"),
     );
-    assert_eq!(resynced(&view, cx), 0);
-    assert_eq!(undone_all(&view, cx), "\n");
+    let (view, cx) = super::open_in(cx, &host, "/w/a.txt", without_vim);
+    keys(cx, "xy");
+    super::save(&view, cx);
+    keys(cx, "z");
+    let trail = ["xyzabc\n", "xyabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
 }
 
 // MARK: 貼り付け・カット
@@ -299,10 +320,11 @@ fn paste_and_cut_without_vim(cx: &mut TestAppContext) {
     press(cx, &clipboard_key("v"));
     keys(cx, "<s-right><s-right>");
     press(cx, &clipboard_key("x"));
-    assert_eq!(text(&view, cx), "a貼る\n");
-    matches_upstream(&view, cx, "abc\n", shortcut_undo);
+    let trail = ["a貼る\n", "a貼るbc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
 }
 
+/// Insert モードで貼り付けた文字も、入ってから抜けるまでの段に入る
 #[gpui_kit::test]
 fn paste_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
@@ -310,11 +332,10 @@ fn paste_in_insert_mode(cx: &mut TestAppContext) {
     keys(cx, "a");
     press(cx, &clipboard_key("v"));
     keys(cx, "<esc>");
-    assert_eq!(text(&view, cx), "aXY\nZbc\n");
-    matches_upstream(&view, cx, "abc\n", vim_undo);
+    undoes_in_steps(&view, cx, &["aXY\nZbc\n", "abc\n"], vim_undo, vim_redo);
 }
 
-/// メニューの貼り付け・カット・元に戻す（Normal モードでは、エディタコンポーネントに後回しで回す）
+/// メニューの貼り付け・カット・元に戻す・やり直す（Normal モードの貼り付け・カットはエディタコンポーネントが当てる）
 #[gpui_kit::test]
 fn menu_paste_and_cut_in_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
@@ -323,8 +344,13 @@ fn menu_paste_and_cut_in_normal_mode(cx: &mut TestAppContext) {
     act(cx, Paste);
     keys(cx, "0vl");
     act(cx, Cut);
-    assert_eq!(text(&view, cx), "ybc\n");
-    matches_upstream(&view, cx, "abc\n", |cx| act(cx, Undo));
+    undoes_in_steps(
+        &view,
+        cx,
+        &["ybc\n", "axybc\n", "abc\n"],
+        |cx| act(cx, Undo),
+        |cx| act(cx, Redo),
+    );
 }
 
 // MARK: 日本語入力
@@ -337,8 +363,7 @@ fn ime_commit(cx: &mut TestAppContext) {
     keys(cx, "x");
     compose(&view, cx, "ねこ", "猫");
     keys(cx, "<esc>");
-    assert_eq!(text(&view, cx), "a亜x猫bc\n");
-    matches_upstream(&view, cx, "abc\n", vim_undo);
+    undoes_in_steps(&view, cx, &["a亜x猫bc\n", "abc\n"], vim_undo, vim_redo);
 }
 
 /// 全文の範囲で来る確定の知らせを縮めるので、大きなファイルで 1 文字確定しても、記録するのはその文字だけ
@@ -349,10 +374,70 @@ fn ime_commit_in_a_large_text_records_only_the_change(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &initial, |_| {});
     keys(cx, "5000Gi");
     compose(&view, cx, "ね", "猫");
-    let history = shadow(&view, cx);
-    assert_eq!(history.bytes(), "猫".len());
+    let bytes = view.read_with(cx, |view, _| view.history.history().bytes());
+    assert_eq!(bytes, "猫".len());
     assert_eq!(resynced(&view, cx), 0);
-    assert_eq!(undone_all(&view, cx), initial);
+    keys(cx, "<esc>u");
+    assert_eq!(text(&view, cx), initial, "元に戻すと最初のテキスト");
+}
+
+/// 変換中は元に戻さない（変換中の文字はテキストに入っているが、確定するまで知らせが出ない。戻すと変換が壊れる）。
+/// エディタコンポーネントの履歴でも戻さない
+#[gpui_kit::test]
+fn undo_while_composing_does_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "xi");
+    mark(&view, cx, "ね");
+    assert_eq!(text(&view, cx), "ねbc\n");
+    shortcut_undo(cx);
+    act(cx, Undo);
+    assert_eq!(text(&view, cx), "ねbc\n");
+    commit(&view, cx, "猫");
+    keys(cx, "<esc>");
+    undoes_in_steps(&view, cx, &["猫bc\n", "bc\n", "abc\n"], vim_undo, vim_redo);
+}
+
+// MARK: 履歴とテキストが食い違ったとき
+
+/// 履歴にだけ、今のテキストの `range` を `new` にした編集を記録する（テキストは変えない）
+fn record_phantom(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    range: std::ops::Range<usize>,
+    new: &str,
+) {
+    view.update(cx, |view, cx| {
+        let text = view.state.read(cx).text().clone();
+        let patch = zz_core::text::history::TextPatch::new(&RopeText(&text), range, new)
+            .expect("テキストの中の範囲");
+        view.history.record_phantom(patch);
+    });
+}
+
+/// 元に戻すパッチが今のテキストと合わなければ、当てずに履歴を捨てて知らせる（黙って違うテキストにしない）
+#[gpui_kit::test]
+fn an_undo_that_does_not_match_the_text_clears_the_history(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "x");
+    record_phantom(&view, cx, 0..1, "Z");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "bc\n", "戻さない");
+    assert_eq!(message(&view, cx), (HISTORY_CLEARED.to_string(), true));
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "bc\n", "履歴は空");
+}
+
+/// マクロの中の `u` も同じく戻さず、続きのキーも当てない（Vim は履歴の写しで戻せずに再生をやめ、画面も
+/// 戻せなければ続きの依頼を当てない）
+#[gpui_kit::test]
+fn a_macro_stops_at_an_undo_that_does_not_match(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "wxqauxq");
+    assert_eq!(text(&view, cx), "abc ef\n");
+    record_phantom(&view, cx, 4..5, "Z");
+    keys(cx, "0@a");
+    assert_eq!(text(&view, cx), "abc ef\n", "`u` も `x` も当てない");
+    assert_eq!(message(&view, cx), (HISTORY_CLEARED.to_string(), true));
 }
 
 // MARK: 検索・置換バー
@@ -370,8 +455,15 @@ fn replace_all_in_the_find_bar(cx: &mut TestAppContext) {
     click(cx, REPLACEMENT_ID);
     keys(cx, "dog");
     click(cx, "replace-all");
-    assert_eq!(text(&view, cx), "dog x dog x dog\n");
-    matches_upstream(&view, cx, "cat x cat x cat\n", vim_undo);
+    // 本文に戻ってから元に戻す
+    keys(cx, "<esc>");
+    undoes_in_steps(
+        &view,
+        cx,
+        &["dog x dog x dog\n", "cat x cat x cat\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 // MARK: 表
@@ -380,25 +472,41 @@ fn replace_all_in_the_find_bar(cx: &mut TestAppContext) {
 fn table_cell_edit(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "jlsxyz<esc>jdd");
-    assert_eq!(text(&view, cx), "a,b,c\nd,xyz,f\nj,k,l\n");
-    matches_upstream(&view, cx, TABLE, |cx| keys(cx, "u"));
+    let trail = [
+        "a,b,c\nd,xyz,f\nj,k,l\n",
+        "a,b,c\nd,xyz,f\ng,h,i\nj,k,l\n",
+        TABLE,
+    ];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+}
+
+/// Vim を使わない表でも、アプリのショートカットで戻る
+#[gpui_kit::test]
+fn table_edit_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, super::plain_table);
+    keys(cx, "<down>xy<enter><del>");
+    let trail = [
+        "a,b,c\nxy,e,f\n,h,i\nj,k,l\n",
+        "a,b,c\nxy,e,f\ng,h,i\nj,k,l\n",
+        TABLE,
+    ];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
 }
 
 // MARK: `:norm`
 
-/// 上流との違い: 影の履歴は `:norm` の全部の行を 1 段にする（上流は行ごとに打った文字が別の段）
+/// `:norm` の全部の行で 1 段（Neovim と同じ）
 #[gpui_kit::test]
 fn norm_is_one_step(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", |_| {});
     keys(cx, ":%norm Ax<enter>");
-    assert_eq!(text(&view, cx), "ax\nbx\ncx\n");
-    assert_eq!(resynced(&view, cx), 0);
-    assert_eq!(steps(&view, cx), 1);
-    assert_eq!(undone(&view, cx, 1), "a\nb\nc\n");
-    vim_undo(cx);
-    assert_ne!(text(&view, cx), "a\nb\nc\n", "上流は 1 回では戻りきらない");
-    assert_eq!(resynced(&view, cx), 0);
-    assert_eq!(undone_all(&view, cx), "a\nb\nc\n");
+    undoes_in_steps(
+        &view,
+        cx,
+        &["ax\nbx\ncx\n", "a\nb\nc\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 // MARK: 複数のカーソル
@@ -409,10 +517,17 @@ fn typing_at_many_cursors(cx: &mut TestAppContext) {
     press(cx, &primary("d"));
     press(cx, &primary("d"));
     keys(cx, "xy<bs>z");
-    assert_eq!(text(&view, cx), "xz bar xz\n");
-    matches_upstream(&view, cx, "foo bar foo\n", shortcut_undo);
+    let trail = [
+        "xz bar xz\n",
+        "x bar x\n",
+        "xy bar xy\n",
+        "x bar x\n",
+        "foo bar foo\n",
+    ];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
 }
 
+/// 複数のカーソルで打っても、Insert モードに入ってから抜けるまでで 1 段
 #[gpui_kit::test]
 fn typing_at_many_cursors_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
@@ -426,13 +541,18 @@ fn typing_at_many_cursors_in_insert_mode(cx: &mut TestAppContext) {
     press(cx, &select_next);
     press(cx, &select_next);
     keys(cx, "x<tab><bs><esc>");
-    assert_eq!(text(&view, cx), "x    bar x   \n");
-    matches_upstream(&view, cx, "foo bar foo\n", vim_undo);
+    undoes_in_steps(
+        &view,
+        cx,
+        &["x    bar x   \n", "foo bar foo\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 // MARK: 読み直し
 
-/// `:e!` の読み直しも、上流の履歴に 1 段として残る（読み直す前に戻せる）。影の履歴も同じ
+/// `:e!` の読み直しも 1 段（読み直す前に戻せる。Neovim の `undoreload` と同じ）
 #[gpui_kit::test]
 fn reload_is_one_step(cx: &mut TestAppContext) {
     let host = std::sync::Arc::new(
@@ -441,14 +561,158 @@ fn reload_is_one_step(cx: &mut TestAppContext) {
     let (view, cx) = super::open_in(cx, &host, "/w/a.txt", |_| {});
     keys(cx, "xx");
     keys(cx, ":e!<enter>");
+    let trail = ["abc\n", "c\n", "bc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+}
+
+// MARK: 保存していない変更
+
+/// 元に戻して、保存したときのテキスト（の版）に戻れば、保存していない変更はない
+#[gpui_kit::test]
+fn undoing_back_to_the_saved_text_has_no_changes(cx: &mut TestAppContext) {
+    let host = std::sync::Arc::new(
+        crate::host::memory::MemoryHost::default().with_file("/w/a.txt", "abc\n"),
+    );
+    let (view, cx) = super::open_in(cx, &host, "/w/a.txt", |_| {});
+    let unsaved =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.has_unsaved_changes());
+    keys(cx, "x");
+    assert!(unsaved(cx));
+    keys(cx, "u");
+    assert!(!unsaved(cx), "読み込んだときのテキストに戻った");
+    keys(cx, "<c-r>");
+    assert!(unsaved(cx));
+    super::save(&view, cx);
+    assert!(!unsaved(cx));
+    keys(cx, "u");
+    assert!(unsaved(cx), "保存したテキストから離れた");
+    keys(cx, "<c-r>");
+    assert!(!unsaved(cx), "保存したテキストに戻った");
+}
+
+// MARK: 入口
+
+/// アプリのショートカットの元に戻す・やり直すは、Vim のどのモードでも zz の履歴で戻す。Insert モードの中で戻しても
+/// 入ってから抜けるまでの区切りは閉じず、そのあと打った文字は新しい段。やり直すとカーソルは変わり始めた所
+/// （Neovim の `Ctrl-O u`・`Ctrl-O Ctrl-R` と同じ）
+#[gpui_kit::test]
+fn shortcuts_undo_and_redo_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "ixy");
+    shortcut_undo(cx);
     assert_eq!(text(&view, cx), "abc\n");
-    matches_upstream(&view, cx, "abc\n", vim_undo);
+    shortcut_redo(cx);
+    assert_eq!(text(&view, cx), "xyabc\n");
+    keys(cx, "z<esc>");
+    let trail = ["zxyabc\n", "xyabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
+}
+
+/// Normal モードでも、メニューのアクションでも
+#[gpui_kit::test]
+fn shortcuts_and_menu_in_normal_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "xx");
+    undoes_in_steps(
+        &view,
+        cx,
+        &["c\n", "bc\n", "abc\n"],
+        shortcut_undo,
+        shortcut_redo,
+    );
+    undoes_in_steps(
+        &view,
+        cx,
+        &["c\n", "bc\n", "abc\n"],
+        |cx| act(cx, Undo),
+        |cx| act(cx, Redo),
+    );
+}
+
+/// Insert モードの `Ctrl-Y`: Linux ではエディタコンポーネントがやり直すに割り当てているので、zz の履歴でやり直す
+/// （上流の履歴ではない）。macOS では何もしない
+#[gpui_kit::test]
+fn ctrl_y_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "xui<c-y>");
+    let expected = if cfg!(target_os = "macos") {
+        "abc\n"
+    } else {
+        "bc\n"
+    };
+    assert_eq!(text(&view, cx), expected);
+    assert_eq!(resynced(&view, cx), 0);
+}
+
+/// ほかの入力欄（検索・コマンドライン・セル・絞り込み・並べ替え）に打っている間の元に戻すは、その入力欄のもの。
+/// 本文は変えない
+#[gpui_kit::test]
+fn other_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "x");
+    act(cx, crate::actions::ShowFind);
+    keys(cx, "zz");
+    let pattern = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).find.pattern_field(window, cx).0)
+    };
+    assert_eq!(pattern(cx), "zz");
+    shortcut_undo(cx);
+    assert_ne!(pattern(cx), "zz", "検索の入力欄が戻る");
+    act(cx, Redo);
+    assert_eq!(pattern(cx), "zz");
+    act(cx, Undo);
+    assert_ne!(pattern(cx), "zz");
+    assert_eq!(text(&view, cx), "bc\n", "本文は変えない");
+    keys(cx, "<esc>:zz");
+    let command = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.vim.command_line.read(cx).value().to_string()
+        })
+    };
+    assert_eq!(command(cx), "zz");
+    shortcut_undo(cx);
+    assert_ne!(command(cx), "zz", "コマンドラインが戻る");
+    assert_eq!(text(&view, cx), "bc\n", "本文は変えない");
+}
+
+/// 表のセル・絞り込みバー・並べ替えバーに打っている間の元に戻すも、その入力欄のもの
+#[gpui_kit::test]
+fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "x");
+    let edited = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n".replacen('a', "", 1);
+    assert_eq!(text(&view, cx), edited);
+    keys(cx, "jszz");
+    assert_eq!(super::draft(&view, cx).as_deref(), Some("zz"));
+    shortcut_undo(cx);
+    assert_ne!(
+        super::draft(&view, cx).as_deref(),
+        Some("zz"),
+        "セルの入力欄が戻る"
+    );
+    assert_eq!(text(&view, cx), edited, "本文は変えない");
+    keys(cx, "<esc>u");
+    assert_eq!(text(&view, cx), edited, "セルを書いた分だけ戻る");
+    act(cx, crate::actions::ShowFilter);
+    keys(cx, "zz");
+    let filter = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::grid_filter);
+    assert_eq!(filter(cx).as_deref(), Some("zz"));
+    shortcut_undo(cx);
+    assert_ne!(filter(cx).as_deref(), Some("zz"), "絞り込みの入力欄が戻る");
+    keys(cx, "<esc>");
+    act(cx, crate::actions::ShowSort);
+    keys(cx, "name");
+    let sort = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::grid_sort_query);
+    assert_eq!(sort(cx).as_deref(), Some("name"));
+    shortcut_undo(cx);
+    assert_ne!(sort(cx).as_deref(), Some("name"), "並べ替えの入力欄が戻る");
+    assert_eq!(text(&view, cx), edited, "本文は変えない");
 }
 
 // MARK: 速さ
 
-/// 10 MB ほどのテキストで、影の履歴に記録する時間（`history.record`）を測る（落とさない。数を出すだけ）。
-/// 速さを見るので release で、1 つだけ動かす:
+/// 10 MB ほどのテキストで、履歴に記録する時間（`history.record`・`history.catch_up`）を測る（落とさない。数を出す
+/// だけ）。速さを見るので release で、1 つだけ動かす:
 ///
 /// ```sh
 /// cargo test --release -p zz -- --ignored --nocapture --exact \
@@ -465,12 +729,14 @@ fn measure_recording_in_a_large_text(cx: &mut TestAppContext) {
     let (view, cx) = super::open_in(cx, &host, "/w/large.txt", |_| {});
     let row = |cx: &mut VisualTestContext, label: &str| {
         let report = crate::telemetry::report_json();
-        let span = &report["spans"]["history.record"];
-        let bytes = shadow(&view, cx).bytes();
-        eprintln!(
-            "{label:<24} count {:>5}  mean {:>6} us  p95 {:>6} us  max {:>6} us  history {bytes:>9} bytes",
-            span["count"], span["mean_us"], span["p95_us"], span["max_us"]
-        );
+        let bytes = view.read_with(cx, |view, _| view.history.history().bytes());
+        for name in ["history.record", "history.catch_up"] {
+            let span = &report["spans"][name];
+            eprintln!(
+                "{label:<24} {name:<17} count {:>5}  mean {:>6} us  p95 {:>6} us  max {:>6} us  history {bytes:>9} bytes",
+                span["count"], span["mean_us"], span["p95_us"], span["max_us"]
+            );
+        }
     };
     keys(cx, "100000Gi");
     for _ in 0..100 {
@@ -478,6 +744,10 @@ fn measure_recording_in_a_large_text(cx: &mut TestAppContext) {
     }
     keys(cx, "<esc>");
     row(cx, "typing 100 characters");
+    for _ in 0..100 {
+        keys(cx, "x");
+    }
+    row(cx, "+ 100 x in Normal");
     keys(cx, "i");
     for _ in 0..20 {
         compose(&view, cx, "ね", "猫");
@@ -502,4 +772,111 @@ fn measure_recording_in_a_large_text(cx: &mut TestAppContext) {
     row(cx, "+ :e!");
     assert_eq!(text(&view, cx), initial);
     assert_eq!(resynced(&view, cx), 0);
+}
+
+// MARK: 同じ更新の中の編集と元に戻す（`:norm`・マクロの中の `u`）。期待値は Neovim
+
+/// `abc` で `x` のあと `:norm xu` は、`:norm` の中の `x` だけを戻す（前の `x` は戻さない）。続けて `u` で前の `x` を戻す
+#[gpui_kit::test]
+fn norm_x_u_undoes_only_its_own_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "x:norm xu<enter>");
+    assert_eq!(text(&view, cx), "bc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\n");
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "bc\n");
+    keys(cx, "<c-r>");
+    assert_eq!(
+        text(&view, cx),
+        "c\n",
+        "`:norm` の中で戻した `x` もやり直せる"
+    );
+}
+
+/// 別の行の `:2norm xu` も、その行の `x` だけを戻す（前の行の `x` の位置に文字を入れない）
+#[gpui_kit::test]
+fn norm_x_u_on_another_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\n", |_| {});
+    keys(cx, "x:2norm xu<enter>");
+    assert_eq!(text(&view, cx), "b\ncd\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "ab\ncd\n");
+}
+
+/// `:norm xux` は `x` 1 回分が残り、`u` 1 回で戻る（`u` のあとの変更は新しい段）
+#[gpui_kit::test]
+fn norm_x_u_x_leaves_one_step(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "x:norm xux<enter>");
+    assert_eq!(text(&view, cx), "c\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "bc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\n");
+}
+
+/// `:%norm xu` と `:norm ddu` は何も変えない
+#[gpui_kit::test]
+fn norm_with_undo_on_every_line_changes_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, ":%norm xu<enter>");
+    assert_eq!(text(&view, cx), "abc\ndef\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\ndef\n");
+    keys(cx, ":norm ddu<enter>");
+    assert_eq!(text(&view, cx), "abc\ndef\n");
+}
+
+/// `u` を含むマクロ（`xux`）: マクロ全体で `x` 1 回分。`u` で戻る
+#[gpui_kit::test]
+fn macro_with_undo_inside(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\n", |_| {});
+    keys(cx, "qaxuxq");
+    assert_eq!(text(&view, cx), "bcd\n");
+    keys(cx, "@a");
+    assert_eq!(text(&view, cx), "cd\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "bcd\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abcd\n");
+}
+
+/// `u` のあとで編集するマクロ（`ux`）: 戻したテキストと、戻した所に置いたカーソルの上で続きを当てる（Neovim と同じ。
+/// 再生の前のカーソルの位置で当てない）
+#[gpui_kit::test]
+fn macro_edits_after_undo_where_the_undo_left_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "wxqauxq");
+    assert_eq!(text(&view, cx), "abc ef\n");
+    keys(cx, "0@a");
+    undoes_in_steps(&view, cx, &["abc ef\n", "abc def\n"], vim_undo, vim_redo);
+}
+
+/// 別の行の変更を戻してから編集するマクロも、戻した行で続きを当てる
+#[gpui_kit::test]
+fn macro_edits_after_undo_on_another_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jxqauxqgg@a");
+    undoes_in_steps(&view, cx, &["abc\nef\n", "abc\ndef\n"], vim_undo, vim_redo);
+}
+
+/// Neovim との違い（台帳）: 元に戻すマクロを中で再生するマクロ（`b` が `u`、`a` が `@bx`）は、中の `u` で戻したところで
+/// やめる（続きの `x` を当てない。Neovim は `abc ef` まで進む）。違う所を変えることはない
+#[gpui_kit::test]
+fn a_macro_inside_a_macro_stops_after_its_undo(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "wxqbuqxqa@bxq");
+    assert_eq!(text(&view, cx), "abc ef\n");
+    keys(cx, "0@a");
+    assert_eq!(text(&view, cx), "abc def\n");
+    assert_eq!(resynced(&view, cx), 0);
+}
+
+/// `u` で長さの変わったテキストの上でも、続きの動きと編集がずれない（`u$x`: 戻した行の末尾を消す）
+#[gpui_kit::test]
+fn macro_moves_and_edits_after_undo(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
+    keys(cx, "wxqau$xq0@a");
+    undoes_in_steps(&view, cx, &["one tw\n", "one two\n"], vim_undo, vim_redo);
 }

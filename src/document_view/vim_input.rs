@@ -5,7 +5,6 @@
 //! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`vim_key`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
 
-use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
 use zz_core::app::document::Verdict;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
@@ -14,6 +13,7 @@ use zz_core::transform::lists::Lists;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
+use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::key_input::key_input;
 use crate::rope_text::RopeText;
@@ -47,7 +47,7 @@ enum KeyRoute {
     Deselect,
     /// Vim を使わないときの Enter・Tab・Shift-Tab。リストの項目の行なら続ける・字下げを変え、でなければエディタに任せる
     List(KeyInput),
-    /// 元に戻す / やり直すをエディタコンポーネントに送る
+    /// Core の履歴で元に戻す / やり直す
     Undo,
     Redo,
     /// Vim に渡す
@@ -78,10 +78,11 @@ fn types_text(keystroke: &Keystroke) -> bool {
 
 /// キーをどこへ回すかを決める。
 ///
+/// - 元に戻す / やり直す（アプリのショートカットの修飾キーと Z・Shift-Z）: Vim を使うときも使わないときも、どのモードでも
+///   Core の履歴で当てる（エディタコンポーネントの割り当てには任せない。Linux の Ctrl-Shift-Z もやり直す）
 /// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）。
 ///   Enter・Tab・Shift-Tab は、先にリストの項目かを見る
-/// - Vim ON: Insert・置換モード以外ではエディタにフォーカスがなく、エディタコンポーネントのショートカットが効かないので、
-///   元に戻す / やり直すだけエディタコンポーネントに送る。ほかは Vim のキーに直せるものを Vim に渡す
+/// - Vim ON: Vim のキーに直せるものを Vim に渡す
 fn route(
     keystroke: &Keystroke,
     vim: Option<ModeKind>,
@@ -89,7 +90,15 @@ fn route(
     at: Millis,
 ) -> KeyRoute {
     let modifiers = keystroke.modifiers;
-    let Some(mode) = vim else {
+    // 読み取り専用なら、元に戻す / やり直すは `undo_or_redo` が止める
+    if is_primary(modifiers) && !modifiers.alt && keystroke.key == "z" {
+        return if modifiers.shift {
+            KeyRoute::Redo
+        } else {
+            KeyRoute::Undo
+        };
+    }
+    let Some(_) = vim else {
         let deselects = keystroke.key == "escape" && !modifiers.modified() && has_selection;
         if deselects {
             return KeyRoute::Deselect;
@@ -103,14 +112,6 @@ fn route(
             })
             .map_or(KeyRoute::Pass, KeyRoute::List);
     };
-    // 読み取り専用なら、元に戻す / やり直すは `change_text` が止める
-    if is_primary(modifiers) && !mode.types_text() && keystroke.key == "z" {
-        return if modifiers.shift {
-            KeyRoute::Redo
-        } else {
-            KeyRoute::Undo
-        };
-    }
     key_input(keystroke, at)
         .and_then(vim_key)
         .map_or(KeyRoute::Pass, KeyRoute::Vim)
@@ -152,11 +153,11 @@ impl DocumentView {
             }
             KeyRoute::List(input) => self.list_key(input, window, cx),
             KeyRoute::Undo => {
-                self.undo_or_redo(&Undo, window, cx);
+                self.undo_or_redo(UndoDirection::Undo, window, cx);
                 true
             }
             KeyRoute::Redo => {
-                self.undo_or_redo(&Redo, window, cx);
+                self.undo_or_redo(UndoDirection::Redo, window, cx);
                 true
             }
             KeyRoute::Vim(input) => {
@@ -328,7 +329,6 @@ mod tests {
         assert_eq!(routed("escape", None, false), KeyRoute::Pass);
         assert_eq!(routed("shift-escape", None, true), KeyRoute::Pass);
         assert_eq!(routed("j", None, true), KeyRoute::Pass);
-        assert_eq!(routed("cmd-z", None, false), KeyRoute::Pass);
     }
 
     /// Vim を使わないとき、Enter・Tab・Shift-Tab は先にリストの項目かを見る（ほかの修飾キーとの組み合わせは見ない）
@@ -377,11 +377,11 @@ mod tests {
         assert_eq!(routed("f5", normal, false), KeyRoute::Pass);
     }
 
+    /// 元に戻す / やり直すのショートカットは、どのモードでも（Vim を使わないときも）Core の履歴で当てる
+    /// （エディタコンポーネントの割り当てに任せない。Linux の Ctrl-Shift-Z も、Insert モードや Vim なしでやり直す）
     #[test]
-    fn undo_and_redo_are_sent_to_editor_outside_insert_mode() {
-        let normal = Some(ModeKind::Normal);
-        assert_eq!(routed("cmd-z", normal, false), KeyRoute::Undo);
-        // アプリのショートカットの修飾キー（Linux は Ctrl）でも同じ
+    fn undo_and_redo_shortcuts_go_to_the_history_in_every_mode() {
+        // アプリのショートカットの修飾キー（Linux は Ctrl。Super でも受ける）
         let undo = if cfg!(target_os = "macos") {
             "cmd-z"
         } else {
@@ -392,17 +392,19 @@ mod tests {
         } else {
             "ctrl-shift-z"
         };
-        assert_eq!(routed(undo, normal, false), KeyRoute::Undo);
-        assert_eq!(routed(redo, normal, false), KeyRoute::Redo);
-        assert_eq!(routed("cmd-shift-z", normal, false), KeyRoute::Redo);
-        assert_eq!(
-            routed("cmd-z", Some(ModeKind::Visual), true),
-            KeyRoute::Undo
-        );
-        // Insert モードではエディタにフォーカスがあるので、エディタコンポーネントのショートカットに任せる
-        // （Vim には Cmd 付きのキーとして渡り、Vim が受け取らなければエディタコンポーネントに届く）
-        let insert = routed("cmd-z", Some(ModeKind::Insert), false);
-        assert!(matches!(insert, KeyRoute::Vim(_)));
+        let modes = [
+            Some(ModeKind::Normal),
+            Some(ModeKind::Visual),
+            Some(ModeKind::Insert),
+            Some(ModeKind::Replace),
+            None,
+        ];
+        for mode in modes {
+            assert_eq!(routed(undo, mode, false), KeyRoute::Undo, "{mode:?}");
+            assert_eq!(routed(redo, mode, true), KeyRoute::Redo, "{mode:?}");
+            assert_eq!(routed("cmd-z", mode, true), KeyRoute::Undo, "{mode:?}");
+            assert_eq!(routed("cmd-shift-z", mode, false), KeyRoute::Redo);
+        }
     }
 
     /// Ctrl-A は、どの OS でも Vim に渡す（Normal・Visual で数を足す。Linux の全選択は右クリックのメニューから）。

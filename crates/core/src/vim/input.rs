@@ -3,6 +3,7 @@
 use std::ops::{Range, RangeInclusive};
 
 use crate::key::KeyInput;
+use crate::text::history::EditHistory;
 
 /// Vim に起きたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,10 @@ pub struct View<'a, T: ?Sized> {
     pub changes: &'a [usize],
     /// 長い行を折り返しているか（`gj` `gk` が段で動くか）
     pub wrap: Wrap<'a>,
+    /// テキストの元に戻す履歴（`text` に追いついたもの。元に戻す・やり直すをこの履歴で当てるエディタが渡す）。
+    /// マクロ・`:g` の再生の中の `u` `Ctrl-R` を写しで当てて、続きのキーを戻した後のテキストとカーソルで動かすのに
+    /// 使う。`None` なら、再生の中の `u` `Ctrl-R` は再生のテキストを変えない
+    pub history: Option<&'a EditHistory>,
 }
 
 impl<'a, T: ?Sized> View<'a, T> {
@@ -105,6 +110,7 @@ impl<'a, T: ?Sized> View<'a, T> {
             viewport: Viewport::default(),
             changes: &[],
             wrap: Wrap::Off,
+            history: None,
         }
     }
 }

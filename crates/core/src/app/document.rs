@@ -5,6 +5,9 @@
 //!
 //! 設計:
 //! - `bool` を並べず、意味のある状態を enum にする（[`Location`] `Changes` `Access` [`Override`]）。
+//! - 保存していない変更があるか（`Changes`）は、テキストの版（元に戻す履歴の [`Revision`]）で決める: 保存した版に
+//!   戻れば（元に戻して保存した時のテキストになれば）、保存していない変更はない。文字コード・改行コードだけを
+//!   変えたときは、テキストが同じでも保存していない変更にする。
 //! - 表示の切り替え（折り返し・行番号・不可視文字）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
@@ -24,6 +27,7 @@ use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::TextSource;
+use crate::text::history::Revision;
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
@@ -157,8 +161,8 @@ impl LanguageChoice {
 /// ドキュメントへの入力
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEvent {
-    /// エディタでテキストが変わった
-    TextChanged,
+    /// エディタでテキストが変わった。今のテキストの版（元に戻す履歴の版。保存した版に戻れば、保存していない変更はない）
+    TextChanged(Revision),
     /// カーソルが動いた（UTF-8 のバイトオフセット）
     CursorMoved(usize),
     /// ファイルを読み込んだ（開いた・文字コードを指定して開き直した）。
@@ -172,6 +176,8 @@ pub enum DocumentEvent {
     /// ファイルに保存した
     Saved {
         path: PathBuf,
+        /// 保存したテキストの版
+        revision: Revision,
         encoding: TextEncoding,
         /// 保存した内容の改行の記録（[`Document::after_save`]。既定だけで同じに書けるなら `None`）
         original_line_endings: Option<OriginalLineEndings>,
@@ -357,7 +363,13 @@ pub struct Document {
     /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
     original_line_endings: Option<OriginalLineEndings>,
     language: Language,
-    changes: Changes,
+    /// 今のテキストの版（[`DocumentEvent::TextChanged`] で受け取る）
+    revision: Revision,
+    /// ファイル（スクラッチパッドなら作ったとき）と同じテキストの版。分からなければ（保存していない変更を残して
+    /// 戻したタブ）`None`。今の版がこれと同じなら、テキストに保存していない変更はない
+    saved: Option<Revision>,
+    /// 保存したあとに文字コード・改行コードを変えたか（テキストは同じでも、保存し直す必要がある）
+    format_changed: bool,
     access: Access,
     options: ViewOptions,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
@@ -387,10 +399,10 @@ enum TrackedCheck {
 ///
 /// エディタコンポーネントは、利用者の編集でも Shell の置き換えでも同じ知らせ（[`DocumentEvent::TextChanged`]）を
 /// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentCommand::Reload`]）を
-/// 頼んだら、次に届く変化はその結果なので、ここに覚えておく
+/// 頼んだら、次に届く変化はその結果（ファイルと同じテキストの版）なので、ここに覚えておく
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChangeSource {
-    /// ふつうの編集（保存していない変更になる）
+    /// ふつうの編集
     Edit,
     /// ファイルの読み直し。中身はファイルと同じなので、保存していない変更にしない
     Reload,
@@ -413,7 +425,9 @@ impl Document {
             cell_delimiter: None,
             original_line_endings: None,
             language: Language::default(),
-            changes: Changes::Saved,
+            revision: Revision::default(),
+            saved: Some(Revision::default()),
+            format_changed: false,
             access: Access::Editable,
             options: ViewOptions::default(),
             version: 0,
@@ -461,7 +475,11 @@ impl Document {
             line_endings: snapshot.line_endings,
             cell_delimiter: snapshot.cell_delimiter,
             language: snapshot.language,
-            changes: snapshot.changes,
+            // 戻したタブのテキストは、新しい履歴の最初の版
+            saved: match snapshot.changes {
+                Changes::Saved => Some(Revision::default()),
+                Changes::Unsaved => None,
+            },
             access: snapshot.access,
             options: snapshot.options,
             csv_header_line: snapshot.csv_header_line,
@@ -479,7 +497,7 @@ impl Document {
             cell_delimiter: self.cell_delimiter,
             mixed_line_endings: self.original_line_endings.is_some(),
             language: self.language.clone(),
-            changes: self.changes,
+            changes: self.changes(),
             access: self.access,
             options: self.options,
             csv_header_line: self.csv_header_line,
@@ -568,9 +586,14 @@ impl Document {
         &self.language
     }
 
+    /// 保存していない変更があるか: テキストが保存した版と違うか、保存したあとに文字コード・改行コードを変えた
     #[must_use]
     pub fn changes(&self) -> Changes {
-        self.changes
+        if self.saved == Some(self.revision) && !self.format_changed {
+            Changes::Saved
+        } else {
+            Changes::Unsaved
+        }
     }
 
     #[must_use]
@@ -662,15 +685,16 @@ impl Document {
     pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
         use DocumentCommand::{Highlight, Notify, Persist};
         match event {
-            DocumentEvent::TextChanged => {
+            DocumentEvent::TextChanged(revision) => {
                 self.version += 1;
+                self.revision = revision;
                 match std::mem::replace(&mut self.next_change, ChangeSource::Edit) {
-                    ChangeSource::Edit => {
-                        self.changes = Changes::Unsaved;
-                        vec![Highlight, Persist]
+                    ChangeSource::Edit => vec![Highlight, Persist],
+                    // 読み直した中身はファイルと同じ。読み込んだときに、ハイライトと書き出しは頼んである
+                    ChangeSource::Reload => {
+                        self.saved = Some(revision);
+                        vec![Highlight]
                     }
-                    // 読み込んだときに、ハイライトと書き出しは頼んである
-                    ChangeSource::Reload => vec![Highlight],
                 }
             }
             // カーソルだけでは書き出さない（未保存のタブの全文を写すことになる）。カーソルの位置はセッションを
@@ -683,6 +707,7 @@ impl Document {
             } => self.loaded(path, document, language),
             DocumentEvent::Saved {
                 path,
+                revision,
                 encoding,
                 original_line_endings,
                 detected,
@@ -691,7 +716,10 @@ impl Document {
                 self.location = Location::File(path);
                 self.encoding = encoding;
                 self.original_line_endings = original_line_endings;
-                self.changes = Changes::Saved;
+                // 保存したテキストの版が今の版（変化の知らせより先に届くことがある）
+                self.revision = revision;
+                self.saved = Some(revision);
+                self.format_changed = false;
                 if was_scratch && self.language.is_plain() {
                     self.cell_delimiter = detected.delimiter();
                     self.language = detected;
@@ -795,9 +823,10 @@ impl Document {
         self.line_endings = defaults;
         self.cell_delimiter = cell_delimiter;
         self.original_line_endings = original;
-        self.changes = Changes::Saved;
+        // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
+        self.saved = Some(self.revision);
+        self.format_changed = false;
         self.version += 1;
-        // 置き換えの結果として届く次の変化は、保存していない変更にしない
         self.next_change = ChangeSource::Reload;
         vec![
             DocumentCommand::Reload {
@@ -849,10 +878,11 @@ impl Document {
         }
     }
 
-    /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（スクラッチパッドは変えない）
+    /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（スクラッチパッドは変えない）。
+    /// テキストを元に戻しても、保存するまで保存していない変更のまま
     fn mark_file_unsaved(&mut self) {
         if let Location::File(_) = self.location {
-            self.changes = Changes::Unsaved;
+            self.format_changed = true;
         }
     }
 
@@ -906,14 +936,14 @@ impl Document {
     pub fn is_disposable(&self) -> bool {
         self.location == Location::Scratch
             && self.access == Access::ReadOnly
-            && self.changes == Changes::Saved
+            && self.changes() == Changes::Saved
     }
 
     /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）スクラッチパッドは
     /// 確かめる。使い捨てのタブ（[`Self::is_disposable`]）は確かめない
     #[must_use]
     pub fn close_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
-        match (&self.location, self.changes) {
+        match (&self.location, self.changes()) {
             (Location::File(_), Changes::Unsaved) => CloseCheck::Confirm(Loss::UnsavedChanges),
             (Location::File(_), Changes::Saved) => CloseCheck::Close,
             (Location::Scratch, _) if self.is_disposable() => CloseCheck::Close,

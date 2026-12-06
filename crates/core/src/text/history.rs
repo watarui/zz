@@ -141,6 +141,27 @@ impl TextPatch {
         (!self.is_noop()).then(|| self.offset + common_prefix(&self.old, &self.new))
     }
 
+    /// `text` に当てられるか（範囲が中にあり、端が文字の境界で、置き換える所の文字列がパッチと同じ）。
+    /// 写すのは範囲の分だけ
+    ///
+    /// # Errors
+    ///
+    /// 当てられなければ、そのわけ（[`Self::apply`] と同じ）
+    pub fn check<T: TextSource + ?Sized>(&self, text: &T) -> Result<(), PatchError> {
+        let range = self.old_range();
+        if range.end > text.len() {
+            return Err(PatchError::OutOfRange);
+        }
+        if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
+            return Err(PatchError::NotCharBoundary);
+        }
+        if text.slice(range) == self.old {
+            Ok(())
+        } else {
+            Err(PatchError::Mismatch)
+        }
+    }
+
     /// `text` に当てる
     ///
     /// # Errors
@@ -161,8 +182,9 @@ impl TextPatch {
     }
 }
 
-/// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）。
+/// 既定は、空の履歴の最初のテキストの版
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Revision(u64);
 
 /// 元に戻す・やり直すで当てるパッチの列（当てる順）
@@ -458,7 +480,7 @@ impl EditHistory {
         Self {
             undo: VecDeque::new(),
             redo: Vec::new(),
-            revision: Revision(0),
+            revision: Revision::default(),
             issued: 0,
             tail: Tail::Sealed,
             bytes: 0,

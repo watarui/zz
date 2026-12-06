@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::text::history::{self, EditHistory, TextPatch};
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Prompt, Reaction};
@@ -343,7 +344,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 /// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ。
 ///
 /// 折り返し（`wrap`）は始めたときのエディタのもの。段を尋ねるときに行の中身も渡すので、再生の途中で変えた行は
-/// 答えが返らず、折り返していない行として動く（[`crate::vim::ScreenRows`]）
+/// 答えが返らず、折り返していない行として動く（[`crate::vim::ScreenRows`]）。
+///
+/// 再生の中の元に戻す・やり直す（`u` `Ctrl-R`）は、エディタが渡した履歴（[`View::history`]）の写しで、エディタと
+/// 同じように当てる（[`Rewind`]）。続きのキーは、戻した後のテキストと、戻した所に置いたカーソルで動く
+/// （エディタは依頼を並んだ順に当てるので、続きの編集の位置は戻した後のテキストのもの）。写しのパッチが写しの
+/// テキストと合わなければ、そこで再生をやめる（[`Replay::diverged`]。違うテキストの上で続きを当てない）
 pub(super) struct Replay<'a> {
     /// 再生を始めたときのテキスト（[`Replay::coalesce`] で比べる）
     original: String,
@@ -353,6 +359,23 @@ pub(super) struct Replay<'a> {
     wrap: Wrap<'a>,
     /// 行を追うなら、行ごとの名札（[`Replay::track_lines`]。`:g` が印を付けた行を、編集のあとも見つけるため）
     lines: Option<LineTags>,
+    /// エディタが渡した元に戻す履歴（再生を始めたときのテキストに追いついたもの）
+    history: Option<&'a EditHistory>,
+    /// 再生の中で元に戻す・やり直すを当てた履歴の写し（初めて当てるときに作る）
+    rewind: Option<Rewind>,
+    /// 元に戻す・やり直すを写しで当てられなかった（このあとの依頼は当てず、再生をやめる）
+    diverged: bool,
+}
+
+/// 再生の中で元に戻す・やり直すを当てる履歴の写しと、それが知っている最後のテキスト。
+///
+/// エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開き、元に戻す前に、それまでの編集を記録してから
+/// 戻す（区切りの中の元に戻すは、区切りを開いたまま、あとの編集を新しい段にする。[`EditHistory::undo`]）。
+/// 写しも同じ順で記録して戻すので、戻すテキストと、カーソルを置く所（最初に変わる所）がエディタと同じになる
+struct Rewind {
+    history: EditHistory,
+    /// 写しの履歴が知っている最後のテキスト（これと再生のテキストの違いを、元に戻す前に記録する）
+    synced: Buffer,
 }
 
 /// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
@@ -428,7 +451,15 @@ impl<'a> Replay<'a> {
             viewport: step.view.viewport.clone(),
             wrap: step.view.wrap,
             lines: None,
+            history: step.view.history,
+            rewind: None,
+            diverged: false,
         }
+    }
+
+    /// 元に戻す・やり直すを写しの履歴で当てられず、再生をやめたか（続きを当てると違うテキストになる）
+    pub(super) fn diverged(&self) -> bool {
+        self.diverged
     }
 
     /// 再生のあいだに出た依頼を、テキストの編集 1 つ（始めたときと違う所だけ）と、最後のカーソル・選択にまとめる。
@@ -557,23 +588,49 @@ impl<'a> Replay<'a> {
     }
 
     pub(super) fn run(&mut self, vim: &mut Vim, event: Event<'_>) -> Vec<Command> {
+        if self.diverged {
+            vim.failed = true;
+            return Vec::new();
+        }
+        let commands = self.handle(vim, event);
+        let rewinds = self.apply(&commands);
+        if rewinds && !self.diverged {
+            // エディタは元に戻すとカーソルを変わり始めた所に置き、それを Vim に知らせる（Normal モードで置ける
+            // 位置に直す）。直す依頼はエディタが自分で当てるので、ここでは写しに当てるだけで返さない。
+            // 知らせはキーが失敗したかを変えない（中の再生が元に戻すでやめたなら、この再生もやめる）
+            let failed = vim.failed;
+            let adjust = self.handle(vim, Event::SelectionChanged);
+            self.apply(&adjust);
+            vim.failed |= failed;
+        }
+        if self.diverged {
+            vim.failed = true;
+        }
+        commands
+    }
+
+    /// 今のテキストとカーソルで、Vim に `event` を渡す。中で始まる再生（マクロの中の `@b`）には履歴を渡さない
+    /// （渡せる履歴は再生を始めたときのテキストのもので、今のテキストに追いついていない。中の再生が元に戻すなら、
+    /// そこでやめる）
+    fn handle(&self, vim: &mut Vim, event: Event<'_>) -> Vec<Command> {
         let view = View {
             text: &self.buffer,
             selection: self.selection.clone(),
             viewport: self.viewport.clone(),
             changes: &[],
             wrap: self.wrap,
+            history: None,
         };
-        let commands = match vim.handle(event, &view) {
+        match vim.handle(event, &view) {
             Reaction::Handled(commands) => commands,
             Reaction::PassThrough => Vec::new(),
-        };
-        self.apply(&commands);
-        commands
+        }
     }
 
-    /// 依頼をテキストとカーソルに当てる
-    pub(super) fn apply(&mut self, commands: &[Command]) {
+    /// 依頼をテキストとカーソルに当てる。元に戻す・やり直すを当てたなら true（当てられなければ、そこでやめて
+    /// [`Self::diverged`] にする）
+    pub(super) fn apply(&mut self, commands: &[Command]) -> bool {
+        let mut rewinds = false;
         for command in commands {
             match command {
                 Command::MoveCursor(offset) => self.selection = *offset..*offset,
@@ -586,9 +643,68 @@ impl<'a> Replay<'a> {
                     let end = range.start + text.len();
                     self.selection = end..end;
                 }
+                Command::Undo | Command::Redo => {
+                    rewinds = true;
+                    if !self.rewind(*command == Command::Undo) {
+                        self.diverged = true;
+                        break;
+                    }
+                }
                 _ => {}
             }
         }
+        rewinds
+    }
+
+    /// 元に戻す（`undo` が false ならやり直す）を、履歴の写しでエディタと同じように当てる: それまでの再生の編集を
+    /// 1 回の編集として記録してから戻し、カーソルを変わり始めた所に置く。戻す段がなければ何もしない。
+    /// 履歴がないか、パッチが今のテキストと合わなければ false（テキストは変えない）
+    fn rewind(&mut self, undo: bool) -> bool {
+        if self.rewind.is_none() {
+            let Some(history) = self.history else {
+                return false;
+            };
+            let mut history = history.clone();
+            // エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開いてから当てる
+            history.begin();
+            self.rewind = Some(Rewind {
+                history,
+                synced: Buffer::new(self.original.clone()),
+            });
+        }
+        let Some(rewind) = &mut self.rewind else {
+            return false;
+        };
+        // エディタが元に戻す前に追いつくのと同じく、前に追いついたときからの編集を 1 回の編集として記録する
+        let (range, text) = changed_span(rewind.synced.as_str(), self.buffer.as_str());
+        if !range.is_empty() || !text.is_empty() {
+            let Ok(patch) = TextPatch::new(&rewind.synced, range, text) else {
+                return false;
+            };
+            rewind.history.record(patch);
+        }
+        let replay = if undo {
+            rewind.history.undo()
+        } else {
+            rewind.history.redo()
+        };
+        let mut after = self.buffer.clone();
+        for patch in replay.iter().flat_map(history::Replay::patches) {
+            if patch.check(&after).is_err() {
+                return false;
+            }
+            after.replace(patch.old_range(), patch.new_text());
+        }
+        if let Some(lines) = &mut self.lines {
+            let (range, text) = changed_span(self.buffer.as_str(), after.as_str());
+            lines.replace(&self.buffer, &range, text);
+        }
+        if let Some(at) = replay.as_ref().and_then(history::Replay::first_change) {
+            self.selection = at..at;
+        }
+        rewind.synced.clone_from(&after);
+        self.buffer = after;
+        true
     }
 }
 

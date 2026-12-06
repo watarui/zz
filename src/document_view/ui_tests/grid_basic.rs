@@ -95,7 +95,7 @@ fn delete_paste_undo_redo_rows(cx: &mut TestAppContext) {
     keys(cx, "p");
     assert_eq!(text(&view, cx), "a,b,c\ng,h,i\nd,e,f\nj,k,l\n");
     assert_eq!(cursor(&view, cx), (2, 1));
-    // 元に戻すのはエディタコンポーネントの履歴（表の下に隠してある）
+    // 元に戻すのは本文の履歴（表の下に隠してあるエディタのテキストに当てる）
     keys(cx, "gg0u");
     assert_eq!(text(&view, cx), "a,b,c\ng,h,i\nj,k,l\n");
     keys(cx, "u");

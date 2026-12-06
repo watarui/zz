@@ -155,8 +155,8 @@ pub(super) fn editor_background(cx: &App) -> Hsla {
 pub(super) enum TextChange<'a> {
     /// 利用者の編集: 範囲を置き換える（範囲はテキストの長さで切る）
     Replace { range: Range<usize>, text: &'a str },
-    /// 利用者の編集: テキストを変えるアクション（Backspace・改行・字下げ・元に戻す・やり直す）を、
-    /// その場でエディタコンポーネントに送る（フォーカスがなくても届く）
+    /// 利用者の編集: テキストを変えるアクション（Backspace・改行・字下げ）を、その場でエディタコンポーネントに送る
+    /// （フォーカスがなくても届く）。元に戻す・やり直すは送らない（[`DocumentView::undo_or_redo`] が Core の履歴で当てる）
     Action(&'a dyn Action),
     /// ファイルを読み直した中身で全体を置き換える。利用者の編集ではないので、読み取り専用のタブでも通す
     Reload { text: &'a str },
@@ -213,8 +213,9 @@ impl DocumentView {
         }
         // 版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない
         self.forget_text_copy();
-        // 頼み 1 回の変更を、影の履歴の 1 段にする
-        Self::open_history_group_later(cx);
+        // 頼み 1 回の変更を、元に戻す履歴の 1 段にする（当てた直後に記録する。同じ更新の中で元に戻しても、
+        // 履歴がテキストに追いついている）
+        self.begin_history_step(cx);
         match change {
             TextChange::Replace { range, text } => {
                 self.state.update(cx, |state, cx| {
@@ -234,11 +235,10 @@ impl DocumentView {
             TextChange::Action(action) => {
                 // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
                 let handle = self.state.read(cx).focus_handle(cx);
-                self.focus
-                    .send_to_editor(|| handle.dispatch_action(action, window, cx));
+                handle.dispatch_action(action, window, cx);
             }
         }
-        Self::close_history_group_later(cx);
+        self.commit_history_step(cx);
         Verdict::Allow
     }
 
@@ -347,27 +347,5 @@ impl DocumentView {
         // set_cursor_position はエディタにフォーカスを移すので使わない
         self.state
             .update(cx, |state, cx| state.set_selected_range(range, cx));
-    }
-
-    /// 元に戻す / やり直すをエディタコンポーネントに送り、カーソルを変わり始めた所へ置く（Vim と同じ）。
-    ///
-    /// エディタコンポーネントは元に戻してもカーソルを動かさないので、送る前のテキスト（Rope の写しは安い）と
-    /// 送ったあとのテキストを比べて、最初に違う所を求める。置いたことは Vim に知らせ、
-    /// Normal モードで置ける位置（改行の上でない所）に直してもらう
-    pub(super) fn undo_or_redo(
-        &mut self,
-        action: &dyn Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let before = self.state.read(cx).text().clone();
-        if self.change_text(TextChange::Action(action), window, cx) == Verdict::Block {
-            return;
-        }
-        let changed = crate::rope_text::first_difference(&before, self.state.read(cx).text());
-        if let Some(offset) = changed {
-            self.place_cursor(offset, cx);
-            self.send(zz_core::vim::Event::SelectionChanged, window, cx);
-        }
     }
 }
