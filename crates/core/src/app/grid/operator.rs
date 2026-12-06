@@ -24,7 +24,12 @@ impl Operator {
             Vim::Delete => Some(Self::Delete),
             Vim::Yank => Some(Self::Yank),
             Vim::Change => Some(Self::Change),
-            Vim::Indent | Vim::Outdent | Vim::Lowercase | Vim::Uppercase | Vim::ToggleCase => None,
+            Vim::Indent
+            | Vim::Outdent
+            | Vim::Lowercase
+            | Vim::Uppercase
+            | Vim::ToggleCase
+            | Vim::Rot13 => None,
         }
     }
 

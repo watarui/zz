@@ -403,6 +403,7 @@ const fn line_key(operator: Operator) -> KeyHint {
         Operator::Lowercase => "u",
         Operator::Uppercase => "U",
         Operator::ToggleCase => "~",
+        Operator::Rot13 => "?",
     };
     hint(keys, crate::text!("The whole line"))
 }

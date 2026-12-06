@@ -309,6 +309,8 @@ pub enum Operator {
     Uppercase,
     /// `g~`
     ToggleCase,
+    /// `g?`: 英字を 13 文字ずらす（rot13）
+    Rot13,
 }
 
 impl Operator {
@@ -323,16 +325,18 @@ impl Operator {
             Self::Lowercase => "gu",
             Self::Uppercase => "gU",
             Self::ToggleCase => "g~",
+            Self::Rot13 => "g?",
         }
     }
 
-    /// 大文字・小文字を変えるなら、そのキー（`guu` の 2 つ目の `u` など）
+    /// 文字ごとに変える（大文字・小文字・rot13）なら、そのキー（`guu` の 2 つ目の `u` など）
     #[must_use]
     pub const fn case_key(self) -> Option<char> {
         match self {
             Self::Lowercase => Some('u'),
             Self::Uppercase => Some('U'),
             Self::ToggleCase => Some('~'),
+            Self::Rot13 => Some('?'),
             _ => None,
         }
     }
@@ -342,12 +346,13 @@ impl Operator {
     /// `upper` `lower`）で変える（`ß` は `ẞ`。結合文字はそのまま）。
     ///
     /// 大文字にできる文字は小文字として扱う: `g~` は大文字にし、`gu` は変えない（大文字にも小文字にもなる
-    /// titlecase の `ǅ` は、`gu` で `ǅ` のまま、`g~` で `Ǆ`）
+    /// titlecase の `ǅ` は、`gu` で `ǅ` のまま、`g~` で `Ǆ`）。`g?` は ASCII の英字だけを 13 文字ずらす（Neovim と同じ）
     #[must_use]
     pub fn convert_case(self, text: &str) -> String {
         let convert: fn(char) -> char = match self {
             Self::Uppercase => upper,
             Self::Lowercase => |ch| if upper(ch) == ch { lower(ch) } else { ch },
+            Self::Rot13 => rot13,
             _ => |ch| match upper(ch) {
                 unchanged if unchanged == ch => lower(ch),
                 changed => changed,
@@ -361,6 +366,18 @@ impl Operator {
         }
         converted
     }
+}
+
+/// ASCII の英字を 13 文字ずらす（ほかの文字は変えない。2 回で元に戻る）
+const fn rot13(ch: char) -> char {
+    let base = match ch {
+        'a'..='z' => b'a',
+        'A'..='Z' => b'A',
+        _ => return ch,
+    };
+    // 英字なので 1 バイト
+    let byte = ch as u8;
+    ((byte - base + 13) % 26 + base) as char
 }
 
 /// テキストオブジェクトの `i`（内側）と `a`（周りも含む）
@@ -956,6 +973,11 @@ mod tests {
         assert_eq!(Operator::ToggleCase.convert_case("AbC"), "aBc");
         // 1 文字どうし（`:s` の `\U` と同じ。`ß` は `SS` ではなく `ẞ`）
         assert_eq!(Operator::ToggleCase.convert_case("ß"), "ẞ");
+        // rot13 は ASCII の英字だけ
+        assert_eq!(
+            Operator::Rot13.convert_case("Hello, Zz! éß 語"),
+            "Uryyb, Mm! éß 語"
+        );
     }
 
     proptest! {
@@ -964,6 +986,13 @@ mod tests {
         fn toggle_case_twice_is_identity_for_ascii(text in "[a-zA-Z0-9 _.-]{0,30}") {
             let toggle = |text: &str| Operator::ToggleCase.convert_case(text);
             prop_assert_eq!(toggle(&toggle(&text)), text);
+        }
+
+        /// rot13 を 2 回すると元に戻る
+        #[test]
+        fn rot13_twice_is_identity(text in "\\PC{0,30}") {
+            let rot13 = |text: &str| Operator::Rot13.convert_case(text);
+            prop_assert_eq!(rot13(&rot13(&text)), text);
         }
     }
 }

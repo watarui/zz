@@ -172,7 +172,7 @@ pub enum Skip {
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
-    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
+    /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
     /// `g~{`。繰り返す `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
@@ -441,7 +441,7 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::CaseOperatorAtLineStart),
         crate::text!("Neovim changes one character (the whole line on later lines). A Vim quirk"),
     )
-    .on(&[Row::after(G, 'u'), Row::after(G, 'U'), Row::after(G, '~')]),
+    .on(&[Row::after(G, 'u'), Row::after(G, 'U'), Row::after(G, '~'), Row::after(G, '?')]),
     note(
         &[":2,$>"],
         crate::text!(
@@ -914,8 +914,8 @@ pub const NOTES: &[Note] = &[
         RARELY_USED,
     ),
     note(
-        &["=", "gq", "gw", "g?", "!"],
-        crate::text!("Operators that reindent, format, rot13 or filter through a command"),
+        &["=", "gq", "gw", "!"],
+        crate::text!("Operators that reindent, format or filter through a command"),
         Stance::Rejected,
         crate::text!("They need rules per language. :{range}! and the AI cover them"),
     ),

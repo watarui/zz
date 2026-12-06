@@ -1035,8 +1035,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Open…", "開く…"),
     (
-        "Operators that reindent, format, rot13 or filter through a command",
-        "字下げし直す・整形する・rot13・外部コマンドに通すオペレータ",
+        "Operators that reindent, format or filter through a command",
+        "字下げし直す・整形する・外部コマンドに通すオペレータ",
     ),
     ("Other :set options", "ほかの :set の項目"),
     ("Other Vim keys", "ほかの Vim のキー"),
@@ -1367,6 +1367,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Settings reloaded", "設定を読み込みました"),
     ("Settings…", "設定…"),
+    (
+        "Shift letters by 13 (rot13)",
+        "英字を 13 文字ずらす（rot13）",
+    ),
     ("Shortest First", "短い順"),
     (
         "Show CSV / TSV as a table (notable for colored text)",

@@ -98,3 +98,30 @@ fn visual_gp_puts_over_the_selection_and_moves_past_it() {
         ("|abc\ndef\nghi", "<C-v>jly$vgp", "abab\ndede|f\nghi"),
     ]);
 }
+
+/// `g?`: 英字を 13 文字ずらす（`gu` `gU` `g~` と同じオペレータ。カーソルも同じ）
+#[test]
+fn rot13_operator_shifts_ascii_letters() {
+    check(&[
+        ("a|bc Hello zZ", "g?w", "a|op Hello zZ"),
+        ("a|bc Hello zZ", "g?e", "a|op Hello zZ"),
+        ("a|bc Hello zZ", "g?$", "a|op Uryyb mM"),
+        ("a|bc 日本語 éx", "g?$", "a|op 日本語 ék"),
+        ("ab|c", "g?l", "ab|p"),
+        // 行に当てる（`g??` `g?g?`）。カーソルは行の最初の空白でない文字
+        ("  a|bc Hello", "g??", "  |nop Uryyb"),
+        ("  abc He|llo\nfoo", "g?g?", "  |nop Uryyb\nfoo"),
+        ("  abc He|llo\nfoo", "2g??", "  nop Ur|yyb\nsbb"),
+        ("  abc He|llo", "2g??", "  abc He|llo"),
+        ("|abc\ndef", "3g??", "|nop\nqrs"),
+        ("  abc He|llo\nfoo", "g?j", "  nop Ur|yyb\nsbb"),
+        ("  abc He|llo\nfoo", "g?ip", "|  nop Uryyb\nsbb"),
+        // `.` で繰り返す（2 回で元に戻る）
+        ("a|bc Hello zZ", "g?iw.", "|abc Hello zZ"),
+        ("a|bc Hello zZ", "g?iww.", "nop |Uryyb zZ"),
+        // Visual
+        ("a|bc Hello zZ", "veg?", "a|op Hello zZ"),
+        ("a|bc Hello zZ", "Vg?", "|nop Uryyb mM"),
+        ("|abc\ndef\nghi", "<C-v>jlg?", "|noc\nqrf\nghi"),
+    ]);
+}

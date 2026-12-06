@@ -89,6 +89,7 @@ const fn operator_text(operator: Operator) -> &'static str {
         Operator::Lowercase => crate::text!("Make lowercase"),
         Operator::Uppercase => crate::text!("Make uppercase"),
         Operator::ToggleCase => crate::text!("Swap case"),
+        Operator::Rot13 => crate::text!("Shift letters by 13 (rot13)"),
     }
 }
 

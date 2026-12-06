@@ -1,4 +1,4 @@
-//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる
+//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?`）を範囲に当てる
 //!
 //! 範囲はモーション・テキストオブジェクト・Visual モードの選択から来る。矩形選択は `block.rs`。
 
@@ -220,7 +220,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Operator::Outdent
             | Operator::Lowercase
             | Operator::Uppercase
-            | Operator::ToggleCase => {}
+            | Operator::ToggleCase
+            | Operator::Rot13 => {}
         }
     }
 
@@ -277,11 +278,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
             // apply_operator で処理している
-            Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase => {}
+            Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => {}
         }
     }
 
-    /// `gu` `gU` `g~`: 範囲の大文字・小文字を変えて、`cursor` にカーソルを置く
+    /// `gu` `gU` `g~` `g?`: 範囲の大文字・小文字を変えて（rot13 も）、`cursor` にカーソルを置く
     pub(super) fn convert_case(&mut self, operator: Operator, range: Range<usize>, cursor: usize) {
         self.vim.mode = Mode::Normal;
         let converted = operator.convert_case(&self.text.substring(range.clone()));

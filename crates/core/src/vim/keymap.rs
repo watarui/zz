@@ -654,6 +654,8 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     operator('~', Operator::ToggleCase)
         .after(Lead::G),
+    operator('?', Operator::Rot13)
+        .after(Lead::G),
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
     ctrl('x', VISUAL, Bound::Command(increment(Sign::Subtract, true))).after(Lead::G),
@@ -914,7 +916,7 @@ mod tests {
         assert_eq!(taken, "abdefruvxy");
     }
 
-    const OPERATORS: [Operator; 8] = [
+    const OPERATORS: [Operator; 9] = [
         Operator::Delete,
         Operator::Yank,
         Operator::Change,
@@ -923,6 +925,7 @@ mod tests {
         Operator::Lowercase,
         Operator::Uppercase,
         Operator::ToggleCase,
+        Operator::Rot13,
     ];
 
     /// オペレータの書き方（[`Operator::key`]。打ちかけのキーの表示に使う）を表で引くと、元のオペレータに戻る

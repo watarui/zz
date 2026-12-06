@@ -245,7 +245,7 @@ const VISUAL_OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "it", "at", "ip", "ap", "i<",
     "a<",
 ];
-const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~"];
+const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?"];
 const TYPED: &[&str] = &["", "Z", "Z Z"];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
@@ -374,7 +374,7 @@ fn visual_command(rng: &mut Rng) -> String {
         .collect();
     let mut actions = vec![
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
-        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "gp", "gP",
+        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "gp", "gP", "g?",
     ];
     // `I` `A` は矩形だけ（テキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
     if start == "<C-v>" && !object {
@@ -933,7 +933,7 @@ fn remembered_column(vim: &Harness) -> DisplayColumn {
     })
 }
 
-/// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `h`、
+/// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~` と `g?`）が行頭から動かないモーション（`0` `h`、
 /// 回数のない `|`、最初の空白でない文字が行頭の `^`、テキストの先頭の `{` `(`）で当たる（それを繰り返す `.`
 /// も）。Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は
 /// 何も変えない
@@ -943,9 +943,13 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         return false;
     }
     let motion = match (pending.operator, key) {
-        (Some((Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase, _)), _) => {
-            key.chars().next()
-        }
+        (
+            Some((
+                Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13,
+                _,
+            )),
+            _,
+        ) => key.chars().next(),
         (None, ".") => {
             let Some(change) = &vim.vim.memory.last_change else {
                 return false;
@@ -953,7 +957,7 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
             let keys: Vec<Option<char>> = change.keys.iter().map(plain_char).collect();
             let case_operator = keys
                 .windows(2)
-                .any(|pair| matches!(pair, [Some('g'), Some('u' | 'U' | '~')]));
+                .any(|pair| matches!(pair, [Some('g'), Some('u' | 'U' | '~' | '?')]));
             if !case_operator {
                 return false;
             }
@@ -1044,7 +1048,7 @@ fn repeated_object(vim: &Harness) -> Option<(char, char)> {
             return None;
         };
         let (before, scope) = (plain_char(before)?, plain_char(scope)?);
-        let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~')
+        let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~' | '?')
             || before.is_ascii_digit();
         (after_operator && matches!(scope, 'i' | 'a')).then_some((scope, plain_char(object)?))
     })
