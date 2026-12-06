@@ -8,16 +8,21 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Overwrite, Prompt, ScreenPosition, TabRequest};
 use crate::vim::ex::Joining;
-use crate::vim::input::Wrap;
+use crate::vim::keymap::{self, Bound, Chord, Lead, Motion};
 use crate::vim::state::{
     CharCommand, Find, MarkJump, Mode, OnLeave, Operator, Prefix, RegisterName, RepeatPlace, Scope,
     Visual, VisualKind,
 };
 
 use super::Step;
-use super::motion::Motion;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// 今の場所でキーの割り当ての表を引く（Insert などでは `None`）
+    fn lookup(&self, lead: Option<Lead>, chord: Chord) -> Option<Bound> {
+        let place = keymap::place(&self.vim.mode, &self.vim.pending)?;
+        keymap::lookup(keymap::VIM, lead, chord, place)
+    }
+
     pub(super) fn normal_key(&mut self, key: Key, control: bool) {
         if control {
             self.control_key(key);
@@ -87,7 +92,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.operator_key(operator);
             return;
         }
-        if let Some(motion) = self.motion_for(ch) {
+        if let Some(Bound::Motion(motion)) = self.lookup(None, Chord::Char(ch)) {
+            let motion = self.placed(motion);
             self.apply_motion(motion, None);
             return;
         }
@@ -136,10 +142,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // `]c` `[c`: 次 / 前の変更へ。ほかのキーは `]` `[` ごと捨てる
             Some(Prefix::Bracket(direction)) => {
                 self.vim.pending.prefix = None;
-                if ch == 'c' {
-                    self.apply_motion(Motion::Change(direction), None);
-                } else {
-                    self.clear_pending();
+                match self.lookup(Some(Lead::Bracket(direction)), Chord::Char(ch)) {
+                    Some(Bound::Motion(motion)) => {
+                        let motion = self.placed(motion);
+                        self.apply_motion(motion, None);
+                    }
+                    _ => self.clear_pending(),
                 }
             }
             Some(Prefix::Char(_)) | None => return false,
@@ -234,23 +242,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `g` のあとのキー
     fn g_key(&mut self, ch: char) {
+        // `gg` `ge` `gE` `g_` `gj` `gk`
+        if let Some(Bound::Motion(motion)) = self.lookup(Some(Lead::G), Chord::Char(ch)) {
+            let motion = self.placed(motion);
+            self.apply_motion(motion, None);
+            return;
+        }
         match ch {
-            'g' => {
-                let line = self.line_number();
-                self.apply_motion(Motion::FirstLine(line), None);
-            }
-            'e' | 'E' => self.apply_motion(Motion::WordEndBackward { big: ch == 'E' }, None),
-            '_' => self.apply_motion(Motion::LastNonBlank, None),
-            // `gj` `gk`: 折り返していれば段で、折り返さないなら `j` `k` と同じ（Neovim の `nowrap` と同じ）
-            'j' | 'k' => {
-                let motion = match (self.view.wrap, ch) {
-                    (Wrap::Off, 'j') => Motion::Down,
-                    (Wrap::Off, _) => Motion::Up,
-                    (Wrap::On(_), 'j') => Motion::ScreenRow(Direction::Forward),
-                    (Wrap::On(_), _) => Motion::ScreenRow(Direction::Backward),
-                };
-                self.apply_motion(motion, None);
-            }
             'J' if self.vim.pending.operator.is_none() => {
                 if let Some(visual) = self.vim.mode.visual() {
                     self.join_visual(visual, Joining::Raw);

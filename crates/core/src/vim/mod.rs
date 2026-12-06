@@ -15,6 +15,7 @@ pub mod ex_catalog;
 mod highlight;
 mod hints;
 mod input;
+pub mod keymap;
 mod number;
 mod state;
 mod text;
@@ -33,10 +34,11 @@ pub use command::{
 };
 pub use highlight::SearchHighlight;
 pub use hints::{
-    CONTENT_ROWS, ContentHint, KEY_HINT_DELAY, KeyHint, KeyHints, PREVIEW_WIDTH, Place, Waiting,
+    CONTENT_ROWS, ContentHint, KEY_HINT_DELAY, KeyHint, KeyHints, PREVIEW_WIDTH, Waiting,
 };
 pub use input::{Event, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
+pub use keymap::Place;
 pub use state::Settings;
 
 use crate::search::Direction;

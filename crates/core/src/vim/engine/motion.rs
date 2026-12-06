@@ -9,76 +9,11 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
 use crate::vim::input::Wrap;
-use crate::vim::state::{Find, FindStop, MarkJump, Operator, Visual, VisualKind};
+use crate::vim::keymap::{Motion, ScreenLine};
+use crate::vim::state::{FindStop, MarkJump, Operator, Visual, VisualKind};
 use crate::vim::text::{CharClass, Column, DisplayColumn, ScreenMove};
 
 use super::Step;
-
-/// モーション
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Motion {
-    Left,
-    Right,
-    Up,
-    Down,
-    /// `gj` `gk`: 折り返した段（画面の見た目の行）で上下に動く。折り返さないなら `g_key` が [`Self::Up`]
-    /// [`Self::Down`] にする（Neovim の `nowrap` と同じ）
-    ScreenRow(Direction),
-    /// `w` `W`
-    WordForward {
-        big: bool,
-    },
-    /// `b` `B`
-    WordBackward {
-        big: bool,
-    },
-    /// `e` `E`
-    WordEnd {
-        big: bool,
-    },
-    /// `ge` `gE`
-    WordEndBackward {
-        big: bool,
-    },
-    LineStart,
-    FirstNonBlank,
-    LineEnd,
-    /// `gg`（行番号なしなら先頭行）
-    FirstLine(Option<usize>),
-    /// `G`（行番号なしなら最終行）
-    LastLine(Option<usize>),
-    /// `f` `F` `t` `T`。`repeated` は `;` `,` による繰り返し
-    FindChar {
-        find: Find,
-        target: char,
-        repeated: bool,
-    },
-    /// `H` `M` `L`
-    Screen(ScreenLine),
-    /// `%`
-    MatchingBracket,
-    /// `{count}%`（ファイルの何割の行か。1〜100）
-    Percent(usize),
-    /// `}` `{`
-    Paragraph(Direction),
-    /// `)` `(`
-    Sentence(Direction),
-    /// `+` `Enter`（下）と `-`（上）: 回数分の行の最初の空白でない文字
-    LineFirstNonBlank(Direction),
-    /// `_`: 回数 - 1 行下の最初の空白でない文字（`d_` は `dd`）
-    CurrentLineFirstNonBlank,
-    /// `g_`: 回数 - 1 行下の最後の空白でない文字
-    LastNonBlank,
-    /// `{count}|`: 今の行の `count` 文字目
-    Column,
-    /// `'a`（`Line`）と `` `a ``（`Exact`）
-    Mark {
-        name: char,
-        jump: MarkJump,
-    },
-    /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
-    Change(Direction),
-}
 
 impl Motion {
     /// 前の位置を `''` で戻れるよう覚える移動（Vim の jump-motions。覚え方は [`Step::apply_motion`]）
@@ -124,17 +59,6 @@ pub(super) enum MotionKind {
     Linewise,
 }
 
-/// 画面に見えている行のどこへ行くか
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ScreenLine {
-    /// `H`（上から何行目か。1 始まり）
-    Top(usize),
-    /// `M`
-    Middle,
-    /// `L`（下から何行目か。1 始まり）
-    Bottom(usize),
-}
-
 impl ScreenLine {
     /// 見えている行（`visible`。両端を含む）のうち、行き先の行。テキストの最終行（`last_line`）より下は数えない。
     ///
@@ -173,35 +97,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// モーションのキー
-    pub(super) fn motion_for(&self, ch: char) -> Option<Motion> {
+    /// 表から引いたモーションに、回数とその場の様子を入れる: `G` `gg` は行番号、`{count}%` は割合、
+    /// `H` `L` は上下から何行目か。`gj` `gk` は、折り返さないなら `j` `k` と同じ（Neovim の `nowrap` と同じ）
+    pub(super) fn placed(&self, motion: Motion) -> Motion {
         let count = self.line_number();
-        Some(match ch {
-            'h' => Motion::Left,
-            'l' | ' ' => Motion::Right,
-            'k' => Motion::Up,
-            'j' => Motion::Down,
-            'w' | 'W' => Motion::WordForward { big: ch == 'W' },
-            'b' | 'B' => Motion::WordBackward { big: ch == 'B' },
-            'e' | 'E' => Motion::WordEnd { big: ch == 'E' },
-            '0' => Motion::LineStart,
-            '^' => Motion::FirstNonBlank,
-            '$' => Motion::LineEnd,
-            'G' => Motion::LastLine(count),
-            '%' => count.map_or(Motion::MatchingBracket, Motion::Percent),
-            'H' => Motion::Screen(ScreenLine::Top(count.unwrap_or(1))),
-            'M' => Motion::Screen(ScreenLine::Middle),
-            'L' => Motion::Screen(ScreenLine::Bottom(count.unwrap_or(1))),
-            '}' => Motion::Paragraph(Direction::Forward),
-            '{' => Motion::Paragraph(Direction::Backward),
-            ')' => Motion::Sentence(Direction::Forward),
-            '(' => Motion::Sentence(Direction::Backward),
-            '+' => Motion::LineFirstNonBlank(Direction::Forward),
-            '-' => Motion::LineFirstNonBlank(Direction::Backward),
-            '_' => Motion::CurrentLineFirstNonBlank,
-            '|' => Motion::Column,
-            _ => return None,
-        })
+        match motion {
+            Motion::LastLine(None) => Motion::LastLine(count),
+            Motion::FirstLine(None) => Motion::FirstLine(count),
+            Motion::MatchingBracket => count.map_or(Motion::MatchingBracket, Motion::Percent),
+            Motion::Screen(ScreenLine::Top(1)) => {
+                Motion::Screen(ScreenLine::Top(count.unwrap_or(1)))
+            }
+            Motion::Screen(ScreenLine::Bottom(1)) => {
+                Motion::Screen(ScreenLine::Bottom(count.unwrap_or(1)))
+            }
+            Motion::ScreenRow(direction) => match (self.view.wrap, direction) {
+                (Wrap::Off, Direction::Forward) => Motion::Down,
+                (Wrap::Off, Direction::Backward) => Motion::Up,
+                (Wrap::On(_), direction) => Motion::ScreenRow(direction),
+            },
+            other => other,
+        }
     }
 
     /// モーションでカーソルを動かす。オペレータ（入力途中のもの、または `explicit`）があれば、その範囲に当てる。

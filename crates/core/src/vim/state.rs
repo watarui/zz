@@ -303,6 +303,7 @@ pub enum Operator {
 }
 
 impl Operator {
+    #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
             Self::Delete => "d",
@@ -316,6 +317,7 @@ impl Operator {
         }
     }
 
+    #[must_use]
     pub const fn from_key(ch: char) -> Option<Self> {
         match ch {
             'd' => Some(Self::Delete),
@@ -328,6 +330,7 @@ impl Operator {
     }
 
     /// `g` のあとのキー（`gu` `gU` `g~`）
+    #[must_use]
     pub const fn from_g_key(ch: char) -> Option<Self> {
         match ch {
             'u' => Some(Self::Lowercase),
@@ -338,6 +341,7 @@ impl Operator {
     }
 
     /// 大文字・小文字を変えるなら、そのキー（`guu` の 2 つ目の `u` など）
+    #[must_use]
     pub const fn case_key(self) -> Option<char> {
         match self {
             Self::Lowercase => Some('u'),
@@ -348,11 +352,12 @@ impl Operator {
     }
 
     /// 大文字・小文字を変える（`gu` `gU` `g~`、Visual の `u` `U` `~`、Normal の `~`）。Neovim の `swapchar` と同じく、
-    /// 書記素ごとに最初の文字だけを、`:s` の `\U` `\L` と同じ 1 文字どうしの対応（[`crate::search::upper`]
-    /// [`crate::search::lower`]）で変える（`ß` は `ẞ`。結合文字はそのまま）。
+    /// 書記素ごとに最初の文字だけを、`:s` の `\U` `\L` と同じ 1 文字どうしの対応（`crate::search` の
+    /// `upper` `lower`）で変える（`ß` は `ẞ`。結合文字はそのまま）。
     ///
     /// 大文字にできる文字は小文字として扱う: `g~` は大文字にし、`gu` は変えない（大文字にも小文字にもなる
     /// titlecase の `ǅ` は、`gu` で `ǅ` のまま、`g~` で `Ǆ`）
+    #[must_use]
     pub fn convert_case(self, text: &str) -> String {
         let convert: fn(char) -> char = match self {
             Self::Uppercase => upper,
@@ -471,6 +476,7 @@ pub enum FindStop {
 }
 
 impl Find {
+    #[must_use]
     pub const fn key(self) -> char {
         match (self.direction, self.stop) {
             (Direction::Forward, FindStop::On) => 'f',
@@ -480,6 +486,7 @@ impl Find {
         }
     }
 
+    #[must_use]
     pub const fn from_key(ch: char) -> Option<Self> {
         let (direction, stop) = match ch {
             'f' => (Direction::Forward, FindStop::On),
@@ -491,6 +498,7 @@ impl Find {
         Some(Self { direction, stop })
     }
 
+    #[must_use]
     pub const fn reversed(self) -> Self {
         Self {
             direction: match self.direction {

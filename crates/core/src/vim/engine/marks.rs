@@ -6,10 +6,10 @@
 
 use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
+use crate::vim::keymap::Motion;
 use crate::vim::state::{Mark, MarkJump, Mode};
 
 use super::Step;
-use super::motion::Motion;
 
 /// 飛ぶ前の位置の印の名前
 const CONTEXT_MARK: char = '\'';

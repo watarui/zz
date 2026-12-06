@@ -22,6 +22,7 @@ use crate::search::Direction;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
+use super::keymap::{Place, place};
 use super::state::{
     CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, Register,
 };
@@ -68,15 +69,6 @@ pub struct KeyHints {
     pub entries: Vec<KeyHint>,
     /// 一覧のあとに添える一言（英語。一覧が代表的なものだけのとき）
     pub note: Option<&'static str>,
-}
-
-/// `g` をどこで打ったか（受け付けるキーが違う）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
-    Normal,
-    Visual,
-    /// オペレータのあと（`dg`）。モーションだけを受け付ける
-    AfterOperator(Operator),
 }
 
 /// 続きのキーの待ち（案内を出すもの）。次の 1 文字なら何でもよい待ち（`r` `f` `t`）と、回数・レジスタだけを
@@ -315,12 +307,7 @@ fn preview(text: &str) -> String {
 
 fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     let operator = pending.operator.map(|(operator, _)| operator);
-    let place = match (mode, operator) {
-        (Mode::Normal | Mode::Visual(_), Some(operator)) => Place::AfterOperator(operator),
-        (Mode::Normal, None) => Place::Normal,
-        (Mode::Visual(_), None) => Place::Visual,
-        (Mode::Insert(_) | Mode::Replace(_) | Mode::CommandLine(_), _) => return None,
-    };
+    let place = place(mode, pending)?;
     Some(match pending.prefix {
         Some(Prefix::G) => Waiting::G(place),
         Some(Prefix::Z) => Waiting::Close,
