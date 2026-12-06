@@ -1,6 +1,6 @@
 name: Quality
 
-# 毎回の push では重い確認。週に 1 度と、手で動かしたとき（`gh workflow run Quality`）に動かす。
+# 毎回の push では重い確認。手で動かしたとき（`gh workflow run Quality`）だけ動かす。
 # どれも「落ちたら直す」ものではなく、「テストが足りているか」「依存に問題がないか」を知るためのもの。
 # 結果は実行のサマリーと成果物で見る。
 on:
@@ -10,9 +10,6 @@ on:
         description: "ミューテーションテストをかけるファイル（glob。例: crates/core/src/sheet/*.rs）。空なら zz-core 全体"
         required: false
         default: ""
-  schedule:
-    # 毎週月曜 03:00（日本時間）
-    - cron: "0 18 * * 0"
 
 permissions:
   contents: read
