@@ -11,6 +11,7 @@ use zz_core::config::{AppConfig, TabStyle};
 
 use super::{
     act, file, input, last_told, open, open_with, press, reload_settings, render, scratch, session,
+    with_vim,
 };
 use crate::actions::{CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, TogglePalette};
 use crate::host::memory::MemoryHost;
@@ -167,6 +168,32 @@ fn the_palette_entry_cycles_through_the_styles(cx: &mut TestAppContext) {
         Some("Tab bar style: full")
     );
     // 設定ファイルは書き換えない
+    assert_eq!(host.config_writes(), []);
+}
+
+/// Vim の `:tabstyle` は、引数なしならパレットと同じく次へ回し、名前を書けばそのスタイルにする
+#[gpui_kit::test]
+fn colon_tabstyle_cycles_or_chooses_a_style(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let ex = |cx: &mut VisualTestContext, command: &str| {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+    };
+    ex(cx, "tabstyle");
+    assert_eq!(labels(&workspace, cx)[0], "very-lon…name.rs");
+    ex(cx, "tabstyle minimal");
+    assert_eq!(labels(&workspace, cx)[0], "very….rs");
+    ex(cx, "tabstyle full");
+    assert_eq!(labels(&workspace, cx)[0], LONG);
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Tab bar style: full")
+    );
+    // 知らない名前は読めない Ex コマンドと同じ（スタイルは変えない）
+    ex(cx, "tabstyle wide");
+    assert_eq!(labels(&workspace, cx)[0], LONG);
     assert_eq!(host.config_writes(), []);
 }
 

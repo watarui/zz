@@ -238,6 +238,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Change the selected lines (a block: to the end of the line)",
         "選んだ行を書き換える（矩形なら行末まで）",
     ),
+    (
+        "Change the tab bar style (:tabstyle minimal, flexible or full)",
+        "タブバーのスタイルを変える（:tabstyle minimal・flexible・full）",
+    ),
     ("Change the whole line", "行全体を書き換える"),
     ("Change to the end of the line", "行末まで書き換える"),
     (
@@ -263,6 +267,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Close the tab (the next key says how)",
         "タブを閉じる（閉じ方は次のキー）",
+    ),
+    (
+        "Closes the tabs that are not pinned. The app keeps running",
+        "ピン留めしていないタブを閉じる。アプリは終わらない",
     ),
     ("Column given twice: {}", "同じ列を 2 度書いています: {}"),
     ("Command Palette", "コマンドパレット"),
@@ -735,6 +743,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Open a line below and insert", "下に行を開いて入力する"),
     ("Open the find bar", "検索バーを開く"),
     (
+        "Opens the search for tabs and files instead of printing a list (pick one to go there)",
+        "一覧を出す代わりに、タブとファイルの検索を開く（選ぶとそこへ移る）",
+    ),
+    (
         "Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search",
         "zz の検索バーを修飾キーなしで開く（Linux の Ctrl-F は Vim の 1 画面下のため）。/ は Vim の検索のまま",
     ),
@@ -756,6 +768,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
     ("Paste", "ペースト"),
+    (
+        "Patterns use the Rust regex syntax (as in the find bar), not the Vim one",
+        "パターンは Vim の書き方でなく、Rust の regex の書き方（検索バーと同じ）",
+    ),
     (
         "Patterns use the Rust regex syntax (groups are plain parentheses; no \\< or \\c)",
         "パターンは Rust の regex の書き方（グループはただの括弧。\\< や \\c はない）",
@@ -988,6 +1004,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Send AI Chat", "AI にチャットを送る"),
     ("Send the AI chat", "AI チャットを送る"),
+    (
+        "Send this tab to the AI chat",
+        "このタブを AI とのチャットとして送る",
+    ),
+    (
+        "Sends the AI chat without a modifier key (the same as ai: send chat in the palette)",
+        "修飾キーなしで AI とのチャットを送る（パレットの ai: send chat と同じ）",
+    ),
     ("Sentence", "文"),
     ("Set a mark here", "ここに印を付ける"),
     ("Set the position to jump back to", "戻る先の位置にする"),
@@ -1052,6 +1076,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Switched to editable", "編集できるようにしました"),
     ("Switched to read-only", "読み取り専用にしました"),
+    (
+        "Switches CSV / TSV to the table view of zz",
+        "CSV / TSV を zz の表表示に切り替える",
+    ),
     ("Syntax language", "色分けする言語"),
     ("Tab", "タブ"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
@@ -1132,6 +1160,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "設定ファイルと :set ts で足りる",
     ),
     (
+        "The tab bar of zz. An Ex command rather than a key: it is rarely changed, and : lists it as you type",
+        "zz のタブバー。めったに変えないので、キーでなく Ex コマンドにした（: で打ち始めると候補に出る）",
+    ),
+    (
         "The table descriptions are ready, so it can be built",
         "表の説明の文がそろったので作れる",
     ),
@@ -1154,6 +1186,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("This line and the previous", "この行と前の行"),
     ("To a character on the line", "行の中の、次に打つ文字まで"),
     ("To a search match", "検索で見つけた所まで"),
+    (
+        "To send it to the AI, choose \"ai: send chat\" in the command palette",
+        "AI に送るには、コマンドパレットで「ai: send chat」を選びます",
+    ),
+    (
+        "To send it to the AI, type :chat",
+        "AI に送るには :chat と打ちます",
+    ),
     ("To that percentage of the file", "ファイルのその割合の行へ"),
     ("To the bottom line of the screen", "画面のいちばん下の行へ"),
     ("To the column given by the count", "回数の桁へ"),
@@ -1313,10 +1353,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルの後ろが空白だけなら、aw aW は行の中にとどまる",
     ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
+    (
+        "zz has a tab for each buffer, so the buffer commands and the tab commands do the same",
+        "zz はバッファごとにタブを持つので、バッファのコマンドとタブのコマンドは同じことをする",
+    ),
     ("zz has no folding", "zz に折りたたみはない"),
     (
         "zz has no splits (decided they are not needed)",
         "zz に分割はない（要らないと決めた）",
+    ),
+    (
+        "zz has no working directory, so it shows the folder of the current file",
+        "zz には作業フォルダがないので、今のファイルのフォルダを出す",
     ),
     ("zz is not an IDE", "zz は IDE ではない"),
     ("{} (HEAD)", "{}（HEAD）"),

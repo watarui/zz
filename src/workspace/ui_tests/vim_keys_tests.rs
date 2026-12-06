@@ -18,10 +18,12 @@ use zz_core::app::find::Panel;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::vim::ModeKind;
 
-use super::{active_path, active_text, file, open_path, open_with, selected, session, tab_ids};
+use super::{
+    active_path, active_text, file, last_told, open_path, open_with, selected, session, tab_ids,
+};
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{keys as keys_in, press, primary};
+use crate::test_support::{input, keys as keys_in, press, primary};
 use crate::workspace::Workspace;
 
 /// 真ん中（選んでいる）のタブの中身
@@ -367,4 +369,17 @@ fn table_capital_gt_selects_the_previous_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn table_count_gt_selects_that_tab(cx: &mut TestAppContext) {
     table_keys_select(cx, "2gt", "/w/b.txt");
+}
+
+/// 表から `:` で打った Ex コマンドも、タブの並びに届く（`:tabstyle`）
+#[gpui_kit::test]
+fn tabstyle_typed_in_the_table_changes_the_tab_bar(cx: &mut TestAppContext) {
+    let (workspace, _table, cx) = open_table_among_tabs(cx);
+    keys_in(cx, ":");
+    input(cx, "tabstyle minimal");
+    press(cx, "enter");
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("Tab bar style: minimal")
+    );
 }

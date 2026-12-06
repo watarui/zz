@@ -288,6 +288,7 @@ impl DocumentView {
             }
             Command::Revert => self.revert(window, cx),
             Command::ShowDirectory => self.show_directory(),
+            Command::Chat => self.send_chat(&super::chat::SendChat, window, cx),
             Command::Insert {
                 source,
                 at,

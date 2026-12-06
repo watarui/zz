@@ -257,6 +257,18 @@ impl Workspace {
         }
     }
 
+    /// 新しいチャットのタブを開き、送り方をステータスバーで知らせる（送るのにキーがないので、気づけるように）
+    fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Open::Chat, window, cx);
+        let how = match self.config.keymap {
+            Keymap::Vim => t("To send it to the AI, type :chat"),
+            Keymap::Plain => {
+                t("To send it to the AI, choose \"ai: send chat\" in the command palette")
+            }
+        };
+        self.inform(how, cx);
+    }
+
     /// 設定ファイルをタブで開く（なければひな形を作る）
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.ensure_config() {
@@ -690,6 +702,8 @@ impl Workspace {
             }
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),
+            TabRequest::Style(None) => self.cycle_tab_style(cx),
+            TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
         }
     }
 }
@@ -711,7 +725,7 @@ impl Workspace {
                 this.open(Open::Scratch, window, cx);
             }))
             .on_action(cx.listener(|this, _: &actions::NewChat, window, cx| {
-                this.open(Open::Chat, window, cx);
+                this.open_chat(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);
