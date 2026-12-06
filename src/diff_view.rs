@@ -250,6 +250,8 @@ impl DiffView {
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
+        let _span = crate::telemetry::span("diff.rebuild");
         self.choose_pending_wrap();
         if let Some((panes, subscriptions)) = build(
             &self.diff,
@@ -299,7 +301,11 @@ impl DiffView {
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
         // まとめて当てるまで見せている一覧は前のままなので、その一覧でのカーソルの行を覚える
         self.keep = self.cursor_anchor(window, cx);
-        self.diff.toggle_layout();
+        {
+            // 上下にするときは、行を上下の形に組み直す（行の数に比例する）
+            let _span = crate::telemetry::span("diff.reshape");
+            self.diff.toggle_layout();
+        }
         self.settle_later(window, cx);
     }
 
