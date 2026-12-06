@@ -991,8 +991,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d, Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y ^、Insert の Ctrl-w u o。Ctrl-6 は Ctrl-^ として読む。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e・Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d, Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (the find bar also opens from the command palette). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y ^、Insert の Ctrl-w u o。Ctrl-6 は Ctrl-^ として読む。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e・Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）は、それ以外の所でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1071,10 +1071,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Opens the search for tabs and files instead of printing a list (pick one to go there)",
         "一覧を出す代わりに、タブとファイルの検索を開く（選ぶとそこへ移る）",
-    ),
-    (
-        "Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search",
-        "zz の検索バーを修飾キーなしで開く（Linux の Ctrl-F は Vim の 1 画面下のため）。/ は Vim の検索のまま",
     ),
     ("Open…", "開く…"),
     (

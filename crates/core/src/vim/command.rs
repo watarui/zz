@@ -72,8 +72,6 @@ pub enum Command {
     /// `zt` `zz` `zb`: カーソルの行が画面の上・真ん中・下に来るようにスクロールする（エディタがカーソルの上下に
     /// 残す行（[`super::Viewport::scroll_margin`]）の分は空ける。Vim の 'scrolloff' と同じ）
     ScrollCursorTo(ScreenPosition),
-    /// `g/`: 検索バーを開く
-    OpenFindBar,
     /// `:set`
     SetOption(VimOption, Toggle),
     /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
@@ -139,7 +137,6 @@ impl Command {
             | Self::Tabs(_)
             | Self::ScrollLines(_)
             | Self::ScrollCursorTo(_)
-            | Self::OpenFindBar
             | Self::SetOption(..)
             | Self::SetTabWidth(_)
             | Self::SaveAs { .. }

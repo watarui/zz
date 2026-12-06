@@ -152,25 +152,6 @@ fn ga_and_g8_show_the_character_under_the_cursor() {
 }
 
 #[test]
-fn g_slash_opens_the_find_bar_only_in_normal_mode() {
-    let mut vim = Harness::new("|abc");
-    vim.keys("g/");
-    assert_eq!(vim.others, [Command::OpenFindBar]);
-    // Vim の `/` はコマンドラインのまま
-    let mut vim = Harness::new("|abc");
-    vim.keys("/");
-    assert_eq!(
-        vim.others,
-        [Command::OpenCommandLine(crate::vim::Prompt::SearchForward)]
-    );
-    for keys in ["vg/", "dg/"] {
-        let mut vim = Harness::new("|abc");
-        vim.keys(keys);
-        assert!(!vim.others.contains(&Command::OpenFindBar), "{keys}");
-    }
-}
-
-#[test]
 fn z_keys_scroll_the_cursor_line_to_the_top_middle_and_bottom() {
     for (keys, position) in [
         ("zt", ScreenPosition::Top),

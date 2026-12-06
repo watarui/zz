@@ -210,7 +210,6 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::CommandLine(Prompt::SearchForward) => crate::text!("Search forward"),
         KeyCommand::CommandLine(Prompt::SearchBackward) => crate::text!("Search backward"),
         KeyCommand::CommandLine(Prompt::Ex) => crate::text!("Type an Ex command"),
-        KeyCommand::OpenFindBar => crate::text!("Open the find bar"),
         KeyCommand::Macro => crate::text!("Record a macro (again to stop recording)"),
         KeyCommand::PlayRecorded => crate::text!(
             "Play the last recorded macro (in Visual Line, once on each selected line)"

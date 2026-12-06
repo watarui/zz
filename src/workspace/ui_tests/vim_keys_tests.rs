@@ -261,8 +261,8 @@ key_table! {
     insert_ctrl_bracket_leaves_insert: Insert, Plain("<c-[>"), Mode(Normal), Mode(Normal);
     insert_ctrl_c_leaves_insert: Insert, Plain("<c-c>"), Mode(Normal), Mode(Normal);
 
-    // ---- 検索: Vim は `/`。検索バーは Normal の `g/`。Cmd-F は macOS だけ（Linux の Ctrl-F は Vim の 1 画面下へ） ----
-    normal_g_slash_opens_the_find_bar: Normal, Plain("g/"), FindBar, FindBar;
+    // ---- 検索: Vim は `/`（`g/` は何もしない）。検索バーの Cmd-F は macOS だけ（Linux の Ctrl-F は Vim の 1 画面下へ） ----
+    normal_g_slash_does_nothing: Normal, Plain("g/"), Nothing, Nothing;
     normal_primary_f_opens_the_find_bar_only_on_macos: Normal, Primary("f"), FindBar, Line(1);
     normal_ctrl_f_scrolls_a_page: Normal, Plain("<c-f>"), Line(1), Line(1);
     no_vim_primary_f_opens_the_find_bar: NoVim, Primary("f"), FindBar, FindBar;
