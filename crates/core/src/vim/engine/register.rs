@@ -216,7 +216,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換える。`p` なら消した文字列をレジスタに入れる
+    /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換える。`p` なら消した文字列をレジスタに入れる。
+    /// 文字の選択に矩形のレジスタを貼るなら、選択を消してから矩形として貼る（行の選択なら行として貼る。Vim と同じ）
     pub(super) fn put_over_visual(&mut self, visual: Visual, put: PutOver) {
         let Some(register) = self.register_to_put() else {
             return;
@@ -225,17 +226,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let selected = self.text.substring(range.clone());
         let linewise_selection = visual.kind == VisualKind::Line;
         let linewise_register = register.kind == RegisterKind::Linewise;
+        let block_over_characters =
+            register.kind == RegisterKind::Blockwise && visual.kind == VisualKind::Char;
         let multiline = register.text.contains('\n');
-        let replacement = put_replacement(register, &selected, linewise_selection);
         self.vim.mode = Mode::Normal;
         if put == PutOver::Swap {
             self.store_register_to(
                 None,
-                replaced_register(selected, linewise_selection),
+                replaced_register(selected.clone(), linewise_selection),
                 Taken::Delete,
                 vec![range.clone()],
             );
         }
+        if block_over_characters {
+            self.put_block_over_characters(range, &register.text);
+            return;
+        }
+        let replacement = put_replacement(register, &selected, linewise_selection);
         let start = range.start;
         let end = start + replacement.len();
         self.replace_and_move(range, replacement, |after| {
