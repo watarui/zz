@@ -255,7 +255,7 @@ mod tests {
     /// 説明と一言は、その言語の文になる。キーはそのまま
     #[test]
     fn hints_are_translated() {
-        let hints = Waiting::G(Place::Normal).hints();
+        let hints = Waiting::G(Place::Normal).hints(zz_core::vim::keymap::VIM);
         let (english, _) = lines(&hints, Language::En);
         let (japanese, _) = lines(&hints, Language::Ja);
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
@@ -321,7 +321,7 @@ mod tests {
             Waiting::Bracket(Direction::Backward),
         ];
         for waiting in waits {
-            let hints = waiting.hints();
+            let hints = waiting.hints(zz_core::vim::keymap::VIM);
             let (english, english_note) = lines(&hints, Language::En);
             let (japanese, japanese_note) = lines(&hints, Language::Ja);
             for (english, japanese) in english.iter().zip(&japanese) {

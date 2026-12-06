@@ -10,8 +10,10 @@
 
 use crate::search::Direction;
 
+use super::command::{ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
+pub use super::ex::Joining;
 pub use super::state::{CharCommand, Find, FindStop, MarkJump, Operator, Scope};
 
 /// キーの割り当ての 1 行
@@ -66,6 +68,21 @@ pub enum Chord {
     Char(char),
     /// Ctrl と文字（`Ctrl-r` なら `'r'`）
     Control(char),
+}
+
+impl Chord {
+    /// 案内に出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）
+    #[must_use]
+    pub fn label(self) -> Option<&'static str> {
+        const PRINTABLE: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        match self {
+            Self::Char(ch) => {
+                let at = PRINTABLE.find(ch)?;
+                PRINTABLE.get(at..at + ch.len_utf8())
+            }
+            Self::Control(_) => None,
+        }
+    }
 }
 
 /// 次のキーの意味を変える前置き
@@ -136,6 +153,48 @@ pub enum Bound {
     Char(CharCommand),
     /// オペレータのあと・Visual の `i` `a`
     TextObject(Scope),
+    Command(KeyCommand),
+}
+
+/// モーションでもオペレータでもないコマンド。名前は「何をするか」で付け、キーの文字は持たない
+/// （割り当て直しても意味が変わらないように）。Normal と Visual の両方で効くものは、中でモードを見る
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCommand {
+    /// 入力に入る（`i` `a` `I` `A` `gi` `gI`）。回数があれば、抜けるときに入力した文字列をその回数にする
+    Insert(InsertAt),
+    /// 直前の選択を選び直す（`gv`）
+    Reselect,
+    /// 行をつなぐ（`J` は空白 1 つで、`gJ` はそのまま。Visual では選んだ行）
+    Join(Joining),
+    /// 次 / 前のタブ（`gt` `gT`。回数の読み方は [`tab_requests`]）
+    Tab(Direction),
+    /// 検索バーを開く（`g/`。Vim の `/` はコマンドラインのまま）
+    OpenFindBar,
+    /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`。回数があれば、その行へ動いてから）
+    ScrollCursorTo(ScreenPosition),
+    /// 書いて閉じる（`ZZ`。`:x`）
+    SaveAndClose,
+    /// 書かずに閉じる（`ZQ`。`:q!`）
+    CloseWithoutSaving,
+    /// Visual・オペレータのあとの `gI`: 入力に入らず行頭へ動く（Neovim と同じ。案内に出さない）
+    LineStartOnly,
+}
+
+/// 入力をどこから始めるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsertAt {
+    /// `i`
+    Cursor,
+    /// `a`（空の行ではカーソルの位置）
+    After,
+    /// `I`（字下げのあと。空白だけの行では最後の空白の後ろ）
+    FirstNonBlank,
+    /// `A`
+    LineEnd,
+    /// `gI`（行頭。字下げの前）
+    LineStart,
+    /// `gi`（最後に入力を終えた所）
+    LastInsert,
 }
 
 /// モーション
@@ -216,9 +275,25 @@ pub enum ScreenLine {
 }
 
 const ALL: Places = Places::ALL;
+const NORMAL: Places = Places::NORMAL;
+const NO_OPERATOR: Places = Places::NO_OPERATOR;
+const NOT_NORMAL: Places = Places::NOT_NORMAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
     key(ch, ALL, Bound::Motion(motion))
+}
+
+const fn command(ch: char, places: Places, command: KeyCommand) -> Binding {
+    key(ch, places, Bound::Command(command))
+}
+
+const fn operator(ch: char, operator: Operator) -> Binding {
+    key(ch, ALL, Bound::Operator(operator))
+}
+
+/// `z` のあとの `t` `z` `b`（オペレータのあと `dz` は、次のキーごと捨てる）
+const fn scroll_to(ch: char, position: ScreenPosition) -> Binding {
+    command(ch, NO_OPERATOR, KeyCommand::ScrollCursorTo(position)).after(Lead::Scroll)
 }
 
 /// Vim の割り当て（Neovim の既定に合わせたもの）
@@ -270,6 +345,52 @@ pub const VIM: &[Binding] = &[
     motion('k', Motion::ScreenRow(Direction::Backward))
         .after(Lead::G)
         .hint(crate::text!("Up one display row")),
+    command('J', NO_OPERATOR, KeyCommand::Join(Joining::Raw))
+        .after(Lead::G)
+        .hint(crate::text!("Join lines without a space")),
+    command('v', NO_OPERATOR, KeyCommand::Reselect)
+        .after(Lead::G)
+        .hint(crate::text!("Reselect the last selection")),
+    command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert))
+        .after(Lead::G)
+        .hint(crate::text!("Insert where you last stopped typing")),
+    command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
+        .after(Lead::G)
+        .hint(crate::text!("Insert at the very start of the line")),
+    command('t', NORMAL, KeyCommand::Tab(Direction::Forward))
+        .after(Lead::G)
+        .hint(crate::text!("Next tab")),
+    command('T', NORMAL, KeyCommand::Tab(Direction::Backward))
+        .after(Lead::G)
+        .hint(crate::text!("Previous tab")),
+    command('/', NORMAL, KeyCommand::OpenFindBar)
+        .after(Lead::G)
+        .hint(crate::text!("Open the find bar")),
+    // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
+    command('I', NOT_NORMAL, KeyCommand::LineStartOnly).after(Lead::G),
+    // Visual なら選択に当て、オペレータのあとで同じものなら行に当てる（`gugu`）
+    operator('u', Operator::Lowercase)
+        .after(Lead::G)
+        .hint(crate::text!("Make lowercase")),
+    operator('U', Operator::Uppercase)
+        .after(Lead::G)
+        .hint(crate::text!("Make uppercase")),
+    operator('~', Operator::ToggleCase)
+        .after(Lead::G)
+        .hint(crate::text!("Swap case")),
+    // `Z` のあと
+    command('Z', NORMAL, KeyCommand::SaveAndClose)
+        .after(Lead::Z)
+        .hint(crate::text!("Save and close tab")),
+    command('Q', NORMAL, KeyCommand::CloseWithoutSaving)
+        .after(Lead::Z)
+        .hint(crate::text!("Close tab without saving")),
+    // `z` のあと
+    scroll_to('t', ScreenPosition::Top).hint(crate::text!("Scroll the cursor line to the top")),
+    scroll_to('z', ScreenPosition::Center)
+        .hint(crate::text!("Scroll the cursor line to the center")),
+    scroll_to('b', ScreenPosition::Bottom)
+        .hint(crate::text!("Scroll the cursor line to the bottom")),
     // `]` `[` のあと
     motion('c', Motion::Change(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward))
@@ -293,6 +414,28 @@ pub fn lookup(
             binding.lead == lead && binding.chord == chord && binding.places.contains(place)
         })
         .map(|binding| binding.bound)
+}
+
+/// 案内に出す行: 説明のある行のうち、その前置き・場所のもの（表の順）
+pub fn listed(
+    bindings: &[Binding],
+    lead: Option<Lead>,
+    place: Place,
+) -> impl Iterator<Item = &Binding> {
+    bindings.iter().filter(move |binding| {
+        binding.hint.is_some() && binding.lead == lead && binding.places.contains(place)
+    })
+}
+
+/// `gt`（`Forward`）`gT` の頼み: `{N}gt` は N 番目のタブ、回数なしの `gt` は次のタブ、
+/// `{N}gT` は N 個前のタブ（端で反対へ回る）
+#[must_use]
+pub fn tab_requests(direction: Direction, count: Option<usize>) -> Vec<TabRequest> {
+    match (direction, count) {
+        (Direction::Forward, Some(number)) => vec![TabRequest::Go(number.saturating_sub(1))],
+        (Direction::Forward, None) => vec![TabRequest::Next],
+        (Direction::Backward, count) => vec![TabRequest::Previous; count.unwrap_or(1)],
+    }
 }
 
 /// 今キーを打つ場所。Insert・置換・コマンドラインでは表を引かないので `None`

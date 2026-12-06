@@ -22,7 +22,7 @@ use crate::search::Direction;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
-use super::keymap::{Place, place};
+use super::keymap::{self, Binding, Bound, Lead, Place, place};
 use super::state::{
     CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, Register,
 };
@@ -130,7 +130,7 @@ impl Vim {
         Some(KeyHints {
             contents,
             more,
-            ..waiting.hints()
+            ..waiting.hints(keymap::VIM)
         })
     }
 }
@@ -309,13 +309,13 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     let operator = pending.operator.map(|(operator, _)| operator);
     let place = place(mode, pending)?;
     Some(match pending.prefix {
-        Some(Prefix::G) => Waiting::G(place),
-        Some(Prefix::Z) => Waiting::Close,
+        Some(Prefix::Lead(Lead::G)) => Waiting::G(place),
+        Some(Prefix::Lead(Lead::Z)) => Waiting::Close,
         // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、案内するものがない
-        Some(Prefix::Scroll) if operator.is_some() => return None,
-        Some(Prefix::Scroll) => Waiting::Scroll,
+        Some(Prefix::Lead(Lead::Scroll)) if operator.is_some() => return None,
+        Some(Prefix::Lead(Lead::Scroll)) => Waiting::Scroll,
+        Some(Prefix::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction),
         Some(Prefix::TextObject(_)) => Waiting::TextObject,
-        Some(Prefix::Bracket(direction)) => Waiting::Bracket(direction),
         Some(Prefix::Char(command)) => match command {
             CharCommand::Register => Waiting::Register,
             CharCommand::SetMark => Waiting::SetMark,
@@ -331,46 +331,6 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
 const fn hint(keys: &'static str, description: &'static str) -> KeyHint {
     KeyHint { keys, description }
 }
-
-/// `g` のあとのモーション（どこで打っても受け付ける）
-const G_MOTIONS: &[KeyHint] = &[
-    hint("g", crate::text!("Go to the first line")),
-    hint("e", crate::text!("Back to the end of the previous word")),
-    hint("E", crate::text!("Back to the end of the previous WORD")),
-    hint("_", crate::text!("Last non-blank character of the line")),
-    hint("j", crate::text!("Down one display row")),
-    hint("k", crate::text!("Up one display row")),
-];
-
-/// 大文字・小文字のオペレータ（Normal なら続けてモーション、Visual なら選択に当てる）
-const G_CASE: &[KeyHint] = &[
-    hint("u", crate::text!("Make lowercase")),
-    hint("U", crate::text!("Make uppercase")),
-    hint("~", crate::text!("Swap case")),
-];
-
-const G_JOIN: KeyHint = hint("J", crate::text!("Join lines without a space"));
-const G_RESELECT: KeyHint = hint("v", crate::text!("Reselect the last selection"));
-
-/// Normal モードの `g` だけが受け付けるもの
-const G_NORMAL_ONLY: &[KeyHint] = &[
-    hint("i", crate::text!("Insert where you last stopped typing")),
-    hint("I", crate::text!("Insert at the very start of the line")),
-    hint("t", crate::text!("Next tab")),
-    hint("T", crate::text!("Previous tab")),
-    hint("/", crate::text!("Open the find bar")),
-];
-
-const CLOSE: &[KeyHint] = &[
-    hint("Z", crate::text!("Save and close tab")),
-    hint("Q", crate::text!("Close tab without saving")),
-];
-
-const SCROLL: &[KeyHint] = &[
-    hint("t", crate::text!("Scroll the cursor line to the top")),
-    hint("z", crate::text!("Scroll the cursor line to the center")),
-    hint("b", crate::text!("Scroll the cursor line to the bottom")),
-];
 
 /// オペレータのあとの、代表的なモーション（ほかのモーションも受け付ける）
 const OPERATOR_TARGETS: &[KeyHint] = &[
@@ -447,28 +407,46 @@ const fn line_key(operator: Operator) -> KeyHint {
     hint(keys, crate::text!("The whole line"))
 }
 
+/// 前置き（`g` `Z` `z` `]` `[`）のあとのキーの案内。キーの割り当ての表（`bindings`）の、説明のある行から作る（表の順）。
+/// オペレータのあとでは、オペレータの行は同じオペレータのものだけを「行に当てる」として出す
+/// （`gugu` `gUgU` `g~g~` は `guu` と同じ）
+fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
+    keymap::listed(bindings, Some(lead), place)
+        .filter_map(|binding| {
+            let keys = binding.chord.label()?;
+            match (binding.bound, place) {
+                (Bound::Operator(operator), Place::AfterOperator(pending)) => {
+                    (operator == pending).then(|| line_key(operator))
+                }
+                _ => Some(hint(keys, binding.hint?)),
+            }
+        })
+        .collect()
+}
+
 impl Waiting {
-    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_hints`] が足す）
+    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_hints`] が足す）。`g` `Z` `z` `]` `[` のあとは
+    /// キーの割り当ての表（`bindings`）から作る
     #[must_use]
-    pub fn hints(self) -> KeyHints {
+    pub fn hints(self, bindings: &[Binding]) -> KeyHints {
         let listed = |parts: &[&[KeyHint]]| KeyHints {
             contents: Vec::new(),
             more: 0,
             entries: parts.concat(),
             note: None,
         };
+        let after = |lead: Lead, place: Place| KeyHints {
+            contents: Vec::new(),
+            more: 0,
+            entries: after_lead(bindings, lead, place),
+            note: None,
+        };
         match self {
-            Self::G(Place::Normal) => {
-                listed(&[G_MOTIONS, &[G_JOIN, G_RESELECT], G_NORMAL_ONLY, G_CASE])
-            }
-            Self::G(Place::Visual) => listed(&[G_MOTIONS, &[G_JOIN, G_RESELECT], G_CASE]),
-            // `gugu` `gUgU` `g~g~` は `guu` と同じ（行に当てる）
-            Self::G(Place::AfterOperator(operator)) => match operator.case_key() {
-                Some(_) => listed(&[G_MOTIONS, &[line_key(operator)]]),
-                None => listed(&[G_MOTIONS]),
-            },
-            Self::Close => listed(&[CLOSE]),
-            Self::Scroll => listed(&[SCROLL]),
+            Self::G(place) => after(Lead::G, place),
+            // `Z` は Normal でだけ待つ。`z` `]` `[` はどこで打っても同じキーを受け付ける
+            Self::Close => after(Lead::Z, Place::Normal),
+            Self::Scroll => after(Lead::Scroll, Place::Normal),
+            Self::Bracket(direction) => after(Lead::Bracket(direction), Place::Normal),
             Self::Operator(operator) => KeyHints {
                 contents: Vec::new(),
                 more: 0,
@@ -481,12 +459,6 @@ impl Waiting {
             Self::JumpMark => listed(&[JUMP_MARK]),
             Self::Record => listed(&[RECORD]),
             Self::Play => listed(&[PLAY]),
-            Self::Bracket(Direction::Forward) => {
-                listed(&[&[hint("c", crate::text!("Next change"))]])
-            }
-            Self::Bracket(Direction::Backward) => {
-                listed(&[&[hint("c", crate::text!("Previous change"))]])
-            }
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::mode::ModeKind;
 use crate::search::{CaseSensitivity, Direction, lower, upper};
 
 use super::command::Prompt;
+use super::keymap::Lead;
 use super::text::{Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -513,18 +514,12 @@ impl Find {
 /// 回数・オペレータのあとで、次のキーの意味を変える前置き
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Prefix {
-    /// `g`
-    G,
-    /// `Z`（`ZZ` `ZQ`）
-    Z,
-    /// `z`（`zz` `zt` `zb`）
-    Scroll,
+    /// `g` `Z` `z` `]` `[` のあとで、続きのキーを待つ（続きのキーはキーの割り当ての表で引く）
+    Lead(Lead),
     /// オペレータや Visual モードのあとの `i` / `a`
     TextObject(Scope),
     /// `r` `f` などのあとで、次の 1 文字を待つ
     Char(CharCommand),
-    /// `]`（次へ）`[`（前へ）のあとで、次のキーを待つ（`]c` `[c`）
-    Bracket(Direction),
 }
 
 /// 入力途中のキー（`2d3` `dg` `di` `"a2` など）
@@ -556,9 +551,11 @@ impl Pending {
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
-            Some(Prefix::G) => result.push('g'),
-            Some(Prefix::Z) => result.push('Z'),
-            Some(Prefix::Scroll) => result.push('z'),
+            Some(Prefix::Lead(Lead::G)) => result.push('g'),
+            Some(Prefix::Lead(Lead::Z)) => result.push('Z'),
+            Some(Prefix::Lead(Lead::Scroll)) => result.push('z'),
+            Some(Prefix::Lead(Lead::Bracket(Direction::Forward))) => result.push(']'),
+            Some(Prefix::Lead(Lead::Bracket(Direction::Backward))) => result.push('['),
             Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
             Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
             Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
@@ -569,8 +566,6 @@ impl Pending {
             Some(Prefix::Char(CharCommand::Record)) => result.push('q'),
             Some(Prefix::Char(CharCommand::Play)) => result.push('@'),
             Some(Prefix::Char(CharCommand::Register)) => result.push('"'),
-            Some(Prefix::Bracket(Direction::Forward)) => result.push(']'),
-            Some(Prefix::Bracket(Direction::Backward)) => result.push('['),
             None => {}
         }
         result

@@ -38,6 +38,7 @@ mod execute;
 mod global;
 mod increment;
 mod insert;
+mod key_command;
 mod lines;
 mod macros;
 mod marks;
