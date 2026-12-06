@@ -34,10 +34,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
     ),
     (
-        ">> and << in Normal (and Tab / Shift-Tab on Markdown list items) cover it",
-        "Normal の >> と <<（Markdown のリストの項目では Tab / Shift-Tab）で足りる",
-    ),
-    (
         "A Ctrl key typed after g z Z ] [ or after a key that waits for a character (f t r m q @ and so on) works as if typed alone (g Ctrl-d scrolls)",
         "g z Z ] [ や、1 文字を待つキー（f t r m q @ など）のあとの Ctrl のキーは、それだけを打ったのと同じに効く（g Ctrl-d はスクロールする）",
     ),
@@ -393,6 +389,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Counted text objects are not supported",
         "回数付きのテキストオブジェクトは入れていない",
     ),
+    (
+        "Ctrl-t and Ctrl-d in a counted insert (3A, 3., 2o) or a block insert shift the line once; the text typed is repeated or copied without the shift",
+        "回数付きの入力（3A・3.・2o）や矩形の挿入の中の Ctrl-t Ctrl-d は 1 回だけずらす。打った文字列はずらさずに繰り返す・写す",
+    ),
     ("Curly braces", "波括弧"),
     ("Current", "今"),
     ("Cut", "カット"),
@@ -605,8 +605,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert の Enter は、カーソルの後ろの空白を残す（Markdown のリストの項目を除く）",
     ),
     (
-        "In Insert mode, indent / outdent the line",
-        "Insert で行を字下げする / 字下げを戻す",
+        "In Insert mode, delete all the indent of the line and give it back on the next line",
+        "Insert で行の字下げをすべて消し、次の行で戻す",
     ),
     (
         "In Replace mode after r, erasing back past where typing started does not undo what r replaced",
@@ -637,6 +637,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "回数付きの R で、改行・行頭を越えて消す・Tab のあとに消すときの結果は Neovim と違ってよい",
     ),
     ("Indent", "字下げする"),
+    (
+        "Indent / outdent the line by the indent width; 0 Ctrl-d deletes the typed 0 and all the indent",
+        "行を字下げの幅だけ字下げする / 戻す。0 Ctrl-d は打った 0 と字下げをすべて消す",
+    ),
     ("Insert", "Insert"),
     (
         "Insert / delete by the indent width (smarttab)",
@@ -903,6 +907,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はキーを打ち直すので、列によって空白の数が変わる",
     ),
     (
+        "Neovim types the keys again for the count and shifts each time, and in a block copies part of the indent into the other lines. Rarely typed",
+        "Neovim は回数の分だけキーを打ち直して毎回ずらし、矩形では字下げの一部をほかの行に写す。めったに打たない",
+    ),
+    (
         "Neovim updates the remembered column even when the motion fails. zz keeps one rule: a failed motion changes nothing",
         "Neovim は失敗しても保つ列を変える。zz は「失敗したら何も変えない」の 1 つの規則にする",
     ),
@@ -973,8 +981,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u r。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u r t d in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-t (new tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u r t d。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）・Ctrl-t（新しいタブ）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1128,6 +1136,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Rarely typed, and matching gains nothing: quirks of the replace stack of Neovim and of where it starts typing",
         "めったに打たず、まねても得がない。Neovim の replace stack と入力の始まりの癖",
+    ),
+    (
+        "Rarely typed. 0 Ctrl-d deletes all the indent",
+        "めったに打たない。0 Ctrl-d で字下げをすべて消せる",
     ),
     (
         "Rarely typed. Selecting first with v, V or Ctrl-v does the same",

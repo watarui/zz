@@ -211,6 +211,10 @@ pub enum Skip {
     /// `Ctrl-R` で貼った入力を回数付きの `.` で繰り返す。Neovim は矩形の幅を行末より先まで覚え、`o` の直後は
     /// 字下げの前に貼って字下げを残し、回数の分だけ貼り直し、矩形の `c` は最初の行に入れたものを下の行にも写す
     RegisterPutInInsert,
+    /// Insert モードの `Ctrl-T` `Ctrl-D` を、回数付きの入力（`3A` `2o`）か矩形の挿入の中で打つ。それを含む入力を
+    /// 回数付きの `.` で繰り返す。Neovim は回数の分だけキーを打ち直して何度もずらし、矩形では字下げの一部を
+    /// ほかの行に写す
+    CountedInsertShift,
 }
 
 impl Skip {
@@ -233,6 +237,7 @@ impl Skip {
         Self::CountedObjectRepeat,
         Self::EmptyLastLine,
         Self::RegisterPutInInsert,
+        Self::CountedInsertShift,
     ];
 }
 
@@ -336,6 +341,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         INSERT,
         crate::text!(
             "Insert a register as typed (Ctrl-r a); Ctrl-r Ctrl-o puts it as is, Ctrl-r Ctrl-p fixes its indent"
+        ),
+        Origin::Neovim,
+    ),
+    other(
+        &["Ctrl-t", "Ctrl-d"],
+        INSERT,
+        crate::text!(
+            "Indent / outdent the line by the indent width; 0 Ctrl-d deletes the typed 0 and all the indent"
         ),
         Origin::Neovim,
     ),
@@ -597,6 +610,17 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::other("Ctrl-r", INSERT)]),
+    note(
+        &["3A<C-t>", "2o<C-d>", "<C-v>jI<C-t>"],
+        crate::text!(
+            "Ctrl-t and Ctrl-d in a counted insert (3A, 3., 2o) or a block insert shift the line once; the text typed is repeated or copied without the shift"
+        ),
+        skipped(Skip::CountedInsertShift),
+        crate::text!(
+            "Neovim types the keys again for the count and shifts each time, and in a block copies part of the indent into the other lines. Rarely typed"
+        ),
+    )
+    .on(&[Row::other("Ctrl-t", INSERT)]),
     // Neovim と違う。差分テストはそのキーを作らない
     note(
         &["u", "Ctrl-r"],
@@ -856,10 +880,12 @@ pub const NOTES: &[Note] = &[
         crate::text!("Needs the comment marks of each language"),
     ),
     note(
-        &["Ctrl-t", "Ctrl-d"],
-        crate::text!("In Insert mode, indent / outdent the line"),
+        &["^ Ctrl-d"],
+        crate::text!(
+            "In Insert mode, delete all the indent of the line and give it back on the next line"
+        ),
         Stance::OnRequest,
-        crate::text!(">> and << in Normal (and Tab / Shift-Tab on Markdown list items) cover it"),
+        crate::text!("Rarely typed. 0 Ctrl-d deletes all the indent"),
     ),
     note(
         &["g*", "g#"],

@@ -952,3 +952,78 @@ fn insert_ctrl_r_repeats_with_dot_macros_and_counts() {
         ),
     ]);
 }
+
+/// Insert モードの `Ctrl-T` `Ctrl-D`: 行の字下げを字下げの幅の倍数へずらし（空白で入れ直す）、カーソルは同じ文字の
+/// 上に残る。字下げの中にいたら、最初の空白でない文字までの列の差を保つ
+#[test]
+fn insert_ctrl_t_and_ctrl_d_shift_the_line() {
+    check(&[
+        ("|abc", "A<C-t>Z<Esc>", "    abc|Z"),
+        ("|abc", "i<C-t>Z<Esc>", "    |Zabc"),
+        ("    a|bc", "i<C-d>Z<Esc>", "a|Zbc"),
+        ("      abc|", "A<C-t>Z<Esc>", "        abc|Z"),
+        ("      abc|", "A<C-d>Z<Esc>", "    abc|Z"),
+        ("   abc|", "A<C-t><Esc>", "    ab|c"),
+        ("   abc|", "A<C-d><Esc>", "ab|c"),
+        ("\tabc|", "A<C-t>Z<Esc>", "        abc|Z"),
+        ("\tabc|", "A<C-d>Z<Esc>", "abc|Z"),
+        ("|abc", "i<C-d>Z<Esc>", "|Zabc"),
+        ("ab|c", "iX<C-t>Y<Esc>", "    abX|Yc"),
+        ("  語|", "A<C-t>Z<Esc>", "    語|Z"),
+        // 字下げの中
+        ("  |  abc", "i<C-t>Z<Esc>", "      |Z  abc"),
+        ("|    abc", "i<C-d>Z<Esc>", "|Zabc"),
+        ("    |    abc", "i<C-d>Z<Esc>", "|Z    abc"),
+        ("    |abc", "gI<C-t>Z<Esc>", "    |Z    abc"),
+        ("    |abc", "I<C-t>Z<Esc>", "        |Zabc"),
+        // 空白だけの行は、行全体が字下げ
+        ("  |  ", "A<C-t>Z<Esc>", "        |Z"),
+        ("  |  ", "i<C-t>Z<Esc>", "      |Z  "),
+        ("|", "A<C-t><Esc>", "   | "),
+        ("|", "A<C-t>Z<Esc>", "    |Z"),
+    ]);
+}
+
+/// 自動で入れた字下げに何も打っていない行（`o` の直後）は、ずらしても何も打っていないまま（抜けたら字下げを
+/// 消す）。改行した次の行は、ずらした字下げを受け継ぐ。`0 Ctrl-D` は打った `0` と字下げをすべて消す
+#[test]
+fn insert_ctrl_t_and_ctrl_d_keep_the_auto_indent_untouched() {
+    check(&[
+        ("|abc", "o<C-t><Esc>", "abc\n|"),
+        ("|abc", "o<C-t>Z<Esc>", "abc\n    |Z"),
+        ("    |abc", "o<C-d><Esc>", "    abc\n|"),
+        ("    |abc", "o<C-d>Z<Esc>", "    abc\n|Z"),
+        ("|abc", "o<C-t><C-d><Esc>", "abc\n|"),
+        ("|abc", "oZ<C-t><C-t><Esc>", "abc\n        |Z"),
+        ("|abc", "A<C-t>Z<CR>Y<Esc>", "    abcZ\n    |Y"),
+        ("|abc", "A<C-t><CR><Esc>", "    abc\n|"),
+        ("    |abc", "A0<C-d>Z<Esc>", "abc|Z"),
+        ("    |abc", "A0<C-d>Z<CR>Y<Esc>", "abcZ\n|Y"),
+        ("    |ab", "A1<C-d>0<C-d>Z<Esc>", "ab1|Z"),
+        ("    |ab", "A0<C-t>Z<Esc>", "        ab0|Z"),
+        ("    |ab", "cc<C-d>Z<Esc>", "|Z"),
+        ("    |ab", "S<C-t><Esc>", "|"),
+        ("    |ab", "cc<C-t>Z<Esc>", "        |Z"),
+        ("  ab|c", "A<C-t><C-r>\"<Esc>", "    abc|R"),
+        // `0` を打った直後でなければ、ふつうの `Ctrl-D`
+        ("    ab|0", "A<C-d>Z<Esc>", "ab0|Z"),
+        // `Ctrl-W` は、ずらした行の入力の始まりで止まる
+        ("    |abc", "A<C-t><C-w>Z<Esc>", "        |Z"),
+        ("    |abc", "AX<C-t><C-w><C-w>Z<Esc>", "        |Z"),
+        ("    |abc", "iX<C-d><C-w><C-w>Z<Esc>", "|Zabc"),
+    ]);
+}
+
+/// `.` とマクロは `Ctrl-T` `Ctrl-D` を打ち直す（そのときの字下げからずらす）。`U` で行を戻せる
+#[test]
+fn insert_ctrl_t_and_ctrl_d_repeat_with_dot_and_macros() {
+    check(&[
+        ("|abc\ndef", "A<C-t>Z<Esc>j.", "    abcZ\n    def|Z"),
+        ("|abc\ndef", "AZ<C-t>Y<Esc>j.", "    abcZY\n    defZ|Y"),
+        ("|abc", "o<C-t><C-t><Esc>.", "abc\n\n|"),
+        ("    |abc\n    def", "A0<C-d>Z<Esc>j.", "abcZ\ndef|Z"),
+        ("    |abc\n    def", "qaA0<C-d>Z<Esc>jq@a", "abcZ\ndef|Z"),
+        ("|abc\ndef", "qaA<C-t>Z<Esc>jq@a", "    abcZ\n    def|Z"),
+        ("|abc", "A<C-t>Z<Esc>U", "ab|c"),
+    ]);
+}

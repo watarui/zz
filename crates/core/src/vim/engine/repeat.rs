@@ -214,7 +214,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         pieces.extend(keys.iter().copied().map(MacroStep::Key));
     }
 
-    /// `.` の記録で、入力の始まりを `at` に置き直す（`Ctrl-R` で貼ったものの後ろ）
+    /// `.` の記録で、入力の始まりを `at` に置き直す（`Ctrl-R` で貼ったものの後ろ・`Ctrl-T` `Ctrl-D` のあと）
     pub(super) fn restart_recorded_insert(&mut self, at: usize) {
         if let Some(Recording {
             insert_start: Some(start),

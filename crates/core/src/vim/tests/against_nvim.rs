@@ -54,7 +54,8 @@
 //!
 //! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に
 //! `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS のクリップボードなので比べない。番号付きのレジスタ（`"1`）は
-//! zz にないので作らない。Insert モードでは `Ctrl-R` で `"` `a` `0` のレジスタも入れる。
+//! zz にないので作らない。Insert モードでは `Ctrl-R` で `"` `a` `0` のレジスタも入れ、`Ctrl-T` `Ctrl-D`
+//! `0 Ctrl-D` で字下げをずらす。
 //!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
 //! 変わる。zz は入れた文字列を繰り返す）。
@@ -248,11 +249,15 @@ const VISUAL_OBJECTS: &[&str] = &[
     "a<",
 ];
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw"];
-/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れる）
-const TYPED: &[&str] = &["", "Z", "Z Z", "<C-r>\"", "Z<C-r>a", "<C-r>0"];
+/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ、`Ctrl-T` `Ctrl-D` で字下げをずらす）。Insert モードに
+/// 入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D`（画面送り）にならないよう、`Ctrl-D` の前は
+/// `a`（Normal なら Insert に入る）
+const TYPED: &[&str] = &[
+    "", "Z", "Z Z", "<C-r>\"", "Z<C-r>a", "<C-r>0", "<C-t>Z", "a<C-d>", "a0<C-d>",
+];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
-    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u",
+    "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u", "C-t", "C-d",
 ];
 /// 置換モード（`R`）で打つもの（`j` `k` は入れない。`jk` で抜けるのは zz の設定）
 const REPLACED: &[&str] = &[
@@ -895,7 +900,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 9] = [
+    let checks: [(Skip, bool); 10] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -917,6 +922,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::JoinFromLastLine, joins_from_the_last_line(vim, key)),
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
         (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
+        (Skip::CountedInsertShift, counted_insert_shift(vim, key)),
     ];
     checks
         .into_iter()
@@ -1293,6 +1299,39 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
     }
 }
 
+/// 次に `key` を打つと、Insert モードの `Ctrl-T` `Ctrl-D` を回数付きの入力か矩形の挿入の中で打つか、それを含む
+/// 入力を回数付きの `.` で繰り返す（[`Skip::CountedInsertShift`]。Neovim は回数の分だけ打ち直してずらす）
+fn counted_insert_shift(vim: &Harness, key: &str) -> bool {
+    match &vim.vim.mode {
+        Mode::Insert(insert) => {
+            matches!(key, "<C-t>" | "<C-d>")
+                && insert.register.is_none()
+                && (insert.repeat.is_some()
+                    || matches!(insert.on_leave, OnLeave::ReplicateBlock(_)))
+        }
+        Mode::Normal => {
+            let pending = &vim.vim.pending;
+            key == "."
+                && pending.count.is_some()
+                && pending.operator.is_none()
+                && pending.prefix.is_none()
+                && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
+                    change.pieces.iter().any(|piece| {
+                        matches!(
+                            piece,
+                            MacroStep::Key(KeyInput {
+                                key: Key::Char('t' | 'd'),
+                                modifier: Modifier::Control,
+                                ..
+                            })
+                        )
+                    })
+                })
+        }
+        _ => false,
+    }
+}
+
 /// Insert モードの `Ctrl-R`（入れ方 `how`）でレジスタ `name` を打たずに貼るなら、その形
 fn put_kind(vim: &Harness, how: RegisterInsert, name: char) -> Option<RegisterKind> {
     let name = RegisterName::parse(name)?;
@@ -1560,6 +1599,7 @@ fn every_skip_has_a_case() {
             Skip::CountedObjectRepeat => ("|a b c d e", "daw2."),
             Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
+            Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

@@ -3,7 +3,7 @@
 //! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
 //! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）と、`Ctrl-R`（レジスタを入れる。
-//! `engine/insert_register.rs`）だけ。
+//! `engine/insert_register.rs`）と、`Ctrl-T` `Ctrl-D`（字下げをずらす。`engine/insert_shift.rs`）だけ。
 //! 素通しするキーも見て、自動で入れた字下げのあとに何か打ったかを覚えておく（何も打たずに抜けたら字下げを消す。
 //! 何も打たずに改行したら、改行はエディタに任せて、その行の字下げを消す）。
 
@@ -155,6 +155,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.after_leaving_insert(leave_at, indent);
             return true;
         }
+        if control && let Key::Char(ch @ ('t' | 'd')) = key {
+            self.shift_insert_line(ch == 't', input);
+            return true;
+        }
         let (Key::Char(ch), false) = (key, control) else {
             return self.insert_other_key(key, control, cursor);
         };
@@ -222,6 +226,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 insert.typed();
             }
             insert.pending_escape = starts_sequence.then_some((ch, input.at));
+            insert.last_char = Some(ch);
         }
         false
     }
@@ -245,6 +250,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return false;
         };
         insert.pending_escape = None;
+        insert.last_char = None;
         match key {
             // エディタが改行して、次の行に字下げを入れる
             Key::Enter => insert.broke_line(),
@@ -431,6 +437,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             on_leave,
             repeat: None,
             register: None,
+            last_char: None,
         });
         self.vim.memory.desired_column = None;
         if let Some(recording) = &mut self.vim.memory.recording {

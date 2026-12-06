@@ -134,6 +134,8 @@ pub struct Insert {
     pub repeat: Option<InsertRepeat>,
     /// `Ctrl-R` を打って、レジスタの名前を待っているなら、その入れ方
     pub register: Option<RegisterInsert>,
+    /// 直前のキーが（Ctrl の付かない）文字なら、その文字（`0 Ctrl-D` で使う。Neovim の `lastc`）
+    pub last_char: Option<char>,
 }
 
 /// Insert モードの `Ctrl-R` でレジスタを入れる入れ方（Neovim の `ins_reg`）

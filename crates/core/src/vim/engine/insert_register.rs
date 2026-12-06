@@ -28,6 +28,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn wait_for_register(&mut self) {
         if let Mode::Insert(insert) = &mut self.vim.mode {
             insert.pending_escape = None;
+            insert.last_char = None;
             insert.register = Some(RegisterInsert::Typed);
         }
     }
