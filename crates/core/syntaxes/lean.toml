@@ -2,6 +2,7 @@
 # Block comments do not nest here: /- a /- b -/ c -/ ends at the first -/.
 name = "Lean"
 extensions = ["lean"]
+line_comment = "--"
 
 # /-- doc -/ and /-! module doc -/
 [[rules]]

@@ -7,7 +7,7 @@
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
 use crate::vim::keymap::{self, Bound, Chord, KeyCommand, Lead, Motion};
-use crate::vim::state::{CharCommand, Prefix, RegisterName, VisualKind};
+use crate::vim::state::{CharCommand, Operator, Prefix, RegisterName, VisualKind};
 
 use super::Step;
 
@@ -71,11 +71,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.vim.pending.count = Some(count.min(MAX_COUNT));
             return;
         }
-        // `guu` `gUU` `g~~` `gqq`（`gugu` などは `g` の処理で受ける。`gww` は `gw` と `w`）
+        // `guu` `gUU` `g~~` `gqq` `gcc`（`gugu` などは `g` の処理で受ける。`gww` は `gw` と `w`。`gcgc` は
+        // 行ではなくコメントの行のかたまり）。`gcc` は Neovim では `gc` と別の割り当てなので、間に `v` `V` `Ctrl-V`
+        // をはさむと（`gcVc`）`c` は別のオペレータになって打ちかけをやめる
         if let Some((operator, _)) = self.vim.pending.operator
             && operator.line_key() == Some(ch)
+            && !(operator == Operator::Comment && self.force.is_some())
         {
-            self.operator_key(operator);
+            self.apply_to_lines(operator);
             return;
         }
         let bound = self.lookup(None, Chord::Char(ch));

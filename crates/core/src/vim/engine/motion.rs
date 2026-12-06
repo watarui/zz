@@ -247,8 +247,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // `>` `<` の着地は、`$` `g_` `{N}|` なら動いた先の列、ほかは動く前の列（Neovim の `curswant` を
             // 決めるモーションと決めないモーション）。`d` は、行をまたいで行単位になった `2D` も、ほかの行単位の
             // `d` と同じく動く前の列（Neovim は文字単位のモーションの `>` `<` には `nostartofline` の列を使わず、
-            // 行単位になった `d` には使う）
-            if super::operator::shift_direction(operator).is_some() {
+            // 行単位になった `d` には使う）。オペレータのあとの `V` で行単位にしたなら動く前の列（`>V$`）
+            if super::operator::shift_direction(operator).is_some()
+                && self.force != Some(VisualKind::Line)
+            {
                 match motion {
                     Motion::LineEnd | Motion::LastNonBlank => {
                         self.vim.memory.desired_column = Some(DisplayColumn::End);

@@ -669,7 +669,12 @@ pub const VIM: &[Binding] = &[
         .unlisted(),
     operator('q', Operator::Format)
         .after(Lead::G),
+    // 同じ理由で、`gq` とほぼ同じ `gw` も出さない
     operator('w', Operator::FormatKeepCursor)
+        .after(Lead::G)
+        .unlisted(),
+    // オペレータのあと（`dgc` `gcgc`）は、カーソルの行を含むコメントの行（`engine/comment.rs`）
+    operator('c', Operator::Comment)
         .after(Lead::G),
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
@@ -931,7 +936,7 @@ mod tests {
         assert_eq!(taken, "abdefruvxy");
     }
 
-    const OPERATORS: [Operator; 11] = [
+    const OPERATORS: [Operator; 12] = [
         Operator::Delete,
         Operator::Yank,
         Operator::Change,
@@ -943,6 +948,7 @@ mod tests {
         Operator::Rot13,
         Operator::Format,
         Operator::FormatKeepCursor,
+        Operator::Comment,
     ];
 
     /// オペレータの書き方（[`Operator::key`]。打ちかけのキーの表示に使う）を表で引くと、元のオペレータに戻る

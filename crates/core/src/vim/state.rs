@@ -35,8 +35,10 @@ pub struct Settings {
     /// キーの割り当て（Normal・Visual・オペレータのあとで、どのキーが何か。既定は [`keymap::VIM`]）
     pub bindings: &'static [Binding],
     /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
-    /// zz が言語で Vim の動きを変えるのはここだけ
+    /// zz が言語で Vim の動きを変えるのはここと `line_comment` だけ
     pub lists: Lists,
+    /// `gc` で付け外しする行のコメントの記号（`//` `#` `--`。言語で決まる）。ない言語では `gc` は知らせて何もしない
+    pub line_comment: Option<String>,
     /// `"%` で読むファイルの名前（絶対パス）。保存していなければ `None`
     pub file_name: Option<String>,
 }
@@ -50,6 +52,7 @@ impl Default for Settings {
             clipboard: ClipboardSync::Always,
             bindings: keymap::VIM,
             lists: Lists::Off,
+            line_comment: None,
             file_name: None,
         }
     }
@@ -378,6 +381,8 @@ pub enum Operator {
     Format,
     /// `gw`: 行を整形する（カーソルは動かさない）
     FormatKeepCursor,
+    /// `gc`: 行のコメントを付け外しする（`engine/comment.rs`）
+    Comment,
 }
 
 impl Operator {
@@ -395,6 +400,7 @@ impl Operator {
             Self::Rot13 => "g?",
             Self::Format => "gq",
             Self::FormatKeepCursor => "gw",
+            Self::Comment => "gc",
         }
     }
 
@@ -410,12 +416,13 @@ impl Operator {
         }
     }
 
-    /// `g` で始まるオペレータを行に当てる 2 つ目のキー（`guu` の `u`、`gqq` の `q`）。`gw` にはない（`gww` は
-    /// `gw` と `w` で、次の語までに当てる。ふつうは今の行になる。Neovim と同じ）
+    /// `g` で始まるオペレータを行に当てる 2 つ目のキー（`guu` の `u`、`gqq` の `q`、`gcc` の `c`）。`gw` にはない
+    /// （`gww` は `gw` と `w` で、次の語までに当てる。ふつうは今の行になる。Neovim と同じ）
     #[must_use]
     pub const fn line_key(self) -> Option<char> {
         match self {
             Self::Format => Some('q'),
+            Self::Comment => Some('c'),
             _ => self.case_key(),
         }
     }

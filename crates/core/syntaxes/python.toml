@@ -1,4 +1,5 @@
 name = "Python"
 extensions = ["py", "pyi", "pyw"]
 first_line = '^#!.*\bpython[0-9.]*\b'
+line_comment = "#"
 grammar = "python"

@@ -209,3 +209,14 @@ fn inner_word_on_an_empty_line_selects_the_line_break() {
         ("|\n    x.] 0x1f", "diw", "|\n    x.] 0x1f"),
     ]);
 }
+
+/// 行末を越える回数の `r` は何もせずに失敗する（鳴らす。マクロはそこで止まる）。2026-12-07 の seed 7 で、Neovim が
+/// 失敗のすぐあとの `gc`（割り当て）を捨てる癖を見分けるときに見つけた
+#[test]
+fn replacing_past_the_line_end_fails() {
+    let mut vim = Harness::new("x|1\nab");
+    vim.keys("2rQ");
+    assert!(vim.vim.failed);
+    assert_eq!(vim.marked(), "x|1\nab");
+    check(&[("x|1\nab", "qa2rQjq@a", "x1\na|b")]);
+}

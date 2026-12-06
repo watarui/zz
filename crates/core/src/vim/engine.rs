@@ -15,6 +15,7 @@
 //! | `engine/motion.rs` | モーション（`hjkl` `w` `e` `f` `%` `H` `M` `L` `gg` `G` `{` `}` …）の行き先とスクロール（`Ctrl-d` など） |
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
 //! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
+//! | `engine/comment.rs` | コメントの付け外し（`gc` `gcc`、オペレータのあとの `gc`） |
 //! | `engine/edit.rs` | オペレータを使わない小さな編集（`r` `~` `J`） |
 //! | `engine/line_undo.rs` | `U`（最後に変えた 1 行を戻す）と、そのために変える前の行を覚える |
 //! | `engine/increment.rs` | 数を足す・引く（`Ctrl-A` `Ctrl-X`。Visual の `g Ctrl-A` で連番） |
@@ -38,6 +39,7 @@
 
 mod block;
 mod command_line;
+mod comment;
 mod edit;
 mod execute;
 mod format;

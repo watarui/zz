@@ -1,3 +1,4 @@
 name = "YAML"
 extensions = ["yaml", "yml"]
+line_comment = "#"
 grammar = "yaml"

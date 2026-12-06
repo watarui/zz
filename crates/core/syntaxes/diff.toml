@@ -1,3 +1,4 @@
 name = "Diff"
 extensions = ["diff", "patch"]
+line_comment = "#"
 grammar = "diff"

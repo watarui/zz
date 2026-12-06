@@ -55,8 +55,8 @@ fn join(
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `r{char}`: カーソルから回数分の文字を置き換える。行末を越えるなら何もしない。置き換えた 1 文字（回数に
-    /// よらない）は最後に入力したもの（`".`）になる（Neovim の `set_last_insert` と同じ）
+    /// `r{char}`: カーソルから回数分の文字を置き換える。行末を越えるなら何もせず失敗する（マクロが止まる。Neovim と
+    /// 同じ）。置き換えた 1 文字（回数によらない）は最後に入力したもの（`".`）になる（Neovim の `set_last_insert` と同じ）
     pub(super) fn replace_chars(&mut self, replacement: char) {
         let count = self.take_count();
         let cursor = self.cursor();
@@ -65,6 +65,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let mut end = cursor;
         for _ in 0..count {
             if end >= line_end {
+                self.vim.failed = true;
                 return;
             }
             end = self.text.next(end);

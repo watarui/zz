@@ -1,3 +1,4 @@
 name = "Scala"
 extensions = ["scala", "sc"]
+line_comment = "//"
 grammar = "scala"

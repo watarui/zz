@@ -92,6 +92,7 @@ const fn operator_text(operator: Operator) -> &'static str {
         Operator::Rot13 => crate::text!("Shift letters by 13 (rot13)"),
         Operator::Format => crate::text!("Format the lines"),
         Operator::FormatKeepCursor => crate::text!("Format the lines and keep the cursor"),
+        Operator::Comment => crate::text!("Comment or uncomment the lines"),
     }
 }
 

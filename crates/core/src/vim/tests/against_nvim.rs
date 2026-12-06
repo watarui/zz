@@ -40,7 +40,7 @@
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
 //!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
 //!   コマンドは比べない（[`Skip::EmptyLastLine`]。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
-//! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
+//! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gr*` `[d` など）
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （台帳の「入れるつもり」）
 //!
@@ -63,6 +63,10 @@
 //! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
 //! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
 //! `ZZ_VIM_FORMAT=1` なら、整形（`gq` `gw`）だけを、コメントの記号の多いテキストで比べる（[`format_case`]）。
+//!
+//! コメントの付け外し（`gc` `gcc`、Visual の `gc`、オペレータのあとの `gc`）は、行のコメントの記号を `//` として
+//! 比べる（Neovim の `commentstring` は `// %s`。filetype は決めないので [`ZZ_DEFAULTS`] で）。行の頭には
+//! ときどき `//` を付ける。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -248,7 +252,9 @@ const VISUAL_OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "it", "at", "ip", "ap", "i<",
     "a<",
 ];
-const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw"];
+const OPERATORS: &[&str] = &[
+    "d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw", "gc",
+];
 /// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ（`Ctrl-R .` は入力し直す）、`Ctrl-T` `Ctrl-D` で字下げをずらす）。Insert モードに
 /// 入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D`（画面送り）にならないよう、`Ctrl-D` の前は
 /// `a`（Normal なら Insert に入る）
@@ -283,7 +289,13 @@ fn line(rng: &mut Rng, wide: bool) -> String {
             }
         })
         .collect();
-    format!("{}{}", rng.pick(INDENTS), words.join(" "))
+    // ときどきコメントの行（`gc` で外す・オペレータのあとの `gc` で選ぶ）
+    let mark = if rng.chance(15) {
+        rng.pick(&["// ", "//"])
+    } else {
+        ""
+    };
+    format!("{}{mark}{}", rng.pick(INDENTS), words.join(" "))
 }
 
 fn count(rng: &mut Rng) -> &'static str {
@@ -351,8 +363,10 @@ fn operator_command(rng: &mut Rng) -> String {
     let mut count = count(rng);
     let target = match rng.below(3) {
         0 => motion(rng),
+        // オペレータのあとの `gc` は、カーソルのまわりのコメントの行（`dgc` `gcgc`）
+        1 if rng.chance(10) => "gc".to_string(),
         1 => rng.pick(OBJECTS).to_string(),
-        // `dd` `>>` `guu` `gUU` `g~~`
+        // `dd` `>>` `guu` `gUU` `g~~` `gcc`
         _ => operator.chars().last().unwrap().to_string(),
     };
     let rest = if operator == "c" {
@@ -436,6 +450,7 @@ fn visual_command(rng: &mut Rng) -> String {
         "g?",
         "gq",
         "gw",
+        "gc",
         "\".p<Esc>",
         "\".P<Esc>",
         "\".gp<Esc>",
@@ -687,8 +702,8 @@ fn differences(cases: &[(&str, &str)], dir: &Path) -> Vec<String> {
 }
 
 /// zz の既定に合わせる（字下げは前の行を引き継ぐ、ずらす幅とタブの幅は 4 で空白、`J` で空白を 2 つにしない、
-/// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない）
-const ZZ_DEFAULTS: &str = "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex";
+/// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない、`gc` の行のコメントは `//`）
+const ZZ_DEFAULTS: &str = "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex commentstring=//\\ %s";
 
 /// Neovim で動かす。止まった（入力を待った）・読めなかったら `None`
 fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
@@ -773,6 +788,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
     catch_unwind(AssertUnwindSafe(|| {
         let settings = Settings {
             escape_sequences: Vec::new(),
+            line_comment: Some("//".to_string()),
             ..Settings::default()
         };
         let mut vim = Harness::with_settings("", settings);
@@ -791,6 +807,9 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut typed = Typed::default();
         // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）
         let mut changed_nothing_before = false;
+        // 直前のキーが失敗したか・失敗したすぐあとに `g` を打ったか（[`Skip::MappingAfterFailure`]）
+        let mut failed_before = false;
+        let mut g_after_failure = false;
         for key in key_tokens(&case.commands.concat()) {
             // 改行で終わらないテキストとして比べるなら、最後の行が空になったあとのコマンドは比べない
             // （[`Skip::EmptyLastLine`]。Insert モードで打っている間は、打ち終えて空でなくなることがあるので見ない）
@@ -808,9 +827,15 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
                     vim.vim.memory.registers.clone(),
                 )
             });
+            known = known.or((g_after_failure && key == "c").then_some(Skip::MappingAfterFailure));
+            g_after_failure = failed_before
+                && key == "g"
+                && vim.vim.pending.is_idle()
+                && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
             let on_failure = column_on_failure(&vim, key);
             let before_shift = shifts_lines(&vim, key).then(|| remembered_column(&vim));
             vim.keys(key);
+            failed_before = vim.vim.failed;
             let failed = on_failure
                 .is_some_and(|on_failure| vim.vim.failed && kept_column_differs(&vim, on_failure));
             known = known.or(failed.then_some(Skip::FailedMotion));
@@ -961,7 +986,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 11] = [
+    let checks: [(Skip, bool); 12] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -988,6 +1013,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
             Skip::ReplaceKeysRetyped,
             typed.erasing_replace && reads_last_inserted(vim, key),
         ),
+        (Skip::EmptyText, deletes_lines_in_empty_text(vim, key)),
     ];
     checks
         .into_iter()
@@ -1102,7 +1128,8 @@ fn remembered_column(vim: &Harness) -> DisplayColumn {
 /// 回数のない `|`、最初の空白でない文字が行頭の `^`、テキストの先頭の `{` `(`）で当たる（それを繰り返す `.`
 /// も）。Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は
 /// 何も変えない。オペレータのあとの `v` で排他的な文字単位にしたモーション・テキストオブジェクトも、行頭から
-/// 打つか、テキストオブジェクトなら（`g~v~` `g?vip`。行頭から行頭までの空の範囲になりうる）
+/// 打つか、テキストオブジェクトなら（`g~v~` `g?vip`。行頭から行頭までの空の範囲になりうる）。コメントでない
+/// 行の行頭からのオペレータのあとの `gc`（`gUgc`）も空の範囲
 fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     if vim.vim.mode != Mode::Normal {
@@ -1120,6 +1147,10 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         let text = VimText::new(&vim.text);
         return text.line_range(text.line(cursor)).start == cursor
             || matches!(pending.prefix, Some(Prefix::TextObject(_)));
+    }
+    // オペレータのあとの `gc` は、コメントの行でなければカーソルの位置の空の範囲
+    if case_operator && pending.prefix == Some(Prefix::Lead(Lead::G)) && key == "c" {
+        return empty_comment_object_at_line_start(vim);
     }
     if pending.prefix.is_some() {
         return false;
@@ -1157,6 +1188,9 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
                         .nth(1)
                         .is_some_and(|key| matches!(key, Some('i' | 'a')));
             }
+            if keys.ends_with(&[Some('g'), Some('c')]) {
+                return empty_comment_object_at_line_start(vim);
+            }
             keys.last().copied().flatten()
         }
         _ => return false,
@@ -1172,6 +1206,29 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
             Some('{' | '(') => cursor == 0,
             _ => false,
         }
+}
+
+/// 次に `key` を打つと、空のテキストで行を消す・変えるオペレータを始める（[`Skip::EmptyText`]。行単位になるかは
+/// 分からないので、`d` `c` `S` を打ち始めたら比べない）
+fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
+    vim.text.as_str().is_empty()
+        && vim.vim.mode == Mode::Normal
+        && vim.vim.pending.operator.is_none()
+        && vim.vim.pending.prefix.is_none()
+        && matches!(key, "d" | "c" | "S")
+}
+
+/// カーソルが行頭にあって、その行がコメントでない（オペレータのあとの `gc` がカーソルの位置の空の範囲になる。
+/// 大文字・小文字のオペレータなら [`case_operator_at_line_start`] の癖に当たる）
+fn empty_comment_object_at_line_start(vim: &Harness) -> bool {
+    let cursor = vim.selection.start;
+    let text = VimText::new(&vim.text);
+    let line = text.line(cursor);
+    text.line_range(line).start == cursor
+        && !text
+            .line_text(line)
+            .trim_start_matches([' ', '\t'])
+            .starts_with("//")
 }
 
 /// 矩形の Visual で、矩形の行に全角の文字がある（zz は矩形の列を書記素の数で数え、Neovim は見た目の列で
@@ -1771,6 +1828,8 @@ fn every_skip_has_a_case() {
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
             Skip::QuoteBetweenStrings => ("\"a\" |b \"c\"", "di\""),
             Skip::ReplaceKeysRetyped => ("a|bc", "R<BS>Z<Esc>\".p"),
+            Skip::MappingAfterFailure => ("a|bc\nd", "t(gcc"),
+            Skip::EmptyText => ("a|b", "ddS<C-r>1<Esc>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

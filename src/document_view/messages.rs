@@ -59,10 +59,11 @@ impl Notice for DocumentNotice {
     }
 }
 
-/// Vim の知らせ（Vim と同じ英語の文面のまま出す）
+/// Vim の知らせ（Vim と同じ英語の文面のまま出す。Vim にはない zz の知らせだけ訳す）
 impl Notice for zz_core::vim::Notice {
     fn text(&self) -> String {
-        self.to_string()
+        self.message()
+            .map_or_else(|| self.to_string(), |message| crate::i18n::render(&message))
     }
 
     fn severity(&self) -> Severity {

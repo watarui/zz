@@ -1,3 +1,4 @@
 name = "Nix"
 extensions = ["nix"]
+line_comment = "#"
 grammar = "nix"

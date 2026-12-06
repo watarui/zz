@@ -46,10 +46,10 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// Normal の `g`。rot13 の `g?` は、帯に収まるよう案内に出さない（表の説明）
+/// Normal の `g`。rot13 の `g?` と、`gq` とほぼ同じ `gw` は、帯に収まるよう案内に出さない（表の説明）
 const fn g_in_normal(prefix: &'static str) -> Case {
     Case {
-        unlisted: "?",
+        unlisted: "? w",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
@@ -63,10 +63,10 @@ const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     }
 }
 
-/// Visual モードの `g`: `gI` のほか、rot13 の `g?` も案内に出さない
+/// Visual モードの `g`: `gI` のほか、rot13 の `g?` と `gw` も案内に出さない
 const fn g_in_visual(prefix: &'static str) -> Case {
     Case {
-        unlisted: "I ?",
+        unlisted: "I ? w",
         ..case(prefix, Waiting::G(Place::Visual))
     }
 }
@@ -93,7 +93,14 @@ const CASES: &[Case] = &[
         ..case("g?g", Waiting::G(Place::AfterOperator(Operator::Rot13)))
     },
     g_without_insert("gqg", Place::AfterOperator(Operator::Format)),
-    g_without_insert("gwg", Place::AfterOperator(Operator::FormatKeepCursor)),
+    Case {
+        // `gw` も `g` のあとの案内に出さないので、`gwgw` の `w` も出ない
+        unlisted: "I w",
+        ..case(
+            "gwg",
+            Waiting::G(Place::AfterOperator(Operator::FormatKeepCursor)),
+        )
+    },
     case("Z", Waiting::Close),
     case("z", Waiting::Scroll),
     case("vz", Waiting::Scroll),

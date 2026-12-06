@@ -12,6 +12,8 @@
 //! file_patterns = [".env.*"]       # ファイル名のパターン（`*` `?`）
 //! first_line = '^#!.*\bbash\b'     # 1 行目に合う正規表現
 //!
+//! line_comment = "#"               # 行のコメントの記号（Vim の `gc` が付け外す。省略できる）
+//!
 //! # --- エンジン（どれか 1 つ。どれもなければ色を付けない） ---
 //! grammar = "bash"                 # 組み込みの文法（Tree-sitter）の名前
 //! table = ","                      # 区切り文字（"," か "\t"）。列ごとに色を分け、表でも見せられる
@@ -33,13 +35,14 @@ use crate::i18n::Message;
 use crate::sheet::Delimiter;
 
 /// 定義ファイルに書けるキー（これ以外は書き間違いとして知らせる）
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 10] = [
     "name",
     "paths",
     "file_names",
     "extensions",
     "file_patterns",
     "first_line",
+    "line_comment",
     "grammar",
     "table",
     "rules",
@@ -120,6 +123,8 @@ pub struct Syntax {
     name: String,
     pub(super) detection: Detection,
     engine: Engine,
+    /// 行のコメントの記号（`//` `#` `--`）。囲むコメントしかない言語・コメントのない言語は `None`
+    line_comment: Option<String>,
 }
 
 impl Syntax {
@@ -130,6 +135,7 @@ impl Syntax {
             name: name.to_string(),
             detection: Detection::default(),
             engine: Engine::Plain,
+            line_comment: None,
         }
     }
 
@@ -170,10 +176,20 @@ impl Syntax {
                 Some(value) => Some(regex(value, "first_line")?),
             },
         };
+        let line_comment = match table.get("line_comment") {
+            None => None,
+            Some(value) => match value.as_str().map(str::trim) {
+                Some(mark) if !mark.is_empty() && !mark.contains(char::is_whitespace) => {
+                    Some(mark.to_string())
+                }
+                _ => return Err(invalid("line_comment")),
+            },
+        };
         Ok(Self {
             name,
             detection,
             engine: engine(&table)?,
+            line_comment,
         })
     }
 
@@ -186,6 +202,12 @@ impl Syntax {
     #[must_use]
     pub const fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    /// 行のコメントの記号（`//` `#` `--`）。書いていなければ `None`
+    #[must_use]
+    pub fn line_comment(&self) -> Option<&str> {
+        self.line_comment.as_deref()
     }
 
     /// 正規表現のルール（ルールで色を付ける言語だけ）
@@ -431,6 +453,21 @@ grammar = "bash"
         assert_eq!(tsv.delimiter(), Some(Delimiter::Tab));
         let plain = Syntax::parse("name = \"Notes\"\nextensions = [\"note\"]\n").unwrap();
         assert!(matches!(plain.engine(), Engine::Plain));
+        assert_eq!(plain.line_comment(), None);
+    }
+
+    /// 行のコメントの記号は前後の空白を除いて読む。空・途中に空白があるものは書き間違い
+    #[test]
+    fn parses_the_line_comment_mark() {
+        let syntax = Syntax::parse("name = \"A\"\nline_comment = \" -- \"\n").unwrap();
+        assert_eq!(syntax.line_comment(), Some("--"));
+        for wrong in ["\"\"", "\"<!-- -->\"", "1"] {
+            assert_eq!(
+                Syntax::parse(&format!("name = \"A\"\nline_comment = {wrong}\n")).unwrap_err(),
+                SyntaxError::Invalid("line_comment".to_string()),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]

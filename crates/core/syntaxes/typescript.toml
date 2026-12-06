@@ -1,3 +1,4 @@
 name = "TypeScript"
 extensions = ["ts", "mts", "cts"]
+line_comment = "//"
 grammar = "typescript"

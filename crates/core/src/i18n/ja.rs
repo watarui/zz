@@ -326,6 +326,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Command Palette", "コマンドパレット"),
     ("Command Palette…", "コマンドパレット…"),
     ("Command line (: / ?)", "コマンドライン（: / ?）"),
+    (
+        "Comment or uncomment the lines",
+        "行のコメントを付け外しする",
+    ),
     ("Commit: {} (detached)", "コミット: {}（ブランチにいない）"),
     ("Compare", "比較"),
     ("Compare with HEAD", "HEAD と比べる"),
@@ -609,6 +613,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert で行の字下げをすべて消し、次の行で戻す",
     ),
     (
+        "In Neovim gc is a mapping, and a failed command throws away the mapped keys it has already read ahead. A quirk",
+        "Neovim の gc は割り当て（マッピング）で、失敗したコマンドが先読みして置き換えたキーを捨てる。癖",
+    ),
+    (
         "In Replace mode after r, erasing back past where typing started does not undo what r replaced",
         "r のあとの置換モードで、打ち始めより前を消しても、r で置き換えた文字は戻さない",
     ),
@@ -845,10 +853,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Needs a record of the tab you came from. gt gT and :ls cover it for now",
         "どのタブから来たかを覚える仕組みが要る。今は gt gT と :ls で足りる",
     ),
-    (
-        "Needs the comment marks of each language",
-        "言語ごとのコメントの記号が要る",
-    ),
     ("Neovim", "Neovim"),
     (
         "Neovim also takes a pair on a later line. zz does not silently change distant lines",
@@ -889,6 +893,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt",
         "Neovim は選択の端が引用符の上か、引用符のすぐ内側かで広げ方を変える。zz は引用符の組の決め方が違う（ci\"）ので、引用符のオブジェクトを作り直す必要がある",
+    ),
+    (
+        "Neovim keeps no line in such a text and leaves the registers alone. zz always has a line. Rarely typed",
+        "Neovim はそのテキストに行を持たず、レジスタを変えない。zz にはいつも行がある。めったに打たない",
     ),
     (
         "Neovim keeps the keys and types them again in Insert mode, where Backspace erases. Rarely typed",
@@ -933,6 +941,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim updates the remembered column even when the motion fails. zz keeps one rule: a failed motion changes nothing",
         "Neovim は失敗しても保つ列を変える。zz は「失敗したら何も変えない」の 1 つの規則にする",
+    ),
+    (
+        "Neovim wraps each line in the block comment of the file type (<!-- -->, /* */) and warns without one. Can be added",
+        "Neovim はファイルの種類の囲むコメント（<!-- --> /* */）で 1 行ずつ囲み、なければ警告する。足せる",
     ),
     (
         "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason.",
@@ -1023,6 +1035,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Only available in the table view",
         "表表示のときだけ使えます",
+    ),
+    (
+        "Only line comments (// # --). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, gc tells so and does nothing",
+        "行のコメント（// # --）だけ。Markdown・HTML・XML・CSS・PHP・JSON・プレーンテキストでは、gc はそう知らせて何もしない",
     ),
     (
         "Only moves to the start of the line (an operator is dropped)",
@@ -1539,6 +1555,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "OS の文字入力のキーがそのまま使える（macOS なら Emacs 風の Ctrl-A / E / K など）",
     ),
     (
+        "The commented lines around the cursor",
+        "カーソルのまわりのコメントの行",
+    ),
+    (
         "The contents of this scratchpad will be lost.",
         "このスクラッチパッドの中身は失われます。",
     ),
@@ -1627,6 +1647,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "言語ごとの規則が要る。:{範囲}! と AI で足りる",
     ),
     ("This file: {}", "このファイル: {}"),
+    (
+        "This language has no line comment, so gc does nothing",
+        "この言語には行のコメントがないので、gc は何もしません",
+    ),
     ("This line and the next", "この行と次の行"),
     ("This line and the previous", "この行と前の行"),
     ("To a character on the line", "行の中の、次に打つ文字まで"),
@@ -1676,10 +1700,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Toggle Vim", "Vim を切り替え"),
     ("Toggle Vim on / off", "Vim の ON / OFF を切り替え"),
-    (
-        "Toggle comments (a default of Neovim only)",
-        "コメントの切り替え（Neovim だけの既定の割り当て）",
-    ),
     (
         "Treat 。！？ as the end of a sentence",
         "。！？ を文の終わりにする",
@@ -1780,6 +1800,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "When the jump goes nowhere new, go one jump further back",
         "戻った先が今と同じなら、もう 1 つ前へ戻る",
     ),
+    (
+        "When the text is empty (every line deleted), dd, cc and S still put an empty line into \"1",
+        "テキストが空のとき（すべての行を消したあと）も、dd cc S は空の行を \"1 に入れる",
+    ),
     ("Where", "場所"),
     (
         "Where the table differs from the text",
@@ -1856,6 +1880,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
     ("differs", "違う"),
+    (
+        "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)",
+        "gc はカーソルのまわりのコメントの行（gcgc はそのコメントを外す。コメントの行でなければ空）",
+    ),
+    (
+        "gc right after a command that failed works",
+        "失敗したコマンドのすぐあとの gc も効く",
+    ),
     ("keep", "今のまま"),
     ("macOS", "macOS"),
     ("not generated", "作らない"),

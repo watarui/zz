@@ -1,3 +1,4 @@
 name = "TSX"
 extensions = ["tsx"]
+line_comment = "//"
 grammar = "tsx"

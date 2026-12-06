@@ -256,6 +256,8 @@ pub enum Notice {
     NoPreviousCommandLine,
     /// E32（`"%` のファイルの名前がない）
     NoFileName,
+    /// `gc` で、今の言語に行のコメントの記号がない（Vim にはない知らせなので、訳して出す。[`Notice::message`]）
+    NoLineComment,
     /// E348
     NoStringUnderCursor,
     /// E486
@@ -297,7 +299,19 @@ impl Notice {
                 | Self::Substitutions { .. }
                 | Self::Registers(_)
                 | Self::Marks(_)
+                | Self::NoLineComment
         )
+    }
+
+    /// Vim にはない知らせの文（訳して出す）。Vim の知らせは `None` で、[`fmt::Display`] の文面のまま出す
+    #[must_use]
+    pub fn message(&self) -> Option<crate::i18n::Message> {
+        match self {
+            Self::NoLineComment => Some(crate::i18n::Message::new(crate::text!(
+                "This language has no line comment, so gc does nothing"
+            ))),
+            _ => None,
+        }
     }
 }
 
@@ -308,6 +322,9 @@ impl fmt::Display for Notice {
             Self::NoInsertedText => f.write_str("E29: No inserted text yet"),
             Self::NoPreviousCommandLine => f.write_str("E30: No previous command line"),
             Self::NoFileName => f.write_str("E32: No file name"),
+            Self::NoLineComment => {
+                f.write_str("This language has no line comment, so gc does nothing")
+            }
             Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
             Self::PatternNotFound(pattern) => write!(f, "E486: Pattern not found: {pattern}"),
             Self::InvalidPattern(pattern) => write!(f, "E383: Invalid search string: {pattern}"),

@@ -205,6 +205,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.format_lines(first, last, cursor);
             return;
         }
+        if operator == Operator::Comment {
+            self.comment_selection(visual, self.text.line(visual.upper()));
+            return;
+        }
         // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）
         if let Some(direction) = shift_direction(operator) {
             let times = self.take_count();
@@ -240,7 +244,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 選択に当てたあとのカーソルの位置（選択の先頭）。行単位なら、起点の行の行頭とカーソルの前の方
     /// （`Vjy` は起点の行の行頭、`Vky` は上の行のカーソルの列。Vim と同じ）
-    fn visual_start(&self, visual: Visual) -> usize {
+    pub(super) fn visual_start(&self, visual: Visual) -> usize {
         match visual.kind {
             VisualKind::Line => {
                 let anchor_line = self.text.line_range(self.text.line(visual.anchor)).start;

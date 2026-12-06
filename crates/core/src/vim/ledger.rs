@@ -173,7 +173,7 @@ pub enum Skip {
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
     /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
-    /// `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` も。繰り返す `.` も）
+    /// `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` と、コメントでない行の `gUgc` も。繰り返す `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
     BackwardsExRange,
@@ -220,6 +220,12 @@ pub enum Skip {
     /// 入力し直す。zz は上書きした文字列を入れ、Neovim は打ったキーを Insert モードで打ち直す（Backspace は前の
     /// 文字を消し、Tab は次のタブ位置まで埋める）
     ReplaceKeysRetyped,
+    /// 失敗したコマンド（鳴らすもの）のすぐあとの `gc`（`t(gcc`。Visual の `gc` も）。Neovim の `gc` は割り当て
+    /// （マッピング）で、失敗したコマンドが先読みして置き換えた `gc` を捨てる（`beep_flush`）
+    MappingAfterFailure,
+    /// テキストが空のとき（すべての行を消したあと）に行を消す・変える（`dd` `cc` `S`）。Neovim は行のないバッファと
+    /// して何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は空の行を 1 つ消したとして `"1` に入れる
+    EmptyText,
 }
 
 impl Skip {
@@ -244,6 +250,8 @@ impl Skip {
         Self::CountedInsertShift,
         Self::QuoteBetweenStrings,
         Self::ReplaceKeysRetyped,
+        Self::MappingAfterFailure,
+        Self::EmptyText,
     ];
 }
 
@@ -335,6 +343,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         crate::text!("Visual Block"),
         crate::text!(
             "Insert on every line at the left / right edge; swap the left and right corners; extend to the line ends"
+        ),
+        Origin::Neovim,
+    ),
+    other(
+        &["dgc", "gcgc"],
+        crate::text!("After an operator"),
+        crate::text!(
+            "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)"
         ),
         Origin::Neovim,
     ),
@@ -483,7 +499,7 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::ctrl('v')]),
     note(
-        &["gu0", "g~h", "gU^", "g~{", "g~v~"],
+        &["gu0", "g~h", "gU^", "g~{", "g~v~", "gUgc"],
         crate::text!(
             "At the line start, a case operator with a motion that does not move (or an empty range made with v, as in g~v~) changes nothing"
         ),
@@ -654,6 +670,26 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::other("\".", NORMAL_VISUAL)]),
+    note(
+        &["t(gcc"],
+        crate::text!("gc right after a command that failed works"),
+        skipped(Skip::MappingAfterFailure),
+        crate::text!(
+            "In Neovim gc is a mapping, and a failed command throws away the mapped keys it has already read ahead. A quirk"
+        ),
+    )
+    .on(&[Row::after(G, 'c')]),
+    note(
+        &["ddS<C-r>1"],
+        crate::text!(
+            "When the text is empty (every line deleted), dd, cc and S still put an empty line into \"1"
+        ),
+        skipped(Skip::EmptyText),
+        crate::text!(
+            "Neovim keeps no line in such a text and leaves the registers alone. zz always has a line. Rarely typed"
+        ),
+    )
+    .on(&[Row::other("\"1-\"9", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
     note(
         &["u", "Ctrl-r"],
@@ -705,6 +741,17 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::other("\":", NORMAL_VISUAL)]),
+    note(
+        &["gc", "gcc"],
+        crate::text!(
+            "Only line comments (// # --). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, gc tells so and does nothing"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "Neovim wraps each line in the block comment of the file type (<!-- -->, /* */) and warns without one. Can be added"
+        ),
+    )
+    .on(&[Row::after(G, 'c')]),
     note(
         &["%"],
         crate::text!("Only the built-in % (brackets). No word pairs such as if / endif"),
@@ -918,12 +965,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Treat 。！？ as the end of a sentence"),
         Stance::OnRequest,
         crate::text!("It would make these keys zz-only and skip more cases in the diff test"),
-    ),
-    note(
-        &["gc", "gcc"],
-        crate::text!("Toggle comments (a default of Neovim only)"),
-        Stance::OnRequest,
-        crate::text!("Needs the comment marks of each language"),
     ),
     note(
         &["^ Ctrl-d"],

@@ -1114,6 +1114,38 @@ fn forced_motions_repeat_with_dot() {
     ]);
 }
 
+/// 形を決めたときの細かい所（差分テストで見つけた。Neovim で確かめた）: 動かない排他的なモーションを `Ctrl-V` で
+/// 矩形にしても、`d` `c` は何も消さない（`oap->empty`）。`V` で行単位にした `$` `g_` の `>` `<` は、動く前の列に着く
+#[test]
+fn forced_motions_follow_the_details_of_neovim() {
+    check(&[
+        ("  foo.|bar", "c<C-v>/bar<CR>Z<Esc>", "  foo.|Zbar"),
+        ("  foo.|bar", "d<C-v>/bar<CR>", "  foo.|bar"),
+        ("  foo.|bar", "cv/bar<CR>Z<Esc>", "  foo.|Zar"),
+        (
+            "x\nab|c def\ndefghijkl\nmnopqrstu",
+            ">V$j",
+            "x\n    abc def\nde|fghijkl\nmnopqrstu",
+        ),
+        (
+            "x\nab|c def\ndefghijkl\nmnopqrstu",
+            "<V$j",
+            "x\nabc def\nde|fghijkl\nmnopqrstu",
+        ),
+        (
+            "x\nab|c def\ndefghijkl\nmnopqrstu",
+            ">Vg_j",
+            "x\n    abc def\nde|fghijkl\nmnopqrstu",
+        ),
+        (
+            "x\nab|c def\ndefghijkl\nmnopqrstu",
+            ">v$j",
+            "x\n    abc def\ndefghijk|l\nmnopqrstu",
+        ),
+        ("ab|c def\nde", ">V$", "  |  abc def\nde"),
+    ]);
+}
+
 /// 回数を付けた `iw` `aw` `iW` `aW`: 単語と空白のかたまりを回数の分だけ選ぶ（`aw` は単語ごとに後ろの空白も。行を
 /// またぐ）。後ろの空白を含められなければ前の空白を含める。足りなければ、止まった所へカーソルが動いて何も
 /// しない。Visual は選び直すか、動く側の端を回数の分だけ広げる（どれも Neovim と同じ）
@@ -1537,4 +1569,264 @@ fn percent_register_holds_the_file_name() {
     let mut vim = Harness::new("ab|c d");
     vim.keys("\"%p");
     assert_eq!(vim.messages, ["E32: No file name"]);
+}
+
+/// [`check`] を、行のコメントの記号を `mark` にしてから（Neovim の `commentstring` は `{mark} %s`）
+fn check_comments(mark: &str, cases: &[(&str, &str, &str)]) {
+    for (before, keys, after) in cases {
+        let settings = crate::vim::Settings {
+            line_comment: Some(mark.to_string()),
+            ..crate::vim::Settings::default()
+        };
+        let mut vim = Harness::with_settings(before, settings);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?} ({mark})");
+    }
+}
+
+/// `gc{motion}` `gcc`: 範囲の行がすべてコメントなら外し、そうでなければいちばん短い字下げの後ろに付ける。
+/// カーソルは範囲の始まり（`gcc` は行の最初の空白でない文字）
+#[test]
+fn gc_toggles_line_comments_like_neovim() {
+    check_comments(
+        "//",
+        &[
+            ("ab|c d\nef", "gcc", "|// abc d\nef"),
+            ("  ab|c d\nef", "gcc", "  |// abc d\nef"),
+            ("  ab|c d\n  ef", "gcj", "  //| abc d\n  // ef"),
+            ("  ab|c d\n  ef", "jgck", "  //| abc d\n  // ef"),
+            (
+                "  ab|c d\n    ef\n\n  gh",
+                "gcG",
+                "  //| abc d\n  //   ef\n  //\n  // gh",
+            ),
+            // 外す: `// ` を先に、なければ `//`。残りが空白だけなら字下げも消す
+            ("  // ab|c d\n  // ef", "gcj", "  abc |d\n  ef"),
+            ("  //ab|c d\n  // ef", "gcj", "  abc |d\n  ef"),
+            ("  // ab|c d\n  ef", "gcj", "  // //| abc d\n  // ef"),
+            ("/|/\nab", "gcj", "/|/ //\n// ab"),
+            ("// |\nab", "gcc", "|\nab"),
+            ("//   |\nde", "gcc", "|  \nde"),
+            ("  //   |\nde", "gcc", " | \nde"),
+            ("//ab|c//", "gcc", "|abc//"),
+            ("//a日|本語\n//x", "gcj", "a日|本語\nx"),
+            // 字下げはいちばん短いものを、タブも空白もそのまま
+            ("\tab|c\n    de", "gcj", "\t//| abc\n\t//    de"),
+            ("    ab|c\n\tde", "gcj", "\t//   | abc\n\t// de"),
+            ("ab|c\n   \nde", "gcG", "//| abc\n//\n// de"),
+            ("  ab|c\n  // de\nf", "gcj", "  //| abc\n  // // de\nf"),
+            ("  ab|c\n\t// de\nf", "jgcc", "  abc\n\t|de\nf"),
+            (
+                "  // ab|c\n\n  // de\nf",
+                "gcG",
+                "//   //| abc\n//\n//   // de\n// f",
+            ),
+        ],
+    );
+    check_comments("#", &[("#ab|c\n#de", "gcj", "ab|c\nde")]);
+    check_comments(
+        "--",
+        &[
+            ("--ab|c\n-- de", "gcj", "ab|c\nde"),
+            ("ab|c\nde\nfg", "gcip", "|-- abc\n-- de\n-- fg"),
+        ],
+    );
+}
+
+/// `gc` のモーション・回数・`.`・マクロ・`U`
+#[test]
+fn gc_takes_motions_counts_repeat_and_macros() {
+    check_comments(
+        "//",
+        &[
+            ("  ab|c d\n  ef\ngh", "2gcc", "  //| abc d\n  // ef\ngh"),
+            ("ab|c\nde\nfg", "3gcc", "//| abc\n// de\n// fg"),
+            ("ab|c\nde\nfg", "5gcc", "//| abc\n// de\n// fg"),
+            ("ab|c\nde\nfg", "gc2j", "//| abc\n// de\n// fg"),
+            ("ab|c\nde\nfg", "2gcj", "//| abc\n// de\n// fg"),
+            ("  ab|c d\n  ef\ngh", "2gcj", "//  | abc d\n//   ef\n// gh"),
+            ("ab\nc|d", "2gcc", "ab\nc|d"),
+            ("ab|c\nde\nfg", "gc", "ab|c\nde\nfg"),
+            ("ab|c\nde\nfg", "gcx", "ab|c\nde\nfg"),
+            ("ab|c\nde\nfg", "$gcc", "|// abc\nde\nfg"),
+            ("  ab|c\nde\nfg", "$gcc", "  |// abc\nde\nfg"),
+            ("// ab|c\nde\nfg", "$gcc", "|abc\nde\nfg"),
+            ("  ab|c d\n  ef\ngh", "gcip", "|//   abc d\n//   ef\n// gh"),
+            (
+                "  ab|c d\n\n  ef\ngh",
+                "gcap",
+                "|  // abc d\n  //\n  ef\ngh",
+            ),
+            ("  ab|c d\n  ef\ngh", "gcw", "  //| abc d\n  ef\ngh"),
+            ("ab|c\nde\nfg", "gc/fg<CR>", "//| abc\n// de\nfg"),
+            ("ab|c\nde\nfg", "jgcgg", "//| abc\n// de\nfg"),
+            ("ab|c\nd", "gcl", "//| abc\nd"),
+            ("ab|c\nd", "gciw", "|// abc\nd"),
+            // 行頭の `gc0` は空の範囲で何もしない。テキストの先頭でだけ 1 行目に当たる（Neovim と同じ）
+            ("ab|c\nd", "gc0", "|// abc\nd"),
+            ("|abc\nd", "gc0", "|// abc\nd"),
+            ("|abc\nd", "gc0j.", "// abc\n|d"),
+            // オペレータのあとの `v` `V` `Ctrl-V`
+            ("ab|c\nd", "gcv0", "|// abc\nd"),
+            ("ab|c\nd", "gcVj", "//| abc\n// d"),
+            ("ab|c\nde\nfg", "gc<C-v>j", "/|/ abc\n// de\nfg"),
+            // 矩形にした `gc` は、Neovim の `g@` が包含でないモーションの範囲の終わり（矩形の右下の角）を 1 文字
+            // 戻すので、右の端が最後の行の 1 文字目にかかるだけなら最後の行に当てず、1 行の中の 1 文字だけなら
+            // 何もしない（テキストの先頭は戻せないので当てる）。`$` のあとと包含のモーションは戻さない
+            ("|ab\ncd", "gc<C-v>j", "|// ab\ncd"),
+            ("ab\n|c", "gc<C-v>k", "|// ab\nc"),
+            ("ab\n|c", "$gc<C-v>k", "|// ab\n// c"),
+            ("ab|c\nd", "gc<C-v>j", "|// abc\n// d"),
+            ("a|bc\n\nx", "gc<C-v>j", "|// abc\n\nx"),
+            ("a|bc\n\nx", "$gc<C-v>j", "|// abc\n//\nx"),
+            ("a|bc\n\nx", "gc<C-v>}", "|// abc\n\nx"),
+            ("|あ\nう", "gc<C-v>j", "|// あ\nう"),
+            ("あ|い\nう", "gc<C-v>j", "|// あい\n// う"),
+            ("  |009", "gc<C-v>G", "  |009"),
+            ("  |009", "gc<C-v>_", "  |009"),
+            ("x\n|009", "gc<C-v>G", "x\n|009"),
+            ("|009", "gc<C-v>G", "|// 009"),
+            ("ab|c", "$gc<C-v>G", "//| abc"),
+            ("  |009", "gc<C-v>e", "  |// 009"),
+            ("  |009", "gc<C-v>h", " | // 009"),
+            ("|ab\ncd", "gc<C-v>jj.", "// ab\n|cd"),
+            // `.` `U` とマクロ
+            ("  ab|c d\n  ef\ngh", "gcc.", "  |abc d\n  ef\ngh"),
+            ("  ab|c d\n  ef\ngh", "gccj.", "  // abc d\n  |// ef\ngh"),
+            ("ab|c\nde\nfg", "gcjG.", "// abc\n// de\nf|g"),
+            ("ab|c\nde\nfg", "qagccjq@a", "// abc\n// de\n|fg"),
+            ("  ab|c d\nef", "gccU", "  |abc d\nef"),
+            ("  ab|c d\nef", "gccxU", "  |abc d\nef"),
+            ("  ab|c d\nef", "xgccU", "  ab|c d\nef"),
+        ],
+    );
+}
+
+/// Visual の `gc`: 選んだ行に当てる（矩形でも）。カーソルは選択の始まり
+#[test]
+fn visual_gc_toggles_the_selected_lines() {
+    check_comments(
+        "//",
+        &[
+            ("  ab|c d\n  ef\ngh", "Vjgc", "|  // abc d\n  // ef\ngh"),
+            ("  ab|c d\n  ef\ngh", "vjgc", "  //| abc d\n  // ef\ngh"),
+            ("  ab|c d\n  ef\ngh", "jVkgc", "  //| abc d\n  // ef\ngh"),
+            (
+                "x\n  // ab|c d\n  // ef\ngh",
+                "vgc",
+                "x\n  abc |d\n  // ef\ngh",
+            ),
+            ("  ab|c d\n  ef\ngh", "<C-v>jgc", "  //| abc d\n  // ef\ngh"),
+            (
+                "  ab|c d\n  ef\ngh",
+                "<C-v>jlgc",
+                "  //| abc d\n  // ef\ngh",
+            ),
+            (
+                "  ab|c d\n  efg\ngh",
+                "l<C-v>jhhgc",
+                "  /|/ abc d\n  // efg\ngh",
+            ),
+            (
+                "  ab|c d\n  ef\ngh",
+                "j<C-v>kgc",
+                "  /|/ abc d\n  // ef\ngh",
+            ),
+            (
+                "  ab|c d\n  ef\ngh\nij",
+                "Vjgcjj.",
+                "  // abc d\n  // ef\n|// gh\n// ij",
+            ),
+            (
+                "  ab|c d\n  ef\ngh\nij",
+                "gcjjj.",
+                "  // abc d\n  // ef\n/|/ gh\n// ij",
+            ),
+            ("  ab|c d\n  ef\ngh", "vjgc.", "  ab|c d\n  ef\ngh"),
+        ],
+    );
+}
+
+/// オペレータのあとの `gc`: カーソルのまわりのコメントの行を行単位で（`gcgc` も）。回数は使わない。コメントの
+/// 行でなければ、カーソルの位置の空の範囲
+#[test]
+fn gc_after_an_operator_is_the_commented_lines_around_the_cursor() {
+    check_comments(
+        "//",
+        &[
+            ("  // ab|c d\n  // ef\ngh", "dgc", "g|h"),
+            ("  // ab|c d\n  // ef\ngh", "jdgc", "g|h"),
+            ("x\n  // ab|c d\n  // ef\ngh", "$dgc", "x\ng|h"),
+            ("x\n  // ab|c d\n  // ef\ngh", "d2gc", "x\ng|h"),
+            (
+                "x\n  // ab|c d\n  // ef\ngh",
+                "gcgc",
+                "x\n|  abc d\n  ef\ngh",
+            ),
+            (
+                "x\n  // ab|c d\n  // ef\ngh",
+                "ygcP",
+                "x\n  |// abc d\n  // ef\n  // abc d\n  // ef\ngh",
+            ),
+            (
+                "x\n  // ab|c d\n  // ef\ngh",
+                ">gc",
+                "x\n      /|/ abc d\n      // ef\ngh",
+            ),
+            ("x\n  // ab|c d\n  // ef\ngh", "cgcZ<Esc>", "x\n  |Z\ngh"),
+            (
+                "x\n  // ab|c d\n  // ef\ngh",
+                "gugc",
+                "x\n|  // abc d\n  // ef\ngh",
+            ),
+            ("  // ab|c\n\n  // de\nf", "dgc", "|\n  // de\nf"),
+            ("  // ab|c\n  \n  // de\nf", "dgc", " | \n  // de\nf"),
+            // コメントの行でない
+            ("  ab|c d\n  ef\ngh", "dgc", "  ab|c d\n  ef\ngh"),
+            ("  ab|c d\n  ef\ngh", "dgcx", "  ab| d\n  ef\ngh"),
+            (
+                "x\n  ab|c d\n  ef\ngh",
+                "cgcZ<Esc>",
+                "x\n  ab|Zc d\n  ef\ngh",
+            ),
+            ("x\n  ab|c d\n  ef\ngh", ">gc", "x\n    |  abc d\n  ef\ngh"),
+            ("x\n  ab|c d\n  ef\ngh", "ygcP", "x\n  ab|c d\n  ef\ngh"),
+            ("x\n  ab|c d\n  ef\ngh", "dgc.", "x\n  ab|c d\n  ef\ngh"),
+            // `gw` はオペレータを打った所へ戻る
+            ("ab|c\n// de\n// fg", "jgwgc", "abc\n//| de fg"),
+            ("ab|c\n// de\n// fg", "jgwgc.", "abc\n//| de fg"),
+            // オペレータのあとの `v` `V` は行単位のまま、`Ctrl-V` は両端を角にした矩形。コメントの行でなければ
+            // 空の範囲（`Ctrl-V` でも `d` は消さず、`gc` は何もしない）
+            ("ab|c\n// de\n// fg", "jdvgc", "ab|c"),
+            ("ab|c\n// de\n// fg", "jd<C-v>gc", "abc\n//|de\n//fg"),
+            ("ab|c\n// de\n// fg", "jgc<C-v>gc", "abc\nd|e\nfg"),
+            ("ab|c\n// de\n// fg", "d<C-v>gc", "ab|c\n// de\n// fg"),
+            (
+                "ab|c\n// de\n// fg",
+                "c<C-v>gcZ<Esc>",
+                "ab|Zc\n// de\n// fg",
+            ),
+            ("ab|c\n// de\n// fg", "gc<C-v>gc", "ab|c\n// de\n// fg"),
+            ("x\n|009", "$gc<C-v>gc", "x\n//| 009"),
+            ("ab|c\n// de\n// fg", "gcvgc", "//| abc\n// de\n// fg"),
+            // `gcc` は `gc` と別の割り当てなので、間に `v` `V` `Ctrl-V` をはさむと `c` は別のオペレータ
+            ("ab|c\n// de\n// fg", "gcVc", "ab|c\n// de\n// fg"),
+            ("ab|c\n// de\n// fg", "3gcvc", "ab|c\n// de\n// fg"),
+        ],
+    );
+}
+
+/// 行のコメントの記号のない言語では、知らせて何もしない（鳴らさない。Visual モードからは抜ける）
+#[test]
+fn gc_without_a_line_comment_tells_so() {
+    for keys in ["gcc", "gcj", "Vgc", "dgc"] {
+        let mut vim = Harness::new("ab|c\n// de");
+        vim.keys(keys);
+        assert_eq!(vim.marked().replace('|', ""), "abc\n// de", "{keys}");
+        assert_eq!(
+            vim.messages,
+            ["This language has no line comment, so gc does nothing"],
+            "{keys}"
+        );
+    }
 }

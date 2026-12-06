@@ -1,4 +1,4 @@
-//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?` `gq` `gw`）を範囲に当てる
+//! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?` `gq` `gw` `gc`）を範囲に当てる
 //!
 //! 範囲はモーション・テキストオブジェクト・Visual モードの選択から来る。矩形選択は `block.rs`。
 //! オペレータのあとの `v` `V` `Ctrl-V`（`dvj` `dVw` `d Ctrl-V j`）は、範囲の形を変えてから当てる
@@ -78,6 +78,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         match self.vim.pending.operator {
+            // オペレータのあとの `gc` は、コメントの行のかたまり（`dgc`。`gcgc` も行ではなくかたまり）
+            Some((pending, _)) if operator == Operator::Comment => self.comment_object(pending),
             Some((pending, _)) if pending == operator => self.apply_to_lines(operator),
             None => {
                 let count = self.vim.pending.count.take();
@@ -140,7 +142,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 排他的な範囲が行末（最後の文字の後ろ）で終わるなら、先に最後の文字までの包含にしておく（Neovim はそう
     /// 持つ。`adjust_cursor`。`dvw` `dvl` はそこから入れ替える）。行単位のモーション（`j` `k` `G`）の行き先は、
     /// 短い行では最後の文字（Neovim の `coladvance` は Normal モードでは行末に置かない。`dvj`）
-    fn forced(&self, to: usize, kind: MotionKind, force: VisualKind) -> (usize, MotionKind) {
+    pub(super) fn forced(
+        &self,
+        to: usize,
+        kind: MotionKind,
+        force: VisualKind,
+    ) -> (usize, MotionKind) {
         let line = self.text.line_range(self.text.line(to));
         let (to, kind) = if kind == MotionKind::Exclusive && to == line.end && to > line.start {
             (self.text.previous(to), MotionKind::Inclusive)
@@ -177,6 +184,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             force => force,
         };
         match force {
+            // `gc` は矩形の行に当てる（どの行までかは `comment_block`）
+            Some(VisualKind::Block) if operator == Operator::Comment => {
+                self.comment_block(from, to, kind);
+                None
+            }
+            // 動かない排他的なモーション（`d Ctrl-V gc` で、カーソルの行がコメントでない）は、矩形にしても範囲が空:
+            // `d` `c` は何も消さない（Neovim の `oap->empty`）
+            Some(VisualKind::Block)
+                if kind == MotionKind::Exclusive
+                    && from == to
+                    && matches!(operator, Operator::Delete | Operator::Change) =>
+            {
+                Some((to, kind, false))
+            }
             Some(VisualKind::Block) => {
                 let (to, _) = self.forced(to, kind, VisualKind::Char);
                 self.clear_pending();
@@ -255,6 +276,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.refuse_read_only_range(operator, kind, visual, (lower, upper), landing);
             return;
         }
+        if operator == Operator::Comment {
+            // 空の排他的な範囲（行頭での `gc0`）は何もしない。ただしテキストの先頭では 1 行目に当てる（Neovim の
+            // `'[` `']` は、排他的な範囲の終わりを 1 文字戻せないときだけ空にならない）
+            if kind == MotionKind::Exclusive && lower == upper && lower > 0 {
+                return;
+            }
+            self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
+            self.toggle_comments(first_line, last_line, lower);
+            return;
+        }
         self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
         if let Some(direction) = shift_direction(operator) {
             self.shift_lines(first_line, last_line, direction, 1, first_line, landing);
@@ -317,7 +348,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.enter_insert(lower, OnLeave::Nothing);
             }
-            // 字下げと大文字・小文字は上で処理している
+            // 字下げと大文字・小文字・コメントは上で処理している
             Operator::Indent
             | Operator::Outdent
             | Operator::Lowercase
@@ -325,7 +356,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Operator::ToggleCase
             | Operator::Rot13
             | Operator::Format
-            | Operator::FormatKeepCursor => {}
+            | Operator::FormatKeepCursor
+            | Operator::Comment => {}
         }
     }
 
@@ -388,7 +420,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Operator::ToggleCase
             | Operator::Rot13
             | Operator::Format
-            | Operator::FormatKeepCursor => {}
+            | Operator::FormatKeepCursor
+            | Operator::Comment => {}
         }
     }
 

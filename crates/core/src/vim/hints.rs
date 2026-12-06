@@ -425,7 +425,8 @@ const fn line_key(operator: Operator) -> KeyHint {
     let keys = match operator {
         Operator::Delete => "d",
         Operator::Yank => "y",
-        Operator::Change => "c",
+        // `cc` `gcc`
+        Operator::Change | Operator::Comment => "c",
         Operator::Indent => ">",
         Operator::Outdent => "<",
         Operator::Lowercase => "u",
@@ -447,6 +448,11 @@ fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
         .filter_map(|binding| {
             let keys = binding.chord.label()?;
             match (binding.bound, place) {
+                // オペレータのあとの `gc` は、どのオペレータのあとでもコメントの行（`gcgc` も）
+                (Bound::Operator(Operator::Comment), Place::AfterOperator(_)) => Some(hint(
+                    keys,
+                    crate::text!("The commented lines around the cursor"),
+                )),
                 (Bound::Operator(operator), Place::AfterOperator(pending)) => {
                     (operator == pending).then(|| line_key(operator))
                 }

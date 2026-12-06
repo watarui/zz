@@ -1,3 +1,4 @@
 name = "Zig"
 extensions = ["zig"]
+line_comment = "//"
 grammar = "zig"

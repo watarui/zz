@@ -31,7 +31,8 @@ impl Operator {
             | Vim::ToggleCase
             | Vim::Rot13
             | Vim::Format
-            | Vim::FormatKeepCursor => None,
+            | Vim::FormatKeepCursor
+            | Vim::Comment => None,
         }
     }
 
