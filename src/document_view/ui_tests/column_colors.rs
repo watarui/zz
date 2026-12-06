@@ -29,7 +29,7 @@ const THEME: &str = r##"{
 
 /// 色分けで開いたタブが、今差し込んでいる列の色
 fn column_colors(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ColumnColors {
-    view.read_with(cx, |view, _| view.column_colors.clone())
+    view.read_with(cx, |view, _| view.applied.column_colors().clone())
 }
 
 /// 色分けで開く設定に、`preset` のテーマと `palette` の色
@@ -103,8 +103,9 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
     use crate::highlight::ColumnColors;
     use zz_core::config::{Appearance, Color, Palette};
     let (view, cx) = open(cx, "a.csv", TABLE, colored);
-    let colors =
-        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.column_colors.clone());
+    let colors = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.applied.column_colors().clone())
+    };
     let apply = |appearance, cx: &mut VisualTestContext| {
         let mut config = AppConfig::default();
         colored(&mut config);

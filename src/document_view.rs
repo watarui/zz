@@ -95,7 +95,6 @@ use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Locat
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
-use zz_core::syntax::Language;
 use zz_core::vim::{Event, ModeKind, Toggle, VimOption};
 
 use crate::highlight::ColumnColors;
@@ -115,6 +114,7 @@ use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
+use sync::Applied;
 use vim_commands::VimSide;
 
 /// 画面の外（タブの並び）に知らせること
@@ -195,14 +195,8 @@ pub struct DocumentView {
     text_copy: TextCopy,
     /// ステータスバーに出す選択の要約の覚え（同じ選択を描くたびに数え直さない）
     selection_summary: SummaryMemo,
-    /// エディタコンポーネントに最後に入れた、折り返すかどうか（変わったときだけ入れ直す）
-    wrap_applied: bool,
-    /// エディタコンポーネントに最後に入れた、インデントの線を出すかどうか（言語で決める。変わったときだけ入れ直す）
-    indent_guides_applied: bool,
-    /// エディタコンポーネントのハイライトに設定している言語
-    highlighted: Language,
-    /// エディタコンポーネントに差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
-    column_colors: ColumnColors,
+    /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
+    applied: Applied,
 
     /// Vim の状態機械と、その Shell 側の持ち物（コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンドなど）
     vim: VimSide,
@@ -315,11 +309,7 @@ impl DocumentView {
         let mut this = Self {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
-            // `editor::new_state` が作るときに渡した値
-            wrap_applied: document.wraps(&config),
-            indent_guides_applied: editor::indent_guides(document.language()),
-            highlighted: document.language().clone(),
-            column_colors,
+            applied: Applied::new(&config, &document, column_colors),
             vim: VimSide::new(vim_commands::vim_settings(&config, &document), command_line),
             focus: FocusState::new(cx),
             selection: SelectionWatch::default(),

@@ -4,14 +4,61 @@
 //! 言語・折り返し・行番号・不可視文字・表表示は、付帯情報と設定から決めてエディタコンポーネントに合わせる。
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
+use zz_core::app::document::{Access, Document, DocumentCommand, DocumentEvent};
 use zz_core::config::{AppConfig, Keymap};
+use zz_core::syntax::Language;
 use zz_core::vim::Event;
 
 use super::editor::{TextChange, indent_guides, tab_size};
 use super::vim_commands::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight::{self, ColumnColors};
+
+/// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
+pub(super) struct Applied {
+    /// 折り返すかどうか
+    wrap: bool,
+    /// インデントの線を出すかどうか（言語で決める）
+    indent_guides: bool,
+    /// ハイライトに設定している言語
+    language: Language,
+    /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
+    column_colors: ColumnColors,
+}
+
+impl Applied {
+    /// `editor::new_state` がエディタコンポーネントを作るときに渡した値
+    pub(super) fn new(
+        config: &AppConfig,
+        document: &Document,
+        column_colors: ColumnColors,
+    ) -> Self {
+        Self {
+            wrap: document.wraps(config),
+            indent_guides: indent_guides(document.language()),
+            language: document.language().clone(),
+            column_colors,
+        }
+    }
+
+    /// インデントの線を出しているか（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn indent_guides(&self) -> bool {
+        self.indent_guides
+    }
+
+    /// ハイライトに設定している言語（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn language(&self) -> &Language {
+        &self.language
+    }
+
+    /// 差し込んだ列の色（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn column_colors(&self) -> &ColumnColors {
+        &self.column_colors
+    }
+}
 
 impl DocumentView {
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
@@ -94,11 +141,11 @@ impl DocumentView {
         let plugs_in = highlight::plugs_in(language);
         let colors = ColumnColors::current(&self.config, cx);
         // 差し込まない言語では列の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の色が消える）
-        let same_colors = !plugs_in || colors == self.column_colors;
-        if language.same_definition(&self.highlighted) && same_colors {
+        let same_colors = !plugs_in || colors == self.applied.column_colors;
+        if language.same_definition(&self.applied.language) && same_colors {
             return;
         }
-        self.highlighted = language.clone();
+        self.applied.language = language.clone();
         let name = highlight::editor_language(language);
         self.state.update(cx, |state, cx| {
             if plugs_in {
@@ -107,7 +154,7 @@ impl DocumentView {
             state.set_highlighter(name, cx);
         });
         if plugs_in {
-            self.column_colors = colors;
+            self.applied.column_colors = colors;
         }
     }
 
@@ -123,10 +170,10 @@ impl DocumentView {
         // 折り返しは、変わったときだけ入れる。エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、
         // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で
         // 本当の幅で折り返す
-        let wrap_changed = std::mem::replace(&mut self.wrap_applied, wrap) != wrap;
+        let wrap_changed = std::mem::replace(&mut self.applied.wrap, wrap) != wrap;
         // インデントの線は言語で決まる（言語のメニュー・名前を付けて保存・定義の読み直しで変わる）
         let guides = indent_guides(self.document.language());
-        let guides_changed = std::mem::replace(&mut self.indent_guides_applied, guides) != guides;
+        let guides_changed = std::mem::replace(&mut self.applied.indent_guides, guides) != guides;
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
         let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);

@@ -44,7 +44,7 @@ fn indent_guides_are_shown_except_for_plain_text(cx: &mut TestAppContext) {
     use super::super::DocumentView;
 
     let guides = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| view.indent_guides_applied)
+        view.read_with(cx, |view, _| view.applied.indent_guides())
     };
     let choose = |view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str| {
         let language = crate::languages::current().by_name(name).unwrap();
@@ -73,7 +73,7 @@ fn indent_guides_are_shown_except_for_plain_text(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn reloaded_definition_replaces_the_open_tab_language(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, ".env", "A=1\n", |_| {});
-    let before = view.read_with(cx, |view, _| view.highlighted.clone());
+    let before = view.read_with(cx, |view, _| view.applied.language().clone());
     assert_eq!(before.name(), "Env");
     // 読み直した（中身は組み込みと同じでも、別の読み込みで作った定義になる）
     crate::languages::install(zz_core::syntax::Languages::builtin());
@@ -84,7 +84,10 @@ fn reloaded_definition_replaces_the_open_tab_language(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let (document, highlighted) = view.read_with(cx, |view, _| {
-        (view.document.language().clone(), view.highlighted.clone())
+        (
+            view.document.language().clone(),
+            view.applied.language().clone(),
+        )
     });
     assert!(!highlighted.same_definition(&before));
     assert!(highlighted.same_definition(&document));
