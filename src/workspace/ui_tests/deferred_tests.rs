@@ -19,7 +19,7 @@ use super::{
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
-use crate::palette::Compare;
+use crate::registry::Compare;
 use crate::session::{SavedTab, Session};
 use crate::workspace::Workspace;
 use crate::workspace::hosted::Hosted;

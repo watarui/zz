@@ -22,7 +22,7 @@ use crate::actions::{
     TogglePalette,
 };
 use crate::host::memory::MemoryHost;
-use crate::palette::Compare;
+use crate::registry::Compare;
 use crate::workspace::Workspace;
 
 fn side(title: &str, text: &str) -> Side {

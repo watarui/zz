@@ -21,8 +21,8 @@ use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, Com
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::i18n::{t, tf};
-use crate::palette::Compare;
 use crate::pane::Pane;
+use crate::registry::Compare;
 
 impl Workspace {
     /// 比べる操作の受け口
