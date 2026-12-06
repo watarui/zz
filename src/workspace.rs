@@ -33,11 +33,11 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{Document, Override, Verdict};
+use zz_core::app::document::{Document, Verdict};
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
 use zz_core::cli::Launch;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::{Overwrite, TabRequest};
 
@@ -73,11 +73,11 @@ use recent_files::RecentFiles;
 use tab_bar::TabBarState;
 
 pub struct Workspace {
-    /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::vim`] を重ねたもの）
+    /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::keymap`] を重ねたもの）
     config: AppConfig,
-    /// 実行中に Vim を ON / OFF にしたか（`ToggleVim`）。設定ファイルは書き換えないので、
-    /// 読み直した設定の上に重ねる（`FollowConfig` なら設定ファイルに従う）
-    vim: Override,
+    /// 実行中に切り替えたキーの流儀（`ToggleVim`）。設定ファイルは書き換えないので、
+    /// 読み直した設定の上に重ねる（`None` なら設定ファイルに従う）
+    keymap: Option<Keymap>,
     /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
@@ -165,7 +165,7 @@ impl Workspace {
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
-            vim: Override::FollowConfig,
+            keymap: None,
             host,
             #[cfg(test)]
             told: std::cell::RefCell::default(),

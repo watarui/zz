@@ -3,14 +3,14 @@
 //! 設定ファイルの更新日時を一定の間隔で見て、変わったら読み直す。読み直した設定は、配色・ログ・言語・
 //! メニュー・最近使ったファイルの上限と、開いているすべてのタブに当てる。
 //! 構文の誤りなどで使えない設定は当てず、今の設定のままにして知らせる。
-//! 実行中に切り替えた Vim の ON / OFF は、読み直した設定の上に重ねる。
+//! 実行中に切り替えたキーの流儀（Vim を使うか）は、読み直した設定の上に重ねる。
 //! 実行中に切り替えたタブバーのスタイルも残すが、設定ファイルのスタイルを書き換えたときはそちらに従う。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
-use zz_core::vim::Toggle;
+use zz_core::config::Keymap;
 
 use super::Workspace;
 use crate::config_file::Loaded;
@@ -65,11 +65,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Vim の操作を ON / OFF にする（すべてのタブ。設定ファイルは書き換えない）。
-    /// 切り替えた値は [`Self::vim`] に覚えておき、設定を読み直しても戻さない
+    /// Vim の操作を ON / OFF にする（キーの流儀を Vim と Plain で入れ替える。すべてのタブ。設定ファイルは書き換えない）。
+    /// 切り替えた値は [`Self::keymap`] に覚えておき、設定を読み直しても戻さない
     pub(super) fn toggle_vim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim = self.vim.apply(Toggle::Flip, self.config.vim.enabled);
-        self.config.vim.enabled = self.vim.resolve(self.config.vim.enabled);
+        let keymap = match self.config.keymap {
+            Keymap::Vim => Keymap::Plain,
+            Keymap::Plain => Keymap::Vim,
+        };
+        self.keymap = Some(keymap);
+        self.config.keymap = keymap;
         self.push_config(window, cx);
     }
 
@@ -89,8 +93,8 @@ impl Workspace {
                 return;
             }
         };
-        // 実行中に切り替えた Vim の ON / OFF は、読み直した設定の上に重ねる
-        config.vim.enabled = self.vim.resolve(config.vim.enabled);
+        // 実行中に切り替えたキーの流儀は、読み直した設定の上に重ねる
+        config.keymap = self.keymap.unwrap_or(config.keymap);
         self.follow_tab_style(config.window.tab_style);
         self.config = config;
         crate::logger::set_level(self.config.log.level);

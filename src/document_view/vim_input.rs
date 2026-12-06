@@ -134,17 +134,17 @@ impl DocumentView {
         let on_editor = state.focus_handle(cx).is_focused(window);
         let on_holder = self.focus.holder.is_focused(window);
         log::trace!(
-            "key {:?} editor={on_editor} view={on_holder} composing={} vim={}",
+            "key {:?} editor={on_editor} view={on_holder} composing={} keymap={:?}",
             event.keystroke,
             state.is_composing(),
-            self.vim_enabled()
+            self.config.keymap
         );
         // エディタもフォーカスの置き場所もフォーカスがない（ほかのタブや入力欄にある）とき、
         // 日本語の変換中は横取りしない
         if !(on_editor || on_holder) || state.is_composing() {
             return false;
         }
-        let vim = self.vim_enabled().then(|| self.vim.mode());
+        let vim = self.active_vim_mode();
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
         let handled = match route(&event.keystroke, vim, has_selection, self.now()) {

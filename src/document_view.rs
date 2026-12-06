@@ -94,10 +94,10 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
 use zz_core::app::find::FindEvent;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
 use zz_core::syntax::Language;
-use zz_core::vim::{Event, Toggle, Vim, VimOption};
+use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::highlight::ColumnColors;
 use crate::host::Host;
@@ -492,8 +492,12 @@ impl DocumentView {
         )
     }
 
-    fn vim_enabled(&self) -> bool {
-        self.config.vim.enabled
+    /// Vim のキーで動かしているなら、そのモード（[`Keymap::Plain`] なら `None`）
+    fn active_vim_mode(&self) -> Option<ModeKind> {
+        match self.config.keymap {
+            Keymap::Vim => Some(self.vim.mode()),
+            Keymap::Plain => None,
+        }
     }
 
     /// 行・列（1 始まり）にカーソルを置く。範囲の外は端に丸める

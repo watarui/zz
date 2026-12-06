@@ -76,6 +76,7 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
 
     let mut reader = Reader::default();
     let mut config = AppConfig::default();
+    reader.field(&root, "keymap", &mut config.keymap, choice);
     reader.section(&root, "window", &mut config.window, |r, t, window| {
         r.field(t, "window.command_bar", &mut window.command_bar, boolean);
         r.field(t, "window.tab_style", &mut window.tab_style, choice);
@@ -158,7 +159,6 @@ fn read_theme(r: &mut Reader, t: &Table, theme: &mut ThemeConfig) {
 }
 
 fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
-    r.field(t, "vim.enabled", &mut vim.enabled, boolean);
     r.field(t, "vim.escape_sequences", &mut vim.escape_sequences, |v| {
         array_of(v, |item| {
             item.as_str()
@@ -378,7 +378,7 @@ fn message(key: &str, problem: &Problem) -> Message {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Appearance, CursorBlinking, CursorShape, WrapPosition};
+    use super::super::{Appearance, CursorBlinking, CursorShape, Keymap, WrapPosition};
     use super::*;
     use crate::config::ClipboardSync;
     use crate::config::mode_colors::{MODES, PerMode};
@@ -427,6 +427,8 @@ mod tests {
     fn parses_all_fields() {
         let outcome = parse(
             r##"
+keymap = "plain"
+
 [editor]
 font_family = "'PlemolJP Console NF', Menlo, monospace"
 font_size = 15.5
@@ -443,7 +445,6 @@ csv_palette = ["#e06c75", "#98c379"]
 selection = "#264f78"
 
 [vim]
-enabled = false
 escape_sequences = ["jj"]
 escape_timeout_ms = 300
 mode_colors = false
@@ -452,6 +453,7 @@ mode_colors = false
         .unwrap();
         assert_eq!(outcome.warnings, []);
         let config = outcome.config;
+        assert_eq!(config.keymap, Keymap::Plain);
         assert_eq!(
             config.editor,
             EditorConfig {
@@ -478,7 +480,6 @@ mode_colors = false
         assert_eq!(
             config.vim,
             VimConfig {
-                enabled: false,
                 escape_sequences: vec![EscapeSequence::new('j', 'j')],
                 escape_timeout_ms: 300,
                 mode_colors: false,
@@ -564,6 +565,27 @@ color = "#808080"
         let invalid = parse("[invisibles]\nshow = \"yes\"\ncolor = \"gray\"").unwrap();
         assert_eq!(invalid.config.invisibles, InvisiblesConfig::default());
         assert_eq!(keys(&invalid), ["invisibles.show", "invisibles.color"]);
+    }
+
+    /// キーの流儀は一番上の `keymap`。書かなければ Vim、知らない値も Vim（知らせる）
+    #[test]
+    fn keymap_is_vim_unless_plain() {
+        assert_eq!(parse("").unwrap().config.keymap, Keymap::Vim);
+        let outcome = parse("keymap = \"plain\"\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert_eq!(outcome.config.keymap, Keymap::Plain);
+        let outcome = parse("keymap = \"vim\"\n").unwrap();
+        assert_eq!(outcome.config.keymap, Keymap::Vim);
+        let outcome = parse("keymap = \"emacs\"\n").unwrap();
+        assert_eq!(outcome.config.keymap, Keymap::Vim);
+        assert_eq!(keys(&outcome), ["keymap"]);
+        assert_eq!(
+            outcome.warnings[0].message.to_string(),
+            "keymap must be one of \"vim\" | \"plain\""
+        );
+        // `[vim]` の中に書いても効かない（読むのは一番上だけ）
+        let outcome = parse("[vim]\nkeymap = \"plain\"\n").unwrap();
+        assert_eq!(outcome.config.keymap, Keymap::Vim);
     }
 
     #[test]

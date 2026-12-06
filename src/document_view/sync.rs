@@ -5,7 +5,7 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, DocumentCommand, DocumentEvent};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, Keymap};
 use zz_core::vim::Event;
 
 use super::editor::{TextChange, indent_guides, tab_size};
@@ -18,10 +18,10 @@ impl DocumentView {
     /// （このタブだけ切り替えたもの・`:set ts` で決めたタブの幅は、付帯情報が設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.set_settings(vim_settings(&config, &self.document));
-        let vim_switched = self.config.vim.enabled != config.vim.enabled;
+        let keymap_switched = self.config.keymap != config.keymap;
         self.config = config;
-        if vim_switched {
-            self.vim_switched(window, cx);
+        if keymap_switched {
+            self.keymap_switched(window, cx);
         }
         self.sync_grid_settings(cx);
         // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
@@ -40,10 +40,13 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// Vim を ON / OFF にした。ON なら Normal モードから始め、フォーカスとカーソルの形を合わせる
-    fn vim_switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.vim_enabled() {
-            self.send(Event::Activated, window, cx);
+    /// キーの流儀を切り替えた。Vim なら Normal モードから始め、フォーカスとカーソルの形を合わせる
+    fn keymap_switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.config.keymap {
+            Keymap::Vim => {
+                self.send(Event::Activated, window, cx);
+            }
+            Keymap::Plain => {}
         }
         self.cursor.forget();
         self.sync_cursor(cx);

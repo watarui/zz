@@ -48,7 +48,7 @@ mod vim_keys;
 
 use std::fmt;
 
-use crate::config::EscapeSequence;
+use crate::config::{EscapeSequence, Keymap};
 use crate::i18n::Message;
 use crate::key::{KeyInput, Millis};
 use crate::sheet::edit::{Sort, SortKeys};
@@ -62,15 +62,6 @@ use super::document::Access;
 use operator::Register;
 use sync::After;
 use vim_keys::Pending;
-
-/// キーの流儀
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Keymap {
-    /// Vim のキー
-    Vim,
-    /// 表計算ソフトと同じ（矢印で動き、打った文字で書き始める）
-    Plain,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {

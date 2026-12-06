@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
 use zz_core::app::tabs::DocumentId;
+use zz_core::config::Keymap;
 
 use super::{
-    act, active_text, input, open, open_with, press, reload_settings, scratch, told, vim_enabled,
+    act, active_text, input, keymap, open, open_with, press, reload_settings, scratch, told,
     without_vim,
 };
 use crate::actions::SelectTheme;
@@ -23,7 +24,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     let (workspace, cx) = open(cx, &host, Some(session));
     // デフォルトは ON
     act(cx, crate::actions::ToggleVim);
-    assert!(!vim_enabled(&workspace, cx));
+    assert_eq!(keymap(&workspace, cx), Keymap::Plain);
     // 設定ファイルを書き換えた（Vim のことは書いていない）
     host.write_config("[editor]\n");
     reload_settings(cx);
@@ -31,7 +32,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
         told(&workspace, cx).last().map(String::as_str),
         Some("Settings reloaded")
     );
-    assert!(!vim_enabled(&workspace, cx));
+    assert_eq!(keymap(&workspace, cx), Keymap::Plain);
     // タブにも当たっている（`x` はそのまま入る）
     input(cx, "x");
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("xabc"));
@@ -50,14 +51,14 @@ fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
         told(&workspace, cx).last().map(String::as_str),
         Some("Settings reloaded")
     );
-    assert!(!vim_enabled(&workspace, cx));
+    assert_eq!(keymap(&workspace, cx), Keymap::Plain);
     // テーマは読み直した設定のもの（選んだテーマ）
     let (_, _, name) = host.config_writes().pop().unwrap();
     let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     assert_eq!(current, name);
     // もう一度切り替えれば ON に戻る
     act(cx, crate::actions::ToggleVim);
-    assert!(vim_enabled(&workspace, cx));
+    assert_eq!(keymap(&workspace, cx), Keymap::Vim);
 }
 
 #[gpui_kit::test]
@@ -84,16 +85,16 @@ fn reloaded_mode_colors_reach_the_mode_indicator(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_syntax_error_on_reload_keeps_the_current_settings(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_config("[vim]\nenabled = false\n"));
+    let host = Arc::new(MemoryHost::default().with_config("keymap = \"plain\"\n"));
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     // 書いている途中で、構文の誤りがある（デフォルト値に戻すと Vim が ON になる）
-    host.write_config("[vim]\nenabled = \n");
+    host.write_config("keymap = \n");
     reload_settings(cx);
-    assert!(!vim_enabled(&workspace, cx));
+    assert_eq!(keymap(&workspace, cx), Keymap::Plain);
     let message = told(&workspace, cx).pop().unwrap_or_default();
     assert!(message.contains("config.toml"), "{message}");
     // 直せば読み直す
-    host.write_config("[vim]\nenabled = true\n");
+    host.write_config("keymap = \"vim\"\n");
     reload_settings(cx);
-    assert!(vim_enabled(&workspace, cx));
+    assert_eq!(keymap(&workspace, cx), Keymap::Vim);
 }

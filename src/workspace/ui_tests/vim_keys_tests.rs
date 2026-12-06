@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
+use zz_core::config::{AppConfig, Keymap};
 use zz_core::vim::ModeKind;
 
 use super::{active_text, file, open_with, selected, session, tab_ids};
@@ -155,8 +156,14 @@ fn check(cx: &mut TestAppContext, row: &Row) {
             .with_file("/w/middle.txt", MIDDLE)
             .with_file("/w/three.txt", "three\n"),
     );
-    let mut config = zz_core::config::AppConfig::default();
-    config.vim.enabled = !matches!(row.start, Start::NoVim);
+    let config = AppConfig {
+        keymap: if matches!(row.start, Start::NoVim) {
+            Keymap::Plain
+        } else {
+            Keymap::Vim
+        },
+        ..AppConfig::default()
+    };
     let tabs = vec![
         file(1, "/w/one.txt"),
         file(2, "/w/middle.txt"),
@@ -259,8 +266,10 @@ key_table! {
 #[gpui_kit::test]
 fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/middle.txt", MIDDLE));
-    let mut config = zz_core::config::AppConfig::default();
-    config.vim.enabled = true;
+    let config = AppConfig {
+        keymap: Keymap::Vim,
+        ..AppConfig::default()
+    };
     let (workspace, cx) = open_with(
         cx,
         &host,

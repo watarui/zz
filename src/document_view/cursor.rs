@@ -20,7 +20,7 @@ use gpui_kit::{
     ShapedLine, SharedString, Styled as _, Task, TextAlign, TextRun, Window, canvas, fill, font,
     point, px, size,
 };
-use zz_core::config::CursorBlinking;
+use zz_core::config::{CursorBlinking, Keymap};
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
 use zz_core::text::{floor_char_boundary, last_char_on_line, next_char};
 use zz_core::vim::ModeKind;
@@ -131,11 +131,7 @@ impl Blink {
 impl DocumentView {
     /// カーソルの位置かモードが変わった: 点滅をやめて、しばらく見せたままにする
     pub(super) fn sync_cursor(&mut self, cx: &mut Context<Self>) {
-        let mode = if self.vim_enabled() {
-            self.vim.mode()
-        } else {
-            ModeKind::Insert
-        };
+        let mode = self.active_vim_mode().unwrap_or(ModeKind::Insert);
         if self.cursor.follow(mode, self.shown_cursor(cx)) {
             cx.notify();
         }
@@ -147,13 +143,13 @@ impl DocumentView {
             return None;
         }
         let editor_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
-        let mode = self.vim.mode();
-        if self.vim_enabled() && (mode == ModeKind::Normal || mode.is_visual()) {
+        let mode = self.active_vim_mode();
+        if mode.is_some_and(|mode| mode == ModeKind::Normal || mode.is_visual()) {
             // ほかの入力欄（検索バーなど）にフォーカスがある間も、位置がわかるように点滅させずに見せる
             let focused = editor_focused || self.focus.holder.is_focused(window);
             return Some((Look::Block, focused && window.is_window_active()));
         }
-        if self.vim_enabled() && mode == ModeKind::Replace {
+        if mode == Some(ModeKind::Replace) {
             return editor_focused.then(|| (Look::Underline, window.is_window_active()));
         }
         let custom = matches!(
@@ -267,15 +263,16 @@ impl DocumentView {
     /// テキストの中の文字の境界にして返す（描くときにテキストを切り出すので、外のままだと落ちる）
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
         let state = self.state.read(cx);
-        if self.vim_enabled()
-            && let Some(head) = self.vim.visual_head()
-        {
+        let visual_head = match self.config.keymap {
+            Keymap::Vim => self.vim.visual_head(),
+            Keymap::Plain => None,
+        };
+        if let Some(head) = visual_head {
             return floor_char_boundary(&RopeText(state.text()), head);
         }
         let offset = state.cursor();
         let clicking = self.focus.mouse_pressed()
-            && self.vim_enabled()
-            && self.vim.mode() == ModeKind::Normal
+            && self.active_vim_mode() == Some(ModeKind::Normal)
             && state.selected_range().is_empty();
         if clicking {
             last_char_on_line(&RopeText(state.text()), offset)

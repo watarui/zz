@@ -8,6 +8,8 @@
 pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file is saved.
 # A removed key falls back to its default; an invalid value is reported in the status bar and the default is used.
 
+keymap = "vim"                   # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
+
 [ui]
 language = "en"                  # Language of menus and messages: "en" / "ja"
 
@@ -34,8 +36,7 @@ soft_wrap = true                 # Wrap lines (CSV / TSV: csv.soft_wrap; per tab
 line_numbers = true              # Line numbers (:set number / nonumber)
 
 [vim]
-enabled = true                   # Vim keys (also toggled by clicking the mode in the status bar)
-mode_colors = true               # Color the mode indicator per mode
+mode_colors = true              # Color the mode indicator per mode
 # Mode indicator colors, per mode (default to the theme: "vim.normal.background" and so on in the theme file).
 # The text color is picked to stay readable on it
 # normal_color = "#a8c1da"

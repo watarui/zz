@@ -146,7 +146,8 @@ impl DocumentView {
 
     /// Vim を通さずにエディタコンポーネントへ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
     pub(super) fn typing_directly(&self) -> bool {
-        !self.vim_enabled() || self.vim.mode() == ModeKind::Insert
+        self.active_vim_mode()
+            .is_none_or(|mode| mode == ModeKind::Insert)
     }
 
     /// Insert・置換モードではエディタに、コマンドラインを開いていればその入力欄に、

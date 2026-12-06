@@ -18,6 +18,7 @@ use gpui_kit::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
+use zz_core::config::Keymap;
 use zz_core::i18n::{Language, translate};
 use zz_core::vim::{KEY_HINT_DELAY, KeyHints, Waiting};
 
@@ -91,7 +92,11 @@ fn lines(hints: &KeyHints, language: Language) -> Lines {
 impl DocumentView {
     /// 今、案内を出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文（表ではない）にフォーカスがあるときだけ
     fn key_hint_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
-        if !self.vim_enabled() || !self.config.vim.key_hints || self.shows_table() {
+        match self.config.keymap {
+            Keymap::Vim => {}
+            Keymap::Plain => return None,
+        }
+        if !self.config.vim.key_hints || self.shows_table() {
             return None;
         }
         let on_editor = self.state.read(cx).focus_handle(cx).is_focused(window);

@@ -120,7 +120,7 @@ fn turning_vim_off_clears_the_marks(cx: &mut TestAppContext) {
     keys(cx, "/foo<enter>");
     assert_eq!(marks(&view, cx), [0..3]);
     let mut config = AppConfig::default();
-    config.vim.enabled = false;
+    config.keymap = zz_core::config::Keymap::Plain;
     cx.update(|window, cx| {
         view.update(cx, |view, cx| view.set_config(config, window, cx));
     });

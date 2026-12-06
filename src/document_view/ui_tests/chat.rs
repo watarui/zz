@@ -456,7 +456,7 @@ fn reply_does_not_scroll_the_text_being_edited(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn reply_keeps_the_added_selections(cx: &mut TestAppContext) {
     let (host, view, cx) = send(cx, "foo bar foo baz foo\n", |config| {
-        config.vim.enabled = false;
+        config.keymap = zz_core::config::Keymap::Plain;
     });
     act(cx, SelectNextOccurrence);
     act(cx, SelectNextOccurrence);
@@ -490,7 +490,7 @@ fn reply_keeps_a_block_selection(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn reply_does_not_scroll_back_to_the_cursor(cx: &mut TestAppContext) {
     let (host, view, cx) = send(cx, &many_lines(), |config| {
-        config.vim.enabled = false;
+        config.keymap = zz_core::config::Keymap::Plain;
     });
     keys(cx, "x");
     render(cx);
@@ -511,7 +511,7 @@ fn reply_does_not_scroll_back_to_the_cursor(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn reply_keeps_the_direction_of_the_selection(cx: &mut TestAppContext) {
     let (host, view, cx) = send(cx, "hello world\n", |config| {
-        config.vim.enabled = false;
+        config.keymap = zz_core::config::Keymap::Plain;
     });
     keys(cx, "<right><right><right><s-left>");
     assert_eq!(selected(&view, cx), 2..3);

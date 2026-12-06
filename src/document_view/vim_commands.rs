@@ -10,7 +10,7 @@ use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline, Redo, 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Context, LineWrapper, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, Keymap};
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
@@ -331,8 +331,9 @@ impl DocumentView {
     /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったとき・
     /// このタブでコピーしたとき・マウスでボタンを押したあとに読む
     pub(super) fn read_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.vim_enabled() {
-            return;
+        match self.config.keymap {
+            Keymap::Vim => {}
+            Keymap::Plain => return,
         }
         // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send` は、終わりに
         // 今の選択を自分で置いたものとして覚えるので、あとから見ても変わったことに気づけない

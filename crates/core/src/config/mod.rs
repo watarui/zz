@@ -33,6 +33,8 @@ use mode_colors::{Badge, PerMode, TextColors};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppConfig {
+    /// キーの流儀（設定ファイルの一番上の `keymap`）
+    pub keymap: Keymap,
     pub window: WindowConfig,
     pub editor: EditorConfig,
     pub theme: ThemeConfig,
@@ -44,6 +46,23 @@ pub struct AppConfig {
     pub ai: AiConfig,
     pub ui: UiConfig,
     pub log: LogConfig,
+}
+
+/// キーの流儀（`keymap`）。本文と表（CSV / TSV）の両方に効く。
+///
+/// ON / OFF の `bool` ではなく enum にするのは、流儀を足したときに、分けている所をコンパイラが
+/// すべて教えてくれるようにするため（使う側は `==` で比べず `match` で分ける）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Keymap {
+    /// Vim のキー
+    #[default]
+    Vim,
+    /// Vim を使わない（本文はそのまま打ち、表は表計算ソフトと同じく矢印で動いて打った文字で書き始める）
+    Plain,
+}
+
+impl ConfigEnum for Keymap {
+    const CHOICES: &[(&str, Self)] = &[("vim", Self::Vim), ("plain", Self::Plain)];
 }
 
 /// 画面に出す言葉
@@ -292,7 +311,6 @@ impl Default for ThemeConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VimConfig {
-    pub enabled: bool,
     /// Insert から Normal へ抜ける 2 文字のシーケンス。空なら無効
     pub escape_sequences: Vec<EscapeSequence>,
     /// 1 以上 5000 以下
@@ -324,7 +342,6 @@ impl VimConfig {
 impl Default for VimConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
             clipboard: ClipboardSync::Always,

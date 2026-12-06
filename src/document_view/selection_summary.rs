@@ -135,7 +135,7 @@ impl DocumentView {
         let state = self.state.read(cx);
         let selected = if let Some(pane) = &self.grid {
             pane.selected_cells().map(Selected::Cells)
-        } else if self.vim_enabled() && self.vim.mode() == ModeKind::VisualBlock {
+        } else if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             None
         } else {
             let range = state.selected_range();

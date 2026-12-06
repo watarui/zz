@@ -36,7 +36,7 @@ use gpui_kit::{
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::cli::Launch;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, Keymap};
 
 use super::Workspace;
 use super::palette_host::Purpose;
@@ -164,16 +164,18 @@ fn open_vim<'a>(
 
 /// Vim を ON にした設定（デフォルトも ON だが、Vim のキーを使うテストでは明示する）
 fn with_vim() -> AppConfig {
-    let mut config = AppConfig::default();
-    config.vim.enabled = true;
-    config
+    AppConfig {
+        keymap: Keymap::Vim,
+        ..AppConfig::default()
+    }
 }
 
 /// Vim を OFF にした設定（デフォルトは ON）
 fn without_vim() -> AppConfig {
-    let mut config = AppConfig::default();
-    config.vim.enabled = false;
-    config
+    AppConfig {
+        keymap: Keymap::Plain,
+        ..AppConfig::default()
+    }
 }
 
 fn open_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str) {
@@ -356,8 +358,8 @@ fn reload_settings(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn vim_enabled(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    workspace.read_with(cx, |workspace, _| workspace.config.vim.enabled)
+fn keymap(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Keymap {
+    workspace.read_with(cx, |workspace, _| workspace.config.keymap)
 }
 
 fn wait_for_persist(cx: &mut VisualTestContext) {

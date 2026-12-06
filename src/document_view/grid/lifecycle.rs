@@ -6,7 +6,8 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
-use zz_core::app::grid::{Event as GridEvent, Grid, Keymap, Settings};
+use zz_core::app::grid::{Event as GridEvent, Grid, Settings};
+use zz_core::config::Keymap;
 use zz_core::sheet::Delimiter;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
@@ -20,17 +21,13 @@ use super::{DocumentView, GridData, GridPane, parse_sheet, pinned_row};
 impl DocumentView {
     fn grid_settings(&self) -> Settings {
         Settings {
-            keymap: if self.vim_enabled() {
-                Keymap::Vim
-            } else {
-                Keymap::Plain
-            },
+            keymap: self.config.keymap,
             escape_sequences: self.config.vim.escape_sequences.clone(),
             escape_timeout_ms: u64::from(self.config.vim.escape_timeout_ms),
         }
     }
 
-    /// 設定が変わった（Vim の ON / OFF・`jk` の設定）
+    /// 設定が変わった（キーの流儀・`jk` の設定）
     pub(in crate::document_view) fn sync_grid_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.grid_settings();
         if let Some(pane) = &mut self.grid {
@@ -66,8 +63,11 @@ impl DocumentView {
     fn open_grid(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::telemetry::span("grid.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
-        if self.vim_enabled() {
-            self.send(vim::Event::Activated, window, cx);
+        match self.config.keymap {
+            Keymap::Vim => {
+                self.send(vim::Event::Activated, window, cx);
+            }
+            Keymap::Plain => {}
         }
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
         let data = Rc::new(GridData::new(text, delimiter));
@@ -144,8 +144,11 @@ impl DocumentView {
             pane.entry.resume(&sheet, &text, pane.grid.cursor())
         };
         self.place_cursor(offset, cx);
-        if self.vim_enabled() {
-            self.send(vim::Event::Activated, window, cx);
+        match self.config.keymap {
+            Keymap::Vim => {
+                self.send(vim::Event::Activated, window, cx);
+            }
+            Keymap::Plain => {}
         }
         if active {
             self.sync_focus(window, cx);
