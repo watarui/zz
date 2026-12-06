@@ -86,6 +86,8 @@ use sort_bar::SortBar;
 pub(super) use input::Clip;
 pub use menus::sort_items;
 pub(super) use menus::sort_label;
+#[cfg(test)]
+pub(super) use menus::{Clicked, cell_menu};
 
 // 列ごとの並べ替え（右クリックメニューの「この列で並べ替え」とパレットに、値の一覧から並べる。
 // 表のほかの Action は `crate::actions`）

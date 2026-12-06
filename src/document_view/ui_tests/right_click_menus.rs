@@ -1,4 +1,7 @@
 //! 本文と表のセルの右クリックメニューの中身（Linux で描くメニューを読む）。
+//!
+//! 並びと名前はコマンドの表から作る（[`context_menu::entries`]・[`grid::cell_menu`] の単体テストで確かめる）。
+//! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることを見る。
 
 #![cfg(not(any(target_os = "macos", target_os = "windows")))]
 
@@ -11,6 +14,8 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
+use super::super::context_menu::{self, Entry};
+use super::super::grid::{self, Clicked};
 use super::{act, cell, table};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -56,8 +61,16 @@ fn open_in_root<'a>(
     (view, cx)
 }
 
-/// `target` を右クリックして開いたメニューの並びを読み、閉じる。項目は名前（選べなければ後ろに ` (disabled)`）、
-/// 区切りは `—`
+/// 項目は名前（選べなければ後ろに ` (disabled)`）、区切りは `—`
+fn line(label: &str, disabled: bool) -> String {
+    if disabled {
+        format!("{label} (disabled)")
+    } else {
+        label.to_string()
+    }
+}
+
+/// `target` を右クリックして開いたメニューの並びを読み、閉じる（書き方は [`line`]）
 fn right_click_menu(cx: &mut VisualTestContext, target: gpui_kit::ElementId) -> Vec<String> {
     cx.update(|window, cx| window.right_click(target, cx));
     cx.run_until_parked();
@@ -69,8 +82,7 @@ fn right_click_menu(cx: &mut VisualTestContext, target: gpui_kit::ElementId) -> 
             .elements()
             .iter()
             .map(|element| match element.label() {
-                Some(label) if element.disabled() == Some(true) => format!("{label} (disabled)"),
-                Some(label) => label.to_string(),
+                Some(label) => line(label, element.disabled() == Some(true)),
                 None => "—".to_string(),
             })
             .collect();
@@ -81,120 +93,73 @@ fn right_click_menu(cx: &mut VisualTestContext, target: gpui_kit::ElementId) -> 
     shown
 }
 
-/// 本文のメニューの今の並び（コマンドの表へ移す前に留める）
+/// 並びを、描いたメニューと同じ書き方にする（入れ子のメニューは名前だけが見える）
+fn lines(entries: Vec<Entry>) -> Vec<String> {
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Item {
+                label, disabled, ..
+            } => line(label, disabled),
+            Entry::Submenu { label, .. } => line(label, false),
+            Entry::Separator => "—".to_string(),
+        })
+        .collect()
+}
+
+/// 本文のメニューは本文の並びどおりに出て、読み取り専用のタブではテキストを変える項目を選べない
 #[gpui_kit::test]
-fn the_text_menu_keeps_its_items(cx: &mut TestAppContext) {
+fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.txt", "abc\n", |_| {});
     assert_eq!(
         right_click_menu(cx, "input-state".into()),
-        [
-            "Undo",
-            "Redo",
-            "—",
-            "Cut",
-            "Copy",
-            "Paste",
-            "Select All",
-            "—",
-            "Find",
-            "Replace",
-            "Ask AI",
-            "—",
-            "Command Palette…",
-        ]
+        lines(context_menu::entries(false))
     );
     act(cx, ToggleReadOnly);
     assert_eq!(
         right_click_menu(cx, "input-state".into()),
-        [
-            "Undo (disabled)",
-            "Redo (disabled)",
-            "—",
-            "Cut (disabled)",
-            "Copy",
-            "Paste (disabled)",
-            "Select All",
-            "—",
-            "Find",
-            "Replace (disabled)",
-            "Ask AI (disabled)",
-            "—",
-            "Command Palette…",
-        ]
+        lines(context_menu::entries(true))
     );
 }
 
-/// 表のセルのメニューの今の並び（コマンドの表へ移す前に留める）
+/// 表のセルのメニューは表のセルの並びどおりに出て、選べない項目は右クリックしたときの表の様子
+/// （読み取り専用か・絞り込んでいるか・見出しの行の上か・見出しの行があるか）に合う
 #[gpui_kit::test]
-fn the_table_menu_keeps_its_items(cx: &mut TestAppContext) {
+fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
-    let editable = [
-        "Cut",
-        "Copy",
-        "Copy as Markdown",
-        "Paste",
-        "—",
-        "Insert Row Above",
-        "Insert Row Below",
-        "Delete Rows",
-        "—",
-        "Insert Column Left",
-        "Insert Column Right",
-        "Delete Columns",
-        "—",
-        "Sort by This Column",
-        "Sort…",
-        "—",
-        "Filter by This Cell's Value",
-        "Filter…",
-        "Clear Filter (disabled)",
-        "—",
-        "Use This Row as Header",
-        "No Header Row",
-        "—",
-        "Show as Colored Text",
-    ];
-    assert_eq!(right_click_menu(cx, cell(1, 1)), editable);
-    // 見出しの行の上では、見出しにする項目を選べない
-    let on_header = right_click_menu(cx, cell(0, 1));
-    assert_eq!(on_header[20], "Use This Row as Header (disabled)");
-    // 絞り込んでいれば、やめる項目を選べる
+    let expected = |read_only, filtering, on_header_row, has_header_row| {
+        lines(grid::cell_menu(Clicked {
+            read_only,
+            filtering,
+            on_header_row,
+            has_header_row,
+        }))
+    };
+    assert_eq!(
+        right_click_menu(cx, cell(1, 1)),
+        expected(false, false, false, true)
+    );
+    // 見出しの行の上
+    assert_eq!(
+        right_click_menu(cx, cell(0, 1)),
+        expected(false, false, true, true)
+    );
+    // 絞り込んでいる
     let _ = right_click_menu(cx, cell(1, 0));
     act(cx, FilterByCell);
-    let filtered = right_click_menu(cx, cell(1, 0));
-    assert_eq!(filtered[18], "Clear Filter");
-    // 見出しの行がなければ、見出しをなくす項目を選べない
+    assert_eq!(
+        right_click_menu(cx, cell(1, 0)),
+        expected(false, true, false, true)
+    );
+    // 見出しの行がない
     act(cx, NoHeaderRow);
-    let headerless = right_click_menu(cx, cell(1, 0));
-    assert_eq!(headerless[21], "No Header Row (disabled)");
+    assert_eq!(
+        right_click_menu(cx, cell(1, 0)),
+        expected(false, true, false, false)
+    );
     act(cx, ToggleReadOnly);
     assert_eq!(
         right_click_menu(cx, cell(1, 0)),
-        [
-            "Cut (disabled)",
-            "Copy",
-            "Copy as Markdown",
-            "Paste (disabled)",
-            "—",
-            "Insert Row Above (disabled)",
-            "Insert Row Below (disabled)",
-            "Delete Rows (disabled)",
-            "—",
-            "Insert Column Left (disabled)",
-            "Insert Column Right (disabled)",
-            "Delete Columns (disabled)",
-            "—",
-            "Sort by This Column",
-            "Sort… (disabled)",
-            "—",
-            "Filter by This Cell's Value",
-            "Filter…",
-            "Clear Filter",
-            "—",
-            "Use This Row as Header",
-            "No Header Row (disabled)",
-            "—",
-            "Show as Colored Text",
-        ]
+        expected(true, true, false, false)
     );
 }
