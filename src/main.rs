@@ -15,10 +15,10 @@
 //! 引数の読み方（`--diff` `--help` `パス:行:列` など）は `zz_core::cli`。
 
 mod actions;
-mod ai_process;
 mod assets;
 mod config_file;
-mod diff_rows;
+// 使い手がいまはない。検索・置換バーの一括置換の差分プレビューで使うので、ファイルは残す
+// mod diff_rows;
 mod diff_toolbar;
 mod diff_view;
 mod document_view;

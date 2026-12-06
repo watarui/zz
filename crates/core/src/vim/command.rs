@@ -72,8 +72,6 @@ pub enum Command {
     /// `zt` `zz` `zb`: カーソルの行が画面の上・真ん中・下に来るようにスクロールする（エディタがカーソルの上下に
     /// 残す行（[`super::Viewport::scroll_margin`]）の分は空ける。Vim の 'scrolloff' と同じ）
     ScrollCursorTo(ScreenPosition),
-    /// `g/`: 検索バーを開く
-    OpenFindBar,
     /// `:set`
     SetOption(VimOption, Toggle),
     /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
@@ -87,8 +85,6 @@ pub enum Command {
     Revert,
     /// `:pwd`（今のファイルのフォルダを知らせる）
     ShowDirectory,
-    /// `:chat`（このタブのテキストを AI とのチャットとして送る。パレットの `ai: send chat` と同じ）
-    Chat,
     /// `:r ファイル` `:r !コマンド`。読んだもの・出力を `at`（行頭のオフセット）に行として差し込む。
     /// `newline_before` なら、最後の行に改行がないので前に改行を足す
     Insert {
@@ -141,14 +137,11 @@ impl Command {
             | Self::Tabs(_)
             | Self::ScrollLines(_)
             | Self::ScrollCursorTo(_)
-            | Self::OpenFindBar
             | Self::SetOption(..)
             | Self::SetTabWidth(_)
             | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory
-            // 返事は Shell が届いたときに書き足す（読み取り専用のタブは、送る前に Shell が断る）
-            | Self::Chat
             | Self::RunShell(_) => false,
         }
     }

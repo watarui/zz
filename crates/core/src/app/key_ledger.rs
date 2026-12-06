@@ -434,7 +434,7 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d, Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d, Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (the find bar also opens from the command palette). Ctrl-a stays Select All."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -1050,17 +1050,15 @@ mod tests {
     #[test]
     fn japanese_translates_headings_descriptions_and_reasons() {
         let text = markdown(Language::Ja, &shortcuts());
-        let own = keymap::VIM
+        // Vim のキーの理由（Neovim と違うキー・zz だけのキー）
+        let reason = keymap::VIM
             .iter()
-            .find_map(|binding| match binding.origin {
-                Origin::Own(reason) => Some(reason),
-                _ => None,
-            })
+            .find_map(|binding| binding.origin.reason())
             .unwrap();
         for english in [
             crate::text!("Vim keys"),
             crate::text!("Go to the first line"),
-            own,
+            reason,
         ] {
             let japanese = translate(Language::Ja, english);
             assert_ne!(japanese, english);

@@ -201,14 +201,6 @@ fn parses_tabstyle() {
     assert_eq!(parse("tabstyle wide"), None);
 }
 
-/// `:chat` は引数を取らない
-#[test]
-fn parses_chat() {
-    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
-    assert_eq!(parse("chat"), Some(ExCommand::Chat));
-    assert_eq!(parse("chat hello"), None);
-}
-
 /// `:help` `:h` はキーの台帳を開く（`:help dd` の項目は見ない）
 #[test]
 fn parses_help() {

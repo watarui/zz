@@ -47,14 +47,8 @@ const LAYERS: &[&[&str]] = &[
         "shell_command",
         "theme",
     ],
-    // 2 の層を使うもの: AI の外部コマンド・最近使ったファイル・セッション・色分け・AI のバーに埋め込む差分の一覧
-    &[
-        "ai_process",
-        "diff_rows",
-        "highlight",
-        "recent_file",
-        "session",
-    ],
+    // 2 の層を使うもの: 最近使ったファイル・セッション・色分け
+    &["highlight", "recent_file", "session"],
     // 外界への入口（Host）
     &["host"],
     // タブ 1 つ分の画面

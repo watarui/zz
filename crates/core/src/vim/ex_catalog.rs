@@ -211,9 +211,6 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         "tabstyle ",
     )
     .own(TAB_STYLE),
-    entry("chat", &[], crate::text!("Send this tab to the AI chat")).own(crate::text!(
-        "Sends the AI chat without a modifier key (the same as ai: send chat in the palette)"
-    )),
     entry("help", &["h"], crate::text!("Open the list of zz keys")).differs(crate::text!(
         "Opens the list of zz keys (which key does what, and how it differs from Neovim) instead of the Vim help"
     )),
@@ -390,7 +387,7 @@ mod tests {
         }
     }
 
-    /// Neovim と違うコマンド・zz だけのコマンドには理由がある。zz だけの `:tabstyle` `:chat` も並ぶ
+    /// Neovim と違うコマンド・zz だけのコマンドには理由がある。zz だけの `:tabstyle` も並ぶ
     #[test]
     fn commands_unlike_neovim_have_a_reason() {
         for entry in EX_COMMANDS {
@@ -403,12 +400,7 @@ mod tests {
                 entry.command
             );
         }
-        for command in ["tabstyle", "chat"] {
-            let entry = EX_COMMANDS.iter().find(|entry| entry.command == command);
-            assert!(
-                entry.is_some_and(|entry| matches!(entry.origin, Origin::Own(_))),
-                "{command}"
-            );
-        }
+        let entry = EX_COMMANDS.iter().find(|entry| entry.command == "tabstyle");
+        assert!(entry.is_some_and(|entry| matches!(entry.origin, Origin::Own(_))));
     }
 }

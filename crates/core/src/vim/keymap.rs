@@ -299,8 +299,6 @@ pub enum KeyCommand {
     SelectMatch(Direction),
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
     CommandLine(Prompt),
-    /// 検索バーを開く（`g/`。Vim の `/` はコマンドラインのまま）
-    OpenFindBar,
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
     Macro,
     /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
@@ -703,15 +701,10 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     command('T', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)))
         .after(Lead::G),
-    command('/', NORMAL, KeyCommand::OpenFindBar)
-        .after(Lead::G)
-        .own(crate::text!("Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search")),
     command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward))
         .after(Lead::G),
-    // `g` のあとの案内は 20 個までなので、`g*` から思いつく `g#` と、`ga` から思いつく `g8` は出さない
     command('#', ALL, KeyCommand::SearchWordPart(Direction::Backward))
-        .after(Lead::G)
-        .unlisted(),
+        .after(Lead::G),
     command('n', ALL, KeyCommand::SelectMatch(Direction::Forward))
         .after(Lead::G),
     // `g` のあとの案内は帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない

@@ -18,7 +18,7 @@ use crate::transform::lists::Lists;
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
 
 /// 組み込みの言語の定義（メニューに並べる順）
-pub(crate) const BUILTIN: [&str; 33] = [
+pub(crate) const BUILTIN: [&str; 32] = [
     include_str!("../../syntaxes/csv.toml"),
     include_str!("../../syntaxes/tsv.toml"),
     include_str!("../../syntaxes/json.toml"),
@@ -49,7 +49,6 @@ pub(crate) const BUILTIN: [&str; 33] = [
     include_str!("../../syntaxes/scala.toml"),
     include_str!("../../syntaxes/elixir.toml"),
     include_str!("../../syntaxes/nix.toml"),
-    include_str!("../../syntaxes/lean.toml"),
     include_str!("../../syntaxes/diff.toml"),
     include_str!("../../syntaxes/make.toml"),
 ];
@@ -377,8 +376,6 @@ mod tests {
             ("tool.py", "Python"),
             ("flake.nix", "Nix"),
             ("default.NIX", "Nix"),
-            ("Main.lean", "Lean"),
-            ("lakefile.lean", "Lean"),
             (".gitignore", "Plain Text"),
             ("notes", "Plain Text"),
             // 選んでも色が付かない（エディタコンポーネントに色の付け方がない）言語は入れていない
@@ -601,103 +598,6 @@ mod tests {
         assert_eq!(
             paint("A='x $y'"),
             named(&[("A", "property"), ("=", "operator"), ("'x $y'", "string")])
-        );
-    }
-
-    /// 組み込みのルール（Lean）が、代表的なコードを期待の種類に塗り分ける。ブロックのコメントは行をまたぐ
-    #[test]
-    fn builtin_lean_rules_paint_representative_code() {
-        use super::super::rules::LineState;
-
-        let lean = Languages::builtin().by_name("Lean").unwrap();
-        let rules = lean.rules().unwrap();
-        let paint = |line: &'static str, state: LineState| {
-            let (spans, next) = rules.highlight_line(line, state);
-            let painted: Vec<(&str, &str)> = spans
-                .into_iter()
-                .map(|span| (&line[span.range], rules.scope_name(span.scope)))
-                .collect();
-            (painted, next)
-        };
-        let line = |line: &'static str| paint(line, LineState::START).0;
-        assert_eq!(
-            line("theorem add_zero' (n : Nat) : n + 0 = n := by simp -- done"),
-            [
-                ("theorem", "keyword"),
-                ("add_zero'", "function"),
-                ("0", "number"),
-                (":=", "operator"),
-                ("by", "keyword"),
-                ("-- done", "comment"),
-            ]
-        );
-        assert_eq!(
-            line("@[simp] def isA (c : Char) : Bool := c == 'a' && true"),
-            [
-                ("@[simp]", "attribute"),
-                ("def", "keyword"),
-                ("isA", "function"),
-                (":=", "operator"),
-                ("'a'", "string"),
-                ("true", "boolean"),
-            ]
-        );
-        assert_eq!(
-            line("structure Point where"),
-            [
-                ("structure", "keyword"),
-                ("Point", "type"),
-                ("where", "keyword"),
-            ]
-        );
-        assert_eq!(
-            line("example (p : Prop) : ∀ n : Nat, n = n := fun n => rfl"),
-            [
-                ("example", "keyword"),
-                ("Prop", "type"),
-                ("∀", "keyword"),
-                (":=", "operator"),
-                ("fun", "keyword"),
-                ("=>", "operator"),
-            ]
-        );
-        assert_eq!(
-            line(r#"#eval s!"x = {x}\n" ++ "a\"b""#),
-            [
-                ("#eval", "preproc"),
-                ("s!\"x = ", "string"),
-                ("{x}", "embedded"),
-                ("\\n", "string.escape"),
-                ("\"", "string"),
-                ("\"a", "string"),
-                ("\\\"", "string.escape"),
-                ("b\"", "string"),
-            ]
-        );
-        assert_eq!(
-            line("have h' := h₁' x"),
-            [("have", "keyword"), (":=", "operator")],
-            "名前の ' は文字ではない"
-        );
-        // ブロックのコメント（ドキュメント）は行をまたぐ
-        let (first, open) = paint("/-- A point.", LineState::START);
-        assert_eq!(first, [("/-- A point.", "comment.doc")]);
-        assert_ne!(open, LineState::START);
-        let (second, closed) = paint("  -- still a comment -/ def p := 1", open);
-        assert_eq!(
-            second,
-            [
-                ("  -- still a comment -/", "comment.doc"),
-                ("def", "keyword"),
-                ("p", "function"),
-                (":=", "operator"),
-                ("1", "number"),
-            ]
-        );
-        assert_eq!(closed, LineState::START);
-        assert_eq!(
-            line("/- a -/ open Nat"),
-            [("/- a -/", "comment"), ("open", "keyword")]
         );
     }
 

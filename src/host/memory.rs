@@ -43,6 +43,8 @@ pub struct MemoryHost {
     folders: Mutex<Vec<PathBuf>>,
     /// ファイルマネージャで見せたもの
     revealed: Mutex<Vec<(PathBuf, Reveal)>>,
+    /// OS の通知に出すよう頼まれたもの（題と本文）
+    os_notifications: Mutex<Vec<(String, String)>>,
     /// 書き出されたセッション（古い順）
     sessions: Mutex<Vec<SavedSession>>,
     /// 最後に書き出されたセッションの全体（保存していないタブの本文も。戻すテストに渡せる）
@@ -69,10 +71,10 @@ pub struct MemoryHost {
     home: Option<PathBuf>,
 }
 
-/// 動かすよう頼まれた外部コマンド（AI のコマンドも）と、その結果を渡す口（待っている側が捨てられると送れなくなる）
+/// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
 struct PendingCommand {
     command: String,
-    /// 標準入力に渡すもの（AI なら指示文）
+    /// 標準入力に渡すもの
     input: String,
     result: smol::channel::Sender<Result<String, String>>,
 }
@@ -183,6 +185,11 @@ impl MemoryHost {
         lock(&self.revealed).clone()
     }
 
+    /// OS の通知に出すよう頼まれたもの（題と本文。頼まれた順）
+    pub fn os_notifications(&self) -> Vec<(String, String)> {
+        lock(&self.os_notifications).clone()
+    }
+
     /// 動かすよう頼まれた外部コマンド（古い順）
     pub fn commands(&self) -> Vec<String> {
         lock(&self.commands)
@@ -191,7 +198,7 @@ impl MemoryHost {
             .collect()
     }
 
-    /// `index` 番目に頼まれた外部コマンドの、標準入力に渡すもの（AI なら指示文）
+    /// `index` 番目に頼まれた外部コマンドの、標準入力に渡すもの
     pub fn command_input(&self, index: usize) -> Option<String> {
         lock(&self.commands)
             .get(index)
@@ -384,6 +391,10 @@ impl Host for MemoryHost {
         lock(&self.revealed).push((path.to_path_buf(), how));
     }
 
+    fn notify_os(&self, title: &str, body: &str, _: &gpui_kit::App) {
+        lock(&self.os_notifications).push((title.to_string(), body.to_string()));
+    }
+
     fn load_config(&self) -> Loaded {
         match &lock(&self.config).text {
             Some(text) => crate::config_file::from_text(text),
@@ -454,18 +465,6 @@ impl Host for MemoryHost {
 
     fn run_command(&self, command: &str, input: String, _directory: &Path) -> super::CommandOutput {
         self.pending(command.to_string(), input)
-    }
-
-    fn run_ai(&self, job: super::AiJob) -> super::CommandOutput {
-        match job {
-            super::AiJob::Prompt { command, prompt } => self.pending(command, prompt),
-            super::AiJob::WithFile {
-                command,
-                prompt,
-                file_name,
-                ..
-            } => self.pending(format!("{command} ({file_name})"), prompt),
-        }
     }
 
     /// 置いた情報をすぐ返す（本物と同じく、待つのは画面のスレッドで）

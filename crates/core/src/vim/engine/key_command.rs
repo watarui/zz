@@ -91,7 +91,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let operator = self.vim.pending.operator.map(|(operator, _)| operator);
                 self.open_command_line(prompt, operator);
             }
-            KeyCommand::OpenFindBar => self.out.push(Command::OpenFindBar),
             KeyCommand::ScrollPage { half, direction } => self.scroll_page(half, direction),
             KeyCommand::ScrollView(direction) => {
                 self.scroll_view(direction == Direction::Forward);
