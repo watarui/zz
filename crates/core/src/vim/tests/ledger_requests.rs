@@ -1342,3 +1342,199 @@ fn insert_ctrl_r_reads_numbered_and_small_delete_registers() {
         ("ab| cd\nef", "\"-dvjo<C-r>-<Esc>", "abf\n cd\ne cd\n|e"),
     ]);
 }
+
+/// `".p` `".P` `".gp` `".gP`: 最後に入力したものを貼らずに入力し直す（`a` / `i` で入って回数の分だけ打ち、抜ける。
+/// `gp` `gP` はそのあと `l`）。改行は字下げごと入れ直し、消した文字は入れない。`.` は中の入力を繰り返し、`".` も
+/// 回数の分になる。マクロには `".p` が残る。`r{char}` はその 1 文字を入力したことになり（回数によらない。Visual の
+/// `r` は違う）、オペレータのあとの検索（`c/foo<CR>`）から入った入力も覚える。入力したものがなければ E29 で入力
+/// しないが、`gp` `gP` の `l` は打つ（どれも Neovim と同じ）
+#[test]
+fn dot_register_puts_retype_the_last_insert() {
+    check(&[
+        ("ab|c d", "ixy<Esc>\".p", "abxyx|yc d"),
+        ("ab|c d", "ixy<Esc>\".P", "abxx|yyc d"),
+        ("ab|c d", "ixy<Esc>3\".p", "abxyxyxyx|yc d"),
+        ("ab|c d", "ixy<Esc>\".gp", "abxyxy|c d"),
+        ("ab|c d", "ixy<Esc>$\".gp", "abxyc dx|y"),
+        ("ab|c d", "ixy<Esc>2\".gP", "abxxyxy|yc d"),
+        ("ab|c d\n\nef", "ixy<Esc>j\".gP", "abxyc d\nx|y\nef"),
+        ("ab|c d", "ixy<Esc>3\".p.", "abxyxyxyxyxyxyx|yc d"),
+        ("ab|c d", "ixy<Esc>\".p3.", "abxyxyxyxyx|yc d"),
+        ("ab|c d", "ixy<Esc>3\".pu\".p", "abxyxyxyx|yc d"),
+        ("ab|c d", "ixy<Esc>\".pu", "abx|yc d"),
+        ("ab|c d", "ix<CR>y<Esc>\".p", "abx\nyx\n|yc d"),
+        ("  ab|c d", "ix<CR>y<Esc>\".p", "  abx\n  yx\n  |yc d"),
+        ("ab|c d", "ix<BS>y<Esc>\".p", "aby|yc d"),
+        ("ab|c d", "ixy z<C-w>q<Esc>\".p", "abxy qxy |qc d"),
+        ("ab|c d", "o<C-t>x<Esc>\".p", "abc d\n        x|x"),
+        ("ab|c d", "3ixy<Esc>\".p", "abxyxyxyx|yc d"),
+        ("ab|c d", "Rxy<Esc>\".p", "abxyx|yd"),
+        ("ab|c d", "cwxy<Esc>\".p", "abxyx|y d"),
+        // `Ctrl-R` で入れたものは文字として、`Ctrl-R Ctrl-O` はキーとして入れ直す（今の `""` を貼る）
+        ("ab|c d", "ia<C-r>\"b<Esc>yl\".p", "abaRbaR|bc d"),
+        ("ab|c d", "ia<C-r><C-o>\"b<Esc>yl\".p", "abaRbab|bc d"),
+        ("ab|c d", "ixy<Esc>\".pqa\".pq@a", "abxyxyxyx|yc d"),
+        ("ab|c d", "ixy<Esc>qa\".pqu@a", "abxyx|yc d"),
+        ("ab|c d", "i<Esc>\".p", "a|bc d"),
+        ("ab|c d", "\".p", "ab|c d"),
+        ("ab|c\nde", "rX\".p", "abX|X\nde"),
+        ("ab|c\nde", "rXa<C-r>.<Esc>", "abX|X\nde"),
+        ("ab|cd\nde", "2rX\".P", "abX|XX\nde"),
+        ("ab|c d\nde", "vlrX\".p", "ab|XXd\nde"),
+        ("ab|c d\nde", "iQ<Esc>lvlrX\".p", "abQX|QXd\nde"),
+        (
+            "ab foo cd foo ef",
+            "c/foo<CR>Z<Esc>w\".p",
+            "Zfoo c|Zd foo ef",
+        ),
+        ("ab|c d\nde", "\".gp", "abc| d\nde"),
+        ("ab|c\nde", "$\".gp", "ab|c\nde"),
+        ("ab|c\n\nde", "j\".gp", "abc\n|\nde"),
+    ]);
+}
+
+/// Visual モードの `".p`: 文字単位・矩形の選択は `c` で変えて入力し直す（`".P` も消したものをレジスタに入れ、
+/// `.` はその `c`）。行単位の選択は行を消して空の行を置き、そこに入力し直して（回数の分だけ行を分けて）、その行の
+/// 頭へ（`".gp` は次の行へ。`.` は中の入力）。入力したものがなければ、文字単位は選んだまま、行単位は空の行を
+/// 置いたまま（`".gp` は、文字単位なら `l` で選択を広げ、行単位なら `j0`。どれも Neovim と同じ）
+#[test]
+fn dot_register_puts_over_a_selection_retype_too() {
+    check(&[
+        ("ab|c d", "ixy<Esc>0vl\".p", "x|yxyc d"),
+        ("ab|c d", "ixy<Esc>0vl2\".p", "xyx|yxyc d"),
+        ("ab|c d", "ixy<Esc>0vl\".Pp", "xya|bxyc d"),
+        ("ab|c d", "ixy<Esc>0vl\".gp", "xy|xyc d"),
+        ("ab|c d", "ixy<Esc>$v\".gp", "abxyc x|y"),
+        ("ab|c d", "ixy<Esc>0vl\".gp.", "xyx|yc d"),
+        ("ab|c d", "ixy<Esc>0vl\".pu", "|abxyc d"),
+        (
+            "ab|c d\nefgh",
+            "ixy<Esc>0<C-v>j2\".p",
+            "xyx|ybxyc d\nxyxyfgh",
+        ),
+        (
+            "ab|c d\nefgh",
+            "ixy<Esc>0<C-v>j\".pl.",
+            "xyx|yxyc d\nxyxygh",
+        ),
+        ("ab|c d\nef\ngh", "ixy<Esc>jV\".p", "abxyc d\n|xy\ngh"),
+        ("ab|c d\nef\ngh", "ixy<Esc>jV2\".p", "abxyc d\n|xy\nxy\ngh"),
+        ("  ab|c d\n  ef", "ixy<Esc>jV2\".p", "  abxyc d\n|xy\nxy"),
+        ("ab|c d", "ix<CR>y<Esc>V\".p", "abx\n|x\ny"),
+        ("ab|c d\nef\ngh", "ixy<Esc>jV\".gp", "abxyc d\nxy\n|gh"),
+        ("ab|c d\nef", "ixy<Esc>Vj\".gp", "x|y"),
+        ("ab|c d\nef", "ixy<Esc>jV\".pp", "abxyc d\nxy\n|ef"),
+        ("ab|c d\nef", "ixy<Esc>jV\".Pp", "abxyc d\nx|Ry"),
+        ("ab|c d\nef\ngh", "ixy<Esc>jV\".p..", "abxyc d\nxx|yyxy\ngh"),
+        ("ab|c d\nef\ngh", "ixy<Esc>jV\".pu", "abxyc d\n|ef\ngh"),
+        ("ab|c d", "v\".pd", "ab| d"),
+        ("ab|c d\nef", "V\".pZ<Esc>", "|\nef"),
+        ("-7 |bar", "vf\"\".gp<Esc>", "-7 b|ar"),
+        ("  ok|!)", "<C-v>Fofbh\".gp<Esc>", "  |ok!)"),
+        ("fo|o.bar\n\"q", "V$gE\".gp<Esc>", "\n|\"q"),
+        ("    , ok!|)", "r-Vis\".P<Esc>", "|-"),
+    ]);
+}
+
+/// Insert モードの `Ctrl-R .`: 最後に入力したものを打ち直す（`.` は打ち直したものを入れる）。`Ctrl-R Ctrl-O .` は
+/// `i` も打ってから入力し直し、Insert モードを抜ける（Neovim の `stuff_inserted` と同じ）
+#[test]
+fn insert_ctrl_r_dot_retypes_the_last_insert() {
+    check(&[
+        ("ab|c d", "ixy<Esc>A<C-r>.<Esc>", "abxyc dx|y"),
+        ("ab|c d", "ixy<Esc>A<C-r>.<Esc>.", "abxyc dxyx|y"),
+        ("ab|c d", "ixy<Esc>i<C-r>.<C-r>.<Esc>.", "abxxyxxyx|yyyc d"),
+        ("ab|c d", "ia<C-r>\"b<Esc>A<C-r>.<Esc>", "abaRbc daR|b"),
+        ("ab|c d", "ix<Esc>A<C-r><C-o>.<Esc>", "abxc di|x"),
+        ("ab|c d", "ix<Esc>A<C-r><C-p>.<Esc>", "abxc di|x"),
+        ("ab|c d", "ixy<Esc>qaA<C-r>.<Esc>q@a", "abxyc dxyx|y"),
+        ("ab|c d", "A<C-r>.<Esc>", "abc |d"),
+    ]);
+}
+
+/// `":` は最後に実行した Ex コマンド（失敗したものも。`:` だけの Enter と `@:` では変わらない）、`"/` は最後の
+/// 検索のパターン（`*` `#` は `\<word\>`。`:s` `:g` で探したものも）。文字単位として貼る。空なら E30・E35
+/// （どれも Neovim と同じ）
+#[test]
+fn colon_and_slash_registers_hold_the_last_command_and_pattern() {
+    check(&[
+        ("ab|c d", ":s/c/C/<CR>\":p", "as/c/C|/bC d"),
+        ("ab|c d", ":s/c/C/<CR>2\":p", "as/c/C/s/c/C|/bC d"),
+        ("ab|c d", ":s/c/C/<CR>v\":p", "s/c/C|/bC d"),
+        ("ab|c d", ":foo<CR>\":p", "abcfo|o d"),
+        ("ab|c d", ":s/c/C/<CR>:<CR>\":p", "as/c/C|/bC d"),
+        ("ab|c d", ":s/c/C/<CR>:s/d/D/<CR>@:\":p", "as/d/D|/bC D"),
+        ("ab|c d", ":s/c/C/<CR>i<C-r>:<Esc>", "s/c/C|/abC d"),
+        ("ab|c d", ":s/c/C/<CR>i<C-r><C-p>:<Esc>", "s/c/C|/abC d"),
+        ("ab|c d", "\":p", "ab|c d"),
+        ("ab|c d", "/d<CR>\"/p", "abc d|d"),
+        ("ab|c d", "/d<CR>A<C-r>/<Esc>", "abc d|d"),
+        ("ab|c d", "/c<CR>/<CR>i<C-r>/<Esc>", "ab|cc d"),
+        ("ab|c d", "?a<CR>\"/p", "a|abc d"),
+        ("ab|c d", "*\"/p", "a\\<abc\\|>bc d"),
+        ("ab|c d", "*\"/P", "\\<abc\\|>abc d"),
+        ("ab|c d abc", "*/<CR>\"/p", "a\\<abc\\|>bc d abc"),
+        ("ab|c d abc", "*n\"/p", "a\\<abc\\|>bc d abc"),
+        ("ab|c d abc", "/b<CR>*N\"/p", "abc d a\\<abc\\|>bc"),
+        ("日本|語 abc", "*\"/p", "日\\<日本語\\|>本語 abc"),
+        ("a.b |a.b", "*\"/p", "a\\<a\\|>.b a.b"),
+        ("ab|c d", "*:s//X/<CR>\"/p", "X\\<abc\\|> d"),
+        ("ab|c d\nxc", ":g/x/d<CR>\"/p", "a|xbc d"),
+        ("ab|c d", "\"/p", "ab|c d"),
+    ]);
+}
+
+/// 読むだけのレジスタには書けない: ヤンク・削除は鳴らして何もせず、カーソルは範囲の始まりへ（行単位の削除は
+/// 保っていた列、Visual の行単位のヤンクは行頭）。変更は消さずに範囲の始まりから入力を始める（`cc` `S` は字下げの
+/// 後ろ、Visual の行単位は行頭、矩形は各行に入れる）。削除は `.` に残り、`.` は入力を始めたところで止まる。ほかの
+/// オペレータはレジスタを使わずに当てる（どれも Neovim の `op_delete` `op_yank` と同じ）
+#[test]
+fn read_only_registers_refuse_writes() {
+    check(&[
+        ("ab|c d", "ixy<Esc>\".dd", "abx|yc d"),
+        ("ab|c d", "ixy<Esc>\"/x", "abx|yc d"),
+        ("ab|c d", "ixy<Esc>\":yy", "abx|yc d"),
+        ("ab|c d", "ixy<Esc>\"/yiw", "|abxyc d"),
+        ("ab|c d", "\".yyp", "abc|R d"),
+        ("ab\nab|c d", "\".dk", "a|b\nabc d"),
+        ("ab|c d", "\".db", "|abc d"),
+        ("ab|c d", "\".X", "a|bc d"),
+        ("  ab|c d\n\nef", "0\".d}", "|  abc d\n\nef"),
+        ("ab|c d\nef", "Vj\".y", "|abc d\nef"),
+        ("ab|c d\nef", "jVk\".d", "ab|c d\nef"),
+        ("ab|c d\nefgh", "l<C-v>jl\".d", "abc| d\nefgh"),
+        ("ab|c d", "\".cwZ<Esc>", "ab|Zc d"),
+        ("ab|c d", "\".cbZ<Esc>", "|Zabc d"),
+        ("  ab|c d", "\".ccZ<Esc>", "  |Zabc d"),
+        ("  ab|c d", "\".SZ<Esc>", "  |Zabc d"),
+        ("  ab|c d", "\".CZ<Esc>", "  ab|Zc d"),
+        ("ab|c d", "\"/sZ<Esc>", "ab|Zc d"),
+        ("ab|c d", "vh\".cZ<Esc>", "a|Zbc d"),
+        ("  ab|c d\nef", "V\".cZ<Esc>", "|Z  abc d\nef"),
+        ("ab|c d\nefgh", "l<C-v>j\".cZ<Esc>", "abc|Z d\nefgZh"),
+        ("ab|c d", "ixy<Esc>\".dd.", "abx|yc d"),
+        ("ab|c d", "\".cwZ<Esc>.Q<Esc>", "ab|QZc d"),
+        ("ab|c d", "ixy<Esc>\".cwZ<Esc>u\".p", "abxy|Zc d"),
+        ("ab|c d", "\".>>", "  |  abc d"),
+        ("ab|c d", "\".gUiw", "|ABC d"),
+    ]);
+}
+
+/// `"%` はファイルの名前（zz は絶対パス。Neovim は開いたときの名前）。書けない。名前がなければ E32
+#[test]
+fn percent_register_holds_the_file_name() {
+    let settings = crate::vim::Settings {
+        file_name: Some("/w/a.md".to_string()),
+        ..crate::vim::Settings::default()
+    };
+    let mut vim = Harness::with_settings("ab|c d", settings);
+    vim.keys("\"%p");
+    assert_eq!(vim.marked(), "abc/w/a.m|d d");
+    vim.keys("A<C-r>%<Esc>");
+    assert_eq!(vim.marked(), "abc/w/a.md d/w/a.m|d");
+    vim.keys("\"%dd");
+    assert_eq!(vim.marked(), "abc/w/a.md d/w/a.m|d");
+    let mut vim = Harness::new("ab|c d");
+    vim.keys("\"%p");
+    assert_eq!(vim.messages, ["E32: No file name"]);
+}

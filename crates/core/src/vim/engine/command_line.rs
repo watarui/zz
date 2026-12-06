@@ -57,8 +57,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         match line.prompt {
             Prompt::Ex => {
-                self.vim.memory.last_ex = Some(input.to_string());
                 self.submit_ex(&line, input);
+                // `":` は実行したあとに変える（`:reg` は前のコマンドを出す）。`:` だけの Enter では変えない
+                // （どちらも Neovim と同じ）
+                if !input.is_empty() {
+                    self.vim.memory.last_ex = Some(input.to_string());
+                }
             }
             Prompt::SearchForward => {
                 self.search_from_command_line(input, &line, Direction::Forward);

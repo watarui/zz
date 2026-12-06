@@ -196,3 +196,16 @@ fn putting_a_block_over_characters_puts_it_as_a_block() {
         ),
     ]);
 }
+
+/// 空の行の Visual の `iw` は、その行（の改行）を選び、行単位の選択も文字単位にする（2026-12-07 の seed 7 で
+/// 見つけた。オペレータのあとの `diw` は何もしない）
+#[test]
+fn inner_word_on_an_empty_line_selects_the_line_break() {
+    check(&[
+        ("|\n    x.] 0x1f", "ViwWWx", "|x1f"),
+        ("|\n    x.] 0x1f", "viwd", "|    x.] 0x1f"),
+        ("|\n    x.] 0x1f", "Viwd", "|    x.] 0x1f"),
+        ("|\n    x.] 0x1f", "Viw<Esc>", "|\n    x.] 0x1f"),
+        ("|\n    x.] 0x1f", "diw", "|\n    x.] 0x1f"),
+    ]);
+}

@@ -7,6 +7,8 @@
 //! 選び、`i"` は引用符も含める（Neovim と同じ）。Visual モードで重ねると、文・単語・括弧・段落・タグは今の選択を
 //! 広げる（Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は広げない。
 
+use std::ops::Range;
+
 use crate::text::TextSource;
 use crate::vim::state::{Operator, Scope, Visual, VisualKind};
 use crate::vim::text::{InnerBlock, ParagraphGrowth, SentenceObject};
@@ -87,43 +89,60 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
-        let Some(mut range) = range else {
+        let Some(range) = range else {
             return;
         };
         if let Some(visual) = visual {
-            if ch == 't' && scope == Scope::Inner {
-                // 中身がカーソルの 1 文字だけなら（カーソルが閉じタグの頭で、中身がないときも）タグごと、
-                // 中身がなければ閉じタグの頭の 1 文字を選ぶ（Neovim の `current_tagblock`）
-                let only_cursor = range.is_empty() || range.end == self.text.next(cursor);
-                if range.start == cursor && only_cursor {
-                    range = self
-                        .text
-                        .tag_object(cursor, Scope::Around, count)
-                        .unwrap_or(range);
-                } else if range.is_empty() {
-                    range = range.start..self.text.next(range.start);
-                }
-            }
-            if !range.is_empty() {
-                let head = self.text.previous(range.end);
-                // 単語と引用符は矩形選択のまま（Neovim と同じ）
-                let block =
-                    visual.kind == VisualKind::Block && matches!(ch, 'w' | 'W' | '"' | '\'' | '`');
-                self.set_visual(Visual {
-                    kind: if block {
-                        VisualKind::Block
-                    } else {
-                        VisualKind::Char
-                    },
-                    anchor: range.start,
-                    head,
-                });
-            }
+            self.select_object(visual, (scope, ch, count), range);
             return;
         }
         if let Some(operator) = operator {
             self.apply_to_object(operator, range.start, range.end);
         }
+    }
+
+    /// Visual モードで、テキストオブジェクト（`scope` `ch`、回数 `count`）の範囲 `range` を選ぶ
+    fn select_object(
+        &mut self,
+        visual: Visual,
+        (scope, ch, count): (Scope, char, usize),
+        mut range: Range<usize>,
+    ) {
+        let cursor = self.cursor();
+        if ch == 't' && scope == Scope::Inner {
+            // 中身がカーソルの 1 文字だけなら（カーソルが閉じタグの頭で、中身がないときも）タグごと、
+            // 中身がなければ閉じタグの頭の 1 文字を選ぶ（Neovim の `current_tagblock`）
+            let only_cursor = range.is_empty() || range.end == self.text.next(cursor);
+            if range.start == cursor && only_cursor {
+                range = self
+                    .text
+                    .tag_object(cursor, Scope::Around, count)
+                    .unwrap_or(range);
+            } else if range.is_empty() {
+                range = range.start..self.text.next(range.start);
+            }
+        }
+        // 空の行の `iw` は、その行（の改行）を選ぶ（行単位の選択も文字単位になる。Neovim と同じ）
+        let empty_line_word = range.is_empty() && matches!(ch, 'w' | 'W');
+        if range.is_empty() && !empty_line_word {
+            return;
+        }
+        let head = if empty_line_word {
+            range.start
+        } else {
+            self.text.previous(range.end)
+        };
+        // 単語と引用符は矩形選択のまま（Neovim と同じ）
+        let block = visual.kind == VisualKind::Block && matches!(ch, 'w' | 'W' | '"' | '\'' | '`');
+        self.set_visual(Visual {
+            kind: if block {
+                VisualKind::Block
+            } else {
+                VisualKind::Char
+            },
+            anchor: range.start,
+            head,
+        });
     }
 
     /// テキストオブジェクトの範囲 `start..end`（排他的）にオペレータを当てる。オペレータのあとの `v` `Ctrl-V` で

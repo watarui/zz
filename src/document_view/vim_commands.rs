@@ -87,6 +87,7 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
         clipboard: config.vim.clipboard,
         bindings: zz_core::vim::keymap::VIM,
         lists: document.language().lists(),
+        file_name: document.path().map(|path| path.display().to_string()),
     }
 }
 

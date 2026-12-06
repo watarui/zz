@@ -24,7 +24,8 @@ use crate::text::{TextSource, floor_char_boundary, line_end};
 use super::Vim;
 use super::keymap::{self, Binding, Bound, Lead, Place, place};
 use super::state::{
-    CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, Register,
+    CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, READ_ONLY_REGISTERS,
+    Register,
 };
 
 /// 続きのキーを待ち始めてから案内を出すまでの間。すぐ次を打つ人には見えない
@@ -49,8 +50,8 @@ pub struct ContentHint {
 }
 
 /// 中身つきの行の上限。これより多ければ、最後の 1 行を残りの件数（[`KeyHints::more`]）に使う。
-/// いちばん長い表（レジスタの 7 行）と合わせても 20 行に収まる
-pub const CONTENT_ROWS: usize = 13;
+/// いちばん長い表（レジスタの 8 行）と合わせても 20 行に収まる
+pub const CONTENT_ROWS: usize = 12;
 
 /// 中身の先頭として出す表示幅（半角を 1、全角を 2 と数える。切り詰めの `…` を含む）
 pub const PREVIEW_WIDTH: usize = 30;
@@ -111,7 +112,7 @@ impl Vim {
     #[must_use]
     pub fn key_hints<T: TextSource + ?Sized>(&self, text: &T) -> Option<KeyHints> {
         let waiting = self.waiting()?;
-        let sources = sources(waiting, &self.memory);
+        let sources = sources(waiting, &self.memory, self.settings.file_name.as_deref());
         // 多すぎるときは、最後の 1 行を残りの件数に使う
         let shown = if sources.len() > CONTENT_ROWS {
             CONTENT_ROWS - 1
@@ -142,10 +143,16 @@ enum Source<'a> {
     Macro(&'a [MacroStep]),
     /// 直前の Ex コマンド（`@:`）
     Ex(&'a str),
+    /// 読むだけのレジスタの中身（`".` `":` `"%` `"/`）
+    Text(String),
 }
 
-/// 待ちで中身つきで出すもの（キーと出どころ）。出す順に並べる
-fn sources(waiting: Waiting, memory: &Memory) -> Vec<(char, Source<'_>)> {
+/// 待ちで中身つきで出すもの（キーと出どころ）。出す順に並べる（レジスタは `:reg` と同じ順）。`file_name` は `"%`
+fn sources<'a>(
+    waiting: Waiting,
+    memory: &'a Memory,
+    file_name: Option<&str>,
+) -> Vec<(char, Source<'a>)> {
     match waiting {
         Waiting::Register => {
             let registers = &memory.registers;
@@ -168,6 +175,10 @@ fn sources(waiting: Waiting, memory: &Memory) -> Vec<(char, Source<'_>)> {
                 .chain(registers.clipboard.as_ref().map(|register| ('+', register)))
                 .filter(|(_, register)| !register.text.is_empty())
                 .map(|(key, register)| (key, Source::Register(register)))
+                .chain(READ_ONLY_REGISTERS.into_iter().filter_map(|key| {
+                    let text = memory.read_only_register(key, file_name)?;
+                    (!text.is_empty()).then_some((key, Source::Text(text)))
+                }))
                 .collect()
         }
         Waiting::JumpMark => memory
@@ -210,6 +221,7 @@ impl Source<'_> {
             }
             Self::Macro(steps) => preview(&typed_keys(steps)),
             Self::Ex(command) => preview(command),
+            Self::Text(text) => preview(text),
         }
     }
 }
@@ -381,6 +393,10 @@ pub const REGISTERS: &[KeyHint] = &[
     ),
     hint("_", crate::text!("Black hole (keeps nothing)")),
     hint("+ *", crate::text!("OS clipboard")),
+    hint(
+        ". : % /",
+        crate::text!("Read-only: last insert, command line, file name, search"),
+    ),
 ];
 
 pub const SET_MARK: &[KeyHint] = &[

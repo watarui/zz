@@ -249,6 +249,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             kind = MotionKind::Linewise;
         }
+        // 読むだけのレジスタには書けない（`read_only.rs`）
+        if self.writes_read_only(operator) {
+            let landing = (!end_adjusted).then_some(landing);
+            self.refuse_read_only_range(operator, kind, visual, (lower, upper), landing);
+            return;
+        }
         self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
         if let Some(direction) = shift_direction(operator) {
             self.shift_lines(first_line, last_line, direction, 1, first_line, landing);
@@ -284,7 +290,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.convert_case(operator, lower..upper, lower);
             return;
         }
-        let range = lower..upper;
+        self.apply_charwise(operator, lower..upper);
+    }
+
+    /// 文字単位の範囲に `y` `d` `c` を当てる（空の範囲の `d` `c` はレジスタを変えない）
+    fn apply_charwise(&mut self, operator: Operator, range: Range<usize>) {
+        let lower = range.start;
         if !range.is_empty() || operator == Operator::Yank {
             self.store_charwise(range.clone(), operator);
         }

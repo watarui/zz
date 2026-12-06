@@ -37,6 +37,8 @@ pub struct Settings {
     /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
     /// zz が言語で Vim の動きを変えるのはここだけ
     pub lists: Lists,
+    /// `"%` で読むファイルの名前（絶対パス）。保存していなければ `None`
+    pub file_name: Option<String>,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             clipboard: ClipboardSync::Always,
             bindings: keymap::VIM,
             lists: Lists::Off,
+            file_name: None,
         }
     }
 }
@@ -703,9 +706,8 @@ impl Register {
 
 /// レジスタの名前（`"` のあとの 1 文字）。
 ///
-/// 読むだけのレジスタ（`".` `":` `"/` `"%` `"#` `"=`）は持たない（[`RegisterName::Unsupported`]。貼らずに E354 を
-/// 知らせる。別のものを貼らない）。Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく
-/// `"` ごと捨てる
+/// 読むだけのレジスタのうち `"#` `"=` は持たない（[`RegisterName::Unsupported`]。貼らずに E354 を知らせる。
+/// 別のものを貼らない）。Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく `"` ごと捨てる
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RegisterName {
     /// `""`（名前のないレジスタ。読むときは前置きなしと同じ。書くときは `"0` にも書き、`"-` には書かない。
@@ -725,7 +727,11 @@ pub enum RegisterName {
     BlackHole,
     /// `"+` `"*`: OS のクリップボード（zz は 1 つだけなので `*` も同じ）
     Clipboard,
-    /// Vim にはあるが zz が持たないレジスタ（`".` `":` など）。貼るときは E354 を知らせて何もしない。
+    /// 読むだけのレジスタ（中身は名前の文字）: `".` 最後に入力したもの、`":` 最後に確定した Ex コマンド、
+    /// `"/` 最後の検索のパターン、`"%` ファイルの名前。書けない（ヤンク・削除は鳴らして何もせず、変更は
+    /// 消さずに入力を始める。Neovim と同じ）
+    ReadOnly(char),
+    /// Vim にはあるが zz が持たないレジスタ（`"#` `"=`）。貼るときは E354 を知らせて何もしない。
     /// 書くときは E354 を知らせて、名前を付けなかったときと同じに書く（消したものを失わない）
     Unsupported(char),
 }
@@ -742,7 +748,8 @@ impl RegisterName {
             '-' => Self::SmallDelete,
             '_' => Self::BlackHole,
             '+' | '*' => Self::Clipboard,
-            '.' | ':' | '/' | '%' | '#' | '=' => Self::Unsupported(ch),
+            '.' | ':' | '/' | '%' => Self::ReadOnly(ch),
+            '#' | '=' => Self::Unsupported(ch),
             _ => return None,
         })
     }
@@ -759,7 +766,7 @@ impl RegisterName {
             Self::SmallDelete => '-',
             Self::BlackHole => '_',
             Self::Clipboard => '+',
-            Self::Unsupported(key) => key,
+            Self::ReadOnly(key) | Self::Unsupported(key) => key,
         }
     }
 }
@@ -848,7 +855,9 @@ impl Registers {
             Some(RegisterName::Yanked) => self.yanked.as_ref(),
             Some(RegisterName::Numbered(digit)) => self.numbered.get(slot(digit)?)?.as_ref(),
             Some(RegisterName::SmallDelete) => self.small_delete.as_ref(),
-            Some(RegisterName::BlackHole | RegisterName::Unsupported(_)) => None,
+            Some(
+                RegisterName::BlackHole | RegisterName::ReadOnly(_) | RegisterName::Unsupported(_),
+            ) => None,
             Some(RegisterName::Clipboard) => self.clipboard.as_ref(),
         }
     }
@@ -860,7 +869,8 @@ impl Registers {
     /// - `"a`: `a` に（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
     /// - `"0` `"1`〜`"9` `"-`: そのレジスタに
     /// - `"+`: クリップボードに（`sync` に関わらず）
-    /// - `"_`: どこにも書かない（番号のレジスタもずらさない）
+    /// - `"_` と読むだけのレジスタ（`".` など。オペレータは書く前に断る）: どこにも書かない（番号のレジスタも
+    ///   ずらさない）
     /// - zz が持たない名前（`"#` など）: 前置きなしと同じ
     ///
     /// 消したものは、名前に関わらず（`"_` を除く）、[`Removal::numbered`] なら番号のレジスタをずらして `"1` に入れ、
@@ -875,7 +885,7 @@ impl Registers {
     ) -> Option<Register> {
         let mut copied = None;
         let mut stored = match name {
-            Some(RegisterName::BlackHole) => return None,
+            Some(RegisterName::BlackHole | RegisterName::ReadOnly(_)) => return None,
             None | Some(RegisterName::Unnamed | RegisterName::Unsupported(_)) => {
                 if taken == Taken::Yank || name == Some(RegisterName::Unnamed) {
                     self.yanked = Some(register.clone());
@@ -1001,6 +1011,48 @@ pub struct Change {
     pub inserted: Option<String>,
 }
 
+/// 最後に入力したもの（`".`。Neovim の `get_last_insert`）。Insert モードを抜けるときに、`.` で繰り返す入力と
+/// 同じ形で覚える（[`Change::pieces`] と [`Change::inserted`]。置換モード（`R`）は上書きした文字列、`r{char}` は
+/// その 1 文字）。回数の分は含めない（`3ixy<Esc>` は `xy`）
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Inserted {
+    pub pieces: Vec<MacroStep>,
+    pub text: String,
+}
+
+impl Inserted {
+    /// 入力した文字列（`Ctrl-R Ctrl-O` などのキーは除く。`:reg` と案内で見せる）
+    #[must_use]
+    pub fn flat(&self) -> String {
+        let mut text = String::new();
+        for piece in &self.pieces {
+            if let MacroStep::Typed(typed) = piece {
+                text.push_str(typed);
+            }
+        }
+        text.push_str(&self.text);
+        text
+    }
+}
+
+/// 読むだけのレジスタ（[`RegisterName::ReadOnly`]）を並べる順（`:reg` と案内。Neovim と同じ）
+pub const READ_ONLY_REGISTERS: [char; 4] = ['.', ':', '%', '/'];
+
+impl Memory {
+    /// 読むだけのレジスタ `key` の中身: `".` は入力した文字列、`":` は Ex コマンド、`"/` は Vim の書き方の
+    /// パターン（[`LastSearch::vim_pattern`]）、`"%` は `file_name`。まだなければ `None`
+    #[must_use]
+    pub fn read_only_register(&self, key: char, file_name: Option<&str>) -> Option<String> {
+        match key {
+            '.' => self.last_inserted.as_ref().map(Inserted::flat),
+            ':' => self.last_ex.clone(),
+            '/' => self.last_search.as_ref().map(LastSearch::vim_pattern),
+            '%' => file_name.map(str::to_string),
+            _ => None,
+        }
+    }
+}
+
 /// 記録中の変更
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Recording {
@@ -1049,6 +1101,37 @@ pub struct LastSearch {
     pub smart_case: SmartCase,
     /// 一致する所を強調表示するか（Vim の 'hlsearch'。`:noh` で消え、次に探すとまた出る）
     pub highlight: Highlight,
+}
+
+/// `*` `#` のパターン（`(?-u:\b)word(?-u:\b)`。[`SmartCase::Ignored`]）の境目の書き方
+const WORD_BOUNDARY: &str = r"(?-u:\b)";
+
+impl LastSearch {
+    /// `"/` の中身: パターン。`*` `#` で探したものは、zz の正規表現から Vim の書き方 `\<word\>` に戻す
+    /// （漢字などの境目を付けないパターンも。Neovim はどれも `\<` `\>` で囲む）。そのあとの `/` Enter で探し直した
+    /// もの（smartcase を使うが、パターンは同じ）も戻す
+    #[must_use]
+    pub fn vim_pattern(&self) -> String {
+        let wrapped = self
+            .pattern
+            .strip_prefix(WORD_BOUNDARY)
+            .and_then(|rest| rest.strip_suffix(WORD_BOUNDARY));
+        if self.smart_case != SmartCase::Ignored && wrapped.is_none() {
+            return self.pattern.clone();
+        }
+        let word = wrapped.unwrap_or(&self.pattern);
+        // `regex::escape` で付けた `\` を外す
+        let mut plain = String::new();
+        let mut chars = word.chars();
+        while let Some(ch) = chars.next() {
+            plain.push(if ch == '\\' {
+                chars.next().unwrap_or(ch)
+            } else {
+                ch
+            });
+        }
+        format!(r"\<{plain}\>")
+    }
 }
 
 /// 直前の検索の一致を強調表示するか。検索（`/` `?` `n` `N` `*` `#`、`:s` `:g` `:v`）で出し、
@@ -1124,8 +1207,10 @@ pub struct Memory {
     pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
-    /// 直前に確定した Ex コマンド（`@:` で繰り返す）
+    /// 直前に確定した Ex コマンド（`@:` で繰り返す。`":` で読む）
     pub last_ex: Option<String>,
+    /// 最後に入力したもの（`".` で読む。[`Inserted`]）
+    pub last_inserted: Option<Inserted>,
     /// `gq` `gw` で整形する幅（Vim の 'textwidth'。`:set tw`。0 なら [`crate::vim::format::DEFAULT_TEXT_WIDTH`]）
     pub text_width: usize,
     /// `U` で戻す行

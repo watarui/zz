@@ -9,7 +9,7 @@ use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Overwrite, ScreenPosition};
 use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};
-use crate::vim::state::{OnLeave, RepeatPlace, VisualKind};
+use crate::vim::state::{OnLeave, RegisterName, RepeatPlace, VisualKind};
 
 use super::Step;
 use super::register::{PutCursor, PutOver};
@@ -121,14 +121,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.clear_pending();
     }
 
-    /// `p` `P` `gp` `gP`。Visual なら選択に貼る（矩形の `gp` `gP` も。矩形の `p` `P` は矩形だけのキーとして先に受ける）
-    fn put_key(&mut self, side: PutSide, put_cursor: PutCursor) {
+    /// `p` `P` `gp` `gP`。Visual なら選択に貼る（矩形の `p` `P` は、矩形だけのキーとして先に受けてからここへ来る）
+    pub(super) fn put_key(&mut self, side: PutSide, put_cursor: PutCursor) {
         let put = PutOver::of(side, put_cursor);
         match self.vim.mode.visual() {
+            // `".p` は貼らずに入力し直す（`read_only.rs`）
+            Some(visual) if self.register == Some(RegisterName::ReadOnly('.')) => {
+                let count = self.take_count();
+                self.put_last_inserted_over(visual, put, count, put_cursor);
+                return;
+            }
             Some(visual) if visual.kind == VisualKind::Block => {
                 self.put_over_block(visual, side, put, put_cursor);
             }
             Some(visual) => self.put_over_visual(visual, put, put_cursor),
+            // `".p` は貼らずに入力し直す（`read_only.rs`）
+            None if self.register == Some(RegisterName::ReadOnly('.')) => {
+                let count = self.take_count();
+                self.put_last_inserted(side == PutSide::After, count, put_cursor);
+                return;
+            }
             None => {
                 // 貼れなくても（空のレジスタ）、`.` はこの `p` を繰り返す（Vim と同じ）
                 if let Some(recording) = &mut self.vim.memory.recording {

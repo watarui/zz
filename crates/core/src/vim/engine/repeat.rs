@@ -11,12 +11,13 @@ use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Reaction};
 use crate::vim::input::{Event, View, Viewport, Wrap};
-use crate::vim::state::{Change, MacroStep, Mode, Recording, Visual, VisualKind};
+use crate::vim::state::{Change, Inserted, MacroStep, Mode, Recording, Visual, VisualKind};
 use crate::vim::text::VimText;
 
 use super::Step;
 use super::insert::untouched_indent;
 use super::line_undo::save_line_before_inserting;
+use super::read_only::{names_read_only, type_inserted};
 
 /// `before` と `after` の違う所: `before` の中の範囲と、そこに入る `after` の文字列（前後の同じ所を除く。文字の境界に合わせる）
 pub(super) fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
@@ -201,7 +202,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する
+    /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する。入力したものは `".` にも覚える
     pub(super) fn record_inserted_text(&mut self, end: usize) {
         let Some(Recording {
             keys,
@@ -210,10 +211,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ..
         }) = self.vim.memory.recording.take()
         else {
+            // `.` の記録がない入力（オペレータのあとの検索 `c/foo<CR>` から入った）も、`".` には入力の始まりから
+            // 覚える
+            if let Mode::Insert(insert) = &self.vim.mode
+                && let Some(start) = insert.start
+            {
+                self.vim.memory.last_inserted = Some(Inserted {
+                    text: self.text.substring(start..end),
+                    ..Inserted::default()
+                });
+            }
             return;
         };
         // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
         let inserted = self.text.substring(start..end);
+        self.vim.memory.last_inserted = Some(Inserted {
+            pieces: pieces.clone(),
+            text: inserted.clone(),
+        });
         self.vim.memory.last_change = Some(Change {
             keys,
             pieces,
@@ -266,17 +281,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         for key in &change.keys {
             self.out.extend(replay.run(self.vim, Event::Key(*key)));
         }
+        // 読むだけのレジスタへの変更（`".cw`）は、消さずに入力を始めて鳴らしたところで止まり、Insert モードのまま
+        // （Neovim は鳴らすときに残りのキーを捨てる）
+        if self.vim.failed && names_read_only(&change.keys) {
+            return;
+        }
         if matches!(self.vim.mode, Mode::Insert(_)) {
-            for piece in &change.pieces {
-                let commands = match piece {
-                    MacroStep::Typed(text) => replay.type_text(self.vim, text),
-                    MacroStep::Key(key) => replay.run(self.vim, Event::Key(*key)),
-                    MacroStep::Submitted(_) | MacroStep::Cancelled => Vec::new(),
-                };
-                self.out.extend(commands);
-            }
             let inserted = change.inserted.unwrap_or_default();
-            self.out.extend(replay.type_text(self.vim, &inserted));
+            self.out.extend(type_inserted(
+                self.vim,
+                &mut replay,
+                &change.pieces,
+                &inserted,
+            ));
             let escape = KeyInput::plain(Key::Escape, input.at);
             self.out.extend(replay.run(self.vim, Event::Key(escape)));
         }
@@ -426,6 +443,16 @@ impl<'a> Replay<'a> {
         };
         others.extend(last);
         others
+    }
+
+    /// 今のカーソル
+    pub(super) fn cursor(&self) -> usize {
+        self.selection.start
+    }
+
+    /// 今のカーソルの行
+    pub(super) fn cursor_line(&self) -> usize {
+        VimText::new(&self.buffer).line(self.selection.start)
     }
 
     /// 行を追い始める。返すのは今の行ごとの名札（行番号の順）

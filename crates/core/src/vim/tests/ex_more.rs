@@ -82,13 +82,19 @@ fn show_register_contents() {
     run_on(&mut vim, "registers");
     // 名前を書けば、そのレジスタだけ
     run_on(&mut vim, "reg b0-");
+    // 読むだけのレジスタは `"+` のあと（`".` `":` `"%` `"/` の順。`":` はその前に実行したコマンド）
+    vim.keys("ix<Esc>*");
+    run_on(&mut vim, "reg");
+    run_on(&mut vim, "reg /.");
     assert_eq!(
         vim.messages,
         [
             "Registers: (empty)",
-            "\"\"  ab^J   \"0  ab^J   \"+  ab^J",
-            "\"\"  a   \"0  ab^J   \"1  cd^J   \"b  cd^J   \"-  a   \"+  a",
+            "\"\"  ab^J   \"0  ab^J   \"+  ab^J   \":  reg",
+            "\"\"  a   \"0  ab^J   \"1  cd^J   \"b  cd^J   \"-  a   \"+  a   \":  di",
             "\"0  ab^J   \"b  cd^J   \"-  a",
+            "\"\"  a   \"0  ab^J   \"1  cd^J   \"b  cd^J   \"-  a   \"+  a   \".  x   \":  reg b0-   \"/  \\<xb\\>",
+            "\".  x   \"/  \\<xb\\>",
         ]
     );
 }

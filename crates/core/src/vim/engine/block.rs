@@ -94,15 +94,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     ..visual
                 });
             }
-            'p' | 'P' => {
-                let (side, put) = if ch == 'p' {
-                    (PutSide::After, PutOver::Swap)
-                } else {
-                    (PutSide::Before, PutOver::Keep)
-                };
-                self.put_over_block(visual, side, put, PutCursor::On);
-                self.repeat_put_over_selection_as_delete(put);
-            }
+            'p' => self.put_key(PutSide::After, PutCursor::On),
+            'P' => self.put_key(PutSide::Before, PutCursor::On),
             _ => return false,
         }
         true
@@ -184,6 +177,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(top) = ranges.first().cloned() else {
             return;
         };
+        // 読むだけのレジスタには書けない（`read_only.rs`）。変更は消さずに各行へ入れる
+        if self.writes_read_only(operator) {
+            self.vim.failed = true;
+            if operator == Operator::Change {
+                self.begin_block_insert(
+                    top.start,
+                    (first, last),
+                    Column::At(left),
+                    ShortLines::Skip,
+                    None,
+                );
+            } else {
+                let target = self.text.clamp_normal(top.start);
+                self.move_cursor(target);
+            }
+            return;
+        }
         let nothing_to_delete = matches!(operator, Operator::Delete | Operator::Change)
             && ranges.len() == 1
             && top.is_empty();

@@ -25,6 +25,7 @@
 //! | `engine/insert_shift.rs` | Insert モードの `Ctrl-T` `Ctrl-D`（行の字下げをずらす） |
 //! | `engine/replace.rs` | 置換モード（`R`。打った文字で上書きし、Backspace で戻す） |
 //! | `engine/register.rs` | レジスタ・クリップボード・貼り付け（`p` `P`） |
+//! | `engine/read_only.rs` | 読むだけのレジスタ（`".` `":` `"/` `"%`。`".p` で入力し直す・書こうとしたら断る） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`） |
@@ -53,6 +54,7 @@ mod marks;
 mod motion;
 mod normal;
 mod operator;
+mod read_only;
 mod register;
 mod repeat;
 mod replace;

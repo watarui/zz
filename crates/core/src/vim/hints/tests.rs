@@ -117,7 +117,7 @@ const CASES: &[Case] = &[
     case("va", Waiting::TextObject),
     Case {
         // Vim にはあるが zz が持たないレジスタ。選べるが、使うと E354 になるので出さない
-        unlisted: ". : / % # =",
+        unlisted: "# =",
         ..case("\"", Waiting::Register)
     },
     case("m", Waiting::SetMark),
@@ -402,6 +402,27 @@ fn the_yank_register_and_the_known_clipboard_are_listed() {
         contents(&hints),
         [('"', "one "), ('0', "one "), ('+', "one ")]
     );
+}
+
+/// 読むだけのレジスタは、中身があれば最後に `:reg` と同じ順（`.` `:` `%` `/`）で出す。`"/` は Vim の書き方
+#[test]
+fn read_only_registers_are_listed_last() {
+    let settings = crate::vim::Settings {
+        file_name: Some("/w/a.md".to_string()),
+        ..crate::vim::Settings::default()
+    };
+    let mut harness = Harness::with_settings("|one\n", settings);
+    harness.keys("ixy<Esc>*:s/o/O/<CR>");
+    let hints = hints_after(&mut harness, "\"");
+    assert_eq!(
+        contents(&hints),
+        [('.', "xy"), (':', "s/o/O/"), ('%', "/w/a.md"), ('/', "o")]
+    );
+    // 空の入力（`i<Esc>`）は出さない
+    let mut harness = Harness::new("|one\n");
+    harness.keys("i<Esc>");
+    let hints = hints_after(&mut harness, "\"");
+    assert_eq!(contents(&hints), []);
 }
 
 #[test]
@@ -729,13 +750,13 @@ fn special_keys_are_written_the_vim_way() {
 /// 中身のあるものが多いときは、上限の 1 つ手前まで出して、残りの件数を数える。表と合わせても 20 行まで
 #[test]
 fn too_many_contents_are_cut_and_the_rest_is_counted() {
-    // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード = 29
+    // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード + `":` = 30
     let harness = waiting_harness(TEXTS[0], "\"");
     let hints = harness.vim.key_hints(&harness.text).expect("waiting");
     assert_eq!(hints.contents.len(), CONTENT_ROWS - 1);
-    assert_eq!(hints.more, 29 - (CONTENT_ROWS - 1));
+    assert_eq!(hints.more, 30 - (CONTENT_ROWS - 1));
     let keys: String = hints.contents.iter().map(|row| row.key).collect();
-    assert_eq!(keys, "\"0abcdefghij");
+    assert_eq!(keys, "\"0abcdefghi");
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
         let hints = harness.vim.key_hints(&harness.text).expect("waiting");
@@ -766,7 +787,8 @@ fn exactly_the_limit_is_listed_in_full() {
 fn every_key_with_contents_is_accepted_by_the_engine() {
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
-        let sources = sources(case.waiting, &harness.vim.memory);
+        let file_name = Some("/w/a.md");
+        let sources = sources(case.waiting, &harness.vim.memory, file_name);
         for (key, _) in sources {
             assert!(
                 accepted_somewhere(case.prefix, key),

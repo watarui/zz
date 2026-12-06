@@ -14,7 +14,7 @@ use std::ops::Range;
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::input::Event;
-use crate::vim::state::{AutoIndent, Mode, Recording, Replace, ReplaceStart, Replaced};
+use crate::vim::state::{AutoIndent, Inserted, Mode, Recording, Replace, ReplaceStart, Replaced};
 use crate::vim::text::DisplayColumn;
 
 use super::Step;
@@ -447,8 +447,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         replace.pending_escape = None;
         replace.cursor = cursor;
-        let (count, indent) = (replace.count, replace.indent);
+        let (count, indent, start) = (replace.count, replace.indent, replace.start);
         let keys = std::mem::take(&mut replace.keys);
+        // `".` は上書きした文字列（回数の分は含めない）。Neovim は置換モードで打ったものも入力として覚え、`".p` は
+        // Insert モードで打ち直す（打ったキーを打ち直すので、Backspace などを打っていれば違う。台帳の `NOTES`）
+        let typed = self
+            .start_offset(start)
+            .filter(|&from| from <= cursor)
+            .map_or_else(String::new, |from| self.text.substring(from..cursor));
+        let inserted = Inserted {
+            pieces: Vec::new(),
+            text: typed,
+        };
         if let Some((range, text)) = &undo {
             self.replace(range.clone(), text.clone());
             self.move_cursor(cursor);
@@ -458,8 +468,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 replace.count = 1;
             }
             self.repeat_replace(&keys, count, input);
+            // 打ち直した回の Esc が覚えたもの（回数の分）を戻す
+            self.vim.memory.last_inserted = Some(inserted);
             return;
         }
+        self.vim.memory.last_inserted = Some(inserted);
         let (range, text) = undo.unwrap_or((cursor..cursor, String::new()));
         let strip = match indent {
             AutoIndent::Untouched => {

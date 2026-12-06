@@ -250,6 +250,12 @@ pub enum Toggle {
 pub enum Notice {
     /// E35
     NoPreviousPattern,
+    /// E29（`".` に入力したものがまだない）
+    NoInsertedText,
+    /// E30（`":` に Ex コマンドがまだない）
+    NoPreviousCommandLine,
+    /// E32（`"%` のファイルの名前がない）
+    NoFileName,
     /// E348
     NoStringUnderCursor,
     /// E486
@@ -272,7 +278,7 @@ pub enum Notice {
     NoPreviousSubstitute,
     /// E353（貼るレジスタが空。レジスタの名前）
     NothingInRegister(char),
-    /// E354（zz が持たないレジスタ。`"1` `"-` `".` など）
+    /// E354（zz が持たないレジスタ。`"#` `"=`）
     InvalidRegister(char),
     /// `:reg`（レジスタの名前と中身。空のレジスタは並べない）
     Registers(Vec<(char, String)>),
@@ -299,6 +305,9 @@ impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoPreviousPattern => f.write_str("E35: No previous regular expression"),
+            Self::NoInsertedText => f.write_str("E29: No inserted text yet"),
+            Self::NoPreviousCommandLine => f.write_str("E30: No previous command line"),
+            Self::NoFileName => f.write_str("E32: No file name"),
             Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
             Self::PatternNotFound(pattern) => write!(f, "E486: Pattern not found: {pattern}"),
             Self::InvalidPattern(pattern) => write!(f, "E383: Invalid search string: {pattern}"),
@@ -369,6 +378,9 @@ mod tests {
     fn only_failures_are_errors() {
         let errors = [
             Notice::NoPreviousPattern,
+            Notice::NoInsertedText,
+            Notice::NoPreviousCommandLine,
+            Notice::NoFileName,
             Notice::NoStringUnderCursor,
             Notice::PatternNotFound("x".into()),
             Notice::InvalidPattern("(".into()),

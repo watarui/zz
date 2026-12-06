@@ -216,6 +216,10 @@ pub enum Skip {
     /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
     /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
     QuoteBetweenStrings,
+    /// Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った置換モードの入力を、`".`（`".p`、Insert モードの `Ctrl-R .`）で
+    /// 入力し直す。zz は上書きした文字列を入れ、Neovim は打ったキーを Insert モードで打ち直す（Backspace は前の
+    /// 文字を消し、Tab は次のタブ位置まで埋める）
+    ReplaceKeysRetyped,
 }
 
 impl Skip {
@@ -239,6 +243,7 @@ impl Skip {
         Self::RegisterPutInInsert,
         Self::CountedInsertShift,
         Self::QuoteBetweenStrings,
+        Self::ReplaceKeysRetyped,
     ];
 }
 
@@ -280,6 +285,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         NORMAL_VISUAL,
         crate::text!(
             "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line"
+        ),
+        Origin::Neovim,
+    ),
+    other(
+        &["\".", "\":", "\"/", "\"%"],
+        NORMAL_VISUAL,
+        crate::text!(
+            "Read-only registers: the last insert (\".p types it again), command line, search pattern and file name"
         ),
         Origin::Neovim,
     ),
@@ -630,6 +643,17 @@ pub const NOTES: &[Note] = &[
         crate::text!("Vim pairs quotes counting from the line start. The zz way is more natural"),
     )
     .on(TEXT_OBJECT),
+    note(
+        &["R<BS>a<Esc>\".p"],
+        crate::text!(
+            "After Replace mode with Backspace, Ctrl-w, Ctrl-u or Tab, \". holds the text it left"
+        ),
+        skipped(Skip::ReplaceKeysRetyped),
+        crate::text!(
+            "Neovim keeps the keys and types them again in Insert mode, where Backspace erases. Rarely typed"
+        ),
+    )
+    .on(&[Row::other("\".", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
     note(
         &["u", "Ctrl-r"],
@@ -661,6 +685,26 @@ pub const NOTES: &[Note] = &[
         crate::text!("Neovim retypes the keys, so the number of spaces changes with the column"),
     )
     .on(&[Row::other(".", NORMAL)]),
+    note(
+        &["\"%p"],
+        crate::text!("\"% holds the full path of the file"),
+        NOT_GENERATED,
+        crate::text!(
+            "Neovim gives the name as it was opened (often relative to the current folder). zz opens files by their full path"
+        ),
+    )
+    .on(&[Row::other("\"%", NORMAL_VISUAL)]),
+    note(
+        &["Vj:s/a/b/", "\":p", "@:"],
+        crate::text!(
+            "After : from Visual mode, \": and @: keep the command without '<,'> (@: works on the cursor line)"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "zz applies the selected lines without writing '<,'> into the command line, and '<,'> needs the selection marks"
+        ),
+    )
+    .on(&[Row::other("\":", NORMAL_VISUAL)]),
     note(
         &["%"],
         crate::text!("Only the built-in % (brackets). No word pairs such as if / endif"),
@@ -979,12 +1023,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Other :set options"),
         Stance::Rejected,
         crate::text!("The settings file and :set ts cover them"),
-    ),
-    note(
-        &["\".", "\":", "\"/", "\"%"],
-        crate::text!("Read-only registers (they give E354)"),
-        Stance::Rejected,
-        crate::text!("Never silently put another register. Undo covers the history"),
     ),
 ];
 

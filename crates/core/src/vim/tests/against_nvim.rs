@@ -249,12 +249,12 @@ const VISUAL_OBJECTS: &[&str] = &[
     "a<",
 ];
 const OPERATORS: &[&str] = &["d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw"];
-/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ、`Ctrl-T` `Ctrl-D` で字下げをずらす）。Insert モードに
+/// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ（`Ctrl-R .` は入力し直す）、`Ctrl-T` `Ctrl-D` で字下げをずらす）。Insert モードに
 /// 入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D`（画面送り）にならないよう、`Ctrl-D` の前は
 /// `a`（Normal なら Insert に入る）
 const TYPED: &[&str] = &[
     "", "Z", "Z Z", "<C-r>\"", "Z<C-r>a", "<C-r>0", "<C-r>1", "Z<C-r>-", "<C-t>Z", "a<C-d>",
-    "a0<C-d>",
+    "a0<C-d>", "<C-r>.", "Z<C-r>/", "<C-r>:",
 ];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
@@ -317,10 +317,13 @@ fn motion(rng: &mut Rng) -> String {
 }
 
 /// オペレータ・消す・貼るキーの前に付けるレジスタ（4 回に 1 回）。名前付き・追記・ヤンク・番号・小さな削除・
-/// ブラックホール。`"+` は OS のクリップボードなので比べない
+/// ブラックホール・読むだけのレジスタ（書けば断る）。`"+` は OS のクリップボードなので比べない。`"%` は Neovim 側が
+/// 一時ファイルの名前になるので作らない
 fn register(rng: &mut Rng) -> &'static str {
     if rng.chance(25) {
-        rng.pick(&["\"a", "\"b", "\"A", "\"0", "\"1", "\"2", "\"-", "\"_"])
+        rng.pick(&[
+            "\"a", "\"b", "\"A", "\"0", "\"1", "\"2", "\"-", "\"_", "\".", "\"/", "\":",
+        ])
     } else {
         ""
     }
@@ -403,9 +406,39 @@ fn visual_command(rng: &mut Rng) -> String {
             }
         })
         .collect();
+    // `".p` は入力したものがなければ Visual モードのまま（Neovim と同じ）なので、Esc で抜けておく
     let mut actions = vec![
-        "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
-        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "gp", "gP", "g?", "gq", "gw",
+        "d",
+        "y",
+        "c",
+        "~",
+        "u",
+        "U",
+        ">",
+        "<",
+        "J",
+        "rQ",
+        "p",
+        "x",
+        "<Esc>",
+        "o<Esc>",
+        "O<Esc>",
+        "X",
+        "D",
+        "Y",
+        "C",
+        "S",
+        "<C-a>",
+        "<C-x>",
+        "g<C-a>",
+        "gp",
+        "gP",
+        "g?",
+        "gq",
+        "gw",
+        "\".p<Esc>",
+        "\".P<Esc>",
+        "\".gp<Esc>",
     ];
     // `I` `A` は矩形だけ（テキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
     if start == "<C-v>" && !object {
@@ -418,7 +451,7 @@ fn visual_command(rng: &mut Rng) -> String {
         String::new()
     };
     // 選択に当てる操作の前のレジスタ（使わない操作でも、当てたら捨てる）。`p` には付けない（空のレジスタを
-    // 貼ることがある。`run_nvim` の `setreg` の説明）
+    // 貼ることがある。`run_nvim` の `setreg` の説明。`".p` は貼らずに入力し直すので Neovim と同じ）
     let register = if matches!(
         action,
         "d" | "y" | "c" | "~" | "u" | "U" | ">" | "<" | "J" | "x" | "X" | "D" | "Y" | "C" | "S"
@@ -826,6 +859,11 @@ struct Typed {
     replaced_char: bool,
     /// 今の置換モードで打ったもの（置換モードを抜けたら忘れる）
     replace: ReplaceTyped,
+    /// 最後に入力したもの（`".`）が、Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った置換モードの入力
+    /// （[`Skip::ReplaceKeysRetyped`]。`Ctrl-R .` で入れ直した入力もそのまま）
+    erasing_replace: bool,
+    /// 今の Insert モードで `Ctrl-R .` を打った
+    retyped_in_insert: bool,
 }
 
 /// 今の置換モードで打ったもの
@@ -833,6 +871,8 @@ struct Typed {
 struct ReplaceTyped {
     /// Tab を打った
     tab: bool,
+    /// Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った（[`Skip::ReplaceKeysRetyped`]）
+    erased: bool,
     /// `Ctrl-W` `Ctrl-U` と Tab をどう打ったか
     word_erase: WordErase,
     /// `Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったか（[`Skip::WordEraseCombination`]）
@@ -870,6 +910,20 @@ impl Typed {
     fn note(&mut self, vim: &Harness, key: &str) {
         let mode = &vim.vim.mode;
         self.replaced_char |= key == "r" && matches!(mode, Mode::Normal | Mode::Visual(_));
+        match mode {
+            Mode::Replace(_) if key == "<Esc>" => self.erasing_replace = self.replace.erased,
+            Mode::Insert(insert) if insert.register.is_some() && key == "." => {
+                self.retyped_in_insert = true;
+            }
+            Mode::Insert(_) if key == "<Esc>" => {
+                self.erasing_replace &= self.retyped_in_insert;
+                self.retyped_in_insert = false;
+            }
+            Mode::Normal if key == "r" && vim.vim.pending.is_idle() => {
+                self.erasing_replace = false;
+            }
+            _ => {}
+        }
         self.replace = if matches!(mode, Mode::Replace(_)) {
             self.replace.after(vim, key)
         } else {
@@ -883,6 +937,7 @@ impl ReplaceTyped {
     fn after(self, vim: &Harness, key: &str) -> Self {
         Self {
             tab: self.tab || key == "<Tab>",
+            erased: self.erased || erases(key) || key == "<Tab>",
             word_erase: match (self.word_erase, key) {
                 (WordErase::None, "<C-w>" | "<C-u>") => WordErase::Erased,
                 (WordErase::Erased, "<Tab>") => WordErase::TabAfter,
@@ -906,7 +961,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 10] = [
+    let checks: [(Skip, bool); 11] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -929,6 +984,10 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
         (Skip::CountedInsertShift, counted_insert_shift(vim, key)),
         (Skip::QuoteBetweenStrings, quote_between_strings(vim, key)),
+        (
+            Skip::ReplaceKeysRetyped,
+            typed.erasing_replace && reads_last_inserted(vim, key),
+        ),
     ];
     checks
         .into_iter()
@@ -1552,6 +1611,14 @@ fn pastes(vim: &Harness, key: &str) -> bool {
     }
 }
 
+/// 次に `key` を打つと、最後に入力したもの（`".`）を入れる: `".p` `".gP` など、Insert モードの `Ctrl-R .`
+fn reads_last_inserted(vim: &Harness, key: &str) -> bool {
+    match &vim.vim.mode {
+        Mode::Insert(insert) => insert.register.is_some() && key == ".",
+        _ => pastes(vim, key) && vim.vim.pending.register == Some(RegisterName::ReadOnly('.')),
+    }
+}
+
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
     differs_from(case, run_nvim(case, dir)?)
@@ -1703,6 +1770,7 @@ fn every_skip_has_a_case() {
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
             Skip::QuoteBetweenStrings => ("\"a\" |b \"c\"", "di\""),
+            Skip::ReplaceKeysRetyped => ("a|bc", "R<BS>Z<Esc>\".p"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

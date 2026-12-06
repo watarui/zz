@@ -122,6 +122,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(RegisterName::Unsupported(key)) = name {
             self.notify(Notice::InvalidRegister(key));
         }
+        // 読むだけのレジスタには書かない（オペレータは書く前に断る。`read_only.rs`）
+        if let Some(RegisterName::ReadOnly(_)) = name {
+            self.vim.failed = true;
+            return;
+        }
         let sync = self.vim.settings.clipboard;
         let copied = self.vim.memory.registers.write(name, register, taken, sync);
         if let Some(copied) = copied {
@@ -133,9 +138,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 貼るレジスタの中身（`"a` などの前置きで選んだもの）。空なら Vim と同じく E353 を知らせて `None`
-    /// （`"_` は何も貼らず、知らせもしない。zz が持たないレジスタは E354）
+    /// （`"_` は何も貼らず、知らせもしない。zz が持たないレジスタは E354。読むだけのレジスタは
+    /// [`Self::read_only_register`]）
     pub(super) fn register_to_put(&mut self) -> Option<Register> {
         let name = self.register;
+        if let Some(RegisterName::ReadOnly(key)) = name {
+            return self.read_only_register(key);
+        }
         match self.vim.memory.registers.get(name) {
             Some(register) if !register.text.is_empty() => Some(register.clone()),
             _ if name == Some(RegisterName::BlackHole) => None,
@@ -264,6 +273,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(register) = self.register_to_put() else {
             return;
         };
+        self.put_register_over_visual(register, visual, put, put_cursor);
+    }
+
+    /// 選択範囲を `register` で置き換える（[`Self::put_over_visual`]）
+    pub(super) fn put_register_over_visual(
+        &mut self,
+        register: Register,
+        visual: Visual,
+        put: PutOver,
+        put_cursor: PutCursor,
+    ) {
         let range = self.visual_selection(visual);
         let selected = self.text.substring(range.clone());
         let linewise_selection = visual.kind == VisualKind::Line;

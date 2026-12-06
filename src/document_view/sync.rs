@@ -120,6 +120,10 @@ impl DocumentView {
                 }
             }
         }
+        // `"%` のファイルの名前（名前を付けて保存したら変わる）
+        self.vim
+            .machine
+            .set_settings(vim_settings(&self.config, &self.document));
         self.sync_view_options(window, cx);
         cx.notify();
     }

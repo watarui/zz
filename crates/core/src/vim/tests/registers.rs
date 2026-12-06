@@ -1,12 +1,16 @@
-//! レジスタ（`"a`〜`"z`・`"A`〜`"Z`・`"0`・`"1`〜`"9`・`"-`・`"_`・`"+`）。期待値は Neovim（`nvim --clean --headless`）で
+//! レジスタ（`"a`〜`"z`・`"A`〜`"Z`・`"0`・`"1`〜`"9`・`"-`・`"_`・`"+`・読むだけの `".` `":` `"/` `"%`）。期待値は Neovim（`nvim --clean --headless`）で
 //! 確かめた。
 
 use proptest::prelude::*;
 
 use super::Harness;
 use crate::config::ClipboardSync;
+use crate::search::Direction;
 use crate::vim::command::Command;
-use crate::vim::state::{Register, RegisterKind, RegisterName, Registers, Removal, Taken};
+use crate::vim::state::{
+    Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SmartCase,
+    Taken,
+};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
@@ -129,12 +133,25 @@ fn putting_an_empty_register_fails() {
     assert_eq!(vim.messages, Vec::<String>::new());
 }
 
-/// zz が持たないレジスタ（読むだけのもの）は、貼らずに E354 を知らせる（`".p` で別のものを貼らない）。
+/// zz が持たないレジスタ（`"#` `"=`）は、貼らずに E354 を知らせる（別のものを貼らない）。
 /// 書くときは知らせて、名前を付けなかったときと同じに書く（消したものを失わない）。Vim にもない名前は Vim と同じく
-/// `"` ごと捨てる
+/// `"` ごと捨てる。読むだけのレジスタ（`".` `":` `"/` `"%`）は、空なら E29・E30・E35・E32 を知らせる
 #[test]
 fn unsupported_registers_fail_loudly() {
-    for key in ['.', ':', '/', '%', '#', '='] {
+    for (key, message) in [
+        ('.', "E29: No inserted text yet"),
+        (':', "E30: No previous command line"),
+        ('/', "E35: No previous regular expression"),
+        ('%', "E32: No file name"),
+    ] {
+        let mut vim = Harness::new("|foo\nbar");
+        vim.keys("yy");
+        vim.keys(&format!("\"{key}p"));
+        assert_eq!(vim.marked(), "|foo\nbar", "{key}");
+        assert_eq!(vim.messages, [message]);
+        assert!(vim.vim.failed);
+    }
+    for key in ['#', '='] {
         let mut vim = Harness::new("|foo\nbar");
         vim.keys("yy");
         vim.keys(&format!("\"{key}p"));
@@ -223,7 +240,12 @@ fn register_names_round_trip_through_their_keys() {
     }
     assert_eq!(RegisterName::parse('*'), Some(RegisterName::Clipboard));
     assert_eq!(RegisterName::parse('5'), Some(RegisterName::Numbered('5')));
-    for key in ['.', ':', '/', '%', '#', '='] {
+    for key in ['.', ':', '/', '%'] {
+        let name = RegisterName::parse(key).unwrap();
+        assert_eq!(name, RegisterName::ReadOnly(key));
+        assert_eq!(name.key(), key);
+    }
+    for key in ['#', '='] {
         assert_eq!(
             RegisterName::parse(key),
             Some(RegisterName::Unsupported(key))
@@ -313,7 +335,7 @@ proptest! {
             ClipboardSync::Yank => yank,
             ClipboardSync::Never => false,
         };
-        if name == Some(RegisterName::BlackHole) {
+        if matches!(name, Some(RegisterName::BlackHole | RegisterName::ReadOnly(_))) {
             prop_assert_eq!(&registers, &old);
             prop_assert_eq!(copied, None);
             return Ok(());
@@ -425,5 +447,32 @@ proptest! {
             vim.keys(command);
         }
         prop_assert_eq!(&vim.vim.memory.registers, &before);
+    }
+}
+
+/// `"/` は Vim の書き方: `*` `#` のパターンは `\<word\>` に戻し（そのあと `/` Enter で探し直したものも）、`/` で
+/// 打ったパターンはそのまま返す
+#[test]
+fn word_searches_are_given_back_in_vim_syntax() {
+    let search = |pattern: &str, smart_case| LastSearch {
+        pattern: pattern.to_string(),
+        direction: Direction::Forward,
+        smart_case,
+        highlight: Highlight::Shown,
+    };
+    let cases = [
+        (r"(?-u:\b)foo_1(?-u:\b)", SmartCase::Ignored, r"\<foo_1\>"),
+        ("日本語", SmartCase::Ignored, r"\<日本語\>"),
+        (r"a\.b", SmartCase::Ignored, r"\<a.b\>"),
+        (r"(?-u:\b)x(?-u:\b)", SmartCase::Applies, r"\<x\>"),
+        (r"(?-u:\b)x", SmartCase::Applies, r"(?-u:\b)x"),
+        (r"a\.b", SmartCase::Applies, r"a\.b"),
+    ];
+    for (pattern, smart_case, expected) in cases {
+        assert_eq!(
+            search(pattern, smart_case).vim_pattern(),
+            expected,
+            "{pattern}"
+        );
     }
 }

@@ -8,6 +8,10 @@ use std::sync::OnceLock;
 
 /// 対訳表。`{}` の数（`{0}` のような番号でもよい）は英語と合わせる
 pub(super) const TABLE: &[(&str, &str)] = &[
+    (
+        "\"% holds the full path of the file",
+        "\"% はファイルの絶対パス",
+    ),
     ("\"name\" is missing", "\"name\" がありません"),
     (
         "\"{}\" cannot be represented in {}",
@@ -105,8 +109,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Add to the number under the cursor", "カーソルの数に足す"),
     ("Added", "追加済み"),
     (
+        "After : from Visual mode, \": and @: keep the command without '<,'> (@: works on the cursor line)",
+        "Visual モードから開いた : のあと、\": と @: は '<,'> のないコマンドを持つ（@: はカーソルの行に当てる）",
+    ),
+    (
         "After :> or :<, j and k go on from the column the cursor moved to",
         ":> や :< のあとの j・k は、カーソルが動いた先の列から",
+    ),
+    (
+        "After Replace mode with Backspace, Ctrl-w, Ctrl-u or Tab, \". holds the text it left",
+        "Backspace・Ctrl-w・Ctrl-u・Tab を打った置換モードのあと、\". は残った文字列になる",
     ),
     ("After Z", "Z のあと"),
     ("After ] or [", "] か [ のあと"),
@@ -871,8 +883,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はレジスタを空にする。残すほうが役に立ち、「消すものがなければ d でも c でもレジスタを変えない」の 1 つの規則になる",
     ),
     (
+        "Neovim gives the name as it was opened (often relative to the current folder). zz opens files by their full path",
+        "Neovim は開いたときの名前（たいていは今のフォルダからの相対パス）。zz はファイルを絶対パスで開く",
+    ),
+    (
         "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt",
         "Neovim は選択の端が引用符の上か、引用符のすぐ内側かで広げ方を変える。zz は引用符の組の決め方が違う（ci\"）ので、引用符のオブジェクトを作り直す必要がある",
+    ),
+    (
+        "Neovim keeps the keys and types them again in Insert mode, where Backspace erases. Rarely typed",
+        "Neovim は打ったキーを覚え、Insert モードで打ち直す（Backspace は消す）。めったに打たない",
     ),
     (
         "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed",
@@ -917,10 +937,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason.",
         "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（6 章に書いた）。「違う」と「zz 独自」には理由を添える。",
-    ),
-    (
-        "Never silently put another register. Undo covers the history",
-        "黙って別のレジスタを貼らない。履歴は元に戻すで足りる",
     ),
     ("New AI Chat", "AI との新しいチャット"),
     ("New Tab", "新しいタブ"),
@@ -1151,12 +1167,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "読み取り専用（押すと編集できるようにする）",
     ),
     (
-        "Read-only registers (they give E354)",
-        "読むだけのレジスタ（E354 になる）",
+        "Read-only registers: the last insert (\".p types it again), command line, search pattern and file name",
+        "読むだけのレジスタ: 最後に入力したもの（\".p で入力し直す）・コマンドライン・検索のパターン・ファイルの名前",
     ),
     (
         "Read-only tabs were not saved: {}",
         "読み取り専用のタブは保存していません: {}",
+    ),
+    (
+        "Read-only: last insert, command line, file name, search",
+        "読むだけ: 最後の入力・コマンドライン・ファイルの名前・検索",
     ),
     ("Record a macro", "マクロを記録する"),
     ("Record a macro (after q)", "マクロを記録する（q のあと）"),
@@ -1845,6 +1865,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("rejected", "入れない"),
     ("same", "同じ"),
     ("skipped", "比べない"),
+    (
+        "zz applies the selected lines without writing '<,'> into the command line, and '<,'> needs the selection marks",
+        "zz は '<,'> をコマンドラインに書かずに選んだ行へ当てる。'<,'> には選択の印が要る",
+    ),
     ("zz does", "zz では"),
     (
         "zz has a tab for each buffer, so the buffer commands and the tab commands do the same",

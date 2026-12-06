@@ -98,14 +98,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.notify(Notice::InvalidRegister(key));
             return cursor;
         }
-        let register = match self.vim.memory.registers.get(Some(name)) {
-            Some(register) if !register.text.is_empty() => register.clone(),
-            // `"_` は何も入れず、知らせもしない
-            _ if name == RegisterName::BlackHole => return cursor,
-            _ => {
-                self.vim.failed = true;
-                return cursor;
-            }
+        let register = match name {
+            // `".` は入力し直す（`read_only.rs`）
+            RegisterName::ReadOnly('.') => return self.retype_inserted(how, cursor),
+            RegisterName::ReadOnly(key) => match self.read_only_register(key) {
+                Some(register) => register,
+                None => return cursor,
+            },
+            _ => match self.vim.memory.registers.get(Some(name)) {
+                Some(register) if !register.text.is_empty() => register.clone(),
+                // `"_` は何も入れず、知らせもしない
+                _ if name == RegisterName::BlackHole => return cursor,
+                _ => {
+                    self.vim.failed = true;
+                    return cursor;
+                }
+            },
         };
         if !how.puts(name, &register) {
             return self.type_register(&register.text, cursor);

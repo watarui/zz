@@ -100,7 +100,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::SetTabStop(width) => self.set_tab_width(width),
             ExCommand::SetTextWidth(width) => self.vim.memory.text_width = width,
             ExCommand::Registers(names) => {
-                let listing = self.vim.memory.registers.listing(&names);
+                let mut listing = self.vim.memory.registers.listing(&names);
+                listing.extend(self.read_only_listing(&names));
                 self.notify(Notice::Registers(listing));
             }
             ExCommand::Marks => self.list_marks(),

@@ -5,7 +5,7 @@
 use crate::text::TextSource;
 use crate::vim::comments;
 use crate::vim::ex::Joining;
-use crate::vim::state::Operator;
+use crate::vim::state::{Inserted, Operator};
 
 use super::Step;
 
@@ -55,7 +55,8 @@ fn join(
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `r{char}`: カーソルから回数分の文字を置き換える。行末を越えるなら何もしない。
+    /// `r{char}`: カーソルから回数分の文字を置き換える。行末を越えるなら何もしない。置き換えた 1 文字（回数に
+    /// よらない）は最後に入力したもの（`".`）になる（Neovim の `set_last_insert` と同じ）
     pub(super) fn replace_chars(&mut self, replacement: char) {
         let count = self.take_count();
         let cursor = self.cursor();
@@ -69,6 +70,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             end = self.text.next(end);
         }
         self.save_line_at(cursor);
+        self.vim.memory.last_inserted = Some(Inserted {
+            text: replacement.to_string(),
+            ..Inserted::default()
+        });
         if replacement == '\n' {
             // 改行に置き換えるときは、回数によらず 1 つだけ入れる。行を足したので、`U` で戻す行は忘れる
             // （Neovim は Insert モードの Enter で改行する）
