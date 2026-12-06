@@ -12,7 +12,7 @@ use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, DocumentView, FilterByCell, HideFilter,
+    CopyAsMarkdown, DeleteColumns, DeleteRows, DocumentView, FilterByCell, GridPane, HideFilter,
     InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, ShowFilter,
     ShowSort, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
     SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
@@ -109,45 +109,12 @@ impl MenuTarget {
     }
 }
 
-impl DocumentView {
-    /// 表表示でしか使えない操作を、テキスト表示で呼んだ
-    pub(super) fn notify_table_only(&mut self, cx: &mut Context<Self>) {
-        self.notify_message(t("Only available in the table view"), Severity::Error);
-        cx.notify();
-    }
-
-    /// 右クリックした: 選んでいる範囲の外なら、その場所（セル・行・列）を選んでからメニューを出す
-    pub(super) fn grid_context_menu(
-        &mut self,
-        target: MenuTarget,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        if !target.is_inside(pane.grid.selection(&pane.data.sheet)) {
-            self.grid_event(target.press(), window, cx);
-        }
-        self.show_grid_menu(position, window, cx);
-    }
-
-    /// 表の右クリックメニュー。項目は Action で、フォーカスのあるこの画面に届く
-    fn show_grid_menu(
-        &mut self,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sync_focus(window, cx);
-        let read_only = self.document.access() == Access::ReadOnly;
-        let unfiltered = self
-            .body
-            .table()
-            .is_none_or(|pane| !pane.filter.is_filtering());
-        let cursor_row = self.body.table().map(|pane| pane.grid.cursor().row);
-        let header = self.document.csv_header_line();
+impl GridPane {
+    /// 表の右クリックメニュー。項目は Action で、フォーカスのあるタブの画面に届く
+    /// （`read_only` は読み取り専用のタブか、`header` は付帯情報の見出しの行）
+    fn context_menu(&self, read_only: bool, header: Option<usize>) -> NativeMenu {
+        let unfiltered = !self.filter.is_filtering();
+        let cursor_row = self.grid.cursor().row;
         NativeMenu::new()
             .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
             .menu(t("Copy"), Box::new(Copy))
@@ -180,12 +147,45 @@ impl DocumentView {
             // もうそうなっている項目は押せなくして、今の扱いが分かるようにする
             .menu_with_disabled(
                 t("Use This Row as Header"),
-                header.is_some() && header == cursor_row,
+                header == Some(cursor_row),
                 Box::new(UseRowAsHeader),
             )
             .menu_with_disabled(t("No Header Row"), header.is_none(), Box::new(NoHeaderRow))
             .separator()
             .menu(t("Show as Colored Text"), Box::new(ToggleTable))
+    }
+}
+
+impl DocumentView {
+    /// 表表示でしか使えない操作を、テキスト表示で呼んだ
+    pub(super) fn notify_table_only(&mut self, cx: &mut Context<Self>) {
+        self.notify_message(t("Only available in the table view"), Severity::Error);
+        cx.notify();
+    }
+
+    /// 右クリックした: 選んでいる範囲の外なら、その場所（セル・行・列）を選んでから、
+    /// 表の右クリックメニュー（[`GridPane::context_menu`]）を出す
+    pub(super) fn grid_context_menu(
+        &mut self,
+        target: MenuTarget,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.body.table() else {
+            return;
+        };
+        if !target.is_inside(pane.grid.selection(&pane.data.sheet)) {
+            self.grid_event(target.press(), window, cx);
+        }
+        self.sync_focus(window, cx);
+        let read_only = self.document.access() == Access::ReadOnly;
+        let header = self.document.csv_header_line();
+        // 選ぶ（`grid_event`）だけでは表は閉じないので、ここでも表表示のまま
+        let Some(pane) = self.body.table() else {
+            return;
+        };
+        pane.context_menu(read_only, header)
             .show(position, window, cx);
     }
 
