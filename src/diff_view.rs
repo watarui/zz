@@ -9,6 +9,11 @@
 //! 差分の計算（[`Job::run`]）は大きなテキストでは時間がかかるので、裏のスレッドで動かす。タブは先に開いて
 //! 「計算中」を出し、済んだら一覧の画面を作る。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
 //! （[`Diff::finish`] が世代で見分ける）。タブを閉じたら、待っている仕事（`Task`）ごと捨てる。
+//!
+//! 並べ方と折り返しの切り替えは、押されたらすぐ状態（[`Diff`] の並べ方・選んだ折り返し）だけを変え、一覧に当てるのは
+//! 画面のスレッドの次の仕事にする（[`DiffView::settle`]）。大きい差分で一覧を作り直している間（画面のスレッドが
+//! 止まっている間）に押されたものは、止まっていた間にたまったまま一度に届くので、最後の状態にまとめて 1 回だけ当てる
+//! （行って戻っただけなら作り直さない）。1 回ごとに作り直すと、押した数だけ止まり直す。
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,7 +25,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
     Task, TestSupportExt as _, Window, div,
 };
-use zz_core::app::diff::{self, Anchor, Diff, Granularity, Job, LineInfo, Listings};
+use zz_core::app::diff::{self, Anchor, Diff, Granularity, Job, Layout, LineInfo, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::AppConfig;
 use zz_core::search::Direction;
@@ -99,6 +104,10 @@ pub struct DiffView {
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
     /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
     wrap: Override,
+    /// 折り返しのボタンで選んで、まだ一覧に当てていない折り返し（当てるのは [`Self::settle`]）
+    pending_wrap: Option<bool>,
+    /// 並べ方・折り返しの切り替えを一覧に当てる仕事（[`Self::settle`]。待っている間に来た切り替えはここにまとめる）
+    settling: Option<Task<()>>,
     /// 1 回の計算にかける時間の上限（過ぎたら粗い差分にする）
     time_limit: Duration,
     /// 画面を作り直したら、カーソルを置く行（並べ方・範囲・向きを切り替える前にカーソルのいた行）
@@ -174,6 +183,8 @@ impl DiffView {
             awaited: [None; 2],
             active: Half::Left,
             wrap: Override::FollowConfig,
+            pending_wrap: None,
+            settling: None,
             keep: None,
         }
     }
@@ -237,8 +248,9 @@ impl DiffView {
         self.diff.wraps(self.wrap, &self.config)
     }
 
-    /// 画面を入れ替える（計算中なら計算中の画面のまま）
+    /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_pending_wrap();
         if let Some((panes, subscriptions)) = build(
             &self.diff,
             &self.config,
@@ -283,11 +295,50 @@ impl DiffView {
         }
     }
 
+    /// 並べ方を切り替える（一覧を作り直すのは [`Self::settle`]。それまでに来た切り替えとまとめる）
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
+        // まとめて当てるまで見せている一覧は前のままなので、その一覧でのカーソルの行を覚える
         self.keep = self.cursor_anchor(window, cx);
         self.diff.toggle_layout();
+        self.settle_later(window, cx);
+    }
+
+    /// 並べ方・折り返しの切り替えを、画面のスレッドの次の仕事で一覧に当てる（もう頼んであれば、それにまとめる）
+    fn settle_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settling.is_none() {
+            self.settling = Some(cx.spawn_in(window, async move |this, cx| {
+                let _ = this.update_in(cx, Self::settle);
+            }));
+        }
+        cx.notify();
+    }
+
+    /// たまった並べ方・折り返しの切り替えを、最後の状態にまとめて一覧に当てる。
+    /// 並べ方が見せているものと違えば作り直し（選んだ折り返しもそこで当たる）、同じなら（行って戻った）
+    /// 選んだ折り返しだけを当てる。計算中なら、計算が済んだときに今の状態で作るので何もしない
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settling = None;
+        let chosen = self.choose_pending_wrap();
+        let shown = match &self.panes {
+            Panes::Computing { .. } => return,
+            Panes::Unified(_) => Layout::Unified,
+            Panes::Split { .. } => Layout::Split,
+        };
+        if shown == self.diff.layout() {
+            self.keep = None;
+            if let (Panes::Unified(view), Some(wrap)) = (&self.panes, chosen)
+                && view.read(cx).wraps() != wrap
+            {
+                view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
+            }
+            cx.notify();
+            return;
+        }
+        let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
-        self.activate(window, cx);
+        if focused {
+            self.activate(window, cx);
+        }
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
@@ -360,13 +411,31 @@ impl DiffView {
         }
     }
 
-    /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）
+    /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）。
+    /// 一覧に当てるのは [`Self::settle`]（それまでに来た切り替えとまとめる）
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Panes::Unified(view) = &self.panes {
-            let wrap = !view.read(cx).wraps();
+        if let Some(wrap) = self.unified_wrap(cx) {
+            self.pending_wrap = Some(!wrap);
+            self.settle_later(window, cx);
+        }
+    }
+
+    /// ボタンで選んでまだ当てていない折り返しを、選んだもの（作り直す一覧に当てる値）にする
+    fn choose_pending_wrap(&mut self) -> Option<bool> {
+        let chosen = self.pending_wrap.take();
+        if let Some(wrap) = chosen {
             self.wrap = if wrap { Override::On } else { Override::Off };
-            view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
-            cx.notify();
+        }
+        chosen
+    }
+
+    /// 上下の一覧を折り返しているか（まだ当てていない切り替えも含めて）。上下に並べていなければ `None`
+    fn unified_wrap(&self, cx: &App) -> Option<bool> {
+        match (&self.panes, self.diff.layout()) {
+            (Panes::Unified(view), Layout::Unified) => {
+                Some(self.pending_wrap.unwrap_or_else(|| view.read(cx).wraps()))
+            }
+            _ => None,
         }
     }
 }
@@ -395,10 +464,10 @@ impl DiffToolbar for DiffView {
 
 impl DiffView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let wrap = match &self.panes {
-            Panes::Unified(view) if view.read(cx).wraps() => Wrap::On,
-            Panes::Unified(_) => Wrap::Off,
-            Panes::Split { .. } | Panes::Computing { .. } => Wrap::Unavailable,
+        let wrap = match self.unified_wrap(cx) {
+            Some(true) => Wrap::On,
+            Some(false) => Wrap::Off,
+            None => Wrap::Unavailable,
         };
         let background = cx.theme().tab_bar;
         toolbar(self, wrap, cx).flex_none().bg(background)

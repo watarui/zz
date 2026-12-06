@@ -17,6 +17,7 @@ use zz_core::transform::line_diff::Precision;
 use super::{
     DiffView, Half, NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope,
 };
+use crate::diff_toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, render};
 
@@ -575,7 +576,85 @@ fn switching_the_layout_does_not_compute_again(cx: &mut TestAppContext) {
         });
     });
     assert!(!computing(&view, cx));
+    cx.run_until_parked();
+    assert!(!computing(&view, cx));
     assert_eq!(shown(&view, cx).len(), 2);
+}
+
+/// 止まっていた画面のスレッドに、たまったクリックが一度に届いたときと同じく、描き直さずに続けて切り替える
+fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle]) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            for toggle in toggles {
+                match toggle {
+                    Toggle::Layout => view.on_toggle_layout(window, cx),
+                    Toggle::Wrap => view.on_toggle_wrap(window, cx),
+                }
+            }
+        });
+    });
+}
+
+/// 上のバーのボタン
+#[derive(Clone, Copy)]
+enum Toggle {
+    Layout,
+    Wrap,
+}
+
+/// 並べ方の切り替えが一度に届いたら、最後の並べ方で 1 回だけ作り直す。行って戻っただけなら作り直さない
+/// （1 回ごとに作り直すと、大きい差分では押した数だけ画面が止まり直す）
+#[gpui_kit::test]
+fn layout_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    keys(cx, "]c]c");
+    let before = view_ids(&view, cx);
+    queued(cx, &view, &[Toggle::Layout, Toggle::Layout]);
+    // 押した分だけ状態は変わる（ボタンの選ばれ方はすぐ変わる）が、一覧はまだ作り直さない
+    assert_eq!(state(&view, cx).0, Layout::Unified);
+    assert_eq!(view_ids(&view, cx), before);
+    cx.run_until_parked();
+    assert_eq!(
+        view_ids(&view, cx),
+        before,
+        "行って戻っただけなら作り直さない"
+    );
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    queued(cx, &view, &[Toggle::Layout; 3]);
+    assert_eq!(view_ids(&view, cx), before);
+    cx.run_until_parked();
+    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    // カーソルの行も、フォーカスも保つ
+    assert_eq!(cursor_lines(&view, cx), ["15", ""]);
+    assert!(listing_focused(&view, cx));
+}
+
+/// 折り返しの切り替えが一度に届いたら、最後の状態だけを当てる。並べ方の切り替えと混ざっても同じ
+#[gpui_kit::test]
+fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
+    assert_eq!(wraps(&view, cx), [true]);
+    let before = view_ids(&view, cx);
+    queued(cx, &view, &[Toggle::Wrap; 2]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [true]);
+    queued(cx, &view, &[Toggle::Wrap; 3]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(view_ids(&view, cx), before, "折り返しだけなら作り直さない");
+    // 折り返しを選んでから、左右・上下に行って戻る（作り直さない）。選んだものは当たる
+    queued(cx, &view, &[Toggle::Wrap, Toggle::Layout, Toggle::Layout]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(view_ids(&view, cx), before);
+    // 折り返しを選んでから左右にして上下に戻る、を作り直しを挟んで
+    queued(cx, &view, &[Toggle::Wrap, Toggle::Layout]);
+    cx.run_until_parked();
+    assert_eq!(wraps(&view, cx), [false, false]);
+    act(cx, ToggleDiffLayout);
+    assert_eq!(wraps(&view, cx), [false]);
 }
 
 /// 計算中に向き・範囲・並べ方を切り替えたら、最後の切り替えの結果だけを出す（前に頼んだ計算の結果は当てない）
