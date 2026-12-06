@@ -66,6 +66,7 @@ pub enum Compared {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Skip {
     /// 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp`）。Neovim は行末を越えた列を矩形の右端に使う
+    /// （落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる）
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
@@ -281,11 +282,13 @@ pub const NOTES: &[Note] = &[
         crate::text!("Neovim changes one character (the whole line on later lines). A Vim quirk"),
     ),
     note(
-        &[":2,$>", ":99d"],
-        crate::text!("A range that goes past the last line or backwards is E16 and does nothing"),
+        &[":2,$>"],
+        crate::text!(
+            "A range that starts past the last line (:2,$ in a one-line text) is E16 and does nothing"
+        ),
         skipped(Skip::BackwardsExRange),
         crate::text!(
-            "A typo must not change the last line (Neovim asks whether to swap the range)"
+            "A typo must not change the last line (Neovim takes it as a backwards range and asks whether to swap it)"
         ),
     ),
     note(

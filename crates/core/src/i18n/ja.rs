@@ -58,13 +58,13 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "よく使われる割り当てを設定に入れた（[vim] escape_sequences。空にすると使わない）",
     ),
     (
-        "A range that goes past the last line or backwards is E16 and does nothing",
-        "最後の行を越える範囲・後ろ向きの範囲は E16 にして何もしない",
+        "A range that starts past the last line (:2,$ in a one-line text) is E16 and does nothing",
+        "最後の行より後ろから始まる範囲（1 行のテキストでの :2,$）は E16 にして何もしない",
     ),
     ("A to Z", "A から Z"),
     (
-        "A typo must not change the last line (Neovim asks whether to swap the range)",
-        "打ち間違いで最後の行を変えない（Neovim は範囲を入れ替えるか聞く）",
+        "A typo must not change the last line (Neovim takes it as a backwards range and asks whether to swap it)",
+        "打ち間違いで最後の行を変えない（Neovim は後ろ向きの範囲として、入れ替えるか聞く）",
     ),
     (
         "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
