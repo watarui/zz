@@ -117,7 +117,9 @@ const fn char_text(command: CharCommand) -> &'static str {
         CharCommand::SetMark => crate::text!("Set a mark here"),
         CharCommand::JumpMark(jump) => mark_text(jump),
         CharCommand::Record => crate::text!("Record a macro"),
-        CharCommand::Play => crate::text!("Play a macro"),
+        CharCommand::Play => {
+            crate::text!("Play a macro (in Visual Line, once on each selected line)")
+        }
         CharCommand::Register => crate::text!("Choose a register for the next command"),
     }
 }
@@ -195,6 +197,9 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::CommandLine(Prompt::Ex) => crate::text!("Type an Ex command"),
         KeyCommand::OpenFindBar => crate::text!("Open the find bar"),
         KeyCommand::Macro => crate::text!("Record a macro (again to stop recording)"),
+        KeyCommand::PlayRecorded => crate::text!(
+            "Play the last recorded macro (in Visual Line, once on each selected line)"
+        ),
         KeyCommand::ScrollPage { half, direction } => scroll_page_text(half, direction),
         KeyCommand::ScrollView(Forward) => crate::text!("Scroll the view down a line"),
         KeyCommand::ScrollView(Backward) => crate::text!("Scroll the view up a line"),

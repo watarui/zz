@@ -294,6 +294,8 @@ pub enum KeyCommand {
     OpenFindBar,
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
     Macro,
+    /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
+    PlayRecorded,
     /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b`）
     ScrollPage { half: bool, direction: Direction },
     /// 表示を回数分の行だけスクロールする（`Ctrl-e` `Ctrl-y`）
@@ -535,7 +537,7 @@ pub const VIM: &[Binding] = &[
     waits('r', NO_OPERATOR, CharCommand::Replace),
     waits('m', NO_OPERATOR, CharCommand::SetMark),
     waits('"', NO_OPERATOR, CharCommand::Register),
-    waits('@', NORMAL, CharCommand::Play),
+    waits('@', NO_OPERATOR, CharCommand::Play),
     // オペレータ（Visual なら選択に当てる。大文字・小文字の `u` `U` `~` は Visual だけ）
     operator('d', Operator::Delete),
     operator('y', Operator::Yank),
@@ -594,6 +596,7 @@ pub const VIM: &[Binding] = &[
     command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
     command('q', NO_OPERATOR, KeyCommand::Macro),
+    command('Q', NO_OPERATOR, KeyCommand::PlayRecorded),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
     // `d` のあとの `Ctrl-r` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）

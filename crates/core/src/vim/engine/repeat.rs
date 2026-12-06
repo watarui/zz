@@ -376,6 +376,11 @@ impl<'a> Replay<'a> {
         self.lines.as_ref()?.tags.iter().position(|&t| t == tag)
     }
 
+    /// 今のテキストの行の数
+    pub(super) fn line_count(&self) -> usize {
+        self.buffer.line_count()
+    }
+
     /// 行の頭へカーソルを動かす依頼（当てたもの）
     pub(super) fn move_to_line(&mut self, line: usize) -> Command {
         let command = Command::MoveCursor(self.buffer.line_start(line));

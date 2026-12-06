@@ -1062,8 +1062,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Other :set options", "ほかの :set の項目"),
     ("Other Vim keys", "ほかの Vim のキー"),
     (
-        "Other defaults of Neovim only (* # @ Q in Visual, ]b [b and the like)",
-        "ほかの Neovim だけの既定の割り当て（Visual の * # @ Q、]b [b など）",
+        "Other defaults of Neovim only (* # in Visual, ]b [b and the like)",
+        "ほかの Neovim だけの既定の割り当て（Visual の * #、]b [b など）",
     ),
     ("Other keys", "ほかのキー"),
     (
@@ -1105,8 +1105,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Play a macro", "マクロを再生する"),
     ("Play a macro (after @)", "マクロを再生する（@ のあと）"),
     (
+        "Play a macro (in Visual Line, once on each selected line)",
+        "マクロを再生する（Visual Line では選んだ行ごとに 1 回）",
+    ),
+    (
         "Play the last macro again",
         "最後のマクロをもう一度再生する",
+    ),
+    (
+        "Play the last recorded macro (in Visual Line, once on each selected line)",
+        "最後に記録したマクロを再生する（Visual Line では選んだ行ごとに 1 回）",
     ),
     ("Previous Field of the Find Bar", "検索バーの前の欄へ"),
     ("Previous Item in the List", "一覧の前の項目へ"),

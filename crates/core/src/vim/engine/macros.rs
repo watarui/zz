@@ -7,9 +7,13 @@
 
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
+use crate::vim::Vim;
 use crate::vim::command::Command;
 use crate::vim::input::Event;
-use crate::vim::state::{CharCommand, MacroRecording, MacroStep, Prefix};
+use crate::vim::state::{
+    CharCommand, MacroRecording, MacroStep, Mode, Pending, Prefix, Visual, VisualKind,
+};
+use crate::vim::text::DisplayColumn;
 
 use super::Step;
 use super::insert::shifted;
@@ -100,6 +104,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     steps.pop();
                 }
                 self.vim.memory.macros.insert(register, steps);
+                self.vim.memory.last_recorded = Some(register);
                 self.clear_pending();
             }
             None => self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Record)),
@@ -131,47 +136,40 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `@{a-z}` `@@` `@:`: マクロを回数分だけ再生する。途中でキーが失敗したら止める
     pub(super) fn play_macro(&mut self, name: char) {
-        let count = self.take_count();
-        self.clear_pending();
         let name = if name == '@' {
             self.vim.memory.last_macro
         } else {
             Some(name)
         };
-        let steps = name.and_then(|name| self.macro_steps(name));
-        let (Some(name), Some(steps)) = (name, steps) else {
-            self.vim.failed = true;
-            return;
-        };
-        self.vim.memory.last_macro = Some(name);
-        if self.vim.macro_depth >= MAX_DEPTH {
-            self.vim.failed = true;
+        self.play(name);
+    }
+
+    /// `Q`: 最後に記録したマクロを再生する（`@` と記録したレジスタと同じ。Neovim の既定）
+    pub(super) fn play_recorded(&mut self) {
+        self.play(self.vim.memory.last_recorded);
+    }
+
+    /// マクロ `name` を回数分だけ再生する（ないなら失敗）。Visual Line なら、選んだ各行で 1 回ずつ
+    /// （[`Self::play_on_lines`]）。文字・矩形の Visual では、Neovim と同じく Visual モードのまま再生する
+    fn play(&mut self, name: Option<char>) {
+        if let Some(visual) = self.vim.mode.visual()
+            && visual.kind == VisualKind::Line
+        {
+            self.play_on_lines(visual, name);
             return;
         }
+        let count = self.take_count();
+        self.clear_pending();
+        let Some(steps) = self.steps_to_play(name) else {
+            return;
+        };
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
         let mut out = Vec::new();
         let mut played = 0;
-        'times: for _ in 0..count {
-            for step in &steps {
-                let commands = match step {
-                    MacroStep::Key(input) => replay.run(self.vim, Event::Key(*input)),
-                    MacroStep::Typed(text) => replay.type_text(self.vim, text),
-                    MacroStep::Submitted(text) => {
-                        replay.run(self.vim, Event::CommandLineSubmitted(text))
-                    }
-                    MacroStep::Cancelled => replay.run(self.vim, Event::CommandLineCancelled),
-                };
-                // コマンドラインは確定した文字列で当て直すので、入力欄は開かない
-                out.extend(
-                    commands
-                        .into_iter()
-                        .filter(|command| !matches!(command, Command::OpenCommandLine(_))),
-                );
-                played += 1;
-                if self.vim.failed || played >= MAX_STEPS {
-                    break 'times;
-                }
+        for _ in 0..count {
+            if !play_once(self.vim, &mut replay, &steps, &mut out, &mut played) {
+                break;
             }
         }
         self.vim.macro_depth -= 1;
@@ -179,6 +177,88 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.out.extend(replay.coalesce(out, visual));
         // マクロの中の変更が `.` の直前の変更（`@a` そのものは `.` で繰り返さない。Vim と同じ）
         self.vim.memory.recording = None;
+    }
+
+    /// Visual Line の `@{a-z}` `Q`: 選んだ行ごとに、カーソルを行頭に置いて 1 回ずつ再生する（Neovim の既定の
+    /// `:'<,'>normal! @{a-z}` と同じ）。回数は使わない。
+    ///
+    /// Neovim の `:normal` と同じく、行は始めたときの行番号で数え（マクロが行を消したら、次の番号の行は元の
+    /// 次の行ではない）、テキストより後ろの番号は最後の行にする。ある行で失敗しても次の行へ進み、終わらなかった
+    /// コマンド（オペレータの待ちなど）は取り消す。Visual モードで終わったら、次の行の前に抜ける（最後の行のあとは
+    /// Visual モードのまま）。`u` 1 回で全部戻る
+    fn play_on_lines(&mut self, visual: Visual, name: Option<char>) {
+        self.clear_pending();
+        let first = self.text.line(visual.lower());
+        let last = self.text.line(visual.upper());
+        self.vim.mode = Mode::Normal;
+        // Neovim は `:` で Visual を抜けるときに、カーソルを選択の始め（行頭）へ動かし、上下に動くときの列を
+        // そこで決め直す。上へ広げた選択（動く側の端が上の行）なら、カーソルは動く側の端のまま。
+        // 行ごとに行頭へ置くときは、列を決め直さない
+        let column = if self.text.line(visual.head) < self.text.line(visual.anchor) {
+            self.text
+                .cursor_display_column(visual.head, self.tab_width())
+        } else {
+            0
+        };
+        self.vim.memory.desired_column = Some(DisplayColumn::At(column));
+        let Some(steps) = self.steps_to_play(name) else {
+            // 再生するものがなくても、Neovim と同じく最後の行の頭へ動く
+            let start = self.text.line_range(last).start;
+            self.move_cursor(start);
+            return;
+        };
+        self.vim.macro_depth += 1;
+        let mut replay = Replay::new(self);
+        let mut out = Vec::new();
+        let mut played = 0;
+        let escape = || Event::Key(KeyInput::plain(Key::Escape, Millis(0)));
+        for line in first..=last {
+            // 前の行で Visual モードのまま終わったら抜ける
+            if self.vim.mode.visual().is_some() {
+                out.extend(replay.run(self.vim, escape()));
+            }
+            let line = line.min(replay.line_count().saturating_sub(1));
+            out.push(replay.move_to_line(line));
+            self.vim.failed = false;
+            play_once(self.vim, &mut replay, &steps, &mut out, &mut played);
+            // 終わらなかったコマンドは取り消す
+            let unfinished = match self.vim.mode {
+                Mode::CommandLine(_) => Some(Event::CommandLineCancelled),
+                Mode::Insert(_) | Mode::Replace(_) => Some(escape()),
+                Mode::Normal | Mode::Visual(_) if self.vim.pending.is_idle() => None,
+                Mode::Normal | Mode::Visual(_) => {
+                    self.vim.pending = Pending::default();
+                    None
+                }
+            };
+            if let Some(event) = unfinished {
+                out.extend(replay.run(self.vim, event));
+            }
+            if played >= MAX_STEPS {
+                break;
+            }
+        }
+        self.vim.macro_depth -= 1;
+        let visual = self.vim.mode.visual().is_some();
+        self.out.extend(replay.coalesce(out, visual));
+        self.vim.memory.recording = None;
+        self.vim.failed = false;
+    }
+
+    /// 再生するマクロの歩。ないか、マクロの中から深く呼びすぎたら失敗にして `None`。
+    /// あれば `@@` のために名前を覚える
+    fn steps_to_play(&mut self, name: Option<char>) -> Option<Vec<MacroStep>> {
+        let steps = name.and_then(|name| self.macro_steps(name));
+        let (Some(name), Some(steps)) = (name, steps) else {
+            self.vim.failed = true;
+            return None;
+        };
+        self.vim.memory.last_macro = Some(name);
+        if self.vim.macro_depth >= MAX_DEPTH {
+            self.vim.failed = true;
+            return None;
+        }
+        Some(steps)
     }
 
     /// 再生する歩。`:` なら直前の Ex コマンド。記録がなければ `None`
@@ -196,4 +276,33 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .get(&name.to_ascii_lowercase())
             .cloned()
     }
+}
+
+/// 記録した歩を 1 回だけ当て直す（出た依頼は `out` に足す。コマンドラインは確定した文字列で当て直すので、
+/// 入力欄は開かない）。キーが失敗したか、歩の数が上限（`played` が数える）に達したら false
+fn play_once(
+    vim: &mut Vim,
+    replay: &mut Replay<'_>,
+    steps: &[MacroStep],
+    out: &mut Vec<Command>,
+    played: &mut usize,
+) -> bool {
+    for step in steps {
+        let commands = match step {
+            MacroStep::Key(input) => replay.run(vim, Event::Key(*input)),
+            MacroStep::Typed(text) => replay.type_text(vim, text),
+            MacroStep::Submitted(text) => replay.run(vim, Event::CommandLineSubmitted(text)),
+            MacroStep::Cancelled => replay.run(vim, Event::CommandLineCancelled),
+        };
+        out.extend(
+            commands
+                .into_iter()
+                .filter(|command| !matches!(command, Command::OpenCommandLine(_))),
+        );
+        *played += 1;
+        if vim.failed || *played >= MAX_STEPS {
+            return false;
+        }
+    }
+    true
 }

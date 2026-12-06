@@ -20,6 +20,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // 次のキー（記録先のレジスタ）を待つので、打ちかけを残す
             KeyCommand::Macro => return self.macro_q(),
             KeyCommand::RepeatFind { reversed } => return self.repeat_find(reversed),
+            KeyCommand::PlayRecorded => self.play_recorded(),
             KeyCommand::Insert(at) => self.insert_at(at),
             KeyCommand::ReplaceMode => {
                 let count = self.take_count();

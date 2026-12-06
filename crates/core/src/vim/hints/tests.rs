@@ -139,6 +139,7 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         memory.macros.insert(name, vec![step]);
     }
     memory.last_macro = Some('a');
+    memory.last_recorded = Some('a');
     memory.last_ex = Some("2".to_string());
     let register = Register {
         text: "x".to_string(),

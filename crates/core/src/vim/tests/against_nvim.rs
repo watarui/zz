@@ -41,7 +41,8 @@
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
 //!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
 //!   コマンドは比べない（[`Skip::EmptyLastLine`]。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
-//! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
+//! - Neovim だけの既定のキーの割り当て（Visual の `*` `#`、`gc` `gr*` `[d` など）。zz に入れた `Q` と Visual Line の
+//!   `@` `Q` は、決めた中身のマクロ（[`MACROS`]）で作る
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （台帳の「入れるつもり」）
 //!
@@ -257,6 +258,12 @@ const REPLACED: &[&str] = &[
 ];
 /// 始めにレジスタに入れておく文字列
 const REGISTER: &str = "R";
+/// 記録して再生するマクロの中身。再生の中のキーは比べない違い（[`Skip`]）を見分けられないので、当たらない
+/// ものだけ（最後の行を空にしない・テキストオブジェクトを使わない）。記録するのは、ほかで使わないレジスタ `q`
+/// （zz はマクロをレジスタと別に持つ。`"q` で貼ったり上書きしたりしない）
+const MACROS: &[&str] = &[
+    "~", "rX", "A!<Esc>", "I- <Esc>", "j", "w", "dd", "yyp", "0f r-",
+];
 
 /// 画面の上で 2 列になる文字を含む語
 fn is_wide(word: &str) -> bool {
@@ -399,6 +406,23 @@ fn visual_command(rng: &mut Rng) -> String {
     format!("{start}{moves}{register}{action}{rest}")
 }
 
+/// Neovim の既定の割り当てで Vim にないもののうち、zz に入れたもの: マクロを記録して `Q` `@q` で再生する
+/// （Visual Line では選んだ行ごと）
+fn macro_command(rng: &mut Rng) -> String {
+    let record = format!("qq{}q", rng.pick(MACROS));
+    let play = if rng.chance(50) {
+        format!("{}{}", count(rng), rng.pick(&["Q", "@q", "@@"]))
+    } else {
+        let lines = rng.pick(&["", "j", "k", "2j", "G", "gg"]);
+        format!("V{lines}{}{}", count(rng), rng.pick(&["Q", "@q"]))
+    };
+    match rng.below(3) {
+        0 => record,
+        1 => play,
+        _ => record + &play,
+    }
+}
+
 fn command(rng: &mut Rng) -> String {
     match rng.below(11) {
         0..=2 => counted_motion(rng),
@@ -455,7 +479,13 @@ fn case(rng: &mut Rng, wide: bool) -> Case {
     } else {
         starts[rng.below(starts.len())]
     };
-    let commands = (0..=rng.below(3)).map(|_| command(rng)).collect();
+    let mut commands: Vec<String> = (0..=rng.below(3)).map(|_| command(rng)).collect();
+    // マクロ（[`macro_command`]）は別の乱数で決めて足す（ほかのコマンドは、足す前と同じ種で同じ例になる）
+    let mut macros = Rng(rng.0 ^ 0x9E37_79B9_7F4A_7C15);
+    if macros.chance(15) {
+        let at = macros.below(commands.len() + 1);
+        commands.insert(at, macro_command(&mut macros));
+    }
     Case {
         lines,
         cursor: (row, column),
@@ -1726,6 +1756,34 @@ fn percent_is_compared_with_the_builtin_percent() {
             ("009| foo", ">%"),
             ("009| foo", "d%"),
             ("  |(\na\n)\n  b", "d%"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Neovim の既定の割り当てで、zz に入れたもの（`Q`・Visual Line の `@` `Q`）
+#[test]
+fn neovim_defaults_are_compared() {
+    let Some(dir) = nvim_scratch("defaults") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("|a,b\nc,d\ne,f", "qq0f,r;jq2Q"),
+            ("|a,b\nc,d\ne,f", "qqxqqbjq@qQ@@"),
+            ("|foo\nbar\nbaz", "qqA!<Esc>qjVjQ"),
+            ("|a\nbo\nco\nd", "qqddqVjjQ"),
+            ("|ab c\nde f\ngh i", "qqf r-<Esc>qggVjj@q."),
+            ("|foo\nbar", "Vj@q"),
+            // 上下に動くときの列: 上へ広げた選択なら動く側の端の列、でなければ行頭
+            ("!?\n  why|?'", "Vgg@qqqddq"),
+            ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqjqjVk@q"),
+            ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqjqVj@q"),
+            ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqddqjVk@q"),
+            ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "jjVk@zdd"),
+            ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqrXqjVk@qj"),
         ],
         &dir,
     );

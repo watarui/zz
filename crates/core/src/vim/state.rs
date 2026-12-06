@@ -912,6 +912,8 @@ pub struct Memory {
     pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
+    /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）
+    pub last_recorded: Option<char>,
     /// 直前に確定した Ex コマンド（`@:` で繰り返す）
     pub last_ex: Option<String>,
 }
