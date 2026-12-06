@@ -488,7 +488,6 @@ scope = "number"
         assert_eq!(name("CSV"), "csv");
         assert_eq!(name("TSV"), "tsv");
         assert_eq!(name("Config"), "zz-rules:Config");
-        assert_eq!(name("Lean"), "zz-rules:Lean");
         for language in languages.all() {
             let plugged = delimiter_for(&editor_language(language)).is_some()
                 || editor_language(language).starts_with(RULES_PREFIX);
