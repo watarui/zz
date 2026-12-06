@@ -309,7 +309,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "List marks (m sets, ' jumps)",
         "印の一覧（m で付け、' で移る）",
     ),
-    ("Ln {}, Col {}", "{} 行、{} 列"),
     ("Logging is not available", "ログを書けない環境です"),
     ("Longest First", "長い順"),
     ("Make Executable", "実行できるようにする"),
@@ -437,7 +436,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルマネージャ（Finder）で表示",
     ),
     ("Reveal in Finder", "Finder で表示"),
-    ("Row {}, Col {}", "{} 行、{} 列"),
     ("Run", "実行"),
     (
         "Run a command (with a range, filters the lines through it)",

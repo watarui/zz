@@ -245,10 +245,10 @@ impl GridPane {
         self.grid.key_hints()
     }
 
-    /// ステータスバーに出す位置（1 始まり）
+    /// ステータスバーに出す位置 `行:列`（1 始まり）
     pub(super) fn position(&self) -> String {
         let cursor = self.grid.cursor();
-        crate::i18n::tf!("Row {}, Col {}", cursor.row + 1, cursor.column + 1)
+        format!("{}:{}", cursor.row + 1, cursor.column + 1)
     }
 
     /// 選んでいるセル（選んでいなければ `None`）。ステータスバーの要約が数える
