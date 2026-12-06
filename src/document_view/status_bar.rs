@@ -53,7 +53,7 @@ impl DocumentView {
 
     /// ステータスバーに出すモード（表表示なら表のモード。コマンドラインを開いている間はどちらでも COMMAND）
     pub(super) fn shown_mode(&self) -> ModeKind {
-        match (&self.grid, self.vim.mode()) {
+        match (self.body.table(), self.vim.mode()) {
             (Some(pane), mode) if mode != ModeKind::Command => pane.mode(),
             (_, mode) => mode,
         }
@@ -61,7 +61,7 @@ impl DocumentView {
 
     /// モード表示の右に出す文字（打ちかけのキーと知らせ）
     pub(super) fn status(&self) -> String {
-        let pending = match (self.config.keymap, &self.grid) {
+        let pending = match (self.config.keymap, self.body.table()) {
             (Keymap::Plain, _) => String::new(),
             (Keymap::Vim, Some(pane)) => pane.pending_keys(),
             (Keymap::Vim, None) => self.vim.pending_keys(),
@@ -120,7 +120,7 @@ impl DocumentView {
 
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。右: 選択の要約・位置とメニュー）
     pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let position = self.grid.as_ref().map_or_else(
+        let position = self.body.table().map_or_else(
             || {
                 let position = self.state.read(cx).cursor_position();
                 crate::i18n::tf!("Ln {}, Col {}", position.line + 1, position.character + 1)

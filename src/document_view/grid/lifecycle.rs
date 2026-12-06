@@ -17,6 +17,7 @@ use super::filter::FilterBar;
 use super::render::GridDelegate;
 use super::sort_bar::SortBar;
 use super::{DocumentView, GridData, GridPane, parse_sheet, pinned_row};
+use crate::document_view::Body;
 
 impl DocumentView {
     fn grid_settings(&self) -> Settings {
@@ -30,7 +31,7 @@ impl DocumentView {
     /// 設定が変わった（キーの流儀・`jk` の設定）
     pub(in crate::document_view) fn sync_grid_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.grid_settings();
-        if let Some(pane) = &mut self.grid {
+        if let Some(pane) = self.body.table_mut() {
             pane.grid.set_settings(settings);
             cx.notify();
         }
@@ -47,7 +48,7 @@ impl DocumentView {
             .document
             .table(&self.config)
             .filter(|_| !self.is_listing());
-        let current = self.grid.as_ref().map(|pane| pane.data.sheet.delimiter());
+        let current = self.body.table().map(|pane| pane.data.sheet.delimiter());
         if wanted == current {
             return;
         }
@@ -111,7 +112,7 @@ impl DocumentView {
                 table.update(cx, |table, _| table.delegate_mut().set_widths(widths));
             }
         });
-        self.grid = Some(GridPane {
+        self.body = Body::Table(Box::new(GridPane {
             grid: Grid::new(self.grid_settings()),
             shown: Shown::all(data.sheet.row_count()),
             entry: Entry::at(&data.sheet, offset),
@@ -123,7 +124,7 @@ impl DocumentView {
             filter,
             sort,
             _subscriptions: [blurred, resized, filtered, sort_typed],
-        });
+        }));
         self.grid_event(GridEvent::Opened { offset }, window, cx);
         if self.is_active(window, cx) {
             self.sync_focus(window, cx);
@@ -134,7 +135,7 @@ impl DocumentView {
         // 書きかけのセルは確定する
         self.grid_event(GridEvent::EditorBlurred, window, cx);
         let active = self.is_active(window, cx);
-        let Some(pane) = self.grid.take() else {
+        let Some(pane) = self.body.take_table() else {
             return;
         };
         // 表のカーソルがあったセルから続ける。確定で変わったかもしれないので、今のテキストで位置を決める

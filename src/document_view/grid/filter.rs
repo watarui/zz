@@ -112,7 +112,7 @@ impl FilterBar {
 impl DocumentView {
     /// 絞り込みの条件を変える（入力欄・メニューから）
     fn set_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         if pane.filter.query == query {
@@ -128,7 +128,7 @@ impl DocumentView {
 
     /// 絞り込みの入力欄の中身を入れ替えて、その条件で絞り込む
     fn replace_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return;
         };
         let input = pane.filter.input.clone();
@@ -147,7 +147,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             self.notify_table_only(cx);
             return;
         };
@@ -166,7 +166,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         pane.filter.open = false;
@@ -177,7 +177,7 @@ impl DocumentView {
 
     /// 絞り込みの入力欄で Enter: 条件はそのままにして、表に戻る
     fn leave_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pane) = &mut self.grid {
+        if let Some(pane) = self.body.table_mut() {
             pane.filter.open = false;
         }
         self.sync_focus(window, cx);
@@ -191,7 +191,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             self.notify_table_only(cx);
             return;
         };
@@ -207,7 +207,7 @@ impl DocumentView {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         let bar = &pane.filter;
         if !bar.open && !bar.is_filtering() {
             return None;

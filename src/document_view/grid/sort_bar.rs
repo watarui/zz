@@ -112,7 +112,7 @@ impl DocumentView {
     /// 入れておく。もう開いていれば、打ちかけの中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
     /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
     pub(super) fn show_sort(&mut self, _: &ShowSort, window: &mut Window, cx: &mut Context<Self>) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             self.notify_table_only(cx);
             return;
         }
@@ -121,7 +121,7 @@ impl DocumentView {
             cx.notify();
             return;
         }
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         if pane.sort.open {
@@ -148,7 +148,7 @@ impl DocumentView {
 
     /// 入力欄の中身が変わった: 読み直して、見出しの印を直す（テキストは変えない）
     fn read_sort_input(&mut self, cx: &mut Context<Self>) {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         pane.sort.parsed = SortQuery::parse(&pane.sort.input.read(cx).value());
@@ -163,7 +163,7 @@ impl DocumentView {
 
     /// 入力欄を閉じて、表に戻る（見出しの印も消す）
     fn close_sort_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         pane.sort.open = false;
@@ -175,7 +175,7 @@ impl DocumentView {
     /// 入力欄で Enter: すべての鍵で 1 回で並べ替えて、閉じる。読めない語があれば当てず、開いたままにする
     /// （誤りはバーに出ている）。鍵が 1 つもなければ、何も変えずに閉じる
     fn apply_sort(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         let resolved = pane.sort.resolved(&pane.data, pane.pinned());
@@ -192,7 +192,7 @@ impl DocumentView {
     /// 並べ替えが当たった: 入力欄の書き方を覚える（次に開いたときに入れておく）。Enter のときではなく
     /// ここで覚えるので、読み取り専用などで止められた書き方は残らない
     pub(super) fn remember_sort(&mut self, cx: &App) {
-        if let Some(pane) = &mut self.grid {
+        if let Some(pane) = self.body.table_mut() {
             pane.sort.last = Some(pane.sort.input.read(cx).value().to_string());
         }
     }
@@ -202,7 +202,7 @@ impl DocumentView {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         let bar = &pane.sort;
         if !bar.open {
             return None;
@@ -248,24 +248,24 @@ impl DocumentView {
 impl DocumentView {
     /// 並べ替えバーを開いているか
     pub(in crate::document_view) fn grid_sort_open(&self) -> bool {
-        self.grid.as_ref().is_some_and(|pane| pane.sort.is_open())
+        self.body.table().is_some_and(|pane| pane.sort.is_open())
     }
 
     /// 並べ替えの入力欄の中身
     pub(in crate::document_view) fn grid_sort_query(&self, cx: &App) -> Option<String> {
-        self.grid.as_ref().map(|pane| pane.sort.query(cx))
+        self.body.table().map(|pane| pane.sort.query(cx))
     }
 
     /// 並べ替えの入力欄にフォーカスがあるか
     pub(in crate::document_view) fn grid_sort_focused(&self, window: &Window, cx: &App) -> bool {
-        self.grid
-            .as_ref()
+        self.body
+            .table()
             .is_some_and(|pane| pane.sort.is_focused(window, cx))
     }
 
     /// 見出しに出している並べ替えの印（列と印。列の順）
     pub(in crate::document_view) fn grid_sort_marks(&self, cx: &App) -> Vec<(usize, String)> {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return Vec::new();
         };
         let delegate = pane.table.read(cx).delegate();
@@ -276,7 +276,7 @@ impl DocumentView {
 
     /// バーに出している、読めない語の誤り（英語の文）
     pub(in crate::document_view) fn grid_sort_error(&self) -> Option<String> {
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         if !pane.sort.is_open() {
             return None;
         }

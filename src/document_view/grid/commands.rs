@@ -22,7 +22,7 @@ use crate::rope_text::RopeText;
 impl DocumentView {
     /// 表か、表のセルの入力欄にフォーカスがあるか
     fn grid_owns_focus(&self, window: &Window, cx: &App) -> bool {
-        self.grid.as_ref().is_some_and(|pane| {
+        self.body.table().is_some_and(|pane| {
             self.focus.holder.is_focused(window)
                 || pane.table.read(cx).focus_handle(cx).is_focused(window)
                 || pane.editor.read(cx).focus_handle(cx).is_focused(window)
@@ -36,7 +36,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return false;
         };
         let before = pane.grid.cursor();
@@ -132,7 +132,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return;
         };
         pane.editor.update(cx, |editor, cx| {
@@ -150,7 +150,7 @@ impl DocumentView {
     /// 表の状態が変わったあと: 描き直し、カーソルを見える位置に保ち、エディタのカーソルとフォーカスを合わせる
     fn grid_changed(&mut self, before: CellPos, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_grid_view(cx);
-        let cursor = self.grid.as_ref().map_or(before, |pane| pane.grid.cursor());
+        let cursor = self.body.table().map_or(before, |pane| pane.grid.cursor());
         self.reveal_grid_cursor(cursor.row != before.row, cursor.column != before.column, cx);
         self.sync_editor_cursor(cx);
         // 検索バーなど、ほかの場所にフォーカスがあるときは奪わない
@@ -163,7 +163,7 @@ impl DocumentView {
     /// エディタのカーソルを、表のカーソルがあるセルに置く（もうそのセルにあれば動かさない）。
     /// ステータスバーの列名の表示・元に戻したときの位置・テキスト表示に戻したときの位置になる
     fn sync_editor_cursor(&mut self, cx: &mut Context<Self>) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return;
         };
         let sheet = &pane.data.sheet;
@@ -184,11 +184,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             return;
         }
         let text = self.text(cx);
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
@@ -217,7 +217,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             return;
         }
         let offset = self.state.read(cx).cursor();
@@ -230,7 +230,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             return;
         }
         let this = cx.entity().downgrade();

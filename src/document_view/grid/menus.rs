@@ -124,7 +124,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return;
         };
         if !target.is_inside(pane.grid.selection(&pane.data.sheet)) {
@@ -143,10 +143,10 @@ impl DocumentView {
         self.sync_focus(window, cx);
         let read_only = self.document.access() == Access::ReadOnly;
         let unfiltered = self
-            .grid
-            .as_ref()
+            .body
+            .table()
             .is_none_or(|pane| !pane.filter.is_filtering());
-        let cursor_row = self.grid.as_ref().map(|pane| pane.grid.cursor().row);
+        let cursor_row = self.body.table().map(|pane| pane.grid.cursor().row);
         let header = self.document.csv_header_line();
         NativeMenu::new()
             .menu_with_disabled(t("Cut"), read_only, Box::new(Cut))
@@ -205,7 +205,7 @@ impl DocumentView {
 
     /// 行・列の挿入と削除（メニューとコマンドパレットから）
     fn grid_do(&mut self, action: GridAction, window: &mut Window, cx: &mut Context<Self>) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             self.notify_table_only(cx);
             return;
         }
@@ -220,7 +220,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             self.notify_table_only(cx);
             return;
         }
@@ -230,7 +230,7 @@ impl DocumentView {
     /// 見出しの行を決める（`None` は見出しなし）。テキストは変えないので、読み取り専用のタブでも使える。
     /// 固定する行と、並べ替えで動かさない行・絞り込みや並べ替えで列を名前で指すときの名前が変わる
     fn set_header_row(&mut self, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             self.notify_table_only(cx);
             return;
         }
@@ -247,7 +247,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let row = self.grid.as_ref().map_or(0, |pane| pane.grid.cursor().row);
+        let row = self.body.table().map_or(0, |pane| pane.grid.cursor().row);
         self.set_header_row(Some(row), window, cx);
     }
 

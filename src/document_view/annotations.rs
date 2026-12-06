@@ -21,7 +21,7 @@ use zz_core::search::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
-use super::DocumentView;
+use super::{Body, DocumentView};
 use crate::rope_text::RopeText;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
@@ -177,7 +177,7 @@ impl DocumentView {
         let marks = this.state.update(cx, |state, cx| {
             state.create_range_decorations_collection(marks, cx)
         });
-        this.annotations = Some(Annotations {
+        this.body = Body::Listing(Annotations {
             lines: listing.lines().into(),
             changes: change_starts(listing.lines()),
             old_digits: digits(listing.lines().iter().map(|line| line.old)),
@@ -195,7 +195,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let annotations = self.annotations.as_ref()?;
+        let annotations = self.body.listing()?;
         let lines = annotations.lines.clone();
         let columns = annotations.columns();
         let colors = Colors::new(cx);
@@ -293,12 +293,12 @@ impl DocumentView {
 
     /// 差分の一覧を見せているか
     pub(super) fn is_listing(&self) -> bool {
-        self.annotations.is_some()
+        matches!(self.body, Body::Listing(_))
     }
 
     /// 左に取る余白（差分の行番号の欄。ふつうの文書なら少しだけ）
     pub(super) fn left_padding(&self, cx: &App) -> Pixels {
-        match &self.annotations {
+        match self.body.listing() {
             Some(annotations) => annotations.gutter_width(cx.theme().mono_font_size),
             None => px(10.),
         }
@@ -308,17 +308,17 @@ impl DocumentView {
 impl DocumentView {
     /// 差分の一覧の行の情報（ふつうの文書なら `None`）
     pub fn listing_lines(&self) -> Option<Rc<[LineInfo]>> {
-        Some(self.annotations.as_ref()?.lines.clone())
+        Some(self.body.listing()?.lines.clone())
     }
 
     /// 変更の始まりの行（ふつうの文書なら空）
     fn change_starts(&self) -> &[usize] {
-        self.annotations.as_ref().map_or(&[], Annotations::changes)
+        self.body.listing().map_or(&[], Annotations::changes)
     }
 
     /// Vim でヤンクした文字列を写す前に、差分の一覧なら省略の行・空き行を除く（ふつうの文書ならそのまま）
     pub(super) fn listing_copy(&self, text: String, from: &[Range<usize>], cx: &App) -> String {
-        let Some(annotations) = &self.annotations else {
+        let Some(annotations) = self.body.listing() else {
             return text;
         };
         copy_yanked(&self.text(cx), &annotations.lines, &text, from)
@@ -327,7 +327,7 @@ impl DocumentView {
     /// 差分の一覧で選んでいる所を、省略の行・空き行を除いてクリップボードに写す。
     /// 写したら true（ふつうの文書か、何も選んでいなければ false で、エディタコンポーネントに任せる）
     pub(super) fn copy_listing_selection(&self, cx: &mut App) -> bool {
-        let Some(annotations) = &self.annotations else {
+        let Some(annotations) = self.body.listing() else {
             return false;
         };
         // エディタコンポーネントから複数の選択は読み出せないので、矩形選択は覚えておいた範囲を使う

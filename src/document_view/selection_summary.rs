@@ -133,7 +133,7 @@ impl DocumentView {
     /// 数えると矩形より少ない数になる）
     pub(super) fn selection_summary(&self, cx: &App) -> Option<String> {
         let state = self.state.read(cx);
-        let selected = if let Some(pane) = &self.grid {
+        let selected = if let Some(pane) = self.body.table() {
             pane.selected_cells().map(Selected::Cells)
         } else if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             None

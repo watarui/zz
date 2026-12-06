@@ -164,7 +164,7 @@ impl DocumentView {
     /// `DataTable` に、描くための写しを入れ直す
     pub(super) fn sync_grid_view(&mut self, cx: &mut Context<Self>) {
         let header_line = self.document.csv_header_line();
-        let Some(pane) = &mut self.grid else {
+        let Some(pane) = self.body.table_mut() else {
             return;
         };
         if pane.header_line != header_line {
@@ -183,7 +183,7 @@ impl DocumentView {
 
     /// カーソルを見える位置までスクロールする（`rows` `columns`: 動いた向きにだけ）
     pub(super) fn reveal_grid_cursor(&self, rows: bool, columns: bool, cx: &mut Context<Self>) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return;
         };
         if !(rows || columns) {
@@ -209,7 +209,7 @@ impl DocumentView {
     /// 検索の一致を含むセルを、表が最後に配置した見えている行と列の前後 1 画面分で求め直し、描くための写しに入れる。
     /// 検索バーを閉じていれば消す。検索バーを開いていれば true
     fn refresh_found_cells(&self, cx: &mut App) -> bool {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return false;
         };
         let matches = self.find.open_matches();
@@ -235,7 +235,7 @@ impl DocumentView {
 
     /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
     fn found_cells_cover_view(&self, cx: &App) -> bool {
-        self.grid.as_ref().is_none_or(|pane| {
+        self.body.table().is_none_or(|pane| {
             let table = pane.table.read(cx);
             let visible = table.visible_range();
             table
@@ -274,7 +274,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let searching = self.refresh_found_cells(cx);
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         let theme = cx.theme();
         let colors = Colors::new(cx);
         let height = row_height(theme.mono_font_size);
@@ -335,7 +335,7 @@ impl DocumentView {
         &self,
         cx: &App,
     ) -> Vec<(usize, usize, zz_core::sheet::found::Hit)> {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return Vec::new();
         };
         let mut cells: Vec<_> = pane
@@ -356,14 +356,14 @@ impl DocumentView {
         pos: CellPos,
         cx: &App,
     ) -> Option<gpui_kit::Hsla> {
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         let colors = super::cells::Colors::new(cx);
         pane.table.read(cx).delegate().found_color(pos, &colors)
     }
 
     /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と列
     pub(in crate::document_view) fn grid_visible(&self, cx: &App) -> (Range<usize>, Range<usize>) {
-        self.grid.as_ref().map_or((0..0, 0..0), |pane| {
+        self.body.table().map_or((0..0, 0..0), |pane| {
             let table = pane.table.read(cx);
             let visible = table.visible_range();
             (visible.rows().clone(), visible.cols().clone())

@@ -286,7 +286,7 @@ impl GridPane {
 impl DocumentView {
     /// 表表示にしているか
     pub(super) fn shows_table(&self) -> bool {
-        self.grid.is_some()
+        matches!(self.body, super::Body::Table(_))
     }
 }
 
@@ -295,41 +295,41 @@ impl DocumentView {
 impl DocumentView {
     /// 表のカーソル（行・列）
     pub(super) fn grid_cursor(&self) -> Option<(usize, usize)> {
-        let cursor = self.grid.as_ref()?.grid.cursor();
+        let cursor = self.body.table()?.grid.cursor();
         Some((cursor.row, cursor.column))
     }
 
     /// 選んでいる範囲（上・左・下・右）
     pub(super) fn grid_selection(&self) -> Option<(usize, usize, usize, usize)> {
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         let rect = pane.grid.selection(&pane.data.sheet)?.rect;
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
     }
 
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
     pub(super) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
-        self.grid
-            .as_ref()
+        self.body
+            .table()
             .map_or_else(Vec::new, |pane| pane.table.read(cx).delegate().body_rows())
     }
 
     /// 絞り込みの条件（入力欄の文字列）
     pub(super) fn grid_filter(&self) -> Option<String> {
-        self.grid
-            .as_ref()
+        self.body
+            .table()
             .map(|pane| pane.filter.query().to_string())
     }
 
     /// 絞り込みの入力欄にフォーカスがあるか
     pub(super) fn grid_filter_focused(&self, window: &gpui_kit::Window, cx: &App) -> bool {
-        self.grid
-            .as_ref()
+        self.body
+            .table()
             .is_some_and(|pane| pane.filter.is_focused(window, cx))
     }
 
     /// 書いている途中のセルの、入力欄の中身
     pub(super) fn grid_draft(&self, cx: &App) -> Option<String> {
-        let pane = self.grid.as_ref()?;
+        let pane = self.body.table()?;
         pane.grid
             .is_editing()
             .then(|| pane.editor.read(cx).value().to_string())

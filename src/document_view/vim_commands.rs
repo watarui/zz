@@ -101,8 +101,8 @@ impl DocumentView {
                 selection: state.selected_range(),
                 viewport: viewport(state),
                 changes: self
-                    .annotations
-                    .as_ref()
+                    .body
+                    .listing()
                     .map_or(&[], annotations::Annotations::changes),
                 wrap: if self.wraps() {
                     Wrap::On(&rows)

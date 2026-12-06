@@ -59,7 +59,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return false;
         };
         let editor = pane.editor.read(cx);
@@ -91,7 +91,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.grid.is_none() {
+        if self.body.table().is_none() {
             return false;
         }
         match clip {
@@ -117,7 +117,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pane) = &mut self.grid {
+        if let Some(pane) = self.body.table_mut() {
             pane.drag = Some(Drag::Cells);
         }
         self.clear_message();
@@ -156,7 +156,7 @@ impl DocumentView {
                 None,
             ),
         };
-        if let Some(pane) = &mut self.grid {
+        if let Some(pane) = self.body.table_mut() {
             pane.drag = drag;
         }
         self.clear_message();
@@ -171,7 +171,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             return;
         };
         let cursor = pane.grid.cursor();
@@ -186,7 +186,7 @@ impl DocumentView {
 
     /// マウスのボタンを離した
     pub(in crate::document_view) fn grid_released(&mut self) {
-        if let Some(pane) = &mut self.grid {
+        if let Some(pane) = self.body.table_mut() {
             pane.drag = None;
         }
     }

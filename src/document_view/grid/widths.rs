@@ -36,7 +36,7 @@ impl DocumentView {
         widths: impl FnOnce(&GridDelegate, std::ops::Range<usize>, Pixels) -> Vec<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = &self.grid else {
+        let Some(pane) = self.body.table() else {
             self.notify_table_only(cx);
             return;
         };

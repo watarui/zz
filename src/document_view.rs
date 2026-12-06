@@ -137,6 +137,52 @@ pub enum ViewEvent {
 /// 入力欄の案内を入れ直すときに渡す（テストでは目印の文に置き換えて、入れ直されたかを確かめる）
 type Label = fn(&'static str) -> &'static str;
 
+/// 本文の場所に出しているもの。表と差分の一覧が同時に出ることはない（差分の一覧は表にしない）
+enum Body {
+    /// テキスト（エディタコンポーネント）
+    Text,
+    /// 差分の一覧（テキストに重ねて描く印を持つ）
+    Listing(annotations::Annotations),
+    /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`GridPane` は大きいので箱に入れる
+    Table(Box<grid::GridPane>),
+}
+
+impl Body {
+    /// 表表示なら、表
+    fn table(&self) -> Option<&grid::GridPane> {
+        match self {
+            Self::Table(pane) => Some(pane),
+            Self::Text | Self::Listing(_) => None,
+        }
+    }
+
+    fn table_mut(&mut self) -> Option<&mut grid::GridPane> {
+        match self {
+            Self::Table(pane) => Some(pane),
+            Self::Text | Self::Listing(_) => None,
+        }
+    }
+
+    /// 表表示なら表を取り出して、テキストに戻す（表でなければそのまま）
+    fn take_table(&mut self) -> Option<Box<grid::GridPane>> {
+        match std::mem::replace(self, Self::Text) {
+            Self::Table(pane) => Some(pane),
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
+
+    /// 差分の一覧なら、重ねて描く印
+    fn listing(&self) -> Option<&annotations::Annotations> {
+        match self {
+            Self::Listing(annotations) => Some(annotations),
+            Self::Text | Self::Table(_) => None,
+        }
+    }
+}
+
 /// タブ 1 つ分の画面。機能ごとの状態は、その機能のモジュールの型にまとめて持つ
 pub struct DocumentView {
     config: AppConfig,
@@ -179,8 +225,6 @@ pub struct DocumentView {
     invisibles: InvisibleMarks,
     /// Vim の検索の強調表示（'hlsearch'）
     search_marks: SearchMarks,
-    /// 差分の一覧を見せているときの、重ねて描く情報
-    annotations: Option<annotations::Annotations>,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
     occurrences: Vec<Range<usize>>,
 
@@ -202,8 +246,8 @@ pub struct DocumentView {
     /// Vim の `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
     /// 次のコマンドを動かしたとき）
     running_command: Option<Task<()>>,
-    /// CSV / TSV の表表示（表で見せている間だけ）
-    grid: Option<grid::GridPane>,
+    /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
+    body: Body,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -298,7 +342,6 @@ impl DocumentView {
             cursor: Blink::new(),
             invisibles: InvisibleMarks::new(&state, cx),
             search_marks: SearchMarks::new(&state, cx),
-            annotations: None,
             occurrences: Vec::new(),
             messages: Messages::default(),
             key_hints: KeyHintBand::default(),
@@ -309,7 +352,7 @@ impl DocumentView {
             ai,
             chat: chat::AiChat::default(),
             running_command: None,
-            grid: None,
+            body: Body::Text,
             config,
             host,
             document,
@@ -413,7 +456,7 @@ impl DocumentView {
     fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
         self.ai.label_inputs(label, window, cx);
-        if let Some(grid) = &self.grid {
+        if let Some(grid) = self.body.table() {
             grid.label_inputs(label, window, cx);
         }
     }
@@ -425,7 +468,7 @@ impl DocumentView {
     fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
         let mut placeholders = self.find.placeholders(cx);
         placeholders.extend(self.ai.placeholders(cx));
-        if let Some(grid) = &self.grid {
+        if let Some(grid) = self.body.table() {
             placeholders.extend(grid.placeholders(cx));
         }
         placeholders

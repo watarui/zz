@@ -154,13 +154,13 @@ impl DocumentView {
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let surface = self
-            .grid
-            .as_ref()
+            .body
+            .table()
             .map_or(Surface::Text, |pane| Surface::Table {
                 editing: pane.is_editing(),
             });
         let target = focus_target(surface, self.typing_directly(), self.vim.mode(), self.ex_ui);
-        let handle = match (target, &self.grid) {
+        let handle = match (target, self.body.table()) {
             (FocusTarget::Leave, _) => return,
             (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
             (FocusTarget::CommandLine, _) => self.command_line.read(cx).focus_handle(cx),
