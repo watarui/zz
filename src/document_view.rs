@@ -29,7 +29,7 @@
 //! | `key_hints` | キーの案内（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `ai_bar` `chat` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI に頼むバー、AI とのチャット、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
-//! | `grid` | CSV / TSV の表表示（`Body::Table`）。表（`GridPane`）は表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` で返す。`DocumentView` の側は `grid/host.rs` だけ（表を出す・しまう所、表に入る 3 つの入口、頼まれたことを当てる解釈器、表のアクションの受け口） |
+//! | `grid` | CSV / TSV の表表示（`Body::Table`）。表（`GridPane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `grid/host.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
 mod ai_bar;
 mod annotations;
