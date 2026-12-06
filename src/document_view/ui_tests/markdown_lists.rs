@@ -32,10 +32,22 @@ fn insert_mode_enter_continues_and_ends_items(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", "9. cat\n- [x] dog\n", |_| {});
     keys(cx, "A<enter>ten<esc>jA<enter>owl<esc>");
     assert_eq!(text(&view, cx), "9. cat\n10. ten\n- [x] dog\n- [ ] owl\n");
-    // 印だけの項目でもう 1 度 Enter を押すと、印を消して項目を終える
-    let (view, cx) = open(cx, "a.md", "  - cat\n", |_| {});
+    // 印だけの項目でもう 1 度 Enter を押すと、字下げがあれば 1 段浅くし、なければ印を消して項目を終える
+    let (view, cx) = open(cx, "a.md", "- cat\n    - kit\n", |_| {});
+    keys(cx, "jA<enter><enter>dog<esc>");
+    assert_eq!(
+        text(&view, cx),
+        "- cat\n    - kit\n- dog\n",
+        "{}",
+        summary(&view, cx)
+    );
     keys(cx, "A<enter><enter>end<esc>");
-    assert_eq!(text(&view, cx), "  - cat\nend\n", "{}", summary(&view, cx));
+    assert_eq!(
+        text(&view, cx),
+        "- cat\n    - kit\n- dog\nend\n",
+        "{}",
+        summary(&view, cx)
+    );
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
@@ -94,6 +106,10 @@ fn without_vim_enter_and_tabs_work_on_items(cx: &mut TestAppContext) {
     // 印だけの項目を終えた行で Enter を押すと、ふつうの改行
     keys(cx, "<enter>");
     assert_eq!(text(&view, cx), "1. cat\n2. dog\n\n\n");
+    // 字下げのある印だけの項目で Enter を押すと、1 段浅くする
+    let (view, cx) = open(cx, "a.md", "- cat\n", without_vim);
+    keys(cx, "<end><enter><tab><enter>");
+    assert_eq!(text(&view, cx), "- cat\n- \n", "{}", summary(&view, cx));
     let (view, cx) = open(cx, "a.md", "- cat\n", without_vim);
     keys(cx, "<end><enter>");
     assert_eq!(text(&view, cx), "- cat\n- \n");

@@ -34,9 +34,15 @@ fn enter_in_insert_mode_continues_and_ends_items() {
         ("- [x] d|one", "A<CR>next<Esc>", "- [x] done\n- [ ] nex|t"),
         // 中身の途中: 後ろは新しい項目の中身になる
         ("- foo|bar", "i<CR><Esc>", "- foo\n-| bar"),
-        // 印だけの項目でもう 1 度 Enter: 印を消して項目を終える
+        // 印だけの項目でもう 1 度 Enter: 字下げがあれば 1 段浅くし、なければ印を消して項目を終える
         ("- fo|o", "A<CR><CR>x<Esc>", "- foo\n|x"),
-        ("    - fo|o", "A<CR><CR>x<Esc>", "    - foo\n|x"),
+        ("    - fo|o", "A<CR><CR>x<Esc>", "    - foo\n- |x"),
+        ("    - fo|o", "A<CR><CR><CR>x<Esc>", "    - foo\n|x"),
+        (
+            "        1. fo|o",
+            "A<CR><CR>x<Esc>",
+            "        1. foo\n    2. |x",
+        ),
         // 項目でない行・印より前は、ふつうの Enter（エディタに任せる）
         ("fo|o", "A<CR>x<Esc>", "foo\n|x"),
         ("|- foo", "i<CR>x<Esc>", "\n|x- foo"),
@@ -138,6 +144,8 @@ fn repeat_inserts_what_was_typed() {
         ("- a|\n- b", "A<Tab>x<Esc>j.", "    - ax\n- b|x"),
         // 印を消して終えた項目: 消した印の後ろから始めた入力も、消した所からの入力になる
         ("- a\n- |", "A<CR>x<Esc>k.", "- a|x\nx"),
+        // 1 段浅くした項目も同じ（浅くした字下げは入力の始まりより前なので、`.` に入らない）
+        ("- a\n    - |", "A<CR>x<Esc>k.", "- a|x\n- x"),
     ]);
 }
 

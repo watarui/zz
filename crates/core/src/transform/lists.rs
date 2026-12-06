@@ -1,7 +1,8 @@
 //! リストの項目の行で打つ Enter・Tab・Shift-Tab（Markdown）。
 //!
 //! - Enter: 項目の中身の途中・行末なら、次の行に同じ字下げと印を入れる（番号は 1 つ増やし、チェックボックスは
-//!   空の `[ ]` にする）。印だけで中身のない項目なら、印を消して項目を終える（行を空にする）
+//!   空の `[ ]` にする）。印だけで中身のない項目なら、字下げがあれば 1 段浅くし（Shift-Tab と同じ）、なければ
+//!   印を消して項目を終える（行を空にする）
 //! - Tab / Shift-Tab: 項目の行のどこにカーソルがあっても、その項目の字下げを 1 段（字下げの幅）深く / 浅くする
 //!
 //! どれも行の文字列とカーソルの位置から、行の中の置き換え（[`LineEdit`]）を決める純粋関数。リストの項目で
@@ -56,23 +57,27 @@ impl Lists {
         width: TabWidth,
     ) -> Option<LineEdit> {
         match (key, modifier) {
-            (Key::Enter, Modifier::None) => self.break_line(line, at),
+            (Key::Enter, Modifier::None) => self.break_line(line, at, width),
             (Key::Tab, Modifier::None) => self.shift(line, at, Depth::Deeper, width),
             (Key::Tab, Modifier::Shift) => self.shift(line, at, Depth::Shallower, width),
             _ => None,
         }
     }
 
-    /// `line` の `at` で Enter を打った: 項目を続ける・終える置き換え。項目の行でない・カーソルが中身より前なら `None`
+    /// `line` の `at` で Enter を打った: 項目を続ける・浅くする・終える置き換え（浅くする幅は `width`）。
+    /// 項目の行でない・カーソルが中身より前なら `None`
     #[must_use]
-    pub fn break_line(self, line: &str, at: usize) -> Option<LineEdit> {
+    pub fn break_line(self, line: &str, at: usize, width: TabWidth) -> Option<LineEdit> {
         let item = self.item(line)?;
         let rest = line.get(at..)?;
         if at < item.content {
             return None;
         }
-        // 中身のない項目（中身の始まりが行末）: 印も字下げも消して、項目を終える
+        // 中身のない項目（中身の始まりが行末）: 字下げがあれば 1 段浅くする。なければ印を消して、項目を終える
         if item.content == line.len() {
+            if let Some(edit) = self.shift(line, at, Depth::Shallower, width) {
+                return Some(edit);
+            }
             return Some(LineEdit {
                 range: 0..line.len(),
                 text: String::new(),
@@ -324,14 +329,29 @@ mod tests {
         assert_eq!(enter("- [x]a|").as_deref(), Some("- [x]a\n- |"));
     }
 
-    /// 印だけの項目で Enter を打つと、印（と字下げ）を消して項目を終える
+    /// 字下げのない印だけの項目で Enter を打つと、印を消して項目を終える
     #[test]
     fn enter_on_an_empty_item_ends_the_list() {
         assert_eq!(enter("- |").as_deref(), Some("|"));
-        assert_eq!(enter("    -   |").as_deref(), Some("|"));
         assert_eq!(enter("2. |").as_deref(), Some("|"));
         assert_eq!(enter("- [ ] |").as_deref(), Some("|"));
         assert_eq!(enter("- [x]|").as_deref(), Some("|"));
+    }
+
+    /// 字下げのある印だけの項目で Enter を打つと、Shift-Tab と同じく 1 段浅くする（印はそのまま）
+    #[test]
+    fn enter_on_an_empty_nested_item_moves_it_one_level_out() {
+        assert_eq!(enter("    -   |").as_deref(), Some("-   |"));
+        assert_eq!(enter("        - |").as_deref(), Some("    - |"));
+        assert_eq!(enter("  2. |").as_deref(), Some("2. |"));
+        assert_eq!(enter("\t- [ ] |").as_deref(), Some("- [ ] |"));
+        // 字下げの幅は設定に従う
+        let two = TabWidth::new(2).expect("a width");
+        let edit = Lists::Markdown.break_line("    - ", 6, two);
+        assert_eq!(
+            edit.map(|edit| marked_after("    - ", &edit)).as_deref(),
+            Some("  - |")
+        );
     }
 
     /// 項目でない行・印より前のカーソルは、ふつうの Enter にする（`None`）
@@ -356,7 +376,7 @@ mod tests {
             assert_eq!(enter(marked), None, "{marked:?}");
         }
         // 言語が Markdown でなければ何もしない
-        assert_eq!(Lists::Off.break_line("- foo", 5), None);
+        assert_eq!(Lists::Off.break_line("- foo", 5, WIDTH), None);
     }
 
     #[test]
@@ -437,10 +457,11 @@ mod tests {
 
     proptest! {
         /// Enter の置き換えは行の中の文字の境界にあり、カーソルは入れた文字列の後ろ。続けたなら、新しい行は
-        /// 同じ字下げの項目で、カーソルはその中身の始まり（番号は 1 つ増え、チェックボックスは空）
+        /// 同じ字下げの項目で、カーソルはその中身の始まり（番号は 1 つ増え、チェックボックスは空）。中身のない
+        /// 項目なら、字下げを 1 段浅くするか、字下げがなければ行を空にする
         #[test]
         fn enter_opens_an_item_of_the_same_shape((line, at) in line_and_cursor(item_line())) {
-            let Some(edit) = Lists::Markdown.break_line(&line, at) else {
+            let Some(edit) = Lists::Markdown.break_line(&line, at, WIDTH) else {
                 // 続けないのは、カーソルが中身より前のときだけ
                 let item = Item::parse(&line).expect("an item");
                 prop_assert!(at < item.content);
@@ -448,16 +469,25 @@ mod tests {
             };
             prop_assert!(edit.range.end <= line.len());
             prop_assert!(line.is_char_boundary(edit.range.start) && line.is_char_boundary(edit.range.end));
-            prop_assert_eq!(edit.cursor, edit.range.start + edit.text.len());
             let mut after = line.clone();
             after.replace_range(edit.range.clone(), &edit.text);
             let old = Item::parse(&line).expect("an item");
-            if edit.text.is_empty() {
-                // 終えたなら、行は空
-                prop_assert_eq!(after, "");
-                prop_assert_eq!(old.content, line.len());
+            if old.content == line.len() {
+                let column = indent_column(old.indent, WIDTH.get());
+                if column == 0 {
+                    // 終えたなら、行は空
+                    prop_assert_eq!(after, "");
+                    prop_assert_eq!(edit.cursor, 0);
+                    return Ok(());
+                }
+                // 浅くしたなら、印から後ろはそのままで、カーソルは行末
+                let new = Item::parse(&after).expect("still an item");
+                prop_assert_eq!(indent_column(new.indent, WIDTH.get()), column.saturating_sub(WIDTH.get()));
+                prop_assert_eq!(&after[new.indent.len()..], &line[old.indent.len()..]);
+                prop_assert_eq!(edit.cursor, after.len());
                 return Ok(());
             }
+            prop_assert_eq!(edit.cursor, edit.range.start + edit.text.len());
             let (first, second) = after.split_once('\n').expect("a new line");
             prop_assert_eq!(first, &line[..at]);
             let new = Item::parse(second).expect("the new line is an item");
@@ -531,7 +561,7 @@ mod tests {
             for depth in [Depth::Deeper, Depth::Shallower] {
                 prop_assert_eq!(Lists::Markdown.shift(&line, at, depth, WIDTH), None);
             }
-            prop_assert_eq!(Lists::Markdown.break_line(&line, at), None);
+            prop_assert_eq!(Lists::Markdown.break_line(&line, at, WIDTH), None);
         }
     }
 }
