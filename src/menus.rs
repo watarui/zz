@@ -106,146 +106,138 @@ fn sections<const N: usize>(sections: [Vec<MenuItem>; N]) -> Vec<MenuItem> {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::OsAction;
+    use std::collections::BTreeSet;
+
+    use gpui_kit::{Action, OsAction};
 
     use super::*;
 
-    fn os_action(action: OsAction) -> &'static str {
-        match action {
-            OsAction::Cut => "Cut",
-            OsAction::Copy => "Copy",
-            OsAction::Paste => "Paste",
-            OsAction::SelectAll => "SelectAll",
-            OsAction::Undo => "Undo",
-            OsAction::Redo => "Redo",
-        }
-    }
-
-    /// メニューを、字下げした行にする（`名前 → Action`。区切りは `---`、入れ子のメニューは `名前 ▸`）
-    fn outline(menu: &Menu, depth: usize, lines: &mut Vec<String>) {
-        let indent = "  ".repeat(depth);
+    /// `menu` と、その中の入れ子のメニュー（たどる順）
+    fn with_submenus<'a>(menu: &'a Menu, found: &mut Vec<&'a Menu>) {
+        found.push(menu);
         for item in &menu.items {
-            match item {
-                MenuItem::Separator => lines.push(format!("{indent}---")),
-                MenuItem::Submenu(menu) => {
-                    lines.push(format!("{indent}{} ▸", menu.name));
-                    outline(menu, depth + 1, lines);
-                }
-                MenuItem::SystemMenu(menu) => lines.push(format!("{indent}{} (system)", menu.name)),
-                MenuItem::Action {
-                    name,
-                    action,
-                    os_action: os,
-                    checked,
-                    disabled,
-                } => {
-                    let os = os.map_or(String::new(), |os| format!(" [os: {}]", os_action(os)));
-                    let checked = if *checked { " [checked]" } else { "" };
-                    let disabled = if *disabled { " [disabled]" } else { "" };
-                    let action = action.name();
-                    lines.push(format!("{indent}{name} → {action}{os}{checked}{disabled}"));
-                }
+            if let MenuItem::Submenu(submenu) = item {
+                with_submenus(submenu, found);
             }
         }
     }
 
-    /// メニューバーの構成（メニュー・項目の名前と Action・区切り・入れ子）を固定する。
-    /// 最近使ったファイルは、渡した分だけ「Open Recent」に並ぶ
-    #[test]
-    fn menu_bar_layout() {
-        let mut lines = Vec::new();
-        for menu in menus(&[PathBuf::from("/work/memo.txt")]) {
-            lines.push(format!("{}", menu.name));
-            outline(&menu, 1, &mut lines);
+    /// メニューバーの、入れ子を含むすべてのメニュー
+    fn every_menu(menus: &[Menu]) -> Vec<&Menu> {
+        let mut found = Vec::new();
+        for menu in menus {
+            with_submenus(menu, &mut found);
         }
-        assert_eq!(
-            lines,
-            [
-                "zz",
-                "  Settings… → zz::OpenSettings",
-                "  Open Themes Folder → zz::OpenThemesFolder",
-                "  Open Syntax Folder → zz::OpenSyntaxFolder",
-                "  ---",
-                "  Quit zz → zz::Quit",
-                "File",
-                "  New Tab → zz::NewTab",
-                "  Open… → zz::OpenFile",
-                "  Open Recent ▸",
-                "    /work/memo.txt → zz::OpenRecent",
-                "  ---",
-                "  Save → zz::Save",
-                "  Save As… → zz::SaveAs",
-                "  ---",
-                "  Compare ▸",
-                "    With Saved File → zz::CompareWithSaved",
-                "    With Last Commit (HEAD) → zz::CompareWithHead",
-                "    With Clipboard → zz::CompareWithClipboard",
-                "    With File… → zz::CompareWithFile",
-                "  ---",
-                "  Toggle Read-Only → zz::ToggleReadOnly",
-                "  ---",
-                "  Close Tab → zz::CloseTab",
-                "  Reopen Closed Tab → zz::ReopenClosedTab",
-                "Edit",
-                "  Undo → input::Undo [os: Undo]",
-                "  Redo → input::Redo [os: Redo]",
-                "  ---",
-                "  Cut → input::Cut [os: Cut]",
-                "  Copy → input::Copy [os: Copy]",
-                "  Paste → input::Paste [os: Paste]",
-                "  Select All → input::SelectAll [os: SelectAll]",
-                "  Select Next Occurrence → zz::SelectNextOccurrence",
-                "  ---",
-                "  Find → zz::ShowFind",
-                "  Replace → zz::ShowReplace",
-                "  ---",
-                "  Ask AI → zz::ShowAi",
-                "View",
-                "  Command Palette → zz::TogglePalette",
-                "  Find File → zz::ToggleFileFinder",
-                "  Select Theme… → zz::SelectTheme",
-                "  ---",
-                "  Toggle Vim → zz::ToggleVim",
-                "  Toggle Soft Wrap → zz::ToggleWrap",
-                "  Toggle Line Numbers → zz::ToggleLineNumbers",
-                "  Toggle Invisibles → zz::ToggleInvisibles",
-                "  Toggle Table / Colored Text (CSV / TSV) → zz::ToggleTable",
-                "  Filter Table → zz::ShowFilter",
-                "  ---",
-                "  Diff: Unified / Split → zz::ToggleDiffLayout",
-                "  Diff: Changes Only / All Lines → zz::ToggleDiffScope",
-                "  Diff: Next Change → zz::NextDiffChange",
-                "  Diff: Previous Change → zz::PreviousDiffChange",
-                "Tab",
-                "  Next Tab → zz::NextTab",
-                "  Previous Tab → zz::PreviousTab",
-                "  Toggle Pin → zz::TogglePin",
-                "  ---",
-                "  Close Other Tabs → zz::CloseOtherTabs",
-                "  Close Tabs to the Right → zz::CloseTabsToRight",
-                "  ---",
-                "  Copy Path → zz::CopyPath",
-                "  Reveal in Finder → zz::RevealInFileManager",
-            ]
-        );
+        found
     }
 
-    /// コマンドの表でメニューに置くとしたものは、どれもメニューバーに出る
-    /// （まとまりを足したのに [`menus`] に並べ忘れると見つかる）
+    /// コマンドの表でメニューに置くとしたものは、どれもメニューバーにちょうど 1 回出る
+    /// （まとまりを足したのに [`menus`] に並べ忘れる・2 回並べると見つかる）
     #[test]
-    fn every_command_for_the_menu_bar_is_placed() {
-        let mut lines = Vec::new();
-        for menu in menus(&[]) {
-            outline(&menu, 0, &mut lines);
-        }
-        let placed = registry::commands()
+    fn every_command_for_the_menu_bar_is_placed_once() {
+        let menus = menus(&[]);
+        let mut shown: Vec<&str> = every_menu(&menus)
+            .into_iter()
+            .flat_map(|menu| &menu.items)
+            .filter_map(|item| match item {
+                MenuItem::Action { action, .. } => Some(action.name()),
+                _ => None,
+            })
+            .collect();
+        let mut placed: Vec<&str> = registry::commands()
             .iter()
             .filter(|command| command.menu.is_some())
-            .count();
-        let shown = lines
-            .iter()
-            .filter(|line| line.contains(" → ") && !line.contains("OpenRecent"))
-            .count();
+            .map(|command| command.action.name())
+            .collect();
+        shown.sort_unstable();
+        placed.sort_unstable();
         assert_eq!(shown, placed);
+    }
+
+    /// どのメニューも、区切りは項目の間だけ（先頭・末尾に出ず、続けて出ない。まとまりが空になると見つかる）で、
+    /// 同じ名前の項目が 2 つない
+    #[test]
+    fn separators_only_between_items_and_names_are_distinct() {
+        let menus = menus(&[PathBuf::from("/work/memo.txt")]);
+        for menu in every_menu(&menus) {
+            let separators: Vec<bool> = menu
+                .items
+                .iter()
+                .map(|item| matches!(item, MenuItem::Separator))
+                .collect();
+            assert!(
+                separators.first() != Some(&true)
+                    && separators.last() != Some(&true)
+                    && !separators.windows(2).any(|pair| pair[0] && pair[1]),
+                "{}",
+                menu.name
+            );
+            let names: Vec<String> = menu
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    MenuItem::Action { name, .. } => Some(name.to_string()),
+                    MenuItem::Submenu(submenu) => Some(submenu.name.to_string()),
+                    _ => None,
+                })
+                .collect();
+            let distinct: BTreeSet<&String> = names.iter().collect();
+            assert_eq!(distinct.len(), names.len(), "{}: {names:?}", menu.name);
+        }
+    }
+
+    /// 最近使ったファイルは Open Recent に、渡した順（新しい順）に [`MENU_RECENT`] 個まで並ぶ
+    #[test]
+    fn recent_files_go_under_open_recent() {
+        let recent: Vec<PathBuf> = (0..=MENU_RECENT)
+            .map(|n| PathBuf::from(format!("/work/{n}.txt")))
+            .collect();
+        let menus = menus(&recent);
+        let listed: Vec<&PathBuf> = every_menu(&menus)
+            .into_iter()
+            .filter(|menu| menu.name.as_ref() == t("Open Recent"))
+            .flat_map(|menu| &menu.items)
+            .filter_map(|item| match item {
+                MenuItem::Action { action, .. } => action.as_any().downcast_ref::<OpenRecent>(),
+                _ => None,
+            })
+            .map(|open| &open.path)
+            .collect();
+        let expected: Vec<&PathBuf> = recent.iter().take(MENU_RECENT).collect();
+        assert_eq!(listed, expected);
+    }
+
+    /// macOS の標準の編集の操作は、どれもメニューにちょうど 1 つあり、同じ操作の Action を送る
+    /// （文字入力の欄では OS の操作として、ほかではこの Action として働く。食い違うと欄の中と外で別のことをする）
+    #[test]
+    fn each_os_edit_action_is_placed_once_with_the_same_action() {
+        use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+        let menus = menus(&[]);
+        let items: Vec<&MenuItem> = every_menu(&menus)
+            .into_iter()
+            .flat_map(|menu| &menu.items)
+            .collect();
+        let expected: [(OsAction, &dyn Action); 6] = [
+            (OsAction::Undo, &Undo),
+            (OsAction::Redo, &Redo),
+            (OsAction::Cut, &Cut),
+            (OsAction::Copy, &Copy),
+            (OsAction::Paste, &Paste),
+            (OsAction::SelectAll, &SelectAll),
+        ];
+        for (os, action) in expected {
+            let placed: Vec<&str> = items
+                .iter()
+                .filter_map(|item| match item {
+                    MenuItem::Action {
+                        action,
+                        os_action: Some(placed),
+                        ..
+                    } if *placed == os => Some(action.name()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(placed, [action.name()]);
+        }
     }
 }
