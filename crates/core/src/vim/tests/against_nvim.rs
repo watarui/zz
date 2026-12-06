@@ -32,7 +32,8 @@
 //!   （Neovim は 'autoindent' のとき消す）
 //! - 回数付きのテキストオブジェクト（`3daw`）: 再現していない（文の `is` `as` だけは回数も作る）
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
-//!   Neovim に 1 行として渡すので、比べても意味がない
+//!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
+//!   コマンドは比べない（`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
 //!
 //! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたら比べない（[`known_difference`]）:
@@ -647,6 +648,11 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, bool)> {
         // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）
         let mut changed_nothing_before = false;
         for key in key_tokens(&case.commands.concat()) {
+            // 改行で終わらないテキストとして比べるなら、最後の行が空になったあとのコマンドは比べない
+            // （モジュールの説明。Insert モードで打っている間は、打ち終えて空でなくなることがあるので見ない）
+            known |= !ends_with_newline()
+                && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
+                && vim.text.as_str().ends_with('\n');
             known |= known_difference(&vim, key, replaced_char);
             known |= changed_nothing_before && pastes(&vim, key);
             replaced_char |= key == "r" && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
@@ -1068,6 +1074,17 @@ fn only_counted_repeats_of_text_object_changes_are_skipped() {
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
+}
+
+/// 改行で終わらないテキストとして比べるとき（`ZZ_VIM_EOL` なし）、最後の行が空になったあとのキーは比べない
+/// （最後の空の行を、Neovim は行として持ち、zz はテキストの終わりとして扱う。モジュールの説明）
+#[test]
+fn keys_after_the_last_line_becomes_empty_are_skipped() {
+    assert!(skipped("a\n|b", "S<Esc>k"));
+    assert!(skipped("a\n|b", "ddo<Esc>x"));
+    // 空にしたキーまでは比べる。最後でない行が空になっても比べる
+    assert!(!skipped("a\n|b", "S<Esc>"));
+    assert!(!skipped("|a\nb", "S<Esc>j"));
 }
 
 /// `%` は Neovim に組み込みの `%` と比べる（matchit を読み込まない。モジュールの説明）。Neovim があるときだけ
