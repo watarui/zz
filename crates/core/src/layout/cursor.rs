@@ -9,6 +9,10 @@
 //!   `alternate`）。行きの最初の 20% は見えたまま、そこから ease-in-out で変わり、
 //!   `smooth` は 60%、`phase` は 90%、`expand` は 80% で消えきる。
 //!   `smooth` と `phase` は濃さ、`expand` は高さ（中央を軸に縮む）が変わる。
+//!
+//! VS Code と違う所が 1 つある。動かないまま `BLINK_CYCLES` 回点滅したら、見せたままにして描き直しをやめる
+//! （次に動くと、また点滅を始める）。`smooth` / `phase` / `expand` は毎フレーム描き直すので、止めないと、
+//! 何もしていない間も画面を描き続ける。
 
 use crate::config::CursorBlinking;
 
@@ -17,6 +21,12 @@ pub(crate) const HOLD_MS: u64 = 500;
 
 /// 消える（または戻る）のにかける時間（ミリ秒）
 pub(crate) const HALF_CYCLE_MS: u64 = 500;
+
+/// 動かないまま点滅を続ける回数（消えて戻るまでが 1 回）。これだけ点滅したら、見せたままにして描き直しをやめる
+const BLINK_CYCLES: u64 = 5;
+
+/// 点滅を続ける時間（ミリ秒。`HOLD_MS` のあとから数える）
+const BLINKING_MS: u64 = BLINK_CYCLES * HALF_CYCLE_MS * 2;
 
 /// ある時刻のカーソルの見え方。どちらも 0 以上 1 以下
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,6 +75,10 @@ pub fn frame(blinking: CursorBlinking, since_ms: u64) -> (CursorFrame, Redraw) {
     let Some(t) = since_ms.checked_sub(HOLD_MS) else {
         return (CursorFrame::VISIBLE, Redraw::After(HOLD_MS - since_ms));
     };
+    // 点滅し終えた。ちょうど見えている側に戻った所なので、そのまま見せておく
+    if t >= BLINKING_MS {
+        return (CursorFrame::VISIBLE, Redraw::Never);
+    }
     let fade_end = match blinking {
         CursorBlinking::Blink => {
             // 見えている時間のあとなので、消えるところから始める
@@ -159,6 +173,22 @@ mod tests {
         CursorBlinking::Expand,
     ];
 
+    /// 点滅するもの
+    const BLINKING: [CursorBlinking; 4] = [
+        CursorBlinking::Blink,
+        CursorBlinking::Smooth,
+        CursorBlinking::Phase,
+        CursorBlinking::Expand,
+    ];
+
+    const ALL: [CursorBlinking; 5] = [
+        CursorBlinking::Blink,
+        CursorBlinking::Smooth,
+        CursorBlinking::Phase,
+        CursorBlinking::Expand,
+        CursorBlinking::Solid,
+    ];
+
     #[test]
     fn stays_visible_right_after_activity() {
         for blinking in ANIMATED.into_iter().chain([CursorBlinking::Blink]) {
@@ -232,6 +262,37 @@ mod tests {
         assert!(opacity(CursorBlinking::Phase, 450).abs() < f32::EPSILON);
     }
 
+    /// 動かないまま決めた回数だけ点滅したら、見せたままにして描き直さない（何もしていない間、画面を描き続けない）
+    #[test]
+    fn stops_visible_after_blinking_for_a_while() {
+        for blinking in BLINKING {
+            for since in [HOLD_MS + BLINKING_MS, HOLD_MS + BLINKING_MS + 250, u64::MAX] {
+                assert_eq!(
+                    frame(blinking, since),
+                    (CursorFrame::VISIBLE, Redraw::Never),
+                    "{blinking:?} {since}"
+                );
+            }
+        }
+    }
+
+    /// 止まる直前は見えている側にいる（止まるときに、消えていたカーソルが急に出ない）。そこまでは描き直しを続ける
+    #[test]
+    fn the_last_blink_ends_visible() {
+        let last = HOLD_MS + BLINKING_MS - 1;
+        assert_eq!(
+            frame(CursorBlinking::Blink, last),
+            (CursorFrame::VISIBLE, Redraw::After(1))
+        );
+        for blinking in ANIMATED {
+            assert_eq!(
+                frame(blinking, last),
+                (CursorFrame::VISIBLE, Redraw::EveryFrame),
+                "{blinking:?}"
+            );
+        }
+    }
+
     #[test]
     fn ease_in_out_is_symmetric_and_fixed_at_ends() {
         assert!(ease_in_out(0.0).abs() < 1e-3);
@@ -253,6 +314,37 @@ mod tests {
             let coming = frame(blinking, HOLD_MS + (HALF_CYCLE_MS * 2 - t) % (HALF_CYCLE_MS * 2)).0;
             prop_assert!((going.opacity - coming.opacity).abs() < 1e-4);
             prop_assert!((going.scale - coming.scale).abs() < 1e-4);
+        }
+
+        /// 描き直さなくなるのは、見えているときだけ（消えたまま止まらない）。待つなら 1 ミリ秒以上で、切り替わりの間隔まで。
+        /// 点滅している間の時刻を多めに、どんな大きさの時刻も見る
+        #[test]
+        fn never_stops_while_hidden(
+            since in prop_oneof![0u64..HOLD_MS + BLINKING_MS + 1_000, any::<u64>()],
+            index in 0usize..5,
+        ) {
+            match frame(ALL[index], since) {
+                (now, Redraw::Never) => prop_assert_eq!(now, CursorFrame::VISIBLE),
+                (_, Redraw::After(ms)) => {
+                    prop_assert!((1..=HOLD_MS.max(HALF_CYCLE_MS)).contains(&ms), "{}", ms);
+                }
+                (_, Redraw::EveryFrame) => {}
+            }
+        }
+
+        /// 点滅は終わる: 止めの時間と点滅の時間を過ぎたら、いつ見ても見せたままで描き直さない
+        #[test]
+        fn blinking_ends(past in 0u64..10_000_000, index in 0usize..4) {
+            prop_assert_eq!(
+                frame(BLINKING[index], HOLD_MS + BLINKING_MS + past),
+                (CursorFrame::VISIBLE, Redraw::Never)
+            );
+        }
+
+        /// 点滅している間は、いつか描き直す（見え方が変わるのに、描き直しを仕掛けずに止まらない）
+        #[test]
+        fn keeps_redrawing_while_blinking(since in 0u64..HOLD_MS + BLINKING_MS, index in 0usize..4) {
+            prop_assert_ne!(frame(BLINKING[index], since).1, Redraw::Never);
         }
     }
 }

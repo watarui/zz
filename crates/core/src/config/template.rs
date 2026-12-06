@@ -54,6 +54,7 @@ key_hints = true                 # Show the keys you can press next when you pau
 [cursor]
 # color = "#ff8800"              # Cursor color (defaults to the theme color)
 blinking = "expand"              # Blinking: "blink" / "smooth" (fades) / "phase" / "expand" (shrinks) / "solid" (no blinking)
+# The cursor stops blinking a few seconds after it last moved (it stays shown), and blinks again when it moves
 
 [invisibles]
 show = false                     # Show invisible characters (:set list / nolist)
