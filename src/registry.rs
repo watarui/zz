@@ -279,27 +279,31 @@ impl Command {
 
     /// パレットの `group` に並べる（選ばれたら行の Action を送る）
     fn palette(
+        self,
+        group: PaletteGroup,
+        name: &'static str,
+        label: &'static str,
+        keywords: &'static [&'static str],
+    ) -> Self {
+        self.palette_runs(group, name, label, keywords, PaletteRun::Action)
+    }
+
+    /// パレットの `group` に並べ、選ばれたら行の Action を送る代わりに `run` をする
+    fn palette_runs(
         mut self,
         group: PaletteGroup,
         name: &'static str,
         label: &'static str,
         keywords: &'static [&'static str],
+        run: PaletteRun,
     ) -> Self {
         self.palette = Some(PaletteItem {
             group,
             name,
             label,
             keywords,
-            run: PaletteRun::Action,
+            run,
         });
-        self
-    }
-
-    /// パレットで選ばれたときに、行の Action を送る代わりに `run` をする（[`Command::palette`] のあとに書く）
-    fn palette_runs(mut self, run: PaletteRun) -> Self {
-        if let Some(item) = &mut self.palette {
-            item.run = run;
-        }
         self
     }
 
@@ -735,54 +739,51 @@ pub fn commands() -> Vec<Command> {
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
         command("editor.toggle_soft_wrap", ToggleWrap)
             .key(Toggle("w"))
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle soft wrap",
                 zz_core::text!("Toggle Soft Wrap"),
                 &[],
+                PaletteRun::Document(DocumentEvent::SetOption(VimOption::Wrap, vim::Toggle::Flip)),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
-                VimOption::Wrap,
-                vim::Toggle::Flip,
-            )))
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Soft Wrap")),
         command("editor.toggle_line_numbers", ToggleLineNumbers)
             .key(Toggle("l"))
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle line numbers",
                 zz_core::text!("Toggle Line Numbers"),
                 &[],
+                PaletteRun::Document(DocumentEvent::SetOption(
+                    VimOption::LineNumbers,
+                    vim::Toggle::Flip,
+                )),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
-                VimOption::LineNumbers,
-                vim::Toggle::Flip,
-            )))
             .menu(
                 MenuGroup::ViewToggles,
                 zz_core::text!("Toggle Line Numbers"),
             ),
         command("editor.toggle_invisibles", ToggleInvisibles)
             .key(Toggle("i"))
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle invisibles",
                 zz_core::text!("Toggle Invisibles"),
                 &["whitespace list"],
+                PaletteRun::Document(DocumentEvent::SetOption(
+                    VimOption::Invisibles,
+                    vim::Toggle::Flip,
+                )),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::SetOption(
-                VimOption::Invisibles,
-                vim::Toggle::Flip,
-            )))
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Invisibles")),
         command("editor.toggle_read_only", ToggleReadOnly)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Document,
                 "editor: toggle read only",
                 zz_core::text!("Toggle Read-Only"),
                 &["lock"],
+                PaletteRun::Document(DocumentEvent::ToggleReadOnly),
             )
-            .palette_runs(PaletteRun::Document(DocumentEvent::ToggleReadOnly))
             .menu(MenuGroup::FileReadOnly, zz_core::text!("Toggle Read-Only")),
         // MARK: 表（CSV / TSV）
         command("table.toggle", ToggleTable)
@@ -898,43 +899,43 @@ pub fn commands() -> Vec<Command> {
         // MARK: 比べる（パレットからは、Action ではなく選んでいるタブを直に比べる。ほかのタブと比べるものは
         // パレットでは値で増える項目として並べる）
         command("diff.compare_with_saved", CompareWithSaved)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "diff: compare with saved",
                 zz_core::text!("Compare: Saved File"),
                 &["diff"],
+                PaletteRun::Compare(Compare::Saved),
             )
-            .palette_runs(PaletteRun::Compare(Compare::Saved))
             .menu(MenuGroup::FileCompare, zz_core::text!("With Saved File")),
         command("git.compare_with_head", CompareWithHead)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "git: compare with HEAD",
                 zz_core::text!("Compare: Last Commit (HEAD)"),
                 &["diff"],
+                PaletteRun::Compare(Compare::Head),
             )
-            .palette_runs(PaletteRun::Compare(Compare::Head))
             .menu(
                 MenuGroup::FileCompare,
                 zz_core::text!("With Last Commit (HEAD)"),
             ),
         command("diff.compare_with_clipboard", CompareWithClipboard)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "diff: compare with clipboard",
                 zz_core::text!("Compare: Clipboard"),
                 &["diff"],
+                PaletteRun::Compare(Compare::Clipboard),
             )
-            .palette_runs(PaletteRun::Compare(Compare::Clipboard))
             .menu(MenuGroup::FileCompare, zz_core::text!("With Clipboard")),
         command("diff.compare_with_file", CompareWithFile)
-            .palette(
+            .palette_runs(
                 PaletteGroup::Compare,
                 "diff: compare with file",
                 zz_core::text!("Compare: Choose File"),
                 &["diff"],
+                PaletteRun::Compare(Compare::File),
             )
-            .palette_runs(PaletteRun::Compare(Compare::File))
             .menu(MenuGroup::FileCompare, zz_core::text!("With File…")),
         // MARK: 差分のタブ
         command("diff.toggle_layout", ToggleDiffLayout)
