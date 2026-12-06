@@ -229,6 +229,142 @@ fn group_heads(group: &str) -> Vec<&str> {
     heads
 }
 
+/// コードに書いたパス（[`paths`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodePath {
+    /// 書き始めの行番号（1 始まり）
+    pub line: usize,
+    /// `::` でつないだ名前（`a::{b, c::d}` の `d` なら `["a", "c", "d"]`。`*` もそのまま）
+    pub segments: Vec<String>,
+    /// `use … as 名前` で付けた別名
+    pub alias: Option<String>,
+}
+
+/// コードに書いたパス（名前を `::` でつないだもの。`crate::` `super::` `self::` で始まるものも、子のモジュールの名前や
+/// ほかの crate の名前で始まるものも）。`a::{b, c::d}` のようにまとめて書いたものは 1 つずつに分け（中の `self` は
+/// その前までのパス）、`::<…>` の型引数からあとは読まない。範囲を限る `pub(in a::b)` は参照ではないので拾わない。
+/// [`code_only`] を通したコードに使う。モジュールの中の向きのテスト（Shell）が、どのモジュールの何を使うかを決めるのに使う
+#[must_use]
+pub fn paths(code: &str) -> Vec<CodePath> {
+    let mut found = Vec::new();
+    let (mut line, mut counted) = (1, 0);
+    let mut at = 0;
+    while let Some(c) = code[at..].chars().next() {
+        let previous = code[..at].chars().next_back();
+        let starts = (c.is_alphabetic() || c == '_')
+            && !previous.is_some_and(|p| is_identifier(p) || matches!(p, ':' | '\'' | '$'));
+        if !starts {
+            at += c.len_utf8();
+            continue;
+        }
+        let mut reader = PathReader { code, at };
+        let mut read = Vec::new();
+        reader.tree(&[], &mut read);
+        let scope = code[..at].trim_end().ends_with("(in");
+        if !scope && read.iter().any(|(segments, _)| segments.len() > 1) {
+            line += code[counted..at].matches('\n').count();
+            counted = at;
+            found.extend(read.into_iter().map(|(segments, alias)| CodePath {
+                line,
+                segments,
+                alias,
+            }));
+        }
+        at = reader.at.max(at + c.len_utf8());
+    }
+    found
+}
+
+/// パスを 1 つ読む（[`paths`]）
+struct PathReader<'a> {
+    code: &'a str,
+    at: usize,
+}
+
+impl PathReader<'_> {
+    fn rest(&self) -> &str {
+        &self.code[self.at..]
+    }
+
+    fn skip_spaces(&mut self) {
+        self.at = self.code.len() - self.rest().trim_start().len();
+    }
+
+    /// `token` が続いていれば読み進めて true
+    fn eat(&mut self, token: &str) -> bool {
+        let found = self.rest().starts_with(token);
+        if found {
+            self.at += token.len();
+        }
+        found
+    }
+
+    fn name(&mut self) -> Option<String> {
+        let name: String = self
+            .rest()
+            .chars()
+            .take_while(|&c| is_identifier(c))
+            .collect();
+        self.at += name.len();
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// `prefix` に続く名前・`{…}`・`*` を読み、見つけたパス（と別名）を `out` に足す
+    fn tree(&mut self, prefix: &[String], out: &mut Vec<(Vec<String>, Option<String>)>) {
+        let mut segments = prefix.to_vec();
+        loop {
+            if self.eat("{") {
+                loop {
+                    self.skip_spaces();
+                    if self.eat("}") || self.rest().is_empty() {
+                        return;
+                    }
+                    let before = self.at;
+                    if !self.eat(",") {
+                        self.tree(&segments, out);
+                    }
+                    if self.at == before {
+                        // 読めないものは 1 文字ずつ飛ばす
+                        self.at += self.rest().chars().next().map_or(1, char::len_utf8);
+                    }
+                }
+            }
+            if self.eat("*") {
+                segments.push("*".to_string());
+                break;
+            }
+            let Some(name) = self.name() else {
+                return;
+            };
+            // まとめた中の `self` は、その前までのパス
+            if name == "self" && !segments.is_empty() {
+                break;
+            }
+            segments.push(name);
+            let after_name = self.at;
+            self.skip_spaces();
+            if !self.eat("::") {
+                self.at = after_name;
+                break;
+            }
+            self.skip_spaces();
+            if self.rest().starts_with('<') {
+                break;
+            }
+        }
+        let after_path = self.at;
+        self.skip_spaces();
+        let alias = if self.eat("as") && self.rest().starts_with(char::is_whitespace) {
+            self.skip_spaces();
+            self.name()
+        } else {
+            self.at = after_path;
+            None
+        };
+        out.push((segments, alias));
+    }
+}
+
 /// ソースで宣言した子のモジュール（`mod name;`）の名前。中身を書いたモジュール（`mod name { … }`）は除く
 #[must_use]
 pub fn declared_modules(source: &str) -> Vec<String> {
@@ -264,6 +400,39 @@ crate::message!("x"); zz_crate::not_ours; $crate::e::f();
             [(2, "a"), (2, "b"), (2, "c"), (3, "d"), (9, "e")]
                 .map(|(line, name)| (line, name.to_string()))
         );
+    }
+
+    /// パスは `crate::` `super::` `self::` や子のモジュールの名前で始まるものを、まとめた書き方を分けて拾う
+    #[test]
+    fn reads_paths() {
+        let source = r#"
+use super::{DocumentView, editor::TextChange};
+use super::input::{self, Ui as Event};
+pub(in crate::document_view) fn f(x: Entity<grid::GridPane>) {
+    let s = "crate::string"; super::super::messages::Severity::Info;
+    x.collect::<Vec<_>>(); Foo::<T>::new(); matches!(a, b); 'a: loop {}
+}
+use crate::{
+    a::*,
+    b,
+};
+"#;
+        let read: Vec<(usize, String, Option<String>)> = paths(&code_only(source))
+            .into_iter()
+            .map(|path| (path.line, path.segments.join("::"), path.alias))
+            .collect();
+        let expected = [
+            (2, "super::DocumentView", None),
+            (2, "super::editor::TextChange", None),
+            (3, "super::input", None),
+            (3, "super::input::Ui", Some("Event")),
+            (4, "grid::GridPane", None),
+            (5, "super::super::messages::Severity::Info", None),
+            (8, "crate::a::*", None),
+            (8, "crate::b", None),
+        ]
+        .map(|(line, path, alias)| (line, path.to_string(), alias.map(str::to_string)));
+        assert_eq!(read, expected);
     }
 
     #[test]
