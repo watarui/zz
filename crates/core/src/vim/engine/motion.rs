@@ -46,6 +46,21 @@ impl Motion {
                 | Self::Percent(_)
         )
     }
+
+    /// このモーションで消したものは、1 行の中でも `"1` へ入れる（括弧・文・段落・`` ` `` の印。Neovim の
+    /// `use_reg_one`。[`crate::vim::state::Removal::numbered`]）
+    const fn deletes_to_register_one(self) -> bool {
+        matches!(
+            self,
+            Self::MatchingBracket
+                | Self::Sentence(_)
+                | Self::Paragraph(_)
+                | Self::Mark {
+                    jump: MarkJump::Exact,
+                    ..
+                }
+        )
+    }
 }
 
 /// モーションの範囲の扱い
@@ -244,6 +259,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     _ => {}
                 }
             }
+            self.register_one = motion.deletes_to_register_one();
             self.apply_operator(operator, from, target, kind, false);
             self.clear_pending();
             return;

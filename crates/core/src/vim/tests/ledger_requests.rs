@@ -1036,6 +1036,12 @@ fn v_after_an_operator_works_by_characters() {
         ("a|bc\ndef\nghi", "dvj", "a|ef\nghi"),
         ("a|bc\ndef\nghi", "dvk", "a|bc\ndef\nghi"),
         ("ab|c\ndef\nghi", "jdvk", "ab|f\nghi"),
+        // 短い行へ動いたら、行き先はその行の最後の文字（行末ではない）
+        ("ab| cd\nef", "dvj", "ab|f"),
+        ("ab| cd\nefgh", "dvj", "ab|gh"),
+        ("ab| cd\ne", "dvj", "a|b\ne"),
+        ("abcd|e\nef", "dvj", "abcd|f"),
+        ("ab| cd\nef", "yvjP", "ab| cd\ne cd\nef"),
         ("a|bc def", "dvw", "a|ef"),
         ("a|bc def", "dve", "a|c def"),
         ("a|bc def", "dvl", "a| def"),
@@ -1248,5 +1254,91 @@ fn counted_tag_and_quote_objects() {
         ("a |\"b c\" d", "d2i\"", "a | d"),
         ("a \"b |c\" d", "v2i\"d", "a | d"),
         ("a 'b |c' d", "d3i'", "a | d"),
+    ]);
+}
+
+/// 番号のレジスタ: 行単位か行をまたいで消したものは `"1` に入り、前の `"1`〜`"8` は 1 つずつ後ろへずれる
+/// （名前を付けても。`"A` で足しても）。`%` `(` `)` `{` `}` `` ` `` `/` `?` `n` `N` `*` `#` で消したものは、1 行の
+/// 中でも `"1` へ（`d*` `d#` は zz にないので確かめない）。ヤンクはずらさない（`"1yy` は `"1` を書き換えるだけ）。`"3dd` は `"3` に入れてからずらす
+#[test]
+fn deletes_shift_through_the_numbered_registers() {
+    check(&[
+        ("|a\nb\nc\nd\ne", "dddddd\"2p", "d\n|b\ne"),
+        ("|a\nb\nc\nd\ne", "dddddd2\"1p", "d\n|c\nc\ne"),
+        ("|a\nb\nc\nd\ne", "\"addj\"1p", "b\nc\n|a\nd\ne"),
+        (
+            "|a\nb\nc\nd\ne",
+            "\"ayy\"Addj\"ap\"1p",
+            "b\nc\na\n|a\na\nd\ne",
+        ),
+        ("|a\nb\nc\nd\ne", "dd\"1yyj\"2p", "b\n|c\nd\ne"),
+        ("|a\nb\nc\nd\ne", "\"3dd\"4p\"1p", "b\na\n|a\nc\nd\ne"),
+        ("|a b\nc d", "dwdw\"1p", "|\nc d"),
+        ("|a b\nc d", "dddw\"1p", "d\n|a b"),
+        ("|a (b) c", "d%\"1p\"-p", " a (b)a (b|)c"),
+        ("|a b. c d", "d)\"1p\"-p", "ca b. a b.|  d"),
+        ("|a b\nc d", "mbwd`b\"1p", "ba| \nc d"),
+        ("|a b c d", "d/c<CR>\"1p\"-p", "ca b a b|  d"),
+        ("|a b a b a", "/a<CR>0d2n\"1p\"-p", "aa b a b a b a b| "),
+        ("|a b a b a", "/a<CR>$dN\"1p\"-p", "a b aa b a b| "),
+        ("|a\nxb\nc\nxd", ":g/x/d<CR>\"1p\"2p", "a\nc\nxd\n|xb"),
+        ("|a\nxb\nc\nxd", ":g/x/d<CR>p", "a\nc\n|xd"),
+        ("|ab cd\nef", "ywjVp\"1p", "ab cd\nab \n|ef"),
+        ("|ab cd\nef", "ywvjp\"1p", "ab |ab cd\nef"),
+        ("|ab cd\nef", "l<C-v>jd\"1p", "a |bcd\ne f"),
+        ("|ab cd\nef", "yiw<C-v>jp\"1p", "ab|ab cd\nabef"),
+    ]);
+}
+
+/// `"-`: 名前を付けずに 1 行の中から消したもの（Visual の `p` で置き換えたものも）。名前を付けたら入らない。
+/// `""` で消したものは `"0` に入る（Neovim と同じ）
+#[test]
+fn small_deletes_go_to_the_minus_register() {
+    check(&[
+        ("|a b\nc d", "dw\"-p", "ba| \nc d"),
+        ("|a b\nc d", "dwdd\"-p", "ca|  d"),
+        ("|a\nb\nc\nd\ne", "dd\"-dd\"-p\"1p", "c\nb\n|b\nd\ne"),
+        ("|a b\nc d", "\"adw\"-p", "|b\nc d"),
+        ("|a b c d", "\"\"dw\"0p", "ba|  c d"),
+        ("|a b c d", "\"\"dw\"-p", "|b c d"),
+        ("|a b c d", "yy\"\"dd\"0p", "\n|a b c d"),
+        ("|ab cd\nef", "vep\"-p", "Ra|b cd\nef"),
+        ("|ab cd\nef", "yw$vp\"-p", "ab cab |d\nef"),
+        ("|ab cd\nef", "ywvep\"-p", "ab a|b cd\nef"),
+        ("|ab cd\nef", "ywveP\"-p", "ab|  cd\nef"),
+        ("|ab cd\nef", "l<C-v>ld\"-p", "ac|b d\nef"),
+        ("|ab cd\nef", "yiwj<C-v>p\"-p", "ab cd\nab|ef"),
+    ]);
+}
+
+/// `.` で番号のレジスタを貼り直すと、次の番号を貼る（`"9` で止まる）。空のレジスタで貼れなくても、`.` はその
+/// `p` を繰り返す（Neovim と同じ）
+#[test]
+fn repeating_a_numbered_put_takes_the_next_register() {
+    check(&[
+        ("|a\nb\nc\nd\ne", "dddddd\"1p..", "d\nc\nb\n|a\ne"),
+        ("|a\nb\nc\nd\ne", "dddddd\"1pu.u.", "d\n|a\ne"),
+        ("|a\nb\nc\nd\ne", "dddddd\"1p2.", "d\nc\n|b\nb\ne"),
+        ("|a\nb\nc\nd\ne", "dddd\"1dd..", "|"),
+        ("|a b\nc d", "x\"-p.", " a|ab\nc d"),
+        ("|ab cd", "x\"7p.", "|b cd"),
+        ("|ab cd", "x\"bp.", "|b cd"),
+    ]);
+}
+
+/// Insert モードの `Ctrl-R`: 番号のレジスタは名前付きと同じ（何行かあれば貼る）。文字単位の `"-` は打たずに
+/// 貼り、何行かにわたれば行の数だけ続けて貼る。`.` は貼り直す（どれも Neovim と同じ）
+#[test]
+fn insert_ctrl_r_reads_numbered_and_small_delete_registers() {
+    check(&[
+        ("|ab cd\nef", "ddA<C-r>1<Esc>", "efab cd\n|"),
+        ("|ab\ncd\nef", "2ddA<C-r>1<Esc>", "ab\ncd\n|ef"),
+        ("|ab\ncd\nef", "2dd\"1yyA<C-r>1<Esc>", "efef\n|"),
+        ("|ab\ncd\nef", "ddddi<C-r>2<Esc>", "ab\n|ef"),
+        ("|ab cd ef", "dwA<C-r>-<Esc>", "cd efab| "),
+        ("|ab cd ef", "dwA<C-r>-<Esc>w.", "cd efab ab| "),
+        ("|ab cd ef", "dwA<C-r><C-o>-<Esc>", "cd efab| "),
+        ("|ab cd ef", "dwA<C-r><C-r>-<Esc>", "cd efab| "),
+        ("ab| cd\nef", "\"-dvjo<C-r>-<Esc>", "abf\n cd\ne cd\n|e"),
     ]);
 }

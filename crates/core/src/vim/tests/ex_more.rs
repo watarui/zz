@@ -76,18 +76,19 @@ fn show_register_contents() {
     run_on(&mut vim, "reg");
     vim.keys("yy");
     run_on(&mut vim, "di");
-    // 名前を付けないヤンクは `"0` と（クリップボードとつなぐ既定の設定では）`"+` にも入る
-    vim.keys("j\"bdd");
+    // 名前を付けないヤンクは `"0` と（クリップボードとつなぐ既定の設定では）`"+` にも入る。行を消せば、名前を
+    // 付けても `"1` にも入る。`"-` は `"a`〜`"z` のあと（Neovim と同じ順）
+    vim.keys("j\"bddx");
     run_on(&mut vim, "registers");
     // 名前を書けば、そのレジスタだけ
-    run_on(&mut vim, "reg b0");
+    run_on(&mut vim, "reg b0-");
     assert_eq!(
         vim.messages,
         [
             "Registers: (empty)",
             "\"\"  ab^J   \"0  ab^J   \"+  ab^J",
-            "\"\"  cd^J   \"0  ab^J   \"b  cd^J   \"+  ab^J",
-            "\"0  ab^J   \"b  cd^J",
+            "\"\"  a   \"0  ab^J   \"1  cd^J   \"b  cd^J   \"-  a   \"+  a",
+            "\"0  ab^J   \"b  cd^J   \"-  a",
         ]
     );
 }

@@ -130,6 +130,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             Some(visual) => self.put_over_visual(visual, put, put_cursor),
             None => {
+                // 貼れなくても（空のレジスタ）、`.` はこの `p` を繰り返す（Vim と同じ）
+                if let Some(recording) = &mut self.vim.memory.recording {
+                    recording.operated = true;
+                }
                 let count = self.take_count();
                 self.put(side == PutSide::After, count, put_cursor);
                 return;

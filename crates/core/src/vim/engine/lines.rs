@@ -17,7 +17,7 @@ use crate::vim::state::Mode;
 use super::Step;
 use super::operator::Landing;
 use super::search::vim_query;
-use crate::vim::state::Taken;
+use crate::vim::state::{Removal, Taken};
 
 /// `:sort n`: 行の中の最初の数
 fn first_number(line: &str) -> Option<f64> {
@@ -203,28 +203,28 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let mut kept: Vec<String> = Vec::new();
         // カーソルは最後に消した行の位置（そこへ詰まった次の行。Vim と同じ）
         let mut cursor_line = lines.start;
-        // 行ごとの `:d` と同じく、レジスタには最後に消した行が残る（Vim と同じ）
-        let mut last_deleted = None;
+        let mut deleted = Vec::new();
         for (line, content) in lines.clone().zip(contents) {
             let matched = query.regex().is_some_and(|regex| regex.is_match(&content));
             if matched == (delete == Matching::Matching) {
                 cursor_line = lines.start + kept.len();
-                last_deleted = Some(line);
+                deleted.push(line);
             } else {
                 kept.push(content);
             }
         }
-        let Some(last_deleted) = last_deleted else {
+        if deleted.is_empty() {
             self.notify(Notice::PatternNotFound(pattern.to_string()));
             return;
-        };
+        }
         self.forget_line_undo();
-        let register = self.linewise_register(last_deleted, last_deleted);
-        self.store_register(
-            register,
-            Taken::Delete,
-            vec![self.lines_span(last_deleted, last_deleted)],
-        );
+        // 行ごとの `:d` と同じく、消した行を順に番号のレジスタへ入れる（名前のないレジスタには最後に消した行が
+        // 残る。Vim と同じ）
+        for line in deleted {
+            let register = self.linewise_register(line, line);
+            let from = self.lines_span(line, line);
+            self.store_register(register, Taken::Delete(Removal::LINES), vec![from]);
+        }
         self.replace_lines(lines, &kept, cursor_line, Landing::FirstNonBlank);
         self.notify(Notice::FewerLines(total - kept.len()));
     }

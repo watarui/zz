@@ -117,7 +117,7 @@ const CASES: &[Case] = &[
     case("va", Waiting::TextObject),
     Case {
         // Vim にはあるが zz が持たないレジスタ。選べるが、使うと E354 になるので出さない
-        unlisted: "1-9 - . : / % # =",
+        unlisted: ". : / % # =",
         ..case("\"", Waiting::Register)
     },
     case("m", Waiting::SetMark),
@@ -735,7 +735,7 @@ fn too_many_contents_are_cut_and_the_rest_is_counted() {
     assert_eq!(hints.contents.len(), CONTENT_ROWS - 1);
     assert_eq!(hints.more, 29 - (CONTENT_ROWS - 1));
     let keys: String = hints.contents.iter().map(|row| row.key).collect();
-    assert_eq!(keys, "\"0abcdefghijk");
+    assert_eq!(keys, "\"0abcdefghij");
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
         let hints = harness.vim.key_hints(&harness.text).expect("waiting");

@@ -92,6 +92,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.memory.desired_column = Some(self.kept_column(origin));
                 // 開く前に `dv` などで決めた範囲の形
                 self.force = line.force;
+                // 探して消したものは、1 行の中でも `"1` へ（Neovim の `use_reg_one`）
+                self.register_one = true;
                 self.apply_operator(operator, origin, found.start, MotionKind::Exclusive, false);
             }
             (Some(found), None) => {
@@ -157,6 +159,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         if let Some((operator, _)) = self.vim.pending.operator {
             let cursor = self.cursor();
+            self.register_one = true;
             self.apply_operator(operator, cursor, offset, MotionKind::Exclusive, false);
         } else {
             let cursor = self.cursor();

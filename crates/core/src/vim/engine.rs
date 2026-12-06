@@ -89,6 +89,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         vim,
         register,
         force,
+        register_one: false,
         text: VimText::at_cursor(view.text, cursor),
         view,
         out: Vec::new(),
@@ -155,6 +156,9 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     /// このキーで当てるオペレータの範囲の形（前のキーまでに `dv` などで決めたもの。[`Pending::force`]。
     /// テキストオブジェクトや検索の確定は、打ちかけを捨ててから当てるので、このキーの間は残す）
     force: Option<VisualKind>,
+    /// このキーのモーションで消したものは、1 行の中でも `"1` に入れる（`%` `(` `)` `{` `}` `` ` `` `/` `?` `n` `N`
+    /// `*` `#`。Neovim の `use_reg_one`。[`crate::vim::state::Removal::numbered`]）
+    register_one: bool,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<Command>,

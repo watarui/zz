@@ -66,6 +66,29 @@ fn with_count(keys: &[KeyInput], count: usize, at: Millis) -> Vec<KeyInput> {
         .collect()
 }
 
+/// 番号のレジスタ（`"1`〜`"8`）を前に付けた変更を `.` で繰り返すときは、次の番号のレジスタを使う
+/// （`"1p..` は `"2p` `"3p` を貼る。`"9` はそのまま。Vim と同じ）。前に付けたレジスタは、記録の頭の回数と、
+/// Visual の選択を作り直すキー（[`Step::visual_selection_keys`]）のあとにある
+fn next_numbered(keys: &mut [KeyInput]) {
+    let leading = |key: &KeyInput| match (key.key, key.modifier) {
+        (Key::Char(ch), Modifier::None) => {
+            ch.is_ascii_digit() || matches!(ch, 'v' | 'V' | 'j' | 'l' | '$')
+        }
+        (Key::Char('v'), Modifier::Control) => true,
+        _ => false,
+    };
+    let start = keys.iter().take_while(|key| leading(key)).count();
+    if let Some([quote, name, ..]) = keys.get_mut(start..)
+        && quote.key == Key::Char('"')
+        && quote.modifier == Modifier::None
+        && name.modifier == Modifier::None
+        && let Key::Char(digit @ '1'..='8') = name.key
+        && let Some(next) = char::from_u32(u32::from(digit) + 1)
+    {
+        name.key = Key::Char(next);
+    }
+}
+
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Normal モードの `.`（回数のほかに入力途中のキーがないとき）なら、直前の変更を繰り返して true
     pub(super) fn repeat_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
@@ -227,6 +250,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `.`: 記録したキーを、テキストに当てながら順に処理し直す。
     /// 回数を付けたら、元の回数の代わりに使う（`s<Esc>2.` は `2s`、`ix<Esc>3.` は `3ix<Esc>`。Vim と同じ）。
+    /// 番号のレジスタは次の番号にする（[`next_numbered`]。繰り返した変更が直前の変更になるので、続けて `.` を
+    /// 打てば番号が進む）。
     ///
     /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す。
     fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) {
@@ -236,6 +261,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(count) = count {
             change.keys = with_count(&change.keys, count, input.at);
         }
+        next_numbered(&mut change.keys);
         let mut replay = Replay::new(self);
         for key in &change.keys {
             self.out.extend(replay.run(self.vim, Event::Key(*key)));

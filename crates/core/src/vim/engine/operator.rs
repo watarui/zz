@@ -15,7 +15,6 @@ use crate::vim::text::{Column, DisplayColumn, VimText};
 use super::Step;
 use super::format::FormatCursor;
 use super::motion::MotionKind;
-use crate::vim::state::Taken;
 
 /// 行単位の `d` `>` `<` のあとにカーソルを置く列
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,11 +138,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `V` は行単位にする。
     ///
     /// 排他的な範囲が行末（最後の文字の後ろ）で終わるなら、先に最後の文字までの包含にしておく（Neovim はそう
-    /// 持つ。`adjust_cursor`。`dvw` `dvl` はそこから入れ替える）
+    /// 持つ。`adjust_cursor`。`dvw` `dvl` はそこから入れ替える）。行単位のモーション（`j` `k` `G`）の行き先は、
+    /// 短い行では最後の文字（Neovim の `coladvance` は Normal モードでは行末に置かない。`dvj`）
     fn forced(&self, to: usize, kind: MotionKind, force: VisualKind) -> (usize, MotionKind) {
         let line = self.text.line_range(self.text.line(to));
         let (to, kind) = if kind == MotionKind::Exclusive && to == line.end && to > line.start {
             (self.text.previous(to), MotionKind::Inclusive)
+        } else if kind == MotionKind::Linewise {
+            (self.text.clamp_normal(to), kind)
         } else {
             (to, kind)
         };
@@ -284,7 +286,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let range = lower..upper;
         if !range.is_empty() || operator == Operator::Yank {
-            self.store_charwise(range.clone(), Taken::of(operator));
+            self.store_charwise(range.clone(), operator);
         }
         match operator {
             Operator::Yank => {
@@ -327,7 +329,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ) {
         let register = self.linewise_register(first, last);
         let from = self.lines_span(first, last);
-        self.store_register(register, Taken::of(operator), vec![from]);
+        let taken = self.taken(operator, true);
+        self.store_register(register, taken, vec![from]);
         match operator {
             // ヤンクのあとは `cursor`（元の位置とモーションの先の前の方。`ygg` は 1 行目の保ちたい列、
             // `yk` は上の行の同じ列。Neovim と同じ）

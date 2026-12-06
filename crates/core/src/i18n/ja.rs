@@ -438,6 +438,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Delete to the End of the Line", "行末まで消す"),
     ("Delete to the end of the line", "行末まで消す"),
     (
+        "Deleted text (1 is the newest, - was within a line)",
+        "消したもの（1 が新しい。- は行の中で消したもの）",
+    ),
+    (
         "Deleting rows is heavy in a table. To delete rows, select them with V and press d",
         "表で行を消すのは重い操作。行を消すなら V で選んで d",
     ),
@@ -967,8 +971,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "折り返さない（押すとウインドウの幅で折り返す）",
     ),
     (
-        "Numbered, small-delete and read-only registers (they give E354)",
-        "番号付き・小さい削除・読み取り専用のレジスタ（E354 になる）",
+        "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line",
+        "番号のレジスタは行を消したものを新しい順に覚える。\"- は行の中で最後に消したもの",
     ),
     (
         "Numbers shift when rows are added. When pointing to a row, give the key as well.",
@@ -1145,6 +1149,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Read-only (click to make editable)",
         "読み取り専用（押すと編集できるようにする）",
+    ),
+    (
+        "Read-only registers (they give E354)",
+        "読むだけのレジスタ（E354 になる）",
     ),
     (
         "Read-only tabs were not saved: {}",

@@ -10,7 +10,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::text::TextSource;
 use crate::vim::keymap::PutSide;
 use crate::vim::state::{
-    AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, ShortLines, Visual,
+    AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, Removal, ShortLines,
+    Visual,
 };
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
@@ -191,12 +192,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .iter()
                 .map(|range| self.text.substring(range.clone()))
                 .collect();
+            // 2 行以上にかかる矩形は行をまたいだものとして `"1` へ、1 行なら `"-` へ（Neovim と同じ）
+            let taken = self.taken(operator, ranges.len() > 1);
             self.store_register(
                 Register {
                     text: pieces.join("\n"),
                     kind: RegisterKind::Blockwise,
                 },
-                Taken::of(operator),
+                taken,
                 ranges.clone(),
             );
         }
@@ -447,7 +450,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     text: pieces.join("\n"),
                     kind: RegisterKind::Blockwise,
                 },
-                Taken::Delete,
+                Taken::Delete(if ranges.len() > 1 {
+                    Removal::LINES
+                } else {
+                    Removal::in_line(false)
+                }),
                 ranges.clone(),
             );
         }

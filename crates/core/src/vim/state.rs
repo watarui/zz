@@ -154,7 +154,8 @@ pub enum RegisterInsert {
 
 impl RegisterInsert {
     /// この入れ方で、レジスタ `name` の中身 `register` を打たずに貼るか。Neovim 0.12 は英数字・`*` `+` の
-    /// レジスタを「文字のまま入れる」ものとし、何行かあれば貼る
+    /// レジスタを「文字のまま入れる」ものとし、何行かあれば貼る。文字単位の `"-` はいつも貼る
+    /// （[`Self::times`]）
     #[must_use]
     pub fn puts(self, name: RegisterName, register: &Register) -> bool {
         let literal = matches!(
@@ -162,14 +163,33 @@ impl RegisterInsert {
             RegisterName::Named(_)
                 | RegisterName::Append(_)
                 | RegisterName::Yanked
+                | RegisterName::Numbered(_)
                 | RegisterName::Clipboard
         );
         let lines = match register.kind {
             RegisterKind::Linewise => register.text.matches('\n').count(),
             RegisterKind::Charwise | RegisterKind::Blockwise => register.text.split('\n').count(),
         };
-        matches!(self, Self::NoIndent | Self::FixIndent) || (literal && lines > 1)
+        matches!(self, Self::NoIndent | Self::FixIndent)
+            || (literal && lines > 1)
+            || small_delete_put(name, register)
     }
+
+    /// 貼るなら、続けて貼る回数。`Ctrl-R` `Ctrl-R Ctrl-R` で文字単位の `"-` を貼るときは、行の数だけ全体を
+    /// 貼る（Neovim の `insert_reg` は行ごとに全体を貼る）。ほかは 1 回
+    #[must_use]
+    pub fn times(self, name: RegisterName, register: &Register) -> usize {
+        if matches!(self, Self::Typed | Self::Literally) && small_delete_put(name, register) {
+            register.text.split('\n').count()
+        } else {
+            1
+        }
+    }
+}
+
+/// 文字単位の `"-`（Insert モードの `Ctrl-R` で、打たずに貼る）
+fn small_delete_put(name: RegisterName, register: &Register) -> bool {
+    name == RegisterName::SmallDelete && register.kind == RegisterKind::Charwise
 }
 
 /// 置換モード（`R`）の状態。打った文字はエディタに任せず、Vim がカーソルの文字を上書きする
@@ -683,12 +703,13 @@ impl Register {
 
 /// レジスタの名前（`"` のあとの 1 文字）。
 ///
-/// 番号のレジスタ（`"1`〜`"9`）・小さな削除（`"-`）・読むだけのレジスタ（`".` `":` `"/` `"%` `"#` `"=`）は
-/// 持たない（[`RegisterName::Unsupported`]。貼らずに E354 を知らせる。別のものを貼らない）。
-/// Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく `"` ごと捨てる
+/// 読むだけのレジスタ（`".` `":` `"/` `"%` `"#` `"=`）は持たない（[`RegisterName::Unsupported`]。貼らずに E354 を
+/// 知らせる。別のものを貼らない）。Vim にもない名前は [`RegisterName::parse`] が `None` を返し、Vim と同じく
+/// `"` ごと捨てる
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RegisterName {
-    /// `""`（名前のないレジスタ。前置きなしと同じ）
+    /// `""`（名前のないレジスタ。読むときは前置きなしと同じ。書くときは `"0` にも書き、`"-` には書かない。
+    /// Neovim と同じ）
     Unnamed,
     /// `"a`〜`"z`
     Named(char),
@@ -696,12 +717,16 @@ pub enum RegisterName {
     Append(char),
     /// `"0`: 最後に名前を付けずにヤンクしたもの
     Yanked,
+    /// `"1`〜`"9`（中身は `'1'`〜`'9'`）: 消したもの（`"1` が新しい。[`Removal`]）
+    Numbered(char),
+    /// `"-`: 名前を付けずに 1 行の中から消したもの（[`Removal`]）
+    SmallDelete,
     /// `"_`: 何も覚えない（名前のないレジスタも変えない）
     BlackHole,
     /// `"+` `"*`: OS のクリップボード（zz は 1 つだけなので `*` も同じ）
     Clipboard,
-    /// Vim にはあるが zz が持たないレジスタ（`"1` `"-` `".` など）。貼るときは E354 を知らせて何もしない。
-    /// 書くときは E354 を知らせて、名前のないレジスタに書く（消したものを失わない）
+    /// Vim にはあるが zz が持たないレジスタ（`".` `":` など）。貼るときは E354 を知らせて何もしない。
+    /// 書くときは E354 を知らせて、名前を付けなかったときと同じに書く（消したものを失わない）
     Unsupported(char),
 }
 
@@ -713,9 +738,11 @@ impl RegisterName {
             'a'..='z' => Self::Named(ch),
             'A'..='Z' => Self::Append(ch.to_ascii_lowercase()),
             '0' => Self::Yanked,
+            '1'..='9' => Self::Numbered(ch),
+            '-' => Self::SmallDelete,
             '_' => Self::BlackHole,
             '+' | '*' => Self::Clipboard,
-            '1'..='9' | '-' | '.' | ':' | '/' | '%' | '#' | '=' => Self::Unsupported(ch),
+            '.' | ':' | '/' | '%' | '#' | '=' => Self::Unsupported(ch),
             _ => return None,
         })
     }
@@ -728,6 +755,8 @@ impl RegisterName {
             Self::Named(letter) => letter,
             Self::Append(letter) => letter.to_ascii_uppercase(),
             Self::Yanked => '0',
+            Self::Numbered(digit) => digit,
+            Self::SmallDelete => '-',
             Self::BlackHole => '_',
             Self::Clipboard => '+',
             Self::Unsupported(key) => key,
@@ -744,6 +773,10 @@ pub struct Registers {
     pub unnamed: Option<Register>,
     /// `"0`
     pub yanked: Option<Register>,
+    /// `"1`〜`"9`（`"1` が先頭）
+    pub numbered: [Option<Register>; 9],
+    /// `"-`
+    pub small_delete: Option<Register>,
     /// `"a`〜`"z`
     pub named: std::collections::BTreeMap<char, Register>,
     /// `"+`: OS のクリップボードの、最後に知っている中身（自分で書いたもの・Shell が知らせたもの）。
@@ -757,18 +790,50 @@ pub struct Registers {
 pub enum Taken {
     Yank,
     /// 削除・変更・Visual モードの貼り付けで置き換えた文字列
-    Delete,
+    Delete(Removal),
 }
 
-impl Taken {
+/// 消した文字列を、番号のレジスタと `"-` のどちらに入れるか（Neovim の `op_delete`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removal {
+    /// 行単位か、行をまたいで消した（`"-` には入れない）
+    pub lines: bool,
+    /// `"1` に入れ、番号のレジスタを 1 つずつずらす（`"9` は消える）。行単位・行をまたいで消したものと、
+    /// `%` `(` `)` `{` `}` `` ` `` `/` `?` `n` `N` `*` `#` で消したもの（Vi と同じ）
+    pub numbered: bool,
+}
+
+impl Removal {
+    /// 行単位か行をまたいで消した
+    pub const LINES: Self = Self {
+        lines: true,
+        numbered: true,
+    };
+
+    /// 1 行の中から消した。`numbered` は `"1` にも入れる（`%` などで消した）か
     #[must_use]
-    pub fn of(operator: Operator) -> Self {
-        if operator == Operator::Yank {
-            Self::Yank
-        } else {
-            Self::Delete
+    pub const fn in_line(numbered: bool) -> Self {
+        Self {
+            lines: false,
+            numbered,
         }
     }
+
+    /// 行単位か、消した文字列 `text` が行をまたぐなら [`Self::LINES`]、でなければ [`Self::in_line`]
+    #[must_use]
+    pub fn of(linewise: bool, text: &str, numbered: bool) -> Self {
+        if linewise || text.contains('\n') {
+            Self::LINES
+        } else {
+            Self::in_line(numbered)
+        }
+    }
+}
+
+/// 番号のレジスタ（`'1'`〜`'9'`）の、[`Registers::numbered`] での位置
+fn slot(digit: char) -> Option<usize> {
+    let number = usize::try_from(digit.to_digit(10)?).ok()?;
+    number.checked_sub(1)
 }
 
 impl Registers {
@@ -781,21 +846,26 @@ impl Registers {
                 self.named.get(&letter)
             }
             Some(RegisterName::Yanked) => self.yanked.as_ref(),
+            Some(RegisterName::Numbered(digit)) => self.numbered.get(slot(digit)?)?.as_ref(),
+            Some(RegisterName::SmallDelete) => self.small_delete.as_ref(),
             Some(RegisterName::BlackHole | RegisterName::Unsupported(_)) => None,
             Some(RegisterName::Clipboard) => self.clipboard.as_ref(),
         }
     }
 
-    /// ヤンク・削除（`taken`）した `register` を `name` に書く（Vim と同じ）:
-    /// - 前置きなし・`""`: 名前のないレジスタに。ヤンクなら `"0` にも。設定（`sync`）がつなぐと決めていれば
-    ///   OS のクリップボードにも（[`ClipboardSync::Yank`] はヤンクだけ）
-    /// - `"a`: `a` と名前のないレジスタに（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
-    /// - `"0`: `"0` と名前のないレジスタに
-    /// - `"+`: クリップボードと名前のないレジスタに（`sync` に関わらず）
-    /// - `"_`: どこにも書かない
-    /// - zz が持たない名前（`"1` など）: 前置きなしと同じ
+    /// ヤンク・削除（`taken`）した `register` を `name` に書く（Neovim と同じ）:
+    /// - 前置きなし: ヤンクなら `"0` に。設定（`sync`）がつなぐと決めていれば OS のクリップボードにも
+    ///   （[`ClipboardSync::Yank`] はヤンクだけ）
+    /// - `""`: `"0` に（消したものも）。クリップボードは前置きなしと同じ
+    /// - `"a`: `a` に（`"0` とクリップボードは変えない）。`"A` は `a` の後ろに足す
+    /// - `"0` `"1`〜`"9` `"-`: そのレジスタに
+    /// - `"+`: クリップボードに（`sync` に関わらず）
+    /// - `"_`: どこにも書かない（番号のレジスタもずらさない）
+    /// - zz が持たない名前（`"#` など）: 前置きなしと同じ
     ///
-    /// OS のクリップボードに書くなら、その中身を返す
+    /// 消したものは、名前に関わらず（`"_` を除く）、[`Removal::numbered`] なら番号のレジスタをずらして `"1` に入れ、
+    /// 前置きなしで 1 行の中から消したなら `"-` にも入れる。名前のないレジスタは最後に書いたものと同じ中身
+    /// （`"A` で足したなら足したあとの `a`）。OS のクリップボードに書くなら、その中身を返す
     pub fn write(
         &mut self,
         name: Option<RegisterName>,
@@ -804,10 +874,10 @@ impl Registers {
         sync: ClipboardSync,
     ) -> Option<Register> {
         let mut copied = None;
-        let stored = match name {
+        let mut stored = match name {
             Some(RegisterName::BlackHole) => return None,
             None | Some(RegisterName::Unnamed | RegisterName::Unsupported(_)) => {
-                if taken == Taken::Yank {
+                if taken == Taken::Yank || name == Some(RegisterName::Unnamed) {
                     self.yanked = Some(register.clone());
                 }
                 let sync = match sync {
@@ -818,29 +888,53 @@ impl Registers {
                 if sync {
                     copied = Some(register.clone());
                 }
-                register
+                register.clone()
             }
             Some(RegisterName::Named(letter)) => {
                 self.named.insert(letter, register.clone());
-                register
+                register.clone()
             }
             Some(RegisterName::Append(letter)) => {
                 let joined = match self.named.remove(&letter) {
-                    Some(old) => old.appended(register),
-                    None => register,
+                    Some(old) => old.appended(register.clone()),
+                    None => register.clone(),
                 };
                 self.named.insert(letter, joined.clone());
                 joined
             }
             Some(RegisterName::Yanked) => {
                 self.yanked = Some(register.clone());
-                register
+                register.clone()
+            }
+            Some(RegisterName::Numbered(digit)) => {
+                if let Some(slot) = slot(digit).and_then(|slot| self.numbered.get_mut(slot)) {
+                    *slot = Some(register.clone());
+                }
+                register.clone()
+            }
+            Some(RegisterName::SmallDelete) => {
+                self.small_delete = Some(register.clone());
+                register.clone()
             }
             Some(RegisterName::Clipboard) => {
                 copied = Some(register.clone());
-                register
+                register.clone()
             }
         };
+        if let Taken::Delete(removal) = taken {
+            if removal.numbered {
+                self.numbered.rotate_right(1);
+                self.numbered[0] = Some(register.clone());
+                // `"A` で足したなら、名前のないレジスタは足したあとの `a` のまま
+                if !matches!(name, Some(RegisterName::Append(_))) {
+                    stored = register.clone();
+                }
+            }
+            if !removal.lines && matches!(name, None | Some(RegisterName::Unsupported(_))) {
+                self.small_delete = Some(register.clone());
+                stored = register;
+            }
+        }
         if let Some(copied) = &copied {
             self.clipboard = Some(copied.clone());
         }
@@ -870,7 +964,7 @@ impl Registers {
         self.clipboard = Some(register);
     }
 
-    /// `:reg` に並べる中身（`""` `"0` `"a`〜`"z` `"+` の順。空のものは出さない）。
+    /// `:reg` に並べる中身（`""` `"0` `"1`〜`"9` `"a`〜`"z` `"-` `"+` の順。Neovim と同じ。空のものは出さない）。
     /// `names` が空でなければ、そこに書いた名前だけ（`:reg a0`）
     #[must_use]
     pub fn listing(&self, names: &str) -> Vec<(char, String)> {
@@ -885,9 +979,13 @@ impl Registers {
         };
         add('"', self.unnamed.as_ref());
         add('0', self.yanked.as_ref());
+        for (digit, register) in ('1'..='9').zip(&self.numbered) {
+            add(digit, register.as_ref());
+        }
         for (letter, register) in &self.named {
             add(*letter, Some(register));
         }
+        add('-', self.small_delete.as_ref());
         add('+', self.clipboard.as_ref());
         shown
     }
@@ -911,8 +1009,9 @@ pub struct Recording {
     pub insert_start: Option<usize>,
     /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`Change::pieces`]）
     pub pieces: Vec<MacroStep>,
-    /// ヤンク以外のオペレータを当てた。テキストが変わらなくても直前の変更になる
-    /// （字下げのない行の `<<` のあとの `.` は `<<`。Vim と同じ）
+    /// ヤンク以外のオペレータを当てたか、Normal モードで貼った（`p` `P` `gp` `gP`）。テキストが変わらなくても
+    /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
+    /// Vim と同じ）
     pub operated: bool,
 }
 

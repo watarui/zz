@@ -110,6 +110,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !how.puts(name, &register) {
             return self.type_register(&register.text, cursor);
         }
+        let register = Register {
+            text: register.text.repeat(how.times(name, &register)),
+            kind: register.kind,
+        };
         // `.` は貼るキーを打ち直す（打った文字列は貼るまでと、貼ったあとに分けて残す）
         self.record_insert_keys(cursor, keys);
         let end = self.put_register_typing(&register, how == RegisterInsert::FixIndent, cursor);

@@ -49,8 +49,8 @@ pub struct ContentHint {
 }
 
 /// 中身つきの行の上限。これより多ければ、最後の 1 行を残りの件数（[`KeyHints::more`]）に使う。
-/// いちばん長い表（レジスタの 6 行）と合わせても 20 行に収まる
-pub const CONTENT_ROWS: usize = 14;
+/// いちばん長い表（レジスタの 7 行）と合わせても 20 行に収まる
+pub const CONTENT_ROWS: usize = 13;
 
 /// 中身の先頭として出す表示幅（半角を 1、全角を 2 と数える。切り詰めの `…` を含む）
 pub const PREVIEW_WIDTH: usize = 30;
@@ -149,14 +149,22 @@ fn sources(waiting: Waiting, memory: &Memory) -> Vec<(char, Source<'_>)> {
     match waiting {
         Waiting::Register => {
             let registers = &memory.registers;
+            let numbered = ('1'..='9').zip(&registers.numbered);
             let named = registers
                 .named
                 .iter()
                 .map(|(name, register)| (*name, register));
             [('"', &registers.unnamed), ('0', &registers.yanked)]
                 .into_iter()
+                .chain(numbered)
                 .filter_map(|(key, register)| Some((key, register.as_ref()?)))
                 .chain(named)
+                .chain(
+                    registers
+                        .small_delete
+                        .as_ref()
+                        .map(|register| ('-', register)),
+                )
                 .chain(registers.clipboard.as_ref().map(|register| ('+', register)))
                 .filter(|(_, register)| !register.text.is_empty())
                 .map(|(key, register)| (key, Source::Register(register)))
@@ -367,6 +375,10 @@ pub const REGISTERS: &[KeyHint] = &[
     hint("a-z", crate::text!("Named register")),
     hint("A-Z", crate::text!("Append to a named register")),
     hint("0", crate::text!("Last yank")),
+    hint(
+        "1-9 -",
+        crate::text!("Deleted text (1 is the newest, - was within a line)"),
+    ),
     hint("_", crate::text!("Black hole (keeps nothing)")),
     hint("+ *", crate::text!("OS clipboard")),
 ];

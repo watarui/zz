@@ -8,7 +8,9 @@ use std::ops::Range;
 use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
 use crate::vim::keymap::PutSide;
-use crate::vim::state::{Mode, Register, RegisterKind, RegisterName, Taken, Visual, VisualKind};
+use crate::vim::state::{
+    Mode, Operator, Register, RegisterKind, RegisterName, Removal, Taken, Visual, VisualKind,
+};
 use crate::vim::text::VimText;
 
 use super::Step;
@@ -149,10 +151,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 文字単位でヤンク・削除した `range` の文字列をレジスタに入れる
-    pub(super) fn store_charwise(&mut self, range: Range<usize>, taken: Taken) {
+    /// `operator` でヤンク・削除した文字列の出どころ（`lines` は行単位か行をまたいだか。[`Removal`]）
+    pub(super) fn taken(&self, operator: Operator, lines: bool) -> Taken {
+        if operator == Operator::Yank {
+            Taken::Yank
+        } else if lines {
+            Taken::Delete(Removal::LINES)
+        } else {
+            Taken::Delete(Removal::in_line(self.register_one))
+        }
+    }
+
+    /// 文字単位で `operator` を当てた（ヤンク・削除した）`range` の文字列をレジスタに入れる
+    pub(super) fn store_charwise(&mut self, range: Range<usize>, operator: Operator) {
+        let text = self.text.substring(range.clone());
+        let taken = self.taken(operator, text.contains('\n'));
         let register = Register {
-            text: self.text.substring(range.clone()),
+            text,
             kind: RegisterKind::Charwise,
         };
         self.store_register(register, taken, vec![range]);
@@ -263,10 +278,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.mode = Mode::Normal;
         self.save_line_for_put_over(visual, &range);
         if put == PutOver::Swap {
+            // 選択を消したものとして番号のレジスタか `"-` へ（`"a` で貼っても名前を付けずに消す。Neovim と同じ）
+            let removal = Removal::of(linewise_selection, &selected, false);
             self.store_register_to(
                 None,
                 replaced_register(selected.clone(), linewise_selection),
-                Taken::Delete,
+                Taken::Delete(removal),
                 vec![range.clone()],
             );
         }

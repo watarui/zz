@@ -276,6 +276,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
+        &["\"1-\"9", "\"-"],
+        NORMAL_VISUAL,
+        crate::text!(
+            "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line"
+        ),
+        Origin::Neovim,
+    ),
+    other(
         &["Esc", "Ctrl-[", "Ctrl-c"],
         NORMAL_VISUAL,
         crate::text!("Drop a half-typed command and go back to Normal"),
@@ -973,8 +981,8 @@ pub const NOTES: &[Note] = &[
         crate::text!("The settings file and :set ts cover them"),
     ),
     note(
-        &["\"1-\"9", "\"-", "\".", "\":", "\"/", "\"%"],
-        crate::text!("Numbered, small-delete and read-only registers (they give E354)"),
+        &["\".", "\":", "\"/", "\"%"],
+        crate::text!("Read-only registers (they give E354)"),
         Stance::Rejected,
         crate::text!("Never silently put another register. Undo covers the history"),
     ),
