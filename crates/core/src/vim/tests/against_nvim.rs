@@ -374,7 +374,7 @@ fn visual_command(rng: &mut Rng) -> String {
         .collect();
     let mut actions = vec![
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
-        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
+        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "gp", "gP",
     ];
     // `I` `A` は矩形だけ（テキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
     if start == "<C-v>" && !object {
@@ -405,9 +405,9 @@ fn command(rng: &mut Rng) -> String {
         3 | 4 => operator_command(rng),
         5 => {
             let key = rng.pick(&[
-                "x", "X", "D", "J", "~", "p", "P", "Y", ".", "<C-a>", "<C-x>",
+                "x", "X", "D", "J", "~", "p", "P", "Y", ".", "<C-a>", "<C-x>", "gp", "gP",
             ]);
-            let register = if matches!(key, "x" | "X" | "D" | "p" | "P" | "Y") {
+            let register = if matches!(key, "x" | "X" | "D" | "p" | "P" | "Y" | "gp" | "gP") {
                 register(rng)
             } else {
                 ""
@@ -1241,10 +1241,10 @@ fn changed_nothing(vim: &Harness, key: &str, text: &str, registers: &Registers) 
     matches!(vim.vim.mode, Mode::Insert(_)) && vim.text.as_str() == text
 }
 
-/// 次に `key` を打つと貼る（Normal と Visual の `p` `P`。`"a` などは前置きなので、そのあとの `p` `P`）
+/// 次に `key` を打つと貼る（Normal と Visual の `p` `P` `gp` `gP`。`"a` などは前置きなので、そのあとの `p` `P`）
 fn pastes(vim: &Harness, key: &str) -> bool {
     matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
-        && vim.vim.pending.prefix.is_none()
+        && matches!(vim.vim.pending.prefix, None | Some(Prefix::Lead(Lead::G)))
         && vim.vim.pending.operator.is_none()
         && matches!(key, "p" | "P")
 }

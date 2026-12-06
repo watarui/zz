@@ -276,6 +276,8 @@ pub enum KeyCommand {
     RepeatSubstitute,
     /// 貼る（`p` `P`。Visual では選択に貼る）
     Put(PutSide),
+    /// 貼って、カーソルを貼ったものの後ろへ（`gp` `gP`。Visual では選択に貼る）
+    PutPast(PutSide),
     /// 数を足す・引く（`Ctrl-a` `Ctrl-x`）。`progressive` は Visual の `g Ctrl-a` `g Ctrl-x`（行ごとに増やす）
     Increment { sign: Sign, progressive: bool },
     /// 元に戻す（`u`）
@@ -629,6 +631,10 @@ pub const VIM: &[Binding] = &[
     command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert))
         .after(Lead::G),
     command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
+        .after(Lead::G),
+    command('p', NO_OPERATOR, KeyCommand::PutPast(PutSide::After))
+        .after(Lead::G),
+    command('P', NO_OPERATOR, KeyCommand::PutPast(PutSide::Before))
         .after(Lead::G),
     command('t', NORMAL, KeyCommand::Tab(Direction::Forward))
         .after(Lead::G),

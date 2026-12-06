@@ -501,7 +501,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ちかけのコマンドと選択をやめる",
     ),
     ("Easy to add on top of * and #", "* と # の上にすぐ足せる"),
-    ("Easy to add on top of p and P", "p と P の上にすぐ足せる"),
     ("Edit", "編集"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
@@ -1103,12 +1102,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルの後ろに貼る（Visual では選択と置き換える）",
     ),
     (
-        "Put and leave the cursor after the text",
-        "貼って、カーソルを貼ったものの後ろに置く",
+        "Put after the cursor and move past it (over the selection in Visual)",
+        "カーソルの後ろに貼り、貼ったものの後ろへ動く（Visual では選択と置き換える）",
     ),
     (
         "Put before the cursor (over the selection in Visual)",
         "カーソルの前に貼る（Visual では選択と置き換える）",
+    ),
+    (
+        "Put before the cursor and move past it (over the selection in Visual)",
+        "カーソルの前に貼り、貼ったものの後ろへ動く（Visual では選択と置き換える）",
     ),
     ("Quit zz", "zz を終了"),
     ("Quoted string", "引用符の中"),

@@ -173,6 +173,12 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::Put(PutSide::Before) => {
             crate::text!("Put before the cursor (over the selection in Visual)")
         }
+        KeyCommand::PutPast(PutSide::After) => {
+            crate::text!("Put after the cursor and move past it (over the selection in Visual)")
+        }
+        KeyCommand::PutPast(PutSide::Before) => {
+            crate::text!("Put before the cursor and move past it (over the selection in Visual)")
+        }
         KeyCommand::Increment { sign, progressive } => increment_text(sign, progressive),
         KeyCommand::Undo => crate::text!("Undo"),
         KeyCommand::Redo => crate::text!("Redo"),

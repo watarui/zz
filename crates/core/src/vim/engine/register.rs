@@ -9,6 +9,7 @@ use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
 use crate::vim::keymap::PutSide;
 use crate::vim::state::{Mode, Register, RegisterKind, RegisterName, Taken, Visual, VisualKind};
+use crate::vim::text::VimText;
 
 use super::Step;
 
@@ -35,20 +36,43 @@ fn put_replacement(register: Register, selected: &str, linewise_selection: bool)
 /// Visual モードの `p` と `P` の違い（Vim と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PutOver {
-    /// `p`: 置き換えた文字列をレジスタに入れる。矩形の上に行を貼るなら、矩形の下へ
+    /// `p` `gp` `gP`: 置き換えた文字列をレジスタに入れる
     Swap,
-    /// `P`: レジスタを変えない（同じものを続けて別の所に貼れる）。矩形の上に行を貼るなら、矩形の上へ
+    /// `P`: レジスタを変えない（同じものを続けて別の所に貼れる）
     Keep,
 }
 
 impl PutOver {
-    /// Visual の `p`（`After`）は入れ替え、`P` はレジスタを変えない
-    pub(super) const fn of(side: PutSide) -> Self {
-        match side {
-            PutSide::After => Self::Swap,
-            PutSide::Before => Self::Keep,
+    /// Visual の `P` だけはレジスタを変えず、ほかは入れ替える（`gP` も入れ替える。Neovim と同じ）
+    pub(super) fn of(side: PutSide, put_cursor: PutCursor) -> Self {
+        if side == PutSide::Before && put_cursor == PutCursor::On {
+            Self::Keep
+        } else {
+            Self::Swap
         }
     }
+}
+
+/// 貼ったあとのカーソル
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PutCursor {
+    /// `p` `P`: 貼ったものの上（1 行の文字列なら最後の文字、複数行なら先頭の文字、行なら最初の行の最初の
+    /// 空白でない文字、矩形なら左上）
+    On,
+    /// `gp` `gP`: 貼ったものの後ろ（行なら次の行の頭。次の行がなければ最後の行の頭。矩形なら最後の行の、
+    /// 貼ったものの後ろ。どれも、後ろが行末なら最後の文字。Neovim の `PUT_CURSEND`）
+    Past,
+}
+
+/// 行を貼ったあと、`gp` `gP` でカーソルを置く行: 貼った最後の行の次の行（`next`）。なければ最後の行
+/// （`ended_with_newline` は貼る前のテキストが改行で終わっていたか。[`VimText::last_line_for_cursor`]）
+pub(super) fn line_after_put<T: TextSource + ?Sized>(
+    after: &VimText<'_, T>,
+    next: usize,
+    ended_with_newline: bool,
+) -> usize {
+    let line = next.min(after.last_line_for_cursor(ended_with_newline));
+    after.line_range(line).start
 }
 
 /// Visual モードの `p` で選択から消した文字列を入れるレジスタ（行単位なら末尾を改行にそろえる）
@@ -158,23 +182,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.registers.clipboard_read(text, sync);
     }
 
-    /// `p`（`after`）`P`: レジスタの内容を回数分貼る。行単位なら行の下 / 上に貼る
-    pub(super) fn put(&mut self, after: bool, count: usize) {
+    /// `p`（`after`）`P`: レジスタの内容を回数分貼る。行単位なら行の下 / 上に貼る。`gp` `gP` はカーソルを
+    /// 貼ったものの後ろへ（[`PutCursor`]）
+    pub(super) fn put(&mut self, after: bool, count: usize, put_cursor: PutCursor) {
         let Some(register) = self.register_to_put() else {
             return;
         };
         if register.kind == RegisterKind::Blockwise {
-            self.put_block(&register.text, after, count);
+            self.put_block(&register.text, after, count, put_cursor);
             return;
         }
         let content = register.text.repeat(count);
         let cursor = self.cursor();
         let line = self.text.line(cursor);
         if register.kind == RegisterKind::Linewise {
-            // 貼った最初の行の先頭（空白以外）へ
+            let lines = content.matches('\n').count();
+            let ended_with_newline = self.text.ends_with_newline();
             let (position, content, first_line) = self.lines_insertion(content, line, after);
-            self.replace_and_move(position..position, content, |after| {
-                after.first_non_blank(first_line)
+            self.replace_and_move(position..position, content, |after| match put_cursor {
+                // 貼った最初の行の先頭（空白以外）へ
+                PutCursor::On => after.first_non_blank(first_line),
+                PutCursor::Past => line_after_put(after, first_line + lines, ended_with_newline),
             });
             return;
         }
@@ -187,12 +215,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let end = position + content.len();
         // 複数行なら貼った先頭の文字へ、1 行なら貼った最後の文字へ（Vim と同じ）
         let multiline = content.contains('\n');
-        self.replace_and_move(position..position, content, |after| {
-            if multiline {
-                after.clamp_normal(position)
-            } else {
-                after.previous(end)
-            }
+        self.replace_and_move(position..position, content, |after| match put_cursor {
+            PutCursor::On if multiline => after.clamp_normal(position),
+            PutCursor::On => after.previous(end),
+            PutCursor::Past => after.clamp_normal(end),
         });
     }
 
@@ -218,7 +244,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Visual モードの `p` `P`: 選択範囲をレジスタの内容で置き換える。`p` なら消した文字列をレジスタに入れる。
     /// 文字の選択に矩形のレジスタを貼るなら、選択を消してから矩形として貼る（行の選択なら行として貼る。Vim と同じ）
-    pub(super) fn put_over_visual(&mut self, visual: Visual, put: PutOver) {
+    pub(super) fn put_over_visual(&mut self, visual: Visual, put: PutOver, put_cursor: PutCursor) {
         let Some(register) = self.register_to_put() else {
             return;
         };
@@ -229,6 +255,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let block_over_characters =
             register.kind == RegisterKind::Blockwise && visual.kind == VisualKind::Char;
         let multiline = register.text.contains('\n');
+        let ended_with_newline = self.text.ends_with_newline();
+        let all_lines = linewise_selection
+            && self.text.line(visual.lower()) == 0
+            && self.text.line(visual.upper()) == self.text.last_line();
         self.vim.mode = Mode::Normal;
         if put == PutOver::Swap {
             self.store_register_to(
@@ -239,21 +269,37 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             );
         }
         if block_over_characters {
-            self.put_block_over_characters(range, &register.text);
+            self.put_block_over_characters(range, &register.text, put_cursor);
             return;
         }
         let replacement = put_replacement(register, &selected, linewise_selection);
         let start = range.start;
         let end = start + replacement.len();
+        let ends_line = replacement.ends_with('\n');
         self.replace_and_move(range, replacement, |after| {
-            if linewise_register || linewise_selection {
+            let lines = linewise_register || linewise_selection;
+            match put_cursor {
                 // 行として貼ったら、貼った最初の行の先頭（空白以外）へ
-                let offset = start + usize::from(!linewise_selection);
-                after.first_non_blank(after.line(offset.min(after.len())))
-            } else if multiline {
-                after.clamp_normal(start)
-            } else {
-                after.clamp_normal(after.previous(end))
+                PutCursor::On if lines => {
+                    let offset = start + usize::from(!linewise_selection);
+                    after.first_non_blank(after.line(offset.min(after.len())))
+                }
+                PutCursor::On if multiline => after.clamp_normal(start),
+                PutCursor::On => after.clamp_normal(after.previous(end)),
+                // すべての行を選んでいたら、最後の行の行末へ（Neovim は行を消して空になったバッファに貼り、
+                // 残った空の行を消して、その行にあったカーソルを最後の行の行末へ送る）
+                PutCursor::Past if all_lines => {
+                    let last = after.last_line_for_cursor(ended_with_newline);
+                    after.clamp_normal(after.line_range(last).end)
+                }
+                // 行として貼ったら、貼った最後の行の次の行の頭へ（貼ったものが改行で終わらなければ、テキストの
+                // 終わりまで貼っている）
+                PutCursor::Past if lines => {
+                    let last = after.line(end.min(after.len()));
+                    let next = if ends_line { last } else { last + 1 };
+                    line_after_put(after, next, ended_with_newline)
+                }
+                PutCursor::Past => after.clamp_normal(end),
             }
         });
     }

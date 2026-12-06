@@ -845,12 +845,6 @@ pub const NOTES: &[Note] = &[
         crate::text!(">> and << in Normal (and Tab / Shift-Tab on Markdown list items) cover it"),
     ),
     note(
-        &["gp", "gP"],
-        crate::text!("Put and leave the cursor after the text"),
-        Stance::OnRequest,
-        crate::text!("Easy to add on top of p and P"),
-    ),
-    note(
         &["g*", "g#"],
         crate::text!("Search the word under the cursor, also inside longer words"),
         Stance::OnRequest,
