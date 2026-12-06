@@ -10,9 +10,10 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::key::{Key, KeyInput};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::search::Direction;
 use crate::text::TextSource;
+use crate::transform::lists::Lists;
 use crate::vim::command::Command;
 use crate::vim::state::{AutoIndent, Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
@@ -50,6 +51,19 @@ pub(super) fn blank_indent<T: TextSource + ?Sized>(
     let blank = text.substring(indent.clone());
     (cursor == line.end && end > line.start && blank.chars().all(|ch| ch == ' ' || ch == '\t'))
         .then_some(indent)
+}
+
+/// `replaced` を長さ `inserted` の文字列に置き換えたあとの、覚えていた位置（入力の始まりなど）。
+/// 置き換えより後ろなら伸び縮みの分だけずらし、置き換えた中なら置き換えの頭へ寄せる。置き換えの頭とそれより
+/// 前は動かさない（頭から入力を始めていたなら、置き換えで入れた文字列も入力に含める）
+pub(super) fn shifted(position: usize, replaced: &Range<usize>, inserted: usize) -> usize {
+    if position <= replaced.start {
+        position
+    } else if position >= replaced.end {
+        position - replaced.len() + inserted
+    } else {
+        replaced.start
+    }
 }
 
 /// Insert の `Ctrl-W` と `Ctrl-U` で消すもの
@@ -232,6 +246,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.erase_before_cursor(cursor, erase);
             return true;
         }
+        // Markdown のリストの項目の行なら、Enter で項目を続け、Tab で字下げを深くする
+        if !control && self.list_key(key, Modifier::None) {
+            return true;
+        }
         // Tab と、字下げの中の Backspace は `smarttab`（Neovim の既定）。選択があればエディタに任せる
         // （選んだ行をずらす・選んだところを消す）
         if !control && self.view.selection.is_empty() {
@@ -248,7 +266,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return false;
         };
         // 消す字下げの後ろから入力を始めていたら（`o` の直後）、`.` のために覚えた入力の始まりも一緒にずらす
-        self.shift_insert_starts(&strip);
+        self.shift_insert_starts(&strip, 0);
         self.out.push(Command::BreakLine { strip });
         true
     }
@@ -269,7 +287,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(range) = erased(&self.text, cursor, start, erase) else {
             return;
         };
-        self.shift_insert_starts(&range);
+        self.shift_insert_starts(&range, 0);
         if let Mode::Insert(insert) = &mut self.vim.mode
             && let Some(start) = &mut insert.start
         {
@@ -278,14 +296,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace(range, "");
     }
 
-    /// 入力の始まりより前を消した（`removed`）: `.` とマクロの記録・回数付きの入力・矩形の挿入で覚えた
-    /// 入力の始まりを、消したあとのテキストの位置へずらす（消した中にあれば消した所へ）
-    fn shift_insert_starts(&mut self, removed: &Range<usize>) {
-        let shift = |start: &mut usize| {
-            if *start > removed.start {
-                *start = start.saturating_sub(removed.len()).max(removed.start);
-            }
-        };
+    /// 入力の始まりより前を置き換えた（`replaced` を長さ `inserted` の文字列に。消しただけなら 0）: `.` とマクロの
+    /// 記録・回数付きの入力・矩形の挿入で覚えた入力の始まりを、置き換えたあとのテキストの位置へずらす（[`shifted`]）
+    fn shift_insert_starts(&mut self, replaced: &Range<usize>, inserted: usize) {
+        let shift = |start: &mut usize| *start = shifted(*start, replaced, inserted);
         if let Some(Recording {
             insert_start: Some(start),
             ..
@@ -301,7 +315,43 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 shift(&mut block.start);
             }
         }
-        self.shift_macro_insert_start(removed.clone());
+        self.shift_macro_insert_start(replaced, inserted);
+    }
+
+    /// Insert モードの Enter・Tab・Shift-Tab（`modifier`）: リストの項目の行なら、項目を続ける・終える・字下げを
+    /// 変える（[`Lists::key_edit`]。言語が Markdown のときだけ）。当てたら true。選択があればエディタに任せる。
+    ///
+    /// 置き換えは 1 つの [`Command::Replace`] にする（元に戻す 1 回で戻る）。入力の始まりより前を変えたら
+    /// （字下げ・中身のない項目の印）、`.` とマクロのために覚えた入力の始まりもずらす
+    pub(super) fn list_key(&mut self, key: Key, modifier: Modifier) -> bool {
+        let lists = self.vim.settings.lists;
+        if matches!(lists, Lists::Off)
+            || !matches!(self.vim.mode, Mode::Insert(_))
+            || !self.view.selection.is_empty()
+        {
+            return false;
+        }
+        let cursor = self.view.selection.start;
+        let line = self.text.line_range(self.text.line(cursor));
+        let width = self.vim.settings.shift_width;
+        let text = self.text.substring(line.clone());
+        let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, width) else {
+            return false;
+        };
+        let range = line.start + edit.range.start..line.start + edit.range.end;
+        let inserted = edit.text.len();
+        self.shift_insert_starts(&range, inserted);
+        // 項目の行は印があって空白だけにならないので、自動の字下げとして消すこと（`OnLeave`）は考えなくてよい
+        if let Mode::Insert(insert) = &mut self.vim.mode {
+            // Shift-Tab は `insert_other_key` を通らないので、ここで `jk` の待ちを捨てる
+            insert.pending_escape = None;
+            if let Some(start) = &mut insert.start {
+                *start = shifted(*start, &range, inserted);
+            }
+        }
+        self.replace(range, edit.text);
+        self.move_cursor(line.start + edit.cursor);
+        true
     }
 
     /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`Command::InsertTab`]）

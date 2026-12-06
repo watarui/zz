@@ -15,6 +15,7 @@ use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
 use crate::key::{KeyInput, Millis};
 use crate::mode::ModeKind;
 use crate::search::{CaseSensitivity, Direction, lower, upper};
+use crate::transform::lists::Lists;
 
 use super::command::Prompt;
 use super::keymap::{self, Binding, Lead};
@@ -33,6 +34,9 @@ pub struct Settings {
     pub clipboard: ClipboardSync,
     /// キーの割り当て（Normal・Visual・オペレータのあとで、どのキーが何か。既定は [`keymap::VIM`]）
     pub bindings: &'static [Binding],
+    /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
+    /// zz が言語で Vim の動きを変えるのはここだけ
+    pub lists: Lists,
 }
 
 impl Default for Settings {
@@ -43,6 +47,7 @@ impl Default for Settings {
             shift_width: TabWidth::DEFAULT,
             clipboard: ClipboardSync::Always,
             bindings: keymap::VIM,
+            lists: Lists::Off,
         }
     }
 }

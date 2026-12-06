@@ -18,8 +18,9 @@ use super::key_input::key_input;
 /// - `PageDown` / `PageUp` は Vim の Ctrl-f / Ctrl-b（1 画面）として渡す。Ctrl の一部を別のキーに割り当て直している
 ///   環境では、Ctrl-f / Ctrl-b が届かないため。修飾キーが付いていれば渡さない
 /// - Delete・Home・End・F2（表のためのキー）は渡さない
-/// - Tab は修飾キーなしだけ渡す（Shift-Tab の字下げを戻すのはエディタに任せる）
-/// - Shift は矢印にだけ残す（範囲を選ぶ）。Shift-Enter などは Shift を落とす
+/// - Tab は修飾キーなしと Shift だけ渡す（Shift-Tab は Insert モードのリストの項目の行だけ Vim が受け、ほかは
+///   受け取らずにエディタの字下げを戻すのに任せる）
+/// - Shift は矢印と Tab にだけ残す（範囲を選ぶ・字下げを戻す）。Shift-Enter などは Shift を落とす
 fn vim_key(input: KeyInput) -> Option<KeyInput> {
     let page = |ch| {
         Some(KeyInput {
@@ -32,7 +33,7 @@ fn vim_key(input: KeyInput) -> Option<KeyInput> {
         (Key::PageDown, Modifier::None) => page('f'),
         (Key::PageUp, Modifier::None) => page('b'),
         (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _)
-        | (Key::Tab, Modifier::Shift | Modifier::Control | Modifier::Platform) => None,
+        | (Key::Tab, Modifier::Control | Modifier::Platform) => None,
         (Key::Escape | Key::Enter | Key::Backspace, Modifier::Shift) => Some(KeyInput {
             modifier: Modifier::None,
             ..input
@@ -202,11 +203,12 @@ mod tests {
         assert_eq!(input("shift-enter"), Some((Key::Enter, Modifier::None)));
     }
 
-    /// Tab は Vim に渡す（Insert モードの `smarttab`）。Shift-Tab と Ctrl-Tab は渡さない
+    /// Tab は Vim に渡す（Insert モードの `smarttab`）。Shift-Tab も渡す（Vim はリストの項目の行だけ受け取る）。
+    /// Ctrl-Tab は渡さない
     #[test]
-    fn only_a_plain_tab_goes_to_vim() {
+    fn plain_and_shift_tab_go_to_vim() {
         assert_eq!(input("tab"), Some((Key::Tab, Modifier::None)));
-        assert_eq!(input("shift-tab"), None);
+        assert_eq!(input("shift-tab"), Some((Key::Tab, Modifier::Shift)));
         assert_eq!(input("ctrl-tab"), None);
     }
 

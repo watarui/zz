@@ -146,7 +146,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     fn key(&mut self, input: KeyInput) -> bool {
         if input.modifier == Modifier::Shift {
-            return self.shift_arrow(input);
+            // Insert モードの Shift-Tab は、リストの項目の行なら字下げを浅くする（でなければエディタに任せる）
+            return self.list_key(input.key, input.modifier) || self.shift_arrow(input);
         }
         let (key, control) = match (input.key, input.modifier) {
             (_, Modifier::Platform | Modifier::Shift) => return false,

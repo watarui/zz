@@ -78,7 +78,7 @@ impl VimSide {
     }
 }
 
-/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅）
+/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅。リストを続けるかは言語で）
 pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings {
     Settings {
         escape_sequences: config.vim.escape_sequences.clone(),
@@ -86,6 +86,7 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
         shift_width: document.tab_width(config),
         clipboard: config.vim.clipboard,
         bindings: zz_core::vim::keymap::VIM,
+        lists: document.language().lists(),
     }
 }
 

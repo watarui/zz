@@ -146,6 +146,10 @@ impl DocumentView {
             return;
         }
         self.applied.language = language.clone();
+        // リストを続けるか（Insert モードの Enter と Tab）は言語で決まる
+        self.vim
+            .machine
+            .set_settings(vim_settings(&self.config, &self.document));
         let name = highlight::editor_language(language);
         self.state.update(cx, |state, cx| {
             if plugs_in {
