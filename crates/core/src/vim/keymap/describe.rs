@@ -74,6 +74,16 @@ const fn motion_text(motion: Motion) -> &'static str {
         Motion::LastNonBlank => crate::text!("Last non-blank character of the line"),
         Motion::Column => crate::text!("To the column given by the count"),
         Motion::Mark { jump, .. } => mark_text(jump),
+        Motion::ScreenRowStart {
+            first_non_blank: false,
+        } => crate::text!("Start of the screen line"),
+        Motion::ScreenRowStart {
+            first_non_blank: true,
+        } => crate::text!("First non-blank character of the screen line"),
+        Motion::ScreenRowEnd => crate::text!("End of the screen line"),
+        Motion::LineMiddle(_) => {
+            crate::text!("Middle of the line (with a count, that percentage of its width)")
+        }
         Motion::Change(Forward) => crate::text!("Next change"),
         Motion::Change(Backward) => crate::text!("Previous change"),
         Motion::Unclosed {

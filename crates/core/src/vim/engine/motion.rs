@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::command::Command;
-use crate::vim::input::Wrap;
+use crate::vim::input::{ScreenRows, Wrap};
 use crate::vim::keymap::{Motion, ScreenLine};
 use crate::vim::state::{FindStop, MarkJump, Operator, Visual, VisualKind};
 use crate::vim::text::{CharClass, Column, DisplayColumn, ScreenMove};
@@ -106,6 +106,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Motion::LastLine(None) => Motion::LastLine(count),
             Motion::FirstLine(None) => Motion::FirstLine(count),
             Motion::MatchingBracket => count.map_or(Motion::MatchingBracket, Motion::Percent),
+            Motion::LineMiddle(None) => Motion::LineMiddle(count),
             Motion::Screen(ScreenLine::Top(1)) => {
                 Motion::Screen(ScreenLine::Top(count.unwrap_or(1)))
             }
@@ -174,10 +175,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some((mut target, mut kind)) = self.target(motion, from, count, operator) else {
             // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない（マクロの再生は止める）
             self.vim.failed = true;
-            // ただし段の `gj` `gk` は、回数分を動き切れなくても動けるだけ動く（オペレータは当てない。Neovim と同じ）
-            if let Motion::ScreenRow(direction) = motion
-                && let Some(moved) = self.screen_move(direction, from, count, operator)
-            {
+            // ただし段の `gj` `gk` と回数付きの `g$` は、回数分を動き切れなくても動けるだけ動く（オペレータは当てない。
+            // Neovim と同じ）
+            if let Some(moved) = self.partial_move(motion, from, count, operator) {
                 self.vim.memory.desired_column = Some(moved.column);
                 match self.vim.mode.visual() {
                     Some(visual) if visual.kind != VisualKind::Line => self.set_visual(Visual {
@@ -212,8 +212,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         // オペレータがあれば、保ちたい列は `apply_operator` が行単位の `d` `>` `<` のあとの列に使ってから忘れる
         if operator.is_none() && !motion.keeps_column() {
-            self.vim.memory.desired_column =
-                (motion == Motion::LineEnd).then_some(DisplayColumn::End);
+            self.vim.memory.desired_column = self
+                .sticks_to_end(motion, count)
+                .then_some(DisplayColumn::End);
         }
         if let Some(operator) = operator {
             // `cw` は単語の末尾までを変更する（後ろの空白は残す）
@@ -235,16 +236,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // 決めるモーションと決めないモーション）。`d` は、行をまたいで行単位になった `2D` も、ほかの行単位の
             // `d` と同じく動く前の列（Neovim は文字単位のモーションの `>` `<` には `nostartofline` の列を使わず、
             // 行単位になった `d` には使う）
-            if super::operator::shift_direction(operator).is_some() {
-                match motion {
-                    Motion::LineEnd | Motion::LastNonBlank => {
-                        self.vim.memory.desired_column = Some(DisplayColumn::End);
-                    }
-                    Motion::Column => {
-                        self.vim.memory.desired_column = Some(DisplayColumn::At(count - 1));
-                    }
-                    _ => {}
-                }
+            if super::operator::shift_direction(operator).is_some()
+                && let Some(column) = self.shift_landing(motion, count, target)
+            {
+                self.vim.memory.desired_column = Some(column);
             }
             self.apply_operator(operator, from, target, kind, false);
             self.clear_pending();
@@ -261,6 +256,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     || ran_out
                     || target == from
                     || matches!(motion, Motion::Right | Motion::LineEnd)
+                    || matches!(motion, Motion::ScreenRowEnd | Motion::LineMiddle(_))
                     || motion.keeps_column() && self.vim.memory.desired_column.is_some() =>
             {
                 self.set_visual(Visual {
@@ -515,6 +511,59 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     crate::vim::change_line(self.view.changes, line, direction, count)?;
                 (text.line_range(target_line).start, MotionKind::Exclusive)
             }
+            // 折り返さないなら、行全体を 1 段とみなす（Neovim は画面に見えている列の端。zz は画面の幅と横の
+            // スクロールを知らない）
+            Motion::ScreenRowStart { first_non_blank } => {
+                let (start, _) = text.screen_row_bounds(self.screen_rows(), from, past_end);
+                let mut target = start;
+                // 空白を飛ばす（次の段へ進むこともある。行の最後の文字で止まる）
+                while first_non_blank
+                    && matches!(text.char_at(target), Some(' ' | '\t'))
+                    && text.next(target) < line_range.end
+                {
+                    target = text.next(target);
+                }
+                (target, MotionKind::Exclusive)
+            }
+            // 回数があれば、折り返すなら回数 - 1 段下の段の終わり（段の終わりを保つ）、折り返さないなら回数 - 1 行下
+            // （動けるだけ）の行末
+            Motion::ScreenRowEnd if count > 1 => match self.view.wrap {
+                Wrap::On(_) => {
+                    let moved = self.screen_row_end_move(from, count, operator);
+                    if !moved.complete {
+                        return None;
+                    }
+                    (moved.offset, MotionKind::Inclusive)
+                }
+                Wrap::Off => {
+                    let target_line = (line + count - 1).min(text.last_line());
+                    let end = if past_end {
+                        text.line_range(target_line).end
+                    } else {
+                        text.last_char_start(target_line)
+                    };
+                    (end, MotionKind::Inclusive)
+                }
+            },
+            Motion::ScreenRowEnd => {
+                let (_, end) = text.screen_row_bounds(self.screen_rows(), from, past_end);
+                (end, MotionKind::Inclusive)
+            }
+            // 行より右の列なら行末（Visual では改行の位置。Neovim の `coladvance`）
+            Motion::LineMiddle(percent) => {
+                let width = text.display_column(line_range.end, self.tab_width());
+                let column = match percent {
+                    Some(percent @ 1..=100) => width * percent / 100,
+                    _ => width / 2,
+                };
+                let target = text.display_offset(line, DisplayColumn::At(column), self.tab_width());
+                let target = if target == line_range.end && !past_end {
+                    text.last_char_start(line)
+                } else {
+                    target
+                };
+                (target, MotionKind::Exclusive)
+            }
             // 回数分を探し切れなければ、最後に見つけた括弧へ（1 つもなければ失敗。Neovim と同じ）
             Motion::Unclosed {
                 open,
@@ -574,6 +623,77 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 改行まで消して次の行とつなぐ。行単位の Visual でも置ける）
     fn past_end(&self, operator: Option<Operator>) -> bool {
         operator.is_none() && self.vim.mode.visual().is_some()
+    }
+
+    /// 回数分を動き切れなくても動けるだけ動くモーション（`gj` `gk`、回数付きの `g$`）の、動けた所
+    fn partial_move(
+        &self,
+        motion: Motion,
+        from: usize,
+        count: usize,
+        operator: Option<Operator>,
+    ) -> Option<ScreenMove> {
+        match motion {
+            Motion::ScreenRow(direction) => self.screen_move(direction, from, count, operator),
+            Motion::ScreenRowEnd => Some(self.screen_row_end_move(from, count, operator)),
+            _ => None,
+        }
+    }
+
+    /// 動いたあと、保ちたい列を行末にするか（`$` と、折り返すときの回数付きの `g$`。Neovim の `MAXCOL`）
+    fn sticks_to_end(&self, motion: Motion, count: usize) -> bool {
+        motion == Motion::LineEnd
+            || motion == Motion::ScreenRowEnd && count > 1 && matches!(self.view.wrap, Wrap::On(_))
+    }
+
+    /// `>` `<` の着地の列を決めるモーションなら、その列（`$` `g_` `g$` `{N}|`。Neovim の `curswant` を決める
+    /// モーション。回数のない `g$` は着いた列、折り返すときの回数付きの `g$` は行末）
+    fn shift_landing(&self, motion: Motion, count: usize, target: usize) -> Option<DisplayColumn> {
+        match motion {
+            Motion::LineEnd | Motion::LastNonBlank => Some(DisplayColumn::End),
+            Motion::ScreenRowEnd if self.sticks_to_end(motion, count) => Some(DisplayColumn::End),
+            Motion::ScreenRowEnd => Some(DisplayColumn::At(
+                self.text.display_column(target, self.tab_width()),
+            )),
+            Motion::Column => Some(DisplayColumn::At(count - 1)),
+            _ => None,
+        }
+    }
+
+    /// 段の区切り（折り返さないなら `None`）
+    fn screen_rows(&self) -> Option<&dyn ScreenRows> {
+        match self.view.wrap {
+            Wrap::On(rows) => Some(rows),
+            Wrap::Off => None,
+        }
+    }
+
+    /// 回数付きの `g$` の行き先: 回数 - 1 段下の段の終わり（[`Self::screen_move`] と同じく、動けた所まで返す。
+    /// 1 段も動けなくても、今の段の終わりへは動く。Neovim と同じ）
+    fn screen_row_end_move(
+        &self,
+        from: usize,
+        count: usize,
+        operator: Option<Operator>,
+    ) -> ScreenMove {
+        let past_end = self.past_end(operator);
+        let moved = self.text.screen_move(
+            self.screen_rows(),
+            from,
+            DisplayColumn::End,
+            count - 1,
+            true,
+            past_end,
+            self.tab_width(),
+        );
+        let (_, end) = self
+            .text
+            .screen_row_bounds(self.screen_rows(), from, past_end);
+        moved.unwrap_or(ScreenMove {
+            offset: end,
+            column: DisplayColumn::End,
+            complete: false,
+        })
     }
 
     /// `gj` `gk` の行き先（[`crate::vim::text::VimText::screen_move`]）。回数分を動き切れなくても、動けた所まで返す

@@ -72,6 +72,7 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::Buffer;
 use crate::vim::Settings;
 use crate::vim::command::Prompt;
+use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
@@ -199,7 +200,7 @@ const INDENTS: &[&str] = &["", "", "", "  ", "    "];
 const FIND_TARGETS: &[&str] = &["o", "a", "b", ".", "(", ")", "{", "}", "語", "\"", " "];
 const MOTIONS: &[&str] = &[
     "h", "l", "j", "k", "w", "W", "b", "B", "e", "E", "0", "^", "$", "G", "gg", "ge", "gE", "%",
-    "{", "}", "+", "-", "_", "g_", "(", ")", "[(", "[{", "])", "]}",
+    "{", "}", "+", "-", "_", "g_", "(", ")", "[(", "[{", "])", "]}", "g0", "g^", "g$", "gM",
 ];
 /// 検索のパターン（Vim の正規表現と Rust の `regex` で意味が同じものだけ。zz の検索は `regex` の書き方）
 const SEARCH_PATTERNS: &[&str] = &["o", "foo", "b", "a", "x1", "bar", "語"];
@@ -653,6 +654,8 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         vim.text = Buffer::new(case.text() + newline);
         let start = case.offset();
         vim.selection = start..start;
+        // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` の段）
+        vim.wrap = Some(Box::new(FixedWidth(80)));
         let mut known = None;
         let mut typed = Typed::default();
         // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）
@@ -948,20 +951,37 @@ fn remembered_column(vim: &Harness) -> DisplayColumn {
     })
 }
 
-/// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `h`、
-/// 回数のない `|`、最初の空白でない文字が行頭の `^`、テキストの先頭の `{` `(`）で当たる（それを繰り返す `.`
-/// も）。Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は
-/// 何も変えない
+/// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~`）が行頭から動かないモーション（`0` `g0` `h`、
+/// 回数のない `|`、最初の空白でない文字が行頭の `^` `g^`、行頭に着く `gM`、テキストの先頭の `{` `(`）で当たる
+/// （それを繰り返す `.` も）。Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、ほかの行では
+/// 行全体を変える。zz は何も変えない
 fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
-    if vim.vim.mode != Mode::Normal || pending.prefix.is_some() {
+    if vim.vim.mode != Mode::Normal {
         return false;
     }
-    let motion = match (pending.operator, key) {
-        (Some((Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase, _)), _) => {
-            key.chars().next()
+    // モーションのキー（`g0` などは `g` から）と回数
+    let (motion, count) = match (pending.operator, pending.prefix, key) {
+        (
+            Some((
+                Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase,
+                operator_count,
+            )),
+            prefix,
+            _,
+        ) => {
+            let lead = match prefix {
+                None => "",
+                Some(Prefix::Lead(Lead::G)) => "g",
+                Some(_) => return false,
+            };
+            let count = match (operator_count, pending.count) {
+                (None, None) => None,
+                (first, second) => Some(first.unwrap_or(1) * second.unwrap_or(1)),
+            };
+            (format!("{lead}{key}"), count)
         }
-        (None, ".") => {
+        (None, None, ".") => {
             let Some(change) = &vim.vim.memory.last_change else {
                 return false;
             };
@@ -972,7 +992,12 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
             if !case_operator {
                 return false;
             }
-            keys.last().copied().flatten()
+            let motion = match keys.as_slice() {
+                [.., Some('g'), Some(last @ ('0' | '^' | 'M'))] => format!("g{last}"),
+                [.., Some(last)] => last.to_string(),
+                _ => return false,
+            };
+            (motion, pending.count.or_else(|| repeated_count(&keys)))
         }
         _ => return false,
     };
@@ -980,13 +1005,50 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
     let text = VimText::new(&vim.text);
     let line = text.line(cursor);
     text.line_range(line).start == cursor
-        && match motion {
-            Some('0' | 'h') => true,
-            Some('|') => pending.count.is_none_or(|count| count <= 1),
-            Some('^') => text.first_non_blank(line) == cursor,
-            Some('{' | '(') => cursor == 0,
+        && match motion.as_str() {
+            "0" | "g0" | "h" => true,
+            "|" => count.is_none_or(|count| count <= 1),
+            "^" | "g^" => text.first_non_blank(line) == cursor,
+            "gM" => {
+                let tab = vim.vim.settings.shift_width.get();
+                let width = text.display_column(text.line_range(line).end, tab);
+                let column = match count {
+                    Some(percent @ 1..=100) => width * percent / 100,
+                    _ => width / 2,
+                };
+                text.display_offset(line, DisplayColumn::At(column), tab) == cursor
+            }
+            "{" | "(" => cursor == 0,
             _ => false,
         }
+}
+
+/// 繰り返す変更のキーにある回数（数字の並びの積。`0` で始まる並びはモーションの `0`、`"` のあとはレジスタ）
+fn repeated_count(keys: &[Option<char>]) -> Option<usize> {
+    let mut counts = Vec::new();
+    let mut digits = String::new();
+    let mut previous = None;
+    for &key in keys {
+        match key {
+            Some(digit @ '0'..='9')
+                if previous != Some(Some('"')) && (digit != '0' || !digits.is_empty()) =>
+            {
+                digits.push(digit);
+            }
+            _ if !digits.is_empty() => counts.push(std::mem::take(&mut digits)),
+            _ => {}
+        }
+        previous = Some(key);
+    }
+    if !digits.is_empty() {
+        counts.push(digits);
+    }
+    (!counts.is_empty()).then(|| {
+        counts
+            .iter()
+            .map(|count| count.parse::<usize>().unwrap_or(1))
+            .product()
+    })
 }
 
 /// 矩形の Visual で、矩形の行に全角の文字がある（zz は矩形の列を書記素の数で数え、Neovim は見た目の列で

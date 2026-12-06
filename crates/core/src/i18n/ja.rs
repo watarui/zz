@@ -187,10 +187,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Break the line; the new line keeps the indent",
         "改行する。新しい行は今の行の字下げを引き継ぐ",
     ),
-    (
-        "Can be built from the same row data as gj and gk",
-        "gj gk と同じ段の情報で作れる",
-    ),
     ("Cancel", "キャンセル"),
     (
         "Cannot change permissions: {}",
@@ -524,6 +520,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "選んだ範囲を空にして書き始める",
     ),
     ("Encoding for saving", "保存する文字コード"),
+    ("End of the screen line", "段の最後の文字"),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
@@ -546,6 +543,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("First / last cell of the row", "行の最初 / 最後のセルへ"),
     ("First cell of the row", "行の最初のセルへ"),
     ("First key", "最初のキー"),
+    (
+        "First non-blank character of the screen line",
+        "段の最初の空白でない文字",
+    ),
     (
         "First row (with a count, that row)",
         "最初の行へ（回数でその行へ）",
@@ -583,6 +584,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "最後の行へ（回数があればその行へ）",
     ),
     ("Go to the other end of the selection", "選択の反対の端へ"),
+    (
+        "Half a screen width to the right of g0",
+        "g0 から画面の幅の半分だけ右",
+    ),
     (
         "Hints after an operator in the table view",
         "表表示のオペレータのあとの案内",
@@ -780,6 +785,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "印と、gv で選び直す直前の選択は、編集に合わせて動かない（上で行を足したり消したりしても）",
     ),
     ("Match case", "大文字小文字を区別"),
+    (
+        "Middle of the line (with a count, that percentage of its width)",
+        "行の真ん中（回数があれば、幅のその割合の所）",
+    ),
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
@@ -821,6 +830,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Needs the comment marks of each language",
         "言語ごとのコメントの記号が要る",
+    ),
+    (
+        "Needs the screen width, which the Shell does not pass to Vim yet",
+        "画面の幅が要る（Shell はまだ Vim に渡していない）",
     ),
     ("Neovim", "Neovim"),
     (
@@ -894,6 +907,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim updates the remembered column even when the motion fails. zz keeps one rule: a failed motion changes nothing",
         "Neovim は失敗しても保つ列を変える。zz は「失敗したら何も変えない」の 1 つの規則にする",
+    ),
+    (
+        "Neovim uses the columns shown on the screen. zz does not know the screen width or the horizontal scroll",
+        "Neovim は画面に見えている列を使う。zz は画面の幅と横のスクロールを知らない",
     ),
     (
         "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason.",
@@ -1420,11 +1437,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Split windows", "ウインドウの分割"),
     ("Square brackets", "角括弧"),
     ("Staged", "ステージ済み"),
+    ("Start of the screen line", "段（折り返した見た目の行）の頭"),
     ("Start or extend a selection", "選択を始める・広げる"),
-    (
-        "Start, first non-blank, end and middle of the display row",
-        "表示の段の頭・最初の空白でない文字・終わり・真ん中",
-    ),
     ("Status", "状態"),
     ("Stop", "取り消し"),
     ("Stop AI Chat", "AI の返事を待つのをやめる"),
@@ -1720,6 +1734,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Use Selection for Find", "選んだテキストを検索の語にする"),
     ("Use This Row as Header", "この行を見出しにする"),
+    (
+        "Use the display rows of zz like gj and gk. Without wrapping, the whole line is one row",
+        "gj gk と同じく zz の段を使う。折り返さないなら、行全体を 1 段とみなす",
+    ),
     ("View", "表示"),
     (
         "Vim command (w  %s/old/new/g  ls)",

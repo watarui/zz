@@ -172,7 +172,7 @@ pub enum Skip {
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
-    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
+    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの先頭の
     /// `g~{`。繰り返す `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
@@ -753,6 +753,17 @@ pub const NOTES: &[Note] = &[
         crate::text!("The point is to move by the rows you see"),
     )
     .on(&[Row::after(G, 'j'), Row::after(G, 'k')]),
+    note(
+        &["g0", "g^", "g$"],
+        crate::text!(
+            "Use the display rows of zz like gj and gk. Without wrapping, the whole line is one row"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "Neovim uses the columns shown on the screen. zz does not know the screen width or the horizontal scroll"
+        ),
+    )
+    .on(&[Row::after(G, '0'), Row::after(G, '^'), Row::after(G, '$')]),
     // 入れるつもり
     note(
         &["Ctrl-o", "Ctrl-i"],
@@ -830,10 +841,10 @@ pub const NOTES: &[Note] = &[
     ),
     // 要望が出たら
     note(
-        &["g0", "g^", "g$", "gm"],
-        crate::text!("Start, first non-blank, end and middle of the display row"),
+        &["gm"],
+        crate::text!("Half a screen width to the right of g0"),
         Stance::OnRequest,
-        crate::text!("Can be built from the same row data as gj and gk"),
+        crate::text!("Needs the screen width, which the Shell does not pass to Vim yet"),
     ),
     note(
         &["(", ")", "is", "as"],

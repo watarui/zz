@@ -422,6 +422,14 @@ pub enum Motion {
     },
     /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
     Change(Direction),
+    /// `g0` `g^`（`first_non_blank`）: カーソルのある段（折り返した見た目の行）の頭・最初の空白でない文字
+    ScreenRowStart {
+        first_non_blank: bool,
+    },
+    /// `g$`: カーソルのある段の最後の文字（回数があれば回数 - 1 段下の段）
+    ScreenRowEnd,
+    /// `gM`: 行の見た目の幅の真ん中（回数（1〜100）があれば、その割合の列）
+    LineMiddle(Option<usize>),
     /// `[(` `[{`（Backward）`])` `]}`（Forward）: 回数分外側の、閉じていない括弧
     Unclosed {
         open: char,
@@ -645,6 +653,17 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     motion('k', Motion::ScreenRow(Direction::Backward))
         .after(Lead::G),
+    motion('0', Motion::ScreenRowStart { first_non_blank: false })
+        .after(Lead::G),
+    motion('$', Motion::ScreenRowEnd)
+        .after(Lead::G),
+    // `g` のあとの案内は帯に収まる数（20）までなので、`g0` から思いつく `g^` と、めったに使わない `gM` は出さない
+    motion('^', Motion::ScreenRowStart { first_non_blank: true })
+        .after(Lead::G)
+        .unlisted(),
+    motion('M', Motion::LineMiddle(None))
+        .after(Lead::G)
+        .unlisted(),
     command('J', NO_OPERATOR, KeyCommand::Join(Joining::Raw))
         .after(Lead::G),
     command('v', NO_OPERATOR, KeyCommand::Reselect)

@@ -46,11 +46,19 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
+/// `g` のあとで、受け付けるが案内には出さない `g^` `gM`（案内を帯に収まる数にする）
+const fn g(prefix: &'static str) -> Case {
+    Case {
+        unlisted: "^ M",
+        ..case(prefix, Waiting::G(Place::Normal))
+    }
+}
+
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
-        unlisted: "I",
+        unlisted: "I ^ M",
         ..case(prefix, Waiting::G(place))
     }
 }
@@ -63,8 +71,8 @@ const fn operator(prefix: &'static str, operator: Operator) -> Case {
 }
 
 const CASES: &[Case] = &[
-    case("g", Waiting::G(Place::Normal)),
-    case("2g", Waiting::G(Place::Normal)),
+    g("g"),
+    g("2g"),
     g_without_insert("vg", Place::Visual),
     g_without_insert("Vg", Place::Visual),
     g_without_insert("dg", Place::AfterOperator(Operator::Delete)),

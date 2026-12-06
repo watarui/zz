@@ -5,6 +5,7 @@
 
 use super::Harness;
 use crate::vim::ModeKind;
+use crate::vim::harness::FixedWidth;
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {
@@ -193,4 +194,215 @@ fn bracket_motions_skip_brackets_in_quotes() {
         ("f( \"\\\\\"(\" |x)", "[(", "f( \"\\\\\"|(\" x)"),
         ("f( \"a\\\\\\\\\" ( |x)", "[(", "f( \"a\\\\\\\\\" |( x)"),
     ]);
+}
+
+/// [`check`] を、`columns` 列で折り返して（`None` なら折り返さずに。Neovim の `nowrap`）
+fn check_wrapped(columns: Option<usize>, cases: &[(&str, &str, &str)]) {
+    for &(text, keys, expected) in cases {
+        let mut vim = Harness::new(text);
+        if let Some(columns) = columns {
+            vim.wrap = Some(Box::new(FixedWidth(columns)));
+        }
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{columns:?} {text:?} {keys:?}");
+    }
+}
+
+/// 46 文字・5 文字・36 文字の行。20 列で折り返すと 3 段・1 段・2 段。カーソルは 1 行目の 2 段目
+const ROWS: &str =
+    "abcdefghijklmnopqrstuvwx|yz0123456789ABCDEFGHIJ\nshort\nabcdefghijklmnopqrstuvwxyz0123456789";
+
+/// [`ROWS`] の（行, 列）（1 始まり。Neovim の `line('.')` `col('.')`）にカーソルを置いたもの
+fn rows_at(line: usize, column: usize) -> String {
+    let text = ROWS.replace('|', "");
+    let offset = text
+        .split_inclusive('\n')
+        .take(line - 1)
+        .map(str::len)
+        .sum::<usize>()
+        + column
+        - 1;
+    format!("{}|{}", &text[..offset], &text[offset..])
+}
+
+/// `g0` `g^` `g$` はカーソルのある段の頭・最初の空白でない文字・最後の文字へ。回数付きの `g$` は回数 - 1 段下の
+/// 段の終わりへ（段の終わりを保つ。動き切れなければ動けるだけ動き、オペレータは当てない）
+#[test]
+fn screen_line_motions_use_the_wrapped_rows() {
+    let moves = [
+        ("g0", (1, 21)),
+        ("g^", (1, 21)),
+        ("g$", (1, 40)),
+        ("2g$", (1, 46)),
+        ("3g$", (2, 5)),
+        ("4g$", (3, 20)),
+        ("5g$", (3, 36)),
+        ("6g$", (3, 36)),
+        ("d6g$", (3, 36)),
+        // 回数のない `g$` は着いた列を、回数付きは段の終わりを保つ
+        ("g$j", (2, 5)),
+        ("2g$j", (2, 5)),
+        ("g$jk", (1, 40)),
+        ("2g$jk", (1, 46)),
+    ];
+    for (keys, (line, column)) in moves {
+        check_wrapped(Some(20), &[(ROWS, keys, &rows_at(line, column))]);
+    }
+    check_wrapped(
+        Some(20),
+        &[
+            // `g^` は空白だけの段なら次の段へ進む（行の最後の文字で止まる）
+            (
+                "aaaaaaaaaaaaaaaaaaaa    b|bbb",
+                "g^",
+                "aaaaaaaaaaaaaaaaaaaa    |bbbb",
+            ),
+            (
+                "aaaaaaaaaaaaaaaaaaaa      |      ",
+                "g^",
+                "aaaaaaaaaaaaaaaaaaaa           | ",
+            ),
+            ("aaaaaaaaaaaaaaaaaaa|a\nx", "g$", "aaaaaaaaaaaaaaaaaaa|a\nx"),
+            ("|\nab", "g$", "|\nab"),
+        ],
+    );
+}
+
+/// 段のモーションはオペレータ・Visual にも効き、`.` で繰り返せる。Visual で行の最後の段の終わりなら、改行まで選ぶ
+#[test]
+fn screen_line_motions_work_with_operators_and_visual() {
+    let rest = "\nshort\nabcdefghijklmnopqrstuvwxyz0123456789";
+    let edits = [
+        (
+            "9g$x",
+            "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ\nshort\nabcdefghijklmnopqrstuvwxyz01234567|8",
+        ),
+        ("dg0", "abcdefghijklmnopqrst|yz0123456789ABCDEFGHIJ"),
+        ("dg0.", "abcdefghijklmnopqrst|yz0123456789ABCDEFGHIJ"),
+        ("dg$", "abcdefghijklmnopqrstuvwx|EFGHIJ"),
+        ("dg$.", "abcdefghijklmnopqrstuvw|x"),
+        ("d2g$", "abcdefghijklmnopqrstuvw|x"),
+        ("vg0d", "abcdefghijklmnopqrst|z0123456789ABCDEFGHIJ"),
+        ("vg$d", "abcdefghijklmnopqrstuvwx|EFGHIJ"),
+    ];
+    for (keys, expected) in edits {
+        let expected = if expected.contains('\n') {
+            expected.to_string()
+        } else {
+            format!("{expected}{rest}")
+        };
+        check_wrapped(Some(20), &[(ROWS, keys, &expected)]);
+    }
+    check_wrapped(
+        Some(20),
+        &[
+            (
+                ROWS,
+                "d3g$",
+                "abcdefghijklmnopqrstuvw|x\nabcdefghijklmnopqrstuvwxyz0123456789",
+            ),
+            (ROWS, "d5g$", "abcdefghijklmnopqrstuvw|x"),
+            (
+                ROWS,
+                "v2g$d",
+                "abcdefghijklmnopqrstuvwx|short\nabcdefghijklmnopqrstuvwxyz0123456789",
+            ),
+            (ROWS, "v6g$d", "abcdefghijklmnopqrstuvw|x"),
+            ("a|b cd\nx", "vg$d", "a|x"),
+            (
+                "aaaaaaaaaaaaaaaaaaaa      |      ",
+                "dg^",
+                "aaaaaaaaaaaaaaaaaaaa      | ",
+            ),
+            ("|\nab", "vg$d", "|ab"),
+        ],
+    );
+    // 最後の段で回数付きの `g$` は、今の段の終わりへ動いて失敗する（オペレータは当てない）。`>` `<` は `g$` で
+    // 着いた列に着地する（`g0` `gM` は動く前の列）
+    check_wrapped(
+        Some(80),
+        &[
+            ("<i>t</|i>", "2g$", "<i>t</i|>"),
+            ("<i>t</|i>", "d2g$", "<i>t</i|>"),
+            ("|  {d}", "2g~g$", "  {d|}"),
+            ("ab\n|cd", "v3g$d", "ab\n|"),
+            ("    <i|>t</i>", ">g$", "        <i>|t</i>"),
+            (
+                "    <i|>t</i>\nabcdefghijkl",
+                ">2g$",
+                "        <i>t</i|>\n    abcdefghijkl",
+            ),
+            (
+                "    <i|>t</i>\nabcdefghijkl",
+                ">g0",
+                "      |  <i>t</i>\nabcdefghijkl",
+            ),
+            ("    <i|>t</i>", ">gM", "      |  <i>t</i>"),
+        ],
+    );
+}
+
+/// 折り返さないなら、行全体を 1 段とみなす（Neovim は画面に見えている列の端。行が画面より短ければ同じ）。
+/// 回数付きの `g$` は回数 - 1 行下（動けるだけ）の行末へ。保つ列は着いた列
+#[test]
+fn screen_line_motions_without_wrapping_use_the_whole_line() {
+    check_wrapped(
+        None,
+        &[
+            ("  ab c|d\nxyz w", "g0", "|  ab cd\nxyz w"),
+            ("  ab c|d\nxyz w", "g^", "  |ab cd\nxyz w"),
+            ("  a|b cd\nxyz w", "g$", "  ab c|d\nxyz w"),
+            ("ab|c d", "g$", "abc |d"),
+            ("|  \nab", "g^", " | \nab"),
+            ("  a|b cd\nxyzwvutsr", "g$j", "  ab cd\nxyzwvu|tsr"),
+            ("  a|b cd\nx\nxyzwvu", "2g$", "  ab cd\n|x\nxyzwvu"),
+            ("  a|b cd\nx\nxyzwvu", "2g$j", "  ab cd\nx\n|xyzwvu"),
+            ("a|b\n\ncd", "2g$", "ab\n|\ncd"),
+            ("a|b\ncd", "3g$", "ab\nc|d"),
+            ("ab\nc|d", "2g$", "ab\nc|d"),
+            ("a|b\ncd", "2g$x", "ab\n|c"),
+            // オペレータ・Visual
+            ("  a|b cd", "dg0", "|b cd"),
+            ("  a|b cd", "dg^", "  |b cd"),
+            ("  a|b cd", "dg$", "  |a"),
+            ("  a|b cd", "vg0d", "| cd"),
+            ("a|b\ncd", "d3g$", "|a"),
+            ("a|b\n\ncd", "d2g$", "|a\ncd"),
+            ("ab\nc|d", "d2g$", "ab\n|c"),
+            ("a|b\ncd", "v2g$d", "|a"),
+            ("|\nab", "dg$", "|\nab"),
+        ],
+    );
+}
+
+/// `gM` は行の見た目の幅の真ん中へ。回数（1〜100）があれば、その割合の列へ。折り返しとは関係ない
+#[test]
+fn g_capital_m_goes_to_the_middle_of_the_line() {
+    for columns in [None, Some(4)] {
+        check_wrapped(
+            columns,
+            &[
+                (
+                    ROWS,
+                    "gM",
+                    "abcdefghijklmnopqrstuvw|xyz0123456789ABCDEFGHIJ\nshort\nabcdefghijklmnopqrstuvwxyz0123456789",
+                ),
+                ("  ab|cdef", "gM", "  ab|cdef"),
+                ("|a\tbcd", "gM", "a|\tbcd"),
+                ("|日本語です", "gM", "日本|語です"),
+                ("|\nab", "gM", "|\nab"),
+                ("|abcdefghij", "50gM", "abcde|fghij"),
+                ("|abcdefghij", "100gM", "abcdefghi|j"),
+                ("|abcdefghij", "101gM", "abcde|fghij"),
+                ("|abcdefghij", "3gMx", "|bcdefghij"),
+                ("|abcdefghij", "gMgM", "abcde|fghij"),
+                // オペレータ・Visual
+                ("|abcdefghij", "dgM", "|fghij"),
+                ("|abcdefghij", "d100gM", "|j"),
+                ("|abc\nx", "v100gMd", "|x"),
+                ("|ab", "vgMd", "|"),
+                ("|\nab", "dgM", "|\nab"),
+            ],
+        );
+    }
 }
