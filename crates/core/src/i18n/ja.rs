@@ -500,7 +500,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Drop a half-typed command and the selection",
         "打ちかけのコマンドと選択をやめる",
     ),
-    ("Easy to add on top of * and #", "* と # の上にすぐ足せる"),
     ("Easy to add on top of p and P", "p と P の上にすぐ足せる"),
     ("Edit", "編集"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
@@ -623,6 +622,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Visual Line, move to the line break",
         "行単位の Visual で、改行の位置へ動く",
+    ),
+    (
+        "In Visual, * and # right after f x search the selection f x made",
+        "Visual で f x のすぐあとの * と # は、f x で動いたあとの選択を探す",
     ),
     (
         "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)",
@@ -859,6 +862,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はレジスタを空にする。残すほうが役に立ち、「消すものがなければ d でも c でもレジスタを変えない」の 1 つの規則になる",
     ),
     (
+        "Neovim expands its * mapping while f reads its character, so it searches the selection from before f (and nothing when f fails). A quirk of its mappings",
+        "Neovim は f が文字を読むときに * の割り当てを展開するので、f で動く前の選択を探す（f が失敗すると探さない）。割り当ての癖",
+    ),
+    (
         "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt",
         "Neovim は選択の端が引用符の上か、引用符のすぐ内側かで広げ方を変える。zz は引用符の組の決め方が違う（ci\"）ので、引用符のオブジェクトを作り直す必要がある",
     ),
@@ -1042,8 +1049,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Other :set options", "ほかの :set の項目"),
     ("Other Vim keys", "ほかの Vim のキー"),
     (
-        "Other defaults of Neovim only (* # @ Q in Visual, ]b [b and the like)",
-        "ほかの Neovim だけの既定の割り当て（Visual の * # @ Q、]b [b など）",
+        "Other defaults of Neovim only (@ Q in Visual, ]b [b and the like)",
+        "ほかの Neovim だけの既定の割り当て（Visual の @ Q、]b [b など）",
     ),
     ("Other keys", "ほかのキー"),
     (
@@ -1285,8 +1292,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Scroll up half a screen", "半画面上へスクロールする"),
     ("Search backward", "前へ検索する"),
     (
+        "Search backward for the selected text",
+        "選んだ文字列を前へ検索する",
+    ),
+    (
         "Search backward for the word under the cursor",
         "カーソルの単語を前へ検索する",
+    ),
+    (
+        "Search backward for the word under the cursor, also inside longer words",
+        "カーソルの単語を、長い単語の一部も含めて前へ検索する",
     ),
     ("Search commands", "コマンドを検索"),
     (
@@ -1295,8 +1310,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Search forward", "次へ検索する"),
     (
+        "Search forward for the selected text",
+        "選んだ文字列を次へ検索する",
+    ),
+    (
         "Search forward for the word under the cursor",
         "カーソルの単語を次へ検索する",
+    ),
+    (
+        "Search forward for the word under the cursor, also inside longer words",
+        "カーソルの単語を、長い単語の一部も含めて次へ検索する",
     ),
     (
         "Search highlight is always on (no :set hls) and only the visible part is painted",
@@ -1307,10 +1330,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "検索のオフセット・回数付きの検索・一致をテキストオブジェクトにする",
     ),
     ("Search tabs and files", "タブとファイルを検索"),
-    (
-        "Search the word under the cursor, also inside longer words",
-        "カーソルの単語を、長い単語の一部も含めて検索する",
-    ),
     ("Select All", "すべてを選択"),
     ("Select Last Tab", "最後のタブを選ぶ"),
     ("Select Next Occurrence", "次の同じ語を選ぶ"),

@@ -87,7 +87,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.out.extend(std::iter::repeat_n(Command::Redo, count));
             }
             KeyCommand::SearchAgain { reversed } => self.search_again(reversed),
-            KeyCommand::SearchWord(direction) => self.search_word_under_cursor(direction),
+            KeyCommand::SearchWord(direction) => self.search_word_under_cursor(direction, true),
+            KeyCommand::SearchWordPart(direction) => {
+                self.search_word_under_cursor(direction, false);
+            }
+            KeyCommand::SearchSelection(direction) => self.search_selection(direction),
             // オペレータのあと（`d/foo` `c?bar`）なら、確定したら見つけた所までに当てる
             KeyCommand::CommandLine(prompt) => {
                 let operator = self.vim.pending.operator.map(|(operator, _)| operator);

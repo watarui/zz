@@ -7,7 +7,9 @@ use std::ops::Range;
 use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
-use crate::vim::state::{CaseOptions, CommandLine, Highlight, LastSearch, SmartCase};
+use crate::vim::state::{
+    CaseOptions, CommandLine, Highlight, LastSearch, SmartCase, Visual, VisualKind,
+};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -43,6 +45,34 @@ fn word_pattern(word: &str) -> String {
     } else {
         escaped
     }
+}
+
+/// Vim の検索が当てる一致を前から順に並べる（空の一致は除く）。行ごとに行頭から重ならないように探し、
+/// 行をまたぐ一致のあとは次の行の行頭から探し直す（Vim の `cpoptions` の `c`）。そのため、行をまたぐ一致と
+/// 次の行の一致は重なることがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）
+fn vim_matches(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
+    let mut matches = Vec::new();
+    let mut at = 0;
+    while let Some(found) = regex.find_at(text, at) {
+        let range = found.range();
+        if range.is_empty() {
+            let Some(ch) = text[range.start..].chars().next() else {
+                break;
+            };
+            at = range.start + ch.len_utf8();
+            continue;
+        }
+        let line_end = text[range.start..]
+            .find('\n')
+            .map_or(text.len(), |end| range.start + end);
+        at = if range.end > line_end {
+            line_end + 1
+        } else {
+            range.end
+        };
+        matches.push(range);
+    }
+    matches
 }
 
 const fn reversed(direction: Direction) -> Direction {
@@ -101,14 +131,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `*` `#`: カーソルの上か後ろの単語（[`crate::vim::text::VimText::identifier_at_or_after`]）を、
-    /// 単語全体として前後に探す
-    pub(super) fn search_word_under_cursor(&mut self, direction: Direction) {
+    /// 単語全体として（`whole`）前後に探す。`g*` `g#` は長い単語の一部も探す
+    pub(super) fn search_word_under_cursor(&mut self, direction: Direction, whole: bool) {
         let cursor = self.cursor();
         let Some(range) = self.text.identifier_at_or_after(cursor) else {
             self.notify(Notice::NoStringUnderCursor);
             return;
         };
-        let pattern = word_pattern(&self.text.substring(range.clone()));
+        let word = self.text.substring(range.clone());
+        let pattern = if whole {
+            word_pattern(&word)
+        } else {
+            regex::escape(&word)
+        };
         self.vim.memory.last_search = Some(LastSearch {
             pattern: pattern.clone(),
             direction,
@@ -116,6 +151,84 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             highlight: Highlight::Shown,
         });
         self.search_repeatedly(&pattern, SmartCase::Ignored, range.start, direction);
+    }
+
+    /// Visual の `*` `#`: 選んだ文字列をそのまま探す（Neovim の既定の割り当て。`/` の検索と同じく smartcase が
+    /// 効く）。選択を抜けて、動かしていた端から回数分探す。後ろへ探すとき、端が選択の始まりにないなら、
+    /// 選択そのものを数えないように 1 回多く探す（Neovim と同じ）
+    pub(super) fn search_selection(&mut self, direction: Direction) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        let pattern = self.selection_pattern(visual);
+        let mut count = self.take_count();
+        self.exit_visual();
+        if pattern.is_empty() {
+            self.notify(Notice::NoStringUnderCursor);
+            return;
+        }
+        if direction == Direction::Backward && self.head_after_selection_start(visual) {
+            count += 1;
+        }
+        self.vim.memory.last_search = Some(LastSearch {
+            pattern: pattern.clone(),
+            direction,
+            smart_case: SmartCase::Applies,
+            highlight: Highlight::Shown,
+        });
+        // 選択を抜けたカーソル（行末の改行の上なら、その前の文字）から探す
+        let cursor = self.text.clamp_normal(visual.head);
+        let mut offset = cursor;
+        for _ in 0..count {
+            let Some(found) = self.find(&pattern, SmartCase::Applies, offset, direction, Quiet::No)
+            else {
+                return;
+            };
+            offset = found.start;
+        }
+        self.remember_jump(cursor);
+        self.move_found(offset);
+    }
+
+    /// 選んだ文字列を探すパターン。行をまたぐなら行ごとに改行でつなぐ（行単位なら行末の改行を含めない。
+    /// 文字単位で行末まで選んでいても、最後の改行は含めない）
+    fn selection_pattern(&self, visual: Visual) -> String {
+        let text = match visual.kind {
+            VisualKind::Char => {
+                let upper = visual.upper();
+                let end = if self.text.char_at(upper) == Some('\n') {
+                    upper
+                } else {
+                    self.text.next(upper).min(self.text.len())
+                };
+                self.text.substring(visual.lower()..end.max(visual.lower()))
+            }
+            VisualKind::Line => {
+                let start = self.text.line_range(self.text.line(visual.lower())).start;
+                let end = self.text.line_range(self.text.line(visual.upper())).end;
+                self.text.substring(start..end)
+            }
+            VisualKind::Block => self
+                .block_ranges(visual)
+                .into_iter()
+                .map(|range| self.text.substring(range))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        regex::escape(&text)
+    }
+
+    /// 動かしていた端が、選んだ文字列の始まりより後ろにあるか（Neovim の `#` が数を 1 増やす条件）
+    fn head_after_selection_start(&self, visual: Visual) -> bool {
+        let line = |offset| self.text.line(offset);
+        let column = |offset| offset - self.text.line_range(line(offset)).start;
+        let (head, anchor) = (visual.head, visual.anchor);
+        line(head) > line(anchor)
+            || match visual.kind {
+                VisualKind::Char => line(head) == line(anchor) && head > anchor,
+                VisualKind::Line => column(head) != 0,
+                VisualKind::Block => column(head) > column(anchor),
+            }
     }
 
     /// `n` `N`（`reverse`）: 直前の検索を同じ向き / 逆向きに繰り返す
@@ -192,14 +305,45 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Direction::Forward => self.text.next(from).min(self.text.len()),
             Direction::Backward => from,
         };
+        let line_end = self.text.line_range(self.text.line(from)).end;
         let Ok(query) = vim_query(pattern, None, self.case_options(smart_case)) else {
             if quiet == Quiet::No {
                 self.notify(Notice::InvalidPattern(pattern.to_string()));
             }
             return None;
         };
-        let text = self.text.substring(0..self.text.len());
-        let found = query.find_next(&text, start, direction);
+        // Vim の行は最後の行も改行で終わる（`\n` は最後の行の行末にも当たる）。一致の終わりはテキストの中に丸める
+        let mut text = self.text.substring(0..self.text.len());
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let len = self.text.len();
+        let matches = query.regex().map(|regex| {
+            let mut matches = vim_matches(regex, &text);
+            for range in &mut matches {
+                range.end = range.end.min(len);
+            }
+            matches
+        });
+        let found = matches.and_then(|matches| {
+            let found = match direction {
+                // 行末（改行の上）で始まる一致は、カーソルの行では 1 つ前の位置で始まるとみなす（Vim と同じ。
+                // 行末の文字の上から `/\n` で次の行へ進む）
+                Direction::Forward => matches.iter().find(|range| {
+                    if range.start == line_end {
+                        range.start > start
+                    } else {
+                        range.start >= start
+                    }
+                }),
+                Direction::Backward => matches.iter().rev().find(|range| range.start < start),
+            };
+            let wrapped = match direction {
+                Direction::Forward => matches.first(),
+                Direction::Backward => matches.last(),
+            };
+            found.or(wrapped).cloned()
+        });
         if found.is_none() && quiet == Quiet::No {
             self.notify(Notice::PatternNotFound(pattern.to_string()));
         }

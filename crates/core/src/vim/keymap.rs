@@ -209,6 +209,8 @@ impl Places {
     pub const NO_OPERATOR: Self = Self(3);
     /// Visual とオペレータのあと（Normal では効かない）
     pub const NOT_NORMAL: Self = Self(6);
+    /// Normal とオペレータのあと（Visual では効かない）
+    pub const NOT_VISUAL: Self = Self(5);
 
     #[must_use]
     pub const fn contains(self, place: Place) -> bool {
@@ -288,6 +290,10 @@ pub enum KeyCommand {
     SearchAgain { reversed: bool },
     /// カーソルの単語を探す（`*` `#`）
     SearchWord(Direction),
+    /// カーソルの単語を、長い単語の一部も含めて探す（`g*` `g#`）
+    SearchWordPart(Direction),
+    /// 選んだ文字列を探す（Visual の `*` `#`。Neovim だけの既定の割り当て）
+    SearchSelection(Direction),
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
     CommandLine(Prompt),
     /// 検索バーを開く（`g/`。Vim の `/` はコマンドラインのまま）
@@ -435,6 +441,7 @@ const VISUAL: Places = Places::VISUAL;
 const OPERATOR: Places = Places::OPERATOR;
 const NO_OPERATOR: Places = Places::NO_OPERATOR;
 const NOT_NORMAL: Places = Places::NOT_NORMAL;
+const NOT_VISUAL: Places = Places::NOT_VISUAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
     key(ch, ALL, Bound::Motion(motion))
@@ -588,8 +595,10 @@ pub const VIM: &[Binding] = &[
     command(',', ALL, KeyCommand::RepeatFind { reversed: true }),
     command('n', ALL, KeyCommand::SearchAgain { reversed: false }),
     command('N', ALL, KeyCommand::SearchAgain { reversed: true }),
-    command('*', NORMAL, KeyCommand::SearchWord(Direction::Forward)),
-    command('#', NORMAL, KeyCommand::SearchWord(Direction::Backward)),
+    command('*', NOT_VISUAL, KeyCommand::SearchWord(Direction::Forward)),
+    command('#', NOT_VISUAL, KeyCommand::SearchWord(Direction::Backward)),
+    command('*', VISUAL, KeyCommand::SearchSelection(Direction::Forward)),
+    command('#', VISUAL, KeyCommand::SearchSelection(Direction::Backward)),
     command('/', ALL, KeyCommand::CommandLine(Prompt::SearchForward)),
     command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
@@ -637,6 +646,10 @@ pub const VIM: &[Binding] = &[
     command('/', NORMAL, KeyCommand::OpenFindBar)
         .after(Lead::G)
         .own(crate::text!("Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search")),
+    command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward))
+        .after(Lead::G),
+    command('#', ALL, KeyCommand::SearchWordPart(Direction::Backward))
+        .after(Lead::G),
     // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
     command('I', NOT_NORMAL, KeyCommand::LineStartOnly)
         .after(Lead::G)

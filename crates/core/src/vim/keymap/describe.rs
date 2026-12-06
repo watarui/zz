@@ -190,6 +190,18 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::SearchWord(Backward) => {
             crate::text!("Search backward for the word under the cursor")
         }
+        KeyCommand::SearchWordPart(Forward) => {
+            crate::text!("Search forward for the word under the cursor, also inside longer words")
+        }
+        KeyCommand::SearchWordPart(Backward) => {
+            crate::text!("Search backward for the word under the cursor, also inside longer words")
+        }
+        KeyCommand::SearchSelection(Forward) => {
+            crate::text!("Search forward for the selected text")
+        }
+        KeyCommand::SearchSelection(Backward) => {
+            crate::text!("Search backward for the selected text")
+        }
         KeyCommand::CommandLine(Prompt::SearchForward) => crate::text!("Search forward"),
         KeyCommand::CommandLine(Prompt::SearchBackward) => crate::text!("Search backward"),
         KeyCommand::CommandLine(Prompt::Ex) => crate::text!("Type an Ex command"),

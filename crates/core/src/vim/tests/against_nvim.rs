@@ -41,7 +41,7 @@
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
 //!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
 //!   コマンドは比べない（[`Skip::EmptyLastLine`]。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
-//! - Neovim だけの既定のキーの割り当て（Visual の `*` `#` `@` `Q`、`gc` `gr*` `[d` など）
+//! - Neovim だけの既定のキーの割り当て（Visual の `@` `Q`、`gc` `gr*` `[d` など。Visual の `*` `#` は zz にもある）
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （台帳の「入れるつもり」）
 //!
@@ -75,7 +75,8 @@ use crate::vim::command::Prompt;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, Visual, VisualKind,
+    CharCommand, Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, Visual,
+    VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 
@@ -374,7 +375,7 @@ fn visual_command(rng: &mut Rng) -> String {
         .collect();
     let mut actions = vec![
         "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
-        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
+        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>", "*", "#",
     ];
     // `I` `A` は矩形だけ（テキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
     if start == "<C-v>" && !object {
@@ -437,7 +438,9 @@ fn command(rng: &mut Rng) -> String {
             }
             1 => format!("{}<CR>", rng.pick(EX_COMMANDS)),
             _ => rng
-                .pick(&["*", "#", "n", "N", "dn", "ma", "'a", "`a", "d'a"])
+                .pick(&[
+                    "*", "#", "n", "N", "dn", "ma", "'a", "`a", "d'a", "g*", "g#", "dg*",
+                ])
                 .to_string(),
         },
     }
@@ -720,6 +723,8 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 struct Typed {
     /// `r` を打った（Neovim はそのあとの `R` まで replace stack を残す）
     replaced_char: bool,
+    /// 直前に、Visual の `f` `t` `F` `T` の文字を打った（[`Skip::StarRightAfterFind`]）
+    find_char: bool,
     /// 今の置換モードで打ったもの（置換モードを抜けたら忘れる）
     replace: ReplaceTyped,
 }
@@ -766,6 +771,11 @@ impl Typed {
     fn note(&mut self, vim: &Harness, key: &str) {
         let mode = &vim.vim.mode;
         self.replaced_char |= key == "r" && matches!(mode, Mode::Normal | Mode::Visual(_));
+        self.find_char = matches!(mode, Mode::Visual(_))
+            && matches!(
+                vim.vim.pending.prefix,
+                Some(Prefix::Char(CharCommand::Find(_)))
+            );
         self.replace = if matches!(mode, Mode::Replace(_)) {
             self.replace.after(vim, key)
         } else {
@@ -802,7 +812,11 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 8] = [
+    let star_right_after_find = typed.find_char
+        && matches!(vim.vim.mode, Mode::Visual(_))
+        && vim.vim.pending.prefix.is_none()
+        && matches!(key, "*" | "#");
+    let checks: [(Skip, bool); 9] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -823,6 +837,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::CountedObjectRepeat, counted_object_repeat(vim, key)),
         (Skip::JoinFromLastLine, joins_from_the_last_line(vim, key)),
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
+        (Skip::StarRightAfterFind, star_right_after_find),
     ];
     checks
         .into_iter()
@@ -1398,6 +1413,7 @@ fn every_skip_has_a_case() {
             Skip::JoinFromLastLine => ("a|b", "3J"),
             Skip::CountedObjectRepeat => ("|a b c d e", "daw2."),
             Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
+            Skip::StarRightAfterFind => ("|ab ab", "vfb*"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

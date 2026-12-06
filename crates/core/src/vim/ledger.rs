@@ -206,6 +206,10 @@ pub enum Skip {
     /// 編集で最後の行が空になったあとのキー。zz は改行で終わるテキストの後ろの空の行を行と数えないが、
     /// 差分テストは Neovim に 1 行として渡すので比べても意味がない
     EmptyLastLine,
+    /// Visual の `f` `t` `F` `T` とその文字のすぐあとの `*` `#`。Neovim は `f` の文字を読むときに次のキーの割り当て
+    /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
+    /// 失敗すると探さない
+    StarRightAfterFind,
 }
 
 impl Skip {
@@ -227,6 +231,7 @@ impl Skip {
         Self::JoinFromLastLine,
         Self::CountedObjectRepeat,
         Self::EmptyLastLine,
+        Self::StarRightAfterFind,
     ];
 }
 
@@ -572,6 +577,18 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::EmptyLastLine),
         crate::text!("Gives the same result as editing the file in Neovim"),
     ),
+    note(
+        &["vfx*"],
+        crate::text!("In Visual, * and # right after f x search the selection f x made"),
+        skipped(Skip::StarRightAfterFind),
+        crate::text!(
+            "Neovim expands its * mapping while f reads its character, so it searches the selection from before f (and nothing when f fails). A quirk of its mappings"
+        ),
+    )
+    .on(&[
+        Row::key_in('*', Places::VISUAL),
+        Row::key_in('#', Places::VISUAL),
+    ]),
     // Neovim と違う。差分テストはそのキーを作らない
     note(
         &["u", "Ctrl-r"],
@@ -851,12 +868,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Easy to add on top of p and P"),
     ),
     note(
-        &["g*", "g#"],
-        crate::text!("Search the word under the cursor, also inside longer words"),
-        Stance::OnRequest,
-        crate::text!("Easy to add on top of * and #"),
-    ),
-    note(
         &["[(", "[{", "])", "]}"],
         crate::text!("Jump to the unclosed bracket around the cursor"),
         Stance::OnRequest,
@@ -908,8 +919,8 @@ pub const NOTES: &[Note] = &[
         crate::text!("zz is not an IDE"),
     ),
     note(
-        &["*", "#", "@", "Q", "]b", "[b"],
-        crate::text!("Other defaults of Neovim only (* # @ Q in Visual, ]b [b and the like)"),
+        &["@", "Q", "]b", "[b"],
+        crate::text!("Other defaults of Neovim only (@ Q in Visual, ]b [b and the like)"),
         Stance::Rejected,
         crate::text!("New mappings that Vim does not have. Anything needed is decided one by one"),
     ),
