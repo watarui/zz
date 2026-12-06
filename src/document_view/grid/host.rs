@@ -600,7 +600,7 @@ impl DocumentView {
         cx: &App,
     ) -> Option<gpui_kit::Hsla> {
         let pane = self.body.table()?.read(cx);
-        let colors = super::cells::Colors::new(cx);
+        let colors = super::render::Colors::new(cx);
         pane.table.read(cx).delegate().found_color(pos, &colors)
     }
 

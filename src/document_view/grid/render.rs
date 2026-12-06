@@ -1,7 +1,7 @@
 //! 表を `DataTable` に描かせる: 表の Entity の描画（`Render`）と、描くための写し（[`GridDelegate`]）・
 //! その入れ直し・スクロール・検索の一致のセル。
 //!
-//! セルの見た目（色・見出し・行番号・セル）と `DataTable` への答え方は `cells`。
+//! 表を描く色（[`Colors`]）もここ。セルの見た目（見出し・行番号・セル）と `DataTable` への答え方は `cells`。
 //!
 //! 検索の一致を含むセル（検索バーを開いているときに塗る）も、ここで求めて写しに入れる。どのセルが一致を含むかは
 //! Core（`zz_core::sheet::found`）が決め、ここでは表が配置した見えている行と列の前後 1 画面分だけを渡す
@@ -16,8 +16,8 @@ use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
 };
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
-    ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, Window, div,
+    App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    Render, ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, Window, div,
 };
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
@@ -25,9 +25,14 @@ use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
 use zz_core::sheet::shown::Shown;
 
-use super::cells::Colors;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
 use super::{GridData, GridPane, TABLE_ID};
+use crate::document_view::editor::editor_background;
+// 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
+use crate::document_view::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
+
+/// 見出しの地に混ぜる文字の色の割合
+const HEAD_TINT: f32 = 0.08;
 
 /// `DataTable` に渡す、描くための写し。
 ///
@@ -53,6 +58,45 @@ pub(super) struct GridDelegate {
     pub(super) found: Found,
     /// 並べ替えバーで打っている鍵（大事な順。見出しに順番と向きを出す。バーを閉じていれば空）
     pub(super) sort: Vec<ColumnSort>,
+}
+
+/// 表を描く色
+#[derive(Clone, Copy)]
+pub(super) struct Colors {
+    /// マス目の線
+    pub(super) line: Hsla,
+    /// 見出し（列の番号・行番号・固定した行）の地。本文と見分けられるよう、少しだけ色を変える
+    pub(super) head: Hsla,
+    /// 見出しと行番号の文字
+    pub(super) muted: Hsla,
+    pub(super) foreground: Hsla,
+    pub(super) background: Hsla,
+    pub(super) selection: Hsla,
+    pub(super) cursor: Hsla,
+    /// 検索の一致を含むセルに重ねる色と、選んでいる一致を含むセルに重ねる濃い色
+    pub(super) found: Hsla,
+    pub(super) current_found: Hsla,
+}
+
+impl Colors {
+    pub(super) fn new(cx: &App) -> Self {
+        let theme = cx.theme();
+        let style = &theme.highlight_theme.style;
+        let foreground = style.editor_foreground.unwrap_or(theme.foreground);
+        let background = editor_background(cx);
+        Self {
+            line: theme.table_row_border,
+            // 本文の色に文字の色を少し混ぜる（暗い配色では明るく、明るい配色では暗くなる）
+            head: background.blend(foreground.opacity(HEAD_TINT)),
+            muted: theme.table_head_foreground,
+            foreground,
+            background,
+            selection: theme.selection,
+            cursor: theme.caret,
+            found: theme.warning.opacity(FOUND_ALPHA),
+            current_found: theme.warning.opacity(CURRENT_FOUND_ALPHA),
+        }
+    }
 }
 
 impl GridDelegate {
