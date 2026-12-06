@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use zz_core::app::diff::{self, Anchor, Diff, Granularity, Job, LineInfo, Listings};
 use zz_core::app::document::Override;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, TabTitle};
 use zz_core::search::Direction;
 use zz_core::vim::TabRequest;
 
@@ -180,6 +180,11 @@ impl DiffView {
 
     pub fn title(&self) -> String {
         self.diff.title()
+    }
+
+    /// タブの名前を左右に分けたまま（タブバーで切り詰めるときは左右を別々に切る）
+    pub fn tab_title(&self) -> TabTitle<'_> {
+        self.diff.tab_title()
     }
 
     pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {

@@ -34,6 +34,7 @@ use zz_core::config::TabStyle;
 use super::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, RevealInFileManager, TogglePin,
 };
+use super::hosted::Hosted;
 use super::{Open, Workspace};
 use crate::i18n::{t, tf};
 
@@ -134,10 +135,8 @@ impl Workspace {
     }
 
     /// タブに出す名前（スタイルに合わせて切り詰めたもの。選んでいるタブは全部）
-    fn tab_label(&self, id: DocumentId, title: &str) -> String {
-        self.tab_style()
-            .label(title, id == self.tabs.selected())
-            .into_owned()
+    fn tab_label(&self, id: DocumentId, hosted: &Hosted, cx: &gpui_kit::App) -> String {
+        hosted.label(self.tab_style(), id == self.tabs.selected(), cx)
     }
 
     /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
@@ -162,7 +161,7 @@ impl Workspace {
     #[cfg(test)]
     pub(super) fn tab_labels(&self, cx: &gpui_kit::App) -> Vec<String> {
         let tabs = self.tabs.tabs().iter();
-        tabs.filter_map(|tab| Some(self.tab_label(tab.id, &self.panes.get(&tab.id)?.title(cx))))
+        tabs.filter_map(|tab| Some(self.tab_label(tab.id, self.panes.get(&tab.id)?, cx)))
             .collect()
     }
 
@@ -273,7 +272,7 @@ impl Workspace {
                         });
                     let id = tab.id;
                     let title = hosted.title(cx);
-                    let label = self.tab_label(id, &title);
+                    let label = self.tab_label(id, hosted, cx);
                     let shortened = label != title;
                     let unsaved = hosted.has_unsaved_changes(cx);
                     // ドラッグして別のタブの上に落とすと、その位置へ動かす
