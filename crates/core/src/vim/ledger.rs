@@ -920,12 +920,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("They need rules per language. :{range}! and the AI cover them"),
     ),
     note(
-        &["U"],
-        crate::text!("Undo all the changes on the last changed line"),
-        Stance::Rejected,
-        crate::text!("The editor history has no steps per line. u covers it"),
-    ),
-    note(
         &["mA", "'[", "'.", "g;", "g,"],
         crate::text!("Uppercase marks, automatic marks and the change list"),
         Stance::Rejected,

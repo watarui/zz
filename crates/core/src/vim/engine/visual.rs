@@ -199,6 +199,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             };
             let first = self.text.line(visual.lower());
             let last = self.text.line(visual.upper());
+            if first == last {
+                self.save_line_at(visual.head);
+            }
             self.format_lines(first, last, cursor);
             return;
         }
@@ -206,6 +209,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(direction) = shift_direction(operator) {
             let times = self.take_count();
             self.clear_pending();
+            self.save_line_for_visual(visual);
             if visual.kind == VisualKind::Block {
                 self.shift_block(visual, direction, times);
             } else {
@@ -281,6 +285,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(visual) = self.vim.mode.visual() else {
             return;
         };
+        self.save_line_for_visual(visual);
         if visual.kind == VisualKind::Block {
             self.transform_block(visual, transform);
             return;

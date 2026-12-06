@@ -30,6 +30,8 @@ pub(super) struct Formatted {
     /// の中の行とバイト数）。Neovim は折り返す所を探すのにカーソルを幅の列へ動かして戻し、そこで覚えた見た目の列を
     /// 古いまま残す: 整形のあとのカーソルがちょうどこの位置なら、上下に動くときの列が幅になる
     pub stuck: Option<(usize, usize)>,
+    /// どこかで折り返したか（Neovim は折り返すたびに行を開き、`U` で戻す行を忘れる）
+    pub broke: bool,
 }
 
 const fn is_white(byte: u8) -> bool {
@@ -54,6 +56,7 @@ pub(super) fn format_lines(
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut moved = None;
     let mut stuck = None;
+    let mut broke = false;
     let mut index = 0;
     while index < lines.len() {
         let first = &lines[index];
@@ -80,6 +83,7 @@ pub(super) fn format_lines(
                 let broken =
                     break_line(joined, width, tab_width, column, &Earlier::new(&out, above));
                 let mut pieces = broken.pieces;
+                broke |= pieces.len() > 1;
                 joined = pieces.pop().unwrap_or_default();
                 column = match broken.moved {
                     Some((piece, column)) if piece < pieces.len() => {
@@ -102,6 +106,7 @@ pub(super) fn format_lines(
         stuck = broken
             .stuck
             .map(|column| (start + broken.pieces.len() - 1, column));
+        broke |= broken.pieces.len() > 1;
         out.extend(broken.pieces);
         index = last + 1;
     }
@@ -109,6 +114,7 @@ pub(super) fn format_lines(
         lines: out,
         tracked: moved,
         stuck,
+        broke,
     }
 }
 

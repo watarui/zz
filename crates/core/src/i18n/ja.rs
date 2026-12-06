@@ -1535,10 +1535,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "エディタコンポーネントがカーソルの上下に 3 行を残してスクロールし直すので、同じ行数にそろえる",
     ),
     (
-        "The editor history has no steps per line. u covers it",
-        "エディタの履歴に行ごとの段がない。u で足りる",
-    ),
-    (
         "The empty line after a final line break does not count as a line",
         "改行で終わるテキストの後ろの空の行は、行として数えない",
     ),

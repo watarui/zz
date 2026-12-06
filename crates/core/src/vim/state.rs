@@ -914,6 +914,32 @@ pub enum SmartCase {
     Ignored,
 }
 
+/// `U` で戻す行（Neovim の `b_u_line_ptr` `b_u_line_lnum` `b_u_line_colnr`）
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LineUndo {
+    pub saved: Option<SavedLine>,
+    /// Insert / 置換モードで、次にテキストを変えるときに行を覚えるか（入ったときと、矢印で動いたあと。Neovim の
+    /// `ins_need_undo` と `arrow_used`）
+    pub on_next_change: bool,
+    /// 脱出シーケンス（`jk`）の 1 文字目を打つ前に行を覚えたなら、その前の覚え。続けて抜けたら、打たなかった
+    /// ことになるので戻す
+    pub before_escape: Option<Remembered>,
+}
+
+/// 覚えていた行（なければ `None`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remembered(pub Option<SavedLine>);
+
+/// 1 行だけを変えたときに覚えた、変える前の行
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedLine {
+    /// 行番号。あとで上に行を足したり消したりしても動かさない（Neovim と同じく、`U` はその番号の行を戻す）
+    pub line: usize,
+    pub text: String,
+    /// `U` のあとのカーソルの列（行頭からのバイト数）。覚えたときのカーソルの列
+    pub column: usize,
+}
+
 /// モードをまたいで覚えておくもの
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Memory {
@@ -949,6 +975,8 @@ pub struct Memory {
     pub last_ex: Option<String>,
     /// `gq` `gw` で整形する幅（Vim の 'textwidth'。`:set tw`。0 なら [`crate::vim::format::DEFAULT_TEXT_WIDTH`]）
     pub text_width: usize,
+    /// `U` で戻す行
+    pub line_undo: LineUndo,
 }
 
 #[cfg(test)]

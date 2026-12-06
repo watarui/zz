@@ -16,6 +16,7 @@ use crate::vim::text::VimText;
 
 use super::Step;
 use super::insert::untouched_indent;
+use super::line_undo::save_line_before_inserting;
 
 /// `before` と `after` の違う所: `before` の中の範囲と、そこに入る `after` の文字列（前後の同じ所を除く。文字の境界に合わせる）
 fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
@@ -400,6 +401,8 @@ impl<'a> Replay<'a> {
         if !inserted.is_empty() {
             insert.typed();
         }
+        let text = VimText::new(&self.buffer);
+        save_line_before_inserting(&mut vim.memory.line_undo, &text, at, inserted);
         let commands = vec![
             Command::Replace {
                 range: start..at,

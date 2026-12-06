@@ -282,6 +282,8 @@ pub enum KeyCommand {
     Increment { sign: Sign, progressive: bool },
     /// 元に戻す（`u`）
     Undo,
+    /// 最後に変えた 1 行を、変える前に戻す（`U`）
+    UndoLine,
     /// やり直す（`Ctrl-r`）
     Redo,
     /// 直前の `f` `F` `t` `T` を繰り返す（`;`。逆向きは `,`）
@@ -585,6 +587,7 @@ pub const VIM: &[Binding] = &[
     command('p', NO_OPERATOR, KeyCommand::Put(PutSide::After)),
     command('P', NO_OPERATOR, KeyCommand::Put(PutSide::Before)),
     command('u', NORMAL, KeyCommand::Undo),
+    command('U', NORMAL, KeyCommand::UndoLine),
     // 探す
     command(';', ALL, KeyCommand::RepeatFind { reversed: false }),
     command(',', ALL, KeyCommand::RepeatFind { reversed: true }),

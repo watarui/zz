@@ -192,6 +192,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `:d`。カーソルは最初の空白でない文字へ（Normal の `dd` と違い、列を保たない。Neovim と同じ）
     fn delete_lines(&mut self, lines: Range<usize>) {
         self.vim.mode = Mode::Normal;
+        self.forget_line_undo();
         let cursor = self.text.line_range(lines.start).start;
         let last = lines.end - 1;
         self.apply_linewise(
@@ -214,8 +215,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let content = self.text.line_text(line);
             !content.is_empty() && shift_line(&content, direction, width) == content
         });
+        let kept = self.kept_landing(self.cursor());
+        // 1 行なら変える前に覚える。`U` のあとのカーソルは、その行の保っていた列（Neovim は先にそこへ動く）
+        if lines.len() == 1 {
+            let at = kept.on(&self.text, lines.start);
+            self.save_line_at(at);
+        }
         let landing = if unchanged {
-            self.kept_landing(self.cursor())
+            kept
         } else {
             Landing::FirstNonBlank
         };

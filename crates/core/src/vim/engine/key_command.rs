@@ -77,6 +77,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let count = self.take_count();
                 self.out.extend(std::iter::repeat_n(Command::Undo, count));
             }
+            // 回数は使わない（Neovim と同じ）
+            KeyCommand::UndoLine => self.undo_line(),
             KeyCommand::Redo => {
                 let count = self.take_count();
                 self.out.extend(std::iter::repeat_n(Command::Redo, count));
@@ -138,7 +140,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(recording) = &mut self.vim.memory.recording else {
             return;
         };
-        let at = recording.keys.last().map_or(Millis::default(), |key| key.at);
+        let at = recording
+            .keys
+            .last()
+            .map_or(Millis::default(), |key| key.at);
         let key = |ch: char| KeyInput::plain(Key::Char(ch), at);
         recording.keys = match put {
             PutOver::Swap => vec![key('d')],

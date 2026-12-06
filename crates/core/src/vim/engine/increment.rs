@@ -15,6 +15,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let count = self.take_count();
         let delta = signed(count, add);
         let cursor = self.cursor();
+        // 数がなくても、変える前の行として覚える（Neovim と同じ）
+        self.save_line_at(cursor);
         let line = self.text.line_range(self.text.line(cursor));
         let content = self.text.substring(line.clone());
         let Some((range, text)) = number::add(&content, cursor - line.start, delta) else {
@@ -32,6 +34,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn increment_visual(&mut self, visual: Visual, add: bool, progressive: bool) {
         let count = self.take_count();
         let step = signed(count, add);
+        self.save_line_for_visual(visual);
         let pieces = self.visual_pieces(visual);
         let mut found = 0;
         // 後ろの行から置き換えると、前の行の位置がずれない。何倍にするかは前の行から数える

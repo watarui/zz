@@ -556,3 +556,169 @@ fn word_motion_after_an_operator_stops_at_the_next_line_from_an_empty_line() {
         ("|\n    c %\nx", "yw$p", "\n|\n    c %\nx"),
     ]);
 }
+
+/// `U`: 最後に変えた 1 行を、最初に変える前に戻す。もう 1 度 `U` で戻り、`u` でも戻せる。`.` で繰り返す
+/// 変更ではなく、回数は使わない。カーソルは覚えたときの列（ほかの行からでも、その行へ動く）
+#[test]
+fn capital_u_undoes_the_changes_on_the_last_changed_line() {
+    check(&[
+        ("a|bc", "xU", "a|bc"),
+        ("abc d|ef", "xxU", "abc d|ef"),
+        ("abc d|ef", "x0U", "abc d|ef"),
+        ("a|bc", "xUU", "a|c"),
+        ("a|bc", "xUu", "a|c"),
+        ("a|bc", "xU.", "a|c"),
+        ("a|bc", "xx2U", "a|bc"),
+        ("a|bc", "xuU", "a|bc"),
+        ("a|bc", "U", "a|bc"),
+        ("abc\nd|ef", "xkU", "abc\nd|ef"),
+        ("abc\nd|ef", "xggU", "abc\nd|ef"),
+        ("abc\nd|ef", "xgg$U", "abc\nd|ef"),
+        ("abc\nd|ef", "xG$U", "abc\nd|ef"),
+        ("a|bc\ndef", "xjU", "a|bc\ndef"),
+        // ほかの行を変えたら、その行を覚え直す
+        ("abc\nd|ef", "xkxU", "a|bc\ndf"),
+        // `U` を打った行にカーソルがあったなら、次の `U` のカーソルはその列
+        ("a|bc", "x$UU", "a|c"),
+        ("a|bcdef", "x$UhU", "acde|f"),
+        ("a|bc\ndef", "jxkUjU", "abc\nd|f"),
+    ]);
+}
+
+/// `U` で戻す行を覚えるのは 1 行だけを変えたとき。`J` や行をまたぐ `d` `>` は覚えも忘れもしない（覚えた番号の
+/// 行を戻すので、つないだ行ごと戻る。Neovim と同じ）。行単位の `d`、`2cc`、`o` `O`、`r<CR>`、折り返した `gq`、
+/// `:m` `:t` `:d` のあとは何もしない。空の行で何もしなかった `D` `~` `r` は覚えないが、幅のない `x` `X` は覚える
+#[test]
+fn capital_u_remembers_one_line_changes_and_forgets_after_adding_or_deleting_lines() {
+    check(&[
+        ("a|bc\ndef", "xJU", "a|bc"),
+        ("a|bc\ndef\nghi", "x3JU", "a|bc"),
+        ("a|bc\ndef", "xgJU", "a|bc"),
+        ("a|bc\ndef", "vjdU", "a|f"),
+        ("a|bc\ndef", "x>jU", "a|bc\n    def"),
+        // 上に行を足しても、覚えた行番号は動かない
+        ("abc\nd|ef", "xggyyPU", "abc\nd|ef\ndf"),
+        ("a|bc\ndef", "yyjpU", "abc\ndef\n|abc"),
+        ("a|bc\ndef", "xddU", "d|ef"),
+        ("  a|bc def\nxyz", "VdU", "xy|z"),
+        ("a|bc\ndef", "r<CR>U", "a\n|c\ndef"),
+        ("a|bc\ndef", "x:m+<CR>U", "def\na|c"),
+        ("a|bc\ndef", "x:t.<CR>U", "ac\na|c\ndef"),
+        ("a|bc\ndef", "x:2d<CR>U", "|ac"),
+        ("a|bc\ndef", "xo<Esc>U", "ac\n|\ndef"),
+        ("a|bc\ndef", "x3oxy<Esc>ggU", "a|c\nxy\nxy\nxy\ndef"),
+        ("a|bc\ndef", "x3Oxy<Esc>GU", "xy\nxy\nxy\nac\nd|ef"),
+        // 矩形の貼り付けは、最後の行に貼るときだけ（Neovim が覚える範囲が 1 行になるとき）
+        ("a|bc\ndef", "<C-v>jyGpU", "abc\nd|ef\n  e"),
+        ("a|bc\ndef", "<C-v>jyggpU", "ab|bc\ndeef"),
+        ("  a|bc def\nxyz", "<C-v>jdU", "  a|c def\nxyz"),
+        ("  a|bc def\nxyz", "vjUU", "  a|BC DEF\nXYZ"),
+        // 空の行
+        ("a|bc\n\ndef", "xjxU", "ac\n|\ndef"),
+        ("a|bc\n\ndef", "xjXU", "ac\n|\ndef"),
+        ("a|bc\n\ndef", "xjdhU", "ac\n|\ndef"),
+        ("a|bc\n\ndef", "xjd0U", "ac\n|\ndef"),
+        ("a|bc\n\ndef", "xjCZ<Esc>kU", "ac\n|\ndef"),
+        ("a|bc\n\ndef", "xjDU", "a|bc\n\ndef"),
+        ("a|bc\n\ndef", "xjd$U", "a|bc\n\ndef"),
+        ("a|bc\n\ndef", "xj~U", "a|bc\n\ndef"),
+        ("a|bc\n\ndef", "xjrxU", "a|bc\n\ndef"),
+        ("a|bc\n\ndef", "xjylU", "a|bc\n\ndef"),
+        ("a|bc\n\ndef", "xjvdU", "a|bc\ndef"),
+        ("a|bc\n\ndef", "xjvcZ<Esc>kU", "ac\n|def"),
+        // `:s` は最初に置き換える行だけを覚える（カーソルは行頭）
+        ("a|bc", ":s/b/X/<CR>U", "|abc"),
+        ("a|bc", "x:s/c/X/<CR>U", "a|bc"),
+        ("ab|c\ndef", ":%s/./X/<CR>U", "|abc\nXef"),
+        ("a|bc\ndef", "x:1,2s/$/!/<CR>U", "a|bc\ndef!"),
+        ("a|bc\ndef", "x:><CR>U", "a|bc\ndef"),
+        ("a|bc\ndef", ":2><CR>U", "abc\nd|ef"),
+        ("a|bc\ndef", ":><CR>jU", "a|bc\ndef"),
+        // Visual の `p` は、選択を消してから貼る（行の選択なら忘れる。行をまたぐ文字の選択なら、消したあとの行）
+        ("a|bc\ndef", "xjvpU", "ac\nd|ef"),
+        ("a|bc\ndef", "xjVpU", "ac\n|b"),
+        ("a|bc\ndef", "ylvjpU", "a|f"),
+        ("a|bc\ndef", "yyjvpU", "abc\nd|ef\nabc\nf"),
+        ("a|bc\ndef\nghi", "jxggvjpU", "|a\nghi"),
+    ]);
+    check_with_width(
+        5,
+        &[
+            ("aaa bbb| ccc", "gqqU", "aaa\nbbb\n|ccc"),
+            ("aaa| b", "gqqU", "aaa| b"),
+            ("aaa| b\nccc", "gqjU", "aaa b\n|ccc"),
+        ],
+    );
+}
+
+/// Insert・置換モードは、入ってから（矢印で動いてから）最初にテキストを変えるときに、その行を覚える。Enter の
+/// あとに打っても覚えない。行頭の Backspace で前の行とつないだら、覚えた行はもうない
+#[test]
+fn capital_u_remembers_the_line_typed_on_first() {
+    check(&[
+        ("a|bc", "ixyz<Esc>U", "a|bc"),
+        ("a|bc", "Axyz<Esc>U", "ab|c"),
+        ("a|bc", "RXY<Esc>U", "a|bc"),
+        ("a|bc\ndef", "i<Esc>U", "|abc\ndef"),
+        ("a|bc\ndef", "xjA<Esc>U", "a|bc\ndef"),
+        ("a|bc\ndef", "xjR<Esc>U", "a|bc\ndef"),
+        ("a|bc\ndef", "xjR<BS><Esc>U", "ac\nd|ef"),
+        ("a|bc\ndef", "xji<C-w><Esc>U", "ac\nd|ef"),
+        ("abc\n|def", "xi<C-w><Esc>U", "ab|cef"),
+        ("abc\nd|ef", "i<C-u><Esc>kU", "abc\nd|ef"),
+        ("|abc\ndef", "xj0i<BS><Esc>U", "b|cdef"),
+        ("abc\nd|ef", "i<BS><BS>x<Esc>U", "abc|xef"),
+        ("a|bc", "ix<CR>y<Esc>U", "ax\n|ybc"),
+        ("a|bc", "RX<CR>Y<Esc>U", "aX\n|Y"),
+        ("a|bc", "RX<Left>Y<Esc>U", "a|bc"),
+        ("a|bc", "iX<Right>Y<Esc>U", "a|bc"),
+        // `o` `O` のあとに打てば、足した行を覚える。`2cc` は消したあとに打った行を覚える
+        ("a|bc\ndef", "xoxyz<Esc>U", "ac\n|\ndef"),
+        ("abc\nd|ef", "xggOnew<Esc>U", "|\nabc\ndf"),
+        ("  a|bc\n  def", "2ccxyz<Esc>U", " | "),
+    ]);
+}
+
+/// `U` のあとのカーソルは、覚えたときのカーソル: オペレータなら範囲の始まり（行単位の `cc` `gUU` は最初の空白で
+/// ない文字、`>>` は元の列、Visual の行単位なら行頭）、Insert モードなら打ち始めた所、整形ならオペレータを打った所
+#[test]
+fn capital_u_puts_the_cursor_where_the_line_was_remembered() {
+    check(&[
+        ("abc d|ef", "dbU", "abc |def"),
+        ("a|bc\ndef", "jd0kU", "abc\n|def"),
+        ("a|bc def", "dwU", "a|bc def"),
+        ("a|bc def", "cwX<Esc>U", "a|bc def"),
+        ("a|bc def", "DU", "a|bc def"),
+        ("a|bc def", "CX<Esc>U", "a|bc def"),
+        ("a|bc def", "sX<Esc>U", "a|bc def"),
+        ("  a|bc", "ccxyz<Esc>U", "  |abc"),
+        ("  a|bc def", "SX<Esc>U", "  |abc def"),
+        ("a|bc def", "guiwU", "|abc def"),
+        ("a|bc", "gUUU", "|abc"),
+        ("a|bc\ndef", "xjgUUkU", "ac\n|def"),
+        ("a|bc", ">>U", "a|bc"),
+        ("a|bc\ndef", "xj>>U", "ac\nd|ef"),
+        ("a|bc", "rxU", "a|bc"),
+        ("a|bc", "~U", "a|bc"),
+        ("a|bc", "3~U", "a|bc"),
+        ("a|bc", "ylpU", "a|bc"),
+        ("a|bc", "x.U", "a|bc"),
+        ("x 1|2", "<C-a>U", "x 1|2"),
+        ("a|bc", "<C-a>U", "a|bc"),
+        ("|", "xU", "|"),
+        // Visual
+        ("  a|bc def", "VuU", "|  abc def"),
+        ("  a|bc def", "vluU", "  a|bc def"),
+        ("  a|bc def", "V>U", "|  abc def"),
+        ("  a|bc def", "VcX<Esc>U", "|  abc def"),
+        ("  ab|c def", "v$dU", "  ab|c def"),
+        ("  a|bc def", "<C-v>ldU", "  a|bc def"),
+        ("  a|bc def", "<C-v>lUU", "  a|bc def"),
+        ("  a|bc def", "VrxU", "|  abc def"),
+        ("  a|bc def", "vlrxU", "  a|bc def"),
+        ("  a|bc def", "<C-v>lrxU", "  a|bc def"),
+        ("  x 1|2", "V<C-a>U", "|  x 12"),
+        ("  x 1|2", "v<C-a>U", "  x 1|2"),
+        ("a|bc def", "vlldU", "a|bc def"),
+    ]);
+}

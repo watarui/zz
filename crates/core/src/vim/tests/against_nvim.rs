@@ -429,7 +429,7 @@ fn command(rng: &mut Rng) -> String {
         3 | 4 => operator_command(rng),
         5 => {
             let key = rng.pick(&[
-                "x", "X", "D", "J", "~", "p", "P", "Y", ".", "<C-a>", "<C-x>", "gp", "gP",
+                "x", "X", "D", "J", "~", "p", "P", "Y", ".", "<C-a>", "<C-x>", "gp", "gP", "U",
             ]);
             let register = if matches!(key, "x" | "X" | "D" | "p" | "P" | "Y" | "gp" | "gP") {
                 register(rng)

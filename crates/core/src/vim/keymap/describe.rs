@@ -184,6 +184,7 @@ const fn command_text(command: KeyCommand) -> &'static str {
         }
         KeyCommand::Increment { sign, progressive } => increment_text(sign, progressive),
         KeyCommand::Undo => crate::text!("Undo"),
+        KeyCommand::UndoLine => crate::text!("Undo all the changes on the last changed line"),
         KeyCommand::Redo => crate::text!("Redo"),
         KeyCommand::RepeatFind { reversed: false } => {
             crate::text!("Repeat the last character find")

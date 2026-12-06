@@ -16,6 +16,7 @@
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
 //! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
 //! | `engine/edit.rs` | オペレータを使わない小さな編集（`r` `~` `J`） |
+//! | `engine/line_undo.rs` | `U`（最後に変えた 1 行を戻す）と、そのために変える前の行を覚える |
 //! | `engine/increment.rs` | 数を足す・引く（`Ctrl-A` `Ctrl-X`。Visual の `g Ctrl-A` で連番） |
 //! | `engine/visual.rs` | Visual モード（文字・行）の選択とコマンド、Shift + 矢印、外から選択が変わったとき |
 //! | `engine/block.rs` | 矩形選択（範囲の計算・`I` `A` `O`・オペレータ・矩形の貼り付け） |
@@ -41,6 +42,7 @@ mod global;
 mod increment;
 mod insert;
 mod key_command;
+mod line_undo;
 mod lines;
 mod macros;
 mod marks;

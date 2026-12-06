@@ -205,6 +205,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor(target);
             return;
         }
+        self.save_line_for_visual(visual);
         self.delete_ranges(&ranges);
         if operator == Operator::Change {
             self.begin_block_insert(
@@ -413,6 +414,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let (left, _) = self.block_columns(visual);
         let first = self.text.line(visual.lower());
         let last = self.text.line(visual.upper());
+        self.save_line_for_visual(visual);
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
         let Some(top) = ranges.first().cloned() else {

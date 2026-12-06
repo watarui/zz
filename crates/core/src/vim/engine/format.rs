@@ -71,6 +71,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let range = start..self.text.line_range(last).end;
         let ended_with_newline = self.text.ends_with_newline();
         let text = formatted.lines.join("\n");
+        if formatted.broke {
+            self.forget_line_undo();
+        }
         let on_stuck = Cell::new(false);
         self.replace_changed_and_move(range, text, |after| {
             let last_line = after.last_line_for_cursor(ended_with_newline);

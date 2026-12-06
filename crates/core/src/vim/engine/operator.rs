@@ -98,8 +98,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let last = (line + lines).min(self.text.last_line());
         // Vim は最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルはそこと元の位置の前の方）。
-        // ヤンクだけは動かない（`yy` `Y` のあとのカーソルはそのまま）
-        let target = if operator == Operator::Yank {
+        // ヤンクは動かず（`yy` `Y` のあとのカーソルはそのまま）、`>>` `<<` は上下に動くときの列へ動く
+        // （`U` のあとのカーソルが、その列と元の位置の前の方になる。Neovim の `nostartofline`）
+        let target = if matches!(
+            operator,
+            Operator::Yank | Operator::Indent | Operator::Outdent
+        ) {
             let column = Column::At(self.text.column(cursor));
             self.text.clamp_normal(self.text.offset(last, column))
         } else {
@@ -175,6 +179,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             kind = MotionKind::Linewise;
         }
+        self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
         if let Some(direction) = shift_direction(operator) {
             self.shift_lines(first_line, last_line, direction, 1, first_line, landing);
             return;

@@ -120,6 +120,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn insert_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
         let cursor = self.view.selection.start;
         if key == Key::Escape {
+            self.vim.memory.line_undo.before_escape = None;
             let indent = self.untouched_auto_indent(cursor, cursor);
             let repeat = self.insert_repeat();
             let cursor = match indent.clone() {
@@ -167,6 +168,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let previous = self.text.previous(cursor);
             if self.text.char_at(previous) == Some(first) {
                 let block = matches!(insert.on_leave, OnLeave::ReplicateBlock(_));
+                self.undo_escape_save();
                 let indent = self.untouched_auto_indent(previous, cursor);
                 let repeat = self.insert_repeat();
                 let leave_at = self.leave_insert(previous);
@@ -203,6 +205,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .escape_sequences
             .iter()
             .any(|sequence| sequence.first() == ch);
+        self.save_line_before_char(cursor, starts_sequence);
         if let Mode::Insert(insert) = &mut self.vim.mode {
             // 矢印で動いたあとは、打ち始めた所が新しい入力の始まり（Vim と同じ）
             insert.start.get_or_insert(cursor);
@@ -220,6 +223,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`Command::BreakLine`]）、
     /// その行の字下げを消す。字下げは新しい行へ移る（Vim と同じ）
     fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize) -> bool {
+        self.save_line_before_key(key, control, cursor);
         let strip = if key == Key::Enter && !control {
             self.untouched_auto_indent(cursor, cursor)
         } else {
@@ -420,6 +424,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             recording.insert_start = Some(offset);
         }
         self.record_macro_insert_start(offset);
+        self.save_line_on_next_change();
         self.move_cursor(offset);
     }
 
@@ -429,6 +434,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line(self.cursor());
         let line_range = self.text.line_range(line);
         let indent = self.text.indentation(line);
+        // 行を足すので、`U` で戻す行は忘れる（Neovim と同じ。足した行で打てば、その行を覚える）
+        self.forget_line_undo();
         let at = match direction {
             Direction::Forward => {
                 let at = line_range.end + 1 + indent.len();
@@ -470,6 +477,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             RepeatPlace::Inline if typed.is_empty() => return,
             RepeatPlace::Inline => (end, typed.repeat(repeat.times)),
             RepeatPlace::NewLines => {
+                // 行を足すので、`U` で戻す行は忘れる（Neovim は 1 行ずつ開く）
+                self.forget_line_undo();
                 let indent = if typed.is_empty() {
                     String::new()
                 } else {

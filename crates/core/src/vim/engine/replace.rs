@@ -47,6 +47,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             indent: AutoIndent::Kept,
         });
         self.vim.memory.desired_column = None;
+        self.save_line_on_next_change();
         // 何も打たずに抜けても直前の変更にする（`i<Esc>` と同じ）
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.operated = true;
@@ -85,6 +86,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn replace_key(&mut self, key: Key, control: bool, input: KeyInput) {
         let cursor = self.view.selection.start;
         match (key, control) {
+            (Key::Escape, _) => self.vim.memory.line_undo.before_escape = None,
+            (Key::Char(_), false) => {}
+            _ => self.save_line_before_key(key, control, cursor),
+        }
+        match (key, control) {
             (Key::Escape, _) => self.leave_replace(cursor, None, input),
             (Key::Char(ch), false) => {
                 if self.replace_char(ch, cursor, input) {
@@ -117,6 +123,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if cursor == replace.cursor && self.view.selection.is_empty() {
             return;
         }
+        // 外で動いた（矢印など）ので、次に打つときにその行を覚える（Neovim の `arrow_used`）
+        self.vim.memory.line_undo.on_next_change = true;
         *replace = Replace {
             stack: Vec::new(),
             start,
@@ -161,6 +169,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     Replaced::Char(original) => original,
                     Replaced::Added | Replaced::LineBreak { .. } => String::new(),
                 };
+                self.undo_escape_save();
                 self.leave_replace(previous, Some((previous..cursor, restored)), input);
                 return true;
             }
@@ -169,6 +178,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .escape_sequences
             .iter()
             .any(|sequence| sequence.first() == ch);
+        self.save_line_before_char(cursor, starts_sequence);
+        let Mode::Replace(replace) = &mut self.vim.mode else {
+            return false;
+        };
         // 脱出シーケンスの 1 文字目かもしれない文字は、続けて抜けたら戻すので、まだ打ったことにしない
         if !starts_sequence || replace.pending_escape.is_some() {
             replace.indent = AutoIndent::Kept;

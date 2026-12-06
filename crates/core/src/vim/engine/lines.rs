@@ -123,6 +123,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）
     pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
+        // `:m` `:t` `:retab` `:d` のあとは `U` で戻さない（Neovim と同じ）
+        self.forget_line_undo();
         let landing = self.kept_landing(self.cursor());
         let moved = self.line_contents(lines.clone());
         if to <= lines.start {
@@ -139,6 +141,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:t` `:co`。カーソルは写した最後の行の、保っていた列へ（Neovim と同じ）
     pub(super) fn copy_lines(&mut self, lines: Range<usize>, to: usize) {
+        self.forget_line_undo();
         let landing = self.kept_landing(self.cursor());
         let copied = self.line_contents(lines);
         let count = copied.len();
@@ -158,6 +161,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(width) = width {
             self.set_tab_width(width);
         }
+        self.forget_line_undo();
         let width = self.vim.settings.shift_width;
         let contents = self.line_contents(lines.clone());
         let expanded: Vec<String> = contents
@@ -214,6 +218,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.notify(Notice::PatternNotFound(pattern.to_string()));
             return;
         };
+        self.forget_line_undo();
         let register = self.linewise_register(last_deleted, last_deleted);
         self.store_register(
             register,

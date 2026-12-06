@@ -68,8 +68,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             end = self.text.next(end);
         }
+        self.save_line_at(cursor);
         if replacement == '\n' {
-            // 改行に置き換えるときは、回数によらず 1 つだけ入れる
+            // 改行に置き換えるときは、回数によらず 1 つだけ入れる。行を足したので、`U` で戻す行は忘れる
+            // （Neovim は Insert モードの Enter で改行する）
+            self.forget_line_undo();
             self.replace_and_move(cursor..end, "\n".to_string(), |after| {
                 after.first_non_blank(line + 1)
             });
@@ -88,6 +91,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if line_range.is_empty() {
             return;
         }
+        self.save_line_at(cursor);
         let end = (0..count).fold(cursor, |at, _| {
             if at < line_range.end {
                 self.text.next(at)
