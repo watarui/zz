@@ -1,0 +1,284 @@
+//! 割り当て先が何をするかの説明（案内とキーの台帳が出す）。
+//!
+//! 割り当て先の enum を `_` なしで網羅するので、変種を足したら説明を書かないとコンパイルが通らない。
+//! 文は短い英語の命令形（`crate::text!`。Shell が今の言語に訳す）で、キーの名前を入れない
+//! （割り当てを替えても嘘にならないように）。Normal と Visual で意味が違うものは、1 文に両方を書く。
+
+use crate::search::Direction;
+use crate::vim::command::{Prompt, ScreenPosition};
+
+use super::{
+    BlockReach, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Lead, MarkJump, Motion,
+    Operator, PutSide, Scope, ScreenLine, Sign, VisualKind,
+};
+
+/// 割り当て先が何をするか（英語。`crate::text!`）。案内とキーの台帳の両方がこれを出す
+#[must_use]
+pub const fn describe(bound: Bound) -> &'static str {
+    match bound {
+        Bound::Motion(motion) => motion_text(motion),
+        Bound::Operator(operator) => operator_text(operator),
+        Bound::Lead(lead) => lead_text(lead),
+        Bound::Char(command) => char_text(command),
+        Bound::TextObject(Scope::Inner) => crate::text!("Inside a text object"),
+        Bound::TextObject(Scope::Around) => crate::text!("Around a text object"),
+        Bound::Command(command) => command_text(command),
+    }
+}
+
+const fn motion_text(motion: Motion) -> &'static str {
+    use Direction::{Backward, Forward};
+    match motion {
+        Motion::Left => crate::text!("Left"),
+        Motion::Right => crate::text!("Right"),
+        Motion::Up => crate::text!("Up"),
+        Motion::Down => crate::text!("Down"),
+        Motion::ScreenRow(Forward) => crate::text!("Down one display row"),
+        Motion::ScreenRow(Backward) => crate::text!("Up one display row"),
+        Motion::WordForward { big: false } => crate::text!("To the next word"),
+        Motion::WordForward { big: true } => crate::text!("To the next WORD"),
+        Motion::WordBackward { big: false } => crate::text!("Back to the start of the word"),
+        Motion::WordBackward { big: true } => crate::text!("Back to the start of the WORD"),
+        Motion::WordEnd { big: false } => crate::text!("To the end of the word"),
+        Motion::WordEnd { big: true } => crate::text!("To the end of the WORD"),
+        Motion::WordEndBackward { big: false } => {
+            crate::text!("Back to the end of the previous word")
+        }
+        Motion::WordEndBackward { big: true } => {
+            crate::text!("Back to the end of the previous WORD")
+        }
+        Motion::LineStart => crate::text!("To the start of the line"),
+        Motion::FirstNonBlank => crate::text!("To the first non-blank character of the line"),
+        Motion::LineEnd => crate::text!("To the end of the line"),
+        Motion::FirstLine(_) => crate::text!("Go to the first line"),
+        Motion::LastLine(_) => crate::text!("Go to the last line (with a count, that line)"),
+        Motion::FindChar { find, .. } => find_text(find),
+        Motion::Screen(ScreenLine::Top(_)) => crate::text!("To the top line of the screen"),
+        Motion::Screen(ScreenLine::Middle) => crate::text!("To the middle line of the screen"),
+        Motion::Screen(ScreenLine::Bottom(_)) => crate::text!("To the bottom line of the screen"),
+        Motion::MatchingBracket => crate::text!("To the matching bracket"),
+        Motion::Percent(_) => crate::text!("To that percentage of the file"),
+        Motion::Paragraph(Forward) => crate::text!("To the end of the paragraph"),
+        Motion::Paragraph(Backward) => crate::text!("Back to the start of the paragraph"),
+        Motion::Sentence(Forward) => crate::text!("To the next sentence"),
+        Motion::Sentence(Backward) => crate::text!("Back to the start of the sentence"),
+        Motion::LineFirstNonBlank(Forward) => {
+            crate::text!("Down to the first non-blank character of the line")
+        }
+        Motion::LineFirstNonBlank(Backward) => {
+            crate::text!("Up to the first non-blank character of the line")
+        }
+        Motion::CurrentLineFirstNonBlank => {
+            crate::text!("To the first non-blank character (a count goes down lines)")
+        }
+        Motion::LastNonBlank => crate::text!("Last non-blank character of the line"),
+        Motion::Column => crate::text!("To the column given by the count"),
+        Motion::Mark { jump, .. } => mark_text(jump),
+        Motion::Change(Forward) => crate::text!("Next change"),
+        Motion::Change(Backward) => crate::text!("Previous change"),
+    }
+}
+
+const fn operator_text(operator: Operator) -> &'static str {
+    match operator {
+        Operator::Delete => crate::text!("Delete"),
+        Operator::Yank => crate::text!("Copy (yank)"),
+        Operator::Change => crate::text!("Change (delete, then type)"),
+        Operator::Indent => crate::text!("Indent"),
+        Operator::Outdent => crate::text!("Outdent"),
+        Operator::Lowercase => crate::text!("Make lowercase"),
+        Operator::Uppercase => crate::text!("Make uppercase"),
+        Operator::ToggleCase => crate::text!("Swap case"),
+    }
+}
+
+const fn lead_text(lead: Lead) -> &'static str {
+    match lead {
+        Lead::G => crate::text!("More commands follow"),
+        Lead::Z => crate::text!("Close the tab (the next key says how)"),
+        Lead::Scroll => crate::text!("Scroll the cursor line (the next key says where)"),
+        Lead::Bracket(Direction::Forward) => {
+            crate::text!("Jump forward (the next key says to what)")
+        }
+        Lead::Bracket(Direction::Backward) => {
+            crate::text!("Jump backward (the next key says to what)")
+        }
+    }
+}
+
+const fn char_text(command: CharCommand) -> &'static str {
+    match command {
+        CharCommand::Replace => {
+            crate::text!(
+                "Replace the character with the next one typed (every selected one in Visual)"
+            )
+        }
+        CharCommand::Find(find) => find_text(find),
+        CharCommand::SetMark => crate::text!("Set a mark here"),
+        CharCommand::JumpMark(jump) => mark_text(jump),
+        CharCommand::Record => crate::text!("Record a macro"),
+        CharCommand::Play => crate::text!("Play a macro"),
+        CharCommand::Register => crate::text!("Choose a register for the next command"),
+    }
+}
+
+/// `f` `F` `t` `T`（`;` `,` で繰り返すときも同じ文）
+const fn find_text(find: Find) -> &'static str {
+    match (find.direction, find.stop) {
+        (Direction::Forward, FindStop::On) => crate::text!("Forward to a character on the line"),
+        (Direction::Backward, FindStop::On) => crate::text!("Back to a character on the line"),
+        (Direction::Forward, FindStop::Before) => {
+            crate::text!("Forward to just before a character on the line")
+        }
+        (Direction::Backward, FindStop::Before) => {
+            crate::text!("Back to just after a character on the line")
+        }
+    }
+}
+
+const fn mark_text(jump: MarkJump) -> &'static str {
+    match jump {
+        MarkJump::Line => crate::text!("Jump to the line of a mark"),
+        MarkJump::Exact => crate::text!("Jump to the exact position of a mark"),
+    }
+}
+
+const fn command_text(command: KeyCommand) -> &'static str {
+    use Direction::{Backward, Forward};
+    match command {
+        KeyCommand::Insert(at) => insert_text(at),
+        KeyCommand::ReplaceMode => crate::text!("Type over the text (Replace mode)"),
+        KeyCommand::OpenLine(Forward) => crate::text!("Open a line below and insert"),
+        KeyCommand::OpenLine(Backward) => crate::text!("Open a line above and insert"),
+        KeyCommand::Visual(VisualKind::Char) => crate::text!("Select characters (Visual)"),
+        KeyCommand::Visual(VisualKind::Line) => crate::text!("Select lines (Visual Line)"),
+        KeyCommand::Visual(VisualKind::Block) => crate::text!("Select a block (Visual Block)"),
+        KeyCommand::SwapVisualEnds => crate::text!("Go to the other end of the selection"),
+        KeyCommand::Reselect => crate::text!("Reselect the last selection"),
+        KeyCommand::VisualLines { operator, block } => visual_lines_text(operator, block),
+        KeyCommand::DeleteChar(Forward) => {
+            crate::text!("Delete the character under the cursor (the selection in Visual)")
+        }
+        KeyCommand::DeleteChar(Backward) => crate::text!("Delete the character before the cursor"),
+        KeyCommand::Operate(operator, motion) => operate_text(operator, motion),
+        KeyCommand::OperateLines(Operator::Change) => crate::text!("Change the whole line"),
+        KeyCommand::OperateLines(operator) => operator_text(operator),
+        KeyCommand::ToggleCaseChar => {
+            crate::text!("Swap the case of the character under the cursor")
+        }
+        KeyCommand::Join(super::Joining::Spaced) => {
+            crate::text!("Join lines with a space (the selected lines in Visual)")
+        }
+        KeyCommand::Join(super::Joining::Raw) => crate::text!("Join lines without a space"),
+        KeyCommand::RepeatSubstitute => crate::text!("Repeat the last replace on this line"),
+        KeyCommand::Put(PutSide::After) => {
+            crate::text!("Put after the cursor (over the selection in Visual)")
+        }
+        KeyCommand::Put(PutSide::Before) => {
+            crate::text!("Put before the cursor (over the selection in Visual)")
+        }
+        KeyCommand::Increment { sign, progressive } => increment_text(sign, progressive),
+        KeyCommand::Undo => crate::text!("Undo"),
+        KeyCommand::Redo => crate::text!("Redo"),
+        KeyCommand::RepeatFind { reversed: false } => {
+            crate::text!("Repeat the last character find")
+        }
+        KeyCommand::RepeatFind { reversed: true } => {
+            crate::text!("Repeat the last character find, the other way")
+        }
+        KeyCommand::SearchAgain { reversed: false } => crate::text!("Next search match"),
+        KeyCommand::SearchAgain { reversed: true } => crate::text!("Previous search match"),
+        KeyCommand::SearchWord(Forward) => {
+            crate::text!("Search forward for the word under the cursor")
+        }
+        KeyCommand::SearchWord(Backward) => {
+            crate::text!("Search backward for the word under the cursor")
+        }
+        KeyCommand::CommandLine(Prompt::SearchForward) => crate::text!("Search forward"),
+        KeyCommand::CommandLine(Prompt::SearchBackward) => crate::text!("Search backward"),
+        KeyCommand::CommandLine(Prompt::Ex) => crate::text!("Type an Ex command"),
+        KeyCommand::OpenFindBar => crate::text!("Open the find bar"),
+        KeyCommand::Macro => crate::text!("Record a macro (again to stop recording)"),
+        KeyCommand::ScrollPage { half, direction } => scroll_page_text(half, direction),
+        KeyCommand::ScrollView(Forward) => crate::text!("Scroll the view down a line"),
+        KeyCommand::ScrollView(Backward) => crate::text!("Scroll the view up a line"),
+        KeyCommand::ScrollCursorTo(ScreenPosition::Top) => {
+            crate::text!("Scroll the cursor line to the top")
+        }
+        KeyCommand::ScrollCursorTo(ScreenPosition::Center) => {
+            crate::text!("Scroll the cursor line to the center")
+        }
+        KeyCommand::ScrollCursorTo(ScreenPosition::Bottom) => {
+            crate::text!("Scroll the cursor line to the bottom")
+        }
+        KeyCommand::Tab(Forward) => crate::text!("Next tab"),
+        KeyCommand::Tab(Backward) => crate::text!("Previous tab"),
+        KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
+        KeyCommand::CloseWithoutSaving => crate::text!("Close tab without saving"),
+        KeyCommand::LineStartOnly => crate::text!("To the start of the line"),
+    }
+}
+
+/// `Ctrl-a` `Ctrl-x`（`progressive` は Visual の `g Ctrl-a` `g Ctrl-x`）
+const fn increment_text(sign: Sign, progressive: bool) -> &'static str {
+    match (sign, progressive) {
+        (Sign::Add, false) => crate::text!("Add to the number under the cursor"),
+        (Sign::Subtract, false) => crate::text!("Subtract from the number under the cursor"),
+        (Sign::Add, true) => crate::text!("Add more on each selected line (makes a sequence)"),
+        (Sign::Subtract, true) => crate::text!("Subtract more on each selected line"),
+    }
+}
+
+/// `Ctrl-d` `Ctrl-u`（`half`）と `Ctrl-f` `Ctrl-b`
+const fn scroll_page_text(half: bool, direction: Direction) -> &'static str {
+    match (half, direction) {
+        (true, Direction::Forward) => crate::text!("Scroll down half a screen"),
+        (true, Direction::Backward) => crate::text!("Scroll up half a screen"),
+        (false, Direction::Forward) => crate::text!("Scroll down a screen"),
+        (false, Direction::Backward) => crate::text!("Scroll up a screen"),
+    }
+}
+
+const fn insert_text(at: InsertAt) -> &'static str {
+    match at {
+        InsertAt::Cursor => crate::text!("Insert before the cursor"),
+        InsertAt::After => crate::text!("Insert after the cursor"),
+        InsertAt::FirstNonBlank => crate::text!("Insert at the first non-blank character"),
+        InsertAt::LineEnd => crate::text!("Insert at the end of the line"),
+        InsertAt::LineStart => crate::text!("Insert at the very start of the line"),
+        InsertAt::LastInsert => crate::text!("Insert where you last stopped typing"),
+    }
+}
+
+/// Visual の大文字の `X` `D` `Y` `C` `S` `R`（表にない組み合わせは、オペレータの説明）
+const fn visual_lines_text(operator: Operator, block: BlockReach) -> &'static str {
+    match (operator, block) {
+        (Operator::Delete, BlockReach::AsIs) => {
+            crate::text!("Delete the selected lines (a block: just the block)")
+        }
+        (Operator::Yank, BlockReach::AsIs) => {
+            crate::text!("Copy the selected lines (a block: just the block)")
+        }
+        (Operator::Delete, BlockReach::ToLineEnd) => {
+            crate::text!("Delete the selected lines (a block: to the end of the line)")
+        }
+        (Operator::Change, BlockReach::ToLineEnd) => {
+            crate::text!("Change the selected lines (a block: to the end of the line)")
+        }
+        (Operator::Change, BlockReach::WholeLines) => crate::text!("Change the selected lines"),
+        (operator, _) => operator_text(operator),
+    }
+}
+
+/// モーションにオペレータを当てるコマンド（`s` `Y` `D` `C`。表にない組み合わせは、オペレータの説明）
+const fn operate_text(operator: Operator, motion: Motion) -> &'static str {
+    match (operator, motion) {
+        (Operator::Change, Motion::Right) => {
+            crate::text!("Change the character under the cursor (the selection in Visual)")
+        }
+        (Operator::Yank, Motion::LineEnd) => crate::text!("Copy to the end of the line"),
+        (Operator::Delete, Motion::LineEnd) => crate::text!("Delete to the end of the line"),
+        (Operator::Change, Motion::LineEnd) => crate::text!("Change to the end of the line"),
+        (operator, _) => operator_text(operator),
+    }
+}
