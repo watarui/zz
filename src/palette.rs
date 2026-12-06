@@ -61,6 +61,13 @@ impl Entry {
         std::iter::once(self.label.clone()).chain(self.keywords.iter().map(ToString::to_string))
     }
 
+    /// あいまい検索で比べる文字列: 主に出す名前・今の言語の名前・探すための語（この順。最初が名前）
+    pub fn texts(&self) -> Vec<&str> {
+        let mut texts = vec![self.english.as_str(), self.label.as_str()];
+        texts.extend(self.keywords.iter().copied());
+        texts
+    }
+
     fn with_keywords(mut self, keywords: &[&'static str]) -> Self {
         self.keywords.extend_from_slice(keywords);
         self
@@ -271,6 +278,28 @@ mod tests {
                 entries.iter().map(|entry| entry.label.as_str()).collect();
             assert_eq!(english.len(), entries.len(), "{scope:?}");
             assert_eq!(labels.len(), entries.len(), "{scope:?}");
+        }
+    }
+
+    /// どのタブでも、項目の主に出す名前をそのまま打つと、その項目がいちばん上に来る（あいまい検索の並び）
+    #[test]
+    fn typing_a_whole_name_puts_that_entry_first() {
+        use zz_core::search::fuzzy::{Query, rank};
+        let others = [(DocumentId::new(1), "memo".to_string())];
+        for scope in [Scope::Document { others: &others }, Scope::Diff] {
+            let entries = entries(scope);
+            let texts: Vec<Vec<&str>> = entries.iter().map(Entry::texts).collect();
+            let misplaced: Vec<(&str, &str)> = entries
+                .iter()
+                .filter_map(|entry| {
+                    let top = rank(&Query::new(&entry.english), &texts, &[])
+                        .first()?
+                        .index;
+                    let top = entries[top].english.as_str();
+                    (top != entry.english).then_some((entry.english.as_str(), top))
+                })
+                .collect();
+            assert_eq!(misplaced, [], "{scope:?}");
         }
     }
 

@@ -10,7 +10,7 @@ use gpui_kit::component::command::Command;
 use gpui_kit::{AnyElement, IntoElement as _};
 use zz_core::app::ex_palette::{ExChoice, ExItem, ExPalette, SearchTerms};
 
-use super::commands::{entry_row, row};
+use super::commands::{Colors, Marked, entry_row, row};
 use crate::i18n::t;
 use crate::palette;
 
@@ -45,22 +45,28 @@ impl Ex {
         self.entries.get(index).map(|entry| entry.run.clone())
     }
 
-    pub(super) fn list(&self, command: Command, query: &str, muted: gpui_kit::Hsla) -> AnyElement {
+    pub(super) fn list(&self, command: Command, query: &str, colors: Colors) -> AnyElement {
         let rows = self
             .palette
             .items(query)
             .into_iter()
             .filter_map(|item| match item {
-                ExItem::Run(text) => Some(row(format!(":{text}"), String::new(), None, muted)),
-                ExItem::Catalog(entry) => Some(row(
-                    format!(":{}", entry.command),
-                    t(entry.description).to_string(),
+                ExItem::Run(text) => Some(row(
+                    Marked::plain(format!(":{text}")),
+                    Marked::plain(""),
                     None,
-                    muted,
+                    colors,
                 )),
-                ExItem::Command(index) => {
-                    self.entries.get(index).map(|entry| entry_row(entry, muted))
-                }
+                ExItem::Catalog(entry) => Some(row(
+                    Marked::plain(format!(":{}", entry.command)),
+                    Marked::plain(t(entry.description)),
+                    None,
+                    colors,
+                )),
+                ExItem::Command(index) => self
+                    .entries
+                    .get(index)
+                    .map(|entry| entry_row(entry, &[], colors)),
             });
         command
             .items(rows)

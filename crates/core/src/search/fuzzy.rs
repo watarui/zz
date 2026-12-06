@@ -21,8 +21,12 @@
 //!
 //! # 並べる順
 //!
-//! [`rank`] は、点数の高い順 → 同点なら呼ぶ側が優先するもの（最近使ったものなど）→ 名前（候補の最初の文字列）の
-//! 短い順 → 元の順に並べる。入力が空なら、優先するものを先に、残りを元の順に並べる。
+//! [`rank`] は、点数の高い順 → 同点なら語が打った順に現れるもの（[`Match::ordered`]）→ 呼ぶ側が優先するもの
+//! （最近使ったものなど）→ 名前（候補の最初の文字列）の短い順 → 元の順に並べる。
+//! 入力が空なら、優先するものを先に、残りを元の順に並べる。
+//!
+//! 語の順を問わないので、`table: sort z to a` と打つと `table: sort a to z` も満点で一致する。打った順に
+//! 現れるほう（`z to a`）を上にするのが [`Match::ordered`]。
 
 use std::cmp::Reverse;
 
@@ -38,12 +42,16 @@ pub const BONUS: usize = 2;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Query {
     words: Vec<Vec<char>>,
+    /// 語をつないだもの（打った順に現れるかを見る）
+    joined: Vec<char>,
 }
 
 /// 一致したことと、その点数・一致した文字の位置
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
     pub score: usize,
+    /// 語が打った順に、どれか 1 つの文字列に現れるか（同点のときに上にする）
+    pub ordered: bool,
     /// 一致した文字の位置（何番目の文字列か・その中のバイトの位置）。昇順で、同じ位置は 1 つだけ
     pub positions: Vec<(usize, usize)>,
 }
@@ -70,12 +78,12 @@ pub struct Ranked {
 impl Query {
     #[must_use]
     pub fn new(text: &str) -> Self {
-        Self {
-            words: text
-                .split_whitespace()
-                .map(|word| word.chars().map(lower).collect())
-                .collect(),
-        }
+        let words: Vec<Vec<char>> = text
+            .split_whitespace()
+            .map(|word| word.chars().map(lower).collect())
+            .collect();
+        let joined = words.concat();
+        Self { words, joined }
     }
 
     /// 空白だけか、何も打っていない（どの候補にも一致する）
@@ -116,7 +124,15 @@ impl Query {
         }
         positions.sort_unstable();
         positions.dedup();
-        Some(Match { score, positions })
+        let ordered = self.joined.is_empty()
+            || haystacks
+                .iter()
+                .any(|haystack| is_subsequence(&self.joined, haystack));
+        Some(Match {
+            score,
+            ordered,
+            positions,
+        })
     }
 }
 
@@ -157,7 +173,12 @@ pub fn rank(query: &Query, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec
             .map_or(0, |name| name.chars().count())
     };
     found.sort_by_key(|(index, found)| {
-        (Reverse(found.score), priority[*index], name_length(*index))
+        (
+            Reverse(found.score),
+            Reverse(found.ordered),
+            priority[*index],
+            name_length(*index),
+        )
     });
     found
         .into_iter()
@@ -406,6 +427,25 @@ mod tests {
         );
     }
 
+    /// 語の順は問わずに一致するが、同点なら打った順に現れるものが上
+    #[test]
+    fn words_in_the_typed_order_win_a_tie() {
+        let candidates = vec![vec!["table: sort a to z"], vec!["table: sort z to a"]];
+        assert_eq!(
+            ranked("table: sort z to a", &candidates, &[]),
+            ["table: sort z to a", "table: sort a to z"]
+        );
+        assert_eq!(
+            ranked("table: sort a to z", &candidates, &[]),
+            ["table: sort a to z", "table: sort z to a"]
+        );
+        // 打った順に現れるかは、優先するものより先に見る
+        assert_eq!(
+            ranked("z a", &candidates, &[0]),
+            ["table: sort z to a", "table: sort a to z"]
+        );
+    }
+
     #[test]
     fn empty_query_puts_preferred_first_and_keeps_the_rest_in_order() {
         let candidates = vec![vec!["a"], vec!["b"], vec!["c"], vec!["d"]];
@@ -439,7 +479,7 @@ mod tests {
         #[test]
         fn empty_query_matches_everything(spaces in "[ \t]{0,3}", texts in texts()) {
             let found = Query::new(&spaces).matches(&borrowed(&texts));
-            prop_assert_eq!(found, Some(Match { score: 0, positions: Vec::new() }));
+            prop_assert_eq!(found, Some(Match { score: 0, ordered: true, positions: Vec::new() }));
         }
 
         /// 一致するのは、どの語もどれかの文字列に順に現れるときだけ（素朴な実装と同じ）
@@ -467,13 +507,16 @@ mod tests {
             }
         }
 
-        /// 候補の文字列そのものを打つと、必ず一致して最高点になる。どの候補も最高点を超えない
+        /// 候補の文字列そのものを打つと、必ず一致して最高点になり、語は打った順に現れる。どの候補も最高点を超えない
         #[test]
         fn a_text_itself_matches_with_the_full_score(text in text(), others in texts()) {
             let query = Query::new(&text);
             let mut texts = borrowed(&others);
             texts.push(&text);
-            prop_assert_eq!(query.matches(&texts).map(|found| found.score), Some(query.full_score()));
+            prop_assert_eq!(
+                query.matches(&texts).map(|found| (found.score, found.ordered)),
+                Some((query.full_score(), true))
+            );
             if let Some(found) = query.matches(&borrowed(&others)) {
                 prop_assert!(found.score <= query.full_score());
             }
