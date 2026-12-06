@@ -15,6 +15,12 @@ use super::motion::MotionKind;
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `diw` `ci"` `ya(` `vi{` など。`i` `a` のあとのキー
     pub(super) fn text_object(&mut self, scope: Scope, ch: char) {
+        // Visual モードでは、選べても選べなくても、上下に動くときに保つ列を忘れる（`$vis` のあとの `j` は
+        // 行末へ行かない。Neovim の `nv_object` の `w_set_curswant`）。オペレータのあとは、行単位の `d` `>` の
+        // 着地に使うので `apply_operator` が忘れる
+        if self.vim.mode.visual().is_some() {
+            self.vim.memory.desired_column = None;
+        }
         if ch == 'p' {
             self.paragraph_object(scope);
             return;

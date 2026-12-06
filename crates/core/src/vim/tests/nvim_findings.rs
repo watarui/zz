@@ -43,6 +43,56 @@ fn counted_line_end_delete_that_becomes_linewise_keeps_the_column_from_before_th
     ]);
 }
 
+/// Visual モードのテキストオブジェクトは、選べても選べなくても、上下に動くときに保つ列を忘れる（そのあとの
+/// `j` `k` や行単位の `d` `>` は、カーソルの列から。`$` のあとでも行末へ行かない）
+#[test]
+fn visual_text_objects_forget_the_column_kept_for_vertical_moves() {
+    check(&[
+        (
+            "|ab. cd.\nxxxxxxxxxxxx",
+            "$visj<Esc>",
+            "ab. cd.\nxxxxxx|xxxxxx",
+        ),
+        (
+            "|ab. cd. \nxxxxxxxxxxxx",
+            "$visj<Esc>",
+            "ab. cd. \nxxxxxxx|xxxxx",
+        ),
+        (
+            "|ab. cd. \nxxxxxxxxxxxx",
+            "$Visj<Esc>",
+            "ab. cd. \nxxxxxxx|xxxxx",
+        ),
+        (
+            "|ab. cd. \nxxxxxxxxxxxx",
+            "$viwj<Esc>",
+            "ab. cd. \nxxxxxxx|xxxxx",
+        ),
+        (
+            "|ab. cd. \nxxxxxxxxxxxx",
+            "$Viwj<Esc>",
+            "ab. cd. \nxxxxxxx|xxxxx",
+        ),
+        ("a|b (c)\nxxxxxxxxxx", "$vi(j<Esc>", "ab (c)\nxxxx|xxxxxx"),
+        (
+            "a|b \"c\"\nxxxxxxxxxx",
+            "$vi\"j<Esc>",
+            "ab \"c\"\nxxxx|xxxxxx",
+        ),
+        ("a b\n|xxxxxxxxxx", "$vipk<Esc>", "|a b\nxxxxxxxxxx"),
+        // 選べなかったときも
+        ("ab|c\nxxxxxx", "$vi(j<Esc>", "abc\nxx|xxxx"),
+        ("a|b\nxxxxxxxxxx", "$vitj<Esc>", "ab\nx|xxxxxxxxx"),
+        // 行単位の `d` `>` の着地も
+        ("|\nend.", "$Visd", "|end."),
+        ("x\n|\nend.\ny", "$Visd", "x\n|end.\ny"),
+        (" | 009", "<C-v>jas>", "    |  009"),
+        (" | 009", "<C-v>kas>", "    |  009"),
+        // 選んだ行の列を変えないもの（`V` `j`）は前のまま
+        ("|ab\nxxxxxx", "$Vj<Esc>", "ab\nxxxxx|x"),
+    ]);
+}
+
 /// Visual の `d` `y` `c` `>` `<`（矩形も）は、選択に当てたら打ちかけの回数とレジスタを捨てる（次のキーに
 /// 残さない）。`"_` で当てたあとの `p` は、名前のないレジスタを貼る
 #[test]
