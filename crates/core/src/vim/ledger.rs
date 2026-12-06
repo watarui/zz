@@ -187,6 +187,10 @@ pub enum Skip {
     /// 置換モードで、`Ctrl-W` `Ctrl-U` で入力の始まりより前へ戻ってから打った Tab を消す。Neovim は Tab で上書きした
     /// 元の文字を空白のまま残す
     TabAfterWordErase,
+    /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったあとに消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
+    /// 行へ戻る。回数付きの `R` で、`Ctrl-W` `Ctrl-U` のあとに Backspace で戻ってから打つ。Neovim は replace stack と
+    /// 入力の始まりがずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる
+    WordEraseCombination,
     /// Ex の `:>` `:<` のあと。Neovim はカーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま
     ShiftCommandColumn,
     /// 消すものがない `c`（空の行の `C` `ciw` など）のあとに貼る。Neovim はレジスタを空にする
@@ -215,6 +219,7 @@ impl Skip {
         Self::ReplaceAfterChar,
         Self::CountedReplace,
         Self::TabAfterWordErase,
+        Self::WordEraseCombination,
         Self::ShiftCommandColumn,
         Self::ChangedNothing,
         Self::BracketObjectPastTheLine,
@@ -495,6 +500,17 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::TabAfterWordErase),
         crate::text!(
             "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed"
+        ),
+    )
+    .on(REPLACE_MODE),
+    note(
+        &["R<CR><C-w><BS>", "R<C-u>a<C-u>", "2R<C-w><BS>a"],
+        crate::text!(
+            "In Replace mode, erasing after Ctrl-W or Ctrl-U went back to the line above, going back to a blank line with Ctrl-W or Ctrl-U involved, or typing after Ctrl-W and Backspace in a counted R may end up unlike Neovim"
+        ),
+        skipped(Skip::WordEraseCombination),
+        crate::text!(
+            "Rarely typed, and matching gains nothing: quirks of the replace stack of Neovim and of where it starts typing"
         ),
     )
     .on(REPLACE_MODE),

@@ -617,6 +617,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "置換モードで Ctrl-W・Ctrl-U で打ち始めより前へ戻ってから打った Tab を消すと、Tab で上書きした文字を元に戻す",
     ),
     (
+        "In Replace mode, erasing after Ctrl-W or Ctrl-U went back to the line above, going back to a blank line with Ctrl-W or Ctrl-U involved, or typing after Ctrl-W and Backspace in a counted R may end up unlike Neovim",
+        "置換モードで、Ctrl-W・Ctrl-U で前の行へ戻ったあとに消すこと、Ctrl-W・Ctrl-U がからんで空白だけの行へ戻ること、回数付きの R で Ctrl-W と Backspace のあとに打つことの結果は Neovim と違ってよい",
+    ),
+    (
         "In Visual Line, move to the line break",
         "行単位の Visual で、改行の位置へ動く",
     ),
@@ -1109,6 +1113,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Quit zz", "zz を終了"),
     ("Quoted string", "引用符の中"),
     ("Rarely a problem", "めったに困らない"),
+    (
+        "Rarely typed, and matching gains nothing: quirks of the replace stack of Neovim and of where it starts typing",
+        "めったに打たず、まねても得がない。Neovim の replace stack と入力の始まりの癖",
+    ),
     (
         "Rarely typed. Selecting first with v, V or Ctrl-v does the same",
         "めったに打たない。先に v・V・Ctrl-v で選べば同じことができる",
