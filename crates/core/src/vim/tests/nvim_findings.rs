@@ -139,3 +139,60 @@ fn visual_operators_drop_the_pending_count_and_register() {
         ("|abcd\nefgh", "yl<C-v>j\"_~p", "A|abcd\nEfgh"),
     ]);
 }
+
+/// Visual の `Ctrl-A` `Ctrl-X`（`g` を前に付けても）のあとは選択の頭へ動くが、頭が行末より後ろ（矩形の上の行が
+/// 短い・`$` で改行まで選んだ）なら、Normal モードで置ける行の最後の文字へ（2026-12-06 に seed 8 で見つけた）
+#[test]
+fn visual_increment_does_not_leave_the_cursor_past_the_line_end() {
+    check(&[
+        (" \nwhy|?", "<C-v>kg<C-a>", "| \nwhy?"),
+        (" \nwhy|?", "<C-v>k<C-a>", "| \nwhy?"),
+        ("ab\nxyz|1", "<C-v>k<C-a>", "a|b\nxyz2"),
+        ("ab\nxyz|1", "<C-v>kg<C-x>", "a|b\nxyz0"),
+        ("x\nab|c", "vk$<C-a>", "|x\nabc"),
+        // 前から同じだったもの
+        ("\n|3", "<C-v>k$<C-a>", "|\n4"),
+    ]);
+}
+
+/// 文字の Visual の `p` `P` で矩形のレジスタを貼ると、選択を消してから、消した所の列から下の行へ矩形として
+/// 貼る（短い行・足りない行は空白で埋める）。カーソルは貼った矩形の左上（2026-12-06 に seed 5 で見つけた）
+#[test]
+fn putting_a_block_over_characters_puts_it_as_a_block() {
+    check(&[
+        ("foo bar |-", "<C-v>0\"Ad0vp", "|foo bar -"),
+        ("|ab\ncd\nxyz", "<C-v>jlyGlvp", "ab\ncd\nx|abz\n cd"),
+        (
+            "|ab\ncd\nwxyz\nqrst",
+            "<C-v>jly2jlvjp",
+            "ab\ncd\nw|abst\n cd",
+        ),
+        (
+            "|ab\ncd\nwxyz\nqrst",
+            "<C-v>jly2j$vp",
+            "ab\ncd\nwxy|ab\nqrscdt",
+        ),
+        (
+            "|ab\ncd\nwxyz\nqrst",
+            "<C-v>jly2jlvP",
+            "ab\ncd\nw|abyz\nqcdrst",
+        ),
+        // `p` は消した文字列を名前のないレジスタに入れ、1 回の `u` で戻る
+        (
+            "|ab\ncd\nwxyz\nqrst",
+            "<C-v>jly2jlvp2jP",
+            "ab\ncd\nwabyz\nq|xcdrst",
+        ),
+        (
+            "|ab\ncd\nwxyz\nqrst",
+            "<C-v>jly2jlvpu",
+            "ab\ncd\nw|xyz\nqrst",
+        ),
+        // 前から同じだったもの（行の選択には行として貼る）
+        (
+            "|ab\ncd\nwxyz\nqrst",
+            "<C-v>jly2jVp",
+            "ab\ncd\n|ab\ncd\nqrst",
+        ),
+    ]);
+}

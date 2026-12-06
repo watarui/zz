@@ -1,0 +1,709 @@
+//! キーの台帳: どのキーが何をするか、Neovim と同じか（違えば理由）、まだないもの・入れないものとその理由を
+//! 1 つの Markdown にする（`zz --keys`、パレットの `zz: show keys`、`:help`）。
+//!
+//! 中身は表から作り、手で書き写さない: Vim の割り当ての表（[`keymap::VIM`] と [`keymap::describe`]）、表に
+//! 載らないキーと決めごと（[`crate::vim::ledger`]）、表表示の読み替え（[`grid::key_rows`]）、Ex コマンド
+//! （[`EX_COMMANDS`]）、アプリのショートカット（Shell がコマンドの表から作って渡す [`Shortcut`]）。
+//! 文は今の言語に訳す（どの文も英語の `crate::text!`）。
+//!
+//! 同じ入力なら同じ出力（日付・版・OS を入れない）。
+
+use crate::app::grid;
+use crate::i18n::{Language, translate};
+use crate::vim::ex_catalog::EX_COMMANDS;
+use crate::vim::keymap::{self, Chord, Lead, Operator, Origin, Place, Places};
+use crate::vim::ledger::{self, Compared, Stance};
+use crate::vim::{KeyHint, ledger::Note};
+
+/// アプリのショートカット 1 つ（Shell がコマンドの表から作って渡す。Core は Action を知らない）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortcut {
+    /// コマンドの ID（`workspace.new_tab`）
+    pub id: &'static str,
+    /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
+    pub label: Option<&'static str>,
+    /// 割り当てたキー（空ならキーなし。パレットからだけ）
+    pub keys: Vec<ShortcutKey>,
+}
+
+/// ショートカットのキー 1 つ（効く文脈ごと）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutKey {
+    /// macOS のキー（GPUI の書き方のまま: `cmd-shift-p`）。空ならその OS では割り当てない
+    pub macos: Vec<String>,
+    /// Linux のキー
+    pub linux: Vec<String>,
+    /// 効く所の呼び名（英語の `crate::text!`。どこでも効くなら `None`）
+    pub scope: Option<&'static str>,
+    /// zz が決めたキーなら、その理由（英語の `crate::text!`）
+    pub reason: Option<&'static str>,
+}
+
+/// キーの台帳（Markdown）
+#[must_use]
+pub fn markdown(language: Language, shortcuts: &[Shortcut]) -> String {
+    let mut doc = Doc {
+        language,
+        out: String::new(),
+    };
+    doc.introduction();
+    doc.vim_keys();
+    doc.other_vim_keys();
+    doc.table_view();
+    doc.ex_commands();
+    doc.shortcuts(shortcuts);
+    doc.differences();
+    doc.not_in_zz();
+    doc.out
+}
+
+/// 空のセルに出すもの
+const NONE: &str = "—";
+
+/// 上の行と同じなら「同上」にするセルの長さ（文字の数）。短いセル（「同じ」・キーの場所など）はそのまま出す
+const REPEATED_FROM: usize = 24;
+
+/// 1 章の小見出しに入る行か（前置きで分ける）
+type Belongs = fn(Option<Lead>) -> bool;
+
+/// 書きかけの文書
+struct Doc {
+    language: Language,
+    out: String,
+}
+
+impl Doc {
+    fn t(&self, english: &'static str) -> &'static str {
+        translate(self.language, english)
+    }
+
+    fn heading(&mut self, level: usize, english: &'static str) {
+        let title = self.t(english);
+        self.out.push_str(&"#".repeat(level));
+        self.out.push(' ');
+        self.out.push_str(title);
+        self.out.push_str("\n\n");
+    }
+
+    fn paragraph(&mut self, english: &'static str) {
+        let text = self.t(english);
+        self.out.push_str(text);
+        self.out.push_str("\n\n");
+    }
+
+    /// 表。見出しは英語の `crate::text!` で、セルは書き上げたもの（空なら「—」）。
+    /// 最後の列（理由・Neovim との関係）の長いセルが上の行と同じなら「同上」にする（同じ理由が続く行を読みやすく）
+    fn table(&mut self, header: &[&'static str], rows: &[Vec<String>]) {
+        let header: Vec<&str> = header.iter().map(|title| self.t(title)).collect();
+        self.row(&header);
+        self.out.push('|');
+        self.out.push_str(&" --- |".repeat(header.len()));
+        self.out.push('\n');
+        let same = self.cell(crate::text!("Same as above"));
+        let mut above: Option<&Vec<String>> = None;
+        for row in rows {
+            let cells: Vec<&str> = row
+                .iter()
+                .enumerate()
+                .map(|(column, cell)| {
+                    let repeated = column + 1 == row.len()
+                        && cell.chars().count() >= REPEATED_FROM
+                        && above.is_some_and(|above| above.get(column) == Some(cell));
+                    if cell.is_empty() {
+                        NONE
+                    } else if repeated {
+                        same.as_str()
+                    } else {
+                        cell.as_str()
+                    }
+                })
+                .collect();
+            self.row(&cells);
+            above = Some(row);
+        }
+        self.out.push('\n');
+    }
+
+    /// 表の 1 行
+    fn row(&mut self, cells: &[&str]) {
+        self.out.push_str("| ");
+        self.out.push_str(&cells.join(" | "));
+        self.out.push_str(" |\n");
+    }
+
+    /// 訳した文をセルに入れる形にする
+    fn cell(&self, english: &'static str) -> String {
+        escape(self.t(english))
+    }
+
+    /// Neovim との関係のセル
+    fn origin(&self, origin: Origin) -> String {
+        match origin {
+            Origin::Neovim => self.cell(crate::text!("same")),
+            Origin::Differs(reason) => {
+                format!(
+                    "{}: {}",
+                    self.cell(crate::text!("differs")),
+                    self.cell(reason)
+                )
+            }
+            Origin::Own(reason) => {
+                format!(
+                    "{}: {}",
+                    self.cell(crate::text!("zz only")),
+                    self.cell(reason)
+                )
+            }
+        }
+    }
+
+    fn introduction(&mut self) {
+        self.heading(1, crate::text!("zz keys"));
+        self.paragraph(crate::text!(
+            "Which key does what in zz, whether it works as in Neovim, and why where it does not. Made from the key tables of zz (zz --keys prints the same list)."
+        ));
+        self.paragraph(crate::text!(
+            "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
+        ));
+    }
+
+    fn vim_keys(&mut self) {
+        self.heading(2, crate::text!("1. Vim keys"));
+        let groups: [(&'static str, Belongs); 5] = [
+            (crate::text!("First key"), |lead| lead.is_none()),
+            (crate::text!("After g"), |lead| lead == Some(Lead::G)),
+            (crate::text!("After Z"), |lead| lead == Some(Lead::Z)),
+            (crate::text!("After z"), |lead| lead == Some(Lead::Scroll)),
+            (crate::text!("After ] or ["), |lead| {
+                matches!(lead, Some(Lead::Bracket(_)))
+            }),
+        ];
+        for (title, belongs) in groups {
+            let rows: Vec<Vec<String>> = keymap::VIM
+                .iter()
+                .filter(|binding| belongs(binding.lead))
+                .map(|binding| {
+                    vec![
+                        code(&key_name(binding.lead, binding.chord)),
+                        where_of(binding.places),
+                        self.cell(keymap::describe(binding.bound)),
+                        self.origin(binding.origin),
+                    ]
+                })
+                .collect();
+            self.heading(3, title);
+            self.table(
+                &[
+                    crate::text!("Key"),
+                    crate::text!("Where"),
+                    crate::text!("Does"),
+                    crate::text!("Neovim"),
+                ],
+                &rows,
+            );
+        }
+    }
+
+    fn other_vim_keys(&mut self) {
+        self.heading(2, crate::text!("2. Other Vim keys"));
+        self.heading(3, crate::text!("Keys outside the table"));
+        let rows: Vec<Vec<String>> = ledger::OTHER_KEYS
+            .iter()
+            .map(|key| {
+                vec![
+                    codes(key.keys),
+                    self.cell(key.mode),
+                    self.cell(key.about),
+                    self.origin(key.origin),
+                ]
+            })
+            .collect();
+        self.table(
+            &[
+                crate::text!("Key"),
+                crate::text!("Mode"),
+                crate::text!("Does"),
+                crate::text!("Neovim"),
+            ],
+            &rows,
+        );
+        let lists: [(&'static str, &[KeyHint]); 6] = [
+            (
+                crate::text!("Text objects (after i or a)"),
+                ledger::TEXT_OBJECTS,
+            ),
+            (crate::text!("Registers (after \")"), ledger::REGISTERS),
+            (crate::text!("Set a mark (after m)"), ledger::SET_MARK),
+            (
+                crate::text!("Jump to a mark (after ' or `)"),
+                ledger::JUMP_MARK,
+            ),
+            (crate::text!("Record a macro (after q)"), ledger::RECORD),
+            (crate::text!("Play a macro (after @)"), ledger::PLAY),
+        ];
+        for (title, hints) in lists {
+            self.heading(3, title);
+            let rows: Vec<Vec<String>> = hints
+                .iter()
+                .map(|hint| {
+                    let keys: Vec<&str> = hint.keys.split(' ').collect();
+                    vec![codes(&keys), self.cell(hint.description)]
+                })
+                .collect();
+            self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
+        }
+    }
+
+    fn table_view(&mut self) {
+        self.heading(2, crate::text!("3. Table view (CSV / TSV)"));
+        self.paragraph(crate::text!(
+            "With Vim on, the table view reads the same Vim keys in terms of cells and rows. Keys missing here do nothing in the table."
+        ));
+        self.heading(3, crate::text!("Keys"));
+        let mut rows = Vec::new();
+        for row in grid::key_rows(keymap::VIM) {
+            let key = code(&key_name(row.lead, row.chord));
+            // 説明の組が同じ場所はまとめる
+            let mut groups: Vec<(Vec<Place>, Option<&'static str>, Option<&'static str>)> =
+                Vec::new();
+            for meaning in &row.places {
+                match groups
+                    .iter_mut()
+                    .find(|(_, text, table)| (*text, *table) == (meaning.text, meaning.table))
+                {
+                    Some((places, ..)) => places.push(meaning.place),
+                    None => groups.push((vec![meaning.place], meaning.text, meaning.table)),
+                }
+            }
+            for (index, (places, text, table)) in groups.into_iter().enumerate() {
+                let key = if index == 0 {
+                    key.clone()
+                } else {
+                    String::new()
+                };
+                rows.push(vec![
+                    key,
+                    places_letters(&places),
+                    text.map_or_else(String::new, |text| self.cell(text)),
+                    table.map_or_else(String::new, |table| self.cell(table)),
+                ]);
+            }
+        }
+        self.table(
+            &[
+                crate::text!("Key"),
+                crate::text!("Where"),
+                crate::text!("Text"),
+                crate::text!("Table"),
+            ],
+            &rows,
+        );
+        self.heading(3, crate::text!("Decided differences"));
+        let rows: Vec<Vec<String>> = grid::GRID_NOTES
+            .iter()
+            .map(|note| {
+                let verdict = match note.verdict {
+                    grid::Verdict::Keep => self.cell(crate::text!("keep")),
+                    grid::Verdict::Align(how) => format!(
+                        "{}: {}",
+                        self.cell(crate::text!("align with Vim")),
+                        self.cell(how)
+                    ),
+                };
+                vec![
+                    codes(note.keys),
+                    self.cell(note.mode),
+                    self.cell(note.text),
+                    self.cell(note.table),
+                    verdict,
+                    self.cell(note.reason),
+                ]
+            })
+            .collect();
+        self.table(
+            &[
+                crate::text!("Key"),
+                crate::text!("Mode"),
+                crate::text!("Text"),
+                crate::text!("Table now"),
+                crate::text!("Recommended"),
+                crate::text!("Why"),
+            ],
+            &rows,
+        );
+        self.heading(3, crate::text!("Other keys"));
+        let rows: Vec<Vec<String>> = grid::GRID_OTHER_KEYS
+            .iter()
+            .map(|key| vec![codes(key.keys), self.cell(key.about)])
+            .collect();
+        self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
+    }
+
+    fn ex_commands(&mut self) {
+        self.heading(2, crate::text!("4. Ex commands"));
+        self.paragraph(crate::text!(
+            "Type : and the command. The list that opens shows these commands as you type."
+        ));
+        let rows: Vec<Vec<String>> = EX_COMMANDS
+            .iter()
+            .map(|entry| {
+                let aliases: Vec<String> = entry
+                    .aliases
+                    .iter()
+                    .map(|alias| code(&format!(":{alias}")))
+                    .collect();
+                vec![
+                    code(&format!(":{}", entry.command)),
+                    aliases.join(" "),
+                    self.cell(entry.description),
+                    self.origin(entry.origin),
+                ]
+            })
+            .collect();
+        self.table(
+            &[
+                crate::text!("Command"),
+                crate::text!("Also"),
+                crate::text!("Does"),
+                crate::text!("Neovim"),
+            ],
+            &rows,
+        );
+    }
+
+    fn shortcuts(&mut self, shortcuts: &[Shortcut]) {
+        self.heading(2, crate::text!("5. App shortcuts"));
+        self.paragraph(crate::text!(
+            "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
+        ));
+        let mut rows = Vec::new();
+        for shortcut in shortcuts {
+            let command = match shortcut.label {
+                Some(label) => format!("{} {}", self.cell(label), code(shortcut.id)),
+                None => code(shortcut.id),
+            };
+            if shortcut.keys.is_empty() {
+                rows.push(vec![
+                    command,
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ]);
+                continue;
+            }
+            for (index, key) in shortcut.keys.iter().enumerate() {
+                let keys = |keys: &[String]| {
+                    keys.iter()
+                        .map(|key| code(key))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                let scope = self.cell(key.scope.unwrap_or(crate::text!("Anywhere")));
+                rows.push(vec![
+                    if index == 0 {
+                        command.clone()
+                    } else {
+                        String::new()
+                    },
+                    keys(&key.macos),
+                    keys(&key.linux),
+                    scope,
+                    key.reason
+                        .map_or_else(String::new, |reason| self.cell(reason)),
+                ]);
+            }
+        }
+        self.table(
+            &[
+                crate::text!("Command"),
+                crate::text!("macOS"),
+                crate::text!("Linux"),
+                crate::text!("Where"),
+                crate::text!("Why"),
+            ],
+            &rows,
+        );
+    }
+
+    fn differences(&mut self) {
+        self.heading(2, crate::text!("6. Different from Neovim on purpose"));
+        self.paragraph(crate::text!(
+            "Diff test: zz is compared with Neovim on random keys. Skipped = cases that hit this difference are not compared; not generated = the test does not type these keys."
+        ));
+        let rows: Vec<Vec<String>> = ledger::NOTES
+            .iter()
+            .filter_map(|note| match note.stance {
+                Stance::Differs(compared) => {
+                    let test = match compared {
+                        Compared::Skipped(_) => self.cell(crate::text!("skipped")),
+                        Compared::NotGenerated => self.cell(crate::text!("not generated")),
+                        Compared::OutOfScope => String::new(),
+                    };
+                    Some(vec![
+                        codes(note.keys),
+                        self.cell(note.about),
+                        self.cell(note.reason),
+                        test,
+                    ])
+                }
+                Stance::Planned | Stance::OnRequest | Stance::Rejected => None,
+            })
+            .collect();
+        self.table(
+            &[
+                crate::text!("Keys"),
+                crate::text!("zz does"),
+                crate::text!("Why"),
+                crate::text!("Diff test"),
+            ],
+            &rows,
+        );
+    }
+
+    fn not_in_zz(&mut self) {
+        self.heading(2, crate::text!("7. Not in zz"));
+        let order = [
+            (Stance::Planned, crate::text!("planned")),
+            (Stance::OnRequest, crate::text!("on request")),
+            (Stance::Rejected, crate::text!("rejected")),
+        ];
+        let mut rows = Vec::new();
+        for (stance, status) in order {
+            let notes = ledger::NOTES.iter().filter(|note| note.stance == stance);
+            rows.extend(notes.map(|note: &Note| {
+                vec![
+                    codes(note.keys),
+                    self.cell(note.about),
+                    self.cell(status),
+                    self.cell(note.reason),
+                ]
+            }));
+        }
+        self.table(
+            &[
+                crate::text!("Keys"),
+                crate::text!("What"),
+                crate::text!("Status"),
+                crate::text!("Why"),
+            ],
+            &rows,
+        );
+    }
+}
+
+/// 割り当ての表のキーの書き方: 前置きとキーを続ける（`gg` `ZZ`）。Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、
+/// 空白は `Space`
+fn key_name(lead: Option<Lead>, chord: Chord) -> String {
+    let key = match chord {
+        Chord::Char(' ') => "Space".to_string(),
+        Chord::Char(ch) => ch.to_string(),
+        Chord::Control(ch) => format!("Ctrl-{ch}"),
+    };
+    match (lead, chord) {
+        (None, _) => key,
+        (Some(lead), Chord::Control(_)) => format!("{} {key}", lead.key()),
+        (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
+    }
+}
+
+/// 行の場所（`N V O`）
+fn where_of(places: Places) -> String {
+    let all = [
+        Place::Normal,
+        Place::Visual,
+        Place::AfterOperator(Operator::Delete),
+    ];
+    let present: Vec<Place> = all
+        .into_iter()
+        .filter(|&place| places.contains(place))
+        .collect();
+    places_letters(&present)
+}
+
+fn places_letters(places: &[Place]) -> String {
+    places
+        .iter()
+        .map(|place| match place {
+            Place::Normal => "N",
+            Place::Visual => "V",
+            Place::AfterOperator(_) => "O",
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Markdown のコード（表のセルの中に置く）。バッククォートを含むなら 2 重のバッククォートで囲み、`|` は `\|` にする
+fn code(text: &str) -> String {
+    let text = text.replace('|', "\\|");
+    if text.contains('`') {
+        format!("`` {text} ``")
+    } else {
+        format!("`{text}`")
+    }
+}
+
+/// キーを 1 つずつコードにして並べる（なければ空）
+fn codes(keys: &[&str]) -> String {
+    keys.iter()
+        .map(|key| code(key))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 表のセルに入れる文（`|` は `\|` に）
+fn escape(text: &str) -> String {
+    text.replace('|', "\\|")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shortcuts() -> Vec<Shortcut> {
+        vec![
+            Shortcut {
+                id: "workspace.new_tab",
+                label: Some(crate::text!("New Tab")),
+                keys: vec![ShortcutKey {
+                    macos: vec!["cmd-t".to_string()],
+                    linux: vec!["ctrl-t".to_string(), "super-t".to_string()],
+                    scope: None,
+                    reason: None,
+                }],
+            },
+            Shortcut {
+                id: "zz.show_keys",
+                label: Some(crate::text!("Show Keys")),
+                keys: Vec::new(),
+            },
+        ]
+    }
+
+    /// 表の行（`|` で始まる行）のセル。`\|` は区切りに数えない
+    fn cells(line: &str) -> Vec<String> {
+        let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
+        let mut cells = vec![String::new()];
+        let mut chars = inner.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' if chars.peek() == Some(&'|') => {
+                    chars.next();
+                    cells.last_mut().unwrap().push('|');
+                }
+                '|' => cells.push(String::new()),
+                _ => cells.last_mut().unwrap().push(ch),
+            }
+        }
+        cells.iter().map(|cell| cell.trim().to_string()).collect()
+    }
+
+    #[test]
+    fn has_the_seven_chapters() {
+        let text = markdown(Language::En, &shortcuts());
+        for chapter in [
+            "## 1. Vim keys",
+            "## 2. Other Vim keys",
+            "## 3. Table view (CSV / TSV)",
+            "## 4. Ex commands",
+            "## 5. App shortcuts",
+            "## 6. Different from Neovim on purpose",
+            "## 7. Not in zz",
+        ] {
+            assert!(text.contains(&format!("\n{chapter}\n")), "{chapter}");
+        }
+    }
+
+    /// 割り当ての表のどの行のキーも、1 章に出る
+    #[test]
+    fn every_vim_key_is_in_the_first_chapter() {
+        let text = markdown(Language::En, &shortcuts());
+        let first = &text[..text.find("## 2.").unwrap()];
+        for binding in keymap::VIM {
+            let key = code(&key_name(binding.lead, binding.chord));
+            assert!(first.contains(&format!("| {key} |")), "{key}");
+        }
+    }
+
+    /// 表の行は、どれも見出しと同じ数のセルを持ち、空のセルがない（`|` とバッククォートのキーでも崩れない）
+    #[test]
+    fn every_table_row_has_all_its_cells() {
+        let text = markdown(Language::En, &shortcuts());
+        let mut columns = None;
+        for line in text.lines() {
+            if !line.starts_with('|') {
+                columns = None;
+                continue;
+            }
+            let row = cells(line);
+            let columns = *columns.get_or_insert(row.len());
+            assert_eq!(row.len(), columns, "{line}");
+            assert!(row.iter().all(|cell| !cell.is_empty()), "{line}");
+        }
+        assert!(text.contains("| `\\|` |"), "`|` の行");
+        assert!(text.contains("| `` ` `` |"), "バッククォートの行");
+    }
+
+    /// zz だけのキーと Neovim と違うキーには、理由が出る
+    #[test]
+    fn reasons_are_shown() {
+        let text = markdown(Language::En, &shortcuts());
+        for binding in keymap::VIM {
+            if let Some(reason) = binding.origin.reason() {
+                assert!(text.contains(&escape(reason)), "{reason}");
+            }
+        }
+        for note in ledger::NOTES {
+            assert!(text.contains(&escape(note.reason)), "{}", note.reason);
+        }
+    }
+
+    /// 最後の列で上の行と同じ長い理由は「同上」にし、短いセル（「same」）はそのまま出す
+    #[test]
+    fn a_long_cell_repeated_from_the_row_above_is_written_as_same_as_above() {
+        let text = markdown(Language::En, &shortcuts());
+        let row = |key: &str| {
+            let line = text
+                .lines()
+                .find(|line| line.starts_with(&format!("| {key} |")))
+                .expect("the row of the key");
+            cells(line)
+        };
+        assert!(row("`:bn`")[3].starts_with("differs: "));
+        assert_eq!(row("`:bp`")[3], "Same as above");
+        assert_eq!(row("`h`")[3], "same");
+        assert_eq!(row("`l`")[3], "same");
+    }
+
+    /// 同じ入力なら同じ出力
+    #[test]
+    fn the_same_input_makes_the_same_text() {
+        assert_eq!(
+            markdown(Language::Ja, &shortcuts()),
+            markdown(Language::Ja, &shortcuts())
+        );
+    }
+
+    /// 日本語で作ると、見出し・説明・理由が訳で出る
+    #[test]
+    fn japanese_translates_headings_descriptions_and_reasons() {
+        let text = markdown(Language::Ja, &shortcuts());
+        let own = keymap::VIM
+            .iter()
+            .find_map(|binding| match binding.origin {
+                Origin::Own(reason) => Some(reason),
+                _ => None,
+            })
+            .unwrap();
+        for english in [
+            crate::text!("1. Vim keys"),
+            crate::text!("Go to the first line"),
+            own,
+        ] {
+            let japanese = translate(Language::Ja, english);
+            assert_ne!(japanese, english);
+            assert!(text.contains(&escape(japanese)), "{japanese}");
+            assert!(!text.contains(&escape(english)), "{english}");
+        }
+    }
+}

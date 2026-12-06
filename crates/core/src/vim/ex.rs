@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use crate::config::TabWidth;
+use crate::config::{ConfigEnum as _, TabStyle, TabWidth};
 
 use super::command::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
@@ -105,6 +105,8 @@ pub enum ExCommand {
     Marks,
     /// `:pwd`
     WorkingDirectory,
+    /// `:chat`（このタブを AI とのチャットとして送る）
+    Chat,
     /// `:r ファイル` `:r !コマンド`。`to` は差し込む先の上にある行の数（既定はカーソルの行の下）
     Read {
         to: usize,
@@ -323,6 +325,7 @@ impl ExCommand {
             )),
             "marks" => Some(Self::Marks),
             "pw" | "pwd" => bare(Self::WorkingDirectory),
+            "chat" if argument.is_empty() => Some(Self::Chat),
             "r" | "read" => {
                 let source = match argument.strip_prefix('!') {
                     Some(command) if !command.trim_matches(is_space).is_empty() => {
@@ -493,6 +496,16 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
         "e" | "edit" | "tabe" | "tabedit" | "tabnew" | "new" if !argument.is_empty() => {
             Some(TabRequest::Edit(argument.to_string()))
         }
+        // 引数（`:help dd` の項目）は見ない。台帳を開いて、その中を検索してもらう
+        "h" | "help" => Some(TabRequest::Help),
+        // 引数なしなら次のスタイルへ。知らない名前は読めない
+        "tabstyle" => match argument {
+            "" => Some(TabRequest::Style(None)),
+            name => TabStyle::CHOICES
+                .iter()
+                .find(|(choice, _)| *choice == name)
+                .map(|&(_, style)| TabRequest::Style(Some(style))),
+        },
         _ => None,
     }
 }

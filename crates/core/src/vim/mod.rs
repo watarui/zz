@@ -16,6 +16,7 @@ mod highlight;
 mod hints;
 mod input;
 pub mod keymap;
+pub mod ledger;
 mod number;
 mod state;
 mod text;

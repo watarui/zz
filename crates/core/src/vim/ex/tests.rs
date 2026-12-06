@@ -185,6 +185,36 @@ fn parses_tab_commands() {
     assert_eq!(parse("bd"), Some(ExCommand::Quit));
 }
 
+/// `:tabstyle` は引数なしなら次のスタイルへ、名前があればそのスタイル。知らない名前は読めない
+#[test]
+fn parses_tabstyle() {
+    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
+    let style = |style| Some(ExCommand::Tabs(TabRequest::Style(style)));
+    assert_eq!(parse("tabstyle"), style(None));
+    assert_eq!(parse("tabstyle full"), style(Some(TabStyle::Full)));
+    assert_eq!(parse("tabstyle flexible"), style(Some(TabStyle::Flexible)));
+    assert_eq!(parse("tabstyle  minimal "), style(Some(TabStyle::Minimal)));
+    assert_eq!(parse("tabstyle wide"), None);
+}
+
+/// `:chat` は引数を取らない
+#[test]
+fn parses_chat() {
+    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
+    assert_eq!(parse("chat"), Some(ExCommand::Chat));
+    assert_eq!(parse("chat hello"), None);
+}
+
+/// `:help` `:h` はキーの台帳を開く（`:help dd` の項目は見ない）
+#[test]
+fn parses_help() {
+    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
+    let help = Some(ExCommand::Tabs(TabRequest::Help));
+    assert_eq!(parse("help"), help);
+    assert_eq!(parse("h"), help);
+    assert_eq!(parse("help dd"), help);
+}
+
 #[test]
 fn reads_the_replacement_string() {
     use ReplacementPiece::{Case, Group, Text};

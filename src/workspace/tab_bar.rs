@@ -112,7 +112,11 @@ impl Workspace {
 
     /// タブバーのスタイルを次のものにする（full → flexible → minimal → full。このウインドウの間だけ）
     pub(super) fn cycle_tab_style(&mut self, cx: &mut Context<Self>) {
-        let style = self.tab_style().next();
+        self.choose_tab_style(self.tab_style().next(), cx);
+    }
+
+    /// タブバーのスタイルを `style` にする（`:tabstyle minimal`。このウインドウの間だけ）
+    pub(super) fn choose_tab_style(&mut self, style: TabStyle, cx: &mut Context<Self>) {
         self.tab_bar.style = Some(style);
         self.inform(tf!("Tab bar style: {}", style.name()), cx);
         cx.notify();

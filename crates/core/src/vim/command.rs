@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::config::TabWidth;
+use crate::config::{TabStyle, TabWidth};
 
 /// エディタへの依頼。並んだ順に当てる。
 ///
@@ -85,6 +85,8 @@ pub enum Command {
     Revert,
     /// `:pwd`（今のファイルのフォルダを知らせる）
     ShowDirectory,
+    /// `:chat`（このタブのテキストを AI とのチャットとして送る。パレットの `ai: send chat` と同じ）
+    Chat,
     /// `:r ファイル` `:r !コマンド`。読んだもの・出力を `at`（行頭のオフセット）に行として差し込む。
     /// `newline_before` なら、最後の行に改行がないので前に改行を足す
     Insert {
@@ -143,6 +145,8 @@ impl Command {
             | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory
+            // 返事は Shell が届いたときに書き足す（読み取り専用のタブは、送る前に Shell が断る）
+            | Self::Chat
             | Self::RunShell(_) => false,
         }
     }
@@ -192,6 +196,10 @@ pub enum TabRequest {
     WriteAll(Overwrite),
     /// `:qa`（すべてのタブを閉じる）
     CloseAll,
+    /// `:tabstyle`（タブバーのスタイル。`None` なら次のスタイルへ回す。`:tabstyle minimal` なら指定）
+    Style(Option<TabStyle>),
+    /// `:help` `:h`（キーの台帳のタブを開く。Vim のヘルプの代わり）
+    Help,
 }
 
 /// コマンドラインの種類

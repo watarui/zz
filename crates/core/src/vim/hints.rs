@@ -349,7 +349,7 @@ const OPERATOR_TARGETS: &[KeyHint] = &[
     hint("a", crate::text!("Around a text object")),
 ];
 
-const TEXT_OBJECTS: &[KeyHint] = &[
+pub const TEXT_OBJECTS: &[KeyHint] = &[
     hint("w", crate::text!("Word")),
     hint("W", crate::text!("WORD (up to whitespace)")),
     hint("s", crate::text!("Sentence")),
@@ -362,7 +362,7 @@ const TEXT_OBJECTS: &[KeyHint] = &[
     hint("t", crate::text!("Tag")),
 ];
 
-const REGISTERS: &[KeyHint] = &[
+pub const REGISTERS: &[KeyHint] = &[
     hint("\"", crate::text!("Unnamed register")),
     hint("a-z", crate::text!("Named register")),
     hint("A-Z", crate::text!("Append to a named register")),
@@ -371,22 +371,22 @@ const REGISTERS: &[KeyHint] = &[
     hint("+ *", crate::text!("OS clipboard")),
 ];
 
-const SET_MARK: &[KeyHint] = &[
+pub const SET_MARK: &[KeyHint] = &[
     hint("a-z", crate::text!("Set a mark here")),
     hint("' `", crate::text!("Set the position to jump back to")),
 ];
 
-const JUMP_MARK: &[KeyHint] = &[
+pub const JUMP_MARK: &[KeyHint] = &[
     hint("a-z", crate::text!("Jump to a mark")),
     hint("' `", crate::text!("Jump back to where you were")),
 ];
 
-const RECORD: &[KeyHint] = &[
+pub const RECORD: &[KeyHint] = &[
     hint("a-z", crate::text!("Record a macro")),
     hint("A-Z", crate::text!("Append to a macro")),
 ];
 
-const PLAY: &[KeyHint] = &[
+pub const PLAY: &[KeyHint] = &[
     hint("a-z", crate::text!("Play a macro")),
     hint("@", crate::text!("Play the last macro again")),
     hint(":", crate::text!("Repeat the last Ex command")),
@@ -407,7 +407,8 @@ const fn line_key(operator: Operator) -> KeyHint {
     hint(keys, crate::text!("The whole line"))
 }
 
-/// 前置き（`g` `Z` `z` `]` `[`）のあとのキーの案内。キーの割り当ての表（`bindings`）の、説明のある行から作る（表の順）。
+/// 前置き（`g` `Z` `z` `]` `[`）のあとのキーの案内。キーの割り当ての表（`bindings`）の、案内に出す行から作る（表の順。
+/// 説明は割り当て先から引く [`keymap::describe`]）。
 /// オペレータのあとでは、オペレータの行は同じオペレータのものだけを「行に当てる」として出す
 /// （`gugu` `gUgU` `g~g~` は `guu` と同じ）
 fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
@@ -418,7 +419,7 @@ fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
                 (Bound::Operator(operator), Place::AfterOperator(pending)) => {
                     (operator == pending).then(|| line_key(operator))
                 }
-                _ => Some(hint(keys, binding.hint?)),
+                _ => Some(hint(keys, keymap::describe(binding.bound))),
             }
         })
         .collect()

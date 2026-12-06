@@ -535,6 +535,22 @@ mod mode {
         assert_eq!(vim.selected_text(), "c");
     }
 
+    /// 文字・行の Visual の `O` は `o` と同じ（矩形だけは左右の角を入れ替える）。期待値は Neovim で確かめた
+    #[test]
+    fn visual_capital_o_is_o_outside_blocks() {
+        for (text, keys, expected) in [
+            ("a|bcdef", "vllOhd", "|ef"),
+            ("a|bcdef", "vllO<Esc>", "a|bcdef"),
+            ("ab|cdef", "vlOOd", "ab|ef"),
+            ("a\n|b\nc\nd", "VjOkd", "|d"),
+            ("a\n|b\nc\nd", "VjO<Esc>", "a\n|b\nc\nd"),
+        ] {
+            let mut vim = Harness::new(text);
+            vim.keys(keys);
+            assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
+        }
+    }
+
     #[test]
     fn visual_line_yank_and_paste() {
         let mut vim = Harness::new("a|a\nbb\ncc");

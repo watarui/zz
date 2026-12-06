@@ -12,6 +12,7 @@ pub mod ex_palette;
 pub mod find;
 pub mod finder;
 pub mod grid;
+pub mod key_ledger;
 pub mod recent;
 pub mod recent_commands;
 pub mod status_message;

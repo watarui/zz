@@ -63,6 +63,10 @@ use super::document::Access;
 use operator::Register;
 use sync::After;
 use vim_keys::Pending;
+pub use vim_keys::ledger::{
+    GRID_NOTES, GridNote, GridOtherKey, KeyRow, OTHER_KEYS as GRID_OTHER_KEYS, PlaceMeaning,
+    Verdict, key_rows,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {

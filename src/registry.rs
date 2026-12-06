@@ -43,8 +43,8 @@ use crate::actions::{
     NextTab, OpenFile, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
     PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, RevealInFileManager, Save, SaveAs,
     SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
-    SelectTab7, SelectTab8, SelectTheme, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
-    TogglePalette, TogglePin, ToggleVim,
+    SelectTab7, SelectTab8, SelectTheme, ShowKeys, ToggleDiffLayout, ToggleDiffScope,
+    ToggleFileFinder, TogglePalette, TogglePin, ToggleVim,
 };
 use crate::document_view::{
     AI_BAR_CONTEXT, COMMAND_LINE_CONTEXT, CancelCommandLine, CopyAsMarkdown, DeleteColumns,
@@ -94,6 +94,17 @@ pub struct Binding {
     /// 割り当てる文脈（`None` は文脈なし）。この順に割り当てる
     pub contexts: &'static [Option<&'static str>],
     pub keys: Keys,
+    /// そのキーにした根拠（キーの台帳に出す）
+    pub basis: Basis,
+}
+
+/// そのキーにした根拠（キーの台帳に出す）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// OS やほかのエディタで広く使うキー（理由は書かない）
+    Common,
+    /// zz が決めたキー。理由（英語の `zz_core::text!`。台帳を出すときに訳す）
+    Chosen(&'static str),
 }
 
 /// パレットのどの一覧に並べるか（パレットは、選んでいるタブで効く一覧だけを並べる）
@@ -252,6 +263,8 @@ pub struct Command {
     pub menu: Option<MenuPlace>,
     /// タブの右クリックメニューの項目（置かないものは `None`）
     pub tab_menu: Option<TabMenuPlace>,
+    /// パレットにもメニューにも出さないコマンドの、キーの台帳での名前（英語の `zz_core::text!`）
+    pub about: Option<&'static str>,
 }
 
 /// コマンドを作る（キーなどは続けて足す）
@@ -263,6 +276,7 @@ fn command(id: &'static str, action: impl Action) -> Command {
         palette: None,
         menu: None,
         tab_menu: None,
+        about: None,
     }
 }
 
@@ -273,8 +287,32 @@ impl Command {
     }
 
     /// `contexts` で受けるキーを足す
-    fn key_in(mut self, contexts: &'static [Option<&'static str>], keys: Keys) -> Self {
-        self.keys.push(Binding { contexts, keys });
+    fn key_in(self, contexts: &'static [Option<&'static str>], keys: Keys) -> Self {
+        self.bind(contexts, keys, Basis::Common)
+    }
+
+    /// `contexts` で受けるキーを、zz が決めた理由（英語の `zz_core::text!`）とともに足す（文脈なしなら [`GLOBAL`]）
+    fn key_in_because(
+        self,
+        contexts: &'static [Option<&'static str>],
+        keys: Keys,
+        reason: &'static str,
+    ) -> Self {
+        self.bind(contexts, keys, Basis::Chosen(reason))
+    }
+
+    fn bind(mut self, contexts: &'static [Option<&'static str>], keys: Keys, basis: Basis) -> Self {
+        self.keys.push(Binding {
+            contexts,
+            keys,
+            basis,
+        });
+        self
+    }
+
+    /// パレットにもメニューにも出さないコマンドに、キーの台帳での名前（英語の `zz_core::text!`）を付ける
+    fn about(mut self, name: &'static str) -> Self {
+        self.about = Some(name);
         self
     }
 
@@ -381,6 +419,52 @@ const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
 /// 表の操作をパレットで探すときに一致させる語
 const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
 
+/// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
+/// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
+pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
+    let names: [(&[Option<&str>], &'static str); 9] = [
+        (INPUT_ONLY, zz_core::text!("Text fields")),
+        (LISTS, zz_core::text!("Lists")),
+        (FIND_FIELDS, zz_core::text!("Find bar fields")),
+        (FIND_BAR, zz_core::text!("Find bar")),
+        (AI_BAR, zz_core::text!("AI bar")),
+        (COMMAND_LINE, zz_core::text!("Vim command line")),
+        (TABLE, zz_core::text!("Table view")),
+        (FILTER, zz_core::text!("Table filter")),
+        (SORT, zz_core::text!("Sort panel")),
+    ];
+    if contexts.contains(&None) {
+        return None;
+    }
+    names
+        .iter()
+        .find(|(known, _)| *known == contexts)
+        .map(|&(_, name)| name)
+}
+
+// MARK: zz が決めたキーの理由（キーの台帳に出す）
+
+/// 表表示で受ける編集のキー
+const TABLE_TAKES_EDIT_KEYS: &str = zz_core::text!(
+    "The table view has no focused text field, so the editor's own shortcuts would not work there"
+);
+/// macOS の Cmd-X / C / V を文脈なしにも割り当てる
+const CMD_CLIPBOARD_EVERYWHERE: &str = zz_core::text!(
+    "The editor binds these only inside its text fields. In Vim's Normal mode no field has focus, so they are bound everywhere too"
+);
+/// Linux の Shift-Delete / Ctrl-Insert / Shift-Insert
+const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
+    "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place"
+);
+/// 一覧の Ctrl-N / Ctrl-P
+const LIST_UP_DOWN: &str = zz_core::text!(
+    "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
+);
+/// macOS の入力欄の Emacs 風のキー
+const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
+    "Emacs-style keys of macOS text fields. On Linux, Ctrl is the shortcut modifier, so they are not bound"
+);
+
 // MARK: 表
 
 /// コマンドの表（キーを割り当てる順）
@@ -452,6 +536,12 @@ pub fn commands() -> Vec<Command> {
             "zz: open log",
             zz_core::text!("Open Log"),
             &["debug performance report telemetry"],
+        ),
+        command("zz.show_keys", ShowKeys).palette(
+            PaletteGroup::Workspace,
+            "zz: show keys",
+            zz_core::text!("Show Keys"),
+            &["keybindings shortcuts keymap vim cheat sheet help"],
         ),
         command("zz.open_themes_folder", OpenThemesFolder)
             .palette(
@@ -541,19 +631,43 @@ pub fn commands() -> Vec<Command> {
                 &[],
             )
             .menu(MenuGroup::TabMove, zz_core::text!("Previous Tab")),
-        command("tab.select_1", SelectTab1).key(PrimaryOrSuper("1")),
-        command("tab.select_2", SelectTab2).key(PrimaryOrSuper("2")),
-        command("tab.select_3", SelectTab3).key(PrimaryOrSuper("3")),
-        command("tab.select_4", SelectTab4).key(PrimaryOrSuper("4")),
-        command("tab.select_5", SelectTab5).key(PrimaryOrSuper("5")),
-        command("tab.select_6", SelectTab6).key(PrimaryOrSuper("6")),
-        command("tab.select_7", SelectTab7).key(PrimaryOrSuper("7")),
-        command("tab.select_8", SelectTab8).key(PrimaryOrSuper("8")),
-        command("tab.select_last", SelectLastTab).key(PrimaryOrSuper("9")),
+        command("tab.select_1", SelectTab1)
+            .key(PrimaryOrSuper("1"))
+            .about(zz_core::text!("Select Tab 1")),
+        command("tab.select_2", SelectTab2)
+            .key(PrimaryOrSuper("2"))
+            .about(zz_core::text!("Select Tab 2")),
+        command("tab.select_3", SelectTab3)
+            .key(PrimaryOrSuper("3"))
+            .about(zz_core::text!("Select Tab 3")),
+        command("tab.select_4", SelectTab4)
+            .key(PrimaryOrSuper("4"))
+            .about(zz_core::text!("Select Tab 4")),
+        command("tab.select_5", SelectTab5)
+            .key(PrimaryOrSuper("5"))
+            .about(zz_core::text!("Select Tab 5")),
+        command("tab.select_6", SelectTab6)
+            .key(PrimaryOrSuper("6"))
+            .about(zz_core::text!("Select Tab 6")),
+        command("tab.select_7", SelectTab7)
+            .key(PrimaryOrSuper("7"))
+            .about(zz_core::text!("Select Tab 7")),
+        command("tab.select_8", SelectTab8)
+            .key(PrimaryOrSuper("8"))
+            .about(zz_core::text!("Select Tab 8")),
+        command("tab.select_last", SelectLastTab)
+            .key(PrimaryOrSuper("9"))
+            .about(zz_core::text!("Select Last Tab")),
         // Cmd-K（Linux は Ctrl-K）は AI に使うので、ピン留めは同じ前置きの 2 打鍵にしない
         // （前置きが重なると、Cmd-K だけのときに次のキーを待って遅れる）
         command("tab.toggle_pin", TogglePin)
-            .key(PrimaryOrSuper("alt-p"))
+            .key_in_because(
+                GLOBAL,
+                PrimaryOrSuper("alt-p"),
+                zz_core::text!(
+                    "Not a second key after Cmd-K: Cmd-K is for AI, and Cmd-K alone would then wait for the next key"
+                ),
+            )
             .palette(
                 PaletteGroup::Workspace,
                 "tab: toggle pin",
@@ -645,58 +759,67 @@ pub fn commands() -> Vec<Command> {
                 &[],
             )
             .menu(MenuGroup::EditFind, zz_core::text!("Replace")),
-        command("search.find_next", FindNext).key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("g")),
+        command("search.find_next", FindNext)
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("g"))
+            .about(zz_core::text!("Find Next")),
         command("search.find_previous", FindPrevious)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-g")),
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-g"))
+            .about(zz_core::text!("Find Previous")),
         command("search.use_selection_for_find", UseSelectionForFind)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("e")),
+            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("e"))
+            .about(zz_core::text!("Use Selection for Find")),
         // 検索・置換バーの入力欄で、検索の欄と置換の欄の間をめぐる（置換の欄がなければ何もしない）
-        command("search.focus_next_field", FocusNextFindField).key_in(FIND_FIELDS, Exact("tab")),
+        command("search.focus_next_field", FocusNextFindField)
+            .key_in(FIND_FIELDS, Exact("tab"))
+            .about(zz_core::text!("Next Field of the Find Bar")),
         command("search.focus_previous_field", FocusPreviousFindField)
-            .key_in(FIND_FIELDS, Exact("shift-tab")),
-        command("search.close", HideFind).key_in(FIND_BAR, Exact("escape")),
+            .key_in(FIND_FIELDS, Exact("shift-tab"))
+            .about(zz_core::text!("Previous Field of the Find Bar")),
+        command("search.close", HideFind)
+            .key_in(FIND_BAR, Exact("escape"))
+            .about(zz_core::text!("Close the Find Bar")),
         // MARK: 編集（エディタコンポーネントの Action）
         // 表表示（CSV / TSV）では、セルを書いているとき以外はエディタコンポーネントにフォーカスがないので、
         // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう表でも受ける
         command("edit.undo", Undo)
-            .key_in(TABLE, Primary("z"))
+            .key_in_because(TABLE, Primary("z"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Undo"), OsAction::Undo),
         command("edit.redo", Redo)
-            .key_in(TABLE, Primary("shift-z"))
+            .key_in_because(TABLE, Primary("shift-z"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Redo"), OsAction::Redo),
         // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
         // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
         // Vim のキーなので割り当てない）。macOS のメニューバーは文脈なしの最初のキーを出すので、Cmd を先にする。
         // Ctrl-Insert などは、エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう文脈なしにも
         command("edit.cut", Cut)
-            .key(MacOs("cmd-x"))
-            .key_in(GLOBAL_AND_INPUT, Exact("shift-delete"))
-            .key_in(TABLE, Primary("x"))
+            .key_in_because(GLOBAL, MacOs("cmd-x"), CMD_CLIPBOARD_EVERYWHERE)
+            .key_in_because(GLOBAL_AND_INPUT, Exact("shift-delete"), INSERT_KEY_CLIPBOARD)
+            .key_in_because(TABLE, Primary("x"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Cut"),
                 OsAction::Cut,
             ),
         command("edit.copy", Copy)
-            .key(MacOs("cmd-c"))
-            .key_in(GLOBAL_AND_INPUT, Exact("ctrl-insert"))
-            .key_in(TABLE, Primary("c"))
+            .key_in_because(GLOBAL, MacOs("cmd-c"), CMD_CLIPBOARD_EVERYWHERE)
+            .key_in_because(GLOBAL_AND_INPUT, Exact("ctrl-insert"), INSERT_KEY_CLIPBOARD)
+            .key_in_because(TABLE, Primary("c"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Copy"),
                 OsAction::Copy,
             ),
         command("edit.paste", Paste)
-            .key(MacOs("cmd-v"))
-            .key_in(GLOBAL_AND_INPUT, Exact("shift-insert"))
-            .key_in(TABLE, Primary("v"))
+            .key_in_because(GLOBAL, MacOs("cmd-v"), CMD_CLIPBOARD_EVERYWHERE)
+            .key_in_because(GLOBAL_AND_INPUT, Exact("shift-insert"), INSERT_KEY_CLIPBOARD)
+            .key_in_because(TABLE, Primary("v"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Paste"),
                 OsAction::Paste,
             ),
         command("edit.select_all", SelectAll)
-            .key_in(TABLE, Primary("a"))
+            .key_in_because(TABLE, Primary("a"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Select All"),
@@ -724,7 +847,9 @@ pub fn commands() -> Vec<Command> {
                 &["claude"],
             )
             .menu(MenuGroup::EditAi, zz_core::text!("Ask AI")),
-        command("ai.close", HideAi).key_in(AI_BAR, Exact("escape")),
+        command("ai.close", HideAi)
+            .key_in(AI_BAR, Exact("escape"))
+            .about(zz_core::text!("Close the AI Bar")),
         command("ai.send_chat", SendChat).palette(
             PaletteGroup::Document,
             "ai: send chat",
@@ -866,7 +991,9 @@ pub fn commands() -> Vec<Command> {
             zz_core::text!("Table: Sort…"),
             &["csv tsv table grid sort order multiple columns keys"],
         ),
-        command("table.close_sort", HideSort).key_in(SORT, Exact("escape")),
+        command("table.close_sort", HideSort)
+            .key_in(SORT, Exact("escape"))
+            .about(zz_core::text!("Close the Sort Panel")),
         command("table.copy_as_markdown", CopyAsMarkdown).palette(
             PaletteGroup::Table,
             "table: copy as markdown",
@@ -977,21 +1104,39 @@ pub fn commands() -> Vec<Command> {
         // MARK: Vim のコマンドライン
         command("command_line.cancel", CancelCommandLine)
             .key_in(COMMAND_LINE, Exact("escape"))
-            .key_in(COMMAND_LINE, Exact("ctrl-[")),
+            .key_in(COMMAND_LINE, Exact("ctrl-["))
+            .about(zz_core::text!("Close the Vim Command Line")),
         // MARK: 一覧と入力欄のキー
         // 一覧で Ctrl-N / Ctrl-P で上下に選ぶ。Linux の Ctrl-P（ファイルの検索）より後ろに置き、一覧の中ではこちらを効かせる
-        command("list.select_down", SelectDown).key_in(LISTS, Exact("ctrl-n")),
-        command("list.select_up", SelectUp).key_in(LISTS, Exact("ctrl-p")),
+        command("list.select_down", SelectDown)
+            .key_in_because(LISTS, Exact("ctrl-n"), LIST_UP_DOWN)
+            .about(zz_core::text!("Next Item in the List")),
+        command("list.select_up", SelectUp)
+            .key_in_because(LISTS, Exact("ctrl-p"), LIST_UP_DOWN)
+            .about(zz_core::text!("Previous Item in the List")),
         // macOS の文字入力で使える Emacs 風のキー（エディタコンポーネントが持つ Ctrl-A / Ctrl-E のほか）。
         // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない
         command("input.delete_to_end_of_line", DeleteToEndOfLine)
-            .key_in(INPUT_ONLY, MacOs("ctrl-k")),
-        command("input.delete", Delete).key_in(INPUT_ONLY, MacOs("ctrl-d")),
-        command("input.backspace", Backspace).key_in(INPUT_ONLY, MacOs("ctrl-h")),
-        command("input.move_right", MoveRight).key_in(INPUT_ONLY, MacOs("ctrl-f")),
-        command("input.move_left", MoveLeft).key_in(INPUT_ONLY, MacOs("ctrl-b")),
-        command("input.move_down", MoveDown).key_in(INPUT_ONLY, MacOs("ctrl-n")),
-        command("input.move_up", MoveUp).key_in(INPUT_ONLY, MacOs("ctrl-p")),
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-k"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Delete to the End of the Line")),
+        command("input.delete", Delete)
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-d"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Delete the Next Character")),
+        command("input.backspace", Backspace)
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-h"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Delete the Previous Character")),
+        command("input.move_right", MoveRight)
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-f"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Move Right")),
+        command("input.move_left", MoveLeft)
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-b"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Move Left")),
+        command("input.move_down", MoveDown)
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-n"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Move Down")),
+        command("input.move_up", MoveUp)
+            .key_in_because(INPUT_ONLY, MacOs("ctrl-p"), MACOS_TEXT_FIELD_KEYS)
+            .about(zz_core::text!("Move Up")),
     ]
 }
 
@@ -1066,6 +1211,51 @@ mod tests {
             }
         }
         assert_eq!(problems, Vec::<String>::new());
+    }
+
+    /// キーの台帳に出すもの: 文脈の組にはどれも呼び名があり（文脈なしを含むものは「どこでも」）、zz が決めたキーの
+    /// 理由は空でない
+    #[test]
+    fn every_key_can_be_listed_with_its_scope_and_reason() {
+        let mut problems = Vec::new();
+        for command in commands() {
+            for binding in &command.keys {
+                if !binding.contexts.contains(&None) && scope_name(binding.contexts).is_none() {
+                    problems.push(format!(
+                        "文脈の呼び名: {} {:?}",
+                        command.id, binding.contexts
+                    ));
+                }
+                if let Basis::Chosen(reason) = binding.basis
+                    && reason.trim().is_empty()
+                {
+                    problems.push(format!("理由: {}", command.id));
+                }
+            }
+        }
+        assert_eq!(problems, Vec::<String>::new());
+    }
+
+    /// 理由を書いたキーの抜き取り（コメントにあった理由を、台帳に出る形に移したもの）
+    #[test]
+    fn keys_chosen_by_zz_carry_their_reason() {
+        let chosen = |id: &str| {
+            commands()
+                .iter()
+                .find(|command| command.id == id)
+                .map(|command| {
+                    command
+                        .keys
+                        .iter()
+                        .filter(|binding| matches!(binding.basis, Basis::Chosen(_)))
+                        .count()
+                })
+        };
+        assert_eq!(chosen("tab.toggle_pin"), Some(1));
+        assert_eq!(chosen("edit.copy"), Some(3));
+        assert_eq!(chosen("list.select_up"), Some(1));
+        assert_eq!(chosen("input.move_up"), Some(1));
+        assert_eq!(chosen("workspace.save"), Some(0));
     }
 
     /// 同じ Action を 2 つのコマンドに書かない（Action からコマンドが 1 つに決まる）

@@ -2,6 +2,9 @@
 //!
 //! 読み取り（`ExCommand::parse`）が受け付けるものを、見せる名前と説明つきで並べる。
 //! 一覧にないものも打てば実行できる（候補の先頭に「そのまま実行」を出すのは Shell）。
+//! キーの台帳（`app::key_ledger`）もこの一覧を並べ、Neovim との関係（[`ExEntry::origin`]）を出す。
+
+use super::keymap::Origin;
 
 /// 候補の 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +17,26 @@ pub struct ExEntry {
     pub description: &'static str,
     /// 続けて引数を打つもの（選んでも実行せず、名前を入力欄に入れる）
     pub argument: Option<&'static str>,
+    /// Neovim の同じ名前のコマンドとの関係（キーの台帳に出す。既定は [`Origin::Neovim`]）
+    pub origin: Origin,
+}
+
+impl ExEntry {
+    /// Neovim にもあるが、することが違う。理由は英語の `crate::text!`
+    const fn differs(self, reason: &'static str) -> Self {
+        Self {
+            origin: Origin::Differs(reason),
+            ..self
+        }
+    }
+
+    /// zz だけのコマンド。理由は英語の `crate::text!`
+    const fn own(self, reason: &'static str) -> Self {
+        Self {
+            origin: Origin::Own(reason),
+            ..self
+        }
+    }
 }
 
 const fn entry(
@@ -26,6 +49,7 @@ const fn entry(
         aliases,
         description,
         argument: None,
+        origin: Origin::Neovim,
     }
 }
 
@@ -40,8 +64,24 @@ const fn with_argument(
         aliases,
         description,
         argument: Some(argument),
+        origin: Origin::Neovim,
     }
 }
+
+/// バッファを扱うコマンドの理由（zz のバッファはタブ）
+const BUFFERS_ARE_TABS: &str = crate::text!(
+    "zz has a tab for each buffer, so the buffer commands and the tab commands do the same"
+);
+/// パターンを書くコマンドの理由
+const RUST_REGEX: &str =
+    crate::text!("Patterns use the Rust regex syntax (as in the find bar), not the Vim one");
+/// すべてのタブを閉じるコマンドの理由
+const CLOSES_TABS: &str =
+    crate::text!("Closes the tabs that are not pinned. The app keeps running");
+/// `:tabstyle` の理由
+const TAB_STYLE: &str = crate::text!(
+    "The tab bar of zz. An Ex command rather than a key: it is rarely changed, and : lists it as you type"
+);
 
 /// 並べる順（よく使うものを先に）
 pub const EX_COMMANDS: &[ExEntry] = &[
@@ -52,59 +92,71 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         "ls",
         &["buffers", "files"],
         crate::text!("Search tabs and files"),
-    ),
+    )
+    .differs(crate::text!(
+        "Opens the search for tabs and files instead of printing a list (pick one to go there)"
+    )),
     entry(
         "bn",
         &["bnext", "tabn", "tabnext"],
         crate::text!("Next tab"),
-    ),
+    )
+    .differs(BUFFERS_ARE_TABS),
     entry(
         "bp",
         &["bprevious", "bN", "tabp", "tabprevious"],
         crate::text!("Previous tab"),
-    ),
+    )
+    .differs(BUFFERS_ARE_TABS),
     with_argument(
         "b",
         &["buffer"],
         crate::text!("Go to tab by number (:b 3)"),
         "b ",
-    ),
-    entry("enew", &["tabnew", "new"], crate::text!("New tab")),
+    )
+    .differs(BUFFERS_ARE_TABS),
+    entry("enew", &["tabnew", "new"], crate::text!("New tab")).differs(BUFFERS_ARE_TABS),
     with_argument(
         "e",
         &["edit", "tabe", "tabedit"],
         crate::text!("Open a file (:e ~/memo.txt)"),
         "e ",
-    ),
+    )
+    .differs(BUFFERS_ARE_TABS),
     entry(
         "bd",
         &["bdelete", "tabc", "tabclose"],
         crate::text!("Close tab"),
-    ),
+    )
+    .differs(BUFFERS_ARE_TABS),
     with_argument(
         "s",
         &["substitute"],
         crate::text!("Replace (:s/old/new/g, :%s for the whole file)"),
         "s/",
-    ),
+    )
+    .differs(RUST_REGEX),
     with_argument(
         "%s",
         &["substitute"],
         crate::text!("Replace in the whole file (:%s/old/new/g)"),
         "%s/",
-    ),
+    )
+    .differs(RUST_REGEX),
     with_argument(
         "g",
         &["global"],
         crate::text!("Run a command on matching lines (:g/word/d, :g/word/s/a/b/)"),
         "g/",
-    ),
+    )
+    .differs(RUST_REGEX),
     with_argument(
         "v",
         &["vglobal"],
         crate::text!("Run a command on non-matching lines (:v/word/d)"),
         "v/",
-    ),
+    )
+    .differs(RUST_REGEX),
     entry(
         "sort",
         &["sor"],
@@ -150,14 +202,29 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         "set table",
         &["set notable"],
         crate::text!("Show CSV / TSV as a table (notable for colored text)"),
-    ),
+    )
+    .own(crate::text!("Switches CSV / TSV to the table view of zz")),
+    with_argument(
+        "tabstyle",
+        &[],
+        crate::text!("Change the tab bar style (:tabstyle minimal, flexible or full)"),
+        "tabstyle ",
+    )
+    .own(TAB_STYLE),
+    entry("chat", &[], crate::text!("Send this tab to the AI chat")).own(crate::text!(
+        "Sends the AI chat without a modifier key (the same as ai: send chat in the palette)"
+    )),
+    entry("help", &["h"], crate::text!("Open the list of zz keys")).differs(crate::text!(
+        "Opens the list of zz keys (which key does what, and how it differs from Neovim) instead of the Vim help"
+    )),
     entry("wa", &["wall"], crate::text!("Save all tabs")),
-    entry("qa", &["qall", "quitall"], crate::text!("Close all tabs")),
+    entry("qa", &["qall", "quitall"], crate::text!("Close all tabs")).differs(CLOSES_TABS),
     entry(
         "wqa",
         &["xa", "wqall", "xall"],
         crate::text!("Save and close all tabs"),
-    ),
+    )
+    .differs(CLOSES_TABS),
     with_argument(
         "sav",
         &["saveas"],
@@ -194,7 +261,9 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Show registers"),
     ),
     entry("marks", &[], crate::text!("List marks (m sets, ' jumps)")),
-    entry("pwd", &["pw"], crate::text!("Folder of the current file")),
+    entry("pwd", &["pw"], crate::text!("Folder of the current file")).differs(crate::text!(
+        "zz has no working directory, so it shows the folder of the current file"
+    )),
     with_argument(
         "r",
         &["read"],
@@ -291,5 +360,27 @@ mod tests {
         assert!(commands("%s/a/b/").contains(&"s"));
         assert!(commands("'<,'>sort").contains(&"sort"));
         assert_eq!(commands("3,5d"), commands("d"));
+    }
+
+    /// Neovim と違うコマンド・zz だけのコマンドには理由がある。zz だけの `:tabstyle` `:chat` も並ぶ
+    #[test]
+    fn commands_unlike_neovim_have_a_reason() {
+        for entry in EX_COMMANDS {
+            assert!(
+                entry
+                    .origin
+                    .reason()
+                    .is_none_or(|reason| !reason.trim().is_empty()),
+                "{}",
+                entry.command
+            );
+        }
+        for command in ["tabstyle", "chat"] {
+            let entry = EX_COMMANDS.iter().find(|entry| entry.command == command);
+            assert!(
+                entry.is_some_and(|entry| matches!(entry.origin, Origin::Own(_))),
+                "{command}"
+            );
+        }
     }
 }

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::{
-    act, active_text, input, open, open_with, press, tab_ids, wait_for_persist, without_vim,
+    act, active_text, input, last_told, open, open_with, press, tab_ids, wait_for_persist,
+    with_vim, without_vim,
 };
 use crate::actions::TogglePalette;
 use crate::host::memory::MemoryHost;
@@ -50,5 +51,50 @@ fn a_chat_is_an_ordinary_tab_opened_and_sent_from_the_palette(cx: &mut TestAppCo
     assert_eq!(
         active_text(&workspace, cx).as_deref(),
         Some("## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\nmore")
+    );
+}
+
+/// 新しいチャットのタブを開くと、送り方をステータスバーで知らせる（Vim なら `:chat`、使わないならパレット）
+#[gpui_kit::test]
+fn a_new_chat_tells_how_to_send_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    run_from_palette(cx, "ai: new chat");
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("To send it to the AI, type :chat")
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_chat_without_vim_points_to_the_palette(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    run_from_palette(cx, "ai: new chat");
+    assert_eq!(
+        last_told(&workspace, cx).as_deref(),
+        Some("To send it to the AI, choose \"ai: send chat\" in the command palette")
+    );
+}
+
+/// Vim の `:chat` は、パレットの `ai: send chat` と同じくタブのテキストの全体を送る
+#[gpui_kit::test]
+fn colon_chat_sends_the_chat(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    run_from_palette(cx, "ai: new chat");
+    press(cx, "i");
+    input(cx, "hello");
+    press(cx, "escape");
+    press(cx, ":");
+    input(cx, "chat");
+    press(cx, "enter");
+    let prompt = host.command_input(0).unwrap_or_default();
+    assert!(prompt.contains("## You\n\nhello"), "{prompt}");
+    assert!(host.finish_command(0, Ok("hi!".to_string())));
+    cx.run_until_parked();
+    assert_eq!(
+        active_text(&workspace, cx).as_deref(),
+        Some("## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\n")
     );
 }

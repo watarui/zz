@@ -9,6 +9,8 @@
 //!
 //! 案内（[`Grid::key_hints`]）も同じ表から作り、読み替えられる行だけを出す。
 
+pub(super) mod ledger;
+
 use std::iter;
 
 use super::motion::{Motion, first_row, last_row};

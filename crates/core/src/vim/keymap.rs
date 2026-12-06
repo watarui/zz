@@ -4,9 +4,13 @@
 //! 回数・レジスタの名前・`f` `r` `m` のあとの 1 文字・テキストオブジェクトの中身・矩形の Visual だけのキー・`.` は表に
 //! 載せない（キーではなく引数か、文法そのもののため）。
 //!
-//! 行は「前置き（[`Lead`]）・キー（[`Chord`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・案内の説明」の 5 つ。
-//! 同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は入力、Visual・オペレータのあとの `i` は
-//! テキストオブジェクト）。引くのは前から線形に（行は 100 ほどで、キー 1 回に 1〜2 回しか引かない）。
+//! 行は「前置き（[`Lead`]）・キー（[`Chord`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・Neovim との関係
+//! （[`Origin`]）・案内に出すか（[`Hint`]）」の 6 つ。同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は
+//! 入力、Visual・オペレータのあとの `i` はテキストオブジェクト）。引くのは前から線形に（行は 100 ほどで、キー 1 回に
+//! 1〜2 回しか引かない）。
+//!
+//! 「何をするキーか」の説明は行に書かず、割り当て先から引く（[`describe()`]。網羅の `match` なので、割り当て先を
+//! 足したら説明を書かないとコンパイルが通らない）。案内とキーの台帳（`app::key_ledger`）の両方がこれを出す。
 //!
 //! エンジンは表を [`super::Settings`] の `bindings` 越しに読む（定数を直に見ない）ので、別の表を渡せば割り当てが変わる。
 //! 案内（[`super::Waiting::hints`]）も同じ表から作る。
@@ -19,6 +23,10 @@ use super::state::{Mode, Pending};
 pub use super::ex::Joining;
 pub use super::state::{CharCommand, Find, FindStop, MarkJump, Operator, Scope, VisualKind};
 
+mod describe;
+
+pub use describe::describe;
+
 /// キーの割り当ての 1 行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Binding {
@@ -28,8 +36,41 @@ pub struct Binding {
     /// この行が効く場所
     pub places: Places,
     pub bound: Bound,
-    /// 案内に出す説明（英語。`crate::text!`）。`None` は「受け付けるが案内には出さない」
-    pub hint: Option<&'static str>,
+    /// Neovim の既定との関係（キーの台帳に出す。既定は [`Origin::Neovim`]）
+    pub origin: Origin,
+    /// 前置きのあとの案内に出すか（既定は [`Hint::Listed`]）
+    pub hint: Hint,
+}
+
+/// Neovim の既定との関係（キーの台帳に出す）。行の由来は「キー → 割り当て先」が Neovim と同じかだけを言い、
+/// 細かい挙動の違いは台帳の決めごと（`vim::ledger::NOTES`）に書く
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// Neovim の既定と同じキーで、同じ意味（差分テストで守る）
+    Neovim,
+    /// Neovim にもあるキーだが、意図して違える。理由（英語。`crate::text!`）
+    Differs(&'static str),
+    /// Neovim の既定にない、zz のキー。理由（英語。`crate::text!`）
+    Own(&'static str),
+}
+
+impl Origin {
+    /// 理由（同じものにはない）
+    #[must_use]
+    pub const fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Neovim => None,
+            Self::Differs(reason) | Self::Own(reason) => Some(reason),
+        }
+    }
+}
+
+/// 前置きのあとのキーの案内（`g` を打って待つと出る一覧）に出すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    Listed,
+    /// 受け付けるが、案内には出さない
+    Unlisted,
 }
 
 impl Binding {
@@ -42,17 +83,35 @@ impl Binding {
         }
     }
 
-    /// 案内に出す説明を付ける
+    /// Neovim にもあるキーだが、意図して違える（理由は英語の `crate::text!`）
     #[must_use]
-    pub const fn hint(self, text: &'static str) -> Self {
+    pub const fn differs(self, reason: &'static str) -> Self {
         Self {
-            hint: Some(text),
+            origin: Origin::Differs(reason),
+            ..self
+        }
+    }
+
+    /// Neovim の既定にない、zz のキー（理由は英語の `crate::text!`）
+    #[must_use]
+    pub const fn own(self, reason: &'static str) -> Self {
+        Self {
+            origin: Origin::Own(reason),
+            ..self
+        }
+    }
+
+    /// 受け付けるが、前置きのあとの案内には出さない
+    #[must_use]
+    pub const fn unlisted(self) -> Self {
+        Self {
+            hint: Hint::Unlisted,
             ..self
         }
     }
 }
 
-/// 文字のキーの行（前置きなし・説明なし）
+/// 文字のキーの行（前置きなし・Neovim と同じ・案内に出す）
 #[must_use]
 pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
@@ -60,11 +119,12 @@ pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
         chord: Chord::Char(ch),
         places,
         bound,
-        hint: None,
+        origin: Origin::Neovim,
+        hint: Hint::Listed,
     }
 }
 
-/// Ctrl と文字のキーの行（前置きなし・説明なし）
+/// Ctrl と文字のキーの行（前置きなし・Neovim と同じ・案内に出す）
 #[must_use]
 pub const fn ctrl(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
@@ -498,6 +558,8 @@ pub const VIM: &[Binding] = &[
     command('v', NO_OPERATOR, KeyCommand::Visual(VisualKind::Char)),
     command('V', NO_OPERATOR, KeyCommand::Visual(VisualKind::Line)),
     command('o', VISUAL, KeyCommand::SwapVisualEnds),
+    // 矩形では左右の角を入れ替える（矩形だけのキーとして表より先に見る。`engine/block.rs`）
+    command('O', VISUAL, KeyCommand::SwapVisualEnds),
     visual_lines('X', Operator::Delete, BlockReach::AsIs),
     visual_lines('D', Operator::Delete, BlockReach::ToLineEnd),
     visual_lines('Y', Operator::Yank, BlockReach::AsIs),
@@ -543,80 +605,68 @@ pub const VIM: &[Binding] = &[
     control('y', KeyCommand::ScrollView(Direction::Backward)),
     // `g` のあと
     motion('g', Motion::FirstLine(None))
-        .after(Lead::G)
-        .hint(crate::text!("Go to the first line")),
+        .after(Lead::G),
     motion('e', Motion::WordEndBackward { big: false })
-        .after(Lead::G)
-        .hint(crate::text!("Back to the end of the previous word")),
+        .after(Lead::G),
     motion('E', Motion::WordEndBackward { big: true })
-        .after(Lead::G)
-        .hint(crate::text!("Back to the end of the previous WORD")),
+        .after(Lead::G),
     motion('_', Motion::LastNonBlank)
-        .after(Lead::G)
-        .hint(crate::text!("Last non-blank character of the line")),
+        .after(Lead::G),
     motion('j', Motion::ScreenRow(Direction::Forward))
-        .after(Lead::G)
-        .hint(crate::text!("Down one display row")),
+        .after(Lead::G),
     motion('k', Motion::ScreenRow(Direction::Backward))
-        .after(Lead::G)
-        .hint(crate::text!("Up one display row")),
+        .after(Lead::G),
     command('J', NO_OPERATOR, KeyCommand::Join(Joining::Raw))
-        .after(Lead::G)
-        .hint(crate::text!("Join lines without a space")),
+        .after(Lead::G),
     command('v', NO_OPERATOR, KeyCommand::Reselect)
-        .after(Lead::G)
-        .hint(crate::text!("Reselect the last selection")),
+        .after(Lead::G),
     command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert))
-        .after(Lead::G)
-        .hint(crate::text!("Insert where you last stopped typing")),
+        .after(Lead::G),
     command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
-        .after(Lead::G)
-        .hint(crate::text!("Insert at the very start of the line")),
+        .after(Lead::G),
     command('t', NORMAL, KeyCommand::Tab(Direction::Forward))
-        .after(Lead::G)
-        .hint(crate::text!("Next tab")),
+        .after(Lead::G),
     command('T', NORMAL, KeyCommand::Tab(Direction::Backward))
-        .after(Lead::G)
-        .hint(crate::text!("Previous tab")),
+        .after(Lead::G),
     command('/', NORMAL, KeyCommand::OpenFindBar)
         .after(Lead::G)
-        .hint(crate::text!("Open the find bar")),
+        .own(crate::text!("Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search")),
     // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
-    command('I', NOT_NORMAL, KeyCommand::LineStartOnly).after(Lead::G),
+    command('I', NOT_NORMAL, KeyCommand::LineStartOnly)
+        .after(Lead::G)
+        .unlisted(),
     // Visual なら選択に当て、オペレータのあとで同じものなら行に当てる（`gugu`）
     operator('u', Operator::Lowercase)
-        .after(Lead::G)
-        .hint(crate::text!("Make lowercase")),
+        .after(Lead::G),
     operator('U', Operator::Uppercase)
-        .after(Lead::G)
-        .hint(crate::text!("Make uppercase")),
+        .after(Lead::G),
     operator('~', Operator::ToggleCase)
-        .after(Lead::G)
-        .hint(crate::text!("Swap case")),
+        .after(Lead::G),
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
     ctrl('x', VISUAL, Bound::Command(increment(Sign::Subtract, true))).after(Lead::G),
     // `Z` のあと
     command('Z', NORMAL, KeyCommand::SaveAndClose)
-        .after(Lead::Z)
-        .hint(crate::text!("Save and close tab")),
+        .after(Lead::Z),
     command('Q', NORMAL, KeyCommand::CloseWithoutSaving)
-        .after(Lead::Z)
-        .hint(crate::text!("Close tab without saving")),
+        .after(Lead::Z),
     // `z` のあと
-    scroll_to('t', ScreenPosition::Top).hint(crate::text!("Scroll the cursor line to the top")),
-    scroll_to('z', ScreenPosition::Center)
-        .hint(crate::text!("Scroll the cursor line to the center")),
-    scroll_to('b', ScreenPosition::Bottom)
-        .hint(crate::text!("Scroll the cursor line to the bottom")),
+    scroll_to('t', ScreenPosition::Top),
+    scroll_to('z', ScreenPosition::Center),
+    scroll_to('b', ScreenPosition::Bottom),
     // `]` `[` のあと
     motion('c', Motion::Change(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward))
-        .hint(crate::text!("Next change")),
+        .differs(CHANGES_IN_ANY_TAB),
     motion('c', Motion::Change(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward))
-        .hint(crate::text!("Previous change")),
+        .differs(CHANGES_IN_ANY_TAB),
 ];
+
+/// `]c` `[c` を Neovim と違えた理由
+const CHANGES_IN_ANY_TAB: &str = crate::text!(
+    "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab"
+);
 
 /// 表を引く: 前置き・キー・場所が合う最初の行の割り当て先
 #[must_use]
@@ -634,14 +684,14 @@ pub fn lookup(
         .map(|binding| binding.bound)
 }
 
-/// 案内に出す行: 説明のある行のうち、その前置き・場所のもの（表の順）
+/// 案内に出す行: 案内に出す（[`Hint::Listed`]）行のうち、その前置き・場所のもの（表の順）
 pub fn listed(
     bindings: &[Binding],
     lead: Option<Lead>,
     place: Place,
 ) -> impl Iterator<Item = &Binding> {
     bindings.iter().filter(move |binding| {
-        binding.hint.is_some() && binding.lead == lead && binding.places.contains(place)
+        binding.hint == Hint::Listed && binding.lead == lead && binding.places.contains(place)
     })
 }
 
@@ -758,13 +808,13 @@ mod tests {
     }
 
     /// 表にない最初のキー（ASCII の 1 文字）は、受け付けない。例外は表に載せないと決めたものだけ:
-    /// 回数の数字・`.`（繰り返し）・矩形の Visual だけのキー・同じオペレータを重ねるキー（`guu`）
+    /// 回数の数字・`.`（繰り返し）・矩形の Visual だけのキー（`I` `A`）・同じオペレータを重ねるキー（`guu`）
     #[test]
     fn keys_not_in_the_table_do_nothing() {
         let cases = [
             (Place::Normal, "", ".123456789"),
             (Place::Visual, "vh", "123456789"),
-            (Place::Visual, "<C-v>h", "123456789AIO"),
+            (Place::Visual, "<C-v>h", "123456789AI"),
             (Place::AfterOperator(Operator::Delete), "d", "123456789"),
             (
                 Place::AfterOperator(Operator::Lowercase),
@@ -830,6 +880,19 @@ mod tests {
             keys,
             [("k", "Down one display row"), ("j", "Up one display row")]
         );
+    }
+
+    /// どの行にも説明（割り当て先から引く）があり、Neovim と同じでない行には理由がある（空でない）
+    #[test]
+    fn every_row_has_a_description_and_rows_unlike_neovim_have_a_reason() {
+        for binding in VIM {
+            assert!(!describe(binding.bound).trim().is_empty(), "{binding:?}");
+            let reason = binding.origin.reason();
+            assert!(
+                reason.is_none_or(|reason| !reason.trim().is_empty()),
+                "{binding:?}"
+            );
+        }
     }
 
     /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 10 文字（やり直す・矩形選択・スクロール・数を足す / 引く）
