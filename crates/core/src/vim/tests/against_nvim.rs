@@ -360,8 +360,8 @@ fn visual_command(rng: &mut Rng) -> String {
         })
         .collect();
     let mut actions = vec![
-        "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "X", "D",
-        "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
+        "d", "y", "c", "~", "u", "U", ">", "<", "J", "rQ", "p", "x", "<Esc>", "o<Esc>", "O<Esc>",
+        "X", "D", "Y", "C", "S", "<C-a>", "<C-x>", "g<C-a>",
     ];
     // `I` `A` は矩形だけ（文のテキストオブジェクトは選択を文字単位にすることがあり、文字単位の `I` `A` は zz にない）
     if start == "<C-v>" && !sentence {

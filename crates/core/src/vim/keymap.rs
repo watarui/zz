@@ -558,6 +558,8 @@ pub const VIM: &[Binding] = &[
     command('v', NO_OPERATOR, KeyCommand::Visual(VisualKind::Char)),
     command('V', NO_OPERATOR, KeyCommand::Visual(VisualKind::Line)),
     command('o', VISUAL, KeyCommand::SwapVisualEnds),
+    // 矩形では左右の角を入れ替える（矩形だけのキーとして表より先に見る。`engine/block.rs`）
+    command('O', VISUAL, KeyCommand::SwapVisualEnds),
     visual_lines('X', Operator::Delete, BlockReach::AsIs),
     visual_lines('D', Operator::Delete, BlockReach::ToLineEnd),
     visual_lines('Y', Operator::Yank, BlockReach::AsIs),
@@ -806,13 +808,13 @@ mod tests {
     }
 
     /// 表にない最初のキー（ASCII の 1 文字）は、受け付けない。例外は表に載せないと決めたものだけ:
-    /// 回数の数字・`.`（繰り返し）・矩形の Visual だけのキー・同じオペレータを重ねるキー（`guu`）
+    /// 回数の数字・`.`（繰り返し）・矩形の Visual だけのキー（`I` `A`）・同じオペレータを重ねるキー（`guu`）
     #[test]
     fn keys_not_in_the_table_do_nothing() {
         let cases = [
             (Place::Normal, "", ".123456789"),
             (Place::Visual, "vh", "123456789"),
-            (Place::Visual, "<C-v>h", "123456789AIO"),
+            (Place::Visual, "<C-v>h", "123456789AI"),
             (Place::AfterOperator(Operator::Delete), "d", "123456789"),
             (
                 Place::AfterOperator(Operator::Lowercase),

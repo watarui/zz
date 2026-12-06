@@ -70,7 +70,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         block_ranges(&self.text, visual, self.vim.memory.desired_column)
     }
 
-    /// 矩形選択だけのコマンド（キーの割り当ての表に載せない）。処理したら true。
+    /// 矩形選択だけのコマンド。`I` `A` は割り当ての表に載せない。`O` `p` `P` は表の行（両端の入れ替え・貼り付け）
+    /// より先に、矩形の意味で受ける。処理したら true。
     pub(super) fn block_command(&mut self, ch: char, visual: Visual) -> bool {
         match ch {
             'I' => self.block_insert(visual, BlockEdge::Left),

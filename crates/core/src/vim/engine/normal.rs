@@ -78,7 +78,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         let bound = self.lookup(None, Chord::Char(ch));
-        // 矩形の Visual だけのキー（`I` `A` `O` `p` `P`）は表に載せず、表のコマンドより先に見る
+        // 矩形の Visual だけの意味（`I` `A` と、表の行より先に見る `O` `p` `P`）は、表のコマンドより先に見る
         if matches!(bound, Some(Bound::Command(_)) | None)
             && let Some(visual) = visual
             && visual.kind == VisualKind::Block
