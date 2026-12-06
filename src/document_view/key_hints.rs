@@ -324,8 +324,8 @@ mod tests {
             after("'"),
             after("q"),
             after("@"),
-            Waiting::Bracket(Direction::Forward),
-            Waiting::Bracket(Direction::Backward),
+            Waiting::Bracket(Direction::Forward, Place::Normal),
+            Waiting::Bracket(Direction::Backward, Place::Normal),
         ];
         for waiting in waits {
             let hints = waiting.hints(zz_core::vim::keymap::VIM);

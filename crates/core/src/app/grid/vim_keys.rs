@@ -1,10 +1,10 @@
 //! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::vim::keymap`]。設定の
 //! [`Settings::bindings`](super::Settings::bindings)）を引き、割り当て先（テキストの言葉: 語・行・文字）を
 //! 表の言葉（[`GridKey`]: セル・行）に読み替える（[`translated`]）。表に専用の割り当ての表はないので、
-//! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から効く。
+//! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から、`]b` `[b` も同じ `]` `[` の行から効く。
 //!
-//! 回数・オペレータ（`d` `y` `c`）・前置き（`g`）は [`Pending`] に貯める。読み替えられない割り当て先
-//! （テキストオブジェクト・`f` などの 1 文字待ち・`z` `Z` `]` `[`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。
+//! 回数・オペレータ（`d` `y` `c`）・前置き（`g` `]` `[`）は [`Pending`] に貯める。読み替えられない
+//! 割り当て先（テキストオブジェクト・`f` などの 1 文字待ち・`z` `Z`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。
 //! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
 //!
 //! 案内（[`Grid::key_hints`]）も同じ表から作り、読み替えられる行だけを出す。
@@ -19,7 +19,7 @@ use super::{Caret, Command, FindRequest, Grid, Mode, Place, Selection, Shape, St
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::search::Direction;
 use crate::vim::keymap::{
-    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, PutSide, VisualKind,
+    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, PutSide, TabMove, VisualKind,
 };
 use crate::vim::{KeyHints, Prompt, Waiting};
 
@@ -29,7 +29,7 @@ pub(super) struct Pending {
     count: Option<usize>,
     /// オペレータと、その前に入力した回数
     operator: Option<(Operator, Option<usize>)>,
-    /// 前置き（表で待つのは `g` だけ）
+    /// 前置き（表で待つのは `g` `]` `[`）
     prefix: Option<Lead>,
 }
 
@@ -62,8 +62,8 @@ enum GridKey {
     Find(FindRequest),
     /// Vim のコマンドライン（`:`）を開く（選択は外す）
     CommandLine,
-    /// 次 / 前のタブ（`gt` `gT`）
-    Tab(Direction),
+    /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B`）
+    Tab(TabMove),
 }
 
 /// オペレータを当てる範囲
@@ -113,16 +113,15 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<GridKey> {
             Some(GridKey::Apply(Operator::of(operator)?, Span::Selection))
         }
         (Bound::Lead(Lead::G), _) => Some(GridKey::Lead(Lead::G)),
+        // `]` `[` も `g` と同じく次のキーまで読む。そのあとで表が受けるのは、Normal のタブを選ぶキー
+        // （`]b` `[b` `]B` `[B`）だけ
+        (Bound::Lead(lead @ Lead::Bracket(_)), _) => Some(GridKey::Lead(lead)),
         (Bound::Command(command), Normal) => normal_command(command),
         (Bound::Command(command), Visual) => visual_command(command),
-        // オペレータのあとは、範囲を決めるキー（と `g`）だけ。`g` のほかの前置き・1 文字待ち・テキストオブジェクトは使わない
+        // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・1 文字待ち・テキストオブジェクトは
+        // 使わない
         (Bound::Operator(_) | Bound::Command(_), AfterOperator(_))
-        | (
-            Bound::Lead(Lead::Z | Lead::Scroll | Lead::Bracket(_))
-            | Bound::Char(_)
-            | Bound::TextObject(_),
-            _,
-        ) => None,
+        | (Bound::Lead(Lead::Z | Lead::Scroll) | Bound::Char(_) | Bound::TextObject(_), _) => None,
     }
 }
 
@@ -229,7 +228,7 @@ const fn either_command(command: KeyCommand) -> Option<GridKey> {
             (false, Direction::Forward) => Motion::PageDown,
             (false, Direction::Backward) => Motion::PageUp,
         }),
-        KeyCommand::Tab(direction) => GridKey::Tab(direction),
+        KeyCommand::Tab(tab) => GridKey::Tab(tab),
         _ => return None,
     })
 }
@@ -296,12 +295,17 @@ impl Grid {
         keys
     }
 
-    /// 続きのキーを待っているなら、その待ち（案内を出すもの。表では `g` のあとだけ）
+    /// 続きのキーを待っているなら、その待ち（案内を出すもの。表では `g` のあとと、Normal の `]` `[` のあとだけ。
+    /// Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはない）
     #[must_use]
     pub fn waiting(&self) -> Option<Waiting> {
+        let place = self.place()?;
         match self.pending.prefix? {
-            Lead::G => Some(Waiting::G(self.place()?)),
-            Lead::Z | Lead::Scroll | Lead::Bracket(_) => None,
+            Lead::G => Some(Waiting::G(place)),
+            Lead::Bracket(direction) if place == keymap::Place::Normal => {
+                Some(Waiting::Bracket(direction, place))
+            }
+            Lead::Bracket(_) | Lead::Z | Lead::Scroll => None,
         }
     }
 
@@ -455,8 +459,8 @@ impl Step<'_, '_> {
                 self.collapse();
                 self.out.push(Command::OpenCommandLine);
             }
-            GridKey::Tab(direction) => {
-                let requests = keymap::tab_requests(direction, count);
+            GridKey::Tab(tab) => {
+                let requests = keymap::tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(Command::Tabs));
             }
         }

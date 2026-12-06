@@ -145,11 +145,12 @@ pub enum Chord {
 }
 
 impl Chord {
-    /// 案内に出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）
+    /// 案内に出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
     #[must_use]
     pub fn label(self) -> Option<&'static str> {
         const PRINTABLE: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
         match self {
+            Self::Char(' ') => Some("Space"),
             Self::Char(ch) => {
                 let at = PRINTABLE.find(ch)?;
                 PRINTABLE.get(at..at + ch.len_utf8())
@@ -302,14 +303,27 @@ pub enum KeyCommand {
     ScrollView(Direction),
     /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`。回数があれば、その行へ動いてから）
     ScrollCursorTo(ScreenPosition),
-    /// 次 / 前のタブ（`gt` `gT`。回数の読み方は [`tab_requests`]）
-    Tab(Direction),
+    /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B`。回数の読み方は [`tab_requests`]）
+    Tab(TabMove),
     /// 書いて閉じる（`ZZ`。`:x`）
     SaveAndClose,
     /// 書かずに閉じる（`ZQ`。`:q!`）
     CloseWithoutSaving,
     /// Visual・オペレータのあとの `gI`: 入力に入らず行頭へ動く（Neovim と同じ。案内に出さない）
     LineStartOnly,
+    /// カーソルの行の下（Forward）/ 上に、回数分の空の行を足す。カーソルは同じ文字に残る（`]<Space>` `[<Space>`）
+    BlankLines(Direction),
+}
+
+/// タブの選び方（[`KeyCommand::Tab`]。回数の読み方は [`tab_requests`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabMove {
+    /// 隣のタブ（`gt` `gT`）。`{N}gt` は N 番目のタブ、`{N}gT` は N 個前のタブ
+    Neighbor(Direction),
+    /// 回数分だけ隣へ。端では反対の端へ回る（`]b` `[b`。Neovim の `:bnext` `:bprevious`）
+    Cycle(Direction),
+    /// 最後（Forward）/ 最初のタブ。回数があれば、その番号のタブ（`]B` `[B`。Neovim の `:blast` `:brewind`）
+    End(Direction),
 }
 
 /// 矩形の Visual で、大文字の `X` `D` `Y` `C` `S` `R` が当てる範囲（文字・行の Visual では、どれも行全体）
@@ -633,9 +647,9 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
         .after(Lead::G),
-    command('t', NORMAL, KeyCommand::Tab(Direction::Forward))
+    command('t', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Forward)))
         .after(Lead::G),
-    command('T', NORMAL, KeyCommand::Tab(Direction::Backward))
+    command('T', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)))
         .after(Lead::G),
     command('/', NORMAL, KeyCommand::OpenFindBar)
         .after(Lead::G)
@@ -670,7 +684,28 @@ pub const VIM: &[Binding] = &[
     motion('c', Motion::Change(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward))
         .differs(CHANGES_IN_ANY_TAB),
+    command('b', NORMAL, KeyCommand::Tab(TabMove::Cycle(Direction::Forward)))
+        .after(Lead::Bracket(Direction::Forward))
+        .differs(BUFFERS_ARE_TABS),
+    command('b', NORMAL, KeyCommand::Tab(TabMove::Cycle(Direction::Backward)))
+        .after(Lead::Bracket(Direction::Backward))
+        .differs(BUFFERS_ARE_TABS),
+    command('B', NORMAL, KeyCommand::Tab(TabMove::End(Direction::Forward)))
+        .after(Lead::Bracket(Direction::Forward))
+        .differs(BUFFERS_ARE_TABS),
+    command('B', NORMAL, KeyCommand::Tab(TabMove::End(Direction::Backward)))
+        .after(Lead::Bracket(Direction::Backward))
+        .differs(BUFFERS_ARE_TABS),
+    command(' ', NORMAL, KeyCommand::BlankLines(Direction::Forward))
+        .after(Lead::Bracket(Direction::Forward)),
+    command(' ', NORMAL, KeyCommand::BlankLines(Direction::Backward))
+        .after(Lead::Bracket(Direction::Backward)),
 ];
+
+/// `]b` `[b` `]B` `[B` を Neovim と違えた理由（Ex の `:bnext` などと同じ）
+const BUFFERS_ARE_TABS: &str = crate::text!(
+    "zz has a tab for each buffer, so the buffer commands and the tab commands do the same"
+);
 
 /// `]c` `[c` を Neovim と違えた理由
 const CHANGES_IN_ANY_TAB: &str = crate::text!(
@@ -713,14 +748,22 @@ pub fn takes_control(bindings: &[Binding], ch: char) -> bool {
         .any(|binding| binding.chord == Chord::Control(ch))
 }
 
-/// `gt`（`Forward`）`gT` の頼み: `{N}gt` は N 番目のタブ、回数なしの `gt` は次のタブ、
-/// `{N}gT` は N 個前のタブ（端で反対へ回る）
+/// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` は N 番目のタブ、回数なしの `gt` は次のタブ、`{N}gT` `{N}[b` は
+/// N 個前のタブ、`{N}]b` は N 個先のタブ（端で反対へ回る）、回数なしの `]B` は最後のタブ、`[B` は最初のタブ
 #[must_use]
-pub fn tab_requests(direction: Direction, count: Option<usize>) -> Vec<TabRequest> {
-    match (direction, count) {
-        (Direction::Forward, Some(number)) => vec![TabRequest::Go(number.saturating_sub(1))],
-        (Direction::Forward, None) => vec![TabRequest::Next],
-        (Direction::Backward, count) => vec![TabRequest::Previous; count.unwrap_or(1)],
+pub fn tab_requests(tab: TabMove, count: Option<usize>) -> Vec<TabRequest> {
+    let times = count.unwrap_or(1);
+    match (tab, count) {
+        (TabMove::Neighbor(Direction::Forward) | TabMove::End(_), Some(number)) => {
+            vec![TabRequest::Go(number.saturating_sub(1))]
+        }
+        (TabMove::Neighbor(Direction::Forward), None) => vec![TabRequest::Next],
+        (TabMove::Neighbor(Direction::Backward) | TabMove::Cycle(Direction::Backward), _) => {
+            vec![TabRequest::Previous; times]
+        }
+        (TabMove::Cycle(Direction::Forward), _) => vec![TabRequest::Next; times],
+        (TabMove::End(Direction::Forward), None) => vec![TabRequest::Last],
+        (TabMove::End(Direction::Backward), None) => vec![TabRequest::Go(0)],
     }
 }
 

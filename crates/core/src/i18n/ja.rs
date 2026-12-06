@@ -104,6 +104,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "AI: テキストが変わったため適用できませんでした",
     ),
     ("AI: {}", "AI: {}"),
+    (
+        "Add a blank line above (a count adds more)",
+        "上に空の行を足す（回数でその行数）",
+    ),
+    (
+        "Add a blank line below (a count adds more)",
+        "下に空の行を足す（回数でその行数）",
+    ),
     ("Add a row above and edit it", "上に行を足して書き始める"),
     ("Add a row below and edit it", "下に行を足して書き始める"),
     (
@@ -569,6 +577,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "First row (with a count, that row)",
         "最初の行へ（回数でその行へ）",
     ),
+    (
+        "First tab (with a count, the tab of that number)",
+        "最初のタブ（回数でその番号のタブ）",
+    ),
     ("Folder of the current file", "今のファイルのフォルダ"),
     ("Folding", "折りたたみ"),
     (
@@ -763,6 +775,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Last row (with a count, that row)",
         "最後の行へ（回数でその行へ）",
     ),
+    (
+        "Last tab (with a count, the tab of that number)",
+        "最後のタブ（回数でその番号のタブ）",
+    ),
     ("Last yank", "最後にヤンクしたもの"),
     (
         "Leave 3 lines above and below the cursor",
@@ -941,6 +957,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Next change", "次の変更へ"),
     ("Next search match", "次の一致へ"),
     ("Next tab", "次のタブ"),
+    (
+        "Next tab (a count moves that many tabs)",
+        "次のタブ（回数でその数だけ進む）",
+    ),
     ("No Header Row", "見出しの行なし"),
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
@@ -1062,8 +1082,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Other :set options", "ほかの :set の項目"),
     ("Other Vim keys", "ほかの Vim のキー"),
     (
-        "Other defaults of Neovim only (* # in Visual, ]b [b and the like)",
-        "ほかの Neovim だけの既定の割り当て（Visual の * #、]b [b など）",
+        "Other defaults of Neovim only (* # in Visual; ]q ]l ]t ]a for the quickfix list, the location list, tags and arguments; and the like)",
+        "ほかの Neovim だけの既定の割り当て（Visual の * #、Quickfix リスト・ロケーションリスト・タグ・引数の ]q ]l ]t ]a など）",
     ),
     ("Other keys", "ほかのキー"),
     (
@@ -1126,6 +1146,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Previous change", "前の変更へ"),
     ("Previous search match", "前の一致へ"),
     ("Previous tab", "前のタブ"),
+    (
+        "Previous tab (a count moves that many tabs)",
+        "前のタブ（回数でその数だけ戻る）",
+    ),
     (
         "Put after the cursor (over the selection in Visual)",
         "カーソルの後ろに貼る（Visual では選択と置き換える）",

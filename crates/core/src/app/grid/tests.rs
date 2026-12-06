@@ -1028,6 +1028,41 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
     assert_eq!(grid.cursor(), (2, 1));
 }
 
+/// `]b` `[b` は回数分だけ次 / 前のタブ、`]B` `[B` は最後 / 最初のタブ（回数があればその番号のタブ）を頼む。
+/// テキストの Vim と同じ。`]` `[` のあとのほかのキー（`]c` `]<Space>`）と、Visual・オペレータのあとでは、`g` のあとと
+/// 同じく次のキーごと捨てる
+#[test]
+fn brackets_ask_for_tabs_as_in_the_text() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jl]b");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
+    grid.keys("2]b");
+    assert_eq!(
+        tab_requests(&mut grid),
+        [TabRequest::Next, TabRequest::Next]
+    );
+    grid.keys("[b");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Previous]);
+    grid.keys("]B[B3[B");
+    assert_eq!(
+        tab_requests(&mut grid),
+        [TabRequest::Last, TabRequest::Go(0), TabRequest::Go(2)]
+    );
+    assert_eq!(grid.grid.pending_keys(), "");
+    grid.keys("]c] [ ");
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (1, 1));
+    grid.keys("v]b");
+    assert_eq!(tab_requests(&mut grid), []);
+    assert_eq!(grid.grid.mode(), ModeKind::Visual);
+    grid.keys("<Esc>d]bj");
+    assert_eq!(tab_requests(&mut grid), []);
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (2, 1));
+    grid.keys("]");
+    assert_eq!(hinted_keys(&grid), ["b", "B"]);
+}
+
 /// `g` のあとの数字は受け付けず、打ちかけ（回数・オペレータも）を捨てる。Vim と同じく `g3` は効かないので、
 /// `g3t` は何もしない（回数は `3gt` のように `g` の前に打つ）
 #[test]
@@ -1144,12 +1179,12 @@ fn g_hints_match_the_keys_the_table_takes() {
 #[test]
 fn keys_the_table_takes_from_the_text_bindings() {
     let cases = [
-        ("", "$/0123456789:?ABCDEGINOPSVWY^abcdeghijklnopsuvwxy"),
-        ("vk", "$/0123456789:?BCDEGNOPSVWXY^bcdeghjklnopsvwxy"),
-        ("Vk", "$/0123456789:?BCDEGNOPSVWXY^bcdeghjklnopsvwxy"),
-        ("d", "$123456789EGWdegjklw"),
-        ("y", "$123456789EGWegjklwy"),
-        ("c", "$123456789EGWcegjklw"),
+        ("", "$/0123456789:?ABCDEGINOPSVWY[]^abcdeghijklnopsuvwxy"),
+        ("vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy"),
+        ("Vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy"),
+        ("d", "$123456789EGW[]degjklw"),
+        ("y", "$123456789EGW[]egjklwy"),
+        ("c", "$123456789EGW[]cegjklw"),
     ];
     for (prefix, taken) in cases {
         let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();

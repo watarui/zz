@@ -188,6 +188,8 @@ pub enum TabRequest {
     Previous,
     /// `:b 3` `:tabn 3`。タブの位置（0 始まり。`:b 3` なら 2）
     Go(usize),
+    /// 最後のタブ（`]B`）
+    Last,
     /// `:enew` `:tabnew`（新しい空のタブ）
     New,
     /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）

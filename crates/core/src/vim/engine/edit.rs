@@ -1,7 +1,8 @@
-//! オペレータを使わない小さな編集（`r` `~` `J` `gJ`）
+//! オペレータを使わない小さな編集（`r` `~` `J` `gJ` `]<Space>` `[<Space>`）
 //!
 //! Visual モードの `r` `~` は `visual.rs`、矩形選択では `block.rs`。
 
+use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::comments;
 use crate::vim::ex::Joining;
@@ -75,6 +76,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let content = replacement.to_string().repeat(count);
         let target = cursor + content.len() - replacement.len_utf8();
         self.replace(cursor..end, content);
+        self.move_cursor(target);
+    }
+
+    /// `]<Space>` `[<Space>`: カーソルの行の下（Forward）/ 上に、`count` 行の空の行を足す。カーソルは同じ文字に残る
+    /// （上に足したら、その分だけ後ろへずれる）。Neovim と同じく、上下に動くときの列は今の列から決め直す
+    pub(super) fn add_blank_lines(&mut self, direction: Direction, count: usize) {
+        let cursor = self.cursor();
+        let line_range = self.text.line_range(self.text.line(cursor));
+        let lines = "\n".repeat(count);
+        let (at, target) = match direction {
+            Direction::Forward => (line_range.end, cursor),
+            Direction::Backward => (line_range.start, cursor + lines.len()),
+        };
+        self.replace(at..at, lines);
         self.move_cursor(target);
     }
 

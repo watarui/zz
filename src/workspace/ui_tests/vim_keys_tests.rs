@@ -7,8 +7,8 @@
 //! どの行も、3 つの保存済みのファイルのタブ（真ん中を選んでいる）で始める。中身を変えていないファイルなので、
 //! タブを閉じても確認は出ない。
 //!
-//! 最後に、表表示（CSV）のタブにフォーカスがあるときの `gt` `gT` `{N}gt` を確かめる（表のキーはテキストの Vim と
-//! 別の機能が受け、同じタブの頼みを出す）。
+//! 最後に、表表示（CSV）のタブにフォーカスがあるときの `gt` `gT` `{N}gt` `]b` `[B` を確かめる（表のキーはテキストの
+//! Vim と別の機能が受け、同じタブの頼みを出す）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -235,6 +235,13 @@ key_table! {
     normal_capital_gt_selects_the_previous_tab: Normal, Plain("gT"), SelectedTab(1), SelectedTab(1);
     normal_count_gt_selects_that_tab: Normal, Plain("1gt"), SelectedTab(1), SelectedTab(1);
     normal_count_capital_gt_goes_back_that_many_tabs: Normal, Plain("2gT"), SelectedTab(3), SelectedTab(3);
+    // `]b` `[b` は回数分だけ隣へ（端で反対へ回る）、`]B` `[B` は最後 / 最初のタブ（回数があればその番号）
+    normal_bracket_b_selects_the_next_tab: Normal, Plain("]b"), SelectedTab(3), SelectedTab(3);
+    normal_bracket_b_backward_selects_the_previous_tab: Normal, Plain("[b"), SelectedTab(1), SelectedTab(1);
+    normal_count_bracket_b_goes_that_many_tabs_on: Normal, Plain("2]b"), SelectedTab(1), SelectedTab(1);
+    normal_bracket_capital_b_selects_the_last_tab: Normal, Plain("]B"), SelectedTab(3), SelectedTab(3);
+    normal_bracket_capital_b_backward_selects_the_first_tab: Normal, Plain("[B"), SelectedTab(1), SelectedTab(1);
+    normal_count_bracket_capital_b_selects_that_tab: Normal, Plain("3[B"), SelectedTab(3), SelectedTab(3);
     normal_primary_w_closes_the_tab: Normal, Primary("w"), ClosedTab, ClosedTab;
     normal_ctrl_w_closes_the_tab_only_on_linux: Normal, Plain("<c-w>"), Nothing, ClosedTab;
     visual_ctrl_w_closes_the_tab_only_on_linux: Visual, Plain("<c-w>"), Nothing, ClosedTab;
@@ -259,6 +266,7 @@ key_table! {
     normal_x_deletes_a_character: Normal, Plain("x"), Text("bc def\nghi\n", Normal), Text("bc def\nghi\n", Normal);
     normal_u_undoes: Normal, Plain("xu"), Nothing, Nothing;
     normal_ctrl_r_redoes: Normal, Plain("xu<c-r>"), Text("bc def\nghi\n", Normal), Text("bc def\nghi\n", Normal);
+    normal_bracket_space_adds_a_blank_line_below: Normal, Plain("] "), Text("abc def\n\nghi\n", Normal), Text("abc def\n\nghi\n", Normal);
 
     // ---- レジスタ: `"` の前置き ----
     normal_named_register_yanks_and_puts: Normal, Plain("\"ayyj\"ap"), Text("abc def\nghi\nabc def\n", Normal), Text("abc def\nghi\nabc def\n", Normal);
@@ -287,7 +295,7 @@ fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
     assert_eq!(active_text(&workspace, cx).as_deref(), Some(MIDDLE));
 }
 
-// ---- 表表示（CSV）のタブでも、`gt` `gT` `{N}gt` でタブを移る（表のキーはテキストの Vim と別の機能が受ける） ----
+// ---- 表表示（CSV）のタブでも、`gt` `gT` `{N}gt` `]b` `[B` でタブを移る（表のキーはテキストの Vim と別の機能が受ける） ----
 
 /// 表で開く CSV の中身
 const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\n";
@@ -369,6 +377,16 @@ fn table_capital_gt_selects_the_previous_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn table_count_gt_selects_that_tab(cx: &mut TestAppContext) {
     table_keys_select(cx, "2gt", "/w/b.txt");
+}
+
+#[gpui_kit::test]
+fn table_bracket_b_selects_the_next_tab(cx: &mut TestAppContext) {
+    table_keys_select(cx, "]b", "/w/d.txt");
+}
+
+#[gpui_kit::test]
+fn table_bracket_capital_b_backward_selects_the_first_tab(cx: &mut TestAppContext) {
+    table_keys_select(cx, "[B", "/w/a.txt");
 }
 
 /// 表から `:` で打った Ex コマンドも、タブの並びに届く（`:tabstyle`）

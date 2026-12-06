@@ -114,9 +114,13 @@ const CASES: &[Case] = &[
         unlisted: "A-Z",
         ..case("@", Waiting::Play)
     },
-    case("]", Waiting::Bracket(Direction::Forward)),
-    case("[", Waiting::Bracket(Direction::Backward)),
-    case("d]", Waiting::Bracket(Direction::Forward)),
+    case("]", Waiting::Bracket(Direction::Forward, Place::Normal)),
+    case("[", Waiting::Bracket(Direction::Backward, Place::Normal)),
+    case("v[", Waiting::Bracket(Direction::Backward, Place::Visual)),
+    case(
+        "d]",
+        Waiting::Bracket(Direction::Forward, Place::AfterOperator(Operator::Delete)),
+    ),
 ];
 
 /// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行
@@ -200,6 +204,9 @@ fn accepted_somewhere(prefix: &str, key: char) -> bool {
 fn expand(keys: &str) -> Vec<char> {
     keys.split(' ')
         .flat_map(|token| {
+            if token == "Space" {
+                return vec![' '];
+            }
             let chars: Vec<char> = token.chars().collect();
             if let [from, '-', to] = chars[..] {
                 return (from..=to).collect();

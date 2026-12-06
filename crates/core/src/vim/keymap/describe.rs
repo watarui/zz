@@ -9,7 +9,7 @@ use crate::vim::command::{Prompt, ScreenPosition};
 
 use super::{
     BlockReach, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Lead, MarkJump, Motion,
-    Operator, PutSide, Scope, ScreenLine, Sign, VisualKind,
+    Operator, PutSide, Scope, ScreenLine, Sign, TabMove, VisualKind,
 };
 
 /// 割り当て先が何をするか（英語。`crate::text!`）。案内とキーの台帳の両方がこれを出す
@@ -212,12 +212,37 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::ScrollCursorTo(ScreenPosition::Bottom) => {
             crate::text!("Scroll the cursor line to the bottom")
         }
-        KeyCommand::Tab(Forward) => crate::text!("Next tab"),
-        KeyCommand::Tab(Backward) => crate::text!("Previous tab"),
+        KeyCommand::Tab(tab) => tab_text(tab),
         KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
         KeyCommand::CloseWithoutSaving => crate::text!("Close tab without saving"),
         KeyCommand::LineStartOnly => {
             crate::text!("Only moves to the start of the line (an operator is dropped)")
+        }
+        KeyCommand::BlankLines(Forward) => {
+            crate::text!("Add a blank line below (a count adds more)")
+        }
+        KeyCommand::BlankLines(Backward) => {
+            crate::text!("Add a blank line above (a count adds more)")
+        }
+    }
+}
+
+/// `gt` `gT` `]b` `[b` `]B` `[B`
+const fn tab_text(tab: TabMove) -> &'static str {
+    match tab {
+        TabMove::Neighbor(Direction::Forward) => crate::text!("Next tab"),
+        TabMove::Neighbor(Direction::Backward) => crate::text!("Previous tab"),
+        TabMove::Cycle(Direction::Forward) => {
+            crate::text!("Next tab (a count moves that many tabs)")
+        }
+        TabMove::Cycle(Direction::Backward) => {
+            crate::text!("Previous tab (a count moves that many tabs)")
+        }
+        TabMove::End(Direction::Forward) => {
+            crate::text!("Last tab (with a count, the tab of that number)")
+        }
+        TabMove::End(Direction::Backward) => {
+            crate::text!("First tab (with a count, the tab of that number)")
         }
     }
 }

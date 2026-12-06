@@ -908,8 +908,10 @@ pub const NOTES: &[Note] = &[
         crate::text!("zz is not an IDE"),
     ),
     note(
-        &["*", "#", "]b", "[b"],
-        crate::text!("Other defaults of Neovim only (* # in Visual, ]b [b and the like)"),
+        &["*", "#", "]q", "]l", "]t", "]a"],
+        crate::text!(
+            "Other defaults of Neovim only (* # in Visual; ]q ]l ]t ]a for the quickfix list, the location list, tags and arguments; and the like)"
+        ),
         Stance::Rejected,
         crate::text!("New mappings that Vim does not have. Anything needed is decided one by one"),
     ),

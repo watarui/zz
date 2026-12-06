@@ -556,7 +556,7 @@ impl Doc {
 }
 
 /// 割り当ての表のキーの書き方: 前置きとキーを続ける（`gg` `ZZ`）。Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、
-/// 空白は `Space`
+/// 空白は `Space`（前置きのあとは `] Space`）
 fn key_name(lead: Option<Lead>, chord: Chord) -> String {
     let key = match chord {
         Chord::Char(' ') => "Space".to_string(),
@@ -565,7 +565,7 @@ fn key_name(lead: Option<Lead>, chord: Chord) -> String {
     };
     match (lead, chord) {
         (None, _) => key,
-        (Some(lead), Chord::Control(_)) => format!("{} {key}", lead.key()),
+        (Some(lead), Chord::Control(_) | Chord::Char(' ')) => format!("{} {key}", lead.key()),
         (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
     }
 }

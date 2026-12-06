@@ -100,9 +100,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.scroll_view(direction == Direction::Forward);
             }
             KeyCommand::ScrollCursorTo(position) => self.scroll_cursor_to(position),
-            KeyCommand::Tab(direction) => {
+            KeyCommand::Tab(tab) => {
                 let count = self.vim.pending.count;
-                let requests = tab_requests(direction, count);
+                let requests = tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(Command::Tabs));
             }
             KeyCommand::SaveAndClose => self
@@ -115,6 +115,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.clear_pending();
                 self.vim.memory.desired_column = None;
                 self.move_cursor_or_head(line_start);
+            }
+            KeyCommand::BlankLines(direction) => {
+                let count = self.take_count();
+                self.add_blank_lines(direction, count);
             }
         }
         self.clear_pending();

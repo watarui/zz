@@ -42,7 +42,7 @@
 //!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
 //!   コマンドは比べない（[`Skip::EmptyLastLine`]。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（Visual の `*` `#`、`gc` `gr*` `[d` など）。zz に入れた `Q` と Visual Line の
-//!   `@` `Q` は、決めた中身のマクロ（[`MACROS`]）で作る
+//!   `@` `Q` は、決めた中身のマクロ（[`MACROS`]）で作る。`]<Space>` `[<Space>` も作る（[`blank_lines_command`]）
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （台帳の「入れるつもり」）
 //!
@@ -58,7 +58,9 @@
 //! zz にないので作らない。
 //!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
-//! 変わる。zz は入れた文字列を繰り返す）。
+//! 変わる。zz は入れた文字列を繰り返す）。1 文字を読むキー（`f` `t` `F` `T` `r`）の直後の、回数のない
+//! `]<Space>` `[<Space>`（Neovim はそれが失敗すると、直後のキーをマッピングとして読まないので何もしない。
+//! `]<Space>` が Neovim ではマッピングなのは Neovim の作りで、zz は空の行を足す。回数を付けて作る）。
 //!
 //! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
 //! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
@@ -423,6 +425,17 @@ fn macro_command(rng: &mut Rng) -> String {
     }
 }
 
+/// Neovim の既定の割り当てで Vim にないもののうち、zz に入れたもの: 空の行を足す `]<Space>` `[<Space>`
+fn blank_lines_command(rng: &mut Rng) -> String {
+    format!("{}{} ", count(rng), rng.pick(&["]", "["]))
+}
+
+/// コマンドが 1 文字を読むキー（`f` `t` `F` `T` `r` とその文字）で終わるかもしれない（違っても困らない）
+fn ends_with_char(keys: &str) -> bool {
+    let before = keys.chars().rev().nth(1);
+    matches!(before, Some('f' | 't' | 'F' | 'T' | 'r'))
+}
+
 fn command(rng: &mut Rng) -> String {
     match rng.below(11) {
         0..=2 => counted_motion(rng),
@@ -485,6 +498,18 @@ fn case(rng: &mut Rng, wide: bool) -> Case {
     if macros.chance(15) {
         let at = macros.below(commands.len() + 1);
         commands.insert(at, macro_command(&mut macros));
+    }
+    // 空の行を足すキー（[`blank_lines_command`]）も、同じく別の乱数で
+    let mut blank = Rng(rng.0 ^ 0xC2B2_AE3D_27D4_EB4F);
+    if blank.chance(10) {
+        let at = blank.below(commands.len() + 1);
+        let mut keys = blank_lines_command(&mut blank);
+        // 1 文字を読むキーの直後なら回数を付ける（モジュールの説明の「作らないキー」）
+        let previous = at.checked_sub(1).and_then(|before| commands.get(before));
+        if previous.is_some_and(|keys| ends_with_char(keys)) && keys.starts_with(['[', ']']) {
+            keys.insert(0, '1');
+        }
+        commands.insert(at, keys);
     }
     Case {
         lines,
@@ -1763,7 +1788,7 @@ fn percent_is_compared_with_the_builtin_percent() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// Neovim の既定の割り当てで、zz に入れたもの（`Q`・Visual Line の `@` `Q`）
+/// Neovim の既定の割り当てで、zz に入れたもの（`Q`・Visual Line の `@` `Q`・`]<Space>` `[<Space>`）
 #[test]
 fn neovim_defaults_are_compared() {
     let Some(dir) = nvim_scratch("defaults") else {
@@ -1784,6 +1809,12 @@ fn neovim_defaults_are_compared() {
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqddqjVk@q"),
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "jjVk@zdd"),
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqrXqjVk@qj"),
+            ("ab\nc|de\nfg", "] k"),
+            ("ab\nc|de\nfg", "2[ j3.k"),
+            ("abcde|fg\nab", "j] kx"),
+            ("a|b\ncd", "v] d"),
+            ("a|b\ncd", "d] x"),
+            ("  a|b\ncd", "qq[ jqQ"),
         ],
         &dir,
     );

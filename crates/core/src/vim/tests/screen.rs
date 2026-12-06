@@ -63,6 +63,36 @@ fn gt_and_capital_gt_switch_tabs() {
     }
 }
 
+/// `]b` `[b` は回数分だけ次 / 前のタブ（Neovim の `:bnext` `:bprevious`。zz のバッファはタブ）、`]B` `[B` は
+/// 最後 / 最初のタブ（回数があればその番号のタブ。Neovim の `:blast` `:brewind` `:buffer N`）
+#[test]
+fn brackets_b_and_capital_b_switch_tabs() {
+    let cases: &[(&str, &[TabRequest])] = &[
+        ("]b", &[TabRequest::Next]),
+        ("[b", &[TabRequest::Previous]),
+        ("2]b", &[TabRequest::Next, TabRequest::Next]),
+        ("2[b", &[TabRequest::Previous, TabRequest::Previous]),
+        ("]B", &[TabRequest::Last]),
+        ("[B", &[TabRequest::Go(0)]),
+        ("3]B", &[TabRequest::Go(2)]),
+        ("3[B", &[TabRequest::Go(2)]),
+    ];
+    for (keys, requests) in cases {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        assert_eq!(vim.others, expected, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+    }
+    // Neovim と同じく Normal だけ。オペレータのあと・Visual では、打ちかけのキーごと捨てる
+    for keys in ["d]b", "v]b", "v[B"] {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        assert_eq!(vim.others, Vec::new(), "{keys}");
+        assert_eq!(vim.marked(), "|abc", "{keys}");
+    }
+}
+
 #[test]
 fn g_slash_opens_the_find_bar_only_in_normal_mode() {
     let mut vim = Harness::new("|abc");

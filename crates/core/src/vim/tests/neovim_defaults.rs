@@ -1,4 +1,4 @@
-//! Neovim の既定の割り当てで、Vim にないもの（`Q`・Visual の `@` `Q`）。
+//! Neovim の既定の割り当てで、Vim にないもの（`Q`・Visual の `@` `Q`・`]<Space>` `[<Space>`）。
 //! 期待値は Neovim 0.12（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
 
 use super::Harness;
@@ -157,6 +157,29 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
     ),
 ];
 
+/// `]<Space>` `[<Space>`（キーでは空白）:（前のテキスト, キー, あとのテキスト）。どれも Normal モードで終わる
+const BLANK_LINES: &[(&str, &str, &str)] = &[
+    // 下・上に空の行を回数分足す。カーソルは同じ文字に残り、`.` で繰り返す（回数も）
+    ("ab\nc|de\nfg", "] ", "ab\nc|de\n\nfg"),
+    ("ab\nc|de\nfg", "[ ", "ab\n\nc|de\nfg"),
+    ("ab\nc|de\nfg", "3] ", "ab\nc|de\n\n\n\nfg"),
+    ("ab\nc|de\nfg", "2[ ", "ab\n\n\nc|de\nfg"),
+    ("ab\nc|de\nfg", "] .", "ab\nc|de\n\n\nfg"),
+    ("ab\nc|de\nfg", "] 3.", "ab\nc|de\n\n\n\n\nfg"),
+    ("ab\nc|de\nfg", "2] .", "ab\nc|de\n\n\n\n\nfg"),
+    ("ab\nc|de\nfg", "x] .", "ab\nc|e\n\n\nfg"),
+    ("ab\nc|de\nfg", "] j.", "ab\ncde\n|\n\nfg"),
+    ("ab\n|\ncd", "] ", "ab\n|\n\ncd"),
+    ("ab\n|\ncd", "2[ ", "ab\n\n\n|\ncd"),
+    ("a|b", "3] ", "a|b\n\n\n"),
+    // 上下に動くときの列は、今の列から決め直す
+    ("abcde|fg\nab", "j] k", "a|bcdefg\nab\n"),
+    ("abcde|fg\nab", "j[ kk", "a|bcdefg\n\nab"),
+    // Normal だけ（Visual・オペレータのあとでは、打ちかけのキーごと捨てる）
+    ("a|b\ncd", "v] d", "|a\ncd"),
+    ("a|b\ncd", "d] ", "a|b\ncd"),
+];
+
 #[test]
 fn behaves_like_neovim() {
     for (before, keys, after, mode) in CASES {
@@ -165,6 +188,20 @@ fn behaves_like_neovim() {
         assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
         assert_eq!(vim.mode(), *mode, "{keys:?} on {before:?}");
     }
+    for (before, keys, after) in BLANK_LINES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys:?} on {before:?}");
+    }
+}
+
+/// 足した空の行は、元に戻す 1 回で全部消える
+#[test]
+fn one_undo_takes_back_the_blank_lines() {
+    let mut vim = Harness::new("ab\nc|de\nfg");
+    vim.keys("3[ u");
+    assert_eq!(vim.marked().replace('|', ""), "ab\ncde\nfg");
 }
 
 /// Visual Line で再生した変更は、元に戻す 1 回で全部戻る
