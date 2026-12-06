@@ -13,7 +13,6 @@ use zz_core::config::mode_colors::Badge;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
-use super::grid::GridPane;
 use crate::actions::ToggleVim;
 use crate::i18n::t;
 
@@ -53,16 +52,19 @@ impl DocumentView {
     }
 
     /// ステータスバーに出すモード（表表示なら表のモード。コマンドラインを開いている間はどちらでも COMMAND）
-    pub(super) fn shown_mode(&self) -> ModeKind {
-        match (self.body.table(), self.vim.mode()) {
+    pub(super) fn shown_mode(&self, cx: &App) -> ModeKind {
+        match (self.body.table().map(|pane| pane.read(cx)), self.vim.mode()) {
             (Some(pane), mode) if mode != ModeKind::Command => pane.mode(),
             (_, mode) => mode,
         }
     }
 
     /// モード表示の右に出す文字（打ちかけのキーと知らせ）
-    pub(super) fn status(&self) -> String {
-        let pending = match (self.config.keymap, self.body.table()) {
+    pub(super) fn status(&self, cx: &App) -> String {
+        let pending = match (
+            self.config.keymap,
+            self.body.table().map(|pane| pane.read(cx)),
+        ) {
             (Keymap::Plain, _) => String::new(),
             (Keymap::Vim, Some(pane)) => pane.pending_keys(),
             (Keymap::Vim, None) => self.vim.machine.pending_keys(),
@@ -86,7 +88,7 @@ impl DocumentView {
     /// モード表示を描く色（Vim が OFF のときと、設定の `vim.mode_colors` が OFF のときは `None`）
     pub(super) fn mode_badge(&self, cx: &App) -> Option<Badge> {
         match self.config.keymap {
-            Keymap::Vim => crate::theme::mode_badge(self.shown_mode(), cx),
+            Keymap::Vim => crate::theme::mode_badge(self.shown_mode(cx), cx),
             Keymap::Plain => None,
         }
     }
@@ -95,7 +97,7 @@ impl DocumentView {
     fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let label = match self.config.keymap {
-            Keymap::Vim => self.shown_mode().display_name(),
+            Keymap::Vim => self.shown_mode(cx).display_name(),
             Keymap::Plain => "VIM OFF",
         };
         // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
@@ -131,7 +133,7 @@ impl DocumentView {
                 let position = self.state.read(cx).text().offset_to_position(offset);
                 format!("{}:{}", position.line + 1, position.character + 1)
             },
-            GridPane::position,
+            |pane| pane.read(cx).position(),
         )
     }
 
@@ -195,7 +197,7 @@ impl DocumentView {
                 .gap_2()
                 .child(mode_badge)
                 .children(git)
-                .child(h_flex().text_color(status_color).child(self.status()))
+                .child(h_flex().text_color(status_color).child(self.status(cx)))
                 .into_any_element(),
         };
         h_flex()

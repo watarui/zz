@@ -1,4 +1,5 @@
-//! 表表示に入る・出る。付帯情報（言語と表示の切り替え）と設定に合わせる。
+//! 表を作る: セルの入力欄・絞り込みと並べ替えの入力欄・`DataTable` と、それらの購読（表の中で始まったことは、
+//! 表が当ててからタブの画面に知らせる）。
 
 use std::rc::Rc;
 
@@ -6,75 +7,29 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
-use zz_core::app::grid::{Event as GridEvent, Grid, Settings};
-use zz_core::config::Keymap;
-use zz_core::sheet::Delimiter;
+use zz_core::app::document::Access;
+use zz_core::app::grid::{Grid, Settings};
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
-use zz_core::vim;
 
 use super::filter::FilterBar;
+use super::input::Ui;
 use super::render::GridDelegate;
 use super::sort_bar::SortBar;
-use super::{DocumentView, GridData, GridPane, parse_sheet, pinned_row};
-use crate::document_view::Body;
+use super::{GridData, GridPane, pinned_row};
 
-impl DocumentView {
-    fn grid_settings(&self) -> Settings {
-        Settings {
-            keymap: self.config.keymap,
-            // テキストの Vim（`vim_settings`）と同じ割り当て
-            bindings: vim::keymap::VIM,
-            escape_sequences: self.config.vim.escape_sequences.clone(),
-            escape_timeout_ms: u64::from(self.config.vim.escape_timeout_ms),
-        }
-    }
-
-    /// 設定が変わった（キーの流儀・`jk` の設定）
-    pub(in crate::document_view) fn sync_grid_settings(&mut self, cx: &mut Context<Self>) {
-        let settings = self.grid_settings();
-        if let Some(pane) = self.body.table_mut() {
-            pane.grid.set_settings(settings);
-            cx.notify();
-        }
-    }
-
-    /// 表で見せるかどうかを、付帯情報（言語と表示の切り替え）に合わせる
-    pub(in crate::document_view) fn sync_table(
-        &mut self,
+impl GridPane {
+    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_line` は付帯情報の写し）
+    pub(super) fn new(
+        data: GridData,
+        offset: usize,
+        settings: Settings,
+        access: Access,
+        header_line: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let current = match &self.body {
-            // 差分の一覧は表にしない
-            Body::Listing(_) => return,
-            Body::Text => None,
-            Body::Table(pane) => Some(pane.data.sheet.delimiter()),
-        };
-        let wanted = self.document.table(&self.config);
-        if wanted == current {
-            return;
-        }
-        if current.is_some() {
-            self.close_grid(window, cx);
-        }
-        if let Some(delimiter) = wanted {
-            self.open_grid(delimiter, window, cx);
-        }
-        cx.notify();
-    }
-
-    fn open_grid(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
-        let _span = crate::telemetry::span("grid.open");
-        // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
-        match self.config.keymap {
-            Keymap::Vim => {
-                self.send(vim::Event::Activated, window, cx);
-            }
-            Keymap::Plain => {}
-        }
-        let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
-        let data = Rc::new(GridData::new(text, delimiter));
+    ) -> Self {
+        let data = Rc::new(data);
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(1)
@@ -86,13 +41,12 @@ impl DocumentView {
             window,
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Blur) {
-                    this.grid_event(GridEvent::EditorBlurred, window, cx);
+                    this.report_ui(Ui::CellBlurred, window, cx);
                 }
             },
         );
-        let header_line = self.document.csv_header_line();
         let delegate = GridDelegate::new(
-            cx.entity().downgrade(),
+            cx.weak_entity(),
             data.clone(),
             editor.clone(),
             pinned_row(&data.sheet, header_line),
@@ -115,8 +69,8 @@ impl DocumentView {
                 table.update(cx, |table, _| table.delegate_mut().set_widths(widths));
             }
         });
-        self.body = Body::Table(Box::new(GridPane {
-            grid: Grid::new(self.grid_settings()),
+        Self {
+            grid: Grid::new(settings),
             shown: Shown::all(data.sheet.row_count()),
             entry: Entry::at(&data.sheet, offset),
             data,
@@ -124,38 +78,10 @@ impl DocumentView {
             editor,
             drag: None,
             header_line,
+            access,
             filter,
             sort,
             _subscriptions: [blurred, resized, filtered, sort_typed],
-        }));
-        self.grid_event(GridEvent::Opened { offset }, window, cx);
-        if self.is_active(window, cx) {
-            self.sync_focus(window, cx);
-        }
-    }
-
-    fn close_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 書きかけのセルは確定する
-        self.grid_event(GridEvent::EditorBlurred, window, cx);
-        let active = self.is_active(window, cx);
-        let Some(pane) = self.body.take_table() else {
-            return;
-        };
-        // 表のカーソルがあったセルから続ける。確定で変わったかもしれないので、今のテキストで位置を決める
-        let offset = {
-            let text = self.text(cx);
-            let sheet = parse_sheet(&text, pane.data.sheet.delimiter());
-            pane.entry.resume(&sheet, &text, pane.grid.cursor())
-        };
-        self.place_cursor(offset, cx);
-        match self.config.keymap {
-            Keymap::Vim => {
-                self.send(vim::Event::Activated, window, cx);
-            }
-            Keymap::Plain => {}
-        }
-        if active {
-            self.sync_focus(window, cx);
         }
     }
 }

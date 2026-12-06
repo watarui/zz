@@ -1,24 +1,21 @@
-//! 表の右クリックメニューと、メニュー・コマンドパレットから呼ぶアクション（並べ替え・行と列の挿入と削除・
-//! Markdown の表としてのコピー・見出しの行）。
+//! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`Request`]）を表に当てる所
+//! （並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行・絞り込み・並べ替えバー・列の幅）。
 
 use gpui_kit::base::input::{Copy, Cut, Paste};
 use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Context, Div, InteractiveElement as _, Pixels, Point, Window};
-use zz_core::app::document::{Access, DocumentEvent};
-use zz_core::app::grid::{Action as GridAction, Event as GridEvent, Selection, Shape};
+use gpui_kit::{App, Pixels, Point, Window};
+use zz_core::app::document::Access;
+use zz_core::app::grid::{Event as GridEvent, Selection, Shape};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
-use zz_core::vim::{Toggle, VimOption};
 
 use super::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, DocumentView, FilterByCell, GridPane, HideFilter,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, ShowFilter,
-    ShowSort, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
-    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, ToggleTable,
-    UseRowAsHeader,
+    CopyAsMarkdown, DeleteColumns, DeleteRows, Effect, FilterByCell, GridPane, HideFilter,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, Outcome,
+    Request, ShowFilter, ShowSort, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
+    SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
+    SortZToA, ToggleTable, UseRowAsHeader,
 };
-use crate::document_view::messages::Severity;
 use crate::i18n::t;
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
@@ -110,9 +107,77 @@ impl MenuTarget {
 }
 
 impl GridPane {
+    /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
+    pub(super) fn run(&mut self, request: Request, window: &mut Window, cx: &mut App) -> Outcome {
+        match request {
+            Request::ShowFilter => {
+                self.show_filter(window, cx);
+                Outcome::default()
+            }
+            Request::HideFilter => self.hide_filter(window, cx),
+            Request::FilterByCell => self.filter_by_cell(window, cx),
+            Request::ShowSort => self.show_sort(window, cx),
+            Request::HideSort => self.hide_sort(cx),
+            // テキストを変えないので、読み取り専用のタブでも使える
+            Request::CopyAsMarkdown => self.handled(GridEvent::CopyMarkdown, window, cx),
+            Request::UseRowAsHeader => {
+                let row = self.grid.cursor().row;
+                self.set_header_row(Some(row), window, cx)
+            }
+            Request::NoHeaderRow => self.set_header_row(None, window, cx),
+            Request::FitColumnWidths => {
+                self.fit_column_widths(cx);
+                Outcome::default()
+            }
+            Request::ResetColumnWidths => {
+                self.reset_column_widths(cx);
+                Outcome::default()
+            }
+            Request::Do(action) => self.handled(GridEvent::Do(action), window, cx),
+            Request::Clip(clip) => self.clip(clip, window, cx),
+        }
+    }
+
+    /// 見出しの行を決める（`None` は見出しなし）。テキストは変えないので、読み取り専用のタブでも使える。
+    /// 固定する行と、並べ替えで動かさない行・絞り込みや並べ替えで列を名前で指すときの名前が変わる
+    fn set_header_row(
+        &mut self,
+        line: Option<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Outcome {
+        // 付帯情報に入れるのはタブの画面（先に当てる）。表の写しはここで入れ直す（見せる行も決め直す。
+        // 固定した行は絞り込んでも見せる）
+        let mut outcome = Outcome::from(Effect::SetHeaderLine(line));
+        self.set_document(self.access, line, cx);
+        // そのあとで、カーソルを見える行に合わせる
+        outcome.extend(self.handled(GridEvent::Filtered, window, cx));
+        outcome
+    }
+
+    /// 右クリックした: 選んでいる範囲の外なら、その場所（セル・行・列）を選んでから、
+    /// 表の右クリックメニュー（[`Self::context_menu`]）を出してもらう
+    pub(super) fn right_clicked(
+        &mut self,
+        target: MenuTarget,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Outcome {
+        let mut outcome = Outcome::default();
+        if !target.is_inside(self.grid.selection(&self.data.sheet)) {
+            outcome.extend(self.handled(target.press(), window, cx));
+        }
+        outcome.push(Effect::Refocus);
+        outcome.push(Effect::ContextMenu(position));
+        outcome
+    }
+
     /// 表の右クリックメニュー。項目は Action で、フォーカスのあるタブの画面に届く
-    /// （`read_only` は読み取り専用のタブか、`header` は付帯情報の見出しの行）
-    fn context_menu(&self, read_only: bool, header: Option<usize>) -> NativeMenu {
+    /// （押せるかどうかは、付帯情報の写し（読み取り専用か・見出しの行）で決める）
+    pub(super) fn context_menu(&self) -> NativeMenu {
+        let read_only = self.access == Access::ReadOnly;
+        let header = self.header_line;
         let unfiltered = !self.filter.is_filtering();
         let cursor_row = self.grid.cursor().row;
         NativeMenu::new()
@@ -153,163 +218,6 @@ impl GridPane {
             .menu_with_disabled(t("No Header Row"), header.is_none(), Box::new(NoHeaderRow))
             .separator()
             .menu(t("Show as Colored Text"), Box::new(ToggleTable))
-    }
-}
-
-impl DocumentView {
-    /// 表表示でしか使えない操作を、テキスト表示で呼んだ
-    pub(super) fn notify_table_only(&mut self, cx: &mut Context<Self>) {
-        self.notify_message(t("Only available in the table view"), Severity::Error);
-        cx.notify();
-    }
-
-    /// 右クリックした: 選んでいる範囲の外なら、その場所（セル・行・列）を選んでから、
-    /// 表の右クリックメニュー（[`GridPane::context_menu`]）を出す
-    pub(super) fn grid_context_menu(
-        &mut self,
-        target: MenuTarget,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        if !target.is_inside(pane.grid.selection(&pane.data.sheet)) {
-            self.grid_event(target.press(), window, cx);
-        }
-        self.sync_focus(window, cx);
-        let read_only = self.document.access() == Access::ReadOnly;
-        let header = self.document.csv_header_line();
-        // 選ぶ（`grid_event`）だけでは表は閉じないので、ここでも表表示のまま
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        pane.context_menu(read_only, header)
-            .show(position, window, cx);
-    }
-
-    /// 表で見せるか、テキストで見せるかを切り替える
-    fn toggle_table(&mut self, _: &ToggleTable, window: &mut Window, cx: &mut Context<Self>) {
-        if self.document.language().delimiter().is_none() {
-            self.notify_message(t("Only CSV / TSV can be shown as a table"), Severity::Error);
-            cx.notify();
-            return;
-        }
-        self.send_document(
-            DocumentEvent::SetOption(VimOption::Table, Toggle::Flip),
-            window,
-            cx,
-        );
-    }
-
-    /// 行・列の挿入と削除（メニューとコマンドパレットから）
-    fn grid_do(&mut self, action: GridAction, window: &mut Window, cx: &mut Context<Self>) {
-        if self.body.table().is_none() {
-            self.notify_table_only(cx);
-            return;
-        }
-        self.grid_event(GridEvent::Do(action), window, cx);
-    }
-
-    /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする。
-    /// テキストを変えないので、読み取り専用のタブでも使える
-    fn copy_as_markdown(
-        &mut self,
-        _: &CopyAsMarkdown,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.body.table().is_none() {
-            self.notify_table_only(cx);
-            return;
-        }
-        self.grid_event(GridEvent::CopyMarkdown, window, cx);
-    }
-
-    /// 見出しの行を決める（`None` は見出しなし）。テキストは変えないので、読み取り専用のタブでも使える。
-    /// 固定する行と、並べ替えで動かさない行・絞り込みや並べ替えで列を名前で指すときの名前が変わる
-    fn set_header_row(&mut self, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.body.table().is_none() {
-            self.notify_table_only(cx);
-            return;
-        }
-        self.send_document(DocumentEvent::SetCsvHeaderLine(line), window, cx);
-        // 見せる行（固定した行は絞り込んでも見せる）を決め直してから、カーソルを見える行に合わせる
-        self.sync_grid_view(cx);
-        self.grid_event(GridEvent::Filtered, window, cx);
-    }
-
-    /// カーソルのある行を見出しの行にする
-    fn use_row_as_header(
-        &mut self,
-        _: &UseRowAsHeader,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let row = self.body.table().map_or(0, |pane| pane.grid.cursor().row);
-        self.set_header_row(Some(row), window, cx);
-    }
-
-    /// 表のアクションを受ける（画面のいちばん外側の要素に付ける）
-    pub(in crate::document_view) fn with_grid_actions(element: Div, cx: &mut Context<Self>) -> Div {
-        element
-            .on_action(cx.listener(Self::toggle_table))
-            .on_action(cx.listener(Self::show_filter))
-            .on_action(cx.listener(Self::hide_filter))
-            .on_action(cx.listener(Self::filter_by_cell))
-            .on_action(cx.listener(Self::show_sort))
-            .on_action(cx.listener(Self::hide_sort))
-            .on_action(cx.listener(Self::copy_as_markdown))
-            .on_action(cx.listener(Self::use_row_as_header))
-            .on_action(cx.listener(Self::fit_column_widths))
-            .on_action(cx.listener(Self::reset_column_widths))
-            .on_action(cx.listener(|this, _: &NoHeaderRow, window, cx| {
-                this.set_header_row(None, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &InsertRowAbove, window, cx| {
-                this.grid_do(GridAction::InsertRowAbove, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &InsertRowBelow, window, cx| {
-                this.grid_do(GridAction::InsertRowBelow, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &DeleteRows, window, cx| {
-                this.grid_do(GridAction::DeleteRows, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &InsertColumnLeft, window, cx| {
-                this.grid_do(GridAction::InsertColumnLeft, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &InsertColumnRight, window, cx| {
-                this.grid_do(GridAction::InsertColumnRight, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &DeleteColumns, window, cx| {
-                this.grid_do(GridAction::DeleteColumns, window, cx);
-            }))
-            .map(|element| Self::with_sort_actions(element, cx))
-    }
-
-    /// 並べ替えのアクションを受ける
-    fn with_sort_actions(element: Div, cx: &mut Context<Self>) -> Div {
-        use {Order::Ascending as Up, Order::Descending as Down};
-        fn on<A: gpui_kit::Action>(
-            element: Div,
-            sort: Sort,
-            cx: &mut Context<DocumentView>,
-        ) -> Div {
-            element.on_action(cx.listener(move |this, _: &A, window, cx| {
-                this.grid_do(GridAction::Sort(sort), window, cx);
-            }))
-        }
-        let element = on::<SortAscending>(element, Sort::new(SortBy::Auto, Up), cx);
-        let element = on::<SortDescending>(element, Sort::new(SortBy::Auto, Down), cx);
-        let element = on::<SortAToZ>(element, Sort::new(SortBy::Text, Up), cx);
-        let element = on::<SortZToA>(element, Sort::new(SortBy::Text, Down), cx);
-        let element = on::<SortSmallestFirst>(element, Sort::new(SortBy::Number, Up), cx);
-        let element = on::<SortLargestFirst>(element, Sort::new(SortBy::Number, Down), cx);
-        let element = on::<SortOldestFirst>(element, Sort::new(SortBy::Date, Up), cx);
-        let element = on::<SortNewestFirst>(element, Sort::new(SortBy::Date, Down), cx);
-        let element = on::<SortShortestFirst>(element, Sort::new(SortBy::Length, Up), cx);
-        on::<SortLongestFirst>(element, Sort::new(SortBy::Length, Down), cx)
     }
 }
 

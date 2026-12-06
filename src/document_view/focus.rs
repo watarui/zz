@@ -19,7 +19,7 @@ use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
 
 use super::command_line::ExUi;
-use super::grid::Clip;
+use super::grid::{Clip, Request};
 use super::{Body, DocumentView};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
@@ -99,11 +99,11 @@ pub(super) enum Surface {
 }
 
 impl Surface {
-    fn of(body: &Body) -> Self {
+    fn of(body: &Body, cx: &App) -> Self {
         match body {
             Body::Text | Body::Listing(_) => Self::Text,
-            Body::Table(pane) => Self::Table {
-                editing: pane.is_editing(),
+            Body::Table { pane, .. } => Self::Table {
+                editing: pane.read(cx).is_editing(),
             },
         }
     }
@@ -164,7 +164,7 @@ impl DocumentView {
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let target = focus_target(
-            Surface::of(&self.body),
+            Surface::of(&self.body, cx),
             self.typing_directly(),
             self.vim.mode(),
             self.vim.ex_ui,
@@ -173,7 +173,7 @@ impl DocumentView {
             (FocusTarget::Leave, _) => return,
             (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
             (FocusTarget::CommandLine, _) => self.vim.command_line.read(cx).focus_handle(cx),
-            (FocusTarget::CellEditor, Some(pane)) => pane.cell_editor_focus(cx),
+            (FocusTarget::CellEditor, Some(pane)) => pane.read(cx).cell_editor_focus(cx),
             (FocusTarget::CellEditor, None) | (FocusTarget::Holder, _) => self.focus.holder.clone(),
         };
         // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
@@ -207,7 +207,7 @@ impl DocumentView {
         if !self.focus.release_mouse() {
             return;
         }
-        self.grid_released();
+        self.table_released(window, cx);
         log::debug!("mouse released");
         self.check_selection(window, cx);
         // バーのコピーのボタンなどを押したかもしれない
@@ -316,25 +316,74 @@ impl DocumentView {
                 Self::read_clipboard_later(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
-                if !this.grid_clipboard(Clip::Cut, w, cx) {
+                if !this.table_request(Request::Clip(Clip::Cut), w, cx) {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
-                if !this.grid_clipboard(Clip::Paste, w, cx) {
+                if !this.table_request(Request::Clip(Clip::Paste), w, cx) {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Copy, w, cx| {
-                if !this.grid_clipboard(Clip::Copy, w, cx) {
+                if !this.table_request(Request::Clip(Clip::Copy), w, cx) {
                     this.forward(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
-                if !this.grid_clipboard(Clip::SelectAll, w, cx) {
+                if !this.table_request(Request::Clip(Clip::SelectAll), w, cx) {
                     this.forward(action, w, cx);
                 }
             }))
+    }
+}
+
+/// フォーカスのある場所（テストで確かめる。表の `DataTable` は置き場所と同じ扱いで [`Self::Holder`]）
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusPlace {
+    /// フォーカスの置き場所（か `DataTable`）
+    Holder,
+    /// エディタコンポーネント
+    Editor,
+    /// 表のセルの入力欄
+    CellEditor,
+    /// 表の絞り込みの入力欄
+    FilterInput,
+    /// 表の並べ替えの入力欄
+    SortInput,
+    /// 検索バーの入力欄（検索語か置換文字列）
+    FindInput,
+    /// Vim のコマンドラインの入力欄
+    CommandLine,
+    /// このタブの外か、上のどれでもない所
+    Elsewhere,
+}
+
+/// テストからフォーカスのある場所を読む窓口
+#[cfg(test)]
+impl DocumentView {
+    /// 今フォーカスのある場所
+    pub fn focus_place(&self, window: &Window, cx: &App) -> FocusPlace {
+        let focused = |handle: FocusHandle| handle.is_focused(window);
+        let table = self.body.table();
+        if focused(self.focus.holder.clone()) || self.grid_table_focused(window, cx) {
+            FocusPlace::Holder
+        } else if focused(self.state.read(cx).focus_handle(cx)) {
+            FocusPlace::Editor
+        } else if table.is_some_and(|pane| focused(pane.read(cx).cell_editor_focus(cx))) {
+            FocusPlace::CellEditor
+        } else if self.grid_filter_focused(window, cx) {
+            FocusPlace::FilterInput
+        } else if self.grid_sort_focused(window, cx) {
+            FocusPlace::SortInput
+        } else if self.find.fields(window, cx).0.is_some() {
+            FocusPlace::FindInput
+        } else if focused(self.vim.command_line.read(cx).focus_handle(cx)) {
+            FocusPlace::CommandLine
+        } else {
+            FocusPlace::Elsewhere
+        }
     }
 }
 

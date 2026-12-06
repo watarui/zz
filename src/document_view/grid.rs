@@ -16,22 +16,40 @@
 //! アクションは描いてあるエディタコンポーネントにしか届かないため。表のカーソルがあるセルの先頭にエディタのカーソルも
 //! 置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 //!
+//! 表（[`GridPane`]。Entity）とタブの画面（`DocumentView`）の約束:
+//! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）にする。タブの画面は
+//!   ひとつの解釈器（`apply_table`）で並んだ順に当てる。
+//! - 道は 2 本。タブの画面から頼んだこと（起きたこと `GridEvent`・操作 [`Request`]）は、戻り値の `Outcome` で
+//!   その場で受ける。表の中で始まったこと（セルのマウス・自分の入力欄。`Ui`）は、表が当ててから `cx.emit` で知らせる
+//!   （届くのは、いちばん外側の更新が終わったとき）。頼まれたことを `emit` で返したり、表の中で始まったことを
+//!   戻り値で返したりはしない。
+//! - 表はタブの画面のハンドルを持たない。タブの画面は、表を更新するときハンドルを写してから `update` し、
+//!   返ったあとで `Outcome` を当てる（更新中の表を、もう 1 度更新しない）。
+//! - フォーカスは表に持たせない（置き場所はタブの画面の `focus.holder`。キーはタブの画面が横取りして表に回し、
+//!   アクションはタブの根の要素で受ける）。
+//!
 //! モジュールの分担:
-//! - このファイル: 表表示の間だけ持つ状態（[`GridPane`]）と、アクション・要素の ID などの語彙
-//! - `lifecycle`: 表表示に入る・出る（付帯情報と設定に合わせる）
-//! - `commands`: 状態機械に起きたことを渡し、返った依頼を当てる（effects as data の解釈器）
-//! - `input`: キー・マウス・クリップボードを `GridEvent` に直す
-//! - `render`: `DataTable` に描かせる（描くための写しと、その入れ直し・スクロール・表を置く場所）
+//! - このファイル: 表表示の間だけ持つ状態（[`GridPane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
+//!   アクション・要素の ID などの語彙
+//! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
+//!   解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所（`grid/` で `DocumentView` の名前が
+//!   出るのはここだけ）
+//! - `lifecycle`: 表を作る（入力欄・`DataTable`・購読）
+//! - `commands`: 状態機械に起きたことを渡し、表の中で済む依頼を済ませて、残りを `Outcome` にする
+//! - `input`: キーを受けるかの判断と、マウス・入力欄で起きたこと（`Ui`）を `GridEvent` に直す
+//! - `render`: 表を描く（`Render`）。`DataTable` に渡す描くための写しと、その入れ直し・スクロール・検索の一致のセル
 //! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
 //! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
-//! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行のアクション
+//! - `menus`: 右クリックメニューと、操作（`Request`）を表に当てる所（並べ替え・行と列の挿入と削除・
+//!   Markdown の表としてのコピー・見出しの行）
 
 mod cells;
 mod commands;
 mod filter;
+mod host;
 mod input;
 mod lifecycle;
 mod menus;
@@ -45,15 +63,20 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
-use gpui_kit::{App, ElementId, Entity, FocusHandle, Focusable as _, Subscription, Window};
-use zz_core::app::grid::Grid;
+use gpui_kit::{
+    App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Point,
+    Subscription, Window,
+};
+use zz_core::app::document::Access;
+use zz_core::app::grid::{Action as GridAction, FindRequest, Grid, Notice};
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
+use zz_core::sheet::sort::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
-use zz_core::vim::{KeyHints, ModeKind, Waiting};
+use zz_core::transform::edit::Replacement;
+use zz_core::vim::{KeyHints, ModeKind, TabRequest, Waiting};
 
-use super::DocumentView;
 use filter::FilterBar;
 use input::Drag;
 use render::GridDelegate;
@@ -146,6 +169,99 @@ fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
     header_line.filter(|&line| line < sheet.row_count())
 }
 
+/// 表が、タブの画面（`DocumentView`）に頼むこと（並んだ順に当てる）。
+///
+/// 表の中で済むこと（セルの入力欄を開く・クリップボードに置く・並べ替えの書き方を覚える・描くための写しの入れ直し・
+/// スクロール）は、返す前に表が自分で済ませている。タブの画面が当てるのは、テキスト・エディタのカーソル・フォーカス・
+/// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報・右クリックメニューに触れるものだけ
+#[derive(Default)]
+pub(super) struct Outcome(Vec<Effect>);
+
+impl EventEmitter<Outcome> for GridPane {}
+
+impl From<Effect> for Outcome {
+    fn from(effect: Effect) -> Self {
+        Self(vec![effect])
+    }
+}
+
+impl Outcome {
+    fn push(&mut self, effect: Effect) {
+        self.0.push(effect);
+    }
+
+    /// `other` の頼みを、このあとに続ける
+    fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
+    /// テキストの置き換えを頼んだか（頼んだら、表の状態はテキストが変わった知らせのあとで落ち着く）
+    fn replaces(&self) -> bool {
+        self.0
+            .iter()
+            .any(|effect| matches!(effect, Effect::Replace(_)))
+    }
+
+    /// 頼むことを、当てる順に
+    pub(super) fn effects(&self) -> &[Effect] {
+        &self.0
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// 表の頼みごと 1 つ
+pub(super) enum Effect {
+    /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
+    ClearMessage,
+    /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
+    Replace(Replacement),
+    Undo,
+    Redo,
+    /// 検索バーを開く・次 / 前の一致へ
+    Find(FindRequest),
+    /// Vim のコマンドライン（`:`）を開く
+    OpenCommandLine,
+    /// タブの並びへの頼み（`gt` `gT`）
+    Tabs(TabRequest),
+    Notify(Notice),
+    /// 並べ替えバーの鍵の並びで並べ替えた（書き方は表がもう覚えた）
+    NotifySorted(Sorted),
+    /// 読み取り専用なので開かなかった（並べ替えバー）
+    EditBlocked,
+    /// 見出しの行を付帯情報に入れる（表の写しはもう変えてある）
+    SetHeaderLine(Option<usize>),
+    /// 表の状態が落ち着いた: エディタのカーソルを表のカーソルのセルへ置き、フォーカスが表にあれば置き直す。
+    /// テキストの置き換えを頼んだ回には入れない（テキストが変わった知らせのあとの回に入る）
+    Settled,
+    /// フォーカスを置き直す（セルを押した・バーを閉じた。どこにフォーカスがあっても）
+    Refocus,
+    /// 右クリックメニュー（[`GridPane::context_menu`]）をここに出す。フォーカスを置き直したあとに置く
+    /// （項目の Action は、フォーカスのあるタブに届く）
+    ContextMenu(Point<Pixels>),
+}
+
+/// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Request {
+    ShowFilter,
+    HideFilter,
+    FilterByCell,
+    ShowSort,
+    HideSort,
+    CopyAsMarkdown,
+    UseRowAsHeader,
+    NoHeaderRow,
+    FitColumnWidths,
+    ResetColumnWidths,
+    /// 行・列の挿入と削除、並べ替え
+    Do(GridAction),
+    /// コピー・カット・貼り付け・すべて選ぶ
+    Clip(Clip),
+}
+
 /// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
 pub(super) struct GridData {
     text: Arc<str>,
@@ -199,6 +315,8 @@ pub(super) struct GridPane {
     drag: Option<Drag>,
     /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）。`None` は見出しなし
     header_line: Option<usize>,
+    /// 付帯情報の読み取り専用か（写し。テキストを変えるかを状態機械が前もって決める。最後の門は `change_text`）
+    access: Access,
     /// 絞り込みの条件と入力欄
     filter: FilterBar,
     /// 並べ替えの入力欄
@@ -282,6 +400,22 @@ impl GridPane {
         (self.shown.len_without(pinned), total)
     }
 
+    /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
+    /// 見出しの行が変わっていたら、見せる行を決め直して描くための写しも入れ直す
+    pub(super) fn set_document(
+        &mut self,
+        access: Access,
+        header_line: Option<usize>,
+        cx: &mut App,
+    ) {
+        self.access = access;
+        if self.header_line != header_line {
+            self.header_line = header_line;
+            self.refresh_shown();
+            self.sync_view(cx);
+        }
+    }
+
     /// 見せる行を決め直す（テキスト・条件・見出しの行が変わったとき）
     fn refresh_shown(&mut self) {
         self.shown = self.filter.shown(&self.data, self.pinned());
@@ -291,57 +425,13 @@ impl GridPane {
     fn displayed(&self) -> Shown {
         self.grid.displayed(&self.shown)
     }
-}
 
-impl DocumentView {
-    /// 表表示にしているか
-    pub(super) fn shows_table(&self) -> bool {
-        matches!(self.body, super::Body::Table(_))
-    }
-}
-
-/// テストから状態を見るための窓口（画面を出さないテストは macOS でだけ動かしている）
-#[cfg(test)]
-impl DocumentView {
-    /// 表のカーソル（行・列）
-    pub(super) fn grid_cursor(&self) -> Option<(usize, usize)> {
-        let cursor = self.body.table()?.grid.cursor();
-        Some((cursor.row, cursor.column))
-    }
-
-    /// 選んでいる範囲（上・左・下・右）
-    pub(super) fn grid_selection(&self) -> Option<(usize, usize, usize, usize)> {
-        let pane = self.body.table()?;
-        let rect = pane.grid.selection(&pane.data.sheet)?.rect;
-        Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
-    }
-
-    /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
-    pub(super) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
-        self.body
-            .table()
-            .map_or_else(Vec::new, |pane| pane.table.read(cx).delegate().body_rows())
-    }
-
-    /// 絞り込みの条件（入力欄の文字列）
-    pub(super) fn grid_filter(&self) -> Option<String> {
-        self.body
-            .table()
-            .map(|pane| pane.filter.query().to_string())
-    }
-
-    /// 絞り込みの入力欄にフォーカスがあるか
-    pub(super) fn grid_filter_focused(&self, window: &gpui_kit::Window, cx: &App) -> bool {
-        self.body
-            .table()
-            .is_some_and(|pane| pane.filter.is_focused(window, cx))
-    }
-
-    /// 書いている途中のセルの、入力欄の中身
-    pub(super) fn grid_draft(&self, cx: &App) -> Option<String> {
-        let pane = self.body.table()?;
-        pane.grid
-            .is_editing()
-            .then(|| pane.editor.read(cx).value().to_string())
+    /// 表の中で始まったこと（マウス・自分の入力欄）の頼みを、タブの画面に知らせる（頼みがなければ知らせない）。
+    /// 表は描き直す
+    fn report(outcome: Outcome, cx: &mut Context<Self>) {
+        cx.notify();
+        if !outcome.is_empty() {
+            cx.emit(outcome);
+        }
     }
 }

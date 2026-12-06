@@ -134,7 +134,7 @@ impl DocumentView {
     pub(super) fn selection_summary(&self, cx: &App) -> Option<String> {
         let state = self.state.read(cx);
         let selected = if let Some(pane) = self.body.table() {
-            pane.selected_cells().map(Selected::Cells)
+            pane.read(cx).selected_cells().map(Selected::Cells)
         } else if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             None
         } else {

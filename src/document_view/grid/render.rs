@@ -1,4 +1,5 @@
-//! 表を `DataTable` に描かせる: 描くための写し（[`GridDelegate`]）と、その入れ直し・スクロール・表を置く場所。
+//! 表を `DataTable` に描かせる: 表の Entity の描画（`Render`）と、描くための写し（[`GridDelegate`]）・
+//! その入れ直し・スクロール・検索の一致のセル。
 //!
 //! セルの見た目（色・見出し・行番号・セル）と `DataTable` への答え方は `cells`。
 //!
@@ -15,8 +16,8 @@ use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
-    ParentElement, Pixels, ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, canvas, div,
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
+    ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, Window, div,
 };
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
@@ -26,16 +27,16 @@ use zz_core::sheet::shown::Shown;
 
 use super::cells::Colors;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
-use super::{DocumentView, GridData, GridPane, TABLE_ID};
-use crate::document_view::ViewEvent;
+use super::{GridData, GridPane, TABLE_ID};
 
 /// `DataTable` に渡す、描くための写し。
 ///
-/// `DataTable` は描くたびにここを読む。描いている最中に画面（[`DocumentView`]）は読めないので、
-/// 画面の側から変わるたびに写しを入れ直す（[`GridPane::sync_view`]）。
+/// `DataTable` は描くたびにここを読む。描いている最中に表（[`GridPane`]）は読めないので、
+/// 表の側から変わるたびに写しを入れ直す（[`GridPane::sync_view`]）。
 /// 写しからセルを描くのは `cells`。
 pub(super) struct GridDelegate {
-    pub(super) view: WeakEntity<DocumentView>,
+    /// セルのマウスを回す先
+    pub(super) pane: WeakEntity<GridPane>,
     pub(super) data: Rc<GridData>,
     pub(super) cursor: CellPos,
     pub(super) selection: Option<Selection>,
@@ -57,14 +58,14 @@ pub(super) struct GridDelegate {
 impl GridDelegate {
     /// 表にした直後の写し（カーソルは左上、選択なし、すべての行を並べる）
     pub(super) fn new(
-        view: WeakEntity<DocumentView>,
+        pane: WeakEntity<GridPane>,
         data: Rc<GridData>,
         editor: Entity<TextareaState>,
         pinned: Option<usize>,
         font_size: Pixels,
     ) -> Self {
         Self {
-            view,
+            pane,
             widths: estimate_widths(&data, font_size),
             rows: Shown::all(data.sheet.row_count()),
             data,
@@ -145,12 +146,8 @@ struct Snapshot {
 }
 
 impl GridPane {
-    /// `DataTable` に、描くための写しを入れ直す（`header_line` は付帯情報の見出しの行。変わっていれば見せる行も決め直す）
-    pub(super) fn sync_view(&mut self, header_line: Option<usize>, cx: &mut App) {
-        if self.header_line != header_line {
-            self.header_line = header_line;
-            self.refresh_shown();
-        }
+    /// `DataTable` に、描くための写しを入れ直す
+    pub(super) fn sync_view(&self, cx: &mut App) {
         let snapshot = self.snapshot();
         let font_size = cx.theme().mono_font_size;
         self.table.update(cx, |table, cx| {
@@ -185,7 +182,7 @@ impl GridPane {
 
     /// 検索の一致を含むセルを、表が最後に配置した見えている行と列の前後 1 画面分で求め直し、描くための写しに入れる。
     /// 検索バーを閉じていれば（`matches` が `None`）消す
-    fn refresh_found(&self, matches: Option<Matches<'_>>, cx: &mut App) {
+    pub(super) fn refresh_found(&self, matches: Option<Matches<'_>>, cx: &mut App) {
         let found = matches.map_or_else(Found::default, |matches| {
             let table = self.table.read(cx);
             let visible = table.visible_range();
@@ -206,7 +203,7 @@ impl GridPane {
     }
 
     /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
-    fn found_covers_view(&self, cx: &App) -> bool {
+    pub(super) fn found_covers_view(&self, cx: &App) -> bool {
         let table = self.table.read(cx);
         let visible = table.visible_range();
         table
@@ -230,105 +227,32 @@ impl GridPane {
     }
 }
 
-impl DocumentView {
-    /// `DataTable` に、描くための写しを入れ直す（[`GridPane::sync_view`]。見出しの行は付帯情報から）
-    pub(super) fn sync_grid_view(&mut self, cx: &mut Context<Self>) {
-        let header_line = self.document.csv_header_line();
-        if let Some(pane) = self.body.table_mut() {
-            pane.sync_view(header_line, cx);
-        }
-    }
-
-    /// 検索の一致を含むセルを求め直す（[`GridPane::refresh_found`]）。検索バーを開いていれば true
-    fn refresh_found_cells(&self, cx: &mut App) -> bool {
-        let Some(pane) = self.body.table() else {
-            return false;
-        };
-        let matches = self.find.open_matches();
-        pane.refresh_found(
-            matches.map(|(ranges, current)| Matches { ranges, current }),
-            cx,
-        );
-        matches.is_some()
-    }
-
-    /// 表がこの描画で配置したあと（`canvas` の prepaint）に、見えている所が求めた範囲から出ていたら
-    /// （スクロール・列の幅の変更）求め直して、もう 1 度描く
-    fn watch_found_cells(cx: &Context<Self>) -> AnyElement {
-        let view = cx.entity().downgrade();
-        canvas(
-            move |_, window, cx| {
-                let refreshed = view
-                    .update(cx, |this, cx| {
-                        let stale = this
-                            .body
-                            .table()
-                            .is_some_and(|pane| !pane.found_covers_view(cx));
-                        stale && this.refresh_found_cells(cx)
-                    })
-                    .unwrap_or(false);
-                if refreshed {
-                    window.request_animation_frame();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_0()
-        .into_any_element()
-    }
-
-    /// 表表示なら、本文の場所に出すもの（下に隠したエディタと、その上の表）
-    pub(in crate::document_view) fn render_grid(
-        &self,
-        editor: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let searching = self.refresh_found_cells(cx);
-        let pane = self.body.table()?;
+impl Render for GridPane {
+    /// 表（`DataTable`）を描く。本文の場所に置くのはタブの画面（下に隠したエディタとファイルの受け口を重ねる）
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colors = Colors::new(cx);
         let height = row_height(theme.mono_font_size);
         // 見出しは、列の番号と、その下に固定した行
-        let header_height = if pane.pinned().is_some() {
+        let header_height = if self.pinned().is_some() {
             height * 2.
         } else {
             height
         };
-        let table = DataTable::new(&pane.table)
+        let table = DataTable::new(&self.table)
             .bordered(false)
             .focus_ring(false)
             .with_size(Size::Size(height))
             .header_row_height(header_height);
-        Some(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(div().absolute().inset_0().child(editor))
-                .child(
-                    div()
-                        .id(TABLE_ID)
-                        .test_support()
-                        .absolute()
-                        .inset_0()
-                        // 下に隠したエディタへのマウスを遮る。遮るとウインドウのファイルの受け口にも
-                        // 届かないので、落とされたファイルはここで受けてウインドウへ渡す
-                        .occlude()
-                        .on_drop(cx.listener(|_, dropped: &ExternalPaths, _, cx| {
-                            cx.emit(ViewEvent::FilesDropped(dropped.paths().to_vec()));
-                        }))
-                        .bg(colors.background)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_size(theme.mono_font_size)
-                        .text_color(colors.foreground)
-                        .child(table),
-                )
-                // 表のあとに置いて、表が配置したあとに確かめる
-                .children(searching.then(|| Self::watch_found_cells(cx)))
-                .into_any_element(),
-        )
+        div()
+            .id(TABLE_ID)
+            .test_support()
+            .size_full()
+            .bg(colors.background)
+            .font_family(theme.mono_font_family.clone())
+            .text_size(theme.mono_font_size)
+            .text_color(colors.foreground)
+            .child(table)
     }
 }
 
@@ -336,50 +260,6 @@ impl DocumentView {
 fn padded(range: &Range<usize>) -> Range<usize> {
     let page = range.len().max(1);
     range.start.saturating_sub(page)..range.end.saturating_add(page)
-}
-
-/// テストから検索の一致のセルを見るための窓口
-#[cfg(test)]
-impl DocumentView {
-    /// 検索の一致で塗るセル（行・列と、選んでいる一致か）。行と列の順
-    pub(in crate::document_view) fn grid_found_cells(
-        &self,
-        cx: &App,
-    ) -> Vec<(usize, usize, zz_core::sheet::found::Hit)> {
-        let Some(pane) = self.body.table() else {
-            return Vec::new();
-        };
-        let mut cells: Vec<_> = pane
-            .table
-            .read(cx)
-            .delegate()
-            .found
-            .iter()
-            .map(|(pos, hit)| (pos.row, pos.column, hit))
-            .collect();
-        cells.sort_unstable_by_key(|&(row, column, _)| (row, column));
-        cells
-    }
-
-    /// セルに重ねて塗る検索の一致の色（塗らなければ `None`）
-    pub(in crate::document_view) fn grid_found_color(
-        &self,
-        pos: CellPos,
-        cx: &App,
-    ) -> Option<gpui_kit::Hsla> {
-        let pane = self.body.table()?;
-        let colors = super::cells::Colors::new(cx);
-        pane.table.read(cx).delegate().found_color(pos, &colors)
-    }
-
-    /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と列
-    pub(in crate::document_view) fn grid_visible(&self, cx: &App) -> (Range<usize>, Range<usize>) {
-        self.body.table().map_or((0..0, 0..0), |pane| {
-            let table = pane.table.read(cx);
-            let visible = table.visible_range();
-            (visible.rows().clone(), visible.cols().clone())
-        })
-    }
 }
 
 #[cfg(test)]

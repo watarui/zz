@@ -8,14 +8,15 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Styled, Subscription, Window, div,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::grid::Event as GridEvent;
 use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
-use super::{DocumentView, FilterByCell, GridData, GridPane, HideFilter, ShowFilter};
+use super::input::Ui;
+use super::{Effect, GridData, GridPane, Outcome};
 use crate::document_view::Label;
 use crate::i18n::{t, tf};
 
@@ -34,21 +35,19 @@ pub(super) struct FilterBar {
 
 impl FilterBar {
     /// 入力欄を作る（中身が変わったら絞り込み、Enter で表に戻る）
-    pub(super) fn new(window: &mut Window, cx: &mut Context<DocumentView>) -> (Self, Subscription) {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<GridPane>) -> (Self, Subscription) {
         let input = cx.new(|cx| InputState::new(window, cx));
-        let changed = cx.subscribe_in(
-            &input,
-            window,
-            |this, input, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    let query = input.read(cx).value();
-                    this.set_grid_filter(&query, window, cx);
-                }
-                // 条件を決めて、表に戻る
-                InputEvent::PressEnter { .. } => this.leave_filter_input(window, cx),
-                _ => {}
-            },
-        );
+        let changed =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.report_ui(Ui::FilterChanged, window, cx),
+                    // 条件を決めて、表に戻る
+                    InputEvent::PressEnter { .. } => this.report_ui(Ui::FilterEntered, window, cx),
+                    _ => {}
+                },
+            );
         let bar = Self {
             query: String::new(),
             parsed: Filter::default(),
@@ -131,7 +130,7 @@ impl GridPane {
     }
 
     /// 絞り込みの入力欄を開いて、フォーカスを置く（中身はすべて選ぶ）
-    fn show_filter(&mut self, window: &mut Window, cx: &mut App) {
+    pub(super) fn show_filter(&mut self, window: &mut Window, cx: &mut App) {
         self.filter.open = true;
         self.filter.input.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -145,101 +144,62 @@ impl GridPane {
         let value = self.data.sheet.value(&self.data.text, cursor);
         Filter::query_for(cursor.column, &value)
     }
-}
 
-impl DocumentView {
-    /// 絞り込みの条件を変える（入力欄・メニューから）
-    fn set_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        if !pane.set_filter(query) {
-            return;
+    /// 絞り込みの条件を変えて、変わったら状態機械に知らせる（入力欄・メニューから）
+    fn filter_by(&mut self, query: &str, window: &mut Window, cx: &mut App) -> Outcome {
+        if !self.set_filter(query) {
+            return Outcome::default();
         }
-        self.grid_event(GridEvent::Filtered, window, cx);
+        let outcome = self.handled(GridEvent::Filtered, window, cx);
         // 並ぶ行が変わったので、カーソルが動いていなくても見える位置へ
-        if let Some(pane) = self.body.table() {
-            pane.reveal_cursor(true, false, cx);
-        }
+        self.reveal_cursor(true, false, cx);
+        outcome
     }
 
     /// 絞り込みの入力欄の中身を入れ替えて、その条件で絞り込む
-    fn replace_grid_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        pane.fill_filter_input(query, window, cx);
-        self.set_grid_filter(query, window, cx);
+    fn replace_filter(&mut self, query: &str, window: &mut Window, cx: &mut App) -> Outcome {
+        self.fill_filter_input(query, window, cx);
+        self.filter_by(query, window, cx)
     }
 
-    /// 絞り込みの入力欄を開いて、フォーカスを置く
-    pub(super) fn show_filter(
-        &mut self,
-        _: &ShowFilter,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table_mut() else {
-            self.notify_table_only(cx);
-            return;
-        };
-        pane.show_filter(window, cx);
-        cx.notify();
+    /// 絞り込みの入力欄の中身が変わった: その条件で絞り込む
+    pub(super) fn filter_changed(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+        let query = self.filter.input.read(cx).value();
+        self.filter_by(&query, window, cx)
     }
 
     /// 絞り込みをやめて、入力欄を閉じる
-    pub(super) fn hide_filter(
-        &mut self,
-        _: &HideFilter,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        pane.filter.open = false;
-        self.replace_grid_filter("", window, cx);
-        self.sync_focus(window, cx);
-        cx.notify();
+    pub(super) fn hide_filter(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+        self.filter.open = false;
+        let mut outcome = self.replace_filter("", window, cx);
+        outcome.push(Effect::Refocus);
+        outcome
     }
 
     /// 絞り込みの入力欄で Enter: 条件はそのままにして、表に戻る
-    fn leave_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pane) = self.body.table_mut() {
-            pane.filter.open = false;
-        }
-        self.sync_focus(window, cx);
-        cx.notify();
+    pub(super) fn filter_entered(&mut self) -> Outcome {
+        self.filter.open = false;
+        Outcome::from(Effect::Refocus)
     }
 
     /// カーソルのセルと同じ値の行だけにする
-    pub(super) fn filter_by_cell(
-        &mut self,
-        _: &FilterByCell,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table() else {
-            self.notify_table_only(cx);
-            return;
-        };
-        let query = pane.cell_filter_query();
-        self.replace_grid_filter(&query, window, cx);
-        cx.notify();
+    pub(super) fn filter_by_cell(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+        let query = self.cell_filter_query();
+        self.replace_filter(&query, window, cx)
     }
 
-    /// 絞り込みの入力欄（開いているか、条件があるときに、表の上に出す）
-    pub(in crate::document_view) fn render_filter_bar(
+    /// 絞り込みの入力欄（開いているか、条件があるときに、表の上に出す）。`on_close` は閉じるボタン
+    pub(super) fn filter_bar(
         &self,
-        cx: &mut Context<Self>,
+        on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
     ) -> Option<AnyElement> {
-        let pane = self.body.table()?;
-        let bar = &pane.filter;
+        let bar = &self.filter;
         if !bar.open && !bar.is_filtering() {
             return None;
         }
         let theme = cx.theme();
-        let (matched, total) = pane.counts();
+        let (matched, total) = self.counts();
         let error = bar.parsed.error();
         let count_color = if error.is_some() {
             theme.danger
@@ -272,9 +232,7 @@ impl DocumentView {
                         .xsmall()
                         .icon(IconName::X)
                         .tooltip(t("Clear filter"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.hide_filter(&HideFilter, window, cx);
-                        })),
+                        .on_click(on_close),
                 )
                 .into_any_element(),
         )

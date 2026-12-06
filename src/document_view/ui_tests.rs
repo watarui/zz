@@ -22,6 +22,7 @@ mod git_menu;
 mod grid_basic;
 mod grid_column_widths;
 mod grid_filter;
+mod grid_focus;
 mod grid_header_row;
 mod grid_markdown_copy;
 mod grid_search_cells;
@@ -228,14 +229,14 @@ fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 }
 
 fn cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, usize) {
-    view.read_with(cx, |view, _| view.grid_cursor()).unwrap()
+    view.read_with(cx, DocumentView::grid_cursor).unwrap()
 }
 
 fn selection(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> Option<(usize, usize, usize, usize)> {
-    view.read_with(cx, |view, _| view.grid_selection())
+    view.read_with(cx, DocumentView::grid_selection)
 }
 
 fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
@@ -243,7 +244,7 @@ fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Stri
 }
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
-    view.read_with(cx, |view, _| view.shown_mode())
+    view.read_with(cx, DocumentView::shown_mode)
 }
 
 fn cell(row: usize, column: usize) -> gpui_kit::ElementId {

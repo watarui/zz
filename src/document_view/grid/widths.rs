@@ -5,12 +5,12 @@
 //! 表の行数に比例しない）。テキストは変えないので、読み取り専用のタブでも使える。
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Context, Pixels, Window, px};
+use gpui_kit::{App, Pixels, px};
 use zz_core::sheet::dimensions;
 
+use super::GridPane;
 use super::metrics::estimate_widths;
 use super::render::GridDelegate;
-use super::{DocumentView, FitColumnWidths, GridPane, ResetColumnWidths};
 
 impl GridDelegate {
     /// すべての列を、中身が見える幅にしたときの幅。本体の `visible` 番目の行（見えている行）と、
@@ -47,35 +47,15 @@ impl GridPane {
             cx.notify();
         });
     }
-}
 
-impl DocumentView {
     /// すべての列を、中身が見える幅にする
-    pub(super) fn fit_column_widths(
-        &mut self,
-        _: &FitColumnWidths,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table() else {
-            self.notify_table_only(cx);
-            return;
-        };
-        pane.set_column_widths(GridDelegate::fitted_widths, cx);
+    pub(super) fn fit_column_widths(&self, cx: &mut App) {
+        self.set_column_widths(GridDelegate::fitted_widths, cx);
     }
 
     /// すべての列を、表を開いたときの幅（中身の先頭の何行かからの見積もり）に戻す
-    pub(super) fn reset_column_widths(
-        &mut self,
-        _: &ResetColumnWidths,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table() else {
-            self.notify_table_only(cx);
-            return;
-        };
-        pane.set_column_widths(
+    pub(super) fn reset_column_widths(&self, cx: &mut App) {
+        self.set_column_widths(
             |delegate, _, font_size| estimate_widths(&delegate.data, font_size),
             cx,
         );

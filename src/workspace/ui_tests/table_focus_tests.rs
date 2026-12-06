@@ -1,0 +1,179 @@
+//! 表表示（CSV）のタブのフォーカス: タブを替えて戻ったとき・パレットを開いて閉じたとき。
+//!
+//! 表は自分のフォーカスを持たず、タブの画面の置き場所・セルの入力欄・バーの入力欄のどれかに置く
+//! （`document_view` の `grid_focus` のテスト）。ここでは、ウインドウがタブを替える・パレットを閉じるときに
+//! 置き直したフォーカスで、表のキーが続けて効くことを確かめる。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::config::{AppConfig, Keymap};
+
+use super::{act, active_path, file, input, open_path, open_with, palette_open, press, session};
+use crate::actions::{SelectTab1, SelectTab2, TogglePalette};
+use crate::document_view::{DocumentView, FocusPlace, ShowFilter};
+use crate::host::memory::MemoryHost;
+use crate::test_support::keys;
+use crate::workspace::Workspace;
+
+/// 表で開く CSV の中身
+const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\n";
+
+/// テキストのタブ（`/w/a.txt`。中身は `abc`）のあとに CSV を表で開く。タブの並びはテキスト・表で、表を選んでいる
+fn open_text_and_table(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    Entity<DocumentView>,
+    Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/t.csv", TABLE),
+    );
+    let config = AppConfig {
+        keymap: Keymap::Vim,
+        ..AppConfig::default()
+    };
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![file(1, "/w/a.txt")], 1)),
+        config,
+    );
+    let text = active(&workspace, cx);
+    open_path(&workspace, cx, "/w/t.csv");
+    let table = active(&workspace, cx);
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=0:0", "表で開く");
+    (workspace, text, table, cx)
+}
+
+fn active(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<DocumentView> {
+    workspace.read_with(cx, |workspace, _| {
+        workspace
+            .active()
+            .cloned()
+            .expect("a document tab is selected")
+    })
+}
+
+fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> FocusPlace {
+    cx.update(|window, cx| view.read(cx).focus_place(window, cx))
+}
+
+fn is_active(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).is_active(window, cx))
+}
+
+/// タブの画面の要約（`summary`）のうち、`name=` で始まる語（`grid=1:1` `mode=Normal`）
+fn summary_word(view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str) -> String {
+    let summary = view.read_with(cx, DocumentView::summary);
+    let prefix = format!("{name}=");
+    summary
+        .split_whitespace()
+        .find(|word| word.starts_with(&prefix))
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn text_of(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.text(cx).to_string())
+}
+
+/// 17
+#[gpui_kit::test]
+fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppContext) {
+    let (workspace, text, table, cx) = open_text_and_table(cx);
+    keys(cx, "jl");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:1");
+    keys(cx, "gt");
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert!(is_active(&text, cx));
+    keys(cx, "gT");
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
+    assert!(is_active(&table, cx));
+    assert!(!is_active(&text, cx));
+    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    keys(cx, "j");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=2:1");
+    assert_eq!(
+        text_of(&text, cx),
+        "abc\n",
+        "テキストのタブには 1 文字も入らない"
+    );
+    assert_eq!(text_of(&table, cx), TABLE);
+}
+
+/// 18: セルを書いている途中でタブを替えて戻る（今の動き: 替えたときに入力欄からフォーカスが外れて確定し、
+/// Normal に戻る。戻ると置き場所にフォーカスがあり、表のキーが効く）
+#[gpui_kit::test]
+fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
+    let (workspace, text, table, cx) = open_text_and_table(cx);
+    keys(cx, "jsx");
+    assert_eq!(place(&table, cx), FocusPlace::CellEditor);
+    act(cx, SelectTab1);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
+    assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
+    act(cx, SelectTab2);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
+    assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
+    assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
+    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    keys(cx, "j");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=2:0");
+    assert_eq!(text_of(&text, cx), "abc\n");
+}
+
+/// 19: 絞り込みの入力欄にフォーカスがあるままタブを替えて戻る（今の動き: 戻ると置き場所にフォーカスがあり、
+/// 条件は残る。入力欄には戻らない）
+#[gpui_kit::test]
+fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
+    let (workspace, text, table, cx) = open_text_and_table(cx);
+    act(cx, ShowFilter);
+    assert_eq!(place(&table, cx), FocusPlace::FilterInput);
+    keys(cx, "e");
+    act(cx, SelectTab1);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    act(cx, SelectTab2);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
+    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    // 条件で残った行（見出しと `d,e,f`）の間だけを動く（`g,h,i` は隠れたまま）
+    keys(cx, "jj");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:0");
+    assert_eq!(text_of(&text, cx), "abc\n");
+    assert_eq!(text_of(&table, cx), TABLE);
+}
+
+/// 20
+#[gpui_kit::test]
+fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContext) {
+    let (workspace, _text, table, cx) = open_text_and_table(cx);
+    act(cx, TogglePalette);
+    input(cx, "table: insert row below");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(text_of(&table, cx), "a,b,c\n,,\nd,e,f\ng,h,i\n");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:0");
+    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    keys(cx, "j");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=2:0");
+}
+
+/// 21
+#[gpui_kit::test]
+fn closing_the_palette_returns_focus_to_the_table(cx: &mut TestAppContext) {
+    let (workspace, _text, table, cx) = open_text_and_table(cx);
+    act(cx, TogglePalette);
+    assert!(palette_open(&workspace, cx));
+    assert_eq!(place(&table, cx), FocusPlace::Elsewhere);
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    keys(cx, "j");
+    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:0");
+    assert_eq!(text_of(&table, cx), TABLE);
+}

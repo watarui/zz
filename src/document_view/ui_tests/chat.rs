@@ -23,7 +23,7 @@ const REPLIED: &str = "## You\n\nhello\n\n## AI\n\nhi!\n\n## You\n\n";
 
 /// ステータスバーのモード表示の右に出ている文
 fn status(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, |view, _| view.status())
+    view.read_with(cx, DocumentView::status)
 }
 
 /// 送ると、テキストの全体が AI のコマンドに渡り、待っている間はステータスバーに出る。

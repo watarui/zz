@@ -143,7 +143,7 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
     // 表での Esc は、絞り込みをやめない
     keys(cx, "<esc>");
     assert_eq!(
-        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        view.read_with(cx, DocumentView::grid_filter).as_deref(),
         Some("tokyo")
     );
     // 入力欄での Esc で、絞り込みをやめて表に戻る
@@ -180,7 +180,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click(cell(4, 1), cx));
     act(cx, FilterByCell);
     assert_eq!(
-        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        view.read_with(cx, DocumentView::grid_filter).as_deref(),
         Some("2=\"kyoto\"")
     );
     assert_eq!(body(&view, cx), [4]);
@@ -188,7 +188,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     act(cx, HideFilter);
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     assert_eq!(
-        view.read_with(cx, |view, _| view.grid_filter()).as_deref(),
+        view.read_with(cx, DocumentView::grid_filter).as_deref(),
         Some("")
     );
 }
