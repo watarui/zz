@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{Patched, TextSource};
 
+mod bracket;
 mod grow;
 mod object;
 mod screen;

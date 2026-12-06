@@ -209,6 +209,8 @@ impl Places {
     pub const NO_OPERATOR: Self = Self(3);
     /// Visual とオペレータのあと（Normal では効かない）
     pub const NOT_NORMAL: Self = Self(6);
+    /// Normal とオペレータのあと（Visual では効かない）
+    pub const NOT_VISUAL: Self = Self(5);
 
     #[must_use]
     pub const fn contains(self, place: Place) -> bool {
@@ -288,6 +290,12 @@ pub enum KeyCommand {
     SearchAgain { reversed: bool },
     /// カーソルの単語を探す（`*` `#`）
     SearchWord(Direction),
+    /// カーソルの単語を、長い単語の一部も含めて探す（`g*` `g#`）
+    SearchWordPart(Direction),
+    /// 選んだ文字列を探す（Visual の `*` `#`。Neovim だけの既定の割り当て）
+    SearchSelection(Direction),
+    /// 直前のパターンの一致を選ぶ（`gn` `gN`）。オペレータのあとは、その一致に当てる
+    SelectMatch(Direction),
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
     CommandLine(Prompt),
     /// 検索バーを開く（`g/`。Vim の `/` はコマンドラインのまま）
@@ -416,6 +424,20 @@ pub enum Motion {
     },
     /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
     Change(Direction),
+    /// `g0` `g^`（`first_non_blank`）: カーソルのある段（折り返した見た目の行）の頭・最初の空白でない文字
+    ScreenRowStart {
+        first_non_blank: bool,
+    },
+    /// `g$`: カーソルのある段の最後の文字（回数があれば回数 - 1 段下の段）
+    ScreenRowEnd,
+    /// `gM`: 行の見た目の幅の真ん中（回数（1〜100）があれば、その割合の列）
+    LineMiddle(Option<usize>),
+    /// `[(` `[{`（Backward）`])` `]}`（Forward）: 回数分外側の、閉じていない括弧
+    Unclosed {
+        open: char,
+        close: char,
+        direction: Direction,
+    },
 }
 
 /// 画面に見えている行のどこへ行くか
@@ -435,9 +457,18 @@ const VISUAL: Places = Places::VISUAL;
 const OPERATOR: Places = Places::OPERATOR;
 const NO_OPERATOR: Places = Places::NO_OPERATOR;
 const NOT_NORMAL: Places = Places::NOT_NORMAL;
+const NOT_VISUAL: Places = Places::NOT_VISUAL;
 
 const fn motion(ch: char, motion: Motion) -> Binding {
     key(ch, ALL, Bound::Motion(motion))
+}
+
+const fn unclosed(open: char, close: char, direction: Direction) -> Motion {
+    Motion::Unclosed {
+        open,
+        close,
+        direction,
+    }
 }
 
 const fn command(ch: char, places: Places, command: KeyCommand) -> Binding {
@@ -588,8 +619,10 @@ pub const VIM: &[Binding] = &[
     command(',', ALL, KeyCommand::RepeatFind { reversed: true }),
     command('n', ALL, KeyCommand::SearchAgain { reversed: false }),
     command('N', ALL, KeyCommand::SearchAgain { reversed: true }),
-    command('*', NORMAL, KeyCommand::SearchWord(Direction::Forward)),
-    command('#', NORMAL, KeyCommand::SearchWord(Direction::Backward)),
+    command('*', NOT_VISUAL, KeyCommand::SearchWord(Direction::Forward)),
+    command('#', NOT_VISUAL, KeyCommand::SearchWord(Direction::Backward)),
+    command('*', VISUAL, KeyCommand::SearchSelection(Direction::Forward)),
+    command('#', VISUAL, KeyCommand::SearchSelection(Direction::Backward)),
     command('/', ALL, KeyCommand::CommandLine(Prompt::SearchForward)),
     command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
@@ -615,13 +648,25 @@ pub const VIM: &[Binding] = &[
     motion('e', Motion::WordEndBackward { big: false })
         .after(Lead::G),
     motion('E', Motion::WordEndBackward { big: true })
-        .after(Lead::G),
+        .after(Lead::G)
+        .unlisted(),
     motion('_', Motion::LastNonBlank)
         .after(Lead::G),
     motion('j', Motion::ScreenRow(Direction::Forward))
         .after(Lead::G),
     motion('k', Motion::ScreenRow(Direction::Backward))
         .after(Lead::G),
+    motion('0', Motion::ScreenRowStart { first_non_blank: false })
+        .after(Lead::G),
+    motion('$', Motion::ScreenRowEnd)
+        .after(Lead::G),
+    // `g` のあとの案内は帯に収まる数（20）までなので、`g0` から思いつく `g^` と、めったに使わない `gM` は出さない
+    motion('^', Motion::ScreenRowStart { first_non_blank: true })
+        .after(Lead::G)
+        .unlisted(),
+    motion('M', Motion::LineMiddle(None))
+        .after(Lead::G)
+        .unlisted(),
     command('J', NO_OPERATOR, KeyCommand::Join(Joining::Raw))
         .after(Lead::G),
     command('v', NO_OPERATOR, KeyCommand::Reselect)
@@ -637,6 +682,16 @@ pub const VIM: &[Binding] = &[
     command('/', NORMAL, KeyCommand::OpenFindBar)
         .after(Lead::G)
         .own(crate::text!("Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search")),
+    command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward))
+        .after(Lead::G),
+    command('#', ALL, KeyCommand::SearchWordPart(Direction::Backward))
+        .after(Lead::G),
+    command('n', ALL, KeyCommand::SelectMatch(Direction::Forward))
+        .after(Lead::G),
+    // `g` のあとの案内は帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない
+    command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
+        .after(Lead::G)
+        .unlisted(),
     // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
     command('I', NOT_NORMAL, KeyCommand::LineStartOnly)
         .after(Lead::G)
@@ -667,6 +722,14 @@ pub const VIM: &[Binding] = &[
     motion('c', Motion::Change(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward))
         .differs(CHANGES_IN_ANY_TAB),
+    motion(')', unclosed('(', ')', Direction::Forward))
+        .after(Lead::Bracket(Direction::Forward)),
+    motion('}', unclosed('{', '}', Direction::Forward))
+        .after(Lead::Bracket(Direction::Forward)),
+    motion('(', unclosed('(', ')', Direction::Backward))
+        .after(Lead::Bracket(Direction::Backward)),
+    motion('{', unclosed('{', '}', Direction::Backward))
+        .after(Lead::Bracket(Direction::Backward)),
 ];
 
 /// `]c` `[c` を Neovim と違えた理由

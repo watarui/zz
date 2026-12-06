@@ -1,4 +1,4 @@
-//! 折り返した段（画面の見た目の行）で上下に動く（`gj` `gk`）
+//! 折り返した段（画面の見た目の行）で上下に動く（`gj` `gk`）。段の頭と終わり（`g0` `g$`）
 //!
 //! 段の区切りは Shell が答える（[`ScreenRows`]）。ここでは、画面の x（段の頭からの見た目の列 + 段の字下げ）を
 //! 保って段を回数分たどり、行き先の段でその x にかかる文字を選ぶ。
@@ -101,6 +101,32 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             column,
             complete: moved == count,
         })
+    }
+
+    /// `offset` のある段の頭と、段の最後の文字（`g0` `g$`）。行の最後の段なら行の最後の文字で、`past_end` なら
+    /// 改行の位置（文字・矩形の Visual。Neovim は段に収まらない列へ動かすので、段がちょうど埋まった行では違う）。
+    /// `rows` が `None` なら、どの行も 1 段
+    pub fn screen_row_bounds(
+        &self,
+        rows: Option<&dyn ScreenRows>,
+        offset: usize,
+        past_end: bool,
+    ) -> (usize, usize) {
+        let line = self.line(offset);
+        let line_rows = self.screen_rows(rows, line);
+        let range = self.line_range(line);
+        let at = offset.saturating_sub(range.start);
+        let row = line_rows
+            .iter()
+            .rposition(|row| row.start <= at)
+            .unwrap_or(0);
+        let start = range.start + line_rows.get(row).map_or(0, |row| row.start);
+        let end = match line_rows.get(row + 1) {
+            Some(next) => self.previous(range.start + next.start),
+            None if past_end => range.end,
+            None => self.last_char_start(line),
+        };
+        (start, end)
     }
 
     /// `line` 行目の段。渡された段は、1 段目の頭が 0 で、頭が昇順に行の中の文字の境界にあるものだけを使う

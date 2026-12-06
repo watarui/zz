@@ -182,7 +182,7 @@ pub enum Skip {
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
-    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
+    /// 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの先頭の
     /// `g~{`。繰り返す `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
@@ -216,6 +216,13 @@ pub enum Skip {
     /// 編集で最後の行が空になったあとのキー。zz は改行で終わるテキストの後ろの空の行を行と数えないが、
     /// 差分テストは Neovim に 1 行として渡すので比べても意味がない
     EmptyLastLine,
+    /// Visual の `f` `t` `F` `T` とその文字のすぐあとの `*` `#`。Neovim は `f` の文字を読むときに次のキーの割り当て
+    /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
+    /// 失敗すると探さない
+    StarRightAfterFind,
+    /// 全角の `。` `！` `？` があるテキストで、文のモーション・テキストオブジェクト（`(` `)` `is` `as`。繰り返す
+    /// `.` も）を使う。zz は文の終わりの記号とし（後ろに空白がなくても）、Neovim はしない
+    WideSentenceEnd,
 }
 
 impl Skip {
@@ -237,6 +244,8 @@ impl Skip {
         Self::JoinFromLastLine,
         Self::CountedObjectRepeat,
         Self::EmptyLastLine,
+        Self::StarRightAfterFind,
+        Self::WideSentenceEnd,
     ];
 }
 
@@ -667,6 +676,21 @@ pub const NOTES: &[Note] = &[
             "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. An emptied last line cannot be told apart from it"
         ),
     ),
+    differs(
+        &["vfx*"],
+        crate::text!(
+            "In Visual mode, `*` and `#` typed right after `f` and its character search the selection from before `f` moved (and nothing when `f` fails)"
+        ),
+        crate::text!("Search the selection after `f` moved, as at any other time"),
+        skipped(Skip::StarRightAfterFind),
+        crate::text!(
+            "Neovim expands its `*` mapping while `f` reads its character. A quirk of its mappings"
+        ),
+    )
+    .on(&[
+        Row::key_in('*', Places::VISUAL),
+        Row::key_in('#', Places::VISUAL),
+    ]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
         &["u", "Ctrl-r"],
@@ -833,6 +857,23 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('/'), Row::key('*'), Row::Ex("noh")]),
     differs(
+        &["(", ")", "is", "as"],
+        crate::text!(
+            "A sentence ends at `.` `!` `?` followed by a space or the line end. 。！？ do not end one, so `)` in Japanese text without spaces jumps to the next paragraph"
+        ),
+        crate::text!(
+            "。！？ also end a sentence, even with no space after them (closing 」』） may follow)"
+        ),
+        skipped(Skip::WideSentenceEnd),
+        crate::text!("Japanese puts no space between sentences"),
+    )
+    .on(&[
+        Row::key('('),
+        Row::key(')'),
+        Row::key_in('i', Places::NOT_NORMAL),
+        Row::key_in('a', Places::NOT_NORMAL),
+    ]),
+    differs(
         &["*", "#"],
         crate::text!(
             "`*` and `#` find only matches with word boundaries on both sides. Japanese counts a run of one kind of character (kanji, hiragana, katakana) as one word, so `*` on 日本 skips the 日本 inside 日本語"
@@ -908,6 +949,18 @@ pub const NOTES: &[Note] = &[
         crate::text!("The point of `gj` and `gk` is to move by the rows you see"),
     )
     .on(&[Row::after(G, 'j'), Row::after(G, 'k')]),
+    differs(
+        &["g0", "g^", "g$"],
+        crate::text!(
+            "`g0` `g^` `g$` go to the start, the first non-blank and the end of the screen row. Without wrapping, they use the columns shown on the screen (after scrolling sideways)"
+        ),
+        crate::text!(
+            "Use the screen rows of zz like `gj` and `gk`. Without wrapping, the whole line is one row (the same as `0` `^` `$`)"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!("The Vim keys of zz do not know the screen width or the horizontal scroll"),
+    )
+    .on(&[Row::after(G, '0'), Row::after(G, '^'), Row::after(G, '$')]),
     // 入れるつもり
     note(
         &["Ctrl-o", "Ctrl-i"],
@@ -987,18 +1040,14 @@ pub const NOTES: &[Note] = &[
     ),
     // 要望が出たら
     note(
-        &["g0", "g^", "g$", "gm"],
-        crate::text!("Start, first non-blank, end and middle of the display row"),
-        Stance::OnRequest,
-        crate::text!("Can be built from the same row data as gj and gk"),
-    ),
-    note(
-        &["(", ")", "is", "as"],
+        &["gm"],
         crate::text!(
-            "A sentence ends only at `.` `!` `?` followed by a space or the line end (not at `。` `！` `？`)"
+            "`gm` goes half a window width to the right of the start of the screen row"
         ),
         Stance::OnRequest,
-        crate::text!("It would make these keys zz-only and skip more cases in the diff test"),
+        crate::text!(
+            "The Vim keys of zz do not know the window width. Passing it in from the window is a small new path (`gM`, the middle of the line, is in)"
+        ),
     ),
     note(
         &["gc", "gcc"],
@@ -1025,18 +1074,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Put and leave the cursor after the text"),
         Stance::OnRequest,
         crate::text!("Easy to add on top of p and P"),
-    ),
-    note(
-        &["g*", "g#"],
-        crate::text!("Search the word under the cursor, also inside longer words"),
-        Stance::OnRequest,
-        crate::text!("Easy to add on top of * and #"),
-    ),
-    note(
-        &["[(", "[{", "])", "]}"],
-        crate::text!("Jump to the unclosed bracket around the cursor"),
-        Stance::OnRequest,
-        crate::text!("Can be built from the bracket search of the text objects"),
     ),
     note(
         &["Ctrl-^"],
@@ -1148,9 +1185,9 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["*", "#", "@", "Q", "]b", "[b"],
+        &["@", "Q", "]b", "[b"],
         crate::text!(
-            "In Visual mode, `*` and `#` search the selected text, and in Visual Line mode `@` runs a macro and `Q` the last recorded one on each selected line; `]b` `[b` go to the next or previous buffer (defaults of Neovim only)"
+            "In Visual Line mode, `@` runs a macro and `Q` the last recorded one on each selected line; `]b` `[b` go to the next or previous buffer (defaults of Neovim only)"
         ),
         Stance::Rejected,
         crate::text!("New mappings that Vim does not have. Anything needed is decided one by one"),
@@ -1236,15 +1273,41 @@ pub const NOTES: &[Note] = &[
         crate::text!("The editor history has no steps per line. u covers it"),
     ),
     note(
-        &["mA", "'[", "'.", "g;", "g,"],
-        crate::text!("Uppercase marks, automatic marks and the change list"),
-        Stance::Rejected,
-        RARELY_USED,
+        &["'[", "']"],
+        crate::text!(
+            "`'[` and `']` jump to the first and last line of the text last changed or yanked (after `yip`, `'[` is the first line of the paragraph)"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "Neovim sets them differently for each command (`yw`, `dw`, `cw`, `p`, `>>`), so operators, puts and Insert mode each need their own handling"
+        ),
     ),
     note(
-        &["/foo/e", "3/", "gn"],
-        crate::text!("Search offsets, counted searches and the match as a text object"),
-        Stance::Rejected,
+        &["'.", "g;", "g,"],
+        crate::text!(
+            "`'.` jumps to the line of the last change, and `g;` `g,` go back and forth through the places of earlier changes"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "The history of changes lives in the editor component, outside the Vim keys of zz. They need a new path that tells the Vim keys where each change was"
+        ),
+    ),
+    note(
+        &["mA"],
+        crate::text!(
+            "A mark with an uppercase letter (`mA`) remembers the file too: `'A` jumps there from any other file"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "Marks are kept for each tab. They need a place shared by all tabs and a path to open a file and move to a position in it"
+        ),
+    ),
+    note(
+        &["/foo/;/bar"],
+        crate::text!(
+            "A `;` after the search offset starts another search from the match found (`/foo/;/bar` goes to the bar after the next foo)"
+        ),
+        Stance::OnRequest,
         RARELY_USED,
     ),
     note(
@@ -1258,10 +1321,14 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &[":set sw", ":set et"],
-        crate::text!("Other :set options"),
-        Stance::Rejected,
-        crate::text!("The settings file and :set ts cover them"),
+        &[":set et", ":set sts"],
+        crate::text!(
+            "`:set noet` makes the Tab key put in a tab character, and `:set sts=4` sets how far Tab and Backspace move apart from the indent width"
+        ),
+        Stance::OnRequest,
+        crate::text!(
+            "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)"
+        ),
     ),
     note(
         &["3daw", "2di("],

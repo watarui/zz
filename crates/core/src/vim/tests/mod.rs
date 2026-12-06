@@ -21,6 +21,7 @@ mod nvim_findings;
 mod parity;
 mod registers;
 mod replace_mode;
+mod requested;
 mod screen;
 mod screen_rows;
 mod sentence;

@@ -93,11 +93,13 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         Event::CommandLineSubmitted(input) => {
             step.record_macro_step(MacroStep::Submitted(input.to_string()));
             step.submit_command_line(input);
+            step.finish_recording();
             true
         }
         Event::CommandLineCancelled => {
             step.record_macro_step(MacroStep::Cancelled);
             step.cancel_command_line();
+            step.finish_recording();
             true
         }
         Event::Activated => {

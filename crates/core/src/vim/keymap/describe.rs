@@ -74,8 +74,26 @@ const fn motion_text(motion: Motion) -> &'static str {
         Motion::LastNonBlank => crate::text!("Last non-blank character of the line"),
         Motion::Column => crate::text!("To the column given by the count"),
         Motion::Mark { jump, .. } => mark_text(jump),
+        Motion::ScreenRowStart {
+            first_non_blank: false,
+        } => crate::text!("Start of the screen line"),
+        Motion::ScreenRowStart {
+            first_non_blank: true,
+        } => crate::text!("First non-blank character of the screen line"),
+        Motion::ScreenRowEnd => crate::text!("End of the screen line"),
+        Motion::LineMiddle(_) => {
+            crate::text!("Middle of the line (with a count, that percentage of its width)")
+        }
         Motion::Change(Forward) => crate::text!("Next change"),
         Motion::Change(Backward) => crate::text!("Previous change"),
+        Motion::Unclosed {
+            open, direction, ..
+        } => match (open, direction) {
+            ('(', Backward) => crate::text!("Back to the enclosing ("),
+            (_, Backward) => crate::text!("Back to the enclosing {"),
+            ('(', Forward) => crate::text!("To the enclosing )"),
+            (_, Forward) => crate::text!("To the enclosing }"),
+        },
     }
 }
 
@@ -189,6 +207,24 @@ const fn command_text(command: KeyCommand) -> &'static str {
         }
         KeyCommand::SearchWord(Backward) => {
             crate::text!("Search backward for the word under the cursor")
+        }
+        KeyCommand::SearchWordPart(Forward) => {
+            crate::text!("Search forward for the word under the cursor, also inside longer words")
+        }
+        KeyCommand::SearchWordPart(Backward) => {
+            crate::text!("Search backward for the word under the cursor, also inside longer words")
+        }
+        KeyCommand::SelectMatch(Forward) => {
+            crate::text!("Select the next match of the last search")
+        }
+        KeyCommand::SelectMatch(Backward) => {
+            crate::text!("Select the previous match of the last search")
+        }
+        KeyCommand::SearchSelection(Forward) => {
+            crate::text!("Search forward for the selected text")
+        }
+        KeyCommand::SearchSelection(Backward) => {
+            crate::text!("Search backward for the selected text")
         }
         KeyCommand::CommandLine(Prompt::SearchForward) => crate::text!("Search forward"),
         KeyCommand::CommandLine(Prompt::SearchBackward) => crate::text!("Search backward"),

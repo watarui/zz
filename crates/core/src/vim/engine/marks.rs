@@ -1,5 +1,7 @@
 //! 印（`m{a-z}` で付け、`'a` `` `a `` で飛ぶ。`:marks` で一覧）
 //!
+//! `'<` `'>` は直前の Visual モードの選択の始まり・終わり（選択から決める。`m<` では付けられない）。
+//! `'^` は最後に Insert モードを抜けた位置（`gi` もここから入力を始める）。
 //! 印は行番号と行頭からのバイト数で覚える（テキストを編集しても動かさない）。
 //! 飛ぶ移動（`G` `gg` `%` `{` `}` 検索 `:10` 印へ）の前の位置は印 `'` に覚え、`''`（またはバッククォートを 2 つ）で
 //! 戻る（Vim と同じ）。
@@ -7,7 +9,7 @@
 use crate::text::TextSource;
 use crate::vim::command::{Command, Notice};
 use crate::vim::keymap::Motion;
-use crate::vim::state::{Mark, MarkJump, Mode};
+use crate::vim::state::{Mark, MarkJump, Mode, Visual, VisualKind};
 
 use super::Step;
 
@@ -155,7 +157,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 印の位置。`'a` はその行の最初の空白でない文字、`` `a `` は付けた位置（行が短くなっていれば行末）
     pub(super) fn mark_position(&self, mark: char, jump: MarkJump) -> Option<usize> {
-        let Mark { line, column } = self.vim.memory.marks.get(&mark).copied()?;
+        let Mark { line, column } = match mark {
+            '<' | '>' => self.visual_mark(mark == '<')?,
+            _ => self.vim.memory.marks.get(&mark).copied()?,
+        };
         let line = line.min(self.text.last_line());
         Some(match jump {
             MarkJump::Line => self.text.first_non_blank(line),
@@ -164,6 +169,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.text.line_range(line).start + char_start_at_or_before(&content, column)
             }
         })
+    }
+
+    /// `'<` `'>`: 直前の Visual モードの選択（`gv` で選び直すもの）の始まり・終わり。行単位なら、始まりは行頭、
+    /// 終わりは行末（Neovim の `getmark` と同じ）
+    fn visual_mark(&self, start: bool) -> Option<Mark> {
+        let Visual { kind, anchor, head } = self.vim.memory.last_visual?.selection;
+        let at = if start {
+            anchor.min(head)
+        } else {
+            anchor.max(head)
+        };
+        let mut mark = self.mark_at(at.min(self.text.len()));
+        if kind == VisualKind::Line {
+            mark.column = if start { 0 } else { usize::MAX };
+        }
+        Some(mark)
     }
 
     /// `:marks`: テキストの中にある印を、行番号（1 始まり）と行の中身を添えて知らせる
