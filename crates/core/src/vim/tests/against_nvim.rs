@@ -46,6 +46,9 @@
 //! - 行頭で、大文字・小文字のオペレータに動かないモーションを付ける（`gu0` `g~h` `gU^`。それを繰り返す `.` も。
 //!   [`case_operator_at_line_start`]）: Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、
 //!   ほかの行では行全体を変える。めったに使わない Vim の癖なので、まねずに何も変えない
+//! - 始めの行が最後の行より後ろの `:{N},$`（`:2,$>` を 1 行のテキストで。[`backwards_ex_range`]）: Neovim は
+//!   後ろ向きの範囲を入れ替えてよいかを聞き、次に打つキーを答えにする。zz は最後の行を越える範囲として
+//!   E16 にして何もしない（打ち間違いで最後の行を変えない）
 //! - 失敗した `$` `g_`（最後の行で回数を付けたとき。`D` `C` `Y` の中の `$` も。[`moves_to_line_end`]）: Neovim は
 //!   失敗しても保ちたい列を行末にする（そのあとの `k` `>ip` が行末へ行く）。めったに使わない Vim の癖なので
 //!   まねない。失敗したら、その例は比べない
@@ -90,6 +93,7 @@ use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::Buffer;
 use crate::vim::Settings;
+use crate::vim::command::Prompt;
 use crate::vim::keymap::Lead;
 use crate::vim::state::{
     Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, Scope, VisualKind,
@@ -714,7 +718,8 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 }
 
 /// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 全角の文字の行にかかる矩形
-/// （[`block_over_wide_characters`]）、行頭の `gu0`（[`case_operator_at_line_start`]）、次の行より後ろの組を選ぶ括弧の
+/// （[`block_over_wide_characters`]）、後ろ向きの Ex の範囲（[`backwards_ex_range`]）、行頭の `gu0`
+/// （[`case_operator_at_line_start`]）、次の行より後ろの組を選ぶ括弧の
 /// テキストオブジェクト（[`bracket_object_past_the_line`]）、次の行へ広がる `aw`
 /// （[`around_word_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
 /// （[`counted_object_repeat`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
@@ -725,12 +730,31 @@ fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
         return replace_quirk(vim, replace, key, replaced_char);
     }
     block_over_wide_characters(vim)
+        || backwards_ex_range(vim, key)
         || case_operator_at_line_start(vim, key)
         || bracket_object_past_the_line(vim, key)
         || around_word_past_the_line(vim, key)
         || counted_object_repeat(vim, key)
         || joins_from_the_last_line(vim, key)
         || block_put_past_line_end(vim, key)
+}
+
+/// 次に `key` を打つと、始めの行が最後の行より後ろの `:{N},$`（後ろ向きの範囲）を送る。Neovim は入れ替えて
+/// よいかを聞いて、次に打つキーを答えにする。zz は最後の行を越える範囲として E16 にして何もしない
+fn backwards_ex_range(vim: &Harness, key: &str) -> bool {
+    let Mode::CommandLine(command_line) = &vim.vim.mode else {
+        return false;
+    };
+    if key != "<CR>" || command_line.prompt != Prompt::Ex {
+        return false;
+    }
+    let text = command_line.text.trim_start_matches(':');
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    let lines = VimText::new(&vim.text).last_line() + 1;
+    text[digits..].starts_with(",$")
+        && text[..digits]
+            .parse::<usize>()
+            .is_ok_and(|first| first > lines)
 }
 
 /// 次に `key` を打つと、`$` `g_` で動く（`D` `C` `Y` の中の `$` も）。失敗したら（最後の行で回数を付けたとき）、
@@ -1218,6 +1242,15 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
+}
+
+/// 始めの行が最後の行より後ろの `:{N},$` は、比べない（後ろ向きの範囲で、Neovim は入れ替えてよいかを聞く）
+#[test]
+fn only_backwards_ex_ranges_are_skipped() {
+    assert!(skipped("a|b", ":2,$><CR>x"));
+    assert!(skipped("a|b\nc", ":3,$><CR>x"));
+    assert!(!skipped("a|b\nc", ":2,$><CR>x"));
+    assert!(!skipped("a|b", ":2<CR>x"));
 }
 
 /// 失敗した `$` `g_`（`D` `C` `Y` の中の `$` も）のあとは比べない。成功したときと、ほかのモーションの失敗は比べる
