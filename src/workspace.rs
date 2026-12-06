@@ -277,10 +277,10 @@ impl Workspace {
     fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open(Open::Chat, window, cx);
         let how = match self.config.keymap {
-            Keymap::Vim => t("To send it to the AI, type :chat"),
-            Keymap::Plain => {
-                t("To send it to the AI, choose \"ai: send chat\" in the command palette")
+            Keymap::Vim => {
+                t("Enter in Insert mode sends it to the AI. Shift-Enter breaks the line")
             }
+            Keymap::Plain => t("Enter sends it to the AI. Shift-Enter breaks the line"),
         };
         self.inform(how, cx);
     }
@@ -709,13 +709,15 @@ impl Workspace {
         }
     }
 
-    /// Vim の `:ls` `:bn` `:b 3` `:enew` `:e ファイル` `:wa` `:qa`
+    /// Vim の `:ls` `:bn` `:b 3` `:b#` `:enew` `:e ファイル` `:wa` `:qa`
     fn tab_request(&mut self, request: TabRequest, window: &mut Window, cx: &mut Context<Self>) {
         match request {
             TabRequest::List => self.toggle_file_finder(window, cx),
             TabRequest::Next => self.send(TabsEvent::SelectNext, window, cx),
             TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
             TabRequest::Go(index) => self.select_index(index, window, cx),
+            TabRequest::Last => self.send(TabsEvent::SelectLast, window, cx),
+            TabRequest::Alternate => self.send(TabsEvent::SelectAlternate, window, cx),
             TabRequest::New => self.open(Open::Scratch, window, cx),
             TabRequest::Edit(name) => {
                 let home = self.host.home_dir();

@@ -12,7 +12,7 @@ use gpui_kit::{
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{TABLE, colored, keys, open_in, selected, show, table, text, text_cursor};
+use super::{TABLE, ask_ai, colored, keys, open_in, selected, show, table, text, text_cursor};
 use crate::actions::{SelectNextOccurrence, SendChat, ShowFind, StopChat, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, render, summary};
@@ -571,4 +571,129 @@ fn reply_keeps_the_direction_of_the_selection(cx: &mut TestAppContext) {
     reply(&host, cx);
     keys(cx, "<s-left>");
     assert_eq!(selected(&view, cx), 1..3, "{}", summary(&view, cx));
+}
+
+// MARK: チャットを始めたタブの Enter
+
+/// 新しいチャットのタブ（`configure` した設定で）
+fn new_chat(
+    cx: &mut TestAppContext,
+    configure: impl FnOnce(&mut zz_core::config::AppConfig),
+) -> (
+    Arc<MemoryHost>,
+    Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    let host = Arc::new(MemoryHost::default());
+    let memory: Arc<dyn crate::host::Host> = host.clone();
+    let mut config = zz_core::config::AppConfig::default();
+    configure(&mut config);
+    let (view, cx) = show(cx, config, |config, window, cx| {
+        DocumentView::chat(config, memory, window, cx)
+    });
+    (host, view, cx)
+}
+
+/// Vim: Insert モードの Enter で送り（テキストもモードも変えない）、Shift-Enter で改行する（リストの項目なら
+/// 続ける）。待っている間の Enter は `:chat` と同じく断る。Normal モードの Enter は Vim のキー（下の行へ）のまま
+#[gpui_kit::test]
+fn enter_in_insert_mode_sends_a_new_chat(cx: &mut TestAppContext) {
+    const WRITTEN: &str = "## You\n\nhello\n- a\n- b";
+    let (host, view, cx) = new_chat(cx, |_| {});
+    keys(cx, "ihello<s-enter>- a<s-enter>b");
+    assert_eq!(text(&view, cx), WRITTEN, "{}", summary(&view, cx));
+    assert_eq!(host.commands(), Vec::<String>::new());
+
+    keys(cx, "<enter>");
+    assert_eq!(host.commands().len(), 1);
+    let prompt = host.command_input(0).unwrap_or_default();
+    assert!(prompt.contains(WRITTEN), "{prompt}");
+    assert_eq!(text(&view, cx), WRITTEN);
+    assert_eq!(vim_mode(&view, cx), ModeKind::Insert);
+    keys(cx, "<enter>");
+    assert_eq!(host.commands().len(), 1);
+    let status = status(&view, cx);
+    assert!(
+        status.contains("AI: Still waiting for the reply"),
+        "{status}"
+    );
+    reply(&host, cx);
+    assert_eq!(text(&view, cx), replied(&format!("{WRITTEN}\n")));
+
+    keys(cx, "<esc>gg<enter>");
+    assert_eq!(host.commands().len(), 1);
+    assert_eq!(text_cursor(&view, cx), "## You\n".len());
+}
+
+/// 書く前（見出しの下が空）の Enter は送らず、改行もしない
+#[gpui_kit::test]
+fn enter_before_writing_sends_nothing(cx: &mut TestAppContext) {
+    let (host, view, cx) = new_chat(cx, |_| {});
+    keys(cx, "i<enter>");
+    assert_eq!(text(&view, cx), "## You\n\n");
+    assert_eq!(status(&view, cx), "AI: Nothing to send");
+    assert_eq!(host.commands(), Vec::<String>::new());
+}
+
+/// Vim を使わないとき: Enter で送り、Shift-Enter で改行する（リストの項目なら続ける）
+#[gpui_kit::test]
+fn without_vim_enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
+    const WRITTEN: &str = "## You\n\nhello\n- a\n- b";
+    let (host, view, cx) = new_chat(cx, |config| {
+        config.keymap = zz_core::config::Keymap::Plain;
+    });
+    keys(cx, "hello<s-enter>- a<s-enter>b");
+    assert_eq!(text(&view, cx), WRITTEN, "{}", summary(&view, cx));
+    assert_eq!(host.commands(), Vec::<String>::new());
+    keys(cx, "<enter>");
+    assert_eq!(host.commands().len(), 1);
+    assert_eq!(text(&view, cx), WRITTEN);
+}
+
+/// 日本語入力の確定の Enter では送らない（変換中に届いた Enter は何もしない）。確定してからの Enter で送る
+#[gpui_kit::test]
+fn the_enter_that_commits_japanese_input_does_not_send(cx: &mut TestAppContext) {
+    let (host, view, cx) = new_chat(cx, |_| {});
+    keys(cx, "i");
+    compose(&view, cx, "にほんご");
+    keys(cx, "<enter>");
+    assert_eq!(host.commands(), Vec::<String>::new());
+    commit(&view, cx, "日本語");
+    assert_eq!(
+        text(&view, cx),
+        "## You\n\n日本語",
+        "{}",
+        summary(&view, cx)
+    );
+    keys(cx, "<enter>");
+    assert_eq!(host.commands().len(), 1);
+    assert_eq!(text(&view, cx), "## You\n\n日本語");
+}
+
+/// チャットを始めたタブでなければ（ファイルのタブ）、Insert モードの Enter は改行のまま
+#[gpui_kit::test]
+fn enter_in_a_file_tab_breaks_the_line(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/chat.md", QUESTION));
+    let (view, cx) = open_in(cx, &host, "/w/chat.md", colored);
+    keys(cx, "GA!<enter>more<esc>");
+    assert_eq!(text(&view, cx), "## You\n\nhello!\nmore\n");
+    assert_eq!(host.commands(), Vec::<String>::new());
+}
+
+/// チャットを始めたタブでも、検索バーと AI に頼むバーの欄の Enter はそれぞれのもの（チャットを送らない）
+#[gpui_kit::test]
+fn enter_in_the_bars_of_a_chat_tab_does_not_send_the_chat(cx: &mut TestAppContext) {
+    let (host, view, cx) = new_chat(cx, |_| {});
+    keys(cx, "ihello<esc>");
+    act(cx, ShowFind);
+    keys(cx, "hel<enter>");
+    assert_eq!(host.commands(), Vec::<String>::new());
+    ask_ai(cx, "translate");
+    assert_eq!(host.commands().len(), 1);
+    let prompt = host.command_input(0).unwrap_or_default();
+    assert!(
+        prompt.contains("translate") && !prompt.contains("<conversation>"),
+        "{prompt}"
+    );
+    assert_eq!(text(&view, cx), "## You\n\nhello");
 }

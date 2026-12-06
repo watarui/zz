@@ -38,6 +38,16 @@ pub(super) struct AiChat {
     machine: Chat,
     /// 動かしている AI のコマンド（捨てると止まる）
     running: Option<Task<()>>,
+    /// チャットを始めたタブ（[`DocumentView::chat`]）か。本文の Enter で送り、Shift-Enter で改行する
+    /// （キーの文脈 [`crate::actions::CHAT_CONTEXT`]）。セッションには残さない
+    started_here: bool,
+}
+
+impl AiChat {
+    /// 本文の Enter で送るか（チャットを始めたタブ）
+    pub(super) fn sends_on_enter(&self) -> bool {
+        self.started_here
+    }
 }
 
 impl Notice for ChatNotice {
@@ -52,7 +62,8 @@ impl Notice for ChatNotice {
 
 impl DocumentView {
     /// AI とのチャットを始めるスクラッチパッド: Markdown で、利用者の発言の見出しから始める。
-    /// 中身はふつうのテキストで、チャットという種類は持たない（[`SendChat`] はどのテキストのタブでも送れる）
+    /// 中身はふつうのテキストで、チャットという種類は持たない（[`SendChat`] はどのテキストのタブでも送れる）。
+    /// このタブでだけ、本文の Enter で送る（Vim なら Insert モードの Enter。Shift-Enter が改行）
     pub fn chat(
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -62,6 +73,7 @@ impl DocumentView {
         let text = zz_core::transform::ai_chat::new_chat();
         let end = text.len();
         let mut this = Self::scratch(config, host, text, window, cx);
+        this.chat.started_here = true;
         if let Some(markdown) = crate::languages::current().by_name("Markdown") {
             this.send_document(DocumentEvent::SetLanguage(markdown), window, cx);
         }
@@ -84,6 +96,11 @@ impl DocumentView {
     }
 
     pub(super) fn send_chat(&mut self, _: &SendChat, window: &mut Window, cx: &mut Context<Self>) {
+        // 日本語入力の変換中の Enter は確定のためのもの（ふつうは入力メソッドが受け取り、ここまで届かない）。
+        // 送らず、改行もしない
+        if self.state.read(cx).is_composing() {
+            return;
+        }
         if self.shows_table() {
             self.notify(&ChatNotice::TableView);
             cx.notify();

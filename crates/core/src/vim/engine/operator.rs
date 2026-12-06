@@ -19,10 +19,12 @@ use crate::vim::state::Taken;
 pub(super) enum Landing {
     /// 最初の空白でない文字（Ex の `:d` `:>`。Neovim と同じ）
     FirstNonBlank,
-    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）。見た目の列を `tab_width` で数える
+    /// オペレータを当てる前に保っていた列（Normal・Visual。Neovim の既定 `nostartofline`）。見た目の列を `tab_width` で数える。
+    /// `past_end` なら、列が行より右のとき行末の後ろに置く（Insert モードの `Ctrl-O` のコマンド。Neovim と同じ）
     Kept {
         column: DisplayColumn,
         tab_width: usize,
+        past_end: bool,
     },
 }
 
@@ -30,8 +32,17 @@ impl Landing {
     pub(super) fn on<T: TextSource + ?Sized>(self, text: &VimText<'_, T>, line: usize) -> usize {
         match self {
             Self::FirstNonBlank => text.first_non_blank(line),
-            Self::Kept { column, tab_width } => {
-                text.clamp_normal(text.display_offset(line, column, tab_width))
+            Self::Kept {
+                column,
+                tab_width,
+                past_end,
+            } => {
+                let offset = text.display_offset(line, column, tab_width);
+                if past_end {
+                    offset
+                } else {
+                    text.clamp_normal(offset)
+                }
             }
         }
     }

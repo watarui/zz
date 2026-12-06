@@ -470,7 +470,7 @@ fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\t'
 }
 
-/// タブ（バッファ）を扱うコマンド: `:ls` `:bn` `:bp` `:b 3` `:enew` `:e ファイル`
+/// タブ（バッファ）を扱うコマンド: `:ls` `:bn` `:bp` `:b 3` `:b#` `:enew` `:e ファイル`
 fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
     let bare = |request: TabRequest| argument.is_empty().then_some(request);
     // 1 始まりの番号を、ここで 0 始まりの位置にする（`:b 0` は読めない）
@@ -489,6 +489,8 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
         }
         // `:tabn` だけなら次、`:tabn 3` なら 3 番目
         "tabn" | "tabnext" if argument.is_empty() => Some(TabRequest::Next),
+        // `#` は前に選んでいたタブ（Vim の alternate file。`Ctrl-^` と同じ）
+        "b" | "buffer" | "e" | "edit" if argument == "#" => Some(TabRequest::Alternate),
         "b" | "buffer" | "tabn" | "tabnext" => number(),
         "enew" | "tabnew" | "tabe" | "tabedit" | "new" if argument.is_empty() => {
             Some(TabRequest::New)

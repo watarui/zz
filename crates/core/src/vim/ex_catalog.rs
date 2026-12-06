@@ -111,7 +111,7 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     with_argument(
         "b",
         &["buffer"],
-        crate::text!("Go to tab by number (:b 3)"),
+        crate::text!("Go to tab by number (:b 3). :b# goes back to the tab you came from"),
         "b ",
     )
     .differs(BUFFERS_ARE_TABS),

@@ -46,19 +46,24 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE`（案内を帯に収まる数にする）
+/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE` `g#` `g8`（案内を帯に収まる数にする）
 const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "^ M N E",
+        unlisted: "^ M N E # 8",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
 
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` も [`g`] と同じく出さない）
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` `g#` `g8` も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
-        unlisted: "I ^ M N E",
+        // `g8` はオペレータのあとでは受け付けない
+        unlisted: if matches!(place, Place::AfterOperator(_)) {
+            "I ^ M N E #"
+        } else {
+            "I ^ M N E # 8"
+        },
         ..case(prefix, Waiting::G(place))
     }
 }
@@ -122,9 +127,13 @@ const CASES: &[Case] = &[
         unlisted: "A-Z",
         ..case("@", Waiting::Play)
     },
-    case("]", Waiting::Bracket(Direction::Forward)),
-    case("[", Waiting::Bracket(Direction::Backward)),
-    case("d]", Waiting::Bracket(Direction::Forward)),
+    case("]", Waiting::Bracket(Direction::Forward, Place::Normal)),
+    case("[", Waiting::Bracket(Direction::Backward, Place::Normal)),
+    case("v[", Waiting::Bracket(Direction::Backward, Place::Visual)),
+    case(
+        "d]",
+        Waiting::Bracket(Direction::Forward, Place::AfterOperator(Operator::Delete)),
+    ),
 ];
 
 /// どのキーも何かが起きるようにしたテキスト（カーソルは `|`）。引用符・括弧・タグの中、山括弧の中、字下げのある行、
@@ -149,6 +158,7 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         memory.macros.insert(name, vec![step]);
     }
     memory.last_macro = Some('a');
+    memory.last_recorded = Some('a');
     memory.last_ex = Some("2".to_string());
     // 直前の検索（`gn`）
     memory.last_search = Some(LastSearch {
@@ -216,6 +226,9 @@ fn accepted_somewhere(prefix: &str, key: char) -> bool {
 fn expand(keys: &str) -> Vec<char> {
     keys.split(' ')
         .flat_map(|token| {
+            if token == "Space" {
+                return vec![' '];
+            }
             let chars: Vec<char> = token.chars().collect();
             if let [from, '-', to] = chars[..] {
                 return (from..=to).collect();

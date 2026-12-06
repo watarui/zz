@@ -1,7 +1,8 @@
-//! オペレータを使わない小さな編集（`r` `~` `J` `gJ`）
+//! オペレータを使わない小さな編集（`r` `~` `J` `gJ` `]<Space>` `[<Space>`）
 //!
 //! Visual モードの `r` `~` は `visual.rs`、矩形選択では `block.rs`。
 
+use crate::search::Direction;
 use crate::text::TextSource;
 use crate::vim::comments;
 use crate::vim::ex::Joining;
@@ -78,6 +79,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor(target);
     }
 
+    /// `]<Space>` `[<Space>`: カーソルの行の下（Forward）/ 上に、回数分の空の行を足す。カーソルは同じ文字に残る
+    /// （上に足したら、その分だけ後ろへずれる）。Neovim と同じく、上下に動くときの列は今の列から決め直す
+    pub(super) fn add_blank_lines(&mut self, direction: Direction) {
+        let count = self.take_count();
+        let cursor = self.cursor();
+        let line_range = self.text.line_range(self.text.line(cursor));
+        let lines = "\n".repeat(count);
+        let (at, target) = match direction {
+            Direction::Forward => (line_range.end, cursor),
+            Direction::Backward => (line_range.start, cursor + lines.len()),
+        };
+        self.replace(at..at, lines);
+        self.move_cursor(target);
+    }
+
     /// `~`: カーソルから回数分の文字の大文字・小文字を入れ替えて、右へ進む
     pub(super) fn toggle_case(&mut self, count: usize) {
         let cursor = self.cursor();
@@ -98,7 +114,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `J` `gJ`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）。
-    /// つなぐ行がなければ（最後の行）何もせず `false`
+    /// つなぐ行がなければ（最後の行）何もせず `false`。カーソルは最後につないだ所（Insert モードの `Ctrl-O` の
+    /// コマンドなら、行末の後ろにも置く。Neovim と同じ）
     pub(super) fn join_lines(
         &mut self,
         count: usize,
@@ -117,8 +134,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
         let start = self.text.line_range(first).start;
         let range = start..self.text.line_range(last).end;
+        let past_end = self.vim.one_command.is_some();
         self.replace_and_move(range, result, |after| {
-            after.clamp_normal(start + join_point)
+            if past_end {
+                start + join_point
+            } else {
+                after.clamp_normal(start + join_point)
+            }
         });
         true
     }

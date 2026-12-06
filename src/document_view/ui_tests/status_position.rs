@@ -1,10 +1,10 @@
-//! ステータスバーの位置の表記 `行:列`（テキスト・選んでいる間・表表示）。
+//! ステータスバーの位置の表記 `行:列`（テキスト・選んでいる間・表表示）と、カーソルの文字を調べる `ga` `g8`。
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::{TABLE, keys, open, table, without_vim};
+use super::{TABLE, keys, message, open, table, without_vim};
 
 /// ステータスバーに出す位置
 fn position(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
@@ -54,4 +54,17 @@ fn table_shows_row_and_column(cx: &mut TestAppContext) {
     assert_eq!(position(&view, cx), "1:1");
     keys(cx, "jjl");
     assert_eq!(position(&view, cx), "3:2");
+}
+
+/// Vim の `ga` `g8` は、カーソルの文字の番号・UTF-8 のバイトをステータスバーの知らせに出す（エラーの色にしない）
+#[gpui_kit::test]
+fn ga_and_g8_show_the_character_under_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a€\n", |_| {});
+    keys(cx, "lga");
+    assert_eq!(
+        message(&view, cx),
+        ("<€> 8364, Hex 20ac, Octal 20254".to_string(), false)
+    );
+    keys(cx, "g8");
+    assert_eq!(message(&view, cx), ("e2 82 ac".to_string(), false));
 }

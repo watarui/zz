@@ -205,6 +205,14 @@ pub enum RepeatPlace {
     NewLines,
 }
 
+/// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っている（打ち終えたら Insert モードへ戻る）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneCommand {
+    /// 行末で `Ctrl-O` を押したなら、その行の番号。戻るとき、この番号の行の最後の文字の上にいたら行末へ
+    /// （Neovim の `ins_at_eol` と `o_lnum`。`0` `^` で動いたら忘れる）
+    pub end_of_line: Option<usize>,
+}
+
 impl Insert {
     /// 文字を打った・カーソルを動かした。自動で入れた字下げは、もう消さない
     pub fn typed(&mut self) {
@@ -929,6 +937,8 @@ pub struct Memory {
     pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
+    /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）
+    pub last_recorded: Option<char>,
     /// 直前に確定した Ex コマンド（`@:` で繰り返す）
     pub last_ex: Option<String>,
 }

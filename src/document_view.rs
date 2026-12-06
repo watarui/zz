@@ -90,7 +90,7 @@ use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
-use crate::actions::TABLE_CONTEXT;
+use crate::actions::{CHAT_CONTEXT, TABLE_CONTEXT};
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
@@ -640,8 +640,11 @@ impl Render for DocumentView {
             .size_full()
             .relative()
             .track_focus(&self.focus.holder)
-            // 表表示のときだけ効くショートカット（コピーなど）のための文脈
-            .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT));
+            // 表表示のときだけ効くショートカット（コピーなど）と、チャットを始めたタブの Enter のための文脈
+            .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT))
+            .when(!self.shows_table() && self.chat.sends_on_enter(), |this| {
+                this.key_context(CHAT_CONTEXT)
+            });
         let root = Self::with_mouse_tracking(root, cx);
         let root = self.with_edit_actions(root, cx);
         let root = self.with_ignored_edit_notice(root, cx);

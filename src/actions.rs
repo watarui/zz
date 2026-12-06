@@ -173,6 +173,9 @@ pub const COMMAND_LINE_CONTEXT: &str = "VimCommandLine";
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
 pub const TABLE_CONTEXT: &str = "CsvTable";
 
+/// チャットを始めたタブのキーの文脈（本文の Enter で送る）
+pub const CHAT_CONTEXT: &str = "AiChat";
+
 /// 表の絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
 pub const FILTER_CONTEXT: &str = "CsvFilter";
 

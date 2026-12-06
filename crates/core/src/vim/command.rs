@@ -3,6 +3,8 @@
 use std::fmt;
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::config::{TabStyle, TabWidth};
 
 /// エディタへの依頼。並んだ順に当てる。
@@ -188,6 +190,10 @@ pub enum TabRequest {
     Previous,
     /// `:b 3` `:tabn 3`。タブの位置（0 始まり。`:b 3` なら 2）
     Go(usize),
+    /// 最後のタブ（`]B`）
+    Last,
+    /// 前に選んでいたタブ（`Ctrl-^` `:b#` `:e#`。Vim の alternate file）
+    Alternate,
     /// `:enew` `:tabnew`（新しい空のタブ）
     New,
     /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）
@@ -278,6 +284,10 @@ pub enum Notice {
     Registers(Vec<(char, String)>),
     /// `:marks`（印・行（1 始まり）・列（0 始まり）・その行の文字）
     Marks(Vec<(char, usize, usize, String)>),
+    /// `ga`（カーソルの文字。合成する文字も含めた見た目の 1 文字。空の行なら空）
+    CharacterCode(String),
+    /// `g8`（[`Notice::CharacterCode`] と同じ文字の UTF-8 のバイト）
+    CharacterBytes(String),
 }
 
 impl Notice {
@@ -291,6 +301,8 @@ impl Notice {
                 | Self::Substitutions { .. }
                 | Self::Registers(_)
                 | Self::Marks(_)
+                | Self::CharacterCode(_)
+                | Self::CharacterBytes(_)
         )
     }
 }
@@ -340,8 +352,66 @@ impl fmt::Display for Notice {
                     .collect();
                 f.write_str(&shown.join("   "))
             }
+            Self::CharacterCode(character) | Self::CharacterBytes(character)
+                if character.is_empty() =>
+            {
+                f.write_str("NUL")
+            }
+            Self::CharacterCode(character) => character_code(f, character),
+            Self::CharacterBytes(character) => {
+                let chars: Vec<String> = character
+                    .chars()
+                    .map(|ch| {
+                        let mut bytes = [0; 4];
+                        let hex: Vec<String> = ch
+                            .encode_utf8(&mut bytes)
+                            .bytes()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect();
+                        hex.join(" ")
+                    })
+                    .collect();
+                f.write_str(&chars.join(" + "))
+            }
         }
     }
+}
+
+/// `ga` の文面（Neovim と同じ）。ASCII の文字は `<a>  97,  Hex 61,  Octal 141`、ほかは
+/// `<€> 8364, Hex 20ac, Octal 20254`。続く文字は空白で区切って並べ、合成する文字は `< ́>` のように空白に重ねる。
+/// zz はダイグラフを持たないので、Neovim がダイグラフのある文字で出す `Oct … Digr …` は出さない
+fn character_code(f: &mut fmt::Formatter<'_>, character: &str) -> fmt::Result {
+    for (index, ch) in character.chars().enumerate() {
+        let code = u32::from(ch);
+        if index == 0 && ch.is_ascii() {
+            let shown = match ch {
+                '\u{7f}' => "^?".to_string(),
+                ch if ch.is_ascii_control() => {
+                    format!("^{}", char::from_u32(code + 0x40).unwrap_or('?'))
+                }
+                ch => ch.to_string(),
+            };
+            write!(f, "<{shown}>  {code},  Hex {code:02x},  Octal {code:03o}")?;
+            continue;
+        }
+        if index > 0 {
+            f.write_str(" ")?;
+        }
+        // 前の文字に付くもの（結合文字・ZWJ・肌の色など）は、Neovim と同じく空白に重ねて見せる
+        let composing = index > 0 && format!("a{ch}").graphemes(true).count() == 1;
+        let space = if composing { " " } else { "" };
+        if ch.is_control() {
+            write!(f, "<{space}<{code:02x}>>")?;
+        } else {
+            write!(f, "<{space}{ch}>")?;
+        }
+        if code < 0x10000 {
+            write!(f, " {code}, Hex {code:04x}, Octal {code:o}")?;
+        } else {
+            write!(f, " {code}, Hex {code:08x}, Octal {code:o}")?;
+        }
+    }
+    Ok(())
 }
 
 /// ステータスバーの 1 行に収まるよう、改行を `^J` にして縮める
@@ -392,6 +462,47 @@ mod tests {
         for notice in results {
             assert!(!notice.is_error(), "{notice}");
         }
+    }
+
+    /// `ga` `g8` の文面は Neovim 0.12 と同じ（`execute('normal! ga')` で確かめた）。Neovim はダイグラフのある文字
+    /// （Tab・記号・`€` など）では `Octal` を `Oct` と書いて `, Digr HT` などを足すが、zz はダイグラフを持たない
+    #[test]
+    fn character_code_and_bytes_read_as_in_neovim() {
+        let code = |character: &str| Notice::CharacterCode(character.to_string()).to_string();
+        let bytes = |character: &str| Notice::CharacterBytes(character.to_string()).to_string();
+        assert_eq!(code("a"), "<a>  97,  Hex 61,  Octal 141");
+        assert_eq!(code(""), "NUL");
+        assert_eq!(code("\t"), "<^I>  9,  Hex 09,  Octal 011");
+        assert_eq!(code("\u{7f}"), "<^?>  127,  Hex 7f,  Octal 177");
+        assert_eq!(code("€"), "<€> 8364, Hex 20ac, Octal 20254");
+        assert_eq!(code("😀"), "<😀> 128512, Hex 0001f600, Octal 373000");
+        assert_eq!(code("\u{85}"), "<<85>> 133, Hex 0085, Octal 205");
+        assert_eq!(
+            code("e\u{301}"),
+            "<e>  101,  Hex 65,  Octal 145 < \u{301}> 769, Hex 0301, Octal 1401"
+        );
+        assert_eq!(
+            code("👍🏽"),
+            "<👍> 128077, Hex 0001f44d, Octal 372115 < 🏽> 127997, Hex 0001f3fd, Octal 371775"
+        );
+        assert_eq!(
+            code("👨\u{200d}👩"),
+            "<👨> 128104, Hex 0001f468, Octal 372150 < \u{200d}> 8205, Hex 200d, Octal 20015 <👩> 128105, Hex 0001f469, Octal 372151"
+        );
+        assert_eq!(
+            code("❤\u{fe0f}"),
+            "<❤> 10084, Hex 2764, Octal 23544 < \u{fe0f}> 65039, Hex fe0f, Octal 177017"
+        );
+        // Neovim は最後に空白を 1 つ付ける（見えないので付けない）
+        assert_eq!(bytes("a"), "61");
+        assert_eq!(bytes(""), "NUL");
+        assert_eq!(bytes("€"), "e2 82 ac");
+        assert_eq!(bytes("e\u{301}"), "65 + cc 81");
+        assert_eq!(
+            bytes("👨\u{200d}👩"),
+            "f0 9f 91 a8 + e2 80 8d + f0 9f 91 a9"
+        );
+        assert!(!Notice::CharacterCode("a".into()).is_error());
     }
 
     /// レジスタと印の中身は、改行やタブを記号にして 1 行に収め、長ければ縮める

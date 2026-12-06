@@ -339,6 +339,12 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         )),
     ),
     other(
+        &["Ctrl-o"],
+        INSERT,
+        crate::text!("Run one Normal command, then back to Insert"),
+        Origin::Neovim,
+    ),
+    other(
         &["Ctrl-w", "Ctrl-u"],
         INSERT,
         crate::text!("Delete the word before the cursor / back to the start of the line"),
@@ -365,6 +371,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Own(crate::text!(
             "Only when the language is Markdown. Neovim does not continue lists (its formatoptions have no r or o)"
         )),
+    ),
+    other(
+        &["Enter", "Shift-Enter"],
+        INSERT,
+        crate::text!(
+            "In a tab opened with New AI Chat: Enter sends the chat; Shift-Enter breaks the line"
+        ),
+        Origin::Own(crate::text!("As in chat apps. :chat also sends")),
     ),
     other(
         &[],
@@ -738,6 +752,18 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::other(".", NORMAL)]),
     differs(
+        &["Ctrl-o ."],
+        crate::text!(
+            "In Insert mode, `Ctrl-o .` repeats the change made before this Insert session"
+        ),
+        crate::text!(
+            "Repeats the text typed before `Ctrl-o` (zz records the typed text when `Ctrl-o` ends it, as with Esc)"
+        ),
+        NOT_GENERATED,
+        RARELY_USED,
+    )
+    .on(&[Row::other("Ctrl-o", INSERT)]),
+    differs(
         &["%"],
         crate::text!(
             "The matchit plugin, which Neovim loads by default, extends `%`: by file type it also jumps between word pairs such as `if` and `endif`, and between HTML tags"
@@ -1030,14 +1056,6 @@ pub const NOTES: &[Note] = &[
             "The text view lists them; the table view does not yet. The table words for each key are ready, so it can be built"
         ),
     ),
-    note(
-        &["Cmd-Enter", "Ctrl-Enter"],
-        crate::text!("Neovim has no AI chat"),
-        Stance::Planned,
-        crate::text!(
-            "The AI bar applies with the same key, so it needs its own context and a check on a real machine. Use :chat for now"
-        ),
-    ),
     // 要望が出たら
     note(
         &["gm"],
@@ -1076,16 +1094,14 @@ pub const NOTES: &[Note] = &[
         crate::text!("Easy to add on top of p and P"),
     ),
     note(
-        &["Ctrl-^"],
-        crate::text!("Go back to the previous tab (the alternate file)"),
+        &["R Ctrl-o"],
+        crate::text!(
+            "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode"
+        ),
         Stance::OnRequest,
-        crate::text!("Needs a record of the tab you came from. gt gT and :ls cover it for now"),
-    ),
-    note(
-        &["ga"],
-        crate::text!("Show the code of the character under the cursor"),
-        Stance::OnRequest,
-        crate::text!("Needs a place to show it"),
+        crate::text!(
+            "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)"
+        ),
     ),
     note(
         &["dv", "dV", "d Ctrl-v"],
@@ -1103,16 +1119,6 @@ pub const NOTES: &[Note] = &[
         Stance::OnRequest,
         crate::text!(
             "Whether to add it needs discussion: the list of candidates needs a design of its own on the screen"
-        ),
-    ),
-    note(
-        &["]<Space>", "[<Space>"],
-        crate::text!(
-            "`]<Space>` adds an empty line below the cursor line and `[<Space>` above it, without moving the cursor (a default of Neovim only)"
-        ),
-        Stance::OnRequest,
-        crate::text!(
-            "Easy to add. Until then, `o<Esc>` and `O<Esc>` add the line (the cursor moves to it)"
         ),
     ),
     note(
@@ -1185,14 +1191,6 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["@", "Q", "]b", "[b"],
-        crate::text!(
-            "In Visual Line mode, `@` runs a macro and `Q` the last recorded one on each selected line; `]b` `[b` go to the next or previous buffer (defaults of Neovim only)"
-        ),
-        Stance::Rejected,
-        crate::text!("New mappings that Vim does not have. Anything needed is decided one by one"),
-    ),
-    note(
         &["]q", "[q", "]Q", "[Q", "]l", "[l", "]L", "[L"],
         crate::text!(
             "`]q` `[q` go to the next or previous place, and `]Q` `[Q` to the last or first, in the quickfix list (places such as the results of `:grep` or the errors of `:make`); `]l` `[l` `]L` `[L` do the same in the location list of the window (defaults of Neovim only)"
@@ -1223,12 +1221,14 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["gh", "Ctrl-o"],
+        &["gh"],
         crate::text!(
-            "Select mode (`gh`: typing replaces the selection), and in Insert mode, running one Normal command (`Ctrl-o`)"
+            "Select mode (`gh`): typing replaces the selection, as in other editors"
         ),
-        Stance::Rejected,
-        RARELY_USED,
+        Stance::OnRequest,
+        crate::text!(
+            "A new mode touches how modes are kept, how the first typed character goes in, Japanese input, `.` and the table view (about 600 to 1000 lines). Rarely used"
+        ),
     ),
     note(
         &["Ctrl-k"],

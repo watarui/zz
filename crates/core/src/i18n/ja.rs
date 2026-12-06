@@ -78,6 +78,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "大文字の印（`mA`）はファイルも覚える: ほかのファイルからも `'A` でそこへ飛ぶ",
     ),
     (
+        "A new mode touches how modes are kept, how the first typed character goes in, Japanese input, `.` and the table view (about 600 to 1000 lines). Rarely used",
+        "モードが 1 つ増えるので、モードの持ち方・最初に打った文字の入れ方・日本語入力・`.`・表表示に手が入る（600〜1000 行ほど）。めったに使わない",
+    ),
+    (
         "A popular mapping, built in as a setting ([vim] escape_sequences; empty to turn off)",
         "よく使われる割り当てを設定に入れた（[vim] escape_sequences。空にすると使わない）",
     ),
@@ -123,6 +127,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "AI: テキストが変わったため適用できませんでした",
     ),
     ("AI: {}", "AI: {}"),
+    (
+        "Add a blank line above (a count adds more)",
+        "上に空の行を足す（回数でその行数）",
+    ),
+    (
+        "Add a blank line below (a count adds more)",
+        "下に空の行を足す（回数でその行数）",
+    ),
     ("Add a row above and edit it", "上に行を足して書き始める"),
     ("Add a row below and edit it", "下に行を足して書き始める"),
     (
@@ -168,6 +180,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Apply to the selected cells", "選んだセルに当てる"),
     ("Apply to the selected lines", "選んだ行の全体に当てる"),
     ("Around a text object", "テキストオブジェクトの周りも含めて"),
+    (
+        "As in chat apps. :chat also sends",
+        "チャットのアプリと同じ。:chat でも送れる",
+    ),
+    (
+        "As in chat apps. Shift-Enter breaks the line. With Vim on, only in Insert mode (Enter in Normal mode stays a Vim key)",
+        "チャットのアプリと同じ。Shift-Enter で改行する。Vim では Insert モードのときだけ（Normal モードの Enter は Vim のキーのまま）",
+    ),
     ("Ascending", "昇順"),
     ("Ask AI", "AI に頼む"),
     ("Asking AI…", "AI に問い合わせています…"),
@@ -529,10 +549,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ちかけのコマンドと選択をやめる",
     ),
     ("Easy to add on top of p and P", "p と P の上にすぐ足せる"),
-    (
-        "Easy to add. Until then, `o<Esc>` and `O<Esc>` add the line (the cursor moves to it)",
-        "足すのはたやすい。それまでは `o<Esc>` `O<Esc>` で行を足せる（カーソルはその行へ動く）",
-    ),
     ("Edit", "編集"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
@@ -571,6 +587,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)",
         "Insert で空白の前で Enter を打つと、カーソルの後ろの空白を消す（`foo  bar` の foo の直後で Enter を打つと、次の行は `bar`）",
     ),
+    (
+        "Enter in Insert mode sends it to the AI. Shift-Enter breaks the line",
+        "Insert モードの Enter で AI に送ります。Shift-Enter で改行します",
+    ),
+    (
+        "Enter sends it to the AI. Shift-Enter breaks the line",
+        "Enter で AI に送ります。Shift-Enter で改行します",
+    ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
@@ -597,6 +621,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "First row (with a count, that row)",
         "最初の行へ（回数でその行へ）",
     ),
+    (
+        "First tab (with a count, the tab of that number)",
+        "最初のタブ（回数でその番号のタブ）",
+    ),
     ("Folder of the current file", "今のファイルのフォルダ"),
     (
         "Force an operator to work by characters, lines or a block (zz drops the operator)",
@@ -615,10 +643,9 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Tab で上書きした文字を元に戻す（同じキーで `xyzabcdefg` に戻る）。Backspace で戻ったあとなら、zz も Neovim と同じく空白を残す",
     ),
     (
-        "Go back to the previous tab (the alternate file)",
-        "前にいたタブへ戻る（代わりのファイル）",
+        "Go to tab by number (:b 3). :b# goes back to the tab you came from",
+        "番号のタブへ移る（:b 3）。:b# は前にいたタブへ戻る",
     ),
-    ("Go to tab by number (:b 3)", "番号のタブへ移る（:b 3）"),
     (
         "Go to that line (:$ for the last line)",
         "その行へ移る（:$ で最後の行）",
@@ -659,6 +686,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert で `Ctrl-n` `Ctrl-p` を打つと、打ちかけの語を、開いているファイルの中の語から補う。候補の一覧から選べる",
     ),
     (
+        "In Insert mode, `Ctrl-o .` repeats the change made before this Insert session",
+        "Insert で `Ctrl-o .` を打つと、この Insert に入る前の変更を繰り返す",
+    ),
+    (
         "In Insert mode, indent / outdent the line",
         "Insert で行を字下げする / 字下げを戻す",
     ),
@@ -672,6 +703,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Normal で `Ctrl-w` に続けてキーを打つと、ウィンドウを分け、分けたウィンドウの間を移り、大きさを変える（`Ctrl-w s` `Ctrl-w v` `Ctrl-w w`）",
     ),
     (
+        "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode",
+        "置換モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して置換モードへ戻る",
+    ),
+    (
         "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back past where typing started, typing a Tab and erasing it with Backspace leaves spaces instead of the character the Tab replaced (on a of `xyzabcdefg`: `R<C-w><Tab><BS><Esc>` gives 3 spaces and `yzabcdefg`)",
         "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で打ち始めより前へ戻ってから、Tab を打って Backspace で消すと、Tab で上書きした文字の代わりに空白を残す（`xyzabcdefg` の a の上で `R<C-w><Tab><BS><Esc>` は、空白 3 つと `yzabcdefg`）",
     ),
@@ -682,10 +717,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Replace mode (`R`), text committed by a Japanese input method types over the characters after the cursor, one by one",
         "置換モード（`R`）で日本語の入力メソッドが確定した文字は、カーソルの後ろの文字を 1 文字ずつ上書きする",
-    ),
-    (
-        "In Visual Line mode, `@` runs a macro and `Q` the last recorded one on each selected line; `]b` `[b` go to the next or previous buffer (defaults of Neovim only)",
-        "行単位の Visual の `@` はマクロを、`Q` は最後に記録したマクロを、選んだ各行で実行する。`]b` `[b` は次・前のバッファへ（Neovim だけの既定）",
     ),
     (
         "In Visual mode and after an operator, `an` selects the syntax node around the selection and `in` the node inside it; in Visual mode, `]n` `[n` select the next or previous node. They need a parser for the file type (a default of Neovim only)",
@@ -706,6 +737,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)",
         "回数付きの `R`（`2R`）で、改行・行頭を越えて消す・Tab のあとに消す、のどれかをすると、Esc で回数分を打ち直すときに 1 回目と違う動きをする（`x` `abc` の 2 行目の行頭で `2R<CR><C-u><Esc>` は、空の行を 1 つ残す）",
+    ),
+    (
+        "In a tab opened with New AI Chat: Enter sends the chat; Shift-Enter breaks the line",
+        "「AI との新しいチャット」で開いたタブでは、Enter でチャットを送り、Shift-Enter で改行する",
     ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),
@@ -831,6 +866,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Last row (with a count, that row)",
         "最後の行へ（回数でその行へ）",
     ),
+    (
+        "Last tab (with a count, the tab of that number)",
+        "最後のタブ（回数でその番号のタブ）",
+    ),
     ("Last yank", "最後にヤンクしたもの"),
     ("Left", "左へ"),
     (
@@ -912,11 +951,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Natural word breaks for Japanese",
         "日本語として自然な語の切れ目",
     ),
-    ("Needs a place to show it", "出す場所が要る"),
-    (
-        "Needs a record of the tab you came from. gt gT and :ls cover it for now",
-        "どのタブから来たかを覚える仕組みが要る。今は gt gT と :ls で足りる",
-    ),
     (
         "Needs the comment marks of each language",
         "言語ごとのコメントの記号が要る",
@@ -934,7 +968,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim expands its `*` mapping while `f` reads its character. A quirk of its mappings",
         "Neovim は `f` が文字を読むときに `*` の割り当てを展開する。割り当ての癖",
     ),
-    ("Neovim has no AI chat", "AI のチャットはない"),
     (
         "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab",
         "Neovim は差分モードのときだけ変更の間を動く。zz はどのタブでも、行番号の横に印を付けた変更（git の HEAD との違い）の間を動く",
@@ -957,10 +990,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("New AI Chat", "AI との新しいチャット"),
     ("New Tab", "新しいタブ"),
-    (
-        "New mappings that Vim does not have. Anything needed is decided one by one",
-        "Vim にない新しい割り当て。要るものは 1 つずつ決める",
-    ),
     ("New tab", "新しいタブ"),
     ("Newest First", "新しい順"),
     ("Next / previous cell", "次 / 前のセルへ"),
@@ -974,6 +1003,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Next change", "次の変更へ"),
     ("Next search match", "次の一致へ"),
     ("Next tab", "次のタブ"),
+    (
+        "Next tab (a count moves that many tabs)",
+        "次のタブ（回数でその数だけ進む）",
+    ),
     ("No Header Row", "見出しの行なし"),
     (
         "No built-in way to jump to any place on the screen with a couple of keys (plugins add one)",
@@ -1026,8 +1059,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d, Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y ^、Insert の Ctrl-w u o。Ctrl-6 は Ctrl-^ として読む。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e・Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1153,8 +1186,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Play a macro", "マクロを再生する"),
     ("Play a macro (after @)", "マクロを再生する（@ のあと）"),
     (
+        "Play a macro (in Visual Line, once on each selected line)",
+        "マクロを再生する（Visual Line では選んだ行ごとに 1 回）",
+    ),
+    (
         "Play the last macro again",
         "最後のマクロをもう一度再生する",
+    ),
+    (
+        "Play the last recorded macro (in Visual Line, once on each selected line)",
+        "最後に記録したマクロを再生する（Visual Line では選んだ行ごとに 1 回）",
     ),
     ("Previous Field of the Find Bar", "検索バーの前の欄へ"),
     ("Previous Item in the List", "一覧の前の項目へ"),
@@ -1166,6 +1207,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Previous change", "前の変更へ"),
     ("Previous search match", "前の一致へ"),
     ("Previous tab", "前のタブ"),
+    (
+        "Previous tab (a count moves that many tabs)",
+        "前のタブ（回数でその数だけ戻る）",
+    ),
     (
         "Put after the cursor (over the selection in Visual)",
         "カーソルの後ろに貼る（Visual では選択と置き換える）",
@@ -1195,6 +1240,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Rarely typed, and matching it gains nothing (Backspace in Replace mode is the key that gives back the original, so the result of zz makes more sense)",
         "めったに打たず、まねても得がない（置換モードの Backspace は元の文字を戻すキーなので、zz の結果のほうが筋が通る）",
+    ),
+    (
+        "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)",
+        "めったに打たない。置換モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
     ),
     (
         "Rarely typed. Selecting first with v, V or Ctrl-v does the same",
@@ -1254,6 +1303,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Repeating a text object change with a counted `.` applies it to that many objects (in `a b c d e`: `daw2.` gives `d e`)",
         "テキストオブジェクトの変更を回数付きの `.` で繰り返すと、その数のオブジェクトに当てる（`a b c d e` で `daw2.` は `d e`）",
     ),
+    (
+        "Repeats the text typed before `Ctrl-o` (zz records the typed text when `Ctrl-o` ends it, as with Esc)",
+        "`Ctrl-o` の前に打った文字を繰り返す（zz は Esc のときと同じく、`Ctrl-o` で打った文字を記録する）",
+    ),
     ("Replace", "置換"),
     (
         "Replace (:s/old/new/g, :%s for the whole file)",
@@ -1299,6 +1352,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Run a command on non-matching lines (:v/word/d)",
         "一致しない行ごとにコマンドを実行（:v/語/d）",
+    ),
+    (
+        "Run one Normal command, then back to Insert",
+        "Normal のコマンドを 1 つ打って Insert に戻る",
     ),
     ("Running: {}", "実行中: {}"),
     ("Same as Ctrl-f and Ctrl-b", "Ctrl-f Ctrl-b と同じ"),
@@ -1418,8 +1475,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Select characters (Visual)", "文字単位で選ぶ（Visual）"),
     ("Select lines (Visual Line)", "行単位で選ぶ（Visual Line）"),
     (
-        "Select mode (`gh`: typing replaces the selection), and in Insert mode, running one Normal command (`Ctrl-o`)",
-        "選択モード（`gh`。打つと選択を置き換える）と、Insert の中で Normal のコマンドを 1 つ実行する（`Ctrl-o`）",
+        "Select mode (`gh`): typing replaces the selection, as in other editors",
+        "選択モード（`gh`）: ほかのエディタのように、打つと選択を置き換える",
     ),
     ("Select rows", "行を選ぶ"),
     (
@@ -1471,8 +1528,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Show registers", "レジスタの中身"),
     (
-        "Show the code of the character under the cursor",
-        "カーソルの文字のコードを出す",
+        "Show the UTF-8 bytes of the character under the cursor",
+        "カーソルの文字の UTF-8 のバイトを出す",
+    ),
+    (
+        "Show the code of the character under the cursor (decimal, hex, octal)",
+        "カーソルの文字の番号を出す（10 進・16 進・8 進）",
     ),
     (
         "Shows no list of the keys you can type (only the keys typed so far, in a corner of the screen)",
@@ -1555,6 +1616,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tab", "タブ"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
     ("Tab width", "タブの幅"),
+    (
+        "Tab you came from (Ctrl-6 too. With a count, the tab of that number)",
+        "前にいたタブ（Ctrl-6 でも。回数があれば、その番号のタブ）",
+    ),
     ("Table", "表"),
     ("Table filter", "表の絞り込みの欄"),
     ("Table now", "表では今"),
@@ -1587,8 +1652,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "テキストオブジェクト（i か a のあと）",
     ),
     (
-        "The AI bar applies with the same key, so it needs its own context and a check on a real machine. Use :chat for now",
-        "AI に頼むバーが同じキーで「適用」するので、文脈の切り分けと実機での確かめが要る。今は :chat で送る",
+        "Text of a tab opened with New AI Chat",
+        "「AI との新しいチャット」で開いたタブの本文",
     ),
     (
         "The OS text input keys keep working (on macOS, the Emacs-like Ctrl-A / E / K and so on)",
@@ -1750,14 +1815,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("This line and the previous", "この行と前の行"),
     ("To a character on the line", "行の中の、次に打つ文字まで"),
     ("To a search match", "検索で見つけた所まで"),
-    (
-        "To send it to the AI, choose \"ai: send chat\" in the command palette",
-        "AI に送るには、コマンドパレットで「ai: send chat」を選びます",
-    ),
-    (
-        "To send it to the AI, type :chat",
-        "AI に送るには :chat と打ちます",
-    ),
     ("To that percentage of the file", "ファイルのその割合の行へ"),
     ("To the bottom line of the screen", "画面のいちばん下の行へ"),
     ("To the column given by the count", "回数の桁へ"),
@@ -2033,10 +2090,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`Ctrl-o` は飛ぶ前（`gg` `G` `/` `%` `'a` など）にカーソルのあった所へ戻り、`Ctrl-i` でまた進む",
     ),
     (
-        "`]<Space>` adds an empty line below the cursor line and `[<Space>` above it, without moving the cursor (a default of Neovim only)",
-        "`]<Space>` はカーソルの行の下に、`[<Space>` は上に、カーソルを動かさずに空の行を足す（Neovim だけの既定）",
-    ),
-    (
         "`]a` `[a` go to the next or previous file, and `]A` `[A` to the last or first, of the argument list (the files given on the command line) (defaults of Neovim only)",
         "`]a` `[a` は引数のリスト（コマンドラインで渡したファイル）の次・前のファイルへ、`]A` `[A` は最後・最初へ（Neovim だけの既定）",
     ),
@@ -2113,6 +2166,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz has no counted text objects (`2daw`), so `.` does not use the count either",
         "zz には回数付きのテキストオブジェクト（`2daw`）がないので、`.` も回数を使わない",
+    ),
+    (
+        "zz has no digraphs, so it never adds one (for a character with a digraph, Neovim writes Oct and adds Digr)",
+        "zz はダイグラフを持たないので出さない（ダイグラフのある文字では、Neovim は Oct と書いて Digr を足す）",
     ),
     (
         "zz has no list of places such as search results across files or build errors, so these keys would have nothing to go through",
