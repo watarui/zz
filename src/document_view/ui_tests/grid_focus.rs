@@ -541,7 +541,7 @@ fn press_input(cx: &mut VisualTestContext, close_button: &'static str) {
 }
 
 /// 17: クリップボードに文字があっても、セルを押したあとで各バーの入力欄を押すと、その入力欄にフォーカスが移り、
-/// 打った文字が入る。入力欄を押し直しても（カーソルを動かす）フォーカスは残る。
+/// 打った文字が入る。入力欄を押し直しても（カーソルを動かす）フォーカスは残る。閉じるボタンでは表に戻る。
 /// マウスを離すたびにクリップボードを読み直すが、読んだだけではフォーカスを置き直さない
 /// （置き直すと、押した入力欄からフォーカスを奪う。テストのクリップボードは空から始まるので、ほかのテストでは出ない）
 #[gpui_kit::test]
@@ -570,7 +570,10 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     keys(cx, "kyoto");
     assert_eq!(filter(&view, cx).as_deref(), Some("kyoto"));
     assert_eq!(body(&view, cx), [4]);
-    keys(cx, "<esc>");
+    // 閉じるボタン: 条件を消して、表に戻る
+    click(cx, "filter-hide".into());
+    assert_eq!(place(&view, cx), FocusPlace::Holder);
+    assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     // 並べ替えバー
     act(cx, ShowSort);
     click(cx, cell(1, 1));
@@ -586,6 +589,13 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     );
     assert_eq!(text(&view, cx), PEOPLE, "打った文字は表に届かない");
     assert_eq!(cursor(&view, cx), (1, 1));
+    // 閉じるボタン: 何も変えずに閉じて、表に戻る
+    click(cx, "sort-hide".into());
+    assert!(!view.read_with(cx, DocumentView::grid_sort_open));
+    assert_eq!(place(&view, cx), FocusPlace::Holder);
+    assert_eq!(text(&view, cx), PEOPLE);
+    keys(cx, "j");
+    assert_eq!(cursor(&view, cx), (2, 1), "キーは表に届く");
 }
 
 /// 18: ウインドウに戻ってきたとき（クリップボードを読み直す）も、バーの入力欄のフォーカスはそのまま

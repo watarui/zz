@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::super::DocumentView;
 use super::{ask_ai, colored, open_in, text};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, primary};
+use crate::test_support::{act, keys, primary, set_clipboard};
 
 /// AI のバーの今の段階
 fn ai_stage(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> zz_core::app::ai::Stage {
@@ -68,4 +68,43 @@ fn hiding_the_ai_bar_cancels_the_running_command(cx: &mut TestAppContext) {
     assert!(!host.finish_command(0, Ok("<edit>\nA,1\n</edit>".to_string())));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "a,1\n");
+}
+
+/// クリップボードに文字があっても、本文を押したあとで指示の欄を押せば、そこへフォーカスが移って打てる
+/// （マウスを離すたびにクリップボードを読み直すが、読んだだけではフォーカスを置き直さない）
+#[gpui_kit::test]
+fn pressing_the_instruction_field_focuses_it_with_text_on_the_clipboard(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    set_clipboard(cx, "copied");
+    act(cx, crate::actions::ShowAi);
+    // 本文を押す（Vim の Normal モード。フォーカスはバーから外れる）
+    let start = cx.update(|window, cx| {
+        window.render_frame(cx);
+        view.read(cx)
+            .state
+            .read(cx)
+            .range_to_bounds(&(0..0))
+            .expect("the line is laid out")
+            .center()
+    });
+    cx.simulate_click(start, Modifiers::none());
+    cx.run_until_parked();
+    // 指示の欄（実行ボタンの左）を押して打つ。Vim に届けば `x` で本文が変わる
+    let inside = cx.update(|window, _| {
+        let run = window.find("ai-run").bounds();
+        point(run.origin.x - px(100.), run.center().y)
+    });
+    cx.simulate_click(inside, Modifiers::none());
+    cx.run_until_parked();
+    keys(cx, "xylophone");
+    assert_eq!(
+        text(&view, cx),
+        "abc\n",
+        "打った文字は本文（Vim）に届かない"
+    );
+    cx.update(|window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    let prompt = host.command_input(0).unwrap_or_default();
+    assert!(prompt.contains("xylophone"), "{prompt}");
 }
