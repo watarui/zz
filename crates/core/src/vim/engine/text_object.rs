@@ -3,11 +3,12 @@
 //! 範囲の計算は [`crate::vim::text::VimText`] の `*_object` にあり、ここはオペレータか Visual モードの選択に渡す。
 //! 段落（`ip` `ap`）は行単位で渡す。括弧の内側（`i{` など）は、閉じ括弧の前が字下げだけなら閉じ括弧の行の頭までを
 //! 排他的に渡す（中身が行全体なら、排他的なモーションの規則で行単位になる）。
-//! 文（`is` `as`）だけは回数を使い、Visual モードでは今の選択を広げる（Neovim と同じ）。
+//! 文（`is` `as`）だけは回数を使う。Visual モードで重ねると、文・単語・括弧・段落・タグは今の選択を広げる
+//! （Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は広げない。
 
 use crate::text::TextSource;
 use crate::vim::state::{Scope, Visual, VisualKind};
-use crate::vim::text::{InnerBlock, SentenceObject};
+use crate::vim::text::{InnerBlock, ParagraphGrowth, SentenceObject};
 
 use super::Step;
 use super::motion::MotionKind;
@@ -37,18 +38,32 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             _ => None,
         };
         let cursor = self.cursor();
+        let visual = self.vim.mode.visual();
+        // 選択が 1 文字より広い Visual（単語・括弧・タグは、今の選択から広げる）
+        let wide = visual.filter(|visual| visual.anchor != visual.head);
+        if let Some(visual) = wide {
+            match ch {
+                'w' | 'W' => return self.grow_word(visual, scope, ch == 'W'),
+                't' => return self.grow_tag(visual, scope),
+                _ => {}
+            }
+        }
         let text = &self.text;
         let range = if let Some((open, close)) = brackets {
-            let Some((open, close)) = text.bracket_pair(cursor, open, close) else {
+            let pair = match wide {
+                Some(visual) => text.visual_bracket_pair(visual.lower(), open, close),
+                None => text.bracket_pair(cursor, open, close),
+            };
+            let Some((open_at, close_at)) = pair else {
                 self.clear_pending();
                 return;
             };
             if scope == Scope::Inner {
-                let block = text.inner_block(open, close);
-                self.inner_block_object(block);
+                let block = text.inner_block(open_at, close_at);
+                self.inner_block_object(block, open, close);
                 return;
             }
-            Some(open..text.next(close))
+            Some(open_at..text.next(close_at))
         } else {
             match ch {
                 'w' | 'W' => text.word_object(cursor, scope, ch == 'W'),
@@ -59,14 +74,31 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
-        let Some(range) = range else {
+        let Some(mut range) = range else {
             return;
         };
-        if self.vim.mode.visual().is_some() {
+        if let Some(visual) = visual {
+            if ch == 't' && scope == Scope::Inner {
+                // 中身がカーソルの 1 文字だけなら（カーソルが閉じタグの頭で、中身がないときも）タグごと、
+                // 中身がなければ閉じタグの頭の 1 文字を選ぶ（Neovim の `current_tagblock`）
+                let only_cursor = range.is_empty() || range.end == self.text.next(cursor);
+                if range.start == cursor && only_cursor {
+                    range = self.text.tag_object(cursor, Scope::Around).unwrap_or(range);
+                } else if range.is_empty() {
+                    range = range.start..self.text.next(range.start);
+                }
+            }
             if !range.is_empty() {
                 let head = self.text.previous(range.end);
+                // 単語と引用符は矩形選択のまま（Neovim と同じ）
+                let block =
+                    visual.kind == VisualKind::Block && matches!(ch, 'w' | 'W' | '"' | '\'' | '`');
                 self.set_visual(Visual {
-                    kind: VisualKind::Char,
+                    kind: if block {
+                        VisualKind::Block
+                    } else {
+                        VisualKind::Char
+                    },
                     anchor: range.start,
                     head,
                 });
@@ -86,21 +118,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 括弧の内側（`i(` `i{`）。閉じ括弧の前が字下げだけなら、オペレータには閉じ括弧の行の頭までを排他的に渡す
     /// （`{` が行末にあれば行単位になり、`di{` は間の行ごと消し、`ci{` は字下げを残して入力に入る。`{` の後ろに
-    /// 文字があれば、閉じ括弧の行の前の改行を残す）。Visual モードではその改行まで選ぶ（Neovim と同じ）
-    fn inner_block_object(&mut self, block: InnerBlock) {
+    /// 文字があれば、閉じ括弧の行の前の改行を残す）。Visual モードではその改行まで選ぶ。中身が今の選択より
+    /// 広くなければ外側の組の中身を選び、外側の組がなければ何もしない。中身がなく、選ぶ改行もなければ何もしない
+    /// （どれも Neovim と同じ）
+    fn inner_block_object(&mut self, block: InnerBlock, open: char, close: char) {
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
         if let Some(visual) = self.vim.mode.visual() {
-            let (lower, upper) = (
-                visual.anchor.min(visual.head),
-                visual.anchor.max(visual.head),
-            );
-            // 選択が中身をもう覆っているとき、Neovim は外側の組へ広げる（なければ失敗する）。広げないので、何もしない。
-            // 中身がなく、選ぶ改行もないときも何もしない
-            let covered = block.start >= lower && block.last <= upper && block.start != block.last;
-            if covered || (block.is_empty() && !block.to_line_break) {
+            if block.is_empty() && !block.to_line_break {
                 return;
             }
+            let Some(block) =
+                self.text
+                    .widen_inner_block(block, visual.lower(), visual.upper(), open, close)
+            else {
+                return;
+            };
             let head = block.visual_head(&self.text);
             self.set_visual(Visual {
                 kind: VisualKind::Char,
@@ -172,26 +205,72 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.settle_jumps(&jumps, since);
     }
 
-    /// `ip` `ap`: 段落の行にオペレータを行単位で当てる。Visual モードなら、その行を行単位で選ぶ（Vim と同じ）
+    /// `ip` `ap`: 段落の行にオペレータを行単位で当てる。Visual モードなら、その行を行単位で選ぶ。選択が複数の行に
+    /// わたるか、行単位の選択の行から段落が始まるなら、動く側の端を段落 1 つ分広げる（どれも Neovim と同じ）
     fn paragraph_object(&mut self, scope: Scope) {
-        let lines = self.text.paragraph_object(self.cursor(), scope);
         let operator = self.vim.pending.operator.map(|(operator, _)| operator);
         self.clear_pending();
-        let Some((first, last)) = lines else {
+        if let Some(visual) = self.vim.mode.visual() {
+            let linewise = visual.kind == VisualKind::Line;
+            let text = &self.text;
+            let visual = match text.grow_paragraph(visual.anchor, visual.head, linewise, scope) {
+                ParagraphGrowth::Extend(line) => Visual {
+                    head: text.line_range(line).start,
+                    ..visual
+                },
+                ParagraphGrowth::Select { first, last } => Visual {
+                    kind: VisualKind::Line,
+                    anchor: if text.line(visual.anchor) == first {
+                        visual.anchor
+                    } else {
+                        text.line_range(first).start
+                    },
+                    head: text.line_range(last).start,
+                },
+                ParagraphGrowth::Fail => return,
+            };
+            self.set_visual(visual);
+            return;
+        }
+        let Some((first, last)) = self.text.paragraph_object(self.cursor(), scope) else {
             return;
         };
         let start = self.text.line_range(first).start;
         let end = self.text.line_range(last).start;
-        if self.vim.mode.visual().is_some() {
-            self.set_visual(Visual {
-                kind: VisualKind::Line,
-                anchor: start,
-                head: end,
-            });
-            return;
-        }
         if let Some(operator) = operator {
             self.apply_operator(operator, start, end, MotionKind::Linewise, false);
         }
+    }
+
+    /// `iw` `aw` `iW` `aW` を、選択が 1 文字より広い Visual で重ねる: 動く側の端を、単語か空白のかたまり 1 つ分
+    /// 広げる。行単位の選択は文字単位になる。広げられなければ、途中まで動いた端に残り、種類はそのまま
+    /// （Neovim と同じ）
+    fn grow_word(&mut self, visual: Visual, scope: Scope, big: bool) {
+        self.clear_pending();
+        let (head, grown) = self.text.grow_word(visual.anchor, visual.head, scope, big);
+        let kind = if grown && visual.kind == VisualKind::Line {
+            VisualKind::Char
+        } else {
+            visual.kind
+        };
+        self.set_visual(Visual {
+            kind,
+            head,
+            ..visual
+        });
+    }
+
+    /// `it` `at` を、選択が 1 文字より広い Visual で重ねる: 選択を囲むタグの組の中身（`it` で中身が今の選択と
+    /// 同じならタグごと）を文字単位で選ぶ。囲む組がなければ何もしない（Neovim と同じ）
+    fn grow_tag(&mut self, visual: Visual, scope: Scope) {
+        self.clear_pending();
+        let Some((anchor, head)) = self.text.grow_tag(visual.lower(), visual.upper(), scope) else {
+            return;
+        };
+        self.set_visual(Visual {
+            kind: VisualKind::Char,
+            anchor,
+            head,
+        });
     }
 }

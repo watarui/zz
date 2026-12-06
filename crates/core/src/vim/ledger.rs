@@ -741,6 +741,16 @@ pub const NOTES: &[Note] = &[
         crate::text!("After leaving Insert mode can do two jobs"),
     ),
     note(
+        &["vi\"i\"", "va\"a\""],
+        crate::text!(
+            "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)"
+        ),
+        Stance::Planned,
+        crate::text!(
+            "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt"
+        ),
+    ),
+    note(
         &["Leader"],
         crate::text!("A configurable prefix key"),
         Stance::Planned,

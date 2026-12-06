@@ -21,7 +21,7 @@ use super::VimText;
 
 /// 1 文字ずつ動かしたときの結果（Neovim の `inc()` `dec()` の戻り値）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Moved {
+pub(super) enum Moved {
     /// 同じ行の中で動いた（0）
     Within,
     /// 行末（NUL）に着いた（2。`inc` だけ）
@@ -107,7 +107,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// 1 文字進める。行末（NUL）にも止まる（Neovim の `inc`）
-    fn inc(&self, at: &mut usize) -> Moved {
+    pub(super) fn inc(&self, at: &mut usize) -> Moved {
         let line = self.line(*at);
         let end = self.line_range(line).end;
         if *at < end {
@@ -127,7 +127,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// 1 文字進める。空でない行の行末（NUL）は飛ばす（Neovim の `incl`）
-    fn incl(&self, at: &mut usize) -> Moved {
+    pub(super) fn incl(&self, at: &mut usize) -> Moved {
         match self.inc(at) {
             Moved::OntoLineEnd => self.inc(at),
             moved => moved,
@@ -135,7 +135,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// 1 文字戻す。前の行へ移ったら、その行末（NUL）に止まる（Neovim の `dec`）
-    fn dec(&self, at: &mut usize) -> Moved {
+    pub(super) fn dec(&self, at: &mut usize) -> Moved {
         let line = self.line(*at);
         let start = self.line_range(line).start;
         if *at > start {
@@ -151,7 +151,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     }
 
     /// 1 文字戻す。空でない行の行末（NUL）は飛ばす（Neovim の `decl`）
-    fn decl(&self, at: &mut usize) -> Moved {
+    pub(super) fn decl(&self, at: &mut usize) -> Moved {
         match self.dec(at) {
             Moved::OtherLine if !self.is_line_start(*at) => self.dec(at),
             moved => moved,

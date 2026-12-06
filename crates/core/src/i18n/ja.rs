@@ -603,6 +603,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行単位の Visual で、改行の位置へ動く",
     ),
     (
+        "In Visual, a quote object over a wider selection grows it (i\" takes the quotes too, a\" the next string)",
+        "Visual で選択が 1 文字より広いとき、引用符のオブジェクトを重ねると広げる（i\" は引用符も、a\" は次の文字列を選ぶ）",
+    ),
+    (
         "In a block, swaps the left and right corners (otherwise the same as o)",
         "矩形では左右の角を入れ替える（ほかは o と同じ）",
     ),
@@ -819,6 +823,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim empties the register. Keeping it is more useful, and one rule covers d and c: nothing deleted, registers unchanged",
         "Neovim はレジスタを空にする。残すほうが役に立ち、「消すものがなければ d でも c でもレジスタを変えない」の 1 つの規則になる",
+    ),
+    (
+        "Neovim grows it by where the selection ends (on a quote, just inside the quotes). zz pairs quotes differently (ci\"), so the quote object has to be rebuilt",
+        "Neovim は選択の端が引用符の上か、引用符のすぐ内側かで広げ方を変える。zz は引用符の組の決め方が違う（ci\"）ので、引用符のオブジェクトを作り直す必要がある",
     ),
     (
         "Neovim leaves spaces there (as zz does after going back with Backspace). A quirk of its replace stack, rarely typed",
