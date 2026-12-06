@@ -58,8 +58,9 @@
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
-//! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P` の前に `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS の
-//! クリップボードなので比べない。番号付きのレジスタ（`"1`）は zz にないので作らない。
+//! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に
+//! `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS のクリップボードなので比べない。番号付きのレジスタ（`"1`）は
+//! zz にないので作らない。
 //!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
 //! 変わる。zz は入れた文字列を繰り返す）。
@@ -381,7 +382,17 @@ fn visual_command(rng: &mut Rng) -> String {
     } else {
         String::new()
     };
-    format!("{start}{moves}{action}{rest}")
+    // 選択に当てる操作の前のレジスタ（使わない操作でも、当てたら捨てる）。`p` には付けない（空のレジスタを
+    // 貼ることがある。`run_nvim` の `setreg` の説明）
+    let register = if matches!(
+        action,
+        "d" | "y" | "c" | "~" | "u" | "U" | ">" | "<" | "J" | "x" | "X" | "D" | "Y" | "C" | "S"
+    ) {
+        register(rng)
+    } else {
+        ""
+    };
+    format!("{start}{moves}{register}{action}{rest}")
 }
 
 fn command(rng: &mut Rng) -> String {
