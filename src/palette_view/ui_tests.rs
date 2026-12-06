@@ -190,6 +190,52 @@ fn commands_are_ordered_by_how_well_they_match(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
 }
 
+/// 並べている行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと）
+fn marked(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, _| view.marked_rows())
+}
+
+/// 名前と添え書き（今の言語の名前）を持つ項目
+fn labeled(english: &str, label: &str) -> Entry {
+    Entry {
+        label: label.to_string(),
+        ..entry(english, Run::Action(Box::new(CycleTabStyle)))
+    }
+}
+
+/// コマンドの一覧は、あいまい検索が一致させた文字を強調する。続いた文字は 1 つにまとめ、
+/// 何も打っていなければ強調しない
+#[gpui_kit::test]
+fn commands_mark_the_matched_characters(cx: &mut TestAppContext) {
+    let entries = vec![
+        labeled("tab bar: cycle style", "Cycle Tab Bar Style"),
+        labeled("editor: toggle soft wrap", "折り返しを切り替え"),
+    ];
+    let (view, _, cx) = open(cx, listed(entries));
+    assert_eq!(
+        marked(&view, cx),
+        [
+            "tab bar: cycle style | Cycle Tab Bar Style",
+            "editor: toggle soft wrap | 折り返しを切り替え",
+        ]
+    );
+    // 名前と添え書きで同点なら名前のほうを強調する
+    input(cx, "tab cy");
+    assert_eq!(
+        marked(&view, cx),
+        ["[tab] bar: [cy]cle style | Cycle Tab Bar Style"]
+    );
+    for _ in 0.."tab cy".len() {
+        press(cx, "backspace");
+    }
+    // 添え書き（日本語の名前）で一致したら、添え書きの中を文字の境界で強調する
+    input(cx, "折返");
+    assert_eq!(
+        marked(&view, cx),
+        ["editor: toggle soft wrap | [折]り[返]しを切り替え"]
+    );
+}
+
 #[gpui_kit::test]
 fn escape_dismisses(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, listed(commands()));
@@ -247,6 +293,15 @@ fn themes_narrow_by_fuzzy_match_and_preview_the_first(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), ["preview Solarized"]);
     press(cx, "enter");
     assert_eq!(taken(&events), ["choose Solarized"]);
+}
+
+/// テーマの名前も、一致した文字を強調する
+#[gpui_kit::test]
+fn themes_mark_the_matched_characters(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, three_themes_at_light());
+    assert_eq!(marked(&view, cx), ["Dark", "Light", "Solarized"]);
+    input(cx, "slz");
+    assert_eq!(marked(&view, cx), ["[S]o[l]ari[z]ed"]);
 }
 
 /// 候補の名前をそのまま中身にする
@@ -335,6 +390,43 @@ fn files_narrow_by_fuzzy_match_and_preview_the_first(cx: &mut TestAppContext) {
     assert_eq!(preview_text(&view, cx), "contents of b.txt");
     press(cx, "enter");
     assert_eq!(taken(&events), ["open /w/b.txt"]);
+}
+
+/// ファイルの検索は、ファイル名とフォルダの一致した文字を強調する。濁点を別の文字（U+3099）で書いた名前
+/// でも、見た目の 1 文字を丸ごと強調する（文字の途中で切らない）
+#[gpui_kit::test]
+fn files_mark_the_matched_characters(cx: &mut TestAppContext) {
+    let candidates = vec![
+        Candidate {
+            name: "b.txt".to_string(),
+            path: Some(PathBuf::from("/w/b.txt")),
+            source: Source::Directory,
+        },
+        Candidate {
+            name: "か\u{3099}ぎ.md".to_string(),
+            path: Some(PathBuf::from("/w/か\u{3099}ぎ.md")),
+            source: Source::Directory,
+        },
+    ];
+    let content = PaletteContent::Files {
+        candidates,
+        previews: Box::new(NamePreviews),
+    };
+    let (view, _, cx) = open(cx, content);
+    input(cx, "btx");
+    assert_eq!(marked(&view, cx), ["[b].[tx]t | /w/"]);
+    for _ in 0..3 {
+        press(cx, "backspace");
+    }
+    input(cx, "か");
+    assert_eq!(marked(&view, cx), ["[か\u{3099}]ぎ.md | /w/"]);
+    press(cx, "backspace");
+    // フォルダで一致したら、フォルダの中を強調する
+    input(cx, "w/");
+    assert_eq!(
+        marked(&view, cx),
+        ["b.txt | /[w/]", "か\u{3099}ぎ.md | /[w/]"]
+    );
 }
 
 /// 候補が 1 つもなくなったら、前に出していた候補のプレビューを残さない

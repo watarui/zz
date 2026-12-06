@@ -177,11 +177,30 @@ impl Files {
         self.editor.read(cx).value().to_string()
     }
 
+    /// 候補の行に出すファイル名とフォルダと、それぞれの強調する文字
+    fn marked(&self, ranked: &Ranked) -> Option<(Marked, Marked)> {
+        let candidate = self.candidates.get(ranked.index)?;
+        let folder = self.folders.get(ranked.index)?;
+        Some((
+            Marked::new(candidate.name.clone(), &ranked.positions, 0),
+            Marked::new(folder.clone(), &ranked.positions, 1),
+        ))
+    }
+
+    /// 並べている行のファイル名とフォルダ（強調する文字を `[…]` で囲む。並べる順）
+    #[cfg(test)]
+    pub(super) fn marked_rows(&self) -> Vec<String> {
+        self.shown
+            .iter()
+            .filter_map(|ranked| self.marked(ranked))
+            .map(|(name, folder)| Marked::bracketed_row(&name, &folder))
+            .collect()
+    }
+
     pub(super) fn list(&self, command: Command, colors: Colors) -> AnyElement {
         let items = self.shown.iter().filter_map(|ranked| {
             let candidate = self.candidates.get(ranked.index)?;
-            let name = Marked::new(candidate.name.clone(), &ranked.positions, 0);
-            let folder = Marked::new(self.folders[ranked.index].clone(), &ranked.positions, 1);
+            let (name, folder) = self.marked(ranked)?;
             let icon = match candidate.source {
                 Source::Tab(_) => IconName::File,
                 Source::Recent => IconName::Clock,
@@ -194,7 +213,11 @@ impl Files {
                         h_flex()
                             .w_full()
                             .gap_2()
-                            .child(div().flex_shrink_0().child(name.styled(colors.matched)))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(name.styled(Colors::matched_title())),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -202,7 +225,7 @@ impl Files {
                                     .truncate()
                                     .text_xs()
                                     .text_color(colors.muted)
-                                    .child(folder.styled(colors.matched)),
+                                    .child(folder.styled(colors.matched_detail())),
                             )
                             .child(
                                 Icon::new(icon)
