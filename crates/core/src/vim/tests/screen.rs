@@ -121,6 +121,36 @@ fn ctrl_caret_goes_back_to_the_tab_you_came_from() {
     }
 }
 
+/// `ga` `g8` はカーソルの文字（合成する文字ごと）を調べてステータスバーに出す。空の行は `NUL`。Visual では
+/// カーソルの側の文字を調べ、選んだまま。`.` には残さない（どれも Neovim で確かめた）
+#[test]
+fn ga_and_g8_show_the_character_under_the_cursor() {
+    let cases = [
+        ("a|bc", "ga", "<b>  98,  Hex 62,  Octal 142"),
+        (
+            "a|e\u{301}b",
+            "ga",
+            "<e>  101,  Hex 65,  Octal 145 < \u{301}> 769, Hex 0301, Octal 1401",
+        ),
+        ("a|e\u{301}b", "g8", "65 + cc 81"),
+        ("ab\n|\ncd", "ga", "NUL"),
+        ("ab\n|\ncd", "g8", "NUL"),
+        ("|abc", "vlga", "<b>  98,  Hex 62,  Octal 142"),
+    ];
+    for (before, keys, message) in cases {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.messages, [message], "{keys:?} on {before:?}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys:?} on {before:?}");
+    }
+    let mut vim = Harness::new("|abc");
+    vim.keys("vlga");
+    assert_eq!(vim.mode(), crate::vim::ModeKind::Visual);
+    let mut vim = Harness::new("|abcd");
+    vim.keys("xga.");
+    assert_eq!(vim.marked(), "|cd");
+}
+
 #[test]
 fn g_slash_opens_the_find_bar_only_in_normal_mode() {
     let mut vim = Harness::new("|abc");

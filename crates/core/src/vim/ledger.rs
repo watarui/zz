@@ -886,12 +886,6 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["ga"],
-        crate::text!("Show the code of the character under the cursor"),
-        Stance::OnRequest,
-        crate::text!("Needs a place to show it"),
-    ),
-    note(
         &["dv", "dV", "d Ctrl-v"],
         crate::text!(
             "Force an operator to work by characters, lines or a block (zz drops the operator)"

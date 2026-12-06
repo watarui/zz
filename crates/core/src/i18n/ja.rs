@@ -859,7 +859,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Natural for Japanese (in Vim, 人々 splits into two words)",
         "日本語として自然なほう（Vim では「人々」が 2 語に分かれる）",
     ),
-    ("Needs a place to show it", "出す場所が要る"),
     (
         "Needs the comment marks of each language",
         "言語ごとのコメントの記号が要る",
@@ -1448,8 +1447,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Show registers", "レジスタの中身"),
     (
-        "Show the code of the character under the cursor",
-        "カーソルの文字のコードを出す",
+        "Show the UTF-8 bytes of the character under the cursor",
+        "カーソルの文字の UTF-8 のバイトを出す",
+    ),
+    (
+        "Show the code of the character under the cursor (decimal, hex, octal)",
+        "カーソルの文字の番号を出す（10 進・16 進・8 進）",
     ),
     ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
@@ -1883,6 +1886,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz has a tab for each buffer, so the buffer commands and the tab commands do the same",
         "zz はバッファごとにタブを持つので、バッファのコマンドとタブのコマンドは同じことをする",
+    ),
+    (
+        "zz has no digraphs, so it never adds one (for a character with a digraph, Neovim writes Oct and adds Digr)",
+        "zz はダイグラフを持たないので出さない（ダイグラフのある文字では、Neovim は Oct と書いて Digr を足す）",
     ),
     ("zz has no folding", "zz に折りたたみはない"),
     (

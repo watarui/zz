@@ -313,6 +313,10 @@ pub enum KeyCommand {
     LineStartOnly,
     /// カーソルの行の下（Forward）/ 上に、回数分の空の行を足す。カーソルは同じ文字に残る（`]<Space>` `[<Space>`）
     BlankLines(Direction),
+    /// カーソルの文字の番号（10 進・16 進・8 進）をステータスバーに出す（`ga`）
+    CharacterCode,
+    /// カーソルの文字の UTF-8 のバイトを 16 進でステータスバーに出す（`g8`）
+    CharacterBytes,
 }
 
 /// タブの選び方（[`KeyCommand::Tab`]。回数の読み方は [`tab_requests`]）
@@ -657,6 +661,12 @@ pub const VIM: &[Binding] = &[
     command('/', NORMAL, KeyCommand::OpenFindBar)
         .after(Lead::G)
         .own(crate::text!("Opens the zz find bar without a modifier key (on Linux, Ctrl-F is the Vim page down). / stays the Vim search")),
+    // カーソルの文字を調べる（Visual では選んだまま）
+    command('a', NO_OPERATOR, KeyCommand::CharacterCode)
+        .after(Lead::G)
+        .differs(crate::text!("zz has no digraphs, so it never adds one (for a character with a digraph, Neovim writes Oct and adds Digr)")),
+    command('8', NO_OPERATOR, KeyCommand::CharacterBytes)
+        .after(Lead::G),
     // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
     command('I', NOT_NORMAL, KeyCommand::LineStartOnly)
         .after(Lead::G)

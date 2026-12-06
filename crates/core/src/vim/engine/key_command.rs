@@ -6,7 +6,7 @@
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Command, Overwrite, ScreenPosition};
+use crate::vim::command::{Command, Notice, Overwrite, ScreenPosition};
 use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};
 use crate::vim::state::{OnLeave, RepeatPlace};
 
@@ -116,10 +116,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.memory.desired_column = None;
                 self.move_cursor_or_head(line_start);
             }
-            KeyCommand::BlankLines(direction) => {
-                let count = self.take_count();
-                self.add_blank_lines(direction, count);
-            }
+            KeyCommand::BlankLines(direction) => self.add_blank_lines(direction),
+            KeyCommand::CharacterCode | KeyCommand::CharacterBytes => self.show_character(command),
         }
         self.clear_pending();
     }
@@ -173,5 +171,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor_or_head(target);
         }
         self.out.push(Command::ScrollCursorTo(position));
+    }
+
+    /// `ga` `g8`: カーソルの見た目の 1 文字（合成する文字も含める。空の行なら空）を調べて知らせる
+    fn show_character(&mut self, command: KeyCommand) {
+        let cursor = self.cursor();
+        let character = if cursor < self.text.line_range(self.text.line(cursor)).end {
+            self.text.substring(cursor..self.text.next(cursor))
+        } else {
+            String::new()
+        };
+        self.notify(if command == KeyCommand::CharacterBytes {
+            Notice::CharacterBytes(character)
+        } else {
+            Notice::CharacterCode(character)
+        });
     }
 }

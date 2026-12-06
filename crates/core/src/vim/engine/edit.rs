@@ -79,9 +79,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor(target);
     }
 
-    /// `]<Space>` `[<Space>`: カーソルの行の下（Forward）/ 上に、`count` 行の空の行を足す。カーソルは同じ文字に残る
+    /// `]<Space>` `[<Space>`: カーソルの行の下（Forward）/ 上に、回数分の空の行を足す。カーソルは同じ文字に残る
     /// （上に足したら、その分だけ後ろへずれる）。Neovim と同じく、上下に動くときの列は今の列から決め直す
-    pub(super) fn add_blank_lines(&mut self, direction: Direction, count: usize) {
+    pub(super) fn add_blank_lines(&mut self, direction: Direction) {
+        let count = self.take_count();
         let cursor = self.cursor();
         let line_range = self.text.line_range(self.text.line(cursor));
         let lines = "\n".repeat(count);

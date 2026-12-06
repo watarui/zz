@@ -224,6 +224,12 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::BlankLines(Backward) => {
             crate::text!("Add a blank line above (a count adds more)")
         }
+        KeyCommand::CharacterCode => {
+            crate::text!("Show the code of the character under the cursor (decimal, hex, octal)")
+        }
+        KeyCommand::CharacterBytes => {
+            crate::text!("Show the UTF-8 bytes of the character under the cursor")
+        }
     }
 }
 
