@@ -70,6 +70,8 @@ pub use find_bar::{
     CONTEXT as FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
     FocusPreviousFindField, HideFind, ShowFind, ShowReplace, UseSelectionForFind,
 };
+#[cfg(test)]
+pub use focus::FocusPlace;
 pub use grid::{
     CONTEXT as TABLE_CONTEXT, CopyAsMarkdown, DeleteColumns, DeleteRows, FILTER_CONTEXT,
     FilterByCell, FitColumnWidths, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,

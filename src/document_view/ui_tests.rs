@@ -22,6 +22,7 @@ mod git_menu;
 mod grid_basic;
 mod grid_column_widths;
 mod grid_filter;
+mod grid_focus;
 mod grid_header_row;
 mod grid_markdown_copy;
 mod grid_search_cells;

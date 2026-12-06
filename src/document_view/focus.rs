@@ -338,6 +338,55 @@ impl DocumentView {
     }
 }
 
+/// フォーカスのある場所（テストで確かめる。表の `DataTable` は置き場所と同じ扱いで [`Self::Holder`]）
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusPlace {
+    /// フォーカスの置き場所（か `DataTable`）
+    Holder,
+    /// エディタコンポーネント
+    Editor,
+    /// 表のセルの入力欄
+    CellEditor,
+    /// 表の絞り込みの入力欄
+    FilterInput,
+    /// 表の並べ替えの入力欄
+    SortInput,
+    /// 検索バーの入力欄（検索語か置換文字列）
+    FindInput,
+    /// Vim のコマンドラインの入力欄
+    CommandLine,
+    /// このタブの外か、上のどれでもない所
+    Elsewhere,
+}
+
+/// テストからフォーカスのある場所を読む窓口
+#[cfg(test)]
+impl DocumentView {
+    /// 今フォーカスのある場所
+    pub fn focus_place(&self, window: &Window, cx: &App) -> FocusPlace {
+        let focused = |handle: FocusHandle| handle.is_focused(window);
+        let table = self.body.table();
+        if focused(self.focus.holder.clone()) || self.grid_table_focused(window, cx) {
+            FocusPlace::Holder
+        } else if focused(self.state.read(cx).focus_handle(cx)) {
+            FocusPlace::Editor
+        } else if table.is_some_and(|pane| focused(pane.cell_editor_focus(cx))) {
+            FocusPlace::CellEditor
+        } else if self.grid_filter_focused(window, cx) {
+            FocusPlace::FilterInput
+        } else if self.grid_sort_focused(window, cx) {
+            FocusPlace::SortInput
+        } else if self.find.fields(window, cx).0.is_some() {
+            FocusPlace::FindInput
+        } else if focused(self.vim.command_line.read(cx).focus_handle(cx)) {
+            FocusPlace::CommandLine
+        } else {
+            FocusPlace::Elsewhere
+        }
+    }
+}
+
 /// メニューから来た元に戻す / やり直すを受ける（[`DocumentView::forward_undo`]）。
 ///
 /// このタブを借りる `cx.listener` にしないのは、[`DocumentView::change_text`] がこのタブを更新しながら

@@ -337,6 +337,20 @@ impl DocumentView {
             .is_some_and(|pane| pane.filter.is_focused(window, cx))
     }
 
+    /// 表の `DataTable` にフォーカスがあるか
+    pub(super) fn grid_table_focused(&self, window: &gpui_kit::Window, cx: &App) -> bool {
+        self.body
+            .table()
+            .is_some_and(|pane| pane.table.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// 固定して描いている見出しの行（描くための写しの行。表表示でなければ `None`）
+    pub(super) fn grid_pinned(&self, cx: &App) -> Option<usize> {
+        self.body
+            .table()
+            .and_then(|pane| pane.table.read(cx).delegate().pinned)
+    }
+
     /// 書いている途中のセルの、入力欄の中身
     pub(super) fn grid_draft(&self, cx: &App) -> Option<String> {
         let pane = self.body.table()?;
