@@ -2,7 +2,7 @@
 //!
 //! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::document_view::DocumentView`]）は、
 //! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる・
-//! ホームフォルダを知る、をすべてこの trait 越しに頼む。
+//! ホームフォルダを知る・OS の通知を出す、をすべてこの trait 越しに頼む。
 //! 本物は [`Disk`]（ディスクに読み書きする）。
 //! テストでは記憶だけの実装を渡すので、見えないウインドウでタブやパレットを動かしても、
 //! 利用者の設定フォルダやデータフォルダには触らない。
@@ -71,6 +71,17 @@ pub trait Host: Send + Sync {
 
     /// ファイルマネージャで見せる。`Reveal::Open` はフォルダを開き、`Reveal::Select` は親のフォルダで選ぶ
     fn reveal(&self, path: &Path, how: Reveal, cx: &App);
+
+    /// OS の通知（通知センター）に `title` と `body` を出す。前に出したものがまだあれば置き換える（置き換えられる
+    /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "通知を出す機能のための口だけを先に作った。呼ぶ側はまだない（テストは使う）"
+        )
+    )]
+    fn notify_os(&self, title: &str, body: &str, cx: &App);
 
     /// 設定ファイルを読む（ないときはデフォルト値）
     fn load_config(&self) -> Loaded;
@@ -217,6 +228,18 @@ impl Host for Disk {
         }
     }
 
+    /// GPUI の OS の通知（Linux は freedesktop の通知、macOS は通知センター）に渡す。印はいつも同じにして、
+    /// zz の通知を 1 つずつしか残さない。GPUI は、起動のはじめにアプリの名前（`App::set_app_identity`）を
+    /// 渡しておくことを求める。呼ぶ側を作るときに、起動で渡す
+    fn notify_os(&self, title: &str, body: &str, cx: &App) {
+        cx.show_system_notification(gpui_kit::SystemNotification {
+            tag: "zz".into(),
+            title: title.to_string().into(),
+            body: body.to_string().into(),
+            actions: Vec::new(),
+        });
+    }
+
     fn load_config(&self) -> Loaded {
         crate::config_file::load()
     }
@@ -286,3 +309,56 @@ impl Host for Disk {
 /// git も動かさず、テストが置いた情報と `HEAD` の中身を返す（[`memory::MemoryHost::with_git_status`]）
 #[cfg(test)]
 pub mod memory;
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::memory::MemoryHost;
+    use super::{Disk, Host as _};
+
+    /// 本物の環境は GPUI の OS の通知に渡す。同じ印なので、あとの通知が前のものに置き換わる
+    #[gpui_kit::test]
+    fn disk_posts_os_notifications_that_replace_each_other(cx: &mut TestAppContext) {
+        let disk = Disk {
+            child_env: crate::login_path::ChildEnv::default(),
+        };
+        cx.update(|cx| {
+            cx.set_app_identity("zz", "zz");
+            disk.notify_os("Saved", "a.txt", cx);
+            disk.notify_os("Done", "b.txt", cx);
+        });
+        let shown: Vec<(String, String)> = cx
+            .shown_system_notifications()
+            .iter()
+            .map(|shown| (shown.title.to_string(), shown.body.to_string()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Saved".to_string(), "a.txt".to_string()),
+                ("Done".to_string(), "b.txt".to_string()),
+            ]
+        );
+        let delivered = cx.delivered_system_notifications();
+        assert_eq!(delivered.len(), 1, "{delivered:?}");
+        assert_eq!(delivered[0].title.as_ref(), "Done");
+    }
+
+    /// テストの環境は、出すよう頼まれた通知を覚えておく（出した順）
+    #[gpui_kit::test]
+    fn memory_host_records_os_notifications(cx: &mut TestAppContext) {
+        let host = MemoryHost::default();
+        cx.update(|cx| {
+            host.notify_os("Saved", "a.txt", cx);
+            host.notify_os("Done", "b.txt", cx);
+        });
+        assert_eq!(
+            host.os_notifications(),
+            [
+                ("Saved".to_string(), "a.txt".to_string()),
+                ("Done".to_string(), "b.txt".to_string()),
+            ]
+        );
+    }
+}

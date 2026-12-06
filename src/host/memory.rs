@@ -43,6 +43,8 @@ pub struct MemoryHost {
     folders: Mutex<Vec<PathBuf>>,
     /// ファイルマネージャで見せたもの
     revealed: Mutex<Vec<(PathBuf, Reveal)>>,
+    /// OS の通知に出すよう頼まれたもの（題と本文）
+    os_notifications: Mutex<Vec<(String, String)>>,
     /// 書き出されたセッション（古い順）
     sessions: Mutex<Vec<SavedSession>>,
     /// 最後に書き出されたセッションの全体（保存していないタブの本文も。戻すテストに渡せる）
@@ -181,6 +183,11 @@ impl MemoryHost {
     /// ファイルマネージャで見せたもの（見せた順）
     pub fn revealed(&self) -> Vec<(PathBuf, Reveal)> {
         lock(&self.revealed).clone()
+    }
+
+    /// OS の通知に出すよう頼まれたもの（題と本文。頼まれた順）
+    pub fn os_notifications(&self) -> Vec<(String, String)> {
+        lock(&self.os_notifications).clone()
     }
 
     /// 動かすよう頼まれた外部コマンド（古い順）
@@ -382,6 +389,10 @@ impl Host for MemoryHost {
 
     fn reveal(&self, path: &Path, how: Reveal, _: &gpui_kit::App) {
         lock(&self.revealed).push((path.to_path_buf(), how));
+    }
+
+    fn notify_os(&self, title: &str, body: &str, _: &gpui_kit::App) {
+        lock(&self.os_notifications).push((title.to_string(), body.to_string()));
     }
 
     fn load_config(&self) -> Loaded {
