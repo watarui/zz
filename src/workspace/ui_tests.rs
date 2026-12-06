@@ -24,7 +24,7 @@
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`chat_tests`] | AI とのチャット（パレットから新しいチャットのタブを開く・送る・セッションに残る） |
-//! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help` で、読み取り専用の Markdown のタブが開く） |
+//! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

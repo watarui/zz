@@ -19,7 +19,6 @@ use zz_core::cli::Launch;
 use zz_core::encoding::{DecodedDocument, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
 
-use super::hosted::Hosted;
 use super::{Open, Workspace};
 use crate::host::Host;
 use crate::i18n::tf;
@@ -83,7 +82,8 @@ impl Workspace {
         self.recent.include_all(&paths, cx);
     }
 
-    /// 今の中身（文書のタブだけ。差分ビューアは残さない）。差分ビューアを選んでいたら、近くの文書のタブを選んでおく。
+    /// 今の中身（文書のタブだけ。差分ビューアと使い捨てのタブは残さない）。残さないタブを選んでいたら、近くの残すタブを
+    /// 選んでおく。
     /// まだ画面を作っていないタブは、戻したときの中身をそのまま残す。
     ///
     /// 保存していないタブの全文は、タブが版ごとに持つ写し（[`DocumentView::text`](crate::document_view::DocumentView::text)）を
@@ -91,14 +91,14 @@ impl Workspace {
     /// 打っている間に写すのは、打っているタブの新しい版の 1 回だけ（`session.snapshot` のスパンで測る）
     fn session(&self, cx: &App) -> Session {
         let _span = crate::telemetry::span("session.snapshot");
-        let is_document = |id| self.panes.get(&id).is_some_and(Hosted::is_document);
-        let tabs = self
+        let tabs: Vec<SavedTab> = self
             .hosted_in_order()
             .filter_map(|(tab, hosted)| hosted.saved(tab, cx))
             .collect();
+        let kept = |id| tabs.iter().any(|saved| saved.tab.id == id);
         Session {
+            selected: self.tabs.nearest_selected(kept),
             tabs,
-            selected: self.tabs.nearest_selected(is_document),
         }
     }
 }

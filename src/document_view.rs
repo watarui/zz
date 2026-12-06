@@ -243,6 +243,24 @@ impl DocumentView {
         Self::new(config, host, Document::scratch(), text.into(), window, cx)
     }
 
+    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::generated`]）
+    pub fn generated(
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        text: String,
+        language: zz_core::syntax::Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let document = Document::generated(language);
+        Self::new(config, host, document, text.into(), window, cx)
+    }
+
+    /// 使い捨てのタブか（[`Document::is_disposable`]。閉じる前に確かめず、セッションに残さない）
+    pub fn is_disposable(&self) -> bool {
+        self.document.is_disposable()
+    }
+
     /// 読み込んだファイル
     pub fn file(
         config: AppConfig,

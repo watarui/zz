@@ -180,12 +180,16 @@ impl Hosted {
         }
     }
 
-    /// セッションに残す中身（差分ビューアは残さない）。並び・ピン留めは今の `tab` にする。
-    /// まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）
+    /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの台帳）は残さない）。並び・ピン留めは今の
+    /// `tab` にする。まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）
     pub(super) fn saved(&self, tab: Tab, cx: &App) -> Option<SavedTab> {
         match self {
             Self::Shown { pane, .. } => {
-                let (snapshot, text, cursor) = pane.document()?.read(cx).saved_parts(cx);
+                let view = pane.document()?.read(cx);
+                if view.is_disposable() {
+                    return None;
+                }
+                let (snapshot, text, cursor) = view.saved_parts(cx);
                 Some(SavedTab {
                     tab,
                     snapshot,
@@ -193,6 +197,7 @@ impl Hosted {
                     cursor,
                 })
             }
+            Self::Deferred(deferred) if document(&deferred.saved).is_disposable() => None,
             Self::Deferred(deferred) => Some(SavedTab {
                 tab,
                 ..deferred.saved.clone()
