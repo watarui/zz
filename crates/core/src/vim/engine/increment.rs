@@ -28,7 +28,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Visual モードの `Ctrl-A` / `Ctrl-X`: 選んだ行ごとに、選んだ範囲の中の最初の数に足す。
     /// `progressive`（`g Ctrl-A`）なら、数のあった行ごとに 1 倍・2 倍…と増やす（連番を作る）。
-    /// 終わったら Visual を抜け、選択の頭へ（Vim と同じ）
+    /// 終わったら Visual を抜け、選択の頭へ（Vim と同じ。頭が行末より後ろなら行の最後の文字へ）
     pub(super) fn increment_visual(&mut self, visual: Visual, add: bool, progressive: bool) {
         let count = self.take_count();
         let step = signed(count, add);
@@ -58,7 +58,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         for (range, text) in edits.into_iter().rev() {
             self.replace(range, text);
         }
-        self.move_cursor(start);
+        // 数を変えるのは頭より後ろなので、変える前のテキストで丸めてよい
+        self.move_cursor(self.text.clamp_normal(start));
     }
 
     /// Visual モードの選択を行ごとに分けた範囲（改行は含めない）

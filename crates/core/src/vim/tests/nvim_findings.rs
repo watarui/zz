@@ -139,3 +139,18 @@ fn visual_operators_drop_the_pending_count_and_register() {
         ("|abcd\nefgh", "yl<C-v>j\"_~p", "A|abcd\nEfgh"),
     ]);
 }
+
+/// Visual の `Ctrl-A` `Ctrl-X`（`g` を前に付けても）のあとは選択の頭へ動くが、頭が行末より後ろ（矩形の上の行が
+/// 短い・`$` で改行まで選んだ）なら、Normal モードで置ける行の最後の文字へ（2026-12-06 に seed 8 で見つけた）
+#[test]
+fn visual_increment_does_not_leave_the_cursor_past_the_line_end() {
+    check(&[
+        (" \nwhy|?", "<C-v>kg<C-a>", "| \nwhy?"),
+        (" \nwhy|?", "<C-v>k<C-a>", "| \nwhy?"),
+        ("ab\nxyz|1", "<C-v>k<C-a>", "a|b\nxyz2"),
+        ("ab\nxyz|1", "<C-v>kg<C-x>", "a|b\nxyz0"),
+        ("x\nab|c", "vk$<C-a>", "|x\nabc"),
+        // 前から同じだったもの
+        ("\n|3", "<C-v>k$<C-a>", "|\n4"),
+    ]);
+}
