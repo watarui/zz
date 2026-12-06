@@ -267,6 +267,10 @@ key_table! {
     normal_named_register_yanks_and_puts: Normal, Plain("\"ayyj\"ap"), Text("abc def\nghi\nabc def\n", Normal), Text("abc def\nghi\nabc def\n", Normal);
     normal_black_hole_register_keeps_the_unnamed_register: Normal, Plain("yyj\"_ddP"), Text("abc def\nabc def\n", Normal), Text("abc def\nabc def\n", Normal);
 
+    // ---- オペレータのあとの `v` `V` `Ctrl-V`（範囲の形を決める）は、どちらの OS でも Vim ----
+    normal_d_v_j_deletes_by_characters: Normal, Plain("ldvj"), Text("ahi\n", Normal), Text("ahi\n", Normal);
+    normal_d_ctrl_v_j_deletes_a_block: Normal, Plain("d<c-v>j"), Text("bc def\nhi\n", Normal), Text("bc def\nhi\n", Normal);
+
     // ---- Visual の `$` は改行の位置まで（`v$d` で次の行とつながる） ----
     visual_dollar_then_d_joins_the_next_line: Visual, Plain("$d"), Text("ghi\n", Normal), Text("ghi\n", Normal);
 }

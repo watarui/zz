@@ -6,7 +6,7 @@
 
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
-use crate::vim::keymap::{self, Bound, Chord, Lead, Motion};
+use crate::vim::keymap::{self, Bound, Chord, KeyCommand, Lead, Motion};
 use crate::vim::state::{CharCommand, Prefix, RegisterName, VisualKind};
 
 use super::Step;
@@ -20,8 +20,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     pub(super) fn normal_key(&mut self, key: Key, control: bool) {
         if control {
-            self.control_key(key);
-            self.clear_pending();
+            if !self.control_key(key) {
+                self.clear_pending();
+            }
             return;
         }
         let visual = self.vim.mode.visual();
@@ -134,10 +135,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Ctrl を押したキー: 前置きのあとの行（`g Ctrl-a`）があればそれを、なければ前置きなしの行を引く。
     /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-d` はスクロールする。Neovim は何もしないが、
-    /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）
-    fn control_key(&mut self, key: Key) {
+    /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）。
+    ///
+    /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-v`。範囲を矩形にして、オペレータを待ったまま）
+    fn control_key(&mut self, key: Key) -> bool {
         let Key::Char(ch) = key else {
-            return;
+            return false;
         };
         let chord = Chord::Control(ch);
         let after_lead = match self.vim.pending.prefix {
@@ -145,7 +148,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(Prefix::TextObject(_) | Prefix::Char(_)) | None => None,
         };
         let bound = after_lead.or_else(|| self.lookup(None, chord));
+        let keeps = matches!(bound, Some(Bound::Command(KeyCommand::ForceMotion(_))));
         self.run_bound(bound);
+        keeps
     }
 
     /// `r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` `"` のあとの 1 文字

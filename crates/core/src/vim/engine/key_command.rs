@@ -31,6 +31,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.open_line(direction, count);
             }
             KeyCommand::Visual(kind) => self.switch_visual(kind),
+            // オペレータを待ったまま、次のモーションの範囲の形を決める（重ねたら後のもの。Neovim と同じ）
+            KeyCommand::ForceMotion(kind) => {
+                self.vim.pending.force = Some(kind);
+                return;
+            }
             KeyCommand::SwapVisualEnds => self.swap_visual_ends(),
             KeyCommand::Reselect => self.reselect_visual(),
             KeyCommand::VisualLines { operator, block } => {

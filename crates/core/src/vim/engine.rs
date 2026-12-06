@@ -84,9 +84,11 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         .visual()
         .map_or(view.selection.start, |visual| visual.head);
     let register = vim.pending.register;
+    let force = vim.pending.force;
     let mut step = Step {
         vim,
         register,
+        force,
         text: VimText::at_cursor(view.text, cursor),
         view,
         out: Vec::new(),
@@ -150,6 +152,9 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     /// このキーで当てるコマンドのレジスタ（前のキーまでに `"a` などで選んだもの。打ちかけのキーを捨てても、
     /// このキーの間は残す）
     register: Option<RegisterName>,
+    /// このキーで当てるオペレータの範囲の形（前のキーまでに `dv` などで決めたもの。[`Pending::force`]。
+    /// テキストオブジェクトや検索の確定は、打ちかけを捨ててから当てるので、このキーの間は残す）
+    force: Option<VisualKind>,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<Command>,

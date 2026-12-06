@@ -156,6 +156,15 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::Visual(VisualKind::Char) => crate::text!("Select characters (Visual)"),
         KeyCommand::Visual(VisualKind::Line) => crate::text!("Select lines (Visual Line)"),
         KeyCommand::Visual(VisualKind::Block) => crate::text!("Select a block (Visual Block)"),
+        KeyCommand::ForceMotion(VisualKind::Char) => crate::text!(
+            "Make the operator work by characters (a characterwise motion switches inclusive / exclusive)"
+        ),
+        KeyCommand::ForceMotion(VisualKind::Line) => {
+            crate::text!("Make the operator work by lines")
+        }
+        KeyCommand::ForceMotion(VisualKind::Block) => {
+            crate::text!("Make the operator work on a block")
+        }
         KeyCommand::SwapVisualEnds => crate::text!("Go to the other end of the selection"),
         KeyCommand::Reselect => crate::text!("Reselect the last selection"),
         KeyCommand::VisualLines { operator, block } => visual_lines_text(operator, block),

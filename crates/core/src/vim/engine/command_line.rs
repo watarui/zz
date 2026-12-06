@@ -22,6 +22,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             origin,
             visual,
             operator,
+            force: self.vim.pending.force,
             typing: Typing::NotYet,
         });
         self.out.push(Command::OpenCommandLine(prompt));

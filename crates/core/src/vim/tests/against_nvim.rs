@@ -54,7 +54,8 @@
 //!
 //! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に
 //! `"a` `"b` `"A` `"0` `"_` を付ける。`"+` は OS のクリップボードなので比べない。番号付きのレジスタ（`"1`）は
-//! zz にないので作らない。Insert モードでは `Ctrl-R` で `"` `a` `0` のレジスタも入れ、`Ctrl-T` `Ctrl-D`
+//! zz にないので作らない。オペレータのあとには、ときどき `v` `V` `Ctrl-V`（範囲の形を決める）も付ける。
+//! Insert モードでは `Ctrl-R` で `"` `a` `0` のレジスタも入れ、`Ctrl-T` `Ctrl-D`
 //! `0 Ctrl-D` で字下げをずらす。
 //!
 //! 作らないキーで、違ってよいと決めたもの: Tab を含む入力の `.`（Neovim はキーを打ち直すので列で空白の数が
@@ -365,7 +366,17 @@ fn operator_command(rng: &mut Rng) -> String {
     if target == "0" {
         count = "";
     }
-    format!("{width}{register}{count}{operator}{target}{rest}{unset}")
+    let force = force(rng);
+    format!("{width}{register}{count}{operator}{force}{target}{rest}{unset}")
+}
+
+/// オペレータのあとに付ける `v` `V` `Ctrl-V`（範囲の形を決める。ときどき）
+fn force(rng: &mut Rng) -> &'static str {
+    if rng.chance(15) {
+        rng.pick(&["v", "V", "<C-v>"])
+    } else {
+        ""
+    }
 }
 
 /// `gq` `gw` の前に、整形する幅を半分の割合で狭く決める（短い行でも折り返すように）。あとで 0 に戻すキーも
@@ -455,8 +466,9 @@ fn command(rng: &mut Rng) -> String {
         _ => match rng.below(3) {
             0 => {
                 let operator = rng.pick(&["", "", "d", "c"]);
+                let force = if operator.is_empty() { "" } else { force(rng) };
                 let search = format!(
-                    "{operator}{}{}<CR>",
+                    "{operator}{force}{}{}<CR>",
                     rng.pick(&["/", "?"]),
                     rng.pick(SEARCH_PATTERNS)
                 );
@@ -900,7 +912,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, typed);
     }
-    let checks: [(Skip, bool); 10] = [
+    let checks: [(Skip, bool); 11] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -923,6 +935,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
         (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
         (Skip::CountedInsertShift, counted_insert_shift(vim, key)),
+        (Skip::QuoteBetweenStrings, quote_between_strings(vim, key)),
     ];
     checks
         .into_iter()
@@ -1036,10 +1049,27 @@ fn remembered_column(vim: &Harness) -> DisplayColumn {
 /// 次に `key` を打つと、大文字・小文字のオペレータ（`gu` `gU` `g~` と `g?`）が行頭から動かないモーション（`0` `h`、
 /// 回数のない `|`、最初の空白でない文字が行頭の `^`、テキストの先頭の `{` `(`）で当たる（それを繰り返す `.`
 /// も）。Neovim は空の範囲の終わりを 1 文字戻すので、最初の行では 1 文字、ほかの行では行全体を変える。zz は
-/// 何も変えない
+/// 何も変えない。オペレータのあとの `v` で排他的な文字単位にしたモーション・テキストオブジェクトも、行頭から
+/// 打つか、テキストオブジェクトなら（`g~v~` `g?vip`。行頭から行頭までの空の範囲になりうる）
 fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
-    if vim.vim.mode != Mode::Normal || pending.prefix.is_some() {
+    if vim.vim.mode != Mode::Normal {
+        return false;
+    }
+    let case_operator = matches!(
+        pending.operator,
+        Some((
+            Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13,
+            _
+        ))
+    );
+    if case_operator && pending.force == Some(VisualKind::Char) {
+        let cursor = vim.selection.start;
+        let text = VimText::new(&vim.text);
+        return text.line_range(text.line(cursor)).start == cursor
+            || matches!(pending.prefix, Some(Prefix::TextObject(_)));
+    }
+    if pending.prefix.is_some() {
         return false;
     }
     let motion = match (pending.operator, key) {
@@ -1061,6 +1091,20 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
             if !case_operator {
                 return false;
             }
+            // オペレータのあとの `v`（上と同じく、テキストオブジェクトなら行頭でなくても）
+            let forced = keys
+                .windows(3)
+                .any(|keys| matches!(keys, [Some('g'), Some('u' | 'U' | '~' | '?'), Some('v')]));
+            if forced {
+                let cursor = vim.selection.start;
+                let text = VimText::new(&vim.text);
+                return text.line_range(text.line(cursor)).start == cursor
+                    || keys
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .is_some_and(|key| matches!(key, Some('i' | 'a')));
+            }
             keys.last().copied().flatten()
         }
         _ => return false,
@@ -1079,8 +1123,20 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
 }
 
 /// 矩形の Visual で、矩形の行に全角の文字がある（zz は矩形の列を書記素の数で数え、Neovim は見た目の列で
-/// 数えるので、選ぶ文字が違う）
+/// 数えるので、選ぶ文字が違う）。オペレータのあとの `Ctrl-V` で矩形にするときも
 fn block_over_wide_characters(vim: &Harness) -> bool {
+    // オペレータのあとの `Ctrl-V` で矩形にするなら、どこまで届くか分からないのでテキスト全体を見る
+    let forced = match &vim.vim.mode {
+        Mode::CommandLine(line) => line.force == Some(VisualKind::Block),
+        _ => vim.vim.pending.force == Some(VisualKind::Block),
+    };
+    if forced {
+        return vim
+            .text
+            .as_str()
+            .chars()
+            .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2));
+    }
     let Some(visual) = vim.vim.mode.visual() else {
         return false;
     };
@@ -1297,6 +1353,42 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// 次に `key` を打つと、引用符のテキストオブジェクトを 2 つの文字列の間で当てる（[`Skip::QuoteBetweenStrings`]）:
+/// カーソルが引用符の上になく、その前に（行頭から数えて。`\` のあとの引用符は数えない）偶数個の引用符があり、
+/// 後ろにも引用符がある
+fn quote_between_strings(vim: &Harness, key: &str) -> bool {
+    let mut chars = key.chars();
+    let (Some(Prefix::TextObject(_)), Some(quote @ ('"' | '\'' | '`')), None) =
+        (vim.vim.pending.prefix, chars.next(), chars.next())
+    else {
+        return false;
+    };
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    let text = VimText::new(&vim.text);
+    let line = text.line_range(text.line(cursor));
+    let column = cursor - line.start;
+    let (mut before, mut after) = (0_usize, 0_usize);
+    let mut escaped = false;
+    for (index, ch) in vim.text.as_str()[line].char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            match index.cmp(&column) {
+                std::cmp::Ordering::Less => before += 1,
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => after += 1,
+            }
+        }
+    }
+    before > 0 && before.is_multiple_of(2) && after > 0
 }
 
 /// 次に `key` を打つと、Insert モードの `Ctrl-T` `Ctrl-D` を回数付きの入力か矩形の挿入の中で打つか、それを含む
@@ -1600,6 +1692,7 @@ fn every_skip_has_a_case() {
             Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
+            Skip::QuoteBetweenStrings => ("\"a\" |b \"c\"", "di\""),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }

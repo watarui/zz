@@ -254,6 +254,9 @@ pub enum KeyCommand {
     OpenLine(Direction),
     /// Visual に入る（`v` `V` `Ctrl-v`）。Visual では種類を変え、同じ種類なら抜ける
     Visual(VisualKind),
+    /// オペレータのあとの `v` `V` `Ctrl-v`: 次のモーション・テキストオブジェクトの範囲を文字・行・矩形にする
+    /// （文字単位のモーションに `v` なら、包含と排他を入れ替える）
+    ForceMotion(VisualKind),
     /// 選択の両端を入れ替える（Visual の `o`）
     SwapVisualEnds,
     /// 直前の選択を選び直す（`gv`）
@@ -563,6 +566,8 @@ pub const VIM: &[Binding] = &[
     // Visual
     command('v', NO_OPERATOR, KeyCommand::Visual(VisualKind::Char)),
     command('V', NO_OPERATOR, KeyCommand::Visual(VisualKind::Line)),
+    command('v', OPERATOR, KeyCommand::ForceMotion(VisualKind::Char)),
+    command('V', OPERATOR, KeyCommand::ForceMotion(VisualKind::Line)),
     command('o', VISUAL, KeyCommand::SwapVisualEnds),
     // 矩形では左右の角を入れ替える（矩形だけのキーとして表より先に見る。`engine/block.rs`）
     command('O', VISUAL, KeyCommand::SwapVisualEnds),
@@ -606,6 +611,7 @@ pub const VIM: &[Binding] = &[
         "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
     )),
     control('v', KeyCommand::Visual(VisualKind::Block)),
+    ctrl('v', OPERATOR, Bound::Command(KeyCommand::ForceMotion(VisualKind::Block))),
     control('a', increment(Sign::Add, false)),
     control('x', increment(Sign::Subtract, false)),
     control('d', scroll_page(true, Direction::Forward)),

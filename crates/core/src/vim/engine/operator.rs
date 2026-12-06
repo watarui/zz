@@ -1,13 +1,15 @@
 //! オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~` `g?` `gq` `gw`）を範囲に当てる
 //!
 //! 範囲はモーション・テキストオブジェクト・Visual モードの選択から来る。矩形選択は `block.rs`。
+//! オペレータのあとの `v` `V` `Ctrl-V`（`dvj` `dVw` `d Ctrl-V j`）は、範囲の形を変えてから当てる
+//! （[`Step::forced`]）。
 
 use std::ops::Range;
 
 use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::ex::ShiftDirection;
-use crate::vim::state::{Mode, OnLeave, Operator};
+use crate::vim::state::{Mode, OnLeave, Operator, Visual, VisualKind};
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
@@ -132,15 +134,79 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         rest.trim_matches([' ', '\t']).is_empty()
     }
 
+    /// オペレータのあとの `v` `V`（[`Step::force`]）で、`to` で終わる `kind` の範囲の形を変える
+    /// （Neovim の `motion_force`）。`v` は行単位なら排他的な文字単位にし、文字単位なら包含と排他を入れ替える。
+    /// `V` は行単位にする。
+    ///
+    /// 排他的な範囲が行末（最後の文字の後ろ）で終わるなら、先に最後の文字までの包含にしておく（Neovim はそう
+    /// 持つ。`adjust_cursor`。`dvw` `dvl` はそこから入れ替える）
+    fn forced(&self, to: usize, kind: MotionKind, force: VisualKind) -> (usize, MotionKind) {
+        let line = self.text.line_range(self.text.line(to));
+        let (to, kind) = if kind == MotionKind::Exclusive && to == line.end && to > line.start {
+            (self.text.previous(to), MotionKind::Inclusive)
+        } else {
+            (to, kind)
+        };
+        let kind = match (force, kind) {
+            (VisualKind::Line, _) => MotionKind::Linewise,
+            (_, MotionKind::Linewise | MotionKind::Inclusive) => MotionKind::Exclusive,
+            (_, MotionKind::Exclusive) => MotionKind::Inclusive,
+        };
+        (to, kind)
+    }
+
+    /// オペレータのあとの `v` `V` `Ctrl-V`（[`Step::force`]）を当てる。矩形なら、動く前と動いた先を角にした矩形の
+    /// Visual でオペレータを当て終えて `None`。ほかは範囲の終わりと種類（`v` `V` で変えたもの）と、形を決めたか。
+    /// `visual`（Visual モードの選択に当てる）なら何もしない
+    fn apply_force(
+        &mut self,
+        operator: Operator,
+        (from, to): (usize, usize),
+        kind: MotionKind,
+        visual: bool,
+    ) -> Option<(usize, MotionKind, bool)> {
+        let force = match self.force.take().filter(|_| !visual) {
+            // 整形は矩形でも行に当てる。`gw` のカーソルは動く前の所へ戻すので、行単位と同じに扱う（Neovim と同じ）
+            Some(VisualKind::Block)
+                if matches!(operator, Operator::Format | Operator::FormatKeepCursor) =>
+            {
+                Some(VisualKind::Line)
+            }
+            force => force,
+        };
+        match force {
+            Some(VisualKind::Block) => {
+                let (to, _) = self.forced(to, kind, VisualKind::Char);
+                self.clear_pending();
+                self.vim.mode = Mode::Visual(Visual {
+                    kind: VisualKind::Block,
+                    anchor: from,
+                    head: to,
+                });
+                self.apply_visual_operator(operator);
+                None
+            }
+            Some(force) => {
+                let (to, kind) = self.forced(to, kind, force);
+                Some((to, kind, true))
+            }
+            None => Some((to, kind, false)),
+        }
+    }
+
     /// `from` から `to` までにオペレータを当てる。`visual` なら包含の範囲に改行も含める。
     pub(super) fn apply_operator(
         &mut self,
         operator: Operator,
         from: usize,
         to: usize,
-        mut kind: MotionKind,
+        kind: MotionKind,
         visual: bool,
     ) {
+        let Some((to, mut kind, forced)) = self.apply_force(operator, (from, to), kind, visual)
+        else {
+            return;
+        };
         self.clear_pending();
         let mut landing = self.kept_landing(self.cursor());
         self.vim.memory.desired_column = None;
@@ -173,8 +239,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
             }
         }
+        // 形を決めた範囲は行単位にしない（Neovim の `motion_force`）
         if operator == Operator::Delete
             && !visual
+            && !forced
             && self.blank_around(lower, upper, last_line, kind)
         {
             kind = MotionKind::Linewise;

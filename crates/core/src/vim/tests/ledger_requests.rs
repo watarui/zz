@@ -1027,3 +1027,83 @@ fn insert_ctrl_t_and_ctrl_d_repeat_with_dot_and_macros() {
         ("|abc", "A<C-t>Z<Esc>U", "ab|c"),
     ]);
 }
+
+/// オペレータのあとの `v`: 行単位のモーションは排他的な文字単位に、文字単位のモーションは包含と排他を入れ替える。
+/// 行末で止まる `w` `l` は最後の文字までの包含として入れ替える（Neovim と同じ）
+#[test]
+fn v_after_an_operator_works_by_characters() {
+    check(&[
+        ("a|bc\ndef\nghi", "dvj", "a|ef\nghi"),
+        ("a|bc\ndef\nghi", "dvk", "a|bc\ndef\nghi"),
+        ("ab|c\ndef\nghi", "jdvk", "ab|f\nghi"),
+        ("a|bc def", "dvw", "a|ef"),
+        ("a|bc def", "dve", "a|c def"),
+        ("a|bc def", "dvl", "a| def"),
+        ("a|bc def", "dvh", "|c def"),
+        ("ab|c def", "dvb", "| def"),
+        ("a|bc def", "dv$", "a|f"),
+        ("a|bc def", "dvfe", "a|ef"),
+        ("a|bc def", "dvtd", "a| def"),
+        ("a|bc\ndef\nghi", "dvd", "|bc\ndef\nghi"),
+        ("a|bc\ndef\nghi", "dvjp", "ae|bc\ndf\nghi"),
+        ("a|bc def", "dvvw", "a|ef"),
+        ("a|bc def", "dv<Esc>x", "a|c def"),
+        ("a|bc def", "cvwZ<Esc>", "a|Zc def"),
+        ("a|bc def", "yvwP", "abc |dbc def"),
+        ("a|bc\ndef", ">vj", " |   abc\n    def"),
+        ("a|bc\ndef", "gUvj", "a|BC\nDef"),
+        ("a|bc def", "2dvw", "a|f"),
+        ("a|bc def ghi", "dv2w", "a|hi"),
+        ("a|bc\ndef\nghi", "dv/e<CR>", "a|f\nghi"),
+        ("a|bc\ndef\nghi", "dvG", "a|hi"),
+        ("a|bc\ndef\nghi", "dvgg", "a|bc\ndef\nghi"),
+        ("abc\nd|ef\nghi", "dv-", "|ef\nghi"),
+        ("abc\nd|ef\nghi", "dv+", "abc\n|d\nghi"),
+        // テキストオブジェクトは最後の文字までの包含から入れ替える。段落は行単位から
+        ("a|bc\ndef\n\nghi", "dvip", "|def\n\nghi"),
+        ("a|bc\ndef\n\nghi", "dvap", "|\nghi"),
+        ("a|bc (def) g", "f(dvi(", "abc (|f) g"),
+        ("a|bc (def) g", "f(dva(", "abc |) g"),
+        ("a|bc def", "dviw", "|c def"),
+    ]);
+}
+
+/// オペレータのあとの `V` は行単位、`Ctrl-V` は動く前と動いた先を角にした矩形（後に打ったものが効く）
+#[test]
+fn shift_v_and_ctrl_v_after_an_operator_work_by_lines_and_blocks() {
+    check(&[
+        ("a|bc\ndef\nghi", "dVw", "d|ef\nghi"),
+        ("a|bc def", "dVw", "|"),
+        ("a|bc\ndef\nghi", "dVd", "d|ef\nghi"),
+        ("a|bc def", "dvVw", "|"),
+        ("a|bc\ndef\nghi", "dV/e<CR>", "g|hi"),
+        ("a|bc def", "dVi(", "a|bc def"),
+        ("a|bc\ndef\nghi", "d<C-v>j", "a|c\ndf\nghi"),
+        ("a|bc\ndef\nghi", "d<C-v>2j", "a|c\ndf\ngi"),
+        ("a|bc\ndef\nghi", "d<C-v>w", "|a\ndef\nghi"),
+        ("abc\nd|ef\nghi", "d<C-v>k", "a|c\ndf\nghi"),
+        ("abc\nd|ef\nghi", "d<C-v>gg", "a|c\ndf\nghi"),
+        ("a|bc def\nghi jkl", "d<C-v>je", "ac de|f\ngi jkl"),
+        ("a|bc\ndef\nghi", "d<C-v>d", "|c\ndef\nghi"),
+        ("a|bc def", "dV<C-v>w", "a|ef"),
+        ("a|bc\ndef", "gU<C-v>j", "a|Bc\ndEf"),
+        ("a|bc\ndef", "c<C-v>jZ<Esc>", "a|Zc\ndZf"),
+        ("a|bc\ndef", "y<C-v>jP", "a|bbc\ndeef"),
+        ("a|bc\ndef\nghi", "d<C-v>/f<CR>", "|a\nd\nghi"),
+        // 整形は矩形でも行に当てる。`gw` のカーソルは動く前の所
+        ("a|bc\ndef", "gw<C-v>j", "a|bc def"),
+        ("a|bc\ndef", "gq<C-v>j", "|abc def"),
+    ]);
+}
+
+/// `.` は形を決めたまま繰り返す
+#[test]
+fn forced_motions_repeat_with_dot() {
+    check(&[
+        ("a|bc\ndef\nghi", "dvj.", "a|hi"),
+        ("a|bc\ndef\nghi", "d<C-v>j.", "|a\nd\nghi"),
+        ("a|bc def ghi", "dvw.", "a|hi"),
+        ("a|bc\ndef\nghi", "gU<C-v>jj.", "aBc\nd|Ef\ngHi"),
+        ("a|bc def\nghi", "g?vej.", "aoc def\ng|ui"),
+    ]);
+}

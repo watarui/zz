@@ -7,7 +7,7 @@
 //! （Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は広げない。
 
 use crate::text::TextSource;
-use crate::vim::state::{Scope, Visual, VisualKind};
+use crate::vim::state::{Operator, Scope, Visual, VisualKind};
 use crate::vim::text::{InnerBlock, ParagraphGrowth, SentenceObject};
 
 use super::Step;
@@ -106,13 +106,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         if let Some(operator) = operator {
-            self.apply_operator(
-                operator,
-                range.start,
-                range.end,
-                MotionKind::Exclusive,
-                false,
-            );
+            self.apply_to_object(operator, range.start, range.end);
+        }
+    }
+
+    /// テキストオブジェクトの範囲 `start..end`（排他的）にオペレータを当てる。オペレータのあとの `v` `Ctrl-V` で
+    /// 範囲の形を決めていたら、Neovim と同じく最後の文字までの包含として渡す（`v` はそこから排他的に入れ替える。
+    /// 次の行の頭で終わる範囲は、Neovim も排他的に持つのでそのまま）
+    fn apply_to_object(&mut self, operator: Operator, start: usize, end: usize) {
+        let line_start = self.text.line_range(self.text.line(end)).start;
+        if matches!(self.force, Some(VisualKind::Char | VisualKind::Block))
+            && end > start
+            && end != line_start
+        {
+            let last = self.text.previous(end);
+            self.apply_operator(operator, start, last, MotionKind::Inclusive, false);
+        } else {
+            self.apply_operator(operator, start, end, MotionKind::Exclusive, false);
         }
     }
 
@@ -144,7 +154,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         if let Some(operator) = operator {
             let end = block.end(&self.text);
-            self.apply_operator(operator, block.start, end, MotionKind::Exclusive, false);
+            self.apply_to_object(operator, block.start, end);
         }
     }
 

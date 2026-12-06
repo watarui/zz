@@ -173,7 +173,7 @@ pub enum Skip {
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
     /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
-    /// `g~{`。繰り返す `.` も）
+    /// `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` も。繰り返す `.` も）
     CaseOperatorAtLineStart,
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
     BackwardsExRange,
@@ -215,6 +215,9 @@ pub enum Skip {
     /// 回数付きの `.` で繰り返す。Neovim は回数の分だけキーを打ち直して何度もずらし、矩形では字下げの一部を
     /// ほかの行に写す
     CountedInsertShift,
+    /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
+    /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
+    QuoteBetweenStrings,
 }
 
 impl Skip {
@@ -238,6 +241,7 @@ impl Skip {
         Self::EmptyLastLine,
         Self::RegisterPutInInsert,
         Self::CountedInsertShift,
+        Self::QuoteBetweenStrings,
     ];
 }
 
@@ -461,9 +465,9 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::ctrl('v')]),
     note(
-        &["gu0", "g~h", "gU^", "g~{"],
+        &["gu0", "g~h", "gU^", "g~{", "g~v~"],
         crate::text!(
-            "At the line start, a case operator with a motion that does not move changes nothing"
+            "At the line start, a case operator with a motion that does not move (or an empty range made with v, as in g~v~) changes nothing"
         ),
         skipped(Skip::CaseOperatorAtLineStart),
         crate::text!("Neovim changes one character (the whole line on later lines). A Vim quirk"),
@@ -621,6 +625,13 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::other("Ctrl-t", INSERT)]),
+    note(
+        &["ci\""],
+        crate::text!("Between two strings, the next string is taken"),
+        skipped(Skip::QuoteBetweenStrings),
+        crate::text!("Vim pairs quotes counting from the line start. The zz way is more natural"),
+    )
+    .on(TEXT_OBJECT),
     // Neovim と違う。差分テストはそのキーを作らない
     note(
         &["u", "Ctrl-r"],
@@ -755,13 +766,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Natural for Japanese (in Vim, 人々 splits into two words)"),
     )
     .on(&[Row::key('w'), Row::key('b'), Row::key('e')]),
-    note(
-        &["ci\""],
-        crate::text!("Between two strings, the next string is taken"),
-        OUT_OF_SCOPE,
-        crate::text!("Vim pairs quotes counting from the line start. The zz way is more natural"),
-    )
-    .on(TEXT_OBJECT),
     note(
         &["\"a", "\"0", "\"_"],
         crate::text!("Writing to a named register, \"0 or \"_ leaves the OS clipboard alone"),
@@ -910,14 +914,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Show the code of the character under the cursor"),
         Stance::OnRequest,
         crate::text!("Needs a place to show it"),
-    ),
-    note(
-        &["dv", "dV", "d Ctrl-v"],
-        crate::text!(
-            "Force an operator to work by characters, lines or a block (zz drops the operator)"
-        ),
-        Stance::OnRequest,
-        crate::text!("Rarely typed. Selecting first with v, V or Ctrl-v does the same"),
     ),
     // 入れない
     note(

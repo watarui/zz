@@ -145,8 +145,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Ask AI", "AI に頼む"),
     ("Asking AI…", "AI に問い合わせています…"),
     (
-        "At the line start, a case operator with a motion that does not move changes nothing",
-        "行頭で、動かないモーションを付けた大文字・小文字のオペレータは何も変えない",
+        "At the line start, a case operator with a motion that does not move (or an empty range made with v, as in g~v~) changes nothing",
+        "行頭で、動かないモーション（v で空にした範囲も。g~v~）を付けた大文字・小文字のオペレータは何も変えない",
     ),
     ("Back to Normal", "Normal に戻る"),
     (
@@ -554,10 +554,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Folder of the current file", "今のファイルのフォルダ"),
     ("Folding", "折りたたみ"),
-    (
-        "Force an operator to work by characters, lines or a block (zz drops the operator)",
-        "オペレータを文字単位・行単位・矩形で当てさせる（zz はオペレータを捨てる）",
-    ),
     ("Format the lines", "行を整形する"),
     (
         "Format the lines and keep the cursor",
@@ -785,6 +781,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Make Executable", "実行できるようにする"),
     ("Make Non-Executable", "実行できないようにする"),
     ("Make lowercase", "小文字にする"),
+    (
+        "Make the operator work by characters (a characterwise motion switches inclusive / exclusive)",
+        "オペレータを文字単位で当てる（文字単位のモーションなら、包含と排他を入れ替える）",
+    ),
+    (
+        "Make the operator work by lines",
+        "オペレータを行単位で当てる",
+    ),
+    (
+        "Make the operator work on a block",
+        "オペレータを矩形に当てる",
+    ),
     ("Make uppercase", "大文字にする"),
     (
         "Many matches in a large file must not freeze the screen",
@@ -1140,10 +1148,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Rarely typed. 0 Ctrl-d deletes all the indent",
         "めったに打たない。0 Ctrl-d で字下げをすべて消せる",
-    ),
-    (
-        "Rarely typed. Selecting first with v, V or Ctrl-v does the same",
-        "めったに打たない。先に v・V・Ctrl-v で選べば同じことができる",
     ),
     ("Rarely used", "めったに使わない"),
     (

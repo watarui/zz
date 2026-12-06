@@ -133,7 +133,8 @@ fn angle_bracket_text_object() {
     assert_eq!(vim.marked(), "x | y");
 }
 
-/// オペレータのあとの `r` `m` `Z` `Ctrl-V` `gv` はオペレータごと取り消す（次のキーは新しいコマンド）
+/// オペレータのあとの `r` `m` `Z` `gv` はオペレータごと取り消す（次のキーは新しいコマンド）。`Ctrl-V` は範囲を
+/// 矩形にしてオペレータを待ったまま（続く `x` がオペレータごと取り消す。Neovim と同じ）
 #[test]
 fn keys_that_cannot_follow_an_operator_cancel_it() {
     for keys in ["drx", "dmx"] {
@@ -147,6 +148,8 @@ fn keys_that_cannot_follow_an_operator_cancel_it() {
     let mut vim = Harness::new("|abc");
     vim.keys("d<C-v>");
     assert_eq!(vim.mode(), ModeKind::Normal);
+    vim.keys("x");
+    assert_eq!(vim.marked(), "|abc");
     vim.keys("x");
     assert_eq!(vim.marked(), "|bc");
     let mut vim = Harness::new("a|bc");

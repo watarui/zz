@@ -316,6 +316,8 @@ pub struct CommandLine {
     pub visual: Option<Visual>,
     /// オペレータのあとの `/` `?` なら、そのオペレータ。確定したら見つけた所までに当てる（`d/foo`）
     pub operator: Option<Operator>,
+    /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（[`Pending::force`]。`dv/foo`）
+    pub force: Option<VisualKind>,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
     pub typing: Typing,
 }
@@ -574,6 +576,9 @@ pub struct Pending {
     pub count: Option<usize>,
     /// オペレータと、その前に入力した回数
     pub operator: Option<(Operator, Option<usize>)>,
+    /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（次のモーション・テキストオブジェクトの範囲を
+    /// 文字・行・矩形にする。Neovim の `motion_force`）
+    pub force: Option<VisualKind>,
     pub prefix: Option<Prefix>,
 }
 
@@ -592,6 +597,12 @@ impl Pending {
         if let Some((operator, count)) = self.operator {
             result.extend(count.map(|count| count.to_string()));
             result.push_str(operator.key());
+        }
+        match self.force {
+            Some(VisualKind::Char) => result.push('v'),
+            Some(VisualKind::Line) => result.push('V'),
+            Some(VisualKind::Block) => result.push_str("^V"),
+            None => {}
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
