@@ -23,6 +23,8 @@ impl DocumentView {
     fn grid_settings(&self) -> Settings {
         Settings {
             keymap: self.config.keymap,
+            // テキストの Vim（`vim_settings`）と同じ割り当て
+            bindings: vim::keymap::VIM,
             escape_sequences: self.config.vim.escape_sequences.clone(),
             escape_timeout_ms: u64::from(self.config.vim.escape_timeout_ms),
         }

@@ -21,6 +21,7 @@ use zz_core::text::{common_prefix, floor_char_boundary};
 use zz_core::vim;
 
 use super::{DocumentView, GridData, GridPane};
+use crate::document_view::ViewEvent;
 use crate::document_view::editor::TextChange;
 use crate::rope_text::RopeText;
 
@@ -189,6 +190,8 @@ impl DocumentView {
                 let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
                 self.send(vim::Event::Key(colon), window, cx);
             }
+            // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
+            Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
             Command::Notify(notice) => {
                 self.notify(&notice);
             }

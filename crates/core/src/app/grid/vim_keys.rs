@@ -1,20 +1,25 @@
-//! Vim のキー。回数・オペレータ（`d` `y` `c`）・`g` の前置きを [`Pending`] に貯めて、
-//! 動き（`motion.rs`）や操作（`operator.rs` `paste.rs` `actions.rs`）に直す。
+//! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::vim::keymap`]。設定の
+//! [`Settings::bindings`](super::Settings::bindings)）を引き、割り当て先（テキストの言葉: 語・行・文字）を
+//! 表の言葉（[`GridKey`]: セル・行）に読み替える（[`translated`]）。表に専用の割り当ての表はないので、
+//! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から効く。
+//!
+//! 回数・オペレータ（`d` `y` `c`）・前置き（`g`）は [`Pending`] に貯める。読み替えられない割り当て先
+//! （テキストオブジェクト・`f` などの 1 文字待ち・`z` `Z` `]` `[`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。
+//! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
+//!
+//! 案内（[`Grid::key_hints`]）も同じ表から作り、読み替えられる行だけを出す。
 
 use std::iter;
 
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, Command, FindRequest, Grid, Mode, Place, Shape, Step};
+use super::{Caret, Command, FindRequest, Grid, Mode, Place, Selection, Shape, Step};
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
-use crate::sheet::CellPos;
-
-/// 次のキーの意味を変える前置き
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Prefix {
-    /// `g`
-    G,
-}
+use crate::search::Direction;
+use crate::vim::keymap::{
+    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, PutSide, VisualKind,
+};
+use crate::vim::{KeyHints, Prompt, Waiting};
 
 /// 入力途中のキー（`2d3` `dg` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -22,23 +27,228 @@ pub(super) struct Pending {
     count: Option<usize>,
     /// オペレータと、その前に入力した回数
     operator: Option<(Operator, Option<usize>)>,
-    prefix: Option<Prefix>,
+    /// 前置き（表で待つのは `g` だけ）
+    prefix: Option<Lead>,
 }
 
-impl Grid {
-    /// ステータスバーに出す入力途中のキー（例: `2d`）
-    #[must_use]
-    pub fn pending_keys(&self) -> String {
-        let mut keys = String::new();
-        if let Some((operator, count)) = self.pending.operator {
-            keys.extend(count.map(|count| count.to_string()));
-            keys.push(operator.key());
+/// 表でのキーの意味（テキストの割り当て先を読み替えたもの）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GridKey {
+    /// カーソルを動かす（Visual なら選択の端が動く）
+    Move(Motion),
+    /// 続きのキーを待つ（表では `g` だけ）
+    Lead(Lead),
+    /// オペレータを待つ（Normal の `d` `y` `c`）
+    Operator(Operator),
+    /// 範囲にオペレータを当てる
+    Apply(Operator, Span),
+    /// カーソルのセルを書き始める
+    Edit(Caret),
+    /// 空の行を足して書き始める（`o` `O`）
+    OpenRow(Place),
+    /// レジスタから貼る（`p` `P`）
+    Paste(Place),
+    /// 選んでいる範囲に貼る（Visual の `p` `P`）
+    PasteOver,
+    /// その形で選び始める（もうその形なら選択をやめる）
+    ToggleVisual(Shape),
+    /// 選択の起点とカーソルを入れ替える
+    SwapEnds,
+    Undo,
+    Redo,
+    /// 検索バーに頼む（選択は外す）
+    Find(FindRequest),
+    /// Vim のコマンドライン（`:`）を開く（選択は外す）
+    CommandLine,
+    /// 次 / 前のタブ（`gt` `gT`）
+    Tab(Direction),
+}
+
+/// オペレータを当てる範囲
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Span {
+    /// 選んでいる範囲（Visual）
+    Selection,
+    /// カーソルのセル 1 つ（`s` `S` `C` `cc`。回数は見ない）
+    Cell,
+    /// カーソルから右へ回数個のセル（`x` `dl` `dw` `de`）
+    Cells,
+    /// カーソルから行の終わりまで（`D` `d$`）
+    RowEnd,
+    /// カーソルの行から下へ回数分の行（`dd` `Y`）
+    Rows,
+    /// カーソルの行から回数分下の行まで（`dj`）
+    Down,
+    /// 回数分上の行からカーソルの行まで（`dk`）
+    Up,
+    /// カーソルの行から最後の行（回数があればその行）まで（`dG`）
+    ToLastRow,
+    /// 最初の行（回数があればその行）からカーソルの行まで（`dgg`）
+    ToFirstRow,
+}
+
+/// テキストの割り当て先を、表の言葉に読み替える。`None` は表では受け付けないキー（案内にも出さない）
+fn translated(bound: Bound, place: keymap::Place) -> Option<GridKey> {
+    use keymap::Place::{AfterOperator, Normal, Visual};
+    match (bound, place) {
+        (Bound::Motion(motion), AfterOperator(operator)) => {
+            Some(GridKey::Apply(Operator::of(operator)?, reach(motion)?))
         }
-        keys.extend(self.pending.count.map(|count| count.to_string()));
-        if self.pending.prefix == Some(Prefix::G) {
-            keys.push('g');
+        (Bound::Motion(motion), Normal | Visual) => moved(motion).map(GridKey::Move),
+        // 同じオペレータを重ねたら行（`dd` `yy`）。`cc` はセルを書き直す
+        (Bound::Operator(operator), AfterOperator(pending)) if operator == pending => {
+            let operator = Operator::of(operator)?;
+            let span = match operator {
+                Operator::Change => Span::Cell,
+                Operator::Delete | Operator::Yank => Span::Rows,
+            };
+            Some(GridKey::Apply(operator, span))
         }
-        keys
+        (Bound::Operator(operator), Normal) => Operator::of(operator).map(GridKey::Operator),
+        (Bound::Operator(operator), Visual) => {
+            Some(GridKey::Apply(Operator::of(operator)?, Span::Selection))
+        }
+        (Bound::Lead(Lead::G), _) => Some(GridKey::Lead(Lead::G)),
+        (Bound::Command(command), Normal) => normal_command(command),
+        (Bound::Command(command), Visual) => visual_command(command),
+        // オペレータのあとは、範囲を決めるキー（と `g`）だけ。`g` のほかの前置き・1 文字待ち・テキストオブジェクトは使わない
+        (Bound::Operator(_) | Bound::Command(_), AfterOperator(_))
+        | (
+            Bound::Lead(Lead::Z | Lead::Scroll | Lead::Bracket(_))
+            | Bound::Char(_)
+            | Bound::TextObject(_),
+            _,
+        ) => None,
+    }
+}
+
+/// Normal・Visual のモーション → カーソルの動き
+const fn moved(motion: keymap::Motion) -> Option<Motion> {
+    use keymap::Motion as M;
+    Some(match motion {
+        M::Left => Motion::Left,
+        M::Right => Motion::Right,
+        M::Up => Motion::Up,
+        M::Down => Motion::Down,
+        M::WordForward { big: false } => Motion::NextCell,
+        M::WordBackward { big: false } => Motion::PreviousCell,
+        M::LineStart | M::FirstNonBlank => Motion::RowStart,
+        M::LineEnd => Motion::RowEnd,
+        M::FirstLine(_) => Motion::FirstRow,
+        M::LastLine(_) => Motion::LastRow,
+        _ => return None,
+    })
+}
+
+/// オペレータのあとのモーション → オペレータを当てる範囲
+const fn reach(motion: keymap::Motion) -> Option<Span> {
+    use keymap::Motion as M;
+    Some(match motion {
+        M::Right | M::WordForward { big: false } | M::WordEnd { big: false } => Span::Cells,
+        M::LineEnd => Span::RowEnd,
+        M::Down => Span::Down,
+        M::Up => Span::Up,
+        M::LastLine(_) => Span::ToLastRow,
+        M::FirstLine(_) => Span::ToFirstRow,
+        _ => return None,
+    })
+}
+
+/// Normal のコマンド
+fn normal_command(command: KeyCommand) -> Option<GridKey> {
+    Some(match command {
+        KeyCommand::Insert(InsertAt::Cursor | InsertAt::FirstNonBlank) => {
+            GridKey::Edit(Caret::Start)
+        }
+        KeyCommand::Insert(InsertAt::After | InsertAt::LineEnd) => GridKey::Edit(Caret::End),
+        KeyCommand::OpenLine(direction) => GridKey::OpenRow(side(direction)),
+        KeyCommand::DeleteChar(Direction::Forward) => GridKey::Apply(Operator::Delete, Span::Cells),
+        KeyCommand::Operate(keymap::Operator::Change, _)
+        | KeyCommand::OperateLines(keymap::Operator::Change) => {
+            GridKey::Apply(Operator::Change, Span::Cell)
+        }
+        KeyCommand::Operate(keymap::Operator::Delete, keymap::Motion::LineEnd) => {
+            GridKey::Apply(Operator::Delete, Span::RowEnd)
+        }
+        // 表では行をヤンクする（テキストの `Y` は `y$`）
+        KeyCommand::Operate(keymap::Operator::Yank, keymap::Motion::LineEnd) => {
+            GridKey::Apply(Operator::Yank, Span::Rows)
+        }
+        KeyCommand::Put(side) => GridKey::Paste(match side {
+            PutSide::After => Place::After,
+            PutSide::Before => Place::Before,
+        }),
+        KeyCommand::Undo => GridKey::Undo,
+        other => return either_command(other),
+    })
+}
+
+/// Visual のコマンド（オペレータを当てるものは、どれも選んでいる範囲に当てる）
+fn visual_command(command: KeyCommand) -> Option<GridKey> {
+    Some(match command {
+        KeyCommand::SwapVisualEnds => GridKey::SwapEnds,
+        KeyCommand::DeleteChar(_) => GridKey::Apply(Operator::Delete, Span::Selection),
+        KeyCommand::Operate(operator, _)
+        | KeyCommand::OperateLines(operator)
+        | KeyCommand::VisualLines { operator, .. } => {
+            GridKey::Apply(Operator::of(operator)?, Span::Selection)
+        }
+        KeyCommand::Put(_) => GridKey::PasteOver,
+        other => return either_command(other),
+    })
+}
+
+/// Normal でも Visual でも同じ意味のコマンド
+const fn either_command(command: KeyCommand) -> Option<GridKey> {
+    Some(match command {
+        // `Ctrl-v`（矩形）も、表ではセルの範囲
+        KeyCommand::Visual(VisualKind::Char | VisualKind::Block) => {
+            GridKey::ToggleVisual(Shape::Cells)
+        }
+        KeyCommand::Visual(VisualKind::Line) => GridKey::ToggleVisual(Shape::Rows),
+        KeyCommand::Redo => GridKey::Redo,
+        KeyCommand::SearchAgain { reversed: false } => GridKey::Find(FindRequest::Next),
+        KeyCommand::SearchAgain { reversed: true } => GridKey::Find(FindRequest::Previous),
+        // `/` `?` は検索バーを開く（向きは検索バーで選ぶ）
+        KeyCommand::CommandLine(Prompt::SearchForward | Prompt::SearchBackward) => {
+            GridKey::Find(FindRequest::Open)
+        }
+        KeyCommand::CommandLine(Prompt::Ex) => GridKey::CommandLine,
+        KeyCommand::ScrollPage { half, direction } => GridKey::Move(match (half, direction) {
+            (true, Direction::Forward) => Motion::HalfPageDown,
+            (true, Direction::Backward) => Motion::HalfPageUp,
+            (false, Direction::Forward) => Motion::PageDown,
+            (false, Direction::Backward) => Motion::PageUp,
+        }),
+        KeyCommand::Tab(direction) => GridKey::Tab(direction),
+        _ => return None,
+    })
+}
+
+/// 行を入れる側（下に開く `o`（Forward）は後ろ）
+const fn side(direction: Direction) -> Place {
+    match direction {
+        Direction::Forward => Place::After,
+        Direction::Backward => Place::Before,
+    }
+}
+
+/// 前置き `lead` のあとで打った `ch` の、表での意味（`None` は受け付けない）。割り当ての表を引いて読み替える。
+/// 読み替えると今の表の動きと違ってしまうキーだけは、表を引く前にここで決める
+fn meaning(
+    bindings: &[Binding],
+    lead: Option<Lead>,
+    ch: char,
+    place: keymap::Place,
+) -> Option<GridKey> {
+    match (lead, ch, place) {
+        // 空白はテキストでは右へ動き、Visual の `Y` `R` はテキストでは選んだ行全体に当てる。表ではどれも何もしない
+        // （Visual の `X` `D` `C` `S` は選択に当てる）
+        (None, ' ', _) | (None, 'Y' | 'R', keymap::Place::Visual) => None,
+        // Visual の `O`: テキストの表では矩形の Visual だけのキー（表に行がない）。表では `o` と同じく両端を入れ替える
+        (None, 'O', keymap::Place::Visual) => Some(GridKey::SwapEnds),
+        _ => keymap::lookup(bindings, lead, Chord::Char(ch), place)
+            .and_then(|bound| translated(bound, place)),
     }
 }
 
@@ -65,19 +275,55 @@ fn push_digit(count: Option<usize>, digit: u32) -> usize {
         .min(MAX_COUNT)
 }
 
-/// 文字 1 つで動くキー
-const fn motion(ch: char) -> Option<Motion> {
-    match ch {
-        'h' => Some(Motion::Left),
-        'j' => Some(Motion::Down),
-        'k' => Some(Motion::Up),
-        'l' => Some(Motion::Right),
-        'w' => Some(Motion::NextCell),
-        'b' => Some(Motion::PreviousCell),
-        '0' | '^' => Some(Motion::RowStart),
-        '$' => Some(Motion::RowEnd),
-        'G' => Some(Motion::LastRow),
-        _ => None,
+impl Grid {
+    /// ステータスバーに出す入力途中のキー（例: `2d`）
+    #[must_use]
+    pub fn pending_keys(&self) -> String {
+        let mut keys = String::new();
+        if let Some((operator, count)) = self.pending.operator {
+            keys.extend(count.map(|count| count.to_string()));
+            keys.push_str(operator.vim().key());
+        }
+        keys.extend(self.pending.count.map(|count| count.to_string()));
+        keys.extend(self.pending.prefix.map(Lead::key));
+        keys
+    }
+
+    /// 続きのキーを待っているなら、その待ち（案内を出すもの。表では `g` のあとだけ）
+    #[must_use]
+    pub fn waiting(&self) -> Option<Waiting> {
+        match self.pending.prefix? {
+            Lead::G => Some(Waiting::G(self.place()?)),
+            Lead::Z | Lead::Scroll | Lead::Bracket(_) => None,
+        }
+    }
+
+    /// 今の待ちで出す案内。割り当ての表のうち、表で受け付ける（読み替えられる）行だけから作る
+    #[must_use]
+    pub fn key_hints(&self) -> Option<KeyHints> {
+        let waiting = self.waiting()?;
+        let place = self.place()?;
+        let accepted: Vec<Binding> = self
+            .settings
+            .bindings
+            .iter()
+            .filter(|binding| translated(binding.bound, place).is_some())
+            .copied()
+            .collect();
+        Some(waiting.hints(&accepted))
+    }
+
+    /// キーを打つ場所（割り当ての表を引くときの場所）。セルを書いている途中は `None`
+    fn place(&self) -> Option<keymap::Place> {
+        let operator = self.pending.operator.map(|(operator, _)| operator.vim());
+        match (self.mode, operator) {
+            (Mode::Normal | Mode::Visual { .. }, Some(operator)) => {
+                Some(keymap::Place::AfterOperator(operator))
+            }
+            (Mode::Normal, None) => Some(keymap::Place::Normal),
+            (Mode::Visual { .. }, None) => Some(keymap::Place::Visual),
+            (Mode::Editing { .. }, _) => None,
+        }
     }
 }
 
@@ -95,169 +341,133 @@ impl Step<'_, '_> {
             }
             (key, modifier) => {
                 // 文字でないキーは、打ちかけのオペレータを取り消してから扱う
-                let count = self.take_count();
+                let count = self.grid.pending.count;
                 self.grid.pending = Pending::default();
                 self.special_key(key, modifier, count)
             }
         }
     }
 
-    fn take_count(&mut self) -> Option<usize> {
-        self.grid.pending.count.take()
-    }
-
-    /// Ctrl と文字。使わないものはアプリのショートカットに任せる
+    /// Ctrl と文字。打ちかけは回数だけを残して捨て、前置きのない Normal の行を引く（表では Ctrl のキーが
+    /// モードとオペレータによらず同じに効く。テキストでは Visual の `Ctrl-r`・`d` のあとの `Ctrl-d` は効かない）。
+    /// 受け付けないものはアプリのショートカットに任せる
     fn control(&mut self, ch: char) -> bool {
-        let motion = match ch {
-            'd' => Some(Motion::HalfPageDown),
-            'u' => Some(Motion::HalfPageUp),
-            'f' => Some(Motion::PageDown),
-            'b' => Some(Motion::PageUp),
-            _ => None,
-        };
-        let count = self.take_count();
+        let count = self.grid.pending.count;
         self.grid.pending = Pending::default();
-        match (motion, ch) {
-            (Some(motion), _) => self.move_by(motion, count),
-            (None, 'r') => self
-                .out
-                .extend(iter::repeat_n(Command::Redo, count.unwrap_or(1))),
-            (None, 'v') => self.toggle_visual(Shape::Cells),
-            (None, _) => return false,
-        }
+        let Some(place) = self.grid.place() else {
+            return false;
+        };
+        let bound = keymap::lookup(
+            self.grid.settings.bindings,
+            None,
+            Chord::Control(ch),
+            keymap::Place::Normal,
+        );
+        let Some(key) = bound.and_then(|bound| translated(bound, place)) else {
+            return false;
+        };
+        self.run(
+            key,
+            Pending {
+                count,
+                ..Pending::default()
+            },
+        );
         true
     }
 
     fn vim_char(&mut self, ch: char) {
-        if let Some(digit) = ch.to_digit(10)
-            && (digit != 0 || self.grid.pending.count.is_some())
-        {
-            self.grid.pending.count = Some(push_digit(self.grid.pending.count, digit));
-            return;
-        }
         let pending = self.grid.pending;
-        if pending.prefix == Some(Prefix::G) {
-            self.g_key(ch, pending);
+        if let Some(digit) = ch.to_digit(10)
+            && (digit != 0 || pending.count.is_some())
+        {
+            self.grid.pending.count = Some(push_digit(pending.count, digit));
             return;
         }
-        if ch == 'g' {
-            self.grid.pending.prefix = Some(Prefix::G);
-            return;
-        }
-        if let Some((operator, before)) = pending.operator {
-            self.operator_key(operator, before, ch);
-            return;
-        }
-        let count = self.take_count();
-        if let Some(motion) = motion(ch) {
-            self.move_by(motion, count);
-            return;
-        }
-        match self.grid.mode {
-            Mode::Normal => self.normal_char(ch, count),
-            Mode::Visual { anchor, shape } => self.visual_char(ch, anchor, shape),
-            Mode::Editing { .. } => {}
+        let key = self
+            .grid
+            .place()
+            .and_then(|place| meaning(self.grid.settings.bindings, pending.prefix, ch, place));
+        match key {
+            Some(key) => self.run(key, pending),
+            None => self.grid.pending = Pending::default(),
         }
     }
 
-    /// `g` のあとのキー。`gg` だけを使う
-    fn g_key(&mut self, ch: char, pending: Pending) {
+    /// 読み替えたキーを当てる。前置きなら打ちかけに足して続きを待ち、そうでなければ打ちかけを捨ててから当てる
+    fn run(&mut self, key: GridKey, pending: Pending) {
         let count = total(
             pending.operator.and_then(|(_, before)| before),
             pending.count,
         );
         self.grid.pending = Pending::default();
-        if ch != 'g' {
-            return;
-        }
-        match pending.operator {
-            Some((operator, _)) => {
-                let span = self.rows(first_row(self.view, count), self.grid.cursor.row);
+        match key {
+            GridKey::Lead(lead) => {
+                self.grid.pending = Pending {
+                    prefix: Some(lead),
+                    ..pending
+                };
+            }
+            GridKey::Operator(operator) => self.grid.pending.operator = Some((operator, count)),
+            GridKey::Move(motion) => self.move_by(motion, count),
+            GridKey::Apply(operator, span) => {
+                let span = self.span(span, count);
                 self.operate(operator, span);
             }
-            None => self.move_by(Motion::FirstRow, count),
-        }
-    }
-
-    /// オペレータ（`d` `y` `c`）のあとのキー
-    fn operator_key(&mut self, operator: Operator, before: Option<usize>, ch: char) {
-        let count = total(before, self.grid.pending.count);
-        self.grid.pending = Pending::default();
-        let row = self.grid.cursor.row;
-        let times = count.unwrap_or(1);
-        let span = match ch {
-            // `cc` はセルを書き直す（行は消さない）
-            'c' if operator == Operator::Change => self.cells(1),
-            _ if ch == operator.key() => self.lines(times),
-            'l' | 'w' | 'e' => self.cells(times),
-            '$' => self.cells(self.sheet().last().column + 1),
-            'j' => self.rows(row, self.shown().below(row, times)),
-            'k' => self.rows(self.shown().above(row, times), row),
-            'G' => self.rows(row, last_row(self.view, count)),
-            _ => return,
-        };
-        self.operate(operator, span);
-    }
-
-    fn normal_char(&mut self, ch: char, count: Option<usize>) {
-        match ch {
-            'i' | 'I' => self.start_editing(None, Caret::Start),
-            'a' | 'A' => self.start_editing(None, Caret::End),
-            's' | 'S' | 'C' => self.operate(Operator::Change, self.cells(1)),
-            'x' => self.operate(Operator::Delete, self.cells(count.unwrap_or(1))),
-            'D' => self.operate(Operator::Delete, self.cells(self.sheet().last().column + 1)),
-            'Y' => self.operate(Operator::Yank, self.lines(count.unwrap_or(1))),
-            'p' => self.paste(Place::After, count),
-            'P' => self.paste(Place::Before, count),
-            'o' => self.open_row(Place::After, count),
-            'O' => self.open_row(Place::Before, count),
-            'u' => self
-                .out
-                .extend(iter::repeat_n(Command::Undo, count.unwrap_or(1))),
-            'v' => self.toggle_visual(Shape::Cells),
-            'V' => self.toggle_visual(Shape::Rows),
-            _ => {
-                if let Some(operator) = Operator::from_key(ch) {
-                    self.grid.pending.operator = Some((operator, count));
-                } else {
-                    self.shared_char(ch);
+            GridKey::Edit(caret) => self.start_editing(None, caret),
+            GridKey::OpenRow(place) => self.open_row(place, count),
+            GridKey::Paste(place) => self.paste(place, count),
+            GridKey::PasteOver => {
+                let span = self.target();
+                self.paste_over(span);
+            }
+            GridKey::ToggleVisual(shape) => self.toggle_visual(shape),
+            GridKey::SwapEnds => {
+                if let Mode::Visual { anchor, shape } = self.grid.mode {
+                    self.grid.mode = Mode::Visual {
+                        anchor: self.grid.cursor,
+                        shape,
+                    };
+                    self.grid.cursor = anchor;
                 }
             }
-        }
-    }
-
-    fn visual_char(&mut self, ch: char, anchor: CellPos, shape: Shape) {
-        let span = self.target();
-        match ch {
-            // 起点とカーソルを入れ替える
-            'o' | 'O' => {
-                self.grid.mode = Mode::Visual {
-                    anchor: self.grid.cursor,
-                    shape,
-                };
-                self.grid.cursor = anchor;
+            GridKey::Undo => self.repeat(Command::Undo, count),
+            GridKey::Redo => self.repeat(Command::Redo, count),
+            GridKey::Find(request) => {
+                self.collapse();
+                self.out.push(Command::Find(request));
             }
-            'v' => self.toggle_visual(Shape::Cells),
-            'V' => self.toggle_visual(Shape::Rows),
-            'y' => self.operate(Operator::Yank, span),
-            'd' | 'x' | 'X' | 'D' => self.operate(Operator::Delete, span),
-            'c' | 's' | 'C' | 'S' => self.operate(Operator::Change, span),
-            'p' | 'P' => self.paste_over(span),
-            _ => self.shared_char(ch),
+            GridKey::CommandLine => {
+                self.collapse();
+                self.out.push(Command::OpenCommandLine);
+            }
+            GridKey::Tab(direction) => {
+                let requests = keymap::tab_requests(direction, count);
+                self.out.extend(requests.into_iter().map(Command::Tabs));
+            }
         }
     }
 
-    /// Normal でも Visual でも同じ意味のキー（検索とコマンドライン）
-    fn shared_char(&mut self, ch: char) {
-        let command = match ch {
-            '/' | '?' => Command::Find(FindRequest::Open),
-            'n' => Command::Find(FindRequest::Next),
-            'N' => Command::Find(FindRequest::Previous),
-            ':' => Command::OpenCommandLine,
-            _ => return,
-        };
-        self.collapse();
-        self.out.push(command);
+    /// 頼みを回数分（なければ 1 回）
+    fn repeat(&mut self, command: Command, count: Option<usize>) {
+        self.out.extend(iter::repeat_n(command, count.unwrap_or(1)));
+    }
+
+    /// オペレータを当てる範囲
+    fn span(&self, span: Span, count: Option<usize>) -> Selection {
+        let row = self.grid.cursor.row;
+        let times = count.unwrap_or(1);
+        match span {
+            Span::Selection => self.target(),
+            Span::Cell => self.cells(1),
+            Span::Cells => self.cells(times),
+            Span::RowEnd => self.cells(self.sheet().last().column + 1),
+            Span::Rows => self.lines(times),
+            Span::Down => self.rows(row, self.shown().below(row, times)),
+            Span::Up => self.rows(self.shown().above(row, times), row),
+            Span::ToLastRow => self.rows(row, last_row(self.view, count)),
+            Span::ToFirstRow => self.rows(first_row(self.view, count), row),
+        }
     }
 }
 

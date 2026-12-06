@@ -21,7 +21,7 @@
 //! | --- | --- |
 //! | `grid.rs` | 公開する型・状態（[`Grid`] とモード）・入口（[`Grid::handle`]）と振り分け |
 //! | `keys.rs` | キーの振り分け。どちらの流儀でも同じキー（矢印・Tab・Enter・Delete・Esc）と、Vim を使わないときの文字 |
-//! | `vim_keys.rs` | Vim のキー。回数・オペレータ（`d` `y` `c`）・`g` を貯めて、動きや操作に直す |
+//! | `vim_keys.rs` | Vim のキー。テキストの Vim と同じキーの割り当ての表を引き、表の言葉（セル・行）に読み替える。回数・オペレータ（`d` `y` `c`）・`g` を貯める。`g` のあとの案内 |
 //! | `motion.rs` | カーソルの動き（隠れた行を飛ばす） |
 //! | `selection.rs` | 選んでいる範囲（`v` `V`・すべて選ぶ）と、操作を当てる範囲の作り方 |
 //! | `filter.rs` | 絞り込みとの連携（見せる行・隠れた行を飛ばす・条件が変わったとき） |
@@ -56,7 +56,8 @@ use crate::sheet::shown::Shown;
 use crate::sheet::sort::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::Replacement;
-use crate::vim::ModeKind;
+use crate::vim::keymap::{self, Binding};
+use crate::vim::{ModeKind, TabRequest};
 
 use super::document::Access;
 use operator::Register;
@@ -66,6 +67,8 @@ use vim_keys::Pending;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub keymap: Keymap,
+    /// Vim のキーの割り当て（テキストの Vim と同じ表。表では読み替えて使う）
+    pub bindings: &'static [Binding],
     /// セルを書いている途中から抜ける 2 文字（`jk` など。Vim のキーのときだけ）
     pub escape_sequences: Vec<EscapeSequence>,
     /// 2 文字目を待つ時間（ミリ秒）
@@ -76,6 +79,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             keymap: Keymap::Vim,
+            bindings: keymap::VIM,
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
         }
@@ -192,6 +196,8 @@ pub enum Command {
     Find(FindRequest),
     /// Vim のコマンドライン（`:`）を開く
     OpenCommandLine,
+    /// タブの並びへの頼み（`gt` `gT`。テキストの Vim と同じものを、Shell がタブの並びに渡す）
+    Tabs(TabRequest),
     Notify(Notice),
     /// 並べ替えバーの鍵の並びで並べ替えた、と知らせる（文にするのは Shell）
     NotifySorted(Sorted),
