@@ -363,6 +363,9 @@ pub fn bind(cx: &mut App) {
 }
 
 #[cfg(test)]
+mod listing_tests;
+
+#[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
 

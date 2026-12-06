@@ -690,6 +690,9 @@ fn file_entries() -> Vec<Entry> {
 }
 
 #[cfg(test)]
+mod listing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
