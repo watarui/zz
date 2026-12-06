@@ -194,7 +194,9 @@ impl DocumentView {
             }
             // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
             Command::NotifySorted(sorted) => {
-                self.remember_sort(cx);
+                if let Some(pane) = self.body.table_mut() {
+                    pane.remember_sort(cx);
+                }
                 self.notify(&sorted);
             }
         }
