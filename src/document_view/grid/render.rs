@@ -28,15 +28,15 @@ use zz_core::sheet::shown::Shown;
 use super::cells::Colors;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
 use super::{GridData, GridPane, TABLE_ID};
-use crate::document_view::DocumentView;
 
 /// `DataTable` に渡す、描くための写し。
 ///
-/// `DataTable` は描くたびにここを読む。描いている最中に画面（[`DocumentView`]）は読めないので、
-/// 画面の側から変わるたびに写しを入れ直す（[`GridPane::sync_view`]）。
+/// `DataTable` は描くたびにここを読む。描いている最中に表（[`GridPane`]）は読めないので、
+/// 表の側から変わるたびに写しを入れ直す（[`GridPane::sync_view`]）。
 /// 写しからセルを描くのは `cells`。
 pub(super) struct GridDelegate {
-    pub(super) view: WeakEntity<DocumentView>,
+    /// セルのマウスを回す先
+    pub(super) pane: WeakEntity<GridPane>,
     pub(super) data: Rc<GridData>,
     pub(super) cursor: CellPos,
     pub(super) selection: Option<Selection>,
@@ -58,14 +58,14 @@ pub(super) struct GridDelegate {
 impl GridDelegate {
     /// 表にした直後の写し（カーソルは左上、選択なし、すべての行を並べる）
     pub(super) fn new(
-        view: WeakEntity<DocumentView>,
+        pane: WeakEntity<GridPane>,
         data: Rc<GridData>,
         editor: Entity<TextareaState>,
         pinned: Option<usize>,
         font_size: Pixels,
     ) -> Self {
         Self {
-            view,
+            pane,
             widths: estimate_widths(&data, font_size),
             rows: Shown::all(data.sheet.row_count()),
             data,

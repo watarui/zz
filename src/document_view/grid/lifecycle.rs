@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::table::{TableEvent, TableState};
-use gpui_kit::{AppContext as _, Context, WeakEntity, Window};
+use gpui_kit::{AppContext as _, Context, Window};
 use zz_core::app::document::Access;
 use zz_core::app::grid::{Grid, Settings};
 use zz_core::sheet::resume::Entry;
@@ -17,22 +17,15 @@ use super::input::Ui;
 use super::render::GridDelegate;
 use super::sort_bar::SortBar;
 use super::{GridData, GridPane, pinned_row};
-use crate::document_view::DocumentView;
 
 impl GridPane {
-    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_line` は付帯情報の写し。
-    /// `view` はセルのマウスを回す先）
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "`view` は、セルのマウスを表が自分で受けるようになったら要らなくなる"
-    )]
+    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_line` は付帯情報の写し）
     pub(super) fn new(
         data: GridData,
         offset: usize,
         settings: Settings,
         access: Access,
         header_line: Option<usize>,
-        view: WeakEntity<DocumentView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -53,7 +46,7 @@ impl GridPane {
             },
         );
         let delegate = GridDelegate::new(
-            view,
+            cx.weak_entity(),
             data.clone(),
             editor.clone(),
             pinned_row(&data.sheet, header_line),

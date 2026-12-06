@@ -1,10 +1,12 @@
 //! タブの画面（`DocumentView`）の側の、表の受け口。`grid/` で `impl DocumentView` を書くのはここだけ。
 //!
 //! - 表を出す・しまう（付帯情報と設定に合わせる）
-//! - 表に入る 3 つの道: 起きたこと（`table_event`・`table_text_changed`・`table_key`）、操作（`table_request`。
-//!   Action の受け口 `with_table_actions` とクリップボード）、表の中で起きたこと（`table_ui`）
-//! - 表が頼んだこと（[`Outcome`]）を並んだ順に当てる解釈器（`apply_table`）
-//! - 本文の場所に表を置く所と、絞り込み・並べ替えバー
+//! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`）と、操作
+//!   （`table_request`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
+//!   （[`Outcome`]）は戻り値でその場で受ける
+//! - 表の中で始まったこと（マウス・表の入力欄）の知らせ（`Outcome`）は、`open_table` で作る購読で受ける
+//! - どちらの `Outcome` も、並んだ順に当てる解釈器（`apply_table`）に通す
+//! - 本文の場所に表（の Entity）を置く所と、絞り込み・並べ替えバーを置く所
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::{
@@ -105,19 +107,8 @@ impl DocumentView {
         let data = GridData::new(text, delimiter);
         let (settings, access) = (self.grid_settings(), self.document.access());
         let header_line = self.document.csv_header_line();
-        let view = cx.entity().downgrade();
-        let pane = cx.new(|cx| {
-            GridPane::new(
-                data,
-                offset,
-                settings,
-                access,
-                header_line,
-                view,
-                window,
-                cx,
-            )
-        });
+        let pane =
+            cx.new(|cx| GridPane::new(data, offset, settings, access, header_line, window, cx));
         let outcomes = cx.subscribe_in(
             &pane,
             window,
@@ -340,16 +331,6 @@ impl DocumentView {
         self.apply_table(&outcome, window, cx);
         cx.notify();
         true
-    }
-
-    /// 表の中で起きたこと（マウス・表の入力欄）を表に渡し、頼まれたことを当てる
-    pub(super) fn table_ui(&mut self, ui: Ui, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table().cloned() else {
-            return;
-        };
-        let outcome = pane.update(cx, |pane, cx| pane.ui(ui, window, cx));
-        self.apply_table(&outcome, window, cx);
-        cx.notify();
     }
 
     /// マウスのボタンを離した（どこで離しても来る。描き直しは頼まない）

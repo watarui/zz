@@ -1,7 +1,8 @@
 //! 表のセルの見た目: 色・見出し（列の番号と固定した行）・行番号・セル・書いているセル。
 //!
 //! [`GridDelegate`]（描くための写し）を読んで描き、`DataTable` の問い（列の数・行の数・列の幅）に答える。
-//! 押す・ドラッグ・右クリックは、表の中で起きたこと（`Ui`）として画面（`DocumentView`）に回す。
+//! 押す・ドラッグ・右クリックは、表の中で起きたこと（`Ui`）として表（`GridPane`）が当てる（タブの画面に頼むことは
+//! 表が知らせる）。
 
 use gpui_kit::component::{
     ActiveTheme, Sizable as _, Size,
@@ -144,15 +145,15 @@ impl GridDelegate {
     /// 左上の角。押すとすべてを選ぶ
     fn render_corner(&self, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
-        let view = self.view.clone();
+        let pane = self.pane.clone();
         div()
             .size_full()
             .border_r_1()
             .border_color(colors.line)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.prevent_default();
-                let _ = view.update(cx, |this, cx| {
-                    this.table_ui(Ui::CornerPressed, window, cx);
+                let _ = pane.update(cx, |pane, cx| {
+                    pane.report_ui(Ui::CornerPressed, window, cx);
                 });
             })
             .into_any_element()
@@ -161,7 +162,7 @@ impl GridDelegate {
     /// 列の見出し（列の番号と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
     fn render_column_header(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
-        let (view, menu) = (self.view.clone(), self.view.clone());
+        let (press, menu) = (self.pane.clone(), self.pane.clone());
         let selected = self.selects_header(Shape::Columns, column);
         let mark = self.sort_mark(column);
         let current = self.cursor.column == column || mark.is_some();
@@ -188,13 +189,13 @@ impl GridDelegate {
                     index: column,
                     extend: event.modifiers.shift,
                 };
-                let _ = view.update(cx, |this, cx| this.table_ui(pressed, window, cx));
+                let _ = press.update(cx, |pane, cx| pane.report_ui(pressed, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
                 let clicked = Ui::RightClicked(MenuTarget::Column(column), event.position);
-                let _ = menu.update(cx, |this, cx| this.table_ui(clicked, window, cx));
+                let _ = menu.update(cx, |pane, cx| pane.report_ui(clicked, window, cx));
             })
             .id(column_header_id(column))
             .test_support()
@@ -207,7 +208,7 @@ impl GridDelegate {
         let selected = self.selects_header(Shape::Rows, row);
         let current = self.cursor.row == row;
         let pos = CellPos::new(row, 0);
-        let (press, drag, menu) = (self.view.clone(), self.view.clone(), self.view.clone());
+        let (press, drag, menu) = (self.pane.clone(), self.pane.clone(), self.pane.clone());
         div()
             .size_full()
             .flex()
@@ -234,17 +235,18 @@ impl GridDelegate {
                     index: row,
                     extend: event.modifiers.shift,
                 };
-                let _ = press.update(cx, |this, cx| this.table_ui(pressed, window, cx));
+                let _ = press.update(cx, |pane, cx| pane.report_ui(pressed, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
                 let clicked = Ui::RightClicked(MenuTarget::Row(row), event.position);
-                let _ = menu.update(cx, |this, cx| this.table_ui(clicked, window, cx));
+                let _ = menu.update(cx, |pane, cx| pane.report_ui(clicked, window, cx));
             })
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    let _ = drag.update(cx, |this, cx| this.table_ui(Ui::Dragged(pos), window, cx));
+                    let _ =
+                        drag.update(cx, |pane, cx| pane.report_ui(Ui::Dragged(pos), window, cx));
                 }
             })
             .id(row_number_id(row))
@@ -266,7 +268,7 @@ impl GridDelegate {
             return self.render_editing_cell(pos, cell, colors, cx);
         }
         let value = self.data.sheet.value(&self.data.text, pos);
-        let (press, drag, menu) = (self.view.clone(), self.view.clone(), self.view.clone());
+        let (press, drag, menu) = (self.pane.clone(), self.pane.clone(), self.pane.clone());
         cell.px(px(CELL_PADDING))
             // 固定した見出しの行は、太い文字にして本文と見分ける（地の色は見出しのもの）
             .when(self.pinned == Some(pos.row), |this| {
@@ -298,18 +300,19 @@ impl GridDelegate {
                     double: event.click_count >= 2,
                     extend: event.modifiers.shift,
                 };
-                let _ = press.update(cx, |this, cx| this.table_ui(pressed, window, cx));
+                let _ = press.update(cx, |pane, cx| pane.report_ui(pressed, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 // DataTable の右クリックの印（行を枠で囲む）は出さない
                 cx.stop_propagation();
                 window.prevent_default();
                 let clicked = Ui::RightClicked(MenuTarget::Cell(pos), event.position);
-                let _ = menu.update(cx, |this, cx| this.table_ui(clicked, window, cx));
+                let _ = menu.update(cx, |pane, cx| pane.report_ui(clicked, window, cx));
             })
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    let _ = drag.update(cx, |this, cx| this.table_ui(Ui::Dragged(pos), window, cx));
+                    let _ =
+                        drag.update(cx, |pane, cx| pane.report_ui(Ui::Dragged(pos), window, cx));
                 }
             })
             .id(cell_id(pos))
