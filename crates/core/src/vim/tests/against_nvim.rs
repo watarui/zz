@@ -49,6 +49,9 @@
 //!   同じ行の後ろの組もないとき（[`bracket_object_past_the_line`]）: Neovim は次の行より後ろの組を探して選ぶ
 //!   （`:help i(` の find the next）。zz は離れた行を黙って変えないよう、同じ行の後ろまでにした
 //!   （`VimText::bracket_pair`）
+//! - 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。それを繰り返す `.` も。[`joins_from_the_last_line`]）:
+//!   Neovim は何もつながずに行頭へ動く（`2J` は何もしない）。めったに使わない Vim の癖なので、まねずに `2J` と
+//!   同じく何もしない
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
 //!
@@ -70,6 +73,7 @@ use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::Buffer;
 use crate::vim::Settings;
+use crate::vim::keymap::Lead;
 use crate::vim::state::{
     Mode, Operator, Prefix, Register, RegisterKind, Registers, Replace, VisualKind,
 };
@@ -676,13 +680,16 @@ fn key_tokens(keys: &str) -> Vec<&str> {
 }
 
 /// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 次の行より後ろの組を選ぶ括弧の
-/// テキストオブジェクト（[`bracket_object_past_the_line`]）、矩形が行末を越える矩形選択の `p` `P`
-/// （[`block_put_past_line_end`]）。置換モードは [`replace_quirk`]（`replaced_char` はそれまでに `r` を打ったか）
+/// テキストオブジェクト（[`bracket_object_past_the_line`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
+/// 矩形が行末を越える矩形選択の `p` `P`（[`block_put_past_line_end`]）。置換モードは [`replace_quirk`]
+/// （`replaced_char` はそれまでに `r` を打ったか）
 fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, replaced_char);
     }
-    bracket_object_past_the_line(vim, key) || block_put_past_line_end(vim, key)
+    bracket_object_past_the_line(vim, key)
+        || joins_from_the_last_line(vim, key)
+        || block_put_past_line_end(vim, key)
 }
 
 /// 次に `key` を打つと、括弧のテキストオブジェクトが次の行より後ろの組を選ぶかもしれない（Neovim は選び、
@@ -722,19 +729,53 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
 /// 直前の変更（`.` で繰り返すもの）でオペレータのあとに選んだテキストオブジェクト（`d2iw` `gUa(` の `w` `(`）
 fn repeated_object(vim: &Harness) -> Option<char> {
     let change = vim.vim.memory.last_change.as_ref()?;
-    let plain = |input: &KeyInput| match (input.key, input.modifier) {
-        (Key::Char(ch), Modifier::None) => Some(ch),
-        _ => None,
-    };
     change.keys.windows(3).find_map(|keys| {
         let [before, scope, object] = keys else {
             return None;
         };
-        let before = plain(before)?;
+        let before = plain_char(before)?;
         let after_operator = matches!(before, 'd' | 'c' | 'y' | '>' | '<' | 'u' | 'U' | '~')
             || before.is_ascii_digit();
-        (after_operator && matches!(plain(scope)?, 'i' | 'a')).then_some(plain(object)?)
+        (after_operator && matches!(plain_char(scope)?, 'i' | 'a')).then_some(plain_char(object)?)
     })
+}
+
+/// 修飾キーのない文字のキー
+fn plain_char(input: &KeyInput) -> Option<char> {
+    match (input.key, input.modifier) {
+        (Key::Char(ch), Modifier::None) => Some(ch),
+        _ => None,
+    }
+}
+
+/// 次に `key` を打つと、最後の行で 3 行以上をつなごうとする `J` `gJ`（それを繰り返す `.` も）になる:
+/// Neovim はつなぐ行がないまま行頭へ動く（`2J` は何もしない）。zz は `2J` と同じく何もしない
+fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    if vim.vim.mode != Mode::Normal || pending.operator.is_some() {
+        return false;
+    }
+    let count = match (pending.prefix, key) {
+        (None | Some(Prefix::Lead(Lead::G)), "J") => pending.count,
+        (None, ".") => {
+            let Some(change) = &vim.vim.memory.last_change else {
+                return false;
+            };
+            let keys: Vec<Option<char>> = change.keys.iter().map(plain_char).collect();
+            let digits = keys
+                .iter()
+                .take_while(|ch| ch.is_some_and(|ch| ch.is_ascii_digit()))
+                .count();
+            if !matches!(keys[digits..], [Some('J')] | [Some('g'), Some('J')]) {
+                return false;
+            }
+            let recorded: String = keys[..digits].iter().flatten().collect();
+            pending.count.or_else(|| recorded.parse().ok())
+        }
+        _ => return false,
+    };
+    let text = VimText::at_cursor(&vim.text, vim.selection.start);
+    count.is_some_and(|count| count >= 3) && text.line(vim.selection.start) == text.last_line()
 }
 
 /// 次に `key` を打つと、矩形選択の `p` `P` で矩形が行末を越える（`$` で選んだか、矩形の右端に届かない行が
@@ -949,6 +990,30 @@ fn only_bracket_objects_that_would_reach_past_the_line_are_skipped() {
         ("|x\n(b", "di("),
         ("|x\n(a)", "di{"),
         ("(|a)\nx (b)", "di(j."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// `J` `gJ` は、最後の行で 3 行以上をつなごうとするとき（それを繰り返す `.` も）だけ比べない
+#[test]
+fn only_joins_of_three_or_more_lines_from_the_last_line_are_skipped() {
+    for (marked, keys) in [
+        ("  |(b", "3J"),
+        ("a\n  b|c", "3J"),
+        ("a|b", "5J"),
+        ("a|b", "3gJ"),
+        ("|a\nb\nc\n  dd", "3Jj$."),
+        ("|a\nb\n  dd", "Jj$3."),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("a|b", "2J"),
+        ("a|b\nc", "3J"),
+        ("a|b\nc\nd", "3J"),
+        ("|a\nb\nc\n  dd", "2Jj$."),
+        ("|a\nb\nc", "v3J"),
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
