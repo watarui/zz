@@ -40,6 +40,9 @@
 //! - 矩形選択で、保ちたい列が行末を越えたまま貼る（`y$<C-v>jjp` など）: Neovim は行末を越えた列を矩形の右端に
 //!   使う。zz は貼ったテキストとカーソルが違ってよいとした（落ちないことと UTF-8 の境目を壊さないことは
 //!   `vim/tests/edges.rs` で確かめる）
+//! - 全角の文字がある行にかかる矩形選択（[`block_over_wide_characters`]）: zz は矩形の列を書記素の数で数える
+//!   （全角も 1 列。上下の移動で保つ列は見た目の列）。Neovim は見た目の列で数え、矩形の端にかかった全角の
+//!   文字を空白に割る。`ZZ_VIM_WIDE=0` なら全角の文字を使わない
 //! - 置換モード（`R`）の 2 つの癖（[`replace_quirk`]）: `r` のあとの `R` で消すキーと、回数付きの `R` で
 //!   改行・行をまたいで消すキー
 //! - 消すものがない `c`（空の範囲の `c`: 空の行の `C` `ciw` など。1 行だけの空の矩形の `c` `s` `C`）は、
@@ -702,7 +705,8 @@ fn key_tokens(keys: &str) -> Vec<&str> {
     out
 }
 
-/// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 次の行より後ろの組を選ぶ括弧の
+/// 次に `key` を打つと、違ってよいと決めた操作になる（モジュールの説明）: 全角の文字の行にかかる矩形
+/// （[`block_over_wide_characters`]）、次の行より後ろの組を選ぶ括弧の
 /// テキストオブジェクト（[`bracket_object_past_the_line`]）、次の行へ広がる `aw`
 /// （[`around_word_past_the_line`]）、回数付きのテキストオブジェクトになる `.`
 /// （[`counted_object_repeat`]）、最後の行の `3J`（[`joins_from_the_last_line`]）、
@@ -712,11 +716,29 @@ fn known_difference(vim: &Harness, key: &str, replaced_char: bool) -> bool {
     if let Mode::Replace(replace) = &vim.vim.mode {
         return replace_quirk(vim, replace, key, replaced_char);
     }
-    bracket_object_past_the_line(vim, key)
+    block_over_wide_characters(vim)
+        || bracket_object_past_the_line(vim, key)
         || around_word_past_the_line(vim, key)
         || counted_object_repeat(vim, key)
         || joins_from_the_last_line(vim, key)
         || block_put_past_line_end(vim, key)
+}
+
+/// 矩形の Visual で、矩形の行に全角の文字がある（zz は矩形の列を書記素の数で数え、Neovim は見た目の列で
+/// 数えるので、選ぶ文字が違う）
+fn block_over_wide_characters(vim: &Harness) -> bool {
+    let Some(visual) = vim.vim.mode.visual() else {
+        return false;
+    };
+    if visual.kind != VisualKind::Block {
+        return false;
+    }
+    let text = VimText::new(&vim.text);
+    let lines = text.line_range(text.line(visual.lower())).start
+        ..text.line_range(text.line(visual.upper())).end;
+    vim.text.as_str()[lines]
+        .chars()
+        .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2))
 }
 
 /// 次に `key` を打つと、回数付きの `.` でテキストオブジェクト（文のほか）の変更を繰り返す: `.` の回数は
@@ -1131,6 +1153,26 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
         ("|\nfoo", "diw"),
         ("|  \nfoo", "diW"),
         ("a |b\nc d", "dawj."),
+    ] {
+        assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+}
+
+/// 矩形の Visual は、矩形の行に全角の文字があるときだけ比べない（矩形の列は書記素の数で数える）
+#[test]
+fn only_blocks_over_lines_with_wide_characters_are_skipped() {
+    for (marked, keys) in [
+        ("   | [e]\n  テスト。", "<C-v>+0rQ"),
+        ("  テスト。\n!? |a", "<C-v>ggx"),
+        ("  x.] ｆｏ|ｏ", "<C-v>Bf}rQ"),
+        ("|  \nｆｏｏ", "<C-v>jcZ<Esc>"),
+    ] {
+        assert!(skipped(marked, keys), "{marked:?} {keys:?}");
+    }
+    for (marked, keys) in [
+        ("|ab\ncd", "<C-v>jd"),
+        ("|ab\ncd\nテスト", "<C-v>jd"),
+        ("|テスト\nab", "vjd"),
     ] {
         assert!(!skipped(marked, keys), "{marked:?} {keys:?}");
     }
