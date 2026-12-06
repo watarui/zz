@@ -22,7 +22,7 @@ use zz_core::sheet::sort::{Resolved, SortQuery, query_for};
 
 use super::input::Ui;
 use super::{Effect, GridData, GridPane, Outcome};
-use crate::document_view::{DocumentView, Label};
+use crate::document_view::Label;
 use crate::i18n::t;
 
 /// 並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
@@ -41,15 +41,15 @@ pub(super) struct SortBar {
 
 impl SortBar {
     /// 入力欄を作る（中身が変わったら見出しの印を直し、Enter で並べ替える）
-    pub(super) fn new(window: &mut Window, cx: &mut Context<DocumentView>) -> (Self, Subscription) {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<GridPane>) -> (Self, Subscription) {
         let input = cx.new(|cx| InputState::new(window, cx));
         let changed =
             cx.subscribe_in(
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => this.table_ui(Ui::SortChanged, window, cx),
-                    InputEvent::PressEnter { .. } => this.table_ui(Ui::SortEntered, window, cx),
+                    InputEvent::Change => this.report_ui(Ui::SortChanged, window, cx),
+                    InputEvent::PressEnter { .. } => this.report_ui(Ui::SortEntered, window, cx),
                     _ => {}
                 },
             );

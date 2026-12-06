@@ -1,7 +1,7 @@
 //! 表表示のキーを受けるかの判断と、表の中で起きたこと（マウス・自分の入力欄。[`Ui`]）・クリップボードの操作を、
 //! 状態機械の出来事（`GridEvent`）に直す。
 
-use gpui_kit::{App, Focusable as _, Pixels, Point, Window};
+use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
 use zz_core::app::grid::{Event as GridEvent, Shape};
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
@@ -101,6 +101,12 @@ impl GridPane {
             KeyFocus::Elsewhere
         };
         focus.takes_keys()
+    }
+
+    /// 表の中で始まったこと（マウス・自分の入力欄）を当てて、タブの画面に頼むことを知らせる（[`Self::ui`]）
+    pub(super) fn report_ui(&mut self, ui: Ui, window: &mut Window, cx: &mut Context<Self>) {
+        let outcome = self.ui(ui, window, cx);
+        Self::report(outcome, cx);
     }
 
     /// 表の中で起きたことを状態機械に渡し、タブの画面に頼むことを返す

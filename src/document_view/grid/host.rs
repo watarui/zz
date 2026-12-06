@@ -102,16 +102,22 @@ impl DocumentView {
             Keymap::Plain => {}
         }
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
-        let pane = GridPane::new(
-            GridData::new(text, delimiter),
-            offset,
-            self.grid_settings(),
-            self.document.access(),
-            self.document.csv_header_line(),
-            window,
-            cx,
-        );
-        let pane = cx.new(|_| pane);
+        let data = GridData::new(text, delimiter);
+        let (settings, access) = (self.grid_settings(), self.document.access());
+        let header_line = self.document.csv_header_line();
+        let view = cx.entity().downgrade();
+        let pane = cx.new(|cx| {
+            GridPane::new(
+                data,
+                offset,
+                settings,
+                access,
+                header_line,
+                view,
+                window,
+                cx,
+            )
+        });
         let outcomes = cx.subscribe_in(
             &pane,
             window,

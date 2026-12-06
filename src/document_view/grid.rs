@@ -60,8 +60,8 @@ use std::sync::Arc;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
 use gpui_kit::{
-    App, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Point, Subscription,
-    Window,
+    App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Point,
+    Subscription, Window,
 };
 use zz_core::app::document::Access;
 use zz_core::app::grid::{Action as GridAction, FindRequest, Grid, Notice};
@@ -201,6 +201,10 @@ impl Outcome {
     /// 頼むことを、当てる順に
     pub(super) fn effects(&self) -> &[Effect] {
         &self.0
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -416,5 +420,14 @@ impl GridPane {
     /// 画面に並べる行（見せる行と、カーソルのある行）
     fn displayed(&self) -> Shown {
         self.grid.displayed(&self.shown)
+    }
+
+    /// 表の中で始まったこと（マウス・自分の入力欄）の頼みを、タブの画面に知らせる（頼みがなければ知らせない）。
+    /// 表は描き直す
+    fn report(outcome: Outcome, cx: &mut Context<Self>) {
+        cx.notify();
+        if !outcome.is_empty() {
+            cx.emit(outcome);
+        }
     }
 }

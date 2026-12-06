@@ -17,7 +17,7 @@ use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
 use super::{Effect, GridData, GridPane, Outcome};
-use crate::document_view::{DocumentView, Label};
+use crate::document_view::Label;
 use crate::i18n::{t, tf};
 
 /// 絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
@@ -35,16 +35,16 @@ pub(super) struct FilterBar {
 
 impl FilterBar {
     /// 入力欄を作る（中身が変わったら絞り込み、Enter で表に戻る）
-    pub(super) fn new(window: &mut Window, cx: &mut Context<DocumentView>) -> (Self, Subscription) {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<GridPane>) -> (Self, Subscription) {
         let input = cx.new(|cx| InputState::new(window, cx));
         let changed =
             cx.subscribe_in(
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => this.table_ui(Ui::FilterChanged, window, cx),
+                    InputEvent::Change => this.report_ui(Ui::FilterChanged, window, cx),
                     // 条件を決めて、表に戻る
-                    InputEvent::PressEnter { .. } => this.table_ui(Ui::FilterEntered, window, cx),
+                    InputEvent::PressEnter { .. } => this.report_ui(Ui::FilterEntered, window, cx),
                     _ => {}
                 },
             );
