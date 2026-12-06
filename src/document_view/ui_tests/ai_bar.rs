@@ -14,7 +14,7 @@ use crate::test_support::{act, primary};
 
 /// AI のバーの今の段階
 fn ai_stage(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> zz_core::app::ai::Stage {
-    view.read_with(cx, |view, _| view.ai.bar.stage().clone())
+    view.read_with(cx, |view, _| view.ai.stage().clone())
 }
 
 /// 書き換えの返事は確認に出し、Cmd-Enter（Linux は Ctrl-Enter）で当てる

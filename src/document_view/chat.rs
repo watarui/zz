@@ -89,7 +89,7 @@ impl DocumentView {
 
     /// 返事を待っている間、ステータスバーに出す文
     pub(super) fn chat_status(&self) -> Option<&'static str> {
-        self.ai.chat.machine.is_waiting().then(|| t("Asking AI…"))
+        self.chat.machine.is_waiting().then(|| t("Asking AI…"))
     }
 
     pub(super) fn send_chat(&mut self, _: &SendChat, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,7 +135,7 @@ impl DocumentView {
 
     /// 変換中に届いた返事を持っていて、変換が終わっていたら足す（エディタコンポーネントの状態が変わるたびに呼ぶ）
     pub(super) fn resume_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ai.chat.machine.holds_reply() || self.state.read(cx).is_composing() {
+        if !self.chat.machine.holds_reply() || self.state.read(cx).is_composing() {
             return;
         }
         // 版はテキストの変化の知らせが届いてから上がるので、版ごとの写し（`Self::text`）は古いかもしれない。
@@ -155,10 +155,10 @@ impl DocumentView {
 
     /// チャットの状態機械に起きたことを渡し、返った依頼を当てる
     fn handle_chat(&mut self, event: ChatEvent<'_>, window: &mut Window, cx: &mut Context<Self>) {
-        for command in self.ai.chat.machine.handle(event) {
+        for command in self.chat.machine.handle(event) {
             match command {
                 ChatCommand::Run { prompt, ticket } => self.run_chat(prompt, ticket, window, cx),
-                ChatCommand::Cancel => self.ai.chat.running = None,
+                ChatCommand::Cancel => self.chat.running = None,
                 ChatCommand::Append { text, cursor } => {
                     self.append_reply(&text, cursor, window, cx);
                 }
@@ -178,12 +178,12 @@ impl DocumentView {
     ) {
         let command = self.config.ai.command.as_str().to_string();
         let job = self.host.run_ai(AiJob::Prompt { command, prompt });
-        self.ai.chat.running = Some(cx.spawn_in(window, async move |this, cx| {
+        self.chat.running = Some(cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             let output = result.as_deref().map_err(String::as_str);
             let _ = this.update_in(cx, |this, window, cx| {
                 // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない
-                this.ai.chat.running = None;
+                this.chat.running = None;
                 let text = this.text(cx);
                 let screen = Screen {
                     text: &text,
