@@ -26,18 +26,9 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "（文字ではないのでプレビューできません）",
     ),
     ("(no output)", "（出力なし）"),
+    (", ", "、"),
     (", then ", " → "),
     ("1 character", "1 文字"),
-    ("1. Vim keys", "1. Vim のキー"),
-    ("2. Other Vim keys", "2. ほかの Vim のキー"),
-    ("3. Table view (CSV / TSV)", "3. 表表示（CSV / TSV）"),
-    ("4. Ex commands", "4. Ex コマンド"),
-    ("5. App shortcuts", "5. アプリのショートカット"),
-    (
-        "6. Different from Neovim on purpose",
-        "6. わざと Neovim と違えているもの",
-    ),
-    ("7. Not in zz", "7. zz にないもの"),
     (
         ": opens like the command palette and lists matching Ex commands as you type",
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
@@ -146,6 +137,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかのモーション・テキストオブジェクトも使えます",
     ),
     ("Anywhere", "どこでも"),
+    ("App shortcuts", "アプリのショートカット"),
     ("Append to a macro", "マクロの後ろに足して記録する"),
     (
         "Append to a named register",
@@ -485,6 +477,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "差分: 上下 / 左右を切り替え",
     ),
     ("Diff: Unified / Split", "差分: 上下 / 左右"),
+    (
+        "Different from Neovim on purpose",
+        "わざと Neovim と違えているもの",
+    ),
     ("Discard", "やめる"),
     ("Discard changes and reload", "変更を捨てて読み直す"),
     ("Does", "すること"),
@@ -535,6 +531,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "選んだ範囲を空にして書き始める",
     ),
     ("Encoding for saving", "保存する文字コード"),
+    ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
         "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)",
@@ -934,6 +931,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "No text on the clipboard",
         "クリップボードに文字がありません",
     ),
+    ("No.", "番号"),
     ("Normal", "Normal"),
     ("Normal / Visual", "Normal / Visual"),
     (
@@ -946,6 +944,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "受け付けない（w・b・de だけ）",
     ),
     ("Not found", "見つかりません"),
+    ("Not in zz", "zz にないもの"),
     ("Not valid TOML: {}", "TOML として読めません: {}"),
     (
         "Not wrapping (click to wrap at the window width)",
@@ -954,6 +953,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Numbered, small-delete and read-only registers (they give E354)",
         "番号付き・小さい削除・読み取り専用のレジスタ（E354 になる）",
+    ),
+    (
+        "Numbers shift when rows are added. When pointing to a row, give the key as well.",
+        "番号は行を足すとずれる。指すときはキーも添える。",
     ),
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
@@ -1037,6 +1040,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "字下げし直す・整形する・rot13・外部コマンドに通すオペレータ",
     ),
     ("Other :set options", "ほかの :set の項目"),
+    ("Other Vim keys", "ほかの Vim のキー"),
     (
         "Other defaults of Neovim only (* # @ Q in Visual, ]b [b and the like)",
         "ほかの Neovim だけの既定の割り当て（Visual の * # @ Q、]b [b など）",
@@ -1443,6 +1447,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table filter", "表の絞り込みの欄"),
     ("Table now", "表では今"),
     ("Table view", "表表示"),
+    ("Table view (CSV / TSV)", "表表示（CSV / TSV）"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
     ("Table: Copy as Markdown", "表: Markdown の表としてコピー"),
     ("Table: Delete Columns", "表: 列を削除"),
@@ -1703,6 +1708,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Vim のコマンド（w  %s/前/後/g  ls）",
     ),
     ("Vim command line", "Vim のコマンドライン"),
+    ("Vim keys", "Vim のキー"),
     (
         "Vim pairs quotes counting from the line start. The zz way is more natural",
         "Vim は行頭から数えて引用符を組にする。zz のほうが自然",
@@ -1803,7 +1809,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("macOS", "macOS"),
     ("not generated", "作らない"),
     ("on request", "要望が出たら"),
-    ("partly differs (see 6)", "一部違う（6 章）"),
+    ("partly differs ({})", "一部違う（{}）"),
     ("planned", "入れるつもり"),
     ("rejected", "入れない"),
     ("same", "同じ"),

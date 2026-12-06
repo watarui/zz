@@ -140,14 +140,6 @@ impl Row {
     }
 }
 
-/// Neovim と違う決めごと（[`Stance::Differs`]）のどれかが、`is_row` で見分ける台帳の行を指しているか
-#[must_use]
-pub fn noted(is_row: impl Fn(Row) -> bool) -> bool {
-    NOTES.iter().any(|note| {
-        matches!(note.stance, Stance::Differs(_)) && note.rows.iter().any(|&row| is_row(row))
-    })
-}
-
 /// zz の立場
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stance {
