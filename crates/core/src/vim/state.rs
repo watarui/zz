@@ -278,6 +278,8 @@ pub struct CommandLine {
     pub visual: Option<Visual>,
     /// オペレータのあとの `/` `?` なら、そのオペレータ。確定したら見つけた所までに当てる（`d/foo`）
     pub operator: Option<Operator>,
+    /// `/` `?` の前に打った回数（`3/foo` は 3 つ目の一致へ。オペレータの前の回数も掛ける）。ほかは 1
+    pub count: usize,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
     pub typing: Typing,
 }
@@ -865,6 +867,18 @@ pub struct LastSearch {
     pub highlight: Highlight,
 }
 
+/// 検索のパターンの後ろに付けたオフセット（`/foo/e+1` の `e+1`。Vim の `:help search-offset`）。
+/// 既定（どれもなし）は一致の始まり
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SearchOffset {
+    /// 行のオフセット（`/foo/+1` `/foo/-`）: 一致の行から [`Self::amount`] 行の行頭へ。行単位のモーションになる
+    pub line: bool,
+    /// 一致の終わり（最後の文字）から数える（`e`）。包含的なモーションになる
+    pub end: bool,
+    /// 一致から動く文字数（行のオフセットなら行数）。負なら前へ。行末の改行は数えない
+    pub amount: isize,
+}
+
 /// 直前の検索の一致を強調表示するか。検索（`/` `?` `n` `N` `*` `#`、`:s` `:g` `:v`）で出し、
 /// `:nohlsearch` で消す。消したあとも、次に探すまでは消したまま（Neovim の `v:hlsearch` と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -889,6 +903,9 @@ pub struct Memory {
     pub last_find: Option<(Find, char)>,
     pub last_change: Option<Change>,
     pub last_search: Option<LastSearch>,
+    /// `/` `?` で付けたオフセット（`n` `N` も使う）。パターンを打ち直すと付け直し（なければ外す）、`*` `#` でも外す。
+    /// `:s` などで変えたパターンにも使う（Vim と同じ）
+    pub search_offset: SearchOffset,
     /// 直前の Visual モードの選択（`gv` と `:'<,'>` で使う）
     pub last_visual: Option<LastVisual>,
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）

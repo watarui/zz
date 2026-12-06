@@ -294,6 +294,8 @@ pub enum KeyCommand {
     SearchWordPart(Direction),
     /// 選んだ文字列を探す（Visual の `*` `#`。Neovim だけの既定の割り当て）
     SearchSelection(Direction),
+    /// 直前のパターンの一致を選ぶ（`gn` `gN`）。オペレータのあとは、その一致に当てる
+    SelectMatch(Direction),
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
     CommandLine(Prompt),
     /// 検索バーを開く（`g/`。Vim の `/` はコマンドラインのまま）
@@ -646,7 +648,8 @@ pub const VIM: &[Binding] = &[
     motion('e', Motion::WordEndBackward { big: false })
         .after(Lead::G),
     motion('E', Motion::WordEndBackward { big: true })
-        .after(Lead::G),
+        .after(Lead::G)
+        .unlisted(),
     motion('_', Motion::LastNonBlank)
         .after(Lead::G),
     motion('j', Motion::ScreenRow(Direction::Forward))
@@ -683,6 +686,12 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     command('#', ALL, KeyCommand::SearchWordPart(Direction::Backward))
         .after(Lead::G),
+    command('n', ALL, KeyCommand::SelectMatch(Direction::Forward))
+        .after(Lead::G),
+    // `g` のあとの案内は帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない
+    command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
+        .after(Lead::G)
+        .unlisted(),
     // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
     command('I', NOT_NORMAL, KeyCommand::LineStartOnly)
         .after(Lead::G)

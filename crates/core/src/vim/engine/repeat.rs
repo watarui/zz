@@ -9,9 +9,9 @@ use std::ops::Range;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
-use crate::vim::command::{Command, Reaction};
+use crate::vim::command::{Command, Prompt, Reaction};
 use crate::vim::input::{Event, View, Viewport, Wrap};
-use crate::vim::state::{Change, Mode, Recording, Visual, VisualKind};
+use crate::vim::state::{Change, CommandLine, Mode, Recording, Visual, VisualKind};
 use crate::vim::text::VimText;
 
 use super::Step;
@@ -170,8 +170,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 memory.recording = None;
             }
             // 入力途中のキーがある間（`d2` `V3>` の `3`）と、Insert・置換モードを抜けるまでは記録を続ける。
-            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直す（[`Self::record_key`]）
-            Mode::Normal | Mode::Insert(_) | Mode::Replace(_) | Mode::Visual(_) => {}
+            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直す（[`Self::record_key`]）。
+            // オペレータのあとの検索（`d/foo`）も、確定するまで続ける（打った文字は確定したときに足す）
+            Mode::Normal
+            | Mode::Insert(_)
+            | Mode::Replace(_)
+            | Mode::Visual(_)
+            | Mode::CommandLine(CommandLine {
+                prompt: Prompt::SearchForward | Prompt::SearchBackward,
+                operator: Some(_),
+                ..
+            }) => {}
             Mode::CommandLine(_) => memory.recording = None,
         }
     }
@@ -206,9 +215,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             change.keys = with_count(&change.keys, count, input.at);
         }
         let mut replay = Replay::new(self);
+        // オペレータのあとの検索（`d/foo<CR>`）は、コマンドラインに打った文字をため、Enter で確定する
+        // （入力欄は開かない）
+        let mut typed = String::new();
         for key in &change.keys {
-            self.out.extend(replay.run(self.vim, Event::Key(*key)));
+            if !matches!(self.vim.mode, Mode::CommandLine(_)) {
+                self.out.extend(replay.run(self.vim, Event::Key(*key)));
+                continue;
+            }
+            match key.key {
+                Key::Char(ch) => typed.push(ch),
+                Key::Enter => {
+                    let submitted = std::mem::take(&mut typed);
+                    let commands = replay.run(self.vim, Event::CommandLineSubmitted(&submitted));
+                    self.out.extend(commands);
+                }
+                _ => {}
+            }
         }
+        self.out
+            .retain(|command| !matches!(command, Command::OpenCommandLine(_)));
         if matches!(self.vim.mode, Mode::Insert(_)) {
             let inserted = change.inserted.unwrap_or_default();
             self.out.extend(replay.type_text(self.vim, &inserted));

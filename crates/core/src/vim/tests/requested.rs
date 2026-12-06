@@ -406,3 +406,281 @@ fn g_capital_m_goes_to_the_middle_of_the_line() {
         );
     }
 }
+
+/// 検索のテストに使うテキスト（`foo` が 4 つ。カーソルは先頭）
+const FOOS: &str = "|x foo ab foo\nfoo bar\n\nend foo";
+
+/// [`FOOS`] でキーを打った結果を確かめる
+fn check_foos(cases: &[(&str, &str)]) {
+    for &(keys, expected) in cases {
+        check(&[(FOOS, keys, expected)]);
+    }
+}
+
+/// `/foo/e` などのオフセット: `e` は一致の終わりから、`s` `b` は始まりから文字数を数える（行末の改行は数えない）。
+/// `+N` `-N`（数だけも）は行のオフセット。読めない文字から先は捨てる
+#[test]
+fn search_offsets_move_from_the_match() {
+    check_foos(&[
+        ("/foo/e<CR>", "x fo|o ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e+1<CR>", "x foo| ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e-1<CR>", "x f|oo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e2<CR>", "x foo |ab foo\nfoo bar\n\nend foo"),
+        ("/foo/s+2<CR>", "x fo|o ab foo\nfoo bar\n\nend foo"),
+        ("/foo/b+2<CR>", "x fo|o ab foo\nfoo bar\n\nend foo"),
+        ("/foo/s-1<CR>", "x| foo ab foo\nfoo bar\n\nend foo"),
+        // 前へのオフセットは、その分だけ進んだ所から探す（`n` でまた同じ一致に当たらないように）
+        ("/foo/s-3<CR>", "x foo |ab foo\nfoo bar\n\nend foo"),
+        ("/foo/+1<CR>", "x foo ab foo\n|foo bar\n\nend foo"),
+        ("/foo/-1<CR>", "|x foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/1<CR>", "x foo ab foo\n|foo bar\n\nend foo"),
+        ("/foo/+<CR>", "x foo ab foo\n|foo bar\n\nend foo"),
+        ("/foo/-<CR>", "|x foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/x<CR>", "x |foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/ e<CR>", "x |foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e <CR>", "x fo|o ab foo\nfoo bar\n\nend foo"),
+        // 行をまたいで数える（空の行には止まる）。テキストの終わりで止まる
+        ("/bar/e+2<CR>", "x foo ab foo\nfoo bar\n\n|end foo"),
+        ("/bar/e+3<CR>", "x foo ab foo\nfoo bar\n\ne|nd foo"),
+        ("/end foo/e+5<CR>", "x foo ab foo\nfoo bar\n\nend fo|o"),
+        ("/end foo/e+5<CR>x", "x foo ab foo\nfoo bar\n\nend f|o"),
+        ("G$?x foo?s-3<CR>", "|x foo ab foo\nfoo bar\n\nend foo"),
+        ("?foo?e<CR>", "x foo ab foo\nfoo bar\n\nend fo|o"),
+        ("?foo?s+1<CR>", "x foo ab foo\nfoo bar\n\nend f|oo"),
+        ("?foo?+1<CR>", "x foo ab foo\nfoo bar\n\n|end foo"),
+    ]);
+}
+
+/// `n` `N` も同じオフセットを使う。パターンを打ち直すと付け直し（`//` は外す）、何も打たない `/<CR>` は前のまま。
+/// `*` `#` と Visual の `*` `#` は外す
+#[test]
+fn search_offsets_are_kept_for_n() {
+    check_foos(&[
+        ("/foo/e<CR>n", "x foo ab fo|o\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>nn", "x foo ab foo\nfo|o bar\n\nend foo"),
+        ("/foo/e<CR>N", "x foo ab foo\nfoo bar\n\nend fo|o"),
+        ("/foo/e<CR>2n", "x foo ab foo\nfo|o bar\n\nend foo"),
+        ("/foo/s+2<CR>n", "x foo ab fo|o\nfoo bar\n\nend foo"),
+        ("/foo/s+2<CR>N", "x foo ab foo\nfoo bar\n\nend fo|o"),
+        ("/foo/e+1<CR>n", "x foo ab foo\n|foo bar\n\nend foo"),
+        ("/foo/e+1<CR>nn", "x foo ab foo\nfoo| bar\n\nend foo"),
+        ("/foo/s-1<CR>n", "x foo ab| foo\nfoo bar\n\nend foo"),
+        ("/foo/+1<CR>n", "x foo ab foo\nfoo bar\n\n|end foo"),
+        ("/foo/+1<CR>nn", "x foo ab foo\nfoo bar\n\n|end foo"),
+        ("?foo?e<CR>n", "x foo ab foo\nfo|o bar\n\nend foo"),
+        ("?foo?e<CR>N", "x fo|o ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>?<CR>", "x foo ab foo\nfoo bar\n\nend |foo"),
+        ("/foo/e<CR>?<CR>", "x foo ab foo\nfoo bar\n\nend fo|o"),
+        ("/foo/e<CR>??<CR>", "x |foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>??s<CR>", "x |foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>//<CR>", "x foo ab |foo\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>/<CR>", "x foo ab fo|o\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>//s+1<CR>", "x foo ab f|oo\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>*", "x foo ab |foo\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>*n", "x foo ab foo\n|foo bar\n\nend foo"),
+        ("/foo/e<CR>wvll*", "x foo |ab foo\nfoo bar\n\nend foo"),
+        ("/foo/+1<CR>ggwvll#", "x foo ab foo\nfoo bar\n\nend |foo"),
+    ]);
+}
+
+/// オペレータのあとでは、`e` のオフセットは包含的、行のオフセットは行単位（`n` `N` も）。Visual でも動く
+#[test]
+fn search_offsets_work_with_operators_and_visual() {
+    check_foos(&[
+        ("d/foo/e<CR>", "| ab foo\nfoo bar\n\nend foo"),
+        ("d/foo/e+1<CR>", "|ab foo\nfoo bar\n\nend foo"),
+        ("d/foo/s+1<CR>", "|oo ab foo\nfoo bar\n\nend foo"),
+        ("d/foo/s-1<CR>", "| foo ab foo\nfoo bar\n\nend foo"),
+        ("d/foo/+1<CR>", "|\nend foo"),
+        ("d/foo/-1<CR>", "|foo bar\n\nend foo"),
+        ("c/foo/e<CR>Z<Esc>", "|Z ab foo\nfoo bar\n\nend foo"),
+        ("y/foo/e<CR>P", "x fo|ox foo ab foo\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>d/<CR>", "x f|o\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>dn", "x f|o\nfoo bar\n\nend foo"),
+        ("/foo/e<CR>dN", "x f|o"),
+        ("/foo/+1<CR>dn", "|x foo ab foo"),
+        ("v/foo/e<CR>d", "| ab foo\nfoo bar\n\nend foo"),
+        ("v/foo/+1<CR>d", "|oo bar\n\nend foo"),
+        ("V/foo/e<CR>d", "foo |bar\n\nend foo"),
+    ]);
+    // 行末を越えて止まったら、Visual モードでなければ最後の文字へ（オペレータのあとも）
+    check(&[
+        ("   | ok!) foo.bar", "/a/s+3<CR>", "    ok!) foo.ba|r"),
+        ("   | ok!) foo.bar", "d/a/s+3<CR>", "   |r"),
+        ("   | ok!) foo.bar", "v/a/s+3<CR>d", "  | "),
+        ("    日本語 |日本語", "d?語?b+2<CR>", "    日本語 |語"),
+        ("|\n0x1f", "c/x1/s+3<CR><Esc>", "|f"),
+    ]);
+}
+
+/// `3/foo` は 3 つ目の一致へ（オペレータの前後の回数は掛ける）。オペレータのあとの検索は `.` で繰り返せて、
+/// 打ったパターンとオフセットで探し直す（そのあと別のパターンで探していても）
+#[test]
+fn counted_searches_and_repeated_search_operators() {
+    check_foos(&[
+        ("2/foo<CR>", "x foo ab |foo\nfoo bar\n\nend foo"),
+        ("3/foo<CR>", "x foo ab foo\n|foo bar\n\nend foo"),
+        ("5/foo<CR>", "x |foo ab foo\nfoo bar\n\nend foo"),
+        ("9/foo<CR>", "x |foo ab foo\nfoo bar\n\nend foo"),
+        ("3/foo/e<CR>", "x foo ab foo\nfo|o bar\n\nend foo"),
+        ("2d/foo<CR>", "|foo\nfoo bar\n\nend foo"),
+        ("d2/foo<CR>", "|foo\nfoo bar\n\nend foo"),
+        ("2d2/foo<CR>", "|foo"),
+        ("d9/foo<CR>", "|foo ab foo\nfoo bar\n\nend foo"),
+        ("v2/foo<CR>d", "|oo\nfoo bar\n\nend foo"),
+        ("d/ab<CR>.", "|ab foo\nfoo bar\n\nend foo"),
+        ("d/foo/e<CR>.", "|\nfoo bar\n\nend foo"),
+        ("d/foo<CR>/bar<CR>gg0.", "|foo\nfoo bar\n\nend foo"),
+        ("d/foo<CR>/bar<CR>gg0n", "foo ab foo\nfoo |bar\n\nend foo"),
+        ("d/foo/e<CR>/bar<CR>gg0.", "|\nfoo bar\n\nend foo"),
+        ("d/foo/e<CR>/bar<CR>gg0n", " ab foo\nfoo |bar\n\nend foo"),
+        ("d/foo<CR>2.", "|foo bar\n\nend foo"),
+        ("d/foo<CR>3.", "|foo"),
+        ("wd/foo<CR>2.", "x |foo"),
+        ("c/foo/e<CR>Z<Esc>.", "|Z\nfoo bar\n\nend foo"),
+    ]);
+}
+
+/// `gn` はカーソルの上か後ろの一致を、`gN` は上か前の一致を選ぶ（回数分先まで。端で回り込む）。オペレータの
+/// あとならその一致に当て、`cgn` は `.` で次の一致を変える。オフセットは使わない
+#[test]
+fn gn_selects_the_match_under_or_after_the_cursor() {
+    check_foos(&[
+        ("/foo<CR>ggdgn", "x | ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>gggn<Esc>", "x fo|o ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>ggcgnZ<Esc>", "x |Z ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>ggcgnZ<Esc>.", "x Z ab |Z\nfoo bar\n\nend foo"),
+        ("/foo<CR>ggcgnZ<Esc>..", "x Z ab Z\n|Z bar\n\nend foo"),
+        ("/foo<CR>ggcgnZ<Esc>...", "x Z ab Z\nZ bar\n\nend |Z"),
+        ("/foo<CR>ggcgnZ<Esc>....", "x Z ab Z\nZ bar\n\nend |Z"),
+        ("/foo<CR>gg2dgn", "x foo ab| \nfoo bar\n\nend foo"),
+        ("/foo<CR>ggd2gn", "x foo ab| \nfoo bar\n\nend foo"),
+        ("/foo<CR>gg3gnd", "x foo ab foo\n| bar\n\nend foo"),
+        ("/foo<CR>gggNd", "x | ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>ggdgN", "x | ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>GdgN", "x foo ab foo\n| bar\n\nend foo"),
+        ("/foo<CR>G$dgn", "x foo ab foo\nfoo bar\n\nend| "),
+        ("/foo<CR>G$gnd", "x foo ab foo\nfoo bar\n\nend| "),
+        ("/foo/e<CR>ggdgn", "x | ab foo\nfoo bar\n\nend foo"),
+        ("/o\\nf<CR>ggdgn", "x foo ab fo|oo bar\n\nend foo"),
+        ("/zzz<CR>ggdgn", FOOS),
+        ("ggdgn", FOOS),
+    ]);
+    check(&[
+        ("x f|oo ab foo", "/foo<CR>``dgn", "x | ab foo"),
+        ("x f|oo ab foo", "/foo<CR>``gNd", "x | ab foo"),
+        ("x foo| ab foo", "/foo<CR>``dgn", "x foo ab| "),
+        ("x foo |ab foo", "/foo<CR>``dgN", "x | ab foo"),
+        ("a|aaa", "/aa<CR>``dgn", "|aa"),
+        ("aa|aa", "/aa<CR>``dgn", "a|a"),
+        ("aa|aa", "/aa<CR>``dgN", "a|a"),
+        ("a|aaa", "/aa<CR>``dgN", "|aa"),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``gn<Esc>",
+            "x foo ab foo\nfo|o bar",
+        ),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``gN<Esc>",
+            "x foo ab foo\n|foo bar",
+        ),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``gnd",
+            "x foo ab foo\n| bar",
+        ),
+    ]);
+}
+
+/// Visual モードの `gn` `gN` は、選択をその一致の端まで広げる（動かす端が選択の始まりより前なら、`gn` は次の
+/// 一致の始まりまで）
+#[test]
+fn gn_extends_the_selection_in_visual_mode() {
+    check_foos(&[
+        ("/foo<CR>ggvgnd", "x | ab foo\nfoo bar\n\nend foo"),
+        ("/foo<CR>gggngnd", "x| \nfoo bar\n\nend foo"),
+        ("/foo<CR>ggwvgnd", "x foo| \nfoo bar\n\nend foo"),
+        ("/foo<CR>ggwwwvgNd", "x foo ab |oo bar\n\nend foo"),
+        ("/foo<CR>gg$vgNd", "x foo ab| \nfoo bar\n\nend foo"),
+        ("/foo<CR>gg$vgnd", "x foo ab fo| bar\n\nend foo"),
+    ]);
+    check(&[
+        (
+            "x foo ab fo|o\nfoo bar",
+            "/foo<CR>``vhhhgnd",
+            "x foo ab fo|oo bar",
+        ),
+        (
+            "x foo ab fo|o\nfoo bar",
+            "/foo<CR>``vhhhgn<Esc>",
+            "x foo ab foo\n|foo bar",
+        ),
+        (
+            "x foo ab f|oo\nfoo bar",
+            "/foo<CR>``vhgnd",
+            "x foo ab f|oo bar",
+        ),
+        (
+            "x foo a|b foo\nfoo bar",
+            "/foo<CR>``vhgnd",
+            "x foo a|oo\nfoo bar",
+        ),
+        (
+            "x foo a|b foo\nfoo bar",
+            "/foo<CR>``vlgNd",
+            "x | foo\nfoo bar",
+        ),
+        (
+            "x f|oo ab foo\nfoo bar",
+            "/foo<CR>``vgnd",
+            "x f| ab foo\nfoo bar",
+        ),
+        (
+            "x f|oo ab foo\nfoo bar",
+            "/foo<CR>``vgNd",
+            "x |o ab foo\nfoo bar",
+        ),
+        (
+            "x f|oo ab foo\nfoo bar",
+            "/foo<CR>``vlgNd",
+            "x |o ab foo\nfoo bar",
+        ),
+        ("x foo ab foo\nf|oo bar", "/foo<CR>``vhgnd", "x |o bar"),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``vhgn<Esc>",
+            "x |foo ab foo\nfoo bar",
+        ),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``vgN<Esc>",
+            "x foo ab foo\n|foo bar",
+        ),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``vgn<Esc>",
+            "x foo ab foo\nfo|o bar",
+        ),
+        (
+            "x foo ab foo\nf|oo bar",
+            "/foo<CR>``vgngn<Esc>",
+            "x |foo ab foo\nfoo bar",
+        ),
+    ]);
+}
+
+/// `gn` は保ちたい列を変えない（Visual のままの `j` や、Visual の `>` のあとのカーソルは前の列。`<Esc>` で抜ければ
+/// カーソルの列）
+#[test]
+fn gn_keeps_the_remembered_column() {
+    let text = "|x foo\nabcdefgh\nfoo";
+    check(&[
+        (text, "/foo<CR>0gn<Esc>j", "x foo\nabcd|efgh\nfoo"),
+        (text, "/foo<CR>0vgn<Esc>j", "x foo\nabcd|efgh\nfoo"),
+        (text, "/foo<CR>0gnjd", "x |bcdefgh\nfoo"),
+        (text, "/foo<CR>0dgnj", "x \na|bcdefgh\nfoo"),
+        (text, "/foo<CR>0vgn>", "|    x foo\nabcdefgh\nfoo"),
+        (text, "/foo<CR>$Vgn>", "    x fo|o\n    abcdefgh\n    foo"),
+    ]);
+}

@@ -129,6 +129,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Always the meaning in Normal", "どこでも Normal での意味"),
     ("Angle brackets", "山括弧"),
     (
+        "Another search from the match found (; after the offset)",
+        "見つけた一致からさらに探す（オフセットの後ろの ;）",
+    ),
+    (
         "Any other motion or text object works too",
         "ほかのモーション・テキストオブジェクトも使えます",
     ),
@@ -1336,10 +1340,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Search highlight is always on (no :set hls) and only the visible part is painted",
         "検索の強調はいつも ON（:set hls はない）。見えている所だけ塗る",
     ),
-    (
-        "Search offsets, counted searches and the match as a text object",
-        "検索のオフセット・回数付きの検索・一致をテキストオブジェクトにする",
-    ),
     ("Search tabs and files", "タブとファイルを検索"),
     ("Select All", "すべてを選択"),
     ("Select Last Tab", "最後のタブを選ぶ"),
@@ -1370,6 +1370,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Select モード。Insert の中の Normal の 1 コマンド・補完・ダイグラフ",
     ),
     ("Select rows", "行を選ぶ"),
+    (
+        "Select the next match of the last search",
+        "直前の検索の次の一致を選ぶ",
+    ),
+    (
+        "Select the previous match of the last search",
+        "直前の検索の前の一致を選ぶ",
+    ),
     (
         "Selects like other apps (Neovim moves by word or screen)",
         "ほかのアプリと同じく選ぶ（Neovim は単語・画面単位で動く）",

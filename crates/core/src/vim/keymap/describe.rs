@@ -214,6 +214,12 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::SearchWordPart(Backward) => {
             crate::text!("Search backward for the word under the cursor, also inside longer words")
         }
+        KeyCommand::SelectMatch(Forward) => {
+            crate::text!("Select the next match of the last search")
+        }
+        KeyCommand::SelectMatch(Backward) => {
+            crate::text!("Select the previous match of the last search")
+        }
         KeyCommand::SearchSelection(Forward) => {
             crate::text!("Search forward for the selected text")
         }

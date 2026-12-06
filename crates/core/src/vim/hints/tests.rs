@@ -25,7 +25,7 @@ use crate::text::Buffer;
 use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
-use crate::vim::state::{MacroStep, Mark, Memory, RegisterKind};
+use crate::vim::state::{Highlight, LastSearch, MacroStep, Mark, Memory, RegisterKind, SmartCase};
 
 /// 待ちに入るキーと、その待ち
 struct Case {
@@ -46,19 +46,19 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるが案内には出さない `g^` `gM`（案内を帯に収まる数にする）
+/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE`（案内を帯に収まる数にする）
 const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "^ M",
+        unlisted: "^ M N E",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
 
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` も [`g`] と同じく出さない）
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
-        unlisted: "I ^ M",
+        unlisted: "I ^ M N E",
         ..case(prefix, Waiting::G(place))
     }
 }
@@ -135,7 +135,7 @@ pub(in crate::vim) const TEXTS: &[&str] = &[
     "f(a {b |c} d)\n",
 ];
 
-/// 印・マクロ・直前の選択・変更の一覧を用意して、`prefix` を打ったところ
+/// 印・マクロ・直前の選択・直前の検索・変更の一覧を用意して、`prefix` を打ったところ
 fn waiting_harness(text: &str, prefix: &str) -> Harness {
     let mut harness = Harness::new(text);
     // 直前の選択（`gv`）
@@ -150,6 +150,13 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
     }
     memory.last_macro = Some('a');
     memory.last_ex = Some("2".to_string());
+    // 直前の検索（`gn`）
+    memory.last_search = Some(LastSearch {
+        pattern: "e".to_string(),
+        direction: crate::search::Direction::Forward,
+        smart_case: SmartCase::Applies,
+        highlight: Highlight::Shown,
+    });
     let register = Register {
         text: "x".to_string(),
         kind: RegisterKind::Charwise,

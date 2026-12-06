@@ -204,6 +204,15 @@ const MOTIONS: &[&str] = &[
 ];
 /// 検索のパターン（Vim の正規表現と Rust の `regex` で意味が同じものだけ。zz の検索は `regex` の書き方）
 const SEARCH_PATTERNS: &[&str] = &["o", "foo", "b", "a", "x1", "bar", "語"];
+/// 検索のオフセット（区切りの後ろ。空ならオフセットなし）
+const SEARCH_OFFSETS: &[&str] = &[
+    "", "", "", "", "e", "e+1", "e-1", "s-1", "b+2", "+1", "-", "s+3",
+];
+/// 直前の検索の一致を使うキー。`gn` `gN` は Visual モードに入るので、Normal モードへ戻る（見つからなくても同じ
+/// ように続く。Visual モードの `gn` `gN` は `visual_command`）
+const MATCH_KEYS: &[&str] = &[
+    "gn<Esc>", "gN<Esc>", "dgn", "dgN", "cgn<Esc>", "2gn<Esc>", "//e<CR>",
+];
 const EX_COMMANDS: &[&str] = &[
     ":s/o/Z/",
     ":s/o/Z/g",
@@ -369,6 +378,10 @@ fn visual_command(rng: &mut Rng) -> String {
             } else if rng.chance(25) {
                 object = true;
                 rng.pick(VISUAL_OBJECTS).to_string()
+            } else if rng.chance(20) {
+                // 直前の検索の一致まで選択を広げる（テキストオブジェクトと同じく、選択を文字単位にする）
+                object = true;
+                rng.pick(&["gn", "gN"]).to_string()
             } else {
                 motion(rng)
             }
@@ -426,9 +439,15 @@ fn command(rng: &mut Rng) -> String {
         _ => match rng.below(3) {
             0 => {
                 let operator = rng.pick(&["", "", "d", "c"]);
+                let delimiter = rng.pick(&["/", "?"]);
+                // 回数（`3/foo`）とオフセット（`/foo/e`）も付ける
+                let offset = match rng.pick(SEARCH_OFFSETS) {
+                    "" => String::new(),
+                    offset => format!("{delimiter}{offset}"),
+                };
                 let search = format!(
-                    "{operator}{}{}<CR>",
-                    rng.pick(&["/", "?"]),
+                    "{}{operator}{delimiter}{}{offset}<CR>",
+                    count(rng),
                     rng.pick(SEARCH_PATTERNS)
                 );
                 if operator == "c" {
@@ -438,6 +457,7 @@ fn command(rng: &mut Rng) -> String {
                 }
             }
             1 => format!("{}<CR>", rng.pick(EX_COMMANDS)),
+            _ if rng.chance(25) => rng.pick(MATCH_KEYS).to_string(),
             _ => rng
                 .pick(&[
                     "*", "#", "n", "N", "dn", "ma", "'a", "`a", "d'a", "g*", "g#", "dg*",

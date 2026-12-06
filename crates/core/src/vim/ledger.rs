@@ -954,8 +954,8 @@ pub const NOTES: &[Note] = &[
         RARELY_USED,
     ),
     note(
-        &["/foo/e", "3/", "gn"],
-        crate::text!("Search offsets, counted searches and the match as a text object"),
+        &["/foo/;/bar"],
+        crate::text!("Another search from the match found (; after the offset)"),
         Stance::Rejected,
         RARELY_USED,
     ),
