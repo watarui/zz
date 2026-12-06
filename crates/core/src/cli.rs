@@ -26,6 +26,7 @@ Options:
       --diff OLD NEW   Compare two files in a diff tab. The window shows only
                        the diff: the tabs of the last session are not restored
                        (and the session is left untouched)
+      --keys           Print the list of keys as Markdown and exit
   -h, --help           Print this help and exit
   -V, --version        Print the version and exit
   --                   Treat every following argument as a file
@@ -42,6 +43,8 @@ pub enum Invocation {
     Help,
     /// 版を出して終わる
     Version,
+    /// キーの台帳（Markdown）を出して終わる
+    Keys,
     /// ウインドウを出して、順に開く（空なら何も開かない）
     Run(Vec<Request>),
 }
@@ -118,7 +121,7 @@ impl std::fmt::Display for UsageError {
 
 /// 引数（プログラムの名前を除いたもの）を読む。
 ///
-/// - `--help` `-h` / `--version` `-V` は、どこにあっても（`--` より前なら）それだけを行う。先にあるほうが勝つ
+/// - `--help` `-h` / `--version` `-V` / `--keys` は、どこにあっても（`--` より前なら）それだけを行う。先にあるほうが勝つ
 /// - `--diff` は続く 2 つをそのままファイルの名前として読む（`-` で始まっていても）
 /// - `+数字` は次のファイルの行。数字でない `+…` はファイルの名前
 /// - `--` のあとはすべてファイルの名前。`-` 1 文字もファイルの名前として読む
@@ -148,6 +151,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                 "--" => options = false,
                 "-h" | "--help" => return Ok(Invocation::Help),
                 "-V" | "--version" => return Ok(Invocation::Version),
+                "--keys" => return Ok(Invocation::Keys),
                 "--diff" => {
                     let (Some(old), Some(new)) = (rest.next(), rest.next()) else {
                         return Err(UsageError::DiffNeedsTwoFiles);
@@ -312,6 +316,19 @@ mod tests {
         for flag in ["-V", "--version"] {
             assert_eq!(parse(&args(&[flag])), Ok(Invocation::Version));
         }
+    }
+
+    #[test]
+    fn keys_prints_the_key_list_wherever_it_is() {
+        assert_eq!(parse(&args(&["--keys"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["a.txt", "--keys"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["--keys", "--help"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["-h", "--keys"])), Ok(Invocation::Help));
+        // `--` のあとはファイルの名前
+        assert_eq!(
+            parse(&args(&["--", "--keys"])),
+            Ok(run(vec![open("--keys")]))
+        );
     }
 
     #[test]
@@ -487,7 +504,16 @@ mod tests {
 
     #[test]
     fn usage_mentions_every_option() {
-        for word in ["--diff", "--help", "-h", "--version", "-V", "--", "+LINE"] {
+        for word in [
+            "--diff",
+            "--help",
+            "-h",
+            "--version",
+            "-V",
+            "--keys",
+            "--",
+            "+LINE",
+        ] {
             assert!(USAGE.contains(word), "{word}");
         }
     }
@@ -724,6 +750,7 @@ mod tests {
             Just("--".to_string()),
             Just("--help".to_string()),
             Just("-V".to_string()),
+            Just("--keys".to_string()),
             "[-+:a0-9./ あ]{0,8}",
             any::<String>(),
         ]

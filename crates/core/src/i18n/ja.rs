@@ -76,6 +76,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "A typo must not change the last line (Neovim takes it as a backwards range and asks whether to swap it)",
         "打ち間違いで最後の行を変えない（Neovim は後ろ向きの範囲として、入れ替えるか聞く）",
     ),
+    ("AI bar", "AI バー"),
     (
         "AI: Cannot rewrite text over {} KB (questions still work). Select a range first",
         "AI: {} KB を超えるテキストは書き換えられません（質問には答えられます）。範囲を選んでから頼んでください",
@@ -300,6 +301,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close all tabs", "すべてのタブを閉じる"),
     ("Close tab", "タブを閉じる"),
     ("Close tab without saving", "保存せずにタブを閉じる"),
+    ("Close the AI Bar", "AI バーを閉じる"),
+    ("Close the Find Bar", "検索バーを閉じる"),
+    ("Close the Sort Panel", "表の並べ替えの欄を閉じる"),
+    ("Close the Vim Command Line", "Vim のコマンドラインを閉じる"),
     (
         "Close the tab (the next key says how)",
         "タブを閉じる（閉じ方は次のキー）",
@@ -410,6 +415,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Delete rows down to the last row", "最後の行までの行を消す"),
     ("Delete rows up to the first row", "最初の行までの行を消す"),
+    ("Delete the Next Character", "後ろの文字を消す"),
+    ("Delete the Previous Character", "前の文字を消す"),
     (
         "Delete the character before the cursor",
         "カーソルの前の文字を消す",
@@ -436,6 +443,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Delete this row and the row above", "この行と上の行を消す"),
     ("Delete this row and the row below", "この行と下の行を消す"),
+    ("Delete to the End of the Line", "行末まで消す"),
     ("Delete to the end of the line", "行末まで消す"),
     (
         "Deleting rows is heavy in a table. To delete rows, select them with V and press d",
@@ -497,6 +505,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Editable (click to make read-only)",
         "編集できる（押すと読み取り専用にする）",
     ),
+    (
+        "Emacs-style keys of macOS text fields. On Linux, Ctrl is the shortcut modifier, so they are not bound",
+        "macOS の入力欄にある Emacs 風のキー。Linux では Ctrl がショートカットの修飾キーなので、割り当てない",
+    ),
     ("Empty the cells and edit", "セルを空にして書き始める"),
     (
         "Empty the selected cells (the register is kept)",
@@ -517,6 +529,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Filter…", "絞り込み…"),
     ("Find", "検索"),
     ("Find File", "ファイルを検索"),
+    ("Find Next", "次を検索"),
+    ("Find Previous", "前を検索"),
+    ("Find bar", "検索バー"),
+    ("Find bar fields", "検索バーの入力欄"),
     (
         "Finds English words inside Japanese sentences",
         "日本語の文の中の英語の単語を見つける",
@@ -706,6 +722,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "List marks (m sets, ' jumps)",
         "印の一覧（m で付け、' で移る）",
     ),
+    ("Lists", "一覧"),
     ("Ln {}, Col {}", "{} 行、{} 列"),
     ("Logging is not available", "ログを書けない環境です"),
     ("Longest First", "長い順"),
@@ -730,6 +747,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
+    ("Move Down", "下へ"),
+    ("Move Left", "左へ"),
+    ("Move Right", "右へ"),
+    ("Move Up", "上へ"),
     (
         "Move by WORD, or to the end of a word",
         "WORD 単位で動く・単語の終わりへ動く",
@@ -834,6 +855,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("New tab", "新しいタブ"),
     ("Newest First", "新しい順"),
     ("Next / previous cell", "次 / 前のセルへ"),
+    ("Next Field of the Find Bar", "検索バーの次の欄へ"),
+    ("Next Item in the List", "一覧の次の項目へ"),
     ("Next Tab", "次のタブ"),
     (
         "Next cell (on to the next row)",
@@ -854,6 +877,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Normal", "Normal"),
     ("Normal / Visual", "Normal / Visual"),
+    (
+        "Not a second key after Cmd-K: Cmd-K is for AI, and Cmd-K alone would then wait for the next key",
+        "Cmd-K に続けて打つキーにはしない。Cmd-K は AI に使っており、続きのキーを作ると Cmd-K だけで次のキーを待つようになる",
+    ),
     ("Not accepted", "受け付けない"),
     (
         "Not accepted (only w, b and de)",
@@ -871,6 +898,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
+    (
+        "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
+        "Linux では Ctrl-X / C / V が Vim のキーなので、昔からある Insert キーのショートカットを代わりにする",
+    ),
     (
         "On Linux, Select All of the app; Vim never gets it (adding to a number is macOS only; in Vim, select all with ggVG)",
         "Linux ではアプリの全選択で、Vim には渡さない（数を足すのは macOS だけ。Vim で全部選ぶなら ggVG）",
@@ -908,6 +939,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Open a line above and insert", "上に行を開いて入力する"),
     ("Open a line below and insert", "下に行を開いて入力する"),
     ("Open the find bar", "検索バーを開く"),
+    ("Open the list of zz keys", "zz のキーの一覧を開く"),
+    (
+        "Opens the list of zz keys (which key does what, and how it differs from Neovim) instead of the Vim help",
+        "Vim のヘルプの代わりに、zz のキーの一覧（どのキーが何をするか、Neovim とどう違うか）を開く",
+    ),
     (
         "Opens the search for tabs and files instead of printing a list (pick one to go there)",
         "一覧を出す代わりに、タブとファイルの検索を開く（選ぶとそこへ移る）",
@@ -965,6 +1001,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Play the last macro again",
         "最後のマクロをもう一度再生する",
     ),
+    ("Previous Field of the Find Bar", "検索バーの前の欄へ"),
+    ("Previous Item in the List", "一覧の前の項目へ"),
     ("Previous Tab", "前のタブ"),
     (
         "Previous cell (back to the previous row)",
@@ -1097,6 +1135,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Running: {}", "実行中: {}"),
     ("Same as Ctrl-f and Ctrl-b", "Ctrl-f Ctrl-b と同じ"),
+    ("Same as above", "同上"),
     (
         "Same as h j k l, h and + (after g too)",
         "h j k l・h・+ と同じ（g のあとも）",
@@ -1171,11 +1210,20 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Search tabs and files", "タブとファイルを検索"),
     ("Select All", "すべてを選択"),
+    ("Select Last Tab", "最後のタブを選ぶ"),
     ("Select Next Occurrence", "次の同じ語を選ぶ"),
     (
         "Select Next Occurrence works only in Insert mode or with Vim off",
         "次の同じ語を選ぶのは、Insert モードか Vim OFF のときに使えます",
     ),
+    ("Select Tab 1", "1 番目のタブを選ぶ"),
+    ("Select Tab 2", "2 番目のタブを選ぶ"),
+    ("Select Tab 3", "3 番目のタブを選ぶ"),
+    ("Select Tab 4", "4 番目のタブを選ぶ"),
+    ("Select Tab 5", "5 番目のタブを選ぶ"),
+    ("Select Tab 6", "6 番目のタブを選ぶ"),
+    ("Select Tab 7", "7 番目のタブを選ぶ"),
+    ("Select Tab 8", "8 番目のタブを選ぶ"),
     ("Select Theme", "テーマを選ぶ"),
     ("Select Theme…", "テーマを選ぶ…"),
     (
@@ -1220,6 +1268,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "CSV / TSV を表で出す（notable で色分けしたテキスト）",
     ),
     ("Show Changes Only", "変更箇所だけを出す"),
+    ("Show Keys", "キーの一覧を開く"),
     ("Show as Colored Text", "色分けしたテキストで表示"),
     (
         "Show invisible characters (nolist to hide)",
@@ -1241,6 +1290,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Sort lines (u removes duplicates, ! reverses)",
         "行を並べ替え（u で重複を除く、! で逆順）",
     ),
+    ("Sort panel", "表の並べ替えの欄"),
     ("Sorted by {}", "並べ替え: {}"),
     ("Sort…", "並べ替え…"),
     (
@@ -1283,7 +1333,9 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
     ("Tab width", "タブの幅"),
     ("Table", "表"),
+    ("Table filter", "表の絞り込みの欄"),
     ("Table now", "表では今"),
+    ("Table view", "表表示"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
     ("Table: Copy as Markdown", "表: Markdown の表としてコピー"),
     ("Table: Delete Columns", "表: 列を削除"),
@@ -1309,6 +1361,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Text committed by a Japanese input method is inserted, not typed over. Only at the main cursor",
         "日本語入力で確定した文字列は上書きせずに入れる。主のカーソルだけ",
     ),
+    ("Text fields", "入力欄"),
     (
         "Text objects (after i or a)",
         "テキストオブジェクト（i か a のあと）",
@@ -1333,6 +1386,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The digit adds to the count (same as 3gt)",
         "数字が回数になる（3gt と同じ）",
+    ),
+    (
+        "The editor binds these only inside its text fields. In Vim's Normal mode no field has focus, so they are bound everywhere too",
+        "エディタはこれらを入力欄の中でしか割り当てない。Vim の Normal モードではどの入力欄にもフォーカスがないので、どこでも効くように割り当てる",
     ),
     (
         "The editor component has no public way to group its history",
@@ -1387,6 +1444,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The table has nothing that rewrites whole rows",
         "表には行の全体を書き直す操作がない",
+    ),
+    (
+        "The table view has no focused text field, so the editor's own shortcuts would not work there",
+        "表表示にはフォーカスのある入力欄がなく、エディタのショートカットがそのままでは効かない",
     ),
     (
         "The text changed while waiting, so the result was not applied",
@@ -1506,6 +1567,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Untitled", "無題"),
     ("Untracked", "追加前"),
     ("Up", "上へ"),
+    (
+        "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux",
+        "一覧の上下。一覧の中では、Linux の Ctrl-P（ファイルを検索）より優先する",
+    ),
     ("Up one display row", "表示の 1 段上へ"),
     (
         "Up to the first non-blank character of the line",
@@ -1515,12 +1580,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Uppercase marks, automatic marks and the change list",
         "大文字の印・自動の印・変更リスト",
     ),
+    ("Use Selection for Find", "選んだテキストを検索の語にする"),
     ("Use This Row as Header", "この行を見出しにする"),
     ("View", "表示"),
     (
         "Vim command (w  %s/old/new/g  ls)",
         "Vim のコマンド（w  %s/前/後/g  ls）",
     ),
+    ("Vim command line", "Vim のコマンドライン"),
     (
         "Vim pairs quotes counting from the line start. The zz way is more natural",
         "Vim は行頭から数えて引用符を組にする。zz のほうが自然",

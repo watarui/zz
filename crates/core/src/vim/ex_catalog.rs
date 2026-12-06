@@ -214,6 +214,9 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     entry("chat", &[], crate::text!("Send this tab to the AI chat")).own(crate::text!(
         "Sends the AI chat without a modifier key (the same as ai: send chat in the palette)"
     )),
+    entry("help", &["h"], crate::text!("Open the list of zz keys")).differs(crate::text!(
+        "Opens the list of zz keys (which key does what, and how it differs from Neovim) instead of the Vim help"
+    )),
     entry("wa", &["wall"], crate::text!("Save all tabs")),
     entry("qa", &["qall", "quitall"], crate::text!("Close all tabs")).differs(CLOSES_TABS),
     entry(

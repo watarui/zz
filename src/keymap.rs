@@ -17,8 +17,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
+use zz_core::app::key_ledger::{Shortcut, ShortcutKey};
 
-use crate::registry::{self, Command, Keys};
+use crate::registry::{self, Basis, Command, Keys};
 
 /// キーの割り当てを決める OS
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,37 @@ fn key_bindings(commands: &[Command], os: Os, cx: &App) -> (Vec<KeyBinding>, Vec
     (bindings, problems)
 }
 
+/// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
+/// macOS と Linux の両方のキーを出す
+pub fn shortcuts() -> Vec<Shortcut> {
+    registry::commands()
+        .iter()
+        .map(|command| Shortcut {
+            id: command.id,
+            label: command
+                .palette
+                .as_ref()
+                .map(|item| item.label)
+                .or_else(|| command.menu.as_ref().map(|place| place.label))
+                .or_else(|| command.tab_menu.as_ref().map(|place| place.label))
+                .or(command.about),
+            keys: command
+                .keys
+                .iter()
+                .map(|binding| ShortcutKey {
+                    macos: keystrokes(binding.keys, Os::MacOs),
+                    linux: keystrokes(binding.keys, Os::Linux),
+                    scope: registry::scope_name(binding.contexts),
+                    reason: match binding.basis {
+                        Basis::Common => None,
+                        Basis::Chosen(reason) => Some(reason),
+                    },
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// アプリのショートカットをすべて割り当てる（起動のはじめに 1 度。画面を出さないテストでも呼ぶ）
 pub fn bind(cx: &mut App) {
     let (bindings, problems) = key_bindings(&registry::commands(), Os::CURRENT, cx);
@@ -147,6 +179,53 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(keystrokes(Keys::Exact("escape"), Os::Linux), ["escape"]);
+    }
+
+    // MARK: キーの台帳に出す一覧
+
+    /// 台帳の一覧は表の全部の行を持ち、どの行のキーも両方の OS で出す（動いている OS に依らない）
+    #[test]
+    fn shortcuts_list_every_command_with_keys_for_both_oses() {
+        let shortcuts = shortcuts();
+        assert_eq!(shortcuts.len(), registry::commands().len());
+        let find = |id: &str| shortcuts.iter().find(|shortcut| shortcut.id == id);
+        let save = find("workspace.save").expect("保存の行");
+        assert_eq!(save.label, Some("Save"));
+        assert_eq!(save.keys[0].macos, ["cmd-s"]);
+        assert_eq!(save.keys[0].linux, ["super-s", "ctrl-s"]);
+        assert_eq!(save.keys[0].scope, None);
+        assert_eq!(save.keys[0].reason, None);
+        // 理由と文脈の呼び名。macOS だけのキーは Linux では空。パレットにもメニューにもないコマンドは台帳での名前
+        let up = find("input.move_up").expect("入力欄の上の行");
+        assert_eq!(up.label, Some("Move Up"));
+        assert_eq!(up.keys[0].linux, Vec::<String>::new());
+        assert_eq!(up.keys[0].scope, Some("Text fields"));
+        assert!(up.keys[0].reason.is_some());
+        // キーのないコマンドも並べる
+        let show = find("zz.show_keys").expect("台帳を開く行");
+        assert_eq!(show.keys.len(), 0);
+    }
+
+    /// 台帳でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
+    #[test]
+    fn every_command_has_a_name_in_the_key_list() {
+        let unnamed: Vec<&str> = shortcuts()
+            .iter()
+            .filter(|shortcut| shortcut.label.is_none())
+            .map(|shortcut| shortcut.id)
+            .collect();
+        assert_eq!(unnamed, Vec::<&str>::new());
+    }
+
+    /// キーのないコマンドはパレットにある（台帳の 5 章の前書きのとおり）
+    #[test]
+    fn commands_without_keys_are_in_the_palette() {
+        let missing: Vec<&str> = registry::commands()
+            .iter()
+            .filter(|command| command.keys.is_empty() && command.palette.is_none())
+            .map(|command| command.id)
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new());
     }
 
     // MARK: できあがる割り当て（表の不変条件と、少数の抜き取り。全部の一覧は持たない）

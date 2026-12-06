@@ -37,6 +37,8 @@ gpui_kit::actions!(
         OpenSettings,
         /// ログファイルをタブで開く（開く前に、処理時間の集計を書き足す）
         OpenLog,
+        /// キーの台帳（どのキーが何をするか・Neovim と同じか）を、読み取り専用の Markdown のタブで開く
+        ShowKeys,
         /// テーマファイルを置くフォルダ（設定フォルダの `themes`）をファイルマネージャで開く
         OpenThemesFolder,
         /// 言語の定義ファイルを置くフォルダ（設定フォルダの `syntax`）をファイルマネージャで開く

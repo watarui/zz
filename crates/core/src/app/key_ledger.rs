@@ -20,8 +20,8 @@ use crate::vim::{KeyHint, ledger::Note};
 pub struct Shortcut {
     /// コマンドの ID（`workspace.new_tab`）
     pub id: &'static str,
-    /// 名前（英語の `crate::text!`。メニュー・パレットに出す名前。なければ ID）
-    pub label: &'static str,
+    /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
+    pub label: Option<&'static str>,
     /// 割り当てたキー（空ならキーなし。パレットからだけ）
     pub keys: Vec<ShortcutKey>,
 }
@@ -33,8 +33,8 @@ pub struct ShortcutKey {
     pub macos: Vec<String>,
     /// Linux のキー
     pub linux: Vec<String>,
-    /// 効く文脈（どこでも効くなら空）
-    pub scope: String,
+    /// 効く所の呼び名（英語の `crate::text!`。どこでも効くなら `None`）
+    pub scope: Option<&'static str>,
     /// zz が決めたキーなら、その理由（英語の `crate::text!`）
     pub reason: Option<&'static str>,
 }
@@ -59,6 +59,9 @@ pub fn markdown(language: Language, shortcuts: &[Shortcut]) -> String {
 
 /// 空のセルに出すもの
 const NONE: &str = "—";
+
+/// 上の行と同じなら「同上」にするセルの長さ（文字の数）。短いセル（「同じ」・キーの場所など）はそのまま出す
+const REPEATED_FROM: usize = 24;
 
 /// 1 章の小見出しに入る行か（前置きで分ける）
 type Belongs = fn(Option<Lead>) -> bool;
@@ -88,19 +91,35 @@ impl Doc {
         self.out.push_str("\n\n");
     }
 
-    /// 表。見出しは英語の `crate::text!` で、セルは書き上げたもの（空なら「—」）
+    /// 表。見出しは英語の `crate::text!` で、セルは書き上げたもの（空なら「—」）。
+    /// 最後の列（理由・Neovim との関係）の長いセルが上の行と同じなら「同上」にする（同じ理由が続く行を読みやすく）
     fn table(&mut self, header: &[&'static str], rows: &[Vec<String>]) {
         let header: Vec<&str> = header.iter().map(|title| self.t(title)).collect();
         self.row(&header);
         self.out.push('|');
         self.out.push_str(&" --- |".repeat(header.len()));
         self.out.push('\n');
+        let same = self.cell(crate::text!("Same as above"));
+        let mut above: Option<&Vec<String>> = None;
         for row in rows {
             let cells: Vec<&str> = row
                 .iter()
-                .map(|cell| if cell.is_empty() { NONE } else { cell.as_str() })
+                .enumerate()
+                .map(|(column, cell)| {
+                    let repeated = column + 1 == row.len()
+                        && cell.chars().count() >= REPEATED_FROM
+                        && above.is_some_and(|above| above.get(column) == Some(cell));
+                    if cell.is_empty() {
+                        NONE
+                    } else if repeated {
+                        same.as_str()
+                    } else {
+                        cell.as_str()
+                    }
+                })
                 .collect();
             self.row(&cells);
+            above = Some(row);
         }
         self.out.push('\n');
     }
@@ -359,7 +378,10 @@ impl Doc {
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
-            let command = format!("{} {}", self.cell(shortcut.label), code(shortcut.id));
+            let command = match shortcut.label {
+                Some(label) => format!("{} {}", self.cell(label), code(shortcut.id)),
+                None => code(shortcut.id),
+            };
             if shortcut.keys.is_empty() {
                 rows.push(vec![
                     command,
@@ -377,11 +399,7 @@ impl Doc {
                         .collect::<Vec<_>>()
                         .join(" ")
                 };
-                let scope = if key.scope.is_empty() {
-                    self.cell(crate::text!("Anywhere"))
-                } else {
-                    escape(&key.scope)
-                };
+                let scope = self.cell(key.scope.unwrap_or(crate::text!("Anywhere")));
                 rows.push(vec![
                     if index == 0 {
                         command.clone()
@@ -546,17 +564,17 @@ mod tests {
         vec![
             Shortcut {
                 id: "workspace.new_tab",
-                label: crate::text!("New Tab"),
+                label: Some(crate::text!("New Tab")),
                 keys: vec![ShortcutKey {
                     macos: vec!["cmd-t".to_string()],
                     linux: vec!["ctrl-t".to_string(), "super-t".to_string()],
-                    scope: String::new(),
+                    scope: None,
                     reason: None,
                 }],
             },
             Shortcut {
                 id: "zz.show_keys",
-                label: crate::text!("Show Keys"),
+                label: Some(crate::text!("Show Keys")),
                 keys: Vec::new(),
             },
         ]
@@ -638,6 +656,23 @@ mod tests {
         for note in ledger::NOTES {
             assert!(text.contains(&escape(note.reason)), "{}", note.reason);
         }
+    }
+
+    /// 最後の列で上の行と同じ長い理由は「同上」にし、短いセル（「same」）はそのまま出す
+    #[test]
+    fn a_long_cell_repeated_from_the_row_above_is_written_as_same_as_above() {
+        let text = markdown(Language::En, &shortcuts());
+        let row = |key: &str| {
+            let line = text
+                .lines()
+                .find(|line| line.starts_with(&format!("| {key} |")))
+                .expect("the row of the key");
+            cells(line)
+        };
+        assert!(row("`:bn`")[3].starts_with("differs: "));
+        assert_eq!(row("`:bp`")[3], "Same as above");
+        assert_eq!(row("`h`")[3], "same");
+        assert_eq!(row("`l`")[3], "same");
     }
 
     /// 同じ入力なら同じ出力

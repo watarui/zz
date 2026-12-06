@@ -198,6 +198,8 @@ pub enum TabRequest {
     CloseAll,
     /// `:tabstyle`（タブバーのスタイル。`None` なら次のスタイルへ回す。`:tabstyle minimal` なら指定）
     Style(Option<TabStyle>),
+    /// `:help` `:h`（キーの台帳のタブを開く。Vim のヘルプの代わり）
+    Help,
 }
 
 /// コマンドラインの種類

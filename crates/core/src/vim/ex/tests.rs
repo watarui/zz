@@ -205,6 +205,16 @@ fn parses_chat() {
     assert_eq!(parse("chat hello"), None);
 }
 
+/// `:help` `:h` はキーの台帳を開く（`:help dd` の項目は見ない）
+#[test]
+fn parses_help() {
+    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
+    let help = Some(ExCommand::Tabs(TabRequest::Help));
+    assert_eq!(parse("help"), help);
+    assert_eq!(parse("h"), help);
+    assert_eq!(parse("help dd"), help);
+}
+
 #[test]
 fn reads_the_replacement_string() {
     use ReplacementPiece::{Case, Group, Text};

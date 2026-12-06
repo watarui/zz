@@ -33,7 +33,8 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{Document, Verdict};
+use zz_core::app::document::{Document, DocumentEvent, Verdict};
+use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
@@ -120,6 +121,8 @@ pub enum Open {
     Scratch,
     /// AI とのチャットを始めるスクラッチパッド
     Chat,
+    /// キーの台帳（読み取り専用の Markdown のスクラッチパッド。今の表示言語で作る）
+    Keys,
     File(PathBuf, DecodedDocument),
     /// 保存しておいたタブ
     Restored {
@@ -421,6 +424,16 @@ impl Workspace {
         let view = cx.new(|cx| match open {
             Open::Scratch => DocumentView::scratch(config, host, String::new(), window, cx),
             Open::Chat => DocumentView::chat(config, host, window, cx),
+            Open::Keys => {
+                let text =
+                    key_ledger::markdown(crate::i18n::language(), &crate::keymap::shortcuts());
+                let mut view = DocumentView::scratch(config, host, text, window, cx);
+                if let Some(markdown) = crate::languages::current().by_name("Markdown") {
+                    view.send_document(DocumentEvent::SetLanguage(markdown), window, cx);
+                }
+                view.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+                view
+            }
             Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
             Open::Restored {
                 document,
@@ -704,6 +717,7 @@ impl Workspace {
             TabRequest::CloseAll => self.close_unpinned(window, cx),
             TabRequest::Style(None) => self.cycle_tab_style(cx),
             TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
+            TabRequest::Help => self.open(Open::Keys, window, cx),
         }
     }
 }
@@ -779,6 +793,9 @@ impl Workspace {
                 this.open_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
+            .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
+                this.open(Open::Keys, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
             }))

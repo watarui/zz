@@ -69,7 +69,7 @@ use workspace::Workspace;
 const USAGE_ERROR: u8 = 2;
 
 fn main() -> ExitCode {
-    // `--help` `--version` と使い方の誤りは、ウインドウもログも作らずに終わる
+    // `--help` `--version` `--keys` と使い方の誤りは、ウインドウもログも作らずに終わる
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     // 書けなくても（`zz --help | head -1` で読み手が先に閉じたなど）落とさない
     match cli::parse(&arguments) {
@@ -79,6 +79,7 @@ fn main() -> ExitCode {
         Ok(Invocation::Version) => {
             let _ = writeln!(std::io::stdout(), "zz {}", env!("CARGO_PKG_VERSION"));
         }
+        Ok(Invocation::Keys) => print_keys(),
         Ok(Invocation::Run(requests)) => run(requests),
         Err(error) => {
             let _ = write!(std::io::stderr(), "zz: {error}\n\n{}", cli::USAGE);
@@ -86,6 +87,14 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// キーの台帳（Markdown）を標準出力に書く。言語は設定ファイルの `ui.language`（読めなければ既定）。
+/// 設定ファイルのひな形は書かない
+fn print_keys() {
+    let (config, _) = config_file::load().or_defaults();
+    let markdown = zz_core::app::key_ledger::markdown(config.ui.language, &keymap::shortcuts());
+    let _ = write!(std::io::stdout(), "{markdown}");
 }
 
 /// ウインドウを出す。`requests` は、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）

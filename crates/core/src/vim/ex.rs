@@ -496,6 +496,8 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
         "e" | "edit" | "tabe" | "tabedit" | "tabnew" | "new" if !argument.is_empty() => {
             Some(TabRequest::Edit(argument.to_string()))
         }
+        // 引数（`:help dd` の項目）は見ない。台帳を開いて、その中を検索してもらう
+        "h" | "help" => Some(TabRequest::Help),
         // 引数なしなら次のスタイルへ。知らない名前は読めない
         "tabstyle" => match argument {
             "" => Some(TabRequest::Style(None)),
