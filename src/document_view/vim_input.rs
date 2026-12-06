@@ -1,7 +1,7 @@
 //! Vim のキーの横取り。
 //!
 //! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す
-//! （渡したあと、返った依頼を当てるのは `vim_commands`）。表表示のときは表に回す（`grid_key`）。
+//! （渡したあと、返った依頼を当てるのは `vim_commands`）。表表示のときは表に回す（`table_key`）。
 //! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`vim_key`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
 
@@ -123,7 +123,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.shows_table() {
-            return self.grid_key(event, window, cx);
+            return self.table_key(event, window, cx);
         }
         let state = self.state.read(cx);
         let on_editor = state.focus_handle(cx).is_focused(window);

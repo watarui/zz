@@ -1,7 +1,7 @@
 //! 表のセルの見た目: 色・見出し（列の番号と固定した行）・行番号・セル・書いているセル。
 //!
 //! [`GridDelegate`]（描くための写し）を読んで描き、`DataTable` の問い（列の数・行の数・列の幅）に答える。
-//! 押す・ドラッグ・右クリックは、画面（`DocumentView`）に回す。
+//! 押す・ドラッグ・右クリックは、表の中で起きたこと（`Ui`）として画面（`DocumentView`）に回す。
 
 use gpui_kit::component::{
     ActiveTheme, Sizable as _, Size,
@@ -18,7 +18,7 @@ use zz_core::app::grid::Shape;
 use zz_core::sheet::found::Hit;
 use zz_core::sheet::{CellPos, measure, sort};
 
-use super::input::Clip;
+use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, fitted_width, row_height, shown};
 use super::render::GridDelegate;
@@ -152,8 +152,7 @@ impl GridDelegate {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.prevent_default();
                 let _ = view.update(cx, |this, cx| {
-                    this.grid_clipboard(Clip::SelectAll, window, cx);
-                    this.sync_focus(window, cx);
+                    this.table_ui(Ui::CornerPressed, window, cx);
                 });
             })
             .into_any_element()
@@ -184,16 +183,18 @@ impl GridDelegate {
             .child(label)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
-                let _ = view.update(cx, |this, cx| {
-                    this.grid_header_pressed(Shape::Columns, column, event, window, cx);
-                });
+                let pressed = Ui::HeaderPressed {
+                    shape: Shape::Columns,
+                    index: column,
+                    extend: event.modifiers.shift,
+                };
+                let _ = view.update(cx, |this, cx| this.table_ui(pressed, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
-                let _ = menu.update(cx, |this, cx| {
-                    this.grid_context_menu(MenuTarget::Column(column), event.position, window, cx);
-                });
+                let clicked = Ui::RightClicked(MenuTarget::Column(column), event.position);
+                let _ = menu.update(cx, |this, cx| this.table_ui(clicked, window, cx));
             })
             .id(column_header_id(column))
             .test_support()
@@ -228,20 +229,22 @@ impl GridDelegate {
             .child((row + 1).to_string())
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
-                let _ = press.update(cx, |this, cx| {
-                    this.grid_header_pressed(Shape::Rows, row, event, window, cx);
-                });
+                let pressed = Ui::HeaderPressed {
+                    shape: Shape::Rows,
+                    index: row,
+                    extend: event.modifiers.shift,
+                };
+                let _ = press.update(cx, |this, cx| this.table_ui(pressed, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
-                let _ = menu.update(cx, |this, cx| {
-                    this.grid_context_menu(MenuTarget::Row(row), event.position, window, cx);
-                });
+                let clicked = Ui::RightClicked(MenuTarget::Row(row), event.position);
+                let _ = menu.update(cx, |this, cx| this.table_ui(clicked, window, cx));
             })
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    let _ = drag.update(cx, |this, cx| this.grid_dragged(pos, window, cx));
+                    let _ = drag.update(cx, |this, cx| this.table_ui(Ui::Dragged(pos), window, cx));
                 }
             })
             .id(row_number_id(row))
@@ -290,19 +293,23 @@ impl GridDelegate {
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 // フォーカスは自分で置く（DataTable に移させない）
                 window.prevent_default();
-                let _ = press.update(cx, |this, cx| this.grid_pressed(pos, event, window, cx));
+                let pressed = Ui::Pressed {
+                    pos,
+                    double: event.click_count >= 2,
+                    extend: event.modifiers.shift,
+                };
+                let _ = press.update(cx, |this, cx| this.table_ui(pressed, window, cx));
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 // DataTable の右クリックの印（行を枠で囲む）は出さない
                 cx.stop_propagation();
                 window.prevent_default();
-                let _ = menu.update(cx, |this, cx| {
-                    this.grid_context_menu(MenuTarget::Cell(pos), event.position, window, cx);
-                });
+                let clicked = Ui::RightClicked(MenuTarget::Cell(pos), event.position);
+                let _ = menu.update(cx, |this, cx| this.table_ui(clicked, window, cx));
             })
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    let _ = drag.update(cx, |this, cx| this.grid_dragged(pos, window, cx));
+                    let _ = drag.update(cx, |this, cx| this.table_ui(Ui::Dragged(pos), window, cx));
                 }
             })
             .id(cell_id(pos))

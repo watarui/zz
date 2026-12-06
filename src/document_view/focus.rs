@@ -19,7 +19,7 @@ use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
 
 use super::command_line::ExUi;
-use super::grid::Clip;
+use super::grid::{Clip, Request};
 use super::{Body, DocumentView};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
@@ -207,7 +207,7 @@ impl DocumentView {
         if !self.focus.release_mouse() {
             return;
         }
-        self.grid_released();
+        self.table_released(window, cx);
         log::debug!("mouse released");
         self.check_selection(window, cx);
         // バーのコピーのボタンなどを押したかもしれない
@@ -316,22 +316,22 @@ impl DocumentView {
                 Self::read_clipboard_later(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
-                if !this.grid_clipboard(Clip::Cut, w, cx) {
+                if !this.table_request(Request::Clip(Clip::Cut), w, cx) {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
-                if !this.grid_clipboard(Clip::Paste, w, cx) {
+                if !this.table_request(Request::Clip(Clip::Paste), w, cx) {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Copy, w, cx| {
-                if !this.grid_clipboard(Clip::Copy, w, cx) {
+                if !this.table_request(Request::Clip(Clip::Copy), w, cx) {
                     this.forward(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
-                if !this.grid_clipboard(Clip::SelectAll, w, cx) {
+                if !this.table_request(Request::Clip(Clip::SelectAll), w, cx) {
                     this.forward(action, w, cx);
                 }
             }))

@@ -14,7 +14,7 @@ use super::super::grid::{
     InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
     ResetColumnWidths, ShowFilter, ShowSort, SortAToZ, SortAscending, SortDescending,
     SortLargestFirst, SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst,
-    SortSmallestFirst, SortZToA, ToggleTable, UseRowAsHeader,
+    SortSmallestFirst, SortZToA, ToggleTable, UseRowAsHeader, column_header_id, row_number_id,
 };
 use super::super::{DocumentView, FocusPlace, ShowFind};
 use super::{
@@ -336,6 +336,42 @@ fn pressing_below_the_rows_does_not_reach_the_hidden_editor(cx: &mut TestAppCont
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (2, 1));
+}
+
+/// 10 に足したもの: セル・行番号・列の見出しを押すと、出ている知らせを消す（次の操作を始めた）。
+/// 左上の角（すべて選ぶ）と右クリックでは消さない
+#[gpui_kit::test]
+fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let shown = (String::from("note"), true);
+    let notify = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| {
+            view.notify_message("note", super::super::messages::Severity::Error);
+        });
+    };
+    for target in [cell(2, 1), row_number_id(1), column_header_id(2)] {
+        notify(&view, cx);
+        assert_eq!(message(&view, cx), shown);
+        click(cx, target.clone());
+        assert_eq!(message(&view, cx), (String::new(), false), "{target:?}");
+    }
+    notify(&view, cx);
+    cx.update(|window, cx| window.right_click(cell(1, 1), cx));
+    cx.run_until_parked();
+    assert_eq!(cursor(&view, cx), (1, 1));
+    assert_eq!(message(&view, cx), shown);
+    // 左上の角は、行番号の列の見出し（列の見出しの左隣）
+    let corner = cx.update(|window, _| {
+        let first = window.find(column_header_id(0)).bounds();
+        point(first.origin.x - px(4.), first.center().y)
+    });
+    cx.update(|window, cx| {
+        window.pointer_down(corner, MouseButton::Left, cx);
+        window.pointer_up(corner, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(selection(&view, cx), Some((0, 0, 3, 2)), "すべて選ぶ");
+    assert_eq!(message(&view, cx), shown);
 }
 
 /// 11

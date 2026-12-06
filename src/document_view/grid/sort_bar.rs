@@ -12,16 +12,17 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Styled, Subscription, Window, div,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::document::Access;
 use zz_core::app::grid::Event as GridEvent;
 use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::sort::{Resolved, SortQuery, query_for};
 
-use super::{DocumentView, GridData, GridPane, HideSort, ShowSort};
-use crate::document_view::Label;
+use super::input::Ui;
+use super::{Effect, GridData, GridPane, Outcome};
+use crate::document_view::{DocumentView, Label};
 use crate::i18n::t;
 
 /// 並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
@@ -47,8 +48,8 @@ impl SortBar {
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => this.read_sort_input(cx),
-                    InputEvent::PressEnter { .. } => this.apply_sort(window, cx),
+                    InputEvent::Change => this.table_ui(Ui::SortChanged, window, cx),
+                    InputEvent::PressEnter { .. } => this.table_ui(Ui::SortEntered, window, cx),
                     _ => {}
                 },
             );
@@ -110,13 +111,16 @@ impl SortBar {
 impl GridPane {
     /// 並べ替えの入力欄を開いて、フォーカスを置く。前に並べ替えた書き方があればそれ、なければカーソルのある列を
     /// 入れておく。もう開いていれば、打ちかけの中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
-    /// 開いたら true（見出しに印が出るので、呼んだ側が描くための写しを入れ直す）
-    fn show_sort(&mut self, window: &mut Window, cx: &mut App) -> bool {
+    /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
+    pub(super) fn show_sort(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+        if self.access == Access::ReadOnly {
+            return Outcome::from(Effect::EditBlocked);
+        }
         if self.sort.open {
             self.sort
                 .input
                 .update(cx, |input, cx| input.focus(window, cx));
-            return false;
+            return Outcome::default();
         }
         let query = self.sort.last.clone().unwrap_or_else(|| {
             let column = self.grid.cursor().column;
@@ -129,16 +133,42 @@ impl GridPane {
             input.set_value(query, window, cx);
             input.focus(window, cx);
         });
-        true
+        // 見出しに印が出るので、描くための写しを入れ直す
+        self.sync_view(cx);
+        Outcome::default()
     }
 
-    /// 入力欄の中身を読み直す（テキストは変えない）
-    fn read_sort_input(&mut self, cx: &App) {
+    /// 入力欄の中身が変わった: 読み直して、見出しの印を直す（テキストは変えない）
+    pub(super) fn sort_changed(&mut self, cx: &mut App) -> Outcome {
         self.sort.parsed = SortQuery::parse(&self.sort.input.read(cx).value());
+        self.sync_view(cx);
+        Outcome::default()
+    }
+
+    /// 何も変えずに入力欄を閉じて、表に戻る（見出しの印も消す）
+    pub(super) fn hide_sort(&mut self, cx: &mut App) -> Outcome {
+        self.sort.open = false;
+        self.sync_view(cx);
+        Outcome::from(Effect::Refocus)
+    }
+
+    /// 入力欄で Enter: すべての鍵で 1 回で並べ替えて、閉じる。読めない語があれば当てず、開いたままにする
+    /// （誤りはバーに出ている）。鍵が 1 つもなければ、何も変えずに閉じる
+    pub(super) fn sort_entered(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+        let resolved = self.resolved_sort();
+        if resolved.error().is_some() {
+            return Outcome::default();
+        }
+        let keys = resolved.ready();
+        let mut outcome = self.hide_sort(cx);
+        if let Some(keys) = keys {
+            outcome.extend(self.handled(GridEvent::SortBy(&keys), window, cx));
+        }
+        outcome
     }
 
     /// 入力欄の中身を表の列に当てたもの
-    fn resolved_sort(&self) -> Resolved {
+    pub(super) fn resolved_sort(&self) -> Resolved {
         self.sort.resolved(&self.data, self.pinned())
     }
 
@@ -147,86 +177,20 @@ impl GridPane {
     pub(super) fn remember_sort(&mut self, cx: &App) {
         self.sort.last = Some(self.sort.input.read(cx).value().to_string());
     }
-}
 
-impl DocumentView {
-    /// 並べ替えの入力欄を開いて、フォーカスを置く（[`GridPane::show_sort`]）。
-    /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
-    pub(super) fn show_sort(&mut self, _: &ShowSort, window: &mut Window, cx: &mut Context<Self>) {
-        if self.body.table().is_none() {
-            self.notify_table_only(cx);
-            return;
-        }
-        if self.document.access() == Access::ReadOnly {
-            self.notify_edit_blocked();
-            cx.notify();
-            return;
-        }
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        if pane.show_sort(window, cx) {
-            pane.sync_view(cx);
-        }
-        cx.notify();
-    }
-
-    /// 入力欄の中身が変わった: 読み直して、見出しの印を直す（テキストは変えない）
-    fn read_sort_input(&mut self, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        pane.read_sort_input(cx);
-        pane.sync_view(cx);
-        cx.notify();
-    }
-
-    /// 何も変えずに、入力欄を閉じる
-    pub(super) fn hide_sort(&mut self, _: &HideSort, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_sort_bar(window, cx);
-    }
-
-    /// 入力欄を閉じて、表に戻る（見出しの印も消す）
-    fn close_sort_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        pane.sort.open = false;
-        pane.sync_view(cx);
-        self.sync_focus(window, cx);
-        cx.notify();
-    }
-
-    /// 入力欄で Enter: すべての鍵で 1 回で並べ替えて、閉じる。読めない語があれば当てず、開いたままにする
-    /// （誤りはバーに出ている）。鍵が 1 つもなければ、何も変えずに閉じる
-    fn apply_sort(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        let resolved = pane.resolved_sort();
-        if resolved.error().is_some() {
-            return;
-        }
-        let keys = resolved.ready();
-        self.close_sort_bar(window, cx);
-        if let Some(keys) = keys {
-            self.table_event(GridEvent::SortBy(&keys), window, cx);
-        }
-    }
-
-    /// 並べ替えの入力欄（開いているときに、表の上に出す）
-    pub(in crate::document_view) fn render_sort_bar(
+    /// 並べ替えの入力欄（開いているときに、表の上に出す）。`on_close` は閉じるボタン
+    pub(super) fn sort_bar(
         &self,
-        cx: &mut Context<Self>,
+        on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
     ) -> Option<AnyElement> {
-        let pane = self.body.table()?;
-        let bar = &pane.sort;
+        let bar = &self.sort;
         if !bar.open {
             return None;
         }
         let theme = cx.theme();
         // 読めない語は、どれが読めないかを出す
-        let error = pane
+        let error = self
             .resolved_sort()
             .error()
             .map(|error| crate::i18n::render(&error.message()));
@@ -251,54 +215,9 @@ impl DocumentView {
                         .xsmall()
                         .icon(IconName::X)
                         .tooltip(t("Close"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.hide_sort(&HideSort, window, cx);
-                        })),
+                        .on_click(on_close),
                 )
                 .into_any_element(),
         )
-    }
-}
-
-/// テストから並べ替えバーを見るための窓口
-#[cfg(test)]
-impl DocumentView {
-    /// 並べ替えバーを開いているか
-    pub(in crate::document_view) fn grid_sort_open(&self) -> bool {
-        self.body.table().is_some_and(|pane| pane.sort.is_open())
-    }
-
-    /// 並べ替えの入力欄の中身
-    pub(in crate::document_view) fn grid_sort_query(&self, cx: &App) -> Option<String> {
-        self.body.table().map(|pane| pane.sort.query(cx))
-    }
-
-    /// 並べ替えの入力欄にフォーカスがあるか
-    pub(in crate::document_view) fn grid_sort_focused(&self, window: &Window, cx: &App) -> bool {
-        self.body
-            .table()
-            .is_some_and(|pane| pane.sort.is_focused(window, cx))
-    }
-
-    /// 見出しに出している並べ替えの印（列と印。列の順）
-    pub(in crate::document_view) fn grid_sort_marks(&self, cx: &App) -> Vec<(usize, String)> {
-        let Some(pane) = self.body.table() else {
-            return Vec::new();
-        };
-        let delegate = pane.table.read(cx).delegate();
-        (0..pane.data.sheet.column_count())
-            .filter_map(|column| Some((column, delegate.sort_mark(column)?)))
-            .collect()
-    }
-
-    /// バーに出している、読めない語の誤り（英語の文）
-    pub(in crate::document_view) fn grid_sort_error(&self) -> Option<String> {
-        let pane = self.body.table()?;
-        if !pane.sort.is_open() {
-            return None;
-        }
-        pane.resolved_sort()
-            .error()
-            .map(|error| error.message().to_string())
     }
 }

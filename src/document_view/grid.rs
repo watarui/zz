@@ -16,22 +16,36 @@
 //! アクションは描いてあるエディタコンポーネントにしか届かないため。表のカーソルがあるセルの先頭にエディタのカーソルも
 //! 置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 //!
+//! 表（[`GridPane`]）とタブの画面（`DocumentView`）の約束:
+//! - タブの画面から表に入る道は 3 つ。起きたこと（キー・テキストの変化・エディタのカーソル。`GridEvent`）、
+//!   操作（メニュー・パレット・ショートカットの Action と、バーの閉じるボタン。[`Request`]）、表の中で起きたこと
+//!   （マウス・自分の入力欄。`Ui`）。
+//! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）で返す。タブの画面は
+//!   ひとつの解釈器（`apply_table`）で並んだ順に当てる。
+//! - フォーカスは表に持たせない（置き場所はタブの画面の `focus.holder`。キーはタブの画面が横取りして表に回し、
+//!   アクションはタブの根の要素で受ける）。
+//!
 //! モジュールの分担:
-//! - このファイル: 表表示の間だけ持つ状態（[`GridPane`]）と、アクション・要素の ID などの語彙
-//! - `lifecycle`: 表表示に入る・出る（付帯情報と設定に合わせる）
-//! - `commands`: 状態機械に起きたことを渡し、返った依頼を当てる（effects as data の解釈器）
-//! - `input`: キー・マウス・クリップボードを `GridEvent` に直す
-//! - `render`: `DataTable` に描かせる（描くための写しと、その入れ直し・スクロール・表を置く場所）
+//! - このファイル: 表表示の間だけ持つ状態（[`GridPane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
+//!   アクション・要素の ID などの語彙
+//! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、3 つの道の入口、頼まれたことを当てる解釈器、
+//!   表のアクションの受け口、本文の場所に表を置く所（`grid/` で `impl DocumentView` を書くのはここだけ）
+//! - `lifecycle`: 表を作る（入力欄・`DataTable`・購読）
+//! - `commands`: 状態機械に起きたことを渡し、表の中で済む依頼を済ませて、残りを `Outcome` にする
+//! - `input`: キーを受けるかの判断と、マウス・入力欄で起きたこと（`Ui`）を `GridEvent` に直す
+//! - `render`: `DataTable` に描かせる（描くための写しと、その入れ直し・スクロール・検索の一致のセル）
 //! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
 //! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
-//! - `menus`: 右クリックメニュー・並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行のアクション
+//! - `menus`: 右クリックメニューと、操作（`Request`）を表に当てる所（並べ替え・行と列の挿入と削除・
+//!   Markdown の表としてのコピー・見出しの行）
 
 mod cells;
 mod commands;
 mod filter;
+mod host;
 mod input;
 mod lifecycle;
 mod menus;
@@ -45,9 +59,11 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
-use gpui_kit::{App, ElementId, Entity, FocusHandle, Focusable as _, Subscription, Window};
+use gpui_kit::{
+    App, ElementId, Entity, FocusHandle, Focusable as _, Pixels, Point, Subscription, Window,
+};
 use zz_core::app::document::Access;
-use zz_core::app::grid::{FindRequest, Grid, Notice};
+use zz_core::app::grid::{Action as GridAction, FindRequest, Grid, Notice};
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::sort::Sorted;
@@ -56,7 +72,6 @@ use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
 use zz_core::transform::edit::Replacement;
 use zz_core::vim::{KeyHints, ModeKind, TabRequest, Waiting};
 
-use super::DocumentView;
 use filter::FilterBar;
 use input::Drag;
 use render::GridDelegate;
@@ -153,9 +168,15 @@ fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
 ///
 /// 表の中で済むこと（セルの入力欄を開く・クリップボードに置く・並べ替えの書き方を覚える・描くための写しの入れ直し・
 /// スクロール）は、返す前に表が自分で済ませている。タブの画面が当てるのは、テキスト・エディタのカーソル・フォーカス・
-/// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報に触れるものだけ
+/// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報・右クリックメニューに触れるものだけ
 #[derive(Default)]
 pub(super) struct Outcome(Vec<Effect>);
+
+impl From<Effect> for Outcome {
+    fn from(effect: Effect) -> Self {
+        Self(vec![effect])
+    }
+}
 
 impl Outcome {
     fn push(&mut self, effect: Effect) {
@@ -182,6 +203,8 @@ impl Outcome {
 
 /// 表の頼みごと 1 つ
 pub(super) enum Effect {
+    /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
+    ClearMessage,
     /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
     Replace(Replacement),
     Undo,
@@ -195,11 +218,37 @@ pub(super) enum Effect {
     Notify(Notice),
     /// 並べ替えバーの鍵の並びで並べ替えた（書き方は表がもう覚えた）
     NotifySorted(Sorted),
+    /// 読み取り専用なので開かなかった（並べ替えバー）
+    EditBlocked,
     /// 見出しの行を付帯情報に入れる（表の写しはもう変えてある）
     SetHeaderLine(Option<usize>),
     /// 表の状態が落ち着いた: エディタのカーソルを表のカーソルのセルへ置き、フォーカスが表にあれば置き直す。
     /// テキストの置き換えを頼んだ回には入れない（テキストが変わった知らせのあとの回に入る）
     Settled,
+    /// フォーカスを置き直す（セルを押した・バーを閉じた。どこにフォーカスがあっても）
+    Refocus,
+    /// 右クリックメニュー（[`GridPane::context_menu`]）をここに出す。フォーカスを置き直したあとに置く
+    /// （項目の Action は、フォーカスのあるタブに届く）
+    ContextMenu(Point<Pixels>),
+}
+
+/// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Request {
+    ShowFilter,
+    HideFilter,
+    FilterByCell,
+    ShowSort,
+    HideSort,
+    CopyAsMarkdown,
+    UseRowAsHeader,
+    NoHeaderRow,
+    FitColumnWidths,
+    ResetColumnWidths,
+    /// 行・列の挿入と削除、並べ替え
+    Do(GridAction),
+    /// コピー・カット・貼り付け・すべて選ぶ
+    Clip(Clip),
 }
 
 /// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
@@ -364,72 +413,5 @@ impl GridPane {
     /// 画面に並べる行（見せる行と、カーソルのある行）
     fn displayed(&self) -> Shown {
         self.grid.displayed(&self.shown)
-    }
-}
-
-impl DocumentView {
-    /// 表表示にしているか
-    pub(super) fn shows_table(&self) -> bool {
-        matches!(self.body, super::Body::Table(_))
-    }
-}
-
-/// テストから状態を見るための窓口（画面を出さないテストは macOS でだけ動かしている）
-#[cfg(test)]
-impl DocumentView {
-    /// 表のカーソル（行・列）
-    pub(super) fn grid_cursor(&self) -> Option<(usize, usize)> {
-        let cursor = self.body.table()?.grid.cursor();
-        Some((cursor.row, cursor.column))
-    }
-
-    /// 選んでいる範囲（上・左・下・右）
-    pub(super) fn grid_selection(&self) -> Option<(usize, usize, usize, usize)> {
-        let pane = self.body.table()?;
-        let rect = pane.grid.selection(&pane.data.sheet)?.rect;
-        Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
-    }
-
-    /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
-    pub(super) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
-        self.body
-            .table()
-            .map_or_else(Vec::new, |pane| pane.table.read(cx).delegate().body_rows())
-    }
-
-    /// 絞り込みの条件（入力欄の文字列）
-    pub(super) fn grid_filter(&self) -> Option<String> {
-        self.body
-            .table()
-            .map(|pane| pane.filter.query().to_string())
-    }
-
-    /// 絞り込みの入力欄にフォーカスがあるか
-    pub(super) fn grid_filter_focused(&self, window: &gpui_kit::Window, cx: &App) -> bool {
-        self.body
-            .table()
-            .is_some_and(|pane| pane.filter.is_focused(window, cx))
-    }
-
-    /// 表の `DataTable` にフォーカスがあるか
-    pub(super) fn grid_table_focused(&self, window: &gpui_kit::Window, cx: &App) -> bool {
-        self.body
-            .table()
-            .is_some_and(|pane| pane.table.read(cx).focus_handle(cx).is_focused(window))
-    }
-
-    /// 固定して描いている見出しの行（描くための写しの行。表表示でなければ `None`）
-    pub(super) fn grid_pinned(&self, cx: &App) -> Option<usize> {
-        self.body
-            .table()
-            .and_then(|pane| pane.table.read(cx).delegate().pinned)
-    }
-
-    /// 書いている途中のセルの、入力欄の中身
-    pub(super) fn grid_draft(&self, cx: &App) -> Option<String> {
-        let pane = self.body.table()?;
-        pane.grid
-            .is_editing()
-            .then(|| pane.editor.read(cx).value().to_string())
     }
 }

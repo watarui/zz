@@ -1,28 +1,18 @@
 //! 表の状態機械（`Grid`）に起きたことを渡し、返った依頼のうち表の中で済むものを済ませて、残りを
-//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのは `DocumentView`（effects as data の解釈器）。
-//! テキスト・エディタのカーソルと、表の状態を合わせるのもここ。
+//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面（`host` の解釈器）。
 //!
 //! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`GridPane`] のメソッド。
-//! 頼まれたことを当てるところ（テキストを変える・検索バーやコマンドラインを開く・知らせる）は `DocumentView`。
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::component::input::EditorState;
-use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
-use zz_core::app::document::DocumentEvent;
-use zz_core::app::find::{FindEvent, Panel};
-use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, FindRequest, Reaction, View};
-use zz_core::key::{Key, KeyInput};
-use zz_core::search::Direction;
+use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
+use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, Reaction, View};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
-use zz_core::vim;
 
-use super::{DocumentView, Effect, GridData, GridPane, Outcome};
-use crate::document_view::ViewEvent;
-use crate::document_view::editor::TextChange;
+use super::{Effect, GridData, GridPane, Outcome};
 use crate::rope_text::RopeText;
 
 impl GridPane {
@@ -99,7 +89,17 @@ impl GridPane {
         Some(outcome)
     }
 
-    /// テキストが変わった: 索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
+    /// [`Self::handle`] と同じ。受け取らなかったら、頼むことはない
+    pub(super) fn handled(
+        &mut self,
+        event: GridEvent<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Outcome {
+        self.handle(event, window, cx).unwrap_or_default()
+    }
+
+    /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
     /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`Effect::SetHeaderLine`]）を先頭に置く
     pub(super) fn text_changed(
         &mut self,
@@ -169,138 +169,5 @@ impl GridPane {
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.table.read(cx).focus_handle(cx).is_focused(window)
             || self.editor.read(cx).focus_handle(cx).is_focused(window)
-    }
-}
-
-impl DocumentView {
-    /// 表に起きたことを渡し、頼まれたことを当てる。表が受け取らなかったら false
-    pub(super) fn table_event(
-        &mut self,
-        event: GridEvent<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(pane) = self.body.table_mut() else {
-            return false;
-        };
-        let Some(outcome) = pane.handle(event, window, cx) else {
-            return false;
-        };
-        self.apply_table(&outcome, window, cx);
-        true
-    }
-
-    /// 表に頼まれたことを、並んだ順に当てる（effects as data の解釈器）
-    fn apply_table(&mut self, outcome: &Outcome, window: &mut Window, cx: &mut Context<Self>) {
-        for effect in outcome.effects() {
-            match effect {
-                Effect::Replace(replacement) => {
-                    let change = TextChange::Replace {
-                        range: replacement.range.clone(),
-                        text: &replacement.text,
-                    };
-                    self.change_text(change, window, cx);
-                }
-                Effect::Undo => {
-                    self.change_text(TextChange::Action(&Undo), window, cx);
-                }
-                Effect::Redo => {
-                    self.change_text(TextChange::Action(&Redo), window, cx);
-                }
-                Effect::Find(request) => {
-                    let event = match request {
-                        FindRequest::Open => FindEvent::Show(Panel::Find),
-                        FindRequest::Next => FindEvent::Next(Direction::Forward),
-                        FindRequest::Previous => FindEvent::Next(Direction::Backward),
-                    };
-                    self.send_find(event, window, cx);
-                }
-                // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
-                Effect::OpenCommandLine => {
-                    let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
-                    self.send(vim::Event::Key(colon), window, cx);
-                }
-                // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
-                Effect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
-                Effect::Notify(notice) => {
-                    self.notify(notice);
-                }
-                Effect::NotifySorted(sorted) => {
-                    self.notify(sorted);
-                }
-                Effect::SetHeaderLine(line) => {
-                    self.send_document(DocumentEvent::SetCsvHeaderLine(*line), window, cx);
-                }
-                Effect::Settled => self.table_settled(window, cx),
-            }
-        }
-    }
-
-    /// 表の状態が落ち着いた: エディタのカーソルとフォーカスを合わせて、描き直す
-    fn table_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // エディタのカーソルを、表のカーソルがあるセルに置く（もうそのセルにあれば動かさない）。
-        // ステータスバーの列名の表示・元に戻したときの位置・テキスト表示に戻したときの位置になる
-        let offset = self
-            .body
-            .table()
-            .and_then(|pane| pane.editor_offset(self.state.read(cx)));
-        if let Some(offset) = offset {
-            self.place_cursor(offset, cx);
-        }
-        // 検索バーなど、ほかの場所にフォーカスがあるときは奪わない
-        let owns_focus = self.focus.holder.is_focused(window)
-            || self
-                .body
-                .table()
-                .is_some_and(|pane| pane.has_focus(window, cx));
-        if owns_focus {
-            self.sync_focus(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// テキストが変わった: 索引を作り直して、表に知らせる
-    pub(in crate::document_view) fn table_text_changed(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.body.table().is_none() {
-            return;
-        }
-        let text = self.text(cx);
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        let outcome = pane.text_changed(text, window, cx);
-        self.apply_table(&outcome, window, cx);
-    }
-
-    /// 表の外（検索・コマンドライン）でエディタのカーソルが動いた: そのセルへ付いていく
-    pub(in crate::document_view) fn grid_follow_editor(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.body.table().is_none() {
-            return;
-        }
-        let offset = self.state.read(cx).cursor();
-        self.table_event(GridEvent::Located { offset }, window, cx);
-    }
-
-    /// 今の処理が終わってから（テキストが変わっていれば索引を作り直したあとで）エディタのカーソルに付いていく
-    pub(in crate::document_view) fn grid_follow_editor_later(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.body.table().is_none() {
-            return;
-        }
-        let this = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| this.grid_follow_editor(window, cx));
-        });
     }
 }

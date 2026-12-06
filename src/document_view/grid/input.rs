@@ -1,12 +1,13 @@
-//! 表表示のキー・マウス・クリップボードの操作を、状態機械の出来事（`GridEvent`）に直す。
+//! 表表示のキーを受けるかの判断と、表の中で起きたこと（マウス・自分の入力欄。[`Ui`]）・クリップボードの操作を、
+//! 状態機械の出来事（`GridEvent`）に直す。
 
-use gpui_kit::{Context, Focusable as _, KeystrokeEvent, MouseDownEvent, Window};
+use gpui_kit::{App, Focusable as _, Pixels, Point, Window};
 use zz_core::app::grid::{Event as GridEvent, Shape};
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 
-use super::DocumentView;
-use crate::document_view::key_input::key_input;
+use super::menus::MenuTarget;
+use super::{Effect, GridPane, Outcome};
 
 /// マウスのボタンを押したまま動かして選んでいるもの
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +25,43 @@ pub(in crate::document_view) enum Clip {
     SelectAll,
 }
 
+/// 表の中で起きたこと（セル・見出しのマウス、絞り込み・並べ替えの入力欄、セルの入力欄）
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Ui {
+    /// セルを押した（`double`: ダブルクリック、`extend`: Shift を押したまま）
+    Pressed {
+        pos: CellPos,
+        double: bool,
+        extend: bool,
+    },
+    /// 行番号（`Shape::Rows`）・列の見出しを押した
+    HeaderPressed {
+        shape: Shape,
+        index: usize,
+        extend: bool,
+    },
+    /// 左上の角を押した（すべてを選ぶ）
+    CornerPressed,
+    /// ボタンを押したまま、セル（か行番号）の上へ動かした
+    Dragged(CellPos),
+    /// 右クリックした（場所と、メニューを出す位置）
+    RightClicked(MenuTarget, Point<Pixels>),
+    /// マウスのボタンを離した
+    Released,
+    /// 絞り込みの入力欄の中身が変わった
+    FilterChanged,
+    /// 絞り込みの入力欄で Enter
+    FilterEntered,
+    /// 並べ替えの入力欄の中身が変わった
+    SortChanged,
+    /// 並べ替えの入力欄で Enter
+    SortEntered,
+    /// セルの入力欄からフォーカスが外れた
+    CellBlurred,
+}
+
 /// 共通のキー（`key_input`）のうち、表に渡すもの。アプリのショートカット（Cmd 付き）は渡さない
-fn table_key(input: KeyInput) -> Option<KeyInput> {
+pub(super) fn table_key(input: KeyInput) -> Option<KeyInput> {
     (input.modifier != Modifier::Platform).then_some(input)
 }
 
@@ -51,143 +87,116 @@ impl KeyFocus {
     }
 }
 
-impl DocumentView {
-    /// 表表示のときのキー。処理した（コンポーネントに渡さない）なら true
-    pub(in crate::document_view) fn grid_key(
-        &mut self,
-        event: &KeystrokeEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(pane) = self.body.table() else {
-            return false;
-        };
-        let editor = pane.editor.read(cx);
+impl GridPane {
+    /// キーを横取りして表の状態機械に渡すか（`on_holder`: フォーカスがタブの画面の置き場所にあるか）
+    pub(super) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
         let focus = if editor.focus_handle(cx).is_focused(window) {
             KeyFocus::CellEditor {
                 composing: editor.is_composing(),
             }
-        } else if self.focus.holder.is_focused(window)
-            || pane.table.read(cx).focus_handle(cx).is_focused(window)
-        {
+        } else if on_holder || self.table.read(cx).focus_handle(cx).is_focused(window) {
             KeyFocus::Table
         } else {
             KeyFocus::Elsewhere
         };
-        if !focus.takes_keys() {
-            return false;
-        }
-        let Some(input) = key_input(&event.keystroke, self.vim.now()).and_then(table_key) else {
-            return false;
-        };
-        self.clear_message();
-        self.table_event(GridEvent::Key(input), window, cx)
+        focus.takes_keys()
     }
 
-    /// コピー・ペーストなどを表に回す。表表示でなければ false（エディタに回してもらう）
-    pub(in crate::document_view) fn grid_clipboard(
-        &mut self,
-        clip: Clip,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.body.table().is_none() {
-            return false;
+    /// 表の中で起きたことを状態機械に渡し、タブの画面に頼むことを返す
+    pub(super) fn ui(&mut self, ui: Ui, window: &mut Window, cx: &mut App) -> Outcome {
+        match ui {
+            Ui::Pressed {
+                pos,
+                double,
+                extend,
+            } => {
+                let pressed = if double {
+                    GridEvent::DoubleClicked(pos)
+                } else {
+                    GridEvent::Pressed { pos, extend }
+                };
+                self.pressed(Some(Drag::Cells), pressed, window, cx)
+            }
+            Ui::HeaderPressed {
+                shape,
+                index,
+                extend,
+            } => {
+                let (pressed, drag) = match shape {
+                    Shape::Rows => (
+                        GridEvent::RowPressed { row: index, extend },
+                        Some(Drag::Rows),
+                    ),
+                    _ => (
+                        GridEvent::ColumnPressed {
+                            column: index,
+                            extend,
+                        },
+                        None,
+                    ),
+                };
+                self.pressed(drag, pressed, window, cx)
+            }
+            Ui::CornerPressed => {
+                let mut outcome = self.handled(GridEvent::SelectAll, window, cx);
+                outcome.push(Effect::Refocus);
+                outcome
+            }
+            Ui::Dragged(pos) => self.dragged(pos, window, cx),
+            Ui::RightClicked(target, position) => self.right_clicked(target, position, window, cx),
+            Ui::Released => {
+                self.drag = None;
+                Outcome::default()
+            }
+            Ui::FilterChanged => self.filter_changed(window, cx),
+            Ui::FilterEntered => self.filter_entered(),
+            Ui::SortChanged => self.sort_changed(cx),
+            Ui::SortEntered => self.sort_entered(window, cx),
+            Ui::CellBlurred => self.handled(GridEvent::EditorBlurred, window, cx),
         }
+    }
+
+    /// セル・行番号・列の見出しを押した: 知らせを消し、選んで、フォーカスを置き直す
+    fn pressed(
+        &mut self,
+        drag: Option<Drag>,
+        pressed: GridEvent<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Outcome {
+        self.drag = drag;
+        let mut outcome = Outcome::from(Effect::ClearMessage);
+        outcome.extend(self.handled(pressed, window, cx));
+        outcome.push(Effect::Refocus);
+        outcome
+    }
+
+    /// ボタンを押したまま、セル（か行番号）の上へ動かした
+    fn dragged(&mut self, pos: CellPos, window: &mut Window, cx: &mut App) -> Outcome {
+        let cursor = self.grid.cursor();
+        // マウスが動くたびに来るので、同じセル・同じ行の上では何もしない
+        let dragged = match self.drag {
+            Some(Drag::Cells) if pos != cursor => GridEvent::Dragged(pos),
+            Some(Drag::Rows) if pos.row != cursor.row => GridEvent::RowDragged(pos.row),
+            _ => return Outcome::default(),
+        };
+        self.handled(dragged, window, cx)
+    }
+
+    /// コピー・ペーストなど（貼り付けるテキストは、表がクリップボードから読む）
+    pub(super) fn clip(&mut self, clip: Clip, window: &mut Window, cx: &mut App) -> Outcome {
         match clip {
-            Clip::Copy => self.table_event(GridEvent::Copy, window, cx),
-            Clip::Cut => self.table_event(GridEvent::Cut, window, cx),
-            Clip::SelectAll => self.table_event(GridEvent::SelectAll, window, cx),
+            Clip::Copy => self.handled(GridEvent::Copy, window, cx),
+            Clip::Cut => self.handled(GridEvent::Cut, window, cx),
+            Clip::SelectAll => self.handled(GridEvent::SelectAll, window, cx),
             Clip::Paste => {
                 let text = cx
                     .read_from_clipboard()
                     .and_then(|item| item.text())
                     .unwrap_or_default();
-                self.table_event(GridEvent::Paste(&text), window, cx)
+                self.handled(GridEvent::Paste(&text), window, cx)
             }
-        };
-        true
-    }
-
-    /// セルを押した
-    pub(super) fn grid_pressed(
-        &mut self,
-        pos: CellPos,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(pane) = self.body.table_mut() {
-            pane.drag = Some(Drag::Cells);
-        }
-        self.clear_message();
-        let pressed = if event.click_count >= 2 {
-            GridEvent::DoubleClicked(pos)
-        } else {
-            GridEvent::Pressed {
-                pos,
-                extend: event.modifiers.shift,
-            }
-        };
-        self.table_event(pressed, window, cx);
-        self.sync_focus(window, cx);
-    }
-
-    /// 行番号・列の見出しを押した
-    pub(super) fn grid_header_pressed(
-        &mut self,
-        shape: Shape,
-        index: usize,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let extend = event.modifiers.shift;
-        let (pressed, drag) = match shape {
-            Shape::Rows => (
-                GridEvent::RowPressed { row: index, extend },
-                Some(Drag::Rows),
-            ),
-            _ => (
-                GridEvent::ColumnPressed {
-                    column: index,
-                    extend,
-                },
-                None,
-            ),
-        };
-        if let Some(pane) = self.body.table_mut() {
-            pane.drag = drag;
-        }
-        self.clear_message();
-        self.table_event(pressed, window, cx);
-        self.sync_focus(window, cx);
-    }
-
-    /// ボタンを押したまま、セル（か行番号）の上へ動かした
-    pub(super) fn grid_dragged(
-        &mut self,
-        pos: CellPos,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        let cursor = pane.grid.cursor();
-        // マウスが動くたびに来るので、同じセル・同じ行の上では何もしない
-        let dragged = match pane.drag {
-            Some(Drag::Cells) if pos != cursor => GridEvent::Dragged(pos),
-            Some(Drag::Rows) if pos.row != cursor.row => GridEvent::RowDragged(pos.row),
-            _ => return,
-        };
-        self.table_event(dragged, window, cx);
-    }
-
-    /// マウスのボタンを離した
-    pub(in crate::document_view) fn grid_released(&mut self) {
-        if let Some(pane) = self.body.table_mut() {
-            pane.drag = None;
         }
     }
 }
@@ -198,6 +207,7 @@ mod tests {
     use zz_core::key::{Key, Millis};
 
     use super::*;
+    use crate::document_view::key_input::key_input;
 
     /// 表に渡るキー
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
