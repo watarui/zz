@@ -11,7 +11,7 @@
 //! |---|---|
 //! | このファイル | 起動と復元・開く・閉じる前の確認・フォルダとファイルマネージャ・差分ビューアでの Vim の `:`・同じファイル・アプリのショートカット |
 //! | [`tabs_tests`] | タブの操作の Action（番号・次 / 前・ピン留め・まとめて閉じる・パスのコピー・開く・落とす・Vim の `:wa` など） |
-//! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリック・並べ替え・左右のスクロール） |
+//! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリックとそのメニュー・並べ替え・左右のスクロール） |
 //! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ） |
 //! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
@@ -24,11 +24,15 @@
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`chat_tests`] | AI とのチャット（パレットから新しいチャットのタブを開く・送る・セッションに残る） |
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window,
+};
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::cli::Launch;
@@ -101,6 +105,48 @@ fn open_launched<'a>(
         .add_window_view(|window, cx| Workspace::new(config, saved, launch, &[], host, window, cx));
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
+    (workspace, cx)
+}
+
+/// 本物のアプリ（`gpui_kit::open_window`）と同じく、ワークスペースを `Root` で包んで見えない画面に出す
+/// （`Root` も自分の文脈で Cmd-C を受ける。Linux の右クリックのメニューも `Root` の上に出る）
+fn open_in_root<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    config: AppConfig,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_wrapped(cx, host, None, config, gpui_kit::base::Root::new)
+}
+
+/// ワークスペースを、`wrap` で作る根の画面の中に置いて見えない画面に出す。根の画面がワークスペースでないので、
+/// フォーカスが画面に見つからない Action は（本物のアプリと同じく）ワークスペースに届かない
+fn open_wrapped<'a, V: Render>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    saved: Option<Session>,
+    config: AppConfig,
+    wrap: impl FnOnce(Entity<Workspace>, &mut Window, &mut Context<V>) -> V + 'static,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::keymap::bind(cx);
+        crate::theme::load(cx);
+    });
+    let host: Arc<dyn crate::host::Host> = host.clone();
+    let built = Rc::new(RefCell::new(None));
+    let slot = built.clone();
+    let (_root, cx) = cx.add_window_view(move |window, cx| {
+        let workspace =
+            cx.new(|cx| Workspace::new(config, saved, Launch::Normal, &[], host, window, cx));
+        *slot.borrow_mut() = Some(workspace.clone());
+        wrap(workspace, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let workspace = built
+        .borrow_mut()
+        .take()
+        .expect("the window built the workspace");
     (workspace, cx)
 }
 

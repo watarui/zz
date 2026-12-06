@@ -1,55 +1,13 @@
 //! 本物のアプリと同じく、ワークスペースを gpui-component の `Root` で包んだウインドウで、コピー・カット・貼り付けの
 //! キーを押す（`Root` も自分の文脈で Cmd-C を受けるので、包まないテストでは同じ道を通らない）。
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use zz_core::config::AppConfig;
+use gpui_kit::TestAppContext;
 
-use super::super::Workspace;
-use super::{active_text, open_path, with_vim};
+use super::{active_text, open_in_root, open_path, with_vim};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{clipboard, clipboard_key, input, press, set_clipboard};
-
-/// 本物のアプリ（`gpui_kit::open_window`）と同じく、ワークスペースを `Root` で包んで見えない画面に出す
-fn open_in_root<'a>(
-    cx: &'a mut TestAppContext,
-    host: &Arc<MemoryHost>,
-    config: AppConfig,
-) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::keymap::bind(cx);
-        crate::theme::load(cx);
-    });
-    let host: Arc<dyn crate::host::Host> = host.clone();
-    let built = Rc::new(RefCell::new(None));
-    let slot = built.clone();
-    let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let workspace = cx.new(|cx| {
-            Workspace::new(
-                config,
-                None,
-                zz_core::cli::Launch::Normal,
-                &[],
-                host,
-                window,
-                cx,
-            )
-        });
-        *slot.borrow_mut() = Some(workspace.clone());
-        gpui_kit::base::Root::new(workspace, window, cx)
-    });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    let workspace = built
-        .borrow_mut()
-        .take()
-        .expect("the window built the workspace");
-    (workspace, cx)
-}
 
 #[gpui_kit::test]
 fn copy_key_copies_the_visual_selection_in_the_app_window(cx: &mut TestAppContext) {

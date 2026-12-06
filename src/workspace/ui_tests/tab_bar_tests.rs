@@ -1,20 +1,34 @@
 //! タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリック・並べ替え・左右のスクロール）。
 //!
 //! タブの要素は、タブの並び（`tab-strip`）の中で並びの番号（0 始まり）を ID に持つ。
-//! 右クリックのメニュー（OS のメニュー）とパスのツールチップは、画面を出さないテストでは出ないので確かめない。
+//! パスのツールチップは、画面を出さないテストでは出ないので確かめない。
+//!
+//! 右クリックのメニューは、macOS と Windows では OS が出す（画面を出さないテストでは出ない）。そこで、OS のメニューが
+//! 選んだ項目を送る順に Action を送って確かめる。Linux のメニューは `Root` の上に描くので、`Root` で包んだウインドウで
+//! 項目を押して確かめる（Linux だけ）。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::test::{ClickOptions, ElementSnapshot, TestWindowExt as _};
-use gpui_kit::{ElementId, MouseButton, TestAppContext, VisualTestContext, px, size};
-use zz_core::app::tabs::Pin;
-
-use super::{
-    act, empty_tabs, open, pinned, render, scratch, selected, session, tab_ids, wait_for_persist,
+use gpui_kit::{
+    Action, Context, ElementId, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent,
+    ParentElement as _, PlatformInput, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, px, size,
 };
-use crate::actions::{SelectLastTab, SelectTab2, TogglePin};
+use zz_core::app::tabs::Pin;
+use zz_core::config::AppConfig;
+
+use super::super::Workspace;
+use super::{
+    act, active_path, empty_tabs, open, open_path, open_wrapped, pinned, render, scratch, selected,
+    session, tab_ids, wait_for_persist,
+};
+use crate::actions::{CloseTab, CopyPath, SelectLastTab, SelectTab2, TogglePin};
 use crate::host::memory::MemoryHost;
-use crate::test_support::click;
+use crate::test_support::{click, clipboard, set_clipboard};
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+use {super::open_in_root, crate::actions::CompareWithClipboard, crate::test_support::press};
 
 /// タブの並びの `index` 番目（0 始まり）のタブ
 fn tab(cx: &mut VisualTestContext, index: usize) -> ElementSnapshot {
@@ -186,6 +200,159 @@ fn right_clicking_a_tab_selects_it(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.within("tab-strip").right_click(0usize, cx));
     cx.run_until_parked();
     assert_eq!(selected(&workspace, cx), 1);
+}
+
+/// macOS と Windows のアプリの代わりの根の画面。右クリックのメニューは OS が出すので画面には描かない
+/// （`Root` で包まないので、Linux のメニューも出ない）。ワークスペースは、本物と同じく根の画面の中に置く
+struct OsMenuWindow(Entity<Workspace>);
+
+impl Render for OsMenuWindow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// 始めのスクラッチパッドの右に `/w/a.txt` と `/w/b.txt` を開いて、`/w/a.txt` のタブ（1 番目）を選ぶ
+fn open_two_files(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) {
+    open_path(workspace, cx, "/w/a.txt");
+    open_path(workspace, cx, "/w/b.txt");
+    click_tab(cx, 1);
+    assert_eq!(tab_ids(workspace, cx), [1, 2, 3]);
+    assert_eq!(active_path(workspace, cx), Some(PathBuf::from("/w/a.txt")));
+}
+
+/// タブ `index` を右クリックして、出たメニューで `action` を選ぶ（macOS と Windows の、OS のメニューと同じ順で）。
+///
+/// OS のメニューは、出ている間は画面を描かず、閉じるとすぐ、選んだ項目の Action をウインドウのフォーカスへ送る。
+/// フォーカスは最後に描いた画面の中で探す（見つからなければ根の画面へ送る）。テストのウインドウは出来事を
+/// 片付けるたびに描き直すので、メニューを出したのと同じ `update` の中で選ぶ。次の画面でメニューを出すと
+/// 頼まれていれば、本物と同じく、その画面（頼まれたことをしてから描く）を進めてから選ぶ
+fn choose_from_os_tab_menu(cx: &mut VisualTestContext, index: usize, action: &dyn Action) {
+    let position = tab(cx, index).bounds().center();
+    cx.simulate_mouse_move(position, None, Modifiers::default());
+    cx.update(|window, cx| {
+        let right_click = MouseDownEvent {
+            button: MouseButton::Right,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(PlatformInput::MouseDown(right_click), cx);
+        if window.simulate_next_frame(cx) > 0 {
+            window.render_frame(cx);
+        }
+        window.dispatch_action(action.boxed_clone(), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// 選んでいないタブを右クリックして OS のメニューで「Copy Path」を選ぶと、そのタブのパスをコピーする
+/// （メニューを出す前に、右クリックで選んだタブを描いておく。描く前に出すと、Action がワークスペースに届かない）。
+/// 選んでいるタブのメニューでも同じ
+#[gpui_kit::test]
+fn the_os_menu_of_another_tab_copies_its_path(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open_wrapped(cx, &host, None, AppConfig::default(), |workspace, _, _| {
+        OsMenuWindow(workspace)
+    });
+    open_two_files(cx, &workspace);
+    set_clipboard(cx, "old");
+    choose_from_os_tab_menu(cx, 1, &CopyPath);
+    assert_eq!(clipboard(cx).as_deref(), Some("/w/a.txt"));
+    choose_from_os_tab_menu(cx, 2, &CopyPath);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(clipboard(cx).as_deref(), Some("/w/b.txt"));
+}
+
+/// 選んでいないタブを右クリックして OS のメニューで「Close Tab」を選ぶと、そのタブを閉じる
+/// （メニューのほかの項目も、届く道は同じ）
+#[gpui_kit::test]
+fn the_os_menu_of_another_tab_closes_it(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open_wrapped(cx, &host, None, AppConfig::default(), |workspace, _, _| {
+        OsMenuWindow(workspace)
+    });
+    open_two_files(cx, &workspace);
+    choose_from_os_tab_menu(cx, 2, &CloseTab);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+}
+
+/// タブ `index` を右クリックして、Linux のメニュー（`Root` の上に描く）を出す
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn open_tab_menu(cx: &mut VisualTestContext, index: usize) {
+    cx.update(|window, cx| window.within("tab-strip").right_click(index, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+    });
+}
+
+/// 開いているメニューの `label` の項目
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn menu_item(cx: &mut VisualTestContext, label: &str) -> ElementSnapshot {
+    cx.update(|window, _| window.within("popup-menu").find_by_label(label))
+}
+
+/// Linux のメニューで選んでも、右クリックしたタブのパスをコピーする
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn the_tab_menu_copies_the_path_of_the_right_clicked_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let (workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    open_two_files(cx, &workspace);
+    set_clipboard(cx, "old");
+    open_tab_menu(cx, 2);
+    let item = menu_item(cx, "Copy Path");
+    assert_ne!(item.disabled(), Some(true));
+    let id = item.path().last().cloned().expect("a menu item has an id");
+    cx.update(|window, cx| window.within("popup-menu").click(id, cx));
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("/w/b.txt"));
+}
+
+/// ファイルを持たないタブ（スクラッチパッド・差分）のメニューでは、パスのコピーとファイルマネージャで
+/// 見せる項目を選べない（Linux のメニューで確かめる）
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn the_tab_menu_has_no_path_for_a_tab_without_a_file(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "abc")], 1);
+    let (workspace, cx) = open_wrapped(
+        cx,
+        &host,
+        Some(saved),
+        AppConfig::default(),
+        gpui_kit::base::Root::new,
+    );
+    set_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    for index in [0, 1] {
+        open_tab_menu(cx, index);
+        assert_eq!(selected(&workspace, cx), index as u128 + 1);
+        assert_eq!(menu_item(cx, "Copy Path").disabled(), Some(true));
+        assert_eq!(
+            menu_item(cx, "Reveal in File Manager").disabled(),
+            Some(true)
+        );
+        press(cx, "escape");
+    }
+    assert_eq!(clipboard(cx).as_deref(), Some("abd"));
 }
 
 // ---- 並べ替え ----

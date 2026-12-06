@@ -294,13 +294,19 @@ impl Workspace {
                                     this.child(div().size(px(6.)).rounded_full().bg(unsaved_color))
                                 }),
                         )
-                        // 右クリックでそのタブを選び、タブの操作のメニューを出す
+                        // 右クリックでそのタブを選び、選んだタブを描いてから、タブの操作のメニューを出す。
+                        // macOS と Windows のメニュー（OS のメニュー）は、出ている間は画面を描かず、選んだ
+                        // 項目の Action を、最後に描いた画面の中のフォーカスへ送る。選び直したタブを描く前に
+                        // 出すと、フォーカスが画面に見つからず、Action がワークスペースに届かない
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
                                 this.send(TabsEvent::Select(id), window, cx);
-                                this.show_tab_menu(event.position, window, cx);
+                                let position = event.position;
+                                cx.on_next_frame(window, move |this, window, cx| {
+                                    this.show_tab_menu(position, window, cx);
+                                });
                             }),
                         )
                         // ホイール（中ボタン）のクリックで閉じる（ピン留めしたタブは閉じない）
