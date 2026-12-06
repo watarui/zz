@@ -31,30 +31,33 @@ pub(super) struct Colors {
 /// コマンドパレットの中身
 pub(super) struct Commands {
     entries: Vec<palette::Entry>,
+    /// 最近使った項目の番号（新しい順）
+    recent: Vec<usize>,
     /// 今の入力で並べた項目（並べる順）
     shown: Vec<Ranked>,
 }
 
 impl Commands {
-    pub(super) fn new(entries: Vec<palette::Entry>) -> Self {
+    pub(super) fn new(entries: Vec<palette::Entry>, recent: Vec<usize>) -> Self {
         let mut commands = Self {
             entries,
+            recent,
             shown: Vec::new(),
         };
         commands.narrow("");
         commands
     }
 
-    /// 打った文字で絞り込み、一致の良い順に並べ直す
+    /// 打った文字で絞り込み、一致の良い順に並べ直す。入力が空なら最近使ったものを上に、
+    /// 入力があれば点数が同じときだけ最近使ったものを上にする
     pub(super) fn narrow(&mut self, query: &str) {
         let texts: Vec<Vec<&str>> = self.entries.iter().map(palette::Entry::texts).collect();
-        self.shown = fuzzy::rank(&Query::new(query), &texts, &[]);
+        self.shown = fuzzy::rank(&Query::new(query), &texts, &self.recent);
     }
 
     /// 並べた `row` 行目の項目で決めたときのイベント
     pub(super) fn chosen(&self, row: usize) -> Option<PaletteEvent> {
-        let entry = self.entries.get(self.shown.get(row)?.index)?;
-        Some(PaletteEvent::Run(entry.run.clone()))
+        self.entries.get(self.shown.get(row)?.index).map(run)
     }
 
     /// 並べている項目の主に出す名前（並べる順）
@@ -77,6 +80,14 @@ impl Commands {
             .filterable(false)
             .placeholder(t("Search commands"))
             .into_any_element()
+    }
+}
+
+/// 項目を選んだときのイベント（実行することと、最近使ったものとして覚える ID）
+pub(super) fn run(entry: &palette::Entry) -> PaletteEvent {
+    PaletteEvent::Run {
+        run: entry.run.clone(),
+        id: entry.id,
     }
 }
 

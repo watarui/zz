@@ -18,6 +18,7 @@ use std::time::SystemTime;
 
 use gpui_kit::App;
 use zz_core::app::recent::Recent;
+use zz_core::app::recent_commands::RecentCommands;
 use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
@@ -94,6 +95,12 @@ pub trait Host: Send + Sync {
 
     /// 最近使ったファイルを書き出す
     fn save_recent(&self, recent: &Recent) -> std::io::Result<()>;
+
+    /// コマンドパレットで最近使ったコマンドを読む（ない・読めないときは空）
+    fn load_recent_commands(&self) -> RecentCommands;
+
+    /// コマンドパレットで最近使ったコマンドを書き出す
+    fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()>;
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
@@ -259,6 +266,14 @@ impl Host for Disk {
 
     fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
         crate::recent_file::save(recent)
+    }
+
+    fn load_recent_commands(&self) -> RecentCommands {
+        crate::recent_file::load_commands()
+    }
+
+    fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
+        crate::recent_file::save_commands(recent)
     }
 
     fn run_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput {

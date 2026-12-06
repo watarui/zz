@@ -10,7 +10,8 @@ use gpui_kit::component::command::Command;
 use gpui_kit::{AnyElement, IntoElement as _};
 use zz_core::app::ex_palette::{ExChoice, ExItem, ExPalette, SearchTerms};
 
-use super::commands::{Colors, Marked, entry_row, row};
+use super::PaletteEvent;
+use super::commands::{self, Colors, Marked, entry_row, row};
 use crate::i18n::t;
 use crate::palette;
 
@@ -40,9 +41,9 @@ impl Ex {
         self.palette.choose(query, row)
     }
 
-    /// `index` 番目のふつうのコマンドですること
-    pub(super) fn run(&self, index: usize) -> Option<palette::Run> {
-        self.entries.get(index).map(|entry| entry.run.clone())
+    /// `index` 番目のふつうのコマンドを選んだときのイベント
+    pub(super) fn run(&self, index: usize) -> Option<PaletteEvent> {
+        self.entries.get(index).map(commands::run)
     }
 
     pub(super) fn list(&self, command: Command, query: &str, colors: Colors) -> AnyElement {

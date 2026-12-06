@@ -45,6 +45,8 @@ impl Clone for Run {
 }
 
 pub struct Entry {
+    /// コマンドの表の ID（最近使った順に並べる鍵）。値で増える項目は `None`（最近使ったものとして覚えない）
+    pub id: Option<&'static str>,
     /// 今の言語の名前（名前に添えて出す。探すときにも一致させる）
     pub label: String,
     /// 主に出す名前（`分類: すること`）
@@ -108,6 +110,7 @@ fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry
         Label::Filled(label) => (label, Vec::new()),
     };
     Entry {
+        id: None,
         label,
         english: english.into(),
         keywords,
@@ -163,7 +166,9 @@ fn registered(commands: &[Command], group: PaletteGroup) -> Vec<Entry> {
                 PaletteRun::Document(event) => Run::Document(event.clone()),
                 PaletteRun::Compare(with) => Run::Compare(*with),
             };
-            Some(entry(t(item.label), item.name, run).with_keywords(item.keywords))
+            let mut entry = entry(t(item.label), item.name, run).with_keywords(item.keywords);
+            entry.id = Some(command.id);
+            Some(entry)
         })
         .collect()
 }

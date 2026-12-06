@@ -70,8 +70,12 @@ impl Placement {
 
 /// 開くときに渡す中身
 pub enum PaletteContent {
-    /// コマンドの一覧（並べる順）
-    Commands(Vec<palette::Entry>),
+    /// コマンドの一覧（並べる順）と、そのうち最近使ったものの番号（新しい順。入力が空なら上に並べ、
+    /// 入力があれば点数が同じときだけ上にする）
+    Commands {
+        entries: Vec<palette::Entry>,
+        recent: Vec<usize>,
+    },
     /// ファイルの検索の候補と、候補の中身を読む入口
     Files {
         candidates: Vec<Candidate>,
@@ -91,8 +95,12 @@ pub enum PaletteContent {
 
 /// パレットで選ばれたこと。ウインドウが解釈する
 pub enum PaletteEvent {
-    /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）
-    Run(palette::Run),
+    /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）。`id` はコマンドの表の ID
+    /// （最近使ったものとして覚える。値で増える項目は `None`）
+    Run {
+        run: palette::Run,
+        id: Option<&'static str>,
+    },
     /// ファイルの検索で、開いているタブを選んだ
     SelectTab(DocumentId),
     /// ファイルの検索で、開いていないファイルを選んだ（新しいタブで開く）
@@ -144,8 +152,8 @@ impl PaletteView {
         let subscriptions = vec![Self::close_on_escape(window.window_handle(), cx)];
         let mut initial_row = None;
         let content = match content {
-            PaletteContent::Commands(entries) => {
-                Content::Commands(commands::Commands::new(entries))
+            PaletteContent::Commands { entries, recent } => {
+                Content::Commands(commands::Commands::new(entries, recent))
             }
             PaletteContent::Files {
                 candidates,
@@ -221,7 +229,7 @@ impl PaletteView {
                         return;
                     }
                     Some(ExChoice::Submit(text)) => Some(PaletteEvent::SubmitEx(text)),
-                    Some(ExChoice::Command(index)) => ex.run(index).map(PaletteEvent::Run),
+                    Some(ExChoice::Command(index)) => ex.run(index),
                     None => return,
                 }
             }

@@ -83,10 +83,25 @@ impl Workspace {
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             Purpose::Commands,
-            |this, _, cx| PaletteContent::Commands(this.palette_entries(cx)),
+            |this, _, cx| {
+                let entries = this.palette_entries(cx);
+                let recent = this
+                    .recent_commands
+                    .order(entries.iter().map(|entry| entry.id));
+                PaletteContent::Commands { entries, recent }
+            },
             window,
             cx,
         );
+    }
+
+    /// パレットから実行したコマンドを最近使ったものとして覚え、並びが変わったら保存する
+    fn remember_command(&mut self, id: &str) {
+        if self.recent_commands.ran(id)
+            && let Err(error) = self.host.save_recent_commands(&self.recent_commands)
+        {
+            log::warn!("failed to save recent commands: {error}");
+        }
     }
 
     /// パレットに並べる操作（選んでいるタブで効くものだけ）
@@ -156,8 +171,11 @@ impl Workspace {
     fn palette_event(&mut self, event: &PaletteEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             PaletteEvent::Dismissed => self.close_palette(window, cx),
-            PaletteEvent::Run(run) => {
+            PaletteEvent::Run { run, id } => {
                 self.close_palette(window, cx);
+                if let Some(id) = id {
+                    self.remember_command(id);
+                }
                 self.run_command(run.clone(), window, cx);
             }
             PaletteEvent::SelectTab(id) => {
