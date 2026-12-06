@@ -759,10 +759,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Invalid value for {}", "{} の値が不正です"),
     (
-        "It is the usual Select All on Linux, where Ctrl is the shortcut modifier",
-        "Ctrl でショートカットを打つ Linux では、ふつうの「すべて選択」だから",
-    ),
-    (
         "It needs indent rules for each language, which zz does not have. Without them, `=` could only copy the indent of the line above, which is of no use. `>` and `<` shift lines by hand",
         "言語ごとの字下げの決まりが要るが、zz にはない。決まりがなければ `=` は前の行の字下げを写すことしかできず、役に立たない。字下げは `>` `<` で手で変える",
     ),
@@ -1031,16 +1027,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). Ctrl-a stays Select All.",
-        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v x d u f b e y ^、Insert の Ctrl-w u o r t d。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Ctrl-a はすべて選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v a x d u f b e y ^、Insert の Ctrl-w u o r t d。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-a は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-a はすべて選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
         "Linux では Ctrl-X / C / V が Vim のキーなので、昔からある Insert キーのショートカットを代わりにする",
-    ),
-    (
-        "On Linux, it is Select All of the app and never reaches Vim (adding to a number is macOS only; to select everything with Vim keys, use `ggVG`)",
-        "Linux ではアプリの「すべて選択」で、Vim には届かない（数に足すのは macOS だけ。Vim のキーで全体を選ぶなら `ggVG`）",
     ),
     (
         "On a Markdown list item: Enter continues the item (on an empty item, moves it one level out, or ends the list at the top level); Tab / Shift-Tab move the item one level in / out",
@@ -2076,10 +2068,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`C` or `ciw` on an empty line (nothing to delete) empties the unnamed register, so a later `p` puts nothing. `D` and `diw` leave it alone",
         "空の行（消すものがない）で `C` か `ciw` を打つと、無名レジスタを空にするので、あとの `p` は何も貼らない。`D` `diw` は触らない",
-    ),
-    (
-        "`Ctrl-a` adds 1 to the number under or after the cursor (`Ctrl-x` subtracts)",
-        "`Ctrl-a` は、カーソルの上か後ろの数に 1 を足す（`Ctrl-x` は引く）",
     ),
     (
         "`Ctrl-l` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)",

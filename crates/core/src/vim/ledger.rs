@@ -995,18 +995,6 @@ pub const NOTES: &[Note] = &[
         Row::Ex("v"),
     ]),
     differs(
-        &["Ctrl-a"],
-        crate::text!(
-            "`Ctrl-a` adds 1 to the number under or after the cursor (`Ctrl-x` subtracts)"
-        ),
-        crate::text!(
-            "On Linux, it is Select All of the app and never reaches Vim (adding to a number is macOS only; to select everything with Vim keys, use `ggVG`)"
-        ),
-        OUT_OF_SCOPE,
-        crate::text!("It is the usual Select All on Linux, where Ctrl is the shortcut modifier"),
-    )
-    .on(&[Row::ctrl('a')]),
-    differs(
         &["q", "@"],
         crate::text!(
             "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again"

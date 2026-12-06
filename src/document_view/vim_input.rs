@@ -103,10 +103,6 @@ fn route(
             })
             .map_or(KeyRoute::Pass, KeyRoute::List);
     };
-    // Linux の Ctrl-A はアプリの全選択（Cmd を Ctrl 系に変える環境では Cmd-A）。Vim の数を足すキーにしない
-    if cfg!(not(target_os = "macos")) && modifiers.control && keystroke.key == "a" {
-        return KeyRoute::Pass;
-    }
     // 読み取り専用なら、元に戻す / やり直すは `change_text` が止める
     if is_primary(modifiers) && !mode.types_text() && keystroke.key == "z" {
         return if modifiers.shift {
@@ -409,14 +405,18 @@ mod tests {
         assert!(matches!(insert, KeyRoute::Vim(_)));
     }
 
-    /// Ctrl-A は macOS では Vim（数を足す）、Linux ではアプリの全選択
+    /// Ctrl-A は、どの OS でも Vim に渡す（Normal・Visual で数を足す。Linux の全選択は右クリックのメニューから）。
+    /// Vim を使わないときはエディタやアプリに任せる
     #[test]
-    fn control_a_goes_to_vim_only_on_macos() {
-        let routed = routed("ctrl-a", Some(ModeKind::Normal), false);
-        if cfg!(target_os = "macos") {
-            assert!(matches!(routed, KeyRoute::Vim(_)));
-        } else {
-            assert_eq!(routed, KeyRoute::Pass);
+    fn control_a_goes_to_vim_on_every_os() {
+        let control_a = KeyRoute::Vim(KeyInput {
+            key: Key::Char('a'),
+            modifier: Modifier::Control,
+            at: Millis(0),
+        });
+        for mode in [ModeKind::Normal, ModeKind::Visual] {
+            assert_eq!(routed("ctrl-a", Some(mode), false), control_a, "{mode:?}");
         }
+        assert_eq!(routed("ctrl-a", None, false), KeyRoute::Pass);
     }
 }

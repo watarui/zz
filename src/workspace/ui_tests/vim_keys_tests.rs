@@ -277,6 +277,10 @@ key_table! {
     normal_ctrl_r_redoes: Normal, Plain("xu<c-r>"), Text("bc def\nghi\n", Normal), Text("bc def\nghi\n", Normal);
     normal_bracket_space_adds_a_blank_line_below: Normal, Plain("] "), Text("abc def\n\nghi\n", Normal), Text("abc def\n\nghi\n", Normal);
 
+    // ---- 数を足す `Ctrl-A` は、Normal・Visual ではどちらの OS でも Vim（Linux の「すべて選択」は右クリックのメニューから） ----
+    normal_ctrl_a_adds_to_a_number: Normal, Plain("I1<esc><c-a>"), Text("2abc def\nghi\n", Normal), Text("2abc def\nghi\n", Normal);
+    visual_ctrl_a_adds_to_the_selected_number: Normal, Plain("I1<esc>v<c-a>"), Text("2abc def\nghi\n", Normal), Text("2abc def\nghi\n", Normal);
+
     // ---- レジスタ: `"` の前置き ----
     normal_named_register_yanks_and_puts: Normal, Plain("\"ayyj\"ap"), Text("abc def\nghi\nabc def\n", Normal), Text("abc def\nghi\nabc def\n", Normal);
     normal_black_hole_register_keeps_the_unnamed_register: Normal, Plain("yyj\"_ddP"), Text("abc def\nabc def\n", Normal), Text("abc def\nabc def\n", Normal);
