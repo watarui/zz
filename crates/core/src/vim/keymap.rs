@@ -263,9 +263,8 @@ pub enum KeyCommand {
         operator: Operator,
         block: BlockReach,
     },
-    /// カーソルの文字を回数分消す（`x` `X`。`dl` `dh` と同じ）。Visual では選択を消す
-    DeleteChar(Direction),
-    /// モーションにオペレータを当てる（`s` `Y` `D` `C`）。Visual では選択に当てる（Visual の `s`）
+    /// モーションにオペレータを当てる（`x` `X` `s` `Y` `D` `C`。`x` は `dl`）。Visual では選択に当てる
+    /// （Visual の `x` `s`）
     Operate(Operator, Motion),
     /// カーソルの行から回数分の行にオペレータを当てる（`S`）
     OperateLines(Operator),
@@ -459,7 +458,7 @@ const fn find(ch: char, direction: Direction, stop: FindStop) -> Binding {
     waits(ch, ALL, CharCommand::Find(Find { direction, stop }))
 }
 
-/// モーションにオペレータを当てるコマンド（`s` `Y` `D` `C`）
+/// モーションにオペレータを当てるコマンド（`x` `X` `s` `Y` `D` `C`）
 const fn operate(ch: char, places: Places, operator: Operator, motion: Motion) -> Binding {
     command(ch, places, KeyCommand::Operate(operator, motion))
 }
@@ -567,8 +566,8 @@ pub const VIM: &[Binding] = &[
     visual_lines('S', Operator::Change, BlockReach::WholeLines),
     visual_lines('R', Operator::Change, BlockReach::WholeLines),
     // 編集（Visual の `x` `s` は選択に当てる）
-    command('x', NO_OPERATOR, KeyCommand::DeleteChar(Direction::Forward)),
-    command('X', NORMAL, KeyCommand::DeleteChar(Direction::Backward)),
+    operate('x', NO_OPERATOR, Operator::Delete, Motion::Right),
+    operate('X', NORMAL, Operator::Delete, Motion::Left),
     operate('s', NO_OPERATOR, Operator::Change, Motion::Right),
     command('S', NORMAL, KeyCommand::OperateLines(Operator::Change)),
     // Neovim と同じく `y$`（Vim の `yy` ではない）
