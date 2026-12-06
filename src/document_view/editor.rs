@@ -26,7 +26,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, SharedString, Styled, WeakEntity, Window, px, relative,
+    InteractiveElement as _, SharedString, Styled, WeakEntity, Window, px, relative,
 };
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
@@ -34,7 +34,6 @@ use zz_core::syntax::Language;
 use zz_core::vim::ScreenPosition;
 
 use super::DocumentView;
-use super::context_menu::context_menu;
 use crate::highlight::{self, ColumnColors};
 
 /// カーソルの上下に残す行数（Vim の 'scrolloff'）。エディタコンポーネントはカーソルを動かすたびにこの行数を空けて
@@ -174,8 +173,8 @@ impl TextChange<'_> {
 }
 
 impl DocumentView {
-    /// エディタ本体
-    pub(super) fn render_editor(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// エディタ本体（右クリックメニューは呼ぶ側が付ける）
+    pub(super) fn render_editor(&self, cx: &Context<Self>) -> Editor {
         let read_only = self.document.access() == Access::ReadOnly;
         // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
         #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
@@ -199,7 +198,6 @@ impl DocumentView {
             // 描くたびにエディタコンポーネントの読み取り専用を、この値で決め直す（渡さないと編集できるに戻る）。
             // 止めるのは利用者がエディタコンポーネントで直にする編集だけ。Shell の編集は `change_text` が止める
             .readonly(read_only)
-            .context_menu(context_menu(read_only))
     }
 
     /// テキストを変える（Shell がテキストを変える入口はここだけ）。読み取り専用のタブでは、利用者の編集を当てずに

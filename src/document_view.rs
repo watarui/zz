@@ -96,7 +96,9 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
-use zz_core::app::document::{Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot};
+use zz_core::app::document::{
+    Access, Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot,
+};
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
@@ -662,7 +664,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<Div>, Option<AnyElement>, Vec<AnyElement>) {
-        let editor = self.render_editor(cx);
+        // 本文の右クリックメニュー（読み取り専用のタブでは、テキストを変える項目を選べなくする）
+        let read_only = self.document.access() == Access::ReadOnly;
+        let editor = self
+            .render_editor(cx)
+            .context_menu(context_menu::context_menu(read_only));
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
