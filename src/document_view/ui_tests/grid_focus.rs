@@ -24,7 +24,7 @@ use crate::actions::{
     InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
     ResetColumnWidths, ShowFilter, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
 };
-use crate::test_support::{act, keys, primary, set_clipboard};
+use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
 /// 今フォーカスのある場所
 fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> FocusPlace {
@@ -622,4 +622,20 @@ fn returning_to_the_window_keeps_focus_on_bar_inputs(cx: &mut TestAppContext) {
     keys(cx, "<esc>");
     returned(&view, cx);
     assert_eq!(place(&view, cx), FocusPlace::Holder);
+}
+
+/// 19: バーの入力欄でコピーしても（書き終えたあとでクリップボードを読み直す）、フォーカスはその入力欄のまま
+#[gpui_kit::test]
+fn copying_in_a_bar_input_keeps_focus_there(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, ShowFilter);
+    keys(cx, "tok");
+    press(cx, &primary("a"));
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("tok"));
+    assert_eq!(place(&view, cx), FocusPlace::FilterInput);
+    // 選んだままの中身を打ち替える
+    keys(cx, "osaka");
+    assert_eq!(filter(&view, cx).as_deref(), Some("osaka"));
+    assert_eq!(text(&view, cx), PEOPLE, "打った文字は表に届かない");
 }
