@@ -6,7 +6,7 @@
 //!
 //! このファイルは [`DocumentView`] の定義・作り方・描き方（全体の流れ）だけを持ち、機能はモジュールに分けている。
 //! `DocumentView` が持つのは、土台（設定・外界・付帯情報・エディタコンポーネント）と、機能ごとの型が 1 つずつ
-//! （[`VimSide`] [`FindBar`] [`Ai`] など）。新しい機能もフィールドを直に足さず、自分のモジュールに自分の型を持つ。
+//! （[`VimSide`] [`FindBar`] [`AiBar`] など）。新しい機能もフィールドを直に足さず、自分のモジュールに自分の型を持つ。
 //! 機能の中で済む処理はその型のメソッドにし、エディタ・フォーカス・知らせなど `DocumentView` 全体に触れる依頼は、
 //! 型がデータ（`AiEffect` など）で返して、ここで解釈する。機能のモジュールに `impl DocumentView` を書くのは、
 //! この解釈器と、アクション・キー・マウスの入口だけ。本文の場所に出すものの種類（テキスト・差分の一覧・表）は
@@ -23,12 +23,12 @@
 //! | `selection` | Vim の外（マウスなど）で選択が変わったことの見張り |
 //! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映と、エディタコンポーネントに最後に入れた値の覚え（`Applied`） |
 //! | `saving` | 保存・名前を付けて保存 |
-//! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニュー（ファイルのアクセス権と git の情報は `FileStatus`）とコマンドライン |
+//! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::Listing`） |
 //! | `key_hints` | キーの案内（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
-//! | `find_bar` `ai_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI（バーとチャットは `Ai`）、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
+//! | `find_bar` `ai_bar` `chat` `multi_cursor` `toggles` `context_menu` | 検索・置換、AI に頼むバー、AI とのチャット、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `grid` | CSV / TSV の表表示（`Body::Table`）。表の中で済む処理は `GridPane` のメソッド。`DocumentView` に残すのは、表の状態機械が返した依頼を当てる所と、アクション・キー・マウスの入口 |
 
 mod ai_bar;
@@ -103,11 +103,12 @@ use zz_core::vim::{Event, ModeKind, Toggle, VimOption};
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
-use ai_bar::{Ai, AiBar};
+use ai_bar::AiBar;
 use cursor::Blink;
 use editor::editor_background;
 use find_bar::FindBar;
 use focus::FocusState;
+use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use key_hints::KeyHintBand;
 use messages::Messages;
@@ -116,7 +117,6 @@ use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
-use status_menus::FileStatus;
 use sync::Applied;
 use vim_commands::VimSide;
 
@@ -223,13 +223,17 @@ pub struct DocumentView {
     key_hints: KeyHintBand,
     /// ステータスバーを誰が描くか
     status_bar: StatusBar,
-    /// 開いているファイルの、テキストの外の情報（アクセス権・git）
-    file_status: FileStatus,
+    /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
+    file_mode: Option<zz_core::encoding::FileMode>,
+    /// 開いているファイルの git の情報
+    git: GitStatus,
 
     /// 検索・置換バー
     find: FindBar,
-    /// AI に頼むバーと、AI とのチャット
-    ai: Ai,
+    /// AI に頼むバー
+    ai: AiBar,
+    /// AI とのチャット
+    chat: chat::AiChat,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -322,12 +326,11 @@ impl DocumentView {
             messages: Messages::default(),
             key_hints: KeyHintBand::default(),
             status_bar: StatusBar::Own,
-            file_status: FileStatus::default(),
+            file_mode: None,
+            git: GitStatus::default(),
             find,
-            ai: Ai {
-                bar: ai,
-                chat: chat::AiChat::default(),
-            },
+            ai,
+            chat: chat::AiChat::default(),
             body: Body::Text,
             config,
             host,
@@ -431,7 +434,7 @@ impl DocumentView {
     /// 入力欄（検索・置換・AI・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
     fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
-        self.ai.bar.label_inputs(label, window, cx);
+        self.ai.label_inputs(label, window, cx);
         if let Some(grid) = self.body.table() {
             grid.label_inputs(label, window, cx);
         }
@@ -443,7 +446,7 @@ impl DocumentView {
 impl DocumentView {
     fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
         let mut placeholders = self.find.placeholders(cx);
-        placeholders.extend(self.ai.bar.placeholders(cx));
+        placeholders.extend(self.ai.placeholders(cx));
         if let Some(grid) = self.body.table() {
             placeholders.extend(grid.placeholders(cx));
         }
@@ -610,7 +613,7 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::telemetry::span("document.render");
         self.schedule_message_clear(cx);
-        let ai_bar = self.ai.bar.render(cx);
+        let ai_bar = self.ai.render(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);
