@@ -1,6 +1,7 @@
 //! カーソルの見た目（モードごとの形・選択の行）と、置かれる位置（マウスで本文を押す・元に戻す / やり直す）。
 //! 失敗したときに読む要約（モード・カーソル・選択・知らせ・テキスト）もここで確かめる。
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
@@ -162,6 +163,37 @@ fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext)
     cx.simulate_mouse_up(past_end, gpui_kit::MouseButton::Left, none);
     cx.run_until_parked();
     assert_eq!(placed_and_shown(&view, cx), (2, 2));
+}
+
+/// 改行で終わるファイルの後ろの空の行（エディタコンポーネントは行番号付きの行として描く）を押しても、そこには
+/// 入らず最後の行へ（Vim はその行を数えない）。開いた直後と、押したあとで `j` `G` の行き先が同じ
+#[gpui_kit::test]
+fn a_click_after_the_final_newline_lands_on_the_last_line(cx: &mut TestAppContext) {
+    const TEXT: &str = "a\nb\n";
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    let after_newline = cx.update(|window, cx| {
+        window.render_frame(cx);
+        view.read(cx)
+            .state
+            .read(cx)
+            .range_to_bounds(&(TEXT.len()..TEXT.len()))
+            .expect("the empty line after the final newline is laid out")
+            .center()
+    });
+    cx.simulate_click(after_newline, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(text_cursor(&view, cx), 2, "最後の行の頭");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    for (keys_to_send, expected) in [("j", 2), ("G", 2), ("ggG", 2), ("kj", 2)] {
+        keys(cx, keys_to_send);
+        assert_eq!(text_cursor(&view, cx), expected, "{keys_to_send}");
+    }
+    // 開いた直後と同じ
+    let (fresh, cx) = open(cx, "b.txt", TEXT, |_| {});
+    for (keys_to_send, expected) in [("j", 2), ("j", 2), ("G", 2), ("kj", 2)] {
+        keys(cx, keys_to_send);
+        assert_eq!(text_cursor(&fresh, cx), expected, "{keys_to_send}");
+    }
 }
 
 // MARK: 元に戻す / やり直す

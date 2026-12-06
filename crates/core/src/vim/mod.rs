@@ -50,6 +50,17 @@ pub fn cursor_leaving_insert<T: TextSource + ?Sized>(text: &T, offset: usize) ->
     text::VimText::new(text).cursor_leaving_insert(offset)
 }
 
+/// Vim の外（マウスなど）でカーソルが動いた先が、改行で終わるテキストの後ろの空の行（エディタコンポーネントは
+/// 行として描くが、Vim は行として数えない。`j` `G` も行かない）なら、`k` と同じく最後の行の行頭。ほかはそのまま。
+///
+/// Shell は、利用者がマウスなどでそこへ動かしたら（Insert モードを除く）、置き直してから Vim に知らせる。
+/// 入れてしまうと、カーソルがある間だけ Vim がその行を数えるので、`j` `G` の動きが途中で変わる。
+/// Shell が自分で置いたもの（チャットの書き始め・差分の印の行など）は置き直さない
+#[must_use]
+pub fn off_trailing_line<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
+    text::VimText::new(text).off_trailing_line(offset)
+}
+
 /// `]c` `[c` の行き先の行（0 始まり）。`changes` は変更の始まりの行（昇順）、`line` は今の行。
 ///
 /// 回数分たどり、途中で尽きたらそこで止まる。1 つも動けなければ `None`（Neovim の差分モードと同じ。

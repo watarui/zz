@@ -150,7 +150,8 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     ///
     /// ただし、カーソルがその空の行にあれば（[`Self::at_cursor`]。改行で終わらないテキストで `o<Esc>` と
     /// 行を足したときなど）、利用者が足した行として数える（Vim のバッファにはカーソルの乗る行しかないので、
-    /// そこで `dd` `G` `J` を押したら Vim と同じ結果になる）
+    /// そこで `dd` `G` `J` を押したら Vim と同じ結果になる）。利用者がマウスなどでそこへ動かしたときは、
+    /// Shell が最後の行へ置き直す（[`Self::off_trailing_line`]）
     pub fn last_line(&self) -> usize {
         let last = self.raw_last_line();
         if !self.trailing_line && last > 0 && self.line_range(last).is_empty() {
@@ -169,6 +170,18 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     /// 改行で終わるか（その後ろの空の行は行として数えない）
     pub fn ends_with_newline(&self) -> bool {
         self.last_line() < self.raw_last_line()
+    }
+
+    /// `offset` が改行で終わるテキストの後ろの空の行にあれば、`k` と同じく最後の行の行頭。ほかはそのまま。
+    /// カーソルがその行にあるときに行として数えるテキスト（[`Self::at_cursor`]）でも、数えないものとして見る
+    /// （利用者がマウスなどでそこへ動かしたときに使う。[`crate::vim::off_trailing_line`]）
+    pub fn off_trailing_line(&self, offset: usize) -> usize {
+        let last = self.raw_last_line();
+        if last > 0 && self.line(offset) == last && self.line_range(last).is_empty() {
+            self.source.line_start(last - 1)
+        } else {
+            offset
+        }
     }
 
     /// 中身の終わり。改行で終わるなら最後の改行の位置（`w` `e` `}` はその後ろの空の行へ行かない）

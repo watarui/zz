@@ -366,6 +366,50 @@ fn the_empty_line_after_the_final_newline_is_not_a_line() {
     }
 }
 
+/// 改行で終わるテキストの後ろの空の行（Neovim のバッファにない行）は、マウスなどでそこへ動いても `k` と同じく
+/// 最後の行へ置き直す（[`crate::vim::off_trailing_line`]。Shell が置き直してから Vim に知らせる）。
+/// 置き直せば、開いた直後と押したあとで `j` `G` などの動きが変わらない
+#[test]
+fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
+    use crate::text::Buffer;
+    use crate::vim::off_trailing_line;
+
+    let click = |vim: &mut Harness, offset: usize| {
+        let placed = off_trailing_line(&vim.text, offset);
+        vim.selection = placed..placed;
+        vim.handle(Event::SelectionChanged);
+    };
+    let mut clicked = Harness::new("|a\nb\n");
+    click(&mut clicked, 4);
+    assert_eq!(clicked.marked(), "a\n|b\n");
+    for keys in ["j", "G", "kj", "jdd", "Go", "kJ"] {
+        let mut opened = Harness::new("a\n|b\n");
+        opened.keys(keys);
+        let mut clicked = Harness::new("|a\nb\n");
+        click(&mut clicked, 4);
+        clicked.keys(keys);
+        assert_eq!(clicked.marked(), opened.marked(), "{keys}");
+    }
+    for (text, offset, placed) in [
+        // 中身の行はそのまま
+        ("a\nb\n", 3, 3),
+        ("a\nb\n", 2, 2),
+        // 最後の行が空の行なら、そこは中身の行。その後ろを押せば、その空の行へ
+        ("a\n\n", 2, 2),
+        ("a\n\n", 3, 2),
+        // 改行で終わらないテキスト・空のテキスト・改行だけのテキスト
+        ("a\nb", 3, 3),
+        ("", 0, 0),
+        ("\n", 1, 0),
+    ] {
+        assert_eq!(
+            off_trailing_line(&Buffer::new(text), offset),
+            placed,
+            "{text:?} {offset}"
+        );
+    }
+}
+
 /// `m'` は飛ぶ前の位置の印を付け直す（`''` でそこへ戻る）
 #[test]
 fn m_quote_sets_the_context_mark() {
