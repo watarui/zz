@@ -28,7 +28,6 @@ use gpui_kit::{
     AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder, Pixels,
     Styled as _, WeakEntity, Window, canvas, point, px,
 };
-use zz_core::config::Keymap;
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::search::marks::{Mark, MarkKind};
 use zz_core::text::TextSource as _;
@@ -432,11 +431,7 @@ impl DocumentView {
         if self.find.is_open() {
             return Some(Source::Bar);
         }
-        match self.config.keymap {
-            Keymap::Vim => {}
-            Keymap::Plain => return None,
-        }
-        let highlight = self.vim.machine.search_highlight()?;
+        let highlight = self.active_vim()?.search_highlight()?;
         Some(Source::Vim {
             highlight,
             cursor: self.shown_cursor(cx),

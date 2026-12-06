@@ -8,9 +8,8 @@ use gpui_kit::{
     App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, div, px, rgb,
 };
-use zz_core::config::Keymap;
 use zz_core::config::mode_colors::Badge;
-use zz_core::vim::ModeKind;
+use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use crate::actions::ToggleVim;
@@ -61,21 +60,19 @@ impl DocumentView {
 
     /// モード表示の右に出す文字（打ちかけのキーと知らせ）
     pub(super) fn status(&self, cx: &App) -> String {
-        let pending = match (
-            self.config.keymap,
-            self.body.table().map(|pane| pane.read(cx)),
-        ) {
-            (Keymap::Plain, _) => String::new(),
-            (Keymap::Vim, Some(pane)) => pane.pending_keys(),
-            (Keymap::Vim, None) => self.vim.machine.pending_keys(),
+        let vim = self.active_vim();
+        let pending = match (vim, self.body.table().map(|pane| pane.read(cx))) {
+            (None, _) => String::new(),
+            (Some(_), Some(pane)) => pane.pending_keys(),
+            (Some(vim), None) => vim.pending_keys(),
         };
         // マクロを記録している間は、打ちかけのキーの前に出す（Vim の「recording @a」）
-        let pending = match (self.config.keymap, self.vim.machine.recording_macro()) {
-            (Keymap::Vim, Some(register)) => {
+        let pending = match vim.and_then(Vim::recording_macro) {
+            Some(register) => {
                 let recording = crate::i18n::tf!("Recording @{}", register);
                 format!("{recording} {pending}").trim_end().to_string()
             }
-            (Keymap::Vim, None) | (Keymap::Plain, _) => pending,
+            None => pending,
         };
         // AI の返事を待っている間は、知らせの前に出す（知らせは時間で消えるが、これは返事が届くまで出す）
         let pending = match self.chat_status() {
@@ -85,21 +82,22 @@ impl DocumentView {
         status_text(pending, self.messages.text())
     }
 
+    /// モード表示に出すモード（Vim を使わないときは `None`。表示は「VIM OFF」）
+    fn badge_mode(&self, cx: &App) -> Option<ModeKind> {
+        self.active_vim().map(|_| self.shown_mode(cx))
+    }
+
     /// モード表示を描く色（Vim が OFF のときと、設定の `vim.mode_colors` が OFF のときは `None`）
     pub(super) fn mode_badge(&self, cx: &App) -> Option<Badge> {
-        match self.config.keymap {
-            Keymap::Vim => crate::theme::mode_badge(self.shown_mode(cx), cx),
-            Keymap::Plain => None,
-        }
+        crate::theme::mode_badge(self.badge_mode(cx)?, cx)
     }
 
     /// ステータスバー左のモード表示。押すと Vim を ON / OFF にする
     fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let label = match self.config.keymap {
-            Keymap::Vim => self.shown_mode(cx).display_name(),
-            Keymap::Plain => "VIM OFF",
-        };
+        let label = self
+            .badge_mode(cx)
+            .map_or("VIM OFF", ModeKind::display_name);
         // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
         let badge = div()
             .id(MODE_BADGE_ID)

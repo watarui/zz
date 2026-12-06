@@ -16,7 +16,6 @@ use gpui_kit::{
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::grid::{Action as GridAction, Event as GridEvent, FindRequest, Settings};
-use zz_core::config::Keymap;
 use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::Delimiter;
@@ -97,12 +96,7 @@ impl DocumentView {
     fn open_table(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::telemetry::span("grid.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
-        match self.config.keymap {
-            Keymap::Vim => {
-                self.send(vim::Event::Activated, window, cx);
-            }
-            Keymap::Plain => {}
-        }
+        self.reset_vim_to_normal(window, cx);
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
         let data = GridData::new(text, delimiter);
         let (settings, access) = (self.grid_settings(), self.document.access());
@@ -145,12 +139,7 @@ impl DocumentView {
             pane.entry.resume(&sheet, &text, pane.grid.cursor())
         };
         self.place_cursor(offset, cx);
-        match self.config.keymap {
-            Keymap::Vim => {
-                self.send(vim::Event::Activated, window, cx);
-            }
-            Keymap::Plain => {}
-        }
+        self.reset_vim_to_normal(window, cx);
         if active {
             self.sync_focus(window, cx);
         }

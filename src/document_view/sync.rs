@@ -5,9 +5,8 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentCommand, DocumentEvent};
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::AppConfig;
 use zz_core::syntax::Language;
-use zz_core::vim::Event;
 
 use super::editor::{TextChange, indent_guides, tab_size};
 use super::vim_commands::vim_settings;
@@ -91,12 +90,7 @@ impl DocumentView {
 
     /// キーの流儀を切り替えた。Vim なら Normal モードから始め、フォーカスとカーソルの形を合わせる
     fn keymap_switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.config.keymap {
-            Keymap::Vim => {
-                self.send(Event::Activated, window, cx);
-            }
-            Keymap::Plain => {}
-        }
+        self.reset_vim_to_normal(window, cx);
         self.cursor.forget();
         self.sync_cursor(cx);
         if self.is_active(window, cx) {
