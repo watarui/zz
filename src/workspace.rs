@@ -709,7 +709,7 @@ impl Workspace {
         }
     }
 
-    /// Vim の `:ls` `:bn` `:b 3` `:enew` `:e ファイル` `:wa` `:qa`
+    /// Vim の `:ls` `:bn` `:b 3` `:b#` `:enew` `:e ファイル` `:wa` `:qa`
     fn tab_request(&mut self, request: TabRequest, window: &mut Window, cx: &mut Context<Self>) {
         match request {
             TabRequest::List => self.toggle_file_finder(window, cx),
@@ -717,6 +717,7 @@ impl Workspace {
             TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
             TabRequest::Go(index) => self.select_index(index, window, cx),
             TabRequest::Last => self.send(TabsEvent::SelectLast, window, cx),
+            TabRequest::Alternate => self.send(TabsEvent::SelectAlternate, window, cx),
             TabRequest::New => self.open(Open::Scratch, window, cx),
             TabRequest::Edit(name) => {
                 let home = self.host.home_dir();

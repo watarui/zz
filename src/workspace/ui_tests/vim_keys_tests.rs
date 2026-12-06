@@ -7,7 +7,7 @@
 //! どの行も、3 つの保存済みのファイルのタブ（真ん中を選んでいる）で始める。中身を変えていないファイルなので、
 //! タブを閉じても確認は出ない。
 //!
-//! 最後に、表表示（CSV）のタブにフォーカスがあるときの `gt` `gT` `{N}gt` `]b` `[B` を確かめる（表のキーはテキストの
+//! 最後に、表表示（CSV）のタブにフォーカスがあるときの `gt` `gT` `{N}gt` `]b` `[B` `Ctrl-6` を確かめる（表のキーはテキストの
 //! Vim と別の機能が受け、同じタブの頼みを出す）。
 
 use std::path::PathBuf;
@@ -242,6 +242,10 @@ key_table! {
     normal_bracket_capital_b_selects_the_last_tab: Normal, Plain("]B"), SelectedTab(3), SelectedTab(3);
     normal_bracket_capital_b_backward_selects_the_first_tab: Normal, Plain("[B"), SelectedTab(1), SelectedTab(1);
     normal_count_bracket_capital_b_selects_that_tab: Normal, Plain("3[B"), SelectedTab(3), SelectedTab(3);
+    // `Ctrl-6`（`Ctrl-^`）は前にいたタブ（`gT` で 1 へ移ってから真ん中へ戻る）。Linux でも 6 番目のタブを選ぶ
+    // ショートカットより先に Vim が受ける
+    normal_ctrl_6_goes_back_to_the_tab_you_came_from: Normal, Plain("gT<c-6>"), Nothing, Nothing;
+    normal_ctrl_6_without_a_tab_to_go_back_to_does_nothing: Normal, Plain("<c-6>"), Nothing, Nothing;
     normal_primary_w_closes_the_tab: Normal, Primary("w"), ClosedTab, ClosedTab;
     normal_ctrl_w_closes_the_tab_only_on_linux: Normal, Plain("<c-w>"), Nothing, ClosedTab;
     visual_ctrl_w_closes_the_tab_only_on_linux: Visual, Plain("<c-w>"), Nothing, ClosedTab;
@@ -297,7 +301,7 @@ fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
     assert_eq!(active_text(&workspace, cx).as_deref(), Some(MIDDLE));
 }
 
-// ---- 表表示（CSV）のタブでも、`gt` `gT` `{N}gt` `]b` `[B` でタブを移る（表のキーはテキストの Vim と別の機能が受ける） ----
+// ---- 表表示（CSV）のタブでも、`gt` `gT` `{N}gt` `]b` `[B` `Ctrl-6` でタブを移る（表のキーはテキストの Vim と別の機能が受ける） ----
 
 /// 表で開く CSV の中身
 const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\n";
@@ -389,6 +393,12 @@ fn table_bracket_b_selects_the_next_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn table_bracket_capital_b_backward_selects_the_first_tab(cx: &mut TestAppContext) {
     table_keys_select(cx, "[B", "/w/a.txt");
+}
+
+/// 表を開く前に選んでいた `c` へ戻る
+#[gpui_kit::test]
+fn table_ctrl_6_goes_back_to_the_tab_you_came_from(cx: &mut TestAppContext) {
+    table_keys_select(cx, "<c-6>", "/w/c.txt");
 }
 
 /// 表から `:` で打った Ex コマンドも、タブの並びに届く（`:tabstyle`）

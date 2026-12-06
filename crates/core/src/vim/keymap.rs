@@ -303,7 +303,7 @@ pub enum KeyCommand {
     ScrollView(Direction),
     /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`。回数があれば、その行へ動いてから）
     ScrollCursorTo(ScreenPosition),
-    /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B`。回数の読み方は [`tab_requests`]）
+    /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B` `Ctrl-^`。回数の読み方は [`tab_requests`]）
     Tab(TabMove),
     /// 書いて閉じる（`ZZ`。`:x`）
     SaveAndClose,
@@ -324,6 +324,8 @@ pub enum TabMove {
     Cycle(Direction),
     /// 最後（Forward）/ 最初のタブ。回数があれば、その番号のタブ（`]B` `[B`。Neovim の `:blast` `:brewind`）
     End(Direction),
+    /// 前に選んでいたタブ。回数があれば、その番号のタブ（`Ctrl-^`。Neovim の alternate file と `:buffer N`）
+    Alternate,
 }
 
 /// 矩形の Visual で、大文字の `X` `D` `Y` `C` `S` `R` が当てる範囲（文字・行の Visual では、どれも行全体）
@@ -626,6 +628,7 @@ pub const VIM: &[Binding] = &[
     control('b', scroll_page(false, Direction::Backward)),
     control('e', KeyCommand::ScrollView(Direction::Forward)),
     control('y', KeyCommand::ScrollView(Direction::Backward)),
+    ctrl('^', NORMAL, Bound::Command(KeyCommand::Tab(TabMove::Alternate))).differs(BUFFERS_ARE_TABS),
     // `g` のあと
     motion('g', Motion::FirstLine(None))
         .after(Lead::G),
@@ -748,15 +751,20 @@ pub fn takes_control(bindings: &[Binding], ch: char) -> bool {
         .any(|binding| binding.chord == Chord::Control(ch))
 }
 
-/// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` は N 番目のタブ、回数なしの `gt` は次のタブ、`{N}gT` `{N}[b` は
-/// N 個前のタブ、`{N}]b` は N 個先のタブ（端で反対へ回る）、回数なしの `]B` は最後のタブ、`[B` は最初のタブ
+/// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` `{N}Ctrl-^` は N 番目のタブ、回数なしの `gt` は次のタブ、
+/// `{N}gT` `{N}[b` は N 個前のタブ、`{N}]b` は N 個先のタブ（端で反対へ回る）、回数なしの `]B` は最後のタブ、
+/// `[B` は最初のタブ、`Ctrl-^` は前に選んでいたタブ
 #[must_use]
 pub fn tab_requests(tab: TabMove, count: Option<usize>) -> Vec<TabRequest> {
     let times = count.unwrap_or(1);
     match (tab, count) {
-        (TabMove::Neighbor(Direction::Forward) | TabMove::End(_), Some(number)) => {
+        (
+            TabMove::Neighbor(Direction::Forward) | TabMove::End(_) | TabMove::Alternate,
+            Some(number),
+        ) => {
             vec![TabRequest::Go(number.saturating_sub(1))]
         }
+        (TabMove::Alternate, None) => vec![TabRequest::Alternate],
         (TabMove::Neighbor(Direction::Forward), None) => vec![TabRequest::Next],
         (TabMove::Neighbor(Direction::Backward) | TabMove::Cycle(Direction::Backward), _) => {
             vec![TabRequest::Previous; times]
@@ -947,11 +955,12 @@ mod tests {
         }
     }
 
-    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 10 文字（やり直す・矩形選択・スクロール・数を足す / 引く）
+    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 11 文字（やり直す・矩形選択・スクロール・数を足す / 引く・
+    /// 前にいたタブ）
     #[test]
-    fn control_keys_taken_are_the_ten_vim_uses() {
+    fn control_keys_taken_are_the_eleven_vim_uses() {
         let taken: String = (' '..='~').filter(|&ch| takes_control(VIM, ch)).collect();
-        assert_eq!(taken, "abdefruvxy");
+        assert_eq!(taken, "^abdefruvxy");
     }
 
     const OPERATORS: [Operator; 8] = [

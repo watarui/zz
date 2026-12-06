@@ -93,6 +93,34 @@ fn brackets_b_and_capital_b_switch_tabs() {
     }
 }
 
+/// `Ctrl-^` は前に選んでいたタブ（Neovim の alternate file）、回数があればその番号のタブ（`:buffer N`）。
+/// Neovim と同じく Normal だけ。オペレータのあとは打ちかけのキーごと捨て、Visual では何もしない
+#[test]
+fn ctrl_caret_goes_back_to_the_tab_you_came_from() {
+    let cases: &[(&str, &[TabRequest])] = &[
+        ("<C-^>", &[TabRequest::Alternate]),
+        ("3<C-^>", &[TabRequest::Go(2)]),
+    ];
+    for (keys, requests) in cases {
+        let mut vim = Harness::new("|abc");
+        vim.keys(keys);
+        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        assert_eq!(vim.others, expected, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+    }
+    // 確かめた Neovim の結果: `d<C-^>x` は `x` だけ効き、`vl<C-^>d` は選んだまま `d` が効く
+    for (keys, after) in [("d<C-^>x", "a|cd"), ("vl<C-^>d", "a|d")] {
+        let mut vim = Harness::new("a|bcd");
+        vim.keys(keys);
+        let tabs = vim
+            .others
+            .iter()
+            .any(|command| matches!(command, Command::Tabs(_)));
+        assert!(!tabs, "{keys}");
+        assert_eq!(vim.marked(), after, "{keys}");
+    }
+}
+
 #[test]
 fn g_slash_opens_the_find_bar_only_in_normal_mode() {
     let mut vim = Harness::new("|abc");

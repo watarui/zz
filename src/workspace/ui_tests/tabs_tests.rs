@@ -511,6 +511,38 @@ fn vim_buffer_commands_select_and_list_tabs(cx: &mut TestAppContext) {
     assert_eq!(shown(&workspace, cx), Some(Shown::Files));
 }
 
+/// `:b#` と `Ctrl-^`（`Ctrl-6`）は前にいたタブへ戻る（行き来する）。選んでいるタブを閉じても戻る先は残り、
+/// 戻る先のタブを閉じたら何もしない
+#[gpui_kit::test]
+fn vim_alternate_tab_goes_back_to_the_tab_you_came_from(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, Some(empty_tabs(4, 4)), with_vim());
+    let ex = |cx: &mut VisualTestContext, command: &str| {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+    };
+    ex(cx, "b 1");
+    assert_eq!(selected(&workspace, cx), 1);
+    ex(cx, "b#");
+    assert_eq!(selected(&workspace, cx), 4);
+    press(cx, "ctrl-6");
+    assert_eq!(selected(&workspace, cx), 1);
+    press(cx, "ctrl-6");
+    assert_eq!(selected(&workspace, cx), 4);
+    act(cx, CloseTab);
+    assert_eq!(selected(&workspace, cx), 3);
+    press(cx, "ctrl-6");
+    assert_eq!(selected(&workspace, cx), 1);
+    // 戻る先（3）を閉じた
+    ex(cx, "b 3");
+    ex(cx, "b 2");
+    act(cx, CloseTabsToRight);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    press(cx, "ctrl-6");
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
 /// 新しいタブは、選んでいるタブのすぐ右に開いて選ぶ
 #[gpui_kit::test]
 fn a_new_tab_opens_right_after_the_selected_tab(cx: &mut TestAppContext) {

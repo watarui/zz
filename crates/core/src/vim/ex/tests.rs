@@ -172,6 +172,10 @@ fn parses_tab_commands() {
     );
     assert_eq!(parse("tabn 1"), tabs(TabRequest::Go(0)));
     assert_eq!(parse("b 0"), None);
+    assert_eq!(parse("b#"), tabs(TabRequest::Alternate));
+    assert_eq!(parse("b #"), tabs(TabRequest::Alternate));
+    assert_eq!(parse("e#"), tabs(TabRequest::Alternate));
+    assert_eq!(parse("edit #"), tabs(TabRequest::Alternate));
     assert_eq!(parse("enew"), tabs(TabRequest::New));
     assert_eq!(parse("tabnew"), tabs(TabRequest::New));
     assert_eq!(

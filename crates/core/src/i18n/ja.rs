@@ -600,10 +600,9 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim でファイルを編集したときと同じ結果にする",
     ),
     (
-        "Go back to the previous tab (the alternate file)",
-        "前にいたタブへ戻る（代わりのファイル）",
+        "Go to tab by number (:b 3). :b# goes back to the tab you came from",
+        "番号のタブへ移る（:b 3）。:b# は前にいたタブへ戻る",
     ),
-    ("Go to tab by number (:b 3)", "番号のタブへ移る（:b 3）"),
     (
         "Go to that line (:$ for the last line)",
         "その行へ移る（:$ で最後の行）",
@@ -862,10 +861,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Needs a place to show it", "出す場所が要る"),
     (
-        "Needs a record of the tab you came from. gt gT and :ls cover it for now",
-        "どのタブから来たかを覚える仕組みが要る。今は gt gT と :ls で足りる",
-    ),
-    (
         "Needs the comment marks of each language",
         "言語ごとのコメントの記号が要る",
     ),
@@ -1009,8 +1004,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y in Normal and Visual, Ctrl-w u o in Insert. So Ctrl-f (find), Ctrl-d, Ctrl-e and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
-        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y、Insert の Ctrl-w u o。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v x d u f b e y ^ in Normal and Visual, Ctrl-w u o in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d, Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab) and Ctrl-o (open file) work as shortcuts only elsewhere (g/ opens the find bar). Ctrl-a stays Select All.",
+        "Linux で Vim を使うとき、テキストでは次の Ctrl のキーをショートカットより先に Vim が受ける: Normal と Visual の Ctrl-r v x d u f b e y ^、Insert の Ctrl-w u o。Ctrl-6 は Ctrl-^ として読む。このため Ctrl-f（検索）・Ctrl-d・Ctrl-e・Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）は、それ以外の所でだけショートカットとして効く（検索バーは g/ でも開ける）。Ctrl-a は全選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1517,6 +1512,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tab", "タブ"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
     ("Tab width", "タブの幅"),
+    (
+        "Tab you came from (Ctrl-6 too. With a count, the tab of that number)",
+        "前にいたタブ（Ctrl-6 でも。回数があれば、その番号のタブ）",
+    ),
     ("Table", "表"),
     ("Table filter", "表の絞り込みの欄"),
     ("Table now", "表では今"),

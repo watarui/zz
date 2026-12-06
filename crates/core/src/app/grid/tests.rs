@@ -1063,6 +1063,24 @@ fn brackets_ask_for_tabs_as_in_the_text() {
     assert_eq!(hinted_keys(&grid), ["b", "B"]);
 }
 
+/// `Ctrl-^` は前にいたタブ（回数があればその番号のタブ）を頼む。テキストの Vim と同じ。表のほかの Ctrl のキーと
+/// 同じく、Visual でもオペレータのあとでも効く（テキストの Vim は Normal だけ）
+#[test]
+fn ctrl_caret_asks_for_the_tab_you_came_from() {
+    let mut grid = Harness::new(TABLE);
+    grid.keys("jl<C-^>");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Alternate]);
+    grid.keys("3<C-^>");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Go(2)]);
+    assert_eq!(grid.grid.pending_keys(), "");
+    grid.keys("v<C-^>");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Alternate]);
+    grid.keys("<Esc>d<C-^>j");
+    assert_eq!(tab_requests(&mut grid), [TabRequest::Alternate]);
+    assert_eq!(grid.text, TABLE);
+    assert_eq!(grid.cursor(), (2, 1));
+}
+
 /// `g` のあとの数字は受け付けず、打ちかけ（回数・オペレータも）を捨てる。Vim と同じく `g3` は効かないので、
 /// `g3t` は何もしない（回数は `3gt` のように `g` の前に打つ）
 #[test]

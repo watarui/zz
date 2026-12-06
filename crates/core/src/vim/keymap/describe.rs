@@ -244,6 +244,9 @@ const fn tab_text(tab: TabMove) -> &'static str {
         TabMove::End(Direction::Backward) => {
             crate::text!("First tab (with a count, the tab of that number)")
         }
+        TabMove::Alternate => {
+            crate::text!("Tab you came from (Ctrl-6 too. With a count, the tab of that number)")
+        }
     }
 }
 

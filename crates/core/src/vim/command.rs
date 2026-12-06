@@ -190,6 +190,8 @@ pub enum TabRequest {
     Go(usize),
     /// 最後のタブ（`]B`）
     Last,
+    /// 前に選んでいたタブ（`Ctrl-^` `:b#` `:e#`。Vim の alternate file）
+    Alternate,
     /// `:enew` `:tabnew`（新しい空のタブ）
     New,
     /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）

@@ -35,6 +35,8 @@ pub(super) fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
         "f2" => Key::F2,
+        // Ctrl-6 は Ctrl-^（Vim と同じ。US 配列の Ctrl-Shift-6 と、JIS 配列の ^ のキーも）
+        "6" | "^" if modifiers.control && !modifiers.platform => Key::Char('^'),
         // Vim にも表にも Ctrl-Shift-文字のキーはない。Linux ではアプリのショートカット（Ctrl-Shift-P のパレット・
         // Ctrl-Shift-F の絞り込みなど）なので、Shift を落として Ctrl-文字として取らない（Cmd も押していれば
         // Cmd のキーとして直す）
@@ -103,6 +105,16 @@ mod tests {
         shift_x.key_char = Some("X".to_string());
         let typed = key_input(&shift_x, Millis(0)).map(|input| (input.key, input.modifier));
         assert_eq!(typed, Some((Key::Char('X'), Modifier::None)));
+    }
+
+    /// Ctrl-6 は Ctrl-^（Shift を押していても、^ のキーでも）。Cmd-6 はタブを選ぶショートカットのまま
+    #[test]
+    fn ctrl_6_is_ctrl_caret() {
+        let caret = Some((Key::Char('^'), Modifier::Control));
+        assert_eq!(input("ctrl-6"), caret);
+        assert_eq!(input("ctrl-shift-6"), caret);
+        assert_eq!(input("ctrl-^"), caret);
+        assert_eq!(input("cmd-6"), Some((Key::Char('6'), Modifier::Platform)));
     }
 
     /// 表のためのキー（Delete・Home・End・PageUp・PageDown・F2）もそのまま直す（Vim に渡すかは `vim_key` が決める）

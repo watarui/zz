@@ -878,12 +878,6 @@ pub const NOTES: &[Note] = &[
         crate::text!("Can be built from the bracket search of the text objects"),
     ),
     note(
-        &["Ctrl-^"],
-        crate::text!("Go back to the previous tab (the alternate file)"),
-        Stance::OnRequest,
-        crate::text!("Needs a record of the tab you came from. gt gT and :ls cover it for now"),
-    ),
-    note(
         &["R Ctrl-o"],
         crate::text!("In Replace mode, run one Normal command (Insert mode has it)"),
         Stance::OnRequest,

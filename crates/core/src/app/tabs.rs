@@ -4,6 +4,7 @@
 //! - タブは 1 つ以上ある。最後のタブを閉じたら、ウインドウを閉じるよう [`TabsCommand::CloseWindow`] を返す。
 //! - 選んでいるタブは並びの中にある（番号で持たず ID で持つ）。
 //! - ピン留めしたタブは左端に寄っている（ピン留めしたタブの後ろにピン留めしていないタブだけが並ぶ）。
+//! - 前に選んでいたタブ（`Ctrl-^` で戻る先）は、あれば並びの中にあり、選んでいるタブと違う。
 //!
 //! 閉じる前の確認（未保存の変更があるか）はドキュメントの情報が要るので、
 //! Shell が [`super::document::Document::close_check`] で確かめてから [`TabsEvent::Close`] を送る。
@@ -53,6 +54,8 @@ pub enum TabsEvent {
     /// `Cmd-1`〜`Cmd-8` はその番号（0 始まりで渡す）、`Cmd-9` は [`TabsEvent::SelectLast`]
     SelectIndex(usize),
     SelectLast,
+    /// 前に選んでいたタブ（Vim の `Ctrl-^`）。閉じていたら・まだなければ何もしない
+    SelectAlternate,
     /// 右（左）隣のタブ。端では反対の端へ
     SelectNext,
     SelectPrevious,
@@ -79,8 +82,11 @@ pub enum TabsCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tabs {
-    tabs: Vec<Tab>,
+    /// 左からのタブの並び
+    order: Vec<Tab>,
     selected: DocumentId,
+    /// 前に選んでいたタブ（[`TabsEvent::SelectAlternate`]）。閉じたら忘れる
+    alternate: Option<DocumentId>,
 }
 
 impl Tabs {
@@ -88,11 +94,12 @@ impl Tabs {
     #[must_use]
     pub fn new(first: DocumentId) -> Self {
         Self {
-            tabs: vec![Tab {
+            order: vec![Tab {
                 id: first,
                 pin: Pin::Unpinned,
             }],
             selected: first,
+            alternate: None,
         }
     }
 
@@ -113,14 +120,15 @@ impl Tabs {
             .filter(|id| unique.iter().any(|tab| tab.id == *id))
             .unwrap_or(first);
         Some(Self {
-            tabs: unique,
+            order: unique,
             selected,
+            alternate: None,
         })
     }
 
     #[must_use]
     pub fn tabs(&self) -> &[Tab] {
-        &self.tabs
+        &self.order
     }
 
     #[must_use]
@@ -134,7 +142,7 @@ impl Tabs {
     #[must_use]
     pub fn nearest_selected(&self, keep: impl Fn(DocumentId) -> bool) -> Option<DocumentId> {
         let at = self.index_of(self.selected)?;
-        let (left, right) = self.tabs.split_at(at + 1);
+        let (left, right) = self.order.split_at(at + 1);
         left.iter()
             .rev()
             .chain(right)
@@ -143,23 +151,24 @@ impl Tabs {
     }
 
     fn index_of(&self, id: DocumentId) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.id == id)
+        self.order.iter().position(|tab| tab.id == id)
     }
 
     fn pinned_count(&self) -> usize {
-        self.tabs.partition_point(|tab| tab.pin == Pin::Pinned)
+        self.order.partition_point(|tab| tab.pin == Pin::Pinned)
     }
 
     fn select(&mut self, id: DocumentId) -> Vec<TabsCommand> {
         if self.index_of(id).is_none() || id == self.selected {
             return Vec::new();
         }
+        self.alternate = Some(self.selected);
         self.selected = id;
         vec![TabsCommand::Show(id)]
     }
 
     fn select_at(&mut self, index: usize) -> Vec<TabsCommand> {
-        match self.tabs.get(index) {
+        match self.order.get(index) {
             Some(tab) => self.select(tab.id),
             None => Vec::new(),
         }
@@ -172,8 +181,8 @@ impl Tabs {
                     return self.select(id);
                 }
                 let after = self.index_of(self.selected).map_or(0, |index| index + 1);
-                let at = after.max(self.pinned_count()).min(self.tabs.len());
-                self.tabs.insert(
+                let at = after.max(self.pinned_count()).min(self.order.len());
+                self.order.insert(
                     at,
                     Tab {
                         id,
@@ -184,9 +193,13 @@ impl Tabs {
             }
             TabsEvent::Select(id) => self.select(id),
             TabsEvent::SelectIndex(index) => self.select_at(index),
-            TabsEvent::SelectLast => self.select_at(self.tabs.len() - 1),
+            TabsEvent::SelectLast => self.select_at(self.order.len() - 1),
+            TabsEvent::SelectAlternate => match self.alternate {
+                Some(id) => self.select(id),
+                None => Vec::new(),
+            },
             TabsEvent::SelectNext | TabsEvent::SelectPrevious => {
-                let len = self.tabs.len();
+                let len = self.order.len();
                 let current = self.index_of(self.selected).unwrap_or(0);
                 let next = if event == TabsEvent::SelectNext {
                     (current + 1) % len
@@ -199,28 +212,28 @@ impl Tabs {
                 let Some(from) = self.index_of(id) else {
                     return Vec::new();
                 };
-                let tab = self.tabs.remove(from);
+                let tab = self.order.remove(from);
                 let pinned = self.pinned_count();
                 // ピン留めの中なら左側、外なら右側に収める
                 let to = match tab.pin {
                     Pin::Pinned => to.min(pinned),
-                    Pin::Unpinned => to.clamp(pinned, self.tabs.len()),
+                    Pin::Unpinned => to.clamp(pinned, self.order.len()),
                 };
-                self.tabs.insert(to, tab);
+                self.order.insert(to, tab);
                 Vec::new()
             }
             TabsEvent::TogglePin(id) => {
                 let Some(from) = self.index_of(id) else {
                     return Vec::new();
                 };
-                let mut tab = self.tabs.remove(from);
+                let mut tab = self.order.remove(from);
                 let pinned = self.pinned_count();
                 // ピン留めしたらピン留めの列の右端へ、外したらピン留めの列のすぐ右へ
                 tab.pin = match tab.pin {
                     Pin::Pinned => Pin::Unpinned,
                     Pin::Unpinned => Pin::Pinned,
                 };
-                self.tabs.insert(pinned, tab);
+                self.order.insert(pinned, tab);
                 Vec::new()
             }
             TabsEvent::Close(id, mode) => self.close(id, mode),
@@ -231,20 +244,26 @@ impl Tabs {
         let Some(index) = self.index_of(id) else {
             return Vec::new();
         };
-        if mode == CloseMode::Normal && self.tabs[index].pin == Pin::Pinned {
+        if mode == CloseMode::Normal && self.order[index].pin == Pin::Pinned {
             return vec![TabsCommand::PinnedNotClosed];
         }
-        if self.tabs.len() == 1 {
+        if self.order.len() == 1 {
             // タブを空にはしない（不変条件）。ウインドウごと閉じてもらう
             return vec![TabsCommand::Discard(id), TabsCommand::CloseWindow];
         }
-        self.tabs.remove(index);
+        self.order.remove(index);
         let mut commands = vec![TabsCommand::Discard(id)];
         if id == self.selected {
-            // 右隣、なければ左隣を選ぶ
-            let next = self.tabs[index.min(self.tabs.len() - 1)].id;
+            // 右隣、なければ左隣を選ぶ（前に選んでいたタブは、選び直したタブでなければそのまま）
+            let next = self.order[index.min(self.order.len() - 1)].id;
             self.selected = next;
             commands.push(TabsCommand::Show(next));
+        }
+        if self
+            .alternate
+            .is_some_and(|alternate| alternate == id || alternate == self.selected)
+        {
+            self.alternate = None;
         }
         commands
     }
@@ -409,6 +428,40 @@ mod tests {
         assert_eq!(Tabs::restore(&[], None), None);
     }
 
+    /// `Ctrl-^`: 前に選んでいたタブへ行き来する。まだないとき・そのタブを閉じたあとは何もしない
+    #[test]
+    fn select_alternate_goes_back_to_the_tab_selected_before() {
+        let mut tabs = tabs(3);
+        // `tabs` は 3 を開いてから 1 を選んでいる
+        assert_eq!(
+            tabs.handle(TabsEvent::SelectAlternate),
+            [TabsCommand::Show(id(3))]
+        );
+        assert_eq!(
+            tabs.handle(TabsEvent::SelectAlternate),
+            [TabsCommand::Show(id(1))]
+        );
+        tabs.handle(TabsEvent::SelectNext);
+        assert_eq!(
+            tabs.handle(TabsEvent::SelectAlternate),
+            [TabsCommand::Show(id(1))]
+        );
+        // 前に選んでいたタブ（2）を閉じたら忘れる
+        tabs.handle(TabsEvent::Close(id(2), CloseMode::Normal));
+        assert_eq!(tabs.handle(TabsEvent::SelectAlternate), []);
+        assert_eq!(tabs.selected(), id(1));
+        // 選んでいるタブを閉じて隣を選んでも、前に選んでいたタブはそのまま
+        tabs.handle(TabsEvent::Open(id(4)));
+        assert_eq!(order(&tabs), [1, 4, 3]);
+        tabs.handle(TabsEvent::Close(id(4), CloseMode::Normal));
+        assert_eq!(tabs.selected(), id(3));
+        assert_eq!(
+            tabs.handle(TabsEvent::SelectAlternate),
+            [TabsCommand::Show(id(1))]
+        );
+        assert_eq!(Tabs::new(id(1)).handle(TabsEvent::SelectAlternate), []);
+    }
+
     fn event() -> impl Strategy<Value = TabsEvent> {
         let id = (1u128..6).prop_map(DocumentId::new);
         let mode = prop_oneof![Just(CloseMode::Normal), Just(CloseMode::Force)];
@@ -419,6 +472,7 @@ mod tests {
             Just(TabsEvent::SelectLast),
             Just(TabsEvent::SelectNext),
             Just(TabsEvent::SelectPrevious),
+            Just(TabsEvent::SelectAlternate),
             (id.clone(), 0usize..8).prop_map(|(id, to)| TabsEvent::Move { id, to }),
             id.clone().prop_map(TabsEvent::TogglePin),
             (id, mode).prop_map(|(id, mode)| TabsEvent::Close(id, mode)),
@@ -426,7 +480,8 @@ mod tests {
     }
 
     proptest! {
-        /// どんな操作のあとも、タブは 1 つ以上・ID は重ならない・選択は並びの中・ピン留めは左端
+        /// どんな操作のあとも、タブは 1 つ以上・ID は重ならない・選択は並びの中・ピン留めは左端・
+        /// 前に選んでいたタブは並びの中で、選んでいるタブと違う
         #[test]
         fn keeps_invariants(events in prop::collection::vec(event(), 0..40)) {
             let mut tabs = Tabs::new(id(1));
@@ -441,6 +496,10 @@ mod tests {
                 prop_assert!(ids.contains(&tabs.selected().get()));
                 let pinned = tabs.pinned_count();
                 prop_assert!(tabs.tabs()[pinned..].iter().all(|tab| tab.pin == Pin::Unpinned));
+                if let Some(alternate) = tabs.alternate {
+                    prop_assert!(ids.contains(&alternate.get()));
+                    prop_assert_ne!(alternate, tabs.selected());
+                }
             }
         }
     }
