@@ -18,6 +18,7 @@ use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
+use super::git_menu::GitStatus;
 use super::messages::Severity;
 use crate::i18n::{t, tf};
 
@@ -31,13 +32,22 @@ pub enum FileAction {
     Reopen(TextEncoding),
 }
 
+/// 開いているファイルの、テキストの外の情報
+#[derive(Default)]
+pub(super) struct FileStatus {
+    /// アクセス権（スクラッチパッドや読めないときは `None`）
+    pub(super) mode: Option<FileMode>,
+    /// git の情報
+    pub(super) git: GitStatus,
+}
+
 /// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
 const MENU_HEIGHT: f32 = 360.;
 
 impl DocumentView {
     /// 開いているファイルのアクセス権を読み直す（開いたとき・保存したとき）
     pub(super) fn refresh_file_mode(&mut self) {
-        self.file_mode = self
+        self.file_status.mode = self
             .document
             .path()
             .and_then(|path| self.host.file_mode(path).ok());
@@ -52,7 +62,7 @@ impl DocumentView {
         match action {
             FileAction::SetMode(mode) => self.set_file_mode(&path, mode),
             FileAction::ToggleExecutable => {
-                if let Some(mode) = self.file_mode {
+                if let Some(mode) = self.file_status.mode {
                     self.set_file_mode(&path, mode.toggling_executable());
                 }
             }
@@ -143,7 +153,7 @@ impl DocumentView {
         let this = cx.entity().downgrade();
         let document = &self.document;
         let mut items = Vec::new();
-        if let Some(mode) = self.file_mode {
+        if let Some(mode) = self.file_status.mode {
             items.push(mode_menu(mode, this.clone()));
         }
         // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）

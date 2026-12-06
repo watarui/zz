@@ -47,8 +47,8 @@ impl GitStatus {
         self.reading = Some(cx.spawn(async move |this, cx| {
             let info = reading.await;
             let _ = this.update(cx, |this, cx| {
-                if this.git.info != info {
-                    this.git.info = info;
+                if this.file_status.git.info != info {
+                    this.file_status.git.info = info;
                     cx.notify();
                 }
             });
@@ -85,7 +85,7 @@ impl DocumentView {
     /// 開いているファイルの git の情報を読み直す（`git` は [`Host`](crate::host::Host) 越しに動かす）
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
         let reading = self.document.path().map(|path| self.host.git_status(path));
-        self.git.refresh(reading, cx);
+        self.file_status.git.refresh(reading, cx);
     }
 
     /// git の表示（差分の一覧では出さない）
@@ -93,7 +93,7 @@ impl DocumentView {
         if self.is_listing() {
             return None;
         }
-        self.git.render(&self.focus.holder, cx)
+        self.file_status.git.render(&self.focus.holder, cx)
     }
 }
 

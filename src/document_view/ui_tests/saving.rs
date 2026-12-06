@@ -88,7 +88,7 @@ fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
     use super::super::FileAction;
     let host = Arc::new(MemoryHost::default().with_file("/w/run.sh", "echo\n"));
     let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
-    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_mode);
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_status.mode);
     assert_eq!(mode(cx), Some(FileMode::from_bits(0o644)));
     let act_on_file = |action, cx: &mut VisualTestContext| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(action, window, cx)));

@@ -105,7 +105,6 @@ use cursor::Blink;
 use editor::editor_background;
 use find_bar::FindBar;
 use focus::FocusState;
-use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use key_hints::KeyHintBand;
 use messages::Messages;
@@ -114,6 +113,7 @@ use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
+use status_menus::FileStatus;
 use sync::Applied;
 use vim_commands::VimSide;
 
@@ -220,9 +220,8 @@ pub struct DocumentView {
     key_hints: KeyHintBand,
     /// ステータスバーを誰が描くか
     status_bar: StatusBar,
-    /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
-    file_mode: Option<zz_core::encoding::FileMode>,
-    git: GitStatus,
+    /// 開いているファイルの、テキストの外の情報（アクセス権・git）
+    file_status: FileStatus,
 
     /// 検索・置換バー
     find: FindBar,
@@ -320,8 +319,7 @@ impl DocumentView {
             messages: Messages::default(),
             key_hints: KeyHintBand::default(),
             status_bar: StatusBar::Own,
-            file_mode: None,
-            git: GitStatus::default(),
+            file_status: FileStatus::default(),
             find,
             ai: Ai {
                 bar: ai,
