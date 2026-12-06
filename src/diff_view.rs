@@ -216,20 +216,37 @@ impl DiffView {
         matches!(self.panes, Panes::Computing { .. })
     }
 
-    /// 設定が変わった
+    /// 設定が変わった。上下の一覧の折り返しは、選んでいなければ設定に合わせる
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
+        let wrapped = self.wraps();
         self.config = config;
         for view in self.views() {
             let config = self.config.clone();
             view.update(cx, |view, cx| view.set_config(config, window, cx));
         }
+        let wrap = self.wraps();
+        if let Panes::Unified(view) = &self.panes
+            && wrap != wrapped
+        {
+            view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
+        }
+    }
+
+    /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定）
+    fn wraps(&self) -> bool {
+        self.wrap.resolve(self.config.editor.soft_wrap)
     }
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((panes, subscriptions)) =
-            build(&self.diff, &self.config, &self.host, self.wrap, window, cx)
-        {
+        if let Some((panes, subscriptions)) = build(
+            &self.diff,
+            &self.config,
+            &self.host,
+            self.wraps(),
+            window,
+            cx,
+        ) {
             self.panes = panes;
             self.subscriptions = subscriptions;
             if let Some(anchor) = self.keep.take() {
@@ -406,20 +423,22 @@ fn compute(
     })
 }
 
-/// 差分から画面を作る（計算中なら `None`）。上下なら選んである折り返し（`wrap`）を当て、左右なら折り返しを止めて、
-/// スクロールを連動させる
+/// 差分から画面を作る（計算中なら `None`）。上下なら `wrap`（折り返すか）で、左右なら行の高さをそろえるために
+/// 折り返さずに作り、スクロールを連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、
+/// エディタコンポーネントが幅 0 で全文を折り返す。[`DocumentView::listing`]）
 fn build(
     diff: &Diff,
     config: &AppConfig,
     host: &Arc<dyn Host>,
-    wrap: Override,
+    wrap: bool,
     window: &mut Window,
     cx: &mut Context<DiffView>,
 ) -> Option<(Panes, Vec<Subscription>)> {
-    let mut listing_view = |listing: &zz_core::app::diff::Listing, cx: &mut Context<DiffView>| {
-        let (config, host) = (config.clone(), host.clone());
-        cx.new(|cx| DocumentView::listing(config, host, listing, window, cx))
-    };
+    let mut listing_view =
+        |listing: &zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
+            let (config, host) = (config.clone(), host.clone());
+            cx.new(|cx| DocumentView::listing(config, host, listing, wrap, window, cx))
+        };
     // 一覧は保存せず、`:` はパレットにしないので、残りの知らせ（書き出し・パレット）は来ても捨てる
     let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
         cx.subscribe(view, |_, _, event: &ViewEvent, cx| match event {
@@ -434,24 +453,16 @@ fn build(
     };
     Some(match listings {
         Listings::Unified(listing) => {
-            let view = listing_view(&listing, cx);
-            // 選んでいなければ、一覧の画面が設定に従う（設定を読み直したら合わせる）
-            if wrap != Override::FollowConfig {
-                let wrap = wrap.resolve(config.editor.soft_wrap);
-                view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
-            }
+            let view = listing_view(&listing, wrap, cx);
             let subscriptions = vec![relay(&view, cx)];
             (Panes::Unified(view), subscriptions)
         }
         Listings::Split { left, right } => {
-            let left = listing_view(&left, cx);
-            let right = listing_view(&right, cx);
+            let left = listing_view(&left, false, cx);
+            let right = listing_view(&right, false, cx);
             // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す
             for view in [&left, &right] {
-                view.update(cx, |view, cx| {
-                    view.set_wrap(false, window, cx);
-                    view.host_status_bar(cx);
-                });
+                view.update(cx, DocumentView::host_status_bar);
             }
             let subscriptions = vec![
                 relay(&left, cx),

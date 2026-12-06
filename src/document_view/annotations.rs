@@ -15,7 +15,7 @@ use gpui_kit::{
     SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, font, point, px, size,
 };
 use zz_core::app::diff::{LineInfo, LineKind, Listing, change_starts, copy_text, copy_yanked};
-use zz_core::app::document::{Document, DocumentEvent};
+use zz_core::app::document::Document;
 use zz_core::config::AppConfig;
 use zz_core::search::Direction;
 use zz_core::text::TextSource as _;
@@ -132,18 +132,22 @@ impl Colors {
 }
 
 impl DocumentView {
-    /// 差分の一覧を見せる画面（読み取り専用。保存も復元もしない）
+    /// 差分の一覧を見せる画面（読み取り専用。保存も復元もしない）。
+    ///
+    /// 折り返すか（`wrap`）は作るときに決めて、エディタコンポーネントにも作るときに渡す。作ったあと最初に配置する
+    /// 前に [`Self::set_wrap`] で折り返すと、エディタコンポーネントは幅 0 で全文を折り返す（大きい差分で画面が止まる）
     pub fn listing(
         config: AppConfig,
         host: std::sync::Arc<dyn crate::host::Host>,
         listing: &Listing,
+        wrap: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(
             config,
             host,
-            Document::scratch(),
+            Document::listing(wrap),
             listing.text().into(),
             window,
             cx,
@@ -178,9 +182,7 @@ impl DocumentView {
             new_digits: digits(listing.lines().iter().map(|line| line.new)),
             _marks: marks,
         });
-        this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
-        // 読み取り専用にした知らせは出さない（最初からそういう画面なので）
-        this.clear_message();
+        // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号を消す
         this.sync_view_options(window, cx);
         this
     }

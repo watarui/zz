@@ -17,7 +17,7 @@ use super::{
     DiffView, Half, NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope,
 };
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, click, clipboard, clipboard_key, keys, press};
+use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, render};
 
 // ---- 補助 ----
 
@@ -313,6 +313,44 @@ fn side_by_side_never_wraps_and_the_wrap_button_is_disabled(cx: &mut TestAppCont
     cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
     cx.run_until_parked();
     assert_eq!(wraps(&view, cx), [false, false]);
+}
+
+/// 一覧を作り直して 1 回描いたあとの、上下の一覧のエディタコンポーネントの版（`DisplayMap::version`）。
+/// 版は段（折り返し）を作り直すたびに進むので、最初に描くまでに何回作り直したかが分かる。
+/// 段の数がテキストの行数と同じ（短い行は本当の幅では折り返さない）ことも確かめる
+fn version_after_rebuilding(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|window, cx| view.update(cx, |view, cx| view.rebuild(window, cx)));
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let views = view.views();
+        assert_eq!(views.len(), 1, "上下の一覧は 1 つ");
+        let listing = views[0].read(cx);
+        let map = listing.editor().read(cx).display_map();
+        assert_eq!(map.wrap_row_count(), listing.text(cx).split('\n').count());
+        map.version()
+    })
+}
+
+/// 設定と違う折り返しを選んだまま一覧を作り直しても、最初に配置する前に折り返しを入れない。
+/// エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、まだ幅がない（0）ので、
+/// 最初の配置で全文を幅 0（1 文字ずつの段）で折り返してから、本当の幅で折り返し直す（大きい差分ではそれで画面が止まる）。
+/// 初めから折り返す一覧（設定が折り返す）と、最初に描くまでの段の作り直しが同じ回数であることで確かめる
+#[gpui_kit::test]
+fn a_rebuilt_listing_is_not_wrapped_before_its_first_layout(cx: &mut TestAppContext) {
+    let old = lines("a long line of the old text", 20);
+    let new = old.replace(" 10\n", " ten\n");
+    let (view, cx) = open_with(cx, &old, &new, AppConfig::default());
+    assert_eq!(wraps(&view, cx), [true]);
+    let from_the_start = version_after_rebuilding(&view, cx);
+    // 設定は折り返さないが、ボタンで折り返しを選ぶ
+    let mut config = AppConfig::default();
+    config.editor.soft_wrap = false;
+    cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+    assert_eq!(wraps(&view, cx), [false]);
+    click(cx, "diff-wrap");
+    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(version_after_rebuilding(&view, cx), from_the_start);
+    assert_eq!(wraps(&view, cx), [true]);
 }
 
 // ---- 設定 ----
