@@ -10,6 +10,14 @@ const CASES: &[(&str, &str, &str)] = &[
     // 動くだけのコマンド: 動いた先から入力する。行末で押したら、行末に戻る
     ("ab|cd\nef gh", "ix<C-o>0y<Esc>", "|yabxcd\nef gh"),
     ("ab|cd\nef gh", "A<C-o>0y<Esc>", "|yabcd\nef gh"),
+    // 1 文字の行の行末で押して、その文字の上から戻る: 行末へ。`0` `^` で動いたら行末で押したことを忘れる
+    ("x|1", "OZ<C-o>hy<Esc>", "Z|y\nx1"),
+    ("x|1", "OZ<C-o>g0y<Esc>", "Z|y\nx1"),
+    ("x|1", "OZ<C-o>0y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o>^y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o>d0y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o>v0<Esc>y<Esc>", "|yZ\nx1"),
+    ("x|1", "OZ<C-o><C-v>0(g<C-a>Z<Esc>", "|ZZ\nx1"),
     ("ab|cd\nef gh", "ix<C-o>hy<Esc>", "ab|yxcd\nef gh"),
     ("ab|cd\nef gh", "ix<C-o>wy<Esc>", "abxcd\n|yef gh"),
     ("ab|cd\nef gh", "ix<C-o>ey<Esc>", "abxc|yd\nef gh"),

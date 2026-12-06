@@ -130,6 +130,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 覚えるのは、文字単位の `(` `)` と `` `a `` だけ（`d)` は `''` を変えず、`d(` は変える）。ほかは、行単位で
     /// 消すと動く前の行ごと消えるので覚えない（Neovim は消えた行の印を消して、前の `''` に戻す。`dG` `d'a`）
     pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
+        // `Ctrl-O` のあとの `0` `^` は、行末で押したことを忘れる（1 文字の行で、その文字の上から戻っても行末へ
+        // 行かない。Neovim の `nv_beginline` が `ins_at_eol` を消す）
+        if matches!(motion, Motion::LineStart | Motion::FirstNonBlank)
+            && let Some(one) = &mut self.vim.one_command
+        {
+            one.end_of_line = None;
+        }
         if !motion.is_jump() {
             self.move_by(motion, explicit);
             return;

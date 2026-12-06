@@ -209,7 +209,7 @@ pub enum RepeatPlace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OneCommand {
     /// 行末で `Ctrl-O` を押したなら、その行の番号。戻るとき、この番号の行の最後の文字の上にいたら行末へ
-    /// （Neovim の `ins_at_eol` と `o_lnum`）
+    /// （Neovim の `ins_at_eol` と `o_lnum`。`0` `^` で動いたら忘れる）
     pub end_of_line: Option<usize>,
 }
 
