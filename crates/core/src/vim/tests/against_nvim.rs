@@ -1,4 +1,4 @@
-//! Neovim と比べる差分テスト（普段は動かさない）
+//! Neovim と比べる差分テスト（たくさん比べるのは手で動かす）
 //!
 //! zz の Vim は **Neovim を基準にする**（Vim ではない）。同じテキスト・カーソルに同じキーを送り、
 //! `nvim --clean --headless` と [`Harness`] のテキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で
@@ -14,6 +14,10 @@
 //!
 //! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。Neovim でなければ動かさない。
 //! Nix の devShell では `ZZ_NVIM_BIN` に入れてある。
+//!
+//! ふだんの `cargo test` でも、Neovim があれば種を決めた少しの例（[`a_sample_of_random_cases_matches_nvim`]）と
+//! 決めた例（[`percent_is_compared_with_the_builtin_percent`]）を比べる（CI の Linux は devShell で動かすので
+//! 比べる。macOS の CI は Neovim がないので比べない）。違ってよいと決めていない違いがあれば落ちる。
 //!
 //! zz の Vim は、Vim と既定が違うものも Neovim の既定に合わせている（`Y` は `y$`、`nostartofline`、
 //! `formatoptions` の `j`、`smarttab`、`&` は `:&&`）。zz の設定で決まるもの（字下げの幅など。Neovim と既定が
@@ -584,6 +588,9 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         .args(["--cmd", "let g:did_load_filetypes = 1"])
         // matchit を読み込まない（zz の `%` は組み込みの `%`。モジュールの説明）
         .args(["--cmd", "let g:loaded_matchit = 1"])
+        // モードを表示しない（表示すると、エラーのあとで Visual モードに入るたびに、エラーを読ませるために
+        // 数秒待つ。テキストとカーソルは変わらない）
+        .args(["--cmd", "set noshowmode"])
         .args(["-c", ZZ_DEFAULTS])
         // レジスタを空にしない（空のレジスタでの Visual の `p` は、Neovim では選択を消してから失敗する。
         // zz では OS のクリップボードとつないでいて空になることがまずないので、比べない）
@@ -1026,7 +1033,11 @@ fn pastes(vim: &Harness, key: &str) -> bool {
 
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
-    let expected = run_nvim(case, dir)?;
+    differs_from(case, run_nvim(case, dir)?)
+}
+
+/// zz が Neovim の結果 `expected` と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
+fn differs_from(case: &Case, expected: Outcome) -> Option<(Outcome, Option<Outcome>)> {
     let actual = run_zz_noting(case);
     if actual.as_ref().is_some_and(|(_, known)| *known) {
         return None;
@@ -1368,27 +1379,83 @@ fn against_nvim() {
     let cases: usize = setting("ZZ_VIM_CASES", 500);
     let seed: u64 = setting("ZZ_VIM_SEED", 1);
     let wide = setting("ZZ_VIM_WIDE", 1) != 0;
+    let sample = random_sample(cases, seed, wide, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!(
+        "{} / {cases} 件を Neovim と比べた（ほかは Neovim が止まった）",
+        sample.ran
+    );
+    assert!(
+        sample.report.is_empty(),
+        "{} / {cases} 件が Neovim と違う。短くしたもの:\n{}",
+        sample.failures,
+        sample.report.join("\n")
+    );
+}
+
+/// ふだんの `cargo test` で、種を決めた少しの例を Neovim と比べる（Neovim があるときだけ。CI の Linux では
+/// devShell の Neovim と比べる）。作るキーや zz を変えて、決めていない違いが出たら気づくため。1 件に
+/// Neovim を 1 回起こすので、時間がかからないよう少しにする（たくさん比べるのは手で動かす [`against_nvim`]）。
+/// 落ちたら、並べた例を `ZZ_VIM_TEXT` `ZZ_VIM_KEYS` で 1 つずつ比べる
+#[test]
+fn a_sample_of_random_cases_matches_nvim() {
+    let Some(dir) = nvim_scratch("sample") else {
+        return;
+    };
+    let (cases, seed) = (200, 2);
+    let sample = random_sample(cases, seed, true, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    // Neovim が動かずに、比べないまま通らないように
+    assert!(
+        sample.ran * 10 >= cases * 9,
+        "Neovim で動いたのが {} / {cases} 件だけ",
+        sample.ran
+    );
+    assert!(
+        sample.report.is_empty(),
+        "{} / {cases} 件（ZZ_VIM_SEED={seed}）が Neovim と違う。短くしたもの:\n{}",
+        sample.failures,
+        sample.report.join("\n")
+    );
+}
+
+/// [`random_sample`] の結果
+struct Sample {
+    /// Neovim で動いた（止まらなかった）件数
+    ran: usize,
+    /// Neovim と違った件数
+    failures: usize,
+    /// 短くした違う例（40 件まで）の説明
+    report: Vec<String>,
+}
+
+/// 種 `seed` から `cases` 件の例を作って Neovim と比べる
+fn random_sample(cases: usize, seed: u64, wide: bool, dir: &Path) -> Sample {
     // xorshift の種は 0 にしない
     let mut rng = Rng(seed.max(1));
     let mut found: Vec<Case> = Vec::new();
-    let mut failures = 0;
+    let (mut ran, mut failures) = (0, 0);
     for _ in 0..cases {
         let case = case(&mut rng, wide);
-        if differs(&case, &dir).is_none() {
+        let Some(expected) = run_nvim(&case, dir) else {
+            continue;
+        };
+        ran += 1;
+        if differs_from(&case, expected).is_none() {
             continue;
         }
         failures += 1;
         if found.len() < 40 {
-            let small = shrink(case, &dir);
+            let small = shrink(case, dir);
             if !found.contains(&small) {
                 found.push(small);
             }
         }
     }
-    let report: Vec<String> = found
+    let report = found
         .iter()
         .filter_map(|case| {
-            let (vim, zz) = differs(case, &dir)?;
+            let (vim, zz) = differs(case, dir)?;
             let zz = zz.map_or_else(|| "（落ちた）".to_string(), |zz| zz.marked());
             Some(format!(
                 "keys {:?}\n  before {:?}\n  nvim   {:?}\n  zz     {:?}",
@@ -1399,10 +1466,9 @@ fn against_nvim() {
             ))
         })
         .collect();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        found.is_empty(),
-        "{failures} / {cases} 件が Neovim と違う。短くしたもの:\n{}",
-        report.join("\n")
-    );
+    Sample {
+        ran,
+        failures,
+        report,
+    }
 }
