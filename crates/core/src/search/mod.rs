@@ -1,4 +1,4 @@
-//! 検索・置換
+//! 検索・置換（パレットのあいまい検索は [`fuzzy`]）
 //!
 //! 範囲はすべて UTF-8 のバイトオフセット。
 //!
@@ -23,6 +23,7 @@
 //! - [`SearchQuery::replace_at`] で範囲の先頭から一致を調べるとき、範囲より前の文字も見る（`^` や `\b` が行の途中で
 //!   一致しない）。範囲の先頭をテキストの先頭とはみなさない。
 
+pub mod fuzzy;
 pub mod marks;
 pub mod occurrence;
 mod template;
