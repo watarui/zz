@@ -1,0 +1,524 @@
+//! キーの台帳に出す、表表示のキーの一覧（読むだけ。キーの処理は親の `vim_keys`）。
+//!
+//! - [`key_rows`] は、割り当ての表のキーごとに、テキストでの意味と表での意味を場所ごとに並べる。表での意味は、
+//!   キーを打ったときと同じ入口（文字は親の `meaning`、Ctrl は [`control_meaning`]）から引くので、今の動きとずれない
+//! - [`OTHER_KEYS`] は、文字でないキー（どちらの流儀でも同じ）
+//! - [`GRID_NOTES`] は、テキストと表で意味の違うキーのうち、決めた所（今のままか、Vim に寄せるか）と理由
+//!
+//! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
+
+use super::{
+    Caret, FindRequest, GridKey, Motion, Operator, Place, Shape, Span, meaning, translated,
+};
+use crate::search::Direction;
+use crate::vim::keymap::{self, Binding, Bound, Chord, Lead};
+
+/// キー 1 つの、テキストでの意味と表での意味（場所ごと）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyRow {
+    pub lead: Option<Lead>,
+    pub chord: Chord,
+    /// テキストか表のどちらかで意味のある場所だけ（Normal・Visual・オペレータのあとの順）
+    pub places: Vec<PlaceMeaning>,
+}
+
+/// 1 つの場所での意味
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceMeaning {
+    pub place: keymap::Place,
+    /// テキストでの説明（その場所に表の行がなければ `None`。英語の `crate::text!`）
+    pub text: Option<&'static str>,
+    /// 表での説明（表では受け付けなければ `None`。英語の `crate::text!`）
+    pub table: Option<&'static str>,
+}
+
+/// 割り当ての表を、表表示の読み替えに通した一覧。並びは割り当ての表の行の順（前置きとキーが同じ行は 1 つに
+/// まとめる）で、そのあとに表の行にないのに表だけが受けるキー（前置きなしと `g` のあとの文字）。
+///
+/// オペレータのあとの場所は `d` のあとで代表する。ただし表で使うオペレータ（`d` `y` `c`）のキーは、そのオペレータの
+/// あと（`dd` `yy` `cc`）
+#[must_use]
+pub fn key_rows(bindings: &[Binding]) -> Vec<KeyRow> {
+    let mut keys: Vec<(Option<Lead>, Chord)> = Vec::new();
+    let printable = [None, Some(Lead::G)]
+        .into_iter()
+        .flat_map(|lead| (' '..='~').map(move |ch| (lead, Chord::Char(ch))));
+    for key in bindings
+        .iter()
+        .map(|binding| (binding.lead, binding.chord))
+        .chain(printable)
+    {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys.into_iter()
+        .filter_map(|(lead, chord)| {
+            let places: Vec<PlaceMeaning> = places_of(bindings, lead, chord)
+                .into_iter()
+                .filter_map(|place| {
+                    let text = keymap::lookup(bindings, lead, chord, place).map(keymap::describe);
+                    let table = table_meaning(bindings, lead, chord, place).map(describe);
+                    (text.is_some() || table.is_some()).then_some(PlaceMeaning {
+                        place,
+                        text,
+                        table,
+                    })
+                })
+                .collect();
+            (!places.is_empty()).then_some(KeyRow {
+                lead,
+                chord,
+                places,
+            })
+        })
+        .collect()
+}
+
+/// 調べる場所: Normal・Visual・オペレータのあと（表で使うオペレータのキーならそのオペレータ、ほかは `d`）
+fn places_of(bindings: &[Binding], lead: Option<Lead>, chord: Chord) -> [keymap::Place; 3] {
+    let normal = keymap::lookup(bindings, lead, chord, keymap::Place::Normal);
+    let operator = match normal {
+        Some(Bound::Operator(operator)) if Operator::of(operator).is_some() => operator,
+        _ => keymap::Operator::Delete,
+    };
+    [
+        keymap::Place::Normal,
+        keymap::Place::Visual,
+        keymap::Place::AfterOperator(operator),
+    ]
+}
+
+/// 表での意味。キーを打ったときと同じ入口から引く
+fn table_meaning(
+    bindings: &[Binding],
+    lead: Option<Lead>,
+    chord: Chord,
+    place: keymap::Place,
+) -> Option<GridKey> {
+    match chord {
+        Chord::Char(ch) => meaning(bindings, lead, ch, place),
+        Chord::Control(ch) => control_meaning(bindings, ch, place),
+    }
+}
+
+/// Ctrl と文字の、表での意味: 前置きと場所によらず、前置きのない Normal の行を引いて、その場所で読み替える
+/// （キーを打ったとき（`Step::control`）と同じ引き方。打ちかけの前置きは捨てる）
+fn control_meaning(bindings: &[Binding], ch: char, place: keymap::Place) -> Option<GridKey> {
+    keymap::lookup(bindings, None, Chord::Control(ch), keymap::Place::Normal)
+        .and_then(|bound| translated(bound, place))
+}
+
+/// 表での意味の説明（英語。`crate::text!`）
+const fn describe(key: GridKey) -> &'static str {
+    match key {
+        GridKey::Move(motion) => motion_text(motion),
+        GridKey::Lead(lead) => keymap::describe(Bound::Lead(lead)),
+        GridKey::Operator(operator) => keymap::describe(Bound::Operator(operator.vim())),
+        GridKey::Apply(operator, span) => apply_text(operator, span),
+        GridKey::Edit(Caret::Start) => crate::text!("Edit the cell from its start"),
+        GridKey::Edit(Caret::End) => crate::text!("Edit the cell from its end"),
+        GridKey::Edit(Caret::SelectAll) => crate::text!("Edit the cell with its content selected"),
+        GridKey::OpenRow(Place::After) => crate::text!("Add a row below and edit it"),
+        GridKey::OpenRow(Place::Before) => crate::text!("Add a row above and edit it"),
+        GridKey::Paste(Place::After) => crate::text!("Paste after the cursor (rows go below)"),
+        GridKey::Paste(Place::Before) => crate::text!("Paste before the cursor (rows go above)"),
+        GridKey::PasteOver => crate::text!("Paste over the selection"),
+        GridKey::ToggleVisual(Shape::Rows) => crate::text!("Select rows"),
+        GridKey::ToggleVisual(Shape::Cells | Shape::Columns | Shape::All) => {
+            crate::text!("Select cells")
+        }
+        GridKey::SwapEnds => crate::text!("Go to the other end of the selection"),
+        GridKey::Undo => crate::text!("Undo"),
+        GridKey::Redo => crate::text!("Redo"),
+        GridKey::Find(FindRequest::Open) => crate::text!("Open the find bar"),
+        GridKey::Find(FindRequest::Next) => crate::text!("Next search match"),
+        GridKey::Find(FindRequest::Previous) => crate::text!("Previous search match"),
+        GridKey::CommandLine => crate::text!("Type an Ex command"),
+        GridKey::Tab(Direction::Forward) => crate::text!("Next tab"),
+        GridKey::Tab(Direction::Backward) => crate::text!("Previous tab"),
+    }
+}
+
+const fn motion_text(motion: Motion) -> &'static str {
+    match motion {
+        Motion::Left => crate::text!("Left"),
+        Motion::Right => crate::text!("Right"),
+        Motion::Up => crate::text!("Up"),
+        Motion::Down => crate::text!("Down"),
+        Motion::NextCell => crate::text!("Next cell (on to the next row)"),
+        Motion::PreviousCell => crate::text!("Previous cell (back to the previous row)"),
+        Motion::RowStart => crate::text!("First cell of the row"),
+        Motion::RowEnd => crate::text!("Last cell of the row"),
+        Motion::FirstRow => crate::text!("First row (with a count, that row)"),
+        Motion::LastRow => crate::text!("Last row (with a count, that row)"),
+        Motion::PageDown => crate::text!("Scroll down a screen"),
+        Motion::PageUp => crate::text!("Scroll up a screen"),
+        Motion::HalfPageDown => crate::text!("Scroll down half a screen"),
+        Motion::HalfPageUp => crate::text!("Scroll up half a screen"),
+    }
+}
+
+/// 範囲にオペレータを当てる。削除はセルを空にし、行ごとの範囲なら行を消す。書き直しは空にしてから書き始める
+const fn apply_text(operator: Operator, span: Span) -> &'static str {
+    match (operator, span) {
+        (Operator::Delete, Span::Selection) => {
+            crate::text!("Cut the selection (selected rows are removed, cells are emptied)")
+        }
+        (Operator::Delete, Span::Cell | Span::Cells) => {
+            crate::text!("Cut cells from the cursor rightward (they are emptied)")
+        }
+        (Operator::Delete, Span::RowEnd) => {
+            crate::text!("Cut to the end of the row (the cells are emptied)")
+        }
+        (Operator::Delete, Span::Rows) => crate::text!("Delete the row (a count deletes more)"),
+        (Operator::Delete, Span::Down) => crate::text!("Delete this row and the row below"),
+        (Operator::Delete, Span::Up) => crate::text!("Delete this row and the row above"),
+        (Operator::Delete, Span::ToLastRow) => crate::text!("Delete rows down to the last row"),
+        (Operator::Delete, Span::ToFirstRow) => crate::text!("Delete rows up to the first row"),
+        (Operator::Yank, Span::Selection) => crate::text!("Copy the selection"),
+        (Operator::Yank, Span::Rows) => crate::text!("Copy the row (a count copies more)"),
+        (Operator::Yank, _) => crate::text!("Copy (yank)"),
+        (Operator::Change, Span::Cell) => crate::text!("Rewrite the cell"),
+        (Operator::Change, Span::Selection) => crate::text!("Empty the selection and edit"),
+        (Operator::Change, _) => crate::text!("Empty the cells and edit"),
+    }
+}
+
+/// 文字でないキー 1 つ（どちらの流儀でも同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridOtherKey {
+    /// キー（1 つずつ Markdown のコードとして出す。空なら「—」）
+    pub keys: &'static [&'static str],
+    /// 何をするか（英語。`crate::text!`）
+    pub about: &'static str,
+}
+
+const fn other(keys: &'static [&'static str], about: &'static str) -> GridOtherKey {
+    GridOtherKey { keys, about }
+}
+
+/// 文字でないキー（`keys.rs` の `special_key` の順）と、Vim を使わないときの文字のキー
+pub const OTHER_KEYS: &[GridOtherKey] = &[
+    other(
+        &["Left", "Down", "Up", "Right"],
+        crate::text!("Move one cell (with Vim, a count repeats)"),
+    ),
+    other(
+        &["Home", "End"],
+        crate::text!("First / last cell of the row"),
+    ),
+    other(
+        &["PageUp", "PageDown"],
+        crate::text!("Scroll up / down a screen"),
+    ),
+    other(&["Tab", "Shift-Tab"], crate::text!("Next / previous cell")),
+    other(&["Enter", "F2"], crate::text!("Edit the cell from its end")),
+    other(
+        &["Delete", "Backspace"],
+        crate::text!("Empty the selected cells (the register is kept)"),
+    ),
+    other(
+        &["Esc"],
+        crate::text!("Drop a half-typed command and the selection"),
+    ),
+    other(
+        &["Shift-Left", "Shift-Down", "Shift-Up", "Shift-Right"],
+        crate::text!("Select cells"),
+    ),
+    other(
+        &[],
+        crate::text!(
+            "Without Vim, typing a character starts editing the cell (like a spreadsheet)"
+        ),
+    ),
+];
+
+/// テキストと表で意味の違うキーについて、決めたこと
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridNote {
+    /// キー（1 つずつ Markdown のコードとして出す）
+    pub keys: &'static [&'static str],
+    /// 効く場所（英語。`crate::text!`）
+    pub mode: &'static str,
+    /// テキストの Vim では（英語。`crate::text!`）
+    pub text: &'static str,
+    /// 表では今（英語。`crate::text!`）
+    pub table: &'static str,
+    pub verdict: Verdict,
+    /// 理由（英語。`crate::text!`）
+    pub reason: &'static str,
+}
+
+/// 勧め
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// 今のまま
+    Keep,
+    /// Vim に寄せる（どう寄せるか。英語の `crate::text!`）。まだしていない
+    Align(&'static str),
+}
+
+const fn note(
+    keys: &'static [&'static str],
+    mode: &'static str,
+    text: &'static str,
+    table: &'static str,
+    verdict: Verdict,
+    reason: &'static str,
+) -> GridNote {
+    GridNote {
+        keys,
+        mode,
+        text,
+        table,
+        verdict,
+        reason,
+    }
+}
+
+const VISUAL: &str = crate::text!("Visual");
+const NORMAL: &str = crate::text!("Normal");
+const DOES_NOTHING: &str = crate::text!("Does nothing");
+
+/// テキストと表で意味の違うキーのうち、決めたこと（ほかは [`key_rows`] の機械的な一覧のとおり）。
+/// 「表では今」の文だけは手で書くので、[`key_rows`] とずれたら [`key_rows`] が正しい
+pub const GRID_NOTES: &[GridNote] = &[
+    note(
+        &["Space"],
+        crate::text!("Normal / Visual"),
+        crate::text!("Moves right"),
+        DOES_NOTHING,
+        Verdict::Keep,
+        crate::text!(
+            "Space is the first candidate for Leader. l already moves right, so Space gets no meaning that would have to be taken back"
+        ),
+    ),
+    note(
+        &["Y"],
+        VISUAL,
+        crate::text!("Yanks the selected lines"),
+        DOES_NOTHING,
+        Verdict::Align(crate::text!("Copy the selected rows")),
+        crate::text!(
+            "Y in Normal copies the row in the table too, so they would match. It destroys nothing"
+        ),
+    ),
+    note(
+        &["R"],
+        VISUAL,
+        crate::text!("Changes the selected lines"),
+        DOES_NOTHING,
+        Verdict::Keep,
+        crate::text!("The table has nothing that rewrites whole rows"),
+    ),
+    note(
+        &["X", "D", "C", "S"],
+        VISUAL,
+        crate::text!("Apply to the selected lines"),
+        crate::text!("Apply to the selected cells"),
+        Verdict::Keep,
+        crate::text!(
+            "Deleting rows is heavy in a table. To delete rows, select them with V and press d"
+        ),
+    ),
+    note(
+        &["O"],
+        VISUAL,
+        crate::text!("In a block, swaps the left and right corners (otherwise the same as o)"),
+        crate::text!("Same as o (goes to the opposite corner)"),
+        Verdict::Keep,
+        crate::text!(
+            "Neovim also treats O as o outside blocks. Swapping only the left and right is rarely needed"
+        ),
+    ),
+    note(
+        &["Y"],
+        NORMAL,
+        crate::text!("Yanks to the end of the line (y$)"),
+        crate::text!("Copies the row"),
+        Verdict::Keep,
+        crate::text!(
+            "Copying the row is more common in a table. It does not match D (to the end of the row), knowingly"
+        ),
+    ),
+    note(
+        &["Ctrl-r", "d Ctrl-d"],
+        crate::text!("Anywhere"),
+        crate::text!("Looked up per place (Ctrl-r does nothing in Visual)"),
+        crate::text!("Always the meaning in Normal"),
+        Verdict::Keep,
+        crate::text!(
+            "The table has few places, so it does no harm. Matching would only make some keys stop working"
+        ),
+    ),
+    note(
+        &["g3t"],
+        NORMAL,
+        crate::text!("Not accepted"),
+        crate::text!("The digit adds to the count (same as 3gt)"),
+        Verdict::Align(crate::text!("Drop the digits")),
+        crate::text!("An accident. Fix it the next time the table's key grammar is touched"),
+    ),
+    note(
+        &["W", "B", "E", "e"],
+        NORMAL,
+        crate::text!("Move by WORD, or to the end of a word"),
+        crate::text!("Not accepted (only w, b and de)"),
+        Verdict::Align(crate::text!("W as w, B as b, e and E as the next cell")),
+        crate::text!("Cells have no words or WORDs. Aliases keep the fingers going"),
+    ),
+    note(
+        &["dh", "db", "d0", "d^"],
+        crate::text!("After an operator"),
+        crate::text!("Apply leftward"),
+        crate::text!("Not accepted"),
+        Verdict::Keep,
+        crate::text!("The table has no leftward span yet. To be added when asked for"),
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vim::keymap::VIM;
+
+    fn row(lead: Option<Lead>, chord: Chord) -> KeyRow {
+        key_rows(VIM)
+            .into_iter()
+            .find(|row| row.lead == lead && row.chord == chord)
+            .expect("一覧にあるキー")
+    }
+
+    fn at(row: &KeyRow, place: keymap::Place) -> Option<PlaceMeaning> {
+        row.places
+            .iter()
+            .copied()
+            .find(|meaning| meaning.place == place)
+    }
+
+    /// 割り当ての表のどのキーも、一覧にちょうど 1 回出る
+    #[test]
+    fn every_key_of_the_table_is_listed_once() {
+        let rows = key_rows(VIM);
+        for binding in VIM {
+            let found = rows
+                .iter()
+                .filter(|row| row.lead == binding.lead && row.chord == binding.chord)
+                .count();
+            assert_eq!(found, 1, "{:?} {:?}", binding.lead, binding.chord);
+        }
+    }
+
+    /// 空白は、どの場所でも表では受け付けない（テキストでは右へ動く）
+    #[test]
+    fn space_does_nothing_in_the_table() {
+        let space = row(None, Chord::Char(' '));
+        for meaning in &space.places {
+            assert_eq!(meaning.table, None, "{:?}", meaning.place);
+        }
+        assert!(at(&space, keymap::Place::Normal).is_some_and(|meaning| meaning.text.is_some()));
+    }
+
+    /// Visual の `O` は、表でも両端を入れ替える
+    #[test]
+    fn visual_capital_o_swaps_the_ends_in_the_table() {
+        let swap = at(&row(None, Chord::Char('O')), keymap::Place::Visual);
+        assert_eq!(
+            swap.and_then(|meaning| meaning.table),
+            Some(describe(GridKey::SwapEnds))
+        );
+    }
+
+    /// Ctrl のキーは、表では場所によらず Normal の行を引く: Visual の `Ctrl-r` は、テキストでは効かず、表ではやり直す
+    #[test]
+    fn control_keys_take_the_normal_meaning_in_the_table() {
+        let redo = at(&row(None, Chord::Control('r')), keymap::Place::Visual);
+        assert_eq!(redo.map(|meaning| meaning.text), Some(None));
+        assert_eq!(
+            redo.and_then(|meaning| meaning.table),
+            Some(describe(GridKey::Redo))
+        );
+    }
+
+    /// 表で使うオペレータのキーは、そのオペレータのあと（`dd` `yy` `cc`）を並べる
+    #[test]
+    fn doubled_operators_are_listed_with_their_own_operator() {
+        for (ch, operator, table) in [
+            (
+                'd',
+                keymap::Operator::Delete,
+                apply_text(Operator::Delete, Span::Rows),
+            ),
+            (
+                'y',
+                keymap::Operator::Yank,
+                apply_text(Operator::Yank, Span::Rows),
+            ),
+            (
+                'c',
+                keymap::Operator::Change,
+                apply_text(Operator::Change, Span::Cell),
+            ),
+        ] {
+            let doubled = at(
+                &row(None, Chord::Char(ch)),
+                keymap::Place::AfterOperator(operator),
+            );
+            assert_eq!(
+                doubled.and_then(|meaning| meaning.table),
+                Some(table),
+                "{ch}"
+            );
+        }
+    }
+
+    /// 決めたことで「表では受け付けない・何もしない」と書いたキーは、一覧でも表での意味がない
+    /// （決めたことの文は手で書くので、読み替えが変わったら気づけるように）
+    #[test]
+    fn keys_the_notes_call_unused_have_no_table_meaning() {
+        let visual = keymap::Place::Visual;
+        let normal = keymap::Place::Normal;
+        let after_d = keymap::Place::AfterOperator(keymap::Operator::Delete);
+        for (ch, place) in [
+            (' ', normal),
+            (' ', visual),
+            ('Y', visual),
+            ('R', visual),
+            ('W', normal),
+            ('B', normal),
+            ('E', normal),
+            ('e', normal),
+            ('h', after_d),
+            ('b', after_d),
+            ('0', after_d),
+            ('^', after_d),
+        ] {
+            let meaning = at(&row(None, Chord::Char(ch)), place);
+            assert_eq!(
+                meaning.and_then(|meaning| meaning.table),
+                None,
+                "{ch} {place:?}"
+            );
+        }
+    }
+
+    /// 決めたことの文は空でない
+    #[test]
+    fn notes_and_other_keys_are_filled() {
+        let filled = |text: &str| !text.trim().is_empty();
+        for note in GRID_NOTES {
+            assert!(
+                filled(note.mode) && filled(note.text) && filled(note.table) && filled(note.reason),
+                "{note:?}"
+            );
+            assert!(!note.keys.is_empty(), "{note:?}");
+            if let Verdict::Align(how) = note.verdict {
+                assert!(filled(how), "{note:?}");
+            }
+        }
+        for key in OTHER_KEYS {
+            assert!(filled(key.about), "{key:?}");
+        }
+    }
+}
