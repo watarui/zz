@@ -1445,6 +1445,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Split windows", "ウインドウの分割"),
     ("Square brackets", "角括弧"),
     ("Staged", "ステージ済み"),
+    (
+        "Start / end of the last selection",
+        "直前の選択の始まり・終わり",
+    ),
     ("Start of the screen line", "段（折り返した見た目の行）の頭"),
     ("Start or extend a selection", "選択を始める・広げる"),
     ("Status", "状態"),

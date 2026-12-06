@@ -670,6 +670,54 @@ fn gn_extends_the_selection_in_visual_mode() {
     ]);
 }
 
+/// `'<` `'>` は直前の Visual モードの選択の始まり・終わり（行単位なら行頭・行末。Visual モードの中では前の選択）。
+/// 行末にあれば、Visual モードでなければ最後の文字へ（オペレータのあとも）
+#[test]
+fn visual_marks_are_the_last_selection() {
+    let text = "a|bc def\n  ghi jkl\nmno";
+    check(&[
+        (text, "vjl<Esc>gg`<", "a|bc def\n  ghi jkl\nmno"),
+        (text, "vjl<Esc>gg`>", "abc def\n  |ghi jkl\nmno"),
+        (text, "vjl<Esc>G'>", "abc def\n  |ghi jkl\nmno"),
+        (text, "vjh<Esc>gg`>", "abc def\n|  ghi jkl\nmno"),
+        (text, "vjlo<Esc>gg`<", "a|bc def\n  ghi jkl\nmno"),
+        (text, "Vj<Esc>gg`>", "abc def\n  ghi jk|l\nmno"),
+        (text, "Vj<Esc>G`<", "|abc def\n  ghi jkl\nmno"),
+        (text, "<C-v>jl<Esc>gg`>", "abc def\n  |ghi jkl\nmno"),
+        (text, "v$<Esc>gg`>", "abc de|f\n  ghi jkl\nmno"),
+        (text, "gg`<", text),
+        (text, "vjl<Esc>G`<``", "abc def\n  ghi jkl\nmn|o"),
+        (text, "vl<Esc>vj`<d", "a| def\n  ghi jkl\nmno"),
+    ]);
+    check(&[
+        (text, "vjl<Esc>Gd`<", "a|o"),
+        (text, "Vj<Esc>ggd`>", "a|l\nmno"),
+        (text, "v$<Esc>ggd`>", "abc de|f\n  ghi jkl\nmno"),
+        (
+            text,
+            "vjl<Esc>Gy`<P",
+            "a|bc def\n  ghi jkl\nmnbc def\n  ghi jkl\nmno",
+        ),
+        (text, "vjl<Esc>ggc`>Z<Esc>", "ab|Zghi jkl\nmno"),
+    ]);
+}
+
+/// `'^` は最後に Insert モードを抜けた位置（行末にあれば、Visual モードでなければ最後の文字へ）
+#[test]
+fn insert_mark_is_where_insert_mode_ended() {
+    let text = "a|bc def\n  ghi jkl\nmno";
+    check(&[
+        (text, "wiXY<Esc>gg`^", "abc XY|def\n  ghi jkl\nmno"),
+        (text, "wiXY<Esc>G'^", "|abc XYdef\n  ghi jkl\nmno"),
+        (text, "jAXY<Esc>gg`^", "abc def\n  ghi jklX|Y\nmno"),
+        (text, "jA<Esc>gg`^", "abc def\n  ghi jk|l\nmno"),
+        (text, "wcwZ<Esc>G`^", "abc |Z\n  ghi jkl\nmno"),
+        (text, "jAXY<Esc>ggd`^", "abc de|Y\nmno"),
+        (text, "jAXY<Esc>ggd'^", "mn|o"),
+        (text, "jAXY<Esc>ggv`^d", "abc de|mno"),
+    ]);
+}
+
 /// `gn` は保ちたい列を変えない（Visual のままの `j` や、Visual の `>` のあとのカーソルは前の列。`<Esc>` で抜ければ
 /// カーソルの列）
 #[test]

@@ -379,6 +379,7 @@ pub const SET_MARK: &[KeyHint] = &[
 pub const JUMP_MARK: &[KeyHint] = &[
     hint("a-z", crate::text!("Jump to a mark")),
     hint("' `", crate::text!("Jump back to where you were")),
+    hint("< >", crate::text!("Start / end of the last selection")),
 ];
 
 pub const RECORD: &[KeyHint] = &[

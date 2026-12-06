@@ -213,6 +213,8 @@ const SEARCH_OFFSETS: &[&str] = &[
 const MATCH_KEYS: &[&str] = &[
     "gn<Esc>", "gN<Esc>", "dgn", "dgN", "cgn<Esc>", "2gn<Esc>", "//e<CR>",
 ];
+/// 直前の選択の `'<` `'>`。選んですぐ使う（あいだに編集すると、Neovim は印を動かす）
+const VISUAL_MARK_KEYS: &[&str] = &["vj<Esc>`<", "Vk<Esc>`>", "<C-v>jl<Esc>d`<", "v$<Esc>y'>"];
 const EX_COMMANDS: &[&str] = &[
     ":s/o/Z/",
     ":s/o/Z/g",
@@ -458,6 +460,7 @@ fn command(rng: &mut Rng) -> String {
             }
             1 => format!("{}<CR>", rng.pick(EX_COMMANDS)),
             _ if rng.chance(25) => rng.pick(MATCH_KEYS).to_string(),
+            _ if rng.chance(15) => rng.pick(VISUAL_MARK_KEYS).to_string(),
             _ => rng
                 .pick(&[
                     "*", "#", "n", "N", "dn", "ma", "'a", "`a", "d'a", "g*", "g#", "dg*",

@@ -257,6 +257,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     || target == from
                     || matches!(motion, Motion::Right | Motion::LineEnd)
                     || matches!(motion, Motion::ScreenRowEnd | Motion::LineMiddle(_))
+                    || matches!(
+                        motion,
+                        Motion::Mark {
+                            jump: MarkJump::Exact,
+                            ..
+                        }
+                    )
                     || motion.keeps_column() && self.vim.memory.desired_column.is_some() =>
             {
                 self.set_visual(Visual {
@@ -428,13 +435,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 text.clamp_normal(text.offset(line, Column::At(count - 1))),
                 MotionKind::Exclusive,
             ),
-            Motion::Mark { name, jump } => (
-                self.mark_position(name, jump)?,
+            Motion::Mark { name, jump } => {
+                let at = self.mark_position(name, jump)?;
                 match jump {
-                    MarkJump::Line => MotionKind::Linewise,
-                    MarkJump::Exact => MotionKind::Exclusive,
-                },
-            ),
+                    MarkJump::Line => (at, MotionKind::Linewise),
+                    // 行末（`v$` の `'>`、`A` のあとの `'^`、短くなった行）なら、Visual モードでなければ最後の
+                    // 文字へ（オペレータのあとも。Neovim の `check_cursor`）
+                    MarkJump::Exact if past_end => (at, MotionKind::Exclusive),
+                    MarkJump::Exact => (text.clamp_normal(at), MotionKind::Exclusive),
+                }
+            }
             Motion::LineEnd => {
                 // `3$` は 2 行下の行末。最後の行で回数を付けると失敗する（Vim と同じ）
                 if count > 1 && line == text.last_line() {

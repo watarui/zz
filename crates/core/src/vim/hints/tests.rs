@@ -138,8 +138,8 @@ pub(in crate::vim) const TEXTS: &[&str] = &[
 /// 印・マクロ・直前の選択・直前の検索・変更の一覧を用意して、`prefix` を打ったところ
 fn waiting_harness(text: &str, prefix: &str) -> Harness {
     let mut harness = Harness::new(text);
-    // 直前の選択（`gv`）
-    harness.keys("vl<Esc>h");
+    // 直前の選択（`gv`。`'<` `'>` で飛んで動くよう、カーソルの前後にまたがる）
+    harness.keys("hvll<Esc>h");
     let memory = &mut harness.vim.memory;
     for name in ('a'..='z').chain(['\'', '^']) {
         memory.marks.insert(name, Mark { line: 0, column: 1 });
