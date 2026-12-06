@@ -158,7 +158,9 @@ impl DocumentView {
         }
         self.grid_event(GridEvent::Filtered, window, cx);
         // 並ぶ行が変わったので、カーソルが動いていなくても見える位置へ
-        self.reveal_grid_cursor(true, false, cx);
+        if let Some(pane) = self.body.table() {
+            pane.reveal_cursor(true, false, cx);
+        }
     }
 
     /// 絞り込みの入力欄の中身を入れ替えて、その条件で絞り込む

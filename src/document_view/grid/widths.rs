@@ -5,12 +5,12 @@
 //! 表の行数に比例しない）。テキストは変えないので、読み取り専用のタブでも使える。
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{Context, Pixels, Window, px};
+use gpui_kit::{App, Context, Pixels, Window, px};
 use zz_core::sheet::dimensions;
 
 use super::metrics::estimate_widths;
 use super::render::GridDelegate;
-use super::{DocumentView, FitColumnWidths, ResetColumnWidths};
+use super::{DocumentView, FitColumnWidths, GridPane, ResetColumnWidths};
 
 impl GridDelegate {
     /// すべての列を、中身が見える幅にしたときの幅。本体の `visible` 番目の行（見えている行）と、
@@ -29,19 +29,15 @@ impl GridDelegate {
     }
 }
 
-impl DocumentView {
+impl GridPane {
     /// すべての列の幅を決め直す（`widths` が今の表から幅を決める）
     fn set_column_widths(
-        &mut self,
+        &self,
         widths: impl FnOnce(&GridDelegate, std::ops::Range<usize>, Pixels) -> Vec<Pixels>,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) {
-        let Some(pane) = self.body.table() else {
-            self.notify_table_only(cx);
-            return;
-        };
         let font_size = cx.theme().mono_font_size;
-        pane.table.update(cx, |table, cx| {
+        self.table.update(cx, |table, cx| {
             let visible = table.visible_range().rows().clone();
             let _span = crate::telemetry::span("grid.widths");
             let widths = widths(table.delegate(), visible, font_size);
@@ -51,7 +47,9 @@ impl DocumentView {
             cx.notify();
         });
     }
+}
 
+impl DocumentView {
     /// すべての列を、中身が見える幅にする
     pub(super) fn fit_column_widths(
         &mut self,
@@ -59,7 +57,11 @@ impl DocumentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_column_widths(GridDelegate::fitted_widths, cx);
+        let Some(pane) = self.body.table() else {
+            self.notify_table_only(cx);
+            return;
+        };
+        pane.set_column_widths(GridDelegate::fitted_widths, cx);
     }
 
     /// すべての列を、表を開いたときの幅（中身の先頭の何行かからの見積もり）に戻す
@@ -69,7 +71,11 @@ impl DocumentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_column_widths(
+        let Some(pane) = self.body.table() else {
+            self.notify_table_only(cx);
+            return;
+        };
+        pane.set_column_widths(
             |delegate, _, font_size| estimate_widths(&delegate.data, font_size),
             cx,
         );

@@ -32,7 +32,7 @@ use crate::document_view::ViewEvent;
 /// `DataTable` に渡す、描くための写し。
 ///
 /// `DataTable` は描くたびにここを読む。描いている最中に画面（[`DocumentView`]）は読めないので、
-/// 画面の側から変わるたびに写しを入れ直す（[`DocumentView::sync_grid_view`]）。
+/// 画面の側から変わるたびに写しを入れ直す（[`GridPane::sync_view`]）。
 /// 写しからセルを描くのは `cells`。
 pub(super) struct GridDelegate {
     pub(super) view: WeakEntity<DocumentView>,
@@ -145,6 +145,76 @@ struct Snapshot {
 }
 
 impl GridPane {
+    /// `DataTable` に、描くための写しを入れ直す（`header_line` は付帯情報の見出しの行。変わっていれば見せる行も決め直す）
+    pub(super) fn sync_view(&mut self, header_line: Option<usize>, cx: &mut App) {
+        if self.header_line != header_line {
+            self.header_line = header_line;
+            self.refresh_shown();
+        }
+        let snapshot = self.snapshot();
+        let font_size = cx.theme().mono_font_size;
+        self.table.update(cx, |table, cx| {
+            if table.delegate_mut().replace(snapshot, font_size) {
+                table.refresh(cx);
+            }
+            cx.notify();
+        });
+    }
+
+    /// カーソルを見える位置までスクロールする（`rows` `columns`: 動いた向きにだけ）
+    pub(super) fn reveal_cursor(&self, rows: bool, columns: bool, cx: &mut App) {
+        if !(rows || columns) {
+            return;
+        }
+        let cursor = self.grid.cursor();
+        // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
+        let index = self.displayed().index_without(cursor.row, self.pinned());
+        self.table.update(cx, |table, cx| {
+            if let Some(index) = index.filter(|_| rows) {
+                table
+                    .vertical_scroll_handle
+                    .scroll_to_item(index, ScrollStrategy::Nearest);
+            }
+            if columns {
+                // 表の列は、行番号の列の分だけ 1 つずれる
+                table.scroll_to_col(cursor.column + 1, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    /// 検索の一致を含むセルを、表が最後に配置した見えている行と列の前後 1 画面分で求め直し、描くための写しに入れる。
+    /// 検索バーを閉じていれば（`matches` が `None`）消す
+    fn refresh_found(&self, matches: Option<Matches<'_>>, cx: &mut App) {
+        let found = matches.map_or_else(Found::default, |matches| {
+            let table = self.table.read(cx);
+            let visible = table.visible_range();
+            let delegate = table.delegate();
+            // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
+            // そのままセルの列（`CellPos::column`）になる
+            let viewport = Viewport {
+                shown: &delegate.rows,
+                pinned: delegate.pinned,
+                body: padded(visible.rows()),
+                columns: padded(visible.cols()),
+            };
+            let _span = crate::telemetry::span("grid.found");
+            found_cells(&delegate.data.sheet, &viewport, matches)
+        });
+        self.table
+            .update(cx, |table, _| table.delegate_mut().found = found);
+    }
+
+    /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
+    fn found_covers_view(&self, cx: &App) -> bool {
+        let table = self.table.read(cx);
+        let visible = table.visible_range();
+        table
+            .delegate()
+            .found
+            .covers(visible.rows(), visible.cols())
+    }
+
     /// 今の表の状態の写し
     fn snapshot(&self) -> Snapshot {
         let cursor = self.grid.cursor();
@@ -161,88 +231,25 @@ impl GridPane {
 }
 
 impl DocumentView {
-    /// `DataTable` に、描くための写しを入れ直す
+    /// `DataTable` に、描くための写しを入れ直す（[`GridPane::sync_view`]。見出しの行は付帯情報から）
     pub(super) fn sync_grid_view(&mut self, cx: &mut Context<Self>) {
         let header_line = self.document.csv_header_line();
-        let Some(pane) = self.body.table_mut() else {
-            return;
-        };
-        if pane.header_line != header_line {
-            pane.header_line = header_line;
-            pane.refresh_shown();
+        if let Some(pane) = self.body.table_mut() {
+            pane.sync_view(header_line, cx);
         }
-        let snapshot = pane.snapshot();
-        let font_size = cx.theme().mono_font_size;
-        pane.table.update(cx, |table, cx| {
-            if table.delegate_mut().replace(snapshot, font_size) {
-                table.refresh(cx);
-            }
-            cx.notify();
-        });
     }
 
-    /// カーソルを見える位置までスクロールする（`rows` `columns`: 動いた向きにだけ）
-    pub(super) fn reveal_grid_cursor(&self, rows: bool, columns: bool, cx: &mut Context<Self>) {
-        let Some(pane) = self.body.table() else {
-            return;
-        };
-        if !(rows || columns) {
-            return;
-        }
-        let cursor = pane.grid.cursor();
-        // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
-        let index = pane.displayed().index_without(cursor.row, pane.pinned());
-        pane.table.update(cx, |table, cx| {
-            if let Some(index) = index.filter(|_| rows) {
-                table
-                    .vertical_scroll_handle
-                    .scroll_to_item(index, ScrollStrategy::Nearest);
-            }
-            if columns {
-                // 表の列は、行番号の列の分だけ 1 つずれる
-                table.scroll_to_col(cursor.column + 1, cx);
-            }
-            cx.notify();
-        });
-    }
-
-    /// 検索の一致を含むセルを、表が最後に配置した見えている行と列の前後 1 画面分で求め直し、描くための写しに入れる。
-    /// 検索バーを閉じていれば消す。検索バーを開いていれば true
+    /// 検索の一致を含むセルを求め直す（[`GridPane::refresh_found`]）。検索バーを開いていれば true
     fn refresh_found_cells(&self, cx: &mut App) -> bool {
         let Some(pane) = self.body.table() else {
             return false;
         };
         let matches = self.find.open_matches();
-        let found = matches.map_or_else(Found::default, |(ranges, current)| {
-            let table = pane.table.read(cx);
-            let visible = table.visible_range();
-            let delegate = table.delegate();
-            // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
-            // そのままセルの列（`CellPos::column`）になる
-            let viewport = Viewport {
-                shown: &delegate.rows,
-                pinned: delegate.pinned,
-                body: padded(visible.rows()),
-                columns: padded(visible.cols()),
-            };
-            let _span = crate::telemetry::span("grid.found");
-            found_cells(&delegate.data.sheet, &viewport, Matches { ranges, current })
-        });
-        pane.table
-            .update(cx, |table, _| table.delegate_mut().found = found);
+        pane.refresh_found(
+            matches.map(|(ranges, current)| Matches { ranges, current }),
+            cx,
+        );
         matches.is_some()
-    }
-
-    /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
-    fn found_cells_cover_view(&self, cx: &App) -> bool {
-        self.body.table().is_none_or(|pane| {
-            let table = pane.table.read(cx);
-            let visible = table.visible_range();
-            table
-                .delegate()
-                .found
-                .covers(visible.rows(), visible.cols())
-        })
     }
 
     /// 表がこの描画で配置したあと（`canvas` の prepaint）に、見えている所が求めた範囲から出ていたら
@@ -253,7 +260,11 @@ impl DocumentView {
             move |_, window, cx| {
                 let refreshed = view
                     .update(cx, |this, cx| {
-                        !this.found_cells_cover_view(cx) && this.refresh_found_cells(cx)
+                        let stale = this
+                            .body
+                            .table()
+                            .is_some_and(|pane| !pane.found_covers_view(cx));
+                        stale && this.refresh_found_cells(cx)
                     })
                     .unwrap_or(false);
                 if refreshed {

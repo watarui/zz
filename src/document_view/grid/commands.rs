@@ -205,8 +205,10 @@ impl DocumentView {
     /// 表の状態が変わったあと: 描き直し、カーソルを見える位置に保ち、エディタのカーソルとフォーカスを合わせる
     fn grid_changed(&mut self, before: CellPos, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_grid_view(cx);
-        let cursor = self.body.table().map_or(before, |pane| pane.grid.cursor());
-        self.reveal_grid_cursor(cursor.row != before.row, cursor.column != before.column, cx);
+        if let Some(pane) = self.body.table() {
+            let cursor = pane.grid.cursor();
+            pane.reveal_cursor(cursor.row != before.row, cursor.column != before.column, cx);
+        }
         // エディタのカーソルを、表のカーソルがあるセルに置く（もうそのセルにあれば動かさない）。
         // ステータスバーの列名の表示・元に戻したときの位置・テキスト表示に戻したときの位置になる
         let offset = self
