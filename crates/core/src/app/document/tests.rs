@@ -950,7 +950,7 @@ fn close_check_conditions() {
 #[test]
 fn a_generated_tab_is_disposable_until_written_in() {
     let text = StringText::new("# zz keys\n\nmany lines\n");
-    let mut generated = Document::generated(Language::default());
+    let mut generated = Document::disposable(Language::default());
     assert_eq!(generated.access(), Access::ReadOnly);
     assert!(generated.is_disposable());
     assert_eq!(generated.close_check(&text), CloseCheck::Close);

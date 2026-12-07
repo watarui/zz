@@ -457,7 +457,7 @@ impl Document {
     /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド。作ったときから読み取り専用なので、
     /// 切り替えの知らせは出さない
     #[must_use]
-    pub fn generated(language: Language) -> Self {
+    pub fn disposable(language: Language) -> Self {
         Self {
             language,
             access: Access::ReadOnly,

@@ -250,7 +250,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let document = Document::generated(language);
+        let document = Document::disposable(language);
         Self::new(config, host, document, text.into(), window, cx)
     }
 
