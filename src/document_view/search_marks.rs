@@ -35,7 +35,7 @@ use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
 use super::editor::editor_background;
-use super::find_bar::FindBar;
+use super::find_bar::FindBarView;
 use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
 use crate::rope_text::RopeText;
 
@@ -295,7 +295,7 @@ impl SearchMarks {
         &self,
         state: &EditorState,
         source: &Source,
-        bar: &FindBar,
+        bar: &FindBarView,
         version: u64,
         colors: Colors,
     ) -> Option<Drawn> {

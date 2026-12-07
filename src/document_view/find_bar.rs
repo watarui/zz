@@ -1,6 +1,6 @@
 //! 検索・置換バー（エディタの上に出す）。
 //!
-//! 状態は `zz-core` の状態機械（`zz_core::app::find::FindBar`）。[`FindBar`] がそれと入力欄をまとめて持つ。
+//! 状態は `zz-core` の状態機械（`zz_core::app::find::FindBar`）。[`FindBarView`] がそれと入力欄をまとめて持つ。
 //! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindEffect`]）のうちバーの中で
 //! 済むものは [`FindBar::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
 //! [`DocumentView`] に返す。
@@ -40,7 +40,7 @@ pub(super) const REPLACEMENT_ID: &str = "find-replacement";
 
 /// 検索バーが [`DocumentView`] に頼むこと（effects as data）。
 ///
-/// バーの中で済むこと（入力欄に検索語を入れてフォーカスを置く）は [`FindBar::handle`] が済ませ、
+/// バーの中で済むこと（入力欄に検索語を入れてフォーカスを置く）は [`FindBarView::handle`] が済ませ、
 /// エディタ・フォーカスの置き場所・知らせに触れることだけを返す
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FindBarEffect {
@@ -57,13 +57,13 @@ pub(super) enum FindBarEffect {
 }
 
 /// 検索・置換バー: 状態機械と、検索語・置換文字列の入力欄
-pub(super) struct FindBar {
+pub(super) struct FindBarView {
     machine: Machine,
     pattern: Entity<InputState>,
     replacement: Entity<InputState>,
 }
 
-impl FindBar {
+impl FindBarView {
     /// 入力欄を作る（中身が変わったら状態機械に渡し、Enter で次を探す・置き換える）
     pub(super) fn new(
         window: &mut Window,
@@ -345,7 +345,7 @@ impl DocumentView {
 }
 
 /// 描き方
-impl FindBar {
+impl FindBarView {
     /// 開いていれば検索バー
     pub(super) fn render(&self, cx: &mut Context<DocumentView>) -> Option<AnyElement> {
         let panel = self.machine.panel()?;
