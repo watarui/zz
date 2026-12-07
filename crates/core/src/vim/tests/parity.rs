@@ -3,7 +3,7 @@
 //! Neovim との差分テスト（`against_nvim`）が見張っている。
 
 use super::Harness;
-use crate::vim::command::{Command, Overwrite};
+use crate::vim::command::{Overwrite, VimEffect};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[
@@ -794,11 +794,11 @@ fn zz_writes_and_closes_and_zq_closes_without_writing() {
     vim.keys("ZZ");
     assert_eq!(
         vim.others,
-        vec![Command::Write(Overwrite::Guarded), Command::Close]
+        vec![VimEffect::Write(Overwrite::Guarded), VimEffect::Close]
     );
     let mut vim = Harness::new("|a");
     vim.keys("ZQ");
-    assert_eq!(vim.others, vec![Command::Close]);
+    assert_eq!(vim.others, vec![VimEffect::Close]);
     // ほかのキーは `Z` ごと捨てる
     let mut vim = Harness::new("|ab");
     vim.keys("Zx");

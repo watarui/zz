@@ -1,6 +1,6 @@
 //! キー入力の解釈
 //!
-//! 1 回の [`super::Vim::handle`] の間だけ [`Step`] を作り、状態を書き換えながら依頼（[`Command`]）を積む。
+//! 1 回の [`super::Vim::handle`] の間だけ [`Step`] を作り、状態を書き換えながら依頼（[`VimEffect`]）を積む。
 //! 編集後のテキストで位置を決めるとき（消したあとのカーソルなど）は、テキストを写さずに
 //! [`crate::text::Patched`] で編集後の行だけを読む。
 //!
@@ -73,7 +73,7 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::{Patched, TextSource};
 
 use super::Vim;
-use super::command::{Command, Notice, Reaction};
+use super::command::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
 use super::state::{
@@ -174,8 +174,8 @@ pub(super) fn handle<T: TextSource + ?Sized>(
 
 /// 終わりの空の行を足したら覚える Vim の編集か（[`TrailingLine::Edited`]）: テキストを変える依頼のうち、
 /// 元に戻す・やり直すを除くもの。戻す・やり直すは前のテキストに戻すだけで、足した行の覚えは戻さない（台帳の決めごと）
-fn is_vim_edit(command: &Command) -> bool {
-    command.edits_text() && !matches!(command, Command::Undo | Command::Redo)
+fn is_vim_edit(effect: &VimEffect) -> bool {
+    effect.edits_text() && !matches!(effect, VimEffect::Undo | VimEffect::Redo)
 }
 
 /// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-f` / `Ctrl-b`（1 画面。Vim と同じ）。
@@ -209,7 +209,7 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     register_one: bool,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
-    out: Vec<Command>,
+    out: Vec<VimEffect>,
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -378,7 +378,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     fn move_cursor(&mut self, offset: usize) {
-        self.out.push(Command::MoveCursor(offset));
+        self.out.push(VimEffect::MoveCursor(offset));
     }
 
     /// Normal モードならカーソルを、Visual モードなら選択の動く側の端を動かす
@@ -396,13 +396,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 積んだカーソルの移動を取り消す（あとで決め直すとき）
     fn remove_cursor_moves(&mut self) {
         self.out
-            .retain(|command| !matches!(command, Command::MoveCursor(_)));
+            .retain(|effect| !matches!(effect, VimEffect::MoveCursor(_)));
     }
 
     /// テキストを変えたら、上下に動くときの列は決め直す（`r` `p` `~` のあとの `j` は今の列から。Vim と同じ）
     fn replace(&mut self, range: Range<usize>, text: impl Into<String>) {
         self.vim.memory.desired_column = None;
-        self.out.push(Command::Replace {
+        self.out.push(VimEffect::Replace {
             range,
             text: text.into(),
         });
@@ -439,7 +439,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if notice.is_error() {
             self.vim.failed = true;
         }
-        self.out.push(Command::Notify(notice));
+        self.out.push(VimEffect::Notify(notice));
     }
 
     /// 編集を当てたあとのテキストで値を求める

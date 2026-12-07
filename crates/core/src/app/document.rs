@@ -886,19 +886,19 @@ impl Document {
         }
     }
 
-    /// 読み取り専用のタブで、Vim の操作（返した `commands` と、操作の前後のモード）を通すか。
+    /// 読み取り専用のタブで、Vim の操作（返した `effects` と、操作の前後のモード）を通すか。
     /// テキストを変える操作と、挿入モードに入る操作を止める。カーソルの移動は通す
     #[must_use]
     pub fn judge_vim(
         &self,
-        commands: &[crate::vim::Command],
+        effects: &[crate::vim::VimEffect],
         before: ModeKind,
         after: ModeKind,
     ) -> Verdict {
         if self.access == Access::Editable {
             return Verdict::Allow;
         }
-        let edits = commands.iter().any(crate::vim::Command::edits_text);
+        let edits = effects.iter().any(crate::vim::VimEffect::edits_text);
         // Insert・置換モードに入るのも止める（入ってから打つ文字は Vim を通らない・止める前に上書きが始まる）
         let enters_typing = after.types_text() && !before.types_text();
         if edits || enters_typing {

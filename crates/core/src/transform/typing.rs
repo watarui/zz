@@ -18,7 +18,7 @@ pub struct Fixup {
     pub cursor: usize,
 }
 
-/// 改行のあと（[`crate::vim::Command::BreakLine`]）: 改行した行に残った字下げ `strip`（改行した位置より前）を消す。
+/// 改行のあと（[`crate::vim::VimEffect::BreakLine`]）: 改行した行に残った字下げ `strip`（改行した位置より前）を消す。
 ///
 /// `grown` は改行で伸びた長さ、`cursor` は改行したあとのカーソル、`new_line` はカーソルの行の頭。
 /// 伸びが主のカーソルの分（改行と、新しい行の頭からカーソルまでの字下げ）でなければ、ほかのカーソルにも
@@ -42,7 +42,7 @@ pub fn after_line_break(
     })
 }
 
-/// Tab のあと（[`crate::vim::Command::InsertTab`]）: 伸びが字下げの幅 `width` 1 つ分なら（カーソルが 1 つなら）、
+/// Tab のあと（[`crate::vim::VimEffect::InsertTab`]）: 伸びが字下げの幅 `width` 1 つ分なら（カーソルが 1 つなら）、
 /// 入った空白を `spaces` 個に減らす（次の字下げの位置までの空白だけにする）
 #[must_use]
 pub fn after_tab(grown: usize, cursor: usize, width: usize, spaces: usize) -> Option<Fixup> {
@@ -57,7 +57,7 @@ pub fn after_tab(grown: usize, cursor: usize, width: usize, spaces: usize) -> Op
     })
 }
 
-/// 字下げの中の Backspace のあと（[`crate::vim::Command::IndentBackspace`]）: テキストが 1 文字だけ縮んだなら
+/// 字下げの中の Backspace のあと（[`crate::vim::VimEffect::IndentBackspace`]）: テキストが 1 文字だけ縮んだなら
 /// （カーソルが 1 つなら）、`start` から残りの字下げも消して空白を `fill` 個入れる
 #[must_use]
 pub fn after_indent_backspace(

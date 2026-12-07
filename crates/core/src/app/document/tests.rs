@@ -2,7 +2,7 @@ use super::*;
 use crate::encoding::DetectedLineEndings;
 use crate::text::Buffer;
 use crate::text::history::{EditHistory, TextPatch};
-use crate::vim::Command;
+use crate::vim::VimEffect;
 
 fn config() -> AppConfig {
     AppConfig::default()
@@ -781,7 +781,7 @@ fn read_only_blocks_only_unforced_writes_to_its_own_file() {
 #[test]
 fn read_only_blocks_vim_edits_and_insert_mode() {
     let mut document = Document::scratch();
-    let replace = [Command::Replace {
+    let replace = [VimEffect::Replace {
         range: 0..1,
         text: String::new(),
     }];
@@ -790,7 +790,7 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
     document.handle(DocumentEvent::ToggleReadOnly, &config());
     assert_eq!(document.judge_vim(&replace, normal, normal), Verdict::Block);
     assert_eq!(
-        document.judge_vim(&[Command::Undo], normal, normal),
+        document.judge_vim(&[VimEffect::Undo], normal, normal),
         Verdict::Block
     );
     assert_eq!(
@@ -802,12 +802,12 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
         Verdict::Block
     );
     // `:r` と `:{範囲}!` は、外部コマンドを動かす前に止める
-    let read = Command::Insert {
+    let read = VimEffect::Insert {
         source: crate::vim::InsertSource::Shell("date".to_string()),
         at: 0,
         newline_before: false,
     };
-    let filter = Command::Filter {
+    let filter = VimEffect::Filter {
         range: 0..1,
         command: "sort".to_string(),
     };
@@ -819,11 +819,11 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
     }
     // 移動と、出力を知らせるだけの `:!` は通す
     assert_eq!(
-        document.judge_vim(&[Command::MoveCursor(1)], normal, normal),
+        document.judge_vim(&[VimEffect::MoveCursor(1)], normal, normal),
         Verdict::Allow
     );
     assert_eq!(
-        document.judge_vim(&[Command::RunShell("date".to_string())], normal, normal),
+        document.judge_vim(&[VimEffect::RunShell("date".to_string())], normal, normal),
         Verdict::Allow
     );
 }

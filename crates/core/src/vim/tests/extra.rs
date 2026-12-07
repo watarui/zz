@@ -3,7 +3,7 @@
 use super::Harness;
 use crate::config::ClipboardSync;
 use crate::vim::state::{Register, RegisterKind};
-use crate::vim::{Command, Event, ModeKind, Overwrite, Settings, Toggle, VimOption};
+use crate::vim::{Event, ModeKind, Overwrite, Settings, Toggle, VimEffect, VimOption};
 
 /// カーソルのある行と列（1 始まり。列はバイト単位）
 fn position(vim: &Harness) -> (usize, usize) {
@@ -401,32 +401,32 @@ mod ex_command {
         assert!(
             run("|a", "set nowrap")
                 .others
-                .contains(&Command::SetOption(VimOption::Wrap, Toggle::Off))
+                .contains(&VimEffect::SetOption(VimOption::Wrap, Toggle::Off))
         );
         assert!(
             run("|a", "set nu")
                 .others
-                .contains(&Command::SetOption(VimOption::LineNumbers, Toggle::On))
+                .contains(&VimEffect::SetOption(VimOption::LineNumbers, Toggle::On))
         );
         assert!(
             run("|a", "set list!")
                 .others
-                .contains(&Command::SetOption(VimOption::Invisibles, Toggle::Flip))
+                .contains(&VimEffect::SetOption(VimOption::Invisibles, Toggle::Flip))
         );
         assert!(
             run("|a", "set invwrap")
                 .others
-                .contains(&Command::SetOption(VimOption::Wrap, Toggle::Flip))
+                .contains(&VimEffect::SetOption(VimOption::Wrap, Toggle::Flip))
         );
         assert!(
             run("|a", "set table")
                 .others
-                .contains(&Command::SetOption(VimOption::Table, Toggle::On))
+                .contains(&VimEffect::SetOption(VimOption::Table, Toggle::On))
         );
         assert!(
             run("|a", "set notable")
                 .others
-                .contains(&Command::SetOption(VimOption::Table, Toggle::Off))
+                .contains(&VimEffect::SetOption(VimOption::Table, Toggle::Off))
         );
         assert_eq!(
             run("|a", "set foo").messages.last().map(String::as_str),
@@ -470,17 +470,17 @@ mod ex_command {
         assert!(
             run("|a", "w")
                 .others
-                .ends_with(&[Command::Write(Overwrite::Guarded)])
+                .ends_with(&[VimEffect::Write(Overwrite::Guarded)])
         );
         assert!(
             run("|a", "w!")
                 .others
-                .ends_with(&[Command::Write(Overwrite::Forced)])
+                .ends_with(&[VimEffect::Write(Overwrite::Forced)])
         );
         assert!(
             run("|a", "x!")
                 .others
-                .ends_with(&[Command::Write(Overwrite::Forced), Command::Close])
+                .ends_with(&[VimEffect::Write(Overwrite::Forced), VimEffect::Close])
         );
         assert_eq!(
             run("|a", "foo").messages,
@@ -493,8 +493,8 @@ mod ex_command {
 fn copied(vim: &Harness) -> Vec<String> {
     vim.others
         .iter()
-        .filter_map(|command| match command {
-            Command::CopyToClipboard { text, .. } => Some(text.clone()),
+        .filter_map(|effect| match effect {
+            VimEffect::CopyToClipboard { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -660,8 +660,8 @@ fn yanks_tell_where_the_copied_text_came_from() {
     let from = |vim: &Harness| -> Vec<Vec<(usize, usize)>> {
         vim.others
             .iter()
-            .filter_map(|command| match command {
-                Command::CopyToClipboard { from, .. } => {
+            .filter_map(|effect| match effect {
+                VimEffect::CopyToClipboard { from, .. } => {
                     Some(from.iter().map(|range| (range.start, range.end)).collect())
                 }
                 _ => None,

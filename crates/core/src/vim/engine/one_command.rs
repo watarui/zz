@@ -21,7 +21,7 @@
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::keymap::Lead;
 use crate::vim::state::{Insert, Mode, OneCommand, Pending, Prefix, Recording, Visual};
@@ -136,7 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if self
             .out
             .iter()
-            .any(|command| matches!(command, Command::Normal { .. }))
+            .any(|effect| matches!(effect, VimEffect::Normal { .. }))
         {
             return;
         }
@@ -173,19 +173,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         visual: Option<Visual>,
         pending: Pending,
     ) -> Option<usize> {
-        let known = self.out.iter().all(|command| {
+        let known = self.out.iter().all(|effect| {
             matches!(
-                command,
-                Command::MoveCursor(_)
-                    | Command::Select(_)
-                    | Command::Replace { .. }
-                    | Command::Notify(_)
-                    | Command::CopyToClipboard { .. }
-                    | Command::ScrollLines(_)
-                    | Command::ScrollCursorTo(_)
-                    | Command::SetOption(..)
-                    | Command::SetTabWidth(_)
-                    | Command::OpenCommandLine(_)
+                effect,
+                VimEffect::MoveCursor(_)
+                    | VimEffect::Select(_)
+                    | VimEffect::Replace { .. }
+                    | VimEffect::Notify(_)
+                    | VimEffect::CopyToClipboard { .. }
+                    | VimEffect::ScrollLines(_)
+                    | VimEffect::ScrollCursorTo(_)
+                    | VimEffect::SetOption(..)
+                    | VimEffect::SetTabWidth(_)
+                    | VimEffect::OpenCommandLine(_)
             )
         });
         if !known {
@@ -197,8 +197,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let edits: Vec<_> = self
             .out
             .iter()
-            .filter_map(|command| match command {
-                Command::Replace { range, text } => Some((range.clone(), text.as_str())),
+            .filter_map(|effect| match effect {
+                VimEffect::Replace { range, text } => Some((range.clone(), text.as_str())),
                 _ => None,
             })
             .collect();

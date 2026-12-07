@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use super::Harness;
 use crate::config::ClipboardSync;
 use crate::search::Direction;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::state::{
     Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SearchSource,
     SmartCase, Taken,
@@ -208,7 +208,7 @@ fn plus_register_is_the_clipboard_even_when_not_synced() {
     vim.keys("\"+yy");
     assert_eq!(
         vim.others,
-        [Command::CopyToClipboard {
+        [VimEffect::CopyToClipboard {
             text: "foo\n".into(),
             from: vec![0..4],
         }]

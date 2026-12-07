@@ -7,7 +7,7 @@
 //! 戻る（Vim と同じ）。
 
 use crate::text::TextSource;
-use crate::vim::command::{Command, Notice};
+use crate::vim::command::{Notice, VimEffect};
 use crate::vim::keymap::Motion;
 use crate::vim::state::{Mark, MarkJump, Mode, Visual, VisualKind};
 
@@ -117,17 +117,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(visual) = self.vim.mode.visual() {
             return Some(self.mark_at(visual.head));
         }
-        let commands = self.out.get(since..).unwrap_or_default();
-        let target = commands
+        let effects = self.out.get(since..).unwrap_or_default();
+        let target = effects
             .iter()
             .rev()
-            .find_map(|command| match command {
-                Command::MoveCursor(target) => Some(*target),
+            .find_map(|effect| match effect {
+                VimEffect::MoveCursor(target) => Some(*target),
                 _ => None,
             })
             .unwrap_or_else(|| self.cursor());
-        let mut replaced = commands.iter().filter_map(|command| match command {
-            Command::Replace { range, text } => Some((range, text)),
+        let mut replaced = effects.iter().filter_map(|effect| match effect {
+            VimEffect::Replace { range, text } => Some((range, text)),
             _ => None,
         });
         match (replaced.next(), replaced.next()) {

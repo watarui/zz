@@ -10,7 +10,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{EditHistory, TextPatch};
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
-use crate::vim::command::{Command, Prompt, Reaction};
+use crate::vim::command::{Prompt, Reaction, VimEffect};
 use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{
     Change, CommandLine, Inserted, MacroStep, Mode, Recording, Visual, VisualKind,
@@ -188,7 +188,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     || self
                         .out
                         .iter()
-                        .any(|command| matches!(command, Command::Replace { .. }));
+                        .any(|effect| matches!(effect, VimEffect::Replace { .. }));
                 if changed {
                     memory.last_change = Some(Change {
                         keys: recording.keys.clone(),
@@ -319,14 +319,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 Key::Char(ch) => typed.push(ch),
                 Key::Enter => {
                     let submitted = std::mem::take(&mut typed);
-                    let commands = replay.run(self.vim, Event::CommandLineSubmitted(&submitted));
-                    self.out.extend(commands);
+                    let effects = replay.run(self.vim, Event::CommandLineSubmitted(&submitted));
+                    self.out.extend(effects);
                 }
                 _ => {}
             }
         }
         self.out
-            .retain(|command| !matches!(command, Command::OpenCommandLine(_)));
+            .retain(|effect| !matches!(effect, VimEffect::OpenCommandLine(_)));
         // 読むだけのレジスタへの変更（`".cw`）は、消さずに入力を始めて鳴らしたところで止まり、Insert モードのまま
         // （Neovim は鳴らすときに残りのキーを捨てる）
         if self.vim.failed && names_read_only(&change.keys) {
@@ -488,31 +488,31 @@ impl<'a> Replay<'a> {
     /// Vim と同じく、`@a` や `:g` の変更を `u` 1 回で戻せるようにし、エディタへの編集も 1 回で済ませる
     /// （何千もの編集を 1 つずつエディタに当てない）。保存・外部コマンド・元に戻すなど、テキストとの順番が
     /// 大事な依頼が混じっていれば、まとめずにそのまま返す
-    pub(super) fn coalesce(&self, commands: Vec<Command>, visual: bool) -> Vec<Command> {
-        let reorderable = commands.iter().all(|command| {
+    pub(super) fn coalesce(&self, effects: Vec<VimEffect>, visual: bool) -> Vec<VimEffect> {
+        let reorderable = effects.iter().all(|effect| {
             matches!(
-                command,
-                Command::MoveCursor(_)
-                    | Command::Select(_)
-                    | Command::SelectBlock(_)
-                    | Command::Replace { .. }
-                    | Command::Notify(_)
-                    | Command::CopyToClipboard { .. }
-                    | Command::ScrollLines(_)
-                    | Command::SetOption(..)
-                    | Command::SetTabWidth(_)
+                effect,
+                VimEffect::MoveCursor(_)
+                    | VimEffect::Select(_)
+                    | VimEffect::SelectBlock(_)
+                    | VimEffect::Replace { .. }
+                    | VimEffect::Notify(_)
+                    | VimEffect::CopyToClipboard { .. }
+                    | VimEffect::ScrollLines(_)
+                    | VimEffect::SetOption(..)
+                    | VimEffect::SetTabWidth(_)
             )
         });
         if !reorderable {
-            return commands;
+            return effects;
         }
         let mut selection = None;
         let mut others = Vec::new();
-        for command in commands {
-            match command {
-                Command::Replace { .. } => {}
-                Command::MoveCursor(_) | Command::Select(_) | Command::SelectBlock(_) => {
-                    selection = Some(command);
+        for effect in effects {
+            match effect {
+                VimEffect::Replace { .. } => {}
+                VimEffect::MoveCursor(_) | VimEffect::Select(_) | VimEffect::SelectBlock(_) => {
+                    selection = Some(effect);
                 }
                 other => others.push(other),
             }
@@ -520,7 +520,7 @@ impl<'a> Replay<'a> {
         let after = self.buffer.as_str();
         let (range, text) = changed_span(&self.original, after);
         if !range.is_empty() || !text.is_empty() {
-            others.push(Command::Replace {
+            others.push(VimEffect::Replace {
                 range,
                 text: text.to_string(),
             });
@@ -529,7 +529,7 @@ impl<'a> Replay<'a> {
         let last = if visual {
             selection
         } else {
-            Some(Command::MoveCursor(self.selection.start))
+            Some(VimEffect::MoveCursor(self.selection.start))
         };
         others.extend(last);
         others
@@ -569,14 +569,14 @@ impl<'a> Replay<'a> {
     }
 
     /// 行の頭へカーソルを動かす依頼（当てたもの）
-    pub(super) fn move_to_line(&mut self, line: usize) -> Command {
-        let command = Command::MoveCursor(self.buffer.line_start(line));
-        self.apply(std::slice::from_ref(&command));
-        command
+    pub(super) fn move_to_line(&mut self, line: usize) -> VimEffect {
+        let effect = VimEffect::MoveCursor(self.buffer.line_start(line));
+        self.apply(std::slice::from_ref(&effect));
+        effect
     }
 
     /// Insert モードで打った文字列を、キーを通さずにまとめて入れる（Insert モードでなければ何もしない）
-    pub(super) fn type_text(&mut self, vim: &mut Vim, inserted: &str) -> Vec<Command> {
+    pub(super) fn type_text(&mut self, vim: &mut Vim, inserted: &str) -> Vec<VimEffect> {
         let Mode::Insert(insert) = &mut vim.mode else {
             return Vec::new();
         };
@@ -597,24 +597,24 @@ impl<'a> Replay<'a> {
         }
         let text = VimText::new(&self.buffer);
         save_line_before_inserting(&mut vim.memory.line_undo, &text, at, inserted);
-        let commands = vec![
-            Command::Replace {
+        let effects = vec![
+            VimEffect::Replace {
                 range: start..at,
                 text: inserted.to_string(),
             },
-            Command::MoveCursor(start + inserted.len()),
+            VimEffect::MoveCursor(start + inserted.len()),
         ];
-        self.apply(&commands);
-        commands
+        self.apply(&effects);
+        effects
     }
 
-    pub(super) fn run(&mut self, vim: &mut Vim, event: Event<'_>) -> Vec<Command> {
+    pub(super) fn run(&mut self, vim: &mut Vim, event: Event<'_>) -> Vec<VimEffect> {
         if self.diverged {
             vim.failed = true;
             return Vec::new();
         }
-        let commands = self.handle(vim, event);
-        let rewinds = self.apply(&commands);
+        let effects = self.handle(vim, event);
+        let rewinds = self.apply(&effects);
         if rewinds && !self.diverged {
             // エディタは元に戻すとカーソルを変わり始めた所に置き、それを Vim に知らせる（Normal モードで置ける
             // 位置に直す）。直す依頼はエディタが自分で当てるので、ここでは写しに当てるだけで返さない。
@@ -627,13 +627,13 @@ impl<'a> Replay<'a> {
         if self.diverged || std::mem::take(&mut self.exhausted) {
             vim.failed = true;
         }
-        commands
+        effects
     }
 
     /// 今のテキストとカーソルで、Vim に `event` を渡す。中で始まる再生（マクロの中の `@b`）には履歴を渡さない
     /// （渡せる履歴は再生を始めたときのテキストのもので、今のテキストに追いついていない。中の再生が元に戻すなら、
     /// そこでやめる）
-    fn handle(&self, vim: &mut Vim, event: Event<'_>) -> Vec<Command> {
+    fn handle(&self, vim: &mut Vim, event: Event<'_>) -> Vec<VimEffect> {
         let view = View {
             text: &self.buffer,
             selection: self.selection.clone(),
@@ -643,20 +643,20 @@ impl<'a> Replay<'a> {
             history: None,
         };
         match vim.handle(event, &view) {
-            Reaction::Handled(commands) => commands,
+            Reaction::Handled(effects) => effects,
             Reaction::PassThrough => Vec::new(),
         }
     }
 
     /// 依頼をテキストとカーソルに当てる。元に戻す・やり直すを当てたなら true（当てられなければ、そこでやめて
     /// [`Self::diverged`] にする）
-    pub(super) fn apply(&mut self, commands: &[Command]) -> bool {
+    pub(super) fn apply(&mut self, effects: &[VimEffect]) -> bool {
         let mut rewinds = false;
-        for command in commands {
-            match command {
-                Command::MoveCursor(offset) => self.selection = *offset..*offset,
-                Command::Select(range) => self.selection = range.clone(),
-                Command::Replace { range, text } => {
+        for effect in effects {
+            match effect {
+                VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
+                VimEffect::Select(range) => self.selection = range.clone(),
+                VimEffect::Replace { range, text } => {
                     if let Some(lines) = &mut self.lines {
                         lines.replace(&self.buffer, range, text);
                     }
@@ -664,9 +664,9 @@ impl<'a> Replay<'a> {
                     let end = range.start + text.len();
                     self.selection = end..end;
                 }
-                Command::Undo | Command::Redo => {
+                VimEffect::Undo | VimEffect::Redo => {
                     rewinds = true;
-                    match self.rewind(*command == Command::Undo) {
+                    match self.rewind(*effect == VimEffect::Undo) {
                         Rewound::Applied => {}
                         Rewound::Nothing => self.exhausted = true,
                         Rewound::Failed => {

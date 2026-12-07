@@ -49,7 +49,7 @@ fn echoed_selection_does_not_exit_block() {
     // エディタが返してきた選択範囲（矩形の先頭の範囲）のままなら解除しない
     let reaction = vim.handle(Event::SelectionChanged);
     assert_eq!(vim.mode(), ModeKind::VisualBlock);
-    assert_eq!(reaction.commands(), []);
+    assert_eq!(reaction.effects(), []);
     vim.selection = 2..2;
     vim.handle(Event::SelectionChanged);
     assert_eq!(vim.mode(), ModeKind::Normal, "クリックしたら抜ける");

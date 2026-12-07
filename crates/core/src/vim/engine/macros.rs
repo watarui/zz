@@ -8,7 +8,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::Vim;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::state::{
     CharCommand, MacroRecording, MacroStep, Mode, Pending, Prefix, Visual, VisualKind,
@@ -314,20 +314,20 @@ fn play_once(
     vim: &mut Vim,
     replay: &mut Replay<'_>,
     steps: &[MacroStep],
-    out: &mut Vec<Command>,
+    out: &mut Vec<VimEffect>,
     played: &mut usize,
 ) -> bool {
     for step in steps {
-        let commands = match step {
+        let effects = match step {
             MacroStep::Key(input) => replay.run(vim, Event::Key(*input)),
             MacroStep::Typed(text) => replay.type_text(vim, text),
             MacroStep::Submitted(text) => replay.run(vim, Event::CommandLineSubmitted(text)),
             MacroStep::Cancelled => replay.run(vim, Event::CommandLineCancelled),
         };
         out.extend(
-            commands
+            effects
                 .into_iter()
-                .filter(|command| !matches!(command, Command::OpenCommandLine(_))),
+                .filter(|effect| !matches!(effect, VimEffect::OpenCommandLine(_))),
         );
         *played += 1;
         if vim.failed || *played >= MAX_STEPS {

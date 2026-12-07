@@ -16,7 +16,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::transform::lists::Lists;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::state::{AutoIndent, Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
 
@@ -201,7 +201,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.vim.mode = Mode::Normal;
                 self.vim.memory.desired_column = None;
-                self.out.push(Command::EraseTypedEscape);
+                self.out.push(VimEffect::EraseTypedEscape);
                 // 1 文字目を消したあとの字下げを消す（字下げは 1 文字目の前なので、消しても位置は変わらない）。
                 // 置き換えたあとのカーソルは置き換えた所（行頭）
                 if let Some(indent) = indent.clone() {
@@ -243,7 +243,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードの、文字でないキー（と Ctrl 付きの文字）。ふつうはエディタに任せる（false）。
     ///
-    /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`Command::BreakLine`]）、
+    /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`VimEffect::BreakLine`]）、
     /// その行の字下げを消す。字下げは新しい行へ移る（Vim と同じ）
     fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize) -> bool {
         if control && key == Key::Char('r') {
@@ -299,7 +299,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         // 消す字下げの後ろから入力を始めていたら（`o` の直後）、`.` のために覚えた入力の始まりも一緒にずらす
         self.shift_insert_starts(&strip, 0);
-        self.out.push(Command::BreakLine { strip });
+        self.out.push(VimEffect::BreakLine { strip });
         true
     }
 
@@ -432,7 +432,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードの Enter・Tab・Shift-Tab（`modifier`）: リストの項目の行なら、項目を続ける・終える・字下げを
     /// 変える（[`Lists::key_edit`]。言語が Markdown のときだけ）。当てたら true。選択があればエディタに任せる。
     ///
-    /// 置き換えは 1 つの [`Command::Replace`] にする（元に戻す 1 回で戻る）。入力の始まりより前を変えたら
+    /// 置き換えは 1 つの [`VimEffect::Replace`] にする（元に戻す 1 回で戻る）。入力の始まりより前を変えたら
     /// （字下げ・中身のない項目の印）、`.` とマクロのために覚えた入力の始まりもずらす
     pub(super) fn list_key(&mut self, key: Key, modifier: Modifier) -> bool {
         let lists = self.vim.settings.lists;
@@ -469,17 +469,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         true
     }
 
-    /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`Command::InsertTab`]）
+    /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`VimEffect::InsertTab`]）
     fn insert_tab(&mut self, cursor: usize) {
         let width = self.vim.settings.shift_width.get();
         let column = self.text.display_column(cursor, width);
-        self.out.push(Command::InsertTab {
+        self.out.push(VimEffect::InsertTab {
             spaces: width - column % width,
         });
     }
 
     /// 字下げの中の Backspace（`smarttab`）: 1 つ前の字下げの幅の倍数の列まで消す（タブを消して行き過ぎたら
-    /// 空白で埋める。[`Command::IndentBackspace`]）。カーソルの前が空白だけでなければ消さずに false（エディタが 1 文字消す）
+    /// 空白で埋める。[`VimEffect::IndentBackspace`]）。カーソルの前が空白だけでなければ消さずに false（エディタが 1 文字消す）
     fn backspace_in_indent(&mut self, cursor: usize) -> bool {
         let line_start = self.text.line_range(self.text.line(cursor)).start;
         let in_indent = cursor > line_start
@@ -498,7 +498,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             start = self.text.previous(start);
         }
         let fill = target.saturating_sub(self.text.display_column(start, width));
-        self.out.push(Command::IndentBackspace { start, fill });
+        self.out.push(VimEffect::IndentBackspace { start, fill });
         true
     }
 

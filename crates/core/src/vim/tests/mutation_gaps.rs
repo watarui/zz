@@ -5,7 +5,7 @@
 //! `marked` の `|` はカーソル（Visual では選択の始まり）。
 
 use super::Harness;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {
@@ -68,7 +68,7 @@ fn scrolling_after_an_operator_asks_for_nothing() {
         assert!(
             !vim.others
                 .iter()
-                .any(|command| matches!(command, Command::ScrollLines(_))),
+                .any(|effect| matches!(effect, VimEffect::ScrollLines(_))),
             "Ctrl-{ch}: {:?}",
             vim.others
         );
@@ -82,8 +82,8 @@ fn ctrl_e_and_ctrl_y_scroll_opposite_ways_without_a_viewport() {
         let mut vim = Harness::new("|a\nb\nc");
         vim.keys("3");
         vim.control(ch);
-        vim.others.iter().find_map(|command| match command {
-            Command::ScrollLines(lines) => Some(*lines),
+        vim.others.iter().find_map(|effect| match effect {
+            VimEffect::ScrollLines(lines) => Some(*lines),
             _ => None,
         })
     };

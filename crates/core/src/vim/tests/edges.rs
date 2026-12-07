@@ -2,7 +2,7 @@
 //! ミューテーションテストで、テストのなかった分岐から見つけたもの
 
 use super::Harness;
-use crate::vim::{Command, ModeKind};
+use crate::vim::{ModeKind, VimEffect};
 
 /// 空の行で `dw` を打つと、その行の改行を消す（次の行の頭まで）
 #[test]
@@ -82,8 +82,8 @@ fn half_page_scrolls_in_the_direction_of_the_key() {
     let scrolls: Vec<isize> = vim
         .others
         .iter()
-        .filter_map(|command| match command {
-            Command::ScrollLines(lines) => Some(*lines),
+        .filter_map(|effect| match effect {
+            VimEffect::ScrollLines(lines) => Some(*lines),
             _ => None,
         })
         .collect();

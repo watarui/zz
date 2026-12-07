@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::config::TabWidth;
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Command, InsertSource, Notice, TabRequest, Toggle};
+use crate::vim::command::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
 use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};
@@ -42,25 +42,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     search.highlight = Highlight::Hidden;
                 }
             }
-            ExCommand::Write(overwrite) => self.out.push(Command::Write(overwrite)),
-            ExCommand::Quit => self.out.push(Command::Close),
-            ExCommand::Tabs(request) => self.out.push(Command::Tabs(request)),
+            ExCommand::Write(overwrite) => self.out.push(VimEffect::Write(overwrite)),
+            ExCommand::Quit => self.out.push(VimEffect::Close),
+            ExCommand::Tabs(request) => self.out.push(VimEffect::Tabs(request)),
             ExCommand::WriteQuit(overwrite) => {
-                self.out.extend([Command::Write(overwrite), Command::Close]);
+                self.out
+                    .extend([VimEffect::Write(overwrite), VimEffect::Close]);
             }
             ExCommand::WriteQuitAll(overwrite) => self.out.extend([
-                Command::Tabs(TabRequest::WriteAll(overwrite)),
-                Command::Tabs(TabRequest::CloseAll),
+                VimEffect::Tabs(TabRequest::WriteAll(overwrite)),
+                VimEffect::Tabs(TabRequest::CloseAll),
             ]),
             ExCommand::SaveAs { name, overwrite } => {
-                self.out.push(Command::SaveAs { name, overwrite });
+                self.out.push(VimEffect::SaveAs { name, overwrite });
             }
             ExCommand::Revert => {
                 self.vim.mode = Mode::Normal;
-                self.out.push(Command::Revert);
+                self.out.push(VimEffect::Revert);
             }
-            ExCommand::Undo => self.rewind_history(Command::Undo, 1),
-            ExCommand::Redo => self.rewind_history(Command::Redo, 1),
+            ExCommand::Undo => self.rewind_history(VimEffect::Undo, 1),
+            ExCommand::Redo => self.rewind_history(VimEffect::Redo, 1),
             ExCommand::Goto(line) => self.goto_line(line),
             ExCommand::Delete(lines) => self.delete_lines(lines),
             ExCommand::Yank(lines) => self.yank_lines(lines),
@@ -91,12 +92,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Normal { lines, keys } => {
                 self.vim.mode = Mode::Normal;
-                self.out.push(Command::Normal {
+                self.out.push(VimEffect::Normal {
                     lines: lines.collect(),
                     keys,
                 });
             }
-            ExCommand::Set(option, toggle) => self.out.push(Command::SetOption(option, toggle)),
+            ExCommand::Set(option, toggle) => self.out.push(VimEffect::SetOption(option, toggle)),
             ExCommand::SetCase(option, toggle) => self.set_case(option, toggle),
             ExCommand::SetTabStop(width) => self.set_tab_width(width),
             ExCommand::SetTextWidth(width) => self.vim.memory.text_width = width,
@@ -106,14 +107,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.notify(Notice::Registers(listing));
             }
             ExCommand::Marks => self.list_marks(),
-            ExCommand::WorkingDirectory => self.out.push(Command::ShowDirectory),
+            ExCommand::WorkingDirectory => self.out.push(VimEffect::ShowDirectory),
             ExCommand::Read { to, source } => self.read_into(to, source),
-            ExCommand::Shell(command) => self.out.push(Command::RunShell(command)),
+            ExCommand::Shell(command) => self.out.push(VimEffect::RunShell(command)),
             ExCommand::Filter { lines, command } => {
                 self.vim.mode = Mode::Normal;
                 let start = self.text.line_range_with_newline(lines.start).start;
                 let end = self.text.line_range_with_newline(lines.end - 1).end;
-                self.out.push(Command::Filter {
+                self.out.push(VimEffect::Filter {
                     range: start..end,
                     command,
                 });
@@ -277,7 +278,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `:set tabstop` と `:retab {幅}`: 字下げの幅を変え、エディタのタブの幅も変えてもらう
     pub(super) fn set_tab_width(&mut self, width: TabWidth) {
         self.vim.settings.shift_width = width;
-        self.out.push(Command::SetTabWidth(width));
+        self.out.push(VimEffect::SetTabWidth(width));
     }
 
     /// `:r`。`to` 行目の後ろ（行頭）に差し込むよう頼む
@@ -291,7 +292,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let has_newline = with_newline.end > self.text.line_range(line).end;
             (with_newline.end, !has_newline)
         };
-        self.out.push(Command::Insert {
+        self.out.push(VimEffect::Insert {
             source,
             at,
             newline_before,

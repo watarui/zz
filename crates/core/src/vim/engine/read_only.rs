@@ -21,7 +21,7 @@
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::Vim;
-use crate::vim::command::{Command, Notice};
+use crate::vim::command::{Notice, VimEffect};
 use crate::vim::input::Event;
 use crate::vim::state::{
     Change, MacroStep, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
@@ -69,15 +69,15 @@ pub(super) fn type_inserted(
     replay: &mut Replay<'_>,
     pieces: &[MacroStep],
     text: &str,
-) -> Vec<Command> {
+) -> Vec<VimEffect> {
     let mut out = Vec::new();
     for piece in pieces {
-        let commands = match piece {
+        let effects = match piece {
             MacroStep::Typed(typed) => replay.type_text(vim, typed),
             MacroStep::Key(key) => replay.run(vim, Event::Key(*key)),
             MacroStep::Submitted(_) | MacroStep::Cancelled => Vec::new(),
         };
-        out.extend(commands);
+        out.extend(effects);
     }
     out.extend(replay.type_text(vim, text));
     out
@@ -116,7 +116,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// ここまでの依頼を当てたテキストで `play` がキーを打ち、出た依頼を 1 つの編集にまとめる。中で打つキーは
     /// マクロに残さない（マクロには `".p` が残る）
-    fn replay(&mut self, play: impl FnOnce(&mut Vim, &mut Replay<'_>) -> Vec<Command>) {
+    fn replay(&mut self, play: impl FnOnce(&mut Vim, &mut Replay<'_>) -> Vec<VimEffect>) {
         let earlier = std::mem::take(&mut self.out);
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);

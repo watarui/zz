@@ -983,9 +983,9 @@ fn notices_read_in_english() {
     assert!(Notice::UnclosedQuote.is_error());
     assert!(!Notice::RowsYanked(3).is_error());
     assert_eq!(Notice::FewerRows(3).to_string(), "3 fewer rows");
-    assert_eq!(Reaction::PassThrough.commands(), []);
+    assert_eq!(Reaction::PassThrough.effects(), []);
     assert_eq!(
-        Reaction::Handled(vec![Command::CloseCellEditor]).commands(),
+        Reaction::Handled(vec![Command::CloseCellEditor]).effects(),
         [Command::CloseCellEditor]
     );
 }

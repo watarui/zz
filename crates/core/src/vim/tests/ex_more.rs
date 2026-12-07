@@ -2,7 +2,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
-use crate::vim::{Command, Event, InsertSource, Overwrite, Prompt, TabRequest};
+use crate::vim::{Event, InsertSource, Overwrite, Prompt, TabRequest, VimEffect};
 
 fn run(marked: &str, command: &str) -> Harness {
     let mut vim = Harness::new(marked);
@@ -13,7 +13,7 @@ fn run(marked: &str, command: &str) -> Harness {
 fn run_on(vim: &mut Harness, command: &str) {
     vim.keys(":");
     vim.others
-        .retain(|command| !matches!(command, Command::OpenCommandLine(_)));
+        .retain(|effect| !matches!(effect, VimEffect::OpenCommandLine(_)));
     vim.command_line(command);
 }
 
@@ -182,12 +182,12 @@ fn going_to_a_line_moves_the_cursor_once() {
     vim.handle(Event::CommandLineChanged("1"));
     assert_eq!(vim.vim.command_line(), Some((Prompt::Ex, "1")));
     let reaction = vim.handle(Event::CommandLineSubmitted("1"));
-    let moves: Vec<&Command> = reaction
-        .commands()
+    let moves: Vec<&VimEffect> = reaction
+        .effects()
         .iter()
-        .filter(|command| matches!(command, Command::MoveCursor(_)))
+        .filter(|effect| matches!(effect, VimEffect::MoveCursor(_)))
         .collect();
-    assert_eq!(moves, [&Command::MoveCursor(0)]);
+    assert_eq!(moves, [&VimEffect::MoveCursor(0)]);
 }
 
 #[test]
@@ -197,12 +197,12 @@ fn retab_converts_tabs_to_spaces() {
     assert_eq!(vim.text.as_str(), "  a");
     assert_eq!(
         vim.others,
-        [Command::SetTabWidth(TabWidth::new(2).unwrap())]
+        [VimEffect::SetTabWidth(TabWidth::new(2).unwrap())]
     );
     let mut vim = run("|x", "set ts=8");
     assert_eq!(
         vim.others,
-        [Command::SetTabWidth(TabWidth::new(8).unwrap())]
+        [VimEffect::SetTabWidth(TabWidth::new(8).unwrap())]
     );
     vim.keys(">>");
     assert_eq!(vim.text.as_str(), "        x", "ずらす幅も変わる");
@@ -211,13 +211,13 @@ fn retab_converts_tabs_to_spaces() {
 
 #[test]
 fn file_and_tab_requests() {
-    let write_all = |overwrite| Command::Tabs(TabRequest::WriteAll(overwrite));
-    let save_as = |name: &str, overwrite| Command::SaveAs {
+    let write_all = |overwrite| VimEffect::Tabs(TabRequest::WriteAll(overwrite));
+    let save_as = |name: &str, overwrite| VimEffect::SaveAs {
         name: name.into(),
         overwrite,
     };
-    let close_all = || Command::Tabs(TabRequest::CloseAll);
-    let cases: [(&str, &[Command]); 11] = [
+    let close_all = || VimEffect::Tabs(TabRequest::CloseAll);
+    let cases: [(&str, &[VimEffect]); 11] = [
         ("wa", &[write_all(Overwrite::Guarded)]),
         ("wa!", &[write_all(Overwrite::Forced)]),
         ("qa!", &[close_all()]),
@@ -226,9 +226,9 @@ fn file_and_tab_requests() {
         ("sav ~/a.txt", &[save_as("~/a.txt", Overwrite::Guarded)]),
         ("sav! ~/a.txt", &[save_as("~/a.txt", Overwrite::Forced)]),
         ("sav!", &[]),
-        ("e!", &[Command::Revert]),
-        ("pwd", &[Command::ShowDirectory]),
-        ("!ls -l", &[Command::RunShell("ls -l".into())]),
+        ("e!", &[VimEffect::Revert]),
+        ("pwd", &[VimEffect::ShowDirectory]),
+        ("!ls -l", &[VimEffect::RunShell("ls -l".into())]),
     ];
     for (input, expected) in cases {
         assert_eq!(run("|a", input).others, expected, ":{input}");
@@ -239,7 +239,7 @@ fn file_and_tab_requests() {
 fn filter_range_through_command() {
     assert_eq!(
         run("|b\na\nc", "1,2!sort").others,
-        [Command::Filter {
+        [VimEffect::Filter {
             range: 0..4,
             command: "sort".into(),
         }]
@@ -251,7 +251,7 @@ fn read_file_or_command_output() {
     let insert = |marked: &str, input: &str| run(marked, input).others;
     assert_eq!(
         insert("|a\nb", "r memo.txt"),
-        [Command::Insert {
+        [VimEffect::Insert {
             source: InsertSource::File("memo.txt".into()),
             at: 2,
             newline_before: false,
@@ -259,7 +259,7 @@ fn read_file_or_command_output() {
     );
     assert_eq!(
         insert("a\n|b", "r !date"),
-        [Command::Insert {
+        [VimEffect::Insert {
             source: InsertSource::Shell("date".into()),
             at: 3,
             newline_before: true,
@@ -268,7 +268,7 @@ fn read_file_or_command_output() {
     );
     assert_eq!(
         insert("a\n|b", "0r x"),
-        [Command::Insert {
+        [VimEffect::Insert {
             source: InsertSource::File("x".into()),
             at: 0,
             newline_before: false,
@@ -277,7 +277,7 @@ fn read_file_or_command_output() {
     // 行の番号を書けば、その行の下（`:0r` だけが先頭）
     assert_eq!(
         insert("|a\nb", "1r x"),
-        [Command::Insert {
+        [VimEffect::Insert {
             source: InsertSource::File("x".into()),
             at: 2,
             newline_before: false,
@@ -293,14 +293,14 @@ fn read_file_or_command_output() {
 fn normal_runs_keys_on_each_line() {
     assert_eq!(
         run("|a\nb\nc", "%norm A;").others,
-        [Command::Normal {
+        [VimEffect::Normal {
             lines: vec![0, 1, 2],
             keys: "A;".into(),
         }]
     );
     assert_eq!(
         run("a\n|b", "norm! x").others,
-        [Command::Normal {
+        [VimEffect::Normal {
             lines: vec![1],
             keys: "x".into(),
         }]
@@ -432,7 +432,7 @@ fn m_quote_sets_the_context_mark() {
 fn replays_ask_for_a_single_edit() {
     use crate::key::{Key, KeyInput, Millis};
     use crate::vim::{Event, View, Wrap};
-    let press = |vim: &mut Harness, keys: &str| -> Vec<Command> {
+    let press = |vim: &mut Harness, keys: &str| -> Vec<VimEffect> {
         let mut last = Vec::new();
         for ch in keys.chars() {
             let view = View {
@@ -444,23 +444,23 @@ fn replays_ask_for_a_single_edit() {
                 history: None,
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
-            last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
+            last = vim.vim.handle(Event::Key(input), &view).effects().to_vec();
         }
         last
     };
-    let edits = |commands: &[Command]| {
-        commands
+    let edits = |effects: &[VimEffect]| {
+        effects
             .iter()
-            .filter(|command| matches!(command, Command::Replace { .. }))
+            .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
             .count()
     };
     let mut vim = Harness::new("|a1\na2\na3\na4\n");
     vim.keys("qaxjq");
-    let commands = press(&mut vim, "3@a");
-    assert_eq!(edits(&commands), 1, "{commands:?}");
+    let effects = press(&mut vim, "3@a");
+    assert_eq!(edits(&effects), 1, "{effects:?}");
     assert_eq!(
-        commands.last(),
-        Some(&Command::MoveCursor(6)),
+        effects.last(),
+        Some(&VimEffect::MoveCursor(6)),
         "the cursor ends at the head of the last line"
     );
     let mut vim = Harness::new("|xa\nb\nxc\nxd\n");
@@ -476,11 +476,11 @@ fn replays_ask_for_a_single_edit() {
     let reaction = vim
         .vim
         .handle(Event::CommandLineSubmitted("g/x/s/x/Y/"), &view);
-    let commands = reaction.commands();
-    assert_eq!(edits(commands), 1, "{commands:?}");
+    let effects = reaction.effects();
+    assert_eq!(edits(effects), 1, "{effects:?}");
     let mut text = "xa\nb\nxc\nxd\n".to_string();
-    for command in commands {
-        if let Command::Replace { range, text: new } = command {
+    for effect in effects {
+        if let VimEffect::Replace { range, text: new } = effect {
             text.replace_range(range.clone(), new);
         }
     }
@@ -509,7 +509,7 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
         history.seal();
         history
     };
-    let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<Command> {
+    let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<VimEffect> {
         let mut last = Vec::new();
         for ch in keys.chars() {
             let view = View {
@@ -521,39 +521,39 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
                 history: Some(history),
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
-            last = vim.vim.handle(Event::Key(input), &view).commands().to_vec();
+            last = vim.vim.handle(Event::Key(input), &view).effects().to_vec();
         }
         last
     };
-    let edits_after_undo = |commands: &[Command]| -> Vec<Command> {
-        commands
+    let edits_after_undo = |effects: &[VimEffect]| -> Vec<VimEffect> {
+        effects
             .iter()
-            .skip_while(|command| **command != Command::Undo)
-            .filter(|command| matches!(command, Command::Replace { .. }))
+            .skip_while(|effect| **effect != VimEffect::Undo)
+            .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
             .cloned()
             .collect()
     };
-    let commands = play(&mut vim, "@a", &history_of(""));
+    let effects = play(&mut vim, "@a", &history_of(""));
     assert_eq!(
-        edits_after_undo(&commands),
-        [Command::Replace {
+        edits_after_undo(&effects),
+        [VimEffect::Replace {
             range: 4..5,
             text: String::new()
         }],
-        "戻した `d` を消す（再生の前のカーソルの `a` ではない）: {commands:?}"
+        "戻した `d` を消す（再生の前のカーソルの `a` ではない）: {effects:?}"
     );
     // 履歴の最後の段（`d` を `Z` にした）が今のテキストと合わない: `u` は頼むが、続きは当てない
-    let commands = play(&mut vim, "@a", &history_of("Z"));
-    assert!(commands.contains(&Command::Undo), "{commands:?}");
-    assert_eq!(edits_after_undo(&commands), [], "{commands:?}");
+    let effects = play(&mut vim, "@a", &history_of("Z"));
+    assert!(effects.contains(&VimEffect::Undo), "{effects:?}");
+    assert_eq!(edits_after_undo(&effects), [], "{effects:?}");
     // 入れ子（`c` が `@bx`、`b` が `u`）: 中の再生には履歴を渡さないので、中の `u` は頼むが、外の再生もそこでやめる
     // （台帳の違い。外の `x` を当てない）
     vim.keys("qbuqqc@bxq");
     vim.text = Buffer::new("abc ef\n".to_string());
     vim.selection = 0..0;
-    let commands = play(&mut vim, "@c", &history_of(""));
-    assert!(commands.contains(&Command::Undo), "{commands:?}");
-    assert_eq!(edits_after_undo(&commands), [], "{commands:?}");
+    let effects = play(&mut vim, "@c", &history_of(""));
+    assert!(effects.contains(&VimEffect::Undo), "{effects:?}");
+    assert_eq!(edits_after_undo(&effects), [], "{effects:?}");
 }
 
 /// 戻す（やり直す）段がない `u` `Ctrl-R` `:u` は失敗で、マクロはそこでやめる（Neovim と同じ。`abc` で `@a` が `ux`
@@ -570,7 +570,7 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     let before = Buffer::new("xabc\n".to_string());
     one.record(TextPatch::new(&before, 0..1, "").unwrap());
     one.seal();
-    let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<Command> {
+    let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<VimEffect> {
         let view = View {
             text: &vim.text,
             selection: vim.selection.clone(),
@@ -579,19 +579,19 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
             wrap: Wrap::Off,
             history: Some(history),
         };
-        vim.vim.handle(Event::Key(input), &view).commands().to_vec()
+        vim.vim.handle(Event::Key(input), &view).effects().to_vec()
     };
-    let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<Command> {
+    let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<VimEffect> {
         let mut last = Vec::new();
         for ch in keys.chars() {
             last = press(vim, KeyInput::plain(Key::Char(ch), Millis(0)), history);
         }
         last
     };
-    let edits = |commands: &[Command]| {
-        commands
+    let edits = |effects: &[VimEffect]| {
+        effects
             .iter()
-            .filter(|command| matches!(command, Command::Replace { .. }))
+            .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
             .count()
     };
     // 記録する間のキーは Harness が当てる（記録だけを使う）
@@ -606,13 +606,13 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     for name in ['a', 'b', 'c'] {
         vim.text = Buffer::new("abc\n".to_string());
         vim.selection = 0..0;
-        let commands = play(&mut vim, &format!("@{name}"), &empty);
-        assert_eq!(edits(&commands), 0, "@{name}: {commands:?}");
+        let effects = play(&mut vim, &format!("@{name}"), &empty);
+        assert_eq!(edits(&effects), 0, "@{name}: {effects:?}");
     }
     // 戻す段があれば続ける
     vim.text = Buffer::new("abc\n".to_string());
-    let commands = play(&mut vim, "@a", &one);
-    assert_eq!(edits(&commands), 1, "{commands:?}");
+    let effects = play(&mut vim, "@a", &one);
+    assert_eq!(edits(&effects), 1, "{effects:?}");
     // 再生の外
     let ctrl_r = KeyInput {
         key: Key::Char('r'),
@@ -620,8 +620,8 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
         at: Millis(0),
     };
     for (keys, history, failed) in [("u", &empty, true), ("u", &one, false), ("2u", &one, true)] {
-        let commands = play(&mut vim, keys, history);
-        assert!(commands.contains(&Command::Undo), "{keys}: {commands:?}");
+        let effects = play(&mut vim, keys, history);
+        assert!(effects.contains(&VimEffect::Undo), "{keys}: {effects:?}");
         assert_eq!(vim.vim.failed(), failed, "{keys}");
     }
     press(&mut vim, ctrl_r, &empty);

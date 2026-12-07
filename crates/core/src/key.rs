@@ -100,9 +100,9 @@ pub enum Reaction<C> {
 impl<C> Reaction<C> {
     /// 依頼の並び（[`Reaction::PassThrough`] なら空）
     #[must_use]
-    pub fn commands(&self) -> &[C] {
+    pub fn effects(&self) -> &[C] {
         match self {
-            Self::Handled(commands) => commands,
+            Self::Handled(effects) => effects,
             Self::PassThrough => &[],
         }
     }

@@ -1,6 +1,6 @@
 //! エディタの代わりに Vim の依頼を当てる道具（テストで使う）。
 //!
-//! [`Harness`] は Vim が返した依頼（[`Command`]）をテキストとカーソルに当てる。zz-core のテストと、Shell の
+//! [`Harness`] は Vim が返した依頼（[`VimEffect`]）をテキストとカーソルに当てる。zz-core のテストと、Shell の
 //! 差分テスト（本物のエディタコンポーネントと結果を比べる）が使う。Shell からは `test-support` の機能で使う。
 //! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
 
@@ -11,7 +11,8 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::state::{Insert, Mode};
 use super::text::{VimText, grapheme_width};
 use super::{
-    Command, Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, Wrap,
+    Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, VimEffect,
+    Wrap,
 };
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{Buffer, TextSource};
@@ -60,7 +61,7 @@ pub struct Harness {
     /// 知らせ（文面）
     pub messages: Vec<String>,
     /// テキスト・カーソル・履歴・知らせ以外の依頼
-    pub others: Vec<Command>,
+    pub others: Vec<VimEffect>,
     /// 矩形選択で選んだ範囲
     pub block_selections: Vec<Range<usize>>,
     /// 直前のキーを Vim が受け取ったか
@@ -261,7 +262,7 @@ impl Harness {
             history: None,
         };
         let reaction = self.vim.handle(event, &view);
-        self.apply(reaction.commands());
+        self.apply(reaction.effects());
         reaction
     }
 
@@ -277,34 +278,34 @@ impl Harness {
         self.selection = end..end;
     }
 
-    fn apply(&mut self, commands: &[Command]) {
+    fn apply(&mut self, effects: &[VimEffect]) {
         // 元に戻す / やり直すは履歴を動かすので、ここでは積まない
-        if commands.iter().any(|command| {
+        if effects.iter().any(|effect| {
             matches!(
-                command,
-                Command::Replace { .. }
-                    | Command::EraseTypedEscape
-                    | Command::BreakLine { .. }
-                    | Command::InsertTab { .. }
-                    | Command::IndentBackspace { .. }
+                effect,
+                VimEffect::Replace { .. }
+                    | VimEffect::EraseTypedEscape
+                    | VimEffect::BreakLine { .. }
+                    | VimEffect::InsertTab { .. }
+                    | VimEffect::IndentBackspace { .. }
             )
         }) {
             self.record_history();
         }
-        for command in commands {
-            match command {
-                Command::MoveCursor(offset) => self.selection = *offset..*offset,
-                Command::Select(range) => self.selection = range.clone(),
-                Command::SelectBlock(ranges) => {
+        for effect in effects {
+            match effect {
+                VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
+                VimEffect::Select(range) => self.selection = range.clone(),
+                VimEffect::SelectBlock(ranges) => {
                     // エディタと同じく、先頭の範囲が選択範囲として返ってくる
                     if let Some(first) = ranges.first() {
                         self.selection = first.clone();
                     }
                     self.block_selections.clone_from(ranges);
                 }
-                Command::Replace { range, text } => self.replace(range.clone(), text),
+                VimEffect::Replace { range, text } => self.replace(range.clone(), text),
                 // エディタの Backspace と同じく、カーソルの前の 1 文字を消す（Harness のカーソルは 1 つ）
-                Command::EraseTypedEscape => {
+                VimEffect::EraseTypedEscape => {
                     let cursor = self.selection.start;
                     let previous = VimText::new(&self.text).previous(cursor);
                     self.replace(previous..cursor, "");
@@ -312,23 +313,23 @@ impl Harness {
                     self.selection = target..target;
                 }
                 // カーソルは 1 つなので、エディタの Tab / Backspace のあと直す分まで当てたものになる
-                Command::InsertTab { spaces } => {
+                VimEffect::InsertTab { spaces } => {
                     let at = self.selection.clone();
                     self.replace(at, &" ".repeat(*spaces));
                 }
-                Command::IndentBackspace { start, fill } => {
+                VimEffect::IndentBackspace { start, fill } => {
                     let cursor = self.selection.start;
                     self.replace(*start..cursor, &" ".repeat(*fill));
                 }
                 // エディタの Enter のあと、改行した行の字下げを消す（カーソルは新しい行のまま）
-                Command::BreakLine { strip } => {
+                VimEffect::BreakLine { strip } => {
                     self.enter();
                     let cursor = self.selection.start;
                     self.text.replace(strip.clone(), "");
                     let cursor = cursor - strip.len();
                     self.selection = cursor..cursor;
                 }
-                Command::Undo => {
+                VimEffect::Undo => {
                     if let Some((text, selection)) = self.history.pop() {
                         self.redo
                             .push((self.text.as_str().to_string(), self.selection.clone()));
@@ -336,7 +337,7 @@ impl Harness {
                         self.selection = selection.start..selection.start;
                     }
                 }
-                Command::Redo => {
+                VimEffect::Redo => {
                     if let Some((text, selection)) = self.redo.pop() {
                         self.history
                             .push((self.text.as_str().to_string(), self.selection.clone()));
@@ -344,7 +345,7 @@ impl Harness {
                         self.selection = selection;
                     }
                 }
-                Command::Notify(notice) => self.messages.push(notice.to_string()),
+                VimEffect::Notify(notice) => self.messages.push(notice.to_string()),
                 other => self.others.push(other.clone()),
             }
         }

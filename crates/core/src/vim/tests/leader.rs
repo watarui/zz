@@ -6,7 +6,7 @@
 use super::Harness;
 use crate::command::CommandId;
 use crate::vim::keymap::{Chord, Leader, LeaderCommand};
-use crate::vim::{Command, LEADER_GUIDE_DELAY, ModeKind, Place, Settings, Waiting};
+use crate::vim::{LEADER_GUIDE_DELAY, ModeKind, Place, Settings, VimEffect, Waiting};
 
 fn leader(key: char) -> Leader {
     Leader {
@@ -43,8 +43,8 @@ const NOTHING: [CommandId; 0] = [];
 fn ran(vim: &Harness) -> Vec<CommandId> {
     vim.others
         .iter()
-        .filter_map(|command| match command {
-            Command::RunApp(id) => Some(*id),
+        .filter_map(|effect| match effect {
+            VimEffect::RunApp(id) => Some(*id),
             _ => None,
         })
         .collect()

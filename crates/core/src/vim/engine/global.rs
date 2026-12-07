@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
-use crate::vim::command::{Command, Notice};
+use crate::vim::command::{Notice, VimEffect};
 use crate::vim::ex::{GlobalCommand, Matching};
 use crate::vim::input::Event;
 use crate::vim::state::Mode;
@@ -48,7 +48,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         self.vim.mode = Mode::Normal;
         match command {
-            GlobalCommand::Normal(keys) => self.out.push(Command::Normal {
+            GlobalCommand::Normal(keys) => self.out.push(VimEffect::Normal {
                 lines: marked,
                 keys,
             }),
@@ -74,10 +74,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             };
             out.push(replay.move_to_line(line));
             let colon = KeyInput::plain(Key::Char(':'), Millis(0));
-            let mut commands = replay.run(self.vim, Event::Key(colon));
-            commands.extend(replay.run(self.vim, Event::CommandLineSubmitted(command)));
-            out.extend(commands.into_iter().filter(|command| {
-                !matches!(command, Command::OpenCommandLine(_) | Command::Notify(_))
+            let mut effects = replay.run(self.vim, Event::Key(colon));
+            effects.extend(replay.run(self.vim, Event::CommandLineSubmitted(command)));
+            out.extend(effects.into_iter().filter(|effect| {
+                !matches!(effect, VimEffect::OpenCommandLine(_) | VimEffect::Notify(_))
             }));
             // 元に戻すを当てられなかったら、次の行へ進まない（違うテキストの上で続きを当てない）
             if replay.diverged() {

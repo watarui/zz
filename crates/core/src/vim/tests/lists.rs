@@ -7,7 +7,7 @@
 use super::Harness;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::transform::lists::Lists;
-use crate::vim::{Command, Event, ModeKind, Settings};
+use crate::vim::{Event, ModeKind, Settings, VimEffect};
 
 fn markdown() -> Settings {
     Settings {
@@ -136,9 +136,9 @@ fn each_list_key_is_a_single_replacement() {
         };
         let reaction = vim.handle(Event::Key(input));
         let replaced = reaction
-            .commands()
+            .effects()
             .iter()
-            .filter(|command| matches!(command, Command::Replace { .. }))
+            .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
             .count();
         assert_eq!(replaced, 1, "{key:?} on {before:?}: {reaction:?}");
     }
