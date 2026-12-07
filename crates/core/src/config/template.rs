@@ -17,6 +17,9 @@ language = "en"                  # UI language (menus and messages): "en" / "ja"
 command_bar = false              # Always show the command palette input below the tab bar
 tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). The selected tab always shows its whole name
 
+[palette]
+double_shift = true              # Press Shift twice quickly to open Search Everywhere (false to turn off)
+
 [theme]
 appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"
 preset = "zz"                    # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder

@@ -85,6 +85,14 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         r.field(t, "window.command_bar", &mut window.command_bar, boolean);
         r.field(t, "window.tab_style", &mut window.tab_style, choice);
     });
+    reader.section(&root, "palette", &mut config.palette, |r, t, palette| {
+        r.field(
+            t,
+            "palette.double_shift",
+            &mut palette.double_shift,
+            boolean,
+        );
+    });
     reader.section(&root, "editor", &mut config.editor, read_editor);
     reader.section(&root, "theme", &mut config.theme, read_theme);
     reader.section(&root, "vim", &mut config.vim, read_vim);
@@ -686,6 +694,29 @@ color = "#808080"
         // `[vim]` の中に書いても効かない（読むのは一番上だけ）
         let outcome = parse("[vim]\nkeymap = \"plain\"\n").unwrap();
         assert_eq!(outcome.config.keymap, KeyStyle::Vim);
+    }
+
+    /// `[palette] double_shift`: 既定は ON で、`false` で止める。真偽でなければ知らせて既定のまま。
+    /// 知らないキーは、ほかの表と同じく黙って読まない
+    #[test]
+    fn double_shift_can_be_turned_off() {
+        assert!(parse("").unwrap().config.palette.double_shift);
+        let outcome = parse("[palette]\ndouble_shift = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(!outcome.config.palette.double_shift);
+        let outcome = parse("[palette]\ndouble_shift = \"no\"\n").unwrap();
+        assert!(outcome.config.palette.double_shift, "不正なら既定（ON）");
+        assert_eq!(keys(&outcome), ["palette.double_shift"]);
+        assert_eq!(
+            outcome.warnings[0].message.to_string(),
+            "palette.double_shift must be true or false"
+        );
+        let outcome = parse("[palette]\nshift_twice = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(outcome.config.palette.double_shift);
+        let outcome = parse("palette = false\n").unwrap();
+        assert_eq!(keys(&outcome), ["palette"]);
+        assert!(outcome.config.palette.double_shift);
     }
 
     #[test]
