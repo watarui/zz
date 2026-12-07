@@ -26,16 +26,14 @@ pub trait DiffToolbar: Sized + 'static {
     fn on_reverse(&mut self, window: &mut Window, cx: &mut Context<Self>);
     fn on_toggle_layout(&mut self, window: &mut Window, cx: &mut Context<Self>);
     fn on_toggle_scope(&mut self, window: &mut Window, cx: &mut Context<Self>);
-    /// 折り返しを切り替える（[`Wrap::Hidden`] なら呼ばれない）
-    fn on_toggle_soft_wrap(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    /// 折り返しを切り替える
+    fn on_toggle_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
 
 /// 折り返しのボタン
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wrap {
-    /// 出さない
-    Hidden,
-    /// 出すが押せない（左右に並べているとき）
+    /// 押せない（左右に並べているとき）
     Unavailable,
     Off,
     On,
@@ -116,16 +114,14 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
         t("Split View"),
         DiffLayout::Split,
     );
-    let wrap_button = (wrap != Wrap::Hidden).then(|| {
-        Button::new("diff-wrap")
-            .ghost()
-            .xsmall()
-            .icon(IconName::TextWrap)
-            .tooltip(t("Wrap Lines (Unified Only)"))
-            .selected(wrap == Wrap::On)
-            .disabled(wrap == Wrap::Unavailable)
-            .on_click(cx.listener(|this, _, window, cx| this.on_toggle_soft_wrap(window, cx)))
-    });
+    let wrap_button = Button::new("diff-wrap")
+        .ghost()
+        .xsmall()
+        .icon(IconName::TextWrap)
+        .tooltip(t("Wrap Lines (Unified Only)"))
+        .selected(wrap == Wrap::On)
+        .disabled(wrap == Wrap::Unavailable)
+        .on_click(cx.listener(|this, _, window, cx| this.on_toggle_soft_wrap(window, cx)));
     h_flex()
         .px_2()
         .py_1()
@@ -152,7 +148,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
         )
         .child(div().text_color(theme.muted_foreground).child(summary))
         .children(simplified)
-        .children(wrap_button)
+        .child(wrap_button)
         .child(unified)
         .child(split)
         .child(
