@@ -290,6 +290,22 @@ fn revert_of_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppConte
     assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
 }
 
+/// `:e!` で読み直したら、カーソルが乗って行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じく、
+/// `j` `G` はそこへ行かない）
+#[gpui_kit::test]
+fn revert_forgets_the_empty_last_line_the_cursor_has_been_on(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "abc");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "o<esc>:w<enter>kj");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(text_cursor(&view, cx), 4, "覚えた終わりの空の行");
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "jG");
+    assert_eq!(text_cursor(&view, cx), 0);
+}
+
 // MARK: `:pwd`
 
 #[gpui_kit::test]

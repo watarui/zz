@@ -155,8 +155,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
     (
-        "An emptied last line (`S<Esc>` on line 2 of `a`, `b`) stays a line: `k` goes up and `j` comes back to it",
-        "空にした最後の行（`a` `b` の 2 行目で `S<Esc>`）も 1 行のまま: `k` で上がって `j` で戻ってこられる",
+        "An empty last line left by an edit is a line even if the cursor has not been on it: `<C-v>j$d` on `ab`, `cd` empties both lines, and `j` goes to line 2",
+        "編集で残った空の最後の行は、カーソルが乗っていなくても 1 行: `ab` `cd` の 2 行を `<C-v>j$d` で空にすると、`j` で 2 行目へ動く",
     ),
     ("Angle brackets", "山括弧"),
     (
@@ -1775,8 +1775,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "待っている間にテキストが変わったので、当てませんでした",
     ),
     (
-        "The text now ends with a line break, and the empty line after it does not count as a line (the same `S<Esc>kj` stays on line 1)",
-        "テキストが改行で終わる形になり、その後ろの空の行は行に数えない（同じ `S<Esc>kj` は 1 行目にとどまる）",
+        "The text now ends with a line break, and until the cursor goes onto the empty line after it, that line does not count as a line (the same `<C-v>j$dj` stays on line 1)",
+        "テキストが改行で終わる形になり、カーソルが乗るまでは、その後ろの空の行を行に数えない（同じ `<C-v>j$dj` は 1 行目にとどまる）",
     ),
     (
         "The text view lists them; the table view does not yet. The table words for each key are ready, so it can be built",
@@ -2230,8 +2230,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz はマクロを打ったキーのまま持ち、記録と再生をキーの処理の中で済ませる。その代わり、マクロを貼って直して取り込み直すことはできない",
     ),
     (
-        "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. An emptied last line cannot be told apart from it",
-        "zz はテキストを保存する形のまま持つ: 終わりの改行は最後の行の終わりで、Neovim がファイルを開いたときと同じ。空にした最後の行は、これと見分けられない",
+        "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. Until the cursor goes onto an empty last line, it cannot be told apart from that",
+        "zz はテキストを保存する形のまま持つ: 終わりの改行は最後の行の終わりで、Neovim がファイルを開いたときと同じ。空の最後の行は、カーソルが乗るまでこれと見分けられない",
     ),
     ("zz keys", "zz のキー"),
     ("zz only", "zz 独自"),

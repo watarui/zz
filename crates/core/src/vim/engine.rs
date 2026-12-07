@@ -94,12 +94,22 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         .map_or(view.selection.start, |visual| visual.head);
     let register = vim.pending.register;
     let force = vim.pending.force;
+    // 終わりの空の行は、カーソルが乗ったら覚える。Insert モードで Vim の外（マウス）で動いたなら、動く前の位置も
+    // 見る（Enter で足した行から、キーを打たずに離れた）
+    let remembered = match event {
+        Event::InsertCursorMoved { from } => {
+            VimText::at_cursor(view.text, from, vim.trailing_line).counts_trailing_line()
+        }
+        _ => vim.trailing_line,
+    };
+    let text = VimText::at_cursor(view.text, cursor, remembered);
+    vim.trailing_line = text.counts_trailing_line();
     let mut step = Step {
         vim,
         register,
         force,
         register_one: false,
-        text: VimText::at_cursor(view.text, cursor),
+        text,
         view,
         out: Vec::new(),
     };

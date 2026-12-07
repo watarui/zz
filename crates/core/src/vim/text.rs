@@ -53,7 +53,7 @@ pub fn grapheme_width(grapheme: &str, column: usize, tab_width: usize) -> usize 
 
 pub struct VimText<'a, T: TextSource + ?Sized> {
     source: &'a T,
-    /// 改行で終わるテキストの後ろの空の行を行として数えるか（カーソルがその上にあるとき。[`Self::last_line`]）
+    /// 改行で終わるテキストの後ろの空の行を行として数えるか（カーソルが乗ったことがあるとき。[`Self::last_line`]）
     trailing_line: bool,
     /// 直前に読んだ行（行番号と中身）
     cache: RefCell<Option<(usize, String)>>,
@@ -119,13 +119,21 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    /// カーソルが `cursor` にあるときのテキスト。改行で終わるテキストの後ろの空の行にカーソルがあれば、
-    /// その行も行として数える（[`Self::last_line`]）
-    pub fn at_cursor(source: &'a T, cursor: usize) -> Self {
+    /// カーソルが `cursor` にあるときのテキスト。改行で終わるテキストの後ろの空の行は、前にカーソルが乗ったのを
+    /// 覚えている（`remembered`）か、いまカーソルがその上にあれば、行として数える（[`Self::last_line`]）
+    pub fn at_cursor(source: &'a T, cursor: usize, remembered: bool) -> Self {
         let mut text = Self::new(source);
         let last = text.raw_last_line();
-        text.trailing_line = last > 0 && text.line(cursor) == last;
+        // キーのたびに呼ぶので、最後の行の中身は読まない（長い 1 行のテキストでも写さない）
+        let ends_with_newline = last > 0 && source.line_start(last) == source.len();
+        text.trailing_line = ends_with_newline && (remembered || text.line(cursor) == last);
         text
+    }
+
+    /// 改行で終わるテキストの後ろの空の行を行として数えるか（改行で終わらないテキストなら false。Vim は次に
+    /// [`Self::at_cursor`] で作るときに渡して覚えておく）
+    pub fn counts_trailing_line(&self) -> bool {
+        self.trailing_line
     }
 
     /// 編集を当てた後のテキスト（写しは作らない）
@@ -160,10 +168,11 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     /// 最後の改行は最後の行の終わりの印。`Go` `Gdd` `yyGp` `J` が、改行で終わるファイルでも Vim と同じになる）。
     /// 改行で終わらないテキスト（貼り付けた断片など）は、最後の行がそのまま最後の行。
     ///
-    /// ただし、カーソルがその空の行にあれば（[`Self::at_cursor`]。改行で終わらないテキストで `o<Esc>` と
-    /// 行を足したときなど）、利用者が足した行として数える（Vim のバッファにはカーソルの乗る行しかないので、
-    /// そこで `dd` `G` `J` を押したら Vim と同じ結果になる）。利用者がマウスなどでそこへ動かしたときは、
-    /// Shell が最後の行へ置き直す（[`Self::off_trailing_line`]）
+    /// ただし、カーソルが 1 度でもその空の行に乗ったら（[`Self::at_cursor`]。新しいタブで打って Enter・
+    /// 改行で終わらないテキストで `o<Esc>` と行を足したときなど）、利用者が足した行として数える（Vim のバッファには
+    /// カーソルの乗る行しかないので、そこから離れても `j` `G` `J` が Vim と同じになる）。ファイルから開いただけで
+    /// 乗っていない行へ、利用者がマウスなどで動かしたときは、Shell が最後の行へ置き直す
+    /// （[`Self::off_trailing_line`]）
     pub fn last_line(&self) -> usize {
         let last = self.raw_last_line();
         if !self.trailing_line && last > 0 && self.line_range(last).is_empty() {
@@ -185,8 +194,8 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     }
 
     /// `offset` が改行で終わるテキストの後ろの空の行にあれば、`k` と同じく最後の行の行頭。ほかはそのまま。
-    /// カーソルがその行にあるときに行として数えるテキスト（[`Self::at_cursor`]）でも、数えないものとして見る
-    /// （利用者がマウスなどでそこへ動かしたときに使う。[`crate::vim::off_trailing_line`]）
+    /// その行を行として数えるテキスト（[`Self::at_cursor`]）でも、数えないものとして見る
+    /// （利用者がマウスなどでそこへ動かしたときに使う。[`crate::vim::Vim::off_trailing_line`]）
     pub fn off_trailing_line(&self, offset: usize) -> usize {
         let last = self.raw_last_line();
         if last > 0 && self.line(offset) == last && self.line_range(last).is_empty() {

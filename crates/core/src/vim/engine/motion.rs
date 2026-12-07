@@ -348,8 +348,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 } else {
                     text.last_line()
                 };
-                // 改行で終わらないテキストで足した後ろの空の行（`o<Esc>`）にカーソルがあれば、そこが最後の行
-                // （[`VimText::at_cursor`]）なので、そこからの `j` も失敗する
+                // カーソルが乗った後ろの空の行（改行で終わらないテキストで `o<Esc>` と足した行など）は行として
+                // 数え、そこが最後の行（[`VimText::at_cursor`]）なので、そこからの `j` も失敗する
                 if line == edge {
                     return None;
                 }

@@ -121,7 +121,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab|c\ndef", "iXY<Esc>0giZ<Esc>", "abXY|Zc\ndef"),
     ("ab|c\ndef", "ciwXY<Esc>0giZ<Esc>", "XY|Z\ndef"),
     ("ab|c\ndef", "iX<Esc>j2giY<Esc>", "abXY|Yc\ndef"),
-    // 改行で終わらないテキストで足した後ろの空の行は、カーソルがその上にあれば行として数える
+    // 改行で終わらないテキストで足した後ろの空の行は、カーソルが乗ったので行として数える
     // （`o<Esc>` のあとの `dd` で上の行を消さない）。Ex の 0 行目（`:m0` `:m-2` `:-` を先頭の行で）
     ("  -|7", "o<Esc>j", "  -7\n|"),
     ("  -|7", "o<Esc>G", "  -7\n|"),
