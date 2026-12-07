@@ -1,0 +1,42 @@
+# T1 の 3 章「仕事 1（テーマ）」4（cargo xtask shot theme-to-disk）。設定ファイルのタブを閉じてから選ぶと、ディスクの
+# config.toml に書く。開き直して確かめる
+about = "設定ファイルを開いて閉じてからテーマを選ぶと、テーマが変わり、開き直した設定ファイルの preset の行が選んだ名前になっている（タブは変更なし）"
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz"
+'''
+
+[[step]]
+keys = "<C-,>"
+after = 800
+
+# Normal の Ctrl-W でタブを閉じる
+[[step]]
+keys = "<C-w>"
+after = 500
+
+[[step]]
+shot = "closed"
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "ayu dark<CR>"
+after = 800
+
+[[step]]
+shot = "chosen"
+
+[[step]]
+keys = "<C-,>"
+after = 800
+
+[[step]]
+shot = "reopened"

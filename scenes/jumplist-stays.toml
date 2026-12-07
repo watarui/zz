@@ -1,0 +1,50 @@
+# J1 の 5 章 4〜6（cargo xtask shot jumplist-stays）
+about = "Normal の Tab は何も起きない（Ctrl-O で戻ったあとでも進まない）。Visual モードの Ctrl-O は何も起きない。1 つ目のタブで G、gt で 2 つ目へ移って Ctrl-O を押しても 2 つ目の中だけ（1 つ目へは戻らない）"
+open = ["first.txt", "second.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "first.txt"
+lines = 200
+
+[[file]]
+name = "second.txt"
+lines = 200
+line.1 = "second file"
+
+# 開いた直後に選んでいるのは 2 つ目。gt で 1 つ目へ
+[[step]]
+keys = "gt"
+
+[[step]]
+keys = "G<C-o>"
+
+[[step]]
+shot = "ctrl-o"
+
+[[step]]
+keys = "<Tab>"
+
+[[step]]
+shot = "tab-key"
+
+[[step]]
+keys = "50Gv<C-o>"
+
+[[step]]
+shot = "visual-ctrl-o"
+
+[[step]]
+keys = "<Esc>G"
+
+[[step]]
+keys = "gt"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "other-tab-ctrl-o"

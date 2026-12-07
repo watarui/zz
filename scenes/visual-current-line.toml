@@ -1,0 +1,49 @@
+# margin-visual の絵で見つけたことの再現（cargo xtask shot visual-current-line）。Visual モードで、今の行の印
+# （行番号の太字と行の地の色。editor.highlight_current_line）がカーソルの行でなく、エディタの選択の終わり
+# （行で選ぶと次の行の頭）の行に付く。Normal に戻ると直る
+about = "Visual モードの今の行の印（行番号の太字と地の色）: v で下へ伸ばすとカーソルの行（ここは合っている）。V で下へ伸ばすと選択の次の行、V で上へ伸ばすと起点の次の行、v で上へ伸ばすと起点の行、Ctrl-V で下へ伸ばすと起点の行に付く。Esc で Normal に戻るとカーソルの行"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 40
+
+[[step]]
+keys = "3Gv3j"
+
+[[step]]
+shot = "char-down"
+
+[[step]]
+keys = "<Esc>10GV5j"
+
+[[step]]
+shot = "line-down"
+
+[[step]]
+keys = "<Esc>25GV5k"
+
+[[step]]
+shot = "line-up"
+
+[[step]]
+keys = "<Esc>35Gv3k"
+
+[[step]]
+shot = "char-up"
+
+[[step]]
+keys = "<Esc>5G<C-v>3jl"
+
+[[step]]
+shot = "block-down"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+shot = "normal"

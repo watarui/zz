@@ -1,0 +1,15 @@
+# M3 の 5 章 6 の前半（cargo xtask shot margin-file-line）。開いたままもう一度 zz ファイル:20 を渡す後半は、
+# 土台に 2 つ目の zz を起動する手順がないので場面にしていない
+about = "zz sample.txt:150 で開くと、開いたタブで 150 行目の下に 3 段見える"
+open = ["sample.txt:150"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+shot = "opened"

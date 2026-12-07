@@ -1,0 +1,86 @@
+# T1 の 3 章「仕事 1（テーマ）」1〜3・5（cargo xtask shot theme-into-tab）。4 は theme-to-disk、6 は theme-readonly。
+# 設定ファイルは場面の config で作っておく（ひな形から作らせると、ログの細かさが info になり debug の行が消えるため）
+about = "設定ファイルを開いたまま（Ctrl-,）テーマを選ぶと、設定ファイルのタブの preset の行が選んだ名前になり、タブが変更ありになり、テーマがその場で変わる。Ctrl-S で保存したあともテーマはそのまま。もう一度選んでから u で preset の行が戻る（テーマは次の読み直しまで選んだ Ayu Dark のまま）。preset の行を消してから選ぶと、[theme] の次の行に足される"
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz"
+'''
+
+[[step]]
+keys = "<C-,>"
+after = 800
+
+[[step]]
+shot = "settings"
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "tokyo"
+
+[[step]]
+shot = "theme-list"
+
+[[step]]
+keys = "<CR>"
+after = 800
+
+[[step]]
+shot = "chosen"
+
+[[step]]
+keys = "<C-s>"
+after = 1000
+
+[[step]]
+shot = "saved"
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "ayu"
+
+[[step]]
+keys = "<CR>"
+after = 800
+
+[[step]]
+shot = "chosen-again"
+
+[[step]]
+keys = "u"
+after = 500
+
+[[step]]
+shot = "undone"
+
+# 5: preset の行を消してから選ぶ → [theme] の次の行に足される
+[[step]]
+keys = "5Gdd"
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "one light"
+
+[[step]]
+keys = "<CR>"
+after = 800
+
+[[step]]
+shot = "line-added"

@@ -1,0 +1,32 @@
+# K1 の 6 章 4（cargo xtask shot key-guide-pending）。待ちのキーガイド（d のあと）は帯が低いので、カーソルが
+# 画面のいちばん下の行にあるときだけ上に出る。キーでは 3 段の余白が空くので、G のあとホイールで本文を
+# 戻し（カーソルは動かない）、いちばん下の行のあたりに置く
+about = "画面のいちばん下の行で d を打って間を空けると、待ちのキーガイドが上の端に見える"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "G"
+
+[[step]]
+wheel = -1
+at = [640, 400]
+
+[[step]]
+shot = "bottom-row"
+
+[[step]]
+keys = "d"
+after = 1500
+
+[[step]]
+wait_log = "key guide: band placed at Top (cursor row covered = true, overview = false)"
+
+[[step]]
+shot = "pending-top"
+
+[[step]]
+keys = "<Esc>"

@@ -1,0 +1,54 @@
+# P2d-D2 の 4 章 11（決定のあとの直しの 3。cargo xtask shot replace-preview-readonly）。タブを読み取り専用にするのは
+# コマンドパレットの「edit: toggle read only」。ボタンの位置は 1280 px の画面の絵で測った
+about = "読み取り専用のタブでプレビューを出し、Enter・適用・すべて置換を押すと、断りの知らせが出て、テキストは変わらず、プレビューは出たまま"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 40
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+keys = "toggle read only"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<Tab>cat"
+
+[[step]]
+keys = "<C-Enter>"
+after = 800
+
+[[step]]
+shot = "preview"
+
+[[step]]
+keys = "<CR>"
+after = 500
+
+[[step]]
+shot = "enter-refused"
+
+[[step]]
+click = [540, 76]
+after = 500
+
+[[step]]
+shot = "apply-refused"
+
+[[step]]
+click = [426, 76]
+after = 500
+
+[[step]]
+shot = "replace-all-refused"

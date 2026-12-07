@@ -1,0 +1,24 @@
+# M1 の 6 章 5（cargo xtask shot margin-insert）
+about = "Vim ON の Insert モードで、画面の下のほうで Enter を打ち続けると、カーソルの下に 3 段"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "30G"
+
+[[step]]
+keys = "A"
+
+[[step]]
+keys = "<CR>"
+repeat = 10
+
+[[step]]
+shot = "enter-held"
