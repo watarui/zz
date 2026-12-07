@@ -7,7 +7,7 @@ use super::operator::{REPORT, Register};
 use super::sync::After;
 use super::{Mode, Notice, Selection, Step, insert_at};
 use crate::sheet::{CellPos, Rect, edit};
-use crate::transform::edit::Replacement;
+use crate::transform::edit::TextEdit;
 use crate::vim::keymap::PutSide;
 
 /// 値がちょうど 1 つならその値（範囲をその値で埋める）
@@ -76,7 +76,7 @@ impl Step<'_, '_> {
     }
 
     /// `at` を左上にして値を並べて書く。見えている行にだけ書き、足りない分は末尾に行を足す
-    fn written(&self, at: CellPos, values: &[Vec<String>]) -> Option<Replacement> {
+    fn written(&self, at: CellPos, values: &[Vec<String>]) -> Option<TextEdit> {
         let (sheet, text) = (self.view.sheet, self.view.text);
         let mut rows = self.displayed_within(at.row..sheet.row_count());
         rows.truncate(values.len());

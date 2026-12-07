@@ -80,7 +80,7 @@ use zz_core::sheet::shown::Shown;
 use zz_core::sheet::sort_query::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
-use zz_core::transform::edit::Replacement;
+use zz_core::transform::edit::TextEdit;
 use zz_core::vim::{KeyGuide, ModeKind, TabRequest, Waiting};
 
 use filter::FilterBar;
@@ -194,7 +194,7 @@ pub(super) enum TablePaneEffect {
     /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
     ClearMessage,
     /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
-    Replace(Replacement),
+    Replace(TextEdit),
     Undo,
     Redo,
     /// 検索バーを開く・次 / 前の一致へ
