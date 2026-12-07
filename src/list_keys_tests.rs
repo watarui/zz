@@ -24,7 +24,7 @@ impl Render for Palette {
 fn ctrl_n_and_ctrl_p_move_list_selection(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
     });
     let (palette, cx) = cx.add_window_view(|window, cx| Palette {
         state: cx.new(|cx| CommandState::new(window, cx)),

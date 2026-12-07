@@ -22,7 +22,7 @@ use super::editor::TextChange;
 use super::key_input::key_input;
 use crate::rope_text::RopeText;
 
-/// 利用者が設定の `[keys.shortcuts]` で割り当てたキー（`keymap` が割り当てるときに置く）。
+/// 利用者が設定の `[keys.shortcuts]` で割り当てたキー（`shortcuts` が割り当てるときに置く）。
 /// 今の文脈で効くものは、Vim のモードの中でも Vim より先にアプリが受ける
 pub struct UserKeys(Keymap);
 
@@ -81,7 +81,7 @@ enum KeyRoute {
     Vim(KeyInput),
 }
 
-/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl。Linux では Super でも受ける。`keymap` と同じ）
+/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl。Linux では Super でも受ける。`shortcuts` と同じ）
 fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
     if cfg!(target_os = "macos") {
         modifiers.platform

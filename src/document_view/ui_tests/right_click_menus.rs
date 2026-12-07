@@ -43,7 +43,7 @@ fn open_in_root<'a>(
     let host: Arc<dyn crate::host::Host> = host;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let built = Rc::new(RefCell::new(None));

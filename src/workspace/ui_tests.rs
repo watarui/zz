@@ -101,7 +101,7 @@ fn open_launched<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
@@ -133,7 +133,7 @@ fn open_wrapped<'a, V: Render>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();

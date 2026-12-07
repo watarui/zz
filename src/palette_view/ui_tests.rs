@@ -48,7 +48,7 @@ fn open(
 ) -> (Entity<PaletteView>, Events, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
     });
     let (view, cx) =
         cx.add_window_view(|window, cx| PaletteView::new(content, Placement::Floating, window, cx));

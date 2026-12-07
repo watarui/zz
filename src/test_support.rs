@@ -9,7 +9,7 @@ use gpui_kit::{Action, ClipboardItem, ElementId, Entity, VisualTestContext};
 
 use crate::document_view::DocumentView;
 
-/// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`keymap` と同じ）
+/// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`shortcuts` と同じ）
 pub fn primary(key: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("cmd-{key}")

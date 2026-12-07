@@ -385,7 +385,7 @@ fn measure_diff(cx: &mut TestAppContext, old: &str) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
@@ -552,7 +552,7 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));

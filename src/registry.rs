@@ -1,4 +1,4 @@
-//! コマンドの表（レジストリ）。キーの割り当て（[`crate::keymap`]）・コマンドパレットの項目
+//! コマンドの表（レジストリ）。キーの割り当て（[`crate::shortcuts`]）・コマンドパレットの項目
 //! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
 //! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
@@ -14,7 +14,7 @@
 //! 割り当てたものを使う（文脈なしは、いちばん深い文脈と同じ深さに数える）。そのため、同じキーを文脈の重なる
 //! 別々のコマンドに割り当てるときは、先に効かせたいほうを後ろの行に置く（一覧の上下は、Linux の Ctrl-P の
 //! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。文脈の重なる同じキーは決めたものだけにし、
-//! その順を `keymap` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
+//! その順を `shortcuts` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
 //!
 //! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーと右クリックメニューはまとまり（[`MenuGroup`]・
 //! [`TabMenuGroup`]・[`EditorMenuGroup`]・[`TableMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの
@@ -68,7 +68,7 @@ use zz_core::vim::{self, VimOption};
 use KeyNotation::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, ViewToggle};
 use TabMenuState::{CheckedWhenPinned, DisabledWhenPinned, DisabledWithoutPath, Plain};
 
-/// キーの書き方（OS に依らない）。その OS のキーにするのは `keymap`。
+/// キーの書き方（OS に依らない）。その OS のキーにするのは `shortcuts`。
 ///
 /// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`KeyNotation::Primary`]）。Linux で Cmd キーを
 /// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`KeyNotation::PrimaryOrSuper`]）、コピー / ペースト / カットは

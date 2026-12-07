@@ -98,8 +98,8 @@ fn show(
 ) -> (Entity<DocumentView>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
-        crate::keymap::apply_shortcuts(&config.keys.shortcuts, cx);
+        crate::shortcuts::bind(cx);
+        crate::shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
         crate::theme::load(cx);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {

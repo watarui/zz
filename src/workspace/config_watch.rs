@@ -100,7 +100,7 @@ impl Workspace {
         crate::logger::set_level(self.config.log.level);
         crate::i18n::set_language(self.config.ui.language);
         // 割り当て直したキー（`[keys.shortcuts]`）が変わったかもしれない
-        crate::keymap::apply_shortcuts(&self.config.keys.shortcuts, cx);
+        crate::shortcuts::apply_shortcuts(&self.config.keys.shortcuts, cx);
         // 言語・キーが変わったかもしれないので、メニューを作り直す
         self.recent.refresh_menus(cx);
         // 置いたばかりのテーマファイルも使えるように、テーマと言語の定義ファイルも読み直す
