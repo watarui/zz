@@ -928,7 +928,7 @@ pub fn listed(
 /// Ctrl と `ch` を Vim が取るか（表に Ctrl の行があるか。場所と前置きは見ない）。取らないキーは
 /// アプリのショートカットに任せる
 #[must_use]
-pub fn takes_control(bindings: &[Binding], ch: char) -> bool {
+pub fn binds_ctrl(bindings: &[Binding], ch: char) -> bool {
     bindings
         .iter()
         .any(|binding| binding.chord == VimKey::Control(ch))
@@ -1143,7 +1143,7 @@ mod tests {
     /// 前にいたタブ）
     #[test]
     fn control_keys_taken_are_the_eleven_vim_uses() {
-        let taken: String = (' '..='~').filter(|&ch| takes_control(VIM, ch)).collect();
+        let taken: String = (' '..='~').filter(|&ch| binds_ctrl(VIM, ch)).collect();
         assert_eq!(taken, "^abdefruvxy");
     }
 

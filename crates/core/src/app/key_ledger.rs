@@ -1240,7 +1240,7 @@ mod tests {
     }
 
     /// 5 章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
-    /// もの。`keymap::takes_control`）すべて（表の順）
+    /// もの。`keymap::binds_ctrl`）すべて（表の順）
     #[test]
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes() {
         let mut taken: Vec<String> = Vec::new();
