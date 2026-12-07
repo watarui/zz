@@ -7,8 +7,9 @@
 //! 割り当て先（テキストオブジェクト・`f` などの 1 文字待ち・`z` `Z`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。
 //! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
 //!
-//! キーガイド（[`Grid::key_guide`]）も同じ表から作り、読み替えられる行だけを出す。
+//! キーガイド（[`Grid::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
 
+mod guide;
 pub(super) mod ledger;
 
 use std::iter;
@@ -19,10 +20,10 @@ use super::{Caret, Command, FindRequest, Grid, Mode, Place, Selection, Shape, St
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::search::Direction;
+use crate::vim::Prompt;
 use crate::vim::keymap::{
     self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VisualKind,
 };
-use crate::vim::{KeyGuide, Prompt, Waiting};
 
 /// 入力途中のキー（`2d3` `dg` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -305,36 +306,6 @@ impl Grid {
         keys.extend(self.pending.count.map(|count| count.to_string()));
         keys.extend(self.pending.prefix.map(Lead::key));
         keys
-    }
-
-    /// 続きのキーを待っているなら、その待ち（キーガイドを出すもの。表では `g` `<Leader>` のあとと、Normal の `]` `[` の
-    /// あとだけ。Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはない）
-    #[must_use]
-    pub fn waiting(&self) -> Option<Waiting> {
-        let place = self.place()?;
-        match self.pending.prefix? {
-            Lead::G => Some(Waiting::G(place)),
-            Lead::Bracket(direction) if place == keymap::Place::Normal => {
-                Some(Waiting::Bracket(direction, place))
-            }
-            Lead::Leader => Some(Waiting::Leader(place)),
-            Lead::Bracket(_) | Lead::Z | Lead::Scroll => None,
-        }
-    }
-
-    /// 今の待ちで出すキーガイド。割り当ての表のうち、表で受け付ける（読み替えられる）行だけから作る
-    #[must_use]
-    pub fn key_guide(&self) -> Option<KeyGuide> {
-        let waiting = self.waiting()?;
-        let place = self.place()?;
-        let accepted: Vec<Binding> = self
-            .settings
-            .bindings
-            .iter()
-            .filter(|binding| translated(binding.bound, place).is_some())
-            .copied()
-            .collect();
-        Some(waiting.guide(&accepted, &self.settings.leader))
     }
 
     /// キーを打つ場所（割り当ての表を引くときの場所）。セルを書いている途中は `None`

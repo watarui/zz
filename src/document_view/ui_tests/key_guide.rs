@@ -33,13 +33,20 @@ fn pause(cx: &mut VisualTestContext) {
 fn hints(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
-) -> Option<Vec<(&'static str, &'static str)>> {
+) -> Option<Vec<(String, &'static str)>> {
     view.read_with(cx, |view, cx| {
         view.shown_key_guide(cx).map(|hints| {
             let entries = hints.entries.iter();
-            entries.map(|hint| (hint.keys, hint.description)).collect()
+            entries
+                .map(|hint| (hint.keys.to_string(), hint.description))
+                .collect()
         })
     })
+}
+
+/// キーガイドの 1 行（キーと説明）
+fn row(keys: &str, description: &'static str) -> (String, &'static str) {
+    (keys.to_string(), description)
 }
 
 /// 出しているキーガイドの、中身つきの行（キーと中身）
@@ -69,8 +76,11 @@ fn pausing_after_g_shows_the_keys_that_can_follow(cx: &mut TestAppContext) {
     assert!(!drawn(cx));
     wait(cx, KEY_GUIDE_DELAY / 5);
     let shown = hints(&view, cx).expect("the hints are shown");
-    assert!(shown.contains(&("g", "Go to the first line")), "{shown:?}");
-    assert!(shown.contains(&("u", "Make lowercase")), "{shown:?}");
+    assert!(
+        shown.contains(&row("g", "Go to the first line")),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&row("u", "Make lowercase")), "{shown:?}");
     assert!(drawn(cx));
 }
 
@@ -124,14 +134,20 @@ fn each_key_restarts_the_pause(cx: &mut TestAppContext) {
     assert!(!drawn(cx), "`2` を打ってからは、まだ間が空いていない");
     pause(cx);
     let operator = hints(&view, cx).expect("the hints are shown");
-    assert!(operator.contains(&("d", "The whole line")), "{operator:?}");
+    assert!(
+        operator.contains(&row("d", "The whole line")),
+        "{operator:?}"
+    );
     // 待ちが変わったら、前のキーガイドを消して、間が空いてから次のキーガイドを出す
     keys(cx, "i");
     assert!(!drawn(cx));
     pause(cx);
     let objects = hints(&view, cx).expect("the hints are shown");
-    assert!(objects.contains(&("w", "Word")), "{objects:?}");
-    assert!(!objects.contains(&("d", "The whole line")), "{objects:?}");
+    assert!(objects.contains(&row("w", "Word")), "{objects:?}");
+    assert!(
+        !objects.contains(&row("d", "The whole line")),
+        "{objects:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -151,7 +167,7 @@ fn the_hints_are_shown_in_visual_mode(cx: &mut TestAppContext) {
     keys(cx, "jwvi");
     pause(cx);
     let shown = hints(&view, cx).expect("the hints are shown");
-    assert!(shown.contains(&("\" ' `", "Quoted string")), "{shown:?}");
+    assert!(shown.contains(&row("\" ' `", "Quoted string")), "{shown:?}");
     keys(cx, "\"");
     assert!(!drawn(cx));
     assert_eq!(mode(&view, cx), ModeKind::Visual);
@@ -232,9 +248,9 @@ fn pausing_after_g_in_the_table_view_shows_the_keys_the_table_takes(cx: &mut Tes
     assert_eq!(
         hints(&view, cx),
         Some(vec![
-            ("g", "Go to the first line"),
-            ("t", "Next tab"),
-            ("T", "Previous tab"),
+            row("g", "Go to the first line"),
+            row("t", "Next tab"),
+            row("T", "Previous tab"),
         ])
     );
     render(cx);
@@ -254,7 +270,59 @@ fn pausing_after_g_in_the_table_view_shows_the_keys_the_table_takes(cx: &mut Tes
     // オペレータのあとの `g` も、表で受け付けるものだけ
     keys(cx, "dg");
     pause(cx);
-    assert_eq!(hints(&view, cx), Some(vec![("g", "Go to the first line")]));
+    assert_eq!(
+        hints(&view, cx),
+        Some(vec![row("g", "Go to the first line")])
+    );
+}
+
+/// 表表示でも、オペレータ（`d` `y` `c`）のあとで間が空くとキーガイドを出す（表の読み替えから作ったもの）。
+/// 次のキーはそのまま効き、帯は消える
+#[gpui_kit::test]
+fn pausing_after_an_operator_in_the_table_view_shows_what_it_applies_to(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "jd");
+    assert!(!drawn(cx), "打った直後は出さない");
+    pause(cx);
+    let shown = hints(&view, cx).expect("the hints are shown");
+    assert_eq!(shown.first(), Some(&row("d", "The whole row")), "{shown:?}");
+    assert!(
+        shown.contains(&row(
+            "l w W e E",
+            "The cell (with a count, more to the right)"
+        )),
+        "{shown:?}"
+    );
+    assert!(drawn(cx));
+    keys(cx, "d");
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(text(&view, cx), "a,b,c\ng,h,i\nj,k,l\n");
+}
+
+/// 表表示でも、カーソルのセルの行が帯にかかるとき（いちばん下の行にいる）は、帯を上の端に出す
+#[gpui_kit::test]
+fn the_band_moves_to_the_top_when_it_would_cover_the_cursor_row_of_the_table(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.csv", &super::big(300, 3), table);
+    keys(cx, "G");
+    render(cx);
+    keys(cx, "d");
+    pause(cx);
+    // 出す場所は、描いて帯の高さが分かってから決まる
+    render(cx);
+    render(cx);
+    assert_eq!(super::cursor(&view, cx), (299, 0));
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        let cell = window.find(super::cell(299, 0)).bounds();
+        assert!(band.bottom() <= cell.top(), "{band:?} {cell:?}");
+        assert_eq!(band.size.width, window.viewport_size().width);
+        let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
+        assert!(cell.bottom() <= status_top, "{cell:?} {status_top:?}");
+    });
+    assert!(hints(&view, cx).is_some());
 }
 
 /// フォーカスがほかへ移ったら（検索バーを開いた）消える
@@ -384,7 +452,7 @@ fn pausing_after_a_quote_shows_the_registers_with_their_contents(cx: &mut TestAp
         [('"', first.clone()), ('a', first), ('%', file)]
     );
     let table = hints(&view, cx).expect("the hints are shown");
-    assert!(table.contains(&("a-z", "Named register")), "{table:?}");
+    assert!(table.contains(&row("a-z", "Named register")), "{table:?}");
     assert!(drawn(cx));
     // 出ている行のキーを打てば、そのレジスタが選ばれる
     keys(cx, "ap");

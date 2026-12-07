@@ -1103,10 +1103,14 @@ fn a_digit_after_g_drops_the_pending_keys() {
 }
 
 /// キーガイドの行のキー（`( ) b` のように空白で区切る）
-fn hinted_keys(grid: &Harness) -> Vec<&'static str> {
+fn hinted_keys(grid: &Harness) -> Vec<String> {
     let hints = grid.grid.key_guide();
     hints.map_or_else(Vec::new, |hints| {
-        hints.entries.iter().map(|hint| hint.keys).collect()
+        hints
+            .entries
+            .iter()
+            .map(|hint| hint.keys.to_string())
+            .collect()
     })
 }
 
@@ -1143,14 +1147,71 @@ fn g_hints_list_only_the_keys_the_table_takes() {
     );
 }
 
-/// 待っていないとき（オペレータのあと・書いている途中も）は、キーガイドを出さない
+/// 待っていないとき（回数だけ・書いている途中・オペレータのあとの `z` も）は、キーガイドを出さない
 #[test]
-fn hints_are_only_for_the_g_prefix() {
-    for keys in ["", "2", "d", "2d3", "v", "i", "dz"] {
+fn hints_are_only_while_waiting() {
+    for keys in ["", "2", "v", "i", "dz"] {
         let mut grid = Harness::new(TABLE);
         grid.keys(keys);
         assert_eq!(grid.grid.waiting(), None, "{keys:?}");
         assert_eq!(grid.grid.key_guide(), None, "{keys:?}");
+    }
+}
+
+/// オペレータ（`d` `y` `c`）のあとも本文と同じくキーガイドを出す。中身は割り当ての表を表の言葉に読み替えたもの:
+/// 同じオペレータを重ねるキーが先頭、ほかは表の順で、同じ説明のキーは 1 行にまとめる
+#[test]
+fn operator_hints_come_from_the_table_reading() {
+    let rest = [
+        ("l w W e E", "The cell (with a count, more to the right)"),
+        ("k", "This row and the previous"),
+        ("j", "This row and the next"),
+        ("$", "To the end of the row"),
+        ("G", "To the last row"),
+        ("g", "More commands follow"),
+    ];
+    let cases = [
+        ("d", VimOperator::Delete, ("d", "The whole row")),
+        ("2d3", VimOperator::Delete, ("d", "The whole row")),
+        ("y", VimOperator::Yank, ("y", "The whole row")),
+        ("c", VimOperator::Change, ("c", "The cell")),
+    ];
+    for (keys, operator, doubled) in cases {
+        let mut grid = Harness::new(TABLE);
+        grid.keys(keys);
+        assert_eq!(
+            grid.grid.waiting(),
+            Some(Waiting::Operator(operator)),
+            "{keys}"
+        );
+        let guide = grid.grid.key_guide().expect("キーガイド");
+        let entries: Vec<(&str, &str)> = guide
+            .entries
+            .iter()
+            .map(|hint| (hint.keys.as_ref(), hint.description))
+            .collect();
+        assert_eq!(entries, [[doubled].as_slice(), &rest].concat(), "{keys}");
+        assert_eq!(guide.note, None, "表で受け付けるキーを出し切る");
+    }
+}
+
+/// オペレータのあとのキーガイドに出るキーは受け付け、出ない ASCII の 1 文字は受け付けない。数字（回数）と、
+/// そのあとに受けるキーのない `]` `[` だけは、受け付けるが出さない
+#[test]
+fn operator_hints_match_the_keys_the_table_takes() {
+    for prefix in ["d", "2d", "y", "c"] {
+        let mut grid = Harness::new(TABLE);
+        grid.keys(prefix);
+        let mut listed: Vec<char> = hinted_keys(&grid)
+            .concat()
+            .chars()
+            .filter(|ch| *ch != ' ')
+            .chain('1'..='9')
+            .chain(['[', ']'])
+            .collect();
+        listed.sort_unstable();
+        let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
+        assert_eq!(accepted, String::from_iter(listed), "{prefix} のあと");
     }
 }
 

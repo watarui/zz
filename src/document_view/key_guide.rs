@@ -10,8 +10,8 @@
 //! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
 //!
 //! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
-//! カーソルの行が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に出す。帯の高さは
-//! 描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
+//! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
+//! 出す。帯の高さは描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
 
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -30,7 +30,8 @@ pub(super) const BAND_ID: &str = "key-guide";
 
 /// キーガイドの 1 項目（キーと説明）の幅。帯の幅に入るだけ横に並べ、入らなければ次の段へ送る
 const ENTRY_WIDTH: f32 = 264.;
-/// キーの欄の幅（いちばん長い `( ) b` が入る）
+/// キーの欄の幅（決まった表でいちばん長い `( ) b` が入る）。割り当ての表から作る、同じ説明のキーをまとめたもの
+/// （表の `l w W e E`）はこれより長いことがあり、そのときはキーの分だけ広げる（説明が短くなる）
 const KEYS_WIDTH: f32 = 52.;
 
 /// キーガイドを出す相手: 待ちと、そのときの打ちかけのキー。同じ待ちが続いても（`d` のあとの回数）、
@@ -150,19 +151,23 @@ impl DocumentView {
     }
 
     /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
-    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）。表表示では、本文は表の下に
-    /// 隠れているので重ならないとみなす（ステータスバーのすぐ上に出す）
+    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）。表表示では、カーソルのセルの行と
+    /// 重なるかを見る（本文は表の下に隠れている）
     fn measure_key_guide(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let state = self.state.clone();
-        let cursor = self.body.table().is_none().then(|| self.shown_cursor(cx));
+        let table = self.body.table().cloned();
+        let cursor = table.is_none().then(|| self.shown_cursor(cx));
         canvas(
             move |band, window, cx| {
-                let caret =
-                    cursor.and_then(|cursor| state.read(cx).range_to_bounds(&(cursor..cursor)));
-                let covered = caret.is_some_and(|caret| {
-                    caret.bottom() > band.top() && caret.top() < band.bottom()
-                });
+                let row = match &table {
+                    Some(table) => table.read(cx).cursor_row_span(cx),
+                    None => cursor
+                        .and_then(|cursor| state.read(cx).range_to_bounds(&(cursor..cursor)))
+                        .map(|caret| (caret.top(), caret.bottom())),
+                };
+                let covered =
+                    row.is_some_and(|(top, bottom)| bottom > band.top() && top < band.bottom());
                 window.defer(cx, move |_, cx| {
                     let _ = this.update(cx, |this, cx| {
                         if this.key_guide.placement == Placement::Measuring {
@@ -208,7 +213,7 @@ impl DocumentView {
                 .gap_2()
                 .child(
                     div()
-                        .w(px(KEYS_WIDTH))
+                        .min_w(px(KEYS_WIDTH))
                         .flex_none()
                         .font_family(theme.mono_font_family.clone())
                         .text_color(theme.foreground)

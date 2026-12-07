@@ -1084,7 +1084,7 @@ mod tests {
             .map_or_else(Vec::new, |hints| hints.entries);
         let keys: Vec<(&str, &str)> = entries
             .iter()
-            .map(|entry| (entry.keys, entry.description))
+            .map(|entry| (entry.keys.as_ref(), entry.description))
             .filter(|(_, description)| description.contains("display row"))
             .collect();
         assert_eq!(

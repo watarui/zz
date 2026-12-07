@@ -16,10 +16,16 @@ fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Pane
 }
 
 /// 出しているキーガイドのキー
-fn hinted(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Vec<&'static str>> {
+fn hinted(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     view.read_with(cx, |view, cx| {
         let hints = view.shown_key_guide(cx)?;
-        Some(hints.entries.iter().map(|hint| hint.keys).collect())
+        Some(
+            hints
+                .entries
+                .iter()
+                .map(|hint| hint.keys.to_string())
+                .collect(),
+        )
     })
 }
 
@@ -65,7 +71,10 @@ fn the_leader_hints_come_sooner(cx: &mut TestAppContext) {
     assert_eq!(hinted(&view, cx), None);
     wait(cx, LEADER_GUIDE_DELAY / 5);
     // キーの文字の順（設定で足したキーも同じ並べ方）
-    assert_eq!(hinted(&view, cx), Some(vec!["/", "d", "f", "k", "p"]));
+    assert_eq!(
+        hinted(&view, cx),
+        Some(["/", "d", "f", "k", "p"].map(String::from).to_vec())
+    );
     keys(cx, "<esc>");
     assert_eq!(hinted(&view, cx), None);
 }

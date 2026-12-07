@@ -12,6 +12,7 @@
 //! （[`Vim::key_guide`]。[`GuideContent`]）。覚えているものとテキストを読むだけで、中身は先頭の数十文字しか
 //! 取り出さない（大きなレジスタやとても長い 1 行を写さない）。
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -35,10 +36,11 @@ pub const KEY_GUIDE_DELAY: Duration = Duration::from_millis(600);
 pub const LEADER_GUIDE_DELAY: Duration = Duration::from_millis(150);
 
 /// キーガイドの 1 行
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideEntry {
-    /// 打つキー。同じ説明のキーは空白で区切って並べ（`( ) b`）、続きの文字は範囲で書く（`a-z`）
-    pub keys: &'static str,
+    /// 打つキー。同じ説明のキーは空白で区切って並べ（`( ) b`）、続きの文字は範囲で書く（`a-z`）。
+    /// 決まった表のものは書いたまま、割り当ての表から作るもの（同じ説明のキーをまとめる）は作った文字列
+    pub keys: Cow<'static, str>,
     /// 説明（英語。Shell が今の言語に訳す）
     pub description: &'static str,
 }
@@ -356,7 +358,10 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
 }
 
 const fn entry(keys: &'static str, description: &'static str) -> GuideEntry {
-    GuideEntry { keys, description }
+    GuideEntry {
+        keys: Cow::Borrowed(keys),
+        description,
+    }
 }
 
 /// オペレータのあとの、代表的なモーション（ほかのモーションも受け付ける）

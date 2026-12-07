@@ -65,6 +65,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
 use gpui_kit::{
@@ -347,6 +348,38 @@ impl GridPane {
     /// 今の待ちで出すキーガイド（表で受け付けるキーだけ）
     pub(super) fn key_guide(&self) -> Option<KeyGuide> {
         self.grid.key_guide()
+    }
+
+    /// カーソルの行の、上端と下端（ウインドウの座標。表が最後に配置した場所とスクロールから求める）。
+    /// キーガイドの帯がカーソルの行にかかるかを見る。見せる行にないときは `None`
+    pub(super) fn cursor_row_span(&self, cx: &App) -> Option<(Pixels, Pixels)> {
+        let height = metrics::row_height(cx.theme().mono_font_size);
+        let top = self.top.get();
+        let row = self.grid.cursor().row;
+        let pinned = self.pinned();
+        // 見出しは、列の番号の段と、その下に固定した行
+        if pinned == Some(row) {
+            return Some((top + height, top + height * 2.));
+        }
+        let index = self.displayed().index_without(row, pinned)?;
+        let header = if pinned.is_some() {
+            height * 2.
+        } else {
+            height
+        };
+        let scroll = self
+            .table
+            .read(cx)
+            .vertical_scroll_handle
+            .0
+            .borrow()
+            .base_handle
+            .offset()
+            .y;
+        #[expect(clippy::cast_precision_loss, reason = "行の数は f64 で正確に表せる")]
+        let index = index as f64;
+        let row_top = top + header + Pixels::from(height.to_f64() * index + scroll.to_f64());
+        Some((row_top, row_top + height))
     }
 
     /// ステータスバーに出す位置 `行:列`（1 始まり）

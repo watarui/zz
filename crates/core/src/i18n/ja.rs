@@ -1677,6 +1677,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The automatic comparison with Neovim (the diff test) also treats these differences as allowed.",
         "この章の違いは、Neovim との自動の比べ（差分テスト）でも「違ってよい」として扱っている。",
     ),
+    ("The cell", "このセル"),
+    (
+        "The cell (with a count, more to the right)",
+        "このセル（回数で右へ広げる）",
+    ),
     (
         "The commented lines around the cursor",
         "カーソルのまわりのコメントの行",
@@ -1787,6 +1792,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "元に戻す履歴がテキストと合わなかったので、履歴を捨てました（何も戻していません）",
     ),
     ("The whole line", "行全体"),
+    ("The whole row", "行全体"),
     ("Theme set to {}", "テーマを {} にしました"),
     (
         "They count as kanji (人々 is one word; `w` goes to the next word)",
@@ -1807,6 +1813,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("This line and the next", "この行と次の行"),
     ("This line and the previous", "この行と前の行"),
+    ("This row and the next", "この行と次の行"),
+    ("This row and the previous", "この行と前の行"),
     ("To a character on the line", "行の中の、次に打つ文字まで"),
     ("To a search match", "検索で見つけた所まで"),
     ("To that percentage of the file", "ファイルのその割合の行へ"),
@@ -1817,6 +1825,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("To the end of the WORD", "WORD の終わりまで"),
     ("To the end of the line", "行末まで"),
     ("To the end of the paragraph", "段落の終わりまで"),
+    ("To the end of the row", "行の終わりまで"),
     ("To the end of the word", "単語の終わりまで"),
     (
         "To the first non-blank character (a count goes down lines)",
@@ -1826,7 +1835,9 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "To the first non-blank character of the line",
         "行の最初の空白でない文字へ",
     ),
+    ("To the first row", "最初の行まで"),
     ("To the last line", "最後の行まで"),
+    ("To the last row", "最後の行まで"),
     ("To the matching bracket", "対になる括弧へ"),
     ("To the middle line of the screen", "画面の真ん中の行へ"),
     ("To the next WORD", "次の WORD まで"),

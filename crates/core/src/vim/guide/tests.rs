@@ -273,7 +273,7 @@ fn listed(hints: &KeyGuide) -> Vec<char> {
     hints
         .entries
         .iter()
-        .flat_map(|entry| expand(entry.keys))
+        .flat_map(|entry| expand(&entry.keys))
         .collect()
 }
 

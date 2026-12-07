@@ -73,7 +73,7 @@ fn leader_waits_for_the_next_key() {
     let listed: Vec<_> = hints
         .entries
         .iter()
-        .map(|hint| (hint.keys, hint.description))
+        .map(|hint| (hint.keys.as_ref(), hint.description))
         .collect();
     assert_eq!(
         listed,
