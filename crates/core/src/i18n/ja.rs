@@ -1158,7 +1158,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "下 / 上に行を開いて入力する",
     ),
     ("Open a line below and insert", "下に行を開いて入力する"),
-    ("Open the find bar", "検索バーを開く"),
+    ("Open the Find Bar", "検索バーを開く"),
     ("Open the list of zz keys", "zz のキーの一覧を開く"),
     (
         "Opened read-only: the file is tracked by git",

@@ -160,7 +160,7 @@ const TABLE: &[Section<TableMeaning>] = &[
             ),
             item(
                 &[TableMeaning::Find(FindRequest::Open)],
-                crate::text!("Open the find bar"),
+                crate::text!("Open the Find Bar"),
             ),
             item(
                 &[

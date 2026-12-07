@@ -137,7 +137,7 @@ const fn describe(key: TableMeaning) -> &'static str {
         TableMeaning::SwapEnds => crate::text!("Go to the other end of the selection"),
         TableMeaning::Undo => crate::text!("Undo"),
         TableMeaning::Redo => crate::text!("Redo"),
-        TableMeaning::Find(FindRequest::Open) => crate::text!("Open the find bar"),
+        TableMeaning::Find(FindRequest::Open) => crate::text!("Open the Find Bar"),
         TableMeaning::Find(FindRequest::Next) => crate::text!("Next search match"),
         TableMeaning::Find(FindRequest::Previous) => crate::text!("Previous search match"),
         TableMeaning::CommandLine => crate::text!("Type an Ex command"),
