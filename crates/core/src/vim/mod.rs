@@ -55,17 +55,6 @@ pub fn cursor_leaving_insert<T: TextSource + ?Sized>(text: &T, offset: usize) ->
     text::VimText::new(text).cursor_leaving_insert(offset)
 }
 
-/// Vim の外（マウスなど）でカーソルが動いた先が、改行で終わるテキストの後ろの空の行（エディタコンポーネントは
-/// 行として描くが、Vim は行として数えない。`j` `G` も行かない）なら、`k` と同じく最後の行の行頭。ほかはそのまま。
-///
-/// Shell は、利用者がマウスなどでそこへ動かしたら（Insert モードを除く）、置き直してから Vim に知らせる。
-/// 入れてしまうと、カーソルがある間だけ Vim がその行を数えるので、`j` `G` の動きが途中で変わる。
-/// Shell が自分で置いたもの（チャットの書き始め・差分の印の行など）は置き直さない
-#[must_use]
-pub fn off_trailing_line<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
-    text::VimText::new(text).off_trailing_line(offset)
-}
-
 /// `]c` `[c` の行き先の行（0 始まり）。`changes` は変更の始まりの行（昇順）、`line` は今の行。
 ///
 /// 回数分たどり、途中で尽きたらそこで止まる。1 つも動けなければ `None`（Neovim の差分モードと同じ。
@@ -107,6 +96,12 @@ pub struct Vim {
     retyping: bool,
     /// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っているなら `Some`
     one_command: Option<OneCommand>,
+    /// 改行で終わるテキストの後ろの空の行（終わりの空の行）を、行として覚えているか。キーなどを受けるたびに見る
+    /// カーソル（Visual モードなら動く側の端、Insert モードで Vim の外で動いたなら動く前の位置も）が 1 度でも
+    /// 乗ったら覚え、テキストが改行で終わらなくなったら忘れる（[`text::VimText::at_cursor`]）。ファイルを読み
+    /// 直したときも忘れる（[`Vim::text_reloaded`]）。覚えていなければ、最後の改行は最後の行の終わりの印
+    /// （Neovim がファイルを読んだときと同じ）
+    trailing_line: bool,
 }
 
 impl Default for Vim {
@@ -128,12 +123,35 @@ impl Vim {
             macro_depth: 0,
             retyping: false,
             one_command: None,
+            trailing_line: false,
         }
     }
 
     /// 設定を変える（設定ファイルを読み直したときなど）
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
+    }
+
+    /// ファイルを読み直した（開き直した）: 終わりの空の行を行として覚えていたら忘れる（ファイルから開いただけの
+    /// テキストと同じく、最後の改行は最後の行の終わりの印）
+    pub fn text_reloaded(&mut self) {
+        self.trailing_line = false;
+    }
+
+    /// Vim の外（マウスなど）でカーソルが動いた先が、改行で終わるテキストの後ろの空の行（エディタコンポーネントは
+    /// 行として描く）で、Vim がその行を行として覚えていなければ（ファイルから開いただけのテキストなど。`j` `G` も
+    /// 行かない）、`k` と同じく最後の行の行頭。ほかはそのまま。
+    ///
+    /// Shell は、利用者がマウスなどでそこへ動かしたら（Insert モードを除く）、置き直してから Vim に知らせる。
+    /// 入れてしまうと、カーソルが乗ったので Vim がその行を覚え、開いた直後と `j` `G` の動きが変わる。
+    /// Shell が自分で置いたもの（チャットの書き始め・差分の印の行など）は置き直さない
+    #[must_use]
+    pub fn off_trailing_line<T: TextSource + ?Sized>(&self, text: &T, offset: usize) -> usize {
+        if self.trailing_line {
+            offset
+        } else {
+            text::VimText::new(text).off_trailing_line(offset)
+        }
     }
 
     #[must_use]

@@ -39,9 +39,10 @@
 //!   （Neovim は 'autoindent' のとき消す）
 //! - 前置き・1 文字を待つキー・オペレータのあとの Ctrl のキー（`g<C-d>` `f<C-r>` `d<C-r>`）: zz はそれだけを
 //!   打ったのと同じに効く（Neovim は何もしない）
-//! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を行として数えないが、ここでは
-//!   Neovim に 1 行として渡すので、比べても意味がない。編集で最後の行が空になったら、そのあとの
-//!   コマンドは比べない（[`Skip::EmptyLastLine`]。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
+//! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を、カーソルが乗るまで行として数えないが、
+//!   ここでは Neovim に 1 行として渡すので、比べても意味がない。編集で空の最後の行ができたら（空にした・
+//!   `]<Space>` で足したなど）、カーソルがそこに乗るまでのコマンドは比べない（[`Skip::EmptyLastLine`]。
+//!   乗ったあとは zz も行として数えるので比べる。`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（`gr*` `[d` など。Visual の `*` `#` は zz にもある）。zz に入れた `Q` と Visual Line の
 //!   `@` `Q` は、決めた中身のマクロ（[`MACROS`]）で作る。`]<Space>` `[<Space>` も作る（[`blank_lines_command`]）
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
@@ -957,11 +958,13 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut failed_before = false;
         let mut g_after_failure = false;
         for key in key_tokens(&case.commands.concat()) {
-            // 改行で終わらないテキストとして比べるなら、最後の行が空になったあとのコマンドは比べない
-            // （[`Skip::EmptyLastLine`]。Insert モードで打っている間は、打ち終えて空でなくなることがあるので見ない）
+            // 改行で終わらないテキストとして比べるなら、最後の行が空になり、zz がまだ行として数えない（カーソルが
+            // 乗っていない）あとのコマンドは比べない（[`Skip::EmptyLastLine`]。Insert モードで打っている間は、
+            // 打ち終えて空でなくなることがあるので見ない）
             let empty_last_line = !ends_with_newline()
                 && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
-                && vim.text.as_str().ends_with('\n');
+                && vim.text.as_str().ends_with('\n')
+                && !counts_trailing_line(&vim);
             known = known
                 .or(empty_last_line.then_some(Skip::EmptyLastLine))
                 .or_else(|| known_difference(&vim, key, typed))
@@ -1002,6 +1005,17 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         (outcome, known)
     }))
     .ok()
+}
+
+/// 次のキーで zz が、改行で終わるテキストの後ろの空の行を行として数えるか（カーソルが乗ったのを覚えているか、
+/// いま乗っている。[`VimText::at_cursor`]）
+fn counts_trailing_line(vim: &Harness) -> bool {
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    VimText::at_cursor(&vim.text, cursor, vim.vim.trailing_line).counts_trailing_line()
 }
 
 /// キーを 1 つずつに分ける（`<Esc>` などは 1 つ）
@@ -1164,7 +1178,8 @@ fn backwards_ex_range(vim: &Harness, key: &str) -> bool {
     }
     let text = command_line.text.trim_start_matches(':');
     let digits = text.chars().take_while(char::is_ascii_digit).count();
-    let lines = VimText::new(&vim.text).last_line() + 1;
+    let lines =
+        VimText::at_cursor(&vim.text, vim.selection.start, vim.vim.trailing_line).last_line() + 1;
     text[digits..].starts_with(",$")
         && text[..digits]
             .parse::<usize>()
@@ -1631,7 +1646,7 @@ fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
         }
         _ => return false,
     };
-    let text = VimText::at_cursor(&vim.text, vim.selection.start);
+    let text = VimText::at_cursor(&vim.text, vim.selection.start, vim.vim.trailing_line);
     count.is_some_and(|count| count >= 3) && text.line(vim.selection.start) == text.last_line()
 }
 
@@ -2089,7 +2104,7 @@ fn every_skip_has_a_case() {
             Skip::BracketObjectPastTheLine => ("|x\n(a)", "di("),
             Skip::AroundWordPastTheLine => ("|  \nfoo", "daw"),
             Skip::JoinFromLastLine => ("a|b", "3J"),
-            Skip::EmptyLastLine => ("a\n|b", "S<Esc>k"),
+            Skip::EmptyLastLine => ("|ab\ncd", "<C-v>j$dj"),
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
             Skip::QuoteBetweenStrings => ("\"a\" |b \"c\"", "di\""),
@@ -2394,15 +2409,18 @@ fn only_blocks_over_lines_with_wide_characters_are_skipped() {
     }
 }
 
-/// 改行で終わらないテキストとして比べるとき（`ZZ_VIM_EOL` なし）、最後の行が空になったあとのキーは比べない
-/// （最後の空の行を、Neovim は行として持ち、zz はテキストの終わりとして扱う。[`Skip::EmptyLastLine`]）
+/// 改行で終わらないテキストとして比べるとき（`ZZ_VIM_EOL` なし）、最後の行が空になり、カーソルがまだそこに
+/// 乗っていないあとのキーは比べない（最後の空の行を、Neovim は行として持ち、zz はカーソルが乗るまでテキストの
+/// 終わりとして扱う。[`Skip::EmptyLastLine`]）
 #[test]
 fn keys_after_the_last_line_becomes_empty_are_skipped() {
-    assert!(skipped("a\n|b", "S<Esc>k").is_some());
-    assert!(skipped("a\n|b", "ddo<Esc>x").is_some());
+    assert_eq!(skipped("|ab\ncd", "<C-v>j$dj"), Some(Skip::EmptyLastLine));
     // 空にしたキーまでは比べる。最後でない行が空になっても比べる
-    assert_eq!(skipped("a\n|b", "S<Esc>"), None);
+    assert_eq!(skipped("|ab\ncd", "<C-v>j$d"), None);
     assert_eq!(skipped("|a\nb", "S<Esc>j"), None);
+    // カーソルが乗った最後の空の行は zz も行として数えるので、離れたあとも比べる
+    assert_eq!(skipped("a\n|b", "S<Esc>kj"), None);
+    assert_eq!(skipped("a\n|b", "ddo<Esc>kx"), None);
 }
 
 /// `%` は Neovim に組み込みの `%` と比べる（matchit を読み込まない。モジュールの説明）。Neovim があるときだけ

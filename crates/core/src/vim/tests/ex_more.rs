@@ -374,15 +374,16 @@ fn the_empty_line_after_the_final_newline_is_not_a_line() {
 }
 
 /// 改行で終わるテキストの後ろの空の行（Neovim のバッファにない行）は、マウスなどでそこへ動いても `k` と同じく
-/// 最後の行へ置き直す（[`crate::vim::off_trailing_line`]。Shell が置き直してから Vim に知らせる）。
-/// 置き直せば、開いた直後と押したあとで `j` `G` などの動きが変わらない
+/// 最後の行へ置き直す（[`crate::vim::Vim::off_trailing_line`]。Shell が置き直してから Vim に知らせる）。
+/// 置き直せば、開いた直後と押したあとで `j` `G` などの動きが変わらない（カーソルが乗って行として覚えた後ろの
+/// 空の行は置き直さない。`tests/trailing_line.rs`）
 #[test]
 fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
     use crate::text::Buffer;
-    use crate::vim::off_trailing_line;
+    use crate::vim::Vim;
 
     let click = |vim: &mut Harness, offset: usize| {
-        let placed = off_trailing_line(&vim.text, offset);
+        let placed = vim.vim.off_trailing_line(&vim.text, offset);
         vim.selection = placed..placed;
         vim.handle(Event::SelectionChanged);
     };
@@ -410,7 +411,7 @@ fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
         ("\n", 1, 0),
     ] {
         assert_eq!(
-            off_trailing_line(&Buffer::new(text), offset),
+            Vim::default().off_trailing_line(&Buffer::new(text), offset),
             placed,
             "{text:?} {offset}"
         );

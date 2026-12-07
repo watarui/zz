@@ -1,12 +1,15 @@
 //! カーソルの見た目（モードごとの形・選択の行）と、置かれる位置（マウスで本文を押す・元に戻す / やり直す）。
 //! 失敗したときに読む要約（モード・カーソル・選択・知らせ・テキスト）もここで確かめる。
 
+use std::sync::Arc;
+
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{mode, open, text, text_cursor};
+use super::{mode, open, open_scratch, text, text_cursor};
+use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, summary};
 
 // MARK: 失敗したときに読む要約
@@ -194,6 +197,57 @@ fn a_click_after_the_final_newline_lands_on_the_last_line(cx: &mut TestAppContex
         keys(cx, keys_to_send);
         assert_eq!(text_cursor(&fresh, cx), expected, "{keys_to_send}");
     }
+}
+
+// MARK: 終わりの空の行
+
+/// 本文の `offset` の位置を押す（描いてから位置を読む）
+fn click_at(view: &Entity<DocumentView>, cx: &mut VisualTestContext, offset: usize) {
+    let position = cx.update(|window, cx| {
+        window.render_frame(cx);
+        view.read(cx)
+            .state
+            .read(cx)
+            .range_to_bounds(&(offset..offset))
+            .expect("the offset is laid out")
+            .center()
+    });
+    cx.simulate_click(position, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// 新しいタブで打って Enter で足した終わりの空の行は、`k` で離れても `j` で戻れる。Insert モードで上の矢印で
+/// 離れてから抜けても同じ（Neovim は空のファイルから同じキーで 2 行目）
+#[gpui_kit::test]
+fn an_empty_last_line_typed_in_a_new_tab_stays_a_line(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, "");
+    keys(cx, "iabcdefghij<enter><esc>kj");
+    assert_eq!(text(&view, cx), "abcdefghij\n");
+    assert_eq!(text_cursor(&view, cx), 11);
+    let (view, cx) = open_scratch(cx, &host, "");
+    keys(cx, "iabc<enter><up><esc>j");
+    assert_eq!(text_cursor(&view, cx), 4);
+}
+
+/// 覚えた終わりの空の行は、Normal モードでマウスで押してもそこに置く（開いただけのファイルの行は最後の行へ
+/// 置き直す: [`a_click_after_the_final_newline_lands_on_the_last_line`]）。Insert モードで Enter のあと、
+/// マウスで上の行を押して離れても覚える
+#[gpui_kit::test]
+fn a_remembered_empty_last_line_takes_clicks(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, "");
+    keys(cx, "iabc<enter><esc>k");
+    click_at(&view, cx, 4);
+    assert_eq!(text_cursor(&view, cx), 4);
+    keys(cx, "kj");
+    assert_eq!(text_cursor(&view, cx), 4);
+    let (view, cx) = open_scratch(cx, &host, "");
+    keys(cx, "iabc<enter>");
+    click_at(&view, cx, 1);
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    keys(cx, "<esc>j");
+    assert_eq!(text_cursor(&view, cx), 4);
 }
 
 // MARK: 元に戻す / やり直す

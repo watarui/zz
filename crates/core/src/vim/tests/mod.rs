@@ -34,6 +34,7 @@ mod sentence;
 mod small_gaps;
 mod status;
 mod substitute_case;
+mod trailing_line;
 mod visual_end;
 
 pub use super::harness::Harness;

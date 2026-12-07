@@ -109,9 +109,11 @@ impl DocumentView {
     ) {
         for command in self.document.handle(event, &self.config) {
             match command {
-                // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）
+                // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）。Vim は、カーソルが乗って
+                // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
                 DocumentCommand::Reload { text } => {
                     self.change_text(TextChange::Reload { text: &text }, window, cx);
+                    self.vim.machine.text_reloaded();
                 }
                 DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
