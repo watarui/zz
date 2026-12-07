@@ -356,7 +356,7 @@ impl<'a> CompareValue<'a> {
 
 /// 行の生の文字列を、セルの値に分ける（ヤンクした行を、セルの上に重ねて貼るとき）
 #[must_use]
-pub(crate) fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
+pub(crate) fn row_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
     lines
         .iter()
         .map(|line| cell_values(&Sheet::parse(line, delimiter), line, 0))
