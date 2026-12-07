@@ -486,7 +486,7 @@ fn inside_table(inner: &Inner) -> bool {
 
 /// 決まり 3
 #[test]
-fn only_the_table_host_touches_the_tab_view() {
+fn only_the_table_in_document_touches_the_tab_view() {
     let uses = tree("document_view").uses();
     let shells: BTreeSet<String> = uses
         .iter()
@@ -500,7 +500,7 @@ fn only_the_table_host_touches_the_tab_view() {
         })
         .map(|used| used.from.join("/"))
         .collect();
-    assert_eq!(shells, BTreeSet::from(["table/host".to_string()]));
+    assert_eq!(shells, BTreeSet::from(["table/in_document".to_string()]));
 }
 
 /// 決まり 4
