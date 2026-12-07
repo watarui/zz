@@ -106,10 +106,19 @@ impl FindBarView {
                         let replacement = input.read(cx).value();
                         this.send_find(FindEvent::ReplacementChanged(&replacement), window, cx);
                     }
-                    InputEvent::PressEnter { .. } => {
+                    // Enter・Shift-Enter は 1 つ置換
+                    InputEvent::PressEnter {
+                        secondary: false, ..
+                    } => {
                         this.send_find(FindEvent::ReplaceCurrent, window, cx);
                     }
-                    _ => {}
+                    // Cmd-Enter（Linux は Ctrl-Enter。入力欄が `secondary` で知らせる）は、すべて置換した結果を
+                    // 先に見せる口にとっておく（まだ作っていないので何もしない）
+                    InputEvent::PressEnter {
+                        secondary: true, ..
+                    }
+                    | InputEvent::Focus
+                    | InputEvent::Blur => {}
                 },
             ),
         ];
@@ -218,6 +227,12 @@ impl FindBarView {
         });
         let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
         (focused, value(&self.pattern), value(&self.replacement))
+    }
+
+    /// 置換文字列の入力欄（入力欄が知らせることを、テストで聞く）
+    #[cfg(test)]
+    pub(super) fn replacement_input(&self) -> &Entity<InputState> {
+        &self.replacement
     }
 
     /// 検索語の入力欄の中身と、そこにフォーカスがあるか（テストで確かめる）
