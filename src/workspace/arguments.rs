@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
-use zz_core::app::tabs::{CloseMode, TabsEvent};
-use zz_core::cli::{self, Launch, Place, Position, Request};
+use zz_core::app::tabs::{CloseMode, TabId, TabsEvent};
+use zz_core::cli::{self, AfterArguments, Place, Position, Request, StartupScratch};
 
 use super::{Open, Workspace};
 use crate::i18n::tf;
@@ -20,8 +20,9 @@ impl Workspace {
     /// 開けなかったものと起動のときの問題は、開き終えてから、選んでいるタブでまとめて知らせる
     /// （開く途中で知らせると、あとから開いたタブを選んだときに、知らせが選んでいないタブに残る）。
     ///
-    /// 差分ビューアとして呼ばれたときは、始めの空のスクラッチパッドを、すべて開けたら閉じる（差分だけを出す）。
-    /// 知らせるものがあれば、閉じずに選び直して、そこで知らせる
+    /// 起動のときに作った空のスクラッチパッド（戻すタブがなかったときのもの）は、引数で開いたタブがあれば閉じる
+    /// （開いたタブだけにする。書いてあれば閉じない）。何も開けなければ残して、そこで知らせる。
+    /// 差分ビューアとして呼ばれて知らせるものがあれば、閉じずに選び直して、そこで知らせる
     /// （差分のタブには知らせを出す場所がなく、スクラッチパッドを閉じると出した知らせも消えるため）
     pub fn open_arguments(
         &mut self,
@@ -30,7 +31,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<String> {
         let mut failures = Vec::new();
-        let blank = (self.launch == Launch::DiffOnly).then(|| self.tabs.selected());
         for request in requests {
             let opened = match request {
                 Request::Open { path, place } => {
@@ -46,19 +46,40 @@ impl Workspace {
         }
         let mut notices = std::mem::take(&mut self.startup_problems);
         notices.extend(failures.iter().cloned());
-        if notices.is_empty() {
-            if let Some(blank) = blank
-                && self.tabs.tabs().len() > 1
-            {
-                self.send(TabsEvent::Close(blank, CloseMode::Normal), window, cx);
-            }
-        } else {
-            if let Some(blank) = blank {
-                self.send(TabsEvent::Select(blank), window, cx);
-            }
+        if let Some(scratch) = self.startup_scratch.take() {
+            self.settle_startup_scratch(scratch, !notices.is_empty(), window, cx);
+        }
+        if !notices.is_empty() {
             self.show_error(notices.join(" / "), cx);
         }
         failures
+    }
+
+    /// 起動のときに作った空のスクラッチパッドを、引数を開き終えたあとに閉じる・選ぶ
+    /// （決めるのは [`zz_core::cli::Launch::startup_scratch`]）。もうなければ何もしない
+    fn settle_startup_scratch(
+        &mut self,
+        scratch: TabId,
+        notices: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.content(scratch).and_then(TabContent::document) else {
+            return;
+        };
+        let after = AfterArguments {
+            others: self.tabs.tabs().len() > 1,
+            // スクラッチパッドは、書くと保存していない変更があることになる（作ったときの版から変わる）
+            untouched: !view.read(cx).has_unsaved_changes(),
+            notices,
+        };
+        match self.launch.startup_scratch(after) {
+            StartupScratch::Close => {
+                self.send(TabsEvent::Close(scratch, CloseMode::Normal), window, cx);
+            }
+            StartupScratch::Select => self.send(TabsEvent::Select(scratch), window, cx),
+            StartupScratch::Keep => {}
+        }
     }
 
     /// 引数の名前を、開くファイルとカーソルの位置にする。その名前のファイルがあれば名前のまま。

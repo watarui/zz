@@ -1,4 +1,5 @@
-//! 起動の引数: `--diff 古い 新しい` の差分のタブ、`パス:行:列` と `+行` のカーソルの位置、開けないときの知らせ。
+//! 起動の引数: `--diff 古い 新しい` の差分のタブ、`パス:行:列` と `+行` のカーソルの位置、開けないときの知らせ、
+//! 起動のときに作った空のスクラッチパッドを閉じるか。
 //!
 //! 引数の読み方そのもの（`--help`・知らない引数・候補の順）は `zz-core` の `cli` のテストにある。
 //! ここでは、コマンドラインに書いたままの引数を入口（`open_arguments`）に渡して、開いたタブを確かめる。
@@ -487,6 +488,93 @@ fn plus_line_takes_the_name_as_written(cx: &mut TestAppContext) {
     );
 }
 
+// ---- 起動のときに作った空のスクラッチパッド ----
+
+/// タブの名前（並びの順）
+fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .slots_in_order()
+            .map(|(_, slot)| slot.title(cx))
+            .collect()
+    })
+}
+
+/// 戻すタブがないときにファイルを 1 つ渡して起動したら、タブはそのファイルの 1 つだけ（始めに作った無題のタブは閉じる）
+#[gpui_kit::test]
+fn one_file_argument_leaves_only_its_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (workspace, cx, failures) = launch(cx, &host, None, &["/w/a.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    // 次の起動にも残さない
+    quit(&workspace, cx);
+    let written = host.last_session().expect("the session is written");
+    assert_eq!(written.tabs.len(), 1);
+}
+
+/// 開けたものが 1 つでもあれば閉じる。開けなかったものは、開けたタブで知らせる
+#[gpui_kit::test]
+fn the_untitled_tab_is_closed_if_any_argument_opens(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/a.txt"]);
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+}
+
+/// 渡したファイルがどれも開けなければ、無題のタブを残して、そこで知らせる（タブを 0 にしない）
+#[gpui_kit::test]
+fn the_untitled_tab_stays_if_no_argument_opens(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/missing.txt"]);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    assert_eq!(selected_path(&workspace, cx), None);
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+}
+
+/// 引数なしの起動は今までどおり、無題のタブ 1 つ
+#[gpui_kit::test]
+fn no_argument_starts_with_one_untitled_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx, failures) = launch(cx, &host, None, &[]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+}
+
+/// セッションから戻したタブは、空のスクラッチパッドでも閉じない（起動のときに作ったものではない）
+#[gpui_kit::test]
+fn a_restored_empty_scratchpad_is_kept(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![scratch(1, "")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+}
+
+/// 戻したタブがどれも読めなくて作った無題のタブも、起動のときに作ったものなので閉じる
+#[gpui_kit::test]
+fn the_untitled_tab_made_when_no_restored_tab_opens_is_closed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![file(1, "/w/gone.txt")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+}
+
+/// 起動のときに作った無題のタブでも、書いてあれば閉じない（引数を開く前に書くことは、ふつうはない）
+#[gpui_kit::test]
+fn the_untitled_tab_written_in_is_kept(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    input(cx, "memo");
+    open_arguments(&workspace, cx, &["/w/a.txt"]);
+    assert_eq!(titles(&workspace, cx), ["memo", "a.txt"]);
+}
+
 // ---- ふつうの起動で開けなかったもの・起動のときの問題 ----
 
 /// 開けなかったファイルのあとに開けたファイルがあっても、知らせは選んでいるタブ（最後に開いたもの）に出る
@@ -527,6 +615,8 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/gone.txt"]);
+    // 始めの無題のタブは閉じて、開いたタブで知らせる
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))

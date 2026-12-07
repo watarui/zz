@@ -228,6 +228,24 @@ fn unreadable_session_is_kept_aside_and_reported() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 知らせには、退避したファイルの名前だけを出す（フォルダまで書くと長くて、ステータスバーで切れる。
+/// 退避した場所はログに書く）
+#[test]
+fn the_notice_names_only_the_kept_file() {
+    let broken = Broken {
+        kept: Some(PathBuf::from("/data/zz/session.json.broken")),
+        reason: "EOF while parsing".to_string(),
+    };
+    assert_eq!(
+        broken.to_string(),
+        "Cannot restore the previous session (kept as session.json.broken): EOF while parsing"
+    );
+    assert_eq!(
+        broken.message().render(zz_core::i18n::UiLanguage::Ja),
+        "前回のタブを戻せません（session.json.broken として残しました）: EOF while parsing"
+    );
+}
+
 #[test]
 fn json_round_trip_preserves_session() {
     let original = saved(Location::File(PathBuf::from("/tmp/a.csv")), Some("a,b"));
