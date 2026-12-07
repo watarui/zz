@@ -56,7 +56,7 @@ impl Workspace {
             if let Some(blank) = blank {
                 self.send(TabsEvent::Select(blank), window, cx);
             }
-            self.tell(notices.join(" / "), cx);
+            self.show_error(notices.join(" / "), cx);
         }
         failures
     }

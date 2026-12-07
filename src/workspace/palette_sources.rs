@@ -137,8 +137,8 @@ impl Workspace {
             .host
             .set_config_string("theme", "preset", name.as_str())
         {
-            Ok(()) => self.inform(tf!("Theme set to {}", name), cx),
-            Err(error) => self.tell(
+            Ok(()) => self.show_info(tf!("Theme set to {}", name), cx),
+            Err(error) => self.show_error(
                 tf!("Cannot write the theme to the settings file: {}", error),
                 cx,
             ),

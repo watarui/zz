@@ -55,7 +55,7 @@ impl Workspace {
                 .spawn(async move { writer.write(ticket, host.as_ref(), &session) })
                 .await;
             if let Some(message) = failure {
-                let _ = this.update(cx, |this, cx| this.tell(message, cx));
+                let _ = this.update(cx, |this, cx| this.show_error(message, cx));
             }
         }));
     }

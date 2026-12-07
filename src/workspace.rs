@@ -19,7 +19,7 @@
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
-//! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `tell`）を通して触る。
+//! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `show_error`）を通して触る。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -188,7 +188,7 @@ impl Workspace {
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
         if !problems.is_empty() {
-            this.tell(problems.join(" / "), cx);
+            this.show_error(problems.join(" / "), cx);
         }
         this.focus_selected(window, cx);
         this
@@ -248,7 +248,7 @@ impl Workspace {
         }
         match self.host.load_file(path) {
             Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
-            Err(error) => self.tell(tf!("Cannot open {}: {}", path.display(), error), cx),
+            Err(error) => self.show_error(tf!("Cannot open {}: {}", path.display(), error), cx),
         }
     }
 
@@ -280,7 +280,7 @@ impl Workspace {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.ensure_config() {
             Ok(path) => self.open_path(&path, window, cx),
-            Err(message) => self.tell(message, cx),
+            Err(message) => self.show_error(message, cx),
         }
     }
 
@@ -290,19 +290,19 @@ impl Workspace {
         log::logger().flush();
         match crate::logger::current_file() {
             Some(path) => self.open_path(&path, window, cx),
-            None => self.tell(t("Logging is not available"), cx),
+            None => self.show_error(t("Logging is not available"), cx),
         }
     }
 
     /// 設定フォルダの中のフォルダ（テーマ・言語の定義）を、なければ作ってファイルマネージャで開く
     fn open_folder(&self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(dir) = dir else {
-            self.tell(t("Cannot locate the settings folder (HOME is not set)"), cx);
+            self.show_error(t("Cannot locate the settings folder (HOME is not set)"), cx);
             return;
         };
         match self.host.create_dir(&dir) {
             Ok(()) => self.host.reveal(&dir, Reveal::Open, cx),
-            Err(error) => self.tell(tf!("Cannot create {}: {}", dir.display(), error), cx),
+            Err(error) => self.show_error(tf!("Cannot create {}: {}", dir.display(), error), cx),
         }
     }
 
@@ -412,7 +412,7 @@ impl Workspace {
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
-            self.tell(failures.join(" / "), cx);
+            self.show_error(failures.join(" / "), cx);
         }
     }
 
@@ -609,12 +609,12 @@ impl Workspace {
     }
 
     /// 選んでいるタブのステータスバーに、うまくいかなかったことを知らせる
-    fn tell(&self, text: impl Into<String>, cx: &mut Context<Self>) {
+    fn show_error(&self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.post_notice_text(text.into(), true, cx);
     }
 
     /// 選んでいるタブのステータスバーに、したことを知らせる
-    fn inform(&self, text: impl Into<String>, cx: &mut Context<Self>) {
+    fn show_info(&self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.post_notice_text(text.into(), false, cx);
     }
 
@@ -657,7 +657,7 @@ impl Workspace {
         }
         for &id in &writes {
             if let Err(message) = self.load_deferred(id, window, cx) {
-                self.tell(message, cx);
+                self.show_error(message, cx);
             }
         }
         let views: Vec<_> = self
@@ -669,7 +669,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.write(overwrite, window, cx));
         }
         if !skipped.is_empty() {
-            self.tell(
+            self.show_error(
                 tf!("Read-only tabs were not saved: {}", skipped.join(", ")),
                 cx,
             );
@@ -680,7 +680,7 @@ impl Workspace {
         if let Some(path) = self.selected_path(cx) {
             let text = path.display().to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            self.inform(tf!("Copied path: {}", text), cx);
+            self.show_info(tf!("Copied path: {}", text), cx);
         }
     }
 
@@ -693,7 +693,7 @@ impl Workspace {
         self.closed = closed;
         match path {
             Some(path) => self.open_path(&path, window, cx),
-            None => self.tell(t("No closed tab to reopen"), cx),
+            None => self.show_error(t("No closed tab to reopen"), cx),
         }
     }
 

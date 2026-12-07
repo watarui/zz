@@ -7,7 +7,7 @@
 //! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルならパスと中身から決めた言語のもの。
 //! 相手がタブと同じファイルの別の版（保存されているファイル・git の HEAD）なら、相手もタブの区切り文字で読む。
 //! クリップボードには言語がないので、相手にすると文字ごとに比べる。
-//! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`tell`）」だけを頼む。
+//! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`show_error`）」だけを頼む。
 
 use std::path::{Path, PathBuf};
 
@@ -55,7 +55,7 @@ impl Workspace {
             Compare::Head => {
                 match saved_path(&view, cx) {
                     Ok(path) => self.compare_with_head(path, new, window, cx),
-                    Err(message) => self.tell(message, cx),
+                    Err(message) => self.show_error(message, cx),
                 }
                 return;
             }
@@ -73,7 +73,7 @@ impl Workspace {
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
                 if let Err(message) = self.load_deferred(id, window, cx) {
-                    self.tell(message, cx);
+                    self.show_error(message, cx);
                     return;
                 }
                 let Some(other) = self.content(id).and_then(TabContent::document) else {
@@ -163,7 +163,7 @@ impl Workspace {
     ) {
         match old {
             Ok(old) => self.open_diff(old, new, window, cx),
-            Err(message) => self.tell(message, cx),
+            Err(message) => self.show_error(message, cx),
         }
     }
 

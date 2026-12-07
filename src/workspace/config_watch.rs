@@ -83,7 +83,7 @@ impl Workspace {
         let (mut config, mut problems) = match loaded {
             Loaded::Usable { config, problems } => (*config, problems),
             Loaded::Unusable { problem } => {
-                self.tell(
+                self.show_error(
                     tf!(
                         "Settings not reloaded (keeping the current ones): {}",
                         problem
@@ -109,9 +109,9 @@ impl Workspace {
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
         if problems.is_empty() {
-            self.inform(t("Settings reloaded"), cx);
+            self.show_info(t("Settings reloaded"), cx);
         } else {
-            self.tell(problems.join(" / "), cx);
+            self.show_error(problems.join(" / "), cx);
         }
     }
 }

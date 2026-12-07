@@ -118,7 +118,7 @@ impl Workspace {
     /// タブバーのスタイルを `style` にする（`:tabstyle minimal`。このウインドウの間だけ）
     pub(super) fn choose_tab_style(&mut self, style: TabStyle, cx: &mut Context<Self>) {
         self.tab_bar.style = Some(style);
-        self.inform(tf!("Tab bar style: {}", style.name()), cx);
+        self.show_info(tf!("Tab bar style: {}", style.name()), cx);
         cx.notify();
     }
 
