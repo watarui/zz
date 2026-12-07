@@ -20,10 +20,10 @@ const FIT_ROWS: usize = 5000;
 /// すべての列の幅を中身に合わせるときに読むセルの数の目安（列の多い表では、先頭から見る行を減らす）
 const FIT_CELLS: usize = 200_000;
 /// 中身に合わせた列の幅の上限（列の境目をドラッグして広げられる幅と同じ）
-pub const MAX_FITTED: f32 = 2000.;
+pub const MAX_FITTED_WIDTH: f32 = 2000.;
 /// 中身から決める列の幅の範囲
-pub const MIN_COLUMN: f32 = 56.;
-pub(crate) const MAX_COLUMN: f32 = 360.;
+pub const MIN_COLUMN_WIDTH: f32 = 56.;
+pub(crate) const MAX_COLUMN_WIDTH: f32 = 360.;
 /// セルに描く文字数の上限（長い値は切って描く）
 pub(crate) const CELL_LABEL_CHARS: usize = 300;
 /// 行番号の列の、数字の左右に取る余白
@@ -62,13 +62,13 @@ fn cell_width(count: usize, font_size: f32) -> f32 {
     chars_width(count, font_size) + CELL_PADDING * 2. + BORDER
 }
 
-/// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜`MAX_COLUMN` に収める
+/// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN_WIDTH`]〜`MAX_COLUMN_WIDTH` に収める
 #[must_use]
 pub fn estimate_widths(sheet: &Sheet, text: &str, font_size: f32) -> Vec<f32> {
     let number = row_number_column_width(digits(sheet.row_count()), font_size);
     let columns = display_widths(sheet, text, SAMPLE_ROWS)
         .into_iter()
-        .map(|width| cell_width(width, font_size).clamp(MIN_COLUMN, MAX_COLUMN));
+        .map(|width| cell_width(width, font_size).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH));
     iter::once(number).chain(columns).collect()
 }
 
@@ -87,7 +87,7 @@ fn fit_head_rows(sheet: &Sheet) -> usize {
     (FIT_CELLS / sheet.column_count().max(1)).clamp(SAMPLE_ROWS, FIT_ROWS)
 }
 
-/// すべての列を、中身が見える幅にする（0 番目は行番号の列。余白を含み、`MAX_FITTED` まで）。
+/// すべての列を、中身が見える幅にする（0 番目は行番号の列。余白を含み、`MAX_FITTED_WIDTH` まで）。
 ///
 /// 見るのは先頭の何行かと、画面に見えている行 `visible` だけ。巨大な表でも手間は表の行数に比例せず、
 /// スクロールした先で呼べば、そこに見えている長い値にも合う
@@ -106,7 +106,7 @@ pub fn fit_widths(
     let number = row_number_column_width(digits(sheet.row_count()), font_size);
     let columns = widest(sheet, text, head.clone().chain(seen))
         .into_iter()
-        .map(|width| cell_width(width.max(2), font_size).min(MAX_FITTED));
+        .map(|width| cell_width(width.max(2), font_size).min(MAX_FITTED_WIDTH));
     iter::once(number).chain(columns).collect()
 }
 
@@ -157,8 +157,8 @@ mod tests {
         let widths = estimate_widths(&sheet, &text, 14.);
         assert_eq!(widths.len(), 3);
         assert!((widths[0] - row_number_column_width(2, 14.)).abs() < f32::EPSILON);
-        assert!((widths[1] - MIN_COLUMN).abs() < f32::EPSILON);
-        assert!((widths[2] - MAX_COLUMN).abs() < f32::EPSILON);
+        assert!((widths[1] - MIN_COLUMN_WIDTH).abs() < f32::EPSILON);
+        assert!((widths[2] - MAX_COLUMN_WIDTH).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -186,7 +186,7 @@ mod tests {
         // その行が見えていれば、その値に合わせる。表にない行は読まない
         let widths = fit_widths(&sheet, &text, [5999, 6000, usize::MAX], 10.);
         assert!(near(widths[2], chars_width(100, 10.) + 18.));
-        assert!(widths[2] > MAX_COLUMN);
+        assert!(widths[2] > MAX_COLUMN_WIDTH);
     }
 
     #[test]
@@ -194,7 +194,7 @@ mod tests {
         let text = format!("a,{}\n", "x".repeat(5000));
         let sheet = Sheet::parse(&text, Delimiter::Comma);
         let widths = fit_widths(&sheet, &text, [], 14.);
-        assert!((widths[2] - MAX_FITTED).abs() < f32::EPSILON);
+        assert!((widths[2] - MAX_FITTED_WIDTH).abs() < f32::EPSILON);
     }
 
     /// 列の多い表では先頭から見る行を減らす（読むセルの数を抑える）が、見積もりより少なくはしない
@@ -224,7 +224,7 @@ mod tests {
             let widths = fit_widths(&sheet, &text, visible, font_size);
             prop_assert_eq!(widths.len(), sheet.column_count() + 1);
             for (column, (&width, &head)) in widths.iter().zip(&head).enumerate().skip(1) {
-                let each = fitted_width(&sheet, &text, column - 1, font_size).min(MAX_FITTED);
+                let each = fitted_width(&sheet, &text, column - 1, font_size).min(MAX_FITTED_WIDTH);
                 prop_assert!((width - each).abs() < f32::EPSILON);
                 prop_assert!(width >= head);
             }
@@ -237,9 +237,9 @@ mod tests {
             let widths = estimate_widths(&sheet, &text, font_size);
             prop_assert_eq!(widths.len(), sheet.column_count() + 1);
             for (column, &width) in widths.iter().enumerate().skip(1) {
-                prop_assert!((MIN_COLUMN..=MAX_COLUMN).contains(&width));
+                prop_assert!((MIN_COLUMN_WIDTH..=MAX_COLUMN_WIDTH).contains(&width));
                 let fitted = fitted_width(&sheet, &text, column - 1, font_size);
-                prop_assert!(fitted >= width || (width - MIN_COLUMN).abs() < f32::EPSILON);
+                prop_assert!(fitted >= width || (width - MIN_COLUMN_WIDTH).abs() < f32::EPSILON);
             }
         }
 

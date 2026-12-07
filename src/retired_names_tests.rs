@@ -58,6 +58,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("CloseEditor", "CloseCellEditor"),
     ("ColumnSort", "SortKey"),
     ("SHOWN_CHARS", "CELL_LABEL_CHARS"),
+    ("MIN_COLUMN", "MIN_COLUMN_WIDTH"),
+    ("MAX_COLUMN", "MAX_COLUMN_WIDTH"),
+    ("MAX_FITTED", "MAX_FITTED_WIDTH"),
 ];
 
 /// フォルダの下の `.rs` すべて

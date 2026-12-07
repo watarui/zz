@@ -21,7 +21,9 @@ use zz_core::sheet::{CellPos, measure, sort_query};
 
 use super::input::Ui;
 use super::menus::MenuTarget;
-use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, cell_label, fitted_width, row_height};
+use super::metrics::{
+    CELL_PADDING, MAX_FITTED_WIDTH, MIN_COLUMN_WIDTH, cell_label, fitted_width, row_height,
+};
 use super::render::{Colors, TableDelegate};
 use super::{cell_id, column_number_id, row_number_id};
 
@@ -316,7 +318,11 @@ impl DataTableDelegate for TableDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        let width = self.widths.get(col_ix).copied().unwrap_or(px(MIN_COLUMN));
+        let width = self
+            .widths
+            .get(col_ix)
+            .copied()
+            .unwrap_or(px(MIN_COLUMN_WIDTH));
         // 余白はセルの中で自分で取る（セルいっぱいにマウスを受け、線を引くため）
         let column = Column::new(format!("c{col_ix}"), "")
             .width(width)
@@ -326,7 +332,7 @@ impl DataTableDelegate for TableDelegate {
         if col_ix == 0 {
             column.fixed_left().resizable(false)
         } else {
-            column.min_width(px(24.)).max_width(px(MAX_FITTED))
+            column.min_width(px(24.)).max_width(px(MAX_FITTED_WIDTH))
         }
     }
 

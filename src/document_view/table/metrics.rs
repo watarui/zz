@@ -7,7 +7,7 @@ use zz_core::sheet::dimensions;
 
 use super::TableData;
 
-pub(super) use dimensions::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, digits};
+pub(super) use dimensions::{CELL_PADDING, MAX_FITTED_WIDTH, MIN_COLUMN_WIDTH, digits};
 
 /// 行の高さ（文字の大きさから決める）
 pub(super) fn row_height(font_size: Pixels) -> Pixels {
