@@ -6,7 +6,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{CommandLineKind, VimEffect};
+use crate::vim::effect::{CommandLineKind, VimEffect};
 use crate::vim::state::{CommandLine, CommandLineEdit, Mode, Operator, SmartCase};
 
 use super::Step;

@@ -5,7 +5,7 @@
 //! `marked` の `|` はカーソル（Visual では選択の始まり）。
 
 use super::Harness;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {

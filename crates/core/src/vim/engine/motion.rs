@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 use crate::vim::input::{ScreenRows, Wrap};
 use crate::vim::keymap::{Motion, ScreenLine};
 use crate::vim::state::{FindStop, MarkJump, Operator, Visual, VisualKind};

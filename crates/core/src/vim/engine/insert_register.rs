@@ -16,7 +16,7 @@
 
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
-use crate::vim::command::Notice;
+use crate::vim::effect::Notice;
 use crate::vim::format::display_width;
 use crate::vim::state::{Mode, Register, RegisterInsert, RegisterKind, RegisterName};
 

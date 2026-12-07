@@ -25,7 +25,7 @@ use crate::pattern::Direction;
 /// 文字だけで足りる
 pub use crate::key::VimKey;
 
-use super::command::{CommandLineKind, ScreenPosition, TabRequest};
+use super::effect::{CommandLineKind, ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
 pub use super::ex::Joining;

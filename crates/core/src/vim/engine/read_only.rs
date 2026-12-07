@@ -21,7 +21,7 @@
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::Vim;
-use crate::vim::command::{Notice, VimEffect};
+use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::input::Event;
 use crate::vim::state::{
     LastChange, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,

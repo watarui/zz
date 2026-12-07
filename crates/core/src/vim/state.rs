@@ -17,7 +17,7 @@ use crate::mode::ModeKind;
 use crate::pattern::{CaseSensitivity, Direction, lower, upper};
 use crate::transform::lists::Lists;
 
-use super::command::CommandLineKind;
+use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
 use super::text::{CharClass, Column, DisplayColumn};
 

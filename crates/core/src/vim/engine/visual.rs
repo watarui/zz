@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::keymap::BlockReach;
 use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};

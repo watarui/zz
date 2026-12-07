@@ -5,7 +5,7 @@
 //! （割り当てを替えても嘘にならないように）。Normal と Visual で意味が違うものは、1 文に両方を書く。
 
 use crate::pattern::Direction;
-use crate::vim::command::{CommandLineKind, ScreenPosition};
+use crate::vim::effect::{CommandLineKind, ScreenPosition};
 
 use super::{
     BlockReach, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Lead, MarkJump, Motion,

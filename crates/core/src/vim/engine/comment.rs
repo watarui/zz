@@ -15,7 +15,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
-use crate::vim::command::Notice;
+use crate::vim::effect::Notice;
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::DisplayColumn;
 

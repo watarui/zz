@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
-use crate::vim::command::{Notice, VimEffect};
+use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::ex::{GlobalCommand, Matching};
 use crate::vim::input::Event;
 use crate::vim::state::Mode;

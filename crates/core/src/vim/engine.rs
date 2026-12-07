@@ -73,7 +73,7 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::{Patched, TextSource};
 
 use super::Vim;
-use super::command::{Notice, Reaction, VimEffect};
+use super::effect::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
 use super::state::{

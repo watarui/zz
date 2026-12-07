@@ -10,7 +10,7 @@ use regex::Regex;
 
 use crate::config::TabWidth;
 use crate::text::TextSource;
-use crate::vim::command::Notice;
+use crate::vim::effect::Notice;
 use crate::vim::ex::{Matching, SortOptions};
 use crate::vim::state::Mode;
 

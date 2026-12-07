@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use super::Harness;
 use crate::config::ClipboardSync;
 use crate::pattern::Direction;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 use crate::vim::state::{
     Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SearchSource,
     SmartCase, Taken,

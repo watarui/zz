@@ -6,7 +6,7 @@
 
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, VimKey};
 use crate::vim::state::{CharCommand, Continuation, Operator, RegisterName, VisualKind};
 
