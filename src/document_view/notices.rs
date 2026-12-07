@@ -42,7 +42,7 @@ impl Notice for DocumentNotice {
 
     fn severity(&self) -> Severity {
         match self {
-            Self::EditBlocked | Self::SaveBlocked => Severity::Error,
+            Self::EditBlocked | Self::SaveBlocked | Self::ChangedOnDisk(_) => Severity::Error,
             Self::ReadOnly | Self::Editable | Self::TrackedReadOnly => Severity::Info,
         }
     }

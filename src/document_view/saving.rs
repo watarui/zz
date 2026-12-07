@@ -2,12 +2,18 @@
 //!
 //! 読み取り専用のタブは、自分のファイルに書かない（`!` を付けた `:w!` などは書く）。
 //! 別のファイルへの名前を付けて保存は通す（[`Document::judge_write`](zz_core::app::document::Document::judge_write)）。
+//!
+//! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`）は、読んだあと（保存したあと）にほかで書き換えられていたら
+//! 書かずに止めて知らせる（[`Document::judge_disk`](zz_core::app::document::Document::judge_disk)）。
+//! 上書きは `!` を付けた `:w!` などと、パレットの「保存（ほかの変更を上書き）」。名前を付けて保存は確かめない。
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{Changes, DocumentEvent, DocumentNotice, Verdict, WriteTarget};
+use zz_core::app::document::{
+    Changes, DiskCheck, DocumentEvent, DocumentNotice, Verdict, WriteTarget,
+};
 use zz_core::sheet::line_endings;
 use zz_core::vim::Overwrite;
 
@@ -29,13 +35,24 @@ impl DocumentView {
         self.write(Overwrite::Guarded, window, cx);
     }
 
-    /// 保存する（`:w` `:w!` `:wa` `:wa!`）。`Overwrite::Forced` なら読み取り専用でも書く
+    /// 保存する（`:w` `:w!` `:wa` `:wa!`）。`Overwrite::Forced` なら、読み取り専用でも、ほかで書き換えられていても書く
     pub fn write(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
         self.save_then(AfterSave::Stay, overwrite, window, cx);
     }
 
-    /// 保存して、保存できたら `after` をする。保存先を尋ねるときは、選んで書き終えてからする。
-    /// 尋ねるのをやめたとき・書けなかったときはしない（閉じると中身を失うので）
+    /// 保存する。読んだあとにほかで書き換えられていても上書きする（パレットの「保存（ほかの変更を上書き）」）。
+    /// 読み取り専用は押し切らない（`:w!` と違う。読み取り専用を解くのは鍵のボタンなどで）
+    pub fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_checked(
+            AfterSave::Stay,
+            Overwrite::Guarded,
+            DiskCheck::Overwrite,
+            window,
+            cx,
+        );
+    }
+
+    /// 保存して、保存できたら `after` をする（Vim の `!` は、ほかで書き換えられていても書く）
     pub(super) fn save_then(
         &mut self,
         after: AfterSave,
@@ -43,22 +60,64 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.save_checked(after, overwrite, DiskCheck::from(overwrite), window, cx);
+    }
+
+    /// 保存して、保存できたら `after` をする。保存先を尋ねるときは、選んで書き終えてからする。
+    /// 尋ねるのをやめたとき・書けなかったとき・止めたときはしない（閉じると中身を失うので）。
+    /// `overwrite` は読み取り専用を、`check` は読んだあとにほかで書き換えられたことを押し切るか
+    fn save_checked(
+        &mut self,
+        after: AfterSave,
+        overwrite: Overwrite,
+        check: DiskCheck,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
             self.ask_and_save(after, overwrite, window, cx);
             return;
         };
-        // `:wq` `:x` `ZZ` で、読み取り専用で書けないが、書くもの（保存していない変更）もないなら、書かずに閉じる
-        // （Vim の `:x` `ZZ` は変更がなければ書かない）
+        // 読み取り専用で止めるとき（知らせるのは `write_to`）は、ほかで書き換えられたかは見ない
+        let read_only = self.judge_write(&path, overwrite) == Verdict::Block;
+        let changed = !read_only && self.judge_disk(check) == Verdict::Block;
+        // `:wq` `:x` `ZZ` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）も
+        // ないなら、書かずに閉じる（Vim の `:x` `ZZ` は変更がなければ書かない。ディスクのほかの変更はそのまま残る）
         if after == AfterSave::Close
             && self.document.changes() == Changes::Saved
-            && self.judge_write(&path, overwrite) == Verdict::Block
+            && (read_only || changed)
         {
             Self::after_save(after, cx);
+            return;
+        }
+        if changed {
+            self.show_changed_on_disk(&path);
             return;
         }
         if self.write_to(path, overwrite, window, cx) {
             Self::after_save(after, cx);
         }
+    }
+
+    /// このタブのファイルに保存するのを、読んだあと（保存したあと）にほかで書き換えられたことで止めるか
+    /// （ディスクの今の印を取って比べる。`:wa` も使う）
+    pub fn judge_disk(&self, check: DiskCheck) -> Verdict {
+        let now = self
+            .document
+            .path()
+            .and_then(|path| self.host.disk_stamp(path));
+        self.document.judge_disk(now, check)
+    }
+
+    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す）
+    fn show_changed_on_disk(&mut self, path: &Path) {
+        log::info!(
+            "not saved: {} was changed elsewhere since it was read (read {:?}, now {:?})",
+            path.display(),
+            self.document.disk(),
+            self.host.disk_stamp(path)
+        );
+        self.show_notice(&DocumentNotice::ChangedOnDisk(self.config.keymap));
     }
 
     /// 保存先を尋ねて保存する。読み取り専用なら、このタブのファイルは選んでも書かない
@@ -125,6 +184,8 @@ impl DocumentView {
                 let original_line_endings = self.document.after_save(&text, &line_endings);
                 self.show_notice_text(tf!("Saved {}", path.display()), Severity::Info);
                 let detected = crate::languages::detect_path(&path);
+                // 次の保存は、いま書いたものと比べる
+                let disk = self.host.disk_stamp(&path);
                 self.send_document(
                     DocumentEvent::Saved {
                         path,
@@ -132,6 +193,7 @@ impl DocumentView {
                         encoding,
                         original_line_endings,
                         detected,
+                        disk,
                     },
                     window,
                     cx,

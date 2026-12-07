@@ -17,6 +17,7 @@ use std::pin::Pin;
 use std::time::SystemTime;
 
 use gpui_kit::App;
+use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
@@ -46,6 +47,10 @@ pub trait Host: Send + Sync {
         encoding: TextEncoding,
         line_endings: &SaveLineEndings,
     ) -> Result<(), SaveError>;
+
+    /// ファイルのディスクの印（更新時刻と大きさ。シンボリックリンクはリンク先のもの）。ない・調べられなければ `None`。
+    /// 読む前と書いたあとに取り、保存の前の今の印と比べて、ほかで書き換えられたかを見る
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
 
     /// ファイルのアクセス権
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
@@ -180,6 +185,10 @@ impl Host for Disk {
         line_endings: &SaveLineEndings,
     ) -> Result<(), SaveError> {
         crate::file::save(path, text, encoding, line_endings)
+    }
+
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
+        crate::file::stamp(path)
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

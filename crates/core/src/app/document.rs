@@ -11,6 +11,8 @@
 //! - 表示の切り替え（折り返し・行番号・不可視文字）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
+//! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、保存の前に今の印と比べて、ほかで
+//!   書き換えられていたら止める（[`Document::judge_disk`]。印を取るのは Shell）。
 
 use crate::i18n::Message;
 use std::path::{Path, PathBuf};
@@ -18,7 +20,11 @@ use std::time::Instant;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::config::{AppConfig, TabWidth};
+mod disk;
+
+pub use disk::{DiskCheck, DiskStamp};
+
+use crate::config::{AppConfig, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
@@ -172,6 +178,8 @@ pub enum DocumentEvent {
         document: DecodedFile,
         /// パスと中身から Shell が判定した言語（言語の一覧は Shell が持つ）
         language: Language,
+        /// 読む前に取ったディスクの印（取れなければ `None`）
+        disk: Option<DiskStamp>,
     },
     /// ファイルに保存した
     Saved {
@@ -184,6 +192,8 @@ pub enum DocumentEvent {
         /// 保存先のパスから Shell が判定した言語。
         /// スクラッチパッドを保存して、言語がプレーンテキストのときだけ使う
         detected: Language,
+        /// 書いたあとに取ったディスクの印（取れなければ `None`）
+        disk: Option<DiskStamp>,
     },
     SetLanguage(Language),
     /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）
@@ -232,6 +242,10 @@ pub enum DocumentNotice {
     SaveBlocked,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
     TrackedReadOnly,
+    /// このタブのファイルが、読んだあと（保存したあと）にほかで書き換えられていたので、書かずに止めた
+    /// （[`Document::judge_disk`]）。文には上書きと読み直しのやり方を添える。キーの流儀で書き方を変える
+    /// （Vim なら `:w!` `:e!`、Vim を使わないならコマンドパレットの項目）
+    ChangedOnDisk(KeyStyle),
 }
 
 impl DocumentNotice {
@@ -244,6 +258,13 @@ impl DocumentNotice {
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
+            // 仮の文言（直すならここと対訳表）。パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
+            Self::ChangedOnDisk(KeyStyle::Vim) => Message::new(
+                "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",
+            ),
+            Self::ChangedOnDisk(KeyStyle::Plain) => Message::new(
+                "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
+            ),
         }
     }
 }
@@ -291,11 +312,11 @@ impl std::fmt::Display for TabName {
     }
 }
 
-/// 読み取り専用のタブで、Vim の操作を通すか
+/// 操作を通すか（読み取り専用のタブでの Vim の操作・編集・書き込みと、ほかで書き換えられたファイルへの保存）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
-    /// 通さない。Shell は Vim の状態を操作の前に戻し、[`DocumentNotice::EditBlocked`] を知らせる
+    /// 通さない。Vim の操作なら、Shell は Vim の状態を操作の前に戻し、[`DocumentNotice::EditBlocked`] を知らせる
     Block,
 }
 
@@ -380,6 +401,9 @@ pub struct Document {
     next_change: ChangeSource,
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
     tracked_check: TrackedCheck,
+    /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（スクラッチパッド・印を取れなかった）
+    /// `None` で、保存の前に確かめない。セッションから戻したタブは戻したときの印（[`Self::set_disk`]）
+    disk: Option<DiskStamp>,
 }
 
 /// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
@@ -434,6 +458,7 @@ impl Document {
             header_row: Some(0),
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
+            disk: None,
         }
     }
 
@@ -470,7 +495,7 @@ impl Document {
     }
 
     /// 保存しておいた付帯情報から戻す。混在の記録はない（ファイルを読んで作り直したら
-    /// [`Self::set_original_line_endings`] で渡す）
+    /// [`Self::set_original_line_endings`] で渡す）。ディスクの印もない（[`Self::set_disk`] で渡す）
     #[must_use]
     pub fn restore(snapshot: Snapshot) -> Self {
         Self {
@@ -508,10 +533,15 @@ impl Document {
         }
     }
 
-    /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語。
-    /// git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
+    /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語、`disk` は読む前に
+    /// 取ったディスクの印。git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
     #[must_use]
-    pub fn from_file(path: PathBuf, document: &DecodedFile, language: Language) -> Self {
+    pub fn from_file(
+        path: PathBuf,
+        document: &DecodedFile,
+        language: Language,
+        disk: Option<DiskStamp>,
+    ) -> Self {
         let cell_delimiter = language.delimiter();
         let judged = line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
         Self {
@@ -522,6 +552,7 @@ impl Document {
             original_line_endings: judged.original,
             location: Location::File(path),
             tracked_check: TrackedCheck::Waiting,
+            disk,
             ..Self::scratch()
         }
     }
@@ -583,6 +614,19 @@ impl Document {
     /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡す
     pub fn set_original_line_endings(&mut self, original: Option<OriginalLineEndings>) {
         self.original_line_endings = original;
+    }
+
+    /// セッションから戻したタブに、戻すときに取ったディスクの印を渡す。保存していない変更を残したタブも、
+    /// 戻したときのファイルを元にしたものとみなす（前の起動で読んだときの印は残していないので、閉じている間に
+    /// ほかで書き換えられたことには気づかない）
+    pub fn set_disk(&mut self, disk: Option<DiskStamp>) {
+        self.disk = disk;
+    }
+
+    /// 読んだとき・保存したときのディスクの印（分からなければ `None`）
+    #[must_use]
+    pub fn disk(&self) -> Option<DiskStamp> {
+        self.disk
     }
 
     #[must_use]
@@ -710,29 +754,23 @@ impl Document {
                 path,
                 document,
                 language,
-            } => self.loaded(path, document, language),
+                disk,
+            } => self.loaded(path, document, language, disk),
             DocumentEvent::Saved {
                 path,
                 revision,
                 encoding,
                 original_line_endings,
                 detected,
-            } => {
-                let was_scratch = self.location == Location::Scratch;
-                self.location = Location::File(path);
-                self.encoding = encoding;
-                self.original_line_endings = original_line_endings;
-                // 保存したテキストの版が今の版（変化の知らせより先に届くことがある）
-                self.revision = revision;
-                self.saved = Some(revision);
-                self.format_changed = false;
-                if was_scratch && self.language.is_plain() {
-                    self.cell_delimiter = detected.delimiter();
-                    self.language = detected;
-                    return vec![Highlight, Persist];
-                }
-                vec![Persist]
-            }
+                disk,
+            } => self.saved(
+                path,
+                revision,
+                encoding,
+                original_line_endings,
+                detected,
+                disk,
+            ),
             DocumentEvent::SetLanguage(language) => {
                 if language == self.language {
                     return Vec::new();
@@ -813,13 +851,44 @@ impl Document {
         ]
     }
 
+    /// ファイルに保存した: 保存先と保存した版を覚える。スクラッチパッドなら保存先から言語も決める
+    fn saved(
+        &mut self,
+        path: PathBuf,
+        revision: Revision,
+        encoding: TextEncoding,
+        original_line_endings: Option<OriginalLineEndings>,
+        detected: Language,
+        disk: Option<DiskStamp>,
+    ) -> Vec<DocumentEffect> {
+        use DocumentEffect::{Highlight, Persist};
+        let was_scratch = self.location == Location::Scratch;
+        self.location = Location::File(path);
+        self.encoding = encoding;
+        self.original_line_endings = original_line_endings;
+        // 保存したテキストの版が今の版（変化の知らせより先に届くことがある）
+        self.revision = revision;
+        self.saved = Some(revision);
+        self.format_changed = false;
+        // 次の保存は、いま書いたものと比べる
+        self.disk = disk;
+        if was_scratch && self.language.is_plain() {
+            self.cell_delimiter = detected.delimiter();
+            self.language = detected;
+            return vec![Highlight, Persist];
+        }
+        vec![Persist]
+    }
+
     /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう
     fn loaded(
         &mut self,
         path: PathBuf,
         document: DecodedFile,
         language: Language,
+        disk: Option<DiskStamp>,
     ) -> Vec<DocumentEffect> {
+        self.disk = disk;
         self.language = language;
         self.location = Location::File(path);
         self.encoding = document.encoding;
@@ -932,6 +1001,18 @@ impl Document {
             (Access::Editable, ..) | (_, WriteTarget::OtherFile, _) | (_, _, Overwrite::Forced) => {
                 Verdict::Allow
             }
+        }
+    }
+
+    /// このタブのファイルに保存するのを通すか（保存・`:w`・`:wq`・`:wa`。名前を付けて保存は確かめない）。
+    /// `now` は保存の前に Shell が取ったディスクの今の印（ファイルがなければ `None`）。読んだとき・保存したときの
+    /// 印と違えば（ほかで書き換えられていれば）、`DiskCheck::Overwrite` でなければ止める。ファイルが消えていれば
+    /// 通す（今までどおり作り直す）。読み取り専用かは見ない（[`Self::judge_write`]）
+    #[must_use]
+    pub fn judge_disk(&self, now: Option<DiskStamp>, check: DiskCheck) -> Verdict {
+        match check {
+            DiskCheck::Guard if DiskStamp::changed_since(self.disk, now) => Verdict::Block,
+            DiskCheck::Guard | DiskCheck::Overwrite => Verdict::Allow,
         }
     }
 

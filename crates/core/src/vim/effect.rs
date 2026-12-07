@@ -152,7 +152,8 @@ impl VimEffect {
     }
 }
 
-/// 読み取り専用のタブのファイルにも書くか（Vim の `:w!` `:wq!` `:wa!` `:sav!` の `!`）
+/// 読み取り専用のタブのファイルにも書くか（Vim の `:w!` `:wq!` `:wa!` `:sav!` の `!`）。
+/// `!` は、読んだあとにほかで書き換えられたファイルへの上書きも通す（付帯情報の `DiskCheck`。Vim と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Overwrite {
     /// 読み取り専用のタブのファイルには書かない

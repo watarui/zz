@@ -49,13 +49,13 @@ use crate::actions::{
     FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
     OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
-    OpenThemesFolder, PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths,
-    RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence,
-    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly,
-    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UseSelectionForFind,
-    UseThisRowAsHeader,
+    OpenThemesFolder, PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab,
+    ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SaveOverwriting,
+    SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
+    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys, TABLE_CONTEXT,
+    ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleKeyGuide,
+    ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap,
+    ToggleTable, ToggleVim, UseSelectionForFind, UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -925,6 +925,20 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
             )
             .menu(MenuGroup::FileSave, zz_core::text!("Save As…")),
+        // 保存の前に、ほかで書き換えられていて止めたときの抜け道（Vim の `:w!` `:e!` を、Vim を使わなくても）。
+        // 名前は、止めたときの知らせ（Core の `DocumentNotice::ChangedOnDisk`）と合わせる
+        command(CommandId::SaveOverwriting, SaveOverwriting).palette(
+            PaletteGroup::Document,
+            "file: save overwriting",
+            zz_core::text!("Save (Overwrite Other Changes)"),
+            &["write force changed on disk w!"],
+        ),
+        command(CommandId::ReloadFile, ReloadFile).palette(
+            PaletteGroup::Document,
+            "file: reload",
+            zz_core::text!("Reload File"),
+            &["revert discard changes disk e!"],
+        ),
         command(CommandId::CopyPath, CopyPath)
             .palette(
                 PaletteGroup::Document,

@@ -15,6 +15,7 @@ mod current_match;
 mod cursor;
 mod edit_history;
 mod ex_commands;
+mod external_change;
 mod find_bar;
 mod find_bar_preview;
 mod find_bar_tab;
@@ -127,11 +128,13 @@ fn open_in<'a>(
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
     let mut config = AppConfig::default();
     configure(&mut config);
+    // 本物の開き方（`Workspace::read_file`）と同じく、ディスクの印は読む前に取る
+    let disk = crate::host::Host::disk_stamp(host.as_ref(), std::path::Path::new(path));
     let (path, loaded) = crate::host::Host::load_file(host.as_ref(), std::path::Path::new(path))
         .expect("the file is in the memory host");
     let host: Arc<dyn crate::host::Host> = host.clone();
     show(cx, config, |config, window, cx| {
-        DocumentView::file(config, host, path, loaded, window, cx)
+        DocumentView::file(config, host, path, loaded, disk, window, cx)
     })
 }
 

@@ -51,7 +51,7 @@ fn open_in_root<'a>(
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         crate::theme::apply(&config, window, cx);
-        let view = cx.new(|cx| DocumentView::file(config, host, path, loaded, window, cx));
+        let view = cx.new(|cx| DocumentView::file(config, host, path, loaded, None, window, cx));
         *slot.borrow_mut() = Some(view.clone());
         gpui_kit::base::Root::new(view, window, cx)
     });

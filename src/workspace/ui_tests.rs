@@ -27,6 +27,7 @@
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
 //! | [`cursor_blink_tests`] | カーソルの点滅（ウインドウやタブに戻ってきたら始めから数え直す） |
+//! | [`external_change_tests`] | ほかのアプリが書き換えたファイルを黙って上書きしない（Vim を使わないときの保存のキーとメニュー・パレットの上書きと読み直し・`:wa`・戻したタブ） |
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,7 @@ mod cursor_blink_tests;
 mod deferred_tests;
 mod double_shift_tests;
 mod everywhere_tests;
+mod external_change_tests;
 mod git_tests;
 mod keys_tests;
 mod measure_tests;
