@@ -1,6 +1,6 @@
 //! キーの割り当て: コマンドの表（[`crate::registry`]）の既定のキーを、GPUI に渡す割り当てにする。
 //!
-//! 表のキーは OS に依らない書き方（[`Keys`]）なので、ここでその OS のキーにして（[`keystrokes`]）、
+//! 表のキーは OS に依らない書き方（[`KeyNotation`]）なので、ここでその OS のキーにして（[`keystrokes`]）、
 //! GPUI の `KeyBinding` にする（[`key_bindings`]）。
 //!
 //! 割り当てる順は、表の行の順・行の中で書いた順・キーごとに文脈の順。GPUI は同じキーならあとに割り当てたものを
@@ -29,7 +29,7 @@ use zz_core::command::CommandId;
 use zz_core::config::Stroke;
 
 use crate::document_view::UserKeys;
-use crate::registry::{self, Basis, CommandRow, Keys};
+use crate::registry::{self, Basis, CommandRow, KeyNotation};
 
 /// 利用者の割り当て（設定の `[keys.shortcuts]`）
 type Shortcuts = BTreeMap<CommandId, Vec<Stroke>>;
@@ -52,21 +52,25 @@ impl Os {
 
 /// 書き方を、その OS で受けるキーの並びにする（空ならその OS では割り当てない）。
 /// 並びの後ろのものほど優先され、パレットのキーの欄にも出る
-fn keystrokes(keys: Keys, os: Os) -> Vec<String> {
+fn keystrokes(keys: KeyNotation, os: Os) -> Vec<String> {
     let primary = |key: &str| match os {
         Os::MacOs => format!("cmd-{key}"),
         Os::Linux => format!("ctrl-{key}"),
     };
     match (keys, os) {
-        (Keys::Exact(key), _) | (Keys::MacOs(key), Os::MacOs) => vec![key.to_string()],
-        (Keys::Primary(key), _) | (Keys::PrimaryOrSuper(key), Os::MacOs) => vec![primary(key)],
+        (KeyNotation::Exact(key), _) | (KeyNotation::MacOs(key), Os::MacOs) => {
+            vec![key.to_string()]
+        }
+        (KeyNotation::Primary(key), _) | (KeyNotation::PrimaryOrSuper(key), Os::MacOs) => {
+            vec![primary(key)]
+        }
         // Super を先にする（あとのものが表示に使われるので、パレットには Ctrl を出す）
-        (Keys::PrimaryOrSuper(key), Os::Linux) => vec![format!("super-{key}"), primary(key)],
-        (Keys::Toggle(key), Os::MacOs) => vec![format!("ctrl-cmd-{key}")],
-        (Keys::Toggle(key), Os::Linux) => vec![format!("ctrl-alt-{key}")],
-        (Keys::PerOs { macos, .. }, Os::MacOs) => vec![macos.to_string()],
-        (Keys::PerOs { linux, .. }, Os::Linux) => vec![linux.to_string()],
-        (Keys::MacOs(_), Os::Linux) => Vec::new(),
+        (KeyNotation::PrimaryOrSuper(key), Os::Linux) => vec![format!("super-{key}"), primary(key)],
+        (KeyNotation::ViewToggle(key), Os::MacOs) => vec![format!("ctrl-cmd-{key}")],
+        (KeyNotation::ViewToggle(key), Os::Linux) => vec![format!("ctrl-alt-{key}")],
+        (KeyNotation::PerOs { macos, .. }, Os::MacOs) => vec![macos.to_string()],
+        (KeyNotation::PerOs { linux, .. }, Os::Linux) => vec![linux.to_string()],
+        (KeyNotation::MacOs(_), Os::Linux) => Vec::new(),
     }
 }
 
@@ -292,15 +296,18 @@ mod tests {
 
     #[test]
     fn primary_is_cmd_on_macos_and_ctrl_on_linux() {
-        assert_eq!(keystrokes(Keys::Primary("c"), Os::MacOs), ["cmd-c"]);
-        assert_eq!(keystrokes(Keys::Primary("c"), Os::Linux), ["ctrl-c"]);
+        assert_eq!(keystrokes(KeyNotation::Primary("c"), Os::MacOs), ["cmd-c"]);
+        assert_eq!(keystrokes(KeyNotation::Primary("c"), Os::Linux), ["ctrl-c"]);
     }
 
     #[test]
     fn linux_also_takes_super_and_shows_ctrl() {
-        assert_eq!(keystrokes(Keys::PrimaryOrSuper("s"), Os::MacOs), ["cmd-s"]);
         assert_eq!(
-            keystrokes(Keys::PrimaryOrSuper("shift-s"), Os::Linux),
+            keystrokes(KeyNotation::PrimaryOrSuper("s"), Os::MacOs),
+            ["cmd-s"]
+        );
+        assert_eq!(
+            keystrokes(KeyNotation::PrimaryOrSuper("shift-s"), Os::Linux),
             ["super-shift-s", "ctrl-shift-s"],
             "あとのもの（Ctrl）がパレットに出る"
         );
@@ -308,24 +315,36 @@ mod tests {
 
     #[test]
     fn toggles_use_ctrl_cmd_on_macos_and_ctrl_alt_on_linux() {
-        assert_eq!(keystrokes(Keys::Toggle("v"), Os::MacOs), ["ctrl-cmd-v"]);
-        assert_eq!(keystrokes(Keys::Toggle("v"), Os::Linux), ["ctrl-alt-v"]);
+        assert_eq!(
+            keystrokes(KeyNotation::ViewToggle("v"), Os::MacOs),
+            ["ctrl-cmd-v"]
+        );
+        assert_eq!(
+            keystrokes(KeyNotation::ViewToggle("v"), Os::Linux),
+            ["ctrl-alt-v"]
+        );
     }
 
     #[test]
     fn per_os_and_macos_only_keys() {
-        let replace = Keys::PerOs {
+        let replace = KeyNotation::PerOs {
             macos: "cmd-alt-f",
             linux: "ctrl-h",
         };
         assert_eq!(keystrokes(replace, Os::MacOs), ["cmd-alt-f"]);
         assert_eq!(keystrokes(replace, Os::Linux), ["ctrl-h"]);
-        assert_eq!(keystrokes(Keys::MacOs("ctrl-k"), Os::MacOs), ["ctrl-k"]);
         assert_eq!(
-            keystrokes(Keys::MacOs("ctrl-k"), Os::Linux),
+            keystrokes(KeyNotation::MacOs("ctrl-k"), Os::MacOs),
+            ["ctrl-k"]
+        );
+        assert_eq!(
+            keystrokes(KeyNotation::MacOs("ctrl-k"), Os::Linux),
             Vec::<String>::new()
         );
-        assert_eq!(keystrokes(Keys::Exact("escape"), Os::Linux), ["escape"]);
+        assert_eq!(
+            keystrokes(KeyNotation::Exact("escape"), Os::Linux),
+            ["escape"]
+        );
     }
 
     // MARK: キーの台帳に出す一覧

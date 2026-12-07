@@ -65,25 +65,25 @@ use zz_core::vim::keymap::{Leader, LeaderCommand};
 use zz_core::vim::{self, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
-use Keys::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, Toggle};
+use KeyNotation::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, ViewToggle};
 use TabMenuState::{CheckedWhenPinned, DisabledWhenPinned, DisabledWithoutPath, Plain};
 
 /// キーの書き方（OS に依らない）。その OS のキーにするのは `keymap`。
 ///
-/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`Keys::Primary`]）。Linux で Cmd キーを
-/// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`Keys::PrimaryOrSuper`]）、コピー / ペースト / カットは
+/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`KeyNotation::Primary`]）。Linux で Cmd キーを
+/// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`KeyNotation::PrimaryOrSuper`]）、コピー / ペースト / カットは
 /// `Ctrl-Insert` / `Shift-Insert` / `Shift-Delete` でも受ける。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Keys {
+pub enum KeyNotation {
     /// どの OS でもこのキー
     Exact(&'static str),
     /// macOS では Cmd、Linux では Ctrl を付ける
     Primary(&'static str),
-    /// [`Keys::Primary`] に加えて、Linux では Super（Cmd キー）でも受ける
+    /// [`KeyNotation::Primary`] に加えて、Linux では Super（Cmd キー）でも受ける
     /// （Cmd を Ctrl 系に変換する設定でも、変換しないキーは Super のまま届くため）
     PrimaryOrSuper(&'static str),
     /// 表示の切り替えに使う修飾キー（macOS は Ctrl-Cmd、Linux は Ctrl-Alt）を付ける
-    Toggle(&'static str),
+    ViewToggle(&'static str),
     /// macOS と Linux で違うキー
     PerOs {
         macos: &'static str,
@@ -97,7 +97,7 @@ pub enum Keys {
 pub struct DefaultKey {
     /// 割り当てる文脈（`None` は文脈なし）。この順に割り当てる
     pub contexts: &'static [Option<&'static str>],
-    pub keys: Keys,
+    pub keys: KeyNotation,
     /// そのキーにした根拠（キーの台帳に出す）
     pub basis: Basis,
 }
@@ -403,12 +403,12 @@ impl CommandRow {
     }
 
     /// 文脈なしで受けるキーを足す
-    fn key(self, keys: Keys) -> Self {
+    fn key(self, keys: KeyNotation) -> Self {
         self.key_in(GLOBAL, keys)
     }
 
     /// `contexts` で受けるキーを足す
-    fn key_in(self, contexts: &'static [Option<&'static str>], keys: Keys) -> Self {
+    fn key_in(self, contexts: &'static [Option<&'static str>], keys: KeyNotation) -> Self {
         self.bind(contexts, keys, Basis::Common)
     }
 
@@ -416,13 +416,18 @@ impl CommandRow {
     fn key_in_because(
         self,
         contexts: &'static [Option<&'static str>],
-        keys: Keys,
+        keys: KeyNotation,
         reason: &'static str,
     ) -> Self {
         self.bind(contexts, keys, Basis::Chosen(reason))
     }
 
-    fn bind(mut self, contexts: &'static [Option<&'static str>], keys: Keys, basis: Basis) -> Self {
+    fn bind(
+        mut self,
+        contexts: &'static [Option<&'static str>],
+        keys: KeyNotation,
+        basis: Basis,
+    ) -> Self {
         self.keys.push(DefaultKey {
             contexts,
             keys,
@@ -885,7 +890,7 @@ pub fn commands() -> Vec<CommandRow> {
             &["full flexible minimal shorten names width"],
         ),
         command(CommandId::ToggleVim, ToggleVim)
-            .key(Toggle("v"))
+            .key(ViewToggle("v"))
             .palette(
                 PaletteGroup::Workspace,
                 "vim: toggle",
@@ -1097,7 +1102,7 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
         command(CommandId::ToggleSoftWrap, ToggleSoftWrap)
-            .key(Toggle("w"))
+            .key(ViewToggle("w"))
             .palette_runs(
                 PaletteGroup::Document,
                 "edit: toggle soft wrap",
@@ -1107,7 +1112,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Soft Wrap")),
         command(CommandId::ToggleLineNumbers, ToggleLineNumbers)
-            .key(Toggle("l"))
+            .key(ViewToggle("l"))
             .palette_runs(
                 PaletteGroup::Document,
                 "edit: toggle line numbers",
@@ -1123,7 +1128,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Toggle Line Numbers"),
             ),
         command(CommandId::ToggleInvisibles, ToggleInvisibles)
-            .key(Toggle("i"))
+            .key(ViewToggle("i"))
             .palette_runs(
                 PaletteGroup::Document,
                 "edit: toggle invisibles",
@@ -1146,7 +1151,7 @@ pub fn commands() -> Vec<CommandRow> {
             .menu(MenuGroup::FileReadOnly, zz_core::text!("Toggle Read-Only")),
         // MARK: 表（CSV / TSV）
         command(CommandId::ToggleTable, ToggleTable)
-            .key(Toggle("t"))
+            .key(ViewToggle("t"))
             .palette(
                 PaletteGroup::Table,
                 "table: toggle",
