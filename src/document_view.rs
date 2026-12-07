@@ -432,7 +432,8 @@ impl DocumentView {
         };
         // エディタコンポーネントがキーで自分で動かしたカーソル（Vim を使わないときの矢印・打った字）も、上下に
         // 余白を空けて見せる。マウスで動かしているときは、指している所をずらさない。zz が置いた選択は、置いたほうが
-        // 決める（Vim のキーなら `send_to_vim` が空ける）
+        // 決める（Vim のキーなら `send_to_vim`、検索バーなら `send_find`、元に戻す・やり直すなら `undo_or_redo` が
+        // 空ける）
         let reveals = outside && !self.focus.mouse_pressed();
         self.check_selection(window, cx);
         if let Some(from) = moved {

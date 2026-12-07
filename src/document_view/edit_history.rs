@@ -335,7 +335,8 @@ impl DocumentView {
 /// 元に戻す・やり直す
 impl DocumentView {
     /// 元に戻す / やり直す（Core の履歴で）。カーソルを変わり始めた所へ置く（Vim と同じ。Vim のキーで動かしていて
-    /// 打つモードでなければ、置いたことを Vim に知らせ、Normal モードで置ける位置に直してもらう）。
+    /// 打つモードでなければ、置いたことを Vim に知らせ、Normal モードで置ける位置に直してもらう）。置いたカーソルは、
+    /// 上下に余白を空けて見せる（Vim の `u` でも、メニュー・Cmd-Z でも。[`DocumentView::reveal_cursor`]）。
     ///
     /// 読み取り専用のタブと、日本語の変換中は戻さない。当てる前に、履歴を今のテキストに追いつかせる。
     ///
@@ -382,6 +383,8 @@ impl DocumentView {
             if !self.typing_directly() && !self.shows_table() {
                 self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
             }
+            // Vim が直したあとの所を見せる
+            self.reveal_cursor(cx);
         }
         cx.notify();
         as_expected

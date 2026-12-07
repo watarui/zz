@@ -37,8 +37,9 @@ use zz_core::vim::ScreenPosition;
 use super::DocumentView;
 use crate::highlight::{self, ColumnColors};
 
-/// カーソルの上下に残す段の数（Vim の 'scrolloff'）。キーでカーソルを動かしたあと、zz がこの段の数を空けて
-/// スクロールする（[`DocumentView::reveal_cursor`]）。Vim の `zt` `Ctrl-E` なども同じ数を空ける
+/// カーソルの上下に残す段の数（Vim の 'scrolloff'）。キーでカーソルを動かしたあと・検索バーで一致へ動いたり
+/// 置き換えたりしたあと・元に戻したあとに、zz がこの段の数を空けてスクロールする（[`DocumentView::reveal_cursor`]
+/// [`DocumentView::reveal_later`]）。Vim の `zt` `Ctrl-E` なども同じ数を空ける
 /// （[`zz_core::vim::Viewport::scroll_margin`]）。画面が低ければ [`scroll_margin`] で抑える。
 ///
 /// ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より下までスクロールさせる所）を
@@ -452,25 +453,47 @@ impl DocumentView {
     }
 
     /// カーソル（描いている所。Visual モードでは選択の動く側の端）の段の上下に [`scroll_margin`] の段が見えるよう、
-    /// 表示を縦にスクロールする。もう空いていれば今の位置のまま（[`Screen::revealed_top`]）。
-    ///
-    /// キーでカーソルを動かしたあとに呼ぶ。エディタコンポーネントも自分でカーソルを見える所へ寄せるが、zz が選択を
-    /// 置いたとき（Vim の依頼）は余白を空けず、矢印キーでは下の余白が 1 段少ない。選択範囲を置いたときは、選択の
-    /// 動かない側の端（Visual モードの起点）へ寄せる。その寄せ方より後に、ここで決め直す（どちらも次の描画で当たる
-    /// 位置を置くので、後に置いたほうが残る）。動かさなくてよいときも今の位置を置き直すのは、起点へ寄せるのを
-    /// 打ち消すため。表表示ではエディタを隠しているので何もしない
+    /// 表示を縦にスクロールする（[`Self::reveal`]）。キーでカーソルを動かしたあと・元に戻したあとに呼ぶ
     pub(super) fn reveal_cursor(&self, cx: &mut Context<Self>) {
+        self.reveal(self.shown_cursor(cx), cx);
+    }
+
+    /// 今の処理が済んでから、エディタコンポーネントのカーソル（選択の動く側の端）を [`Self::reveal`] で見せる。
+    ///
+    /// 検索バーが選択を置いたあとに呼ぶ。後回しにするのは、検索バーのボタンで置き換えたとき、Vim がカーソルを直す
+    /// （すべて置換でテキストの後ろの空の行へ行ったカーソルを、最後の行へ置き直す）のがマウスを離したとき
+    /// （後回しの仕事）だから。直したあとの所を見せる（直す前の所で見せると、最後の行の下が 1 段多く空く）。
+    /// 描いているカーソルでなくエディタコンポーネントのカーソルを見せるのは、検索バーの選択は Vim に知らせない
+    /// （Visual モードの端は動く前のまま。それを見せると一致が画面の外に残る）ため
+    pub(super) fn reveal_later(window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        window.defer(cx, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                let cursor = this.editor.read(cx).cursor();
+                this.reveal(cursor, cx);
+            });
+        });
+    }
+
+    /// `offset` の段の上下に [`scroll_margin`] の段が見えるよう、表示を縦にスクロールする。もう空いていれば今の
+    /// 位置のまま（[`Screen::revealed_top`]）。
+    ///
+    /// エディタコンポーネントも自分でカーソルを見える所へ寄せるが、zz が選択を置いたとき（Vim・検索バー・元に戻すの
+    /// 依頼）は余白を空けず、矢印キーでは下の余白が 1 段少ない。選択範囲を置いたときは、選択の動かない側の端
+    /// （Visual モードの起点・検索の一致の頭）へ寄せる。その寄せ方より後に、ここで決め直す（どちらも次の描画で
+    /// 当たる位置を置くので、後に置いたほうが残る）。動かさなくてよいときも今の位置を置き直すのは、起点へ寄せるのを
+    /// 打ち消すため。表表示ではエディタを隠しているので何もしない
+    fn reveal(&self, offset: usize, cx: &mut Context<Self>) {
         if self.shows_table() {
             return;
         }
-        let cursor = self.shown_cursor(cx);
         self.editor.update(cx, |state, cx| {
             let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
                 return;
             };
             let text = RopeText(state.text());
-            let line = text.line_of(cursor);
-            let column = cursor - text.line_start(line);
+            let line = text.line_of(offset);
+            let column = offset - text.line_start(line);
             let row = state
                 .display_map()
                 .buffer_pos_to_display_pos(BufferPoint::new(line, column))
