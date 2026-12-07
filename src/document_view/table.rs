@@ -119,21 +119,21 @@ gpui_kit::actions!(
 
 /// セルの要素の ID（行と列から作る。列は 65536 より少ないものとして詰める）
 pub(super) fn cell_id(pos: CellPos) -> ElementId {
-    ("grid-cell", pos.row * (1 << 16) + pos.column).into()
+    ("table-pane-cell", pos.row * (1 << 16) + pos.column).into()
 }
 
 /// 行番号の要素の ID
 pub(super) fn row_number_id(row: usize) -> ElementId {
-    ("grid-row", row).into()
+    ("table-pane-row", row).into()
 }
 
 /// 列の見出しの要素の ID
 pub(super) fn column_number_id(column: usize) -> ElementId {
-    ("grid-column", column).into()
+    ("table-pane-column", column).into()
 }
 
 /// 表を置く場所の要素の ID
-pub(super) const TABLE_ID: &str = "csv-table";
+pub(super) const TABLE_ID: &str = "table-pane";
 
 /// テキストから表の索引を作る
 fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {

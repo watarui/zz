@@ -304,7 +304,7 @@ fn dropping_files_on_a_table_opens_each_in_a_tab(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.csv");
     render(cx);
-    let table = cx.update(|window, _| window.find("csv-table").bounds());
+    let table = cx.update(|window, _| window.find("table-pane").bounds());
     drop_files(cx, table.center(), &["/w/b.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
