@@ -13,7 +13,7 @@ use super::{
     SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableOp,
     TablePane, TablePaneEffect,
 };
-use crate::document_view::context_menu::{Entry, native, sections};
+use crate::document_view::menu_parts::{Entry, native, sections};
 use crate::i18n::t;
 use crate::registry::{self, TableMenuGroup, TableMenuState};
 
@@ -316,7 +316,7 @@ impl TablePane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document_view::context_menu::tests::shown_actions;
+    use crate::document_view::menu_parts::tests::shown_actions;
     use zz_core::sheet::Rect;
 
     /// 右クリックしたときの表の様子の 16 通り（読み取り専用・絞り込み・見出しの行の上・見出しの行の有無）

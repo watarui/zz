@@ -19,7 +19,8 @@ use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::super::context_menu::{self, Entry};
+use super::super::context_menu;
+use super::super::menu_parts::Entry;
 use super::super::table::{self, MenuContext, MenuScope, column_number_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
 use crate::actions::{FilterByCellValue, NoHeaderRow, ToggleReadOnly};

@@ -184,14 +184,14 @@ fn module_files_follow_declarations_but_not_tests() {
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
 /// `key_input`（GPUI のキーの変換）・`messages`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `tab_slot`
-/// （タブの持ち方）。`context_menu` は右クリックメニューの項目の並べ方（本文と表のセルが使う）
+/// （タブの持ち方）。`menu_parts` は右クリックメニューの項目の並べ方（本文と表のセルが使う）
 const BASES: &[(&str, &[&str])] = &[
     (
         "document_view",
         &[
-            "context_menu",
             "editor",
             "key_input",
+            "menu_parts",
             "messages",
             "shared_text",
         ],

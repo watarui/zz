@@ -45,6 +45,7 @@ mod git_menu;
 mod invisibles;
 mod key_guide;
 mod key_input;
+mod menu_parts;
 mod messages;
 mod multi_cursor;
 mod saving;
