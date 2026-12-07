@@ -379,13 +379,13 @@ pub struct CommandLine {
     /// `/` `?` の前に打った回数（`3/foo` は 3 つ目の一致へ。オペレータの前の回数も掛ける）。ほかは 1
     pub count: usize,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
-    pub typing: Typing,
+    pub typing: CommandLineEdit,
 }
 
 /// コマンドラインを開いてから入力を変えたか。開いた直前は直前の検索を強調表示したままにし、
 /// 打ち始めたら入力中のパターンを強調表示する（空にしたら何も強調表示しない。Neovim の 'incsearch' と同じ）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Typing {
+pub enum CommandLineEdit {
     NotYet,
     /// 打ち始めた。検索（`/` `?`）なら、入力中のパターンで飛ぶ先（見つからなければ `None`。強調表示で濃くする）
     Started {

@@ -47,7 +47,9 @@ pub use state::Settings;
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine, Typing};
+use state::{
+    CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine,
+};
 
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`VimEffect::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
@@ -219,7 +221,7 @@ impl Vim {
     pub fn search_highlight(&self) -> Option<SearchHighlight> {
         if let Mode::CommandLine(line) = &self.mode
             && line.prompt != CommandLineKind::Ex
-            && let Typing::Started { target } = &line.typing
+            && let CommandLineEdit::Started { target } = &line.typing
         {
             let case = self.memory.case.applying(SmartCase::Applies);
             let current = highlight::Current::Target(target.clone());

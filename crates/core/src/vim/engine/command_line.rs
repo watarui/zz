@@ -7,7 +7,7 @@ use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{CommandLineKind, VimEffect};
-use crate::vim::state::{CommandLine, Mode, Operator, SmartCase, Typing};
+use crate::vim::state::{CommandLine, CommandLineEdit, Mode, Operator, SmartCase};
 
 use super::Step;
 use super::search::{Quiet, split_search};
@@ -34,7 +34,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             operator,
             force: self.vim.pending.force,
             count,
-            typing: Typing::NotYet,
+            typing: CommandLineEdit::NotYet,
         });
         self.out.push(VimEffect::OpenCommandLine(prompt));
     }
@@ -46,7 +46,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         input.clone_into(&mut line.text);
-        line.typing = Typing::Started { target: None };
+        line.typing = CommandLineEdit::Started { target: None };
         let (prompt, origin, count) = (line.prompt, line.origin, line.count);
         let direction = match prompt {
             CommandLineKind::Ex => return,
@@ -64,7 +64,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             from = range.start;
         }
         if let Mode::CommandLine(line) = &mut self.vim.mode {
-            line.typing = Typing::Started {
+            line.typing = CommandLineEdit::Started {
                 target: found.clone(),
             };
         }
