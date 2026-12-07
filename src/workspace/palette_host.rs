@@ -41,13 +41,13 @@ const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
 /// 開いているパレット
 pub(super) struct OpenPalette {
     pub(super) view: Entity<PaletteView>,
-    pub(super) purpose: Purpose,
+    pub(super) scope: PaletteScope,
     /// パレットからのイベントの購読（閉じると一緒に終わる）
     _events: Subscription,
 }
 
 /// 何のために開いたか（閉じたときの後始末と、同じ操作でもう一度押したら閉じる判断に使う）
-pub(super) enum Purpose {
+pub(super) enum PaletteScope {
     Commands,
     Files,
     Themes,
@@ -55,7 +55,7 @@ pub(super) enum Purpose {
     Ex(Entity<DocumentView>),
 }
 
-impl Purpose {
+impl PaletteScope {
     /// 開いているものと同じ操作か（同じなら閉じるだけにする。`:` は開き直す）
     fn toggles(&self, other: &Self) -> bool {
         matches!(
@@ -83,7 +83,7 @@ impl Workspace {
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
-            Purpose::Commands,
+            PaletteScope::Commands,
             |this, _, cx| {
                 let entries = this.palette_entries(cx);
                 let recent = this
@@ -127,7 +127,7 @@ impl Workspace {
     ) {
         let text = text.to_string();
         self.open_palette(
-            Purpose::Ex(view),
+            PaletteScope::Ex(view),
             |this, _, cx| PaletteContent::Ex {
                 text,
                 entries: this.palette_entries(cx),
@@ -140,13 +140,13 @@ impl Workspace {
     /// パレットを開く（開いているものと同じ操作なら閉じる）。中身（`content`）は開くときにだけ作る
     pub(super) fn open_palette(
         &mut self,
-        purpose: Purpose,
+        scope: PaletteScope,
         content: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> PaletteContent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(open) = &self.palette {
-            let again = open.purpose.toggles(&purpose);
+            let again = open.scope.toggles(&scope);
             self.close_palette(window, cx);
             if again {
                 return;
@@ -164,7 +164,7 @@ impl Workspace {
         });
         self.palette = Some(OpenPalette {
             view,
-            purpose,
+            scope,
             _events: events,
         });
         cx.notify();
@@ -204,12 +204,14 @@ impl Workspace {
             return;
         };
         log::debug!("palette closed");
-        match open.purpose {
+        match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
-            Purpose::Ex(view) => view.update(cx, |view, cx| view.cancel_ex_palette(window, cx)),
+            PaletteScope::Ex(view) => {
+                view.update(cx, |view, cx| view.cancel_ex_palette(window, cx))
+            }
             // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから当て直す）
-            Purpose::Themes => crate::theme::apply(&self.config, window, cx),
-            Purpose::Commands | Purpose::Files => {}
+            PaletteScope::Themes => crate::theme::apply(&self.config, window, cx),
+            PaletteScope::Commands | PaletteScope::Files => {}
         }
         self.activate(window, cx);
         cx.notify();
@@ -219,7 +221,7 @@ impl Workspace {
     fn submit_ex(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         // 後始末（Vim のコマンドラインの取り消し）をせずに閉じる
         let Some(OpenPalette {
-            purpose: Purpose::Ex(view),
+            scope: PaletteScope::Ex(view),
             ..
         }) = self.palette.take()
         else {

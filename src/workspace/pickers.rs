@@ -19,7 +19,7 @@ use zz_core::config::NonBlank;
 
 use super::Workspace;
 use super::hosted::TabText;
-use super::palette_host::Purpose;
+use super::palette_host::PaletteScope;
 use crate::host::Host;
 use crate::i18n::tf;
 use crate::palette_view::{PaletteContent, PreviewSource};
@@ -55,7 +55,7 @@ impl PreviewSource for FilePreviews {
 impl Workspace {
     pub(super) fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
-            Purpose::Files,
+            PaletteScope::Files,
             |this, _, cx| {
                 let _span = crate::telemetry::span("finder.candidates");
                 PaletteContent::Files {
@@ -76,7 +76,7 @@ impl Workspace {
 
     pub(super) fn select_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
-            Purpose::Themes,
+            PaletteScope::Themes,
             |_, _, cx| {
                 // 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す
                 for problem in crate::theme::load(cx) {
