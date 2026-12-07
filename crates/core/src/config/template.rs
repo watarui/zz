@@ -14,7 +14,7 @@ keymap = "vim"                   # Keys: "vim" / "plain" (no Vim). Also switched
 language = "en"                  # UI language (menus and messages): "en" / "ja"
 
 [window]
-command_bar = false              # Always show the command palette input in the title bar
+command_bar = false              # Always show the command palette input below the tab bar
 tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). The selected tab always shows its whole name
 
 [theme]
