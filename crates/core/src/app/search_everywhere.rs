@@ -27,8 +27,8 @@
 
 use std::path::PathBuf;
 
-use super::file_finder::{self, Candidate, OpenTab, Source};
 use super::fuzzy::{self, FuzzyQuery};
+use super::go_to_file::{self, Candidate, OpenTab, Source};
 
 /// 先頭に打つと、コマンドだけを探す字
 pub const COMMANDS_PREFIX: char = '>';
@@ -185,7 +185,7 @@ impl Listed {
 /// Go to File の候補から、同じフォルダのファイルを除いたもの
 #[must_use]
 pub fn file_candidates(tabs: &[OpenTab<'_>], recent: &[PathBuf]) -> Vec<Candidate> {
-    file_finder::candidates(tabs, recent, &[])
+    go_to_file::candidates(tabs, recent, &[])
 }
 
 impl Candidates<'_> {

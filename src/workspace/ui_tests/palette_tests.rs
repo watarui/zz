@@ -309,7 +309,7 @@ fn choosing_right_after_opening_keeps_the_current_theme(cx: &mut TestAppContext)
 
 /// 最近使ったファイルがもうなければ、開けないと知らせてタブは増やさない
 #[gpui_kit::test]
-fn a_recent_file_that_is_gone_is_reported_from_the_file_finder(cx: &mut TestAppContext) {
+fn a_recent_file_that_is_gone_is_reported_from_go_to_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
@@ -454,7 +454,7 @@ fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
+fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
         tabs: vec![scratch(1, "memo text"), file(2, "/w/a.txt"), scratch(3, "")],
@@ -476,7 +476,7 @@ fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn file_finder_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
+fn go_to_file_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "alpha\n")

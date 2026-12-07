@@ -23,8 +23,8 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Pixels, Styled as _, TestSupportExt as _, Window, div, px, relative,
 };
-use zz_core::app::file_finder::{Candidate, Preview, Source};
 use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
+use zz_core::app::go_to_file::{Candidate, Preview, Source};
 
 use super::commands::{Colors, Marked};
 use super::{PaletteEvent, PaletteView};

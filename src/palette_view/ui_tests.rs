@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui_kit::base::input::Undo;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action as _, App, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::file_finder::{Candidate, Preview, Source};
+use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use zz_core::app::tabs::TabId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
