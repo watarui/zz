@@ -75,7 +75,7 @@ use gpui_kit::{
 use zz_core::app::document::Access;
 use zz_core::app::table::{self, FindRequest, Notice, TableAction};
 use zz_core::command::CommandId;
-use zz_core::sheet::resume::Entry;
+use zz_core::sheet::resume::TableEntry;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::sort_query::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
@@ -305,7 +305,7 @@ pub(super) struct TablePane {
     /// 見せる行: 絞り込みの条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
     shown: Shown,
     /// 表にしたときのテキストのカーソル（同じセルのままテキストに戻ったら、その位置へ戻す）
-    entry: Entry,
+    entry: TableEntry,
     /// 表を置いた場所の上端（ウインドウの座標。描くたびに入れる）。固定した見出しの行の、最後の列より右の
     /// 右クリックを見分ける（その行の要素は `DataTable` のもので、右クリックを受けない）
     top: Rc<Cell<Pixels>>,

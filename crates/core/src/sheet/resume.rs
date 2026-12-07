@@ -1,6 +1,6 @@
 //! 表表示とテキスト表示を行き来するときの、カーソルの位置の受け渡し。
 //!
-//! 表表示に入るときにテキストのカーソルがどのセルの何バイト目にあったかを覚えておき（[`Entry`]）、
+//! 表表示に入るときにテキストのカーソルがどのセルの何バイト目にあったかを覚えておき（[`TableEntry`]）、
 //! テキスト表示に戻るときに、表のカーソルからテキストのカーソルの位置を決める。
 //! 同じセルのまま戻れば元の位置から、別のセルへ動いていればそのセルの先頭から続けられる。
 
@@ -8,14 +8,14 @@ use super::{CellPos, Sheet};
 
 /// 表表示に入ったときの位置（セルと、セルの頭からのバイト数）。
 ///
-/// 2 つの値は組でしか意味を持たないので、不透明型にして [`Entry::at`] でだけ作る
+/// 2 つの値は組でしか意味を持たないので、不透明型にして [`TableEntry::at`] でだけ作る
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Entry {
+pub struct TableEntry {
     pos: CellPos,
     within: usize,
 }
 
-impl Entry {
+impl TableEntry {
     /// テキストのカーソル（`offset`）から作る
     #[must_use]
     pub fn at(sheet: &Sheet, offset: usize) -> Self {
@@ -62,7 +62,7 @@ mod tests {
     fn returns_to_same_position_in_same_cell() {
         let text = "ab,cdef\ngh,ij\n";
         let sheet = sheet(text);
-        let entry = Entry::at(&sheet, 5);
+        let entry = TableEntry::at(&sheet, 5);
         assert_eq!(entry.resume(&sheet, text, CellPos::new(0, 1)), 5);
     }
 
@@ -70,14 +70,14 @@ mod tests {
     fn starts_at_cell_head_after_moving_to_another_cell() {
         let text = "ab,cdef\ngh,ij\n";
         let sheet = sheet(text);
-        let entry = Entry::at(&sheet, 5);
+        let entry = TableEntry::at(&sheet, 5);
         assert_eq!(entry.resume(&sheet, text, CellPos::new(1, 1)), 11);
     }
 
     #[test]
     fn stops_at_cell_end_when_cell_got_shorter() {
         let before = "ab,cdef\n";
-        let entry = Entry::at(&sheet(before), 6);
+        let entry = TableEntry::at(&sheet(before), 6);
         let after = "ab,c\n";
         assert_eq!(entry.resume(&sheet(after), after, CellPos::new(0, 1)), 4);
     }
@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn steps_back_to_char_boundary() {
         let before = "abcd,x\n";
-        let entry = Entry::at(&sheet(before), 2);
+        let entry = TableEntry::at(&sheet(before), 2);
         let after = "あい,x\n";
         assert_eq!(entry.resume(&sheet(after), after, CellPos::new(0, 0)), 0);
     }
@@ -94,7 +94,7 @@ mod tests {
     fn cursor_outside_table_is_clamped() {
         let text = "a,b\nc,d\n";
         let sheet = sheet(text);
-        let entry = Entry::at(&sheet, 0);
+        let entry = TableEntry::at(&sheet, 0);
         assert_eq!(entry.resume(&sheet, text, CellPos::new(9, 9)), 6);
     }
 
@@ -124,7 +124,7 @@ mod tests {
             column in 0..50_usize,
         ) {
             let entered = floor(&before, offset);
-            let entry = Entry::at(&sheet(&before), entered);
+            let entry = TableEntry::at(&sheet(&before), entered);
             let resumed = entry.resume(&sheet(&after), &after, CellPos::new(row, column));
             prop_assert!(after.is_char_boundary(resumed));
         }
@@ -136,7 +136,7 @@ mod tests {
             let entered = floor(&text, offset);
             let pos = sheet.locate(entered);
             prop_assume!(sheet.cell_range(pos).is_some_and(|cell| cell.contains(&entered) || cell.end == entered));
-            let entry = Entry::at(&sheet, entered);
+            let entry = TableEntry::at(&sheet, entered);
             prop_assert_eq!(entry.resume(&sheet, &text, pos), entered);
         }
     }

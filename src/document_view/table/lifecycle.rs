@@ -9,7 +9,7 @@ use gpui_kit::component::table::{TableEvent as DataTableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
 use zz_core::app::document::Access;
 use zz_core::app::table::{self, Settings};
-use zz_core::sheet::resume::Entry;
+use zz_core::sheet::resume::TableEntry;
 use zz_core::sheet::shown::Shown;
 
 use super::filter::FilterBar;
@@ -74,7 +74,7 @@ impl TablePane {
         Self {
             table: table::Table::new(settings),
             shown: Shown::all(data.sheet.row_count()),
-            entry: Entry::at(&data.sheet, offset),
+            entry: TableEntry::at(&data.sheet, offset),
             data,
             data_table,
             cell_editor,
