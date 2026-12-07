@@ -176,6 +176,13 @@ const RETIRED: &[(&str, &str)] = &[
     ("finder_candidates", "go_to_file_candidates"),
     ("unified_wrap", "unified_soft_wrap"),
     ("on_toggle_wrap", "on_toggle_soft_wrap"),
+    // 改名の残り
+    ("TableBinding", "TableMeaning"),
+    ("Stroke", "JoinKind"),
+    ("continued_stroke", "continued_join"),
+    ("hinted_keys", "guide_keys"),
+    ("file_finder", "go_to_file"),
+    ("UseRowAsHeader", "UseThisRowAsHeader"),
 ];
 
 /// フォルダの下の `.rs` すべて
