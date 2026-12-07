@@ -1,4 +1,5 @@
-# M3 の 5 章 3（cargo xtask shot find-bar-visual）。Visual モードからも <Space>/ で検索バーを開く（Leader は Visual でも効く）
+# Visual モードから検索バーを使う（cargo xtask shot find-bar-visual）。Visual モードからも <Space>/ で検索バーを
+# 開く（Leader は Visual でも効く）
 about = "Vj で 2 行を選んだまま検索バーで mark を探すと、ステータスバーが NORMAL になり、ブロックのカーソルが一致の所。Esc で閉じて x で一致の m だけが消え、gv でさっきの 2 行が選び直される。Ctrl-V の矩形でも、選択の角の印が前の矩形に残らない"
 open = ["sample.txt"]
 config = '''

@@ -1,4 +1,4 @@
-# K1 の 6 章 5（cargo xtask shot key-guide-find-bar）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
+# 検索バーがあるときのキーガイド（cargo xtask shot key-guide-find-bar）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
 # なので、検索バーは <Space>/ で開く
 about = "検索バーを開き、本文を押してフォーカスを戻してから、画面の下のほうで F1: 一覧が検索バーのすぐ下に出て、本文の上に見える"
 open = ["sample.txt"]

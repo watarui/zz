@@ -1,4 +1,4 @@
-# M1 の 6 章 5（cargo xtask shot margin-insert）
+# Insert モードの下の余白（cargo xtask shot margin-insert）
 about = "Vim ON の Insert モードで、画面の下のほうで Enter を打ち続けると、カーソルの下に 3 段"
 open = ["sample.txt"]
 config = '''

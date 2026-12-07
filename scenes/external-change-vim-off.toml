@@ -1,4 +1,4 @@
-# E1 の 7 章「Vim OFF の絵もない」の分（cargo xtask shot external-change-vim-off）。ほかのアプリの書き込みは
+# external-change の Vim OFF の版（cargo xtask shot external-change-vim-off）。ほかのアプリの書き込みは
 # external-change と同じく sway の exec で cp する
 about = "Vim OFF で打ったあと、ほかのアプリが書き換えたファイルを Ctrl-S しても書かずに、パレットの名前を挙げた知らせを出す。パレットの「保存（ほかの変更を上書き）」で上書きし、「ファイルを読み直す」で読み直してもタブの中身のまま"
 open = ["sample.txt"]

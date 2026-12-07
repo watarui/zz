@@ -1,4 +1,4 @@
-# K1 の 6 章 6（cargo xtask shot key-guide-table）。CSV は既定で表で開く
+# 表表示のキーガイド（cargo xtask shot key-guide-table）。CSV は既定で表で開く
 about = "CSV を表で開き、いちばん下の行で d を打って間を空けると、待ちのキーガイドが上の端に出て表の上に見える。絞り込みのバーがあるときは、バーのすぐ下"
 open = ["table.csv"]
 

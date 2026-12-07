@@ -1,4 +1,4 @@
-# M1 の 6 章 4（cargo xtask shot margin-vim-off）。Vim は Ctrl-Alt-V で切る
+# Vim を使わないときの余白（cargo xtask shot margin-vim-off）。Vim は Ctrl-Alt-V で切る
 about = "Vim を OFF にして ↓ を押し続けると、カーソルの下に 3 段。最後の改行の後ろの空の行まで行け、そこで Enter を打ち続けても下に 3 段"
 open = ["sample.txt"]
 config = '''

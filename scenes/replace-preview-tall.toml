@@ -1,4 +1,4 @@
-# P2d-D2 の 4 章 3（cargo xtask shot replace-preview-tall）。"line 7:" に当たるのは 7 行目だけ（70 行目は "line 70:"）
+# プレビューの高さ（cargo xtask shot replace-preview-tall）。"line 7:" に当たるのは 7 行目だけ（70 行目は "line 70:"）
 about = "1 行だけ変わるときプレビューは 2 行分ほどに縮み、200 行変わるときは 280 px で止まって、いちばん下の行が途中で切れない。ホイールで縦に動き、そのあとも置換欄に打てて Enter で当たる"
 open = ["sample.txt"]
 

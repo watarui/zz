@@ -1,4 +1,4 @@
-# P2d-D1 の 6 章 1（cargo xtask shot find-bar-two-rows）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
+# 2 行の検索バー（cargo xtask shot find-bar-two-rows）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
 # なので、検索は <Space>/ で開く。置換は Ctrl-H
 about = "検索バーは開けばいつも 2 行（1 行目が検索欄、2 行目が置換欄）。<Space>/ は検索欄に、Ctrl-H は置換欄にフォーカスし、置換欄の中身は全部選ばれている。Tab・Shift-Tab で 2 つの欄を行き来する。表表示の / も 2 行"
 open = ["table.csv", "sample.txt"]

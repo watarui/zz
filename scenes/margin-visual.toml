@@ -1,6 +1,6 @@
-# M1 の 6 章 6（cargo xtask shot margin-visual）。選択の頭（100 行目）を画面の外に出してから、動く側の端を
+# Visual モードで選択を伸ばすときの表示（cargo xtask shot margin-visual）。選択の頭（100 行目）を画面の外に出してから、動く側の端を
 # 頭より上まで戻す
-about = "V で選んで j で画面の外まで伸ばし、k で戻すと、表示が動く側の端を追い、先頭へ跳ばない（直す前は追わなかった）"
+about = "V で選んで j で画面の外まで伸ばし、k で戻すと、表示が動く側の端を追い、先頭へ跳ばない"
 open = ["sample.txt"]
 config = '''
 [cursor]

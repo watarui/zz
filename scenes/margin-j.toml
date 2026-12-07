@@ -1,4 +1,4 @@
-# M1 の 6 章 1・2（cargo xtask shot margin-j）。カーソルが見えるよう、点滅を止める
+# j・k で動くときの余白（cargo xtask shot margin-j）。カーソルが見えるよう、点滅を止める
 about = "j を押し続けると、カーソルは一番下から 3 段上で止まって表示が流れ、すぐ下の行が半分隠れることはない。k で上へ戻るとカーソルの上に 3 段"
 open = ["sample.txt"]
 config = '''

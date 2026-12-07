@@ -1,5 +1,6 @@
-# P2d-D2 の 4 章 11（決定のあとの直しの 3。cargo xtask shot replace-preview-readonly）。タブを読み取り専用にするのは
-# コマンドパレットの「edit: toggle read only」。ボタンの位置は 1280 px の画面の絵で測った
+# 読み取り専用のタブでプレビューを当てる（cargo xtask shot replace-preview-readonly）。タブを読み取り専用に
+# するのはコマンドパレットの「edit: toggle read only」。ボタンの位置は 1280 px の画面の絵で測った。ボタンを
+# 押したことはログに出ないので、断りの知らせは絵で見る
 about = "読み取り専用のタブでプレビューを出し、Enter・適用・すべて置換を押すと、断りの知らせが出て、テキストは変わらず、プレビューは出たまま"
 open = ["sample.txt"]
 

@@ -1,4 +1,4 @@
-# J1 の 5 章 1・2（cargo xtask shot jumplist-ctrl-o）。打ったキーが Vim に渡ったかを trace のログで見る
+# ジャンプリストの Ctrl-O・Ctrl-I（cargo xtask shot jumplist-ctrl-o）。打ったキーが Vim に渡ったかを trace のログで見る
 # （Linux の Ctrl-O はアプリの「ファイルを開く」でもある。Vim ON の Normal では Vim が先に取る）
 about = "G のあと Ctrl-O で 1 行目へ戻り、Ctrl-I で最後の行へ進む。Normal の Ctrl-O は Vim に渡り、ファイルを開くダイアログは出ない。Insert の Ctrl-O（1 つだけ Normal のコマンド）も今までどおり"
 open = ["sample.txt"]

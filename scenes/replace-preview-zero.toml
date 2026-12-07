@@ -1,4 +1,4 @@
-# P2d-D2 の 4 章 8（決定のあとの直しの 2 を含む。cargo xtask shot replace-preview-zero）
+# プレビュー中に一致がなくなったとき（cargo xtask shot replace-preview-zero）
 about = "プレビュー中に一致がなくなる語を打つと、プレビューは閉じず、上の行に「0 replacements」とだけ出て差分の行が消える。このとき Enter は置き換えず「見つからない」と知らせ、プレビューは出たまま。一致が戻る語まで打つと差分がまた出る"
 open = ["sample.txt"]
 

@@ -1,4 +1,5 @@
-# M3 の 5 章 5（Linux の「同じ語を選ぶ」は Ctrl-D。Vim を切ると本文の Ctrl-D がそれになる。cargo xtask shot margin-select-next）
+# 同じ語を足して選んだときの余白（cargo xtask shot margin-select-next）。Linux の「同じ語を選ぶ」は Ctrl-D。
+# Vim を切ると本文の Ctrl-D がそれになる
 about = "Vim OFF で語の上に置き、Ctrl-D を 2 回（2 回目の出現が画面の外）押すと、足した出現が下に 3 段空けて見える"
 open = ["sample.txt"]
 config = '''

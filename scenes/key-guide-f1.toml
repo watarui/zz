@@ -1,5 +1,5 @@
-# K1 の 6 章 2・3（cargo xtask shot key-guide-f1）。今ある key-guide-top / -bottom は <Space>? で開く。
-# ここではステータスバーの右端の案内を押す・F1 で開け閉めする
+# ステータスバーの案内と F1 で開くキーガイド（cargo xtask shot key-guide-f1）。key-guide-top / -bottom は
+# <Space>? で開く。ここではステータスバーの右端の案内を押す・F1 で開け閉めする
 about = "カーソルが画面の下のほう（L）でステータスバーの案内（F1 Key Guide）を押すと、一覧が上の端（タブバーのすぐ下）に出て本文の行は動かない。もう一度押すと閉じる。カーソルが上（H）で F1 を押すと下の端に出て、Esc で閉じる"
 open = ["sample.txt"]
 
