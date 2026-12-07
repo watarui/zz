@@ -183,7 +183,7 @@ impl Workspace {
         if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
         }
-        this.realize_selected(window, cx);
+        this.load_selected_deferred(window, cx);
         drop(restoring);
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
@@ -358,7 +358,7 @@ impl Workspace {
 
     /// まだ画面を作っていないタブなら、読み込んで画面を作る（選ばずに）。読めなければ知らせる文を返し、
     /// タブはそのまま残す（選ばれたときに、もう一度読んでみる）
-    fn realize(
+    fn load_deferred(
         &mut self,
         id: DocumentId,
         window: &mut Window,
@@ -393,11 +393,11 @@ impl Workspace {
 
     /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
     /// （最後のタブなら空のスクラッチパッドを開いてから）、次に選ばれたタブで知らせる
-    fn realize_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut failures = Vec::new();
         loop {
             let id = self.tabs.selected();
-            let Err(message) = self.realize(id, window, cx) else {
+            let Err(message) = self.load_deferred(id, window, cx) else {
                 break;
             };
             failures.push(message);
@@ -604,7 +604,7 @@ impl Workspace {
 
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
     fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.realize_selected(window, cx);
+        self.load_selected_deferred(window, cx);
         if let Some(content) = self.selected_content() {
             content.activate(window, cx);
         }
@@ -658,7 +658,7 @@ impl Workspace {
             }
         }
         for &id in &writes {
-            if let Err(message) = self.realize(id, window, cx) {
+            if let Err(message) = self.load_deferred(id, window, cx) {
                 self.tell(message, cx);
             }
         }

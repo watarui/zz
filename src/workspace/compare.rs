@@ -72,7 +72,7 @@ impl Workspace {
                 .ok_or_else(|| t("No text on the clipboard").to_string()),
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
-                if let Err(message) = self.realize(id, window, cx) {
+                if let Err(message) = self.load_deferred(id, window, cx) {
                     self.tell(message, cx);
                     return;
                 }
