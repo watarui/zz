@@ -245,7 +245,7 @@ impl DocumentView {
             history: Some(self.history.history()),
         };
         let mode = self.vim.mode();
-        let _span = crate::telemetry::span("vim.key");
+        let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
         log::trace!(
             "vim {event:?} {mode:?} -> {:?} {reaction:?}",

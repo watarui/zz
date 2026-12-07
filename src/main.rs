@@ -28,6 +28,7 @@ mod git;
 mod highlight;
 mod host;
 mod i18n;
+mod instrument;
 mod languages;
 #[cfg(test)]
 mod layering_tests;
@@ -48,7 +49,6 @@ mod rope_text;
 mod session;
 mod shortcuts;
 mod tab_content;
-mod telemetry;
 #[cfg(test)]
 mod test_support;
 mod theme;
@@ -119,7 +119,7 @@ fn repeat_held_keys() {
 }
 
 fn run(requests: Vec<Request>) {
-    telemetry::started();
+    instrument::started();
     logger::init();
     #[cfg(target_os = "macos")]
     repeat_held_keys();
@@ -134,15 +134,15 @@ fn run(requests: Vec<Request>) {
         gpui_kit::init(cx);
         highlight::register_grammars();
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `stall:` の行を書く
-        telemetry::watchdog::start(cx);
+        instrument::watchdog::start(cx);
         shortcuts::bind(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
         // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
         cx.on_action(|_: &Quit, cx| cx.quit());
         // 終わるときに、処理時間の集計をログに残す
         cx.on_app_quit(|_| {
-            telemetry::log_report();
-            telemetry::write_report_json();
+            instrument::log_report();
+            instrument::write_report_json();
             log::logger().flush();
             async {}
         })

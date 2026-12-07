@@ -116,7 +116,7 @@ impl std::fmt::Display for Broken {
 /// 保存しておいたセッションを読む。ないときは `Ok(None)`。
 /// 読めなければ、次の書き出しで消えないように `session.json.broken` へ移して `Err` で知らせる
 pub fn load() -> Result<Option<Session>, Broken> {
-    let _span = crate::telemetry::span("session.load");
+    let _span = crate::instrument::span("session.load");
     match path() {
         Some(path) => load_from(&path),
         None => Ok(None),
@@ -201,7 +201,7 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
 pub fn persist(session: &Session) -> std::io::Result<()> {
-    let _span = crate::telemetry::span("session.save");
+    let _span = crate::instrument::span("session.save");
     match path() {
         Some(path) => persist_to(&path, session),
         None => Ok(()),

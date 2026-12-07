@@ -333,7 +333,7 @@ impl SearchMarks {
                 let ranges = if let Some((_, _, ranges)) = cached {
                     ranges.clone()
                 } else {
-                    let _span = crate::telemetry::span("vim.search_marks");
+                    let _span = crate::instrument::span("vim.search_marks");
                     match &sought {
                         // 行ごとに、行の先頭から探す。次の行まで読むので、行をまたぐ一致も見つかる
                         Some(sought) => joined(
@@ -475,7 +475,7 @@ impl DocumentView {
                     if refresh_after_layout(&marks, &editor, &view, &source, version, colors, cx) {
                         window.request_animation_frame();
                     }
-                    let _span = crate::telemetry::span("search_marks.corners");
+                    let _span = crate::instrument::span("search_marks.corners");
                     let state = editor.read(cx);
                     let shown = marks.visible(state);
                     let ranges: Vec<Range<usize>> =

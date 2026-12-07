@@ -802,7 +802,7 @@ fn measure_recording_in_a_large_text(cx: &mut TestAppContext) {
     );
     let (view, cx) = super::open_in(cx, &host, "/w/large.txt", |_| {});
     let row = |cx: &mut VisualTestContext, label: &str| {
-        let report = crate::telemetry::report_json();
+        let report = crate::instrument::report_json();
         let bytes = view.read_with(cx, |view, _| view.history.history().bytes());
         for name in ["history.record", "history.catch_up"] {
             let span = &report["spans"][name];

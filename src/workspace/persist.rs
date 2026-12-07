@@ -90,7 +90,7 @@ impl Workspace {
     /// 借りる。前に書き出したときから版が変わっていないタブは、そのときの写し（同じ `Arc`）をそのまま渡すので写さない。
     /// 打っている間に写すのは、打っているタブの新しい版の 1 回だけ（`session.snapshot` のスパンで測る）
     fn session(&self, cx: &App) -> Session {
-        let _span = crate::telemetry::span("session.snapshot");
+        let _span = crate::instrument::span("session.snapshot");
         let tabs: Vec<SessionTab> = self
             .slots_in_order()
             .filter_map(|(tab, slot)| slot.session_tab(tab, cx))

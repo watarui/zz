@@ -32,7 +32,7 @@ pub fn current() -> Arc<Languages> {
 ///
 /// 何度呼んでもよい（毎回、組み込みの言語から作り直す。消した定義ファイルの言語は一覧から消える）
 pub fn load() -> Vec<String> {
-    let _span = crate::telemetry::span("languages.load");
+    let _span = crate::instrument::span("languages.load");
     let mut languages = Languages::builtin();
     let problems =
         crate::paths::syntax_dir().map_or_else(Vec::new, |dir| add_from_dir(&mut languages, &dir));

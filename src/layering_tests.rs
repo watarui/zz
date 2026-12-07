@@ -28,11 +28,11 @@ const LAYERS: &[&[&str]] = &[
         "actions",
         "assets",
         "i18n",
+        "instrument",
         "login_path",
         "open_urls",
         "paths",
         "rope_text",
-        "telemetry",
     ],
     // コマンドの表（Action と、タブの画面のキーの文脈の名前だけを使う。タブの画面からも読めるよう、その下に置く）
     &["registry"],

@@ -97,7 +97,7 @@ impl DocumentView {
     }
 
     fn open_table(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
-        let _span = crate::telemetry::span("table.open");
+        let _span = crate::instrument::span("table.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
         let (text, offset) = (self.text(cx), self.editor.read(cx).cursor());

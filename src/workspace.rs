@@ -144,7 +144,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
-        let restoring = crate::telemetry::span("session.restore");
+        let restoring = crate::instrument::span("session.restore");
         let saved = saved.filter(|_| launch == Launch::Normal);
         let (tabs, restored) = persist::restore(saved);
         crate::theme::apply(&config, window, cx);
@@ -286,7 +286,7 @@ impl Workspace {
 
     /// ログファイルをタブで開く。開く前に、ここまでの処理時間の集計を書き足しておく
     fn open_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::telemetry::log_report();
+        crate::instrument::log_report();
         log::logger().flush();
         match crate::logger::current_file() {
             Some(path) => self.open_path(&path, window, cx),
@@ -826,7 +826,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::telemetry::frame_drawn();
+        crate::instrument::frame_drawn();
         if let Some(content) = self.selected_content() {
             let title = content.title(cx);
             window.set_window_title(&format!("{title} — zz"));

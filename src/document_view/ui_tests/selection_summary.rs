@@ -438,5 +438,5 @@ fn measure_selection_summary(cx: &mut TestAppContext) {
     keys(window, "ggVG");
     measure("table, filtered to half of the rows", &view, window);
 
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }

@@ -137,7 +137,7 @@ pub(super) const TABLE_ID: &str = "table-pane";
 
 /// テキストから表の索引を作る
 fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {
-    let _span = crate::telemetry::span("sheet.parse");
+    let _span = crate::instrument::span("sheet.parse");
     Sheet::parse(text, delimiter)
 }
 

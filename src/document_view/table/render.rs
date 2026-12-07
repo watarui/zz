@@ -244,7 +244,7 @@ impl TablePane {
                 body: padded(visible.rows()),
                 columns: padded(visible.cols()),
             };
-            let _span = crate::telemetry::span("table.found");
+            let _span = crate::instrument::span("table.found");
             found_cells(&delegate.data.sheet, &viewport, matches)
         });
         self.data_table

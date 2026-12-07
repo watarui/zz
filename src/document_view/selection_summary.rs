@@ -151,7 +151,7 @@ impl DocumentView {
             return None;
         };
         let summary = self.selection_summary.get(selected, |selected| {
-            let _span = crate::telemetry::span("selection.summary");
+            let _span = crate::instrument::span("selection.summary");
             match selected {
                 Selected::Text { range, .. } => {
                     Summary::Text(zz_core::text::selection_summary::summarize(

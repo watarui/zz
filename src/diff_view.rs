@@ -243,7 +243,7 @@ impl DiffView {
     /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
-        let _span = crate::telemetry::span("diff.rebuild");
+        let _span = crate::instrument::span("diff.rebuild");
         self.choose_pending_wrap();
         if let Some((body, subscriptions)) = build(
             &self.diff,
@@ -295,7 +295,7 @@ impl DiffView {
         self.keep = self.cursor_anchor(window, cx);
         {
             // 上下にするときは、行を上下の形に組み直す（行の数に比例する）
-            let _span = crate::telemetry::span("diff.reshape");
+            let _span = crate::instrument::span("diff.reshape");
             self.diff.toggle_layout();
         }
         self.settle_later(window, cx);
@@ -481,7 +481,7 @@ fn compute(
     cx: &mut Context<DiffView>,
 ) -> Task<()> {
     let work = cx.background_spawn(async move {
-        let _span = crate::telemetry::span("diff.compute");
+        let _span = crate::instrument::span("diff.compute");
         job.run(Some(Instant::now() + time_limit))
     });
     cx.spawn_in(window, async move |this, cx| {
@@ -518,7 +518,7 @@ fn build(
         })
     };
     let listings = {
-        let _span = crate::telemetry::span("diff.listings");
+        let _span = crate::instrument::span("diff.listings");
         diff.listings(crate::i18n::language())?
     };
     Some(match listings {

@@ -218,7 +218,7 @@ struct LineHighlighter<L: LineScanner> {
     language: SharedString,
     scanner: L,
     paint: Paint<L::ColorTag>,
-    /// 処理時間を記録する名前（`crate::telemetry`）
+    /// 処理時間を記録する名前（`crate::instrument`）
     span: &'static str,
     /// 最後に知らされたテキスト（Rope の写しは安い）
     text: Rope,
@@ -295,7 +295,7 @@ impl<L: LineScanner + 'static> InputHighlighter for LineHighlighter<L> {
         range: &Range<usize>,
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        let _span = crate::telemetry::span(self.span);
+        let _span = crate::instrument::span(self.span);
         let runs = runs(
             &self.scanner,
             &mut self.states.borrow_mut(),

@@ -57,7 +57,7 @@ impl Workspace {
         self.open_palette(
             PaletteScope::Files,
             |this, _, cx| {
-                let _span = crate::telemetry::span("finder.candidates");
+                let _span = crate::instrument::span("finder.candidates");
                 PaletteContent::Files {
                     candidates: this.finder_candidates(cx),
                     previews: Box::new(FilePreviews {

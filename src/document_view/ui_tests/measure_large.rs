@@ -225,7 +225,7 @@ fn measure_large_text(cx: &mut TestAppContext) {
     eprintln!("text: {} bytes, {} lines", text.len(), text.lines().count());
     let (_, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
     measure_editing(&view, cx, "100000G");
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 /// 折り返さない設定で同じものを測る（折り返しの計算の分を分ける）
@@ -237,7 +237,7 @@ fn measure_large_text_without_wrapping(cx: &mut TestAppContext) {
         config.editor.soft_wrap = false;
     });
     measure_editing(&view, cx, "100000G");
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 #[gpui_kit::test]
@@ -247,7 +247,7 @@ fn measure_large_single_line(cx: &mut TestAppContext) {
     eprintln!("single line: {} bytes", text.len());
     let (_, view, cx) = open_file(cx, "/w/large.json", &text, |_| {});
     measure_editing(&view, cx, "5000000|");
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 /// 改行のない 1 行で、検索の一致を塗る所だけを測る（一致を塗っている間の 1 回の描画・キー 1 つ・塗る一致の数）
@@ -287,7 +287,7 @@ fn measure_single_line_search(cx: &mut TestAppContext) {
     painted(cx, "find bar");
     key(cx, "find bar: next", "<enter>");
     timed(cx, "find bar: close", |cx| act(cx, CloseFind));
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 /// 表での操作（閲覧・編集・並べ替え・絞り込み・検索・保存）
@@ -357,7 +357,7 @@ fn measure_table(cx: &mut TestAppContext, text: &str) {
     key(cx, "text: u", "u");
     timed(cx, "text: switch to the table", |cx| act(cx, ToggleTable));
     key(cx, "table: save (:w)", ":w<enter>");
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 #[gpui_kit::test]
@@ -429,7 +429,7 @@ fn measure_diff(cx: &mut TestAppContext, old: &str) {
     timed(cx, "diff: changes only again", |cx| {
         act(cx, ToggleDiffScope);
     });
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 #[gpui_kit::test]
@@ -616,7 +616,7 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
         timed(cx, &label("wrap button"), |cx| click(cx, "diff-wrap"));
         wraps(cx);
     }
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 #[gpui_kit::test]
@@ -632,5 +632,5 @@ fn measure_large_csv_as_text(cx: &mut TestAppContext) {
     let text = wide_csv(SIZE);
     let (_, view, cx) = open_file(cx, "/w/large.csv", &text, colored);
     measure_editing(&view, cx, "50000G");
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }

@@ -4,7 +4,7 @@
 //! 「あとで速くしたくなったときに、どこが遅いかがすぐ分かるようにしておく」ためのもの。
 //!
 //! ```ignore
-//! let _span = telemetry::span("file.load");   // 抜けるときに、かかった時間が記録される
+//! let _span = instrument::span("file.load");   // 抜けるときに、かかった時間が記録される
 //! ```
 //!
 //! - 名前ごとに、回数・合計・平均・百分位・最大を覚える（集計は `zz_core::metrics`。1 件ずつは覚えないので軽い）
@@ -187,13 +187,13 @@ mod tests {
     #[test]
     fn span_records_its_duration_under_its_name() {
         {
-            let _span = span("test.telemetry.span");
+            let _span = span("test.instrument.span");
         }
-        record("test.telemetry.span", Duration::from_micros(250));
+        record("test.instrument.span", Duration::from_micros(250));
         let text = report();
         let line = text
             .lines()
-            .find(|line| line.starts_with("test.telemetry.span"))
+            .find(|line| line.starts_with("test.instrument.span"))
             .unwrap();
         // 2 件（スパンと、じかに記録したもの）
         assert_eq!(line.split_whitespace().nth(1), Some("2"));
@@ -204,26 +204,26 @@ mod tests {
         let ours = || -> Vec<&str> {
             running()
                 .into_iter()
-                .filter(|name| name.starts_with("test.telemetry.running"))
+                .filter(|name| name.starts_with("test.instrument.running"))
                 .collect()
         };
         // 画面のスレッドでなければ載せない
-        let unmarked = span("test.telemetry.running.unmarked");
+        let unmarked = span("test.instrument.running.unmarked");
         assert_eq!(ours(), Vec::<&str>::new());
         drop(unmarked);
         mark_ui_thread();
-        let outer = span("test.telemetry.running.outer");
-        let inner = span("test.telemetry.running.inner");
+        let outer = span("test.instrument.running.outer");
+        let inner = span("test.instrument.running.inner");
         assert_eq!(
             ours(),
             [
-                "test.telemetry.running.outer",
-                "test.telemetry.running.inner"
+                "test.instrument.running.outer",
+                "test.instrument.running.inner"
             ]
         );
         // 外側が先に終わっても（入れ子になっていなくても）、終わったものだけを外す
         drop(outer);
-        assert_eq!(ours(), ["test.telemetry.running.inner"]);
+        assert_eq!(ours(), ["test.instrument.running.inner"]);
         drop(inner);
         assert_eq!(ours(), Vec::<&str>::new());
     }

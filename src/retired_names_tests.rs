@@ -140,6 +140,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("SessionWriter", "SessionPersister"),
     ("session_writer", "session_persister"),
     ("SavedSession", "PersistedSession"),
+    ("telemetry", "instrument"),
 ];
 
 /// フォルダの下の `.rs` すべて

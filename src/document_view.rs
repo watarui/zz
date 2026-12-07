@@ -302,7 +302,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let _span = crate::telemetry::span("document.new");
+        let _span = crate::instrument::span("document.new");
         let column_colors = ColumnColors::current(&config, cx);
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBarView::new(window, cx);
@@ -645,7 +645,7 @@ impl DocumentView {
 
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _span = crate::telemetry::span("document.render");
+        let _span = crate::instrument::span("document.render");
         self.schedule_message_clear(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);

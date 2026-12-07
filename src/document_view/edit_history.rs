@@ -130,7 +130,7 @@ impl EditRecorder {
         if self.stale > 0 {
             return;
         }
-        let _span = crate::telemetry::span("history.record");
+        let _span = crate::instrument::span("history.record");
         let mut before = self.last.clone();
         let mut patches = Vec::with_capacity(edits.len());
         for (edit, after) in edits {
@@ -176,7 +176,7 @@ impl EditRecorder {
 
     /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false
     fn catch_up(&mut self, text: &Rope) -> bool {
-        let _span = crate::telemetry::span("history.catch_up");
+        let _span = crate::instrument::span("history.catch_up");
         let patch = diff_patch(&self.last, text);
         self.last = text.clone();
         let Some(patch) = patch else {

@@ -132,7 +132,7 @@ pub fn load(cx: &mut App) -> Vec<String> {
 
 /// `dir` のテーマファイル、同梱のテーマの順に登録する（同じ名前ならフォルダのものが勝つ）
 fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<String> {
-    let _span = crate::telemetry::span("theme.load");
+    let _span = crate::instrument::span("theme.load");
     let mut problems = Vec::new();
     for path in theme_files(dir) {
         let loaded = std::fs::read_to_string(&path)

@@ -44,7 +44,7 @@ impl TablePane {
                     caret: editor.cursor(),
                 },
             };
-            let _span = crate::telemetry::span("table.key");
+            let _span = crate::instrument::span("table.key");
             self.table.handle(event, &view)
         };
         log::trace!(

@@ -58,7 +58,7 @@ impl TextCopy {
 
 /// Rope の全文を 1 つの文字列に写す
 fn copy(rope: &Rope) -> Arc<str> {
-    let _span = crate::telemetry::span("text.copy");
+    let _span = crate::instrument::span("text.copy");
     let mut text = String::with_capacity(rope.len());
     for chunk in rope.chunks() {
         text.push_str(chunk);

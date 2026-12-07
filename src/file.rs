@@ -53,7 +53,7 @@ impl std::fmt::Display for SaveError {
 
 /// ファイルを読み、文字コード・改行コードを判別して LF にそろえる
 pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
-    let _span = crate::telemetry::span("file.load");
+    let _span = crate::instrument::span("file.load");
     log::info!("open {}", path.display());
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     let document = zz_core::encoding::decode(&bytes).map_err(|_| LoadError::UnknownEncoding)?;
@@ -64,7 +64,7 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
 
 /// 文字コードを指定して読み直す（判別を間違えたとき用）
 pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
-    let _span = crate::telemetry::span("file.load_as");
+    let _span = crate::instrument::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
 }
@@ -90,7 +90,7 @@ pub fn save(
     encoding: TextEncoding,
     line_endings: &SaveLineEndings,
 ) -> Result<(), SaveError> {
-    let _span = crate::telemetry::span("file.save");
+    let _span = crate::instrument::span("file.save");
     log::info!("save {} ({} bytes of text)", path.display(), text.len());
     let bytes =
         zz_core::encoding::encode(text, encoding, line_endings).map_err(SaveError::Encode)?;
