@@ -231,8 +231,8 @@ impl MenuTarget {
 
 impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
-    pub(super) fn run(&mut self, request: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
-        match request {
+    pub(super) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
+        match op {
             TableOp::ShowFilter => {
                 self.show_filter(window, cx);
                 Outcome::default()

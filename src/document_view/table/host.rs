@@ -2,7 +2,7 @@
 //!
 //! - 表を出す・しまう（付帯情報と設定に合わせる）
 //! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`）と、操作
-//!   （`table_request`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
+//!   （`table_op`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
 //!   （[`Outcome`]）は戻り値でその場で受ける
 //! - 表の中で始まったこと（マウス・表の入力欄）の知らせ（`Outcome`）は、`open_table` で作る購読で受ける
 //! - どちらの `Outcome` も、並んだ順に当てる解釈器（`apply_table`）に通す
@@ -312,16 +312,16 @@ impl DocumentView {
 
     /// メニュー・コマンドパレット・ショートカットからの操作を表に当てる。表表示でなければ false
     /// （クリップボードの操作はエディタに回してもらう）
-    pub(in crate::document_view) fn table_request(
+    pub(in crate::document_view) fn table_op(
         &mut self,
-        request: TableOp,
+        op: TableOp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(pane) = self.body.table().cloned() else {
             return false;
         };
-        let outcome = pane.update(cx, |pane, cx| pane.run(request, window, cx));
+        let outcome = pane.update(cx, |pane, cx| pane.run(op, window, cx));
         self.apply_table(&outcome, window, cx);
         cx.notify();
         true
@@ -347,9 +347,9 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Div {
         use {Order::Ascending as Up, Order::Descending as Down};
-        fn on<A: Action>(element: Div, request: TableOp, cx: &mut Context<DocumentView>) -> Div {
+        fn on<A: Action>(element: Div, op: TableOp, cx: &mut Context<DocumentView>) -> Div {
             element.on_action(cx.listener(move |this, _: &A, window, cx| {
-                if !this.table_request(request, window, cx) {
+                if !this.table_op(op, window, cx) {
                     this.notify_table_only(cx);
                 }
             }))
@@ -358,10 +358,10 @@ impl DocumentView {
         let element = element
             .on_action(cx.listener(Self::toggle_table))
             .on_action(cx.listener(|this, _: &HideFilter, window, cx| {
-                this.table_request(TableOp::HideFilter, window, cx);
+                this.table_op(TableOp::HideFilter, window, cx);
             }))
             .on_action(cx.listener(|this, _: &HideSort, window, cx| {
-                this.table_request(TableOp::HideSort, window, cx);
+                this.table_op(TableOp::HideSort, window, cx);
             }));
         let element = on::<ShowFilter>(element, TableOp::ShowFilter, cx);
         let element = on::<FilterByCell>(element, TableOp::FilterByCell, cx);
@@ -496,7 +496,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(TableOp::HideFilter, window, cx);
+            this.table_op(TableOp::HideFilter, window, cx);
         });
         self.body.table()?.read(cx).filter_bar(on_close, cx)
     }
@@ -507,7 +507,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(TableOp::HideSort, window, cx);
+            this.table_op(TableOp::HideSort, window, cx);
         });
         self.body.table()?.read(cx).sort_bar(on_close, cx)
     }
