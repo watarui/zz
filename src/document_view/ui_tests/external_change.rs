@@ -82,7 +82,8 @@ fn write_stops_and_write_with_a_bang_overwrites(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }
 
-/// `:e!` はほかのアプリの中身を読み直し（編集は捨てる）、そのあとは読み直したものと比べて保存できる
+/// `:e!` はほかのアプリの中身を読み直し（編集は捨てる）、そのあとは読み直したものと比べる: 読み直したあとに
+/// また書き換えられたら止まり、書き換えられていなければ保存できる
 #[gpui_kit::test]
 fn revert_reads_the_other_changes_and_saving_works_again(cx: &mut TestAppContext) {
     let (host, view, cx) = edited_then_changed_elsewhere(cx);
@@ -90,8 +91,15 @@ fn revert_reads_the_other_changes_and_saving_works_again(cx: &mut TestAppContext
     keys(cx, ":e!<enter>");
     assert_eq!(text(&view, cx), "from vim\n");
     assert!(!unsaved(&view, cx));
+
+    host.write_file("/w/a.txt", "again\n");
     keys(cx, "x:w<enter>");
-    assert_eq!(host.bytes("/w/a.txt"), Some(b"rom vim\n".to_vec()));
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"again\n".to_vec()));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+
+    keys(cx, ":e!<enter>");
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"gain\n".to_vec()));
     assert!(message(&view, cx).0.starts_with("Saved"));
 }
 
