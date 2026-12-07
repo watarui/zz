@@ -261,12 +261,14 @@ impl TableData {
 pub(super) struct SelectedCells {
     data: Rc<TableData>,
     rect: Rect,
-    shown: Shown,
+    displayed: Shown,
 }
 
 impl PartialEq for SelectedCells {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.data, &other.data) && self.rect == other.rect && self.shown == other.shown
+        Rc::ptr_eq(&self.data, &other.data)
+            && self.rect == other.rect
+            && self.displayed == other.displayed
     }
 }
 
@@ -275,7 +277,7 @@ impl SelectedCells {
     pub(super) fn summarize(&self) -> CellSummary {
         let TableData { text, sheet } = &*self.data;
         let columns = self.rect.columns();
-        let rows = self.shown.within(self.rect.rows());
+        let rows = self.displayed.within(self.rect.rows());
         summary::summarize(rows.into_iter().flat_map(|row| {
             columns
                 .clone()
@@ -399,7 +401,7 @@ impl TablePane {
         Some(SelectedCells {
             data: self.data.clone(),
             rect,
-            shown: self.displayed(),
+            displayed: self.displayed(),
         })
     }
 
