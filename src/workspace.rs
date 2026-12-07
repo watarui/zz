@@ -273,16 +273,28 @@ impl Workspace {
         Ok(Open::File { path, loaded, disk })
     }
 
-    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる。
-    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
+    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる（[`Self::open_or_select`]）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if self.select_open_file(path, window, cx) {
-            return;
+        if let Err(message) = self.open_or_select(path, window, cx) {
+            self.show_error(message, cx);
         }
-        match self.read_file(path) {
-            Ok(open) => self.open(open, window, cx),
-            Err(error) => self.show_error(tf!("Cannot open {}: {}", path.display(), error), cx),
+    }
+
+    /// ファイルを読んでタブで開く。読めなければ理由を返す。
+    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
+    fn open_or_select(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.select_open_file(path, window, cx) {
+            let open = self
+                .read_file(path)
+                .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
+            self.open(open, window, cx);
         }
+        Ok(())
     }
 
     fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
