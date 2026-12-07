@@ -402,6 +402,8 @@ impl DocumentView {
         let mut verdict = Verdict::Allow;
         // 選んだ所（すべて置換したあとのカーソル。ログに書く）
         let mut cursor = None;
+        // 置き換えたか（置き換えたあとの一致の数は、テキストが変わった知らせが届いてから数え直すので、まだ古い）
+        let mut replaced = false;
         for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {
@@ -411,7 +413,7 @@ impl DocumentView {
                         self.vim.machine.leave_visual();
                     }
                     if logged.logs_selection() {
-                        self.log_selected_match(range.start, cx);
+                        self.log_selected_match(range.start, replaced, cx);
                     }
                     cursor = Some(range.start);
                     self.select(range, cx);
@@ -431,6 +433,7 @@ impl DocumentView {
                         verdict = Verdict::Block;
                         break;
                     }
+                    replaced = true;
                     moved = true;
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
@@ -457,14 +460,19 @@ impl DocumentView {
         verdict
     }
 
-    /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く
-    fn log_selected_match(&self, start: usize, cx: &App) {
+    /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く。
+    /// 1 つ置き換えて次を選んだ（`replaced`）なら、一致の数はまだ数え直す前なので、行と列だけを書く
+    fn log_selected_match(&self, start: usize, replaced: bool, cx: &App) {
+        let at = self.position_of(start, cx);
+        if replaced {
+            log::debug!("find bar: replaced one, next match selected at {at}");
+            return;
+        }
         let bar = &self.find.machine;
         log::debug!(
-            "find bar: match {} of {} selected at {}",
+            "find bar: match {} of {} selected at {at}",
             bar.current().map_or(0, |current| current + 1),
-            bar.matches().len(),
-            self.position_of(start, cx)
+            bar.matches().len()
         );
     }
 
