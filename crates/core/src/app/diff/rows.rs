@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use super::{LineInfo, LineKind};
-use crate::transform::line_diff::Version;
+use crate::transform::line_diff::DiffSide;
 
 /// 比べたテキストの中の行（1 始まり）。一覧を作り直しても（並べ方・範囲を切り替えても）同じ行を指す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub enum Anchor {
     /// 変更後の行
     New(usize),
     /// 最後の改行がない印（どちらの側の印か。一覧に 1 つしかない）
-    NoNewline(Version),
+    NoNewline(DiffSide),
 }
 
 impl Anchor {
@@ -47,7 +47,7 @@ fn is_skipped(sides: &[&[LineInfo]], row: usize) -> bool {
 }
 
 /// `row` 行目が最後の改行がない印なら、どちらの側の印か（左右なら、どちらかの一覧にある）
-fn no_newline(sides: &[&[LineInfo]], row: usize) -> Option<Version> {
+fn no_newline(sides: &[&[LineInfo]], row: usize) -> Option<DiffSide> {
     sides.iter().find_map(|side| match side.get(row)?.kind {
         LineKind::NoNewline(version) => Some(version),
         _ => None,
@@ -80,8 +80,8 @@ pub fn anchor_at(sides: &[&[LineInfo]], row: usize) -> Option<Anchor> {
 pub fn row_of(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
     let len = sides.first().map_or(0, |side| side.len());
     let (version, target) = match anchor {
-        Anchor::Old(line) => (Version::Old, line),
-        Anchor::New(line) => (Version::New, line),
+        Anchor::Old(line) => (DiffSide::Old, line),
+        Anchor::New(line) => (DiffSide::New, line),
         // 印は、最後の行のすぐ後ろにある（同じ 2 つのテキストの一覧なら、どの並べ方・範囲でもある）
         Anchor::NoNewline(version) => {
             return (0..len)
@@ -92,8 +92,8 @@ pub fn row_of(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
     let number = |row: usize| {
         let (old, new) = numbers(sides, row);
         match version {
-            Version::Old => old,
-            Version::New => new,
+            DiffSide::Old => old,
+            DiffSide::New => new,
         }
     };
     let Some(row) = (0..len).find(|&row| number(row).is_some_and(|line| line >= target)) else {
@@ -406,7 +406,7 @@ mod tests {
         let listing = &unified[0];
         // `x` `a` `−b` `+b` `印`
         assert_eq!(listing.text(), "x\na\nb\nb\nNo newline at the end");
-        assert_eq!(listing.lines()[4].kind, LineKind::NoNewline(Version::New));
+        assert_eq!(listing.lines()[4].kind, LineKind::NoNewline(DiffSide::New));
         assert_eq!(change_starts(listing.lines()), [2]);
         let all = piece(0..listing.text().len());
         assert_eq!(
@@ -428,9 +428,9 @@ mod tests {
 
         // 印の行の場所は、並べ方・範囲を切り替えても、向きを逆にしても印の行
         let anchor = anchor_at(&sides(&unified), 4);
-        assert_eq!(anchor, Some(Anchor::NoNewline(Version::New)));
+        assert_eq!(anchor, Some(Anchor::NoNewline(DiffSide::New)));
         let split = listings(old, new, DiffLayout::Split, DiffScope::Changes, false);
-        let row = row_of(&sides(&split), Anchor::NoNewline(Version::New));
+        let row = row_of(&sides(&split), Anchor::NoNewline(DiffSide::New));
         assert_eq!(
             split[1].text().lines().nth(row),
             Some("No newline at the end")
@@ -443,13 +443,13 @@ mod tests {
         let reversed = listings(old, new, DiffLayout::Unified, DiffScope::All, true);
         let row = row_of(
             &sides(&reversed),
-            Anchor::NoNewline(Version::New).reversed(),
+            Anchor::NoNewline(DiffSide::New).reversed(),
         );
         // 逆にすると改行のない側は変更前になり、印は削除した行の後ろ（`x` `a` `−b` `印` `+b`）
         assert_eq!(row, 3);
         assert_eq!(
             reversed[0].lines()[row].kind,
-            LineKind::NoNewline(Version::Old)
+            LineKind::NoNewline(DiffSide::Old)
         );
     }
 

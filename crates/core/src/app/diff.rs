@@ -19,7 +19,7 @@ use crate::config::{AppConfig, TabTitle};
 use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
-    self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, Version,
+    self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, DiffSide,
 };
 
 mod rows;
@@ -218,7 +218,7 @@ pub enum LineKind {
     /// 左右に並べたとき、相手側にしかない行の場所を空けておく行
     Filler,
     /// 最後の改行がない印（どちらの側の印か）。その側の最後の行のすぐ後ろに置く
-    NoNewline(Version),
+    NoNewline(DiffSide),
 }
 
 /// [`Listing`] の 1 行の情報
@@ -318,7 +318,7 @@ impl Listing {
         self.push(LineKind::Skipped, None, None, &text);
     }
 
-    fn push_no_newline(&mut self, version: Version, language: UiLanguage) {
+    fn push_no_newline(&mut self, version: DiffSide, language: UiLanguage) {
         let text = crate::message!("No newline at the end").render(language);
         self.push(LineKind::NoNewline(version), None, None, &text);
     }
@@ -370,8 +370,8 @@ impl Listing {
                 }
                 Row::NoNewline(version) => {
                     let (marked, other) = match version {
-                        Version::Old => (&mut old_side, &mut new_side),
-                        Version::New => (&mut new_side, &mut old_side),
+                        DiffSide::Old => (&mut old_side, &mut new_side),
+                        DiffSide::New => (&mut new_side, &mut old_side),
                     };
                     marked.push_no_newline(*version, language);
                     other.push(LineKind::Filler, None, None, "");

@@ -220,7 +220,7 @@ fn a_missing_final_newline_is_listed_with_a_marker() {
             (LineKind::Same, Some(1), Some(1)),
             (LineKind::Removed, Some(2), None),
             (LineKind::Added, None, Some(2)),
-            (LineKind::NoNewline(Version::New), None, None),
+            (LineKind::NoNewline(DiffSide::New), None, None),
         ]
     );
     diff.toggle_layout();
@@ -228,7 +228,7 @@ fn a_missing_final_newline_is_listed_with_a_marker() {
     assert_eq!(left.text(), "a\nb\n");
     assert_eq!(right.text(), "a\nb\nNo newline at the end");
     assert_eq!(left.lines()[2].kind, LineKind::Filler);
-    assert_eq!(right.lines()[2].kind, LineKind::NoNewline(Version::New));
+    assert_eq!(right.lines()[2].kind, LineKind::NoNewline(DiffSide::New));
     // 日本語でも出す
     let japanese = match diff.listings(UiLanguage::Ja) {
         Some(Listings::Split { right, .. }) => right.text().to_string(),
@@ -240,7 +240,7 @@ fn a_missing_final_newline_is_listed_with_a_marker() {
     finish(&mut diff, job);
     let (left, right) = split(&diff).unwrap();
     assert_eq!(left.lines()[2].kind, LineKind::Filler);
-    assert_eq!(right.lines()[2].kind, LineKind::NoNewline(Version::Old));
+    assert_eq!(right.lines()[2].kind, LineKind::NoNewline(DiffSide::Old));
     assert_eq!(
         diff.counts(),
         Counts {
