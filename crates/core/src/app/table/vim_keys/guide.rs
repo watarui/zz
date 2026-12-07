@@ -11,13 +11,13 @@ use std::borrow::Cow;
 
 use super::ledger::table_meaning;
 use super::{
-    Caret, FindRequest, Grid, GridKey, Motion, Operator, Place, Shape, Span, meaning, translated,
+    Caret, FindRequest, GridKey, Motion, Operator, Place, Shape, Span, Table, meaning, translated,
 };
 use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, key_name};
 use crate::vim::overview::{self, Section, item};
 use crate::vim::{GuideEntry, KeyGuide, Waiting};
 
-impl Grid {
+impl Table {
     /// 続きのキーを待っているなら、その待ち（キーガイドを出すもの。表では `g` `<Leader>` のあと、Normal の `]` `[` の
     /// あと、オペレータ（`d` `y` `c`）のあと。Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはない）
     #[must_use]

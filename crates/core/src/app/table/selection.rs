@@ -3,7 +3,7 @@
 //! 選択は [`Mode::Visual`] の起点とカーソルだけで持ち、矩形は読むたびに表の大きさから決める
 //! （[`span`]。表が縮んでも外にはみ出さない）。
 
-use super::{Grid, Mode, Pending, Selection, Shape, Step};
+use super::{Mode, Pending, Selection, Shape, Step, Table};
 use crate::sheet::{CellPos, Rect, Sheet};
 
 /// 起点とカーソルから、その形で選ぶ矩形。`last` は表の右下の角
@@ -22,7 +22,7 @@ fn span(shape: Shape, anchor: CellPos, cursor: CellPos, last: CellPos) -> Rect {
     }
 }
 
-impl Grid {
+impl Table {
     /// 選んでいる範囲（選んでいなければ `None`）
     #[must_use]
     pub fn selection(&self, sheet: &Sheet) -> Option<Selection> {

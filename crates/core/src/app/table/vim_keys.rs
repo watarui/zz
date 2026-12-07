@@ -7,7 +7,7 @@
 //! 割り当て先（テキストオブジェクト・`f` などの 1 文字待ち・`z` `Z`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。
 //! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
 //!
-//! キーガイド（[`Grid::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
+//! キーガイド（[`Table::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
 
 mod guide;
 pub(super) mod ledger;
@@ -16,7 +16,7 @@ use std::iter;
 
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, Command, FindRequest, Grid, Mode, Place, Selection, Shape, Step};
+use super::{Caret, Command, FindRequest, Mode, Place, Selection, Shape, Step, Table};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::search::Direction;
@@ -294,7 +294,7 @@ fn push_digit(count: Option<usize>, digit: u32) -> usize {
         .min(MAX_COUNT)
 }
 
-impl Grid {
+impl Table {
     /// ステータスバーに出す入力途中のキー（例: `2d`）
     #[must_use]
     pub fn pending_keys(&self) -> String {

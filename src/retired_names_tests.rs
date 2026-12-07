@@ -25,6 +25,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("KEY_HINT_DELAY", "KEY_GUIDE_DELAY"),
     ("Hint", "GuideListing"),
     ("KeyHintBand", "KeyGuideBand"),
+    // 表（もとは Grid）
+    ("Grid", "Table"),
 ];
 
 /// フォルダの下の `.rs` すべて

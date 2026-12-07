@@ -15,12 +15,12 @@
 //!
 //! # 流れ
 //!
-//! [`Grid::handle`] が 1 回分の作業場（`Step`）を作り、起きたことをそれを扱う機能へ振り分ける
+//! [`Table::handle`] が 1 回分の作業場（`Step`）を作り、起きたことをそれを扱う機能へ振り分ける
 //! （`Step::dispatch`）。機能は `Step` に `impl` を足す形で、次のファイルに分けてある。
 //!
 //! | ファイル | 受け持ち |
 //! | --- | --- |
-//! | `table.rs` | 公開する型・状態（[`Grid`] とモード）・入口（[`Grid::handle`]）と振り分け |
+//! | `table.rs` | 公開する型・状態（[`Table`] とモード）・入口（[`Table::handle`]）と振り分け |
 //! | `keys.rs` | キーの振り分け。どちらの流儀でも同じキー（矢印・Tab・Enter・Delete・Esc）と、Vim を使わないときの文字 |
 //! | `vim_keys.rs` | Vim のキー。テキストの Vim と同じキーの割り当ての表を引き、表の言葉（セル・行）に読み替える。回数・オペレータ（`d` `y` `c`）・`g` を貯める。`g` のあとのキーガイド |
 //! | `motion.rs` | カーソルの動き（隠れた行を飛ばす） |
@@ -110,7 +110,7 @@ pub struct View<'a> {
     /// 索引を作ったテキスト
     pub text: &'a str,
     /// 見せる行（絞り込みの条件に合う行と、固定した見出しの行）。カーソルの動き・選択・編集は、
-    /// 隠れた行を飛ばす。カーソルのある行は、ここになくても見せる（[`Grid::displayed`]）
+    /// 隠れた行を飛ばす。カーソルのある行は、ここになくても見せる（[`Table::displayed`]）
     pub shown: &'a Shown,
     /// 1 画面に見える行の数（`Ctrl-d` や `PageDown` で使う）
     pub page_rows: usize,
@@ -273,7 +273,7 @@ impl fmt::Display for Notice {
     }
 }
 
-/// [`Grid::handle`] の結果。受け取らなかったキー（入力欄への文字入力・アプリのショートカット）はそのまま渡す
+/// [`Table::handle`] の結果。受け取らなかったキー（入力欄への文字入力・アプリのショートカット）はそのまま渡す
 pub type Reaction = crate::key::Reaction<Command>;
 
 /// 選んでいる範囲の形
@@ -328,7 +328,7 @@ impl Place {
 
 /// 表表示の状態機械
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Grid {
+pub struct Table {
     settings: Settings,
     cursor: CellPos,
     mode: Mode,
@@ -342,13 +342,13 @@ pub struct Grid {
     returns: Vec<Return>,
 }
 
-impl Default for Grid {
+impl Default for Table {
     fn default() -> Self {
         Self::new(Settings::default())
     }
 }
 
-impl Grid {
+impl Table {
     /// 左上のセルから始める
     #[must_use]
     pub fn new(settings: Settings) -> Self {
@@ -415,9 +415,9 @@ impl Grid {
     }
 }
 
-/// 1 回の [`Grid::handle`] の作業場。機能ごとのファイルが `impl` を足す
+/// 1 回の [`Table::handle`] の作業場。機能ごとのファイルが `impl` を足す
 struct Step<'a, 'v> {
-    grid: &'a mut Grid,
+    grid: &'a mut Table,
     view: &'a View<'v>,
     out: Vec<Command>,
 }

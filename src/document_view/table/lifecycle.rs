@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
 use zz_core::app::document::Access;
-use zz_core::app::table::{Grid, Settings};
+use zz_core::app::table::{self, Settings};
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
 
@@ -70,7 +70,7 @@ impl GridPane {
             }
         });
         Self {
-            grid: Grid::new(settings),
+            grid: table::Table::new(settings),
             shown: Shown::all(data.sheet.row_count()),
             entry: Entry::at(&data.sheet, offset),
             data,

@@ -17,7 +17,7 @@ use crate::vim::keymap::{Chord, Leader, LeaderCommand, Operator as VimOperator};
 use crate::vim::{Place, Waiting};
 
 struct Harness {
-    grid: Grid,
+    grid: Table,
     text: String,
     access: Access,
     /// 絞り込みの条件（空なら絞り込まない）
@@ -54,7 +54,7 @@ impl Harness {
             ..Settings::default()
         };
         Self {
-            grid: Grid::new(settings),
+            grid: Table::new(settings),
             text: text.to_string(),
             access: Access::Editable,
             filter: String::new(),
@@ -1334,7 +1334,7 @@ fn keys_kept_unlike_the_text_vim() {
 /// `<Leader>` を Space にした表（`<Leader>f` でファイルを探す）
 fn with_leader(key: char) -> Harness {
     let mut grid = Harness::new(TABLE);
-    grid.grid = Grid::new(Settings {
+    grid.grid = Table::new(Settings {
         keymap: Keymap::Vim,
         leader: Leader {
             key: Some(Chord::Char(key)),

@@ -1,6 +1,6 @@
 //! CSV / TSV の表表示。
 //!
-//! 状態は `zz-core` の状態機械（[`Grid`]）。テキストはエディタコンポーネントが持ったままで（元に戻す履歴もそのまま）、
+//! 状態は `zz-core` の状態機械（[`table::Table`]）。テキストはエディタコンポーネントが持ったままで（元に戻す履歴もそのまま）、
 //! ここは
 //! - テキストから索引（[`Sheet`]）を作って、表のコンポーネント（gpui-component の `DataTable`）に描かせ、
 //! - キー・マウス・クリップボードの操作を `GridEvent` にして渡し、返った依頼（`Command`）を
@@ -73,7 +73,7 @@ use gpui_kit::{
     Subscription, Window,
 };
 use zz_core::app::document::Access;
-use zz_core::app::table::{Action as GridAction, FindRequest, Grid, Notice};
+use zz_core::app::table::{self, Action as GridAction, FindRequest, Notice};
 use zz_core::command::CommandId;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
@@ -286,7 +286,7 @@ impl SelectedCells {
 
 /// 表表示の間だけ持つもの
 pub(super) struct GridPane {
-    grid: Grid,
+    grid: table::Table,
     data: Rc<GridData>,
     table: Entity<TableState<GridDelegate>>,
     /// セルの入力欄

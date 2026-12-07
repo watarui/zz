@@ -4,11 +4,11 @@
 use std::iter;
 use std::ops::Range;
 
-use super::{Grid, Mode, Pending, Step};
+use super::{Mode, Pending, Step, Table};
 use crate::sheet::CellPos;
 use crate::sheet::shown::Shown;
 
-impl Grid {
+impl Table {
     /// 画面に並べる行: 見せる行（[`View::shown`](super::View::shown)）に、カーソルと選択の起点の行を足したもの。
     ///
     /// カーソルのある行は、絞り込みの条件に合わなくても見せる。書き換えて条件から外れた行や、
