@@ -2,7 +2,7 @@
 //! 状態機械の出来事（`GridEvent`）に直す。
 
 use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
-use zz_core::app::grid::{Event as GridEvent, Shape};
+use zz_core::app::table::{Event as GridEvent, Shape};
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 

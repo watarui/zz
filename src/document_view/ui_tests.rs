@@ -18,15 +18,6 @@ mod ex_commands;
 mod find_bar;
 mod find_bar_tab;
 mod git_menu;
-mod grid_basic;
-mod grid_column_lines;
-mod grid_column_widths;
-mod grid_filter;
-mod grid_focus;
-mod grid_header_row;
-mod grid_markdown_copy;
-mod grid_search_cells;
-mod grid_sort_bar;
 mod insert_mode;
 mod invisibles;
 mod key_guide;
@@ -48,6 +39,15 @@ mod selection_summary;
 mod shared_text;
 mod status_menus;
 mod status_position;
+mod table_basic;
+mod table_column_lines;
+mod table_column_widths;
+mod table_filter;
+mod table_focus;
+mod table_header_row;
+mod table_markdown_copy;
+mod table_search_cells;
+mod table_sort_bar;
 mod toggles;
 mod tracked_read_only;
 mod user_shortcuts;
@@ -67,7 +67,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary, summary};
 
 use super::DocumentView;
-use super::grid::cell_id;
+use super::table::cell_id;
 
 // MARK: どのテストも使う補助関数
 

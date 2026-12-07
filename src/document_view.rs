@@ -30,7 +30,7 @@
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
-//! | `grid` | CSV / TSV の表表示（`Body::Table`）。表（`GridPane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `grid/host.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
+//! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`GridPane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/host.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
 mod annotations;
 mod command_line;
@@ -42,7 +42,6 @@ mod ex_effects;
 mod find_bar;
 mod focus;
 mod git_menu;
-mod grid;
 mod invisibles;
 mod key_guide;
 mod key_input;
@@ -57,6 +56,7 @@ mod shared_text;
 mod status_bar;
 mod status_menus;
 mod sync;
+mod table;
 mod toggles;
 #[cfg(test)]
 mod ui_tests;
@@ -65,8 +65,8 @@ mod vim_input;
 
 #[cfg(test)]
 pub use focus::FocusPlace;
-pub use grid::sort_items;
 pub use status_menus::FileAction;
+pub use table::sort_items;
 pub use vim_input::UserKeys;
 
 use std::ops::Range;
@@ -139,14 +139,14 @@ enum Body {
     /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`_outcomes` は、表の中で始まったことの
     /// 知らせ（表が頼むこと）の購読
     Table {
-        pane: Entity<grid::GridPane>,
+        pane: Entity<table::GridPane>,
         _outcomes: Subscription,
     },
 }
 
 impl Body {
     /// 表表示なら、表
-    fn table(&self) -> Option<&Entity<grid::GridPane>> {
+    fn table(&self) -> Option<&Entity<table::GridPane>> {
         match self {
             Self::Table { pane, .. } => Some(pane),
             Self::Text | Self::Listing(_) => None,
@@ -154,7 +154,7 @@ impl Body {
     }
 
     /// 表表示なら表を取り出して、テキストに戻す（表でなければそのまま）
-    fn take_table(&mut self) -> Option<Entity<grid::GridPane>> {
+    fn take_table(&mut self) -> Option<Entity<table::GridPane>> {
         match std::mem::replace(self, Self::Text) {
             Self::Table { pane, .. } => Some(pane),
             other => {

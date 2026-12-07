@@ -11,7 +11,7 @@ use zz_core::sheet::CellPos;
 use zz_core::sheet::found::Hit;
 
 use super::super::DocumentView;
-use super::super::grid::TABLE_ID;
+use super::super::table::TABLE_ID;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
 use crate::actions::{FindPrevious, HideFilter, HideFind, ShowFilter, ShowFind, ToggleTable};
 use crate::test_support::render;

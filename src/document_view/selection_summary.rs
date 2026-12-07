@@ -15,7 +15,7 @@ use zz_core::text::selection_summary::TextSummary;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
-use super::grid::SelectedCells;
+use super::table::SelectedCells;
 use crate::rope_text::RopeText;
 
 /// 何を選んでいるか（同じなら、要約も同じ）

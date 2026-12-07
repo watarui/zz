@@ -18,7 +18,7 @@ use zz_core::vim::ModeKind;
 
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
-use super::grid::{Clip, Request};
+use super::table::{Clip, Request};
 use super::{Body, DocumentView};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印

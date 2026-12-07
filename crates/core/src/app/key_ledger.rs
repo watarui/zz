@@ -2,7 +2,7 @@
 //! 1 つの Markdown にする（`zz --keys`、パレットの `zz: show keys`、`:help`）。
 //!
 //! 中身は表から作り、手で書き写さない: Vim の割り当ての表（[`keymap::VIM`] と [`keymap::describe`]）、表に
-//! 載らないキーと決めごと（[`crate::vim::ledger`]）、表表示の読み替え（[`grid::key_rows`]）、Ex コマンド
+//! 載らないキーと決めごと（[`crate::vim::ledger`]）、表表示の読み替え（[`table::key_rows`]）、Ex コマンド
 //! （[`EX_COMMANDS`]）、アプリのショートカット（Shell がコマンドの表と設定から作って渡す [`Shortcut`]）、
 //! `<Leader>`（Shell が設定から作って渡す [`Leader`]）。文は今の言語に訳す（どの文も英語の `crate::text!`）。
 //!
@@ -14,7 +14,7 @@
 //!
 //! 同じ入力なら同じ出力（日付・版・OS を入れない）。
 
-use crate::app::grid;
+use crate::app::table;
 use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::{Language, fill, translate};
@@ -392,7 +392,7 @@ impl Doc {
         ));
         self.heading(3, crate::text!("Keys"));
         let mut rows = Vec::new();
-        for row in grid::key_rows(keymap::VIM, leader) {
+        for row in table::key_rows(keymap::VIM, leader) {
             let key = code(&key_name(row.lead, row.chord));
             // 説明の組が同じ場所はまとめる
             let mut groups: Vec<(Vec<Place>, Option<&'static str>, Option<&'static str>)> =
@@ -426,12 +426,12 @@ impl Doc {
             &rows,
         );
         self.heading(3, crate::text!("Where the table differs from the text"));
-        let rows: Vec<Vec<String>> = grid::GRID_NOTES
+        let rows: Vec<Vec<String>> = table::GRID_NOTES
             .iter()
             .map(|note| {
                 let verdict = match note.verdict {
-                    grid::Verdict::Keep => self.cell(crate::text!("keep")),
-                    grid::Verdict::Aligned => self.cell(crate::text!("aligned with Vim")),
+                    table::Verdict::Keep => self.cell(crate::text!("keep")),
+                    table::Verdict::Aligned => self.cell(crate::text!("aligned with Vim")),
                 };
                 vec![
                     codes(note.keys),
@@ -455,7 +455,7 @@ impl Doc {
             &rows,
         );
         self.heading(3, crate::text!("Other keys"));
-        let rows: Vec<Vec<String>> = grid::GRID_OTHER_KEYS
+        let rows: Vec<Vec<String>> = table::GRID_OTHER_KEYS
             .iter()
             .map(|key| vec![codes(key.keys), self.cell(key.about)])
             .collect();

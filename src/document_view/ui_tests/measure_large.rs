@@ -32,7 +32,7 @@ use zz_core::app::diff::{Granularity, Side};
 use zz_core::sheet::Delimiter;
 
 use super::super::DocumentView;
-use super::super::grid::SortAscending;
+use super::super::table::SortAscending;
 use super::{colored, open_in, table};
 use crate::actions::{
     FitColumnWidths, HideFilter, HideFind, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,

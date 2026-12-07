@@ -1,4 +1,4 @@
-//! タブの画面（`DocumentView`）の側の、表の受け口。`grid/` で `impl DocumentView` を書くのはここだけ。
+//! タブの画面（`DocumentView`）の側の、表の受け口。`table/` で `impl DocumentView` を書くのはここだけ。
 //!
 //! - 表を出す・しまう（付帯情報と設定に合わせる）
 //! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`）と、操作
@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
-use zz_core::app::grid::{Action as GridAction, Event as GridEvent, FindRequest, Settings};
+use zz_core::app::table::{Action as GridAction, Event as GridEvent, FindRequest, Settings};
 use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::Delimiter;

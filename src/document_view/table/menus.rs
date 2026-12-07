@@ -4,7 +4,7 @@
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
 use zz_core::app::document::Access;
-use zz_core::app::grid::{Event as GridEvent, Selection, Shape};
+use zz_core::app::table::{Event as GridEvent, Selection, Shape};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 

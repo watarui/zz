@@ -115,7 +115,7 @@ mod tests {
 
     use super::*;
     use crate::app::document::Access;
-    use crate::app::grid::Draft;
+    use crate::app::table::Draft;
     use crate::sheet::shown::Shown;
     use crate::sheet::{Delimiter, Sheet};
 

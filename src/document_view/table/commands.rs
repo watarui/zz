@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
-use zz_core::app::grid::{Caret, Command, Draft, Event as GridEvent, Reaction, View};
+use zz_core::app::table::{Caret, Command, Draft, Event as GridEvent, Reaction, View};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 

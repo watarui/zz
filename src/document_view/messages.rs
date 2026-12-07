@@ -60,7 +60,7 @@ impl Notice for zz_core::vim::Notice {
     }
 }
 
-impl Notice for zz_core::app::grid::Notice {
+impl Notice for zz_core::app::table::Notice {
     fn text(&self) -> String {
         crate::i18n::render(&self.message())
     }

@@ -9,7 +9,7 @@ use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{Action, Entity, MouseButton, TestAppContext, VisualTestContext, point, px};
 use zz_core::vim::ModeKind;
 
-use super::super::grid::{
+use super::super::table::{
     SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
     SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_header_id,
     row_number_id,
@@ -323,7 +323,7 @@ fn pressing_below_the_rows_does_not_reach_the_hidden_editor(cx: &mut TestAppCont
     let before = text_cursor(&view, cx);
     assert_eq!(before, offset_of(TABLE, 1, 1));
     let below = cx.update(|window, _| {
-        let table = window.find(super::super::grid::TABLE_ID).bounds();
+        let table = window.find(super::super::table::TABLE_ID).bounds();
         point(
             table.origin.x + table.size.width / 2.,
             table.origin.y + table.size.height - px(8.),

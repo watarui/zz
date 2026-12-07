@@ -4,7 +4,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::super::grid::{SortAscending, SortDescending, column_header_id, row_number_id};
+use super::super::table::{SortAscending, SortDescending, column_header_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
 use crate::actions::{FilterByCell, HideFilter, ShowFilter};
 use crate::test_support::{act, keys, primary};
@@ -223,7 +223,7 @@ fn right_click_column_header_selects_column(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn sort_with_chosen_comparison(cx: &mut TestAppContext) {
-    use super::super::grid::{SortAToZ, SortLongestFirst, SortNewestFirst};
+    use super::super::table::{SortAToZ, SortLongestFirst, SortNewestFirst};
 
     let table_text = "name,day\nbb,2026-02-01\nA,2025/12/31\nccc,2026-10-01\n";
     let (view, cx) = open(cx, "a.csv", table_text, table);

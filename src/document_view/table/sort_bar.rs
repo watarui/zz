@@ -16,7 +16,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::document::Access;
-use zz_core::app::grid::Event as GridEvent;
+use zz_core::app::table::Event as GridEvent;
 use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::sort::{Resolved, SortQuery};
 

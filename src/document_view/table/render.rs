@@ -20,7 +20,7 @@ use gpui_kit::{
     ParentElement, Pixels, Point, Render, ScrollStrategy, Styled, TestSupportExt as _, WeakEntity,
     Window, div,
 };
-use zz_core::app::grid::Selection;
+use zz_core::app::table::Selection;
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};

@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
 use zz_core::app::document::Access;
-use zz_core::app::grid::{Grid, Settings};
+use zz_core::app::table::{Grid, Settings};
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
 

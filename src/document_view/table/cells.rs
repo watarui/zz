@@ -15,7 +15,7 @@ use gpui_kit::{
     MouseButton, MouseMoveEvent, ParentElement, Pixels, Styled, TestSupportExt as _, Window, div,
     px,
 };
-use zz_core::app::grid::Shape;
+use zz_core::app::table::Shape;
 use zz_core::sheet::found::Hit;
 use zz_core::sheet::{CellPos, measure, sort};
 

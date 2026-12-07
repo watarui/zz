@@ -1,7 +1,7 @@
 //! 表の最後の行より下に伸ばす列の縦線。
 //!
 //! 位置の決め方（行が埋めていれば引かない・横のスクロール・行番号の列に隠れた所と右より先は引かない）は
-//! `grid::column_lines` の単体テストで確かめる。ここでは、引く線が描いたセルの右の線と同じ位置にあり、
+//! `table::column_lines` の単体テストで確かめる。ここでは、引く線が描いたセルの右の線と同じ位置にあり、
 //! 最後の行の下端から表の場所の下端まで伸びることを、表の配置（列の幅・横のスクロール・固定した見出しの行・
 //! 絞り込み）を変えて確かめる。
 
@@ -9,7 +9,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
 
 use super::super::DocumentView;
-use super::super::grid::{TABLE_ID, row_number_id};
+use super::super::table::{TABLE_ID, row_number_id};
 use super::{TABLE, big, cell, keys, open, table};
 use crate::actions::ShowFilter;
 use crate::test_support::act;

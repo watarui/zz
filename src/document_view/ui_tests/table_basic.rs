@@ -13,7 +13,7 @@ use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
 use super::super::ViewEvent;
-use super::super::grid::{TABLE_ID, column_header_id, row_number_id};
+use super::super::table::{TABLE_ID, column_header_id, row_number_id};
 use super::{
     TABLE, big, cell, colored, cursor, draft, mode, open, open_restored, plain_table, selection,
     shows, table, text,

@@ -33,7 +33,7 @@
 //!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
 //!   読めるよう `crate::actions` に置く）
 //! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
-//!   解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所（`grid/` で `DocumentView` の名前が
+//!   解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所（`table/` で `DocumentView` の名前が
 //!   出るのはここだけ）
 //! - `lifecycle`: 表を作る（入力欄・`DataTable`・購読）
 //! - `commands`: 状態機械に起きたことを渡し、表の中で済む依頼を済ませて、残りを `Outcome` にする
@@ -73,7 +73,7 @@ use gpui_kit::{
     Subscription, Window,
 };
 use zz_core::app::document::Access;
-use zz_core::app::grid::{Action as GridAction, FindRequest, Grid, Notice};
+use zz_core::app::table::{Action as GridAction, FindRequest, Grid, Notice};
 use zz_core::command::CommandId;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;

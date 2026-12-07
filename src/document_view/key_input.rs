@@ -1,7 +1,7 @@
 //! GPUI のキーを zz-core のキー（[`KeyInput`]）に直す。
 //!
 //! テキストの Vim と表は、ここで直したものを受け取る。それぞれが使わないキーは、渡す側が除く
-//! （Vim は `vim_input` の `vim_key`、表は `grid/input.rs` の `table_key`）。
+//! （Vim は `vim_input` の `vim_key`、表は `table/input.rs` の `table_key`）。
 
 use gpui_kit::Keystroke;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};

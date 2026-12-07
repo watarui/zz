@@ -117,7 +117,7 @@ gpui_kit::actions!(
         ToggleLineNumbers,
         ToggleInvisibles,
         ToggleReadOnly,
-        // 表表示（`document_view::grid`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
+        // 表表示（`document_view::table`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
         /// CSV / TSV を表で見せるか、テキストで見せるかを切り替える
         ToggleTable,
         InsertRowAbove,

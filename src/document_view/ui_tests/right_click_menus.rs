@@ -1,6 +1,6 @@
 //! 本文と表の右クリックメニューの中身（Linux で描くメニューを読む）。
 //!
-//! 並びと名前はコマンドの表から作る（[`context_menu::entries`]・[`grid::table_menu`] の単体テストで確かめる）。
+//! 並びと名前はコマンドの表から作る（[`context_menu::entries`]・[`table::table_menu`] の単体テストで確かめる）。
 //! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることと、
 //! 表のセルのない所でも、そこに当たる項目のメニューが出ることを見る。
 
@@ -20,7 +20,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
-use super::super::grid::{self, Clicked, MenuScope, column_header_id, row_number_id};
+use super::super::table::{self, Clicked, MenuScope, column_header_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -86,11 +86,11 @@ fn right_click_menu(cx: &mut VisualTestContext, target: gpui_kit::ElementId) -> 
 /// ウインドウの `position`（表の中）を右クリックする
 fn right_click_at(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.update(|window, cx| {
-        let origin = window.find(grid::TABLE_ID).bounds().origin;
+        let origin = window.find(table::TABLE_ID).bounds().origin;
         let options = ClickOptions::new()
             .with_button(MouseButton::Right)
             .with_offset(position - origin);
-        window.click_with_options(grid::TABLE_ID, options, cx);
+        window.click_with_options(table::TABLE_ID, options, cx);
     });
     cx.run_until_parked();
 }
@@ -151,7 +151,7 @@ fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
 fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
     let expected = |read_only, filtering, on_header_row, has_header_row| {
-        lines(grid::table_menu(
+        lines(table::table_menu(
             Clicked {
                 read_only,
                 filtering,
@@ -214,7 +214,7 @@ fn press_item(cx: &mut VisualTestContext, label: &str) {
 
 /// 読み取り専用でも絞り込んでもいない、見出しの行がある表の、`scope` のメニューの並び
 fn table_lines(scope: MenuScope, on_header_row: bool) -> Vec<String> {
-    lines(grid::table_menu(
+    lines(table::table_menu(
         Clicked {
             read_only: false,
             filtering: false,
