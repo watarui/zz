@@ -266,7 +266,8 @@ impl FindBarView {
         for effect in effects {
             match effect {
                 FindEffect::FocusField(field) => self.focus_field(field, window, cx),
-                FindEffect::Beep => {}
+                // プレビューはまだ出さない（Shell はプレビューを頼まないので、来ない）
+                FindEffect::Beep | FindEffect::ShowPreview { .. } | FindEffect::HidePreview => {}
                 FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
                 FindEffect::Replace { range, text } => {
                     bar_effects.push(FindBarEffect::Replace { range, text });
