@@ -6,7 +6,7 @@
 
 use std::iter;
 
-use super::measure::{column_widths, display_width, widest};
+use super::measure::{display_width, display_widths, widest};
 use super::{CellPos, Sheet};
 
 /// セルの左右の余白（入力欄の余白と同じにして、書き始めても文字が動かないようにする）
@@ -66,7 +66,7 @@ fn cell_width(count: usize, font_size: f32) -> f32 {
 #[must_use]
 pub fn estimate_widths(sheet: &Sheet, text: &str, font_size: f32) -> Vec<f32> {
     let number = row_number_column_width(digits(sheet.row_count()), font_size);
-    let columns = column_widths(sheet, text, SAMPLE_ROWS)
+    let columns = display_widths(sheet, text, SAMPLE_ROWS)
         .into_iter()
         .map(|width| cell_width(width, font_size).clamp(MIN_COLUMN, MAX_COLUMN));
     iter::once(number).chain(columns).collect()
