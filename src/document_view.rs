@@ -679,7 +679,16 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
-        let key_guide = self.render_key_guide(window, cx);
+        // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
+        // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
+        let body_area = v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .children(top_margin)
+            .children(body)
+            .children(overlays)
+            .children(self.render_key_guide(window, cx));
         let root = v_flex()
             .size_full()
             .relative()
@@ -694,11 +703,7 @@ impl Render for DocumentView {
             .children(find_bar)
             .children(filter_bar)
             .children(sort_bar)
-            .children(key_guide.top)
-            .children(top_margin)
-            .children(body)
-            .children(overlays)
-            .children(key_guide.bottom)
+            .child(body_area)
             .children(status_bar)
             .children(ex_bar)
     }
