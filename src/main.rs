@@ -43,6 +43,8 @@ mod pane;
 mod paths;
 mod recent_file;
 mod registry;
+#[cfg(test)]
+mod retired_names_tests;
 mod rope_text;
 mod session;
 mod shell_command;
