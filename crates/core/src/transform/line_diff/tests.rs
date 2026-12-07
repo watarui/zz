@@ -79,7 +79,7 @@ fn line_diff() {
         [('=', "a"), ('-', "b"), ('+', "B"), ('=', "c"), ('+', "d")]
     );
     assert_eq!(
-        hunks(lines("x\n", "x\n", None).changes, DEFAULT_CONTEXT),
+        condense(lines("x\n", "x\n", None).changes, DEFAULT_CONTEXT),
         []
     );
 }
@@ -168,7 +168,7 @@ fn the_same_final_newline_on_both_sides_is_not_a_change() {
     let (old, new) = ("a", "b");
     let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
     assert_eq!(described_rows(&rows, old, new), [("a", "b")]);
-    assert_eq!(hunks(lines("a", "a", None).changes, DEFAULT_CONTEXT), []);
+    assert_eq!(condense(lines("a", "a", None).changes, DEFAULT_CONTEXT), []);
 }
 
 /// 片方が空なら、もう片方が改行で終わらないときだけ印を出す（空のテキストには行がない）
@@ -410,20 +410,20 @@ fn omits_unchanged_lines() {
         .collect::<Vec<_>>()
         .join("\n");
     let new = old.replace("\n10\n", "\nten\n");
-    let hunks = hunks(lines(&old, &new, None).changes, 2);
-    assert_eq!(hunks.first(), Some(&Hunk::Skipped(7)));
-    let texts: Vec<&str> = hunks[1..7]
+    let condensed = condense(lines(&old, &new, None).changes, 2);
+    assert_eq!(condensed.first(), Some(&CondensedLine::Skipped(7)));
+    let texts: Vec<&str> = condensed[1..7]
         .iter()
-        .map(|hunk| match hunk {
-            Hunk::Line(LineChange::Same { line, .. } | LineChange::Removed { line, .. }) => {
-                line_text(&old, line)
-            }
-            Hunk::Line(LineChange::Added { line, .. }) => line_text(&new, line),
-            Hunk::Skipped(_) => "",
+        .map(|entry| match entry {
+            CondensedLine::Line(
+                LineChange::Same { line, .. } | LineChange::Removed { line, .. },
+            ) => line_text(&old, line),
+            CondensedLine::Line(LineChange::Added { line, .. }) => line_text(&new, line),
+            CondensedLine::Skipped(_) => "",
         })
         .collect();
     assert_eq!(texts, ["8", "9", "10", "ten", "11", "12"]);
-    assert_eq!(hunks.last(), Some(&Hunk::Skipped(8)));
+    assert_eq!(condensed.last(), Some(&CondensedLine::Skipped(8)));
 }
 
 /// 片側を組み立て直す（改行で終わるテキストだけを使う）
@@ -623,10 +623,10 @@ proptest! {
         let all = lines(&old_text, &new_text, None).changes;
         let has_change = all.iter().any(|line| !matches!(line, LineChange::Same { .. }));
         let total_lines = all.len();
-        let hunks = hunks(all, context);
-        let total: usize = hunks.iter().map(|hunk| match hunk {
-            Hunk::Line(_) => 1,
-            Hunk::Skipped(count) => *count,
+        let condensed = condense(all, context);
+        let total: usize = condensed.iter().map(|entry| match entry {
+            CondensedLine::Line(_) => 1,
+            CondensedLine::Skipped(count) => *count,
         }).sum();
         prop_assert_eq!(total, if has_change { total_lines } else { 0 });
     }
@@ -744,9 +744,9 @@ fn measure_line_diff_stages() {
     let diff = lines(&old, &new, None);
     timed("lines() as a whole", started);
     let started = Instant::now();
-    let kept = hunks(diff.changes, DEFAULT_CONTEXT);
-    timed("hunks (changes only)", started);
-    eprintln!("{} hunks", kept.len());
+    let kept = condense(diff.changes, DEFAULT_CONTEXT);
+    timed("condense (changes only)", started);
+    eprintln!("{} condensed lines", kept.len());
     let started = Instant::now();
     let some = side_by_side(&old, &new, DEFAULT_CONTEXT, None, Unit::Grapheme);
     timed("side_by_side (changes only) as a whole", started);

@@ -158,9 +158,9 @@ fn number<'a>(old: &[Key<'a>], new: &[Key<'a>]) -> (Vec<usize>, Vec<usize>) {
     (number(old), number(new))
 }
 
-/// `hunks` の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
+/// `condense` の 1 行。変わっていない行をまとめて省いたところは [`CondensedLine::Skipped`]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Hunk {
+pub enum CondensedLine {
     Line(LineChange),
     /// 省いた行数
     Skipped(usize),
@@ -216,10 +216,10 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     }
 }
 
-/// 変更の前後 `context` 行だけを残し、それ以外の変わっていない行は [`Hunk::Skipped`] にまとめる。
+/// 変更の前後 `context` 行だけを残し、それ以外の変わっていない行は [`CondensedLine::Skipped`] にまとめる。
 /// 変更がなければ空。
 #[must_use]
-pub(crate) fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
+pub(crate) fn condense(all: Vec<LineChange>, context: usize) -> Vec<CondensedLine> {
     let changed: Vec<usize> = all
         .iter()
         .enumerate()
@@ -247,16 +247,16 @@ pub(crate) fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
     for (line, keep) in all.into_iter().zip(keep) {
         if keep {
             if skipped > 0 {
-                result.push(Hunk::Skipped(skipped));
+                result.push(CondensedLine::Skipped(skipped));
             }
             skipped = 0;
-            result.push(Hunk::Line(line));
+            result.push(CondensedLine::Line(line));
         } else {
             skipped += 1;
         }
     }
     if skipped > 0 {
-        result.push(Hunk::Skipped(skipped));
+        result.push(CondensedLine::Skipped(skipped));
     }
     result
 }
@@ -364,15 +364,17 @@ pub(crate) fn side_by_side(
         removed: Vec::new(),
         added: Vec::new(),
     };
-    for hunk in hunks(diff.changes, context) {
-        match hunk {
-            Hunk::Line(LineChange::Removed { old, line }) => pairing.removed.push((old, line)),
-            Hunk::Line(LineChange::Added { new, line }) => pairing.added.push((new, line)),
-            Hunk::Line(LineChange::Same { old, new, line }) => {
+    for entry in condense(diff.changes, context) {
+        match entry {
+            CondensedLine::Line(LineChange::Removed { old, line }) => {
+                pairing.removed.push((old, line))
+            }
+            CondensedLine::Line(LineChange::Added { new, line }) => pairing.added.push((new, line)),
+            CondensedLine::Line(LineChange::Same { old, new, line }) => {
                 pairing.flush();
                 pairing.rows.push(Row::Same { old, new, line });
             }
-            Hunk::Skipped(count) => {
+            CondensedLine::Skipped(count) => {
                 pairing.flush();
                 pairing.rows.push(Row::Skipped(count));
             }
