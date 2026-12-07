@@ -311,7 +311,7 @@ fn unified_row(line: &UnifiedLine, sources: Sources, digits: usize, colors: &Col
             [Some(side.number), None],
             Kind::Removed,
             side.text(sources.old),
-            &side.highlights,
+            &side.changed,
             digits,
             colors,
         ),
@@ -319,7 +319,7 @@ fn unified_row(line: &UnifiedLine, sources: Sources, digits: usize, colors: &Col
             [None, Some(side.number)],
             Kind::Added,
             side.text(sources.new),
-            &side.highlights,
+            &side.changed,
             digits,
             colors,
         ),
@@ -370,7 +370,7 @@ fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> Any
                 side: Option<&'a Side>,
                 source: &'a str,
             ) -> Option<(usize, &'a str, &'a [Range<usize>])> {
-                side.map(|side| (side.number, side.text(source), side.highlights.as_slice()))
+                side.map(|side| (side.number, side.text(source), side.changed.as_slice()))
             }
             (
                 half(

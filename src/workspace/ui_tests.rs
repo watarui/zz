@@ -246,7 +246,7 @@ fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
                 let lines = listing.listing_lines().unwrap_or_default();
                 lines
                     .iter()
-                    .flat_map(|line| &line.highlights)
+                    .flat_map(|line| &line.changed)
                     .map(|range| text[range.clone()].to_string())
                     .collect::<Vec<_>>()
             })

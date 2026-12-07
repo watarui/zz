@@ -230,7 +230,7 @@ pub struct LineInfo {
     /// 変更後の行番号（1 始まり）
     pub new: Option<usize>,
     /// 変わった文字（セルごとに比べたなら、セル）の範囲（[`Listing::text`] のバイトオフセット）
-    pub highlights: Vec<Range<usize>>,
+    pub changed: Vec<Range<usize>>,
 }
 
 /// 差分を、エディタにそのまま入れられる 1 枚のテキストと、行ごとの情報にしたもの。
@@ -282,7 +282,7 @@ impl Listing {
             kind,
             old,
             new,
-            highlights: highlights
+            changed: highlights
                 .iter()
                 .map(|range| start + range.start..start + range.end)
                 .collect(),
@@ -299,7 +299,7 @@ impl Listing {
             Some(side.number),
             None,
             side.text(sources.old),
-            &side.highlights,
+            &side.changed,
         );
     }
 
@@ -309,7 +309,7 @@ impl Listing {
             None,
             Some(side.number),
             side.text(sources.new),
-            &side.highlights,
+            &side.changed,
         );
     }
 

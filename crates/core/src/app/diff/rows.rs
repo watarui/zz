@@ -529,7 +529,7 @@ mod tests {
             kind,
             old,
             new: None,
-            highlights: Vec::new(),
+            changed: Vec::new(),
         };
         let listing = [
             line(LineKind::Skipped, None),

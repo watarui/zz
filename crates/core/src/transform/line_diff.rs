@@ -270,7 +270,7 @@ pub struct Side {
     pub number: usize,
     pub line: Range<usize>,
     /// 変わった文字（セルごとに比べたなら、セル）の範囲（行の先頭からのバイトオフセット）。左右で対になる行があるときだけ
-    pub highlights: Vec<Range<usize>>,
+    pub changed: Vec<Range<usize>>,
 }
 
 impl Side {
@@ -483,7 +483,7 @@ impl Pairing<'_> {
         let side = |(number, line): (usize, Range<usize>)| Side {
             number,
             line,
-            highlights: Vec::new(),
+            changed: Vec::new(),
         };
         let mut removed = std::mem::take(&mut self.removed).into_iter();
         let mut added = std::mem::take(&mut self.added).into_iter();
@@ -496,11 +496,11 @@ impl Pairing<'_> {
                     );
                     Pair::Both {
                         left: Side {
-                            highlights: changes.old,
+                            changed: changes.old,
                             ..side(left)
                         },
                         right: Side {
-                            highlights: changes.new,
+                            changed: changes.new,
                             ..side(right)
                         },
                     }

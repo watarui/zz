@@ -190,14 +190,8 @@ fn unified_listing_has_kind_and_line_numbers() {
         ]
     );
     // 変わった文字（x と y）の範囲は、テキスト全体のオフセット
-    assert_eq!(
-        listing.lines()[1].highlights.as_slice().first(),
-        Some(&(3..4))
-    );
-    assert_eq!(
-        listing.lines()[2].highlights.as_slice().first(),
-        Some(&(6..7))
-    );
+    assert_eq!(listing.lines()[1].changed.as_slice().first(), Some(&(3..4)));
+    assert_eq!(listing.lines()[2].changed.as_slice().first(), Some(&(6..7)));
 }
 
 /// 最後の改行の有無だけが違えば、最後の行を削除と追加にし、改行のない側に印の行を出す。
@@ -323,7 +317,7 @@ proptest::proptest! {
             proptest::prop_assert_eq!(lines.len(), listing.lines().len());
             let mut start = 0;
             for (text, info) in lines.iter().zip(listing.lines()) {
-                for range in &info.highlights {
+                for range in &info.changed {
                     proptest::prop_assert!(start <= range.start && range.end <= start + text.len());
                     proptest::prop_assert!(listing.text().is_char_boundary(range.start));
                     proptest::prop_assert!(listing.text().is_char_boundary(range.end));
@@ -452,7 +446,7 @@ fn changed_parts(old: &str, new: &str, granularity: Granularity) -> (Vec<String>
             .lines()
             .iter()
             .filter(|line| line.kind == kind)
-            .flat_map(|line| &line.highlights)
+            .flat_map(|line| &line.changed)
             .map(|range| listing.text()[range.clone()].to_string())
             .collect()
     };
@@ -550,7 +544,7 @@ fn a_plain_diff_compares_by_characters() {
     assert_eq!(plain.lines(), characters.lines());
     let listing = unified(&plain).unwrap();
     let marked: Vec<&str> = listing.lines()[0]
-        .highlights
+        .changed
         .iter()
         .map(|range| &listing.text()[range.clone()])
         .collect();
@@ -614,7 +608,7 @@ fn toggling_keeps_comparing_by_cells() {
     let (mut diff, job) = Diff::with_granularity(side("前", old), side("後", new), CSV);
     finish(&mut diff, job);
     let pairs = |side: &LineSide| -> Vec<(usize, usize)> {
-        side.highlights
+        side.changed
             .iter()
             .map(|range| (range.start, range.end))
             .collect()
@@ -714,7 +708,7 @@ proptest::proptest! {
             for (line, info) in text.split('\n').zip(listing.lines()) {
                 let end = start + line.len();
                 let mut from = start;
-                for range in &info.highlights {
+                for range in &info.changed {
                     proptest::prop_assert!(from <= range.start && range.start < range.end && range.end <= end);
                     proptest::prop_assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
                     from = range.end;

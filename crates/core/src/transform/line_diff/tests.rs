@@ -108,7 +108,7 @@ fn a_missing_final_newline_changes_the_last_line() {
     // 中身が同じ行の対なので、変わった文字はない
     assert!(rows.iter().all(|row| match row {
         Row::Changed(Pair::Both { left, right }) =>
-            left.highlights.is_empty() && right.highlights.is_empty(),
+            left.changed.is_empty() && right.changed.is_empty(),
         _ => true,
     }));
 
@@ -251,7 +251,7 @@ fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
     assert_eq!(rows.precision, Precision::Coarse);
     assert!(rows.rows.iter().all(|row| match row {
         Row::Changed(Pair::Both { left, right }) =>
-            left.highlights.is_empty() && right.highlights.is_empty(),
+            left.changed.is_empty() && right.changed.is_empty(),
         _ => true,
     }));
     // 時刻がまだなら細かい
@@ -277,18 +277,18 @@ fn side_by_side_rows() {
                 left: Side {
                     number: 2,
                     line: 2..18,
-                    highlights: vec![5..8]
+                    changed: vec![5..8]
                 },
                 right: Side {
                     number: 2,
                     line: 2..18,
-                    highlights: vec![5..8]
+                    changed: vec![5..8]
                 },
             }),
             Row::Changed(Pair::Removed(Side {
                 number: 3,
                 line: 19..28,
-                highlights: vec![]
+                changed: vec![]
             })),
             Row::Same {
                 old: 4,
@@ -298,7 +298,7 @@ fn side_by_side_rows() {
             Row::Changed(Pair::Added(Side {
                 number: 4,
                 line: 21..24,
-                highlights: vec![]
+                changed: vec![]
             })),
         ]
     );
@@ -911,7 +911,7 @@ fn pair_highlights(rows: &[Row]) -> Vec<PairHighlights> {
     rows.iter()
         .filter_map(|row| match row {
             Row::Changed(Pair::Both { left, right }) => {
-                Some((left.highlights.clone(), right.highlights.clone()))
+                Some((left.changed.clone(), right.changed.clone()))
             }
             _ => None,
         })
@@ -943,11 +943,11 @@ fn side_by_side_compares_pairs_by_cells() {
             .map(|row| match row {
                 Row::Changed(Pair::Both { left, right }) => Row::Changed(Pair::Both {
                     left: Side {
-                        highlights: Vec::new(),
+                        changed: Vec::new(),
                         ..left.clone()
                     },
                     right: Side {
-                        highlights: Vec::new(),
+                        changed: Vec::new(),
                         ..right.clone()
                     },
                 }),
