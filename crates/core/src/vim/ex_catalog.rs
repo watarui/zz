@@ -211,7 +211,7 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         "tabstyle ",
     )
     .own(TAB_STYLE),
-    entry("help", &["h"], crate::text!("Open the list of zz keys")).differs(crate::text!(
+    entry("help", &["h"], crate::text!("Open Keys")).differs(crate::text!(
         "Opens the list of zz keys (which key does what, and how it differs from Neovim) instead of the Vim help"
     )),
     entry("wa", &["wall"], crate::text!("Save all tabs")),
