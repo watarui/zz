@@ -169,8 +169,8 @@ fn without_vim(config: &mut AppConfig) {
 fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, bool) {
     view.read_with(cx, |view, _| {
         (
-            view.messages.text().unwrap_or_default().to_string(),
-            view.messages.shows_error(),
+            view.notices.text().unwrap_or_default().to_string(),
+            view.notices.shows_error(),
         )
     })
 }

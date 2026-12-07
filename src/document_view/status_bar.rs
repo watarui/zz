@@ -1,7 +1,7 @@
 //! ステータスバー（左: モード・git・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
 //! 右: 選択の要約・位置とメニュー・キーガイドの案内）。
 //!
-//! 知らせそのもの（出す・消す）は `messages`。
+//! 知らせそのもの（出す・消す）は `notices`。
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
@@ -109,7 +109,7 @@ impl DocumentView {
             }
             None => pending,
         };
-        status_text(pending, self.messages.text())
+        status_text(pending, self.notices.text())
     }
 
     /// モード表示に出すモード（Vim を使わないときは `None`。表示は「VIM OFF」）
@@ -221,7 +221,7 @@ impl DocumentView {
         let mode_badge = self.render_mode_badge(cx);
         let theme = cx.theme();
         let status_color =
-            if self.messages.shows_error() && self.vim.machine.command_line().is_none() {
+            if self.notices.shows_error() && self.vim.machine.command_line().is_none() {
                 theme.danger
             } else {
                 theme.foreground

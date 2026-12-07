@@ -2,14 +2,14 @@
 //!
 //! 知らせは重さ（[`Severity`]）を持ち、誤りは赤く、長めに出す。状態機械が返す知らせ（`…Notice`）は
 //! [`Notice`] で文と重さに直す（どの知らせを誤りとして見せるかを、ここ 1 か所で決める）。
-//! 出している知らせと、それを消すタイマーをどうするかは Core の [`StatusMessages`]（sans-IO）が決め、
+//! 出している知らせと、それを消すタイマーをどうするかは Core の [`StatusNotices`]（sans-IO）が決め、
 //! ここはタイマー（GPUI の `Task`）を仕掛けて持つだけ。
 
 use gpui_kit::{Context, Task};
 use zz_core::app::document::DocumentNotice;
 use zz_core::app::find::FindNotice;
-pub(super) use zz_core::app::status_message::Severity;
-use zz_core::app::status_message::{StatusMessages, TimerPlan};
+pub(super) use zz_core::app::status_notice::Severity;
+use zz_core::app::status_notice::{StatusNotices, TimerPlan};
 use zz_core::i18n::{UiLanguage, translate};
 use zz_core::sheet::edit::{Order, Sort};
 use zz_core::sheet::sort_query::Sorted;
@@ -102,13 +102,13 @@ fn sorted_text(sorted: &Sorted, language: UiLanguage) -> String {
 
 /// 出している知らせと、それを消すタイマー
 #[derive(Default)]
-pub(super) struct Messages {
-    board: StatusMessages,
+pub(super) struct Notices {
+    board: StatusNotices,
     /// 知らせを消すタイマー（捨てると止まる）
     timer: Option<Task<()>>,
 }
 
-impl Messages {
+impl Notices {
     fn show(&mut self, text: String, severity: Severity) {
         self.board.show(text, severity);
     }
@@ -134,7 +134,7 @@ impl Messages {
                 let task = cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(after).await;
                     let _ = this.update(cx, |this, cx| {
-                        if this.messages.board.expire(serial) {
+                        if this.notices.board.expire(serial) {
                             cx.notify();
                         }
                     });
@@ -147,34 +147,39 @@ impl Messages {
 
 impl DocumentView {
     /// ステータスバーに知らせを出す（設定ファイルの問題など）
-    pub fn show_message(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
-        self.notify_message(text, Severity::of_error(error));
+    pub fn post_notice_text(
+        &mut self,
+        text: impl Into<String>,
+        error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_notice_text(text, Severity::of_error(error));
         cx.notify();
     }
 
     /// 知らせを出す（描き直しは呼んだ側が頼む）
-    pub(super) fn notify_message(&mut self, text: impl Into<String>, severity: Severity) {
-        self.messages.show(text.into(), severity);
+    pub(super) fn show_notice_text(&mut self, text: impl Into<String>, severity: Severity) {
+        self.notices.show(text.into(), severity);
     }
 
     /// 状態機械が返した知らせを出す（描き直しは呼んだ側が頼む）
-    pub(super) fn notify(&mut self, notice: &impl Notice) {
-        self.notify_message(notice.text(), notice.severity());
+    pub(super) fn show_notice(&mut self, notice: &impl Notice) {
+        self.show_notice_text(notice.text(), notice.severity());
     }
 
     /// 読み取り専用なので編集を止めた、と知らせる
-    pub(super) fn notify_edit_blocked(&mut self) {
-        self.notify(&DocumentNotice::EditBlocked);
+    pub(super) fn show_edit_blocked(&mut self) {
+        self.show_notice(&DocumentNotice::EditBlocked);
     }
 
     /// 出ている知らせを消す（次の操作を始めたとき）
-    pub(super) fn clear_message(&mut self) {
-        self.messages.clear();
+    pub(super) fn clear_notice(&mut self) {
+        self.notices.clear();
     }
 
     /// 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
-    pub(super) fn schedule_message_clear(&mut self, cx: &mut Context<Self>) {
-        self.messages.schedule_clear(cx);
+    pub(super) fn schedule_notice_clear(&mut self, cx: &mut Context<Self>) {
+        self.notices.schedule_clear(cx);
     }
 }
 

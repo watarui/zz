@@ -141,6 +141,14 @@ const RETIRED: &[(&str, &str)] = &[
     ("session_writer", "session_persister"),
     ("SavedSession", "PersistedSession"),
     ("telemetry", "instrument"),
+    ("Messages", "Notices"),
+    ("StatusMessages", "StatusNotices"),
+    ("status_message", "status_notice"),
+    ("show_message", "post_notice_text"),
+    ("notify_message", "show_notice_text"),
+    ("clear_message", "clear_notice"),
+    ("schedule_message_clear", "schedule_notice_clear"),
+    ("notify_edit_blocked", "show_edit_blocked"),
 ];
 
 /// フォルダの下の `.rs` すべて

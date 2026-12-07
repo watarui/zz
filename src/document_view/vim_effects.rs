@@ -186,7 +186,7 @@ impl DocumentView {
                 .judge_vim(&effects, before.mode(), self.vim.mode());
             if verdict == Verdict::Block {
                 self.vim.machine = before;
-                self.notify_edit_blocked();
+                self.show_edit_blocked();
                 // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
                 if matches!(event, Event::CommandLineSubmitted(_)) {
@@ -331,7 +331,7 @@ impl DocumentView {
                     cx.emit(DocumentViewEvent::ExPalette(text));
                 }
             }
-            VimEffect::Notify(notice) => self.notify(&notice),
+            VimEffect::Notify(notice) => self.show_notice(&notice),
             VimEffect::CopyToClipboard { text, from } => {
                 let text = self.listing_copy(text, &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));

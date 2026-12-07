@@ -211,7 +211,7 @@ impl DocumentView {
                 true
             }
             KeyRoute::Vim(input) => {
-                self.clear_message();
+                self.clear_notice();
                 self.send_to_vim(Event::Key(input), window, cx)
             }
         };
@@ -221,7 +221,7 @@ impl DocumentView {
         // 残りはエディタコンポーネントに届く。読み取り専用なら打った文字は黙って捨てられるので、止めて知らせる
         // （Backspace・改行などのアクションは `with_ignored_edit_notice`、貼り付けなどは `with_edit_actions` が知らせる）
         if types_text(&event.keystroke) && self.refuses_direct_edits(window, cx) {
-            self.notify_edit_blocked();
+            self.show_edit_blocked();
             cx.notify();
             return true;
         }

@@ -120,7 +120,7 @@ impl DocumentView {
                 DocumentEffect::Highlight => self.sync_language(cx),
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => {
-                    self.notify(&notice);
+                    self.show_notice(&notice);
                 }
             }
         }

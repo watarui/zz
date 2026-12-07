@@ -43,7 +43,7 @@ use zz_core::text::history::{EditHistory, PatchError, Replay, Revision, TextPatc
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
-use super::messages::Severity;
+use super::notices::Severity;
 use crate::i18n::t;
 use crate::rope_text::{RopeText, diff_patch};
 
@@ -353,7 +353,7 @@ impl DocumentView {
             Ok(None) => return true,
             Err(error) => {
                 log::warn!("cannot {direction:?}: {error}; the history was cleared");
-                self.notify_message(t(HISTORY_CLEARED), Severity::Error);
+                self.show_notice_text(t(HISTORY_CLEARED), Severity::Error);
                 cx.notify();
                 return false;
             }

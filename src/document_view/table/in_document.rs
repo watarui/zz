@@ -36,7 +36,7 @@ use crate::actions::{
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
-use crate::document_view::messages::Severity;
+use crate::document_view::notices::Severity;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
 use crate::i18n::t;
 
@@ -169,7 +169,7 @@ impl DocumentView {
     fn apply_table(&mut self, outcome: &Outcome, window: &mut Window, cx: &mut Context<Self>) {
         for effect in outcome.effects() {
             match effect {
-                TablePaneEffect::ClearMessage => self.clear_message(),
+                TablePaneEffect::ClearMessage => self.clear_notice(),
                 TablePaneEffect::Replace(replacement) => {
                     let change = TextChange::Replace {
                         range: replacement.range.clone(),
@@ -201,12 +201,12 @@ impl DocumentView {
                 TablePaneEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request.clone())),
                 TablePaneEffect::RunApp(command) => self.run_app(*command, window, cx),
                 TablePaneEffect::Notify(notice) => {
-                    self.notify(notice);
+                    self.show_notice(notice);
                 }
                 TablePaneEffect::NotifySorted(sorted) => {
-                    self.notify(sorted);
+                    self.show_notice(sorted);
                 }
-                TablePaneEffect::EditBlocked => self.notify_edit_blocked(),
+                TablePaneEffect::EditBlocked => self.show_edit_blocked(),
                 TablePaneEffect::SetHeaderRow(row) => {
                     self.send_document(DocumentEvent::SetHeaderRow(*row), window, cx);
                 }
@@ -306,7 +306,7 @@ impl DocumentView {
         else {
             return false;
         };
-        self.clear_message();
+        self.clear_notice();
         self.table_event(TableEvent::Key(input), window, cx)
     }
 
@@ -394,7 +394,7 @@ impl DocumentView {
     /// 表で見せるか、テキストで見せるかを切り替える
     fn toggle_table(&mut self, _: &ToggleTable, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.language().delimiter().is_none() {
-            self.notify_message(t("Only CSV / TSV can be shown as a table"), Severity::Error);
+            self.show_notice_text(t("Only CSV / TSV can be shown as a table"), Severity::Error);
             cx.notify();
             return;
         }
@@ -407,7 +407,7 @@ impl DocumentView {
 
     /// 表表示でしか使えない操作を、テキスト表示で呼んだ
     fn notify_table_only(&mut self, cx: &mut Context<Self>) {
-        self.notify_message(t("Only available in the table view"), Severity::Error);
+        self.show_notice_text(t("Only available in the table view"), Severity::Error);
         cx.notify();
     }
 

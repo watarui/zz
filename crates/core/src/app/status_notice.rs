@@ -41,7 +41,7 @@ pub enum TimerPlan {
     Cancel,
     /// 今の知らせのためのタイマーがもうある
     Keep,
-    /// 番号 `serial` の知らせを、`after` だけ待ってから消す（[`StatusMessages::expire`] に `serial` を渡す）
+    /// 番号 `serial` の知らせを、`after` だけ待ってから消す（[`StatusNotices::expire`] に `serial` を渡す）
     Start { serial: u64, after: Duration },
 }
 
@@ -57,7 +57,7 @@ struct ShownNotice {
 
 /// 出している知らせと、仕掛けてあるタイマーがどの知らせのためのものか
 #[derive(Debug, Default)]
-pub struct StatusMessages {
+pub struct StatusNotices {
     current: Option<ShownNotice>,
     /// 最後に出した知らせの番号
     serial: u64,
@@ -65,7 +65,7 @@ pub struct StatusMessages {
     armed: Option<u64>,
 }
 
-impl StatusMessages {
+impl StatusNotices {
     /// 知らせを出す（前の知らせは消える）
     pub fn show(&mut self, text: String, severity: Severity) {
         self.serial += 1;
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_newer_message_replaces_the_older_one() {
-        let mut messages = StatusMessages::default();
+        let mut messages = StatusNotices::default();
         assert_eq!(messages.text(), None);
         messages.show("first".to_string(), Severity::Info);
         assert!(!messages.shows_error());
@@ -146,13 +146,13 @@ mod tests {
 
     #[test]
     fn the_timer_is_cancelled_without_a_message() {
-        let mut messages = StatusMessages::default();
+        let mut messages = StatusNotices::default();
         assert_eq!(messages.plan_timer(), TimerPlan::Cancel);
     }
 
     #[test]
     fn errors_stay_longer_than_information() {
-        let mut messages = StatusMessages::default();
+        let mut messages = StatusNotices::default();
         messages.show("saved".to_string(), Severity::Info);
         assert_eq!(
             messages.plan_timer(),
@@ -174,7 +174,7 @@ mod tests {
     /// 同じ知らせのタイマーは仕掛け直さない。消えたら捨て、次の知らせでまた仕掛ける
     #[test]
     fn a_timer_is_started_once_per_message() {
-        let mut messages = StatusMessages::default();
+        let mut messages = StatusNotices::default();
         messages.show("saved".to_string(), Severity::Info);
         assert!(matches!(messages.plan_timer(), TimerPlan::Start { .. }));
         assert_eq!(messages.plan_timer(), TimerPlan::Keep);
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn expiring_an_older_message_keeps_the_newer_one() {
-        let mut messages = StatusMessages::default();
+        let mut messages = StatusNotices::default();
         messages.show("first".to_string(), Severity::Info);
         messages.show("second".to_string(), Severity::Info);
         assert!(!messages.expire(1));
@@ -223,7 +223,7 @@ mod tests {
         /// 出ていなければ捨てる。タイマーが来て消えるのは、その番号の知らせだけ
         #[test]
         fn the_timer_always_follows_the_current_message(steps in proptest::collection::vec(step(), 0..20)) {
-            let mut messages = StatusMessages::default();
+            let mut messages = StatusNotices::default();
             for step in steps {
                 match step {
                     Step::Show(error) => messages.show("x".to_string(), Severity::of_error(error)),

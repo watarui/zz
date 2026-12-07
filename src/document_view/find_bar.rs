@@ -297,7 +297,7 @@ impl DocumentView {
                     }
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
-                FindBarEffect::Notify(notice) => self.notify(&notice),
+                FindBarEffect::Notify(notice) => self.show_notice(&notice),
             }
         }
         cx.notify();

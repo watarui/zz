@@ -25,7 +25,7 @@
 //! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映と、エディタコンポーネントに最後に入れた値の覚え（`Applied`） |
 //! | `saving` | 保存・名前を付けて保存 |
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
-//! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
+//! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
@@ -46,8 +46,8 @@ mod invisibles;
 mod key_guide;
 mod key_input;
 mod menu_parts;
-mod messages;
 mod multi_cursor;
+mod notices;
 mod saving;
 mod search_marks;
 mod selection;
@@ -103,7 +103,7 @@ use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use key_guide::KeyGuideBand;
-use messages::Messages;
+use notices::Notices;
 use search_marks::SearchMarks;
 use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
@@ -209,7 +209,7 @@ pub struct DocumentView {
     occurrences: Vec<Range<usize>>,
 
     /// ステータスバーに出す知らせ
-    messages: Messages,
+    notices: Notices,
     /// キーガイド（続きのキーを待ったまま間が空いたら出す帯）
     key_guide: KeyGuideBand,
     /// ステータスバーを誰が描くか
@@ -328,7 +328,7 @@ impl DocumentView {
             invisibles: InvisibleMarks::new(&state, cx),
             search_marks: SearchMarks::new(&state, cx),
             occurrences: Vec::new(),
-            messages: Messages::default(),
+            notices: Notices::default(),
             key_guide: KeyGuideBand::default(),
             status_bar_owner: StatusBarOwner::Own,
             file_mode: None,
@@ -501,7 +501,7 @@ impl DocumentView {
     /// テストが読む、ステータスバーに出ている知らせ
     #[cfg(test)]
     pub fn shown_message(&self) -> Option<String> {
-        self.messages.text().map(str::to_string)
+        self.notices.text().map(str::to_string)
     }
 
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
@@ -525,8 +525,8 @@ impl DocumentView {
             || "-".to_string(),
             |(row, column)| format!("{row}:{column}"),
         );
-        let message = self.messages.text().unwrap_or_default();
-        let error = if self.messages.shows_error() {
+        let message = self.notices.text().unwrap_or_default();
+        let error = if self.notices.shows_error() {
             " (error)"
         } else {
             ""
@@ -646,7 +646,7 @@ impl DocumentView {
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::instrument::span("document.render");
-        self.schedule_message_clear(cx);
+        self.schedule_notice_clear(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);

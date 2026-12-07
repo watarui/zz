@@ -71,7 +71,7 @@ fn notice_ignored<A: Action>(
         let view = view.clone();
         window.defer(cx, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
-                this.notify_edit_blocked();
+                this.show_edit_blocked();
                 cx.notify();
             });
         });
@@ -250,7 +250,7 @@ impl DocumentView {
     pub(super) fn admit_edit(&mut self, cx: &mut Context<Self>) -> Verdict {
         let verdict = self.document.judge_edit();
         if verdict == Verdict::Block {
-            self.notify_edit_blocked();
+            self.show_edit_blocked();
             cx.notify();
         }
         verdict

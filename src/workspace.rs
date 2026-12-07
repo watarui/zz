@@ -610,19 +610,19 @@ impl Workspace {
 
     /// 選んでいるタブのステータスバーに、うまくいかなかったことを知らせる
     fn tell(&self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.show_message(text.into(), true, cx);
+        self.post_notice_text(text.into(), true, cx);
     }
 
     /// 選んでいるタブのステータスバーに、したことを知らせる
     fn inform(&self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.show_message(text.into(), false, cx);
+        self.post_notice_text(text.into(), false, cx);
     }
 
-    fn show_message(&self, text: String, error: bool, cx: &mut Context<Self>) {
+    fn post_notice_text(&self, text: String, error: bool, cx: &mut Context<Self>) {
         #[cfg(test)]
         self.told.borrow_mut().push(text.clone());
         if let Some(view) = self.selected_document().cloned() {
-            view.update(cx, |view, cx| view.show_message(text, error, cx));
+            view.update(cx, |view, cx| view.post_notice_text(text, error, cx));
         }
     }
 
