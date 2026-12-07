@@ -3,7 +3,7 @@
 //!
 //! 中身は表から作り、手で書き写さない: Vim の割り当ての表（[`keymap::VIM`] と [`keymap::describe`]）、表に
 //! 載らないキーと決めごと（[`crate::vim::ledger`]）、表表示の読み替え（[`grid::key_rows`]）、Ex コマンド
-//! （[`EX_COMMANDS`]）、アプリのショートカット（Shell がコマンドの表と設定から作って渡す [`Shortcut`]）、
+//! （[`EX_COMMANDS`]）、アプリのショートカット（Shell がコマンドの表と設定から作って渡す [`AppCommandKeys`]）、
 //! `<Leader>`（Shell が設定から作って渡す [`Leader`]）。文は今の言語に訳す（どの文も英語の `crate::text!`）。
 //!
 //! キーは渡された設定で効いているもの（アプリの中では今の設定、`zz --keys` では既定の設定）。設定で既定から
@@ -27,7 +27,7 @@ use crate::vim::{GuideEntry, ledger::Note};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表と設定から作って渡す。Core は Action を知らない）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shortcut {
+pub struct AppCommandKeys {
     /// コマンド（台帳には ID の `workspace.new_tab` を出す）
     pub id: CommandId,
     /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
@@ -53,7 +53,7 @@ pub struct LedgerKey {
 
 /// キーの台帳（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの
 #[must_use]
-pub fn markdown(language: UiLanguage, shortcuts: &[Shortcut], leader: &Leader) -> String {
+pub fn markdown(language: UiLanguage, shortcuts: &[AppCommandKeys], leader: &Leader) -> String {
     let mut doc = Doc {
         language,
         out: String::new(),
@@ -494,7 +494,7 @@ impl Doc {
         );
     }
 
-    fn shortcuts(&mut self, shortcuts: &[Shortcut]) {
+    fn shortcuts(&mut self, shortcuts: &[AppCommandKeys]) {
         self.chapter(5, crate::text!("App shortcuts"));
         self.paragraph(crate::text!(
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
@@ -709,9 +709,9 @@ mod tests {
     use super::*;
     use crate::vim::keymap::LeaderCommand;
 
-    fn shortcuts() -> Vec<Shortcut> {
+    fn shortcuts() -> Vec<AppCommandKeys> {
         vec![
-            Shortcut {
+            AppCommandKeys {
                 id: CommandId::NewTab,
                 label: Some(crate::text!("New Tab")),
                 keys: vec![LedgerKey {
@@ -722,7 +722,7 @@ mod tests {
                 }],
                 changed: false,
             },
-            Shortcut {
+            AppCommandKeys {
                 id: CommandId::ShowKeys,
                 label: Some(crate::text!("Show Keys")),
                 keys: Vec::new(),

@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::{App, Global, KeyBinding, KeyBindingContextPredicate};
-use zz_core::app::key_ledger::{LedgerKey, Shortcut};
+use zz_core::app::key_ledger::{AppCommandKeys, LedgerKey};
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
@@ -167,12 +167,12 @@ fn user_bindings(
 /// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
 /// macOS と Linux の両方のキーを出す。利用者が割り当て直したコマンド（`user`。設定の `[keys.shortcuts]`）は、
 /// 利用者のキー（どちらの OS でも同じ）を既定のキーの文脈の組ごとに出し、変えた印を付ける
-pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
+pub fn shortcuts(user: &Shortcuts) -> Vec<AppCommandKeys> {
     registry::commands()
         .iter()
         .map(|command| match user.get(&command.id) {
             Some(strokes) => user_shortcut(command, strokes),
-            None => Shortcut {
+            None => AppCommandKeys {
                 id: command.id,
                 label: command.name(),
                 keys: command
@@ -196,7 +196,7 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
 
 /// 利用者が割り当て直したコマンドの、台帳の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
 /// コマンドは「どこでも」）ごとに 1 行（[`user_bindings`] が割り当てる所と同じ）。空の並びならキーなし
-fn user_shortcut(command: &Command, strokes: &[ShortcutKey]) -> Shortcut {
+fn user_shortcut(command: &Command, strokes: &[ShortcutKey]) -> AppCommandKeys {
     let mut scopes: Vec<&[Option<&str>]> = Vec::new();
     for binding in &command.keys {
         if !scopes.contains(&binding.contexts) {
@@ -210,7 +210,7 @@ fn user_shortcut(command: &Command, strokes: &[ShortcutKey]) -> Shortcut {
         .iter()
         .map(|stroke| stroke.as_str().to_string())
         .collect();
-    Shortcut {
+    AppCommandKeys {
         id: command.id,
         label: command.name(),
         keys: if keys.is_empty() {
@@ -380,13 +380,13 @@ mod tests {
         user.insert(CommandId::ShowKeys, vec![stroke("f1")]);
         let defaults = shortcuts(&Shortcuts::new());
         let shortcuts = shortcuts(&user);
-        let find = |list: &[Shortcut], id: CommandId| {
+        let find = |list: &[AppCommandKeys], id: CommandId| {
             list.iter()
                 .find(|shortcut| shortcut.id == id)
                 .cloned()
                 .unwrap()
         };
-        let scopes = |shortcut: &Shortcut| -> Vec<Option<&str>> {
+        let scopes = |shortcut: &AppCommandKeys| -> Vec<Option<&str>> {
             let mut scopes = Vec::new();
             for key in &shortcut.keys {
                 if !scopes.contains(&key.scope) {
