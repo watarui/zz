@@ -4,15 +4,18 @@
 //! 読めたら設定に入れ、読めなければデフォルトのまま [`ConfigWarning`] を積む。
 //! この「読み方」を値として渡すので、キーごとの処理は 1 行で書ける。
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use toml::{Table, Value};
 
+use crate::command::CommandId;
 use crate::i18n::Message;
+use crate::key::Chord;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    InvisiblesConfig, NonBlank, Palette, TabWidth, ThemeConfig, VimConfig, mode_colors,
+    InvisiblesConfig, NonBlank, Palette, Stroke, TabWidth, ThemeConfig, VimConfig, mode_colors,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -105,6 +108,10 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "log", &mut config.log, |r, t, log| {
         r.field(t, "log.level", &mut log.level, choice);
     });
+    reader.section(&root, "keys", &mut config.keys, |r, t, keys| {
+        r.section(t, "keys.shortcuts", &mut keys.shortcuts, read_shortcuts);
+        r.section(t, "keys.leader", &mut keys.leader, read_leader);
+    });
 
     Ok(ParseOutcome {
         config,
@@ -181,6 +188,11 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         r.field(t, &key, vim.colors.get_mut(mode), some(color));
     }
     r.field(t, "vim.key_hints", &mut vim.key_hints, boolean);
+    r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
+        Some("none") => Ok(None),
+        Some(text) => one_key(text).map(|key| Some(Chord::Char(key))),
+        None => Err(Problem::Invalid),
+    });
 }
 
 fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
@@ -206,6 +218,44 @@ fn read_invisibles(r: &mut Reader, t: &Table, invisibles: &mut InvisiblesConfig)
     r.field(t, "invisibles.color", &mut invisibles.color, some(color));
 }
 
+/// `[keys.shortcuts]`: コマンドの ID（TOML の表のキー）ごとに、キー 1 つかキーの配列を読む。
+/// 知らない ID・読めないキーは、そのコマンドを既定のキーのままにして知らせる
+fn read_shortcuts(r: &mut Reader, t: &Table, shortcuts: &mut BTreeMap<CommandId, Vec<Stroke>>) {
+    for (id, value) in t {
+        let key = format!("keys.shortcuts.\"{id}\"");
+        let read = CommandId::parse(id)
+            .ok_or_else(|| Problem::NotACommand(id.clone()))
+            .and_then(|command| Ok((command, strokes(value)?)));
+        match read {
+            Ok((command, strokes)) => {
+                shortcuts.insert(command, strokes);
+            }
+            Err(problem) => r.warn(&key, message(&key, &problem)),
+        }
+    }
+}
+
+/// `[keys.leader]`: `<Leader>` のあとの 1 文字（TOML の表のキー）ごとに、コマンドの ID か `"none"`（既定を外す）を読む。
+/// 読めないものは、その文字を既定のままにして知らせる
+fn read_leader(r: &mut Reader, t: &Table, leader: &mut BTreeMap<char, Option<CommandId>>) {
+    for (typed, value) in t {
+        let key = format!("keys.leader.\"{typed}\"");
+        let read = one_key(typed).and_then(|typed| match value.as_str() {
+            Some("none") => Ok((typed, None)),
+            Some(id) => CommandId::parse(id)
+                .map(|command| (typed, Some(command)))
+                .ok_or_else(|| Problem::NotACommand(id.to_string())),
+            None => Err(Problem::Invalid),
+        });
+        match read {
+            Ok((typed, command)) => {
+                leader.insert(typed, command);
+            }
+            Err(problem) => r.warn(&key, message(&key, &problem)),
+        }
+    }
+}
+
 /// 値が読めなかった理由（警告の文面になる）
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Problem {
@@ -214,6 +264,12 @@ enum Problem {
     ExpectedStringArray,
     /// 選べる名前の一覧
     ExpectedOneOf(Vec<&'static str>),
+    /// 知らないコマンドの ID
+    NotACommand(String),
+    /// キーとして読めない文字列
+    NotAKey(String),
+    /// 印字できる ASCII の 1 文字（空白も）でない
+    NotOneKey(String),
 }
 
 // --- 値の読み方（`&Value -> Result<T, Problem>`） ---
@@ -300,6 +356,27 @@ fn array_of<T>(
         .collect()
 }
 
+/// `<Leader>` とそのあとのキー: 印字できる ASCII の 1 文字（空白も。案内と台帳に書けるもの）
+fn one_key(text: &str) -> Result<char, Problem> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(key), None) if key == ' ' || key.is_ascii_graphic() => Ok(key),
+        _ => Err(Problem::NotOneKey(text.to_string())),
+    }
+}
+
+/// キー 1 つか、キーの配列（空なら割り当てない）
+fn strokes(value: &Value) -> Result<Vec<Stroke>, Problem> {
+    let stroke = |item: &Value| {
+        let text = item.as_str().ok_or(Problem::Invalid)?;
+        Stroke::parse(text).ok_or_else(|| Problem::NotAKey(text.to_string()))
+    };
+    match value {
+        Value::Array(items) => items.iter().map(stroke).collect(),
+        _ => stroke(value).map(|stroke| vec![stroke]),
+    }
+}
+
 /// 省略できる項目用に、読めた値を `Some` に包む
 fn some<T>(
     read: impl Fn(&Value) -> Result<T, Problem>,
@@ -328,7 +405,8 @@ impl Reader {
         });
     }
 
-    /// `[name]` があればテーブルとして `read` に渡す。テーブルでなければ警告
+    /// `[name]`（`keys.shortcuts` のような入れ子なら完全な名前）があればテーブルとして `read` に渡す。
+    /// テーブルでなければ警告
     fn section<T>(
         &mut self,
         root: &Table,
@@ -336,7 +414,8 @@ impl Reader {
         target: &mut T,
         read: impl FnOnce(&mut Self, &Table, &mut T),
     ) {
-        match root.get(name).map(Value::as_table) {
+        let leaf = name.rsplit('.').next().unwrap_or(name);
+        match root.get(leaf).map(Value::as_table) {
             None => {}
             Some(Some(table)) => read(self, table, target),
             Some(None) => self.warn(name, crate::message!("[{}] must be a table", name)),
@@ -375,6 +454,15 @@ fn message(key: &str, problem: &Problem) -> Message {
                 .join(" | ");
             crate::message!("{} must be one of {}", key, choices)
         }
+        Problem::NotACommand(id) => crate::message!("\"{}\" is not a command", id),
+        Problem::NotAKey(text) => crate::message!(
+            "\"{}\" is not a key: write modifiers and a key name joined with -, such as ctrl-s",
+            text
+        ),
+        Problem::NotOneKey(text) => crate::message!(
+            "\"{}\" is not one key: write one letter, digit, symbol or space",
+            text
+        ),
     }
 }
 
@@ -382,8 +470,8 @@ fn message(key: &str, problem: &Problem) -> Message {
 mod tests {
     use super::super::{Appearance, CursorBlinking, CursorShape, Keymap, WrapPosition};
     use super::*;
-    use crate::config::ClipboardSync;
     use crate::config::mode_colors::{MODES, PerMode};
+    use crate::config::{ClipboardSync, KeysConfig};
 
     fn keys(outcome: &ParseOutcome) -> Vec<&str> {
         outcome.warnings.iter().map(|w| w.key.as_str()).collect()
@@ -596,6 +684,133 @@ color = "#808080"
         let outcome = parse("[vim]\nkey_hints = false\n").unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.vim.key_hints);
+    }
+
+    /// `[keys.shortcuts]`: コマンドの ID ごとに、キー 1 つか配列。空の配列は既定のキーを外す
+    #[test]
+    fn reads_shortcuts() {
+        assert_eq!(parse("").unwrap().config.keys.shortcuts, BTreeMap::new());
+        let outcome = parse(
+            r#"
+[keys.shortcuts]
+"workspace.save" = "ctrl-s"
+"edit.select_all" = ["ctrl-a", "super-a"]
+"editor.select_next_occurrence" = []
+"#,
+        )
+        .unwrap();
+        assert_eq!(outcome.warnings, []);
+        let strokes = |texts: &[&str]| -> Vec<Stroke> {
+            texts
+                .iter()
+                .map(|text| Stroke::parse(text).unwrap())
+                .collect()
+        };
+        assert_eq!(
+            outcome.config.keys.shortcuts,
+            BTreeMap::from([
+                (CommandId::Save, strokes(&["ctrl-s"])),
+                (CommandId::SelectAll, strokes(&["ctrl-a", "super-a"])),
+                (CommandId::SelectNextOccurrence, strokes(&[])),
+            ])
+        );
+    }
+
+    /// 知らない ID・読めないキー・文字列でない値は、そのコマンドを既定のままにして知らせる（ほかの行は効く）
+    #[test]
+    fn unknown_commands_and_unreadable_keys_are_reported() {
+        let outcome = parse(
+            r#"
+[keys.shortcuts]
+"workspace.save" = "ctrl-s"
+"workspace.sav" = "ctrl-s"
+"edit.select_all" = ["ctrl-a", "control-a"]
+"tab.close" = 1
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome.config.keys.shortcuts.keys().collect::<Vec<_>>(),
+            [&CommandId::Save]
+        );
+        assert_eq!(
+            keys(&outcome),
+            [
+                "keys.shortcuts.\"edit.select_all\"",
+                "keys.shortcuts.\"tab.close\"",
+                "keys.shortcuts.\"workspace.sav\"",
+            ]
+        );
+        let messages: Vec<String> = outcome
+            .warnings
+            .iter()
+            .map(|warning| warning.message.to_string())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "\"control-a\" is not a key: write modifiers and a key name joined with -, such as ctrl-s",
+                "Invalid value for keys.shortcuts.\"tab.close\"",
+                "\"workspace.sav\" is not a command",
+            ]
+        );
+        // ID を引用符で囲まないと TOML の入れ子の表になり、知らない ID として知らせる
+        let outcome = parse("[keys.shortcuts]\nworkspace.save = \"ctrl-s\"\n").unwrap();
+        assert_eq!(keys(&outcome), ["keys.shortcuts.\"workspace\""]);
+        let outcome = parse("[keys]\nshortcuts = 1\n").unwrap();
+        assert_eq!(keys(&outcome), ["keys.shortcuts"]);
+        assert_eq!(
+            outcome.warnings[0].message.to_string(),
+            "[keys.shortcuts] must be a table"
+        );
+    }
+
+    /// `[keys.leader]`: 既定に重ねる。`"none"` で既定を外す。1 文字でないキー・知らない ID は知らせて既定のまま
+    #[test]
+    fn reads_leader_keys() {
+        let outcome = parse(
+            r#"
+[keys.leader]
+d = "none"
+w = "workspace.save"
+" " = "command_palette.toggle"
+f = "file_finder.togle"
+ab = "workspace.save"
+"#,
+        )
+        .unwrap();
+        let mut expected = KeysConfig::default().leader;
+        expected.insert('d', None);
+        expected.insert('w', Some(CommandId::Save));
+        expected.insert(' ', Some(CommandId::TogglePalette));
+        assert_eq!(outcome.config.keys.leader, expected);
+        assert_eq!(keys(&outcome), ["keys.leader.\"ab\"", "keys.leader.\"f\""]);
+        assert_eq!(
+            outcome.warnings[0].message.to_string(),
+            "\"ab\" is not one key: write one letter, digit, symbol or space"
+        );
+        assert_eq!(
+            outcome.warnings[1].message.to_string(),
+            "\"file_finder.togle\" is not a command"
+        );
+    }
+
+    /// `vim.leader`: 既定は Space。`"none"` で使わない。1 文字でないもの・文字列でないものは知らせて既定のまま
+    #[test]
+    fn reads_the_leader() {
+        let leader = |text: &str| parse(&format!("[vim]\nleader = {text}\n")).unwrap();
+        assert_eq!(VimConfig::default().leader, Some(Chord::Char(' ')));
+        assert_eq!(leader("\",\"").config.vim.leader, Some(Chord::Char(',')));
+        assert_eq!(leader("\"none\"").config.vim.leader, None);
+        for written in ["\"ab\"", "\"\"", "\"\\t\"", "1"] {
+            let outcome = leader(written);
+            assert_eq!(
+                outcome.config.vim.leader,
+                Some(Chord::Char(' ')),
+                "{written}"
+            );
+            assert_eq!(keys(&outcome), ["vim.leader"], "{written}");
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@
 
 pub mod edit;
 mod font;
+mod keys;
 pub mod mode_colors;
 mod parser;
 mod tab_style;
@@ -22,6 +23,7 @@ mod template;
 mod types;
 
 pub use font::{FontChoice, FontFamilies, FontFamily};
+pub use keys::{KeysConfig, Stroke};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
@@ -29,6 +31,7 @@ pub use tab_style::{TabStyle, TabTitle};
 pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
 use crate::i18n::Language;
+use crate::key::Chord;
 use mode_colors::{Badge, PerMode, TextColors};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -45,6 +48,8 @@ pub struct AppConfig {
     pub files: FilesConfig,
     pub ui: UiConfig,
     pub log: LogConfig,
+    /// キーの割り当て（`[keys]`）
+    pub keys: KeysConfig,
 }
 
 /// キーの流儀（`keymap`）。本文と表（CSV / TSV）の両方に効く。
@@ -296,6 +301,8 @@ pub struct VimConfig {
     pub colors: PerMode<Option<Color>>,
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーの案内を出す
     pub key_hints: bool,
+    /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
+    pub leader: Option<Chord>,
 }
 
 impl VimConfig {
@@ -322,6 +329,7 @@ impl Default for VimConfig {
             mode_colors: true,
             colors: PerMode::default(),
             key_hints: true,
+            leader: Some(Chord::Char(' ')),
         }
     }
 }

@@ -6,16 +6,18 @@
 
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
+use crate::vim::command::Command;
 use crate::vim::keymap::{self, Bound, Chord, KeyCommand, Lead, Motion};
 use crate::vim::state::{CharCommand, Operator, Prefix, RegisterName, VisualKind};
 
 use super::Step;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// 今の場所でキーの割り当ての表を引く（Insert などでは `None`）
+    /// 今の場所でキーの割り当ての表と `<Leader>` を引く（Insert などでは `None`）
     fn lookup(&self, lead: Option<Lead>, chord: Chord) -> Option<Bound> {
         let place = keymap::place(&self.vim.mode, &self.vim.pending)?;
-        keymap::lookup(self.vim.settings.bindings, lead, chord, place)
+        let settings = &self.vim.settings;
+        keymap::lookup_with(settings.bindings, &settings.leader, lead, chord, place)
     }
 
     pub(super) fn normal_key(&mut self, key: Key, control: bool) {
@@ -104,15 +106,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         true
     }
 
-    /// `g` `Z` `z` `]` `[` のあとのキー: 表で引いて実行する。表にないキーは前置きごと捨てる。
-    /// `Z` `z` のあとは、何を打っても打ちかけごと終える（Vim と同じく、次のキーは別のコマンドにならない。
-    /// オペレータのあとの `dzt` も捨てる）
+    /// `g` `Z` `z` `]` `[` `<Leader>` のあとのキー: 表で引いて実行する。表にないキーは前置きごと捨てる。
+    /// `Z` `z` `<Leader>` のあとは、何を打っても打ちかけごと終える（Vim と同じく、次のキーは別のコマンドにならない。
+    /// オペレータのあとの `dzt` も捨てる。`<Leader>` の前の回数とレジスタは使わない）
     fn lead_key(&mut self, lead: Lead, ch: char) {
         self.vim.pending.prefix = None;
         let bound = self.lookup(Some(lead), Chord::Char(ch));
         self.run_bound(bound);
         match lead {
-            Lead::Z | Lead::Scroll => self.clear_pending(),
+            Lead::Z | Lead::Scroll | Lead::Leader => self.clear_pending(),
             Lead::G | Lead::Bracket(_) => {}
         }
     }
@@ -132,6 +134,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.pending.prefix = Some(Prefix::TextObject(scope));
             }
             Some(Bound::Command(command)) => self.run_command(command),
+            // Visual はそのまま（選んだ所を使うコマンドもある）
+            Some(Bound::App(command)) => {
+                self.out.push(Command::RunApp(command));
+                self.clear_pending();
+            }
             None => self.clear_pending(),
         }
     }

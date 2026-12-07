@@ -67,6 +67,7 @@ mod vim_input;
 pub use focus::FocusPlace;
 pub use grid::sort_items;
 pub use status_menus::FileAction;
+pub use vim_input::UserKeys;
 
 use std::ops::Range;
 use std::path::PathBuf;

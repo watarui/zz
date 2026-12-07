@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::command::CommandId;
 use crate::config::{TabStyle, TabWidth};
 
 /// エディタへの依頼。並んだ順に当てる。
@@ -105,6 +106,8 @@ pub enum Command {
         lines: Vec<usize>,
         keys: String,
     },
+    /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。コマンドの表の Action を送る）
+    RunApp(CommandId),
 }
 
 impl Command {
@@ -142,7 +145,9 @@ impl Command {
             | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory
-            | Self::RunShell(_) => false,
+            | Self::RunShell(_)
+            // テキストを変えるコマンドなら、Action を受けた側が止める
+            | Self::RunApp(_) => false,
         }
     }
 }

@@ -27,8 +27,8 @@ Options:
       --diff OLD NEW   Compare two files in a diff tab. The window shows only
                        the diff: the tabs of the last session are not restored
                        (and the session is left untouched)
-      --keys [ja|en]   Print the list of keys as Markdown and exit. In the
-                       language of the settings, or in the one given
+      --keys [ja|en]   Print the list of the default keys as Markdown and exit.
+                       In the language of the settings, or in the one given
   -h, --help           Print this help and exit
   -V, --version        Print the version and exit
   --                   Treat every following argument as a file

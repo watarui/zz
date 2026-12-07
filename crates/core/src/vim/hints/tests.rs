@@ -290,7 +290,7 @@ fn each_prefix_waits_as_expected() {
 #[test]
 fn every_listed_key_is_accepted_by_the_engine() {
     for case in CASES {
-        for key in listed(&case.waiting.hints(keymap::VIM)) {
+        for key in listed(&case.waiting.hints(keymap::VIM, &Leader::default())) {
             assert!(
                 accepted_somewhere(case.prefix, key),
                 "{} のあとの {key:?} は表にあるのに、エンジンが受け付けない",
@@ -303,7 +303,7 @@ fn every_listed_key_is_accepted_by_the_engine() {
 #[test]
 fn every_accepted_ascii_key_is_listed() {
     for case in CASES.iter().filter(|case| case.exhaustive) {
-        let listed: BTreeSet<char> = listed(&case.waiting.hints(keymap::VIM))
+        let listed: BTreeSet<char> = listed(&case.waiting.hints(keymap::VIM, &Leader::default()))
             .into_iter()
             .collect();
         let unlisted: BTreeSet<char> = if case.unlisted.is_empty() {
@@ -371,7 +371,7 @@ fn nothing_is_hinted_while_typing_text_or_a_command() {
 #[test]
 fn each_list_is_short_and_has_no_duplicate_keys() {
     for case in CASES {
-        let hints = case.waiting.hints(keymap::VIM);
+        let hints = case.waiting.hints(keymap::VIM, &Leader::default());
         assert!(!hints.entries.is_empty(), "{}", case.prefix);
         assert!(hints.entries.len() <= 20, "{}", case.prefix);
         let keys = listed(&hints);
@@ -387,7 +387,11 @@ fn each_list_is_short_and_has_no_duplicate_keys() {
 #[test]
 fn only_operator_lists_carry_a_note() {
     for case in CASES {
-        let noted = case.waiting.hints(keymap::VIM).note.is_some();
+        let noted = case
+            .waiting
+            .hints(keymap::VIM, &Leader::default())
+            .note
+            .is_some();
         assert_eq!(noted, !case.exhaustive, "{}", case.prefix);
     }
 }
@@ -424,7 +428,12 @@ fn registers_with_contents_are_listed_before_the_table() {
     );
     assert_eq!(hints.more, 0);
     // 表はそのまま後ろに残る
-    assert_eq!(hints.entries, Waiting::Register.hints(keymap::VIM).entries);
+    assert_eq!(
+        hints.entries,
+        Waiting::Register
+            .hints(keymap::VIM, &Leader::default())
+            .entries
+    );
 }
 
 #[test]
@@ -465,7 +474,11 @@ fn nothing_remembered_leaves_only_the_table() {
         let mut harness = Harness::new("|one\n");
         let hints = hints_after(&mut harness, prefix);
         let waiting = harness.vim.waiting().expect("waiting");
-        assert_eq!(hints, waiting.hints(keymap::VIM), "{prefix}");
+        assert_eq!(
+            hints,
+            waiting.hints(keymap::VIM, &Leader::default()),
+            "{prefix}"
+        );
         assert!(hints.contents.is_empty(), "{prefix}");
     }
 }
@@ -494,8 +507,14 @@ fn other_waits_have_no_contents() {
             Waiting::Register | Waiting::JumpMark | Waiting::Play
         );
         assert_eq!(!hints.contents.is_empty(), with_contents, "{}", case.prefix);
-        assert_eq!(hints.entries, case.waiting.hints(keymap::VIM).entries);
-        assert_eq!(hints.note, case.waiting.hints(keymap::VIM).note);
+        assert_eq!(
+            hints.entries,
+            case.waiting.hints(keymap::VIM, &Leader::default()).entries
+        );
+        assert_eq!(
+            hints.note,
+            case.waiting.hints(keymap::VIM, &Leader::default()).note
+        );
     }
 }
 
@@ -606,7 +625,12 @@ fn marks_are_listed_with_the_line_number_and_the_head_of_the_line() {
             ],
             "{prefix}"
         );
-        assert_eq!(hints.entries, Waiting::JumpMark.hints(keymap::VIM).entries);
+        assert_eq!(
+            hints.entries,
+            Waiting::JumpMark
+                .hints(keymap::VIM, &Leader::default())
+                .entries
+        );
         harness.keys("<Esc>");
     }
 }
@@ -728,7 +752,10 @@ fn macros_are_listed_as_the_keys_that_were_typed() {
             (':', "s/o/0/"),
         ]
     );
-    assert_eq!(hints.entries, Waiting::Play.hints(keymap::VIM).entries);
+    assert_eq!(
+        hints.entries,
+        Waiting::Play.hints(keymap::VIM, &Leader::default()).entries
+    );
 }
 
 #[test]

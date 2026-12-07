@@ -50,6 +50,7 @@ escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (emp
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
 key_hints = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
+leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]
 # color = "#ff8800"              # Cursor color (defaults to the theme color)
@@ -75,6 +76,20 @@ read_only_tracked = false        # Open files tracked by git read-only (click th
 
 [log]
 level = "info"                   # Log verbosity (open it with "zz: open log" in the palette): "off" / "error" / "warn" / "info" / "debug" / "trace" (also records typed keys)
+
+[keys.shortcuts]
+# Keys of app commands: "command id" = "key" or ["key", ...]. They replace the default keys of the command (an empty array only removes them)
+# and win over Vim keys. Quote the id; the ids are in the key list ("zz: show keys" in the palette). Write keys as ctrl-s, cmd-shift-p, alt-enter
+# "workspace.save" = "ctrl-s"
+# "edit.select_all" = ["ctrl-a"]
+
+[keys.leader]
+# App commands run with <Leader> and one more key in Vim's Normal / Visual mode and in the table: "key" = "command id" ("none" removes a default)
+f = "file_finder.toggle"         # Find a file
+p = "command_palette.toggle"     # Command palette
+"/" = "search.find"              # Find bar
+d = "git.compare_with_head"      # Compare with the last commit
+k = "zz.show_keys"               # Key list
 "##;
 
 #[cfg(test)]

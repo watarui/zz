@@ -16,10 +16,11 @@ use std::iter;
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
 use super::{Caret, Command, FindRequest, Grid, Mode, Place, Selection, Shape, Step};
+use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::search::Direction;
 use crate::vim::keymap::{
-    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, PutSide, TabMove, VisualKind,
+    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VisualKind,
 };
 use crate::vim::{KeyHints, Prompt, Waiting};
 
@@ -29,7 +30,7 @@ pub(super) struct Pending {
     count: Option<usize>,
     /// オペレータと、その前に入力した回数
     operator: Option<(Operator, Option<usize>)>,
-    /// 前置き（表で待つのは `g` `]` `[`）
+    /// 前置き（表で待つのは `g` `]` `[` `<Leader>`）
     prefix: Option<Lead>,
 }
 
@@ -38,7 +39,7 @@ pub(super) struct Pending {
 enum GridKey {
     /// カーソルを動かす（Visual なら選択の端が動く）
     Move(Motion),
-    /// 続きのキーを待つ（表では `g` だけ）
+    /// 続きのキーを待つ（`g` `]` `[` `<Leader>`）
     Lead(Lead),
     /// オペレータを待つ（Normal の `d` `y` `c`）
     Operator(Operator),
@@ -64,6 +65,8 @@ enum GridKey {
     CommandLine,
     /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B`）
     Tab(TabMove),
+    /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
+    App(CommandId),
 }
 
 /// オペレータを当てる範囲
@@ -116,11 +119,17 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<GridKey> {
         // `]` `[` も `g` と同じく次のキーまで読む。そのあとで表が受けるのは、Normal のタブを選ぶキー
         // （`]b` `[b` `]B` `[B`）だけ
         (Bound::Lead(lead @ Lead::Bracket(_)), _) => Some(GridKey::Lead(lead)),
+        // `<Leader>` とそのあとのキーは、テキストと同じ（Normal・Visual だけ）
+        (Bound::Lead(Lead::Leader), Normal | Visual) => Some(GridKey::Lead(Lead::Leader)),
+        (Bound::App(command), Normal | Visual) => Some(GridKey::App(command)),
         (Bound::Command(command), Normal) => normal_command(command),
         (Bound::Command(command), Visual) => visual_command(command),
         // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・1 文字待ち・テキストオブジェクトは
         // 使わない
-        (Bound::Operator(_) | Bound::Command(_), AfterOperator(_))
+        (
+            Bound::Operator(_) | Bound::Command(_) | Bound::App(_) | Bound::Lead(Lead::Leader),
+            AfterOperator(_),
+        )
         | (Bound::Lead(Lead::Z | Lead::Scroll) | Bound::Char(_) | Bound::TextObject(_), _) => None,
     }
 }
@@ -241,20 +250,23 @@ const fn side(direction: Direction) -> Place {
     }
 }
 
-/// 前置き `lead` のあとで打った `ch` の、表での意味（`None` は受け付けない）。割り当ての表を引いて読み替える。
-/// 読み替えると今の表の動きと違ってしまうキーだけは、表を引く前にここで決める
+/// 前置き `lead` のあとで打った `ch` の、表での意味（`None` は受け付けない）。割り当ての表と `<Leader>` を
+/// テキストと同じく引いて（[`keymap::lookup_with`]）読み替える。読み替えると今の表の動きと違ってしまうキーだけは、
+/// ここで決める
 fn meaning(
     bindings: &[Binding],
+    leader: &Leader,
     lead: Option<Lead>,
     ch: char,
     place: keymap::Place,
 ) -> Option<GridKey> {
-    match (lead, ch, place) {
+    let bound = keymap::lookup_with(bindings, leader, lead, Chord::Char(ch), place)?;
+    match (lead, ch, place, bound) {
         // 空白はテキストでは右へ動き、Visual の `R` はテキストでは選んだ行全体を書き換える。表ではどちらも何もしない
-        // （Visual の `X` `D` `C` `S` は選択に当てる）
-        (None, ' ', _) | (None, 'R', keymap::Place::Visual) => None,
-        _ => keymap::lookup(bindings, lead, Chord::Char(ch), place)
-            .and_then(|bound| translated(bound, place)),
+        // （Visual の `X` `D` `C` `S` は選択に当てる。`<Leader>` にしたキーなら `<Leader>`）
+        (None, ' ', _, Bound::Motion(_))
+        | (None, 'R', keymap::Place::Visual, Bound::Command(_)) => None,
+        _ => translated(bound, place),
     }
 }
 
@@ -295,8 +307,8 @@ impl Grid {
         keys
     }
 
-    /// 続きのキーを待っているなら、その待ち（案内を出すもの。表では `g` のあとと、Normal の `]` `[` のあとだけ。
-    /// Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはない）
+    /// 続きのキーを待っているなら、その待ち（案内を出すもの。表では `g` `<Leader>` のあとと、Normal の `]` `[` の
+    /// あとだけ。Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはない）
     #[must_use]
     pub fn waiting(&self) -> Option<Waiting> {
         let place = self.place()?;
@@ -305,6 +317,7 @@ impl Grid {
             Lead::Bracket(direction) if place == keymap::Place::Normal => {
                 Some(Waiting::Bracket(direction, place))
             }
+            Lead::Leader => Some(Waiting::Leader(place)),
             Lead::Bracket(_) | Lead::Z | Lead::Scroll => None,
         }
     }
@@ -321,7 +334,7 @@ impl Grid {
             .filter(|binding| translated(binding.bound, place).is_some())
             .copied()
             .collect();
-        Some(waiting.hints(&accepted))
+        Some(waiting.hints(&accepted, &self.settings.leader))
     }
 
     /// キーを打つ場所（割り当ての表を引くときの場所）。セルを書いている途中は `None`
@@ -392,7 +405,7 @@ impl Step<'_, '_> {
         match (ch.to_digit(10), pending.prefix) {
             // 前置き（`g`）のあとの数字は受け付けず、打ちかけを捨てる（Vim と同じく `g3` は効かない。回数は `3gt` の
             // ように前置きの前に打つ）
-            (Some(_), Some(_)) => {
+            (Some(_), Some(lead)) if lead != Lead::Leader => {
                 self.grid.pending = Pending::default();
                 return;
             }
@@ -402,10 +415,16 @@ impl Step<'_, '_> {
             }
             _ => {}
         }
-        let key = self
-            .grid
-            .place()
-            .and_then(|place| meaning(self.grid.settings.bindings, pending.prefix, ch, place));
+        let settings = &self.grid.settings;
+        let key = self.grid.place().and_then(|place| {
+            meaning(
+                settings.bindings,
+                &settings.leader,
+                pending.prefix,
+                ch,
+                place,
+            )
+        });
         match key {
             Some(key) => self.run(key, pending),
             None => self.grid.pending = Pending::default(),
@@ -463,6 +482,8 @@ impl Step<'_, '_> {
                 let requests = keymap::tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(Command::Tabs));
             }
+            // テキストと同じく、Visual の選択はそのまま
+            GridKey::App(command) => self.out.push(Command::RunApp(command)),
         }
     }
 

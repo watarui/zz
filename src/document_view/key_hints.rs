@@ -20,7 +20,7 @@ use gpui_kit::{
     Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::i18n::{Language, translate};
-use zz_core::vim::{KEY_HINT_DELAY, KeyHints, Waiting};
+use zz_core::vim::{KeyHints, Waiting};
 
 use super::DocumentView;
 use crate::rope_text::RopeText;
@@ -117,9 +117,10 @@ impl DocumentView {
         }
         self.key_hints.shown = false;
         self.key_hints.placement = Placement::Measuring;
-        self.key_hints.timer = wait.is_some().then(|| {
+        self.key_hints.timer = wait.as_ref().map(|(waiting, _)| {
+            let delay = waiting.delay();
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(KEY_HINT_DELAY).await;
+                cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |this, cx| {
                     this.key_hints.shown = true;
                     cx.notify();
@@ -262,7 +263,10 @@ mod tests {
     /// 説明と一言は、その言語の文になる。キーはそのまま
     #[test]
     fn hints_are_translated() {
-        let hints = Waiting::G(Place::Normal).hints(zz_core::vim::keymap::VIM);
+        let hints = Waiting::G(Place::Normal).hints(
+            zz_core::vim::keymap::VIM,
+            &zz_core::vim::keymap::Leader::default(),
+        );
         let (english, _) = lines(&hints, Language::En);
         let (japanese, _) = lines(&hints, Language::Ja);
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
@@ -300,7 +304,8 @@ mod tests {
         );
     }
 
-    /// 日本語では、どの待ちの説明と一言にも訳がある（英語のまま出るものがない）
+    /// 日本語では、どの待ちの説明と一言にも訳がある（英語のまま出るものがない。`<Leader>` のあとは既定の設定の
+    /// コマンドの名前）
     #[test]
     fn every_hint_has_a_japanese_translation() {
         use zz_core::search::Direction;
@@ -326,9 +331,11 @@ mod tests {
             after("@"),
             Waiting::Bracket(Direction::Forward, Place::Normal),
             Waiting::Bracket(Direction::Backward, Place::Normal),
+            Waiting::Leader(Place::Normal),
         ];
+        let leader = crate::registry::leader(&zz_core::config::AppConfig::default());
         for waiting in waits {
-            let hints = waiting.hints(zz_core::vim::keymap::VIM);
+            let hints = waiting.hints(zz_core::vim::keymap::VIM, &leader);
             let (english, english_note) = lines(&hints, Language::En);
             let (japanese, japanese_note) = lines(&hints, Language::Ja);
             for (english, japanese) in english.iter().zip(&japanese) {

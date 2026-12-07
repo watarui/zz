@@ -49,6 +49,7 @@ mod vim_keys;
 
 use std::fmt;
 
+use crate::command::CommandId;
 use crate::config::{EscapeSequence, Keymap};
 use crate::i18n::Message;
 use crate::key::{KeyInput, Millis};
@@ -57,7 +58,7 @@ use crate::sheet::shown::Shown;
 use crate::sheet::sort::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::Replacement;
-use crate::vim::keymap::{self, Binding};
+use crate::vim::keymap::{self, Binding, Leader};
 use crate::vim::{ModeKind, TabRequest};
 
 use super::document::Access;
@@ -74,6 +75,8 @@ pub struct Settings {
     pub keymap: Keymap,
     /// Vim のキーの割り当て（テキストの Vim と同じ表。表では読み替えて使う）
     pub bindings: &'static [Binding],
+    /// `<Leader>` とそのあとのキー（テキストの Vim と同じ。既定は使わない）
+    pub leader: Leader,
     /// セルを書いている途中から抜ける 2 文字（`jk` など。Vim のキーのときだけ）
     pub escape_sequences: Vec<EscapeSequence>,
     /// 2 文字目を待つ時間（ミリ秒）
@@ -85,6 +88,7 @@ impl Default for Settings {
         Self {
             keymap: Keymap::Vim,
             bindings: keymap::VIM,
+            leader: Leader::default(),
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
         }
@@ -207,6 +211,8 @@ pub enum Command {
     Notify(Notice),
     /// 並べ替えバーの鍵の並びで並べ替えた、と知らせる（文にするのは Shell）
     NotifySorted(Sorted),
+    /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
+    RunApp(CommandId),
 }
 
 /// 入力欄を開いたときのカーソル

@@ -31,6 +31,9 @@
 //! - ステータスバーのメニュー（アクセス権・言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
 //!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use gpui_kit::base::actions::{SelectDown, SelectUp};
 use gpui_kit::base::input::{
     Backspace, Copy, Cut, Delete, DeleteToEndOfLine, MoveDown, MoveLeft, MoveRight, MoveUp, Paste,
@@ -57,6 +60,8 @@ use crate::actions::{
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::DocumentId;
 use zz_core::command::CommandId;
+use zz_core::config::AppConfig;
+use zz_core::vim::keymap::{Leader, LeaderCommand};
 use zz_core::vim::{self, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
@@ -369,6 +374,32 @@ fn command(id: CommandId, action: impl Action) -> Command {
 }
 
 impl Command {
+    /// コマンドの名前（英語の `zz_core::text!`）: パレットの名前、なければメニューバー・タブの右クリックメニューの名前、
+    /// どれにもなければ台帳での名前（`about`）。キーの台帳と `<Leader>` の案内に出す
+    pub fn name(&self) -> Option<&'static str> {
+        self.palette
+            .as_ref()
+            .map(|item| item.label)
+            .or_else(|| self.menu.as_ref().map(|place| place.label))
+            .or_else(|| self.tab_menu.as_ref().map(|place| place.label))
+            .or(self.about)
+    }
+
+    /// 既定のキーを割り当てる文脈（重ねずに、出てきた順。`None` は文脈なし）。キーのないコマンドは文脈なし。
+    /// 設定（`[keys.shortcuts]`）で割り当て直したキーは、ここに割り当てる
+    pub fn contexts(&self) -> Vec<Option<&'static str>> {
+        let mut contexts = Vec::new();
+        for &context in self.keys.iter().flat_map(|binding| binding.contexts) {
+            if !contexts.contains(&context) {
+                contexts.push(context);
+            }
+        }
+        if contexts.is_empty() {
+            contexts.push(None);
+        }
+        contexts
+    }
+
     /// 文脈なしで受けるキーを足す
     fn key(self, keys: Keys) -> Self {
         self.key_in(GLOBAL, keys)
@@ -535,6 +566,45 @@ const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
 
 /// 表の操作をパレットで探すときに一致させる語
 const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
+
+/// `id` のコマンドが送る Action（表にないコマンドはない。`<Leader>` のあとのキーで送る）
+pub fn action(id: CommandId) -> Option<Box<dyn Action>> {
+    commands()
+        .into_iter()
+        .find(|command| command.id == id)
+        .map(|command| command.action)
+}
+
+/// `id` のコマンドの名前（[`Command::name`]。名前のないコマンドは ID。表から引くのは初めの 1 回だけ）
+pub fn name_of(id: CommandId) -> &'static str {
+    static NAMES: OnceLock<HashMap<CommandId, &'static str>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            commands()
+                .iter()
+                .filter_map(|command| Some((command.id, command.name()?)))
+                .collect()
+        })
+        .get(&id)
+        .copied()
+        .unwrap_or(id.as_str())
+}
+
+/// 設定の `<Leader>`（`vim.leader` と `[keys.leader]`）を、Vim と表に渡す形にする（案内に出す名前を付ける）
+pub fn leader(config: &AppConfig) -> Leader {
+    Leader {
+        key: config.vim.leader,
+        commands: config
+            .keys
+            .leader_commands()
+            .map(|(key, command)| LeaderCommand {
+                key,
+                command,
+                label: name_of(command),
+            })
+            .collect(),
+    }
+}
 
 /// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）

@@ -7,6 +7,7 @@
 //!
 //! 作るキーは、画面の大きさに関わらず、両方で同じになるはずのものだけ（`H` `M` `L`・画面送り・元に戻すは、
 //! 画面と元に戻す履歴（`edit_history`）の側が決めるので入れない。Insert で打つ文字に `j` `k` を入れない（`jk` で抜ける））。
+//! `<Leader>` は使わない設定で流す（アプリのコマンドは Vim の外のこと。Space は割り当ての表のとおり右へ動く）。
 //!
 //! ```sh
 //! ZZ_CORE_CASES=500 ZZ_CORE_SEED=7 cargo test -p zz against_core -- --nocapture
@@ -268,7 +269,7 @@ fn compare(
     commands: &[&str],
 ) -> (Outcome, Outcome, String) {
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(start.clipboard.to_string())));
-    let (view, cx) = open(cx, "a.txt", &start.text, |_| {});
+    let (view, cx) = open(cx, "a.txt", &start.text, |config| config.vim.leader = None);
     // カーソルを置く（Vim の外から動かしたのと同じ。Vim は選択の変化として受け取る）
     cx.update(|_, cx| view.update(cx, |view, cx| view.select(start.cursor..start.cursor, cx)));
     cx.run_until_parked();

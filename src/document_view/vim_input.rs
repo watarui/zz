@@ -2,10 +2,14 @@
 //!
 //! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す
 //! （渡したあと、返った依頼を当てるのは `vim_commands`）。表表示のときは表に回す（`table_key`）。
+//! 利用者が設定で割り当てたキー（[`UserKeys`]）は、その前に横取りをやめてアプリに任せる。
 //! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`vim_key`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
 
-use gpui_kit::{Context, Focusable as _, Keystroke, KeystrokeEvent, Window};
+use gpui_kit::{
+    Context, Focusable as _, Global, KeyBinding, KeyContext, Keymap, Keystroke, KeystrokeEvent,
+    Window,
+};
 use zz_core::app::document::Verdict;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
 use zz_core::text::TextSource as _;
@@ -17,6 +21,29 @@ use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::key_input::key_input;
 use crate::rope_text::RopeText;
+
+/// 利用者が設定の `[keys.shortcuts]` で割り当てたキー（`keymap` が割り当てるときに置く）。
+/// 今の文脈で効くものは、Vim のモードの中でも Vim より先にアプリが受ける
+pub struct UserKeys(Keymap);
+
+impl Global for UserKeys {}
+
+impl UserKeys {
+    #[must_use]
+    pub fn new(bindings: Vec<KeyBinding>) -> Self {
+        Self(Keymap::new(bindings))
+    }
+
+    /// `keystroke` が、`contexts`（外からフォーカスのある所までの文脈）で効く利用者のキーか
+    /// （GPUI がキーから割り当てを引くのと同じ決め方）
+    fn takes(&self, keystroke: &Keystroke, contexts: &[KeyContext]) -> bool {
+        !self
+            .0
+            .bindings_for_input(std::slice::from_ref(keystroke), contexts)
+            .0
+            .is_empty()
+    }
+}
 
 /// 共通のキー（[`key_input`]）のうち、Vim に渡すもの。渡さないキーは `None`（エディタやアプリに任せる）。
 ///
@@ -125,6 +152,13 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // 利用者が割り当てたキーは、Vim（表を含む）より先にアプリが受ける
+        if cx
+            .try_global::<UserKeys>()
+            .is_some_and(|keys| keys.takes(&event.keystroke, &window.context_stack()))
+        {
+            return false;
+        }
         if self.shows_table() {
             return self.table_key(event, window, cx);
         }

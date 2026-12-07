@@ -9,6 +9,8 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
 use zz_core::app::tabs::DocumentId;
+use zz_core::command::CommandId;
+use zz_core::config::Stroke;
 
 use super::{
     act, active_text, input, open_with, press, selected, tab_ids, wait_for_persist, with_vim,
@@ -99,4 +101,28 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     act(cx, CloseTab);
     assert!(!cx.has_pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [first]);
+}
+
+/// 台帳は今の設定のキーで作る: 割り当て直したショートカットと、足した `<Leader>` のあとのキーに印が付く
+/// （`zz --keys` が既定のキーを出すことは `main` が既定の設定を渡すだけ）
+#[gpui_kit::test]
+fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut config = without_vim();
+    config
+        .keys
+        .shortcuts
+        .insert(CommandId::Save, vec![Stroke::parse("f2").unwrap()]);
+    config.keys.leader.insert('w', Some(CommandId::Save));
+    let (workspace, cx) = open_with(cx, &host, None, config);
+    act(cx, ShowKeys);
+    assert_keys_tab(&workspace, cx);
+    let text = active_text(&workspace, cx).unwrap_or_default();
+    for row in [
+        "| Save `workspace.save` (changed in settings) | `f2` | `f2` |",
+        "| `<Leader>w` | Save `workspace.save` (changed in settings) |",
+        "| `<Leader>f` | Find File `file_finder.toggle` |",
+    ] {
+        assert!(text.contains(row), "{row}");
+    }
 }

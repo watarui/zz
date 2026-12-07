@@ -10,7 +10,7 @@
 use super::{
     Caret, FindRequest, GridKey, Motion, Operator, Place, Shape, Span, meaning, translated,
 };
-use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead};
+use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,11 +33,12 @@ pub struct PlaceMeaning {
 
 /// 割り当ての表を、表表示の読み替えに通した一覧。並びは割り当ての表の行の順（前置きとキーが同じ行は 1 つに
 /// まとめる）で、そのあとに表の行にないのに表だけが受けるキー（前置きなしと `g` のあとの文字）。
+/// `<Leader>` のキーは、テキストでも表でも、`<Leader>` になる場所ではその意味（`leader`）。
 ///
 /// オペレータのあとの場所は `d` のあとで代表する。ただし表で使うオペレータ（`d` `y` `c`）のキーは、そのオペレータの
 /// あと（`dd` `yy` `cc`）
 #[must_use]
-pub fn key_rows(bindings: &[Binding]) -> Vec<KeyRow> {
+pub fn key_rows(bindings: &[Binding], leader: &Leader) -> Vec<KeyRow> {
     let mut keys: Vec<(Option<Lead>, Chord)> = Vec::new();
     let printable = [None, Some(Lead::G)]
         .into_iter()
@@ -56,8 +57,9 @@ pub fn key_rows(bindings: &[Binding]) -> Vec<KeyRow> {
             let places: Vec<PlaceMeaning> = places_of(bindings, lead, chord)
                 .into_iter()
                 .filter_map(|place| {
-                    let text = keymap::lookup(bindings, lead, chord, place).map(keymap::describe);
-                    let table = table_meaning(bindings, lead, chord, place).map(describe);
+                    let text = keymap::lookup_with(bindings, leader, lead, chord, place)
+                        .map(keymap::describe);
+                    let table = table_meaning(bindings, leader, lead, chord, place).map(describe);
                     (text.is_some() || table.is_some()).then_some(PlaceMeaning {
                         place,
                         text,
@@ -91,12 +93,13 @@ fn places_of(bindings: &[Binding], lead: Option<Lead>, chord: Chord) -> [keymap:
 /// 表での意味。キーを打ったときと同じ入口から引く
 fn table_meaning(
     bindings: &[Binding],
+    leader: &Leader,
     lead: Option<Lead>,
     chord: Chord,
     place: keymap::Place,
 ) -> Option<GridKey> {
     match chord {
-        Chord::Char(ch) => meaning(bindings, lead, ch, place),
+        Chord::Char(ch) => meaning(bindings, leader, lead, ch, place),
         Chord::Control(ch) => control_meaning(bindings, ch, place),
     }
 }
@@ -135,6 +138,7 @@ const fn describe(key: GridKey) -> &'static str {
         GridKey::Find(FindRequest::Previous) => crate::text!("Previous search match"),
         GridKey::CommandLine => crate::text!("Type an Ex command"),
         GridKey::Tab(tab) => keymap::describe(Bound::Command(KeyCommand::Tab(tab))),
+        GridKey::App(command) => keymap::describe(Bound::App(command)),
     }
 }
 
@@ -290,11 +294,11 @@ pub const GRID_NOTES: &[GridNote] = &[
     note(
         &["Space"],
         crate::text!("Normal / Visual"),
-        crate::text!("Moves right"),
+        crate::text!("Moves right (when Space is not `<Leader>`)"),
         DOES_NOTHING,
         Verdict::Keep,
         crate::text!(
-            "Space is the first candidate for Leader. l already moves right, so Space gets no meaning that would have to be taken back"
+            "Space is `<Leader>` by default (the same in the text and the table). When it is not, l already moves right, so Space gets no meaning that would have to be taken back"
         ),
     ),
     note(
@@ -389,7 +393,7 @@ mod tests {
     use crate::vim::keymap::VIM;
 
     fn row(lead: Option<Lead>, chord: Chord) -> KeyRow {
-        key_rows(VIM)
+        key_rows(VIM, &Leader::default())
             .into_iter()
             .find(|row| row.lead == lead && row.chord == chord)
             .expect("一覧にあるキー")
@@ -405,7 +409,7 @@ mod tests {
     /// 割り当ての表のどのキーも、一覧にちょうど 1 回出る
     #[test]
     fn every_key_of_the_table_is_listed_once() {
-        let rows = key_rows(VIM);
+        let rows = key_rows(VIM, &Leader::default());
         for binding in VIM {
             let found = rows
                 .iter()
@@ -423,6 +427,40 @@ mod tests {
             assert_eq!(meaning.table, None, "{:?}", meaning.place);
         }
         assert!(at(&space, keymap::Place::Normal).is_some_and(|meaning| meaning.text.is_some()));
+    }
+
+    /// 空白を `<Leader>` にすると、Normal・Visual ではテキストでも表でも `<Leader>`。オペレータのあとは今までどおり
+    /// （テキストでは右へ、表では受け付けない）
+    #[test]
+    fn space_as_the_leader_is_the_leader_in_both() {
+        let leader = Leader {
+            key: Some(Chord::Char(' ')),
+            commands: Vec::new(),
+        };
+        let rows = key_rows(VIM, &leader);
+        let space = rows
+            .iter()
+            .find(|row| row.lead.is_none() && row.chord == Chord::Char(' '))
+            .expect("空白の行");
+        let leader_text = keymap::describe(Bound::Lead(Lead::Leader));
+        for place in [keymap::Place::Normal, keymap::Place::Visual] {
+            let meaning = at(space, place).expect("Normal・Visual の意味");
+            assert_eq!(
+                (meaning.text, meaning.table),
+                (Some(leader_text), Some(leader_text)),
+                "{place:?}"
+            );
+        }
+        let after_d = at(
+            space,
+            keymap::Place::AfterOperator(keymap::Operator::Delete),
+        )
+        .expect("オペレータのあとの意味");
+        assert_eq!(
+            after_d.text,
+            Some(keymap::describe(Bound::Motion(keymap::Motion::Right)))
+        );
+        assert_eq!(after_d.table, None);
     }
 
     /// Visual の `O` は、表でも両端を入れ替える

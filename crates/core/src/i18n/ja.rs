@@ -18,13 +18,26 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "\"{}\" の値が正しくありません",
     ),
     (
+        "\"{}\" is not a command",
+        "\"{}\" というコマンドはありません",
+    ),
+    (
+        "\"{}\" is not a key: write modifiers and a key name joined with -, such as ctrl-s",
+        "\"{}\" はキーとして読めません（ctrl-s のように、修飾キーとキーの名前を - でつなぎます）",
+    ),
+    (
         "\"{}\" is not a valid regular expression: {}",
         "\"{}\" は正規表現として読めません: {}",
+    ),
+    (
+        "\"{}\" is not one key: write one letter, digit, symbol or space",
+        "\"{}\" は 1 つのキーではありません（英数字・記号・空白を 1 文字で書きます）",
     ),
     (
         "(Not text, so there is no preview)",
         "（文字ではないのでプレビューできません）",
     ),
+    ("(changed in settings)", "（設定で変更）"),
     ("(no output)", "（出力なし）"),
     (", ", "、"),
     (", then ", " → "),
@@ -92,10 +105,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "A popular mapping, built in as a setting ([vim] escape_sequences; empty to turn off)",
         "よく使われる割り当てを設定に入れた（[vim] escape_sequences。空にすると使わない）",
-    ),
-    (
-        "A prefix key for your own mappings (`<Leader>`, which is `\\` unless you set `mapleader`). Neovim puts no keys of its own on it",
-        "自分の割り当ての頭に付ける前置きのキー（`<Leader>`。`mapleader` を決めなければ `\\`）。Neovim 自身はここに何も割り当てない",
     ),
     (
         "A quirk of mappings in Neovim. Matching it gains nothing",
@@ -806,6 +815,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Key", "キー"),
     ("Keys", "キー"),
+    ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
         "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette.",
         "キーはアプリが読む書き方のまま（macOS の cmd は Command、alt は Option）。表示の切り替えは同じ組み合わせにそろえている: macOS は ctrl-cmd、Linux は ctrl-alt。キーのないコマンドはコマンドパレットから使う。",
@@ -918,7 +928,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Move one cell (with Vim, a count repeats)",
         "1 セル動く（Vim なら回数分）",
     ),
-    ("Moves right", "右へ動く"),
+    (
+        "Moves right (when Space is not `<Leader>`)",
+        "右へ動く（Space が `<Leader>` でないとき）",
+    ),
     (
         "Moving the cursor when nothing happened is a Vim quirk. Matching it gains nothing",
         "何も起きないのにカーソルが動くのは Vim の癖。まねても得がない",
@@ -950,8 +963,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はコマンドごとに置く位置が違う（`yw` `dw` `cw` `p` `>>`）ので、オペレータ・貼り付け・Insert のそれぞれに処理が要る",
     ),
     (
-        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 6). Differs and zz only come with the reason.",
-        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（6 章に書いた）。「違う」と「zz 独自」には理由を添える。",
+        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 7). Differs and zz only come with the reason.",
+        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（7 章に書いた）。「違う」と「zz 独自」には理由を添える。",
     ),
     (
         "Never silently change a distant line you may not see",
@@ -1013,8 +1026,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "折り返さない（押すとウインドウの幅で折り返す）",
     ),
     (
-        "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 6), so growing needs rules of its own",
-        "今は、もう一度の `i\"` は選択をそのままにし、もう一度の `a\"` は次の文字列へ移る。zz は引用符の組を独自に決める（6 章の `ci\"`）ので、広げ方にも独自の決まりが要る",
+        "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 7), so growing needs rules of its own",
+        "今は、もう一度の `i\"` は選択をそのままにし、もう一度の `a\"` は次の文字列へ移る。zz は引用符の組を独自に決める（7 章の `ci\"`）ので、広げ方にも独自の決まりが要る",
     ),
     (
         "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line",
@@ -1295,10 +1308,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Repository: {}", "リポジトリ: {}"),
     (
-        "Requested. Space is the first candidate, so Space gets no new meaning meanwhile",
-        "要望がある。空白が第 1 候補なので、それまで空白に新しい意味を足さない",
-    ),
-    (
         "Requested. You go to a place you see without counting words or lines",
         "要望がある。語や行を数えずに、見えている所へ行ける",
     ),
@@ -1327,6 +1336,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Run a command on non-matching lines (:v/word/d)",
         "一致しない行ごとにコマンドを実行（:v/語/d）",
+    ),
+    ("Run an app command", "アプリのコマンドを呼ぶ"),
+    (
+        "Run an app command (the next key says which)",
+        "アプリのコマンドを呼ぶ（どれかは次のキー）",
     ),
     (
         "Run one Normal command, then back to Insert",
@@ -1532,8 +1546,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Sorted by {}", "並べ替え: {}"),
     ("Sort…", "並べ替え…"),
     (
-        "Space is the first candidate for Leader. l already moves right, so Space gets no meaning that would have to be taken back",
-        "空白は Leader の第一候補。右へは l で動けるので、あとで取り上げることになる意味は持たせない",
+        "Space is `<Leader>` by default (the same in the text and the table). When it is not, l already moves right, so Space gets no meaning that would have to be taken back",
+        "既定では Space は `<Leader>`（本文でも表でも同じ）。そうでないときも、右へは l で動けるので、あとで取り上げることになる意味は持たせない",
     ),
     ("Split View", "左右に並べる"),
     (
@@ -1703,6 +1717,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The input method and the keyboard settings of the OS already type such characters. A table of over 1,300 pairs is not worth learning",
         "こうした文字は、入力メソッドや OS のキーボードの設定で打てる。1,300 を超える組の表は、覚える手間に見合わない",
+    ),
+    (
+        "The key is set with vim.leader. The keys after it are in chapter 6",
+        "キーは vim.leader で決める。あとのキーは 6 章",
     ),
     (
         "The left side is the original. Click to swap sides",
@@ -1946,8 +1964,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "入れるかは相談が要る。候補の一覧を出す画面の設計が要る",
     ),
     (
-        "Which key does what in zz, whether it works as in Neovim, and why where it does not. Made from the key tables of zz (zz --keys prints the same list).",
-        "zz のどのキーが何をするか、Neovim と同じに動くか、違うならなぜか。zz のキーの表から作っている（zz --keys でも同じ一覧を出せる）。",
+        "Which key does what in zz, whether it works as in Neovim, and why where it does not. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys.",
+        "zz のどのキーが何をするか、Neovim と同じに動くか、違うならなぜか。zz のキーの表と設定から作っている（アプリの中では今の設定のキーで、既定から変えた行に印を付ける。zz --keys は既定のキーを出す）。",
     ),
     ("Why", "理由"),
     (
@@ -2072,6 +2090,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`:set noet` makes the Tab key put in a tab character, and `:set sts=4` sets how far Tab and Backspace move apart from the indent width",
         "`:set noet` は Tab キーでタブ文字を入れるようにし、`:set sts=4` は Tab と Backspace で動く幅を字下げの幅と別に決める",
+    ),
+    (
+        "`<Leader>` is not used (vim.leader = \"none\"). Set a key there to run app commands with it and the key after it ([keys.leader]).",
+        "`<Leader>` は使わない設定（vim.leader = \"none\"）。キーを決めると、そのキーと次のキーでアプリのコマンドを呼べる（[keys.leader]）。",
+    ),
+    (
+        "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps its meaning in chapter 1. The keys after it are set in [keys.leader].",
+        "`<Leader>` は {}（vim.leader で決める）。Normal・Visual モードでは、本文でも表でも、そのあとのキーでアプリのコマンドを呼ぶ。オペレータやほかの前置きのあとでは、1 章の意味のまま。あとのキーは [keys.leader] で決める。",
     ),
     (
         "`C` or `ciw` on an empty line (nothing to delete) empties the unnamed register, so a later `p` puts nothing. `D` and `diw` leave it alone",

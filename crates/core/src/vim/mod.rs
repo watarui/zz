@@ -36,7 +36,8 @@ pub use command::{
 };
 pub use highlight::SearchHighlight;
 pub use hints::{
-    CONTENT_ROWS, ContentHint, KEY_HINT_DELAY, KeyHint, KeyHints, PREVIEW_WIDTH, Waiting,
+    CONTENT_ROWS, ContentHint, KEY_HINT_DELAY, KeyHint, KeyHints, LEADER_HINT_DELAY, PREVIEW_WIDTH,
+    Waiting,
 };
 pub use input::{Event, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
