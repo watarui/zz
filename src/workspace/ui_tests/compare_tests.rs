@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{Layout, Side};
+use zz_core::app::diff::{DiffLayout, Side};
 use zz_core::app::tabs::DocumentId;
 
 use super::{
@@ -382,7 +382,7 @@ fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext)
     let view = active_diff(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(
         view.read_with(cx, |view, _| view.diff().layout()),
-        Layout::Split
+        DiffLayout::Split
     );
 }
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{Direction, Granularity, Layout, Listings, Scope, Side, Status};
+use zz_core::app::diff::{DiffLayout, Direction, Granularity, Listings, Scope, Side, Status};
 use zz_core::config::AppConfig;
 use zz_core::sheet::Delimiter;
 use zz_core::transform::line_diff::Precision;
@@ -84,7 +84,7 @@ fn open_as<'a>(
 }
 
 /// 今の並べ方・どこまで出すか・向き
-fn state(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> (Layout, Scope, Direction) {
+fn state(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> (DiffLayout, Scope, Direction) {
     view.read_with(cx, |view, _| {
         (view.diff.layout(), view.diff.scope(), view.diff.direction())
     })
@@ -145,7 +145,7 @@ fn starts_as_one_unified_listing_of_the_changes(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     assert_eq!(
         state(&view, cx),
-        (Layout::Unified, Scope::Changes, Direction::LeftToRight)
+        (DiffLayout::Unified, Scope::Changes, Direction::LeftToRight)
     );
     assert_eq!(shown(&view, cx).len(), 1);
     assert_eq!(shown(&view, cx), expected(&view, cx));
@@ -159,7 +159,7 @@ fn starts_as_one_unified_listing_of_the_changes(cx: &mut TestAppContext) {
 fn the_split_button_shows_old_and_new_side_by_side(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     click(cx, "diff-split");
-    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
     let shown = shown(&view, cx);
     assert_eq!(shown, expected(&view, cx));
     // 左が変更前、右が変更後
@@ -178,7 +178,7 @@ fn the_unified_button_goes_back_to_one_listing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     click(cx, "diff-split");
     click(cx, "diff-unified");
-    assert_eq!(state(&view, cx).0, Layout::Unified);
+    assert_eq!(state(&view, cx).0, DiffLayout::Unified);
     assert_eq!(shown(&view, cx), expected(&view, cx));
 }
 
@@ -200,10 +200,10 @@ fn clicking_the_shown_layout_again_keeps_the_listing(cx: &mut TestAppContext) {
 fn the_layout_action_toggles_between_unified_and_split(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     act(cx, ToggleDiffLayout);
-    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
     assert_eq!(shown(&view, cx), expected(&view, cx));
     act(cx, ToggleDiffLayout);
-    assert_eq!(state(&view, cx).0, Layout::Unified);
+    assert_eq!(state(&view, cx).0, DiffLayout::Unified);
     assert_eq!(shown(&view, cx), expected(&view, cx));
 }
 
@@ -233,7 +233,7 @@ fn the_scope_action_toggles_the_scope_side_by_side_too(cx: &mut TestAppContext) 
     let (view, cx) = open(cx, &old, &new);
     click(cx, "diff-split");
     act(cx, ToggleDiffScope);
-    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
     assert_eq!(state(&view, cx).1, Scope::All);
     assert_eq!(shown(&view, cx), expected(&view, cx));
 }
@@ -587,7 +587,7 @@ fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle
         view.update(cx, |view, cx| {
             for toggle in toggles {
                 match toggle {
-                    Toggle::Layout => view.on_toggle_layout(window, cx),
+                    Toggle::DiffLayout => view.on_toggle_layout(window, cx),
                     Toggle::Wrap => view.on_toggle_wrap(window, cx),
                 }
             }
@@ -598,7 +598,7 @@ fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle
 /// 上のバーのボタン
 #[derive(Clone, Copy)]
 enum Toggle {
-    Layout,
+    DiffLayout,
     Wrap,
 }
 
@@ -610,9 +610,9 @@ fn layout_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext)
     let (view, cx) = open(cx, &old, &new);
     keys(cx, "]c]c");
     let before = view_ids(&view, cx);
-    queued(cx, &view, &[Toggle::Layout, Toggle::Layout]);
+    queued(cx, &view, &[Toggle::DiffLayout, Toggle::DiffLayout]);
     // 押した分だけ状態は変わる（ボタンの選ばれ方はすぐ変わる）が、一覧はまだ作り直さない
-    assert_eq!(state(&view, cx).0, Layout::Unified);
+    assert_eq!(state(&view, cx).0, DiffLayout::Unified);
     assert_eq!(view_ids(&view, cx), before);
     cx.run_until_parked();
     assert_eq!(
@@ -621,10 +621,10 @@ fn layout_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext)
         "行って戻っただけなら作り直さない"
     );
     assert_eq!(cursor_lines(&view, cx), ["15"]);
-    queued(cx, &view, &[Toggle::Layout; 3]);
+    queued(cx, &view, &[Toggle::DiffLayout; 3]);
     assert_eq!(view_ids(&view, cx), before);
     cx.run_until_parked();
-    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
     assert_eq!(shown(&view, cx), expected(&view, cx));
     // カーソルの行も、フォーカスも保つ
     assert_eq!(cursor_lines(&view, cx), ["15", ""]);
@@ -645,12 +645,16 @@ fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
     assert_eq!(wraps(&view, cx), [false]);
     assert_eq!(view_ids(&view, cx), before, "折り返しだけなら作り直さない");
     // 折り返しを選んでから、左右・上下に行って戻る（作り直さない）。選んだものは当たる
-    queued(cx, &view, &[Toggle::Wrap, Toggle::Layout, Toggle::Layout]);
+    queued(
+        cx,
+        &view,
+        &[Toggle::Wrap, Toggle::DiffLayout, Toggle::DiffLayout],
+    );
     cx.run_until_parked();
     assert_eq!(wraps(&view, cx), [true]);
     assert_eq!(view_ids(&view, cx), before);
     // 折り返しを選んでから左右にして上下に戻る、を作り直しを挟んで
-    queued(cx, &view, &[Toggle::Wrap, Toggle::Layout]);
+    queued(cx, &view, &[Toggle::Wrap, Toggle::DiffLayout]);
     cx.run_until_parked();
     assert_eq!(wraps(&view, cx), [false, false]);
     act(cx, ToggleDiffLayout);
@@ -674,7 +678,7 @@ fn switching_while_computing_shows_only_the_latest_result(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(
         state(&view, cx),
-        (Layout::Split, Scope::All, Direction::RightToLeft)
+        (DiffLayout::Split, Scope::All, Direction::RightToLeft)
     );
     let shown = shown(&view, cx);
     assert_eq!(shown, expected(&view, cx));
@@ -783,7 +787,7 @@ fn switching_keeps_the_line_of_the_cursor(cx: &mut TestAppContext) {
     keys(cx, "]c]c");
     assert_eq!(cursor_lines(&view, cx), ["15"]);
     act(cx, ToggleDiffLayout);
-    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
     assert_eq!(cursor_lines(&view, cx), ["15", ""]);
     let rows = cursor_rows(&view, cx);
     assert_eq!(rows[0], rows[1], "左右は同じ行");
@@ -834,7 +838,7 @@ fn switching_while_computing_keeps_the_line_of_the_cursor(cx: &mut TestAppContex
     });
     assert!(computing(&view, cx));
     cx.run_until_parked();
-    assert_eq!(state(&view, cx).0, Layout::Split);
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
     assert_eq!(cursor_lines(&view, cx), ["15", ""]);
 }
 

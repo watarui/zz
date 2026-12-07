@@ -31,7 +31,7 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// 並べ方（GitHub と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layout {
+pub enum DiffLayout {
     /// 上下に（削除した行の下に追加した行）
     Unified,
     /// 左右に（左が変更前、右が変更後）
@@ -184,10 +184,10 @@ enum Shape {
 }
 
 impl Shape {
-    fn new(rows: &[Row], layout: Layout) -> Self {
+    fn new(rows: &[Row], layout: DiffLayout) -> Self {
         match layout {
-            Layout::Unified => Self::Unified(line_diff::unified(rows)),
-            Layout::Split => Self::Split,
+            DiffLayout::Unified => Self::Unified(line_diff::unified(rows)),
+            DiffLayout::Split => Self::Split,
         }
     }
 }
@@ -421,7 +421,7 @@ pub struct Diff {
     old: Side,
     new: Side,
     direction: Direction,
-    layout: Layout,
+    layout: DiffLayout,
     scope: Scope,
     granularity: Granularity,
     /// 最後に頼んだ計算の世代（これと違う結果は古いので受け取らない）
@@ -442,7 +442,7 @@ impl Diff {
             old,
             new,
             direction: Direction::LeftToRight,
-            layout: Layout::Unified,
+            layout: DiffLayout::Unified,
             scope: Scope::Changes,
             granularity,
             generation: 0,
@@ -483,8 +483,8 @@ impl Diff {
     /// 並べ方を切り替える（持っている行から組み直す。差分は取り直さない。計算中なら結果をその並べ方で受け取る）
     pub fn toggle_layout(&mut self) {
         self.layout = match self.layout {
-            Layout::Unified => Layout::Split,
-            Layout::Split => Layout::Unified,
+            DiffLayout::Unified => DiffLayout::Split,
+            DiffLayout::Split => DiffLayout::Unified,
         };
         if let State::Ready(ready) = &mut self.state {
             ready.shape = Shape::new(ready.rows(), self.layout);
@@ -558,7 +558,7 @@ impl Diff {
     }
 
     #[must_use]
-    pub fn layout(&self) -> Layout {
+    pub fn layout(&self) -> DiffLayout {
         self.layout
     }
 
@@ -575,8 +575,8 @@ impl Diff {
                 Shape::Unified(lines) => Lines::Unified(lines),
                 Shape::Split => Lines::Split(ready.rows()),
             },
-            (State::Computing(_), Layout::Unified) => Lines::Unified(&[]),
-            (State::Computing(_), Layout::Split) => Lines::Split(&[]),
+            (State::Computing(_), DiffLayout::Unified) => Lines::Unified(&[]),
+            (State::Computing(_), DiffLayout::Split) => Lines::Split(&[]),
         }
     }
 

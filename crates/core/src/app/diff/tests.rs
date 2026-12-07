@@ -42,7 +42,7 @@ fn split(diff: &Diff) -> Option<(Listing, Listing)> {
 #[test]
 fn starts_unified_with_changes_only() {
     let diff = diff("a\nb\n", "a\nc\n");
-    assert_eq!(diff.layout(), Layout::Unified);
+    assert_eq!(diff.layout(), DiffLayout::Unified);
     assert_eq!(diff.scope(), Scope::Changes);
     assert_eq!(diff.status(), Status::Ready(Precision::Exact));
     assert_eq!(
@@ -71,7 +71,7 @@ fn computing_until_the_job_is_finished() {
     assert!(matches!(diff.lines(), Lines::Split(rows) if rows.is_empty()));
     finish(&mut diff, job);
     assert_eq!(diff.status(), Status::Ready(Precision::Exact));
-    assert_eq!(diff.layout(), Layout::Split);
+    assert_eq!(diff.layout(), DiffLayout::Split);
     assert_eq!(diff.lines().len(), 1);
     assert!(split(&diff).is_some());
 }
@@ -114,12 +114,12 @@ fn toggling_layout_keeps_counts() {
     let mut diff = diff("a\nb\n", "a\nc\nd\n");
     let counts = diff.counts();
     diff.toggle_layout();
-    assert_eq!(diff.layout(), Layout::Split);
+    assert_eq!(diff.layout(), DiffLayout::Split);
     assert!(matches!(diff.lines(), Lines::Split(_)));
     assert_eq!(diff.counts(), counts);
     assert_eq!(&*diff.old().text, "a\nb\n");
     diff.toggle_layout();
-    assert_eq!(diff.layout(), Layout::Unified);
+    assert_eq!(diff.layout(), DiffLayout::Unified);
 }
 
 #[test]
@@ -329,7 +329,7 @@ proptest::proptest! {
 }
 
 /// 最初からその向き・並べ方・範囲で作って計算した差分
-fn built(old: &str, new: &str, direction: Direction, layout: Layout, scope: Scope) -> Diff {
+fn built(old: &str, new: &str, direction: Direction, layout: DiffLayout, scope: Scope) -> Diff {
     let (mut diff, _) = Diff::new(side("", old), side("", new));
     diff.direction = direction;
     diff.layout = layout;

@@ -14,7 +14,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::diff::{Diff, Direction, Layout, Scope, Status};
+use zz_core::app::diff::{Diff, DiffLayout, Direction, Scope, Status};
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
@@ -91,7 +91,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
     };
     let layout = diff.layout();
     let layout_button =
-        |id: &'static str, icon: IconName, tooltip: &'static str, wanted: Layout| {
+        |id: &'static str, icon: IconName, tooltip: &'static str, wanted: DiffLayout| {
             Button::new(id)
                 .ghost()
                 .xsmall()
@@ -108,13 +108,13 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
         "diff-unified",
         IconName::Rows2,
         t("Unified View"),
-        Layout::Unified,
+        DiffLayout::Unified,
     );
     let split = layout_button(
         "diff-split",
         IconName::Columns2,
         t("Split View"),
-        Layout::Split,
+        DiffLayout::Split,
     );
     let wrap_button = (wrap != Wrap::Hidden).then(|| {
         Button::new("diff-wrap")
