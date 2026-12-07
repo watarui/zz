@@ -36,6 +36,9 @@ keys = "<S-CR>"
 after = 800
 
 [[step]]
+wait_log = "find bar: match 16 of 16 selected at 16:26"
+
+[[step]]
 shot = "last-match"
 
 [[step]]
@@ -43,11 +46,17 @@ keys = "<Esc>"
 after = 800
 
 [[step]]
+wait_log = "replace preview: closed"
+
+[[step]]
 shot = "preview-closed"
 
 [[step]]
 keys = "<Esc>"
 after = 800
+
+[[step]]
+wait_log = "find bar: closed"
 
 [[step]]
 shot = "bar-closed"

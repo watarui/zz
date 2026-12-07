@@ -53,4 +53,7 @@ keys = "<CR>"
 after = 800
 
 [[step]]
+wait_log = "replace preview: applied, 3 replaced, cursor at 150:5"
+
+[[step]]
 shot = "applied"
