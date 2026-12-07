@@ -76,9 +76,7 @@ use super::Vim;
 use super::effect::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
-use super::state::{
-    LastVisual, Mode, Pending, RegisterName, ReplayStep, TrailingLine, Visual, VisualKind,
-};
+use super::state::{Mode, Pending, RegisterName, ReplayStep, TrailingLine, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
@@ -284,10 +282,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     return true;
                 }
                 self.record_key(key, control, input);
-                let before = self.vim.mode.visual().map(|selection| LastVisual {
-                    selection,
-                    column: self.vim.memory.desired_column,
-                });
+                let before = self.vim.visual_to_remember();
                 let selection_keys =
                     before.map(|last| self.visual_selection_keys(last.selection, input.at));
                 self.normal_key(key, control);
