@@ -100,7 +100,7 @@ impl std::error::Error for PatternError {}
 /// 空のパターンは「何にも一致しない」クエリになる。
 #[derive(Debug, Clone)]
 pub struct Pattern {
-    pattern: String,
+    text: String,
     syntax: PatternKind,
     case: CaseSensitivity,
     /// 空のパターンなら `None`
@@ -110,7 +110,7 @@ pub struct Pattern {
 /// 正規表現はパターンと設定から決まるので、比べるのはパターンと設定だけ
 impl PartialEq for Pattern {
     fn eq(&self, other: &Self) -> bool {
-        self.pattern == other.pattern && self.syntax == other.syntax && self.case == other.case
+        self.text == other.text && self.syntax == other.syntax && self.case == other.case
     }
 }
 
@@ -162,7 +162,7 @@ impl Pattern {
             Some(regex)
         };
         Ok(Self {
-            pattern: pattern.to_string(),
+            text: pattern.to_string(),
             syntax,
             case,
             regex,
@@ -171,7 +171,7 @@ impl Pattern {
 
     #[must_use]
     pub fn pattern(&self) -> &str {
-        &self.pattern
+        &self.text
     }
 
     #[must_use]
