@@ -598,6 +598,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
+        "Files changed elsewhere were not saved (:wa! to overwrite): {}",
+        "ほかで書き換えられたファイルは保存していません（上書きするには :wa!）: {}",
+    ),
+    (
         "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)",
         "絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b）",
     ),
@@ -1312,6 +1316,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Redo", "やり直す"),
     ("Registers (after \")", "レジスタ（\" のあと）"),
     ("Regular expression", "正規表現"),
+    ("Reload File", "ファイルを読み直す"),
     ("Reopen", "開き直す"),
     ("Reopen Closed Tab", "閉じたタブを開き直す"),
     ("Reopen with Encoding", "指定して開き直す"),
@@ -1410,6 +1415,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "o と同じ（反対の角へ）",
     ),
     ("Save", "保存"),
+    (
+        "Save (Overwrite Other Changes)",
+        "保存（ほかの変更を上書き）",
+    ),
     ("Save As", "名前を付けて保存"),
     ("Save As…", "名前を付けて保存…"),
     ("Save all tabs", "すべてのタブを保存"),
@@ -1862,6 +1871,15 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere",
         "動かない（同じ行と列、`gv` は同じ文字の位置のまま）ので、上で `dd` をすると別の所を指す",
+    ),
+    // 仮の文言（外で書き換えられたファイルを保存しようとして止めたとき。直すなら `DocumentNotice::message` と一緒に）
+    (
+        "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
+        "このファイルは開いたあとにほかで書き換えられています。上書きするにはコマンドパレットの「保存（ほかの変更を上書き）」、読み直すには「ファイルを読み直す」",
+    ),
+    (
+        "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",
+        "このファイルは開いたあとにほかで書き換えられています。上書きするには :w! 、読み直すには :e!",
     ),
     ("This file: {}", "このファイル: {}"),
     (

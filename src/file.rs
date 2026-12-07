@@ -4,6 +4,7 @@ use crate::i18n::{t, tf};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use zz_core::app::document::DiskStamp;
 use zz_core::encoding::{DecodedFile, EncodeError, FileMode, SaveLineEndings, TextEncoding};
 
 /// 読めなかった理由。文面は [`std::fmt::Display`]
@@ -80,6 +81,16 @@ pub fn mode(path: &Path) -> std::io::Result<FileMode> {
 pub fn set_mode(path: &Path, mode: FileMode) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode.bits()))
+}
+
+/// ファイルのディスクの印（更新時刻と大きさ。シンボリックリンクならリンク先のもの）。
+/// ない・調べられない・更新時刻のないファイルシステムなら `None`（保存の前に確かめない）
+pub fn stamp(path: &Path) -> Option<DiskStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(DiskStamp {
+        modified: metadata.modified().ok()?,
+        len: metadata.len(),
+    })
 }
 
 /// 文字コード・改行コードを変えて保存する。
@@ -165,6 +176,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// 書き換えれば印が変わる。アクセス権を変えても変わらない。シンボリックリンクはリンク先の印。ないファイルは `None`
+    #[test]
+    fn stamp_follows_writes_to_the_file() {
+        let dir = scratch_dir("stamp");
+        let path = dir.join("a.txt");
+        let link = dir.join("link.txt");
+        assert_eq!(stamp(&path), None);
+        std::fs::write(&path, "abc\n").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let read = stamp(&path).expect("the file exists");
+        assert_eq!(read.len, 4);
+        assert_eq!(stamp(&link), Some(read));
+        set_mode(&path, FileMode::from_bits(0o600)).unwrap();
+        assert_eq!(stamp(&path), Some(read));
+        std::fs::write(&path, "changed elsewhere\n").unwrap();
+        let written = stamp(&path).expect("the file exists");
+        assert_ne!(written, read);
+        assert!(zz_core::app::document::DiskStamp::changed_since(
+            Some(read),
+            Some(written)
+        ));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(stamp(&path), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

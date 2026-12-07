@@ -85,7 +85,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot,
+    Access, Changes, CloseCheck, DiskStamp, Document, DocumentEvent, Location, Snapshot,
 };
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, KeyStyle};
@@ -262,17 +262,18 @@ impl DocumentView {
         self.document.is_disposable()
     }
 
-    /// 読み込んだファイル
+    /// 読み込んだファイル（`disk` は読む前に取ったディスクの印）
     pub fn file(
         config: AppConfig,
         host: Arc<dyn Host>,
         path: PathBuf,
         loaded: DecodedFile,
+        disk: Option<DiskStamp>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let language = crate::languages::detect(&path, &loaded.text);
-        let document = Document::from_file(path, &loaded, language);
+        let document = Document::from_file(path, &loaded, language, disk);
         Self::new(config, host, document, loaded.text.into(), window, cx)
     }
 

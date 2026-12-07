@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Changes, CloseCheck, Document, Location, TabName, Verdict, WriteTarget,
+    Changes, CloseCheck, DiskCheck, Document, Location, TabName, Verdict, WriteTarget,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
@@ -176,6 +176,17 @@ impl TabSlot {
             Self::Deferred(deferred) => {
                 document(&deferred.session_tab).judge_write(WriteTarget::OwnFile, overwrite)
             }
+        }
+    }
+
+    /// `:wa` で自分のファイルに書くのを通すか（読んだあとにほかで書き換えられていれば、`!` がなければ止める）。
+    /// まだ作っていないタブは通す（ディスクの印は、作るときに取る）
+    pub(super) fn judge_disk(&self, check: DiskCheck, cx: &App) -> Verdict {
+        match self {
+            Self::Shown { content, .. } => content
+                .document()
+                .map_or(Verdict::Allow, |view| view.read(cx).judge_disk(check)),
+            Self::Deferred(_) => Verdict::Allow,
         }
     }
 

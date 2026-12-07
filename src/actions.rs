@@ -25,6 +25,10 @@ gpui_kit::actions!(
         TogglePin,
         Save,
         SaveAs,
+        /// 保存する。読んだあとにほかで書き換えられていても上書きする（読み取り専用は押し切らない）
+        SaveOverwriting,
+        /// 選んでいるタブのファイルを読み直す（保存していない変更があれば確かめてから捨てる。Vim の `:e!`）
+        ReloadFile,
         OpenFile,
         /// コマンドパレットを開く / 閉じる
         ToggleCommandPalette,

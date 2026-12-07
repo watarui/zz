@@ -29,6 +29,9 @@ pub enum FileAction {
     ToggleExecutable,
     /// 文字コードを指定して開き直す
     Reopen(TextEncoding),
+    /// 今の文字コードで読み直す（パレットの「ファイルを読み直す」。Vim の `:e!` と違い、保存していない変更が
+    /// あれば確かめる）
+    Reload,
 }
 
 /// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
@@ -57,6 +60,7 @@ impl DocumentView {
                 }
             }
             FileAction::Reopen(encoding) => self.confirm_reopen(encoding, window, cx),
+            FileAction::Reload => self.confirm_reopen(self.document.encoding(), window, cx),
         }
         cx.notify();
     }
@@ -111,6 +115,8 @@ impl DocumentView {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             return;
         };
+        // ディスクの印は読む前に取る（次の保存は、読み直したものと比べる）
+        let disk = self.host.disk_stamp(&path);
         match self.host.load_file_as(&path, encoding) {
             Ok(document) => {
                 let language = crate::languages::detect(&path, &document.text);
@@ -119,6 +125,7 @@ impl DocumentView {
                         path,
                         document,
                         language,
+                        disk,
                     },
                     window,
                     cx,

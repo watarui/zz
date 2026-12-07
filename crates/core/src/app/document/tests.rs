@@ -31,7 +31,7 @@ fn language(name: &str) -> Language {
 /// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルのドキュメントを作る
 fn from_file(path: &str, document: &DecodedFile) -> Document {
     let language = Languages::builtin().detect(path, &document.text);
-    Document::from_file(PathBuf::from(path), document, language)
+    Document::from_file(PathBuf::from(path), document, language, None)
 }
 
 /// 読んだ結果（改行コードは `line_ending` の 1 種類）
@@ -148,6 +148,7 @@ fn saving_replaces_the_mixed_record() {
             encoding: TextEncoding::Utf8,
             original_line_endings: original,
             detected: Language::default(),
+            disk: None,
         },
         &config(),
     );
@@ -188,6 +189,7 @@ fn going_back_to_the_saved_revision_has_no_changes() {
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
             detected: Language::default(),
+            disk: None,
         },
         &config(),
     );
@@ -280,6 +282,7 @@ fn load_file() {
             path: PathBuf::from("/tmp/x.csv"),
             document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
             language: language("CSV"),
+            disk: None,
         },
         &config(),
     );
@@ -318,6 +321,7 @@ fn text_change_from_reload_keeps_the_document_saved() {
             path: PathBuf::from("/tmp/a.txt"),
             document: loaded("abc", TextEncoding::ShiftJis, LineEnding::Lf),
             language: language("Plain Text"),
+            disk: None,
         },
         &config(),
     );
@@ -350,6 +354,7 @@ fn save_as_detects_language() {
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
             detected: language("TSV"),
+            disk: None,
         },
         &config(),
     );
@@ -711,6 +716,7 @@ fn only_the_first_git_read_after_opening_decides() {
         path: PathBuf::from("/repo/a.txt"),
         document: loaded("b\n", TextEncoding::ShiftJis, LineEnding::Lf),
         language: language("Plain Text"),
+        disk: None,
     };
     document.handle(reloaded, &on);
     assert_eq!(document.handle(tracked(), &on), []);
@@ -883,6 +889,7 @@ fn saving_a_file_keeps_its_language() {
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
             detected: language("TSV"),
+            disk: None,
         },
         &config(),
     );
@@ -900,6 +907,7 @@ fn loading_bumps_the_generation() {
             path: PathBuf::from("/tmp/x.txt"),
             document: loaded("a", TextEncoding::Utf8, LineEnding::Lf),
             language: language("Plain Text"),
+            disk: None,
         },
         &config(),
     );
@@ -1032,4 +1040,218 @@ fn header_row_starts_at_the_first_row_and_persists_only_when_changed() {
     let third = document.handle(DocumentEvent::SetHeaderRow(Some(2)), &config());
     assert_eq!(third, [DocumentEffect::Persist]);
     assert_eq!(document.header_row(), Some(2));
+}
+
+// MARK: ディスクの印（ほかで書き換えられたファイルを黙って上書きしない）
+
+/// `tick` 秒・`len` バイトの印
+fn stamp(tick: u64, len: u64) -> DiskStamp {
+    DiskStamp {
+        modified: std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(tick),
+        len,
+    }
+}
+
+/// 読む前に `disk` の印を取ったファイル
+fn read_with(disk: Option<DiskStamp>) -> Document {
+    Document::from_file(
+        PathBuf::from("/tmp/a.txt"),
+        &loaded("abc\n", TextEncoding::Utf8, LineEnding::Lf),
+        language("Plain Text"),
+        disk,
+    )
+}
+
+/// 保存して、書いたあとに `disk` の印を取った
+fn saved_with(disk: Option<DiskStamp>) -> DocumentEvent {
+    DocumentEvent::Saved {
+        path: PathBuf::from("/tmp/a.txt"),
+        revision: Revision::default(),
+        encoding: TextEncoding::Utf8,
+        original_line_endings: None,
+        detected: Language::default(),
+        disk,
+    }
+}
+
+/// 読み直して（`:e!`）、読む前に `disk` の印を取った
+fn reloaded_with(disk: Option<DiskStamp>) -> DocumentEvent {
+    DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt"),
+        document: loaded("xyz\n", TextEncoding::Utf8, LineEnding::Lf),
+        language: language("Plain Text"),
+        disk,
+    }
+}
+
+/// 読んだときの印と今の印が違えば止める。`!` を付けた書き込み（`:w!`）とパレットの上書きは通す。
+/// 保存・読み直しのあとは、そのときの印と比べる
+#[test]
+fn saving_stops_when_the_file_was_changed_elsewhere() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    assert_eq!(
+        file.judge_disk(Some(read), DiskCheck::Guard),
+        Verdict::Allow
+    );
+    let elsewhere = stamp(2, 9);
+    assert_eq!(
+        file.judge_disk(Some(elsewhere), DiskCheck::Guard),
+        Verdict::Block
+    );
+    assert_eq!(
+        file.judge_disk(Some(elsewhere), DiskCheck::Overwrite),
+        Verdict::Allow
+    );
+    assert_eq!(
+        file.judge_disk(Some(elsewhere), DiskCheck::from(Overwrite::Forced)),
+        Verdict::Allow
+    );
+    // 消えていれば、今までどおり保存する（作り直す）
+    assert_eq!(file.judge_disk(None, DiskCheck::Guard), Verdict::Allow);
+
+    // 上書きして保存した: 次はいま書いたものと比べる
+    let written = stamp(3, 4);
+    assert_eq!(
+        file.handle(saved_with(Some(written)), &config()),
+        [DocumentEffect::Persist]
+    );
+    assert_eq!(file.disk(), Some(written));
+    assert_eq!(
+        file.judge_disk(Some(written), DiskCheck::Guard),
+        Verdict::Allow
+    );
+    assert_eq!(
+        file.judge_disk(Some(elsewhere), DiskCheck::Guard),
+        Verdict::Block
+    );
+
+    // 読み直した: 次は読み直したものと比べる
+    file.handle(reloaded_with(Some(elsewhere)), &config());
+    assert_eq!(file.disk(), Some(elsewhere));
+    assert_eq!(
+        file.judge_disk(Some(elsewhere), DiskCheck::Guard),
+        Verdict::Allow
+    );
+}
+
+/// 印を持たないもの（スクラッチパッド・印を取れなかったファイル・戻したばかりのタブ）は確かめない。
+/// 戻したタブは、渡された印と比べる。印はセッションに残さない
+#[test]
+fn documents_without_a_stamp_are_not_checked() {
+    let any = Some(stamp(7, 7));
+    assert_eq!(
+        Document::scratch().judge_disk(any, DiskCheck::Guard),
+        Verdict::Allow
+    );
+    assert_eq!(
+        read_with(None).judge_disk(any, DiskCheck::Guard),
+        Verdict::Allow
+    );
+    let mut restored = Document::restore(read_with(Some(stamp(1, 4))).snapshot());
+    assert_eq!(restored.disk(), None);
+    assert_eq!(restored.judge_disk(any, DiskCheck::Guard), Verdict::Allow);
+    restored.set_disk(Some(stamp(5, 4)));
+    assert_eq!(
+        restored.judge_disk(Some(stamp(5, 4)), DiskCheck::Guard),
+        Verdict::Allow
+    );
+    assert_eq!(
+        restored.judge_disk(Some(stamp(6, 4)), DiskCheck::Guard),
+        Verdict::Block
+    );
+}
+
+/// 止めたときの知らせには、抜け道を添える: Vim なら `:w!` `:e!`、Vim を使わないならパレットの項目
+#[test]
+fn the_changed_on_disk_notice_names_the_way_out_for_each_key_style() {
+    let vim = DocumentNotice::ChangedOnDisk(KeyStyle::Vim).to_string();
+    assert!(vim.contains(":w!") && vim.contains(":e!"), "{vim}");
+    let plain = DocumentNotice::ChangedOnDisk(KeyStyle::Plain).to_string();
+    assert!(!plain.contains(":w!"), "{plain}");
+    assert!(plain.contains("Save (Overwrite Other Changes)"), "{plain}");
+    assert!(plain.contains("Reload File"), "{plain}");
+}
+
+/// 判定を、ディスクとのやり取りの模型と比べる（性質テスト）
+mod disk_model {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// 起きること
+    #[derive(Debug, Clone)]
+    enum Step {
+        /// ほかのアプリが書いた（大きさ）。消えていれば作った
+        WriteElsewhere(u64),
+        /// ほかのアプリが消した
+        RemoveElsewhere,
+        /// zz で保存する（`Overwrite` は `:w!` かパレットの上書き）。書いたら、書いたものの大きさ
+        Save(DiskCheck, u64),
+        /// zz で読み直す（`:e!`。ファイルがなければ読めず、何も変わらない）
+        Reload,
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            (0..4u64).prop_map(Step::WriteElsewhere),
+            Just(Step::RemoveElsewhere),
+            (any::<bool>(), 0..4u64).prop_map(|(overwrite, len)| {
+                let check = if overwrite {
+                    DiskCheck::Overwrite
+                } else {
+                    DiskCheck::Guard
+                };
+                Step::Save(check, len)
+            }),
+            Just(Step::Reload),
+        ]
+    }
+
+    proptest! {
+        /// 確かめる保存（`Guard`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
+        /// 書いたときだけ。上書き（`Overwrite`）はいつも通る（書き込みごとに時刻は進むので、印は同じにならない）
+        #[test]
+        fn saving_is_blocked_exactly_after_writes_elsewhere(
+            first_len in 0..4u64,
+            steps in proptest::collection::vec(step(), 0..24),
+        ) {
+            let mut clock = 1;
+            let mut disk = Some(stamp(clock, first_len));
+            let mut document = read_with(disk);
+            // 模型: 最後に zz が読んだ・書いたあとに、ほかのアプリが書いたか
+            let mut written_elsewhere = false;
+            for step in steps {
+                match step {
+                    Step::WriteElsewhere(len) => {
+                        clock += 1;
+                        disk = Some(stamp(clock, len));
+                        written_elsewhere = true;
+                    }
+                    Step::RemoveElsewhere => {
+                        disk = None;
+                        written_elsewhere = false;
+                    }
+                    Step::Save(check, len) => {
+                        let blocked =
+                            check == DiskCheck::Guard && disk.is_some() && written_elsewhere;
+                        let expected = if blocked { Verdict::Block } else { Verdict::Allow };
+                        prop_assert_eq!(document.judge_disk(disk, check), expected);
+                        if !blocked {
+                            clock += 1;
+                            disk = Some(stamp(clock, len));
+                            document.handle(saved_with(disk), &config());
+                            written_elsewhere = false;
+                        }
+                    }
+                    Step::Reload => {
+                        if disk.is_some() {
+                            document.handle(reloaded_with(disk), &config());
+                            written_elsewhere = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

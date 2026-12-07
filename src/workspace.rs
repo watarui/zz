@@ -34,7 +34,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{Document, Verdict};
+use zz_core::app::document::{DiskCheck, DiskStamp, Document, Location, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
@@ -47,11 +47,12 @@ use zz_core::vim::{Overwrite, TabRequest};
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
 use crate::actions::{
     self, CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
-    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit,
-    ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2,
-    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
+    OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReloadFile,
+    ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, SelectLastTab, SelectTab1,
+    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin,
+    ToggleVim,
 };
-use crate::document_view::{DocumentView, DocumentViewEvent};
+use crate::document_view::{DocumentView, DocumentViewEvent, FileAction};
 use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
 use crate::session::Session;
@@ -129,7 +130,13 @@ pub enum Open {
     Scratch,
     /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
     Keys(String),
-    File(PathBuf, DecodedFile),
+    /// 読んだファイル（[`Workspace::read_file`]）
+    File {
+        path: PathBuf,
+        loaded: DecodedFile,
+        /// 読む前に取ったディスクの印
+        disk: Option<DiskStamp>,
+    },
     /// 保存しておいたタブ
     Restored {
         document: Document,
@@ -247,7 +254,7 @@ impl Workspace {
 
     /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
-        if let Open::File(path, _) = &open {
+        if let Open::File { path, .. } = &open {
             if self.select_open_file(path, window, cx) {
                 return;
             }
@@ -258,14 +265,22 @@ impl Workspace {
         self.send(TabsEvent::Open(id), window, cx);
     }
 
+    /// ファイルを読んで、開くもの（[`Open::File`]）にする。ディスクの印は読む前に取る（読んでいる間にほかで
+    /// 書き換えられても、次の保存で気づけるように）
+    fn read_file(&self, path: &Path) -> Result<Open, crate::file::LoadError> {
+        let disk = self.host.disk_stamp(path);
+        let (path, loaded) = self.host.load_file(path)?;
+        Ok(Open::File { path, loaded, disk })
+    }
+
     /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる。
     /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if self.select_open_file(path, window, cx) {
             return;
         }
-        match self.host.load_file(path) {
-            Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
+        match self.read_file(path) {
+            Ok(open) => self.open(open, window, cx),
             Err(error) => self.show_error(tf!("Cannot open {}: {}", path.display(), error), cx),
         }
     }
@@ -402,13 +417,22 @@ impl Workspace {
         };
         let session_tab = deferred.into_session_tab();
         let host = self.host.clone();
+        // ディスクの印は読む前に取る。保存していない変更を残したタブ（ファイルを読まない）も、戻したときの
+        // ファイルを元にしたものとみなす（`Document::set_disk`）
+        let disk = match &session_tab.snapshot.location {
+            Location::File(path) => host.disk_stamp(path),
+            Location::Scratch => None,
+        };
         let opened =
             persist::open_from_session(session_tab.clone(), |path, encoding| match encoding {
                 Some(encoding) => host.load_file_as(path, encoding),
                 None => host.load_file(path).map(|(_, loaded)| loaded),
             });
         match opened {
-            Ok(open) => {
+            Ok(mut open) => {
+                if let Open::Restored { document, .. } = &mut open {
+                    document.set_disk(disk);
+                }
                 self.insert_document(id, open, window, cx);
                 Ok(())
             }
@@ -462,7 +486,9 @@ impl Workspace {
                     .unwrap_or_default();
                 DocumentView::disposable(config, host, text, markdown, window, cx)
             }
-            Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
+            Open::File { path, loaded, disk } => {
+                DocumentView::file(config, host, path, loaded, disk, window, cx)
+            }
             Open::Restored {
                 document,
                 text,
@@ -669,19 +695,41 @@ impl Workspace {
         }
     }
 
+    /// パレットの「保存（ほかの変更を上書き）」
+    fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.selected_document().cloned() {
+            view.update(cx, |view, cx| view.save_overwriting(window, cx));
+        }
+    }
+
+    /// パレットの「ファイルを読み直す」
+    fn reload_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.selected_document().cloned() {
+            view.update(cx, |view, cx| {
+                view.file_action(FileAction::Reload, window, cx);
+            });
+        }
+    }
+
     /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）。
-    /// 読み取り専用のタブは、`!` がなければ書かずに飛ばし、飛ばしたタブを知らせる（Vim と同じく書かない）。
+    /// 読み取り専用のタブと、読んだあとにほかで書き換えられたファイルのタブは、`!` がなければ書かずに飛ばし、
+    /// 飛ばしたタブを知らせる（Vim と同じく書かない）。
     /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）
     fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
+        let check = DiskCheck::from(overwrite);
         let mut writes = Vec::new();
         let mut skipped = Vec::new();
+        let mut changed = Vec::new();
         for (tab, slot) in self.slots_in_order() {
             if !slot.has_unsaved_changes(cx) || slot.path(cx).is_none() {
                 continue;
             }
-            match slot.judge_overwrite(overwrite, cx) {
-                Verdict::Allow => writes.push(tab.id),
-                Verdict::Block => skipped.push(slot.title(cx)),
+            if slot.judge_overwrite(overwrite, cx) == Verdict::Block {
+                skipped.push(slot.title(cx));
+            } else if slot.judge_disk(check, cx) == Verdict::Block {
+                changed.push(slot.title(cx));
+            } else {
+                writes.push(tab.id);
             }
         }
         for &id in &writes {
@@ -697,11 +745,19 @@ impl Workspace {
         for view in views {
             view.update(cx, |view, cx| view.write(overwrite, window, cx));
         }
+        let mut problems = Vec::new();
         if !skipped.is_empty() {
-            self.show_error(
-                tf!("Read-only tabs were not saved: {}", skipped.join(", ")),
-                cx,
-            );
+            problems.push(tf!("Read-only tabs were not saved: {}", skipped.join(", ")));
+        }
+        // 仮の文言（直すなら対訳表も）
+        if !changed.is_empty() {
+            problems.push(tf!(
+                "Files changed elsewhere were not saved (:wa! to overwrite): {}",
+                changed.join(", ")
+            ));
+        }
+        if !problems.is_empty() {
+            self.show_error(problems.join(" / "), cx);
         }
     }
 
@@ -812,6 +868,12 @@ impl Workspace {
     fn file_actions(root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveOverwriting, window, cx| {
+                this.save_overwriting(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReloadFile, window, cx| {
+                this.reload_file(window, cx);
+            }))
             .on_action(cx.listener(|_, _: &OpenFile, window, cx| {
                 Self::ask_for_files(true, window, cx, |this, paths, window, cx| {
                     this.open_paths(&paths, window, cx);

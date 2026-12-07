@@ -79,6 +79,8 @@ command_ids! {
     // ファイル
     Save => "file.save",
     SaveAs => "file.save_as",
+    SaveOverwriting => "file.save_overwriting",
+    ReloadFile => "file.reload",
     CopyPath => "file.copy_path",
     RevealInFileManager => "file.reveal_in_file_manager",
     // 検索

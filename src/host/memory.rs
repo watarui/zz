@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
@@ -37,6 +39,10 @@ struct ConfigFile {
 pub struct MemoryHost {
     /// ファイル（パス → 中身のバイト列）。読み書きは本物と同じく、文字コードと改行コードを変換する
     files: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    /// ファイルの更新時刻（パス → 書いたときの時計。ディスクの印に使う）
+    modified: Mutex<HashMap<PathBuf, u64>>,
+    /// 更新時刻の時計。ファイルに書くたびに 1 つ進む（同じ時刻の書き込みはない）
+    clock: AtomicU64,
     /// シンボリックリンク（リンクのパス → 指す先）。ファイルを読み書きするときはたどる
     symlinks: Mutex<HashMap<PathBuf, PathBuf>>,
     /// アクセス権を変えたファイル（ほかは 0o644）
@@ -113,8 +119,33 @@ impl MemoryHost {
 
     /// 読めるファイルを、バイト列のまま置く（文字コードの判別を確かめるとき）
     pub fn with_bytes(self, path: &str, bytes: &[u8]) -> Self {
-        lock(&self.files).insert(PathBuf::from(path), bytes.to_vec());
+        self.store(PathBuf::from(path), bytes.to_vec());
         self
+    }
+
+    /// ファイルに書いて、更新時刻を進める（置く・保存する・ほかのアプリが書き換える）
+    fn store(&self, path: PathBuf, bytes: Vec<u8>) {
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
+        lock(&self.modified).insert(path.clone(), tick);
+        lock(&self.files).insert(path, bytes);
+    }
+
+    /// ファイルを書き換える（ほかのアプリが書き換えた。更新時刻も変わる。シンボリックリンクはリンク先に書く）。
+    /// 設定ファイルなら、設定も変わる
+    pub fn write_file(&self, path: &str, text: &str) {
+        self.write_bytes(&self.resolve(Path::new(path)), text.as_bytes().to_vec());
+    }
+
+    /// たどったあとのパス `resolved` に書く。設定ファイルなら、設定も変わる（本物と同じく更新日時も変わる）
+    fn write_bytes(&self, resolved: &Path, bytes: Vec<u8>) {
+        {
+            let mut config = lock(&self.config);
+            if config.path.as_deref() == Some(resolved) {
+                config.text = Some(String::from_utf8_lossy(&bytes).into_owned());
+                config.revision += 1;
+            }
+        }
+        self.store(resolved.to_path_buf(), bytes);
     }
 
     /// `link` を `target` を指すシンボリックリンクにする
@@ -178,7 +209,7 @@ impl MemoryHost {
             config.path.clone()
         };
         if let Some(path) = path {
-            lock(&self.files).insert(path, text.as_bytes().to_vec());
+            self.store(path, text.as_bytes().to_vec());
         }
     }
 
@@ -359,15 +390,22 @@ impl Host for MemoryHost {
         let bytes =
             zz_core::encoding::encode(text, encoding, line_endings).map_err(SaveError::Encode)?;
         // シンボリックリンクは、リンク先に書く
-        let resolved = self.resolve(path);
-        lock(&self.files).insert(resolved.clone(), bytes.clone());
-        // 設定ファイルに保存したなら、設定も変わる（本物と同じく更新日時も変わる）
-        let mut config = lock(&self.config);
-        if config.path.as_ref() == Some(&resolved) {
-            config.text = Some(String::from_utf8_lossy(&bytes).into_owned());
-            config.revision += 1;
-        }
+        self.write_bytes(&self.resolve(path), bytes);
         Ok(())
+    }
+
+    /// 更新時刻は、書いたときの時計の秒
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
+        let resolved = self.resolve(path);
+        let len = lock(&self.files).get(&resolved)?.len();
+        let tick = lock(&self.modified)
+            .get(&resolved)
+            .copied()
+            .unwrap_or_default();
+        Some(DiskStamp {
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(tick),
+            len: u64::try_from(len).unwrap_or(u64::MAX),
+        })
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
