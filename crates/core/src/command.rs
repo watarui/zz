@@ -121,7 +121,7 @@ command_ids! {
     ResetColumnWidths => "table.reset_column_widths",
     // 比べる
     CompareWithSaved => "diff.compare_with_saved",
-    CompareWithHead => "git.compare_with_head",
+    CompareWithHead => "diff.compare_with_head",
     CompareWithClipboard => "diff.compare_with_clipboard",
     CompareWithFile => "diff.compare_with_file",
     // 差分のタブ

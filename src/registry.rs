@@ -1352,7 +1352,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::CompareWithHead, CompareWithHead)
             .palette_runs(
                 PaletteGroup::Compare,
-                "git: compare with HEAD",
+                "diff: compare with head",
                 zz_core::text!("Compare: Last Commit (HEAD)"),
                 &["diff"],
                 PaletteRun::Compare(Compare::Head),

@@ -88,7 +88,7 @@ level = "info"                   # Log verbosity (open it with "zz: open log" in
 f = "palette.go_to_file"         # Find a file
 p = "palette.commands"           # Command palette
 "/" = "find.open"                # Find bar
-d = "git.compare_with_head"      # Compare with the last commit
+d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Key list
 "?" = "key_guide.toggle"         # Key guide
 "##;

@@ -1154,7 +1154,7 @@ mod tests {
                 [
                     "6-2",
                     "`<Leader>d`",
-                    "Compare with HEAD `git.compare_with_head`"
+                    "Compare with HEAD `diff.compare_with_head`"
                 ],
                 ["6-3", "`<Leader>f`", "Go to File `palette.go_to_file`"],
                 ["6-4", "`<Leader>k`", "Show Keys `zz.show_keys`"],
