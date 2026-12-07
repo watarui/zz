@@ -1,7 +1,7 @@
 //! 検索・置換バー（エディタの上に出す）。
 //!
 //! 状態は `zz-core` の状態機械（`zz_core::app::find::FindBar`）。[`FindBar`] がそれと入力欄をまとめて持つ。
-//! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindCommand`]）のうちバーの中で
+//! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindEffect`]）のうちバーの中で
 //! 済むものは [`FindBar::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
 //! [`DocumentView`] に返す。
 
@@ -20,7 +20,7 @@ use gpui_kit::{
     ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{Field, FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{Field, FindBar as Machine, FindEffect, FindEvent, FindNotice, Panel};
 use zz_core::search::marks::Mark;
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 use zz_core::text::TextSource;
@@ -227,26 +227,26 @@ impl FindBar {
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) -> Vec<FindBarEffect> {
-        let commands = {
+        let effects = {
             let state = editor.read(cx);
             let (copy, version) = text;
             let source = SharedSource::new(state.text(), copy, version);
             self.machine.handle(event, &source, state.selected_range())
         };
-        let mut effects = Vec::new();
-        for command in commands {
-            match command {
-                FindCommand::FocusField => self.focus_pattern(window, cx),
-                FindCommand::Beep => {}
-                FindCommand::Select(range) => effects.push(FindBarEffect::Select(range)),
-                FindCommand::Replace { range, text } => {
-                    effects.push(FindBarEffect::Replace { range, text });
+        let mut bar_effects = Vec::new();
+        for effect in effects {
+            match effect {
+                FindEffect::FocusField => self.focus_pattern(window, cx),
+                FindEffect::Beep => {}
+                FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
+                FindEffect::Replace { range, text } => {
+                    bar_effects.push(FindBarEffect::Replace { range, text });
                 }
-                FindCommand::FocusEditor => effects.push(FindBarEffect::FocusEditor),
-                FindCommand::Notify(notice) => effects.push(FindBarEffect::Notify(notice)),
+                FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
+                FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
             }
         }
-        effects
+        bar_effects
     }
 
     /// 検索語の入力欄に今の検索語を入れ、フォーカスを置いて全体を選ぶ
