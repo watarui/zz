@@ -305,7 +305,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
             Access::Editable
         },
         options: ViewOptions {
-            wrap: to_override(entry.wrap),
+            soft_wrap: to_override(entry.wrap),
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
             table: to_override(entry.table),
@@ -349,7 +349,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
         mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
-        wrap: from_override(snapshot.options.wrap),
+        wrap: from_override(snapshot.options.soft_wrap),
         line_numbers: from_override(snapshot.options.line_numbers),
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),

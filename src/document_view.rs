@@ -628,7 +628,7 @@ impl DocumentView {
 
     /// 折り返しているか
     pub fn wraps(&self) -> bool {
-        self.document.wraps(&self.config)
+        self.document.soft_wraps(&self.config)
     }
 
     /// 折り返しを決める（差分を左右に並べるときは、行の高さをそろえるために折り返さない）

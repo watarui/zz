@@ -311,7 +311,7 @@ pub enum WriteTarget {
 /// 表示の切り替え
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewOptions {
-    pub wrap: Override,
+    pub soft_wrap: Override,
     pub line_numbers: Override,
     pub invisibles: Override,
     /// CSV / TSV を表で見せる
@@ -442,12 +442,16 @@ impl Document {
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
-    pub fn listing(wrap: bool) -> Self {
-        let wrap = if wrap { Override::On } else { Override::Off };
+    pub fn listing(soft_wrap: bool) -> Self {
+        let soft_wrap = if soft_wrap {
+            Override::On
+        } else {
+            Override::Off
+        };
         Self {
             access: Access::ReadOnly,
             options: ViewOptions {
-                wrap,
+                soft_wrap,
                 ..ViewOptions::default()
             },
             ..Self::scratch()
@@ -618,12 +622,14 @@ impl Document {
     }
 
     #[must_use]
-    pub fn wraps(&self, config: &AppConfig) -> bool {
-        self.options.wrap.resolve(self.default_wrap(config))
+    pub fn soft_wraps(&self, config: &AppConfig) -> bool {
+        self.options
+            .soft_wrap
+            .resolve(self.default_soft_wrap(config))
     }
 
     /// タブで切り替えていないときの折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
-    fn default_wrap(&self, config: &AppConfig) -> bool {
+    fn default_soft_wrap(&self, config: &AppConfig) -> bool {
         if self.language.delimiter().is_some() {
             config.csv.soft_wrap
         } else {
@@ -858,11 +864,11 @@ impl Document {
     }
 
     fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
-        let default_wrap = self.default_wrap(config);
+        let default_soft_wrap = self.default_soft_wrap(config);
         let options = &mut self.options;
         match option {
             VimOption::Wrap => {
-                options.wrap = options.wrap.apply(toggle, default_wrap);
+                options.soft_wrap = options.soft_wrap.apply(toggle, default_soft_wrap);
             }
             VimOption::LineNumbers => {
                 options.line_numbers = options

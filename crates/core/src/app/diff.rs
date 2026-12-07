@@ -628,7 +628,7 @@ impl Diff {
     /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく `csv.soft_wrap`（既定は折り返さない。
     /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`
     #[must_use]
-    pub fn wraps(&self, choice: Override, config: &AppConfig) -> bool {
+    pub fn soft_wraps(&self, choice: Override, config: &AppConfig) -> bool {
         let default = match self.granularity {
             Granularity::Cells(_) => config.csv.soft_wrap,
             Granularity::Characters => config.editor.soft_wrap,

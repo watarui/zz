@@ -237,7 +237,7 @@ impl DiffView {
 
     /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定。CSV / TSV どうしは表のタブと同じ設定）
     fn wraps(&self) -> bool {
-        self.diff.wraps(self.wrap, &self.config)
+        self.diff.soft_wraps(self.wrap, &self.config)
     }
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる

@@ -494,18 +494,21 @@ fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
         Diff::with_granularity(side("前", "a\n"), side("後", "b\n"), granularity).0
     });
     let follow = Override::FollowConfig;
-    assert!(text.wraps(follow, &config));
+    assert!(text.soft_wraps(follow, &config));
     for table in &tables {
-        assert!(!table.wraps(follow, &config), "表は既定で折り返さない");
-        assert!(table.wraps(Override::On, &config), "ボタンで折り返せる");
+        assert!(!table.soft_wraps(follow, &config), "表は既定で折り返さない");
+        assert!(
+            table.soft_wraps(Override::On, &config),
+            "ボタンで折り返せる"
+        );
     }
     config.csv.soft_wrap = true;
     config.editor.soft_wrap = false;
-    assert!(!text.wraps(follow, &config));
-    assert!(text.wraps(Override::On, &config));
+    assert!(!text.soft_wraps(follow, &config));
+    assert!(text.soft_wraps(Override::On, &config));
     for table in &tables {
-        assert!(table.wraps(follow, &config));
-        assert!(!table.wraps(Override::Off, &config));
+        assert!(table.soft_wraps(follow, &config));
+        assert!(!table.soft_wraps(Override::Off, &config));
     }
 }
 

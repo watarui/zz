@@ -19,7 +19,7 @@ fn saved(location: Location, text: Option<&str>) -> SavedTab {
             changes: Changes::Unsaved,
             access: Access::ReadOnly,
             options: ViewOptions {
-                wrap: Override::Off,
+                soft_wrap: Override::Off,
                 line_numbers: Override::FollowConfig,
                 invisibles: Override::On,
                 table: Override::On,
@@ -55,7 +55,7 @@ mod round_trip {
         )
             .prop_map(
                 |(wrap, line_numbers, invisibles, table, tab_width)| ViewOptions {
-                    wrap,
+                    soft_wrap: wrap,
                     line_numbers,
                     invisibles,
                     table,

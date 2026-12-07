@@ -365,7 +365,10 @@ fn save_as_detects_language() {
 fn view_options_are_per_tab_and_survive_config_reload() {
     let mut config = config();
     let mut document = Document::scratch();
-    assert!(document.wraps(&config), "既定は設定ファイルの soft_wrap");
+    assert!(
+        document.soft_wraps(&config),
+        "既定は設定ファイルの soft_wrap"
+    );
     assert_eq!(
         document.handle(
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
@@ -373,9 +376,12 @@ fn view_options_are_per_tab_and_survive_config_reload() {
         ),
         [DocumentCommand::Persist]
     );
-    assert!(!document.wraps(&config));
+    assert!(!document.soft_wraps(&config));
     config.editor.soft_wrap = true;
-    assert!(!document.wraps(&config), "切り替えたタブは設定に従わない");
+    assert!(
+        !document.soft_wraps(&config),
+        "切り替えたタブは設定に従わない"
+    );
 
     assert!(document.shows_line_numbers(&config));
     assert!(!document.shows_invisibles(&config));
@@ -498,24 +504,27 @@ fn csv_and_tsv_wrap_by_their_own_setting() {
     let mut config = AppConfig::default();
     assert!(config.editor.soft_wrap && !config.csv.soft_wrap);
     let mut document = Document::scratch();
-    assert!(document.wraps(&config));
+    assert!(document.soft_wraps(&config));
     document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
-    assert!(!document.wraps(&config), "CSV は折り返さない");
+    assert!(!document.soft_wraps(&config), "CSV は折り返さない");
     document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
-    assert!(!document.wraps(&config));
+    assert!(!document.soft_wraps(&config));
     config.csv.soft_wrap = true;
-    assert!(document.wraps(&config), "設定で折り返す");
+    assert!(document.soft_wraps(&config), "設定で折り返す");
     config.csv.soft_wrap = false;
     // 折り返しのボタン・`:set wrap` は、CSV の既定から切り替える
     document.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
         &config,
     );
-    assert!(document.wraps(&config));
+    assert!(document.soft_wraps(&config));
     config.editor.soft_wrap = false;
-    assert!(document.wraps(&config), "切り替えたタブは設定に従わない");
+    assert!(
+        document.soft_wraps(&config),
+        "切り替えたタブは設定に従わない"
+    );
     document.handle(DocumentEvent::SetLanguage(language("JSON")), &config);
-    assert!(document.wraps(&config));
+    assert!(document.soft_wraps(&config));
 }
 
 /// 差分の一覧は読み取り専用で、作るときに決めた折り返しを、設定を変えても保つ（`:set wrap` では変えられる）
@@ -525,14 +534,14 @@ fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
     for wrap in [true, false] {
         let mut document = Document::listing(wrap);
         assert_eq!(document.access(), Access::ReadOnly);
-        assert_eq!(document.wraps(&config), wrap);
+        assert_eq!(document.soft_wraps(&config), wrap);
         config.editor.soft_wrap = !config.editor.soft_wrap;
-        assert_eq!(document.wraps(&config), wrap, "設定には従わない");
+        assert_eq!(document.soft_wraps(&config), wrap, "設定には従わない");
         document.handle(
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
             &config,
         );
-        assert_eq!(document.wraps(&config), !wrap);
+        assert_eq!(document.soft_wraps(&config), !wrap);
     }
 }
 
@@ -848,7 +857,7 @@ fn restore_from_saved_metadata() {
     assert_eq!(restored.snapshot(), document.snapshot());
     assert_eq!(restored.changes(), Changes::Unsaved);
     assert_eq!(restored.access(), Access::ReadOnly);
-    assert!(!restored.wraps(&config()));
+    assert!(!restored.soft_wraps(&config()));
     assert_eq!(restored.csv_header_line(), Some(2));
     assert_eq!(restored.language(), &language("CSV"));
     // 読み込んだときの文字コード・改行コードと、タブごとの表示の切り替えも残る
