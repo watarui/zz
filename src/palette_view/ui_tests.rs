@@ -15,7 +15,7 @@ use zz_core::app::tabs::DocumentId;
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
 use crate::palette::{Entry, Run};
-use crate::test_support::{input, press};
+use crate::test_support::{input, press, primary};
 
 /// 受け取ったイベント（読みやすい文にしたもの）
 type Events = Rc<RefCell<Vec<String>>>;
@@ -100,6 +100,19 @@ fn enter_runs_the_narrowed_command(cx: &mut TestAppContext) {
     input(cx, "new tab");
     press(cx, "enter");
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+}
+
+/// 入力欄の元に戻す・やり直すは、アプリのショートカット（macOS は Cmd-Z / Cmd-Shift-Z、Linux は Ctrl-Z /
+/// Ctrl-Shift-Z）でも効く（Linux の Ctrl-Shift-Z は zz が入力欄に割り当てる）
+#[gpui_kit::test]
+fn undo_and_redo_in_the_query(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, listed(commands()));
+    input(cx, "new");
+    assert_eq!(query(&view, cx), "new");
+    press(cx, &primary("z"));
+    assert_eq!(query(&view, cx), "");
+    press(cx, &primary("shift-z"));
+    assert_eq!(query(&view, cx), "new");
 }
 
 /// 英語で使っていても、決まった名前のコマンドは日本語の名前で探せる

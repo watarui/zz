@@ -695,7 +695,7 @@ fn ctrl_y_in_insert_mode(cx: &mut TestAppContext) {
 }
 
 /// ほかの入力欄（検索・コマンドライン・セル・絞り込み・並べ替え）に打っている間の元に戻すは、その入力欄のもの。
-/// 本文は変えない
+/// 本文は変えない。アプリのショートカットのやり直す（macOS は Cmd-Shift-Z、Linux は Ctrl-Shift-Z）も入力欄で効く
 #[gpui_kit::test]
 fn other_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
@@ -708,6 +708,9 @@ fn other_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(pattern(cx), "zz");
     shortcut_undo(cx);
     assert_ne!(pattern(cx), "zz", "検索の入力欄が戻る");
+    shortcut_redo(cx);
+    assert_eq!(pattern(cx), "zz", "検索の入力欄でやり直す");
+    shortcut_undo(cx);
     act(cx, Redo);
     assert_eq!(pattern(cx), "zz");
     act(cx, Undo);
@@ -722,6 +725,8 @@ fn other_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(command(cx), "zz");
     shortcut_undo(cx);
     assert_ne!(command(cx), "zz", "コマンドラインが戻る");
+    shortcut_redo(cx);
+    assert_eq!(command(cx), "zz", "コマンドラインでやり直す");
     assert_eq!(text(&view, cx), "bc\n", "本文は変えない");
 }
 
@@ -740,6 +745,13 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
         Some("zz"),
         "セルの入力欄が戻る"
     );
+    shortcut_redo(cx);
+    assert_eq!(
+        super::draft(&view, cx).as_deref(),
+        Some("zz"),
+        "セルでやり直す"
+    );
+    shortcut_undo(cx);
     assert_eq!(text(&view, cx), edited, "本文は変えない");
     keys(cx, "<esc>u");
     assert_eq!(text(&view, cx), edited, "セルを書いた分だけ戻る");
@@ -749,6 +761,12 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(filter(cx).as_deref(), Some("zz"));
     shortcut_undo(cx);
     assert_ne!(filter(cx).as_deref(), Some("zz"), "絞り込みの入力欄が戻る");
+    shortcut_redo(cx);
+    assert_eq!(
+        filter(cx).as_deref(),
+        Some("zz"),
+        "絞り込みの入力欄でやり直す"
+    );
     keys(cx, "<esc>");
     act(cx, crate::actions::ShowSort);
     keys(cx, "name");
@@ -756,6 +774,12 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(sort(cx).as_deref(), Some("name"));
     shortcut_undo(cx);
     assert_ne!(sort(cx).as_deref(), Some("name"), "並べ替えの入力欄が戻る");
+    shortcut_redo(cx);
+    assert_eq!(
+        sort(cx).as_deref(),
+        Some("name"),
+        "並べ替えの入力欄でやり直す"
+    );
     assert_eq!(text(&view, cx), edited, "本文は変えない");
 }
 

@@ -572,6 +572,10 @@ const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
 const LIST_UP_DOWN: &str = zz_core::text!(
     "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
 );
+/// 入力欄のやり直す（Linux の Ctrl-Shift-Z。macOS の Cmd-Shift-Z はエディタも割り当てる）
+const TEXT_FIELD_REDO: &str = zz_core::text!(
+    "On Linux the editor binds only Ctrl-Y to redo in text fields. Ctrl-Shift-Z redoes there too, as it does in the text"
+);
 /// macOS の入力欄の Emacs 風のキー
 const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
     "Emacs-style keys of macOS text fields. On Linux, Ctrl is the shortcut modifier, so they are not bound"
@@ -912,6 +916,7 @@ pub fn commands() -> Vec<Command> {
             ),
         command(CommandId::Redo, Redo)
             .key_in_because(TABLE, Primary("shift-z"), TABLE_TAKES_EDIT_KEYS)
+            .key_in_because(INPUT_ONLY, Primary("shift-z"), TEXT_FIELD_REDO)
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Redo"), OsAction::Redo)
             .editor_menu(
                 EditorMenuGroup::Undo,
