@@ -382,7 +382,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use proptest::prelude::*;
 
     fn visual(kind: VisualKind, anchor: usize, head: usize) -> Visual {
@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn charwise_selection_includes_the_character_under_the_head() {
-        let buffer = Buffer::new("abc\nあい\n".to_string());
+        let buffer = StringText::new("abc\nあい\n".to_string());
         let text = VimText::new(&buffer);
         assert_eq!(
             visual_selection(&text, visual(VisualKind::Char, 1, 0)),
@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn linewise_selection_covers_whole_lines_with_their_newlines() {
-        let buffer = Buffer::new("abc\nde\nf".to_string());
+        let buffer = StringText::new("abc\nde\nf".to_string());
         let text = VimText::new(&buffer);
         assert_eq!(
             visual_selection(&text, visual(VisualKind::Line, 5, 1)),
@@ -430,7 +430,7 @@ mod tests {
         ) {
             let starts: Vec<usize> = content.char_indices().map(|(at, _)| at).collect();
             let (anchor, head) = (starts[a.index(starts.len())], starts[b.index(starts.len())]);
-            let buffer = Buffer::new(content.clone());
+            let buffer = StringText::new(content.clone());
             let text = VimText::new(&buffer);
             let kind = if linewise { VisualKind::Line } else { VisualKind::Char };
             let range = visual_selection(&text, visual(kind, anchor, head));

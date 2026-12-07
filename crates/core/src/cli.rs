@@ -272,7 +272,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
@@ -616,7 +616,7 @@ mod tests {
     // ---- offset_at ----
 
     fn offset(text: &str, line: usize, column: usize) -> usize {
-        offset_at(&Buffer::new(text), Position { line, column })
+        offset_at(&StringText::new(text), Position { line, column })
     }
 
     #[test]
@@ -659,9 +659,9 @@ mod tests {
     }
 
     /// 行の全体を取り出したかと、範囲で写したバイトの数を数えるテキスト
-    /// （範囲の読み出しと文字の境界は、中の [`Buffer`] にそのまま尋ねる）
+    /// （範囲の読み出しと文字の境界は、中の [`StringText`] にそのまま尋ねる）
     struct LineReads {
-        buffer: Buffer,
+        buffer: StringText,
         lines: std::cell::Cell<usize>,
         sliced: std::cell::Cell<usize>,
     }
@@ -669,7 +669,7 @@ mod tests {
     impl LineReads {
         fn new(text: String) -> Self {
             Self {
-                buffer: Buffer::new(text),
+                buffer: StringText::new(text),
                 lines: std::cell::Cell::new(0),
                 sliced: std::cell::Cell::new(0),
             }
@@ -767,7 +767,7 @@ mod tests {
             line in prop_oneof![0..8usize, Just(usize::MAX)],
             column in prop_oneof![0..12usize, Just(usize::MAX)],
         ) {
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             let offset = offset_at(&buffer, Position { line, column });
             prop_assert!(text.is_char_boundary(offset));
             let expected_line = line.saturating_sub(1).min(buffer.line_count() - 1);

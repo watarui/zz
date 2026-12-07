@@ -379,7 +379,7 @@ fn the_empty_line_after_the_final_newline_is_not_a_line() {
 /// 空の行は置き直さない。`tests/trailing_line.rs`）
 #[test]
 fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::vim::Vim;
 
     let click = |vim: &mut Harness, offset: usize| {
@@ -411,7 +411,7 @@ fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
         ("\n", 1, 0),
     ] {
         assert_eq!(
-            Vim::default().off_trailing_line(&Buffer::new(text), offset),
+            Vim::default().off_trailing_line(&StringText::new(text), offset),
             placed,
             "{text:?} {offset}"
         );
@@ -493,18 +493,18 @@ fn replays_ask_for_a_single_edit() {
 #[test]
 fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     use crate::key::{Key, KeyInput, Millis};
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::text::history::{EditHistory, TextPatch};
     use crate::vim::{Event, View, Wrap};
     // マクロ `a` は `ux`（記録する間の `u` と `x` は Harness が当てる。ここでは記録だけを使う）
     let mut vim = Harness::new("|abc ef\n");
     vim.keys("qauxq");
-    vim.text = Buffer::new("abc ef\n".to_string());
+    vim.text = StringText::new("abc ef\n".to_string());
     vim.selection = 0..0;
     // 最後の段は、`abc def` の `d` を消した編集
     let history_of = |new: &str| {
         let mut history = EditHistory::new();
-        let before = Buffer::new("abc def\n".to_string());
+        let before = StringText::new("abc def\n".to_string());
         history.record(TextPatch::new(&before, 4..5, new).unwrap());
         history.seal();
         history
@@ -549,7 +549,7 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     // 入れ子（`c` が `@bx`、`b` が `u`）: 中の再生には履歴を渡さないので、中の `u` は頼むが、外の再生もそこでやめる
     // （台帳の違い。外の `x` を当てない）
     vim.keys("qbuqqc@bxq");
-    vim.text = Buffer::new("abc ef\n".to_string());
+    vim.text = StringText::new("abc ef\n".to_string());
     vim.selection = 0..0;
     let commands = play(&mut vim, "@c", &history_of(""));
     assert!(commands.contains(&Command::Undo), "{commands:?}");
@@ -562,12 +562,12 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
 #[test]
 fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     use crate::key::{Key, KeyInput, Millis, Modifier};
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::text::history::{EditHistory, TextPatch};
     use crate::vim::{Event, View, Wrap};
     let empty = EditHistory::new();
     let mut one = EditHistory::new();
-    let before = Buffer::new("xabc\n".to_string());
+    let before = StringText::new("xabc\n".to_string());
     one.record(TextPatch::new(&before, 0..1, "").unwrap());
     one.seal();
     let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<Command> {
@@ -604,13 +604,13 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     vim.command_line("u");
     vim.keys("xq");
     for name in ['a', 'b', 'c'] {
-        vim.text = Buffer::new("abc\n".to_string());
+        vim.text = StringText::new("abc\n".to_string());
         vim.selection = 0..0;
         let commands = play(&mut vim, &format!("@{name}"), &empty);
         assert_eq!(edits(&commands), 0, "@{name}: {commands:?}");
     }
     // 戻す段があれば続ける
-    vim.text = Buffer::new("abc\n".to_string());
+    vim.text = StringText::new("abc\n".to_string());
     let commands = play(&mut vim, "@a", &one);
     assert_eq!(edits(&commands), 1, "{commands:?}");
     // 再生の外

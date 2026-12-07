@@ -162,7 +162,7 @@ pub fn diff_patch(old: &Rope, new: &Rope) -> Option<TextPatch> {
 mod tests {
     use super::*;
     use zz_core::syntax::lines::{LineScanner, LineStates, Scanned};
-    use zz_core::text::Buffer;
+    use zz_core::text::StringText;
 
     /// 最初に違う位置は、行ごとに比べたとき（Core の `first_difference`）と同じ
     /// （同じ・行の途中・行が足された / 消された・片方がもう片方の前半・文字の途中・塊をまたぐ長いテキスト）
@@ -198,8 +198,8 @@ mod tests {
         ];
         for (old, new) in cases.into_iter().chain(long_cases) {
             let expected = zz_core::text::first_difference(
-                &Buffer::new(old.as_str()),
-                &Buffer::new(new.as_str()),
+                &StringText::new(old.as_str()),
+                &StringText::new(new.as_str()),
             );
             let found = first_difference(&Rope::from(old.as_str()), &Rope::from(new.as_str()));
             // 長い文字列を失敗の文に並べない
@@ -218,7 +218,7 @@ mod tests {
         let long = "あいう".repeat(2_000);
         let text = format!("one\n\n{long}\nlast");
         let rope = Rope::from(text.as_str());
-        let (rope, buffer) = (RopeText(&rope), Buffer::new(text.as_str()));
+        let (rope, buffer) = (RopeText(&rope), StringText::new(text.as_str()));
         assert_eq!(rope.line_count(), buffer.line_count());
         for line in 0..buffer.line_count() {
             assert_eq!(rope.line(line), buffer.line(line), "{line}");
@@ -233,7 +233,7 @@ mod tests {
         let long = "あいう".repeat(2_000);
         let text = format!("one\n\n{long}\nlast😀\n");
         let rope = Rope::from(text.as_str());
-        let (rope, buffer) = (RopeText(&rope), Buffer::new(text.as_str()));
+        let (rope, buffer) = (RopeText(&rope), StringText::new(text.as_str()));
         let ends = [0, 1, 3, 4, 5, 6, 7, 9_000, 9_001, 18_004, 18_005, 18_010];
         let ends = ends.into_iter().chain(text.len() - 6..=text.len() + 2);
         for start in ends.clone() {

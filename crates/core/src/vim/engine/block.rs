@@ -775,7 +775,7 @@ enum BlockEdge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::vim::state::VisualKind;
     use proptest::prelude::*;
 
@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn block_ranges_cut_the_same_columns_from_each_line() {
-        let buffer = Buffer::new("abcd\nefgh\nij".to_string());
+        let buffer = StringText::new("abcd\nefgh\nij".to_string());
         let text = VimText::new(&buffer);
         // 1 行目の b から、3 行目の行末（改行の位置。3 文字目）まで。3 行目は短いので行末まで
         assert_eq!(
@@ -810,7 +810,7 @@ mod tests {
 
     #[test]
     fn block_columns_are_ordered_whichever_side_the_head_is_on() {
-        let buffer = Buffer::new("abcd\nefgh".to_string());
+        let buffer = StringText::new("abcd\nefgh".to_string());
         let text = VimText::new(&buffer);
         assert_eq!(block_columns(&text, block(3, 5), None), (0, Some(3)));
         assert_eq!(block_columns(&text, block(5, 3), None), (0, Some(3)));
@@ -827,7 +827,7 @@ mod tests {
         ) {
             let starts: Vec<usize> = content.char_indices().map(|(at, _)| at).collect();
             let (anchor, head) = (starts[a.index(starts.len())], starts[b.index(starts.len())]);
-            let buffer = Buffer::new(content.clone());
+            let buffer = StringText::new(content.clone());
             let text = VimText::new(&buffer);
             let desired = to_end.then_some(DisplayColumn::End);
             let ranges = block_ranges(&text, block(anchor, head), desired);

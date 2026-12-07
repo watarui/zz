@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{EditHistory, TextPatch};
-use crate::text::{Buffer, TextSource};
+use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Prompt, Reaction};
 use crate::vim::input::{Event, View, Viewport, Wrap};
@@ -360,7 +360,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 pub(super) struct Replay<'a> {
     /// 再生を始めたときのテキスト（[`Replay::coalesce`] で比べる）
     original: String,
-    buffer: Buffer,
+    buffer: StringText,
     selection: Range<usize>,
     viewport: Viewport,
     wrap: Wrap<'a>,
@@ -395,7 +395,7 @@ enum Rewound {
 struct Rewind {
     history: EditHistory,
     /// 写しの履歴が知っている最後のテキスト（これと再生のテキストの違いを、元に戻す前に記録する）
-    synced: Buffer,
+    synced: StringText,
 }
 
 /// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
@@ -421,7 +421,7 @@ impl LineTags {
     /// `buffer`（置き換える前）の `range` を `text` にしたときの名札の付け替え。変わった行のかたまりの中身を比べ、
     /// 同じ中身の行と、同じ数の行どうしで書き換わった行（`:s` で変えた行）に名札を引き継ぐ。消えた行の名札は
     /// なくなり、足した行には新しい名札を付ける（`:m$` で動かした行は、消えて足されたことになる）
-    fn replace(&mut self, buffer: &Buffer, range: &Range<usize>, text: &str) {
+    fn replace(&mut self, buffer: &StringText, range: &Range<usize>, text: &str) {
         let first = buffer.line_of(range.start);
         let last = buffer.line_of(range.end);
         let start = buffer.line_start(first);
@@ -465,7 +465,7 @@ impl<'a> Replay<'a> {
     pub(super) fn new<T: TextSource + ?Sized>(step: &Step<'_, 'a, T>) -> Self {
         let original = step.text.substring(0..step.text.len());
         Self {
-            buffer: Buffer::new(original.clone()),
+            buffer: StringText::new(original.clone()),
             original,
             selection: step.view.selection.clone(),
             viewport: step.view.viewport.clone(),
@@ -564,7 +564,7 @@ impl<'a> Replay<'a> {
     }
 
     /// 今のテキストとカーソル
-    pub(super) fn text_and_cursor(&self) -> (VimText<'_, Buffer>, usize) {
+    pub(super) fn text_and_cursor(&self) -> (VimText<'_, StringText>, usize) {
         (VimText::new(&self.buffer), self.selection.start)
     }
 
@@ -693,7 +693,7 @@ impl<'a> Replay<'a> {
             history.begin();
             self.rewind = Some(Rewind {
                 history,
-                synced: Buffer::new(self.original.clone()),
+                synced: StringText::new(self.original.clone()),
             });
         }
         let Some(rewind) = &mut self.rewind else {

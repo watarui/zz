@@ -1,6 +1,6 @@
 use super::*;
 use crate::encoding::DetectedLineEndings;
-use crate::text::Buffer;
+use crate::text::StringText;
 use crate::text::history::{EditHistory, TextPatch};
 use crate::vim::Command;
 
@@ -12,7 +12,7 @@ fn config() -> AppConfig {
 fn revision(edits: usize) -> Revision {
     let mut history = EditHistory::new();
     for _ in 0..edits {
-        history.record(TextPatch::new(&Buffer::new(""), 0..0, "x").unwrap());
+        history.record(TextPatch::new(&StringText::new(""), 0..0, "x").unwrap());
         history.seal();
     }
     history.revision()
@@ -355,7 +355,10 @@ fn save_as_detects_language() {
     );
     assert_eq!(document.language(), &language("TSV"));
     assert_eq!(document.changes(), Changes::Saved);
-    assert_eq!(document.title(&Buffer::new("a\tb")).to_string(), "x.tsv");
+    assert_eq!(
+        document.title(&StringText::new("a\tb")).to_string(),
+        "x.tsv"
+    );
 }
 
 #[test]
@@ -581,7 +584,7 @@ fn toggle_laws() {
 #[test]
 fn scratch_title_is_first_line() {
     let document = Document::scratch();
-    let title = |text: &str| document.title(&Buffer::new(text));
+    let title = |text: &str| document.title(&StringText::new(text));
     assert_eq!(title(""), Title::Untitled);
     assert_eq!(
         title("\n  \n  hello world \nnext"),
@@ -599,13 +602,13 @@ fn scratch_title_is_first_line() {
 fn only_the_untitled_title_is_translated() {
     use crate::i18n::Language as Ui;
     let document = Document::scratch();
-    assert_eq!(document.title(&Buffer::new("")).to_string(), "Untitled");
+    assert_eq!(document.title(&StringText::new("")).to_string(), "Untitled");
     assert_eq!(
-        document.title(&Buffer::new("")).render(Ui::Ja),
+        document.title(&StringText::new("")).render(Ui::Ja),
         crate::i18n::translate(Ui::Ja, "Untitled")
     );
     assert_eq!(
-        document.title(&Buffer::new("Untitled")).render(Ui::Ja),
+        document.title(&StringText::new("Untitled")).render(Ui::Ja),
         "Untitled"
     );
 }
@@ -898,10 +901,10 @@ fn loading_bumps_the_version() {
 fn scratch_title_looks_only_near_the_top() {
     let document = Document::scratch();
     let late = format!("{}abc", "\n".repeat(400));
-    assert_eq!(document.title(&Buffer::new(late)), Title::Untitled);
+    assert_eq!(document.title(&StringText::new(late)), Title::Untitled);
     let early = format!("{}abc", "\n".repeat(399));
     assert_eq!(
-        document.title(&Buffer::new(early)),
+        document.title(&StringText::new(early)),
         Title::Text("abc".into())
     );
 }
@@ -922,22 +925,22 @@ fn notices_read_in_english() {
 fn close_check_conditions() {
     let mut scratch = Document::scratch();
     assert_eq!(
-        scratch.close_check(&Buffer::new(" \n\t")),
+        scratch.close_check(&StringText::new(" \n\t")),
         CloseCheck::Close
     );
     scratch.handle(edited(1), &config());
     assert_eq!(
-        scratch.close_check(&Buffer::new("\nmemo")),
+        scratch.close_check(&StringText::new("\nmemo")),
         CloseCheck::Confirm(Loss::ScratchContent)
     );
     let mut file = from_file(
         "/tmp/a.txt",
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
     );
-    assert_eq!(file.close_check(&Buffer::new("x")), CloseCheck::Close);
+    assert_eq!(file.close_check(&StringText::new("x")), CloseCheck::Close);
     file.handle(edited(1), &config());
     assert_eq!(
-        file.close_check(&Buffer::new("")),
+        file.close_check(&StringText::new("")),
         CloseCheck::Confirm(Loss::UnsavedChanges)
     );
 }
@@ -946,7 +949,7 @@ fn close_check_conditions() {
 /// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
 #[test]
 fn a_generated_tab_is_disposable_until_written_in() {
-    let text = Buffer::new("# zz keys\n\nmany lines\n");
+    let text = StringText::new("# zz keys\n\nmany lines\n");
     let mut generated = Document::generated(Language::default());
     assert_eq!(generated.access(), Access::ReadOnly);
     assert!(generated.is_disposable());

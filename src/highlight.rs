@@ -336,7 +336,7 @@ mod tests {
     use super::*;
     use zz_core::syntax::rules::RuleSet;
     use zz_core::syntax::{Languages, Syntax};
-    use zz_core::text::Buffer;
+    use zz_core::text::StringText;
 
     const DEFINITION: &str = r#"
 name = "Test"
@@ -363,10 +363,15 @@ scope = "number"
 
     /// 色の付いた所を (文字列, 色の名前) の並びにする
     fn painted(rules: &RuleSet, range: Range<usize>) -> Vec<(&'static str, String)> {
-        runs(rules, &mut LineStates::new(), &Buffer::new(TEXT), &range)
-            .into_iter()
-            .filter_map(|(range, scope)| Some((&TEXT[range], rules.scope_name(scope?).to_string())))
-            .collect()
+        runs(
+            rules,
+            &mut LineStates::new(),
+            &StringText::new(TEXT),
+            &range,
+        )
+        .into_iter()
+        .filter_map(|(range, scope)| Some((&TEXT[range], rules.scope_name(scope?).to_string())))
+        .collect()
     }
 
     #[test]
@@ -399,7 +404,7 @@ scope = "number"
     #[test]
     fn runs_cover_any_range_without_gaps_or_overlaps() {
         let rules = rules();
-        let text = Buffer::new(TEXT);
+        let text = StringText::new(TEXT);
         let whole = runs(&rules, &mut LineStates::new(), &text, &(0..TEXT.len()));
         let scope_at = |offset: usize| {
             whole
@@ -431,7 +436,7 @@ scope = "number"
     #[test]
     fn range_past_the_end_is_still_covered() {
         let rules = rules();
-        let text = Buffer::new("12");
+        let text = StringText::new("12");
         let runs = runs(&rules, &mut LineStates::new(), &text, &(1..5));
         assert_eq!(runs.len(), 2, "{runs:?}");
         assert_eq!(runs[0].0, 1..2);
@@ -443,12 +448,12 @@ scope = "number"
     fn edit_invalidates_states_after_the_edited_line() {
         let rules = rules();
         let mut states = LineStates::new();
-        let before = Buffer::new("/* a\nb\nc 1");
+        let before = StringText::new("/* a\nb\nc 1");
         let last = before.line_start(2)..before.len();
         let painted = runs(&rules, &mut states, &before, &last);
         assert_eq!(painted.len(), 1, "コメントの中: {painted:?}");
         // 1 行目でコメントを閉じる
-        let after = Buffer::new("/* a */\nb\nc 1");
+        let after = StringText::new("/* a */\nb\nc 1");
         states.invalidate_from(0);
         let last = after.line_start(2)..after.len();
         let runs = runs(&rules, &mut states, &after, &last);
@@ -606,7 +611,7 @@ scope = "number"
     /// 表の色: クォートの中の改行をまたいでも同じ列の色で、列の番号は色の数で繰り返す
     #[test]
     fn table_columns_continue_across_quoted_newlines_and_cycle_colors() {
-        let text = Buffer::new("a,\"b\nc\",d");
+        let text = StringText::new("a,\"b\nc\",d");
         let columns: Vec<_> = runs(
             &Delimited::new(Delimiter::Comma),
             &mut LineStates::new(),

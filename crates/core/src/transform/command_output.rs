@@ -93,7 +93,7 @@ pub fn fit_filter_output(output: String, had_newline: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use proptest::prelude::*;
 
     #[test]
@@ -122,7 +122,12 @@ mod tests {
 
     /// `one\ntwo\n` の 2 行目の頭（4）に差し込むよう頼んだあとで変わったテキスト
     fn insertable_at_line_start(now: &str) -> bool {
-        still_insertable(&Buffer::new("one\ntwo\n"), &Buffer::new(now), 4, false)
+        still_insertable(
+            &StringText::new("one\ntwo\n"),
+            &StringText::new(now),
+            4,
+            false,
+        )
     }
 
     #[test]
@@ -145,7 +150,7 @@ mod tests {
     #[test]
     fn inserting_after_the_last_line_needs_nothing_added_to_that_line() {
         let insertable =
-            |now: &str| still_insertable(&Buffer::new("one"), &Buffer::new(now), 3, true);
+            |now: &str| still_insertable(&StringText::new("one"), &StringText::new(now), 3, true);
         assert!(insertable("one"));
         // 改行と次の行を足しただけなら、その前（`one` の後ろ）に差し込める
         assert!(insertable("one\nmore"));
@@ -245,7 +250,7 @@ mod tests {
         /// テキストが変わらなければ、どの行の境目にも差し込める
         #[test]
         fn an_unchanged_text_stays_insertable_at_every_line_boundary(text in "[a\nあ]{0,12}") {
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             for line in 0..buffer.line_count() {
                 let start = buffer.line_start(line);
                 prop_assert!(still_insertable(&buffer, &buffer, start, false));

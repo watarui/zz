@@ -184,7 +184,7 @@ mod motion {
 
     /// 先頭から `w` で止まる所の文字を、テキストの末尾まで順に集める
     fn word_starts(text: &str) -> Vec<String> {
-        let buffer = crate::text::Buffer::new(text);
+        let buffer = crate::text::StringText::new(text);
         let text = crate::vim::text::VimText::new(&buffer);
         let mut starts = Vec::new();
         let mut offset = 0;
@@ -617,7 +617,7 @@ mod mode {
 mod escape_sequence {
     use super::Harness;
     use crate::key::{Key, KeyInput, Millis, Modifier};
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::vim::{Command, Event, ModeKind, Settings, cursor_leaving_insert};
 
     #[test]
@@ -648,7 +648,7 @@ mod escape_sequence {
     /// Insert モードを抜けたカーソルは 1 文字左。行頭ならそのまま、書記素クラスタ 1 つ分戻る
     #[test]
     fn cursor_leaving_insert_steps_back_within_the_line() {
-        let text = Buffer::new("ab\ncd\né\u{301}x".to_string());
+        let text = StringText::new("ab\ncd\né\u{301}x".to_string());
         assert_eq!(cursor_leaving_insert(&text, 2), 1);
         assert_eq!(cursor_leaving_insert(&text, 3), 3, "行頭");
         assert_eq!(cursor_leaving_insert(&text, 0), 0);

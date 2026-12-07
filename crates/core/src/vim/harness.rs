@@ -14,7 +14,7 @@ use super::{
     Command, Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, Wrap,
 };
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::{Buffer, TextSource};
+use crate::text::{StringText, TextSource};
 
 /// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない。
 /// タブは 4 の倍数の列まで）。入らない全角の字は次の段へ送る
@@ -46,7 +46,7 @@ impl ScreenRows for FixedWidth {
 /// エディタの代わり
 pub struct Harness {
     pub vim: Vim,
-    pub text: Buffer,
+    pub text: StringText,
     pub selection: Range<usize>,
     pub viewport: Viewport,
     /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
@@ -87,7 +87,7 @@ impl Harness {
         let cursor = marked.find('|').unwrap_or(0);
         Self {
             vim: Vim::new(settings),
-            text: Buffer::new(marked.replacen('|', "", 1)),
+            text: StringText::new(marked.replacen('|', "", 1)),
             selection: cursor..cursor,
             viewport: Viewport::default(),
             changes: Vec::new(),
@@ -332,7 +332,7 @@ impl Harness {
                     if let Some((text, selection)) = self.history.pop() {
                         self.redo
                             .push((self.text.as_str().to_string(), self.selection.clone()));
-                        self.text = Buffer::new(text);
+                        self.text = StringText::new(text);
                         self.selection = selection.start..selection.start;
                     }
                 }
@@ -340,7 +340,7 @@ impl Harness {
                     if let Some((text, selection)) = self.redo.pop() {
                         self.history
                             .push((self.text.as_str().to_string(), self.selection.clone()));
-                        self.text = Buffer::new(text);
+                        self.text = StringText::new(text);
                         self.selection = selection;
                     }
                 }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use proptest::prelude::*;
 
 use super::*;
-use crate::text::{Buffer, next_char, previous_char};
+use crate::text::{StringText, next_char, previous_char};
 
 /// テキストと、それに起きた編集を記録する履歴
 struct Typist {
@@ -28,7 +28,7 @@ impl Typist {
 
     /// `range` を `new` に置き換えるパッチ（今のテキストに対して作り、当てる）
     fn patch(&mut self, range: Range<usize>, new: &str) -> TextPatch {
-        let patch = TextPatch::new(&Buffer::new(self.text.as_str()), range, new).unwrap();
+        let patch = TextPatch::new(&StringText::new(self.text.as_str()), range, new).unwrap();
         patch.apply(&mut self.text).unwrap();
         patch
     }
@@ -50,7 +50,7 @@ impl Typist {
     /// `at` の前の文字を `count` 回 Backspace で消す
     fn backspace(&mut self, mut at: usize, count: usize) {
         for _ in 0..count {
-            let start = previous_char(&Buffer::new(self.text.as_str()), at);
+            let start = previous_char(&StringText::new(self.text.as_str()), at);
             self.replace(start..at, "");
             at = start;
         }
@@ -59,7 +59,7 @@ impl Typist {
     /// `at` の後ろの文字を `count` 回 Delete で消す
     fn delete(&mut self, at: usize, count: usize) {
         for _ in 0..count {
-            let end = next_char(&Buffer::new(self.text.as_str()), at);
+            let end = next_char(&StringText::new(self.text.as_str()), at);
             self.replace(at..end, "");
         }
     }
@@ -86,7 +86,7 @@ impl Typist {
         let mut patches = Vec::new();
         let mut ranges = Vec::new();
         for &site in sites {
-            let buffer = Buffer::new(self.text.as_str());
+            let buffer = StringText::new(self.text.as_str());
             let range = if forward {
                 site..next_char(&buffer, site)
             } else {
@@ -466,7 +466,7 @@ fn the_newest_step_is_kept_even_when_it_alone_is_over_the_limit() {
 
 #[test]
 fn patches_check_ranges_and_character_boundaries() {
-    let text = Buffer::new("aあb");
+    let text = StringText::new("aあb");
     assert_eq!(
         TextPatch::new(&text, 0..9, "x"),
         Err(PatchError::OutOfRange)
@@ -627,7 +627,7 @@ impl Model {
             }
             Op::Backspace => {
                 if self.cursor > 0 {
-                    let text = Buffer::new(self.typist.text.as_str());
+                    let text = StringText::new(self.typist.text.as_str());
                     let start = previous_char(&text, self.cursor);
                     self.typist.backspace(self.cursor, 1);
                     self.cursor = start;
@@ -769,7 +769,7 @@ proptest! {
         start in 0usize..30,
         end in 0usize..30,
     ) {
-        match TextPatch::new(&Buffer::new(text.as_str()), start..end, "x") {
+        match TextPatch::new(&StringText::new(text.as_str()), start..end, "x") {
             Ok(patch) => {
                 prop_assert!(text.is_char_boundary(patch.old_range().start));
                 prop_assert!(text.is_char_boundary(patch.old_range().end));

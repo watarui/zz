@@ -56,11 +56,11 @@ fn graphemes(text: &str) -> usize {
 mod tests {
     use proptest::prelude::*;
 
-    use super::super::Buffer;
+    use super::super::StringText;
     use super::*;
 
     fn summary(text: &str, range: Range<usize>) -> (usize, usize) {
-        let TextSummary { lines, characters } = summarize(&Buffer::new(text), range);
+        let TextSummary { lines, characters } = summarize(&StringText::new(text), range);
         (lines, characters)
     }
 
@@ -147,7 +147,7 @@ mod tests {
         fn characters_are_the_sum_of_graphemes_per_line(
             text in any_text(), a in any::<prop::sample::Index>(), b in any::<prop::sample::Index>(),
         ) {
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             let (a, b) = (a.index(buffer.line_count()), b.index(buffer.line_count()));
             let (first, last) = (a.min(b), a.max(b));
             let end = buffer.line_start(last) + buffer.line(last).len();
@@ -171,7 +171,7 @@ mod tests {
             let mut at = picks.map(|pick| boundaries[pick.index(boundaries.len())]);
             at.sort_unstable();
             let [start, middle, end] = at;
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             let whole = summarize(&buffer, start..end);
             let halves = summarize(&buffer, start..middle).characters
                 + summarize(&buffer, middle..end).characters;
@@ -186,7 +186,7 @@ mod tests {
         fn any_range_is_summarized_without_panicking(
             text in any_text(), start in 0usize..200, end in 0usize..200,
         ) {
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             let found = summarize(&buffer, start..end);
             prop_assert!(found.characters <= text.len());
             prop_assert!(found.lines <= buffer.line_count());

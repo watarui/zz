@@ -483,12 +483,12 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 mod tests {
     use super::*;
     use crate::search::marks::MarkKind;
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     /// テキストと選択を持ち、バーの `Command` を当てていく
     struct Harness {
         bar: FindBar,
-        text: Buffer,
+        text: StringText,
         selection: Range<usize>,
     }
 
@@ -496,7 +496,7 @@ mod tests {
         fn new(text: &str) -> Self {
             Self {
                 bar: FindBar::new(),
-                text: Buffer::new(text),
+                text: StringText::new(text),
                 selection: 0..0,
             }
         }
@@ -716,14 +716,14 @@ mod tests {
         let mut h = Harness::new("a");
         h.send(FindEvent::Show(Panel::Find));
         h.send(FindEvent::PatternChanged("a"));
-        h.text = Buffer::new("aaa");
+        h.text = StringText::new("aaa");
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches().len(), 3);
         assert_eq!(h.send(FindEvent::Hide), [FindCommand::FocusEditor]);
         assert_eq!(h.bar.panel(), None);
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         // 閉じている間は数えない
-        h.text = Buffer::new("aaaa");
+        h.text = StringText::new("aaaa");
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         assert_eq!(h.bar.pattern(), "a");

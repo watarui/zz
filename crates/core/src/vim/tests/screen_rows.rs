@@ -591,10 +591,10 @@ fn a_row_starting_at_the_end_of_the_line_is_not_a_row() {
 /// `$` のあと（保ちたい列が行末）でも、段がその x より短いときでも同じ
 #[test]
 fn the_end_of_the_last_row_is_the_newline_position_only_when_asked() {
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::vim::text::VimText;
 
-    let buffer = Buffer::new("abcdef\nab\n");
+    let buffer = StringText::new("abcdef\nab\n");
     let text = VimText::new(&buffer);
     let landed = |want, past_end| {
         text.screen_move(None, 5, want, 1, true, past_end, 4)
