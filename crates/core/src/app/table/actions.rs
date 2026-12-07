@@ -1,9 +1,9 @@
-//! 行と列を足す・消す・並べ替える（メニューやコマンドパレットの [`Action`] と、Vim の `o` `O`）。
+//! 行と列を足す・消す・並べ替える（メニューやコマンドパレットの [`TableAction`] と、Vim の `o` `O`）。
 
 use std::ops::Range;
 
 use super::sync::After;
-use super::{Action, Command, Mode, Pending, Place, Selection, Shape, Step};
+use super::{Command, Mode, Pending, Place, Selection, Shape, Step, TableAction};
 use crate::sheet::edit::SortKeys;
 use crate::sheet::{CellPos, Rect, edit, sort};
 
@@ -18,7 +18,7 @@ struct Target {
 
 impl Step<'_, '_> {
     /// メニューの操作を、選んでいる範囲（なければカーソルのセル）に当てる
-    pub(super) fn act(&mut self, action: Action) {
+    pub(super) fn act(&mut self, action: TableAction) {
         let Some(target) = self.begin_action() else {
             return;
         };
@@ -38,21 +38,21 @@ impl Step<'_, '_> {
             )
         };
         let (replacement, pos) = match action {
-            Action::InsertRowAbove => row(rect.top()),
-            Action::InsertRowBelow => row(rect.bottom() + 1),
-            Action::DeleteRows => {
+            TableAction::InsertRowAbove => row(rect.top()),
+            TableAction::InsertRowBelow => row(rect.bottom() + 1),
+            TableAction::DeleteRows => {
                 let rows = self.visible(rect.rows());
                 let after = After::Near(CellPos::new(rect.top(), cursor.column));
                 self.replace(edit::delete_rows(sheet, text, &rows), after);
                 return;
             }
-            Action::InsertColumnLeft => column(rect.left()),
-            Action::InsertColumnRight => column(rect.right() + 1),
-            Action::DeleteColumns => (
+            TableAction::InsertColumnLeft => column(rect.left()),
+            TableAction::InsertColumnRight => column(rect.right() + 1),
+            TableAction::DeleteColumns => (
                 edit::delete_columns(sheet, text, &rect.columns()),
                 CellPos::new(cursor.row, rect.left()),
             ),
-            Action::Sort(sort) => {
+            TableAction::Sort(sort) => {
                 let keys = SortKeys::one(cursor.column, sort);
                 (edit::sort_rows(sheet, text, rows, &keys), cursor)
             }
@@ -61,7 +61,7 @@ impl Step<'_, '_> {
     }
 
     /// 並べ替えバーから: 鍵の並びで 1 回で並べ替え（元に戻すも 1 回）、鍵の並びを知らせる。
-    /// 並べる行は [`Action::Sort`] と同じ
+    /// 並べる行は [`TableAction::Sort`] と同じ
     pub(super) fn sort_by(&mut self, keys: &SortKeys) {
         let Some(target) = self.begin_action() else {
             return;

@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
-use zz_core::app::table::{Action as GridAction, Event as TableEvent, FindRequest, Settings};
+use zz_core::app::table::{Event as TableEvent, FindRequest, Settings, TableAction};
 use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::Delimiter;
@@ -356,7 +356,7 @@ impl DocumentView {
                 }
             }))
         }
-        let sort = |by, order| Request::Do(GridAction::Sort(Sort::new(by, order)));
+        let sort = |by, order| Request::Do(TableAction::Sort(Sort::new(by, order)));
         let element = element
             .on_action(cx.listener(Self::toggle_table))
             .on_action(cx.listener(|this, _: &HideFilter, window, cx| {
@@ -373,14 +373,14 @@ impl DocumentView {
         let element = on::<NoHeaderRow>(element, Request::NoHeaderRow, cx);
         let element = on::<FitColumnWidths>(element, Request::FitColumnWidths, cx);
         let element = on::<ResetColumnWidths>(element, Request::ResetColumnWidths, cx);
-        let element = on::<InsertRowAbove>(element, Request::Do(GridAction::InsertRowAbove), cx);
-        let element = on::<InsertRowBelow>(element, Request::Do(GridAction::InsertRowBelow), cx);
-        let element = on::<DeleteRows>(element, Request::Do(GridAction::DeleteRows), cx);
+        let element = on::<InsertRowAbove>(element, Request::Do(TableAction::InsertRowAbove), cx);
+        let element = on::<InsertRowBelow>(element, Request::Do(TableAction::InsertRowBelow), cx);
+        let element = on::<DeleteRows>(element, Request::Do(TableAction::DeleteRows), cx);
         let element =
-            on::<InsertColumnLeft>(element, Request::Do(GridAction::InsertColumnLeft), cx);
+            on::<InsertColumnLeft>(element, Request::Do(TableAction::InsertColumnLeft), cx);
         let element =
-            on::<InsertColumnRight>(element, Request::Do(GridAction::InsertColumnRight), cx);
-        let element = on::<DeleteColumns>(element, Request::Do(GridAction::DeleteColumns), cx);
+            on::<InsertColumnRight>(element, Request::Do(TableAction::InsertColumnRight), cx);
+        let element = on::<DeleteColumns>(element, Request::Do(TableAction::DeleteColumns), cx);
         let element = on::<SortAscending>(element, sort(SortBy::Auto, Up), cx);
         let element = on::<SortDescending>(element, sort(SortBy::Auto, Down), cx);
         let element = on::<SortAToZ>(element, sort(SortBy::Text, Up), cx);

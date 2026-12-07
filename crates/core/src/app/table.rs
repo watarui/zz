@@ -31,7 +31,7 @@
 //! | `operator.rs` | `d` `y` `c` とレジスタ、Delete でセルを空にする |
 //! | `paste.rs` | 値を書き込む貼り付け（`p` `P`・Visual の `p`・クリップボードから） |
 //! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
-//! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`Action`] と `o` `O`） |
+//! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`TableAction`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の見出しを押す・ドラッグする・ダブルクリックする |
 
 mod actions;
@@ -154,7 +154,7 @@ pub enum Event<'a> {
     /// クリップボードの文字列を貼る
     Paste(&'a str),
     SelectAll,
-    Do(Action),
+    Do(TableAction),
     /// テキストが変わった（索引は作り直してある）。`offset` は変わり始めた位置で、
     /// 自分が頼んでいない変化（元に戻すなど）なら、そのセルへ付いていく
     /// （表で編集する前のテキストに戻ったときは、編集する前にカーソルがあったセルへ戻る）
@@ -171,13 +171,13 @@ pub enum Event<'a> {
     },
     /// 絞り込みの条件が変わった（[`View::shown`] が変わった）。カーソルが隠れたら、近くの見える行へ動く
     Filtered,
-    /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`Action::Sort`] と同じ）
+    /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`TableAction::Sort`] と同じ）
     SortBy(&'a SortKeys),
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Action {
+pub enum TableAction {
     InsertRowAbove,
     InsertRowBelow,
     DeleteRows,

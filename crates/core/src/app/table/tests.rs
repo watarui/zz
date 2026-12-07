@@ -927,7 +927,7 @@ fn read_only_ignores_cut_paste_and_menu_actions() {
     grid.access = Access::ReadOnly;
     grid.send(Event::Cut);
     grid.send(Event::Paste("x"));
-    grid.send(Event::Do(Action::DeleteRows));
+    grid.send(Event::Do(TableAction::DeleteRows));
     assert_eq!(grid.text, TABLE);
 }
 
@@ -1667,33 +1667,33 @@ fn inserts_and_deletes_rows_and_columns() {
         (grid.text.clone(), grid.cursor())
     };
     assert_eq!(
-        act(&mut grid, Action::InsertRowBelow),
+        act(&mut grid, TableAction::InsertRowBelow),
         ("a,b\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut grid, Action::InsertRowAbove),
+        act(&mut grid, TableAction::InsertRowAbove),
         ("a,b\n,\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut grid, Action::DeleteRows),
+        act(&mut grid, TableAction::DeleteRows),
         ("a,b\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut grid, Action::InsertColumnRight),
+        act(&mut grid, TableAction::InsertColumnRight),
         ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
     );
     assert_eq!(
-        act(&mut grid, Action::InsertColumnLeft),
+        act(&mut grid, TableAction::InsertColumnLeft),
         ("a,,,b\n,,,\nc,,,d\n".to_string(), (1, 1))
     );
     assert_eq!(
-        act(&mut grid, Action::DeleteColumns),
+        act(&mut grid, TableAction::DeleteColumns),
         ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
     );
     // 選んでいる範囲に当てる
     grid.keys("ggVj");
     assert_eq!(
-        act(&mut grid, Action::DeleteRows),
+        act(&mut grid, TableAction::DeleteRows),
         ("c,,d\n".to_string(), (0, 1))
     );
     assert_eq!(grid.selection(), None);
@@ -1703,17 +1703,17 @@ fn inserts_and_deletes_rows_and_columns() {
 fn sorts_rows_by_cursor_column() {
     let mut grid = Harness::new("name,n\nb,10\na,9\nc,100\n");
     grid.keys("jjl");
-    grid.send(Event::Do(Action::Sort(Order::Ascending.into())));
+    grid.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
     assert_eq!(
         grid.text, "name,n\na,9\nb,10\nc,100\n",
         "見出しは動かさない"
     );
     assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
-    grid.send(Event::Do(Action::Sort(Order::Descending.into())));
+    grid.send(Event::Do(TableAction::Sort(Order::Descending.into())));
     assert_eq!(grid.text, "name,n\nc,100\nb,10\na,9\n");
     // 行を選んでいれば、その行だけ（見出しの行も動く。数は文字列より前）
     grid.keys("ggVj");
-    grid.send(Event::Do(Action::Sort(Order::Ascending.into())));
+    grid.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
     assert_eq!(grid.text, "c,100\nname,n\nb,10\na,9\n");
     assert_eq!(grid.selection(), None);
     // 1 回で元に戻せる
@@ -2298,7 +2298,7 @@ fn filtered_sort_by_keys_also_orders_hidden_rows() {
 #[test]
 fn filtered_sort_also_reorders_shown_rows() {
     let mut grid = filtered("tokyo");
-    grid.send(Event::Do(Action::Sort(Order::Descending.into())));
+    grid.send(Event::Do(TableAction::Sort(Order::Descending.into())));
     assert_eq!(
         grid.text,
         "name,city\neve,tokyo\ndan,kyoto\ncid,tokyo\nbob,osaka\nann,tokyo\n"
