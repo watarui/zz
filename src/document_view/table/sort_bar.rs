@@ -23,7 +23,7 @@ use zz_core::sheet::sort_query::{Resolved, SortQuery};
 use super::input::Ui;
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::actions::SORT_CONTEXT;
-use crate::document_view::Label;
+use crate::document_view::Translate;
 use crate::i18n::t;
 
 /// 並べ替えの入力欄と、その中身を読んだもの
@@ -59,7 +59,7 @@ impl SortBar {
     }
 
     /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
-    pub(super) fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+    pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
         let placeholder = zz_core::text!("Sort (e.g. Age  -Date  Name:az  3:num)");
         self.input.update(cx, |input, cx| {
             input.set_placeholder(label(placeholder), window, cx);

@@ -18,7 +18,7 @@ use zz_core::sheet::shown::Shown;
 use super::input::Ui;
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::actions::FILTER_CONTEXT;
-use crate::document_view::Label;
+use crate::document_view::Translate;
 use crate::i18n::{t, tf};
 
 /// 絞り込みの条件と入力欄
@@ -59,7 +59,7 @@ impl FilterBar {
     /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
     pub(in crate::document_view) fn label_inputs(
         &self,
-        label: Label,
+        label: Translate,
         window: &mut Window,
         cx: &mut App,
     ) {

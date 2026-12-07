@@ -27,7 +27,7 @@ use zz_core::text::TextSource;
 
 use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
-use super::{DocumentView, Label};
+use super::{DocumentView, Translate};
 use crate::actions::{
     CloseFind, FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
     FocusPreviousFindField, OpenFind, ShowReplace, UseSelectionForFind,
@@ -116,7 +116,7 @@ impl FindBarView {
     }
 
     /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
-    pub(super) fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+    pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
         self.pattern.update(cx, |input, cx| {
             input.set_placeholder(label(zz_core::text!("Find")), window, cx);
         });

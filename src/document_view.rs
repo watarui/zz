@@ -128,7 +128,7 @@ pub enum DocumentViewEvent {
 
 /// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。
 /// 入力欄の案内を入れ直すときに渡す（テストでは目印の文に置き換えて、入れ直されたかを確かめる）
-type Label = fn(&'static str) -> &'static str;
+type Translate = fn(&'static str) -> &'static str;
 
 /// 本文の場所に出しているもの。表と差分の一覧が同時に出ることはない（差分の一覧は表にしない）
 enum Body {
@@ -452,7 +452,7 @@ impl DocumentView {
     }
 
     /// 入力欄（検索・置換・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
-    fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+    fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
         if let Some(pane) = self.body.table() {
             pane.update(cx, |pane, cx| pane.label_inputs(label, window, cx));

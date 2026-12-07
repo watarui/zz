@@ -319,7 +319,7 @@ pub(super) struct TablePane {
 
 impl TablePane {
     /// 絞り込みと並べ替えの入力欄の案内を入れる（設定を読み直して言語が変わったとき）
-    pub(super) fn label_inputs(&self, label: super::Label, window: &mut Window, cx: &mut App) {
+    pub(super) fn label_inputs(&self, label: super::Translate, window: &mut Window, cx: &mut App) {
         self.filter.label_inputs(label, window, cx);
         self.sort.label_inputs(label, window, cx);
     }
