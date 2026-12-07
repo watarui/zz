@@ -208,7 +208,7 @@ pub enum DocumentEvent {
 
 /// ドキュメントが Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocumentCommand {
+pub enum DocumentEffect {
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
         text: String,
@@ -398,7 +398,7 @@ enum TrackedCheck {
 /// テキストの変化が何によるものか。
 ///
 /// エディタコンポーネントは、利用者の編集でも Shell の置き換えでも同じ知らせ（[`DocumentEvent::TextChanged`]）を
-/// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentCommand::Reload`]）を
+/// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentEffect::Reload`]）を
 /// 頼んだら、次に届く変化はその結果（ファイルと同じテキストの版）なので、ここに覚えておく
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChangeSource {
@@ -682,8 +682,8 @@ impl Document {
         }
     }
 
-    pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentCommand> {
-        use DocumentCommand::{Highlight, Notify, Persist};
+    pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentEffect> {
+        use DocumentEffect::{Highlight, Notify, Persist};
         match event {
             DocumentEvent::TextChanged(revision) => {
                 self.version += 1;
@@ -793,7 +793,7 @@ impl Document {
 
     /// git の状態が届いた: ファイルを開いてから初めてなら、設定が ON で管理されているファイル（追加前・無視は
     /// 管理の外）を読み取り専用にする。読み直すたび（保存・タブを選び直す）に届くが、2 度目からは何もしない
-    fn git_read(&mut self, status: Option<FileStatus>, config: &AppConfig) -> Vec<DocumentCommand> {
+    fn git_read(&mut self, status: Option<FileStatus>, config: &AppConfig) -> Vec<DocumentEffect> {
         let waiting = std::mem::replace(&mut self.tracked_check, TrackedCheck::Done);
         let tracked = status.is_some_and(FileStatus::is_tracked);
         // 待っている間は、利用者が読み取り専用を切り替えていないので編集できる
@@ -802,8 +802,8 @@ impl Document {
         }
         self.access = Access::ReadOnly;
         vec![
-            DocumentCommand::Notify(DocumentNotice::TrackedReadOnly),
-            DocumentCommand::Persist,
+            DocumentEffect::Notify(DocumentNotice::TrackedReadOnly),
+            DocumentEffect::Persist,
         ]
     }
 
@@ -813,7 +813,7 @@ impl Document {
         path: PathBuf,
         document: DecodedDocument,
         language: Language,
-    ) -> Vec<DocumentCommand> {
+    ) -> Vec<DocumentEffect> {
         self.language = language;
         self.location = Location::File(path);
         self.encoding = document.encoding;
@@ -829,17 +829,17 @@ impl Document {
         self.version += 1;
         self.next_change = ChangeSource::Reload;
         vec![
-            DocumentCommand::Reload {
+            DocumentEffect::Reload {
                 text: document.text,
             },
-            DocumentCommand::MoveCursor(0),
-            DocumentCommand::Highlight,
-            DocumentCommand::Persist,
+            DocumentEffect::MoveCursor(0),
+            DocumentEffect::Highlight,
+            DocumentEffect::Persist,
         ]
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
-    fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentCommand> {
+    fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentEffect> {
         let table = match choice.layout {
             Layout::Plain => self.options.table,
             Layout::Table => Override::On,
@@ -848,12 +848,12 @@ impl Document {
         if choice.language == self.language && table == self.options.table {
             return Vec::new();
         }
-        let highlight = (choice.language != self.language).then_some(DocumentCommand::Highlight);
+        let highlight = (choice.language != self.language).then_some(DocumentEffect::Highlight);
         self.language = choice.language;
         self.options.table = table;
         highlight
             .into_iter()
-            .chain([DocumentCommand::Persist])
+            .chain([DocumentEffect::Persist])
             .collect()
     }
 

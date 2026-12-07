@@ -70,6 +70,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("CellMenuPlace", "TableMenuPlace"),
     ("CellMenuState", "TableMenuState"),
     ("FindCommand", "FindEffect"),
+    ("DocumentCommand", "DocumentEffect"),
 ];
 
 /// フォルダの下の `.rs` すべて
