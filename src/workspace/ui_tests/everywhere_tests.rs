@@ -11,8 +11,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::command::CommandId;
 
 use super::{
-    Shown, act, file, input, open, open_path, open_vim, open_with, press, scratch, selected,
-    selected_document_text, selected_path, session, shown, tab_ids, without_vim,
+    PaletteScope, act, file, input, open, open_path, open_vim, open_with, palette_open, press,
+    scratch, selected, selected_document_text, selected_path, session, shown, tab_ids, without_vim,
 };
 use crate::actions::{CloseTab, ToggleCommandPalette, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
@@ -43,14 +43,23 @@ fn the_same_action_closes_search_everywhere(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     act(cx, ToggleSearchEverywhere);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Everywhere));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Everywhere
+    )));
     act(cx, ToggleSearchEverywhere);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     act(cx, ToggleCommandPalette);
     act(cx, ToggleSearchEverywhere);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Everywhere));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Everywhere
+    )));
     act(cx, ToggleCommandPalette);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
 }
 
 /// Vim の Normal で Space を 2 回打つと開く（`<Leader><Space>`）。2 回目の Space は入力欄に入らない
@@ -59,9 +68,12 @@ fn space_space_in_normal_mode_opens_search_everywhere(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_vim(cx, &host);
     press(cx, "space");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     press(cx, "space");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Everywhere));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Everywhere
+    )));
     let query = workspace.read_with(cx, |workspace, cx| {
         workspace
             .palette
@@ -71,7 +83,7 @@ fn space_space_in_normal_mode_opens_search_everywhere(cx: &mut TestAppContext) {
     assert_eq!(query.as_deref(), Some(""));
     // Esc で閉じると Normal に戻っている（`x` で 1 文字消える）
     press(cx, "escape");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     press(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -124,7 +136,7 @@ fn choosing_a_file_opens_it_or_selects_its_tab(cx: &mut TestAppContext) {
     act(cx, ToggleSearchEverywhere);
     input(cx, "b.txt");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 4]);
     assert_eq!(
         selected_path(&workspace, cx),
@@ -145,7 +157,7 @@ fn choosing_a_command_runs_and_remembers_it(cx: &mut TestAppContext) {
     act(cx, ToggleSearchEverywhere);
     input(cx, "workspace: new tab");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     assert_eq!(host.recent_commands(), [CommandId::NewTab]);
     act(cx, ToggleSearchEverywhere);
@@ -188,7 +200,7 @@ fn undo_and_redo_from_the_palette_without_vim(cx: &mut TestAppContext) {
     let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);
     assert_eq!(text(cx).as_deref(), Some("xabc"));
     run_from_palette(cx, "edit: undo");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(text(cx).as_deref(), Some("abc"));
     run_from_palette(cx, "edit: redo");
     assert_eq!(text(cx).as_deref(), Some("xabc"));
@@ -206,7 +218,7 @@ fn undo_and_redo_from_the_palette_with_vim(cx: &mut TestAppContext) {
     let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);
     assert_eq!(text(cx).as_deref(), Some("bc"));
     run_from_palette(cx, "edit: undo");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(text(cx).as_deref(), Some("abc"));
     run_from_palette(cx, "edit: redo");
     assert_eq!(text(cx).as_deref(), Some("bc"));

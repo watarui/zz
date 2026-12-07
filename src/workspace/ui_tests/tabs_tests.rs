@@ -13,9 +13,9 @@ use gpui_kit::{
 };
 
 use super::{
-    Shown, act, empty_tabs, input, last_told, open, open_path, open_with, pinned, press, primary,
-    render, scratch, selected, selected_document_text, selected_path, session, set_clipboard,
-    shown, tab_ids, told, with_vim,
+    PaletteScope, act, empty_tabs, input, last_told, open, open_path, open_with, pinned, press,
+    primary, render, scratch, selected, selected_document_text, selected_path, session,
+    set_clipboard, shown, tab_ids, told, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -529,7 +529,10 @@ fn vim_buffer_commands_select_and_list_tabs(cx: &mut TestAppContext) {
     press(cx, ":");
     input(cx, "ls");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Files));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Files
+    )));
 }
 
 /// `:b#` と `Ctrl-^`（`Ctrl-6`）は前にいたタブへ戻る（行き来する）。選んでいるタブを閉じても戻る先は残り、

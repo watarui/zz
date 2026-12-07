@@ -285,25 +285,17 @@ fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bo
     workspace.read_with(cx, |workspace, _| workspace.palette.is_some())
 }
 
-/// 開いているパレットの種類
-#[derive(Debug, PartialEq, Eq)]
-enum Shown {
-    Commands,
-    Files,
-    Everywhere,
-    Themes,
-    Ex,
-}
-
-fn shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Shown> {
+/// 開いているパレットの種類が `scope` に当たるか（開いていなければ `false`）
+fn shown(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    scope: impl FnOnce(&PaletteScope) -> bool,
+) -> bool {
     workspace.read_with(cx, |workspace, _| {
-        workspace.palette.as_ref().map(|open| match open.scope {
-            PaletteScope::Commands => Shown::Commands,
-            PaletteScope::Files => Shown::Files,
-            PaletteScope::Everywhere => Shown::Everywhere,
-            PaletteScope::Themes => Shown::Themes,
-            PaletteScope::Ex(_) => Shown::Ex,
-        })
+        workspace
+            .palette
+            .as_ref()
+            .is_some_and(|open| scope(&open.scope))
     })
 }
 

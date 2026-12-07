@@ -14,9 +14,9 @@ use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
 use super::{
-    Shown, act, file, input, last_told, open, open_path, open_vim, open_with, palette_open, press,
-    primary, render, scratch, selected, selected_document_text, selected_path, session, shown,
-    tab_ids, with_vim, without_vim,
+    PaletteScope, act, file, input, last_told, open, open_path, open_vim, open_with, palette_open,
+    press, primary, render, scratch, selected, selected_document_text, selected_path, session,
+    shown, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
@@ -77,13 +77,22 @@ fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut Tes
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     act(cx, ToggleCommandPalette);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
     act(cx, GoToFile);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Files));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Files
+    )));
     act(cx, SelectTheme);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Themes));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Themes
+    )));
     act(cx, SelectTheme);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// パレットを閉じると、選んでいるタブにフォーカスが戻る（そのまま打てる）
@@ -112,7 +121,7 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     act(cx, ToggleCommandPalette);
     press(cx, &primary("2"));
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     input(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -127,9 +136,12 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
     let saved = session(vec![scratch(1, "abc"), scratch(2, "")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
     press(cx, ":");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Ex));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Ex(_)
+    )));
     press(cx, &primary("2"));
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     press(cx, &primary("1"));
     // Normal モードに戻っている（`x` で 1 文字消える）
     press(cx, "x");
@@ -211,7 +223,7 @@ fn an_ordinary_command_from_the_vim_command_palette_runs_and_leaves_the_command_
     // 先頭の行は打ったものを Vim のコマンドとして実行する行なので、次の行のふつうのコマンドを選ぶ
     press(cx, "down");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(soft_wraps(&workspace, cx), [false]);
     press(cx, "x");
     assert_eq!(
@@ -232,14 +244,17 @@ fn an_editing_vim_command_in_a_read_only_tab_is_refused_and_leaves_the_command_l
     press(cx, ":");
     input(cx, "s/a/z/");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("abc")
     );
     // Normal モードなので、`:` でまたパレットが開く
     press(cx, ":");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Ex));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Ex(_)
+    )));
 }
 
 // ---- テーマ ----
@@ -331,7 +346,10 @@ fn clicking_the_command_bar_opens_the_command_palette_over_it(cx: &mut TestAppCo
     let bar = cx.update(|window, _| window.find("command-bar").bounds());
     cx.update(|window, cx| window.click("command-bar", cx));
     cx.run_until_parked();
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
     render(cx);
     let palette = cx.update(|window, _| window.find("palette").bounds());
     assert_eq!(
