@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::find::Panel;
 use zz_core::command::CommandId;
 use zz_core::config::Stroke;
 use zz_core::vim::keymap::Chord;
@@ -572,6 +573,63 @@ fn leader_and_question_mark_open_the_overview(cx: &mut TestAppContext) {
     assert_eq!(overview(&view, cx), None);
 }
 
+/// 一覧を出している間の `<Leader>?` は閉じる（`<Leader>` のキーで閉じたあと、`?` で開き直さない。macOS の
+/// ステータスバーの案内 `Space ?` で開いた一覧を、同じキーで閉じられる）。F1 で開いた一覧も同じ。閉じたあとの
+/// `<Leader>?` はまた開く
+#[gpui_kit::test]
+fn leader_and_question_mark_close_the_overview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, " ?");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, " ?");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    keys(cx, " ?");
+    assert!(overview(&view, cx).is_some(), "閉じたあとはまた開く");
+    keys(cx, "<f1><f1> ?");
+    assert_eq!(overview(&view, cx), None);
+    assert_eq!(text(&view, cx), TEXT);
+}
+
+/// `<Leader>` と、一覧を開くキーを設定で変えていても、一覧を出している間にそのキーで閉じる
+#[gpui_kit::test]
+fn the_leader_keys_of_the_settings_also_close_the_overview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |config| {
+        config.vim.leader = Some(Chord::Char(','));
+        config.keys.leader.insert('?', None);
+        config
+            .keys
+            .leader
+            .insert('h', Some(CommandId::ToggleKeyGuide));
+    });
+    keys(cx, ",h");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, ",h");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+}
+
+/// 一覧を出している間に `<Leader>` のあとほかのキーを打てば、今までどおり閉じてそのコマンドが走る（`<Leader>/` で
+/// 検索バーが開く）。割り当てのないキーで終えても閉じ、そのあとの `<Leader>?` は一覧を開く
+#[gpui_kit::test]
+fn other_keys_after_the_leader_close_the_overview_and_run(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "<f1> x");
+    assert_eq!(overview(&view, cx), None);
+    assert_eq!(
+        text(&view, cx),
+        TEXT,
+        "割り当てのないキーは打ちかけごと捨てる"
+    );
+    keys(cx, " ?");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, " /");
+    assert_eq!(overview(&view, cx), None);
+    let panel = view.read_with(cx, |view, _| view.find.machine().panel());
+    assert_eq!(panel, Some(Panel::Find));
+}
+
 /// Esc は一覧を閉じるだけ（Visual のまま）。ほかのキーは、閉じてからそのまま効く
 #[gpui_kit::test]
 fn escape_only_closes_the_overview_and_other_keys_still_work(cx: &mut TestAppContext) {
@@ -616,6 +674,17 @@ fn the_overview_in_the_table_view_lists_the_table_keys(cx: &mut TestAppContext) 
     assert_eq!(overview(&view, cx), None);
     assert!(!drawn(cx));
     assert_eq!(super::cursor(&view, cx), (1, 0));
+}
+
+/// 表表示でも、一覧を出している間の `<Leader>?` は閉じる
+#[gpui_kit::test]
+fn leader_and_question_mark_close_the_overview_in_the_table_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, " ?");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, " ?");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
 }
 
 /// 設定でキーガイドを切っていても、F1 の一覧は出す（開くと頼まれたもの）

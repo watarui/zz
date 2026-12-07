@@ -160,8 +160,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
     (
-        "An empty last line left by an edit is a line even if the cursor has not been on it: `<C-v>j$d` on `ab`, `cd` empties both lines, and `j` goes to line 2",
-        "編集で残った空の最後の行は、カーソルが乗っていなくても 1 行: `ab` `cd` の 2 行を `<C-v>j$d` で空にすると、`j` で 2 行目へ動く",
+        "An empty last line brought back by undo or redo does not count as a line until the cursor goes onto it (the same keys stay on line 1). One added by an edit with Vim keys counts at once, as in Neovim",
+        "元に戻す・やり直すで戻った空の最後の行は、カーソルが乗るまで行に数えない（同じキーは 1 行目にとどまる）。Vim のキーの編集で足したものは、Neovim と同じくすぐに行に数える",
+    ),
+    (
+        "An empty last line brought back by undo or redo is a line: on `abc`, `]<Space>u<C-r>j` goes to line 2",
+        "元に戻す・やり直すで戻った空の最後の行は 1 行: `abc` で `]<Space>u<C-r>j` は 2 行目へ動く",
     ),
     ("Angle brackets", "山括弧"),
     (
@@ -1819,10 +1823,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "待っている間にテキストが変わったので、当てませんでした",
     ),
     (
-        "The text now ends with a line break, and until the cursor goes onto the empty line after it, that line does not count as a line (the same `<C-v>j$dj` stays on line 1)",
-        "テキストが改行で終わる形になり、カーソルが乗るまでは、その後ろの空の行を行に数えない（同じ `<C-v>j$dj` は 1 行目にとどまる）",
-    ),
-    (
         "The undo history did not match the text, so it was cleared (nothing was undone)",
         "元に戻す履歴がテキストと合わなかったので、履歴を捨てました（何も戻していません）",
     ),
@@ -2273,8 +2273,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz はマクロを打ったキーのまま持ち、記録と再生をキーの処理の中で済ませる。その代わり、マクロを貼って直して取り込み直すことはできない",
     ),
     (
-        "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. Until the cursor goes onto an empty last line, it cannot be told apart from that",
-        "zz はテキストを保存する形のまま持つ: 終わりの改行は最後の行の終わりで、Neovim がファイルを開いたときと同じ。空の最後の行は、カーソルが乗るまでこれと見分けられない",
+        "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. The undo history keeps only the changes to the text, so an empty last line it brings back cannot be told apart from that",
+        "zz はテキストを保存する形のまま持つ: 終わりの改行は最後の行の終わりで、Neovim がファイルを開いたときと同じ。元に戻す履歴はテキストの変更だけを持つので、戻した空の最後の行をこれと見分けられない",
     ),
     ("zz keys", "zz のキー"),
     ("zz only", "zz 独自"),

@@ -47,7 +47,7 @@ pub use state::Settings;
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, Typing};
+use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine, Typing};
 
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`Command::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
@@ -99,10 +99,10 @@ pub struct Vim {
     one_command: Option<OneCommand>,
     /// 改行で終わるテキストの後ろの空の行（終わりの空の行）を、行として覚えているか。キーなどを受けるたびに見る
     /// カーソル（Visual モードなら動く側の端、Insert モードで Vim の外で動いたなら動く前の位置も）が 1 度でも
-    /// 乗ったら覚え、テキストが改行で終わらなくなったら忘れる（[`text::VimText::at_cursor`]）。ファイルを読み
-    /// 直したときも忘れる（[`Vim::text_reloaded`]）。覚えていなければ、最後の改行は最後の行の終わりの印
-    /// （Neovim がファイルを読んだときと同じ）
-    trailing_line: bool,
+    /// 乗ったら覚え、テキストが改行で終わらなくなったら忘れる（[`text::VimText::at_cursor`]）。改行で終わらなかった
+    /// テキストが Vim の編集で改行で終わったときも覚える（[`TrailingLine::Edited`]）。ファイルを読み直したときも
+    /// 忘れる（[`Vim::text_reloaded`]）
+    trailing_line: TrailingLine,
 }
 
 impl Default for Vim {
@@ -124,7 +124,7 @@ impl Vim {
             macro_depth: 0,
             retyping: false,
             one_command: None,
-            trailing_line: false,
+            trailing_line: TrailingLine::Forgotten,
         }
     }
 
@@ -136,7 +136,13 @@ impl Vim {
     /// ファイルを読み直した（開き直した）: 終わりの空の行を行として覚えていたら忘れる（ファイルから開いただけの
     /// テキストと同じく、最後の改行は最後の行の終わりの印）
     pub fn text_reloaded(&mut self) {
-        self.trailing_line = false;
+        self.trailing_line = TrailingLine::Forgotten;
+    }
+
+    /// 終わりの空の行を行として覚えているか（カーソルが乗った・Vim の編集で足した）。テキストが改行で終わるかは
+    /// 見ない（使う所で [`text::VimText::at_cursor`] が見る）
+    fn remembers_trailing_line(&self) -> bool {
+        self.trailing_line != TrailingLine::Forgotten
     }
 
     /// Vim の外（マウスなど）でカーソルが動いた先が、改行で終わるテキストの後ろの空の行（エディタコンポーネントは
@@ -148,7 +154,7 @@ impl Vim {
     /// Shell が自分で置いたもの（チャットの書き始め・差分の印の行など）は置き直さない
     #[must_use]
     pub fn off_trailing_line<T: TextSource + ?Sized>(&self, text: &T, offset: usize) -> usize {
-        if self.trailing_line {
+        if self.remembers_trailing_line() {
             offset
         } else {
             text::VimText::new(text).off_trailing_line(offset)

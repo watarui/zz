@@ -53,7 +53,8 @@ pub fn grapheme_width(grapheme: &str, column: usize, tab_width: usize) -> usize 
 
 pub struct VimText<'a, T: TextSource + ?Sized> {
     source: &'a T,
-    /// 改行で終わるテキストの後ろの空の行を行として数えるか（カーソルが乗ったことがあるとき。[`Self::last_line`]）
+    /// 改行で終わるテキストの後ろの空の行を行として数えるか（カーソルが乗ったことがあるとき・Vim の編集で足したとき。
+    /// [`Self::last_line`]）
     trailing_line: bool,
     /// 直前に読んだ行（行番号と中身）
     cache: RefCell<Option<(usize, String)>>,
@@ -119,15 +120,21 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    /// カーソルが `cursor` にあるときのテキスト。改行で終わるテキストの後ろの空の行は、前にカーソルが乗ったのを
-    /// 覚えている（`remembered`）か、いまカーソルがその上にあれば、行として数える（[`Self::last_line`]）
+    /// カーソルが `cursor` にあるときのテキスト。改行で終わるテキストの後ろの空の行は、覚えている（`remembered`。
+    /// 前にカーソルが乗った・Vim の編集で足した）か、いまカーソルがその上にあれば、行として数える（[`Self::last_line`]）
     pub fn at_cursor(source: &'a T, cursor: usize, remembered: bool) -> Self {
         let mut text = Self::new(source);
         let last = text.raw_last_line();
-        // キーのたびに呼ぶので、最後の行の中身は読まない（長い 1 行のテキストでも写さない）
-        let ends_with_newline = last > 0 && source.line_start(last) == source.len();
-        text.trailing_line = ends_with_newline && (remembered || text.line(cursor) == last);
+        text.trailing_line =
+            text.raw_ends_with_newline() && (remembered || text.line(cursor) == last);
         text
+    }
+
+    /// 改行で終わるか（後ろの空の行を行として数えるかによらない。[`Self::ends_with_newline`] は数えるなら false）。
+    /// キーのたびに呼ぶので、最後の行の中身は読まない（長い 1 行のテキストでも写さない）
+    pub fn raw_ends_with_newline(&self) -> bool {
+        let last = self.raw_last_line();
+        last > 0 && self.source.line_start(last) == self.source.len()
     }
 
     /// 改行で終わるテキストの後ろの空の行を行として数えるか（改行で終わらないテキストなら false。Vim は次に
@@ -170,9 +177,10 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     ///
     /// ただし、カーソルが 1 度でもその空の行に乗ったら（[`Self::at_cursor`]。新しいタブで打って Enter・
     /// 改行で終わらないテキストで `o<Esc>` と行を足したときなど）、利用者が足した行として数える（Vim のバッファには
-    /// カーソルの乗る行しかないので、そこから離れても `j` `G` `J` が Vim と同じになる）。ファイルから開いただけで
-    /// 乗っていない行へ、利用者がマウスなどで動かしたときは、Shell が最後の行へ置き直す
-    /// （[`Self::off_trailing_line`]）
+    /// カーソルの乗る行しかないので、そこから離れても `j` `G` `J` が Vim と同じになる）。改行で終わらなかった
+    /// テキストを Vim の編集が改行で終わるようにしたとき（`]<Space>`・矩形で最後の行を空にするなど）も、その編集で
+    /// 足した行として数える。ファイルから開いただけで乗っていない行へ、利用者がマウスなどで動かしたときは、Shell が
+    /// 最後の行へ置き直す（[`Self::off_trailing_line`]）
     pub fn last_line(&self) -> usize {
         let last = self.raw_last_line();
         if !self.trailing_line && last > 0 && self.line_range(last).is_empty() {

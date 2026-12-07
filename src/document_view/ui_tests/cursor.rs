@@ -250,6 +250,27 @@ fn a_remembered_empty_last_line_takes_clicks(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 4);
 }
 
+/// 改行で終わらなかったテキストが Vim の編集で改行で終わったら、カーソルが乗っていなくても、その後ろの空の行は
+/// 行のまま: `]<Space>` で足した行へ `j` で行け、次のキーを打つ前に Normal モードでマウスで押してもそこに置く。
+/// 新しいタブで `Ofoo<Esc>` のあとも `j` で 2 行目へ（Neovim は同じキーで 2 行目）
+#[gpui_kit::test]
+fn an_empty_last_line_made_by_a_vim_edit_stays_a_line(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, "abc");
+    keys(cx, "] j");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(text_cursor(&view, cx), 4);
+    let (view, cx) = open_scratch(cx, &host, "abc");
+    keys(cx, "] ");
+    assert_eq!(text_cursor(&view, cx), 0);
+    click_at(&view, cx, 4);
+    assert_eq!(text_cursor(&view, cx), 4);
+    let (view, cx) = open_scratch(cx, &host, "");
+    keys(cx, "Ofoo<esc>j");
+    assert_eq!(text(&view, cx), "foo\n");
+    assert_eq!(text_cursor(&view, cx), 4);
+}
+
 // MARK: 元に戻す / やり直す
 
 /// Vim の `u` で元に戻すと、カーソルは変わり始めた所へ動く（エディタコンポーネントは動かさない）

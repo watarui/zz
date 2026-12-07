@@ -1,13 +1,14 @@
 //! 改行で終わるテキストの後ろの空の行（終わりの空の行）を、行として数えるか。
 //!
 //! ファイルを開いただけなら数えない（Neovim がファイルを読んだときと同じく、最後の改行は最後の行の終わりの印）。
-//! カーソルが 1 度でも乗ったら、利用者が足した行として覚えて数える。テキストが改行で終わらなくなったとき・
-//! ファイルを読み直したときに忘れる。
+//! カーソルが 1 度でも乗ったら、利用者が足した行として覚えて数える。改行で終わらなかったテキストが Vim の編集で
+//! 改行で終わったときも覚える。テキストが改行で終わらなくなったとき・ファイルを読み直したときに忘れる。
 //!
 //! 期待値は `nvim --clean --headless` で確かめた（改行で終わらないテキストは、空のファイルか、同じ行の
 //! ファイルから打ち始めて同じバッファにした）
 
 use super::Harness;
+use crate::text::Buffer;
 use crate::vim::Event;
 
 /// 新しいタブで打って足した終わりの空の行は、カーソルが離れても行のまま（`k` で上がって `j` で戻れる。
@@ -75,14 +76,59 @@ fn moving_off_the_empty_last_line_outside_vim_in_insert_mode_remembers_it() {
     assert_eq!(vim.marked(), "abc\n|");
 }
 
-/// テキストが改行で終わらなくなったら忘れる。あとで改行で終わっても、カーソルが乗るまでは行として数えない
-/// （`d` を打つ前は終わりの空の行にいた。`gg<C-v>j$d` で 2 行とも空にしても、`j` は動かない。Neovim は 2 行目へ
-/// 動く。台帳の `Skip::EmptyLastLine`）
+/// 改行で終わらなかったテキストが Vim の編集で改行で終わったら、カーソルが乗っていなくても、その後ろの空の行を
+/// 覚える（Neovim はどれも同じキーで同じ行とカーソル。`]<Space>` は空の行を下に足し、カーソルは動かない）
+#[test]
+fn an_empty_last_line_made_by_a_vim_edit_stays_a_line() {
+    for (marked, keys, expected) in [
+        ("|abc", "] j", "abc\n|"),
+        // 空のテキストの上に行を開く・行単位のレジスタを上に貼る
+        ("|", "Ofoo<Esc>j", "foo\n|"),
+        ("|", "ifoo<Esc>yyddPj", "foo\n|"),
+        // 矩形で 2 行とも空にする
+        ("|ab\ncd", "<C-v>j$dj", "\n|"),
+        // 改行で終わるようになったあとで乗っていない行も、`G` で行ける
+        ("|abc", "] G", "abc\n|"),
+        // `.` とマクロの再生でも同じ（Neovim は `]<Space>u.j` と `qq]<Space>qu@qj` で 2 行目）
+        ("|abc", "] u.j", "abc\n|"),
+        ("|abc", "qq] qu@qj", "abc\n|"),
+    ] {
+        let mut vim = Harness::new(marked);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{marked:?} {keys}");
+    }
+}
+
+/// 編集の前から改行で終わっていたテキスト（ファイルから開いたもの）は、編集で改行で終わったままでも、後ろの空の
+/// 行を行として数えない（Neovim は `abc` と改行のファイルで `yyp` のあと、`j` `G` とも 2 行目のまま）
+#[test]
+fn an_edit_of_a_text_ending_with_a_newline_adds_no_empty_line() {
+    for keys in ["yypj", "yypkG"] {
+        let mut vim = Harness::new("|abc\n");
+        vim.keys(keys);
+        assert_eq!(vim.marked(), "abc\n|abc\n", "{keys}");
+    }
+}
+
+/// 元に戻す・やり直すは Vim の編集に数えない。やり直して改行で終わっても、カーソルが乗るまでは後ろの空の行を
+/// 行として数えない（Neovim は `]<Space>u<C-r>j` で 2 行目へ動く。台帳の決めごと）
+#[test]
+fn redoing_does_not_bring_back_the_empty_last_line() {
+    let mut vim = Harness::new("|abc");
+    vim.keys("] u<C-r>j");
+    assert_eq!(vim.marked(), "|abc\n");
+}
+
+/// テキストが改行で終わらなくなったら忘れる。あとで Vim の外の編集（表表示・AI バーなど）で改行で終わっても、
+/// カーソルが乗るまでは行として数えない
 #[test]
 fn the_empty_last_line_is_forgotten_once_the_text_stops_ending_with_a_newline() {
     let mut vim = Harness::new("|");
-    vim.keys("iabc<CR>d<Esc>gg<C-v>j$dj");
-    assert_eq!(vim.marked(), "|\n");
+    vim.keys("iabc<CR><Esc>kJ0");
+    assert_eq!(vim.marked(), "|abc");
+    vim.text = Buffer::new("abc\n".to_string());
+    vim.keys("j");
+    assert_eq!(vim.marked(), "|abc\n");
 }
 
 /// ファイルを読み直したら忘れる（ファイルから開いただけのテキストと同じく、`j` `G` は最後の空の行へ行かない）
@@ -96,7 +142,8 @@ fn reloading_forgets_the_empty_last_line() {
 }
 
 /// Normal モードでマウスが終わりの空の行を押したとき、覚えていればそこに置く。覚えていなければ（ファイルから
-/// 開いただけ）最後の行の頭へ置き直す（Shell が置き直してから Vim に知らせる）
+/// 開いただけ）最後の行の頭へ置き直す（Shell が置き直してから Vim に知らせる）。Vim の編集で足した行は、
+/// 次のキーを打つ前に押してもそこに置く
 #[test]
 fn a_click_on_a_remembered_empty_last_line_stays_there() {
     let mut vim = Harness::new("|");
@@ -104,4 +151,7 @@ fn a_click_on_a_remembered_empty_last_line_stays_there() {
     assert_eq!(vim.vim.off_trailing_line(&vim.text, 4), 4);
     let opened = Harness::new("|abc\n");
     assert_eq!(opened.vim.off_trailing_line(&opened.text, 4), 0);
+    let mut added = Harness::new("|abc");
+    added.keys("] ");
+    assert_eq!(added.vim.off_trailing_line(&added.text, 4), 4);
 }

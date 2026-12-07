@@ -99,15 +99,6 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
     }
 }
 
-/// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。表表示でも）: コマンドの表の Action を、キーで呼んだのと
-/// 同じくフォーカスのある所から送る（送るのは今の処理を終えたあと）
-pub(super) fn run_app(command: CommandId, window: &mut Window, cx: &mut App) {
-    match crate::registry::action(command) {
-        Some(action) => window.dispatch_action(action, cx),
-        None => log::error!("no action for the command {}", command.as_str()),
-    }
-}
-
 /// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）。
 ///
 /// エディタコンポーネントの見えている行は、下の端で欠けた行と、余分に描く 1 行も含む。Vim には全部見えている
@@ -159,6 +150,19 @@ impl ScreenRows for EditorRows<'_> {
 }
 
 impl DocumentView {
+    /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。表表示でも）: コマンドの表の Action を、キーで呼んだのと
+    /// 同じくフォーカスのある所から送る（送るのは今の処理を終えたあと）。基本のキーの一覧をその `<Leader>` のキーで
+    /// 閉じたなら、一覧を開くコマンドは呼ばない（[`Self::keeps_overview_closed`]）
+    pub(super) fn run_app(&self, command: CommandId, window: &mut Window, cx: &mut App) {
+        if self.keeps_overview_closed(command) {
+            return;
+        }
+        match crate::registry::action(command) {
+            Some(action) => window.dispatch_action(action, cx),
+            None => log::error!("no action for the command {}", command.as_str()),
+        }
+    }
+
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
     pub(super) fn send(
         &mut self,
@@ -357,7 +361,7 @@ impl DocumentView {
             Command::RunShell(command) => self.run_shell(command, window, cx),
             Command::Filter { range, command } => self.filter(range, command, window, cx),
             Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
-            Command::RunApp(command) => run_app(command, window, cx),
+            Command::RunApp(command) => self.run_app(command, window, cx),
         }
         true
     }

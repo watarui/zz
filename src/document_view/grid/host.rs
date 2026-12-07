@@ -199,9 +199,7 @@ impl DocumentView {
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
                 Effect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
-                Effect::RunApp(command) => {
-                    crate::document_view::vim_commands::run_app(*command, window, cx);
-                }
+                Effect::RunApp(command) => self.run_app(*command, window, cx),
                 Effect::Notify(notice) => {
                     self.notify(notice);
                 }
