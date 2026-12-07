@@ -23,7 +23,7 @@ use zz_core::vim::{
 
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
-use super::editor::TextChange;
+use super::editor::{Screen, TextChange};
 use super::saving::AfterSave;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
 use crate::rope_text::RopeText;
@@ -102,22 +102,47 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
 
 /// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）。
 ///
-/// エディタコンポーネントの見えている行は、下の端で欠けた行と、余分に描く 1 行も含む。Vim には全部見えている
-/// 行だけを渡す（`L` や `Ctrl-Y` が欠けた行へカーソルを置くと、エディタが見える所へスクロールし直す）。
-/// 折り返した行は段の数で数えるので、折り返しが多いと実際より多めになる
+/// Vim には、全部見えている段（上下の端で欠けた段を除く。[`Screen::full_rows`]）の行だけを渡す（`H` `L` や
+/// `Ctrl-Y` が欠けた行へカーソルを置くと、[`DocumentView::reveal_cursor`] が見える所へスクロールし直す）。
+/// 余白（`scroll_margin`）は、キーで動いたあとに空ける段の数と同じ。折り返した行は、端の段が見えていれば
+/// 見えている行に数える
 pub(super) fn viewport(state: &EditorState) -> Viewport {
-    match state.visible_row_range() {
-        Some(rows) if !rows.is_empty() => {
-            let full = super::editor::screen_rows(state).unwrap_or(rows.len());
-            let end = rows.end.min(rows.start + full.max(1));
-            Viewport {
-                page_lines: end - rows.start,
-                visible_lines: Some(rows.start..=end - 1),
-                scroll_margin: super::editor::scroll_margin(full),
-            }
-        }
-        _ => Viewport::default(),
+    let Some(screen) = Screen::of(state) else {
+        return Viewport::default();
+    };
+    let map = state.display_map();
+    let Some(last_row) = map.display_row_count().checked_sub(1) else {
+        return Viewport::default();
+    };
+    let full = screen.full_rows();
+    let first = full.start.min(last_row);
+    let last = full.end.saturating_sub(1).clamp(first, last_row);
+    let lines = map.display_row_to_buffer_line(first)..=map.display_row_to_buffer_line(last);
+    Viewport {
+        page_lines: lines.clone().count(),
+        visible_lines: Some(lines),
+        scroll_margin: super::editor::scroll_margin(screen.rows()),
     }
+}
+
+/// 表示をスクロールする依頼か（`Ctrl-E` `Ctrl-Y` `Ctrl-D` `Ctrl-F` `zt` `zz` `zb` など）
+fn scrolls_view(effect: &VimEffect) -> bool {
+    matches!(
+        effect,
+        VimEffect::ScrollLines(_) | VimEffect::ScrollCursorTo(_)
+    )
+}
+
+/// 利用者のキーから起きたことか（動いたカーソルの上下に余白を空けて見せる）。マウスなど Vim の外で選択が
+/// 変わった知らせ・Vim を ON にした知らせ・クリップボードを読んだ知らせは、カーソルを見せるためにスクロールしない
+const fn follows_keys(event: &Event<'_>) -> bool {
+    matches!(
+        event,
+        Event::Key(_)
+            | Event::CommandLineChanged(_)
+            | Event::CommandLineSubmitted(_)
+            | Event::CommandLineCancelled
+    )
 }
 
 /// エディタコンポーネントの折り返しから、行の段を答える（`gj` `gk`）。
@@ -173,6 +198,7 @@ impl DocumentView {
     ) -> bool {
         // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
         let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.machine.clone());
+        let cursor_before = self.shown_cursor(cx);
         let reaction = self.handle_in_vim(event, cx);
         // 依頼を当てる間に渡す知らせ（元に戻したあとの `SelectionChanged`）で上書きされる前に読む
         let failed = self.vim.machine.failed();
@@ -199,6 +225,7 @@ impl DocumentView {
         // 元に戻す履歴の段: キー 1 つで当てる依頼の全部を 1 段にする。Insert・置換モードに入ったなら、抜けるまでを
         // 1 段にする（入る前に開くので `cw` の消す編集も、抜けたあとで閉じるので抜ける Esc で当てる編集も入る）
         let edits = effects.iter().any(VimEffect::edits_text);
+        let scrolls = effects.iter().any(scrolls_view);
         self.open_typing_step(cx);
         if edits {
             self.begin_history_step(cx);
@@ -208,6 +235,11 @@ impl DocumentView {
             self.commit_history_step(cx);
         }
         self.close_typing_step(cx);
+        // キーでカーソルが動いたら、上下に余白を空けて見せる。スクロールの依頼（`Ctrl-E` `zt` など）があれば、
+        // Vim がその表示の中で余白を空けた所にカーソルを置いているので、表示はその依頼に任せる
+        if follows_keys(&event) && !scrolls && self.shown_cursor(cx) != cursor_before {
+            self.reveal_cursor(cx);
+        }
         self.expect_current_selection(cx);
         // フォーカスを持っていない画面（作ったばかりで、まだ選ばれていないタブなど）は、自分からフォーカスを取らない。
         // 見せるときに `on_selected` が置く。
@@ -339,7 +371,6 @@ impl DocumentView {
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
             VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
             VimEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request)),
-            // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
             VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
             VimEffect::SetOption(option, toggle) => {

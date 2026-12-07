@@ -90,6 +90,40 @@ impl ScreenLine {
     }
 }
 
+/// `H` `M` `L` の行き先（`line`）を、見えている行（`visible`）の上下に `margin` 行を残す内側へ寄せる
+/// （Neovim の 'scrolloff' の `cursor_correct`）。見えている一番上がテキストの頭なら上には残さず、最後の行
+/// （`last_line`）が見えていれば下には残さない。見えている行が足りなければ、下と上から 1 行ずつ交互に削って
+/// 残った所へ寄せる（Neovim と同じ順）。
+///
+/// total function: 見えている行が逆さでも、`margin` が見えている行より多くても行番号を返す。
+fn keep_margin(
+    line: usize,
+    visible: &RangeInclusive<usize>,
+    last_line: usize,
+    margin: usize,
+) -> usize {
+    let top = (*visible.start()).min(last_line);
+    let bottom = (*visible.end()).min(last_line).max(top);
+    let above_wanted = if top == 0 { 0 } else { margin };
+    let below_wanted = if *visible.end() >= last_line {
+        0
+    } else {
+        margin
+    };
+    let (mut low, mut high) = (top, bottom);
+    let (mut above, mut below) = (0, 0);
+    while (above < above_wanted || below < below_wanted) && low < high {
+        if below < below_wanted && (below <= above || above >= above_wanted) {
+            below += 1;
+            high -= 1;
+        } else {
+            above += 1;
+            low += 1;
+        }
+    }
+    line.clamp(low, high)
+}
+
 /// `Ctrl-D` `Ctrl-U`（`half`）と `Ctrl-F` `Ctrl-B` で動かす行数。`page` は 1 画面の行数。
 ///
 /// 半画面は回数があればその行数、1 画面は上下 2 行を重ねて残した行数を回数倍する。
@@ -540,7 +574,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             Motion::Screen(screen) => {
                 let visible = self.view.viewport.visible_lines.as_ref()?;
-                let target_line = screen.line(visible, text.last_line());
+                let last_line = text.last_line();
+                let mut target_line = screen.line(visible, last_line);
+                // オペレータがなければ、エディタが上下に残す行の内側へ寄せる（寄せないと、エディタが残す行の分だけ
+                // スクロールする）。`dH` `yL` は寄せない（Neovim と同じ）
+                if operator.is_none() {
+                    let margin = self.view.viewport.scroll_margin;
+                    target_line = keep_margin(target_line, visible, last_line, margin);
+                }
                 (
                     text.display_offset(target_line, self.kept_column(from), self.tab_width()),
                     MotionKind::Linewise,
@@ -889,6 +930,22 @@ mod tests {
     }
 
     #[test]
+    fn screen_lines_keep_the_margin_inside_the_visible_lines() {
+        let visible = 10..=31;
+        assert_eq!(keep_margin(10, &visible, 99, 3), 13);
+        assert_eq!(keep_margin(31, &visible, 99, 3), 28);
+        assert_eq!(keep_margin(20, &visible, 99, 3), 20);
+        // 残す行がなければ動かさない
+        assert_eq!(keep_margin(10, &visible, 99, 0), 10);
+        // 見えている一番上がテキストの頭なら上には、最後の行が見えていれば下には残さない
+        assert_eq!(keep_margin(0, &(0..=21), 99, 3), 0);
+        assert_eq!(keep_margin(99, &(79..=100), 99, 3), 99);
+        // 見えている行が足りなければ、下と上から交互に削った所（5 行なら真ん中）
+        assert_eq!(keep_margin(10, &(10..=14), 99, 3), 12);
+        assert_eq!(keep_margin(14, &(10..=14), 99, 3), 12);
+    }
+
+    #[test]
     fn half_page_scrolls_half_a_page_or_the_count() {
         assert_eq!(scroll_lines(true, 30, None), 15);
         assert_eq!(scroll_lines(true, 30, Some(4)), 4);
@@ -918,6 +975,22 @@ mod tests {
                 let line = screen.line(&visible, last_line);
                 prop_assert!((top..=bottom).contains(&line), "{screen:?} → {line}");
             }
+        }
+
+        /// 寄せた行き先も、見えている行（テキストの中にある分）から出ない
+        #[test]
+        fn keeping_the_margin_stays_within_the_visible_lines(
+            start in 0usize..200,
+            height in 0usize..100,
+            last_line in 0usize..300,
+            line in 0usize..300,
+            margin in 0usize..20,
+        ) {
+            let visible = start..=start + height;
+            let top = start.min(last_line);
+            let bottom = (start + height).min(last_line);
+            let kept = keep_margin(line, &visible, last_line, margin);
+            prop_assert!((top..=bottom).contains(&kept), "{line} → {kept}");
         }
 
         /// 回数を付けなければ、スクロールは少なくとも 1 行動く

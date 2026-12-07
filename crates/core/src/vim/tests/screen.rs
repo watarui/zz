@@ -223,6 +223,38 @@ fn ctrl_e_and_ctrl_y_scroll_and_keep_the_cursor_on_the_screen() {
     assert_eq!(vim.others, Vec::new());
 }
 
+/// `H` `M` `L` は、エディタがカーソルの上下に残す行（3 行）の内側へ寄せる。行き先は Neovim
+/// （`nvim --clean --headless`、画面は 22 行）で 'scrolloff' を 3 にして確かめた（既定の 0 なら `H` は見えている
+/// 一番上の行）。見えている一番上がテキストの頭なら上には、最後の行が見えていれば下には残さない。オペレータの
+/// あと（`dH`）は寄せない
+#[test]
+fn h_m_and_l_keep_the_scroll_margin() {
+    // （カーソルの行, 見えている一番上の行, キー, そのあとのカーソルの行）
+    let cases = [
+        (19, 10, "H", 13),
+        (19, 10, "2H", 13),
+        (19, 10, "5H", 14),
+        (19, 10, "L", 28),
+        (19, 10, "2L", 28),
+        (19, 10, "M", 20),
+        (19, 10, "VH", 13),
+        (9, 0, "H", 0),
+        (89, 79, "L", 99),
+        (89, 78, "L", 99),
+    ];
+    for (line, top, keys, after) in cases {
+        let mut vim = hundred_lines(line, top, 3);
+        vim.keys(keys);
+        assert_eq!(cursor_line(&vim), after, "{keys} from {top}");
+        assert_eq!(vim.others, Vec::new(), "{keys} from {top}");
+    }
+    // `dH` は見えている一番上の行から消す（11〜20 行目の 10 行）
+    let mut vim = hundred_lines(19, 10, 3);
+    vim.keys("dH");
+    assert_eq!(vim.text.as_str().lines().count(), 90);
+    assert_eq!(cursor_line(&vim), 10);
+}
+
 /// 動かしたカーソルは列を保つ（短い行を通っても戻る）
 #[test]
 fn ctrl_e_keeps_the_column() {
