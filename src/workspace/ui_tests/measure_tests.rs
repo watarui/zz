@@ -45,7 +45,7 @@ fn measure_session_snapshot(cx: &mut TestAppContext) {
         host.sessions().len() - written,
         started.elapsed()
     );
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 /// セッションから戻す時間（`session.restore`）を測る。10 MB の保存済みのファイル 3 つと、保存していない
@@ -80,5 +80,5 @@ fn measure_session_restore(cx: &mut TestAppContext) {
     let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
     cx.run_until_parked();
     eprintln!("restored and drawn: {:?}", started.elapsed());
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }

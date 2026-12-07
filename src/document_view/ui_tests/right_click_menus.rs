@@ -1,6 +1,6 @@
 //! 本文と表の右クリックメニューの中身（Linux で描くメニューを読む）。
 //!
-//! 並びと名前はコマンドの表から作る（[`context_menu::entries`]・[`table::table_menu`] の単体テストで確かめる）。
+//! 並びと名前はコマンドの表から作る（[`body_menu::entries`]・[`table::table_menu`] の単体テストで確かめる）。
 //! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることと、
 //! 表のセルのない所でも、そこに当たる項目のメニューが出ることを見る。
 
@@ -19,7 +19,8 @@ use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::super::context_menu::{self, Entry};
+use super::super::body_menu;
+use super::super::menu_parts::Entry;
 use super::super::table::{self, MenuContext, MenuScope, column_number_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
 use crate::actions::{FilterByCellValue, NoHeaderRow, ToggleReadOnly};
@@ -61,7 +62,7 @@ fn open_in_root<'a>(
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.activate(window, cx));
+        view.update(cx, |view, cx| view.on_selected(window, cx));
         window.render_frame(cx);
     });
     (view, cx)
@@ -136,12 +137,12 @@ fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.txt", "abc\n", |_| {});
     assert_eq!(
         right_click_menu(cx, "input-state".into()),
-        lines(context_menu::entries(false))
+        lines(body_menu::entries(false))
     );
     act(cx, ToggleReadOnly);
     assert_eq!(
         right_click_menu(cx, "input-state".into()),
-        lines(context_menu::entries(true))
+        lines(body_menu::entries(true))
     );
 }
 

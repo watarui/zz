@@ -13,8 +13,9 @@ use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, active_diff, active_path, active_text, file, input, last_told, open, open_arguments,
-    open_launched, open_with, scratch, selected, session, tab_ids, wait_for_persist, without_vim,
+    act, file, input, last_told, open, open_arguments, open_launched, open_with, scratch, selected,
+    selected_diff, selected_document_text, selected_path, session, tab_ids, wait_for_persist,
+    without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
@@ -27,7 +28,7 @@ const TEXT: &str = "one\ntwo words\nthree\n";
 fn cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .map(|view| view.read(cx).editor().read(cx).cursor())
     })
 }
@@ -37,7 +38,7 @@ fn compared(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<(DiffInput, DiffInput)> {
-    let view = active_diff(workspace, cx)?;
+    let view = selected_diff(workspace, cx)?;
     Some(view.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
     }))
@@ -217,7 +218,7 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
 fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .and_then(|view| view.read(cx).shown_message())
     })
 }
@@ -308,7 +309,10 @@ fn diff_and_files_open_in_the_order_given(cx: &mut TestAppContext) {
         &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt:2"],
     );
     assert_eq!(tab_ids(&workspace, cx), [2, 3]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/c.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/c.txt"))
+    );
     assert_eq!(cursor(&workspace, cx), Some(4));
 }
 
@@ -320,7 +324,10 @@ fn a_line_suffix_puts_the_cursor_at_the_start_of_that_line(cx: &mut TestAppConte
     let (workspace, cx) = open(cx, &host, None);
     let failures = open_arguments(&workspace, cx, &["/w/a.txt:2"]);
     assert_eq!(failures, Vec::<String>::new());
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     assert_eq!(cursor(&workspace, cx), Some(4));
 }
 
@@ -329,7 +336,10 @@ fn a_line_and_column_suffix_puts_the_cursor_there(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a.txt:2:5"]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     // 2 行目（4 から）の 5 文字目 = `w`
     assert_eq!(cursor(&workspace, cx), Some(8));
 }
@@ -354,10 +364,13 @@ fn a_file_really_named_with_a_number_suffix_is_opened_as_named(cx: &mut TestAppC
     );
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a:2"]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a:2")));
+    assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from("/w/a:2")));
     assert_eq!(cursor(&workspace, cx), Some(0));
     open_arguments(&workspace, cx, &["/w/a:2:3"]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a:2:3")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a:2:3"))
+    );
     assert_eq!(cursor(&workspace, cx), Some(0));
 }
 
@@ -367,7 +380,7 @@ fn a_name_with_a_colon_can_still_take_a_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a:2", TEXT));
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a:2:3"]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a:2")));
+    assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from("/w/a:2")));
     assert_eq!(cursor(&workspace, cx), Some(14));
 }
 
@@ -450,7 +463,10 @@ fn plus_line_puts_the_cursor_on_that_line_of_the_next_file(cx: &mut TestAppConte
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["+3", "/w/a.txt", "/w/b.txt"]);
     // 次のファイルだけ。その次は先頭のまま
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     assert_eq!(cursor(&workspace, cx), Some(0));
     open_arguments(&workspace, cx, &["/w/a.txt"]);
     assert_eq!(cursor(&workspace, cx), Some(14));
@@ -481,7 +497,10 @@ fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     let arguments = ["/w/gone.txt", "/w/a.txt", "/w/missing.txt"];
     let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     assert_eq!(failures.len(), 2, "{failures:?}");
     assert!(
         failures[0].starts_with("Cannot open /w/gone.txt: "),
@@ -508,7 +527,10 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/gone.txt"]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     assert_eq!(
         shown_message(&workspace, cx),
         Some(format!("config.toml: bad value / {}", failures.join(" / ")))
@@ -529,7 +551,7 @@ fn visible_rows(
     workspace
         .read_with(cx, |workspace, cx| {
             workspace
-                .active()
+                .selected_document()
                 .and_then(|view| view.read(cx).editor().read(cx).visible_row_range())
         })
         .expect("the editor has been laid out")
@@ -586,7 +608,7 @@ fn closing_a_diff_window_with_unsaved_changes_asks_first(cx: &mut TestAppContext
     assert_eq!(cx.windows().len(), 1);
     assert_eq!(tab_ids(&workspace, cx), [2, 3]);
     assert_eq!(
-        active_text(&workspace, cx).as_deref(),
+        selected_document_text(&workspace, cx).as_deref(),
         Some("xone\ntwo words\nthree\n")
     );
     // もう一度閉じようとして、閉じると答える

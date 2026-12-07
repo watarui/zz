@@ -26,7 +26,7 @@ use crate::document_view::DocumentView;
 use crate::i18n::t;
 use crate::palette_entries;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
-use crate::pane::Pane;
+use crate::tab_content::TabContent;
 
 /// タブバーの下に常に出す入力欄の行の高さ
 const COMMAND_BAR_HEIGHT: Pixels = px(44.);
@@ -74,7 +74,7 @@ impl Workspace {
             this.toggle_command_palette(window, cx);
         }))
         .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
-            this.toggle_file_finder(window, cx);
+            this.go_to_file(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
             this.select_theme(window, cx);
@@ -108,9 +108,9 @@ impl Workspace {
     /// パレットに並べる操作（選んでいるタブで効くものだけ）
     fn palette_entries(&self, cx: &App) -> Vec<palette_entries::Entry> {
         let others = self.other_documents(cx);
-        let scope = match self.active_pane() {
-            Some(Pane::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
-            Some(Pane::Document(_)) | None => {
+        let scope = match self.selected_content() {
+            Some(TabContent::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
+            Some(TabContent::Document(_)) | None => {
                 palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };
@@ -213,7 +213,7 @@ impl Workspace {
             PaletteScope::Themes => crate::theme::apply(&self.config, window, cx),
             PaletteScope::Commands | PaletteScope::Files => {}
         }
-        self.activate(window, cx);
+        self.focus_selected(window, cx);
         cx.notify();
     }
 
@@ -228,7 +228,7 @@ impl Workspace {
             return;
         };
         log::debug!("palette closed with :{text}");
-        self.activate(window, cx);
+        self.focus_selected(window, cx);
         cx.notify();
         view.update(cx, |view, cx| view.submit_ex_palette(text, window, cx));
     }
@@ -246,13 +246,13 @@ impl Workspace {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
             palette_entries::Run::Document(event) => {
-                if let Some(view) = self.active().cloned() {
+                if let Some(view) = self.selected_document().cloned() {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
             }
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
             palette_entries::Run::File(action) => {
-                if let Some(view) = self.active().cloned() {
+                if let Some(view) = self.selected_document().cloned() {
                     view.update(cx, |view, cx| view.file_action(action, window, cx));
                 }
             }

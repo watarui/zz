@@ -6,13 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
-use super::tabs::DocumentId;
+use super::tabs::TabId;
 
 /// 候補の出どころ（選んだときにすることと、右端の印が変わる）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// 開いているタブ（選ぶとそのタブに移る）
-    Tab(DocumentId),
+    Tab(TabId),
     /// 最近使ったファイル（選ぶと新しいタブで開く）
     Recent,
     /// 同じフォルダのファイル（選ぶと新しいタブで開く）
@@ -30,7 +30,7 @@ pub struct Candidate {
 
 /// 開いているタブ（ID・ファイルのパス・タブの名前）
 pub struct OpenTab<'a> {
-    pub id: DocumentId,
+    pub id: TabId,
     pub path: Option<&'a Path>,
     pub title: &'a str,
 }
@@ -126,12 +126,12 @@ mod tests {
         let a = path("/w/a.txt");
         let tabs = [
             OpenTab {
-                id: DocumentId::new(1),
+                id: TabId::new(1),
                 path: Some(&a),
                 title: "a.txt",
             },
             OpenTab {
-                id: DocumentId::new(2),
+                id: TabId::new(2),
                 path: None,
                 title: "untitled",
             },
@@ -145,8 +145,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("a.txt".to_string(), Source::Tab(DocumentId::new(1))),
-                ("untitled".to_string(), Source::Tab(DocumentId::new(2))),
+                ("a.txt".to_string(), Source::Tab(TabId::new(1))),
+                ("untitled".to_string(), Source::Tab(TabId::new(2))),
                 ("r.md".to_string(), Source::Recent),
                 ("b.txt".to_string(), Source::Directory),
                 ("R.md".to_string(), Source::Directory),

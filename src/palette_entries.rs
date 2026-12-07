@@ -16,7 +16,7 @@ use zz_core::command::CommandId;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::i18n::{UiLanguage, translate};
 
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 
 use crate::document_view::{FileAction, sort_items};
 use crate::registry::{self, CommandRow, Compare, PaletteGroup, PaletteRun};
@@ -124,7 +124,7 @@ fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry
 #[derive(Debug, Clone, Copy)]
 pub enum PaletteGroupScope<'a> {
     /// 文書のタブ。`others` は比べる相手にできるほかの文書のタブ（ID と名前）
-    Document { others: &'a [(DocumentId, String)] },
+    Document { others: &'a [(TabId, String)] },
     /// 差分のタブ
     Diff,
 }
@@ -192,7 +192,7 @@ fn sort_entries() -> impl Iterator<Item = Entry> {
 }
 
 /// ほかのタブと比べる
-fn compare_tab_entries(others: &[(DocumentId, String)]) -> impl Iterator<Item = Entry> + '_ {
+fn compare_tab_entries(others: &[(TabId, String)]) -> impl Iterator<Item = Entry> + '_ {
     others.iter().map(|(id, title)| {
         entry(
             tf!("Compare: Tab \"{}\"", title),
@@ -293,7 +293,7 @@ mod tests {
     /// 選んでいるタブで効く一覧だけを、どのタブでも効く操作を先にして並べる
     #[test]
     fn each_tab_lists_its_own_groups_after_the_workspace() {
-        let others = [(DocumentId::new(1), "memo".to_string())];
+        let others = [(TabId::new(1), "memo".to_string())];
         assert_eq!(
             groups(PaletteGroupScope::Document { others: &others }),
             [
@@ -311,7 +311,7 @@ mod tests {
     /// どのタブでも、主に出す名前と今の言語の名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）
     #[test]
     fn names_are_unique_in_every_scope() {
-        let others = [(DocumentId::new(1), "memo".to_string())];
+        let others = [(TabId::new(1), "memo".to_string())];
         for scope in [
             PaletteGroupScope::Document { others: &others },
             PaletteGroupScope::Diff,
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn typing_a_whole_name_puts_that_entry_first() {
         use zz_core::app::fuzzy::{FuzzyQuery, rank};
-        let others = [(DocumentId::new(1), "memo".to_string())];
+        let others = [(TabId::new(1), "memo".to_string())];
         for scope in [
             PaletteGroupScope::Document { others: &others },
             PaletteGroupScope::Diff,

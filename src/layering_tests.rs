@@ -28,11 +28,11 @@ const LAYERS: &[&[&str]] = &[
         "actions",
         "assets",
         "i18n",
+        "instrument",
         "login_path",
         "open_urls",
         "paths",
         "rope_text",
-        "telemetry",
     ],
     // コマンドの表（Action と、タブの画面のキーの文脈の名前だけを使う。タブの画面からも読めるよう、その下に置く）
     &["registry"],
@@ -48,7 +48,7 @@ const LAYERS: &[&[&str]] = &[
         "theme",
     ],
     // 2 の層を使うもの: 最近使ったファイル・セッション・色分け
-    &["highlight", "recent_file", "session"],
+    &["highlight", "recent_store", "session"],
     // 外界への入口（Host）
     &["host"],
     // タブ 1 つ分の画面
@@ -56,7 +56,7 @@ const LAYERS: &[&[&str]] = &[
     // タブの画面を使うもの: 差分のタブ（タブの画面を並べる）
     &["diff_view"],
     // タブの入れ物・コマンドの表から作るもの（キーの割り当て・パレットの項目・メニューバー）
-    &["menus", "palette_entries", "pane", "shortcuts"],
+    &["menu_bar", "palette_entries", "shortcuts", "tab_content"],
     // パレット（項目を受け取って並べる）
     &["palette_view"],
     // ウインドウ
@@ -173,44 +173,44 @@ fn module_files_follow_declarations_but_not_tests() {
 
 // MARK: モジュールの中の向き
 //
-// `main.rs` の直下のモジュールの中（`document_view` の `table/host.rs` など）どうしの向きの決まり:
+// `main.rs` の直下のモジュールの中（`document_view` の `table/in_document.rs` など）どうしの向きの決まり:
 //
 // 1. 輪がない: どのモジュールでも、子のモジュールどうしの参照に輪がない（子の中のファイルはまとめて 1 つに数え、
 //    親のファイルは数えない。親は子の型を持ち、子は親の型（`DocumentView` など）に `impl` を書くので、親と子は
 //    互いに使う）
 // 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
-// 3. 表の殻は 1 枚: `document_view` の `table` の中で、タブの画面（`TAB_VIEW`）を使うのは `table/host.rs` だけ
-// 4. 表の中身は外を知らない: `table` の中（`host.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
+// 3. 表の殻は 1 枚: `document_view` の `table` の中で、タブの画面（`TAB_VIEW`）を使うのは `table/in_document.rs` だけ
+// 4. 表の中身は外を知らない: `table` の中（`in_document.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
-/// `key_input`（GPUI のキーの変換）・`messages`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `hosted`
-/// （タブの持ち方）。`context_menu` は右クリックメニューの項目の並べ方（本文と表のセルが使う）
+/// `key_input`（GPUI のキーの変換）・`notices`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `tab_slot`
+/// （タブの持ち方）。`menu_parts` は右クリックメニューの項目の並べ方（本文と表のセルが使う）
 const BASES: &[(&str, &[&str])] = &[
     (
         "document_view",
         &[
-            "context_menu",
             "editor",
             "key_input",
-            "messages",
+            "menu_parts",
+            "notices",
             "shared_text",
         ],
     ),
-    ("workspace", &["hosted"]),
+    ("workspace", &["tab_slot"]),
 ];
 
 /// タブの画面そのもの（`document_view.rs` の解釈器と、本文の種類・外への知らせ）
-const TAB_VIEW: &[&str] = &["DocumentView", "Body", "ViewEvent"];
+const TAB_VIEW: &[&str] = &["DocumentView", "Body", "DocumentViewEvent"];
 
-/// 表の中身（`table/host.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
+/// 表の中身（`table/in_document.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
 /// 親の、入力欄の案内を作る関数の型と、一致したセルの色の濃さ（本文の検索の印と同じ）
 const TABLE_REACHES_OUT: &[(&str, &str)] = &[
-    ("", "Label"),
-    ("search_marks", "FOUND_ALPHA"),
-    ("search_marks", "CURRENT_FOUND_ALPHA"),
+    ("", "Translate"),
+    ("match_marks", "FOUND_ALPHA"),
+    ("match_marks", "CURRENT_FOUND_ALPHA"),
 ];
 
-/// モジュールの中の 1 つ（`document_view` の中の `table/host.rs` なら `["table", "host"]`。親のファイルは `[]`）
+/// モジュールの中の 1 つ（`document_view` の中の `table/in_document.rs` なら `["table", "in_document"]`。親のファイルは `[]`）
 type Inner = Vec<String>;
 
 /// 1 つのモジュール（`main.rs` の直下）の中のファイルと、そこに書いたパス
@@ -479,14 +479,14 @@ fn bases_use_nothing_but_their_parent() {
     );
 }
 
-/// 表（`table`）の中身のファイルか。`host.rs` は殻（タブの画面の側）なので `false`
+/// 表（`table`）の中身のファイルか。`in_document.rs` は殻（タブの画面の側）なので `false`
 fn inside_table(inner: &Inner) -> bool {
-    inner.first().is_some_and(|first| first == "table") && *inner != ["table", "host"]
+    inner.first().is_some_and(|first| first == "table") && *inner != ["table", "in_document"]
 }
 
 /// 決まり 3
 #[test]
-fn only_the_table_host_touches_the_tab_view() {
+fn only_the_table_in_document_touches_the_tab_view() {
     let uses = tree("document_view").uses();
     let shells: BTreeSet<String> = uses
         .iter()
@@ -500,7 +500,7 @@ fn only_the_table_host_touches_the_tab_view() {
         })
         .map(|used| used.from.join("/"))
         .collect();
-    assert_eq!(shells, BTreeSet::from(["table/host".to_string()]));
+    assert_eq!(shells, BTreeSet::from(["table/in_document".to_string()]));
 }
 
 /// 決まり 4

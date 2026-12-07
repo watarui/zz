@@ -436,7 +436,7 @@ fn language_menu_lists_csv_tsv_per_view_mode() {
     );
     assert_eq!(LanguageChoice::of(&language("JSON"), true).label(), "JSON");
     for choice in LanguageChoice::all(&languages) {
-        let table = choice.layout == Layout::Table;
+        let table = choice.layout == BodyLayout::Table;
         assert_eq!(LanguageChoice::of(choice.language(), table), choice);
     }
 }
@@ -529,7 +529,7 @@ fn csv_and_tsv_wrap_by_their_own_setting() {
 fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
     let mut config = AppConfig::default();
     for wrap in [true, false] {
-        let mut document = Document::listing(wrap);
+        let mut document = Document::diff_listing(wrap);
         assert_eq!(document.access(), Access::ReadOnly);
         assert_eq!(document.soft_wraps(&config), wrap);
         config.editor.soft_wrap = !config.editor.soft_wrap;

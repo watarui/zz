@@ -1,7 +1,7 @@
 //! ステータスバー（左: モード・git・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
 //! 右: 選択の要約・位置とメニュー・キーガイドの案内）。
 //!
-//! 知らせそのもの（出す・消す）は `messages`。
+//! 知らせそのもの（出す・消す）は `notices`。
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
@@ -20,11 +20,11 @@ use crate::i18n::t;
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StatusBar {
+pub(super) enum StatusBarOwner {
     /// この画面の下に自分で描く
     Own,
     /// 外側が描く（差分を左右に並べるとき、2 つの画面で 1 本にする）
-    Hosted,
+    Parent,
 }
 
 /// 左下のモード表示（テストで位置を読む）
@@ -80,8 +80,8 @@ fn status_text(pending: String, message: Option<&str>) -> String {
 
 impl DocumentView {
     /// ステータスバーを外側に任せる（[`Self::render_status_bar`] を外側が呼んで描く）
-    pub fn host_status_bar(&mut self, cx: &mut Context<Self>) {
-        self.status_bar = StatusBar::Hosted;
+    pub fn delegate_status_bar(&mut self, cx: &mut Context<Self>) {
+        self.status_bar_owner = StatusBarOwner::Parent;
         cx.notify();
     }
 
@@ -109,7 +109,7 @@ impl DocumentView {
             }
             None => pending,
         };
-        status_text(pending, self.messages.text())
+        status_text(pending, self.notices.text())
     }
 
     /// モード表示に出すモード（Vim を使わないときは `None`。表示は「VIM OFF」）
@@ -158,7 +158,7 @@ impl DocumentView {
         self.body.table().map_or_else(
             || {
                 let offset = self.shown_cursor(cx);
-                let position = self.state.read(cx).text().offset_to_position(offset);
+                let position = self.editor.read(cx).text().offset_to_position(offset);
                 format!("{}:{}", position.line + 1, position.character + 1)
             },
             |pane| pane.read(cx).position(),
@@ -221,7 +221,7 @@ impl DocumentView {
         let mode_badge = self.render_mode_badge(cx);
         let theme = cx.theme();
         let status_color =
-            if self.messages.shows_error() && self.vim.machine.command_line().is_none() {
+            if self.notices.shows_error() && self.vim.machine.command_line().is_none() {
                 theme.danger
             } else {
                 theme.foreground

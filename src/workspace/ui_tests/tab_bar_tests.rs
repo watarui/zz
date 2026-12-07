@@ -21,8 +21,8 @@ use zz_core::config::AppConfig;
 
 use super::super::Workspace;
 use super::{
-    act, active_path, empty_tabs, open, open_path, open_wrapped, pinned, render, scratch, selected,
-    session, tab_ids, wait_for_persist,
+    act, empty_tabs, open, open_path, open_wrapped, pinned, render, scratch, selected,
+    selected_path, session, tab_ids, wait_for_persist,
 };
 use crate::actions::{CloseTab, CopyPath, SelectLastTab, SelectTab2, TogglePin};
 use crate::host::memory::MemoryHost;
@@ -218,7 +218,10 @@ fn open_two_files(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) {
     open_path(workspace, cx, "/w/b.txt");
     click_tab(cx, 1);
     assert_eq!(tab_ids(workspace, cx), [1, 2, 3]);
-    assert_eq!(active_path(workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
 }
 
 /// タブ `index` を右クリックして、出たメニューで `action` を選ぶ（macOS と Windows の、OS のメニューと同じ順で）。
@@ -265,7 +268,10 @@ fn the_os_menu_of_another_tab_copies_its_path(cx: &mut TestAppContext) {
     choose_from_os_tab_menu(cx, 1, &CopyPath);
     assert_eq!(clipboard(cx).as_deref(), Some("/w/a.txt"));
     choose_from_os_tab_menu(cx, 2, &CopyPath);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     assert_eq!(clipboard(cx).as_deref(), Some("/w/b.txt"));
 }
 
@@ -284,7 +290,10 @@ fn the_os_menu_of_another_tab_closes_it(cx: &mut TestAppContext) {
     open_two_files(cx, &workspace);
     choose_from_os_tab_menu(cx, 2, &CloseTab);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
 }
 
 /// タブ `index` を右クリックして、Linux のメニュー（`Root` の上に描く）を出す

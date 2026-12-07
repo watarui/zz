@@ -101,7 +101,7 @@ impl std::error::Error for PatternError {}
 #[derive(Debug, Clone)]
 pub struct Pattern {
     text: String,
-    syntax: PatternKind,
+    kind: PatternKind,
     case: CaseSensitivity,
     /// 空のパターンなら `None`
     regex: Option<Regex>,
@@ -110,7 +110,7 @@ pub struct Pattern {
 /// 正規表現はパターンと設定から決まるので、比べるのはパターンと設定だけ
 impl PartialEq for Pattern {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.syntax == other.syntax && self.case == other.case
+        self.text == other.text && self.kind == other.kind && self.case == other.case
     }
 }
 
@@ -141,13 +141,13 @@ impl Pattern {
     /// [`PatternError::InvalidPattern`]。
     pub fn new(
         pattern: &str,
-        syntax: PatternKind,
+        kind: PatternKind,
         case: CaseSensitivity,
     ) -> Result<Self, PatternError> {
         let regex = if pattern.is_empty() {
             None
         } else {
-            let source = match syntax {
+            let source = match kind {
                 PatternKind::Literal => regex::escape(pattern),
                 PatternKind::Regex => pattern.to_string(),
             };
@@ -163,7 +163,7 @@ impl Pattern {
         };
         Ok(Self {
             text: pattern.to_string(),
-            syntax,
+            kind,
             case,
             regex,
         })
@@ -175,8 +175,8 @@ impl Pattern {
     }
 
     #[must_use]
-    pub fn syntax(&self) -> PatternKind {
-        self.syntax
+    pub fn kind(&self) -> PatternKind {
+        self.kind
     }
 
     #[must_use]
@@ -235,7 +235,7 @@ impl Pattern {
     /// そうでなければ文字どおりに読む。
     #[must_use]
     pub fn replacement(&self, replacement: &str) -> Replacement {
-        match (self.syntax, &self.regex) {
+        match (self.kind, &self.regex) {
             (PatternKind::Regex, Some(regex)) => {
                 Replacement::template(replacement, regex.captures_len().saturating_sub(1))
             }
@@ -509,7 +509,7 @@ mod tests {
         assert_eq!(literal("a"), literal("a"));
         assert_ne!(literal("a"), regex("a"));
         assert_eq!(regex("a").pattern(), "a");
-        assert_eq!(regex("a").syntax(), PatternKind::Regex);
+        assert_eq!(regex("a").kind(), PatternKind::Regex);
     }
 
     mod properties {

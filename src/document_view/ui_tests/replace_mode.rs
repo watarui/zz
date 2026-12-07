@@ -20,7 +20,7 @@ fn vim_mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind
 fn on_editor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
@@ -63,7 +63,7 @@ fn line_ends_counts_and_dot(cx: &mut TestAppContext) {
 fn composed_text_is_inserted_and_typing_continues_after_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abcd\n", |_| {});
     keys(cx, "Rx");
-    let state = view.read_with(cx, |view, _| view.state.clone());
+    let state = view.read_with(cx, |view, _| view.editor.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
             state.replace_and_mark_text_in_range(None, "あ", None, window, cx);

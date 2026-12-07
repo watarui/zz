@@ -1,5 +1,5 @@
 //! 表の状態機械（`Table`）に起きたことを渡し、返った依頼のうち表の中で済むものを済ませて、残りを
-//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面（`host` の解釈器）。
+//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面（`in_document` の解釈器）。
 //!
 //! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`TablePane`] のメソッド。
 
@@ -44,7 +44,7 @@ impl TablePane {
                     caret: editor.cursor(),
                 },
             };
-            let _span = crate::telemetry::span("table.key");
+            let _span = crate::instrument::span("table.key");
             self.table.handle(event, &view)
         };
         log::trace!(

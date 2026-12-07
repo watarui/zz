@@ -1,6 +1,6 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::shortcuts`]）・コマンドパレットの項目
-//! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
-//! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::table`）は、この表から作る。
+//! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menu_bar`]）・右クリックメニュー（タブは
+//! `workspace::tab_bar`、本文は `document_view::body_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの台帳に出すときの
 //! 名前で、文字列の ID `分類.すること` を持つ）・送る Action・既定のキー（OS ごとの違いを含む）・
@@ -17,7 +17,7 @@
 //! その順を `shortcuts` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
 //!
 //! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーと右クリックメニューはまとまり（[`MenuGroup`]・
-//! [`TabMenuGroup`]・[`EditorMenuGroup`]・[`TableMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの
+//! [`TabMenuGroup`]・[`BodyMenuGroup`]・[`TableMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの
 //! 順と、メニューの骨組み（区切り・入れ子のメニュー）は、それぞれのメニューを作る所が決める。
 //!
 //! # 入れないもの
@@ -26,7 +26,7 @@
 //! - Ex コマンドの一覧（`:w` など）: Core の `vim::ex_catalog`。Vim の状態機械が解釈するもので、Action を送らない
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・アクセス権・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
-//! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menus` で作る
+//! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menu_bar` で作る
 //! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::table`）
 //! - ステータスバーのメニュー（アクセス権・言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
 //!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
@@ -58,7 +58,7 @@ use crate::actions::{
 };
 
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::vim::keymap::{Leader, LeaderCommand};
@@ -147,7 +147,7 @@ pub enum Compare {
     /// 選んだファイル
     File,
     /// ほかのタブ
-    Tab(DocumentId),
+    Tab(TabId),
 }
 
 /// コマンドパレットの項目 1 つ
@@ -163,7 +163,7 @@ pub struct PaletteItem {
 }
 
 /// メニューバーの項目を置くまとまり（メニューの中の、区切りで分けた 1 区画）。
-/// まとまりをどのメニューにどの順で並べるか（区切り・入れ子のメニュー・最近使ったファイル）は `menus` が決め、
+/// まとまりをどのメニューにどの順で並べるか（区切り・入れ子のメニュー・最近使ったファイル）は `menu_bar` が決め、
 /// まとまりの中は表の行の順に並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuGroup {
@@ -246,9 +246,9 @@ pub struct TabMenuPlace {
 }
 
 /// 本文の右クリックメニューの項目を置くまとまり（区切りで分けた 1 区画）。
-/// まとまりの順と区切りは `document_view::context_menu` が決め、まとまりの中は表の行の順に並べる
+/// まとまりの順と区切りは `document_view::body_menu` が決め、まとまりの中は表の行の順に並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EditorMenuGroup {
+pub enum BodyMenuGroup {
     /// 取り消し・やり直し
     Undo,
     /// カット・コピー・貼り付け・すべて選ぶ
@@ -261,7 +261,7 @@ pub enum EditorMenuGroup {
 
 /// 本文の右クリックメニューの項目を、タブに合わせてどう見せるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EditorMenuState {
+pub enum BodyMenuState {
     /// いつも選べる
     Plain,
     /// 読み取り専用のタブでは選べない（テキストを変える）
@@ -269,11 +269,11 @@ pub enum EditorMenuState {
 }
 
 /// 本文の右クリックメニューの項目 1 つ
-pub struct EditorMenuPlace {
-    pub group: EditorMenuGroup,
+pub struct BodyMenuPlace {
+    pub group: BodyMenuGroup,
     /// 英語の決まった文（今の言語に訳して出す）
     pub label: &'static str,
-    pub state: EditorMenuState,
+    pub state: BodyMenuState,
 }
 
 /// 表のセル（行番号・列の見出しを含む）の右クリックメニューの項目を置くまとまり。
@@ -353,7 +353,7 @@ pub struct CommandRow {
     /// タブの右クリックメニューの項目（置かないものは `None`）
     pub tab_menu: Option<TabMenuPlace>,
     /// 本文の右クリックメニューの項目（置かないものは `None`）
-    pub editor_menu: Option<EditorMenuPlace>,
+    pub body_menu: Option<BodyMenuPlace>,
     /// 表のセルの右クリックメニューの項目（置かないものは `None`）
     pub table_menu: Option<TableMenuPlace>,
     /// パレットにもメニューにも出さないコマンドの、キーの台帳での名前（英語の `zz_core::text!`）
@@ -369,7 +369,7 @@ fn command(id: CommandId, action: impl Action) -> CommandRow {
         palette: None,
         menu: None,
         tab_menu: None,
-        editor_menu: None,
+        body_menu: None,
         table_menu: None,
         about: None,
     }
@@ -507,13 +507,13 @@ impl CommandRow {
     }
 
     /// 本文の右クリックメニューの `group` に `label` で置き、タブに合わせて `state` のように見せる
-    fn editor_menu(
+    fn body_menu(
         mut self,
-        group: EditorMenuGroup,
+        group: BodyMenuGroup,
         label: &'static str,
-        state: EditorMenuState,
+        state: BodyMenuState,
     ) -> Self {
-        self.editor_menu = Some(EditorMenuPlace {
+        self.body_menu = Some(BodyMenuPlace {
             group,
             label,
             state,
@@ -696,10 +696,10 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::ToggleCommandPalette, ToggleCommandPalette)
             .key(PrimaryOrSuper("shift-p"))
             .menu(MenuGroup::ViewPickers, zz_core::text!("Command Palette"))
-            .editor_menu(
-                EditorMenuGroup::Palette,
+            .body_menu(
+                BodyMenuGroup::Palette,
                 zz_core::text!("Command Palette…"),
-                EditorMenuState::Plain,
+                BodyMenuState::Plain,
             )
             .table_menu(
                 TableMenuGroup::Palette,
@@ -950,10 +950,10 @@ pub fn commands() -> Vec<CommandRow> {
                 &["search"],
             )
             .menu(MenuGroup::EditFind, zz_core::text!("Find"))
-            .editor_menu(
-                EditorMenuGroup::Find,
+            .body_menu(
+                BodyMenuGroup::Find,
                 zz_core::text!("Find"),
-                EditorMenuState::Plain,
+                BodyMenuState::Plain,
             ),
         // 置換バー（macOS は Cmd-Option-F、Linux は Ctrl-H）
         command(CommandId::OpenReplace, OpenReplace)
@@ -971,10 +971,10 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
             )
             .menu(MenuGroup::EditFind, zz_core::text!("Replace"))
-            .editor_menu(
-                EditorMenuGroup::Find,
+            .body_menu(
+                BodyMenuGroup::Find,
                 zz_core::text!("Replace"),
-                EditorMenuState::DisabledWhenReadOnly,
+                BodyMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::FindNext, FindNext)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("g"))
@@ -1001,19 +1001,19 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::Undo, Undo)
             .key_in_because(TABLE, Primary("z"), TABLE_TAKES_EDIT_KEYS)
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Undo"), OsAction::Undo)
-            .editor_menu(
-                EditorMenuGroup::Undo,
+            .body_menu(
+                BodyMenuGroup::Undo,
                 zz_core::text!("Undo"),
-                EditorMenuState::DisabledWhenReadOnly,
+                BodyMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::Redo, Redo)
             .key_in_because(TABLE, Primary("shift-z"), TABLE_TAKES_EDIT_KEYS)
             .key_in_because(INPUT_ONLY, Primary("shift-z"), TEXT_FIELD_REDO)
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Redo"), OsAction::Redo)
-            .editor_menu(
-                EditorMenuGroup::Undo,
+            .body_menu(
+                BodyMenuGroup::Undo,
                 zz_core::text!("Redo"),
-                EditorMenuState::DisabledWhenReadOnly,
+                BodyMenuState::DisabledWhenReadOnly,
             ),
         // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
         // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
@@ -1028,10 +1028,10 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Cut"),
                 OsAction::Cut,
             )
-            .editor_menu(
-                EditorMenuGroup::Clipboard,
+            .body_menu(
+                BodyMenuGroup::Clipboard,
                 zz_core::text!("Cut"),
-                EditorMenuState::DisabledWhenReadOnly,
+                BodyMenuState::DisabledWhenReadOnly,
             )
             .table_menu(
                 TableMenuGroup::Copy,
@@ -1047,10 +1047,10 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Copy"),
                 OsAction::Copy,
             )
-            .editor_menu(
-                EditorMenuGroup::Clipboard,
+            .body_menu(
+                BodyMenuGroup::Clipboard,
                 zz_core::text!("Copy"),
-                EditorMenuState::Plain,
+                BodyMenuState::Plain,
             )
             .table_menu(
                 TableMenuGroup::Copy,
@@ -1066,10 +1066,10 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Paste"),
                 OsAction::Paste,
             )
-            .editor_menu(
-                EditorMenuGroup::Clipboard,
+            .body_menu(
+                BodyMenuGroup::Clipboard,
                 zz_core::text!("Paste"),
-                EditorMenuState::DisabledWhenReadOnly,
+                BodyMenuState::DisabledWhenReadOnly,
             )
             .table_menu(
                 TableMenuGroup::Paste,
@@ -1083,10 +1083,10 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Select All"),
                 OsAction::SelectAll,
             )
-            .editor_menu(
-                EditorMenuGroup::Clipboard,
+            .body_menu(
+                BodyMenuGroup::Clipboard,
                 zz_core::text!("Select All"),
-                EditorMenuState::Plain,
+                BodyMenuState::Plain,
             ),
         command(CommandId::SelectNextOccurrence, SelectNextOccurrence)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("d"))
@@ -1501,7 +1501,7 @@ mod tests {
             let menu_labels = [
                 command.menu.as_ref().map(|place| place.label),
                 command.tab_menu.as_ref().map(|place| place.label),
-                command.editor_menu.as_ref().map(|place| place.label),
+                command.body_menu.as_ref().map(|place| place.label),
                 command.table_menu.as_ref().map(|place| place.label),
             ];
             if menu_labels.contains(&Some("")) {

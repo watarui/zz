@@ -1,7 +1,7 @@
 //! タブに載せているもの: 作った画面か、まだ作っていないタブ。
 //!
-//! セッションから戻すとき、選んでいるタブのほかは画面を作らず、ファイルも読まない（[`Hosted::Deferred`]）。
-//! 保存しておいた中身（[`SavedTab`]）をそのまま持ち、選ばれたときに読み込んで画面を作る。
+//! セッションから戻すとき、選んでいるタブのほかは画面を作らず、ファイルも読まない（[`TabSlot::Deferred`]）。
+//! 保存しておいた中身（[`SessionTab`]）をそのまま持ち、選ばれたときに読み込んで画面を作る。
 //! それまでは、タブの名前・未保存の印・閉じる前の確認・セッションの書き出しを、持っている中身から答える
 //! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても何も失わない）。
 
@@ -18,14 +18,14 @@ use zz_core::text::StringText;
 use zz_core::vim::Overwrite;
 
 use crate::document_view::DocumentView;
-use crate::pane::Pane;
-use crate::session::SavedTab;
+use crate::session::SessionTab;
+use crate::tab_content::TabContent;
 
 /// タブに載せているもの
-pub(super) enum Hosted {
+pub(super) enum TabSlot {
     /// 画面を作ってある。画面からの知らせの購読も持つ（画面を外すと購読も終わる）
     Shown {
-        pane: Pane,
+        content: TabContent,
         _subscriptions: Vec<Subscription>,
     },
     /// セッションから戻したが、まだ選ばれていないので画面を作っていない
@@ -37,42 +37,45 @@ pub(super) enum TabText {
     /// 画面を作ってある
     View(Entity<DocumentView>),
     /// まだ画面を作っていないタブの、保存しておいた本文
-    Saved(Arc<str>),
+    FromSession(Arc<str>),
 }
 
 /// まだ画面を作っていないタブの、保存しておいた中身
 pub(super) struct Deferred {
-    saved: SavedTab,
+    session_tab: SessionTab,
     /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
     title: Title,
 }
 
 impl Deferred {
-    pub(super) fn new(saved: SavedTab) -> Self {
+    pub(super) fn new(saved: SessionTab) -> Self {
         let head = saved.text.as_deref().map_or("", title_head);
         let title = document(&saved).title(&StringText::new(head));
-        Self { saved, title }
+        Self {
+            session_tab: saved,
+            title,
+        }
     }
 
     /// 画面を作るために中身を渡す
-    pub(super) fn into_saved(self) -> SavedTab {
-        self.saved
+    pub(super) fn into_session_tab(self) -> SessionTab {
+        self.session_tab
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
-        match &self.saved.snapshot.location {
+        match &self.session_tab.snapshot.location {
             Location::File(path) => Some(path),
             Location::Scratch => None,
         }
     }
 
     pub(super) fn has_unsaved_changes(&self) -> bool {
-        self.saved.snapshot.changes == Changes::Unsaved
+        self.session_tab.snapshot.changes == Changes::Unsaved
     }
 }
 
 /// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）
-fn document(saved: &SavedTab) -> Document {
+fn document(saved: &SessionTab) -> Document {
     Document::restore(saved.snapshot.clone())
 }
 
@@ -87,37 +90,38 @@ fn title_head(text: &str) -> &str {
     &text[..end]
 }
 
-impl Hosted {
-    pub(super) fn shown(pane: Pane, subscriptions: Vec<Subscription>) -> Self {
+impl TabSlot {
+    pub(super) fn shown(content: TabContent, subscriptions: Vec<Subscription>) -> Self {
         Self::Shown {
-            pane,
+            content,
             _subscriptions: subscriptions,
         }
     }
 
     /// 作ってある画面
-    pub(super) fn pane(&self) -> Option<&Pane> {
+    pub(super) fn content(&self) -> Option<&TabContent> {
         match self {
-            Self::Shown { pane, .. } => Some(pane),
+            Self::Shown { content, .. } => Some(content),
             Self::Deferred(_) => None,
         }
     }
 
     /// 文書のタブか（差分ビューアでない）。まだ作っていないタブは文書
     pub(super) fn is_document(&self) -> bool {
-        self.pane().is_none_or(|pane| pane.document().is_some())
+        self.content()
+            .is_none_or(|content| content.document().is_some())
     }
 
     pub(super) fn title(&self, cx: &App) -> String {
         match self {
-            Self::Shown { pane, .. } => pane.title(cx),
+            Self::Shown { content, .. } => content.title(cx),
             Self::Deferred(deferred) => deferred.title.clone().render(crate::i18n::language()),
         }
     }
 
     /// タブバーに出す名前（`style` に合わせて切り詰める。選んでいるタブは全部。差分のタブは左右を別々に切る）
     pub(super) fn label(&self, style: TabStyle, selected: bool, cx: &App) -> String {
-        if let Some(Pane::Diff(view)) = self.pane() {
+        if let Some(TabContent::Diff(view)) = self.content() {
             return style
                 .label(view.read(cx).tab_title(), selected)
                 .into_owned();
@@ -129,7 +133,7 @@ impl Hosted {
     /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）
     pub(super) fn path(&self, cx: &App) -> Option<PathBuf> {
         match self {
-            Self::Shown { pane, .. } => pane.path(cx),
+            Self::Shown { content, .. } => content.path(cx),
             Self::Deferred(deferred) => deferred.path().map(Path::to_path_buf),
         }
     }
@@ -137,14 +141,14 @@ impl Hosted {
     /// 開いているファイルの名前（パスを写さずに読む）
     pub(super) fn file_name<'a>(&'a self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
         match self {
-            Self::Shown { pane, .. } => pane.file_name(cx),
+            Self::Shown { content, .. } => content.file_name(cx),
             Self::Deferred(deferred) => deferred.path()?.file_name(),
         }
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
-            Self::Shown { pane, .. } => pane.has_unsaved_changes(cx),
+            Self::Shown { content, .. } => content.has_unsaved_changes(cx),
             Self::Deferred(deferred) => deferred.has_unsaved_changes(),
         }
     }
@@ -153,21 +157,21 @@ impl Hosted {
     /// まだ作っていないタブは、持っている中身から答える（書くと決まったタブだけ画面を作る）
     pub(super) fn judge_overwrite(&self, overwrite: Overwrite, cx: &App) -> Verdict {
         match self {
-            Self::Shown { pane, .. } => pane.document().map_or(Verdict::Allow, |view| {
+            Self::Shown { content, .. } => content.document().map_or(Verdict::Allow, |view| {
                 view.read(cx).judge_overwrite(overwrite)
             }),
             Self::Deferred(deferred) => {
-                document(&deferred.saved).judge_write(WriteTarget::OwnFile, overwrite)
+                document(&deferred.session_tab).judge_write(WriteTarget::OwnFile, overwrite)
             }
         }
     }
 
     pub(super) fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
-            Self::Shown { pane, .. } => pane.close_check(cx),
+            Self::Shown { content, .. } => content.close_check(cx),
             Self::Deferred(deferred) => {
-                let text = deferred.saved.text.as_deref().unwrap_or_default();
-                document(&deferred.saved).close_check(&StringText::new(text))
+                let text = deferred.session_tab.text.as_deref().unwrap_or_default();
+                document(&deferred.session_tab).close_check(&StringText::new(text))
             }
         }
     }
@@ -175,32 +179,32 @@ impl Hosted {
     /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
-            Self::Shown { pane, .. } => pane.document().cloned().map(TabText::View),
-            Self::Deferred(deferred) => deferred.saved.text.clone().map(TabText::Saved),
+            Self::Shown { content, .. } => content.document().cloned().map(TabText::View),
+            Self::Deferred(deferred) => deferred.session_tab.text.clone().map(TabText::FromSession),
         }
     }
 
     /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの台帳）は残さない）。並び・ピン留めは今の
     /// `tab` にする。まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）
-    pub(super) fn saved(&self, tab: Tab, cx: &App) -> Option<SavedTab> {
+    pub(super) fn session_tab(&self, tab: Tab, cx: &App) -> Option<SessionTab> {
         match self {
-            Self::Shown { pane, .. } => {
-                let view = pane.document()?.read(cx);
+            Self::Shown { content, .. } => {
+                let view = content.document()?.read(cx);
                 if view.is_disposable() {
                     return None;
                 }
-                let (snapshot, text, cursor) = view.saved_parts(cx);
-                Some(SavedTab {
+                let (snapshot, text, cursor) = view.session_parts(cx);
+                Some(SessionTab {
                     tab,
                     snapshot,
                     text,
                     cursor,
                 })
             }
-            Self::Deferred(deferred) if document(&deferred.saved).is_disposable() => None,
-            Self::Deferred(deferred) => Some(SavedTab {
+            Self::Deferred(deferred) if document(&deferred.session_tab).is_disposable() => None,
+            Self::Deferred(deferred) => Some(SessionTab {
                 tab,
-                ..deferred.saved.clone()
+                ..deferred.session_tab.clone()
             }),
         }
     }
@@ -210,16 +214,16 @@ impl Hosted {
 mod tests {
     use std::sync::Arc;
 
-    use zz_core::app::tabs::{DocumentId, Pin};
+    use zz_core::app::tabs::{Pin, TabId};
 
     use super::*;
 
-    fn saved(location: Location, text: Option<&str>) -> SavedTab {
+    fn saved(location: Location, text: Option<&str>) -> SessionTab {
         let mut snapshot = Document::scratch().snapshot();
         snapshot.location = location;
-        SavedTab {
+        SessionTab {
             tab: Tab {
-                id: DocumentId::new(1),
+                id: TabId::new(1),
                 pin: Pin::Unpinned,
             },
             snapshot,

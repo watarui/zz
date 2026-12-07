@@ -77,17 +77,17 @@ impl FocusState {
 
 /// 本文の場所に見せているもの（フォーカスの置き先を決めるのに要る分だけ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Surface {
+pub(super) enum BodyKind {
     /// テキスト（差分の一覧も）
     Text,
     /// 表（`editing`: 入力欄でセルを書いている）
     Table { editing: bool },
 }
 
-impl Surface {
+impl BodyKind {
     fn of(body: &Body, cx: &App) -> Self {
         match body {
-            Body::Text | Body::Listing(_) => Self::Text,
+            Body::Text | Body::DiffListing(_) => Self::Text,
             Body::Table { pane, .. } => Self::Table {
                 editing: pane.read(cx).is_editing(),
             },
@@ -117,27 +117,27 @@ pub(super) enum FocusTarget {
 ///   Vim が上書きするが、日本語入力の変換にはエディタのフォーカスが要る）、コマンドラインを開いていればその入力欄
 ///   （パレットに出している間は動かさない）、それ以外は置き場所
 pub(super) fn focus_target(
-    surface: Surface,
+    body_kind: BodyKind,
     typing_directly: bool,
     mode: ModeKind,
     ex_ui: ExUi,
 ) -> FocusTarget {
     let command = mode == ModeKind::Command;
-    match surface {
-        Surface::Table { .. } if command => FocusTarget::CommandLine,
-        Surface::Table { editing: true } => FocusTarget::CellEditor,
-        Surface::Text if typing_directly || mode == ModeKind::Replace => FocusTarget::Editor,
-        Surface::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
-        Surface::Text if command => FocusTarget::CommandLine,
-        Surface::Table { editing: false } | Surface::Text => FocusTarget::Holder,
+    match body_kind {
+        BodyKind::Table { .. } if command => FocusTarget::CommandLine,
+        BodyKind::Table { editing: true } => FocusTarget::CellEditor,
+        BodyKind::Text if typing_directly || mode == ModeKind::Replace => FocusTarget::Editor,
+        BodyKind::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
+        BodyKind::Text if command => FocusTarget::CommandLine,
+        BodyKind::Table { editing: false } | BodyKind::Text => FocusTarget::Holder,
     }
 }
 
 impl DocumentView {
     /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
-    pub fn is_active(&self, window: &Window, cx: &App) -> bool {
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.holds_focus(window, cx)
-            || self.state.read(cx).focus_handle(cx).is_focused(window)
+            || self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
 
     /// Vim を通さずにエディタコンポーネントへ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
@@ -150,21 +150,21 @@ impl DocumentView {
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let target = focus_target(
-            Surface::of(&self.body, cx),
+            BodyKind::of(&self.body, cx),
             self.typing_directly(),
             self.vim.mode(),
             self.vim.ex_ui,
         );
         let handle = match (target, self.body.table()) {
             (FocusTarget::Leave, _) => return,
-            (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
+            (FocusTarget::Editor, _) => self.editor.read(cx).focus_handle(cx),
             (FocusTarget::CommandLine, _) => self.vim.command_line.read(cx).focus_handle(cx),
             (FocusTarget::CellEditor, Some(pane)) => pane.read(cx).cell_editor_focus(cx),
             (FocusTarget::CellEditor, None) | (FocusTarget::Holder, _) => self.focus.holder.clone(),
         };
         // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
         // 離したとき（`mouse_released`）に置き直す
-        if self.focus.mouse_pressed() && self.state.read(cx).focus_handle(cx).is_focused(window) {
+        if self.focus.mouse_pressed() && self.editor.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
         if !handle.is_focused(window) {
@@ -181,12 +181,12 @@ impl DocumentView {
     /// ドラッグ・Shift + 矢印）を塗らなくなるので、置き場所にフォーカスを置くたびに確かめて頼み直す
     fn keep_selection_painted(&self, window: &Window, cx: &mut Context<Self>) {
         let holder = &self.focus.holder;
-        if !holder.is_focused(window) || self.state.read(cx).has_selection_focus(window, cx) {
+        if !holder.is_focused(window) || self.editor.read(cx).has_selection_focus(window, cx) {
             return;
         }
         log::debug!("selection focus -> holder");
         let holder = holder.clone();
-        self.state
+        self.editor
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
     }
 
@@ -195,10 +195,14 @@ impl DocumentView {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.press_mouse();
         // 表表示では、本文は表の下に隠れている
-        let on_text =
-            !self.shows_table() && self.state.read(cx).input_bounds().contains(&event.position);
+        let on_text = !self.shows_table()
+            && self
+                .editor
+                .read(cx)
+                .input_bounds()
+                .contains(&event.position);
         if event.button == MouseButton::Left && event.click_count >= 4 && on_text {
-            let handle = self.state.read(cx).focus_handle(cx);
+            let handle = self.editor.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| {
                 handle.dispatch_action(&SelectAll, window, cx);
             });
@@ -216,7 +220,7 @@ impl DocumentView {
         // バーのコピーのボタンなどを押したかもしれない
         self.read_clipboard(window, cx);
         // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
-        if self.state.read(cx).focus_handle(cx).is_focused(window) {
+        if self.editor.read(cx).focus_handle(cx).is_focused(window) {
             self.sync_focus(window, cx);
         }
         self.sync_cursor(cx);
@@ -235,7 +239,7 @@ impl DocumentView {
     /// （検索・置換・コマンドライン・表のセル・絞り込み・並べ替え）にあれば false
     fn body_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.holder.is_focused(window)
-            || self.state.read(cx).focus_handle(cx).is_focused(window)
+            || self.editor.read(cx).focus_handle(cx).is_focused(window)
             || self
                 .body
                 .table()
@@ -272,10 +276,10 @@ impl DocumentView {
             "{} -> editor (mode {:?}, selection {:?})",
             action.name(),
             self.vim.mode(),
-            self.state.read(cx).selected_range()
+            self.editor.read(cx).selected_range()
         );
         let action = action.boxed_clone();
-        let handle = self.state.read(cx).focus_handle(cx);
+        let handle = self.editor.read(cx).focus_handle(cx);
         let this = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             handle.dispatch_action(&*action, window, cx);
@@ -379,7 +383,7 @@ impl DocumentView {
         let table = self.body.table();
         if focused(self.focus.holder.clone()) || self.data_table_focused(window, cx) {
             FocusPlace::Holder
-        } else if focused(self.state.read(cx).focus_handle(cx)) {
+        } else if focused(self.editor.read(cx).focus_handle(cx)) {
             FocusPlace::Editor
         } else if table.is_some_and(|pane| focused(pane.read(cx).cell_editor_focus(cx))) {
             FocusPlace::CellEditor
@@ -407,7 +411,7 @@ mod tests {
 
     #[test]
     fn text_focus_follows_vim_mode() {
-        let target = |mode| focus_target(Surface::Text, mode == ModeKind::Insert, mode, BAR);
+        let target = |mode| focus_target(BodyKind::Text, mode == ModeKind::Insert, mode, BAR);
         assert_eq!(target(ModeKind::Insert), FocusTarget::Editor);
         assert_eq!(target(ModeKind::Replace), FocusTarget::Editor);
         assert_eq!(target(ModeKind::Normal), FocusTarget::Holder);
@@ -418,14 +422,14 @@ mod tests {
     #[test]
     fn text_focus_stays_on_editor_without_vim() {
         for mode in [ModeKind::Normal, ModeKind::Insert, ModeKind::Command] {
-            let target = focus_target(Surface::Text, true, mode, PALETTE_OPEN);
+            let target = focus_target(BodyKind::Text, true, mode, PALETTE_OPEN);
             assert_eq!(target, FocusTarget::Editor);
         }
     }
 
     #[test]
     fn command_line_in_palette_keeps_focus_where_it_is() {
-        let target = |ex_ui| focus_target(Surface::Text, false, ModeKind::Command, ex_ui);
+        let target = |ex_ui| focus_target(BodyKind::Text, false, ModeKind::Command, ex_ui);
         assert_eq!(target(PALETTE_OPEN), FocusTarget::Leave);
         assert_eq!(target(PALETTE_CLOSED), FocusTarget::CommandLine);
         assert_eq!(target(BAR), FocusTarget::CommandLine);
@@ -433,12 +437,12 @@ mod tests {
 
     #[test]
     fn table_focus_goes_to_cell_editor_only_while_editing() {
-        let target = |editing, mode| focus_target(Surface::Table { editing }, false, mode, BAR);
+        let target = |editing, mode| focus_target(BodyKind::Table { editing }, false, mode, BAR);
         assert_eq!(target(false, ModeKind::Normal), FocusTarget::Holder);
         assert_eq!(target(true, ModeKind::Normal), FocusTarget::CellEditor);
         // Vim OFF でも、表はキーを自分で受ける（エディタには置かない）
         let plain = focus_target(
-            Surface::Table { editing: false },
+            BodyKind::Table { editing: false },
             true,
             ModeKind::Insert,
             BAR,

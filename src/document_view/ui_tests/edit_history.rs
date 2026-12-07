@@ -75,7 +75,7 @@ fn shortcut_redo(cx: &mut VisualTestContext) {
 
 /// 日本語入力で `marked` を変換中にする
 fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
-    let state = view.read_with(cx, |view, _| view.state.clone());
+    let state = view.read_with(cx, |view, _| view.editor.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
             state.replace_and_mark_text_in_range(None, marked, None, window, cx);
@@ -86,7 +86,7 @@ fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
 
 /// 変換中の文字を `committed` に確定する
 fn commit(view: &Entity<DocumentView>, cx: &mut VisualTestContext, committed: &str) {
-    let state = view.read_with(cx, |view, _| view.state.clone());
+    let state = view.read_with(cx, |view, _| view.editor.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
             state.replace_text_in_range(None, committed, window, cx);
@@ -206,7 +206,7 @@ fn moving_in_insert_mode_starts_a_new_step(cx: &mut TestAppContext) {
 fn clicking_in_insert_mode_starts_a_new_step(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "Axy");
-    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let bounds = view.read_with(cx, |view, cx| view.editor.read(cx).input_bounds());
     let start = gpui_kit::point(
         bounds.left() + gpui_kit::px(1.),
         bounds.top() + gpui_kit::px(4.),
@@ -456,7 +456,7 @@ fn record_phantom(
     new: &str,
 ) {
     view.update(cx, |view, cx| {
-        let text = view.state.read(cx).text().clone();
+        let text = view.editor.read(cx).text().clone();
         let patch = zz_core::text::history::TextPatch::new(&RopeText(&text), range, new)
             .expect("テキストの中の範囲");
         view.history.record_phantom(patch);
@@ -802,7 +802,7 @@ fn measure_recording_in_a_large_text(cx: &mut TestAppContext) {
     );
     let (view, cx) = super::open_in(cx, &host, "/w/large.txt", |_| {});
     let row = |cx: &mut VisualTestContext, label: &str| {
-        let report = crate::telemetry::report_json();
+        let report = crate::instrument::report_json();
         let bytes = view.read_with(cx, |view, _| view.history.history().bytes());
         for name in ["history.record", "history.catch_up"] {
             let span = &report["spans"][name];

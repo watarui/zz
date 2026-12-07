@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::config::Keymap;
 
 use super::{
-    act, active_text, input, keymap, open, open_with, press, reload_settings, scratch, told,
-    without_vim,
+    act, input, keymap, open, open_with, press, reload_settings, scratch, selected_document_text,
+    told, without_vim,
 };
 use crate::actions::SelectTheme;
 use crate::host::memory::MemoryHost;
@@ -19,7 +19,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     let host = Arc::new(MemoryHost::default().with_config(""));
     let session = Session {
         tabs: vec![scratch(1, "abc")],
-        selected: Some(DocumentId::new(1)),
+        selected: Some(TabId::new(1)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // デフォルトは ON
@@ -35,7 +35,10 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     assert_eq!(keymap(&workspace, cx), Keymap::Plain);
     // タブにも当たっている（`x` はそのまま入る）
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xabc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xabc")
+    );
 }
 
 #[gpui_kit::test]
@@ -105,7 +108,7 @@ fn reloaded_shortcuts_take_effect(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
     let (workspace, cx) = open(cx, &host, None);
     let shows_keys = |cx: &mut VisualTestContext| {
-        active_text(&workspace, cx).is_some_and(|text| text.contains("# zz keys"))
+        selected_document_text(&workspace, cx).is_some_and(|text| text.contains("# zz keys"))
     };
     host.write_config("[keys.shortcuts]\n\"zz.show_keys\" = \"f1\"\n\"zz.show_key\" = \"f2\"\n");
     reload_settings(cx);

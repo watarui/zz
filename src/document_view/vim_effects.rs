@@ -25,7 +25,7 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::saving::AfterSave;
-use super::{DocumentView, ViewEvent, annotations};
+use super::{DocumentView, DocumentViewEvent, diff_listing};
 use crate::rope_text::RopeText;
 
 /// Vim の状態機械と、それにしか使わない Shell の持ち物（キーの時刻の起点・矩形選択の覚え・
@@ -186,7 +186,7 @@ impl DocumentView {
                 .judge_vim(&effects, before.mode(), self.vim.mode());
             if verdict == Verdict::Block {
                 self.vim.machine = before;
-                self.notify_edit_blocked();
+                self.show_edit_blocked();
                 // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
                 if matches!(event, Event::CommandLineSubmitted(_)) {
@@ -210,11 +210,11 @@ impl DocumentView {
         self.close_typing_step(cx);
         self.expect_current_selection(cx);
         // フォーカスを持っていない画面（作ったばかりで、まだ選ばれていないタブなど）は、自分からフォーカスを取らない。
-        // 見せるときに `activate` が置く。
+        // 見せるときに `on_selected` が置く。
         // クリップボードを読んだだけ（レジスタが変わるだけで、モードは変わらない）なら置き直さない。読むのは
         // マウスを離したとき・ウインドウに戻ったとき・コピーのあとで、置き直すと押した入力欄（検索バー・
         // 表の絞り込みや並べ替えのバー）からフォーカスを奪う
-        if !matches!(event, Event::ClipboardRead(_)) && self.is_active(window, cx) {
+        if !matches!(event, Event::ClipboardRead(_)) && self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
         self.sync_cursor(cx);
@@ -227,7 +227,7 @@ impl DocumentView {
     /// （マクロの中の `u` を写しで当てる）
     fn handle_in_vim(&mut self, event: Event<'_>, cx: &mut Context<Self>) -> Reaction {
         self.catch_up_history(cx);
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         let rows = EditorRows(state);
         let view = View {
             text: &RopeText(state.text()),
@@ -235,9 +235,9 @@ impl DocumentView {
             viewport: viewport(state),
             changes: self
                 .body
-                .listing()
-                .map_or(&[], annotations::Annotations::changes),
-            wrap: if self.wraps() {
+                .diff_marks()
+                .map_or(&[], diff_listing::DiffMarks::changes),
+            wrap: if self.soft_wraps() {
                 Wrap::On(&rows)
             } else {
                 Wrap::Off
@@ -245,7 +245,7 @@ impl DocumentView {
             history: Some(self.history.history()),
         };
         let mode = self.vim.mode();
-        let _span = crate::telemetry::span("vim.key");
+        let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
         log::trace!(
             "vim {event:?} {mode:?} -> {:?} {reaction:?}",
@@ -305,7 +305,7 @@ impl DocumentView {
             VimEffect::EraseTypedEscape => {
                 self.change_text(TextChange::Action(&Backspace), window, cx);
                 let target = {
-                    let state = self.state.read(cx);
+                    let state = self.editor.read(cx);
                     zz_core::vim::cursor_leaving_insert(&RopeText(state.text()), state.cursor())
                 };
                 self.select(target..target, cx);
@@ -328,17 +328,17 @@ impl DocumentView {
                         .machine
                         .command_line()
                         .map_or_else(String::new, |(_, text)| text.to_string());
-                    cx.emit(ViewEvent::ExPalette(text));
+                    cx.emit(DocumentViewEvent::ExPalette(text));
                 }
             }
-            VimEffect::Notify(notice) => self.notify(&notice),
+            VimEffect::Notify(notice) => self.show_notice(&notice),
             VimEffect::CopyToClipboard { text, from } => {
                 let text = self.listing_copy(text, &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
-            VimEffect::Close => cx.emit(ViewEvent::CloseRequested),
-            VimEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
+            VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
+            VimEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request)),
             // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
             VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
@@ -372,14 +372,14 @@ impl DocumentView {
     /// Insert モードの Enter をエディタに任せ（次の行の字下げはエディタが決める）、改行した行に残った字下げ
     /// （`strip`。改行した位置より前）を消す（[`after_line_break`]）。カーソルは新しい行のまま
     fn break_line(&mut self, strip: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.state.read(cx).text().len();
+        let before = self.editor.read(cx).text().len();
         let enter = Enter {
             secondary: false,
             shift: false,
         };
         self.change_text(TextChange::Action(&enter), window, cx);
         let (grown, cursor, new_line) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             let text = RopeText(state.text());
             let cursor = state.cursor();
             let new_line = text.line_start(text.line_of(cursor));
@@ -392,10 +392,10 @@ impl DocumentView {
     /// Insert モードの Tab（[`VimEffect::InsertTab`]）。エディタの Tab を当て、入れた空白を次の字下げの位置までの
     /// `spaces` 個に減らす（[`after_tab`]）
     fn insert_tab(&mut self, spaces: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.state.read(cx).text().len();
+        let before = self.editor.read(cx).text().len();
         self.change_text(TextChange::Action(&IndentInline), window, cx);
         let (grown, cursor) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             (state.text().len().saturating_sub(before), state.cursor())
         };
         let width = self.document.tab_width(&self.config).get();
@@ -412,10 +412,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.state.read(cx).text().len();
+        let before = self.editor.read(cx).text().len();
         self.change_text(TextChange::Action(&Backspace), window, cx);
         let (shrunk, cursor) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             (before.saturating_sub(state.text().len()), state.cursor())
         };
         let fixup = after_indent_backspace(shrunk, cursor, start, fill);

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, Keymap};
 
-use super::{act, active_path, file, input, open_path, open_with, palette_open, press, session};
+use super::{act, file, input, open_path, open_with, palette_open, press, selected_path, session};
 use crate::actions::{OpenFilter, SelectTab1, SelectTab2, ToggleCommandPalette};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
@@ -44,17 +44,20 @@ fn open_text_and_table(
         Some(session(vec![file(1, "/w/a.txt")], 1)),
         config,
     );
-    let text = active(&workspace, cx);
+    let text = selected_document(&workspace, cx);
     open_path(&workspace, cx, "/w/t.csv");
-    let table = active(&workspace, cx);
+    let table = selected_document(&workspace, cx);
     assert_eq!(summary_word(&table, cx, "table"), "table=0:0", "表で開く");
     (workspace, text, table, cx)
 }
 
-fn active(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<DocumentView> {
+fn selected_document(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<DocumentView> {
     workspace.read_with(cx, |workspace, _| {
         workspace
-            .active()
+            .selected_document()
             .cloned()
             .expect("a document tab is selected")
     })
@@ -64,8 +67,8 @@ fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> FocusPlace 
     cx.update(|window, cx| view.read(cx).focus_place(window, cx))
 }
 
-fn is_active(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| view.read(cx).is_active(window, cx))
+fn has_focus(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).has_focus(window, cx))
 }
 
 /// タブの画面の要約（`summary`）のうち、`name=` で始まる語（`table=1:1` `mode=Normal`）
@@ -90,12 +93,18 @@ fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppCont
     keys(cx, "jl");
     assert_eq!(summary_word(&table, cx, "table"), "table=1:1");
     keys(cx, "gt");
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
-    assert!(is_active(&text, cx));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert!(has_focus(&text, cx));
     keys(cx, "gT");
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
-    assert!(is_active(&table, cx));
-    assert!(!is_active(&text, cx));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/t.csv"))
+    );
+    assert!(has_focus(&table, cx));
+    assert!(!has_focus(&text, cx));
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     keys(cx, "j");
     assert_eq!(summary_word(&table, cx, "table"), "table=2:1");
@@ -115,11 +124,17 @@ fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
     keys(cx, "jsx");
     assert_eq!(place(&table, cx), FocusPlace::CellEditor);
     act(cx, SelectTab1);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
     assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
     act(cx, SelectTab2);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/t.csv"))
+    );
     assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
     assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
     assert_eq!(place(&table, cx), FocusPlace::Holder);
@@ -137,9 +152,15 @@ fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     assert_eq!(place(&table, cx), FocusPlace::FilterInput);
     keys(cx, "e");
     act(cx, SelectTab1);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     act(cx, SelectTab2);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/t.csv"))
+    );
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     // 条件で残った行（見出しと `d,e,f`）の間だけを動く（`g,h,i` は隠れたまま）
     keys(cx, "jj");

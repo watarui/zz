@@ -32,7 +32,7 @@
 //! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`TablePaneEffect`] [`TableOp`]）・
 //!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
 //!   読めるよう `crate::actions` に置く）
-//! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
+//! - `in_document`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
 //!   解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所（`table/` で `DocumentView` の名前が
 //!   出るのはここだけ）
 //! - `lifecycle`: 表を作る（入力欄・`DataTable`・購読）
@@ -52,7 +52,7 @@ mod cells;
 mod column_lines;
 mod effects;
 mod filter;
-mod host;
+mod in_document;
 mod input;
 mod lifecycle;
 mod menus;
@@ -137,7 +137,7 @@ pub(super) const TABLE_ID: &str = "table-pane";
 
 /// テキストから表の索引を作る
 fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {
-    let _span = crate::telemetry::span("sheet.parse");
+    let _span = crate::instrument::span("sheet.parse");
     Sheet::parse(text, delimiter)
 }
 
@@ -319,7 +319,7 @@ pub(super) struct TablePane {
 
 impl TablePane {
     /// 絞り込みと並べ替えの入力欄の案内を入れる（設定を読み直して言語が変わったとき）
-    pub(super) fn label_inputs(&self, label: super::Label, window: &mut Window, cx: &mut App) {
+    pub(super) fn label_inputs(&self, label: super::Translate, window: &mut Window, cx: &mut App) {
         self.filter.label_inputs(label, window, cx);
         self.sort.label_inputs(label, window, cx);
     }

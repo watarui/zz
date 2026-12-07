@@ -153,7 +153,7 @@ impl DocumentView {
 
     /// 本文か表にフォーカスがあるか（表表示では、セルを書いていない間はタブのフォーカスの置き場所にある）
     fn guide_focused(&self, window: &Window, cx: &App) -> bool {
-        let on_editor = self.state.read(cx).focus_handle(cx).is_focused(window);
+        let on_editor = self.editor.read(cx).focus_handle(cx).is_focused(window);
         on_editor || self.focus.holder.is_focused(window)
     }
 
@@ -298,7 +298,7 @@ impl DocumentView {
         if let Some(pane) = self.body.table() {
             return pane.read(cx).key_guide();
         }
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         self.vim.machine.key_guide(&RopeText(state.text()))
     }
 
@@ -307,7 +307,7 @@ impl DocumentView {
     /// 重なるかを見る（本文は表の下に隠れている）
     fn measure_key_guide(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
-        let state = self.state.clone();
+        let state = self.editor.clone();
         let table = self.body.table().cloned();
         let cursor = table.is_none().then(|| self.shown_cursor(cx));
         canvas(

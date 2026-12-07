@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use gpui_kit::{App, Context, PromptLevel, Window};
 use zz_core::app::document::{CloseCheck, Loss};
 use zz_core::app::tab_queries::{self, Others};
-use zz_core::app::tabs::{CloseMode, DocumentId, Pin, TabsEvent};
+use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::Launch;
 
 use super::Workspace;
@@ -22,12 +22,7 @@ use crate::i18n::{t, tf};
 
 impl Workspace {
     /// タブを閉じる。失うものがあれば確かめる。ピン留めしたタブは閉じない
-    pub(super) fn request_close(
-        &mut self,
-        id: DocumentId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.request_close_among(id, Vec::new(), window, cx);
     }
 
@@ -35,12 +30,12 @@ impl Workspace {
     /// （[`Self::close_all`]）
     fn request_close_among(
         &mut self,
-        id: DocumentId,
+        id: TabId,
         order: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.panes.contains_key(&id) {
+        if !self.slots.contains_key(&id) {
             return;
         }
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
@@ -74,11 +69,11 @@ impl Workspace {
     }
 
     /// まとめて閉じる。失うものがあるタブがあれば、1 回だけ確かめる
-    fn close_many(&mut self, ids: Vec<DocumentId>, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_many(&mut self, ids: Vec<TabId>, window: &mut Window, cx: &mut Context<Self>) {
         // 閉じるタブのファイル（タブの並びの順）。確かめたあとに閉じたタブも、この順で開き直せるようにする
         let order: Vec<PathBuf> = ids
             .iter()
-            .filter_map(|id| self.panes.get(id)?.path(cx))
+            .filter_map(|id| self.slots.get(id)?.path(cx))
             .collect();
         let (confirm, close): (Vec<_>, Vec<_>) =
             ids.into_iter().partition(|id| self.loses_on_close(*id, cx));
@@ -107,7 +102,7 @@ impl Workspace {
         if self.launch == Launch::Normal {
             return true;
         }
-        let losing: Vec<DocumentId> = self
+        let losing: Vec<TabId> = self
             .tabs
             .tabs()
             .iter()
@@ -131,27 +126,27 @@ impl Workspace {
     }
 
     /// 閉じると失うもののあるタブか
-    fn loses_on_close(&self, id: DocumentId, cx: &App) -> bool {
-        self.panes
+    fn loses_on_close(&self, id: TabId, cx: &App) -> bool {
+        self.slots
             .get(&id)
-            .is_some_and(|hosted| matches!(hosted.close_check(cx), CloseCheck::Confirm(_)))
+            .is_some_and(|slot| matches!(slot.close_check(cx), CloseCheck::Confirm(_)))
     }
 
     /// 失うもののあるタブ `ids` を閉じる前に尋ねる文（見出しと説明）。尋ねるものがなければ `None`。
     /// 1 つだけなら、そのタブの名前と失うものを出す（「1 tabs」と出さない）
-    fn loss_prompt(&self, ids: &[DocumentId], cx: &App) -> Option<(String, &'static str)> {
+    fn loss_prompt(&self, ids: &[TabId], cx: &App) -> Option<(String, &'static str)> {
         match ids {
             [] => None,
             [id] => {
-                let hosted = self.panes.get(id)?;
-                let detail = match hosted.close_check(cx) {
+                let slot = self.slots.get(id)?;
+                let detail = match slot.close_check(cx) {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges) => t("Unsaved changes will be lost."),
                     CloseCheck::Confirm(Loss::ScratchContent) => {
                         t("The contents of this scratchpad will be lost.")
                     }
                 };
-                Some((tf!("Close \"{}\"?", hosted.title(cx)), detail))
+                Some((tf!("Close \"{}\"?", slot.title(cx)), detail))
             }
             _ => Some((
                 tf!("{} tabs have unsaved changes. Close them?", ids.len()),
@@ -189,7 +184,7 @@ impl Workspace {
     /// 閉じた順のままだと開き直す順が並びとずれる。閉じ終えたら、この並びに積み直す（空なら何もしない）
     fn close_all(
         &mut self,
-        ids: Vec<DocumentId>,
+        ids: Vec<TabId>,
         order: &[PathBuf],
         window: &mut Window,
         cx: &mut Context<Self>,

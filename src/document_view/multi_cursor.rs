@@ -11,7 +11,7 @@ use gpui_kit::{Context, Window};
 use zz_core::pattern::occurrence;
 
 use super::DocumentView;
-use super::messages::Severity;
+use super::notices::Severity;
 use crate::actions::SelectNextOccurrence;
 use crate::i18n::t;
 
@@ -23,14 +23,14 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         if !self.typing_directly() {
-            self.notify_message(
+            self.show_notice_text(
                 t("Select Next Occurrence works only in Insert mode or with Vim off"),
                 Severity::Error,
             );
             cx.notify();
             return;
         }
-        let (text, selection) = (self.text(cx), self.state.read(cx).selected_range());
+        let (text, selection) = (self.text(cx), self.editor.read(cx).selected_range());
         // 足してきた範囲のどれかが今の選択なら続き。そうでなければ今の選択から始め直す
         if !self.occurrences.contains(&selection) {
             self.occurrences.clear();
@@ -54,11 +54,11 @@ impl DocumentView {
             });
             match next {
                 Some(next) => {
-                    self.state
+                    self.editor
                         .update(cx, |state, cx| state.add_selection(next.clone(), cx));
                     self.occurrences.push(next);
                 }
-                None => self.notify_message(t("No other occurrences"), Severity::Info),
+                None => self.show_notice_text(t("No other occurrences"), Severity::Info),
             }
         }
         self.expect_current_selection(cx);

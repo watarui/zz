@@ -4,7 +4,7 @@
 //! ここは「まとめて閉じる対象はどれか」「このタブはピン留めか」のように、Shell が操作の前に知りたいことに答える。
 //! どれも total function（並びにない ID を渡しても、空や既定値を返す）。
 
-use super::tabs::{DocumentId, Pin, Tab};
+use super::tabs::{Pin, Tab, TabId};
 
 /// まとめて閉じる範囲。`bool` で渡すと呼び出し側で意味が読めないので enum にする
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,13 +17,13 @@ pub enum Others {
 
 /// 並びの中の位置（0 始まり）
 #[must_use]
-pub fn position(tabs: &[Tab], id: DocumentId) -> Option<usize> {
+pub fn position(tabs: &[Tab], id: TabId) -> Option<usize> {
     tabs.iter().position(|tab| tab.id == id)
 }
 
 /// タブがピン留めか。並びにない ID はピン留めしていない扱い
 #[must_use]
-pub fn pin_of(tabs: &[Tab], id: DocumentId) -> Pin {
+pub fn pin_of(tabs: &[Tab], id: TabId) -> Pin {
     tabs.iter()
         .find(|tab| tab.id == id)
         .map_or(Pin::Unpinned, |tab| tab.pin)
@@ -33,7 +33,7 @@ pub fn pin_of(tabs: &[Tab], id: DocumentId) -> Pin {
 ///
 /// [`Others::ToRight`] で選んでいるタブが並びにないときは、[`Others::All`] と同じ
 #[must_use]
-pub fn closable_others(tabs: &[Tab], selected: DocumentId, scope: Others) -> Vec<DocumentId> {
+pub fn closable_others(tabs: &[Tab], selected: TabId, scope: Others) -> Vec<TabId> {
     let start = match scope {
         Others::All => 0,
         Others::ToRight => position(tabs, selected).map_or(0, |at| at + 1),
@@ -47,7 +47,7 @@ pub fn closable_others(tabs: &[Tab], selected: DocumentId, scope: Others) -> Vec
 
 /// ピン留めしていないタブすべて（Vim の `:qa`）。並びの順で返す
 #[must_use]
-pub fn unpinned(tabs: &[Tab]) -> Vec<DocumentId> {
+pub fn unpinned(tabs: &[Tab]) -> Vec<TabId> {
     tabs.iter()
         .filter(|tab| tab.pin == Pin::Unpinned)
         .map(|tab| tab.id)
@@ -59,8 +59,8 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn id(n: u128) -> DocumentId {
-        DocumentId::new(n)
+    fn id(n: u128) -> TabId {
+        TabId::new(n)
     }
 
     fn tab(n: u128, pin: Pin) -> Tab {

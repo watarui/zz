@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
-use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::TabWidth;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 use zz_core::sheet::Delimiter;
@@ -24,7 +24,7 @@ use crate::i18n::tf;
 const FILE_NAME: &str = "session.json";
 
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ struct TabEntry<'a> {
     mixed_line_endings: bool,
     unsaved: bool,
     read_only: bool,
-    wrap: Option<bool>,
+    soft_wrap: Option<bool>,
     line_numbers: Option<bool>,
     invisibles: Option<bool>,
     /// CSV / TSV を表で見せるか
@@ -74,7 +74,7 @@ struct TabEntry<'a> {
 
 /// 1 つのタブの保存する中身
 #[derive(Debug, Clone, PartialEq)]
-pub struct SavedTab {
+pub struct SessionTab {
     pub tab: Tab,
     pub snapshot: Snapshot,
     /// `None` なら保存済みのファイルなので開き直す。タブの版の写しを共有する（書き出しのたびに写さない）
@@ -84,8 +84,8 @@ pub struct SavedTab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
-    pub tabs: Vec<SavedTab>,
-    pub selected: Option<DocumentId>,
+    pub tabs: Vec<SessionTab>,
+    pub selected: Option<TabId>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -116,7 +116,7 @@ impl std::fmt::Display for Broken {
 /// 保存しておいたセッションを読む。ないときは `Ok(None)`。
 /// 読めなければ、次の書き出しで消えないように `session.json.broken` へ移して `Err` で知らせる
 pub fn load() -> Result<Option<Session>, Broken> {
-    let _span = crate::telemetry::span("session.load");
+    let _span = crate::instrument::span("session.load");
     match path() {
         Some(path) => load_from(&path),
         None => Ok(None),
@@ -200,15 +200,15 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
 }
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
-pub fn save(session: &Session) -> std::io::Result<()> {
-    let _span = crate::telemetry::span("session.save");
+pub fn persist(session: &Session) -> std::io::Result<()> {
+    let _span = crate::instrument::span("session.save");
     match path() {
-        Some(path) => save_to(&path, session),
+        Some(path) => persist_to(&path, session),
         None => Ok(()),
     }
 }
 
-fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
+fn persist_to(path: &Path, session: &Session) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -226,12 +226,12 @@ fn write_json(out: &mut dyn std::io::Write, session: &Session) -> std::io::Resul
     serde_json::to_writer(out, &file).map_err(std::io::Error::other)
 }
 
-fn format_id(id: DocumentId) -> String {
+fn format_id(id: TabId) -> String {
     format!("{:x}", id.get())
 }
 
-fn parse_id(text: &str) -> Option<DocumentId> {
-    u128::from_str_radix(text, 16).ok().map(DocumentId::new)
+fn parse_id(text: &str) -> Option<TabId> {
+    u128::from_str_radix(text, 16).ok().map(TabId::new)
 }
 
 /// 列挙型を `Debug` の名前で探す
@@ -279,7 +279,7 @@ fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Langua
     })
 }
 
-fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
+fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> {
     let id = parse_id(&entry.id)?;
     let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
@@ -305,7 +305,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
             Access::Editable
         },
         options: ViewOptions {
-            soft_wrap: to_override(entry.wrap),
+            soft_wrap: to_override(entry.soft_wrap),
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
             table: to_override(entry.table),
@@ -313,7 +313,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
         },
         header_row: entry.header_row,
     };
-    Some(SavedTab {
+    Some(SessionTab {
         tab: Tab {
             id,
             pin: if entry.pinned {
@@ -328,7 +328,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
     })
 }
 
-fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
+fn to_entry(saved: &SessionTab) -> TabEntry<'_> {
     let snapshot = &saved.snapshot;
     TabEntry {
         id: format_id(saved.tab.id),
@@ -349,7 +349,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
         mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
-        wrap: from_override(snapshot.options.soft_wrap),
+        soft_wrap: from_override(snapshot.options.soft_wrap),
         line_numbers: from_override(snapshot.options.line_numbers),
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),

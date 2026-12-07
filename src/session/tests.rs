@@ -1,9 +1,9 @@
 use super::*;
 
-fn saved(location: Location, text: Option<&str>) -> SavedTab {
-    SavedTab {
+fn saved(location: Location, text: Option<&str>) -> SessionTab {
+    SessionTab {
         tab: Tab {
-            id: DocumentId::new(0xabc),
+            id: TabId::new(0xabc),
             pin: Pin::Pinned,
         },
         snapshot: Snapshot {
@@ -117,7 +117,7 @@ mod round_trip {
             )
     }
 
-    fn saved_tab() -> impl Strategy<Value = SavedTab> {
+    fn saved_tab() -> impl Strategy<Value = SessionTab> {
         (
             any::<u128>(),
             any::<bool>(),
@@ -126,9 +126,9 @@ mod round_trip {
             proptest::option::of("[a-z\n\r\t\"\\\\\u{0}\u{1b}あ😀 ]{0,40}"),
             any::<usize>(),
         )
-            .prop_map(|(id, pinned, snapshot, text, cursor)| SavedTab {
+            .prop_map(|(id, pinned, snapshot, text, cursor)| SessionTab {
                 tab: Tab {
-                    id: DocumentId::new(id),
+                    id: TabId::new(id),
                     pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
                 },
                 snapshot,
@@ -146,7 +146,7 @@ mod round_trip {
         ) {
             let session = Session {
                 tabs,
-                selected: selected.map(DocumentId::new),
+                selected: selected.map(TabId::new),
             };
             let mut bytes = Vec::new();
             write_json(&mut bytes, &session).unwrap();
@@ -174,9 +174,9 @@ fn written_session_is_read_back() {
     );
     let session = Session {
         tabs: vec![saved(Location::Scratch, Some("memo"))],
-        selected: Some(DocumentId::new(0xabc)),
+        selected: Some(TabId::new(0xabc)),
     };
-    save_to(&path, &session).unwrap();
+    persist_to(&path, &session).unwrap();
     let back = load_from(&path).unwrap().unwrap();
     assert_eq!(back.selected, session.selected);
     assert_eq!(back.tabs.len(), 1);
@@ -201,7 +201,7 @@ fn measure_session_save() {
     let path = dir.join(FILE_NAME);
     for _ in 0..5 {
         let started = std::time::Instant::now();
-        save_to(&path, &session).unwrap();
+        persist_to(&path, &session).unwrap();
         eprintln!("save 3 x {} bytes: {:?}", text.len(), started.elapsed());
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -240,7 +240,7 @@ fn json_round_trip_preserves_session() {
 }
 
 /// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
-fn read_patched(patch: &serde_json::Value) -> Option<SavedTab> {
+fn read_patched(patch: &serde_json::Value) -> Option<SessionTab> {
     let original = saved(Location::Scratch, Some("x"));
     let mut value = serde_json::to_value(to_entry(&original)).unwrap();
     for (key, item) in patch.as_object().unwrap() {
@@ -308,7 +308,7 @@ fn a_session_of_another_version_is_kept_aside_and_reported() {
 
 #[test]
 fn a_session_missing_a_field_is_unreadable() {
-    let json = r#"{"version":2,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
+    let json = r#"{"version":3,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
     assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
 }
 

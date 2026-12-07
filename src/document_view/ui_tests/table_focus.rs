@@ -349,7 +349,7 @@ fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
     let shown = (String::from("note"), true);
     let notify = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.update(cx, |view, _| {
-            view.notify_message("note", super::super::messages::Severity::Error);
+            view.show_notice_text("note", super::super::notices::Severity::Error);
         });
     };
     for target in [cell(2, 1), row_number_id(1), column_number_id(2)] {
@@ -442,7 +442,7 @@ fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppConte
     assert_eq!(actions.len() + 1, 27);
     for (action, tells) in actions {
         let name = action.name();
-        view.update(cx, |view, _| view.clear_message());
+        view.update(cx, |view, _| view.clear_notice());
         cx.update(|window, cx| window.dispatch_action(action, cx));
         cx.run_until_parked();
         let expected = if tells {

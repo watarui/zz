@@ -13,9 +13,9 @@ use gpui_kit::{
 };
 
 use super::{
-    Shown, act, active_path, active_text, empty_tabs, input, last_told, open, open_path, open_with,
-    pinned, press, primary, render, scratch, selected, session, set_clipboard, shown, tab_ids,
-    told, with_vim,
+    Shown, act, empty_tabs, input, last_told, open, open_path, open_with, pinned, press, primary,
+    render, scratch, selected, selected_document_text, selected_path, session, set_clipboard,
+    shown, tab_ids, told, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -232,7 +232,10 @@ fn open_file_asks_for_files_and_opens_each_in_a_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(asked, Some((true, false, true)));
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
 }
 
 #[gpui_kit::test]
@@ -259,7 +262,10 @@ fn files_that_cannot_be_opened_are_reported_and_the_rest_open(cx: &mut TestAppCo
     });
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     let told = told(&workspace, cx);
     assert!(
         told.iter()
@@ -290,7 +296,10 @@ fn dropping_files_on_the_window_opens_each_in_a_tab(cx: &mut TestAppContext) {
     render(cx);
     drop_files(cx, point(px(400.), px(300.)), &["/w/a.txt", "/w/b.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("beta\n")
+    );
 }
 
 /// CSV の表の上に落としても開く（表の層は下のエディタへのマウスを遮るが、落としたファイルは通す）
@@ -307,7 +316,10 @@ fn dropping_files_on_a_table_opens_each_in_a_tab(cx: &mut TestAppContext) {
     let table = cx.update(|window, _| window.find("table-pane").bounds());
     drop_files(cx, table.center(), &["/w/b.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("beta\n")
+    );
 }
 
 /// 差分のタブの上に落としても開く
@@ -321,7 +333,10 @@ fn dropping_files_on_a_diff_tab_opens_each_in_a_tab(cx: &mut TestAppContext) {
     render(cx);
     drop_files(cx, point(px(400.), px(300.)), &["/w/b.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("beta\n")
+    );
 }
 
 /// メニューの「最近使ったファイル」から開く
@@ -335,7 +350,10 @@ fn a_recent_file_from_the_menu_opens_in_a_tab(cx: &mut TestAppContext) {
             path: PathBuf::from("/w/a.txt"),
         },
     );
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
 }
 
 /// 設定ファイル・ログを開けないときは、理由を知らせる
@@ -421,7 +439,10 @@ fn vim_edit_opens_a_file_relative_to_the_current_one(cx: &mut TestAppContext) {
     input(cx, "e b.txt");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
 }
 
 /// `:e ~/名前` の `~` は、外界（[`Host`](crate::host::Host)）のホームフォルダ（利用者の `$HOME` ではない）
@@ -439,7 +460,7 @@ fn vim_edit_expands_the_tilde_to_the_home_folder_of_the_host(cx: &mut TestAppCon
     input(cx, "e ~/notes/b.txt");
     press(cx, "enter");
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/home/u/notes/b.txt"))
     );
 }
@@ -457,7 +478,7 @@ fn vim_edit_from_a_scratchpad_opens_relative_to_the_home_folder(cx: &mut TestApp
     input(cx, "e notes/b.txt");
     press(cx, "enter");
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/home/u/notes/b.txt"))
     );
 }
@@ -478,7 +499,7 @@ fn vim_edit_opens_relative_to_the_home_folder_when_the_folder_is_gone(cx: &mut T
     input(cx, "e b.txt");
     press(cx, "enter");
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/home/u/b.txt"))
     );
 }
@@ -493,7 +514,7 @@ fn vim_edit_from_a_scratchpad_without_a_home_folder_opens_relative_to_the_root(
     press(cx, ":");
     input(cx, "e b.txt");
     press(cx, "enter");
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/b.txt")));
+    assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from("/b.txt")));
 }
 
 /// `:b 番号` はその番号のタブを選び、`:ls` はファイルの検索（開いているタブの一覧）を開く
@@ -555,7 +576,7 @@ fn a_new_tab_opens_right_after_the_selected_tab(cx: &mut TestAppContext) {
 
 /// Vim の検索の強調表示はタブごと。ほかのタブへ持ち込まず、戻れば残っている。`:noh` はそのタブだけ消す
 #[gpui_kit::test]
-fn search_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
+fn match_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let tabs = session(vec![scratch(1, "foo foo"), scratch(2, "foo foo")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(tabs), with_vim());
@@ -563,8 +584,8 @@ fn search_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
         render(cx);
         workspace.read_with(cx, |workspace, cx| {
             workspace
-                .active()
-                .map(|view| view.read(cx).search_mark_ranges(cx))
+                .selected_document()
+                .map(|view| view.read(cx).match_mark_ranges(cx))
         })
     };
     crate::test_support::keys(cx, "/foo<enter>");

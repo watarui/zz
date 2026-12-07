@@ -1,7 +1,7 @@
 //! 1 つのウインドウ（タイトルバーのタブと、選んでいるタブの画面）。
 //!
 //! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsEffect`]）を解釈して、
-//! タブごとの画面（[`Pane`]: 文書の [`DocumentView`] か、差分の `DiffView`）を出し入れする。
+//! タブごとの画面（[`TabContent`]: 文書の [`DocumentView`] か、差分の `DiffView`）を出し入れする。
 //!
 //! このファイルは全体の流れ（作る・開く・状態機械とのやり取り・描画・Action の受け口）だけを持ち、
 //! 機能はモジュールに分ける。どれも `impl Workspace` を足す形で、触るフィールドを絞っている。
@@ -16,10 +16,10 @@
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く | （入口を通す） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
-//! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
+//! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
-//! タブと画面には、下の小さな入口（`pane` `documents` `active` `send` `host` `tell`）を通して触る。
+//! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `show_error`）を通して触る。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ use zz_core::app::document::{Document, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
-use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsEffect, TabsEvent};
+use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedFile;
@@ -50,29 +50,29 @@ use crate::actions::{
     ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2,
     SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
 };
-use crate::document_view::{DocumentView, ViewEvent};
+use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
-use crate::pane::Pane;
 use crate::session::Session;
+use crate::tab_content::TabContent;
 
 mod arguments;
 mod close;
 mod compare;
 mod config_watch;
-mod hosted;
 mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
 mod tab_bar;
+mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
 
-use hosted::{Deferred, Hosted};
 use palette_control::OpenPalette;
-use recent_files::RecentFiles;
+use recent_files::RecentFilesTracker;
 use tab_bar::TabBarState;
+use tab_slot::{Deferred, TabSlot};
 
 pub struct Workspace {
     /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::keymap`] を重ねたもの）
@@ -85,8 +85,8 @@ pub struct Workspace {
     /// タブの並びと選択（状態機械）
     tabs: Tabs,
     /// タブごとの画面（まだ作っていないタブは保存しておいた中身）。`tabs` のタブと 1 対 1
-    /// （[`Self::host`] で足し、`TabsEffect::Discard` で外す）
-    panes: HashMap<DocumentId, Hosted>,
+    /// （[`Self::attach_content`] で足し、`TabsEffect::Discard` で外す）
+    slots: HashMap<TabId, TabSlot>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
     /// タブの並びの横スクロール
@@ -94,7 +94,7 @@ pub struct Workspace {
     /// 開いているパレット
     palette: Option<OpenPalette>,
     /// 最近使ったファイル（パレットとメニューから開き直す）
-    recent: RecentFiles,
+    recent: RecentFilesTracker,
     /// パレットから最近実行したコマンド（パレットを開いたときに上に並べる）
     recent_commands: RecentCommands,
     /// この起動の間に閉じた、ファイルのあるタブ（開き直すために覚える。セッションには残さない）
@@ -102,7 +102,7 @@ pub struct Workspace {
     /// セッションの書き出しを待っている処理
     persisting: Option<Task<()>>,
     /// セッションの書き出しを順に通す（裏のスレッドと終了するときの書き出しが重なっても壊さない）
-    session_writer: Arc<persist::SessionWriter>,
+    session_persister: Arc<persist::SessionPersister>,
     /// 起動の種類。差分ビューアとして呼ばれたなら、セッションを戻さず、書き出しもしない
     launch: Launch,
     /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
@@ -144,7 +144,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
-        let restoring = crate::telemetry::span("session.restore");
+        let restoring = crate::instrument::span("session.restore");
         let saved = saved.filter(|_| launch == Launch::Normal);
         let (tabs, restored) = persist::restore(saved);
         crate::theme::apply(&config, window, cx);
@@ -156,15 +156,15 @@ impl Workspace {
             .unwrap_or(0);
         let mut this = Self {
             tabs,
-            panes: HashMap::new(),
+            slots: HashMap::new(),
             last_id,
             tab_bar: TabBarState::new(),
             palette: None,
-            recent: RecentFiles::load(&config, host.clone()),
+            recent: RecentFilesTracker::load(&config, host.clone()),
             recent_commands: host.load_recent_commands(),
             closed: ClosedTabs::default(),
             persisting: None,
-            session_writer: Arc::default(),
+            session_persister: Arc::default(),
             launch,
             startup_problems: problems.to_vec(),
             _lifecycle: Self::lifecycle(window, cx),
@@ -177,20 +177,20 @@ impl Workspace {
         };
         for saved in restored {
             let id = saved.tab.id;
-            this.panes
-                .insert(id, Hosted::Deferred(Deferred::new(saved)));
+            this.slots
+                .insert(id, TabSlot::Deferred(Deferred::new(saved)));
         }
-        if this.panes.is_empty() {
+        if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
         }
-        this.realize_selected(window, cx);
+        this.load_selected_deferred(window, cx);
         drop(restoring);
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
         if !problems.is_empty() {
-            this.tell(problems.join(" / "), cx);
+            this.show_error(problems.join(" / "), cx);
         }
-        this.activate(window, cx);
+        this.focus_selected(window, cx);
         this
     }
 
@@ -211,7 +211,7 @@ impl Workspace {
             // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active()
-                    && let Some(view) = this.active().cloned()
+                    && let Some(view) = this.selected_document().cloned()
                 {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
@@ -248,7 +248,7 @@ impl Workspace {
         }
         match self.host.load_file(path) {
             Ok((path, loaded)) => self.open(Open::File(path, loaded), window, cx),
-            Err(error) => self.tell(tf!("Cannot open {}: {}", path.display(), error), cx),
+            Err(error) => self.show_error(tf!("Cannot open {}: {}", path.display(), error), cx),
         }
     }
 
@@ -263,11 +263,11 @@ impl Workspace {
     fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = key_ledger::markdown(
             crate::i18n::language(),
-            &crate::shortcuts::shortcuts(&self.config.keys.shortcuts),
+            &crate::shortcuts::app_command_keys(&self.config.keys.shortcuts),
             &crate::registry::leader(&self.config),
         );
-        let open = self.hosted_in_order().find_map(|(tab, hosted)| {
-            let view = hosted.pane()?.document()?.read(cx);
+        let open = self.slots_in_order().find_map(|(tab, slot)| {
+            let view = slot.content()?.document()?.read(cx);
             (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
         });
         match open {
@@ -280,29 +280,29 @@ impl Workspace {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.ensure_config() {
             Ok(path) => self.open_path(&path, window, cx),
-            Err(message) => self.tell(message, cx),
+            Err(message) => self.show_error(message, cx),
         }
     }
 
     /// ログファイルをタブで開く。開く前に、ここまでの処理時間の集計を書き足しておく
     fn open_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::telemetry::log_report();
+        crate::instrument::log_report();
         log::logger().flush();
         match crate::logger::current_file() {
             Some(path) => self.open_path(&path, window, cx),
-            None => self.tell(t("Logging is not available"), cx),
+            None => self.show_error(t("Logging is not available"), cx),
         }
     }
 
     /// 設定フォルダの中のフォルダ（テーマ・言語の定義）を、なければ作ってファイルマネージャで開く
     fn open_folder(&self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(dir) = dir else {
-            self.tell(t("Cannot locate the settings folder (HOME is not set)"), cx);
+            self.show_error(t("Cannot locate the settings folder (HOME is not set)"), cx);
             return;
         };
         match self.host.create_dir(&dir) {
             Ok(()) => self.host.reveal(&dir, Reveal::Open, cx),
-            Err(error) => self.tell(tf!("Cannot create {}: {}", dir.display(), error), cx),
+            Err(error) => self.show_error(tf!("Cannot create {}: {}", dir.display(), error), cx),
         }
     }
 
@@ -346,10 +346,10 @@ impl Workspace {
     /// そのファイルを開いているタブと、そのタブで開いたパス。
     /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、同じファイルなら見つける
     /// まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
-    fn find_file(&self, path: &Path, cx: &App) -> Option<(DocumentId, PathBuf)> {
+    fn find_file(&self, path: &Path, cx: &App) -> Option<(TabId, PathBuf)> {
         let canonical = self.host.canonical_path(path);
-        self.hosted_in_order().find_map(|(tab, hosted)| {
-            let opened = hosted.path(cx)?;
+        self.slots_in_order().find_map(|(tab, slot)| {
+            let opened = slot.path(cx)?;
             let same = opened == path
                 || canonical.is_some() && self.host.canonical_path(&opened) == canonical;
             same.then_some((tab.id, opened))
@@ -358,23 +358,23 @@ impl Workspace {
 
     /// まだ画面を作っていないタブなら、読み込んで画面を作る（選ばずに）。読めなければ知らせる文を返し、
     /// タブはそのまま残す（選ばれたときに、もう一度読んでみる）
-    fn realize(
+    fn load_deferred(
         &mut self,
-        id: DocumentId,
+        id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let deferred = match self.panes.remove(&id) {
-            Some(Hosted::Deferred(deferred)) => deferred,
+        let deferred = match self.slots.remove(&id) {
+            Some(TabSlot::Deferred(deferred)) => deferred,
             Some(shown) => {
-                self.panes.insert(id, shown);
+                self.slots.insert(id, shown);
                 return Ok(());
             }
             None => return Ok(()),
         };
-        let saved = deferred.into_saved();
+        let saved = deferred.into_session_tab();
         let host = self.host.clone();
-        let opened = persist::open_saved(saved.clone(), |path, encoding| match encoding {
+        let opened = persist::open_from_session(saved.clone(), |path, encoding| match encoding {
             Some(encoding) => host.load_file_as(path, encoding),
             None => host.load_file(path).map(|(_, loaded)| loaded),
         });
@@ -384,8 +384,8 @@ impl Workspace {
                 Ok(())
             }
             Err(message) => {
-                self.panes
-                    .insert(id, Hosted::Deferred(Deferred::new(saved)));
+                self.slots
+                    .insert(id, TabSlot::Deferred(Deferred::new(saved)));
                 Err(message)
             }
         }
@@ -393,11 +393,11 @@ impl Workspace {
 
     /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
     /// （最後のタブなら空のスクラッチパッドを開いてから）、次に選ばれたタブで知らせる
-    fn realize_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut failures = Vec::new();
         loop {
             let id = self.tabs.selected();
-            let Err(message) = self.realize(id, window, cx) else {
+            let Err(message) = self.load_deferred(id, window, cx) else {
                 break;
             };
             failures.push(message);
@@ -407,19 +407,19 @@ impl Workspace {
                 self.tabs.handle(TabsEvent::Open(scratch));
             }
             // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
-            self.panes.remove(&id);
+            self.slots.remove(&id);
             self.tabs.handle(TabsEvent::Close(id, CloseMode::Force));
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
-            self.tell(failures.join(" / "), cx);
+            self.show_error(failures.join(" / "), cx);
         }
     }
 
     /// 文書の画面を作って載せる（タブの並びには、呼び出し側が足す）
     fn insert_document(
         &mut self,
-        id: DocumentId,
+        id: TabId,
         open: Open,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -431,7 +431,7 @@ impl Workspace {
                 let markdown = crate::languages::current()
                     .by_name("Markdown")
                     .unwrap_or_default();
-                DocumentView::generated(config, host, text, markdown, window, cx)
+                DocumentView::disposable(config, host, text, markdown, window, cx)
             }
             Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
             Open::Restored {
@@ -447,18 +447,18 @@ impl Workspace {
             cx.subscribe_in(
                 &view,
                 window,
-                move |this, emitter, event: &ViewEvent, window, cx| match event {
-                    ViewEvent::CloseRequested => this.request_close(id, window, cx),
+                move |this, emitter, event: &DocumentViewEvent, window, cx| match event {
+                    DocumentViewEvent::CloseRequested => this.request_close(id, window, cx),
                     // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
-                    ViewEvent::Tabs(request) => {
+                    DocumentViewEvent::Tabs(request) => {
                         let request = request.clone();
                         Self::later(window, cx, move |this, window, cx| {
                             this.tab_request(request, window, cx);
                         });
                     }
-                    ViewEvent::PersistRequested => this.schedule_persist(cx),
-                    ViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
-                    ViewEvent::ExPalette(text) => {
+                    DocumentViewEvent::PersistRequested => this.schedule_persist(cx),
+                    DocumentViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
+                    DocumentViewEvent::ExPalette(text) => {
                         let (text, view) = (text.clone(), emitter.clone());
                         Self::later(window, cx, move |this, window, cx| {
                             this.open_ex_palette(view, &text, window, cx);
@@ -467,7 +467,7 @@ impl Workspace {
                 },
             ),
         ];
-        self.host(id, Pane::Document(view), subscriptions);
+        self.attach_content(id, TabContent::Document(view), subscriptions);
     }
 
     /// 今の処理（画面からの知らせの途中など）が終わってから動かす
@@ -485,14 +485,15 @@ impl Workspace {
     // ---- タブと画面 ----
 
     /// 新しいタブの ID
-    fn next_id(&mut self) -> DocumentId {
+    fn next_id(&mut self) -> TabId {
         self.last_id += 1;
-        DocumentId::new(self.last_id)
+        TabId::new(self.last_id)
     }
 
     /// 画面をタブに載せる
-    fn host(&mut self, id: DocumentId, pane: Pane, subscriptions: Vec<Subscription>) {
-        self.panes.insert(id, Hosted::shown(pane, subscriptions));
+    fn attach_content(&mut self, id: TabId, content: TabContent, subscriptions: Vec<Subscription>) {
+        self.slots
+            .insert(id, TabSlot::shown(content, subscriptions));
     }
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
@@ -511,11 +512,11 @@ impl Workspace {
                 // 開いたままだと、フォーカスは移った先のタブにあるのにパレットが残り、`:` のパレットなら
                 // 前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのままになる
                 TabsEffect::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
-                TabsEffect::Show(_) => self.activate(window, cx),
+                TabsEffect::Show(_) => self.focus_selected(window, cx),
                 TabsEffect::Discard(id) => {
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // スクラッチパッドと差分ビューアにはパスがない）
-                    if let Some(path) = self.panes.remove(&id).and_then(|hosted| hosted.path(cx)) {
+                    if let Some(path) = self.slots.remove(&id).and_then(|slot| slot.path(cx)) {
                         self.closed.push(&path);
                     }
                 }
@@ -535,52 +536,55 @@ impl Workspace {
     }
 
     /// 作ってある画面（まだ作っていないタブは `None`）
-    fn pane(&self, id: DocumentId) -> Option<&Pane> {
-        self.panes.get(&id)?.pane()
+    fn content(&self, id: TabId) -> Option<&TabContent> {
+        self.slots.get(&id)?.content()
     }
 
     /// 作ってあるすべての画面（順は決まっていない）
-    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
-        self.panes.values().filter_map(Hosted::pane)
+    fn all_contents(&self) -> impl Iterator<Item = &TabContent> {
+        self.slots.values().filter_map(TabSlot::content)
     }
 
     /// すべてのタブに載せているもの（並びの順。まだ画面を作っていないタブも）
-    fn hosted_in_order(&self) -> impl Iterator<Item = (Tab, &Hosted)> {
+    fn slots_in_order(&self) -> impl Iterator<Item = (Tab, &TabSlot)> {
         self.tabs
             .tabs()
             .iter()
-            .filter_map(|tab| Some((*tab, self.panes.get(&tab.id)?)))
+            .filter_map(|tab| Some((*tab, self.slots.get(&tab.id)?)))
     }
 
     /// 画面を作ってあるタブ（並びの順）
-    fn panes_in_order(&self) -> impl Iterator<Item = (Tab, &Pane)> {
-        self.hosted_in_order()
-            .filter_map(|(tab, hosted)| Some((tab, hosted.pane()?)))
+    fn contents_in_order(&self) -> impl Iterator<Item = (Tab, &TabContent)> {
+        self.slots_in_order()
+            .filter_map(|(tab, slot)| Some((tab, slot.content()?)))
     }
 
     /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く）
     fn documents(&self) -> impl Iterator<Item = (Tab, &Entity<DocumentView>)> {
-        self.panes_in_order()
-            .filter_map(|(tab, pane)| Some((tab, pane.document()?)))
+        self.contents_in_order()
+            .filter_map(|(tab, content)| Some((tab, content.document()?)))
     }
 
-    fn active_pane(&self) -> Option<&Pane> {
-        self.pane(self.tabs.selected())
+    fn selected_content(&self) -> Option<&TabContent> {
+        self.content(self.tabs.selected())
     }
 
     /// 選んでいるタブが文書なら、その画面
-    fn active(&self) -> Option<&Entity<DocumentView>> {
-        self.active_pane()?.document()
+    fn selected_document(&self) -> Option<&Entity<DocumentView>> {
+        self.selected_content()?.document()
     }
 
     /// 選んでいるタブのファイルの場所（スクラッチパッドや差分なら `None`）
-    fn active_path(&self, cx: &App) -> Option<PathBuf> {
-        self.active()?.read(cx).path().map(Path::to_path_buf)
+    fn selected_path(&self, cx: &App) -> Option<PathBuf> {
+        self.selected_document()?
+            .read(cx)
+            .path()
+            .map(Path::to_path_buf)
     }
 
     /// 選んでいるタブのファイルがあるフォルダ
-    fn active_folder(&self, cx: &App) -> Option<PathBuf> {
-        self.active()?
+    fn selected_folder(&self, cx: &App) -> Option<PathBuf> {
+        self.selected_document()?
             .read(cx)
             .path()?
             .parent()
@@ -590,48 +594,48 @@ impl Workspace {
     /// `:e` の相対パスの基準にするフォルダ。選んでいるタブが文書なら `:sav` `:r` と同じ
     /// [`DocumentView::base_directory`]、差分のタブならホームフォルダ（決まっていなければ `/`）
     fn base_directory(&self, cx: &App) -> PathBuf {
-        self.active().map_or_else(
+        self.selected_document().map_or_else(
             || self.host.home_dir().unwrap_or_else(|| PathBuf::from("/")),
             |view| view.read(cx).base_directory(),
         )
     }
 
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
-    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.realize_selected(window, cx);
-        if let Some(pane) = self.active_pane() {
-            pane.activate(window, cx);
+    fn focus_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_selected_deferred(window, cx);
+        if let Some(content) = self.selected_content() {
+            content.on_selected(window, cx);
         }
     }
 
     /// 選んでいるタブのステータスバーに、うまくいかなかったことを知らせる
-    fn tell(&self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.show_message(text.into(), true, cx);
+    fn show_error(&self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.post_notice_text(text.into(), true, cx);
     }
 
     /// 選んでいるタブのステータスバーに、したことを知らせる
-    fn inform(&self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.show_message(text.into(), false, cx);
+    fn show_info(&self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.post_notice_text(text.into(), false, cx);
     }
 
-    fn show_message(&self, text: String, error: bool, cx: &mut Context<Self>) {
+    fn post_notice_text(&self, text: String, error: bool, cx: &mut Context<Self>) {
         #[cfg(test)]
         self.told.borrow_mut().push(text.clone());
-        if let Some(view) = self.active().cloned() {
-            view.update(cx, |view, cx| view.show_message(text, error, cx));
+        if let Some(view) = self.selected_document().cloned() {
+            view.update(cx, |view, cx| view.post_notice_text(text, error, cx));
         }
     }
 
     // ---- 選んでいるタブへの操作 ----
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active().cloned() {
+        if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save(window, cx));
         }
     }
 
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active().cloned() {
+        if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save_as(window, cx));
         }
     }
@@ -642,18 +646,18 @@ impl Workspace {
     fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
         let mut writes = Vec::new();
         let mut skipped = Vec::new();
-        for (tab, hosted) in self.hosted_in_order() {
-            if !hosted.has_unsaved_changes(cx) || hosted.path(cx).is_none() {
+        for (tab, slot) in self.slots_in_order() {
+            if !slot.has_unsaved_changes(cx) || slot.path(cx).is_none() {
                 continue;
             }
-            match hosted.judge_overwrite(overwrite, cx) {
+            match slot.judge_overwrite(overwrite, cx) {
                 Verdict::Allow => writes.push(tab.id),
-                Verdict::Block => skipped.push(hosted.title(cx)),
+                Verdict::Block => skipped.push(slot.title(cx)),
             }
         }
         for &id in &writes {
-            if let Err(message) = self.realize(id, window, cx) {
-                self.tell(message, cx);
+            if let Err(message) = self.load_deferred(id, window, cx) {
+                self.show_error(message, cx);
             }
         }
         let views: Vec<_> = self
@@ -665,7 +669,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.write(overwrite, window, cx));
         }
         if !skipped.is_empty() {
-            self.tell(
+            self.show_error(
                 tf!("Read-only tabs were not saved: {}", skipped.join(", ")),
                 cx,
             );
@@ -673,10 +677,10 @@ impl Workspace {
     }
 
     fn copy_path(&self, cx: &mut Context<Self>) {
-        if let Some(path) = self.active_path(cx) {
+        if let Some(path) = self.selected_path(cx) {
             let text = path.display().to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            self.inform(tf!("Copied path: {}", text), cx);
+            self.show_info(tf!("Copied path: {}", text), cx);
         }
     }
 
@@ -689,12 +693,12 @@ impl Workspace {
         self.closed = closed;
         match path {
             Some(path) => self.open_path(&path, window, cx),
-            None => self.tell(t("No closed tab to reopen"), cx),
+            None => self.show_error(t("No closed tab to reopen"), cx),
         }
     }
 
     fn reveal_in_file_manager(&self, cx: &mut Context<Self>) {
-        if let Some(path) = self.active_path(cx) {
+        if let Some(path) = self.selected_path(cx) {
             self.host.reveal(&path, Reveal::Select, cx);
         }
     }
@@ -702,7 +706,7 @@ impl Workspace {
     /// Vim の `:ls` `:bn` `:b 3` `:b#` `:enew` `:e ファイル` `:wa` `:qa`
     fn tab_request(&mut self, request: TabRequest, window: &mut Window, cx: &mut Context<Self>) {
         match request {
-            TabRequest::List => self.toggle_file_finder(window, cx),
+            TabRequest::List => self.go_to_file(window, cx),
             TabRequest::Next => self.send(TabsEvent::SelectNext, window, cx),
             TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
             TabRequest::Go(index) => self.select_index(index, window, cx),
@@ -822,12 +826,12 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::telemetry::frame_drawn();
-        if let Some(pane) = self.active_pane() {
-            let title = pane.title(cx);
+        crate::instrument::frame_drawn();
+        if let Some(content) = self.selected_content() {
+            let title = content.title(cx);
             window.set_window_title(&format!("{title} — zz"));
         }
-        let active = self.active_pane().map(Pane::view);
+        let selected = self.selected_content().map(TabContent::view);
         let palette = self.palette_view();
         let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);
@@ -845,7 +849,7 @@ impl Render for Workspace {
             .map(|root| Self::compare_actions(root, cx))
             .child(title_bar)
             .children(command_bar)
-            .child(div().flex_1().min_h_0().children(active))
+            .child(div().flex_1().min_h_0().children(selected))
             .children(palette);
         // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）ので、影とリサイズの縁を付ける。
         // 枠をデスクトップが描くとき（macOS など）は、包むだけで何もしない

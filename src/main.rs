@@ -18,7 +18,7 @@ mod actions;
 mod assets;
 mod config_file;
 // 使い手がいまはない。検索・置換バーの一括置換の差分プレビューで使うので、ファイルは残す
-// mod diff_rows;
+// mod diff_preview;
 mod diff_toolbar;
 mod diff_view;
 mod document_view;
@@ -28,6 +28,7 @@ mod git;
 mod highlight;
 mod host;
 mod i18n;
+mod instrument;
 mod languages;
 #[cfg(test)]
 mod layering_tests;
@@ -35,20 +36,19 @@ mod layering_tests;
 mod list_keys_tests;
 mod logger;
 mod login_path;
-mod menus;
+mod menu_bar;
 mod open_urls;
 mod palette_entries;
 mod palette_view;
-mod pane;
 mod paths;
-mod recent_file;
+mod recent_store;
 mod registry;
 #[cfg(test)]
 mod retired_names_tests;
 mod rope_text;
 mod session;
 mod shortcuts;
-mod telemetry;
+mod tab_content;
 #[cfg(test)]
 mod test_support;
 mod theme;
@@ -100,7 +100,7 @@ fn print_keys(language: Option<UiLanguage>) {
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_ledger::markdown(
         language,
-        &shortcuts::shortcuts(&defaults.keys.shortcuts),
+        &shortcuts::app_command_keys(&defaults.keys.shortcuts),
         &registry::leader(&defaults),
     );
     let _ = write!(std::io::stdout(), "{markdown}");
@@ -119,7 +119,7 @@ fn repeat_held_keys() {
 }
 
 fn run(requests: Vec<Request>) {
-    telemetry::started();
+    instrument::started();
     logger::init();
     #[cfg(target_os = "macos")]
     repeat_held_keys();
@@ -134,15 +134,15 @@ fn run(requests: Vec<Request>) {
         gpui_kit::init(cx);
         highlight::register_grammars();
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `stall:` の行を書く
-        telemetry::watchdog::start(cx);
+        instrument::watchdog::start(cx);
         shortcuts::bind(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
         // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
         cx.on_action(|_: &Quit, cx| cx.quit());
         // 終わるときに、処理時間の集計をログに残す
         cx.on_app_quit(|_| {
-            telemetry::log_report();
-            telemetry::write_report_json();
+            instrument::log_report();
+            instrument::write_report_json();
             log::logger().flush();
             async {}
         })

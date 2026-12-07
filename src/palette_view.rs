@@ -27,7 +27,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 use zz_core::app::ex_palette::ExChoice;
 use zz_core::app::file_finder::Candidate;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::NonBlank;
 
@@ -103,7 +103,7 @@ pub enum PaletteEvent {
         id: Option<CommandId>,
     },
     /// ファイルの検索で、開いているタブを選んだ
-    SelectTab(DocumentId),
+    SelectTab(TabId),
     /// ファイルの検索で、開いていないファイルを選んだ（新しいタブで開く）
     OpenPath(PathBuf),
     /// テーマの一覧で行を選んでいる（設定は変えずに試しに当てる）

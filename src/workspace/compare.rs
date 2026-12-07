@@ -7,13 +7,13 @@
 //! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルならパスと中身から決めた言語のもの。
 //! 相手がタブと同じファイルの別の版（保存されているファイル・git の HEAD）なら、相手もタブの区切り文字で読む。
 //! クリップボードには言語がないので、相手にすると文字ごとに比べる。
-//! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`host`）」「知らせる（`tell`）」だけを頼む。
+//! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`show_error`）」だけを頼む。
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
 use zz_core::app::diff::{self, Granularity};
-use zz_core::app::tabs::{DocumentId, TabsEvent};
+use zz_core::app::tabs::{TabId, TabsEvent};
 use zz_core::sheet::Delimiter;
 
 use super::Workspace;
@@ -21,8 +21,8 @@ use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, Com
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::i18n::{t, tf};
-use crate::pane::Pane;
 use crate::registry::Compare;
+use crate::tab_content::TabContent;
 
 impl Workspace {
     /// 比べる操作の受け口
@@ -43,7 +43,7 @@ impl Workspace {
 
     /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く
     pub(super) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.active().cloned() else {
+        let Some(view) = self.selected_document().cloned() else {
             return;
         };
         let new = side_of(&view, cx);
@@ -55,7 +55,7 @@ impl Workspace {
             Compare::Head => {
                 match saved_path(&view, cx) {
                     Ok(path) => self.compare_with_head(path, new, window, cx),
-                    Err(message) => self.tell(message, cx),
+                    Err(message) => self.show_error(message, cx),
                 }
                 return;
             }
@@ -72,11 +72,11 @@ impl Workspace {
                 .ok_or_else(|| t("No text on the clipboard").to_string()),
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
-                if let Err(message) = self.realize(id, window, cx) {
-                    self.tell(message, cx);
+                if let Err(message) = self.load_deferred(id, window, cx) {
+                    self.show_error(message, cx);
                     return;
                 }
-                let Some(other) = self.pane(id).and_then(Pane::document) else {
+                let Some(other) = self.content(id).and_then(TabContent::document) else {
                     return;
                 };
                 Ok(side_of(other, cx))
@@ -163,7 +163,7 @@ impl Workspace {
     ) {
         match old {
             Ok(old) => self.open_diff(old, new, window, cx),
-            Err(message) => self.tell(message, cx),
+            Err(message) => self.show_error(message, cx),
         }
     }
 
@@ -198,7 +198,7 @@ impl Workspace {
                 },
             ),
         ];
-        self.host(id, Pane::Diff(view), subscriptions);
+        self.attach_content(id, TabContent::Diff(view), subscriptions);
         self.send(TabsEvent::Open(id), window, cx);
     }
 
@@ -217,11 +217,11 @@ impl Workspace {
     }
 
     /// 比べる相手にできるほかの文書のタブ（ID と名前。まだ画面を作っていないタブも）
-    pub(super) fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
+    pub(super) fn other_documents(&self, cx: &App) -> Vec<(TabId, String)> {
         let selected = self.tabs.selected();
-        self.hosted_in_order()
-            .filter(|(tab, hosted)| tab.id != selected && hosted.is_document())
-            .map(|(tab, hosted)| (tab.id, hosted.title(cx)))
+        self.slots_in_order()
+            .filter(|(tab, slot)| tab.id != selected && slot.is_document())
+            .map(|(tab, slot)| (tab.id, slot.title(cx)))
             .collect()
     }
 }
@@ -251,7 +251,7 @@ fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
             title: view.title(cx),
             text: view.text(cx),
         },
-        delimiter: view.saved_parts(cx).0.language.delimiter(),
+        delimiter: view.session_parts(cx).0.language.delimiter(),
     }
 }
 

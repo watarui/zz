@@ -1,26 +1,26 @@
 //! 最近使ったファイルの一覧。
 //!
-//! 新しい順に並べ、同じファイルは 1 つだけ、数は上限（設定の `files.recent`）まで。
-//! フィールドを公開せず、[`Recent::touch`] でしか足せないので、この 3 つは常に成り立つ。
+//! 新しい順に並べ、同じファイルは 1 つだけ、数は上限（設定の `files.recent_limit`）まで。
+//! フィールドを公開せず、[`RecentFiles::touch`] でしか足せないので、この 3 つは常に成り立つ。
 //! 読み書き（どこにどう保存するか）は Shell が決める。
 
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Recent {
+pub struct RecentFiles {
     /// 新しい順
     paths: Vec<PathBuf>,
     /// 覚えておく数
     limit: usize,
 }
 
-impl Default for Recent {
+impl Default for RecentFiles {
     fn default() -> Self {
         Self::new(Self::DEFAULT_LIMIT)
     }
 }
 
-impl Recent {
+impl RecentFiles {
     /// 設定にないときに覚えておく数
     pub const DEFAULT_LIMIT: usize = 100;
 
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn touched_file_moves_to_front_without_duplicates() {
-        let mut recent = Recent::default();
+        let mut recent = RecentFiles::default();
         assert!(recent.touch(&path("/a")));
         assert!(recent.touch(&path("/b")));
         assert!(recent.touch(&path("/a")));
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn include_appends_missing_file_keeping_order() {
-        let mut recent = Recent::default();
+        let mut recent = RecentFiles::default();
         recent.touch(&path("/a"));
         assert!(recent.include(&path("/b")));
         assert!(!recent.include(&path("/a")));
@@ -110,16 +110,16 @@ mod tests {
 
     #[test]
     fn drops_duplicates_from_saved_list() {
-        let recent = Recent::from_saved([path("/a"), path("/b"), path("/a")], 10);
+        let recent = RecentFiles::from_saved([path("/a"), path("/b"), path("/a")], 10);
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
         // 多すぎる分は古いもの（後ろ）から捨てる
-        let recent = Recent::from_saved([path("/a"), path("/b"), path("/c")], 2);
+        let recent = RecentFiles::from_saved([path("/a"), path("/b"), path("/c")], 2);
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
     }
 
     #[test]
     fn lowering_limit_drops_oldest() {
-        let mut recent = Recent::from_saved([path("/a"), path("/b"), path("/c")], 10);
+        let mut recent = RecentFiles::from_saved([path("/a"), path("/b"), path("/c")], 10);
         assert!(recent.set_limit(2));
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
         assert!(!recent.include(&path("/d")));
@@ -130,7 +130,7 @@ mod tests {
         /// どんな順で使っても、重複がなく、数は上限まで、最後に使ったものが先頭
         #[test]
         fn unique_within_limit_and_most_recent_first(names in prop::collection::vec(0u8..40, 1..100), limit in 1usize..30) {
-            let mut recent = Recent::new(limit);
+            let mut recent = RecentFiles::new(limit);
             for name in &names {
                 recent.touch(&path(&format!("/{name}")));
             }
@@ -141,7 +141,7 @@ mod tests {
             let last = names.last().map(|name| path(&format!("/{name}")));
             prop_assert_eq!(paths.first().cloned(), last);
             // 読み直しても同じ並びになる
-            prop_assert_eq!(Recent::from_saved(paths.to_vec(), limit), recent);
+            prop_assert_eq!(RecentFiles::from_saved(paths.to_vec(), limit), recent);
         }
     }
 }

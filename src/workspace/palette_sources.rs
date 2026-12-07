@@ -14,12 +14,12 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
 use zz_core::app::file_finder::{self, Candidate, OpenTab, Preview, Source};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 
 use super::Workspace;
-use super::hosted::TabText;
 use super::palette_control::PaletteScope;
+use super::tab_slot::TabText;
 use crate::host::Host;
 use crate::i18n::tf;
 use crate::palette_view::{PaletteContent, PreviewSource};
@@ -32,7 +32,7 @@ const DIRECTORY_LIMIT: usize = 2000;
 /// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭
 struct FilePreviews {
     host: Arc<dyn Host>,
-    tabs: HashMap<DocumentId, TabText>,
+    tabs: HashMap<TabId, TabText>,
 }
 
 impl PreviewSource for FilePreviews {
@@ -40,7 +40,7 @@ impl PreviewSource for FilePreviews {
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
                 TabText::View(view) => Some(file_finder::preview_text(&view.read(cx).text(cx))),
-                TabText::Saved(text) => Some(file_finder::preview_text(text)),
+                TabText::FromSession(text) => Some(file_finder::preview_text(text)),
             },
             // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）
             (_, Some(path)) => self
@@ -53,18 +53,18 @@ impl PreviewSource for FilePreviews {
 }
 
 impl Workspace {
-    pub(super) fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             PaletteScope::Files,
             |this, _, cx| {
-                let _span = crate::telemetry::span("finder.candidates");
+                let _span = crate::instrument::span("go_to_file.candidates");
                 PaletteContent::Files {
                     candidates: this.finder_candidates(cx),
                     previews: Box::new(FilePreviews {
                         host: this.host.clone(),
                         tabs: this
-                            .hosted_in_order()
-                            .filter_map(|(tab, hosted)| Some((tab.id, hosted.tab_text()?)))
+                            .slots_in_order()
+                            .filter_map(|(tab, slot)| Some((tab.id, slot.tab_text()?)))
                             .collect(),
                     }),
                 }
@@ -95,8 +95,8 @@ impl Workspace {
     /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
     fn finder_candidates(&self, cx: &App) -> Vec<Candidate> {
         let tabs: Vec<(_, Option<PathBuf>, String)> = self
-            .hosted_in_order()
-            .map(|(tab, hosted)| (tab.id, hosted.path(cx), hosted.title(cx)))
+            .slots_in_order()
+            .map(|(tab, slot)| (tab.id, slot.path(cx), slot.title(cx)))
             .collect();
         let open: Vec<OpenTab<'_>> = tabs
             .iter()
@@ -107,7 +107,7 @@ impl Workspace {
             })
             .collect();
         let directory = self
-            .active_folder(cx)
+            .selected_folder(cx)
             .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
         file_finder::candidates(&open, self.recent.paths(), &directory)
     }
@@ -137,8 +137,8 @@ impl Workspace {
             .host
             .set_config_string("theme", "preset", name.as_str())
         {
-            Ok(()) => self.inform(tf!("Theme set to {}", name), cx),
-            Err(error) => self.tell(
+            Ok(()) => self.show_info(tf!("Theme set to {}", name), cx),
+            Err(error) => self.show_error(
                 tf!("Cannot write the theme to the settings file: {}", error),
                 cx,
             ),

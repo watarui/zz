@@ -10,7 +10,7 @@ use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
 use super::vim_effects::vim_settings;
-use super::{DocumentView, ViewEvent};
+use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
@@ -95,7 +95,7 @@ impl DocumentView {
         self.close_typing_step(cx);
         self.cursor.forget();
         self.sync_cursor(cx);
-        if self.is_active(window, cx) {
+        if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
     }
@@ -118,9 +118,9 @@ impl DocumentView {
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
                 DocumentEffect::Highlight => self.sync_language(cx),
-                DocumentEffect::Persist => cx.emit(ViewEvent::PersistRequested),
+                DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => {
-                    self.notify(&notice);
+                    self.show_notice(&notice);
                 }
             }
         }
@@ -153,7 +153,7 @@ impl DocumentView {
             .machine
             .set_settings(vim_settings(&self.config, &self.document));
         let name = highlight::editor_language(language);
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             if plugs_in {
                 state.set_highlighter_factory(highlight::factory(&colors), cx);
             }
@@ -181,13 +181,14 @@ impl DocumentView {
         let guides = indent_guides(self.document.language());
         let guides_changed = std::mem::replace(&mut self.applied.indent_guides, guides) != guides;
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
-        let line_numbers = !self.is_listing() && self.document.shows_line_numbers(&self.config);
+        let line_numbers =
+            !self.is_diff_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);
         let kinds = &self.config.invisibles;
         // エディタコンポーネントはスペースとタブを一緒に描く（片方だけは選べない）
         let whitespaces = invisibles && (kinds.space || kinds.tab);
         let tab = tab_size(self.document.tab_width(&self.config));
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             state.set_tab_size(tab, cx);
             state.set_readonly(read_only, cx);
             if wrap_changed {

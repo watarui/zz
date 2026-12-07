@@ -146,10 +146,10 @@ impl DocumentView {
     /// ここで描くカーソルの形と、点滅させるか。描かない（エディタコンポーネントに任せる・出さない）なら `None`。
     /// 表表示では呼ばない（本文に重ねるものは描かない。[`DocumentView::render_body`]）
     pub(super) fn cursor_look(&self, window: &Window, cx: &App) -> Option<(Look, bool)> {
-        if !self.is_active(window, cx) {
+        if !self.has_focus(window, cx) {
             return None;
         }
-        let editor_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
+        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
         let mode = self.active_vim_mode();
         if mode.is_some_and(|mode| mode == ModeKind::Normal || mode.is_visual()) {
             // ほかの入力欄（検索バーなど）にフォーカスがある間も、位置がわかるように点滅させずに見せる
@@ -184,7 +184,7 @@ impl DocumentView {
         let color = theme.caret.opacity(frame.opacity);
         let offset = self.shown_cursor(cx);
         let (next, under) = {
-            let text = self.state.read(cx).text();
+            let text = self.editor.read(cx).text();
             let next = next_char(&RopeText(text), offset);
             let under = text.slice(offset..next).to_string();
             (next, under)
@@ -199,7 +199,7 @@ impl DocumentView {
             )
         });
         let space = shape(window, " ", color, cx).width;
-        let state = self.state.clone();
+        let state = self.editor.clone();
         let hidden_caret = (look != Look::Block).then(|| hidden_caret_style(cx));
         Some(
             canvas(
@@ -269,7 +269,7 @@ impl DocumentView {
     /// Vim の覚えている端が今のテキストの外や文字の途中にあっても（テキストが先に変わった直後など）、
     /// テキストの中の文字の境界にして返す（描くときにテキストを切り出すので、外のままだと落ちる）
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         if let Some(head) = self.active_vim().and_then(Vim::visual_head) {
             return floor_char_boundary(&RopeText(state.text()), head);
         }

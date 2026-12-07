@@ -1,7 +1,7 @@
 //! コピー・カット・貼り付けのキー（macOS は Cmd-C / X / V、Linux は Ctrl-Insert / Shift-Delete / Shift-Insert）。
 //!
 //! Vim の Normal・Visual モードでは、フォーカスはエディタコンポーネントでなく置き場所にあるので、キーはアプリの割り当て
-//! （`keymap` の文脈なしの割り当て）から届く。アクションを直に送るテスト（`context_menu`）と違い、キーを押して
+//! （`keymap` の文脈なしの割り当て）から届く。アクションを直に送るテスト（`body_menu`）と違い、キーを押して
 //! 割り当てからタブの画面に届くまでの道を確かめる。
 
 use gpui_kit::base::input::Copy;
@@ -155,7 +155,7 @@ fn copy_key_in_visual_keeps_the_mode(cx: &mut TestAppContext) {
 fn copy_key_copies_a_selection_made_by_dragging(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc def ghi\n", |_| {});
     cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
-    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let bounds = view.read_with(cx, |view, cx| view.editor.read(cx).input_bounds());
     let row = bounds.top() + gpui_kit::px(4.);
     let start = gpui_kit::point(bounds.left() + gpui_kit::px(1.), row);
     // 行末より右まで（テストでは文字の幅が本物と違うので、行の途中の位置は決められない）

@@ -36,8 +36,8 @@ use crate::actions::{
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
-use crate::document_view::messages::Severity;
-use crate::document_view::{Body, DocumentView, ViewEvent};
+use crate::document_view::notices::Severity;
+use crate::document_view::{Body, DocumentView, DocumentViewEvent};
 use crate::i18n::t;
 
 impl DocumentView {
@@ -74,7 +74,7 @@ impl DocumentView {
     ) {
         let current = match &self.body {
             // 差分の一覧は表にしない
-            Body::Listing(_) => return,
+            Body::DiffListing(_) => return,
             Body::Text => None,
             Body::Table { pane, .. } => Some(pane.read(cx).data.sheet.delimiter()),
         };
@@ -97,10 +97,10 @@ impl DocumentView {
     }
 
     fn open_table(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
-        let _span = crate::telemetry::span("table.open");
+        let _span = crate::instrument::span("table.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
-        let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
+        let (text, offset) = (self.text(cx), self.editor.read(cx).cursor());
         let data = TableData::new(text, delimiter);
         let (settings, access) = (self.table_settings(), self.document.access());
         let header_row = self.document.header_row();
@@ -122,7 +122,7 @@ impl DocumentView {
             _outcomes: outcomes,
         };
         self.table_event(TableEvent::Opened { offset }, window, cx);
-        if self.is_active(window, cx) {
+        if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
     }
@@ -130,7 +130,7 @@ impl DocumentView {
     fn close_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 書きかけのセルは確定する
         self.table_event(TableEvent::CellEditorBlurred, window, cx);
-        let active = self.is_active(window, cx);
+        let active = self.has_focus(window, cx);
         let Some(pane) = self.body.take_table() else {
             return;
         };
@@ -169,7 +169,7 @@ impl DocumentView {
     fn apply_table(&mut self, outcome: &Outcome, window: &mut Window, cx: &mut Context<Self>) {
         for effect in outcome.effects() {
             match effect {
-                TablePaneEffect::ClearMessage => self.clear_message(),
+                TablePaneEffect::ClearMessage => self.clear_notice(),
                 TablePaneEffect::Replace(replacement) => {
                     let change = TextChange::Replace {
                         range: replacement.range.clone(),
@@ -198,15 +198,15 @@ impl DocumentView {
                     self.send_to_vim(vim::Event::Key(colon), window, cx);
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
-                TablePaneEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
+                TablePaneEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request.clone())),
                 TablePaneEffect::RunApp(command) => self.run_app(*command, window, cx),
                 TablePaneEffect::Notify(notice) => {
-                    self.notify(notice);
+                    self.show_notice(notice);
                 }
                 TablePaneEffect::NotifySorted(sorted) => {
-                    self.notify(sorted);
+                    self.show_notice(sorted);
                 }
-                TablePaneEffect::EditBlocked => self.notify_edit_blocked(),
+                TablePaneEffect::EditBlocked => self.show_edit_blocked(),
                 TablePaneEffect::SetHeaderRow(row) => {
                     self.send_document(DocumentEvent::SetHeaderRow(*row), window, cx);
                 }
@@ -230,7 +230,7 @@ impl DocumentView {
         let offset = self
             .body
             .table()
-            .and_then(|pane| pane.read(cx).editor_offset(self.state.read(cx)));
+            .and_then(|pane| pane.read(cx).editor_offset(self.editor.read(cx)));
         if let Some(offset) = offset {
             self.place_cursor(offset, cx);
         }
@@ -269,7 +269,7 @@ impl DocumentView {
         if self.body.table().is_none() {
             return;
         }
-        let offset = self.state.read(cx).cursor();
+        let offset = self.editor.read(cx).cursor();
         self.table_event(TableEvent::Located { offset }, window, cx);
     }
 
@@ -306,7 +306,7 @@ impl DocumentView {
         else {
             return false;
         };
-        self.clear_message();
+        self.clear_notice();
         self.table_event(TableEvent::Key(input), window, cx)
     }
 
@@ -394,7 +394,7 @@ impl DocumentView {
     /// 表で見せるか、テキストで見せるかを切り替える
     fn toggle_table(&mut self, _: &ToggleTable, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.language().delimiter().is_none() {
-            self.notify_message(t("Only CSV / TSV can be shown as a table"), Severity::Error);
+            self.show_notice_text(t("Only CSV / TSV can be shown as a table"), Severity::Error);
             cx.notify();
             return;
         }
@@ -407,7 +407,7 @@ impl DocumentView {
 
     /// 表表示でしか使えない操作を、テキスト表示で呼んだ
     fn notify_table_only(&mut self, cx: &mut Context<Self>) {
-        self.notify_message(t("Only available in the table view"), Severity::Error);
+        self.show_notice_text(t("Only available in the table view"), Severity::Error);
         cx.notify();
     }
 
@@ -476,7 +476,7 @@ impl DocumentView {
                         // 届かないので、落とされたファイルはここで受けてウインドウへ渡す
                         .occlude()
                         .on_drop(cx.listener(|_, dropped: &ExternalPaths, _, cx| {
-                            cx.emit(ViewEvent::FilesDropped(dropped.paths().to_vec()));
+                            cx.emit(DocumentViewEvent::FilesDropped(dropped.paths().to_vec()));
                         }))
                         .child(pane),
                 )

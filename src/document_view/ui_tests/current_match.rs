@@ -16,7 +16,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::pattern::match_marks::MatchMarkKind::{self, Current, Match};
 
 use super::super::DocumentView;
-use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
+use super::super::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 use super::{act, keys, open, selected, summary, text, without_vim};
 use crate::actions::OpenFind;
 use crate::test_support::{click, render};
@@ -27,7 +27,7 @@ fn marks(
     cx: &mut VisualTestContext,
 ) -> Vec<(Range<usize>, MatchMarkKind)> {
     render(cx);
-    view.read_with(cx, |view, _| view.search_mark_kinds())
+    view.read_with(cx, |view, _| view.match_mark_kinds())
 }
 
 /// 範囲に種類を付ける
@@ -91,7 +91,7 @@ fn the_current_match_uses_the_same_alpha_as_the_table(cx: &mut TestAppContext) {
     keys(cx, "/foo<enter>");
     render(cx);
     let (colors, warning) = view.read_with(cx, |view, cx| {
-        (view.search_mark_colors(), cx.theme().warning)
+        (view.match_mark_colors(), cx.theme().warning)
     });
     let (found, current) = (
         warning.opacity(FOUND_ALPHA),
@@ -169,7 +169,7 @@ fn the_find_bar_marks_only_lines_near_the_screen(cx: &mut TestAppContext) {
     keys(cx, "a");
     let marked = marks(&view, cx);
     let shown = view
-        .read_with(cx, |view, cx| view.state.read(cx).visible_row_range())
+        .read_with(cx, |view, cx| view.editor.read(cx).visible_row_range())
         .expect("the editor has been laid out");
     let page = shown.len();
     assert!(marked.len() >= page * line.len(), "{}", marked.len());

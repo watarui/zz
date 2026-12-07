@@ -59,7 +59,7 @@ fn visual_mode_draws_block_cursor_on_the_moving_end(cx: &mut TestAppContext) {
     );
     let shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            (view.state.read(cx).selected_range(), view.shown_cursor(cx))
+            (view.editor.read(cx).selected_range(), view.shown_cursor(cx))
         })
     };
     // エディタコンポーネントの選択は `c` の後ろまで。カーソルは `c` に描く
@@ -80,7 +80,7 @@ fn visual_head_left_outside_the_text_is_drawn_inside_it(cx: &mut TestAppContext)
     // Vim に知らせが届く前（同じ更新の中）に、短くなったテキストで描く
     let shown = cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.state.update(cx, |state, cx| {
+            view.editor.update(cx, |state, cx| {
                 state.set_selected_range(1..8, cx);
                 state.replace("い".to_string(), window, cx);
             });
@@ -102,7 +102,7 @@ fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
     keys(cx, "lvjj");
     let spans = cx.update(|window, cx| {
         let view = view.read(cx);
-        let state = view.state.read(cx);
+        let state = view.editor.read(cx);
         super::super::selection_corners::selection_spans(state, window, cx).unwrap_or_default()
     });
     // `bcd` と改行、`efgh` と改行、空の行の改行
@@ -119,7 +119,7 @@ fn selection_rows_are_found_when_scrolled_past_the_first_line(cx: &mut TestAppCo
     let (view, cx) = open(cx, "a.txt", &text, |_| {});
     keys(cx, "Gkvk");
     let spans = cx.update(|window, cx| {
-        let state = view.read(cx).state.read(cx);
+        let state = view.read(cx).editor.read(cx);
         super::super::selection_corners::selection_spans(state, window, cx)
     });
     assert_eq!(spans.map(|spans| spans.len()), Some(2));
@@ -147,7 +147,7 @@ fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
-    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let bounds = view.read_with(cx, |view, cx| view.editor.read(cx).input_bounds());
     let past_end = gpui_kit::point(
         bounds.right() - gpui_kit::px(4.),
         bounds.top() + gpui_kit::px(4.),
@@ -158,7 +158,7 @@ fn normal_mode_click_past_eol_draws_cursor_on_last_char(cx: &mut TestAppContext)
     // エディタコンポーネントは行末（改行の上）に置くが、描くのは Vim が戻す先の `c`
     let placed_and_shown = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            (view.state.read(cx).cursor(), view.shown_cursor(cx))
+            (view.editor.read(cx).cursor(), view.shown_cursor(cx))
         })
     };
     assert_eq!(placed_and_shown(&view, cx), (3, 2));
@@ -177,7 +177,7 @@ fn a_click_after_the_final_newline_lands_on_the_last_line(cx: &mut TestAppContex
     let after_newline = cx.update(|window, cx| {
         window.render_frame(cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .range_to_bounds(&(TEXT.len()..TEXT.len()))
             .expect("the empty line after the final newline is laid out")
@@ -206,7 +206,7 @@ fn click_at(view: &Entity<DocumentView>, cx: &mut VisualTestContext, offset: usi
     let position = cx.update(|window, cx| {
         window.render_frame(cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .range_to_bounds(&(offset..offset))
             .expect("the offset is laid out")

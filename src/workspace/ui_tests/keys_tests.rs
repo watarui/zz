@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
 use super::{
-    act, active_text, input, open_with, press, selected, tab_ids, wait_for_persist, with_vim,
-    without_vim,
+    act, input, open_with, press, selected, selected_document_text, tab_ids, wait_for_persist,
+    with_vim, without_vim,
 };
 use crate::actions::{CloseTab, SelectTab1, ShowKeys, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
@@ -25,11 +25,14 @@ const HEADING: &str = "# zz keys\n";
 
 /// 選んでいるタブが、読むだけの Markdown の台帳で、ステータスバーに知らせが出ていないか
 fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    let text = active_text(workspace, cx).unwrap_or_default();
+    let text = selected_document_text(workspace, cx).unwrap_or_default();
     assert!(text.starts_with(HEADING), "{}", &text[..text.len().min(80)]);
     let (language, access, message) = workspace.read_with(cx, |workspace, cx| {
-        let view = workspace.active().expect("a document tab").read(cx);
-        let (snapshot, ..) = view.saved_parts(cx);
+        let view = workspace
+            .selected_document()
+            .expect("a document tab")
+            .read(cx);
+        let (snapshot, ..) = view.session_parts(cx);
         (
             snapshot.language.name().to_string(),
             snapshot.access,
@@ -52,9 +55,9 @@ fn show_keys_opens_the_key_list_read_only_without_a_notice(cx: &mut TestAppConte
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     assert_keys_tab(&workspace, cx);
-    let before = active_text(&workspace, cx);
+    let before = selected_document_text(&workspace, cx);
     input(cx, "typed");
-    assert_eq!(active_text(&workspace, cx), before);
+    assert_eq!(selected_document_text(&workspace, cx), before);
 }
 
 /// Vim の `:help` と `:h` も台帳を開く（引数は見ない）。もう開いていれば、新しく開かずにそのタブへ移る
@@ -97,7 +100,7 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     let saved = host.last_session().expect("the session is written");
     let ids: Vec<u128> = saved.tabs.iter().map(|saved| saved.tab.id.get()).collect();
     assert_eq!(ids, [first]);
-    assert_eq!(saved.selected.map(DocumentId::get), Some(first));
+    assert_eq!(saved.selected.map(TabId::get), Some(first));
     act(cx, CloseTab);
     assert!(!cx.has_pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [first]);
@@ -117,7 +120,7 @@ fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
     let (workspace, cx) = open_with(cx, &host, None, config);
     act(cx, ShowKeys);
     assert_keys_tab(&workspace, cx);
-    let text = active_text(&workspace, cx).unwrap_or_default();
+    let text = selected_document_text(&workspace, cx).unwrap_or_default();
     for row in [
         "| Save `file.save` (changed in settings) | `f2` | `f2` |",
         "| `<Leader>w` | Save `file.save` (changed in settings) |",

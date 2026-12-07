@@ -11,8 +11,8 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, active_path, active_text, file, input, last_told, open, open_path, open_with,
-    palette_open, pinned, press, primary, scratch, session, tab_ids, with_vim, without_vim,
+    act, file, input, last_told, open, open_path, open_with, palette_open, pinned, press, primary,
+    scratch, selected_document_text, selected_path, session, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, OpenFind,
@@ -38,8 +38,8 @@ fn three_files() -> Arc<MemoryHost> {
 fn open_files(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .hosted_in_order()
-            .filter_map(|(_, hosted)| hosted.path(cx))
+            .slots_in_order()
+            .filter_map(|(_, slot)| slot.path(cx))
             .collect()
     })
 }
@@ -52,7 +52,7 @@ fn paths(names: &[&str]) -> Vec<PathBuf> {
 fn shows_table(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .is_some_and(|view| !view.read(cx).summary(cx).contains("table=-"))
     })
 }
@@ -67,8 +67,14 @@ fn a_closed_file_tab_is_reopened_and_selected(cx: &mut TestAppContext) {
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
     act(cx, ReopenClosedTab);
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt", "/w/b.txt"]));
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("beta\n")
+    );
 }
 
 /// 2 つ閉じたら、あとに閉じたものから戻る。戻し終えたら知らせる
@@ -82,9 +88,15 @@ fn two_closed_tabs_come_back_newest_first(cx: &mut TestAppContext) {
     act(cx, CloseTab);
     assert_eq!(open_files(&workspace, cx), paths(&[]));
     act(cx, ReopenClosedTab);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     act(cx, ReopenClosedTab);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     assert_eq!(last_told(&workspace, cx), None);
     act(cx, ReopenClosedTab);
     assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
@@ -102,7 +114,10 @@ fn a_file_that_is_already_open_is_skipped(cx: &mut TestAppContext) {
     act(cx, CloseTab);
     open_path(&workspace, cx, "/w/b.txt");
     act(cx, ReopenClosedTab);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     assert_eq!(open_files(&workspace, cx), paths(&["/w/b.txt", "/w/a.txt"]));
     // 飛ばしたものは残っていない
     act(cx, ReopenClosedTab);
@@ -186,13 +201,16 @@ fn tabs_closed_together_come_back_from_the_right_even_if_never_shown(cx: &mut Te
     assert_eq!(host.loads(&PathBuf::from("/w/c.txt")), 0);
     for expected in ["/w/c.txt", "/w/b.txt", "/w/a.txt"] {
         act(cx, ReopenClosedTab);
-        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from(expected)));
+        assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from(expected)));
     }
     assert_eq!(
         open_files(&workspace, cx),
         paths(&["/w/c.txt", "/w/b.txt", "/w/a.txt"])
     );
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
 }
 
 /// 「すべて閉じる」（Vim の `:qa`）のあとも、右のものから順に戻る
@@ -210,7 +228,7 @@ fn tabs_closed_by_quit_all_come_back_in_order(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [1]);
     for expected in ["/w/c.txt", "/w/b.txt", "/w/a.txt"] {
         act(cx, ReopenClosedTab);
-        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from(expected)));
+        assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from(expected)));
     }
     act(cx, ReopenClosedTab);
     assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
@@ -223,7 +241,10 @@ fn a_tab_closed_with_unsaved_changes_reopens_from_the_disk(cx: &mut TestAppConte
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     open_path(&workspace, cx, "/w/a.txt");
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xalpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xalpha\n")
+    );
     act(cx, CloseTab);
     assert!(cx.has_pending_prompt());
     // 取り消したら閉じていないので、覚えない
@@ -236,8 +257,14 @@ fn a_tab_closed_with_unsaved_changes_reopens_from_the_disk(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(open_files(&workspace, cx), paths(&[]));
     act(cx, ReopenClosedTab);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
 }
 
 /// ファイルが消えていたら、ふつうに開けなかったときと同じく知らせて、その項目は忘れる
@@ -256,7 +283,10 @@ fn a_file_that_is_gone_is_reported_and_forgotten(cx: &mut TestAppContext) {
     assert!(message.starts_with("Cannot open /w/b.txt"), "{message}");
     // 次は、その前に閉じたもの
     act(cx, ReopenClosedTab);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
 }
 
 /// キー（macOS は Cmd-Shift-T、Linux は Ctrl-Shift-T）は、Vim の Normal でも、Vim を使わなくても効く。
@@ -272,8 +302,14 @@ fn the_key_reopens_in_vim_normal_mode_and_without_vim(cx: &mut TestAppContext) {
         assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
         press(cx, &primary("shift-t"));
         assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt", "/w/b.txt"]));
-        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
-        assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+        assert_eq!(
+            selected_path(&workspace, cx),
+            Some(PathBuf::from("/w/b.txt"))
+        );
+        assert_eq!(
+            selected_document_text(&workspace, cx).as_deref(),
+            Some("beta\n")
+        );
     }
 }
 
@@ -292,15 +328,24 @@ fn the_key_reopens_from_the_table_view(cx: &mut TestAppContext) {
         press(cx, &primary("w"));
         assert!(shows_table(&workspace, cx));
         press(cx, &primary("shift-t"));
-        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
-        assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+        assert_eq!(
+            selected_path(&workspace, cx),
+            Some(PathBuf::from("/w/a.txt"))
+        );
+        assert_eq!(
+            selected_document_text(&workspace, cx).as_deref(),
+            Some("alpha\n")
+        );
         // 表のタブを閉じて、表表示のまま開き直す
         press(cx, &primary("w"));
         press(cx, &primary("w"));
         assert_eq!(open_files(&workspace, cx), paths(&[]));
         press(cx, &primary("shift-t"));
         assert!(shows_table(&workspace, cx));
-        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/t.csv")));
+        assert_eq!(
+            selected_path(&workspace, cx),
+            Some(PathBuf::from("/w/t.csv"))
+        );
     }
 }
 
@@ -337,7 +382,7 @@ fn reopen_all(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<
         if last_told(workspace, cx).as_deref() == Some(NOTHING) {
             return reopened;
         }
-        reopened.extend(active_path(workspace, cx));
+        reopened.extend(selected_path(workspace, cx));
     }
 }
 
@@ -423,10 +468,13 @@ fn a_tab_opened_through_a_symlink_is_reopened_by_the_same_name(cx: &mut TestAppC
     act(cx, CloseTab);
     act(cx, ReopenClosedTab);
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/w/link.txt"))
     );
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
 }
 
 /// 閉じたファイルを別の名前（シンボリックリンク・`..` 入り）で開いていたら、同じファイルなので飛ばす
@@ -461,7 +509,10 @@ fn a_tab_opened_by_a_dotted_path_is_reopened_as_the_same_file(cx: &mut TestAppCo
     open_path(&workspace, cx, "/w/sub/../a.txt");
     act(cx, CloseTab);
     act(cx, ReopenClosedTab);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     open_path(&workspace, cx, "/w/a.txt");
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
@@ -482,7 +533,7 @@ fn a_scratchpad_saved_under_a_name_is_remembered(cx: &mut TestAppContext) {
     cx.simulate_new_path_selection(|_| Some(PathBuf::from("/w/memo.txt")));
     cx.run_until_parked();
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/w/memo.txt"))
     );
     act(cx, CloseTab);
@@ -490,10 +541,13 @@ fn a_scratchpad_saved_under_a_name_is_remembered(cx: &mut TestAppContext) {
     assert_eq!(open_files(&workspace, cx), paths(&[]));
     act(cx, ReopenClosedTab);
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/w/memo.txt"))
     );
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("memo"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("memo")
+    );
 }
 
 /// 最後のタブがファイルのタブでも、閉じると（覚えてから）ウインドウを閉じるだけで落ちない
@@ -527,12 +581,21 @@ fn the_key_reopens_in_vim_insert_mode(cx: &mut TestAppContext) {
     let (workspace, cx) = close_the_second_of_two(cx, &host, with_vim());
     press(cx, "i");
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xalpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xalpha\n")
+    );
     press(cx, &primary("shift-t"));
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     // 打っていたタブの本文は、キーで変わっていない
     open_path(&workspace, cx, "/w/a.txt");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xalpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xalpha\n")
+    );
 }
 
 /// 検索バーの入力欄にフォーカスがあっても、キーは入力欄に取られない
@@ -545,9 +608,15 @@ fn the_key_reopens_from_the_find_bar(cx: &mut TestAppContext) {
         act(cx, OpenFind);
         input(cx, "al");
         // 入力欄に入っている（本文は変わらない）
-        assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+        assert_eq!(
+            selected_document_text(&workspace, cx).as_deref(),
+            Some("alpha\n")
+        );
         press(cx, &primary("shift-t"));
-        assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+        assert_eq!(
+            selected_path(&workspace, cx),
+            Some(PathBuf::from("/w/b.txt"))
+        );
     }
 }
 
@@ -559,6 +628,9 @@ fn the_key_reopens_while_the_palette_is_open(cx: &mut TestAppContext) {
     act(cx, ToggleCommandPalette);
     assert!(palette_open(&workspace, cx));
     press(cx, &primary("shift-t"));
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     assert!(!palette_open(&workspace, cx));
 }

@@ -25,17 +25,17 @@
 //! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映と、エディタコンポーネントに最後に入れた値の覚え（`Applied`） |
 //! | `saving` | 保存・名前を付けて保存 |
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
-//! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
-//! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::Listing`） |
+//! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
+//! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
-//! | `find_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
-//! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/host.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
+//! | `find_bar` `multi_cursor` `view_toggles` `body_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
+//! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
-mod annotations;
+mod body_menu;
 mod command_line;
-mod context_menu;
 pub(super) mod cursor;
+mod diff_listing;
 mod edit_history;
 mod editor;
 mod ex_effects;
@@ -45,10 +45,11 @@ mod git_menu;
 mod invisibles;
 mod key_guide;
 mod key_input;
-mod messages;
+mod match_marks;
+mod menu_parts;
 mod multi_cursor;
+mod notices;
 mod saving;
-mod search_marks;
 mod selection;
 mod selection_corners;
 mod selection_summary;
@@ -57,9 +58,9 @@ mod status_bar;
 mod status_menus;
 mod sync;
 mod table;
-mod toggles;
 #[cfg(test)]
 mod ui_tests;
+mod view_toggles;
 mod vim_effects;
 mod vim_input;
 
@@ -102,17 +103,17 @@ use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use key_guide::KeyGuideBand;
-use messages::Messages;
-use search_marks::SearchMarks;
+use match_marks::MatchMarks;
+use notices::Notices;
 use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
-use status_bar::StatusBar;
+use status_bar::StatusBarOwner;
 use sync::Applied;
 use vim_effects::VimSide;
 
 /// 画面の外（タブの並び）に知らせること
-pub enum ViewEvent {
+pub enum DocumentViewEvent {
     /// `:q` などでタブを閉じたい
     CloseRequested,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
@@ -128,14 +129,14 @@ pub enum ViewEvent {
 
 /// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。
 /// 入力欄の案内を入れ直すときに渡す（テストでは目印の文に置き換えて、入れ直されたかを確かめる）
-type Label = fn(&'static str) -> &'static str;
+type Translate = fn(&'static str) -> &'static str;
 
 /// 本文の場所に出しているもの。表と差分の一覧が同時に出ることはない（差分の一覧は表にしない）
 enum Body {
     /// テキスト（エディタコンポーネント）
     Text,
     /// 差分の一覧（テキストに重ねて描く印を持つ）
-    Listing(annotations::Annotations),
+    DiffListing(diff_listing::DiffMarks),
     /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`_outcomes` は、表の中で始まったことの
     /// 知らせ（表が頼むこと）の購読
     Table {
@@ -149,7 +150,7 @@ impl Body {
     fn table(&self) -> Option<&Entity<table::TablePane>> {
         match self {
             Self::Table { pane, .. } => Some(pane),
-            Self::Text | Self::Listing(_) => None,
+            Self::Text | Self::DiffListing(_) => None,
         }
     }
 
@@ -165,9 +166,9 @@ impl Body {
     }
 
     /// 差分の一覧なら、重ねて描く印
-    fn listing(&self) -> Option<&annotations::Annotations> {
+    fn diff_marks(&self) -> Option<&diff_listing::DiffMarks> {
         match self {
-            Self::Listing(annotations) => Some(annotations),
+            Self::DiffListing(diff_marks) => Some(diff_marks),
             Self::Text | Self::Table { .. } => None,
         }
     }
@@ -181,7 +182,7 @@ pub struct DocumentView {
     /// 付帯情報（ファイル・文字コード・言語・表示の切り替え）
     document: Document,
     /// エディタコンポーネント（テキスト本体と選択を持つ）
-    state: Entity<EditorState>,
+    editor: Entity<EditorState>,
     /// 今の版の全文の写し（[`Self::text`] で貸す。同じ版を何度も写さない）
     text_copy: TextCopy,
     /// ステータスバーに出す選択の要約の覚え（同じ選択を描くたびに数え直さない）
@@ -203,16 +204,16 @@ pub struct DocumentView {
     /// エディタコンポーネントが描かない不可視文字
     invisibles: InvisibleMarks,
     /// Vim の検索の強調表示（'hlsearch'）
-    search_marks: SearchMarks,
+    match_marks: MatchMarks,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
     occurrences: Vec<Range<usize>>,
 
     /// ステータスバーに出す知らせ
-    messages: Messages,
+    notices: Notices,
     /// キーガイド（続きのキーを待ったまま間が空いたら出す帯）
     key_guide: KeyGuideBand,
     /// ステータスバーを誰が描くか
-    status_bar: StatusBar,
+    status_bar_owner: StatusBarOwner,
     /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
     file_mode: Option<zz_core::encoding::FileMode>,
     /// 開いているファイルの git の情報
@@ -226,7 +227,7 @@ pub struct DocumentView {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<ViewEvent> for DocumentView {}
+impl EventEmitter<DocumentViewEvent> for DocumentView {}
 
 /// 作り方
 impl DocumentView {
@@ -242,7 +243,7 @@ impl DocumentView {
     }
 
     /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::disposable`]）
-    pub fn generated(
+    pub fn disposable(
         config: AppConfig,
         host: Arc<dyn Host>,
         text: String,
@@ -285,7 +286,7 @@ impl DocumentView {
     ) -> Self {
         let mut this = Self::new(config, host, document, text.into(), window, cx);
         let cursor =
-            zz_core::text::floor_char_boundary(&RopeText(this.state.read(cx).text()), cursor);
+            zz_core::text::floor_char_boundary(&RopeText(this.editor.read(cx).text()), cursor);
         this.restore_cursor(cursor, cx);
         this.send_to_vim(Event::SelectionChanged, window, cx);
         // 表で開いたなら、戻したカーソルのセルから始める
@@ -301,7 +302,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let _span = crate::telemetry::span("document.new");
+        let _span = crate::instrument::span("document.new");
         let column_colors = ColumnColors::current(&config, cx);
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBarView::new(window, cx);
@@ -325,11 +326,11 @@ impl DocumentView {
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
             invisibles: InvisibleMarks::new(&state, cx),
-            search_marks: SearchMarks::new(&state, cx),
+            match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),
-            messages: Messages::default(),
+            notices: Notices::default(),
             key_guide: KeyGuideBand::default(),
-            status_bar: StatusBar::Own,
+            status_bar_owner: StatusBarOwner::Own,
             file_mode: None,
             git: GitStatus::default(),
             find,
@@ -337,7 +338,7 @@ impl DocumentView {
             config,
             host,
             document,
-            state,
+            editor: state,
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -388,7 +389,7 @@ impl DocumentView {
         // エディタコンポーネントは自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
         // 置き場所に移すので、そこにフォーカスがあるときも選択（Visual・マウス）を描かせる
         let holder = self.focus.holder.clone();
-        self.state
+        self.editor
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
         self.send_to_vim(Event::Activated, window, cx);
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
@@ -421,7 +422,7 @@ impl DocumentView {
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // テキストを変えずに Vim の外で動いたか（Vim が置いたカーソルは除く: `A` で行末へ動いて入る）
         let moved = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             self.history
                 .moved(state.cursor(), state.text())
                 .filter(|_| !self.selection.placed(&state.selected_range()))
@@ -436,7 +437,7 @@ impl DocumentView {
     }
 
     /// このタブを選んだ: モードに合わせてフォーカスを置く
-    pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_focus(window, cx);
         self.restart_key_guide();
         self.returned(window, cx);
@@ -452,7 +453,7 @@ impl DocumentView {
     }
 
     /// 入力欄（検索・置換・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
-    fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+    fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
         self.find.label_inputs(label, window, cx);
         if let Some(pane) = self.body.table() {
             pane.update(cx, |pane, cx| pane.label_inputs(label, window, cx));
@@ -500,13 +501,13 @@ impl DocumentView {
     /// テストが読む、ステータスバーに出ている知らせ
     #[cfg(test)]
     pub fn shown_message(&self) -> Option<String> {
-        self.messages.text().map(str::to_string)
+        self.notices.text().map(str::to_string)
     }
 
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
     #[cfg(test)]
     pub fn summary(&self, cx: &App) -> String {
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         let text = state.text().to_string();
         let cursor = state.cursor();
         let before = text.get(..cursor).unwrap_or_default();
@@ -524,8 +525,8 @@ impl DocumentView {
             || "-".to_string(),
             |(row, column)| format!("{row}:{column}"),
         );
-        let message = self.messages.text().unwrap_or_default();
-        let error = if self.messages.shows_error() {
+        let message = self.notices.text().unwrap_or_default();
+        let error = if self.notices.shows_error() {
             " (error)"
         } else {
             ""
@@ -562,7 +563,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offset = zz_core::cli::offset_at(&RopeText(self.state.read(cx).text()), position);
+        let offset = zz_core::cli::offset_at(&RopeText(self.editor.read(cx).text()), position);
         self.place_cursor(offset, cx);
         // Normal モードなら、置ける位置（行の最後の文字）に直してもらう。Vim が OFF なら行の終わりに置ける
         if !self.typing_directly() {
@@ -581,7 +582,7 @@ impl DocumentView {
     /// タブやウインドウのタイトル
     pub fn title(&self, cx: &App) -> String {
         self.document
-            .title(&RopeText(self.state.read(cx).text()))
+            .title(&RopeText(self.editor.read(cx).text()))
             .render(crate::i18n::language())
     }
 
@@ -589,7 +590,7 @@ impl DocumentView {
     /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分）は、ここから借りる
     pub fn text(&self, cx: &App) -> Arc<str> {
         self.text_copy
-            .get(self.document.generation(), self.state.read(cx).text())
+            .get(self.document.generation(), self.editor.read(cx).text())
     }
 
     /// 写しを捨てる。Shell がエディタのテキストを変えたら呼ぶ（版は変化の知らせが届いてから上がるので、
@@ -607,32 +608,32 @@ impl DocumentView {
     /// タブを閉じる前に確かめるか
     pub fn close_check(&self, cx: &App) -> CloseCheck {
         self.document
-            .close_check(&RopeText(self.state.read(cx).text()))
+            .close_check(&RopeText(self.editor.read(cx).text()))
     }
 
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
     /// テキストはスクラッチパッドと保存していないファイルだけ。前に書き出したときから版が変わっていなければ、
     /// そのときの写し（同じ `Arc`）を貸すので写さない
-    pub fn saved_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
+    pub fn session_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
         let snapshot = self.document.snapshot();
         let keep_text =
             snapshot.location == Location::Scratch || snapshot.changes == Changes::Unsaved;
         let text = keep_text.then(|| self.text(cx));
-        (snapshot, text, self.state.read(cx).cursor())
+        (snapshot, text, self.editor.read(cx).cursor())
     }
 
     /// エディタコンポーネントの状態（差分ビューアが左右のスクロールをそろえるのに使う）
     pub fn editor(&self) -> &Entity<EditorState> {
-        &self.state
+        &self.editor
     }
 
     /// 折り返しているか
-    pub fn wraps(&self) -> bool {
+    pub fn soft_wraps(&self) -> bool {
         self.document.soft_wraps(&self.config)
     }
 
     /// 折り返しを決める（差分を左右に並べるときは、行の高さをそろえるために折り返さない）
-    pub fn set_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_soft_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
         let toggle = if wrap { Toggle::On } else { Toggle::Off };
         self.send_document(
             DocumentEvent::SetOption(VimOption::Wrap, toggle),
@@ -644,14 +645,14 @@ impl DocumentView {
 
 impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _span = crate::telemetry::span("document.render");
-        self.schedule_message_clear(cx);
+        let _span = crate::instrument::span("document.render");
+        self.schedule_notice_clear(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);
         let ex_bar = self.render_ex_bar(cx);
-        let status_bar =
-            (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(window, cx));
+        let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
+            .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
         let key_guide = self.render_key_guide(window, cx);
         let root = v_flex()
@@ -690,16 +691,16 @@ impl DocumentView {
         let read_only = self.document.access() == Access::ReadOnly;
         let editor = self
             .render_editor(cx)
-            .context_menu(context_menu::context_menu(read_only));
+            .context_menu(body_menu::body_menu(read_only));
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
-            Body::Text | Body::Listing(_) => {
+            Body::Text | Body::DiffListing(_) => {
                 let overlays = [
-                    self.render_search_marks(window, cx),
-                    self.render_annotations(window, cx),
+                    self.render_match_marks(window, cx),
+                    self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(
-                        &self.state,
+                        &self.editor,
                         &self.config.invisibles,
                         window,
                         cx,
@@ -721,14 +722,14 @@ impl DocumentView {
     /// 検索・同じ語を選ぶ・表示の切り替え・キーガイドのアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
-            .on_action(cx.listener(Self::show_find))
+            .on_action(cx.listener(Self::open_find))
             .on_action(cx.listener(Self::open_replace))
             .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
             .on_action(cx.listener(Self::select_next_occurrence))
-            .on_action(cx.listener(Self::toggle_wrap))
+            .on_action(cx.listener(Self::toggle_soft_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_read_only))

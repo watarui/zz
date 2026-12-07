@@ -94,11 +94,11 @@ impl Override {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LanguageChoice {
     language: Language,
-    layout: Layout,
+    layout: BodyLayout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Layout {
+enum BodyLayout {
     /// 見せ方の区別がない言語
     Plain,
     /// CSV / TSV を表で
@@ -115,10 +115,10 @@ impl LanguageChoice {
             .all()
             .iter()
             .flat_map(|language| {
-                let layouts: &[Layout] = if language.delimiter().is_some() {
-                    &[Layout::Table, Layout::Text]
+                let layouts: &[BodyLayout] = if language.delimiter().is_some() {
+                    &[BodyLayout::Table, BodyLayout::Text]
                 } else {
-                    &[Layout::Plain]
+                    &[BodyLayout::Plain]
                 };
                 layouts.iter().map(move |&layout| Self {
                     language: language.clone(),
@@ -132,9 +132,9 @@ impl LanguageChoice {
     #[must_use]
     pub fn of(language: &Language, table: bool) -> Self {
         let layout = match (language.delimiter(), table) {
-            (None, _) => Layout::Plain,
-            (Some(_), true) => Layout::Table,
-            (Some(_), false) => Layout::Text,
+            (None, _) => BodyLayout::Plain,
+            (Some(_), true) => BodyLayout::Table,
+            (Some(_), false) => BodyLayout::Text,
         };
         Self {
             language: language.clone(),
@@ -152,8 +152,8 @@ impl LanguageChoice {
     pub fn label(&self) -> String {
         let name = self.language.name();
         match self.layout {
-            Layout::Plain | Layout::Table => name.to_string(),
-            Layout::Text => format!("{name} (Color)"),
+            BodyLayout::Plain | BodyLayout::Table => name.to_string(),
+            BodyLayout::Text => format!("{name} (Color)"),
         }
     }
 }
@@ -442,7 +442,7 @@ impl Document {
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
-    pub fn listing(soft_wrap: bool) -> Self {
+    pub fn diff_listing(soft_wrap: bool) -> Self {
         let soft_wrap = if soft_wrap {
             Override::On
         } else {
@@ -847,9 +847,9 @@ impl Document {
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
     fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentEffect> {
         let table = match choice.layout {
-            Layout::Plain => self.options.table,
-            Layout::Table => Override::On,
-            Layout::Text => Override::Off,
+            BodyLayout::Plain => self.options.table,
+            BodyLayout::Table => Override::On,
+            BodyLayout::Text => Override::Off,
         };
         if choice.language == self.language && table == self.options.table {
             return Vec::new();

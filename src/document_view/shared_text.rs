@@ -30,19 +30,19 @@ pub(super) struct TextCopy {
 
 #[derive(Clone)]
 struct Copied {
-    version: u64,
+    generation: u64,
     text: Arc<str>,
 }
 
 impl TextCopy {
-    /// `version` の版の全文。前に写した版と同じなら、前の写しを貸す
-    pub(super) fn get(&self, version: u64, rope: &Rope) -> Arc<str> {
+    /// `generation` の版の全文。前に写した版と同じなら、前の写しを貸す
+    pub(super) fn get(&self, generation: u64, rope: &Rope) -> Arc<str> {
         let copied = self
             .latest
             .take()
-            .filter(|copied| copied.version == version && copied.text.len() == rope.len())
+            .filter(|copied| copied.generation == generation && copied.text.len() == rope.len())
             .unwrap_or_else(|| Copied {
-                version,
+                generation,
                 text: copy(rope),
             });
         let text = copied.text.clone();
@@ -58,7 +58,7 @@ impl TextCopy {
 
 /// Rope の全文を 1 つの文字列に写す
 fn copy(rope: &Rope) -> Arc<str> {
-    let _span = crate::telemetry::span("text.copy");
+    let _span = crate::instrument::span("text.copy");
     let mut text = String::with_capacity(rope.len());
     for chunk in rope.chunks() {
         text.push_str(chunk);
@@ -71,16 +71,16 @@ fn copy(rope: &Rope) -> Arc<str> {
 pub(super) struct SharedSource<'a> {
     rope: RopeText<'a>,
     copy: &'a TextCopy,
-    version: u64,
+    generation: u64,
     whole: OnceCell<Arc<str>>,
 }
 
 impl<'a> SharedSource<'a> {
-    pub(super) fn new(rope: &'a Rope, copy: &'a TextCopy, version: u64) -> Self {
+    pub(super) fn new(rope: &'a Rope, copy: &'a TextCopy, generation: u64) -> Self {
         Self {
             rope: RopeText(rope),
             copy,
-            version,
+            generation,
             whole: OnceCell::new(),
         }
     }
@@ -114,7 +114,7 @@ impl TextSource for SharedSource<'_> {
     fn whole(&self) -> Cow<'_, str> {
         Cow::Borrowed(
             self.whole
-                .get_or_init(|| self.copy.get(self.version, self.rope.0)),
+                .get_or_init(|| self.copy.get(self.generation, self.rope.0)),
         )
     }
 }
@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_same_version_lends_the_same_copy() {
+    fn the_same_generation_lends_the_same_copy() {
         let copy = TextCopy::default();
         let rope = Rope::from("abc");
         let first = copy.get(1, &rope);

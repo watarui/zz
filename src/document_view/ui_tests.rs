@@ -8,9 +8,9 @@
 
 mod against_core;
 mod base_folder;
+mod body_menu;
 mod clipboard_keys;
 mod column_colors;
-mod context_menu;
 mod current_match;
 mod cursor;
 mod edit_history;
@@ -24,6 +24,7 @@ mod key_guide;
 mod languages;
 mod leader;
 mod markdown_lists;
+mod match_marks;
 mod measure;
 mod measure_large;
 mod mode_badge;
@@ -34,7 +35,6 @@ mod replace_mode;
 mod right_click_menus;
 mod saving;
 mod search_line;
-mod search_marks;
 mod selection_summary;
 mod shared_text;
 mod status_menus;
@@ -48,9 +48,9 @@ mod table_header_row;
 mod table_markdown_copy;
 mod table_search_cells;
 mod table_sort_bar;
-mod toggles;
 mod tracked_read_only;
 mod user_shortcuts;
+mod view_toggles;
 mod vim_macros;
 mod vim_screen_rows;
 mod vim_scroll;
@@ -110,7 +110,7 @@ fn show(
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.activate(window, cx));
+        view.update(cx, |view, cx| view.on_selected(window, cx));
         window.render_frame(cx);
     });
     (view, cx)
@@ -169,15 +169,15 @@ fn without_vim(config: &mut AppConfig) {
 fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, bool) {
     view.read_with(cx, |view, _| {
         (
-            view.messages.text().unwrap_or_default().to_string(),
-            view.messages.shows_error(),
+            view.notices.text().unwrap_or_default().to_string(),
+            view.notices.shows_error(),
         )
     })
 }
 
 /// 本文の選択（エディタコンポーネントの選択。複数あるときは、最後に動かしたもの）
 fn selected(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
-    view.read_with(cx, |view, cx| view.state.read(cx).selected_range())
+    view.read_with(cx, |view, cx| view.editor.read(cx).selected_range())
 }
 
 /// エディタコンポーネントが選択の色で塗る範囲（1 つだけ選んでいるとき。塗らなければ `None`）。描いてから読む
@@ -199,7 +199,7 @@ fn painted(
 
 /// 本文のカーソル（バイトオフセット）
 fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    view.read_with(cx, |view, cx| view.state.read(cx).cursor())
+    view.read_with(cx, |view, cx| view.editor.read(cx).cursor())
 }
 
 /// 開いているファイル（スクラッチパッドなら `None`）
@@ -220,8 +220,8 @@ fn count_close_requests(
     let count = std::rc::Rc::new(std::cell::Cell::new(0));
     let counter = count.clone();
     cx.update(|_, cx| {
-        cx.subscribe(view, move |_, event: &super::ViewEvent, _| {
-            if matches!(event, super::ViewEvent::CloseRequested) {
+        cx.subscribe(view, move |_, event: &super::DocumentViewEvent, _| {
+            if matches!(event, super::DocumentViewEvent::CloseRequested) {
                 counter.set(counter.get() + 1);
             }
         })

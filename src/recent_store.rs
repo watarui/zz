@@ -2,13 +2,13 @@
 //! - 最近使ったファイル: `recent.json`（パスの配列）
 //! - コマンドパレットで最近使ったコマンド: `recent_commands.json`（コマンドの表の ID の配列）
 //!
-//! 並びのきまり（重複なし・上限）は `zz-core` の [`Recent`] と [`RecentCommands`] が持つ。
+//! 並びのきまり（重複なし・上限）は `zz-core` の [`RecentFiles`] と [`RecentCommands`] が持つ。
 
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
-use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::command::CommandId;
 
 const FILE_NAME: &str = "recent.json";
@@ -20,8 +20,8 @@ fn path(name: &str) -> Option<PathBuf> {
 
 /// 読む。ないときは空の一覧。読めなければ、ログに残して空の一覧
 /// （次の書き出しで置き換わるが、一覧は開き直せば戻るので退避まではしない）
-pub fn load(limit: usize) -> Recent {
-    Recent::from_saved(load_list(FILE_NAME), limit)
+pub fn load(limit: usize) -> RecentFiles {
+    RecentFiles::from_saved(load_list(FILE_NAME), limit)
 }
 
 /// 最近使ったコマンドを読む。ないとき・読めないときは、[`load`] と同じく空の一覧
@@ -56,7 +56,7 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
 }
 
 /// 書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
-pub fn save(recent: &Recent) -> std::io::Result<()> {
+pub fn save(recent: &RecentFiles) -> std::io::Result<()> {
     save_list(FILE_NAME, recent.paths())
 }
 

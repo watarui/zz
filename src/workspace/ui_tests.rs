@@ -36,7 +36,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window,
 };
 use zz_core::app::document::{Document, Location};
-use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 
@@ -45,8 +45,8 @@ use super::palette_control::PaletteScope;
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::pane::Pane;
-use crate::session::{SavedTab, Session};
+use crate::session::{Session, SessionTab};
+use crate::tab_content::TabContent;
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod arguments_tests;
@@ -161,7 +161,7 @@ fn open_vim<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let session = Session {
         tabs: vec![scratch(1, "abc")],
-        selected: Some(DocumentId::new(1)),
+        selected: Some(TabId::new(1)),
     };
     open_with(cx, host, Some(session), with_vim())
 }
@@ -208,33 +208,36 @@ fn selected(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> u128 {
 }
 
 /// 選んでいるタブのファイルの場所
-fn active_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<PathBuf> {
-    workspace.read_with(cx, Workspace::active_path)
+fn selected_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<PathBuf> {
+    workspace.read_with(cx, Workspace::selected_path)
 }
 
 /// 選んでいるタブの中身
-fn active_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+fn selected_document_text(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .map(|view| view.read(cx).text(cx).to_string())
     })
 }
 
 /// 選んでいるタブが差分ビューアなら、その画面
-fn active_diff(
+fn selected_diff(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<Entity<DiffView>> {
-    workspace.read_with(cx, |workspace, _| match workspace.active_pane()? {
-        Pane::Diff(view) => Some(view.clone()),
-        Pane::Document(_) => None,
+    workspace.read_with(cx, |workspace, _| match workspace.selected_content()? {
+        TabContent::Diff(view) => Some(view.clone()),
+        TabContent::Document(_) => None,
     })
 }
 
 /// 選んでいる差分のタブの一覧で、変わった所として強調する文字列（一覧の行の順。差分のタブでなければ空）
 fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    let Some(view) = active_diff(workspace, cx) else {
+    let Some(view) = selected_diff(workspace, cx) else {
         return Vec::new();
     };
     view.read_with(cx, |view, cx| {
@@ -264,7 +267,7 @@ fn set_language(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, name:
     cx.update(|window, cx| {
         let view = workspace
             .read(cx)
-            .active()
+            .selected_document()
             .cloned()
             .expect("a document tab");
         view.update(cx, |view, cx| {
@@ -309,10 +312,10 @@ fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Optio
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）
-fn scratch(id: u128, text: &str) -> SavedTab {
-    SavedTab {
+fn scratch(id: u128, text: &str) -> SessionTab {
+    SessionTab {
         tab: Tab {
-            id: DocumentId::new(id),
+            id: TabId::new(id),
             pin: Pin::Unpinned,
         },
         snapshot: Document::scratch().snapshot(),
@@ -322,12 +325,12 @@ fn scratch(id: u128, text: &str) -> SavedTab {
 }
 
 /// 保存済みのファイルのタブ（中身は開き直す）
-fn file(id: u128, path: &str) -> SavedTab {
+fn file(id: u128, path: &str) -> SessionTab {
     let mut snapshot = Document::scratch().snapshot();
     snapshot.location = Location::File(PathBuf::from(path));
-    SavedTab {
+    SessionTab {
         tab: Tab {
-            id: DocumentId::new(id),
+            id: TabId::new(id),
             pin: Pin::Unpinned,
         },
         snapshot,
@@ -337,16 +340,16 @@ fn file(id: u128, path: &str) -> SavedTab {
 }
 
 /// ピン留めしたタブにする
-fn pinned(mut saved: SavedTab) -> SavedTab {
+fn pinned(mut saved: SessionTab) -> SessionTab {
     saved.tab.pin = Pin::Pinned;
     saved
 }
 
 /// 保存しておいたセッション（`selected` を選んでいる）
-fn session(tabs: Vec<SavedTab>, selected: u128) -> Session {
+fn session(tabs: Vec<SessionTab>, selected: u128) -> Session {
     Session {
         tabs,
-        selected: Some(DocumentId::new(selected)),
+        selected: Some(TabId::new(selected)),
     }
 }
 
@@ -378,7 +381,7 @@ fn starts_with_one_empty_scratchpad_without_a_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert_eq!(active_path(&workspace, cx), None);
+    assert_eq!(selected_path(&workspace, cx), None);
 }
 
 #[gpui_kit::test]
@@ -390,13 +393,16 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
             file(7, "/w/a.txt"),
             file(9, "/w/gone.txt"),
         ],
-        selected: Some(DocumentId::new(7)),
+        selected: Some(TabId::new(7)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // 選ぶまで読まないので、消えたファイルのタブもまだある
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 9]);
     assert_eq!(selected(&workspace, cx), 7);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     // 新しいタブの ID は、戻したタブの ID とぶつからない
     act(cx, NewTab);
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 10, 9]);
@@ -447,7 +453,10 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
     // セッションのタブを選び直し、セッションになかったファイルは新しいタブで開く（選んでいるタブの右）
     assert_eq!(tab_ids(&workspace, cx), [3, 6, 5]);
     assert_eq!(selected(&workspace, cx), 6);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     // 読めなかったものは知らせて、端末に出す文面も返す
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
@@ -513,7 +522,7 @@ fn scratchpad_with_text_asks_before_closing(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = Session {
         tabs: vec![scratch(1, ""), scratch(2, "memo")],
-        selected: Some(DocumentId::new(2)),
+        selected: Some(TabId::new(2)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // 取り消せば残る
@@ -632,7 +641,7 @@ fn a_symlink_keeps_its_own_path_and_saves_to_the_target(cx: &mut TestAppContext)
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     open_path(&workspace, cx, "/w/link.txt");
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/w/link.txt"))
     );
     open_path(&workspace, cx, "/w/a.txt");
@@ -667,7 +676,10 @@ fn app_shortcuts_work_in_vim_normal_mode(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/a.txt");
     // Normal モードの `x` で 1 文字消して、保存のショートカット
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc\n")
+    );
     press(cx, &primary("s"));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
     // 新しいタブ・タブを閉じる

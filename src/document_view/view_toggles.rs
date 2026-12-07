@@ -10,7 +10,7 @@ use super::DocumentView;
 use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap};
 
 impl DocumentView {
-    pub(super) fn toggle_wrap(
+    pub(super) fn toggle_soft_wrap(
         &mut self,
         _: &ToggleSoftWrap,
         window: &mut Window,

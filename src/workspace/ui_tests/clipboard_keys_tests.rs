@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
 
-use super::{active_text, open_in_root, open_path, with_vim};
+use super::{open_in_root, open_path, selected_document_text, with_vim};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{clipboard, clipboard_key, input, press, set_clipboard};
 
@@ -20,7 +20,10 @@ fn copy_key_copies_the_visual_selection_in_the_app_window(cx: &mut TestAppContex
     input(cx, "l");
     press(cx, &clipboard_key("c"));
     assert_eq!(clipboard(cx).as_deref(), Some("abc"));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("abc def\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abc def\n")
+    );
 }
 
 #[gpui_kit::test]
@@ -46,7 +49,10 @@ fn cut_key_cuts_the_visual_selection_in_the_app_window(cx: &mut TestAppContext) 
     input(cx, "l");
     press(cx, &clipboard_key("x"));
     assert_eq!(clipboard(cx).as_deref(), Some("abc"));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some(" def\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some(" def\n")
+    );
 }
 
 /// 切り取ったあとは Normal に戻っている（続けて打った `$p` は Normal の `p`）
@@ -62,7 +68,10 @@ fn cut_key_in_visual_returns_to_normal_in_the_app_window(cx: &mut TestAppContext
     press(cx, &clipboard_key("x"));
     input(cx, "$");
     input(cx, "p");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some(" defabc\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some(" defabc\n")
+    );
 }
 
 #[gpui_kit::test]
@@ -72,8 +81,14 @@ fn paste_key_pastes_once_in_the_app_window(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/a.txt");
     set_clipboard(cx, "xy");
     press(cx, &clipboard_key("v"));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xyabc\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xyabc\n")
+    );
     input(cx, "A");
     press(cx, &clipboard_key("v"));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xyabcxy\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xyabcxy\n")
+    );
 }

@@ -20,14 +20,14 @@ use gpui_kit::{
     ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{Field, FindBar as Machine, FindEffect, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{Field, FindBar, FindEffect, FindEvent, FindNotice, Panel};
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, PatternKind};
 use zz_core::text::TextSource;
 
 use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
-use super::{DocumentView, Label};
+use super::{DocumentView, Translate};
 use crate::actions::{
     CloseFind, FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
     FocusPreviousFindField, OpenFind, OpenReplace, UseSelectionForFind,
@@ -58,7 +58,7 @@ pub(super) enum FindBarEffect {
 
 /// 検索・置換バー: 状態機械と、検索語・置換文字列の入力欄
 pub(super) struct FindBarView {
-    machine: Machine,
+    machine: FindBar,
     pattern: Entity<InputState>,
     replacement: Entity<InputState>,
 }
@@ -107,7 +107,7 @@ impl FindBarView {
             ),
         ];
         let bar = Self {
-            machine: Machine::new(),
+            machine: FindBar::new(),
             pattern,
             replacement,
         };
@@ -116,7 +116,7 @@ impl FindBarView {
     }
 
     /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
-    pub(super) fn label_inputs(&self, label: Label, window: &mut Window, cx: &mut App) {
+    pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
         self.pattern.update(cx, |input, cx| {
             input.set_placeholder(label(zz_core::text!("Find")), window, cx);
         });
@@ -187,7 +187,7 @@ impl FindBarView {
 
     /// 状態機械（テストで確かめる）
     #[cfg(test)]
-    pub(super) fn machine(&self) -> &Machine {
+    pub(super) fn machine(&self) -> &FindBar {
         &self.machine
     }
 
@@ -229,8 +229,8 @@ impl FindBarView {
     ) -> Vec<FindBarEffect> {
         let effects = {
             let state = editor.read(cx);
-            let (copy, version) = text;
-            let source = SharedSource::new(state.text(), copy, version);
+            let (copy, generation) = text;
+            let source = SharedSource::new(state.text(), copy, generation);
             self.machine.handle(event, &source, state.selected_range())
         };
         let mut bar_effects = Vec::new();
@@ -278,7 +278,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let text = (&self.text_copy, self.document.generation());
-        for effect in self.find.handle(event, &self.state, text, window, cx) {
+        for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {
                     self.select(range, cx);
@@ -297,13 +297,13 @@ impl DocumentView {
                     }
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
-                FindBarEffect::Notify(notice) => self.notify(&notice),
+                FindBarEffect::Notify(notice) => self.show_notice(&notice),
             }
         }
         cx.notify();
     }
 
-    pub(super) fn show_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
         self.send_find(FindEvent::Show(Panel::Find), window, cx);
     }
 

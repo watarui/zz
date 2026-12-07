@@ -11,8 +11,8 @@ use zz_core::app::document::{Changes, DocumentEvent, DocumentNotice, Verdict, Wr
 use zz_core::sheet::line_endings;
 use zz_core::vim::Overwrite;
 
-use super::messages::Severity;
-use super::{DocumentView, ViewEvent};
+use super::notices::Severity;
+use super::{DocumentView, DocumentViewEvent};
 use crate::i18n::tf;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
@@ -96,7 +96,7 @@ impl DocumentView {
     fn after_save(after: AfterSave, cx: &mut Context<Self>) {
         match after {
             AfterSave::Stay => {}
-            AfterSave::Close => cx.emit(ViewEvent::CloseRequested),
+            AfterSave::Close => cx.emit(DocumentViewEvent::CloseRequested),
         }
     }
 
@@ -110,7 +110,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.judge_write(&path, overwrite) == Verdict::Block {
-            self.notify(&DocumentNotice::SaveBlocked);
+            self.show_notice(&DocumentNotice::SaveBlocked);
             return false;
         }
         let encoding = self.document.encoding();
@@ -123,7 +123,7 @@ impl DocumentView {
         match self.host.save_file(&path, &text, encoding, &line_endings) {
             Ok(()) => {
                 let original_line_endings = self.document.after_save(&text, &line_endings);
-                self.notify_message(tf!("Saved {}", path.display()), Severity::Info);
+                self.show_notice_text(tf!("Saved {}", path.display()), Severity::Info);
                 let detected = crate::languages::detect_path(&path);
                 self.send_document(
                     DocumentEvent::Saved {
@@ -141,7 +141,7 @@ impl DocumentView {
                 true
             }
             Err(error) => {
-                self.notify_message(tf!("Cannot save: {}", error), Severity::Error);
+                self.show_notice_text(tf!("Cannot save: {}", error), Severity::Error);
                 false
             }
         }

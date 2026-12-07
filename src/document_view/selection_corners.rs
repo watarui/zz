@@ -70,7 +70,7 @@ impl DocumentView {
         if !window.is_window_active() {
             return None;
         }
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         if !state.has_selection_focus(window, cx) {
             return None;
         }
@@ -94,7 +94,7 @@ impl DocumentView {
         let ground = self.corner_ground(cx);
         let selection_color = cx.theme().selection;
         let space = shape(window, " ", editor_background(cx), cx).width;
-        let state = self.state.clone();
+        let state = self.editor.clone();
         Some(
             canvas(
                 move |_, window, cx| {
@@ -136,7 +136,7 @@ impl DocumentView {
             .highlight_theme
             .style
             .editor_active_line
-            .filter(|_| !self.is_listing() && self.document.shows_line_numbers(&self.config));
+            .filter(|_| !self.is_diff_listing() && self.document.shows_line_numbers(&self.config));
         Ground {
             plain: background,
             active: active_line.map_or(background, |line| background.blend(line)),
@@ -150,7 +150,7 @@ impl DocumentView {
         window: &Window,
         cx: &gpui_kit::App,
     ) -> Vec<Range<usize>> {
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         if !window.is_window_active() || !state.has_selection_focus(window, cx) {
             return Vec::new();
         }

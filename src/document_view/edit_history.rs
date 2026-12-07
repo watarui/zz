@@ -43,7 +43,7 @@ use zz_core::text::history::{EditHistory, PatchError, Replay, Revision, TextPatc
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
-use super::messages::Severity;
+use super::notices::Severity;
 use crate::i18n::t;
 use crate::rope_text::{RopeText, diff_patch};
 
@@ -130,7 +130,7 @@ impl EditRecorder {
         if self.stale > 0 {
             return;
         }
-        let _span = crate::telemetry::span("history.record");
+        let _span = crate::instrument::span("history.record");
         let mut before = self.last.clone();
         let mut patches = Vec::with_capacity(edits.len());
         for (edit, after) in edits {
@@ -176,7 +176,7 @@ impl EditRecorder {
 
     /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false
     fn catch_up(&mut self, text: &Rope) -> bool {
-        let _span = crate::telemetry::span("history.catch_up");
+        let _span = crate::instrument::span("history.catch_up");
         let patch = diff_patch(&self.last, text);
         self.last = text.clone();
         let Some(patch) = patch else {
@@ -249,7 +249,7 @@ impl DocumentView {
     /// 読み飛ばす（差分がなければ、まだ届いていない知らせがあっても、合わせて何も変えない編集なので、届いたら
     /// そのまま記録してよい）
     pub(super) fn catch_up_history(&mut self, cx: &mut Context<Self>) {
-        let text = self.state.read(cx).text().clone();
+        let text = self.editor.read(cx).text().clone();
         if self.history.catch_up(&text) {
             self.skip_queued_notices(cx);
         }
@@ -343,29 +343,29 @@ impl DocumentView {
             return false;
         }
         // 変換中の文字はテキストに入っているが、確定するまで知らせが出ない。戻すと変換が壊れる
-        if self.state.read(cx).is_composing() {
+        if self.editor.read(cx).is_composing() {
             return false;
         }
         self.catch_up_history(cx);
-        let text = self.state.read(cx).text().clone();
+        let text = self.editor.read(cx).text().clone();
         let (replay, expected) = match self.history.step(direction, &text) {
             Ok(Some(found)) => found,
             Ok(None) => return true,
             Err(error) => {
                 log::warn!("cannot {direction:?}: {error}; the history was cleared");
-                self.notify_message(t(HISTORY_CLEARED), Severity::Error);
+                self.show_notice_text(t(HISTORY_CLEARED), Severity::Error);
                 cx.notify();
                 return false;
             }
         };
         self.forget_text_copy();
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             for patch in replay.patches() {
                 state.set_selected_range(patch.old_range(), cx);
                 state.replace(patch.new_text().to_string(), window, cx);
             }
         });
-        let actual = self.state.read(cx).text().clone();
+        let actual = self.editor.read(cx).text().clone();
         let as_expected = self.history.applied(&expected, actual);
         // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
         self.skip_queued_notices(cx);

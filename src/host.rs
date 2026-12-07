@@ -17,8 +17,8 @@ use std::pin::Pin;
 use std::time::SystemTime;
 
 use gpui_kit::App;
-use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
@@ -95,13 +95,13 @@ pub trait Host: Send + Sync {
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String>;
 
     /// タブの並びとスクラッチパッドを書き出す
-    fn save_session(&self, session: &Session) -> std::io::Result<()>;
+    fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
     /// 最近使ったファイルを読む（ない・読めないときは空）
-    fn load_recent(&self, limit: usize) -> Recent;
+    fn load_recent(&self, limit: usize) -> RecentFiles;
 
     /// 最近使ったファイルを書き出す
-    fn save_recent(&self, recent: &Recent) -> std::io::Result<()>;
+    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()>;
 
     /// コマンドパレットで最近使ったコマンドを読む（ない・読めないときは空）
     fn load_recent_commands(&self) -> RecentCommands;
@@ -255,24 +255,24 @@ impl Host for Disk {
         crate::config_file::set_string(section, key, value)
     }
 
-    fn save_session(&self, session: &Session) -> std::io::Result<()> {
-        crate::session::save(session)
+    fn persist_session(&self, session: &Session) -> std::io::Result<()> {
+        crate::session::persist(session)
     }
 
-    fn load_recent(&self, limit: usize) -> Recent {
-        crate::recent_file::load(limit)
+    fn load_recent(&self, limit: usize) -> RecentFiles {
+        crate::recent_store::load(limit)
     }
 
-    fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
-        crate::recent_file::save(recent)
+    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()> {
+        crate::recent_store::save(recent)
     }
 
     fn load_recent_commands(&self) -> RecentCommands {
-        crate::recent_file::load_commands()
+        crate::recent_store::load_commands()
     }
 
     fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
-        crate::recent_file::save_commands(recent)
+        crate::recent_store::save_commands(recent)
     }
 
     fn run_external_command(

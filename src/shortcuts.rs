@@ -171,7 +171,7 @@ fn user_bindings(
 /// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
 /// macOS と Linux の両方のキーを出す。利用者が割り当て直したコマンド（`user`。設定の `[keys.shortcuts]`）は、
 /// 利用者のキー（どちらの OS でも同じ）を既定のキーの文脈の組ごとに出し、変えた印を付ける
-pub fn shortcuts(user: &Shortcuts) -> Vec<AppCommandKeys> {
+pub fn app_command_keys(user: &Shortcuts) -> Vec<AppCommandKeys> {
     registry::commands()
         .iter()
         .map(|command| match user.get(&command.id) {
@@ -345,8 +345,8 @@ mod tests {
 
     /// 台帳の一覧は表の全部の行を持ち、どの行のキーも両方の OS で出す（動いている OS に依らない）
     #[test]
-    fn shortcuts_list_every_command_with_keys_for_both_oses() {
-        let shortcuts = shortcuts(&Shortcuts::new());
+    fn app_command_keys_list_every_command_with_keys_for_both_oses() {
+        let shortcuts = app_command_keys(&Shortcuts::new());
         assert!(shortcuts.iter().all(|shortcut| !shortcut.changed));
         assert_eq!(shortcuts.len(), registry::commands().len());
         let find = |id: CommandId| shortcuts.iter().find(|shortcut| shortcut.id == id);
@@ -370,7 +370,7 @@ mod tests {
     /// 台帳でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
     #[test]
     fn every_command_has_a_name_in_the_key_list() {
-        let unnamed: Vec<CommandId> = shortcuts(&Shortcuts::new())
+        let unnamed: Vec<CommandId> = app_command_keys(&Shortcuts::new())
             .iter()
             .filter(|shortcut| shortcut.label.is_none())
             .map(|shortcut| shortcut.id)
@@ -391,8 +391,8 @@ mod tests {
         );
         user.insert(CommandId::NewTab, Vec::new());
         user.insert(CommandId::ShowKeys, vec![stroke("f1")]);
-        let defaults = shortcuts(&Shortcuts::new());
-        let shortcuts = shortcuts(&user);
+        let defaults = app_command_keys(&Shortcuts::new());
+        let shortcuts = app_command_keys(&user);
         let find = |list: &[AppCommandKeys], id: CommandId| {
             list.iter()
                 .find(|shortcut| shortcut.id == id)

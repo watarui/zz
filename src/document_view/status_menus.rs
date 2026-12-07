@@ -18,7 +18,7 @@ use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
-use super::messages::Severity;
+use super::notices::Severity;
 use crate::i18n::{t, tf};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
@@ -45,7 +45,7 @@ impl DocumentView {
 
     pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.notify_message(t("The file has not been saved"), Severity::Error);
+            self.show_notice_text(t("The file has not been saved"), Severity::Error);
             cx.notify();
             return;
         };
@@ -65,13 +65,13 @@ impl DocumentView {
         match self.host.set_file_mode(path, mode) {
             Ok(()) => {
                 self.refresh_file_mode();
-                self.notify_message(
+                self.show_notice_text(
                     tf!("Permissions set to {} ({})", mode.octal(), mode.symbolic()),
                     Severity::Info,
                 );
             }
             Err(error) => {
-                self.notify_message(tf!("Cannot change permissions: {}", error), Severity::Error);
+                self.show_notice_text(tf!("Cannot change permissions: {}", error), Severity::Error);
             }
         }
     }
@@ -124,12 +124,12 @@ impl DocumentView {
                     cx,
                 );
                 self.refresh_file_mode();
-                self.notify_message(
+                self.show_notice_text(
                     tf!("Reopened with {}", encoding.display_name()),
                     Severity::Info,
                 );
             }
-            Err(error) => self.notify_message(tf!("Cannot reopen: {}", error), Severity::Error),
+            Err(error) => self.show_notice_text(tf!("Cannot reopen: {}", error), Severity::Error),
         }
         cx.notify();
     }
@@ -137,7 +137,7 @@ impl DocumentView {
     /// ステータスバーの右側のメニュー（アクセス権・読み取り専用・言語・改行コード・文字コード）
     pub(super) fn render_status_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // 差分の一覧は保存するファイルではないので、言語・改行コード・文字コードは出さない
-        if self.is_listing() {
+        if self.is_diff_listing() {
             return Vec::new();
         }
         let this = cx.entity().downgrade();
@@ -162,8 +162,8 @@ impl DocumentView {
         );
         // 表表示では折り返さないので出さない
         if !self.shows_table() {
-            let wraps = document.soft_wraps(&self.config);
-            let (wrap_icon, tooltip) = if wraps {
+            let soft_wraps = document.soft_wraps(&self.config);
+            let (wrap_icon, tooltip) = if soft_wraps {
                 (
                     IconName::TextWrap,
                     t("Wrapping at the window width (click to turn off)"),
@@ -176,7 +176,7 @@ impl DocumentView {
             };
             items.push(
                 // 折り返すときは折り返しの矢印、折り返さないときは右端の線まで伸びる矢印（形で見分ける）
-                status_icon("wrap", wrap_icon, tooltip, wraps, cx)
+                status_icon("wrap", wrap_icon, tooltip, soft_wraps, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_document(
                             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),

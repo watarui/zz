@@ -17,7 +17,7 @@ use zz_core::vim::{Event, InsertSource, Overwrite};
 
 use super::DocumentView;
 use super::editor::TextChange;
-use super::messages::Severity;
+use super::notices::Severity;
 use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
 
@@ -55,7 +55,7 @@ impl DocumentView {
     /// `:e!`
     pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.path().is_none() {
-            self.notify_message(t("The file has not been saved"), Severity::Error);
+            self.show_notice_text(t("The file has not been saved"), Severity::Error);
             return;
         }
         self.reopen(self.document.encoding(), window, cx);
@@ -65,7 +65,7 @@ impl DocumentView {
     pub(super) fn show_directory(&mut self) {
         let directory =
             crate::paths::abbreviate(&self.base_directory(), self.host.home_dir().as_deref());
-        self.notify_message(directory, Severity::Info);
+        self.show_notice_text(directory, Severity::Info);
     }
 
     /// `:r ファイル` `:r !コマンド`
@@ -87,7 +87,7 @@ impl DocumentView {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);
                     }
                     Err(error) => {
-                        self.notify_message(
+                        self.show_notice_text(
                             tf!("Cannot read {}: {}", name, error),
                             Severity::Error,
                         );
@@ -96,14 +96,14 @@ impl DocumentView {
             }
             InsertSource::External(command) => {
                 // 待っている間に打った分で差し込む位置がずれていないか、終わってから比べる（Rope の写しは安い）
-                let before = self.state.read(cx).text().clone();
+                let before = self.editor.read(cx).text().clone();
                 self.spawn_command(
                     command,
                     String::new(),
                     move |this, output, window, cx| {
-                        let now = RopeText(this.state.read(cx).text());
+                        let now = RopeText(this.editor.read(cx).text());
                         if !still_insertable(&RopeText(&before), &now, at, newline_before) {
-                            this.notify_message(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
+                            this.show_notice_text(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
                             cx.notify();
                             return;
                         }
@@ -152,7 +152,7 @@ impl DocumentView {
             |this, output, _, cx| {
                 let preview =
                     output_preview(&output).unwrap_or_else(|| t("(no output)").to_string());
-                this.notify_message(preview, Severity::Info);
+                this.show_notice_text(preview, Severity::Info);
                 cx.notify();
             },
             window,
@@ -176,7 +176,7 @@ impl DocumentView {
             move |this, output, window, cx| {
                 // 待っている間に変わっていたら当てない
                 if this.text_in(&range, cx) != input {
-                    this.notify_message(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
+                    this.show_notice_text(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
                     cx.notify();
                     return;
                 }
@@ -198,7 +198,7 @@ impl DocumentView {
 
     /// 範囲の文字列（テキストの外にはみ出す分は切る）
     fn text_in(&self, range: &Range<usize>, cx: &App) -> String {
-        let text = self.state.read(cx).text();
+        let text = self.editor.read(cx).text();
         let end = range.end.min(text.len());
         text.slice(range.start.min(end)..end).to_string()
     }
@@ -213,7 +213,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let directory = self.base_directory();
-        self.notify_message(tf!("Running: {}", command), Severity::Info);
+        self.show_notice_text(tf!("Running: {}", command), Severity::Info);
         cx.notify();
         let job = self.host.run_external_command(&command, input, &directory);
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
@@ -226,7 +226,7 @@ impl DocumentView {
                 match result {
                     Ok(output) => done(this, output, window, cx),
                     Err(error) => {
-                        this.notify_message(format!("{command}: {error}"), Severity::Error);
+                        this.show_notice_text(format!("{command}: {error}"), Severity::Error);
                         cx.notify();
                     }
                 }
@@ -246,7 +246,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = |this: &Self, cx: &Context<Self>| this.state.read(cx).text().lines_len();
+        let count = |this: &Self, cx: &Context<Self>| this.editor.read(cx).text().lines_len();
         let mut shift: isize = 0;
         self.begin_history_step(cx);
         for line in lines {
@@ -267,7 +267,7 @@ impl DocumentView {
                 }
                 // Insert モードの文字は Vim が受け取らない（ふだんはエディタコンポーネントが入れる）ので、ここで入れる
                 if !handled {
-                    let selection = self.state.read(cx).selected_range();
+                    let selection = self.editor.read(cx).selected_range();
                     let typed = ch.to_string();
                     let change = TextChange::Replace {
                         range: selection,

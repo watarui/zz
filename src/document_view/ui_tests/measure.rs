@@ -94,7 +94,7 @@ fn measure_large_csv(cx: &mut TestAppContext) {
         compare(cx, label, &old, changed_every(&old, every).into());
     }
 
-    eprintln!("{}", crate::telemetry::report());
+    eprintln!("{}", crate::instrument::report());
 }
 
 /// `every` 行ごとに 1 行の値を変えた版（1 なら全行）

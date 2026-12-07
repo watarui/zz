@@ -1,24 +1,24 @@
 //! 最近使ったファイル（パレットとメニューから開き直す）。
 //!
-//! 一覧の決まり（順・上限・重複）は `zz-core` の [`Recent`]。ここは変わったときの書き出しと、
+//! 一覧の決まり（順・上限・重複）は `zz-core` の [`RecentFiles`]。ここは変わったときの書き出しと、
 //! メニューの作り直しをまとめる。[`super::Workspace`] は「開いた」「上限が変わった」を知らせるだけでよい。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::App;
-use zz_core::app::recent::Recent;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::config::AppConfig;
 
 use crate::host::Host;
 
-pub(super) struct RecentFiles {
-    list: Recent,
+pub(super) struct RecentFilesTracker {
+    list: RecentFiles,
     /// 一覧を読み書きする所
     host: Arc<dyn Host>,
 }
 
-impl RecentFiles {
+impl RecentFilesTracker {
     /// 保存しておいた一覧を読む（なければ空）
     pub(super) fn load(config: &AppConfig, host: Arc<dyn Host>) -> Self {
         Self {
@@ -49,7 +49,7 @@ impl RecentFiles {
         }
     }
 
-    /// 設定の上限（`files.recent`）に合わせる
+    /// 設定の上限（`files.recent_limit`）に合わせる
     pub(super) fn set_limit(&mut self, config: &AppConfig, cx: &mut App) {
         if self.list.set_limit(limit(config)) {
             self.changed(cx);
@@ -58,7 +58,7 @@ impl RecentFiles {
 
     /// メニューの「最近使ったファイル」を作り直す（一覧か言語が変わったとき）
     pub(super) fn refresh_menus(&self, cx: &mut App) {
-        crate::menus::set(cx, self.list.paths());
+        crate::menu_bar::set(cx, self.list.paths());
     }
 
     /// 変わった: 書き出して、メニューを作り直す（書けなくても続ける）
@@ -71,7 +71,7 @@ impl RecentFiles {
     }
 }
 
-/// 最近使ったファイルを覚えておく数（設定の `files.recent`）
+/// 最近使ったファイルを覚えておく数（設定の `files.recent_limit`）
 fn limit(config: &AppConfig) -> usize {
-    usize::try_from(config.files.recent).unwrap_or(Recent::DEFAULT_LIMIT)
+    usize::try_from(config.files.recent_limit).unwrap_or(RecentFiles::DEFAULT_LIMIT)
 }

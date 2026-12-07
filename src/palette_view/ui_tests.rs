@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action as _, App, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::file_finder::{Candidate, Preview, Source};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
@@ -342,7 +342,7 @@ fn files_preview_the_selected_candidate_and_open_it(cx: &mut TestAppContext) {
         Candidate {
             name: "memo".to_string(),
             path: None,
-            source: Source::Tab(DocumentId::new(3)),
+            source: Source::Tab(TabId::new(3)),
         },
         Candidate {
             name: "b.txt".to_string(),
@@ -368,7 +368,7 @@ fn two_files() -> PaletteContent {
         Candidate {
             name: "memo".to_string(),
             path: None,
-            source: Source::Tab(DocumentId::new(3)),
+            source: Source::Tab(TabId::new(3)),
         },
         Candidate {
             name: "b.txt".to_string(),
@@ -452,7 +452,7 @@ fn files_hide_the_preview_when_nothing_matches(cx: &mut TestAppContext) {
     let previewing = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             window.render_frame(cx);
-            window.try_find("finder-preview").is_some()
+            window.try_find("go-to-file-preview").is_some()
         })
     };
     assert!(previewing(cx));
@@ -489,7 +489,7 @@ fn files_choose_an_open_tab(cx: &mut TestAppContext) {
     let candidates = vec![Candidate {
         name: "memo".to_string(),
         path: None,
-        source: Source::Tab(DocumentId::new(3)),
+        source: Source::Tab(TabId::new(3)),
     }];
     let content = PaletteContent::Files {
         candidates,

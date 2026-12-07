@@ -22,7 +22,7 @@ use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 
 /// 差分のプレビュー（バーの中の差分）のキーの文脈
-pub const CONTEXT: &str = "DiffRows";
+pub const CONTEXT: &str = "DiffPreview";
 
 /// タブ 1 つ分の幅（タブ文字を空白にするとき）
 const TAB_WIDTH: usize = 4;
@@ -30,7 +30,7 @@ const TAB_WIDTH: usize = 4;
 /// 横スクロールで、一番長い行の末尾を左端からこの桁数だけ残して止める
 const SCROLL_MARGIN_COLUMNS: usize = 20;
 
-pub struct DiffRows {
+pub struct DiffPreview {
     diff: Diff,
     focus: FocusHandle,
     /// 本文を左へずらしている量
@@ -45,11 +45,11 @@ pub struct DiffRows {
 
 /// その場で計算する（バーの差分は選んだ範囲の書き換えで小さいので、裏へは回さない。上限の時刻は付ける）
 fn compute(diff: &mut Diff, job: Job) {
-    let _span = crate::telemetry::span("diff.compute");
+    let _span = crate::instrument::span("diff.compute");
     diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
 }
 
-impl DiffRows {
+impl DiffPreview {
     /// `old`（変更前）と `new`（変更後）を比べて見せる
     pub fn new(old: diff::DiffInput, new: diff::DiffInput, cx: &mut Context<Self>) -> Self {
         let (mut diff, job) = Diff::new(old, new);
@@ -162,7 +162,7 @@ fn number_digits(diff: &Diff) -> usize {
     most.max(1).to_string().len()
 }
 
-impl DiffToolbar for DiffRows {
+impl DiffToolbar for DiffPreview {
     fn diff(&self) -> &Diff {
         &self.diff
     }
@@ -180,13 +180,13 @@ impl DiffToolbar for DiffRows {
     }
 }
 
-impl Focusable for DiffRows {
+impl Focusable for DiffPreview {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl Render for DiffRows {
+impl Render for DiffPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         self.max_scroll_x = self.max_scroll(window, &theme);
@@ -613,7 +613,7 @@ mod tests {
             text: text.into(),
         };
         let (view, cx) =
-            cx.add_window_view(|_, cx| DiffRows::new(side("a\nb\n"), side("a\nb"), cx));
+            cx.add_window_view(|_, cx| DiffPreview::new(side("a\nb\n"), side("a\nb"), cx));
         let counts = view.read_with(cx, |view, _| view.diff.counts());
         assert_eq!((counts.added, counts.removed), (1, 1));
         // `a` `−b` `+b` `印`
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(view.read_with(cx, |view, _| view.diff.lines().len()), 3);
         assert_eq!(no_newline_markers(cx), 1);
         // 両方とも改行で終われば、印はない
-        let (_, cx) = cx.add_window_view(|_, cx| DiffRows::new(side("a\n"), side("b\n"), cx));
+        let (_, cx) = cx.add_window_view(|_, cx| DiffPreview::new(side("a\n"), side("b\n"), cx));
         assert_eq!(no_newline_markers(cx), 0);
     }
 }

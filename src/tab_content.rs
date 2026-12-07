@@ -10,12 +10,12 @@ use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
 
 #[derive(Clone)]
-pub enum Pane {
+pub enum TabContent {
     Document(Entity<DocumentView>),
     Diff(Entity<DiffView>),
 }
 
-impl Pane {
+impl TabContent {
     /// 文書のタブなら、その画面
     pub fn document(&self) -> Option<&Entity<DocumentView>> {
         match self {
@@ -62,10 +62,10 @@ impl Pane {
     }
 
     /// 選んだ: フォーカスを置く
-    pub fn activate(&self, window: &mut Window, cx: &mut App) {
+    pub fn on_selected(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Document(view) => view.update(cx, |view, cx| view.activate(window, cx)),
-            Self::Diff(view) => view.update(cx, |view, cx| view.activate(window, cx)),
+            Self::Document(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
+            Self::Diff(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
         }
     }
 

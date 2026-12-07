@@ -24,7 +24,7 @@ fn row_starts(view: &Entity<DocumentView>, line: usize, cx: &mut VisualTestConte
     cx.update(TestWindowExt::render_frame);
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
-        let map = view.state.read(cx).display_map();
+        let map = view.editor.read(cx).display_map();
         map.buffer_line_to_display_row_range(line)
             .into_iter()
             .flatten()
@@ -35,7 +35,7 @@ fn row_starts(view: &Entity<DocumentView>, line: usize, cx: &mut VisualTestConte
 
 /// エディタのカーソル（バイトオフセット）
 fn caret(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    view.read_with(cx, |view, cx| view.state.read(cx).cursor())
+    view.read_with(cx, |view, cx| view.editor.read(cx).cursor())
 }
 
 /// 描き直したあとの、`offset` の文字を描いた x
@@ -43,7 +43,7 @@ fn x_of(view: &Entity<DocumentView>, offset: usize, cx: &mut VisualTestContext) 
     cx.update(|window, cx| {
         TestWindowExt::render_frame(window, cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .range_to_bounds(&(offset..offset))
             .expect("the offset is laid out")
@@ -139,7 +139,7 @@ fn without_wrapping_gj_and_gk_are_j_and_k(cx: &mut TestAppContext) {
     let content = long_first_line(0);
     let (view, cx) = open_scratch(cx, &host, &content);
     act(cx, ToggleSoftWrap);
-    assert!(!view.read_with(cx, |view, _| view.wraps()));
+    assert!(!view.read_with(cx, |view, _| view.soft_wraps()));
     let second = content.find('\n').unwrap_or_default() + 1;
 
     keys(cx, "3lgj");

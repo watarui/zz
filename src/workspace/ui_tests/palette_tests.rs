@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext, px};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
 use super::{
-    Shown, act, active_path, active_text, file, input, last_told, open, open_path, open_vim,
-    open_with, palette_open, press, primary, render, scratch, selected, session, shown, tab_ids,
-    with_vim, without_vim,
+    Shown, act, file, input, last_told, open, open_path, open_vim, open_with, palette_open, press,
+    primary, render, scratch, selected, selected_document_text, selected_path, session, shown,
+    tab_ids, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
@@ -60,11 +60,11 @@ fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
 }
 
 /// 文書のタブごとの折り返し（並びの順）
-fn wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<bool> {
+fn soft_wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<bool> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .documents()
-            .map(|(_, view)| view.read(cx).wraps())
+            .map(|(_, view)| view.read(cx).soft_wraps())
             .collect()
     })
 }
@@ -95,7 +95,10 @@ fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
     act(cx, ToggleCommandPalette);
     press(cx, "escape");
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xabc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xabc")
+    );
 }
 
 // ---- 開いたままタブを移る ----
@@ -111,7 +114,10 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 2);
     assert_eq!(shown(&workspace, cx), None);
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("xabc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xabc")
+    );
 }
 
 /// `:` のパレットを開いたままタブを移っても、`:` を押したタブの Vim はコマンドラインに残らない
@@ -127,7 +133,10 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
     press(cx, &primary("1"));
     // Normal モードに戻っている（`x` で 1 文字消える）
     press(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc")
+    );
 }
 
 /// テーマを試しているときにタブを移ると、パレットを閉じて設定のテーマに戻す
@@ -171,9 +180,9 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
     act(cx, crate::workspace::SelectTab1);
     act(cx, crate::workspace::SelectLastTab);
-    assert_eq!(wraps(&workspace, cx), [true, true]);
+    assert_eq!(soft_wraps(&workspace, cx), [true, true]);
     run_from_palette(cx, "edit: toggle soft wrap");
-    assert_eq!(wraps(&workspace, cx), [true, false]);
+    assert_eq!(soft_wraps(&workspace, cx), [true, false]);
 }
 
 /// ファイルへの操作（実行権）は、選んでいるタブのファイルに当たる
@@ -203,9 +212,12 @@ fn an_ordinary_command_from_the_vim_command_palette_runs_and_leaves_the_command_
     press(cx, "down");
     press(cx, "enter");
     assert_eq!(shown(&workspace, cx), None);
-    assert_eq!(wraps(&workspace, cx), [false]);
+    assert_eq!(soft_wraps(&workspace, cx), [false]);
     press(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc")
+    );
 }
 
 /// 読み取り専用のタブで、`:` のパレットから編集するコマンドを実行すると、止めてパレットを閉じ、Normal モードに戻る
@@ -221,7 +233,10 @@ fn an_editing_vim_command_in_a_read_only_tab_is_refused_and_leaves_the_command_l
     input(cx, "s/a/z/");
     press(cx, "enter");
     assert_eq!(shown(&workspace, cx), None);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("abc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abc")
+    );
     // Normal モードなので、`:` でまたパレットが開く
     press(cx, ":");
     assert_eq!(shown(&workspace, cx), Some(Shown::Ex));
@@ -425,7 +440,7 @@ fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAp
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
         tabs: vec![scratch(1, "memo text"), file(2, "/w/a.txt"), scratch(3, "")],
-        selected: Some(DocumentId::new(3)),
+        selected: Some(TabId::new(3)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, GoToFile);
@@ -455,8 +470,14 @@ fn file_finder_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     input(cx, "b.txt");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("beta\n"));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("beta\n")
+    );
 }
 
 /// 開いているパレットの行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと。並べる順）
@@ -519,7 +540,10 @@ fn vim_colon_opens_the_palette_and_escape_also_closes_the_command_line(cx: &mut 
     assert!(!palette_open(&workspace, cx));
     // Vim はノーマルモードに戻っている（`x` で 1 文字消える）
     press(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc")
+    );
 }
 
 #[gpui_kit::test]
