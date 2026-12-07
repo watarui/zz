@@ -124,7 +124,7 @@ pub(crate) fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<R
     rewrite(sheet, text, rows, |_, _| None, Vec::new())
 }
 
-/// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`row_lines`] や [`blank_row`] で作る）。
+/// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`raw_rows`] や [`blank_row`] で作る）。
 /// `at` が行の数以上なら末尾に足す
 #[must_use]
 pub(crate) fn insert_rows(
@@ -148,9 +148,9 @@ pub(crate) fn blank_row(sheet: &Sheet) -> String {
 
 /// 行の生の文字列（ヤンクして、あとで [`insert_rows`] で入れ直す。クォートの付け方もそのまま運ぶ）
 #[must_use]
-pub(crate) fn row_lines(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
+pub(crate) fn raw_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
     existing_rows(sheet, rows)
-        .map(|row| raw_line(sheet, text, row).to_string())
+        .map(|row| raw_row(sheet, text, row).to_string())
         .collect()
 }
 
@@ -273,7 +273,7 @@ pub(crate) fn sort_rows(
                     )
                 })
                 .collect();
-            (values, raw_line(sheet, text, row))
+            (values, raw_row(sheet, text, row))
         })
         .collect();
     keyed.sort_by(|(a, _), (b, _)| {
@@ -478,7 +478,7 @@ fn existing_rows<'a>(
 }
 
 /// 行の生の文字列（末尾の改行は含まない。表にない行なら空）
-fn raw_line<'a>(sheet: &Sheet, text: &'a str, row: usize) -> &'a str {
+fn raw_row<'a>(sheet: &Sheet, text: &'a str, row: usize) -> &'a str {
     sheet
         .row_range(row)
         .and_then(|range| text.get(range))
@@ -510,7 +510,7 @@ fn rewrite(
         while targets.next_if(|&(_, target)| target < row).is_some() {}
         match targets.next_if(|&(_, target)| target == row) {
             Some((index, _)) => lines.extend(line(index, row)),
-            None => lines.push(raw_line(sheet, text, row).to_string()),
+            None => lines.push(raw_row(sheet, text, row).to_string()),
         }
     }
     lines.extend(tail);

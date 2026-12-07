@@ -23,8 +23,8 @@ fn delete_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Option<Replacem
     super::delete_rows(sheet, text, &span(rows))
 }
 
-fn row_lines(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
-    super::row_lines(sheet, text, &span(rows))
+fn raw_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Vec<String> {
+    super::raw_rows(sheet, text, &span(rows))
 }
 
 fn values(sheet: &Sheet, text: &str, rect: Rect) -> Vec<Vec<String>> {
@@ -82,7 +82,7 @@ fn rewrites_only_scattered_rows() {
         super::values(&sheet, text, &[1, 3, 9], &(0..2)),
         block(&[&["b", "2"], &["d", "4"]])
     );
-    assert_eq!(super::row_lines(&sheet, text, &[3, 0]), ["d,4", "a,1"]);
+    assert_eq!(super::raw_rows(&sheet, text, &[3, 0]), ["d,4", "a,1"]);
     // 書く行が足りなければ、残りは末尾に足す
     let pasted = block(&[&["p"], &["q"], &["r"]]);
     assert_eq!(
@@ -294,15 +294,15 @@ fn inserts_rows() {
 }
 
 #[test]
-fn blank_row_and_raw_row_lines() {
+fn blank_row_and_raw_rows() {
     let text = "\"a,1\",b,c\nd";
     let sheet = Sheet::parse(text, CSV);
     assert_eq!(blank_row(&sheet), ",,");
-    assert_eq!(row_lines(&sheet, text, 0..9), ["\"a,1\",b,c", "d"]);
+    assert_eq!(raw_rows(&sheet, text, 0..9), ["\"a,1\",b,c", "d"]);
     assert_eq!(blank_row(&Sheet::parse("a\tb", Delimiter::Tab)), "\t");
     assert_eq!(blank_row(&Sheet::parse("", CSV)), "");
     assert_eq!(
-        line_values(&row_lines(&sheet, text, 0..9), CSV),
+        line_values(&raw_rows(&sheet, text, 0..9), CSV),
         block(&[&["a,1", "b", "c"], &["d"]])
     );
 }
@@ -725,10 +725,10 @@ proptest! {
     }
 
     #[test]
-    fn reinserting_raw_row_lines_duplicates_row((rows, delimiter, text) in table(), row in 0usize..5) {
+    fn reinserting_raw_rows_duplicates_row((rows, delimiter, text) in table(), row in 0usize..5) {
         let sheet = Sheet::parse(&text, delimiter);
         let row = row.min(rows.len() - 1);
-        let copied = row_lines(&sheet, &text, row..row + 1);
+        let copied = raw_rows(&sheet, &text, row..row + 1);
         let result = check(&text, insert_rows(&sheet, &text, row, &copied).as_ref())?;
         let mut expected = rows.clone();
         expected.insert(row, rows[row].clone());

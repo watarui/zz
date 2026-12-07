@@ -65,7 +65,7 @@ impl Step<'_, '_> {
         let rows = self.visible(span.rect.rows());
         let (register, lines) = match span.shape {
             Shape::Rows => {
-                let lines = edit::row_lines(sheet, text, &rows);
+                let lines = edit::raw_rows(sheet, text, &rows);
                 let count = lines.len();
                 (Register::Rows(lines), count)
             }

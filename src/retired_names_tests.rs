@@ -43,6 +43,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("pinned_row", "header_row"),
     ("header_rows", "header_row"),
     ("row_len", "row_cell_count"),
+    ("raw_line", "raw_row"),
+    ("row_lines", "raw_rows"),
 ];
 
 /// フォルダの下の `.rs` すべて
