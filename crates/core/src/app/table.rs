@@ -403,7 +403,7 @@ impl Table {
             *anchor = view.sheet.clamp(*anchor);
         }
         let mut step = Step {
-            grid: self,
+            table: self,
             view,
             out: Vec::new(),
         };
@@ -417,7 +417,7 @@ impl Table {
 
 /// 1 回の [`Table::handle`] の作業場。機能ごとのファイルが `impl` を足す
 struct Step<'a, 'v> {
-    grid: &'a mut Table,
+    table: &'a mut Table,
     view: &'a View<'v>,
     out: Vec<Command>,
 }
@@ -458,11 +458,11 @@ impl Step<'_, '_> {
     }
 
     fn vim(&self) -> bool {
-        self.grid.settings.keymap == Keymap::Vim
+        self.table.settings.keymap == Keymap::Vim
     }
 
     fn editing(&self) -> bool {
-        self.grid.is_editing()
+        self.table.is_editing()
     }
 
     fn notify(&mut self, notice: Notice) {

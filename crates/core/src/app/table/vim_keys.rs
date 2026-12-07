@@ -336,8 +336,8 @@ impl Step<'_, '_> {
             }
             (key, modifier) => {
                 // 文字でないキーは、打ちかけのオペレータを取り消してから扱う
-                let count = self.grid.pending.count;
-                self.grid.pending = Pending::default();
+                let count = self.table.pending.count;
+                self.table.pending = Pending::default();
                 self.special_key(key, modifier, count)
             }
         }
@@ -347,13 +347,13 @@ impl Step<'_, '_> {
     /// モードとオペレータによらず同じに効く。テキストでは Visual の `Ctrl-r`・`d` のあとの `Ctrl-d` は効かない）。
     /// 受け付けないものはアプリのショートカットに任せる
     fn control(&mut self, ch: char) -> bool {
-        let count = self.grid.pending.count;
-        self.grid.pending = Pending::default();
-        let Some(place) = self.grid.place() else {
+        let count = self.table.pending.count;
+        self.table.pending = Pending::default();
+        let Some(place) = self.table.place() else {
             return false;
         };
         let bound = keymap::lookup(
-            self.grid.settings.bindings,
+            self.table.settings.bindings,
             None,
             Chord::Control(ch),
             keymap::Place::Normal,
@@ -372,22 +372,22 @@ impl Step<'_, '_> {
     }
 
     fn vim_char(&mut self, ch: char) {
-        let pending = self.grid.pending;
+        let pending = self.table.pending;
         match (ch.to_digit(10), pending.prefix) {
             // 前置き（`g`）のあとの数字は受け付けず、打ちかけを捨てる（Vim と同じく `g3` は効かない。回数は `3gt` の
             // ように前置きの前に打つ）
             (Some(_), Some(lead)) if lead != Lead::Leader => {
-                self.grid.pending = Pending::default();
+                self.table.pending = Pending::default();
                 return;
             }
             (Some(digit), None) if digit != 0 || pending.count.is_some() => {
-                self.grid.pending.count = Some(push_digit(pending.count, digit));
+                self.table.pending.count = Some(push_digit(pending.count, digit));
                 return;
             }
             _ => {}
         }
-        let settings = &self.grid.settings;
-        let key = self.grid.place().and_then(|place| {
+        let settings = &self.table.settings;
+        let key = self.table.place().and_then(|place| {
             meaning(
                 settings.bindings,
                 &settings.leader,
@@ -398,7 +398,7 @@ impl Step<'_, '_> {
         });
         match key {
             Some(key) => self.run(key, pending),
-            None => self.grid.pending = Pending::default(),
+            None => self.table.pending = Pending::default(),
         }
     }
 
@@ -408,15 +408,15 @@ impl Step<'_, '_> {
             pending.operator.and_then(|(_, before)| before),
             pending.count,
         );
-        self.grid.pending = Pending::default();
+        self.table.pending = Pending::default();
         match key {
             GridKey::Lead(lead) => {
-                self.grid.pending = Pending {
+                self.table.pending = Pending {
                     prefix: Some(lead),
                     ..pending
                 };
             }
-            GridKey::Operator(operator) => self.grid.pending.operator = Some((operator, count)),
+            GridKey::Operator(operator) => self.table.pending.operator = Some((operator, count)),
             GridKey::Move(motion) => self.move_by(motion, count),
             GridKey::Apply(operator, span) => {
                 let span = self.span(span, count);
@@ -431,12 +431,12 @@ impl Step<'_, '_> {
             }
             GridKey::ToggleVisual(shape) => self.toggle_visual(shape),
             GridKey::SwapEnds => {
-                if let Mode::Visual { anchor, shape } = self.grid.mode {
-                    self.grid.mode = Mode::Visual {
-                        anchor: self.grid.cursor,
+                if let Mode::Visual { anchor, shape } = self.table.mode {
+                    self.table.mode = Mode::Visual {
+                        anchor: self.table.cursor,
                         shape,
                     };
-                    self.grid.cursor = anchor;
+                    self.table.cursor = anchor;
                 }
             }
             GridKey::Undo => self.repeat(Command::Undo, count),
@@ -465,7 +465,7 @@ impl Step<'_, '_> {
 
     /// オペレータを当てる範囲
     fn span(&self, span: Span, count: Option<usize>) -> Selection {
-        let row = self.grid.cursor.row;
+        let row = self.table.cursor.row;
         let times = count.unwrap_or(1);
         match span {
             Span::Selection => self.target(),

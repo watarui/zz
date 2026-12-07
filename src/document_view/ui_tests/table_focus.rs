@@ -3,7 +3,7 @@
 //! 表を出している間も、フォーカスはタブの置き場所（表の Normal / Visual）・セルの入力欄・各バーの入力欄・
 //! コマンドラインのどれかに置く（表は自分のフォーカスを持たない）。キーはタブの画面が横取りして表に回し、
 //! 表のアクションはタブの根の要素で受ける。ここでは、その決まりの今の動きを固定する
-//! （キーでの編集・マウスでの選択・絞り込みなどの中身は、ほかの `grid_*` のテストにある）。
+//! （キーでの編集・マウスでの選択・絞り込みなどの中身は、ほかの `table_*` のテストにある）。
 
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{Action, Entity, MouseButton, TestAppContext, VisualTestContext, point, px};
@@ -37,7 +37,7 @@ fn shows_table(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool 
 
 /// 絞り込みの条件（入力欄の文字列）
 fn filter(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::grid_filter)
+    view.read_with(cx, DocumentView::table_filter)
 }
 
 /// 引用符のない CSV で、セルの先頭のバイトオフセット
@@ -584,14 +584,15 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     assert_eq!(place(&view, cx), FocusPlace::SortInput, "押し直しても");
     keys(cx, "-name");
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_sort_query).as_deref(),
+        view.read_with(cx, DocumentView::table_sort_query)
+            .as_deref(),
         Some("-name")
     );
     assert_eq!(text(&view, cx), PEOPLE, "打った文字は表に届かない");
     assert_eq!(cursor(&view, cx), (1, 1));
     // 閉じるボタン: 何も変えずに閉じて、表に戻る
     click(cx, "sort-hide".into());
-    assert!(!view.read_with(cx, DocumentView::grid_sort_open));
+    assert!(!view.read_with(cx, DocumentView::table_sort_open));
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(text(&view, cx), PEOPLE);
     keys(cx, "j");

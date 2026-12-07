@@ -17,7 +17,7 @@ impl Step<'_, '_> {
         if self.editing() {
             return self.editing_key(input);
         }
-        match self.grid.settings.keymap {
+        match self.table.settings.keymap {
             Keymap::Vim => self.vim_key(input),
             Keymap::Plain => self.plain_key(input),
         }
@@ -73,9 +73,9 @@ impl Step<'_, '_> {
         };
         if shift && key != Key::Tab {
             // Shift と矢印: 範囲を選ぶ
-            if self.grid.mode == Mode::Normal {
-                self.grid.mode = Mode::Visual {
-                    anchor: self.grid.cursor,
+            if self.table.mode == Mode::Normal {
+                self.table.mode = Mode::Visual {
+                    anchor: self.table.cursor,
                     shape: Shape::Cells,
                 };
             }
@@ -89,7 +89,7 @@ impl Step<'_, '_> {
 
     /// Esc: 打ちかけのキーを捨て、選択を外す
     pub(super) fn escape(&mut self) {
-        self.grid.pending = Pending::default();
+        self.table.pending = Pending::default();
         self.collapse();
     }
 }

@@ -33,7 +33,7 @@ impl Step<'_, '_> {
             .checked_sub(1)
             .filter(|&row| row < sheet.row_count());
         let selected = self
-            .grid
+            .table
             .selection(sheet)
             .filter(|selection| {
                 selection.shape != Shape::Cells

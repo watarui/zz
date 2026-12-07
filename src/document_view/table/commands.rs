@@ -26,7 +26,7 @@ impl TablePane {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Outcome> {
-        let before = self.grid.cursor();
+        let before = self.table.cursor();
         let reaction = {
             let editor = self.editor.read(cx);
             let draft = editor.value();
@@ -45,12 +45,12 @@ impl TablePane {
                 },
             };
             let _span = crate::telemetry::span("grid.key");
-            self.grid.handle(event, &view)
+            self.table.handle(event, &view)
         };
         log::trace!(
             "grid {event:?} -> {:?} {:?} {reaction:?}",
-            self.grid.mode(),
-            self.grid.cursor()
+            self.table.mode(),
+            self.table.cursor()
         );
         let Reaction::Handled(commands) = reaction else {
             return None;
@@ -80,7 +80,7 @@ impl TablePane {
         // それまでは索引が古い
         if !outcome.replaces() {
             self.sync_view(cx);
-            let cursor = self.grid.cursor();
+            let cursor = self.table.cursor();
             self.reveal_cursor(cursor.row != before.row, cursor.column != before.column, cx);
             outcome.push(Effect::Settled);
         }
@@ -139,7 +139,7 @@ impl TablePane {
     /// エディタのカーソルを置き直す先: 表のカーソルがあるセルの先頭（エディタのカーソルがもうそのセルにあれば `None`）
     pub(super) fn editor_offset(&self, editor: &EditorState) -> Option<usize> {
         let sheet = &self.data.sheet;
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         if sheet.locate(editor.cursor()) == cursor {
             return None;
         }

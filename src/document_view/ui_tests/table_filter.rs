@@ -32,7 +32,7 @@ fn sorts_by_cursor_column(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn header_row_stays_visible_when_scrolling(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
-    let body = view.read_with(cx, DocumentView::grid_body_rows);
+    let body = view.read_with(cx, DocumentView::table_body_rows);
     assert_eq!(body.first(), Some(&1), "1 行目は本体に並べない");
     assert_eq!(body.len(), 399);
     cx.update(|window, cx| {
@@ -94,21 +94,21 @@ fn sticky_header_row_is_navigable_and_editable(cx: &mut TestAppContext) {
 fn single_row_table_has_only_header_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", table);
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_body_rows),
+        view.read_with(cx, DocumentView::table_body_rows),
         [0usize; 0]
     );
     assert!(shows(cx, 0, 0));
     // 行を足すと、本体に並ぶ
     keys(cx, "ox<esc>");
     assert_eq!(text(&view, cx), "a,b\nx,\n");
-    assert_eq!(view.read_with(cx, DocumentView::grid_body_rows), [1]);
+    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1]);
     assert!(shows(cx, 1, 0));
 }
 
 // MARK: 絞り込み
 
 pub(super) fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| view.read(cx).grid_filter_focused(window, cx))
+    cx.update(|window, cx| view.read(cx).table_filter_focused(window, cx))
 }
 
 #[gpui_kit::test]
@@ -144,7 +144,7 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
     // 表での Esc は、絞り込みをやめない
     keys(cx, "<esc>");
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("tokyo")
     );
     // 入力欄での Esc で、絞り込みをやめて表に戻る
@@ -181,7 +181,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click(cell(4, 1), cx));
     act(cx, FilterByCell);
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("2=\"kyoto\"")
     );
     assert_eq!(body(&view, cx), [4]);
@@ -189,7 +189,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     act(cx, HideFilter);
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("")
     );
 }

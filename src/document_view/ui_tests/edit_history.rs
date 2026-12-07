@@ -757,7 +757,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), edited, "セルを書いた分だけ戻る");
     act(cx, crate::actions::ShowFilter);
     keys(cx, "zz");
-    let filter = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::grid_filter);
+    let filter = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_filter);
     assert_eq!(filter(cx).as_deref(), Some("zz"));
     shortcut_undo(cx);
     assert_ne!(filter(cx).as_deref(), Some("zz"), "絞り込みの入力欄が戻る");
@@ -770,7 +770,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     keys(cx, "<esc>");
     act(cx, crate::actions::ShowSort);
     keys(cx, "name");
-    let sort = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::grid_sort_query);
+    let sort = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_sort_query);
     assert_eq!(sort(cx).as_deref(), Some("name"));
     shortcut_undo(cx);
     assert_ne!(sort(cx).as_deref(), Some("name"), "並べ替えの入力欄が戻る");

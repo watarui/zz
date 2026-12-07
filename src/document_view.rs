@@ -289,7 +289,7 @@ impl DocumentView {
         this.restore_cursor(cursor, cx);
         this.send(Event::SelectionChanged, window, cx);
         // 表で開いたなら、戻したカーソルのセルから始める
-        this.grid_follow_editor(window, cx);
+        this.table_follow_editor(window, cx);
         this
     }
 
@@ -520,7 +520,7 @@ impl DocumentView {
         let visible = state
             .visible_row_range()
             .map_or_else(|| "-".to_string(), |rows| format!("{rows:?}"));
-        let grid = self.grid_cursor(cx).map_or_else(
+        let table = self.table_cursor(cx).map_or_else(
             || "-".to_string(),
             |(row, column)| format!("{row}:{column}"),
         );
@@ -532,7 +532,7 @@ impl DocumentView {
         };
         format!(
             "mode={:?} cursor={cursor} (line {line}, column {column}) selection={:?} visible={visible} \
-             grid={grid} message={message:?}{error}\ntext={text:?}",
+             grid={table} message={message:?}{error}\ntext={text:?}",
             self.shown_mode(cx),
             state.selected_range(),
         )
@@ -569,7 +569,7 @@ impl DocumentView {
             self.send(Event::SelectionChanged, window, cx);
         }
         // 表で開いたなら、置いたカーソルのセルへ
-        self.grid_follow_editor(window, cx);
+        self.table_follow_editor(window, cx);
         cx.notify();
     }
 

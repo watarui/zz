@@ -21,27 +21,27 @@ const BY_CITY_THEN_NAME_DOWN: &str =
     "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n";
 
 fn is_open(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, DocumentView::grid_sort_open)
+    view.read_with(cx, DocumentView::table_sort_open)
 }
 
 fn is_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| view.read(cx).grid_sort_focused(window, cx))
+    cx.update(|window, cx| view.read(cx).table_sort_focused(window, cx))
 }
 
 /// 入力欄の中身
 fn query(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, DocumentView::grid_sort_query)
+    view.read_with(cx, DocumentView::table_sort_query)
         .unwrap_or_default()
 }
 
 /// 見出しに出している印（列と印）
 fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usize, String)> {
-    view.read_with(cx, DocumentView::grid_sort_marks)
+    view.read_with(cx, DocumentView::table_sort_marks)
 }
 
 /// バーに出している誤り
 fn error(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::grid_sort_error)
+    view.read_with(cx, DocumentView::table_sort_error)
 }
 
 fn mark(column: usize, mark: &str) -> (usize, String) {
@@ -244,7 +244,7 @@ fn works_together_with_the_filter_bar(cx: &mut TestAppContext) {
         "隠れた行も並べ替える"
     );
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("tokyo"),
         "絞り込みはそのまま"
     );
@@ -355,7 +355,7 @@ fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut Tes
     keys(cx, "-city<esc>");
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("tokyo"),
         "絞り込みはやめない"
     );

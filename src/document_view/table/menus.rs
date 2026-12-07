@@ -244,7 +244,7 @@ impl TablePane {
             // テキストを変えないので、読み取り専用のタブでも使える
             Request::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
             Request::UseRowAsHeader => {
-                let row = self.grid.cursor().row;
+                let row = self.table.cursor().row;
                 self.set_header_row(Some(row), window, cx)
             }
             Request::NoHeaderRow => self.set_header_row(None, window, cx),
@@ -292,7 +292,7 @@ impl TablePane {
         let mut outcome = Outcome::default();
         if let Some(press) = target
             .press()
-            .filter(|_| !target.is_inside(self.grid.selection(&self.data.sheet)))
+            .filter(|_| !target.is_inside(self.table.selection(&self.data.sheet)))
         {
             outcome.extend(self.handled(press, window, cx));
         }
@@ -312,7 +312,7 @@ impl TablePane {
         Clicked {
             read_only: self.access == Access::ReadOnly,
             filtering: self.filter.is_filtering(),
-            on_header_row: self.header_line == Some(self.grid.cursor().row),
+            on_header_row: self.header_line == Some(self.table.cursor().row),
             has_header_row: self.header_line.is_some(),
         }
     }

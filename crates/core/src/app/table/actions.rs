@@ -82,7 +82,7 @@ impl Step<'_, '_> {
         if self.replacing() || !self.editable() {
             return None;
         }
-        let rows = match self.grid.selection(self.sheet()) {
+        let rows = match self.table.selection(self.sheet()) {
             Some(Selection {
                 rect,
                 shape: Shape::Rows,
@@ -91,11 +91,11 @@ impl Step<'_, '_> {
         };
         let target = Target {
             rect: self.target().rect,
-            cursor: self.grid.cursor,
+            cursor: self.table.cursor,
             rows,
         };
-        self.grid.mode = Mode::Normal;
-        self.grid.pending = Pending::default();
+        self.table.mode = Mode::Normal;
+        self.table.pending = Pending::default();
         Some(target)
     }
 
@@ -104,7 +104,7 @@ impl Step<'_, '_> {
         if !self.editable() {
             return;
         }
-        let at = place.row(self.grid.cursor.row);
+        let at = place.row(self.table.cursor.row);
         let lines = vec![edit::blank_row(self.sheet()); count.unwrap_or(1)];
         let replacement = edit::insert_rows(self.sheet(), self.view.text, at, &lines);
         self.replace(replacement, After::Edit(CellPos::new(at, 0)));

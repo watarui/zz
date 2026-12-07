@@ -12,12 +12,12 @@ impl Step<'_, '_> {
     pub(super) fn pressed(&mut self, pos: CellPos, extend: bool) {
         let pos = self.sheet().clamp(pos);
         // 書いているセルの中（入力欄）を押した
-        if self.editing() && pos == self.grid.cursor {
+        if self.editing() && pos == self.table.cursor {
             return;
         }
         self.finish_editing();
-        self.grid.pending = Pending::default();
-        self.grid.mode = if extend {
+        self.table.pending = Pending::default();
+        self.table.mode = if extend {
             Mode::Visual {
                 anchor: self.extend_anchor(Shape::Cells),
                 shape: Shape::Cells,
@@ -30,18 +30,18 @@ impl Step<'_, '_> {
 
     pub(super) fn dragged(&mut self, pos: CellPos) {
         let pos = self.sheet().clamp(pos);
-        match self.grid.mode {
-            Mode::Normal if pos != self.grid.cursor => {
-                self.grid.mode = Mode::Visual {
-                    anchor: self.grid.cursor,
+        match self.table.mode {
+            Mode::Normal if pos != self.table.cursor => {
+                self.table.mode = Mode::Visual {
+                    anchor: self.table.cursor,
                     shape: Shape::Cells,
                 };
-                self.grid.cursor = pos;
+                self.table.cursor = pos;
             }
             Mode::Visual {
                 shape: Shape::Cells,
                 ..
-            } => self.grid.cursor = pos,
+            } => self.table.cursor = pos,
             _ => {}
         }
     }
@@ -49,22 +49,22 @@ impl Step<'_, '_> {
     /// ダブルクリック: そのセルを書き始める
     pub(super) fn double_clicked(&mut self, pos: CellPos) {
         let pos = self.sheet().clamp(pos);
-        if self.editing() && pos == self.grid.cursor {
+        if self.editing() && pos == self.table.cursor {
             return;
         }
         self.finish_editing();
-        self.grid.pending = Pending::default();
-        self.grid.mode = Mode::Normal;
-        self.grid.cursor = pos;
+        self.table.pending = Pending::default();
+        self.table.mode = Mode::Normal;
+        self.table.cursor = pos;
         if self.replacing() {
-            self.grid.after = Some(After::Edit(pos));
+            self.table.after = Some(After::Edit(pos));
         } else {
             self.start_editing(None, Caret::End);
         }
     }
 
     pub(super) fn row_pressed(&mut self, row: usize, extend: bool) {
-        let pos = CellPos::new(row, self.grid.cursor.column);
+        let pos = CellPos::new(row, self.table.cursor.column);
         self.header_pressed(pos, Shape::Rows, extend);
     }
 
@@ -72,14 +72,14 @@ impl Step<'_, '_> {
     pub(super) fn row_dragged(&mut self, row: usize) {
         if let Mode::Visual {
             shape: Shape::Rows, ..
-        } = self.grid.mode
+        } = self.table.mode
         {
-            self.grid.cursor.row = row.min(self.sheet().last().row);
+            self.table.cursor.row = row.min(self.sheet().last().row);
         }
     }
 
     pub(super) fn column_pressed(&mut self, column: usize, extend: bool) {
-        let pos = CellPos::new(self.grid.cursor.row, column);
+        let pos = CellPos::new(self.table.cursor.row, column);
         self.header_pressed(pos, Shape::Columns, extend);
     }
 
@@ -87,13 +87,13 @@ impl Step<'_, '_> {
     fn header_pressed(&mut self, pos: CellPos, shape: Shape, extend: bool) {
         let pos = self.sheet().clamp(pos);
         self.finish_editing();
-        self.grid.pending = Pending::default();
+        self.table.pending = Pending::default();
         let anchor = if extend {
             self.extend_anchor(shape)
         } else {
             pos
         };
-        self.grid.mode = Mode::Visual { anchor, shape };
+        self.table.mode = Mode::Visual { anchor, shape };
         // 入力欄の中身を書き込むところなら、当たったあとはカーソルだけを置く（選択はそのまま残る）
         self.move_to(pos);
     }

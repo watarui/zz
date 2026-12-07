@@ -251,18 +251,18 @@ fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 }
 
 fn cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, usize) {
-    view.read_with(cx, DocumentView::grid_cursor).unwrap()
+    view.read_with(cx, DocumentView::table_cursor).unwrap()
 }
 
 fn selection(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> Option<(usize, usize, usize, usize)> {
-    view.read_with(cx, DocumentView::grid_selection)
+    view.read_with(cx, DocumentView::table_selection)
 }
 
 fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::grid_draft)
+    view.read_with(cx, DocumentView::table_draft)
 }
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
@@ -307,5 +307,5 @@ fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
 const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
 
 fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
-    view.read_with(cx, DocumentView::grid_body_rows)
+    view.read_with(cx, DocumentView::table_body_rows)
 }

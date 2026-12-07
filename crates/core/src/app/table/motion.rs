@@ -100,12 +100,12 @@ pub(super) fn destination(
 
 impl Step<'_, '_> {
     pub(super) fn move_by(&mut self, motion: Motion, count: Option<usize>) {
-        self.grid.cursor = self.destination(motion, count);
+        self.table.cursor = self.destination(motion, count);
     }
 
     /// カーソルから動いた先
     pub(super) fn destination(&self, motion: Motion, count: Option<usize>) -> CellPos {
-        destination(self.view, self.grid.cursor, motion, count)
+        destination(self.view, self.table.cursor, motion, count)
     }
 }
 

@@ -42,8 +42,8 @@ impl Table {
 impl Step<'_, '_> {
     /// 選んでいる範囲。なければカーソルのセル
     pub(super) fn target(&self) -> Selection {
-        self.grid.selection(self.sheet()).unwrap_or(Selection {
-            rect: Rect::cell(self.grid.cursor),
+        self.table.selection(self.sheet()).unwrap_or(Selection {
+            rect: Rect::cell(self.table.cursor),
             shape: Shape::Cells,
         })
     }
@@ -62,13 +62,13 @@ impl Step<'_, '_> {
 
     /// カーソルの行から下へ、見えている行を `count` 行（`dd` `yy` `Y`）
     pub(super) fn lines(&self, count: usize) -> Selection {
-        let row = self.grid.cursor.row;
+        let row = self.table.cursor.row;
         self.rows(row, self.shown().below(row, count.saturating_sub(1)))
     }
 
     /// カーソルから右へ `count` 個のセル
     pub(super) fn cells(&self, count: usize) -> Selection {
-        let cursor = self.grid.cursor;
+        let cursor = self.table.cursor;
         let right = (cursor.column + count.max(1) - 1).min(self.sheet().last().column);
         Selection {
             rect: Rect::new(cursor, CellPos::new(cursor.row, right)),
@@ -78,11 +78,11 @@ impl Step<'_, '_> {
 
     /// `v` `V`: その形で選び始める。もうその形なら選択をやめる
     pub(super) fn toggle_visual(&mut self, shape: Shape) {
-        self.grid.mode = match self.grid.mode {
+        self.table.mode = match self.table.mode {
             Mode::Visual { shape: current, .. } if current == shape => Mode::Normal,
             Mode::Visual { anchor, .. } => Mode::Visual { anchor, shape },
             Mode::Normal | Mode::Editing { .. } => Mode::Visual {
-                anchor: self.grid.cursor,
+                anchor: self.table.cursor,
                 shape,
             },
         };
@@ -90,19 +90,19 @@ impl Step<'_, '_> {
 
     /// Shift を押しながら広げるときの起点: 同じ形で選んでいればその起点、そうでなければカーソル
     pub(super) fn extend_anchor(&self, shape: Shape) -> CellPos {
-        match self.grid.mode {
+        match self.table.mode {
             Mode::Visual {
                 anchor,
                 shape: current,
             } if current == shape => anchor,
-            Mode::Normal | Mode::Visual { .. } | Mode::Editing { .. } => self.grid.cursor,
+            Mode::Normal | Mode::Visual { .. } | Mode::Editing { .. } => self.table.cursor,
         }
     }
 
     /// 選択を外す（カーソルはそのまま）
     pub(super) fn collapse(&mut self) {
-        if matches!(self.grid.mode, Mode::Visual { .. }) {
-            self.grid.mode = Mode::Normal;
+        if matches!(self.table.mode, Mode::Visual { .. }) {
+            self.table.mode = Mode::Normal;
         }
     }
 
@@ -111,9 +111,9 @@ impl Step<'_, '_> {
         if self.editing() {
             return;
         }
-        self.grid.pending = Pending::default();
-        self.grid.mode = Mode::Visual {
-            anchor: self.grid.cursor,
+        self.table.pending = Pending::default();
+        self.table.mode = Mode::Visual {
+            anchor: self.table.cursor,
             shape: Shape::All,
         };
     }

@@ -26,9 +26,9 @@ impl Step<'_, '_> {
         if !self.editable() {
             return;
         }
-        let cursor = self.grid.cursor;
+        let cursor = self.table.cursor;
         let (sheet, text) = (self.view.sheet, self.view.text);
-        match self.grid.register.clone() {
+        match self.table.register.clone() {
             Register::Empty => {}
             Register::Rows(lines) => {
                 let at = place.row(cursor.row);
@@ -52,7 +52,7 @@ impl Step<'_, '_> {
         if !self.editable() {
             return;
         }
-        let values = match &self.grid.register {
+        let values = match &self.table.register {
             Register::Empty => return,
             Register::Cells(values) => values.clone(),
             Register::Rows(lines) => edit::line_values(lines, self.sheet().delimiter()),
@@ -70,7 +70,7 @@ impl Step<'_, '_> {
             }
             _ => self.written(rect.top_left(), values),
         };
-        self.grid.mode = Mode::Normal;
+        self.table.mode = Mode::Normal;
         self.replace(replacement, After::Cursor(rect.top_left()));
     }
 

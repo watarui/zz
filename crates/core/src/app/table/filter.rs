@@ -33,7 +33,7 @@ impl Step<'_, '_> {
     /// `rows` の中の、見えている行（昇順）。操作は見えている行にだけ当てる
     pub(super) fn visible(&self, rows: Range<usize>) -> Vec<usize> {
         let mut visible = self.shown().within(rows.clone());
-        for row in self.grid.kept_rows().filter(|row| rows.contains(row)) {
+        for row in self.table.kept_rows().filter(|row| rows.contains(row)) {
             if let Err(at) = visible.binary_search(&row) {
                 visible.insert(at, row);
             }
@@ -46,11 +46,11 @@ impl Step<'_, '_> {
         if self.editing() {
             return;
         }
-        self.grid.pending = Pending::default();
+        self.table.pending = Pending::default();
         self.collapse();
-        let cursor = self.grid.cursor;
+        let cursor = self.table.cursor;
         if let Some(row) = self.shown().nearest(cursor.row) {
-            self.grid.cursor = CellPos::new(row, cursor.column);
+            self.table.cursor = CellPos::new(row, cursor.column);
         }
     }
 }

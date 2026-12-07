@@ -138,7 +138,7 @@ impl TablePane {
 
     /// カーソルのセルと同じ値の行だけにする条件
     fn cell_filter_query(&self) -> String {
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         let value = self.data.sheet.value(&self.data.text, cursor);
         Filter::query_for(cursor.column, &value)
     }

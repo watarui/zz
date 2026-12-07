@@ -58,11 +58,11 @@ impl Step<'_, '_> {
         }
         let text = text.unwrap_or_else(|| {
             self.sheet()
-                .value(self.view.text, self.grid.cursor)
+                .value(self.view.text, self.table.cursor)
                 .into_owned()
         });
-        self.grid.pending = Pending::default();
-        self.grid.mode = Mode::Editing {
+        self.table.pending = Pending::default();
+        self.table.mode = Mode::Editing {
             pending_escape: None,
         };
         self.out.push(Command::OpenEditor { text, caret });
@@ -81,13 +81,13 @@ impl Step<'_, '_> {
             }
             // 表計算ソフトと同じく、Esc は書いたものを捨てる
             (Key::Escape, _) => {
-                self.grid.mode = Mode::Normal;
+                self.table.mode = Mode::Normal;
                 self.out.push(Command::CloseEditor);
             }
             (Key::Char(ch), Modifier::None) if vim => return self.escape_sequence(ch, input.at),
             // そのほかは入力欄に任せる（Shift と Enter は改行を入れる）
             _ => {
-                if let Mode::Editing { pending_escape } = &mut self.grid.mode {
+                if let Mode::Editing { pending_escape } = &mut self.table.mode {
                     *pending_escape = None;
                 }
                 return false;
@@ -98,10 +98,10 @@ impl Step<'_, '_> {
 
     /// `jk` などで抜ける。2 文字目なら、入力欄に入った 1 文字目を取り除いて確定する
     fn escape_sequence(&mut self, ch: char, at: Millis) -> bool {
-        let Mode::Editing { pending_escape } = self.grid.mode else {
+        let Mode::Editing { pending_escape } = self.table.mode else {
             return false;
         };
-        let settings = &self.grid.settings;
+        let settings = &self.table.settings;
         let starts = settings.starts_escape(ch);
         let value = settings
             .completes_escape(pending_escape, ch, at)
@@ -110,7 +110,7 @@ impl Step<'_, '_> {
             self.commit(&value, Next::Stay);
             return true;
         }
-        self.grid.mode = Mode::Editing {
+        self.table.mode = Mode::Editing {
             pending_escape: starts.then_some((ch, at)),
         };
         false
@@ -119,7 +119,7 @@ impl Step<'_, '_> {
     /// 入力欄を閉じて、書いた値をセルに入れる。Vim のキーでは、Enter・Tab で動いた先も続けて書く
     /// （Insert モードが Esc まで続くのと同じ）
     fn commit(&mut self, value: &str, next: Next) {
-        let pos = self.grid.cursor;
+        let pos = self.table.cursor;
         let moved = match next {
             Next::Stay => None,
             Next::Down => Some(self.destination(Motion::Down, None)),
@@ -127,7 +127,7 @@ impl Step<'_, '_> {
             Next::Left => Some(self.destination(Motion::PreviousCell, None)),
         }
         .filter(|target| *target != pos);
-        self.grid.mode = Mode::Normal;
+        self.table.mode = Mode::Normal;
         self.out.push(Command::CloseEditor);
         // 書いている間に読み取り専用にされたら、書いたものは入れない
         if !self.editable() {

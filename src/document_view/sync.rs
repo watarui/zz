@@ -71,7 +71,7 @@ impl DocumentView {
         if keymap_switched {
             self.keymap_switched(window, cx);
         }
-        self.sync_grid_settings(cx);
+        self.sync_table_settings(cx);
         // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
         if let Some(language) = crate::languages::current().by_name(self.document.language().name())
         {

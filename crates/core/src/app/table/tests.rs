@@ -17,7 +17,7 @@ use crate::vim::keymap::{Chord, Leader, LeaderCommand, Operator as VimOperator};
 use crate::vim::{Place, Waiting};
 
 struct Harness {
-    grid: Table,
+    table: Table,
     text: String,
     access: Access,
     /// 絞り込みの条件（空なら絞り込まない）
@@ -54,7 +54,7 @@ impl Harness {
             ..Settings::default()
         };
         Self {
-            grid: Table::new(settings),
+            table: Table::new(settings),
             text: text.to_string(),
             access: Access::Editable,
             filter: String::new(),
@@ -89,7 +89,7 @@ impl Harness {
     /// 画面に並ぶ行
     fn displayed(&self) -> Vec<usize> {
         let sheet = self.sheet();
-        let shown = self.grid.displayed(&self.shown(&sheet));
+        let shown = self.table.displayed(&self.shown(&sheet));
         shown.within(0..sheet.row_count())
     }
 
@@ -114,7 +114,7 @@ impl Harness {
                 caret,
             },
         };
-        let Reaction::Handled(commands) = self.grid.handle(event, &view) else {
+        let Reaction::Handled(commands) = self.table.handle(event, &view) else {
             return false;
         };
         let replaces = commands
@@ -219,13 +219,13 @@ impl Harness {
     }
 
     fn cursor(&self) -> (usize, usize) {
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         (cursor.row, cursor.column)
     }
 
     /// 選んでいる範囲（上・左・下・右）
     fn selection(&self) -> Option<(usize, usize, usize, usize)> {
-        self.grid.selection(&self.sheet()).map(|selection| {
+        self.table.selection(&self.sheet()).map(|selection| {
             let rect = selection.rect;
             (rect.top(), rect.left(), rect.bottom(), rect.right())
         })
@@ -311,28 +311,28 @@ const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
 
 #[test]
 fn hjkl_and_arrows_move_and_stop_at_edges() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jl");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("<Down><Right>");
-    assert_eq!(grid.cursor(), (2, 2));
-    grid.keys("lllljjjj");
-    assert_eq!(grid.cursor(), (3, 2), "右下で止まる");
-    grid.keys("khh<Up><Left>");
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.keys("hhkkkk");
-    assert_eq!(grid.cursor(), (0, 0), "左上で止まる");
+    let mut table = Harness::new(TABLE);
+    table.keys("jl");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("<Down><Right>");
+    assert_eq!(table.cursor(), (2, 2));
+    table.keys("lllljjjj");
+    assert_eq!(table.cursor(), (3, 2), "右下で止まる");
+    table.keys("khh<Up><Left>");
+    assert_eq!(table.cursor(), (1, 0));
+    table.keys("hhkkkk");
+    assert_eq!(table.cursor(), (0, 0), "左上で止まる");
 }
 
 #[test]
 fn moves_with_count() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("2j2l");
-    assert_eq!(grid.cursor(), (2, 2));
-    grid.keys("10k");
-    assert_eq!(grid.cursor(), (0, 2));
-    grid.keys("3<Down>");
-    assert_eq!(grid.cursor(), (3, 2));
+    let mut table = Harness::new(TABLE);
+    table.keys("2j2l");
+    assert_eq!(table.cursor(), (2, 2));
+    table.keys("10k");
+    assert_eq!(table.cursor(), (0, 2));
+    table.keys("3<Down>");
+    assert_eq!(table.cursor(), (3, 2));
 }
 
 /// Cmd 付きのキー（アプリのショートカット）は、どちらの流儀でも、セルを書いている途中でも受け取らない
@@ -345,8 +345,8 @@ fn platform_keys_are_left_to_app_shortcuts() {
             at: Millis(0),
         })
     };
-    for mut grid in [Harness::new(TABLE), Harness::plain(TABLE)] {
-        grid.keys("<Down><Right>");
+    for mut table in [Harness::new(TABLE), Harness::plain(TABLE)] {
+        table.keys("<Down><Right>");
         for key in [
             Key::Char('d'),
             Key::Char('j'),
@@ -354,52 +354,52 @@ fn platform_keys_are_left_to_app_shortcuts() {
             Key::Delete,
             Key::Escape,
         ] {
-            assert!(!grid.send(cmd(key)), "{key:?}");
+            assert!(!table.send(cmd(key)), "{key:?}");
         }
-        assert_eq!(grid.cursor(), (1, 1));
-        assert_eq!(grid.grid.pending_keys(), "");
-        assert_eq!(grid.text, TABLE);
-        grid.keys("<F2>");
-        assert!(!grid.send(cmd(Key::Escape)));
-        assert!(grid.grid.is_editing());
+        assert_eq!(table.cursor(), (1, 1));
+        assert_eq!(table.table.pending_keys(), "");
+        assert_eq!(table.text, TABLE);
+        table.keys("<F2>");
+        assert!(!table.send(cmd(Key::Escape)));
+        assert!(table.table.is_editing());
     }
 }
 
 #[test]
 fn w_and_b_move_to_next_and_previous_cell_across_rows() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("ww");
-    assert_eq!(grid.cursor(), (0, 2));
-    grid.keys("w");
-    assert_eq!(grid.cursor(), (1, 0), "行の終わりからは次の行の先頭");
-    grid.keys("b");
-    assert_eq!(grid.cursor(), (0, 2));
-    grid.keys("<Tab><Tab>");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("<S-Tab>");
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.keys("99w");
-    assert_eq!(grid.cursor(), (3, 2), "最後のセルで止まる");
-    grid.keys("99b");
-    assert_eq!(grid.cursor(), (0, 0));
+    let mut table = Harness::new(TABLE);
+    table.keys("ww");
+    assert_eq!(table.cursor(), (0, 2));
+    table.keys("w");
+    assert_eq!(table.cursor(), (1, 0), "行の終わりからは次の行の先頭");
+    table.keys("b");
+    assert_eq!(table.cursor(), (0, 2));
+    table.keys("<Tab><Tab>");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("<S-Tab>");
+    assert_eq!(table.cursor(), (1, 0));
+    table.keys("99w");
+    assert_eq!(table.cursor(), (3, 2), "最後のセルで止まる");
+    table.keys("99b");
+    assert_eq!(table.cursor(), (0, 0));
 }
 
 /// キーの並びを打ったあとの、目に見えるものすべて（テキスト・カーソル・モード・選択・入力欄・レジスタ・画面への頼み・
 /// クリップボード・打ちかけ）。2 行目の真ん中から打つ
 fn observe_from_the_middle(keys: &str) -> impl PartialEq + std::fmt::Debug + use<> {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jl");
-    grid.keys(keys);
+    let mut table = Harness::new(TABLE);
+    table.keys("jl");
+    table.keys(keys);
     (
-        grid.text.clone(),
-        grid.cursor(),
-        grid.grid.mode(),
-        grid.selection(),
-        grid.editor.clone(),
-        grid.grid.register.clone(),
-        grid.log.clone(),
-        grid.clipboard.clone(),
-        grid.grid.pending_keys(),
+        table.text.clone(),
+        table.cursor(),
+        table.table.mode(),
+        table.selection(),
+        table.editor.clone(),
+        table.table.register.clone(),
+        table.log.clone(),
+        table.clipboard.clone(),
+        table.table.pending_keys(),
     )
 }
 
@@ -430,210 +430,210 @@ fn capital_w_b_and_e_work_like_w_and_b() {
             );
         }
     }
-    let mut grid = Harness::new(TABLE);
-    grid.keys("WWW");
-    assert_eq!(grid.cursor(), (1, 0), "行の終わりからは次の行の先頭");
-    grid.keys("B");
-    assert_eq!(grid.cursor(), (0, 2));
-    grid.keys("0eE");
-    assert_eq!(grid.cursor(), (0, 2));
-    grid.keys("0dW");
-    assert_eq!(grid.text, ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
-    grid.keys("j2dE");
-    assert_eq!(grid.text, ",b,c\n,,f\ng,h,i\nj,k,l\n");
-    grid.keys("ldB");
-    assert_eq!(grid.text, ",b,c\n,,f\ng,h,i\nj,k,l\n", "dB は受け付けない");
+    let mut table = Harness::new(TABLE);
+    table.keys("WWW");
+    assert_eq!(table.cursor(), (1, 0), "行の終わりからは次の行の先頭");
+    table.keys("B");
+    assert_eq!(table.cursor(), (0, 2));
+    table.keys("0eE");
+    assert_eq!(table.cursor(), (0, 2));
+    table.keys("0dW");
+    assert_eq!(table.text, ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    table.keys("j2dE");
+    assert_eq!(table.text, ",b,c\n,,f\ng,h,i\nj,k,l\n");
+    table.keys("ldB");
+    assert_eq!(table.text, ",b,c\n,,f\ng,h,i\nj,k,l\n", "dB は受け付けない");
 }
 
 #[test]
 fn moves_to_row_start_end_and_first_last_row() {
-    let mut grid = Harness::new("a,b,c\nd\ng,h,i\n");
-    grid.keys("$");
-    assert_eq!(grid.cursor(), (0, 2));
-    grid.keys("j");
-    assert_eq!(grid.cursor(), (1, 2), "短い行でも列は保つ");
-    grid.keys("$");
-    assert_eq!(grid.cursor(), (1, 0), "その行の最後のセル");
-    grid.keys("G$");
-    assert_eq!(grid.cursor(), (2, 2));
-    grid.keys("0");
-    assert_eq!(grid.cursor(), (2, 0));
-    grid.keys("lgg");
-    assert_eq!(grid.cursor(), (0, 1), "列は保つ");
-    grid.keys("2G");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("3gg");
-    assert_eq!(grid.cursor(), (2, 1));
-    grid.keys("<Home>");
-    assert_eq!(grid.cursor(), (2, 0));
-    grid.keys("<End>");
-    assert_eq!(grid.cursor(), (2, 2));
+    let mut table = Harness::new("a,b,c\nd\ng,h,i\n");
+    table.keys("$");
+    assert_eq!(table.cursor(), (0, 2));
+    table.keys("j");
+    assert_eq!(table.cursor(), (1, 2), "短い行でも列は保つ");
+    table.keys("$");
+    assert_eq!(table.cursor(), (1, 0), "その行の最後のセル");
+    table.keys("G$");
+    assert_eq!(table.cursor(), (2, 2));
+    table.keys("0");
+    assert_eq!(table.cursor(), (2, 0));
+    table.keys("lgg");
+    assert_eq!(table.cursor(), (0, 1), "列は保つ");
+    table.keys("2G");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("3gg");
+    assert_eq!(table.cursor(), (2, 1));
+    table.keys("<Home>");
+    assert_eq!(table.cursor(), (2, 0));
+    table.keys("<End>");
+    assert_eq!(table.cursor(), (2, 2));
 }
 
 #[test]
 fn moves_by_page() {
     // 1 画面は 4 行（1 画面送りは 3 行、半画面は 2 行）
     let text = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
-    let mut grid = Harness::new(text);
-    grid.keys("<C-d>");
-    assert_eq!(grid.cursor(), (2, 0));
-    grid.keys("<C-f>");
-    assert_eq!(grid.cursor(), (5, 0));
-    grid.keys("<PgDn>");
-    assert_eq!(grid.cursor(), (8, 0));
-    grid.keys("<C-f>");
-    assert_eq!(grid.cursor(), (9, 0));
-    grid.keys("<C-u>");
-    assert_eq!(grid.cursor(), (7, 0));
-    grid.keys("<C-b><PgUp>");
-    assert_eq!(grid.cursor(), (1, 0));
+    let mut table = Harness::new(text);
+    table.keys("<C-d>");
+    assert_eq!(table.cursor(), (2, 0));
+    table.keys("<C-f>");
+    assert_eq!(table.cursor(), (5, 0));
+    table.keys("<PgDn>");
+    assert_eq!(table.cursor(), (8, 0));
+    table.keys("<C-f>");
+    assert_eq!(table.cursor(), (9, 0));
+    table.keys("<C-u>");
+    assert_eq!(table.cursor(), (7, 0));
+    table.keys("<C-b><PgUp>");
+    assert_eq!(table.cursor(), (1, 0));
 }
 
 // MARK: セルを書く
 
 #[test]
 fn i_and_a_edit_from_current_value_and_esc_commits() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("l");
-    grid.keys("i");
-    assert_eq!(grid.grid.mode(), ModeKind::Insert);
-    assert_eq!(grid.editor, Some(("b".to_string(), 0)), "i は先頭から");
-    grid.keys("x<Esc>");
-    assert_eq!(grid.text, "a,xb,c\nd,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.editor, None);
-    grid.keys("a");
-    assert_eq!(grid.editor, Some(("xb".to_string(), 2)), "a は末尾から");
-    grid.keys("y<Esc>");
-    assert_eq!(grid.text, "a,xby,c\nd,e,f\ng,h,i\nj,k,l\n");
+    let mut table = Harness::new(TABLE);
+    table.keys("l");
+    table.keys("i");
+    assert_eq!(table.table.mode(), ModeKind::Insert);
+    assert_eq!(table.editor, Some(("b".to_string(), 0)), "i は先頭から");
+    table.keys("x<Esc>");
+    assert_eq!(table.text, "a,xb,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.editor, None);
+    table.keys("a");
+    assert_eq!(table.editor, Some(("xb".to_string(), 2)), "a は末尾から");
+    table.keys("y<Esc>");
+    assert_eq!(table.text, "a,xby,c\nd,e,f\ng,h,i\nj,k,l\n");
 }
 
 #[test]
 fn unchanged_value_leaves_text_unchanged() {
-    let mut grid = Harness::new("\"a\",b\n");
-    grid.keys("i<Esc>");
-    assert_eq!(grid.text, "\"a\",b\n", "いらないクォートもそのまま");
-    assert_eq!(grid.undo, []);
+    let mut table = Harness::new("\"a\",b\n");
+    table.keys("i<Esc>");
+    assert_eq!(table.text, "\"a\",b\n", "いらないクォートもそのまま");
+    assert_eq!(table.undo, []);
 }
 
 #[test]
 fn s_and_cc_clear_cell_and_start_editing() {
     for keys in ["s", "S", "cc", "cw", "cl", "C"] {
-        let mut grid = Harness::new(TABLE);
-        grid.keys("jl");
-        grid.keys(keys);
-        assert_eq!(grid.draft(), Some(""), "{keys}");
-        assert_eq!(grid.text, TABLE, "{keys}: 確定するまでテキストは変えない");
-        grid.keys("xyz<Esc>");
-        assert_eq!(grid.text, "a,b,c\nd,xyz,f\ng,h,i\nj,k,l\n", "{keys}");
-        assert_eq!(grid.undo.len(), 1, "{keys}: 1 回で元に戻せる");
+        let mut table = Harness::new(TABLE);
+        table.keys("jl");
+        table.keys(keys);
+        assert_eq!(table.draft(), Some(""), "{keys}");
+        assert_eq!(table.text, TABLE, "{keys}: 確定するまでテキストは変えない");
+        table.keys("xyz<Esc>");
+        assert_eq!(table.text, "a,b,c\nd,xyz,f\ng,h,i\nj,k,l\n", "{keys}");
+        assert_eq!(table.undo.len(), 1, "{keys}: 1 回で元に戻せる");
     }
 }
 
 #[test]
 fn quotes_values_containing_delimiters_or_newlines() {
-    let mut grid = Harness::new("a,b\n");
-    grid.keys("sp,q<Esc>");
-    assert_eq!(grid.text, "\"p,q\",b\n");
-    grid.keys("lsl1<S-Enter>l2<Esc>");
-    assert_eq!(grid.text, "\"p,q\",\"l1\nl2\"\n");
+    let mut table = Harness::new("a,b\n");
+    table.keys("sp,q<Esc>");
+    assert_eq!(table.text, "\"p,q\",b\n");
+    table.keys("lsl1<S-Enter>l2<Esc>");
+    assert_eq!(table.text, "\"p,q\",\"l1\nl2\"\n");
 }
 
 #[test]
 fn enter_commits_and_continues_in_cell_below() {
-    let mut grid = Harness::new("1,2\n3,4\n");
-    grid.keys("sx<Enter>");
-    assert_eq!(grid.text, "x,2\n3,4\n");
-    assert_eq!(grid.cursor(), (1, 0));
+    let mut table = Harness::new("1,2\n3,4\n");
+    table.keys("sx<Enter>");
+    assert_eq!(table.text, "x,2\n3,4\n");
+    assert_eq!(table.cursor(), (1, 0));
     assert_eq!(
-        grid.draft(),
+        table.draft(),
         Some("3"),
         "下のセルを、中身を選んだ状態で開く"
     );
-    grid.keys("y<Enter>");
-    assert_eq!(grid.text, "x,2\ny,4\n");
-    assert_eq!(grid.cursor(), (1, 0));
-    assert_eq!(grid.editor, None, "最後の行では確定して終わる");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    table.keys("y<Enter>");
+    assert_eq!(table.text, "x,2\ny,4\n");
+    assert_eq!(table.cursor(), (1, 0));
+    assert_eq!(table.editor, None, "最後の行では確定して終わる");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
 }
 
 #[test]
 fn tab_commits_and_continues_in_cell_to_right() {
-    let mut grid = Harness::new("1,2\n3,4\n");
-    grid.keys("sa<Tab>b<Tab>c<S-Tab>");
-    assert_eq!(grid.text, "a,b\nc,4\n", "行の終わりからは次の行の先頭へ");
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.draft(), Some("b"));
+    let mut table = Harness::new("1,2\n3,4\n");
+    table.keys("sa<Tab>b<Tab>c<S-Tab>");
+    assert_eq!(table.text, "a,b\nc,4\n", "行の終わりからは次の行の先頭へ");
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.draft(), Some("b"));
     // 変えずに Tab を押しても、次のセルへ進む
-    grid.keys("<Tab><Tab><Tab>");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("<Tab>");
-    assert_eq!(grid.editor, None, "最後のセルでは確定して終わる");
-    assert_eq!(grid.text, "a,b\nc,4\n");
+    table.keys("<Tab><Tab><Tab>");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("<Tab>");
+    assert_eq!(table.editor, None, "最後のセルでは確定して終わる");
+    assert_eq!(table.text, "a,b\nc,4\n");
 }
 
 #[test]
 fn typing_jk_commits_and_exits() {
-    let mut grid = Harness::new("a,b\n");
-    grid.keys("a");
-    grid.quick("xjk");
-    assert_eq!(grid.text, "ax,b\n", "入力欄に入った j は取り除く");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    let mut table = Harness::new("a,b\n");
+    table.keys("a");
+    table.quick("xjk");
+    assert_eq!(table.text, "ax,b\n", "入力欄に入った j は取り除く");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
     // ゆっくり打てば普通の文字
-    grid.keys("ajk<Esc>");
-    assert_eq!(grid.text, "axjk,b\n");
+    table.keys("ajk<Esc>");
+    assert_eq!(table.text, "axjk,b\n");
 }
 
 #[test]
 fn x_clears_cell() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jx");
-    assert_eq!(grid.text, "a,b,c\n,e,f\ng,h,i\nj,k,l\n");
-    grid.keys("j2x");
-    assert_eq!(grid.text, "a,b,c\n,e,f\n,,i\nj,k,l\n");
-    grid.keys("jlD");
-    assert_eq!(grid.text, "a,b,c\n,e,f\n,,i\nj,,\n", "D は行の終わりまで");
-    assert_eq!(grid.cursor(), (3, 1));
-    grid.keys("gg<Del>");
-    assert_eq!(grid.text, "a,,c\n,e,f\n,,i\nj,,\n");
-    grid.keys("l<BS>");
-    assert_eq!(grid.text, "a,,\n,e,f\n,,i\nj,,\n");
+    let mut table = Harness::new(TABLE);
+    table.keys("jx");
+    assert_eq!(table.text, "a,b,c\n,e,f\ng,h,i\nj,k,l\n");
+    table.keys("j2x");
+    assert_eq!(table.text, "a,b,c\n,e,f\n,,i\nj,k,l\n");
+    table.keys("jlD");
+    assert_eq!(table.text, "a,b,c\n,e,f\n,,i\nj,,\n", "D は行の終わりまで");
+    assert_eq!(table.cursor(), (3, 1));
+    table.keys("gg<Del>");
+    assert_eq!(table.text, "a,,c\n,e,f\n,,i\nj,,\n");
+    table.keys("l<BS>");
+    assert_eq!(table.text, "a,,\n,e,f\n,,i\nj,,\n");
 }
 
 #[test]
 fn dd_deletes_row_and_p_puts_it() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jldd");
-    assert_eq!(grid.text, "a,b,c\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 1), "列は保つ");
-    grid.keys("p");
-    assert_eq!(grid.text, "a,b,c\ng,h,i\nd,e,f\nj,k,l\n");
-    assert_eq!(grid.cursor(), (2, 1), "入れた行へ");
-    grid.keys("ggP");
-    assert_eq!(grid.text, "d,e,f\na,b,c\ng,h,i\nd,e,f\nj,k,l\n");
-    assert_eq!(grid.cursor(), (0, 1));
-    grid.keys("G2dd");
+    let mut table = Harness::new(TABLE);
+    table.keys("jldd");
+    assert_eq!(table.text, "a,b,c\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 1), "列は保つ");
+    table.keys("p");
+    assert_eq!(table.text, "a,b,c\ng,h,i\nd,e,f\nj,k,l\n");
+    assert_eq!(table.cursor(), (2, 1), "入れた行へ");
+    table.keys("ggP");
+    assert_eq!(table.text, "d,e,f\na,b,c\ng,h,i\nd,e,f\nj,k,l\n");
+    assert_eq!(table.cursor(), (0, 1));
+    table.keys("G2dd");
     assert_eq!(
-        grid.text, "d,e,f\na,b,c\ng,h,i\nd,e,f\n",
+        table.text, "d,e,f\na,b,c\ng,h,i\nd,e,f\n",
         "最後の行より先は消せない"
     );
-    assert_eq!(grid.cursor(), (3, 1), "消した行がなくなったら最後の行へ");
+    assert_eq!(table.cursor(), (3, 1), "消した行がなくなったら最後の行へ");
 }
 
 #[test]
 fn deletes_rows_with_count() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("2dd");
-    assert_eq!(grid.text, "g,h,i\nj,k,l\n");
-    grid.keys("u");
-    assert_eq!(grid.text, TABLE);
-    grid.keys("d3d");
-    assert_eq!(grid.text, "j,k,l\n");
-    assert_eq!(grid.notices(), [Notice::FewerRows(3)]);
-    grid.keys("2p");
+    let mut table = Harness::new(TABLE);
+    table.keys("2dd");
+    assert_eq!(table.text, "g,h,i\nj,k,l\n");
+    table.keys("u");
+    assert_eq!(table.text, TABLE);
+    table.keys("d3d");
+    assert_eq!(table.text, "j,k,l\n");
+    assert_eq!(table.notices(), [Notice::FewerRows(3)]);
+    table.keys("2p");
     assert_eq!(
-        grid.text,
+        table.text,
         "j,k,l\na,b,c\nd,e,f\ng,h,i\na,b,c\nd,e,f\ng,h,i\n"
     );
 }
@@ -641,10 +641,10 @@ fn deletes_rows_with_count() {
 #[test]
 fn deletes_row_range() {
     let delete = |keys: &str| {
-        let mut grid = Harness::new(TABLE);
-        grid.keys("j");
-        grid.keys(keys);
-        grid.text
+        let mut table = Harness::new(TABLE);
+        table.keys("j");
+        table.keys(keys);
+        table.text
     };
     assert_eq!(delete("dj"), "a,b,c\nj,k,l\n");
     assert_eq!(delete("dk"), "g,h,i\nj,k,l\n");
@@ -657,213 +657,213 @@ fn deletes_row_range() {
 
 #[test]
 fn yy_yanks_row() {
-    let mut grid = Harness::new("\"a,1\",b\nc,d\n");
-    grid.keys("yyjp");
+    let mut table = Harness::new("\"a,1\",b\nc,d\n");
+    table.keys("yyjp");
     assert_eq!(
-        grid.text, "\"a,1\",b\nc,d\n\"a,1\",b\n",
+        table.text, "\"a,1\",b\nc,d\n\"a,1\",b\n",
         "クォートもそのまま"
     );
-    assert_eq!(grid.notices(), []);
-    grid.keys("gg3Y");
-    assert_eq!(grid.notices(), [Notice::RowsYanked(3)]);
-    grid.keys("P");
-    assert_eq!(grid.notices().last(), Some(&Notice::MoreRows(3)));
-    assert_eq!(grid.sheet().row_count(), 6);
+    assert_eq!(table.notices(), []);
+    table.keys("gg3Y");
+    assert_eq!(table.notices(), [Notice::RowsYanked(3)]);
+    table.keys("P");
+    assert_eq!(table.notices().last(), Some(&Notice::MoreRows(3)));
+    assert_eq!(table.sheet().row_count(), 6);
 }
 
 #[test]
 fn yanks_cell_and_overwrites_another_cell() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("ylljp");
-    assert_eq!(grid.text, "a,b,c\nd,a,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 1));
+    let mut table = Harness::new(TABLE);
+    table.keys("ylljp");
+    assert_eq!(table.text, "a,b,c\nd,a,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 1));
     // 2 つ並べてヤンク
-    grid.keys("gg0y2ljP");
-    assert_eq!(grid.text, "a,b,c\na,b,f\ng,h,i\nj,k,l\n");
+    table.keys("gg0y2ljP");
+    assert_eq!(table.text, "a,b,c\na,b,f\ng,h,i\nj,k,l\n");
     // 消したセルも入る
-    grid.keys("lxjp");
-    assert_eq!(grid.text, "a,b,c\na,,f\ng,b,i\nj,k,l\n");
+    table.keys("lxjp");
+    assert_eq!(table.text, "a,b,c\na,,f\ng,b,i\nj,k,l\n");
 }
 
 #[test]
 fn o_adds_row_below_and_shift_o_above_then_edits() {
-    let mut grid = Harness::new("a,b\nc,d\n");
-    grid.keys("lo");
-    assert_eq!(grid.text, "a,b\n,\nc,d\n");
-    assert_eq!(grid.cursor(), (1, 0), "足した行の先頭");
-    assert_eq!(grid.draft(), Some(""));
-    grid.keys("x<Tab>y<Esc>");
-    assert_eq!(grid.text, "a,b\nx,y\nc,d\n");
-    grid.keys("Oz<Esc>");
-    assert_eq!(grid.text, "a,b\nz,\nx,y\nc,d\n");
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.keys("Go<Esc>");
+    let mut table = Harness::new("a,b\nc,d\n");
+    table.keys("lo");
+    assert_eq!(table.text, "a,b\n,\nc,d\n");
+    assert_eq!(table.cursor(), (1, 0), "足した行の先頭");
+    assert_eq!(table.draft(), Some(""));
+    table.keys("x<Tab>y<Esc>");
+    assert_eq!(table.text, "a,b\nx,y\nc,d\n");
+    table.keys("Oz<Esc>");
+    assert_eq!(table.text, "a,b\nz,\nx,y\nc,d\n");
+    assert_eq!(table.cursor(), (1, 0));
+    table.keys("Go<Esc>");
     assert_eq!(
-        grid.text, "a,b\nz,\nx,y\nc,d\n,\n",
+        table.text, "a,b\nz,\nx,y\nc,d\n,\n",
         "最後の行の下にも足せる"
     );
-    assert_eq!(grid.cursor(), (4, 0));
+    assert_eq!(table.cursor(), (4, 0));
 }
 
 #[test]
 fn adds_row_to_single_column_table() {
-    let mut grid = Harness::new("a");
-    grid.keys("ob<Esc>");
-    assert_eq!(grid.text, "a\nb\n");
-    assert_eq!(grid.cursor(), (1, 0));
-    let mut grid = Harness::new("");
-    grid.keys("ob<Esc>");
-    assert_eq!(grid.text, "\nb\n");
+    let mut table = Harness::new("a");
+    table.keys("ob<Esc>");
+    assert_eq!(table.text, "a\nb\n");
+    assert_eq!(table.cursor(), (1, 0));
+    let mut table = Harness::new("");
+    table.keys("ob<Esc>");
+    assert_eq!(table.text, "\nb\n");
 }
 
 // MARK: 範囲を選ぶ
 
 #[test]
 fn v_selects_range_and_yanks() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("lvjl");
-    assert_eq!(grid.grid.mode(), ModeKind::Visual);
-    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
-    grid.keys("y");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
-    assert_eq!(grid.cursor(), (0, 1), "範囲の左上へ");
-    grid.keys("jjhp");
-    assert_eq!(grid.text, "a,b,c\nd,e,f\nb,c,i\ne,f,l\n");
+    let mut table = Harness::new(TABLE);
+    table.keys("lvjl");
+    assert_eq!(table.table.mode(), ModeKind::Visual);
+    assert_eq!(table.selection(), Some((0, 1, 1, 2)));
+    table.keys("y");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    assert_eq!(table.cursor(), (0, 1), "範囲の左上へ");
+    table.keys("jjhp");
+    assert_eq!(table.text, "a,b,c\nd,e,f\nb,c,i\ne,f,l\n");
 }
 
 #[test]
 fn clears_selected_range() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("vjld");
-    assert_eq!(grid.text, ",,c\n,,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    let mut table = Harness::new(TABLE);
+    table.keys("vjld");
+    assert_eq!(table.text, ",,c\n,,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
     // 消したものは貼れる
-    grid.keys("Gp");
+    table.keys("Gp");
     assert_eq!(
-        grid.text, ",,c\n,,f\ng,h,i\na,b,l\nd,e\n",
+        table.text, ",,c\n,,f\ng,h,i\na,b,l\nd,e\n",
         "表からはみ出す分は行を足す"
     );
 }
 
 #[test]
 fn clears_selected_range_and_starts_editing() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("lvjlc");
-    assert_eq!(grid.text, "a,,\nd,,\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.draft(), Some(""));
-    grid.keys("x<Esc>");
-    assert_eq!(grid.text, "a,x,\nd,,\ng,h,i\nj,k,l\n");
+    let mut table = Harness::new(TABLE);
+    table.keys("lvjlc");
+    assert_eq!(table.text, "a,,\nd,,\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.draft(), Some(""));
+    table.keys("x<Esc>");
+    assert_eq!(table.text, "a,x,\nd,,\ng,h,i\nj,k,l\n");
 }
 
 #[test]
 fn pastes_into_selected_range() {
-    let mut grid = Harness::new(TABLE);
+    let mut table = Harness::new(TABLE);
     // 値が 1 つなら、範囲をその値で埋める
-    grid.keys("yljvjlp");
-    assert_eq!(grid.text, "a,b,c\na,a,f\na,a,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 0));
+    table.keys("yljvjlp");
+    assert_eq!(table.text, "a,b,c\na,a,f\na,a,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 0));
     // 行をヤンクして、行を選んで貼ると上書きする
-    grid.keys("ggyyGVp");
-    assert_eq!(grid.text, "a,b,c\na,a,f\na,a,i\na,b,c\n");
+    table.keys("ggyyGVp");
+    assert_eq!(table.text, "a,b,c\na,a,f\na,a,i\na,b,c\n");
 }
 
 /// Visual の `Y` は、選んだ行をコピーする（表の Normal の `Y` と同じく行の単位。セルを選んでいても、かかる行ごと）。
 /// カーソルは `V` で選んで `y` したときと同じく、選んだ行の始めへ（列は保つ）
 #[test]
 fn visual_capital_y_copies_the_selected_rows() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("lvjY");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.text, TABLE);
-    grid.keys("Gp");
-    assert_eq!(grid.text, "a,b,c\nd,e,f\ng,h,i\nj,k,l\na,b,c\nd,e,f\n");
+    let mut table = Harness::new(TABLE);
+    table.keys("lvjY");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.text, TABLE);
+    table.keys("Gp");
+    assert_eq!(table.text, "a,b,c\nd,e,f\ng,h,i\nj,k,l\na,b,c\nd,e,f\n");
     // 行を選んでも同じ。3 行から知らせる。読み取り専用でもコピーできる
-    let mut grid = Harness::new(TABLE);
-    grid.access = Access::ReadOnly;
-    grid.keys("jVjjY");
-    assert_eq!(grid.notices(), [Notice::RowsYanked(3)]);
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.access = Access::Editable;
-    grid.keys("ggP");
+    let mut table = Harness::new(TABLE);
+    table.access = Access::ReadOnly;
+    table.keys("jVjjY");
+    assert_eq!(table.notices(), [Notice::RowsYanked(3)]);
+    assert_eq!(table.cursor(), (1, 0));
+    table.access = Access::Editable;
+    table.keys("ggP");
     assert_eq!(
-        grid.text,
+        table.text,
         "d,e,f\ng,h,i\nj,k,l\na,b,c\nd,e,f\ng,h,i\nj,k,l\n"
     );
 }
 
 #[test]
 fn shift_v_selects_rows() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jlVj");
-    assert_eq!(grid.grid.mode(), ModeKind::VisualLine);
-    assert_eq!(grid.selection(), Some((1, 0, 2, 2)));
-    grid.keys("d");
-    assert_eq!(grid.text, "a,b,c\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("ggVjyGp");
-    assert_eq!(grid.text, "a,b,c\nj,k,l\na,b,c\nj,k,l\n");
+    let mut table = Harness::new(TABLE);
+    table.keys("jlVj");
+    assert_eq!(table.table.mode(), ModeKind::VisualLine);
+    assert_eq!(table.selection(), Some((1, 0, 2, 2)));
+    table.keys("d");
+    assert_eq!(table.text, "a,b,c\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("ggVjyGp");
+    assert_eq!(table.text, "a,b,c\nj,k,l\na,b,c\nj,k,l\n");
 }
 
 #[test]
 fn switches_selection_kind_and_same_key_cancels() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("vjV");
-    assert_eq!(grid.grid.mode(), ModeKind::VisualLine);
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
-    grid.keys("v");
-    assert_eq!(grid.grid.mode(), ModeKind::Visual);
-    assert_eq!(grid.selection(), Some((0, 0, 1, 0)));
-    grid.keys("v");
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
-    assert_eq!(grid.selection(), None);
-    grid.keys("<C-v>l<Esc>");
-    assert_eq!(grid.selection(), None);
-    assert_eq!(grid.cursor(), (1, 1));
+    let mut table = Harness::new(TABLE);
+    table.keys("vjV");
+    assert_eq!(table.table.mode(), ModeKind::VisualLine);
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)));
+    table.keys("v");
+    assert_eq!(table.table.mode(), ModeKind::Visual);
+    assert_eq!(table.selection(), Some((0, 0, 1, 0)));
+    table.keys("v");
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    assert_eq!(table.selection(), None);
+    table.keys("<C-v>l<Esc>");
+    assert_eq!(table.selection(), None);
+    assert_eq!(table.cursor(), (1, 1));
 }
 
 #[test]
 fn swaps_selection_anchor_and_cursor() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("lvjlo");
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
-    grid.keys("h");
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+    let mut table = Harness::new(TABLE);
+    table.keys("lvjlo");
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.selection(), Some((0, 1, 1, 2)));
+    table.keys("h");
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)));
 }
 
 #[test]
 fn shift_arrows_select_range() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("<S-Right><S-Down>");
-    assert_eq!(grid.selection(), Some((0, 0, 1, 1)));
+    let mut table = Harness::new(TABLE);
+    table.keys("<S-Right><S-Down>");
+    assert_eq!(table.selection(), Some((0, 0, 1, 1)));
     // Vim では、選んだまま動かせる
-    grid.keys("l");
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+    table.keys("l");
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)));
 }
 
 // MARK: 検索・元に戻す・コマンドライン
 
 #[test]
 fn requests_undo_redo_and_follows_changed_cell() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jlsx<Esc>gg0");
-    assert_eq!(grid.cursor(), (0, 0));
-    grid.keys("u");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("gg<C-r>");
-    assert_eq!(grid.text, "a,b,c\nd,x,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 1));
+    let mut table = Harness::new(TABLE);
+    table.keys("jlsx<Esc>gg0");
+    assert_eq!(table.cursor(), (0, 0));
+    table.keys("u");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("gg<C-r>");
+    assert_eq!(table.text, "a,b,c\nd,x,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 1));
 }
 
 #[test]
 fn requests_search_and_command_line() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("/nN:");
+    let mut table = Harness::new(TABLE);
+    table.keys("/nN:");
     assert_eq!(
-        grid.log,
+        table.log,
         [
             Command::Find(FindRequest::Open),
             Command::Find(FindRequest::Next),
@@ -875,47 +875,48 @@ fn requests_search_and_command_line() {
 
 #[test]
 fn shows_pending_keys() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("2d");
-    assert_eq!(grid.grid.pending_keys(), "2d");
-    grid.keys("3");
-    assert_eq!(grid.grid.pending_keys(), "2d3");
-    grid.keys("<Esc>");
-    assert_eq!(grid.grid.pending_keys(), "");
-    grid.keys("5g");
-    assert_eq!(grid.grid.pending_keys(), "5g");
+    let mut table = Harness::new(TABLE);
+    table.keys("2d");
+    assert_eq!(table.table.pending_keys(), "2d");
+    table.keys("3");
+    assert_eq!(table.table.pending_keys(), "2d3");
+    table.keys("<Esc>");
+    assert_eq!(table.table.pending_keys(), "");
+    table.keys("5g");
+    assert_eq!(table.table.pending_keys(), "5g");
 }
 
 // MARK: 編集できないとき
 
 #[test]
 fn read_only_does_not_edit() {
-    let mut grid = Harness::new(TABLE);
-    grid.access = Access::ReadOnly;
-    grid.keys("ixddp<Del>o");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.editor, None);
+    let mut table = Harness::new(TABLE);
+    table.access = Access::ReadOnly;
+    table.keys("ixddp<Del>o");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.editor, None);
     assert!(
-        grid.notices()
+        table
+            .notices()
             .iter()
             .all(|notice| *notice == Notice::ReadOnly)
     );
-    assert_eq!(grid.notices().len(), 6);
+    assert_eq!(table.notices().len(), 6);
     // 動く・選ぶ・ヤンクはできる
-    grid.keys("jvly");
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.send(Event::Copy);
-    assert_eq!(grid.clipboard.as_deref(), Some("d"));
+    table.keys("jvly");
+    assert_eq!(table.cursor(), (1, 0));
+    table.send(Event::Copy);
+    assert_eq!(table.clipboard.as_deref(), Some("d"));
 }
 
 #[test]
 fn unclosed_quote_does_not_edit() {
     let text = "a,\"open\nb,c";
-    let mut grid = Harness::new(text);
-    grid.keys("sdd");
-    assert_eq!(grid.text, text);
+    let mut table = Harness::new(text);
+    table.keys("sdd");
+    assert_eq!(table.text, text);
     assert_eq!(
-        grid.notices(),
+        table.notices(),
         [Notice::UnclosedQuote, Notice::UnclosedQuote]
     );
 }
@@ -923,57 +924,57 @@ fn unclosed_quote_does_not_edit() {
 /// 読み取り専用では、切り取り・貼り付け・メニューの操作も何もしない
 #[test]
 fn read_only_ignores_cut_paste_and_menu_actions() {
-    let mut grid = Harness::new(TABLE);
-    grid.access = Access::ReadOnly;
-    grid.send(Event::Cut);
-    grid.send(Event::Paste("x"));
-    grid.send(Event::Do(TableAction::DeleteRows));
-    assert_eq!(grid.text, TABLE);
+    let mut table = Harness::new(TABLE);
+    table.access = Access::ReadOnly;
+    table.send(Event::Cut);
+    table.send(Event::Paste("x"));
+    table.send(Event::Do(TableAction::DeleteRows));
+    assert_eq!(table.text, TABLE);
 }
 
 /// 書いているセルをもう一度ダブルクリックしても、書いたものはそのまま
 #[test]
 fn double_clicking_the_cell_being_edited_keeps_the_draft() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jlax");
-    grid.send(Event::DoubleClicked(CellPos::new(1, 1)));
-    assert_eq!(grid.draft(), Some("ex"));
-    assert_eq!(grid.text, TABLE);
+    let mut table = Harness::new(TABLE);
+    table.keys("jlax");
+    table.send(Event::DoubleClicked(CellPos::new(1, 1)));
+    assert_eq!(table.draft(), Some("ex"));
+    assert_eq!(table.text, TABLE);
 }
 
 /// 2 行までのヤンク・貼り付けは知らせない（3 行から。Vim の 'report' と同じ）
 #[test]
 fn two_rows_are_not_reported() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("2yy");
-    assert_eq!(grid.notices(), []);
-    grid.keys("yy2p");
-    assert_eq!(grid.notices(), []);
+    let mut table = Harness::new(TABLE);
+    table.keys("2yy");
+    assert_eq!(table.notices(), []);
+    table.keys("yy2p");
+    assert_eq!(table.notices(), []);
 }
 
 /// `d$` `D` は行末まで、ほかのオペレータのあとの `c` は何もしない
 #[test]
 fn clears_to_the_end_of_the_row() {
-    let mut grid = Harness::new("a,b,c\n");
-    grid.keys("ld$");
-    assert_eq!(grid.text, "a,,\n");
-    let mut grid = Harness::new("a,b,c\n");
-    grid.keys("D");
-    assert_eq!(grid.text, ",,\n");
-    let mut grid = Harness::new("a,b,c\n");
-    grid.keys("dc");
-    assert_eq!(grid.text, "a,b,c\n");
+    let mut table = Harness::new("a,b,c\n");
+    table.keys("ld$");
+    assert_eq!(table.text, "a,,\n");
+    let mut table = Harness::new("a,b,c\n");
+    table.keys("D");
+    assert_eq!(table.text, ",,\n");
+    let mut table = Harness::new("a,b,c\n");
+    table.keys("dc");
+    assert_eq!(table.text, "a,b,c\n");
 }
 
 /// 設定を変えたら、入力途中のキーは捨てる
 #[test]
 fn changing_settings_clears_pending_keys() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("d");
-    grid.grid.set_settings(Settings::default());
-    grid.keys("j");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (1, 0));
+    let mut table = Harness::new(TABLE);
+    table.keys("d");
+    table.table.set_settings(Settings::default());
+    table.keys("j");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (1, 0));
 }
 
 #[test]
@@ -992,8 +993,8 @@ fn notices_read_in_english() {
 // MARK: テキストの Vim と同じキーの割り当て（タブ・キーガイド・差し替え）
 
 /// タブの頼みだけを取り出す
-fn tab_requests(grid: &mut Harness) -> Vec<TabRequest> {
-    mem::take(&mut grid.log)
+fn tab_requests(table: &mut Harness) -> Vec<TabRequest> {
+    mem::take(&mut table.log)
         .into_iter()
         .filter_map(|command| match command {
             Command::Tabs(request) => Some(request),
@@ -1006,27 +1007,27 @@ fn tab_requests(grid: &mut Harness) -> Vec<TabRequest> {
 /// 表は変わらず、Visual とオペレータのあとでは効かない（打ちかけを捨てるだけ）
 #[test]
 fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jlgt");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
-    grid.keys("gT");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Previous]);
-    grid.keys("3gt");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Go(2)]);
-    grid.keys("2gT");
+    let mut table = Harness::new(TABLE);
+    table.keys("jlgt");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
+    table.keys("gT");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Previous]);
+    table.keys("3gt");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Go(2)]);
+    table.keys("2gT");
     assert_eq!(
-        tab_requests(&mut grid),
+        tab_requests(&mut table),
         [TabRequest::Previous, TabRequest::Previous]
     );
-    assert_eq!(grid.cursor(), (1, 1));
-    assert_eq!(grid.grid.pending_keys(), "");
-    grid.keys("vgt");
-    assert_eq!(tab_requests(&mut grid), []);
-    assert_eq!(grid.grid.mode(), ModeKind::Visual);
-    grid.keys("<Esc>dgtj");
-    assert_eq!(tab_requests(&mut grid), []);
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (2, 1));
+    assert_eq!(table.cursor(), (1, 1));
+    assert_eq!(table.table.pending_keys(), "");
+    table.keys("vgt");
+    assert_eq!(tab_requests(&mut table), []);
+    assert_eq!(table.table.mode(), ModeKind::Visual);
+    table.keys("<Esc>dgtj");
+    assert_eq!(tab_requests(&mut table), []);
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (2, 1));
 }
 
 /// `]b` `[b` は回数分だけ次 / 前のタブ、`]B` `[B` は最後 / 最初のタブ（回数があればその番号のタブ）を頼む。
@@ -1034,77 +1035,77 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
 /// 同じく次のキーごと捨てる
 #[test]
 fn brackets_ask_for_tabs_as_in_the_text() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jl]b");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
-    grid.keys("2]b");
+    let mut table = Harness::new(TABLE);
+    table.keys("jl]b");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
+    table.keys("2]b");
     assert_eq!(
-        tab_requests(&mut grid),
+        tab_requests(&mut table),
         [TabRequest::Next, TabRequest::Next]
     );
-    grid.keys("[b");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Previous]);
-    grid.keys("]B[B3[B");
+    table.keys("[b");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Previous]);
+    table.keys("]B[B3[B");
     assert_eq!(
-        tab_requests(&mut grid),
+        tab_requests(&mut table),
         [TabRequest::Last, TabRequest::Go(0), TabRequest::Go(2)]
     );
-    assert_eq!(grid.grid.pending_keys(), "");
-    grid.keys("]c] [ ");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("v]b");
-    assert_eq!(tab_requests(&mut grid), []);
-    assert_eq!(grid.grid.mode(), ModeKind::Visual);
-    grid.keys("<Esc>d]bj");
-    assert_eq!(tab_requests(&mut grid), []);
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (2, 1));
-    grid.keys("]");
-    assert_eq!(hinted_keys(&grid), ["b", "B"]);
+    assert_eq!(table.table.pending_keys(), "");
+    table.keys("]c] [ ");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("v]b");
+    assert_eq!(tab_requests(&mut table), []);
+    assert_eq!(table.table.mode(), ModeKind::Visual);
+    table.keys("<Esc>d]bj");
+    assert_eq!(tab_requests(&mut table), []);
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (2, 1));
+    table.keys("]");
+    assert_eq!(hinted_keys(&table), ["b", "B"]);
 }
 
 /// `Ctrl-^` は前にいたタブ（回数があればその番号のタブ）を頼む。テキストの Vim と同じ。表のほかの Ctrl のキーと
 /// 同じく、Visual でもオペレータのあとでも効く（テキストの Vim は Normal だけ）
 #[test]
 fn ctrl_caret_asks_for_the_tab_you_came_from() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jl<C-^>");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Alternate]);
-    grid.keys("3<C-^>");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Go(2)]);
-    assert_eq!(grid.grid.pending_keys(), "");
-    grid.keys("v<C-^>");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Alternate]);
-    grid.keys("<Esc>d<C-^>j");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Alternate]);
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (2, 1));
+    let mut table = Harness::new(TABLE);
+    table.keys("jl<C-^>");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Alternate]);
+    table.keys("3<C-^>");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Go(2)]);
+    assert_eq!(table.table.pending_keys(), "");
+    table.keys("v<C-^>");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Alternate]);
+    table.keys("<Esc>d<C-^>j");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Alternate]);
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (2, 1));
 }
 
 /// `g` のあとの数字は受け付けず、打ちかけ（回数・オペレータも）を捨てる。Vim と同じく `g3` は効かないので、
 /// `g3t` は何もしない（回数は `3gt` のように `g` の前に打つ）
 #[test]
 fn a_digit_after_g_drops_the_pending_keys() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jlg3t");
-    assert_eq!(tab_requests(&mut grid), []);
-    assert_eq!(grid.grid.pending_keys(), "");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("2g0gt");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
-    grid.keys("dg3j");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (2, 1), "捨てたあとの j は動くだけ");
-    grid.keys("vg2gg");
-    assert_eq!(grid.selection(), Some((0, 1, 2, 1)), "g2 を捨てて gg");
-    grid.keys("<Esc>g3");
-    assert_eq!(grid.grid.pending_keys(), "");
+    let mut table = Harness::new(TABLE);
+    table.keys("jlg3t");
+    assert_eq!(tab_requests(&mut table), []);
+    assert_eq!(table.table.pending_keys(), "");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("2g0gt");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
+    table.keys("dg3j");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (2, 1), "捨てたあとの j は動くだけ");
+    table.keys("vg2gg");
+    assert_eq!(table.selection(), Some((0, 1, 2, 1)), "g2 を捨てて gg");
+    table.keys("<Esc>g3");
+    assert_eq!(table.table.pending_keys(), "");
 }
 
 /// キーガイドの行のキー（`( ) b` のように空白で区切る）
-fn hinted_keys(grid: &Harness) -> Vec<String> {
-    let hints = grid.grid.key_guide();
+fn hinted_keys(table: &Harness) -> Vec<String> {
+    let hints = table.table.key_guide();
     hints.map_or_else(Vec::new, |hints| {
         hints
             .entries
@@ -1127,15 +1128,15 @@ fn g_hints_list_only_the_keys_the_table_takes() {
         ("cg", Place::AfterOperator(VimOperator::Change), vec!["g"]),
     ];
     for (keys, place, listed) in cases {
-        let mut grid = Harness::new(TABLE);
-        grid.keys(keys);
-        assert_eq!(grid.grid.waiting(), Some(Waiting::G(place)), "{keys}");
-        assert_eq!(hinted_keys(&grid), listed, "{keys}");
+        let mut table = Harness::new(TABLE);
+        table.keys(keys);
+        assert_eq!(table.table.waiting(), Some(Waiting::G(place)), "{keys}");
+        assert_eq!(hinted_keys(&table), listed, "{keys}");
     }
     // キーガイドの説明は本文の Vim と同じ文
-    let mut grid = Harness::new(TABLE);
-    grid.keys("g");
-    let entries = grid.grid.key_guide().map(|hints| hints.entries);
+    let mut table = Harness::new(TABLE);
+    table.keys("g");
+    let entries = table.table.key_guide().map(|hints| hints.entries);
     let descriptions: Vec<&str> = entries
         .iter()
         .flatten()
@@ -1151,10 +1152,10 @@ fn g_hints_list_only_the_keys_the_table_takes() {
 #[test]
 fn hints_are_only_while_waiting() {
     for keys in ["", "2", "v", "i", "dz"] {
-        let mut grid = Harness::new(TABLE);
-        grid.keys(keys);
-        assert_eq!(grid.grid.waiting(), None, "{keys:?}");
-        assert_eq!(grid.grid.key_guide(), None, "{keys:?}");
+        let mut table = Harness::new(TABLE);
+        table.keys(keys);
+        assert_eq!(table.table.waiting(), None, "{keys:?}");
+        assert_eq!(table.table.key_guide(), None, "{keys:?}");
     }
 }
 
@@ -1177,14 +1178,14 @@ fn operator_hints_come_from_the_table_reading() {
         ("c", VimOperator::Change, ("c", "The cell")),
     ];
     for (keys, operator, doubled) in cases {
-        let mut grid = Harness::new(TABLE);
-        grid.keys(keys);
+        let mut table = Harness::new(TABLE);
+        table.keys(keys);
         assert_eq!(
-            grid.grid.waiting(),
+            table.table.waiting(),
             Some(Waiting::Operator(operator)),
             "{keys}"
         );
-        let guide = grid.grid.key_guide().expect("キーガイド");
+        let guide = table.table.key_guide().expect("キーガイド");
         let entries: Vec<(&str, &str)> = guide
             .entries
             .iter()
@@ -1200,9 +1201,9 @@ fn operator_hints_come_from_the_table_reading() {
 #[test]
 fn operator_hints_match_the_keys_the_table_takes() {
     for prefix in ["d", "2d", "y", "c"] {
-        let mut grid = Harness::new(TABLE);
-        grid.keys(prefix);
-        let mut listed: Vec<char> = hinted_keys(&grid)
+        let mut table = Harness::new(TABLE);
+        table.keys(prefix);
+        let mut listed: Vec<char> = hinted_keys(&table)
             .concat()
             .chars()
             .filter(|ch| *ch != ' ')
@@ -1210,7 +1211,9 @@ fn operator_hints_match_the_keys_the_table_takes() {
             .chain(['[', ']'])
             .collect();
         listed.sort_unstable();
-        let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
+        let accepted: String = (' '..='~')
+            .filter(|&ch| table_accepts(prefix, ch))
+            .collect();
         assert_eq!(accepted, String::from_iter(listed), "{prefix} のあと");
     }
 }
@@ -1219,8 +1222,8 @@ fn operator_hints_match_the_keys_the_table_takes() {
 /// `<Leader>` の段は設定から。セルを書いている途中は出さない
 #[test]
 fn the_overview_lists_the_keys_the_table_takes() {
-    let grid = with_leader(' ');
-    let guide = grid.grid.key_guide_overview().expect("一覧");
+    let table = with_leader(' ');
+    let guide = table.table.key_guide_overview().expect("一覧");
     let sections: Vec<Vec<String>> = guide
         .sections
         .iter()
@@ -1239,33 +1242,33 @@ fn the_overview_lists_the_keys_the_table_takes() {
         sections,
         expected.map(|keys| keys.iter().map(ToString::to_string).collect::<Vec<_>>())
     );
-    let mut grid = Harness::new(TABLE);
-    grid.keys("i");
-    assert_eq!(grid.grid.key_guide_overview(), None);
+    let mut table = Harness::new(TABLE);
+    table.keys("i");
+    assert_eq!(table.table.key_guide_overview(), None);
 }
 
 /// 待ち `prefix` のあとで `ch` を打つと受け付けるか。受け付けないとは、打ちかけを捨てるだけで何も変わらないこと
 /// （テキスト・カーソル・モード・選択・入力欄・レジスタ・画面への頼み・クリップボードが同じ）。
 /// 左上のセルを消して（`p` が貼れ、`u` が戻せるように）、3 行目の真ん中（`2gg` も動くように）から始める
-fn grid_accepts(prefix: &str, ch: char) -> bool {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("xjjl");
-    grid.keys(prefix);
-    let observe = |grid: &Harness| {
+fn table_accepts(prefix: &str, ch: char) -> bool {
+    let mut table = Harness::new(TABLE);
+    table.keys("xjjl");
+    table.keys(prefix);
+    let observe = |table: &Harness| {
         (
-            grid.text.clone(),
-            grid.cursor(),
-            grid.grid.mode(),
-            grid.selection(),
-            grid.editor.clone(),
-            grid.grid.register.clone(),
-            grid.log.clone(),
-            grid.clipboard.clone(),
+            table.text.clone(),
+            table.cursor(),
+            table.table.mode(),
+            table.selection(),
+            table.editor.clone(),
+            table.table.register.clone(),
+            table.log.clone(),
+            table.clipboard.clone(),
         )
     };
-    let before = observe(&grid);
-    grid.keys(&ch.to_string());
-    let rejected = grid.grid.pending_keys().is_empty() && observe(&grid) == before;
+    let before = observe(&table);
+    table.keys(&ch.to_string());
+    let rejected = table.table.pending_keys().is_empty() && observe(&table) == before;
     !rejected
 }
 
@@ -1274,11 +1277,13 @@ fn grid_accepts(prefix: &str, ch: char) -> bool {
 #[test]
 fn g_hints_match_the_keys_the_table_takes() {
     for prefix in ["g", "2g", "vg", "Vg", "dg", "2dg", "yg", "cg"] {
-        let mut grid = Harness::new(TABLE);
-        grid.keys(prefix);
-        let mut listed: Vec<char> = hinted_keys(&grid).concat().chars().collect();
+        let mut table = Harness::new(TABLE);
+        table.keys(prefix);
+        let mut listed: Vec<char> = hinted_keys(&table).concat().chars().collect();
         listed.sort_unstable();
-        let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
+        let accepted: String = (' '..='~')
+            .filter(|&ch| table_accepts(prefix, ch))
+            .collect();
         assert_eq!(accepted, String::from_iter(listed), "{prefix} のあと");
     }
 }
@@ -1296,7 +1301,9 @@ fn keys_the_table_takes_from_the_text_bindings() {
         ("c", "$123456789EGW[]cegjklw"),
     ];
     for (prefix, taken) in cases {
-        let accepted: String = (' '..='~').filter(|&ch| grid_accepts(prefix, ch)).collect();
+        let accepted: String = (' '..='~')
+            .filter(|&ch| table_accepts(prefix, ch))
+            .collect();
         assert_eq!(accepted, taken, "{prefix:?} のあと");
     }
 }
@@ -1307,34 +1314,34 @@ fn keys_the_table_takes_from_the_text_bindings() {
 #[test]
 fn keys_kept_unlike_the_text_vim() {
     for prefix in ["", "v", "d", "2"] {
-        let mut grid = Harness::new(TABLE);
-        grid.keys(prefix);
-        let mode = grid.grid.mode();
-        grid.keys(" ");
-        assert_eq!(grid.cursor(), (0, 0), "{prefix:?}");
-        assert_eq!(grid.grid.mode(), mode, "{prefix:?}");
-        assert_eq!(grid.grid.pending_keys(), "", "{prefix:?}");
-        assert_eq!(grid.text, TABLE);
+        let mut table = Harness::new(TABLE);
+        table.keys(prefix);
+        let mode = table.table.mode();
+        table.keys(" ");
+        assert_eq!(table.cursor(), (0, 0), "{prefix:?}");
+        assert_eq!(table.table.mode(), mode, "{prefix:?}");
+        assert_eq!(table.table.pending_keys(), "", "{prefix:?}");
+        assert_eq!(table.text, TABLE);
     }
-    let mut grid = Harness::new(TABLE);
-    grid.keys("vjlR");
-    assert_eq!(grid.selection(), Some((0, 0, 1, 1)));
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.editor, None);
-    grid.keys("<Esc>Gp");
-    assert_eq!(grid.text, TABLE, "ヤンクしていない");
-    let mut grid = Harness::new(TABLE);
-    grid.keys("lvjlO");
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
-    grid.keys("h");
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+    let mut table = Harness::new(TABLE);
+    table.keys("vjlR");
+    assert_eq!(table.selection(), Some((0, 0, 1, 1)));
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.editor, None);
+    table.keys("<Esc>Gp");
+    assert_eq!(table.text, TABLE, "ヤンクしていない");
+    let mut table = Harness::new(TABLE);
+    table.keys("lvjlO");
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.selection(), Some((0, 1, 1, 2)));
+    table.keys("h");
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)));
 }
 
 /// `<Leader>` を Space にした表（`<Leader>f` でファイルを探す）
 fn with_leader(key: char) -> Harness {
-    let mut grid = Harness::new(TABLE);
-    grid.grid = Table::new(Settings {
+    let mut table = Harness::new(TABLE);
+    table.table = Table::new(Settings {
         keymap: Keymap::Vim,
         leader: Leader {
             key: Some(Chord::Char(key)),
@@ -1346,60 +1353,60 @@ fn with_leader(key: char) -> Harness {
         },
         ..Settings::default()
     });
-    grid
+    table
 }
 
 /// 表でも `<Leader>` のあとのキーでアプリのコマンドを呼ぶ（テキストと同じ。Normal・Visual だけ）。
 /// Visual は選んだまま、回数は使わない。オペレータのあとの空白は、今までどおり何もしない
 #[test]
 fn leader_runs_app_commands_in_the_table() {
-    let mut grid = with_leader(' ');
-    grid.keys(" ");
-    assert_eq!(grid.grid.waiting(), Some(Waiting::Leader(Place::Normal)));
-    assert_eq!(grid.grid.pending_keys(), "<Leader>");
-    assert_eq!(hinted_keys(&grid), ["f"]);
-    grid.keys("f");
-    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
-    assert_eq!(grid.grid.pending_keys(), "");
-    assert_eq!(grid.cursor(), (0, 0));
+    let mut table = with_leader(' ');
+    table.keys(" ");
+    assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
+    assert_eq!(table.table.pending_keys(), "<Leader>");
+    assert_eq!(hinted_keys(&table), ["f"]);
+    table.keys("f");
+    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(table.table.pending_keys(), "");
+    assert_eq!(table.cursor(), (0, 0));
 
-    let mut grid = with_leader(' ');
-    grid.keys("vj f");
-    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
-    assert_eq!(grid.selection(), Some((0, 0, 1, 0)));
+    let mut table = with_leader(' ');
+    table.keys("vj f");
+    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(table.selection(), Some((0, 0, 1, 0)));
 
-    let mut grid = with_leader(' ');
-    grid.keys("2 fj");
-    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
-    assert_eq!(grid.cursor(), (1, 0), "回数は残らない");
+    let mut table = with_leader(' ');
+    table.keys("2 fj");
+    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(table.cursor(), (1, 0), "回数は残らない");
 
     // 割り当てのないキー・数字は打ちかけごと捨てる
     for keys in [" x", " 3", " <Esc>f"] {
-        let mut grid = with_leader(' ');
-        grid.keys(keys);
-        assert!(grid.log.is_empty(), "{keys:?}");
-        assert_eq!(grid.text, TABLE, "{keys:?}");
-        assert_eq!(grid.grid.pending_keys(), "", "{keys:?}");
+        let mut table = with_leader(' ');
+        table.keys(keys);
+        assert!(table.log.is_empty(), "{keys:?}");
+        assert_eq!(table.text, TABLE, "{keys:?}");
+        assert_eq!(table.table.pending_keys(), "", "{keys:?}");
     }
 
-    let mut grid = with_leader(' ');
-    grid.keys("d ");
-    assert_eq!(grid.grid.pending_keys(), "");
+    let mut table = with_leader(' ');
+    table.keys("d ");
+    assert_eq!(table.table.pending_keys(), "");
     assert!(
-        grid.log.is_empty(),
+        table.log.is_empty(),
         "オペレータのあとは <Leader> にならない"
     );
-    assert_eq!(grid.text, TABLE);
+    assert_eq!(table.text, TABLE);
 }
 
 /// `<Leader>` を別のキーにしても同じ（表では何もしない `,` でも）
 #[test]
 fn leader_can_be_another_key_in_the_table() {
-    let mut grid = with_leader(',');
-    grid.keys(",");
-    assert_eq!(grid.grid.waiting(), Some(Waiting::Leader(Place::Normal)));
-    grid.keys("f");
-    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    let mut table = with_leader(',');
+    table.keys(",");
+    assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
+    table.keys("f");
+    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
 }
 
 /// キーの割り当ての表を差し替えると、表のキーとキーガイドも変わる（`h` `l` と `t` `T` を入れ替えた表）
@@ -1422,19 +1429,19 @@ fn swapped_bindings_change_the_table_keys_and_hints() {
             Chord::Control(_) => *binding,
         })
         .collect();
-    let mut grid = Harness::new(TABLE);
-    grid.grid.set_settings(Settings {
+    let mut table = Harness::new(TABLE);
+    table.table.set_settings(Settings {
         bindings: Box::leak(swapped.into_boxed_slice()),
         ..Settings::default()
     });
-    grid.keys("h");
-    assert_eq!(grid.cursor(), (0, 1), "h で右へ");
-    grid.keys("l");
-    assert_eq!(grid.cursor(), (0, 0), "l で左へ");
-    grid.keys("g");
-    assert_eq!(hinted_keys(&grid), ["g", "T", "t"]);
-    grid.keys("T");
-    assert_eq!(tab_requests(&mut grid), [TabRequest::Next]);
+    table.keys("h");
+    assert_eq!(table.cursor(), (0, 1), "h で右へ");
+    table.keys("l");
+    assert_eq!(table.cursor(), (0, 0), "l で左へ");
+    table.keys("g");
+    assert_eq!(hinted_keys(&table), ["g", "T", "t"]);
+    table.keys("T");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
 }
 
 // MARK: Vim を使わないとき
@@ -1442,334 +1449,334 @@ fn swapped_bindings_change_the_table_keys_and_hints() {
 /// Vim を使わないときは、`jk` で書き終えない（ただの文字）
 #[test]
 fn jk_is_plain_text_without_vim() {
-    let mut grid = Harness::plain(TABLE);
-    grid.quick("xjk");
-    assert_eq!(grid.draft(), Some("xjk"));
-    assert_eq!(grid.text, TABLE);
+    let mut table = Harness::plain(TABLE);
+    table.quick("xjk");
+    assert_eq!(table.draft(), Some("xjk"));
+    assert_eq!(table.text, TABLE);
 }
 
 #[test]
 fn arrows_move_and_shift_arrows_select() {
-    let mut grid = Harness::plain(TABLE);
-    grid.keys("<Down><Right>");
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("<S-Right><S-Down>");
-    assert_eq!(grid.selection(), Some((1, 1, 2, 2)));
-    grid.keys("<Left>");
-    assert_eq!(grid.selection(), None, "動くと選択が外れる");
-    assert_eq!(grid.cursor(), (2, 1));
-    grid.keys("<S-Up><Esc>");
-    assert_eq!(grid.selection(), None);
+    let mut table = Harness::plain(TABLE);
+    table.keys("<Down><Right>");
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("<S-Right><S-Down>");
+    assert_eq!(table.selection(), Some((1, 1, 2, 2)));
+    table.keys("<Left>");
+    assert_eq!(table.selection(), None, "動くと選択が外れる");
+    assert_eq!(table.cursor(), (2, 1));
+    table.keys("<S-Up><Esc>");
+    assert_eq!(table.selection(), None);
 }
 
 #[test]
 fn typed_character_starts_editing() {
-    let mut grid = Harness::plain(TABLE);
-    grid.keys("x");
-    assert_eq!(grid.draft(), Some("x"), "中身を置き換える");
-    grid.keys("y<Enter>");
-    assert_eq!(grid.text, "xy,b,c\nd,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 0), "確定して下へ");
-    assert_eq!(grid.editor, None, "続けては書かない");
-    grid.keys("j<Tab>");
-    assert_eq!(grid.text, "xy,b,c\nj,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 1));
+    let mut table = Harness::plain(TABLE);
+    table.keys("x");
+    assert_eq!(table.draft(), Some("x"), "中身を置き換える");
+    table.keys("y<Enter>");
+    assert_eq!(table.text, "xy,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 0), "確定して下へ");
+    assert_eq!(table.editor, None, "続けては書かない");
+    table.keys("j<Tab>");
+    assert_eq!(table.text, "xy,b,c\nj,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 1));
 }
 
 #[test]
 fn enter_and_f2_edit_from_current_value() {
-    let mut grid = Harness::plain(TABLE);
-    grid.keys("<Enter>");
-    assert_eq!(grid.editor, Some(("a".to_string(), 1)));
-    grid.keys("x<Enter><F2>");
-    assert_eq!(grid.text, "ax,b,c\nd,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.draft(), Some("d"));
+    let mut table = Harness::plain(TABLE);
+    table.keys("<Enter>");
+    assert_eq!(table.editor, Some(("a".to_string(), 1)));
+    table.keys("x<Enter><F2>");
+    assert_eq!(table.text, "ax,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.draft(), Some("d"));
 }
 
 #[test]
 fn esc_discards_draft() {
-    let mut grid = Harness::plain(TABLE);
-    grid.keys("xyz<Esc>");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.editor, None);
-    assert_eq!(grid.cursor(), (0, 0));
+    let mut table = Harness::plain(TABLE);
+    table.keys("xyz<Esc>");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.editor, None);
+    assert_eq!(table.cursor(), (0, 0));
     // j や k も普通の文字
-    grid.quick("jk<Enter>");
-    assert_eq!(grid.text, "jk,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    table.quick("jk<Enter>");
+    assert_eq!(table.text, "jk,b,c\nd,e,f\ng,h,i\nj,k,l\n");
 }
 
 #[test]
 fn delete_clears_selected_range() {
-    let mut grid = Harness::plain(TABLE);
-    grid.keys("<S-Right><S-Down><Del>");
-    assert_eq!(grid.text, ",,c\n,,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.selection(), None);
+    let mut table = Harness::plain(TABLE);
+    table.keys("<S-Right><S-Down><Del>");
+    assert_eq!(table.text, ",,c\n,,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.selection(), None);
 }
 
 // MARK: マウス
 
 #[test]
 fn click_moves_to_cell_and_drag_selects_range() {
-    let mut grid = Harness::new(TABLE);
-    grid.press(1, 1);
-    assert_eq!(grid.cursor(), (1, 1));
-    assert_eq!(grid.selection(), None);
-    grid.send(Event::Dragged(CellPos::new(1, 1)));
-    assert_eq!(grid.selection(), None, "同じセルの上では選ばない");
-    grid.send(Event::Dragged(CellPos::new(2, 2)));
-    grid.send(Event::Dragged(CellPos::new(3, 0)));
-    assert_eq!(grid.selection(), Some((1, 0, 3, 1)));
-    grid.press(0, 0);
-    assert_eq!(grid.selection(), None);
-    grid.send(Event::Pressed {
+    let mut table = Harness::new(TABLE);
+    table.press(1, 1);
+    assert_eq!(table.cursor(), (1, 1));
+    assert_eq!(table.selection(), None);
+    table.send(Event::Dragged(CellPos::new(1, 1)));
+    assert_eq!(table.selection(), None, "同じセルの上では選ばない");
+    table.send(Event::Dragged(CellPos::new(2, 2)));
+    table.send(Event::Dragged(CellPos::new(3, 0)));
+    assert_eq!(table.selection(), Some((1, 0, 3, 1)));
+    table.press(0, 0);
+    assert_eq!(table.selection(), None);
+    table.send(Event::Pressed {
         pos: CellPos::new(2, 1),
         extend: true,
     });
-    assert_eq!(grid.selection(), Some((0, 0, 2, 1)));
-    grid.send(Event::Pressed {
+    assert_eq!(table.selection(), Some((0, 0, 2, 1)));
+    table.send(Event::Pressed {
         pos: CellPos::new(1, 2),
         extend: true,
     });
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)), "起点は変わらない");
-    grid.press(99, 99);
-    assert_eq!(grid.cursor(), (3, 2), "表の外は端のセル");
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)), "起点は変わらない");
+    table.press(99, 99);
+    assert_eq!(table.cursor(), (3, 2), "表の外は端のセル");
 }
 
 #[test]
 fn clicking_other_cell_while_editing_commits_then_moves() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("sx");
-    grid.press(2, 2);
-    assert_eq!(grid.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.cursor(), (2, 2));
-    assert_eq!(grid.editor, None);
+    let mut table = Harness::new(TABLE);
+    table.keys("sx");
+    table.press(2, 2);
+    assert_eq!(table.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.cursor(), (2, 2));
+    assert_eq!(table.editor, None);
     // 書いているセル（入力欄）を押しても何も起きない
-    grid.keys("sy");
-    grid.press(2, 2);
-    assert_eq!(grid.draft(), Some("y"));
+    table.keys("sy");
+    table.press(2, 2);
+    assert_eq!(table.draft(), Some("y"));
 }
 
 #[test]
 fn double_click_starts_editing() {
-    let mut grid = Harness::new(TABLE);
-    grid.press(1, 1);
-    grid.send(Event::DoubleClicked(CellPos::new(1, 1)));
-    assert_eq!(grid.editor, Some(("e".to_string(), 1)));
+    let mut table = Harness::new(TABLE);
+    table.press(1, 1);
+    table.send(Event::DoubleClicked(CellPos::new(1, 1)));
+    assert_eq!(table.editor, Some(("e".to_string(), 1)));
     // 書いている途中に別のセルをダブルクリックすると、確定してそのセルを書き始める
-    grid.keys("x");
-    grid.press(0, 0);
-    grid.send(Event::DoubleClicked(CellPos::new(0, 0)));
-    assert_eq!(grid.text, "a,b,c\nd,ex,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.draft(), Some("a"));
+    table.keys("x");
+    table.press(0, 0);
+    table.send(Event::DoubleClicked(CellPos::new(0, 0)));
+    assert_eq!(table.text, "a,b,c\nd,ex,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.draft(), Some("a"));
 }
 
 #[test]
 fn clicking_row_number_or_column_header_selects_it() {
-    let mut grid = Harness::new(TABLE);
-    grid.press(0, 1);
-    grid.send(Event::RowPressed {
+    let mut table = Harness::new(TABLE);
+    table.press(0, 1);
+    table.send(Event::RowPressed {
         row: 1,
         extend: false,
     });
-    assert_eq!(grid.grid.mode(), ModeKind::VisualLine);
-    assert_eq!(grid.selection(), Some((1, 0, 1, 2)));
-    assert_eq!(grid.cursor(), (1, 1), "列は保つ");
-    grid.send(Event::RowDragged(3));
-    assert_eq!(grid.selection(), Some((1, 0, 3, 2)));
-    grid.send(Event::RowPressed {
+    assert_eq!(table.table.mode(), ModeKind::VisualLine);
+    assert_eq!(table.selection(), Some((1, 0, 1, 2)));
+    assert_eq!(table.cursor(), (1, 1), "列は保つ");
+    table.send(Event::RowDragged(3));
+    assert_eq!(table.selection(), Some((1, 0, 3, 2)));
+    table.send(Event::RowPressed {
         row: 0,
         extend: true,
     });
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
-    grid.send(Event::ColumnPressed {
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)));
+    table.send(Event::ColumnPressed {
         column: 2,
         extend: false,
     });
-    assert_eq!(grid.grid.mode(), ModeKind::VisualBlock);
-    assert_eq!(grid.selection(), Some((0, 2, 3, 2)));
-    assert_eq!(grid.cursor(), (0, 2), "行は保つ");
-    grid.send(Event::ColumnPressed {
+    assert_eq!(table.table.mode(), ModeKind::VisualBlock);
+    assert_eq!(table.selection(), Some((0, 2, 3, 2)));
+    assert_eq!(table.cursor(), (0, 2), "行は保つ");
+    table.send(Event::ColumnPressed {
         column: 1,
         extend: true,
     });
-    assert_eq!(grid.selection(), Some((0, 1, 3, 2)));
-    grid.keys("d");
-    assert_eq!(grid.text, "a\nd\ng\nj\n", "選んだ列を消す");
-    assert_eq!(grid.cursor(), (0, 0));
+    assert_eq!(table.selection(), Some((0, 1, 3, 2)));
+    table.keys("d");
+    assert_eq!(table.text, "a\nd\ng\nj\n", "選んだ列を消す");
+    assert_eq!(table.cursor(), (0, 0));
 }
 
 // MARK: クリップボード
 
 #[test]
 fn copy_puts_tab_separated_text_on_clipboard() {
-    let mut grid = Harness::new("a,\"p,q\"\nc,d\n");
-    grid.send(Event::Copy);
-    assert_eq!(grid.clipboard.as_deref(), Some("a"));
-    grid.keys("vjl");
-    grid.send(Event::Copy);
-    assert_eq!(grid.clipboard.as_deref(), Some("a\tp,q\nc\td"));
-    assert_eq!(grid.grid.mode(), ModeKind::Visual, "選んだまま");
+    let mut table = Harness::new("a,\"p,q\"\nc,d\n");
+    table.send(Event::Copy);
+    assert_eq!(table.clipboard.as_deref(), Some("a"));
+    table.keys("vjl");
+    table.send(Event::Copy);
+    assert_eq!(table.clipboard.as_deref(), Some("a\tp,q\nc\td"));
+    assert_eq!(table.table.mode(), ModeKind::Visual, "選んだまま");
 }
 
 #[test]
 fn cut_copies_and_clears() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("vl");
-    grid.send(Event::Cut);
-    assert_eq!(grid.clipboard.as_deref(), Some("a\tb"));
-    assert_eq!(grid.text, ",,c\nd,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.selection(), None);
+    let mut table = Harness::new(TABLE);
+    table.keys("vl");
+    table.send(Event::Cut);
+    assert_eq!(table.clipboard.as_deref(), Some("a\tb"));
+    assert_eq!(table.text, ",,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.selection(), None);
 }
 
 #[test]
 fn pastes_from_clipboard() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jl");
-    grid.send(Event::Paste("1\t2\n3\t4\n"));
-    assert_eq!(grid.text, "a,b,c\nd,1,2\ng,3,4\nj,k,l\n");
-    assert_eq!(grid.cursor(), (1, 1));
+    let mut table = Harness::new(TABLE);
+    table.keys("jl");
+    table.send(Event::Paste("1\t2\n3\t4\n"));
+    assert_eq!(table.text, "a,b,c\nd,1,2\ng,3,4\nj,k,l\n");
+    assert_eq!(table.cursor(), (1, 1));
     // カンマでは分けない（1 つの値として、クォートして入れる）
-    grid.send(Event::Paste("x,y"));
-    assert_eq!(grid.text, "a,b,c\nd,\"x,y\",2\ng,3,4\nj,k,l\n");
+    table.send(Event::Paste("x,y"));
+    assert_eq!(table.text, "a,b,c\nd,\"x,y\",2\ng,3,4\nj,k,l\n");
     // 値が 1 つなら、選んだ範囲を埋める
-    grid.keys("gg0vj");
-    grid.send(Event::Paste("z"));
-    assert_eq!(grid.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,l\n");
+    table.keys("gg0vj");
+    table.send(Event::Paste("z"));
+    assert_eq!(table.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,l\n");
     // 表からはみ出す分は、行と列を足す
-    grid.keys("G$");
-    grid.send(Event::Paste("1\t2\n3\t4"));
-    assert_eq!(grid.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,1,2\n,,3,4\n");
+    table.keys("G$");
+    table.send(Event::Paste("1\t2\n3\t4"));
+    assert_eq!(table.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,1,2\n,,3,4\n");
 }
 
 #[test]
 fn selects_all() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jl");
-    grid.send(Event::SelectAll);
-    assert_eq!(grid.selection(), Some((0, 0, 3, 2)));
-    assert_eq!(grid.cursor(), (1, 1), "カーソルは動かさない");
-    grid.send(Event::Copy);
+    let mut table = Harness::new(TABLE);
+    table.keys("jl");
+    table.send(Event::SelectAll);
+    assert_eq!(table.selection(), Some((0, 0, 3, 2)));
+    assert_eq!(table.cursor(), (1, 1), "カーソルは動かさない");
+    table.send(Event::Copy);
     assert_eq!(
-        grid.clipboard.as_deref(),
+        table.clipboard.as_deref(),
         Some("a\tb\tc\nd\te\tf\ng\th\ti\nj\tk\tl")
     );
-    grid.keys("<Del>");
-    assert_eq!(grid.text, ",,\n,,\n,,\n,,\n");
+    table.keys("<Del>");
+    assert_eq!(table.text, ",,\n,,\n,,\n,,\n");
 }
 
 // MARK: メニューからの操作
 
 #[test]
 fn inserts_and_deletes_rows_and_columns() {
-    let mut grid = Harness::new("a,b\nc,d\n");
-    let act = |grid: &mut Harness, action| {
-        grid.send(Event::Do(action));
-        (grid.text.clone(), grid.cursor())
+    let mut table = Harness::new("a,b\nc,d\n");
+    let act = |table: &mut Harness, action| {
+        table.send(Event::Do(action));
+        (table.text.clone(), table.cursor())
     };
     assert_eq!(
-        act(&mut grid, TableAction::InsertRowBelow),
+        act(&mut table, TableAction::InsertRowBelow),
         ("a,b\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut grid, TableAction::InsertRowAbove),
+        act(&mut table, TableAction::InsertRowAbove),
         ("a,b\n,\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut grid, TableAction::DeleteRows),
+        act(&mut table, TableAction::DeleteRows),
         ("a,b\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut grid, TableAction::InsertColumnRight),
+        act(&mut table, TableAction::InsertColumnRight),
         ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
     );
     assert_eq!(
-        act(&mut grid, TableAction::InsertColumnLeft),
+        act(&mut table, TableAction::InsertColumnLeft),
         ("a,,,b\n,,,\nc,,,d\n".to_string(), (1, 1))
     );
     assert_eq!(
-        act(&mut grid, TableAction::DeleteColumns),
+        act(&mut table, TableAction::DeleteColumns),
         ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
     );
     // 選んでいる範囲に当てる
-    grid.keys("ggVj");
+    table.keys("ggVj");
     assert_eq!(
-        act(&mut grid, TableAction::DeleteRows),
+        act(&mut table, TableAction::DeleteRows),
         ("c,,d\n".to_string(), (0, 1))
     );
-    assert_eq!(grid.selection(), None);
+    assert_eq!(table.selection(), None);
 }
 
 #[test]
 fn sorts_rows_by_cursor_column() {
-    let mut grid = Harness::new("name,n\nb,10\na,9\nc,100\n");
-    grid.keys("jjl");
-    grid.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
+    let mut table = Harness::new("name,n\nb,10\na,9\nc,100\n");
+    table.keys("jjl");
+    table.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
     assert_eq!(
-        grid.text, "name,n\na,9\nb,10\nc,100\n",
+        table.text, "name,n\na,9\nb,10\nc,100\n",
         "見出しは動かさない"
     );
-    assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
-    grid.send(Event::Do(TableAction::Sort(Order::Descending.into())));
-    assert_eq!(grid.text, "name,n\nc,100\nb,10\na,9\n");
+    assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
+    table.send(Event::Do(TableAction::Sort(Order::Descending.into())));
+    assert_eq!(table.text, "name,n\nc,100\nb,10\na,9\n");
     // 行を選んでいれば、その行だけ（見出しの行も動く。数は文字列より前）
-    grid.keys("ggVj");
-    grid.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
-    assert_eq!(grid.text, "c,100\nname,n\nb,10\na,9\n");
-    assert_eq!(grid.selection(), None);
+    table.keys("ggVj");
+    table.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
+    assert_eq!(table.text, "c,100\nname,n\nb,10\na,9\n");
+    assert_eq!(table.selection(), None);
     // 1 回で元に戻せる
-    grid.keys("u");
-    assert_eq!(grid.text, "name,n\nc,100\nb,10\na,9\n");
+    table.keys("u");
+    assert_eq!(table.text, "name,n\nc,100\nb,10\na,9\n");
 }
 
 // MARK: 表の外で起きたこと
 
 #[test]
 fn external_change_closes_selection_and_follows_editor_cursor() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("vj");
-    grid.text = "a,b\nc,d\n".to_string();
-    grid.send(Event::TextChanged { offset: 6 });
-    assert_eq!(grid.selection(), None);
-    assert_eq!(grid.cursor(), (1, 1));
-    grid.keys("sx");
-    grid.text = "a\n".to_string();
-    grid.send(Event::TextChanged { offset: 0 });
-    assert_eq!(grid.editor, None, "書きかけは捨てる");
-    assert_eq!(grid.cursor(), (0, 0));
-    assert_eq!(grid.grid.mode(), ModeKind::Normal);
+    let mut table = Harness::new(TABLE);
+    table.keys("vj");
+    table.text = "a,b\nc,d\n".to_string();
+    table.send(Event::TextChanged { offset: 6 });
+    assert_eq!(table.selection(), None);
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("sx");
+    table.text = "a\n".to_string();
+    table.send(Event::TextChanged { offset: 0 });
+    assert_eq!(table.editor, None, "書きかけは捨てる");
+    assert_eq!(table.cursor(), (0, 0));
+    assert_eq!(table.table.mode(), ModeKind::Normal);
 }
 
 #[test]
 fn clamps_cursor_when_table_shrinks() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("G$");
-    grid.text = "a,b\n".to_string();
-    grid.keys("h");
-    assert_eq!(grid.cursor(), (0, 0));
+    let mut table = Harness::new(TABLE);
+    table.keys("G$");
+    table.text = "a,b\n".to_string();
+    table.keys("h");
+    assert_eq!(table.cursor(), (0, 0));
 }
 
 #[test]
 fn moves_to_cell_at_position_from_search() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("v");
-    grid.send(Event::Located { offset: 8 });
-    assert_eq!(grid.cursor(), (1, 1));
-    assert_eq!(grid.selection(), None);
-    grid.send(Event::Opened { offset: 20 });
-    assert_eq!(grid.cursor(), (3, 1));
+    let mut table = Harness::new(TABLE);
+    table.keys("v");
+    table.send(Event::Located { offset: 8 });
+    assert_eq!(table.cursor(), (1, 1));
+    assert_eq!(table.selection(), None);
+    table.send(Event::Opened { offset: 20 });
+    assert_eq!(table.cursor(), (3, 1));
 }
 
 #[test]
 fn commits_when_input_loses_focus() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("sx");
-    grid.send(Event::EditorBlurred);
-    assert_eq!(grid.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
-    assert_eq!(grid.editor, None);
-    assert_eq!(grid.cursor(), (0, 0));
+    let mut table = Harness::new(TABLE);
+    table.keys("sx");
+    table.send(Event::EditorBlurred);
+    assert_eq!(table.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table.editor, None);
+    assert_eq!(table.cursor(), (0, 0));
     // 書いていないときは何もしない
-    grid.send(Event::EditorBlurred);
-    assert_eq!(grid.undo.len(), 1);
+    table.send(Event::EditorBlurred);
+    assert_eq!(table.undo.len(), 1);
 }
 
 // MARK: 絞り込み
@@ -1778,216 +1785,216 @@ fn commits_when_input_loses_focus() {
 const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
 
 fn filtered(query: &str) -> Harness {
-    let mut grid = Harness::new(PEOPLE);
-    grid.filter(query);
-    grid
+    let mut table = Harness::new(PEOPLE);
+    table.filter(query);
+    table
 }
 
 #[test]
 fn filtered_motion_skips_hidden_rows() {
-    let mut grid = filtered("tokyo");
-    assert_eq!(grid.displayed(), [0, 1, 3, 5], "見出しの行は残す");
-    grid.keys("j");
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.keys("j");
-    assert_eq!(grid.cursor(), (3, 0));
-    grid.keys("5j");
-    assert_eq!(grid.cursor(), (5, 0));
-    grid.keys("gg");
-    assert_eq!(grid.cursor(), (0, 0));
-    grid.keys("G");
-    assert_eq!(grid.cursor(), (5, 0));
-    grid.keys("k");
-    assert_eq!(grid.cursor(), (3, 0));
+    let mut table = filtered("tokyo");
+    assert_eq!(table.displayed(), [0, 1, 3, 5], "見出しの行は残す");
+    table.keys("j");
+    assert_eq!(table.cursor(), (1, 0));
+    table.keys("j");
+    assert_eq!(table.cursor(), (3, 0));
+    table.keys("5j");
+    assert_eq!(table.cursor(), (5, 0));
+    table.keys("gg");
+    assert_eq!(table.cursor(), (0, 0));
+    table.keys("G");
+    assert_eq!(table.cursor(), (5, 0));
+    table.keys("k");
+    assert_eq!(table.cursor(), (3, 0));
     // 次のセル・前のセルも、見えている行をたどる
-    grid.keys("ww");
-    assert_eq!(grid.cursor(), (5, 0));
-    grid.keys("b");
-    assert_eq!(grid.cursor(), (3, 1));
-    grid.keys("<C-b>");
-    assert_eq!(grid.cursor(), (0, 1));
+    table.keys("ww");
+    assert_eq!(table.cursor(), (5, 0));
+    table.keys("b");
+    assert_eq!(table.cursor(), (3, 1));
+    table.keys("<C-b>");
+    assert_eq!(table.cursor(), (0, 1));
 }
 
 #[test]
 fn cursor_hidden_by_filter_moves_to_nearest_shown_row() {
-    let mut grid = Harness::new(PEOPLE);
-    grid.press(2, 1);
-    grid.filter("tokyo");
-    assert_eq!(grid.cursor(), (3, 1), "下の見える行へ");
-    grid.filter("osaka");
-    assert_eq!(grid.cursor(), (2, 1), "下になければ上へ");
-    assert_eq!(grid.displayed(), [0, 2]);
+    let mut table = Harness::new(PEOPLE);
+    table.press(2, 1);
+    table.filter("tokyo");
+    assert_eq!(table.cursor(), (3, 1), "下の見える行へ");
+    table.filter("osaka");
+    assert_eq!(table.cursor(), (2, 1), "下になければ上へ");
+    assert_eq!(table.displayed(), [0, 2]);
     // どの行にも合わなければ、見出しの行に置く
-    grid.filter("nowhere");
-    assert_eq!(grid.cursor(), (0, 1));
-    assert_eq!(grid.displayed(), [0]);
+    table.filter("nowhere");
+    assert_eq!(table.cursor(), (0, 1));
+    assert_eq!(table.displayed(), [0]);
     // 条件を消すと、すべての行に戻る
-    grid.filter("");
-    assert_eq!(grid.displayed(), [0, 1, 2, 3, 4, 5]);
+    table.filter("");
+    assert_eq!(table.displayed(), [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
 fn filtered_delete_removes_only_shown_rows() {
-    let mut grid = filtered("tokyo");
-    grid.keys("j2dd");
-    assert_eq!(grid.text, "name,city\nbob,osaka\ndan,kyoto\neve,tokyo\n");
-    assert_eq!(grid.cursor(), (3, 0), "消したあとは、近くの見える行へ");
-    grid.keys("p");
+    let mut table = filtered("tokyo");
+    table.keys("j2dd");
+    assert_eq!(table.text, "name,city\nbob,osaka\ndan,kyoto\neve,tokyo\n");
+    assert_eq!(table.cursor(), (3, 0), "消したあとは、近くの見える行へ");
+    table.keys("p");
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\nbob,osaka\ndan,kyoto\neve,tokyo\nann,tokyo\ncid,tokyo\n"
     );
 }
 
 #[test]
 fn filtered_row_selection_covers_only_shown_rows() {
-    let mut grid = filtered("tokyo");
-    grid.keys("jVG");
-    assert_eq!(grid.selection(), Some((1, 0, 5, 1)));
-    grid.send(Event::Copy);
+    let mut table = filtered("tokyo");
+    table.keys("jVG");
+    assert_eq!(table.selection(), Some((1, 0, 5, 1)));
+    table.send(Event::Copy);
     assert_eq!(
-        grid.clipboard.as_deref(),
+        table.clipboard.as_deref(),
         Some("ann\ttokyo\ncid\ttokyo\neve\ttokyo")
     );
-    grid.keys("d");
-    assert_eq!(grid.text, "name,city\nbob,osaka\ndan,kyoto\n");
-    assert_eq!(grid.notices(), [Notice::FewerRows(3)]);
-    assert_eq!(grid.cursor(), (0, 0));
+    table.keys("d");
+    assert_eq!(table.text, "name,city\nbob,osaka\ndan,kyoto\n");
+    assert_eq!(table.notices(), [Notice::FewerRows(3)]);
+    assert_eq!(table.cursor(), (0, 0));
 }
 
 #[test]
 fn filtered_cell_selection_clears_only_shown_rows() {
-    let mut grid = filtered("tokyo");
-    grid.keys("jlvGd");
+    let mut table = filtered("tokyo");
+    table.keys("jlvGd");
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\nann,\nbob,osaka\ncid,\ndan,kyoto\neve,\n"
     );
     // 1 つの値を選んだ範囲に貼るときも同じ
-    let mut grid = filtered("tokyo");
-    grid.keys("jlvG");
-    grid.send(Event::Paste("x"));
+    let mut table = filtered("tokyo");
+    table.keys("jlvG");
+    table.send(Event::Paste("x"));
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\nann,x\nbob,osaka\ncid,x\ndan,kyoto\neve,x\n"
     );
 }
 
 #[test]
 fn filtered_paste_fills_shown_rows_then_appends() {
-    let mut grid = filtered("tokyo");
-    grid.press(1, 0);
-    grid.send(Event::Paste("x\ny\nz\nw"));
+    let mut table = filtered("tokyo");
+    table.press(1, 0);
+    table.send(Event::Paste("x\ny\nz\nw"));
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\nx,tokyo\nbob,osaka\ny,tokyo\ndan,kyoto\nz,tokyo\nw\n"
     );
-    assert_eq!(grid.cursor(), (1, 0));
+    assert_eq!(table.cursor(), (1, 0));
 }
 
 #[test]
 fn edited_row_no_longer_matching_stays_until_cursor_leaves() {
-    let mut grid = filtered("tokyo");
-    grid.keys("jlsnara<Esc>");
+    let mut table = filtered("tokyo");
+    table.keys("jlsnara<Esc>");
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\nann,nara\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n"
     );
-    assert_eq!(grid.cursor(), (1, 1));
-    assert_eq!(grid.displayed(), [0, 1, 3, 5]);
-    grid.keys("j");
-    assert_eq!(grid.cursor(), (3, 1));
-    assert_eq!(grid.displayed(), [0, 3, 5]);
+    assert_eq!(table.cursor(), (1, 1));
+    assert_eq!(table.displayed(), [0, 1, 3, 5]);
+    table.keys("j");
+    assert_eq!(table.cursor(), (3, 1));
+    assert_eq!(table.displayed(), [0, 3, 5]);
 }
 
 #[test]
 fn row_added_while_filtered_stays_until_edit_ends() {
-    let mut grid = filtered("tokyo");
-    grid.keys("jo");
-    assert_eq!(grid.cursor(), (2, 0));
-    assert_eq!(grid.draft(), Some(""));
-    assert_eq!(grid.displayed(), [0, 1, 2, 4, 6]);
+    let mut table = filtered("tokyo");
+    table.keys("jo");
+    assert_eq!(table.cursor(), (2, 0));
+    assert_eq!(table.draft(), Some(""));
+    assert_eq!(table.displayed(), [0, 1, 2, 4, 6]);
 }
 
 #[test]
 fn jumping_to_hidden_row_reveals_it() {
-    let mut grid = filtered("tokyo");
+    let mut table = filtered("tokyo");
     let offset = PEOPLE.find("bob").unwrap();
-    grid.send(Event::Located { offset });
-    assert_eq!(grid.cursor(), (2, 0));
-    assert_eq!(grid.displayed(), [0, 1, 2, 3, 5]);
+    table.send(Event::Located { offset });
+    assert_eq!(table.cursor(), (2, 0));
+    assert_eq!(table.displayed(), [0, 1, 2, 3, 5]);
     // 行の番号を指したときも
-    grid.keys("5G");
-    assert_eq!(grid.cursor(), (4, 0));
-    assert_eq!(grid.displayed(), [0, 1, 3, 4, 5]);
+    table.keys("5G");
+    assert_eq!(table.cursor(), (4, 0));
+    assert_eq!(table.displayed(), [0, 1, 3, 4, 5]);
 }
 
 /// Markdown の表としてコピーして、クリップボードの中身を返す
-fn copied_markdown(grid: &mut Harness) -> String {
-    grid.clipboard = None;
-    grid.send(Event::CopyMarkdown);
-    grid.clipboard.clone().expect("copied")
+fn copied_markdown(table: &mut Harness) -> String {
+    table.clipboard = None;
+    table.send(Event::CopyMarkdown);
+    table.clipboard.clone().expect("copied")
 }
 
 const PRICES: &str = "name,price\nann,120\nbob,80\ncid,5\n";
 
 #[test]
 fn copies_whole_table_as_markdown_when_only_one_cell_is_selected() {
-    let mut grid = Harness::new(PRICES);
+    let mut table = Harness::new(PRICES);
     let whole = "| name | price |\n\
                  | ---- | ----: |\n\
                  | ann  |   120 |\n\
                  | bob  |    80 |\n\
                  | cid  |     5 |\n";
-    grid.keys("jl");
-    assert_eq!(copied_markdown(&mut grid), whole, "選んでいない");
+    table.keys("jl");
+    assert_eq!(copied_markdown(&mut table), whole, "選んでいない");
     // 1 セルだけ選んでいても、表のすべて
-    grid.keys("v");
-    assert_eq!(grid.selection(), Some((1, 1, 1, 1)));
-    assert_eq!(copied_markdown(&mut grid), whole);
-    assert_eq!(grid.text, PRICES, "テキストは変えない");
-    assert_eq!(grid.selection(), Some((1, 1, 1, 1)), "選択もそのまま");
-    assert_eq!(grid.cursor(), (1, 1));
+    table.keys("v");
+    assert_eq!(table.selection(), Some((1, 1, 1, 1)));
+    assert_eq!(copied_markdown(&mut table), whole);
+    assert_eq!(table.text, PRICES, "テキストは変えない");
+    assert_eq!(table.selection(), Some((1, 1, 1, 1)), "選択もそのまま");
+    assert_eq!(table.cursor(), (1, 1));
 }
 
 #[test]
 fn copies_selected_rect_as_markdown_under_the_header_row() {
-    let mut grid = Harness::new("name,price,city\nann,120,tokyo\nbob,80,osaka\ncid,5,kyoto\n");
+    let mut table = Harness::new("name,price,city\nann,120,tokyo\nbob,80,osaka\ncid,5,kyoto\n");
     // 2〜3 行目の 1〜2 列目。見出しは、見出しの行の同じ列
-    grid.keys("jvjl");
+    table.keys("jvjl");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | price |\n\
          | ---- | ----: |\n\
          | ann  |   120 |\n\
          | bob  |    80 |\n"
     );
     // 範囲に見出しの行が入っていても、見出しは重ねない
-    grid.keys("<Esc>ggvjl");
-    assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
+    table.keys("<Esc>ggvjl");
+    assert_eq!(table.selection(), Some((0, 1, 1, 2)));
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| price | city  |\n\
          | ----: | ----- |\n\
          |   120 | tokyo |\n"
     );
     // 見出しの行だけ・本文の 1 行だけ
-    grid.keys("<Esc>ggvh");
-    assert_eq!(grid.selection(), Some((0, 1, 0, 2)));
+    table.keys("<Esc>ggvh");
+    assert_eq!(table.selection(), Some((0, 1, 0, 2)));
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| price | city |\n| ----- | ---- |\n"
     );
-    grid.keys("<Esc>jjvl");
-    assert_eq!(grid.selection(), Some((2, 1, 2, 2)));
+    table.keys("<Esc>jjvl");
+    assert_eq!(table.selection(), Some((2, 1, 2, 2)));
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| price | city  |\n| ----: | ----- |\n|    80 | osaka |\n"
     );
     // 行ごと・列ごと
-    grid.keys("<Esc>V");
+    table.keys("<Esc>V");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | price | city  |\n| ---- | ----: | ----- |\n| bob  |    80 | osaka |\n"
     );
 }
@@ -1995,40 +2002,43 @@ fn copies_selected_rect_as_markdown_under_the_header_row() {
 /// 行ごと（`V`）で選んだ範囲は、矩形が 1 セルでも（1 列だけの表の 1 行）選択として扱う
 #[test]
 fn markdown_copy_of_a_row_selection_in_a_single_column_table_copies_that_row() {
-    let mut grid = Harness::new("name\nann\nbob\ncid\n");
-    grid.keys("jjV");
-    assert_eq!(grid.selection(), Some((2, 0, 2, 0)));
-    assert_eq!(copied_markdown(&mut grid), "| name |\n| ---- |\n| bob  |\n");
-    // セルの選択（`v`）の 1 セルは、表のすべて
-    grid.keys("<Esc>v");
-    assert_eq!(grid.selection(), Some((2, 0, 2, 0)));
+    let mut table = Harness::new("name\nann\nbob\ncid\n");
+    table.keys("jjV");
+    assert_eq!(table.selection(), Some((2, 0, 2, 0)));
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
+        "| name |\n| ---- |\n| bob  |\n"
+    );
+    // セルの選択（`v`）の 1 セルは、表のすべて
+    table.keys("<Esc>v");
+    assert_eq!(table.selection(), Some((2, 0, 2, 0)));
+    assert_eq!(
+        copied_markdown(&mut table),
         "| name |\n| ---- |\n| ann  |\n| bob  |\n| cid  |\n"
     );
 }
 
 #[test]
 fn markdown_copy_without_a_header_row_uses_the_first_row_of_the_range() {
-    let mut grid = Harness::new(PRICES);
-    grid.header_rows = 0;
+    let mut table = Harness::new(PRICES);
+    table.header_rows = 0;
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | price |\n\
          | ---- | ----: |\n\
          | ann  |   120 |\n\
          | bob  |    80 |\n\
          | cid  |     5 |\n"
     );
-    grid.keys("jjvjl");
+    table.keys("jjvjl");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| bob |  80 |\n| --- | --: |\n| cid |   5 |\n",
         "範囲の最初の行が見出し"
     );
-    grid.keys("<Esc>vh");
+    table.keys("<Esc>vh");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| cid | 5   |\n| --- | --- |\n",
         "1 行だけなら、見出しと区切りの行だけ"
     );
@@ -2036,17 +2046,17 @@ fn markdown_copy_without_a_header_row_uses_the_first_row_of_the_range() {
 
 #[test]
 fn markdown_copy_of_the_whole_table_starts_below_a_later_header_row() {
-    let mut grid = Harness::new("exported,2026\nname,price\nann,120\n");
-    grid.header_rows = 2;
+    let mut table = Harness::new("exported,2026\nname,price\nann,120\n");
+    table.header_rows = 2;
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | price |\n| ---- | ----: |\n| ann  |   120 |\n",
         "見出しの行より上の行は入れない"
     );
     // 選べば、選んだ行は入る
-    grid.keys("ggVG");
+    table.keys("ggVG");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name     | price |\n\
          | -------- | ----: |\n\
          | exported |  2026 |\n\
@@ -2057,19 +2067,19 @@ fn markdown_copy_of_the_whole_table_starts_below_a_later_header_row() {
 /// 見出しの行が表の外（表の行のすぐ下）にあたるときは、見出しの行がないのと同じ: 範囲の最初の行を見出しにする
 #[test]
 fn markdown_copy_ignores_a_header_row_just_past_the_last_row() {
-    let mut grid = Harness::new("name,price\n");
-    grid.header_rows = 2;
+    let mut table = Harness::new("name,price\n");
+    table.header_rows = 2;
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | price |\n| ---- | ----- |\n"
     );
 }
 
 #[test]
 fn markdown_copy_skips_rows_hidden_by_the_filter() {
-    let mut grid = filtered("tokyo");
+    let mut table = filtered("tokyo");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | city  |\n\
          | ---- | ----- |\n\
          | ann  | tokyo |\n\
@@ -2077,9 +2087,9 @@ fn markdown_copy_skips_rows_hidden_by_the_filter() {
          | eve  | tokyo |\n"
     );
     // 選んだ矩形でも、隠れた行は入れない
-    grid.keys("ggjVG");
+    table.keys("ggjVG");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| name | city  |\n\
          | ---- | ----- |\n\
          | ann  | tokyo |\n\
@@ -2090,17 +2100,17 @@ fn markdown_copy_skips_rows_hidden_by_the_filter() {
 
 #[test]
 fn markdown_copy_works_in_a_read_only_tab_and_with_an_unclosed_quote() {
-    let mut grid = Harness::new(PRICES);
-    grid.access = Access::ReadOnly;
-    assert!(copied_markdown(&mut grid).starts_with("| name | price |\n"));
+    let mut table = Harness::new(PRICES);
+    table.access = Access::ReadOnly;
+    assert!(copied_markdown(&mut table).starts_with("| name | price |\n"));
     assert!(
-        grid.notices().is_empty(),
+        table.notices().is_empty(),
         "止めない・知らせない（ふつうのコピーと同じ）"
     );
-    assert_eq!(grid.text, PRICES);
-    let mut grid = Harness::new("a,b\n\"c,d\n");
+    assert_eq!(table.text, PRICES);
+    let mut table = Harness::new("a,b\n\"c,d\n");
     assert_eq!(
-        copied_markdown(&mut grid),
+        copied_markdown(&mut table),
         "| a       | b   |\n| ------- | --- |\n| c,d<br> |     |\n",
         "クォートが閉じていない表でも（書き換えないので）コピーできる"
     );
@@ -2108,12 +2118,12 @@ fn markdown_copy_works_in_a_read_only_tab_and_with_an_unclosed_quote() {
 
 #[test]
 fn markdown_copy_is_left_to_the_cell_editor_while_editing() {
-    let mut grid = Harness::new(PRICES);
-    grid.keys("i");
-    grid.clipboard = None;
-    grid.send(Event::CopyMarkdown);
-    assert_eq!(grid.clipboard, None);
-    assert!(grid.editor.is_some(), "書いている途中のまま");
+    let mut table = Harness::new(PRICES);
+    table.keys("i");
+    table.clipboard = None;
+    table.send(Event::CopyMarkdown);
+    assert_eq!(table.clipboard, None);
+    assert!(table.editor.is_some(), "書いている途中のまま");
 }
 
 proptest! {
@@ -2127,29 +2137,29 @@ proptest! {
         header_rows in 0usize..3,
         read_only in any::<bool>(),
     ) {
-        let mut grid = Harness::new(&text);
-        grid.header_rows = header_rows;
-        grid.filter(&filter);
-        grid.keys(&keys);
+        let mut table = Harness::new(&text);
+        table.header_rows = header_rows;
+        table.filter(&filter);
+        table.keys(&keys);
         if read_only {
-            grid.access = Access::ReadOnly;
+            table.access = Access::ReadOnly;
         }
-        let state = grid.grid.clone();
-        let copied = copied_markdown(&mut grid);
-        prop_assert_eq!(&grid.text, &text);
-        prop_assert_eq!(&grid.grid, &state);
-        prop_assert!(grid.notices().is_empty());
+        let state = table.table.clone();
+        let copied = copied_markdown(&mut table);
+        prop_assert_eq!(&table.text, &text);
+        prop_assert_eq!(&table.table, &state);
+        prop_assert!(table.notices().is_empty());
         let lines = copied.lines().count();
         prop_assert!(lines >= 2);
-        prop_assert!(lines <= grid.displayed().len() + 2);
+        prop_assert!(lines <= table.displayed().len() + 2);
     }
 }
 
 /// 並べ替えバーの書き方を、表の列に当てて鍵の並びにする（見出しは 0 行目）
-fn sort_keys(grid: &Harness, query: &str) -> SortKeys {
+fn sort_keys(table: &Harness, query: &str) -> SortKeys {
     use crate::sheet::sort::SortQuery;
     SortQuery::parse(query)
-        .resolve(&grid.sheet(), &grid.text, Some(0))
+        .resolve(&table.sheet(), &table.text, Some(0))
         .ready()
         .expect("keys")
 }
@@ -2157,19 +2167,19 @@ fn sort_keys(grid: &Harness, query: &str) -> SortKeys {
 #[test]
 fn sorts_rows_by_several_keys_in_one_edit() {
     let text = "name,city,n\nb,tokyo,2\na,osaka,2\nc,tokyo,10\nd,osaka,1\n";
-    let mut grid = Harness::new(text);
-    grid.keys("jjl");
-    let keys = sort_keys(&grid, "city -n");
-    grid.send(Event::SortBy(&keys));
+    let mut table = Harness::new(text);
+    table.keys("jjl");
+    let keys = sort_keys(&table, "city -n");
+    table.send(Event::SortBy(&keys));
     assert_eq!(
-        grid.text, "name,city,n\na,osaka,2\nd,osaka,1\nc,tokyo,10\nb,tokyo,2\n",
+        table.text, "name,city,n\na,osaka,2\nd,osaka,1\nc,tokyo,10\nb,tokyo,2\n",
         "見出しは動かさない。city が同じ行は n の大きい順"
     );
-    assert_eq!(grid.cursor(), (2, 1), "カーソルは同じ場所");
+    assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
     assert_eq!(
-        grid.log.last(),
+        table.log.last(),
         Some(&Command::NotifySorted(crate::sheet::sort::describe(
-            &grid.sheet(),
+            &table.sheet(),
             text,
             Some(0),
             &keys
@@ -2177,76 +2187,76 @@ fn sorts_rows_by_several_keys_in_one_edit() {
         "鍵の並び（city、n の降順）を知らせる"
     );
     // 1 回で元に戻せる
-    grid.keys("u");
-    assert_eq!(grid.text, text);
+    table.keys("u");
+    assert_eq!(table.text, text);
     // 行を選んでいれば、その行だけ
-    grid.keys("ggjVj");
-    let keys = sort_keys(&grid, "name");
-    grid.send(Event::SortBy(&keys));
+    table.keys("ggjVj");
+    let keys = sort_keys(&table, "name");
+    table.send(Event::SortBy(&keys));
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city,n\na,osaka,2\nb,tokyo,2\nc,tokyo,10\nd,osaka,1\n"
     );
-    assert_eq!(grid.selection(), None);
+    assert_eq!(table.selection(), None);
 }
 
 /// 並べ替えを元に戻すと、並べ替える前に選んでいたセルへ戻る（変わり始めたセルではない）
 #[test]
 fn undoing_a_sort_returns_to_the_cell_before_sorting() {
     let text = "name,city\nann,tokyo\nbob,osaka\ncid,kyoto\n";
-    let mut grid = Harness::new(text);
-    grid.keys("jl");
-    let keys = sort_keys(&grid, "city");
-    grid.send(Event::SortBy(&keys));
-    assert_eq!(grid.text, "name,city\ncid,kyoto\nbob,osaka\nann,tokyo\n");
+    let mut table = Harness::new(text);
+    table.keys("jl");
+    let keys = sort_keys(&table, "city");
+    table.send(Event::SortBy(&keys));
+    assert_eq!(table.text, "name,city\ncid,kyoto\nbob,osaka\nann,tokyo\n");
     // 並べ替えたあとで動いても
-    grid.keys("jj");
-    grid.keys("u");
-    assert_eq!(grid.text, text);
+    table.keys("jj");
+    table.keys("u");
+    assert_eq!(table.text, text);
     assert_eq!(
-        grid.cursor(),
+        table.cursor(),
         (1, 1),
         "ann の city（変わり始めた (1, 0) ではない）"
     );
     // やり直すと、変わったセルへ付いていく（これまでどおり）。もう一度元に戻すと、また同じセル
-    grid.keys("G0<C-r>");
-    assert_eq!(grid.cursor(), (1, 0));
-    grid.keys("u");
-    assert_eq!(grid.cursor(), (1, 1));
+    table.keys("G0<C-r>");
+    assert_eq!(table.cursor(), (1, 0));
+    table.keys("u");
+    assert_eq!(table.cursor(), (1, 1));
 }
 
 /// 同じテキストから何度か編集していたら、元に戻したときは、いちばん新しい編集の前のセルへ戻る。
 /// 表で頼んでいない変化は、これまでどおり変わったセルへ付いていく
 #[test]
 fn undo_returns_to_the_latest_cell_left_from_that_text() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("jldd");
-    grid.keys("u");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (1, 1), "消した行の頭ではなく、消す前のセル");
-    grid.keys("jjldd");
-    assert_eq!(grid.text, "a,b,c\nd,e,f\ng,h,i\n");
-    grid.keys("ggu");
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.cursor(), (3, 2));
+    let mut table = Harness::new(TABLE);
+    table.keys("jldd");
+    table.keys("u");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (1, 1), "消した行の頭ではなく、消す前のセル");
+    table.keys("jjldd");
+    assert_eq!(table.text, "a,b,c\nd,e,f\ng,h,i\n");
+    table.keys("ggu");
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.cursor(), (3, 2));
     // 表の外で変わった（同じテキストに戻ったのでもない）
-    grid.text = "a,b,c\nd,e,f\nz,h,i\nj,k,l\n".to_string();
-    grid.send(Event::TextChanged { offset: 12 });
-    assert_eq!(grid.cursor(), (2, 0));
+    table.text = "a,b,c\nd,e,f\nz,h,i\nj,k,l\n".to_string();
+    table.send(Event::TextChanged { offset: 12 });
+    assert_eq!(table.cursor(), (2, 0));
 }
 
 #[test]
 fn sorting_sorted_rows_still_reports_the_keys() {
-    let mut grid = Harness::new("name,n\na,1\nb,2\n");
-    let keys = sort_keys(&grid, "n:num");
-    let before = grid.log.len();
-    grid.send(Event::SortBy(&keys));
-    assert_eq!(grid.text, "name,n\na,1\nb,2\n");
+    let mut table = Harness::new("name,n\na,1\nb,2\n");
+    let keys = sort_keys(&table, "n:num");
+    let before = table.log.len();
+    table.send(Event::SortBy(&keys));
+    assert_eq!(table.text, "name,n\na,1\nb,2\n");
     assert_eq!(
-        grid.log[before..],
+        table.log[before..],
         [Command::NotifySorted(crate::sheet::sort::describe(
-            &grid.sheet(),
-            &grid.text,
+            &table.sheet(),
+            &table.text,
             Some(0),
             &keys
         ))],
@@ -2260,50 +2270,50 @@ fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
     use crate::sheet::sort::{SortQuery, describe};
 
     let text = "exported,2026\nname,n\nb,2\na,1\n";
-    let mut grid = Harness::new(text);
-    grid.header_rows = 2;
+    let mut table = Harness::new(text);
+    table.header_rows = 2;
     let keys = SortQuery::parse("name")
-        .resolve(&grid.sheet(), text, Some(1))
+        .resolve(&table.sheet(), text, Some(1))
         .ready()
         .expect("keys");
-    grid.send(Event::SortBy(&keys));
-    assert_eq!(grid.text, "exported,2026\nname,n\na,1\nb,2\n");
-    let sorted = describe(&grid.sheet(), text, Some(1), &keys);
+    table.send(Event::SortBy(&keys));
+    assert_eq!(table.text, "exported,2026\nname,n\na,1\nb,2\n");
+    let sorted = describe(&table.sheet(), text, Some(1), &keys);
     assert_eq!(sorted.keys().len(), 1);
     assert_eq!(sorted.keys()[0].0, "name", "1 行目の exported ではない");
-    assert_eq!(grid.log.last(), Some(&Command::NotifySorted(sorted)));
+    assert_eq!(table.log.last(), Some(&Command::NotifySorted(sorted)));
 }
 
 #[test]
 fn read_only_does_not_sort_by_keys() {
-    let mut grid = Harness::new("name,n\nb,2\na,1\n");
-    grid.access = Access::ReadOnly;
-    let keys = sort_keys(&grid, "name");
-    grid.send(Event::SortBy(&keys));
-    assert_eq!(grid.text, "name,n\nb,2\na,1\n");
-    assert_eq!(grid.notices(), [Notice::ReadOnly]);
+    let mut table = Harness::new("name,n\nb,2\na,1\n");
+    table.access = Access::ReadOnly;
+    let keys = sort_keys(&table, "name");
+    table.send(Event::SortBy(&keys));
+    assert_eq!(table.text, "name,n\nb,2\na,1\n");
+    assert_eq!(table.notices(), [Notice::ReadOnly]);
 }
 
 #[test]
 fn filtered_sort_by_keys_also_orders_hidden_rows() {
-    let mut grid = filtered("tokyo");
-    let keys = sort_keys(&grid, "city -name");
-    grid.send(Event::SortBy(&keys));
+    let mut table = filtered("tokyo");
+    let keys = sort_keys(&table, "city -name");
+    table.send(Event::SortBy(&keys));
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n"
     );
 }
 
 #[test]
 fn filtered_sort_also_reorders_shown_rows() {
-    let mut grid = filtered("tokyo");
-    grid.send(Event::Do(TableAction::Sort(Order::Descending.into())));
+    let mut table = filtered("tokyo");
+    table.send(Event::Do(TableAction::Sort(Order::Descending.into())));
     assert_eq!(
-        grid.text,
+        table.text,
         "name,city\neve,tokyo\ndan,kyoto\ncid,tokyo\nbob,osaka\nann,tokyo\n"
     );
-    assert_eq!(grid.displayed(), [0, 1, 3, 5]);
+    assert_eq!(table.displayed(), [0, 1, 3, 5]);
 }
 
 // MARK: 不変条件
@@ -2348,24 +2358,24 @@ proptest! {
         keys in prop::collection::vec(any_key(), 0..40),
     ) {
         let keymap = if vim { Keymap::Vim } else { Keymap::Plain };
-        let mut grid = Harness::with(&text, keymap);
-        grid.filter(&filter);
+        let mut table = Harness::with(&text, keymap);
+        table.filter(&filter);
         for (key, modifier) in keys {
-            grid.now += 50;
-            let input = KeyInput { key, modifier, at: Millis(grid.now) };
-            if !grid.send(Event::Key(input)) {
-                grid.type_into_editor(key, modifier);
+            table.now += 50;
+            let input = KeyInput { key, modifier, at: Millis(table.now) };
+            if !table.send(Event::Key(input)) {
+                table.type_into_editor(key, modifier);
             }
-            let sheet = grid.sheet();
-            let cursor = grid.grid.cursor();
-            prop_assert!(cursor.row < sheet.row_count(), "{:?} {:?}", cursor, grid.text);
-            prop_assert!(cursor.column < sheet.column_count(), "{:?} {:?}", cursor, grid.text);
+            let sheet = table.sheet();
+            let cursor = table.table.cursor();
+            prop_assert!(cursor.row < sheet.row_count(), "{:?} {:?}", cursor, table.text);
+            prop_assert!(cursor.column < sheet.column_count(), "{:?} {:?}", cursor, table.text);
             prop_assert_eq!(sheet.quotes(), Quotes::Closed);
-            prop_assert!(!grid.double_replace);
-            prop_assert_eq!(grid.grid.is_editing(), grid.editor.is_some());
-            prop_assert!(grid.grid.after.is_none(), "置き換えのあとの用事は残さない");
-            prop_assert!(grid.grid.leaving.is_none(), "置き換える前のセルも待たせない");
-            if let Some(selection) = grid.grid.selection(&sheet) {
+            prop_assert!(!table.double_replace);
+            prop_assert_eq!(table.table.is_editing(), table.editor.is_some());
+            prop_assert!(table.table.after.is_none(), "置き換えのあとの用事は残さない");
+            prop_assert!(table.table.leaving.is_none(), "置き換える前のセルも待たせない");
+            if let Some(selection) = table.table.selection(&sheet) {
                 prop_assert!(selection.rect.bottom() < sheet.row_count());
                 prop_assert!(selection.rect.right() < sheet.column_count());
             }
@@ -2375,13 +2385,13 @@ proptest! {
     /// 書いた値は、どんな文字でもそのセルの値になる
     #[test]
     fn written_value_becomes_cell_value(value in "[ab,\"\n\t あ]{0,6}", row in 0usize..4, column in 0usize..3) {
-        let mut grid = Harness::plain(TABLE);
-        grid.press(row, column);
-        grid.send(Event::DoubleClicked(CellPos::new(row, column)));
-        grid.editor = Some((value.clone(), value.len()));
-        grid.keys("<Tab>");
-        let sheet = grid.sheet();
-        let written = sheet.value(&grid.text, CellPos::new(row, column));
+        let mut table = Harness::plain(TABLE);
+        table.press(row, column);
+        table.send(Event::DoubleClicked(CellPos::new(row, column)));
+        table.editor = Some((value.clone(), value.len()));
+        table.keys("<Tab>");
+        let sheet = table.sheet();
+        let written = sheet.value(&table.text, CellPos::new(row, column));
         prop_assert_eq!(written.as_ref(), value.as_str());
         prop_assert_eq!((sheet.row_count(), sheet.column_count()), (4, 3));
     }
@@ -2392,42 +2402,42 @@ proptest! {
 /// 読み取り専用の切り取りは、クリップボードにも入れない
 #[test]
 fn read_only_cut_does_not_copy() {
-    let mut grid = Harness::new(TABLE);
-    grid.access = Access::ReadOnly;
-    grid.send(Event::Cut);
-    assert_eq!(grid.clipboard, None);
-    assert_eq!(grid.text, TABLE);
+    let mut table = Harness::new(TABLE);
+    table.access = Access::ReadOnly;
+    table.send(Event::Cut);
+    assert_eq!(table.clipboard, None);
+    assert_eq!(table.text, TABLE);
 }
 
 /// セルを書いている途中の切り取りは、表では何もしない（セルを消さず、クリップボードにも入れない）
 #[test]
 fn cut_while_editing_a_cell_leaves_the_table_alone() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("ax");
-    grid.send(Event::Cut);
-    assert_eq!(grid.clipboard, None);
-    assert_eq!(grid.text, TABLE);
-    assert_eq!(grid.draft(), Some("ax"));
+    let mut table = Harness::new(TABLE);
+    table.keys("ax");
+    table.send(Event::Cut);
+    assert_eq!(table.clipboard, None);
+    assert_eq!(table.text, TABLE);
+    assert_eq!(table.draft(), Some("ax"));
 }
 
 /// 行頭の `d$` は、その行のすべてのセルを空にする
 #[test]
 fn d_dollar_from_the_first_column_clears_the_whole_row() {
-    let mut grid = Harness::new("a,b,c\n");
-    grid.keys("d$");
-    assert_eq!(grid.text, ",,\n");
+    let mut table = Harness::new("a,b,c\n");
+    table.keys("d$");
+    assert_eq!(table.text, ",,\n");
 }
 
 /// 行を選んでいるときに Shift を押しながらセルを押すと、行の選択の起点ではなく、カーソルからそこまでを選ぶ
 #[test]
 fn shift_press_after_a_row_selection_extends_from_the_cursor() {
-    let mut grid = Harness::new(TABLE);
-    grid.keys("Vj");
-    assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
-    grid.send(Event::Pressed {
+    let mut table = Harness::new(TABLE);
+    table.keys("Vj");
+    assert_eq!(table.selection(), Some((0, 0, 1, 2)));
+    table.send(Event::Pressed {
         pos: CellPos::new(2, 2),
         extend: true,
     });
-    assert_eq!(grid.grid.mode(), ModeKind::Visual);
-    assert_eq!(grid.selection(), Some((1, 0, 2, 2)));
+    assert_eq!(table.table.mode(), ModeKind::Visual);
+    assert_eq!(table.selection(), Some((1, 0, 2, 2)));
 }

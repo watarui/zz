@@ -52,10 +52,10 @@ impl Step<'_, '_> {
     pub(super) fn replace(&mut self, replacement: Option<Replacement>, after: After) {
         match replacement {
             Some(replacement) if !self.replacing() => {
-                self.grid.after = Some(after);
-                self.grid.leaving = Some(Return {
+                self.table.after = Some(after);
+                self.table.leaving = Some(Return {
                     text: fingerprint(self.view.text),
-                    cursor: self.grid.cursor,
+                    cursor: self.table.cursor,
                 });
                 self.out.push(Command::Replace(replacement));
             }
@@ -65,14 +65,14 @@ impl Step<'_, '_> {
 
     fn settle(&mut self, after: After) {
         match after {
-            After::Cursor(pos) => self.grid.cursor = self.sheet().clamp(pos),
+            After::Cursor(pos) => self.table.cursor = self.sheet().clamp(pos),
             After::Near(pos) => {
                 let pos = self.sheet().clamp(pos);
                 let row = self.shown().nearest(pos.row).unwrap_or(pos.row);
-                self.grid.cursor = CellPos::new(row, pos.column);
+                self.table.cursor = CellPos::new(row, pos.column);
             }
             After::Edit(pos) => {
-                self.grid.cursor = self.sheet().clamp(pos);
+                self.table.cursor = self.sheet().clamp(pos);
                 self.start_editing(None, Caret::SelectAll);
             }
         }
@@ -80,16 +80,16 @@ impl Step<'_, '_> {
 
     /// カーソルを動かす。この返事で置き換えを頼んでいたら、当たったあとにもそこへ置く
     pub(super) fn move_to(&mut self, pos: CellPos) {
-        self.grid.cursor = pos;
+        self.table.cursor = pos;
         if self.replacing() {
-            self.grid.after = Some(After::Cursor(pos));
+            self.table.after = Some(After::Cursor(pos));
         }
     }
 
     pub(super) fn text_changed(&mut self, offset: usize) {
-        if let Some(after) = self.grid.after.take() {
-            if let Some(leaving) = self.grid.leaving.take() {
-                let returns = &mut self.grid.returns;
+        if let Some(after) = self.table.after.take() {
+            if let Some(leaving) = self.table.leaving.take() {
+                let returns = &mut self.table.returns;
                 if returns.len() == RETURNS {
                     returns.remove(0);
                 }
@@ -111,11 +111,11 @@ impl Step<'_, '_> {
     /// 表で編集する前のテキストに戻った（元に戻した）なら、編集する前にカーソルがあったセル。
     /// 同じテキストから何度か編集していたら、いちばん新しい編集の前
     fn returned_to(&self) -> Option<CellPos> {
-        if self.grid.returns.is_empty() {
+        if self.table.returns.is_empty() {
             return None;
         }
         let text = fingerprint(self.view.text);
-        self.grid
+        self.table
             .returns
             .iter()
             .rev()
@@ -132,15 +132,15 @@ impl Step<'_, '_> {
 
     /// 表表示にした。前の表示で待っていた用事は捨てる
     pub(super) fn opened(&mut self, offset: usize) {
-        self.grid.after = None;
-        self.grid.leaving = None;
+        self.table.after = None;
+        self.table.leaving = None;
         self.jump(self.sheet().locate(offset));
     }
 
     /// セルへ、打ちかけのキーと選択を捨てて動く
     fn jump(&mut self, pos: CellPos) {
-        self.grid.pending = Pending::default();
-        self.grid.mode = Mode::Normal;
-        self.grid.cursor = self.sheet().clamp(pos);
+        self.table.pending = Pending::default();
+        self.table.mode = Mode::Normal;
+        self.table.cursor = self.sheet().clamp(pos);
     }
 }

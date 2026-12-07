@@ -365,7 +365,7 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab(cx: &mut TestAppContext) 
 // MARK: 配置
 
 #[gpui_kit::test]
-fn cells_are_laid_out_in_grid(cx: &mut TestAppContext) {
+fn cells_are_laid_out_in_rows_and_columns(cx: &mut TestAppContext) {
     let (_view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| {
         window.render_frame(cx);

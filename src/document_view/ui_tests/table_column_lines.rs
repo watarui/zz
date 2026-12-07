@@ -21,7 +21,7 @@ fn lines(
 ) -> (Vec<Bounds<Pixels>>, Bounds<Pixels>) {
     cx.update(|window, cx| {
         window.render_frame(cx);
-        let (lines, area) = view.read(cx).grid_lines_below_rows(window, cx);
+        let (lines, area) = view.read(cx).table_lines_below_rows(window, cx);
         // 線を描く `canvas` は、表の場所にちょうど重なる（ずれると、線が見える所の外に出る）
         assert_eq!(area, window.find(TABLE_ID).bounds());
         (lines, area)

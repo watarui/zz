@@ -180,7 +180,7 @@ impl TablePane {
 
     /// ボタンを押したまま、セル（か行番号）の上へ動かした
     fn dragged(&mut self, pos: CellPos, window: &mut Window, cx: &mut App) -> Outcome {
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         // マウスが動くたびに来るので、同じセル・同じ行の上では何もしない
         let dragged = match self.drag {
             Some(Drag::Cells) if pos != cursor => TableEvent::Dragged(pos),

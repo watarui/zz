@@ -74,7 +74,7 @@ impl Step<'_, '_> {
                 0,
             ),
         };
-        self.grid.register = register;
+        self.table.register = register;
         lines
     }
 
@@ -87,16 +87,16 @@ impl Step<'_, '_> {
             return;
         }
         let Selection { rect, shape } = span;
-        let cursor = self.grid.cursor;
+        let cursor = self.table.cursor;
         let rows = self.store(span);
-        self.grid.mode = Mode::Normal;
+        self.table.mode = Mode::Normal;
         let (sheet, text) = (self.view.sheet, self.view.text);
         let targets = self.visible(rect.rows());
         let cleared = || edit::clear(sheet, text, &targets, &rect.columns());
         match (operator, shape) {
             // セル 1 つを書き直すときは、テキストに触らずに空の入力欄を開く（確定が 1 回の変更になる）
             (Operator::Change, _) if rect.area() == 1 => {
-                self.grid.cursor = rect.top_left();
+                self.table.cursor = rect.top_left();
                 self.start_editing(Some(String::new()), Caret::End);
             }
             (Operator::Change, _) => {
@@ -122,13 +122,13 @@ impl Step<'_, '_> {
     /// `y`: レジスタに入れて、範囲の始まりへ動く（読み取り専用でもできる）
     fn yank(&mut self, span: Selection) {
         let Selection { rect, shape } = span;
-        let cursor = self.grid.cursor;
+        let cursor = self.table.cursor;
         let rows = self.store(span);
         if rows > REPORT {
             self.notify(Notice::RowsYanked(rows));
         }
-        self.grid.mode = Mode::Normal;
-        self.grid.cursor = match shape {
+        self.table.mode = Mode::Normal;
+        self.table.cursor = match shape {
             Shape::Rows => CellPos::new(rect.top(), cursor.column),
             Shape::Columns => CellPos::new(cursor.row, rect.left()),
             Shape::Cells => rect.top_left(),
@@ -142,7 +142,7 @@ impl Step<'_, '_> {
             return;
         }
         let rect = self.target().rect;
-        self.grid.mode = Mode::Normal;
+        self.table.mode = Mode::Normal;
         let rows = self.visible(rect.rows());
         let replacement = edit::clear(self.sheet(), self.view.text, &rows, &rect.columns());
         // 範囲の左上へ（続けて貼ると、同じ場所に戻る）

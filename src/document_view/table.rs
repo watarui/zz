@@ -286,7 +286,7 @@ impl SelectedCells {
 
 /// 表表示の間だけ持つもの
 pub(super) struct TablePane {
-    grid: table::Table,
+    table: table::Table,
     data: Rc<TableData>,
     data_table: Entity<TableState<TableDelegate>>,
     /// セルの入力欄
@@ -332,27 +332,27 @@ impl TablePane {
 
     /// ステータスバーに出すモード
     pub(super) fn mode(&self) -> ModeKind {
-        self.grid.mode()
+        self.table.mode()
     }
 
     /// ステータスバーに出す入力途中のキー
     pub(super) fn pending_keys(&self) -> String {
-        self.grid.pending_keys()
+        self.table.pending_keys()
     }
 
     /// 続きのキーを待っているなら、その待ち（キーガイドを出す相手）
     pub(super) fn waiting(&self) -> Option<Waiting> {
-        self.grid.waiting()
+        self.table.waiting()
     }
 
     /// 今の待ちで出すキーガイド（表で受け付けるキーだけ）
     pub(super) fn key_guide(&self) -> Option<KeyGuide> {
-        self.grid.key_guide()
+        self.table.key_guide()
     }
 
     /// 基本のキーの一覧（表で効くキー。セルを書いている途中は `None`）
     pub(super) fn key_guide_overview(&self) -> Option<KeyGuide> {
-        self.grid.key_guide_overview()
+        self.table.key_guide_overview()
     }
 
     /// カーソルの行の、上端と下端（ウインドウの座標。表が最後に配置した場所とスクロールから求める）。
@@ -360,7 +360,7 @@ impl TablePane {
     pub(super) fn cursor_row_span(&self, cx: &App) -> Option<(Pixels, Pixels)> {
         let height = metrics::row_height(cx.theme().mono_font_size);
         let top = self.top.get();
-        let row = self.grid.cursor().row;
+        let row = self.table.cursor().row;
         let pinned = self.pinned();
         // 見出しは、列の番号の段と、その下に固定した行
         if pinned == Some(row) {
@@ -389,13 +389,13 @@ impl TablePane {
 
     /// ステータスバーに出す位置 `行:列`（1 始まり）
     pub(super) fn position(&self) -> String {
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         format!("{}:{}", cursor.row + 1, cursor.column + 1)
     }
 
     /// 選んでいるセル（選んでいなければ `None`）。ステータスバーの要約が数える
     pub(super) fn selected_cells(&self) -> Option<SelectedCells> {
-        let rect = self.grid.selection(&self.data.sheet)?.rect;
+        let rect = self.table.selection(&self.data.sheet)?.rect;
         Some(SelectedCells {
             data: self.data.clone(),
             rect,
@@ -405,7 +405,7 @@ impl TablePane {
 
     /// 入力欄でセルを書いているか
     pub(super) fn is_editing(&self) -> bool {
-        self.grid.is_editing()
+        self.table.is_editing()
     }
 
     /// セルの入力欄のフォーカス
@@ -414,7 +414,7 @@ impl TablePane {
     }
 
     /// 表（`DataTable`）にフォーカスがあるか（セル・絞り込み・並べ替えの入力欄でなく）
-    pub(super) fn table_focused(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn data_table_focused(&self, window: &Window, cx: &App) -> bool {
         self.data_table.read(cx).focus_handle(cx).is_focused(window)
     }
 
@@ -452,7 +452,7 @@ impl TablePane {
 
     /// 画面に並べる行（見せる行と、カーソルのある行）
     fn displayed(&self) -> Shown {
-        self.grid.displayed(&self.shown)
+        self.table.displayed(&self.shown)
     }
 
     /// 表の中で始まったこと（マウス・自分の入力欄）の頼みを、タブの画面に知らせる（頼みがなければ知らせない）。

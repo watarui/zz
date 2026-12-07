@@ -286,7 +286,7 @@ impl DocumentView {
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）
                     self.expect_current_selection(cx);
                     // 表表示なら、見つかった場所のセルへ動く
-                    self.grid_follow_editor(window, cx);
+                    self.table_follow_editor(window, cx);
                 }
                 FindEffect::Replace { range, text } => {
                     // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（置き換えたあとのテキストで探した

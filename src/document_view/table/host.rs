@@ -46,7 +46,7 @@ impl DocumentView {
         matches!(self.body, Body::Table { .. })
     }
 
-    fn grid_settings(&self) -> Settings {
+    fn table_settings(&self) -> Settings {
         Settings {
             keymap: self.config.keymap,
             // テキストの Vim（`vim_settings`）と同じ割り当て
@@ -58,10 +58,10 @@ impl DocumentView {
     }
 
     /// 設定が変わった（キーの流儀・`jk` の設定）
-    pub(in crate::document_view) fn sync_grid_settings(&mut self, cx: &mut Context<Self>) {
-        let settings = self.grid_settings();
+    pub(in crate::document_view) fn sync_table_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.table_settings();
         if let Some(pane) = self.body.table() {
-            pane.update(cx, |pane, _| pane.grid.set_settings(settings));
+            pane.update(cx, |pane, _| pane.table.set_settings(settings));
             cx.notify();
         }
     }
@@ -102,7 +102,7 @@ impl DocumentView {
         self.reset_vim_to_normal(window, cx);
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
         let data = TableData::new(text, delimiter);
-        let (settings, access) = (self.grid_settings(), self.document.access());
+        let (settings, access) = (self.table_settings(), self.document.access());
         let header_line = self.document.csv_header_line();
         let pane =
             cx.new(|cx| TablePane::new(data, offset, settings, access, header_line, window, cx));
@@ -139,7 +139,7 @@ impl DocumentView {
             let text = self.text(cx);
             let pane = pane.read(cx);
             let sheet = parse_sheet(&text, pane.data.sheet.delimiter());
-            pane.entry.resume(&sheet, &text, pane.grid.cursor())
+            pane.entry.resume(&sheet, &text, pane.table.cursor())
         };
         self.place_cursor(offset, cx);
         self.reset_vim_to_normal(window, cx);
@@ -263,7 +263,7 @@ impl DocumentView {
     }
 
     /// 表の外（検索・コマンドライン）でエディタのカーソルが動いた: そのセルへ付いていく
-    pub(in crate::document_view) fn grid_follow_editor(
+    pub(in crate::document_view) fn table_follow_editor(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -276,7 +276,7 @@ impl DocumentView {
     }
 
     /// 今の処理が終わってから（テキストが変わっていれば索引を作り直したあとで）エディタのカーソルに付いていく
-    pub(in crate::document_view) fn grid_follow_editor_later(
+    pub(in crate::document_view) fn table_follow_editor_later(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -286,7 +286,7 @@ impl DocumentView {
         }
         let this = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| this.grid_follow_editor(window, cx));
+            let _ = this.update(cx, |this, cx| this.table_follow_editor(window, cx));
         });
     }
 
@@ -519,23 +519,23 @@ impl DocumentView {
 #[cfg(test)]
 impl DocumentView {
     /// 表のカーソル（行・列）
-    pub(in crate::document_view) fn grid_cursor(&self, cx: &App) -> Option<(usize, usize)> {
-        let cursor = self.body.table()?.read(cx).grid.cursor();
+    pub(in crate::document_view) fn table_cursor(&self, cx: &App) -> Option<(usize, usize)> {
+        let cursor = self.body.table()?.read(cx).table.cursor();
         Some((cursor.row, cursor.column))
     }
 
     /// 選んでいる範囲（上・左・下・右）
-    pub(in crate::document_view) fn grid_selection(
+    pub(in crate::document_view) fn table_selection(
         &self,
         cx: &App,
     ) -> Option<(usize, usize, usize, usize)> {
         let pane = self.body.table()?.read(cx);
-        let rect = pane.grid.selection(&pane.data.sheet)?.rect;
+        let rect = pane.table.selection(&pane.data.sheet)?.rect;
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
     }
 
     /// 最後の行より下に引く列の縦線と、線を描く `canvas` が置かれた場所（描いたあとに読む）
-    pub(in crate::document_view) fn grid_lines_below_rows(
+    pub(in crate::document_view) fn table_lines_below_rows(
         &self,
         window: &Window,
         cx: &App,
@@ -551,28 +551,28 @@ impl DocumentView {
     }
 
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
-    pub(in crate::document_view) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
+    pub(in crate::document_view) fn table_body_rows(&self, cx: &App) -> Vec<usize> {
         self.body.table().map_or_else(Vec::new, |pane| {
             pane.read(cx).data_table.read(cx).delegate().body_rows()
         })
     }
 
     /// 絞り込みの条件（入力欄の文字列）
-    pub(in crate::document_view) fn grid_filter(&self, cx: &App) -> Option<String> {
+    pub(in crate::document_view) fn table_filter(&self, cx: &App) -> Option<String> {
         self.body
             .table()
             .map(|pane| pane.read(cx).filter.query().to_string())
     }
 
     /// 絞り込みの入力欄にフォーカスがあるか
-    pub(in crate::document_view) fn grid_filter_focused(&self, window: &Window, cx: &App) -> bool {
+    pub(in crate::document_view) fn table_filter_focused(&self, window: &Window, cx: &App) -> bool {
         self.body
             .table()
             .is_some_and(|pane| pane.read(cx).filter.is_focused(window, cx))
     }
 
     /// 表の `DataTable` にフォーカスがあるか
-    pub(in crate::document_view) fn grid_table_focused(&self, window: &Window, cx: &App) -> bool {
+    pub(in crate::document_view) fn data_table_focused(&self, window: &Window, cx: &App) -> bool {
         use gpui_kit::Focusable as _;
         self.body.table().is_some_and(|pane| {
             let data_table = pane.read(cx).data_table.read(cx);
@@ -588,15 +588,15 @@ impl DocumentView {
     }
 
     /// 書いている途中のセルの、入力欄の中身
-    pub(in crate::document_view) fn grid_draft(&self, cx: &App) -> Option<String> {
+    pub(in crate::document_view) fn table_draft(&self, cx: &App) -> Option<String> {
         let pane = self.body.table()?.read(cx);
-        pane.grid
+        pane.table
             .is_editing()
             .then(|| pane.editor.read(cx).value().to_string())
     }
 
     /// 検索の一致で塗るセル（行・列と、選んでいる一致か）。行と列の順
-    pub(in crate::document_view) fn grid_found_cells(
+    pub(in crate::document_view) fn table_found_cells(
         &self,
         cx: &App,
     ) -> Vec<(usize, usize, zz_core::sheet::found::Hit)> {
@@ -617,7 +617,7 @@ impl DocumentView {
     }
 
     /// セルに重ねて塗る検索の一致の色（塗らなければ `None`）
-    pub(in crate::document_view) fn grid_found_color(
+    pub(in crate::document_view) fn table_found_color(
         &self,
         pos: zz_core::sheet::CellPos,
         cx: &App,
@@ -631,7 +631,7 @@ impl DocumentView {
     }
 
     /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と列
-    pub(in crate::document_view) fn grid_visible(
+    pub(in crate::document_view) fn table_visible(
         &self,
         cx: &App,
     ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
@@ -643,26 +643,26 @@ impl DocumentView {
     }
 
     /// 並べ替えバーを開いているか
-    pub(in crate::document_view) fn grid_sort_open(&self, cx: &App) -> bool {
+    pub(in crate::document_view) fn table_sort_open(&self, cx: &App) -> bool {
         self.body
             .table()
             .is_some_and(|pane| pane.read(cx).sort.is_open())
     }
 
     /// 並べ替えの入力欄の中身
-    pub(in crate::document_view) fn grid_sort_query(&self, cx: &App) -> Option<String> {
+    pub(in crate::document_view) fn table_sort_query(&self, cx: &App) -> Option<String> {
         self.body.table().map(|pane| pane.read(cx).sort.query(cx))
     }
 
     /// 並べ替えの入力欄にフォーカスがあるか
-    pub(in crate::document_view) fn grid_sort_focused(&self, window: &Window, cx: &App) -> bool {
+    pub(in crate::document_view) fn table_sort_focused(&self, window: &Window, cx: &App) -> bool {
         self.body
             .table()
             .is_some_and(|pane| pane.read(cx).sort.is_focused(window, cx))
     }
 
     /// 見出しに出している並べ替えの印（列と印。列の順）
-    pub(in crate::document_view) fn grid_sort_marks(&self, cx: &App) -> Vec<(usize, String)> {
+    pub(in crate::document_view) fn table_sort_marks(&self, cx: &App) -> Vec<(usize, String)> {
         let Some(pane) = self.body.table() else {
             return Vec::new();
         };
@@ -674,7 +674,7 @@ impl DocumentView {
     }
 
     /// バーに出している、読めない語の誤り（英語の文）
-    pub(in crate::document_view) fn grid_sort_error(&self, cx: &App) -> Option<String> {
+    pub(in crate::document_view) fn table_sort_error(&self, cx: &App) -> Option<String> {
         let pane = self.body.table()?.read(cx);
         if !pane.sort.is_open() {
             return None;

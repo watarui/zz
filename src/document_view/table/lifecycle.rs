@@ -72,7 +72,7 @@ impl TablePane {
             }
         });
         Self {
-            grid: table::Table::new(settings),
+            table: table::Table::new(settings),
             shown: Shown::all(data.sheet.row_count()),
             entry: Entry::at(&data.sheet, offset),
             data,

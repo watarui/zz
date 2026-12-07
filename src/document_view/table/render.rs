@@ -210,7 +210,7 @@ impl TablePane {
         if !(rows || columns) {
             return;
         }
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
         let index = self.displayed().index_without(cursor.row, self.pinned());
         self.data_table.update(cx, |data_table, cx| {
@@ -261,12 +261,12 @@ impl TablePane {
 
     /// 今の表の状態の写し
     fn snapshot(&self) -> Snapshot {
-        let cursor = self.grid.cursor();
+        let cursor = self.table.cursor();
         Snapshot {
             data: self.data.clone(),
             cursor,
-            selection: self.grid.selection(&self.data.sheet),
-            editing: self.grid.is_editing().then_some(cursor),
+            selection: self.table.selection(&self.data.sheet),
+            editing: self.table.is_editing().then_some(cursor),
             rows: self.displayed(),
             pinned: self.pinned(),
             sort: self.sort.marked(&self.data, self.pinned()),

@@ -308,14 +308,15 @@ fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
     choose(cx, cell(2, 1), "Filter…");
     keys(cx, "osaka");
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_filter).as_deref(),
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("osaka")
     );
     keys(cx, "<esc>");
     choose(cx, cell(2, 1), "Sort…");
     keys(cx, "-name");
     assert_eq!(
-        view.read_with(cx, DocumentView::grid_sort_query).as_deref(),
+        view.read_with(cx, DocumentView::table_sort_query)
+            .as_deref(),
         Some("-name")
     );
     assert_eq!(text(&view, cx), csv, "打った文字は表に届かない");
