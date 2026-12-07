@@ -43,7 +43,7 @@ pub enum RecordState {
 
 impl LineScanner for Delimited {
     type State = RecordState;
-    type Mark = usize;
+    type ColorTag = usize;
 
     fn scan(&self, line: &str, state: RecordState) -> Scanned<usize, RecordState> {
         let bytes = line.as_bytes();

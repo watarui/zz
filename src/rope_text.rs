@@ -256,7 +256,7 @@ mod tests {
 
         impl LineScanner for Parens {
             type State = bool;
-            type Mark = ();
+            type ColorTag = ();
 
             fn scan(&self, line: &str, open: bool) -> Scanned<(), bool> {
                 let next = line.chars().fold(open, |open, ch| match ch {

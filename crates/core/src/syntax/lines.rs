@@ -21,10 +21,10 @@ pub trait LineScanner {
     /// 行頭の状態（前の行から持ち越すもの）。`Default` はテキストの先頭の状態
     type State: Copy + Eq + Default + Debug;
     /// 色の種類（色の名前の番号・列の番号など。どの色にするかは Shell が決める）
-    type Mark: Copy + Eq + Debug;
+    type ColorTag: Copy + Eq + Debug;
 
     /// 改行を含まない 1 行に色を付ける
-    fn scan(&self, line: &str, state: Self::State) -> Scanned<Self::Mark, Self::State>;
+    fn scan(&self, line: &str, state: Self::State) -> Scanned<Self::ColorTag, Self::State>;
 
     /// 行をまたぐ状態がないか。ないなら、行頭の状態を求めるためにほかの行を読まずに済む
     fn is_stateless(&self) -> bool {
@@ -120,7 +120,7 @@ pub fn runs<L, T>(
     states: &mut LineStates<L::State>,
     text: &T,
     range: &Range<usize>,
-) -> Vec<(Range<usize>, Option<L::Mark>)>
+) -> Vec<(Range<usize>, Option<L::ColorTag>)>
 where
     L: LineScanner + ?Sized,
     T: TextSource + ?Sized,
@@ -169,7 +169,7 @@ mod tests {
     impl LineScanner for Parens {
         /// かっこの中か
         type State = bool;
-        type Mark = u8;
+        type ColorTag = u8;
 
         fn scan(&self, line: &str, open: bool) -> Scanned<u8, bool> {
             let mut marks = Vec::new();

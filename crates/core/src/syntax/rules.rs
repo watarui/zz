@@ -301,7 +301,7 @@ fn layer(
 /// 行頭の状態は、前の行から開いたままの begin / end
 impl LineScanner for RuleSet {
     type State = LineState;
-    type Mark = ScopeId;
+    type ColorTag = ScopeId;
 
     fn scan(&self, line: &str, state: LineState) -> Scanned<ScopeId, LineState> {
         let (spans, next) = self.highlight_line(line, state);

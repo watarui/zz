@@ -217,7 +217,7 @@ type Paint<M> = Box<dyn Fn(M, &dyn HighlightStyleResolver) -> HighlightStyle>;
 struct LineHighlighter<L: LineScanner> {
     language: SharedString,
     scanner: L,
-    paint: Paint<L::Mark>,
+    paint: Paint<L::ColorTag>,
     /// 処理時間を記録する名前（`crate::telemetry`）
     span: &'static str,
     /// 最後に知らされたテキスト（Rope の写しは安い）
@@ -231,7 +231,7 @@ impl<L: LineScanner> LineHighlighter<L> {
         language: SharedString,
         scanner: L,
         span: &'static str,
-        paint: impl Fn(L::Mark, &dyn HighlightStyleResolver) -> HighlightStyle + 'static,
+        paint: impl Fn(L::ColorTag, &dyn HighlightStyleResolver) -> HighlightStyle + 'static,
     ) -> Self {
         Self {
             language,
