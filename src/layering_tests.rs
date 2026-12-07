@@ -173,14 +173,14 @@ fn module_files_follow_declarations_but_not_tests() {
 
 // MARK: モジュールの中の向き
 //
-// `main.rs` の直下のモジュールの中（`document_view` の `table/host.rs` など）どうしの向きの決まり:
+// `main.rs` の直下のモジュールの中（`document_view` の `table/in_document.rs` など）どうしの向きの決まり:
 //
 // 1. 輪がない: どのモジュールでも、子のモジュールどうしの参照に輪がない（子の中のファイルはまとめて 1 つに数え、
 //    親のファイルは数えない。親は子の型を持ち、子は親の型（`DocumentView` など）に `impl` を書くので、親と子は
 //    互いに使う）
 // 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
-// 3. 表の殻は 1 枚: `document_view` の `table` の中で、タブの画面（`TAB_VIEW`）を使うのは `table/host.rs` だけ
-// 4. 表の中身は外を知らない: `table` の中（`host.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
+// 3. 表の殻は 1 枚: `document_view` の `table` の中で、タブの画面（`TAB_VIEW`）を使うのは `table/in_document.rs` だけ
+// 4. 表の中身は外を知らない: `table` の中（`in_document.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
 /// `key_input`（GPUI のキーの変換）・`messages`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `tab_slot`
@@ -202,7 +202,7 @@ const BASES: &[(&str, &[&str])] = &[
 /// タブの画面そのもの（`document_view.rs` の解釈器と、本文の種類・外への知らせ）
 const TAB_VIEW: &[&str] = &["DocumentView", "Body", "ViewEvent"];
 
-/// 表の中身（`table/host.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
+/// 表の中身（`table/in_document.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
 /// 親の、入力欄の案内を作る関数の型と、一致したセルの色の濃さ（本文の検索の印と同じ）
 const TABLE_REACHES_OUT: &[(&str, &str)] = &[
     ("", "Label"),
@@ -210,7 +210,7 @@ const TABLE_REACHES_OUT: &[(&str, &str)] = &[
     ("search_marks", "CURRENT_FOUND_ALPHA"),
 ];
 
-/// モジュールの中の 1 つ（`document_view` の中の `table/host.rs` なら `["table", "host"]`。親のファイルは `[]`）
+/// モジュールの中の 1 つ（`document_view` の中の `table/in_document.rs` なら `["table", "in_document"]`。親のファイルは `[]`）
 type Inner = Vec<String>;
 
 /// 1 つのモジュール（`main.rs` の直下）の中のファイルと、そこに書いたパス
@@ -479,9 +479,9 @@ fn bases_use_nothing_but_their_parent() {
     );
 }
 
-/// 表（`table`）の中身のファイルか。`host.rs` は殻（タブの画面の側）なので `false`
+/// 表（`table`）の中身のファイルか。`in_document.rs` は殻（タブの画面の側）なので `false`
 fn inside_table(inner: &Inner) -> bool {
-    inner.first().is_some_and(|first| first == "table") && *inner != ["table", "host"]
+    inner.first().is_some_and(|first| first == "table") && *inner != ["table", "in_document"]
 }
 
 /// 決まり 3
