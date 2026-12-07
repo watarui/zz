@@ -746,7 +746,7 @@ pub fn commands() -> Vec<CommandRow> {
             .palette(
                 PaletteGroup::Workspace,
                 "zz: show keys",
-                zz_core::text!("Show Keys"),
+                zz_core::text!("Keys"),
                 &["keybindings shortcuts keymap vim cheat sheet help"],
             )
             .menu(MenuGroup::Help, zz_core::text!("Keys")),

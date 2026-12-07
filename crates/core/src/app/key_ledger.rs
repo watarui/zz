@@ -250,7 +250,7 @@ impl Doc {
     }
 
     fn introduction(&mut self) {
-        self.heading(1, crate::text!("zz keys"));
+        self.heading(1, crate::text!("Keys"));
         self.paragraph(crate::text!(
             "Which key does what in zz, whether it works as in Neovim, and why where it does not. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys."
         ));
@@ -611,7 +611,7 @@ impl Doc {
             .collect();
         self.table(
             &[
-                crate::text!("Keys"),
+                crate::text!("Key"),
                 crate::text!("In Neovim"),
                 crate::text!("In zz"),
                 crate::text!("Why"),
@@ -641,7 +641,7 @@ impl Doc {
         }
         self.table(
             &[
-                crate::text!("Keys"),
+                crate::text!("Key"),
                 crate::text!("In Neovim"),
                 crate::text!("Status"),
                 crate::text!("Why"),
@@ -724,7 +724,7 @@ mod tests {
             },
             AppCommandKeys {
                 id: CommandId::ShowKeys,
-                label: Some(crate::text!("Show Keys")),
+                label: Some(crate::text!("Keys")),
                 keys: Vec::new(),
                 changed: false,
             },
@@ -744,7 +744,7 @@ mod tests {
                 command('/', CommandId::OpenFind, "Find"),
                 command('d', CommandId::CompareWithHead, "Compare with HEAD"),
                 command('f', CommandId::GoToFile, "Go to File"),
-                command('k', CommandId::ShowKeys, "Show Keys"),
+                command('k', CommandId::ShowKeys, "Keys"),
                 command('p', CommandId::ToggleCommandPalette, "Command Palette"),
             ],
         }
@@ -886,7 +886,7 @@ mod tests {
         };
 
         let seventh = table(DIFFERENCES);
-        assert_eq!(seventh[0], ["No.", "Keys", "In Neovim", "In zz", "Why"]);
+        assert_eq!(seventh[0], ["No.", "Key", "In Neovim", "In zz", "Why"]);
         let notes: Vec<(&Note, &str)> = differences().collect();
         assert_eq!(seventh.len(), notes.len() + 1);
         for (index, &(note, zz)) in notes.iter().enumerate() {
@@ -896,7 +896,7 @@ mod tests {
         }
 
         let eighth = table(NOT_IN_ZZ);
-        assert_eq!(eighth[0], ["No.", "Keys", "In Neovim", "Status", "Why"]);
+        assert_eq!(eighth[0], ["No.", "Key", "In Neovim", "Status", "Why"]);
         let mut rows = 0;
         let mut above = None;
         for (stance, status) in [
@@ -1157,7 +1157,7 @@ mod tests {
                     "Compare with HEAD `diff.compare_with_head`"
                 ],
                 ["6-3", "`<Leader>f`", "Go to File `palette.go_to_file`"],
-                ["6-4", "`<Leader>k`", "Show Keys `zz.show_keys`"],
+                ["6-4", "`<Leader>k`", "Keys `zz.show_keys`"],
                 ["6-5", "`<Leader>p`", "Command Palette `palette.commands`"],
             ]
         );
@@ -1225,7 +1225,7 @@ mod tests {
         let text = markdown(UiLanguage::En, &changed, &leader());
         let fifth = chapter(&text, 5);
         assert!(
-            fifth.contains("| Show Keys `zz.show_keys` (changed in settings) |"),
+            fifth.contains("| Keys `zz.show_keys` (changed in settings) |"),
             "{fifth}"
         );
         assert!(fifth.contains("| New Tab `workspace.new_tab` |"));

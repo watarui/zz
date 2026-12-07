@@ -959,7 +959,7 @@ fn close_check_conditions() {
 /// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
 #[test]
 fn a_generated_tab_is_disposable_until_written_in() {
-    let text = StringText::new("# zz keys\n\nmany lines\n");
+    let text = StringText::new("# Keys\n\nmany lines\n");
     let mut generated = Document::disposable(Language::default());
     assert_eq!(generated.access(), Access::ReadOnly);
     assert!(generated.is_disposable());

@@ -852,7 +852,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Key", "キー"),
     ("Key Guide", "キーガイド"),
-    ("Keys", "キー"),
+    ("Keys", "キーの一覧"),
     ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
         "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette.",
@@ -1562,7 +1562,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "CSV / TSV を表で出す（notable でテキスト表示）",
     ),
     ("Show Changes Only", "変更箇所だけを出す"),
-    ("Show Keys", "キーの一覧を開く"),
     ("Show as Text View", "テキスト表示にする"),
     (
         "Show invisible characters (nolist to hide)",
@@ -2287,7 +2286,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. The undo history keeps only the changes to the text, so an empty last line it brings back cannot be told apart from that",
         "zz はテキストを保存する形のまま持つ: 終わりの改行は最後の行の終わりで、Neovim がファイルを開いたときと同じ。元に戻す履歴はテキストの変更だけを持つので、戻した空の最後の行をこれと見分けられない",
     ),
-    ("zz keys", "zz のキー"),
     ("zz only", "zz 独自"),
     (
         "zz opens each file given on the command line in a tab, so `gt` and `gT` go through them",

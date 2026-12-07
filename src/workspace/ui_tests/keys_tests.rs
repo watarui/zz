@@ -21,7 +21,7 @@ use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
 
 /// 台帳の見出し（テストは英語で動く）
-const HEADING: &str = "# zz keys\n";
+const HEADING: &str = "# Keys\n";
 
 /// 選んでいるタブが、読むだけの Markdown の台帳で、ステータスバーに知らせが出ていないか
 fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
