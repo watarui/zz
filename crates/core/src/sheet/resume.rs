@@ -35,7 +35,7 @@ impl Entry {
     pub fn resume(self, sheet: &Sheet, text: &str, cursor: CellPos) -> usize {
         let pos = sheet.clamp(cursor);
         let start = sheet.offset_of(pos);
-        match sheet.cell(pos) {
+        match sheet.cell_range(pos) {
             Some(cell) if self.pos == pos => {
                 let mut offset = (start + self.within).min(cell.end);
                 while !text.is_char_boundary(offset) {
@@ -135,7 +135,7 @@ mod tests {
             let sheet = sheet(&text);
             let entered = floor(&text, offset);
             let pos = sheet.locate(entered);
-            prop_assume!(sheet.cell(pos).is_some_and(|cell| cell.contains(&entered) || cell.end == entered));
+            prop_assume!(sheet.cell_range(pos).is_some_and(|cell| cell.contains(&entered) || cell.end == entered));
             let entry = Entry::at(&sheet, entered);
             prop_assert_eq!(entry.resume(&sheet, &text, pos), entered);
         }

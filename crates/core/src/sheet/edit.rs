@@ -522,7 +522,7 @@ fn raw_cells<'a>(sheet: &Sheet, text: &'a str, row: usize) -> Vec<Cow<'a, str>> 
     (0..sheet.row_len(row))
         .map(|column| {
             let raw = sheet
-                .cell(CellPos::new(row, column))
+                .cell_range(CellPos::new(row, column))
                 .and_then(|range| text.get(range))
                 .unwrap_or_default();
             Cow::Borrowed(raw)

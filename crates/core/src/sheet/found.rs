@@ -1,7 +1,7 @@
 //! 表の検索の色付け: 見えているセルのうち、検索の一致を含むセル。
 //!
 //! 一致は検索バーが探したテキストのバイト範囲（昇順で重ならず、空でない。
-//! [`crate::search::SearchQuery::find_all`] の結果）。セルの範囲は [`Sheet::cell`]（クォートも含む、テキストにあるそのまま）。
+//! [`crate::search::SearchQuery::find_all`] の結果）。セルの範囲は [`Sheet::cell_range`]（クォートも含む、テキストにあるそのまま）。
 //! 一致がセルの範囲と 1 バイトでも重なれば、そのセルは一致を含む:
 //! - 2 つ以上のセルにまたがる一致（正規表現の `a,b` など）は、またがるセルすべてに含める
 //! - 区切り・改行だけに一致したもの（`,` で探したときの区切りなど）は、どのセルにも含めない（表には描かない文字のため）
@@ -97,7 +97,7 @@ pub fn found_cells(sheet: &Sheet, viewport: &Viewport<'_>, matches: Matches<'_>)
         let end = viewport.columns.end.min(sheet.row_len(row));
         for column in viewport.columns.start..end {
             let pos = CellPos::new(row, column);
-            let Some(cell) = sheet.cell(pos) else {
+            let Some(cell) = sheet.cell_range(pos) else {
                 continue;
             };
             let hit = if current.is_some_and(|range| overlaps(range, &cell)) {
@@ -409,7 +409,7 @@ mod tests {
                 prop_assert!(in_view(pos), "{pos:?} は見えていない");
                 // 固定した見出しの行は、絞り込みに関わらず描く
                 prop_assert!(header_row == Some(pos.row) || shown.contains(pos.row), "{pos:?} は隠した行");
-                let cell = sheet.cell(pos).unwrap();
+                let cell = sheet.cell_range(pos).unwrap();
                 prop_assert!(ranges.iter().any(|range| overlaps(range, &cell)), "{pos:?} {cell:?} に一致がない");
                 let expected = if selected.is_some_and(|range| overlaps(range, &cell)) {
                     Hit::Current
@@ -421,7 +421,7 @@ mod tests {
             for row in 0..sheet.row_count() {
                 for column in 0..sheet.row_len(row) {
                     let pos = CellPos::new(row, column);
-                    let cell = sheet.cell(pos).unwrap();
+                    let cell = sheet.cell_range(pos).unwrap();
                     if in_view(pos) && ranges.iter().any(|range| overlaps(range, &cell)) {
                         prop_assert!(found.get(pos).is_some(), "{pos:?} {cell:?} を漏らした");
                     }
@@ -445,7 +445,7 @@ mod tests {
             for row in 0..sheet.row_count() {
                 for column in 0..sheet.row_len(row) {
                     let pos = CellPos::new(row, column);
-                    let cell = sheet.cell(pos).unwrap();
+                    let cell = sheet.cell_range(pos).unwrap();
                     let marked = found.get(pos).is_some();
                     let matching = ranges.iter().any(|range| overlaps(range, &cell));
                     prop_assert_eq!(marked, matching, "{:?} {:?} {:?}", pos, cell, ranges);

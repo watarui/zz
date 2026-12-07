@@ -663,7 +663,7 @@ proptest::proptest! {
                 let start = sheet.row_start(row).unwrap();
                 let expected: Vec<Range<usize>> = (0..sheet.row_len(row))
                     .map(|column| {
-                        let cell = sheet.cell(CellPos::new(row, column)).unwrap();
+                        let cell = sheet.cell_range(CellPos::new(row, column)).unwrap();
                         cell.start - start..cell.end - start
                     })
                     .collect();

@@ -312,7 +312,7 @@ impl Sheet {
 
     /// セルの範囲（クォートも含む、テキストにあるそのまま）。行にその列がなければ `None`
     #[must_use]
-    pub fn cell(&self, pos: CellPos) -> Option<Range<usize>> {
+    pub fn cell_range(&self, pos: CellPos) -> Option<Range<usize>> {
         if pos.column >= self.row_len(pos.row) {
             return None;
         }
@@ -329,7 +329,7 @@ impl Sheet {
     /// セルの値（クォートを外したもの）。行にその列がなければ空
     #[must_use]
     pub fn value<'a>(&self, text: &'a str, pos: CellPos) -> Cow<'a, str> {
-        self.cell(pos)
+        self.cell_range(pos)
             .and_then(|range| text.get(range))
             .map_or(Cow::Borrowed(""), unquote)
     }
@@ -337,7 +337,7 @@ impl Sheet {
     /// カーソルを置く位置: セルの先頭。行にその列がなければ行の末尾、行がなければテキストの末尾
     #[must_use]
     pub fn offset_of(&self, pos: CellPos) -> usize {
-        self.cell(pos).map_or_else(
+        self.cell_range(pos).map_or_else(
             || self.row_range(pos.row).map_or(self.len, |range| range.end),
             |range| range.start,
         )
@@ -386,7 +386,7 @@ pub fn line_cells(line: &str, delimiter: Delimiter) -> Option<Vec<Range<usize>>>
     }
     Some(
         (0..sheet.row_len(0))
-            .filter_map(|column| sheet.cell(CellPos::new(0, column)))
+            .filter_map(|column| sheet.cell_range(CellPos::new(0, column)))
             .collect(),
     )
 }
@@ -504,10 +504,10 @@ mod tests {
         assert_eq!(csv("a,b\nc,d"), [["a", "b"], ["c", "d"]]);
         let sheet = Sheet::parse("a,b\nc,d", Delimiter::Comma);
         assert_eq!((sheet.row_count(), sheet.column_count()), (2, 2));
-        assert_eq!(sheet.cell(CellPos::new(1, 1)), Some(6..7));
+        assert_eq!(sheet.cell_range(CellPos::new(1, 1)), Some(6..7));
         assert_eq!(sheet.row_range(0), Some(0..3));
-        assert_eq!(sheet.cell(CellPos::new(0, 2)), None);
-        assert_eq!(sheet.cell(CellPos::new(2, 0)), None);
+        assert_eq!(sheet.cell_range(CellPos::new(0, 2)), None);
+        assert_eq!(sheet.cell_range(CellPos::new(2, 0)), None);
     }
 
     #[test]
@@ -529,7 +529,7 @@ mod tests {
     fn empty_text_is_one_empty_cell() {
         let sheet = Sheet::parse("", Delimiter::Comma);
         assert_eq!((sheet.row_count(), sheet.column_count()), (1, 1));
-        assert_eq!(sheet.cell(CellPos::default()), Some(0..0));
+        assert_eq!(sheet.cell_range(CellPos::default()), Some(0..0));
         assert!(!sheet.ends_with_newline());
     }
 
@@ -666,7 +666,7 @@ mod tests {
                     if column > 0 {
                         rebuilt.push_str(delimiter.as_str());
                     }
-                    let range = sheet.cell(CellPos::new(row, column)).unwrap();
+                    let range = sheet.cell_range(CellPos::new(row, column)).unwrap();
                     prop_assert!(text.is_char_boundary(range.start));
                     prop_assert!(text.is_char_boundary(range.end));
                     rebuilt.push_str(&text[range]);
@@ -694,7 +694,7 @@ mod tests {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let offset = offset.min(text.len());
             let pos = sheet.locate(offset);
-            let range = sheet.cell(pos).unwrap();
+            let range = sheet.cell_range(pos).unwrap();
             // セルの中か、セルのすぐ後ろの区切り・改行
             prop_assert!(range.start <= offset && offset <= range.end + 1, "{pos:?} {range:?} {offset}");
         }
