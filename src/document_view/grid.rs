@@ -305,6 +305,9 @@ pub(super) struct GridPane {
     top: Rc<Cell<Pixels>>,
     /// 表の中で右ボタンを押した所。セル・行番号・列の見出しが受けたら消し、受けなければセルのない所のメニューを出す
     right_press: Option<Point<Pixels>>,
+    /// 縦線の `canvas` が置かれた場所（テストが、表の場所に重なっていることを確かめる）
+    #[cfg(test)]
+    lines_area: Cell<gpui_kit::Bounds<Pixels>>,
     _subscriptions: [Subscription; 4],
 }
 

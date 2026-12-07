@@ -90,8 +90,12 @@ impl GridPane {
         let color = Colors::new(cx).line;
         canvas(
             move |area, window, cx| {
-                pane.read_with(cx, |pane, cx| pane.lines_below_rows(area, window, cx))
-                    .unwrap_or_default()
+                pane.read_with(cx, |pane, cx| {
+                    #[cfg(test)]
+                    pane.lines_area.set(area);
+                    pane.lines_below_rows(area, window, cx)
+                })
+                .unwrap_or_default()
             },
             move |_, lines, window, _| {
                 for line in lines {
@@ -99,7 +103,10 @@ impl GridPane {
                 }
             },
         )
+        // 位置を決めない `absolute` の要素は、ふつうに並べたときの位置（表の下）に置かれる。表の場所に重ねる
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
     }
 

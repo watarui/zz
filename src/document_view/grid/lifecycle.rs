@@ -83,6 +83,8 @@ impl GridPane {
             sort,
             top: Rc::default(),
             right_press: None,
+            #[cfg(test)]
+            lines_area: std::cell::Cell::default(),
             _subscriptions: [blurred, resized, filtered, sort_typed],
         }
     }

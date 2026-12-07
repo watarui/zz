@@ -530,15 +530,19 @@ impl DocumentView {
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
     }
 
-    /// 表の場所 `area` に、最後の行より下に引く列の縦線
+    /// 最後の行より下に引く列の縦線と、線を描く `canvas` が置かれた場所（描いたあとに読む）
     pub(in crate::document_view) fn grid_lines_below_rows(
         &self,
-        area: gpui_kit::Bounds<gpui_kit::Pixels>,
         window: &Window,
         cx: &App,
-    ) -> Vec<gpui_kit::Bounds<gpui_kit::Pixels>> {
-        self.body.table().map_or_else(Vec::new, |pane| {
-            pane.read(cx).lines_below_rows(area, window, cx)
+    ) -> (
+        Vec<gpui_kit::Bounds<gpui_kit::Pixels>>,
+        gpui_kit::Bounds<gpui_kit::Pixels>,
+    ) {
+        self.body.table().map_or_else(Default::default, |pane| {
+            let pane = pane.read(cx);
+            let area = pane.lines_area.get();
+            (pane.lines_below_rows(area, window, cx), area)
         })
     }
 
