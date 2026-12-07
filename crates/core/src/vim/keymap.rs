@@ -368,7 +368,7 @@ pub enum KeyCommand {
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
     CommandLine(CommandLineKind),
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
-    Macro,
+    ToggleRecording,
     /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
     PlayRecorded,
     /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b`）
@@ -717,7 +717,7 @@ pub const VIM: &[Binding] = &[
     command('/', ALL, KeyCommand::CommandLine(CommandLineKind::SearchForward)),
     command('?', ALL, KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(CommandLineKind::Ex)),
-    command('q', NO_OPERATOR, KeyCommand::Macro),
+    command('q', NO_OPERATOR, KeyCommand::ToggleRecording),
     command('Q', NO_OPERATOR, KeyCommand::PlayRecorded),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
