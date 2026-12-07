@@ -17,7 +17,7 @@ use super::{
     text,
 };
 use crate::actions::{CopyAsMarkdown, ShowFilter, ToggleReadOnly};
-use crate::palette::{Run, Scope, entries};
+use crate::palette::{PaletteGroupScope, Run, entries};
 
 /// [`PEOPLE`] のすべて
 const ALL_PEOPLE: &str = "\
@@ -38,7 +38,7 @@ fn unsaved(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
 
 /// コマンドパレットの項目を選ぶ（パレットは、選んでいるタブにフォーカスを戻してからアクションを送る）
 fn run_palette(cx: &mut VisualTestContext, english: &str) {
-    let action = entries(Scope::Document { others: &[] })
+    let action = entries(PaletteGroupScope::Document { others: &[] })
         .into_iter()
         .filter(|entry| entry.name == english)
         .find_map(|entry| match entry.run {
@@ -77,7 +77,7 @@ fn palette_copies_the_whole_table_when_one_cell_is_selected(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn palette_entry_is_named_in_both_languages(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "p.csv", PRICES, table);
-    let entry = entries(Scope::Document { others: &[] })
+    let entry = entries(PaletteGroupScope::Document { others: &[] })
         .into_iter()
         .find(|entry| entry.name == "table: copy as markdown")
         .expect("the palette has the entry");

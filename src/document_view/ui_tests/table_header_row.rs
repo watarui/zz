@@ -17,7 +17,7 @@ use crate::actions::{
     FilterByCell, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
     UseRowAsHeader,
 };
-use crate::palette::{Scope, entries};
+use crate::palette::{PaletteGroupScope, entries};
 use crate::test_support::{act, keys};
 
 /// 表の上に題の行がある（表計算ソフトから書き出した表によくある形）
@@ -233,7 +233,7 @@ fn header_row_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn palette_has_the_header_row_entries_in_both_languages(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "t.csv", TITLED, table);
-    let all = entries(Scope::Document { others: &[] });
+    let all = entries(PaletteGroupScope::Document { others: &[] });
     for (english, label, japanese) in [
         (
             "table: use this row as header",

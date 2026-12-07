@@ -109,8 +109,10 @@ impl Workspace {
     fn palette_entries(&self, cx: &App) -> Vec<palette::Entry> {
         let others = self.other_documents(cx);
         let scope = match self.active_pane() {
-            Some(Pane::Diff(_)) => palette::Scope::Diff,
-            Some(Pane::Document(_)) | None => palette::Scope::Document { others: &others },
+            Some(Pane::Diff(_)) => palette::PaletteGroupScope::Diff,
+            Some(Pane::Document(_)) | None => {
+                palette::PaletteGroupScope::Document { others: &others }
+            }
         };
         palette::entries(scope)
     }
