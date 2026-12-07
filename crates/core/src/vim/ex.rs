@@ -111,7 +111,7 @@ pub enum ExCommand {
         source: InsertSource,
     },
     /// `:!コマンド`
-    Shell(String),
+    External(String),
     /// `:{範囲}!コマンド`
     Filter {
         lines: Range<usize>,
@@ -252,7 +252,7 @@ impl ExCommand {
                     lines,
                     command: command.to_string(),
                 },
-                None => Self::Shell(command.to_string()),
+                None => Self::External(command.to_string()),
             });
         }
         if let Some(flags) = body.strip_prefix('&') {
@@ -328,7 +328,7 @@ impl ExCommand {
             "r" | "read" => {
                 let source = match argument.strip_prefix('!') {
                     Some(command) if !command.trim_matches(is_space).is_empty() => {
-                        InsertSource::Shell(command.trim_matches(is_space).to_string())
+                        InsertSource::External(command.trim_matches(is_space).to_string())
                     }
                     Some(_) => return None,
                     None if argument.is_empty() => return None,

@@ -109,7 +109,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::Marks => self.list_marks(),
             ExCommand::WorkingDirectory => self.out.push(VimEffect::ShowDirectory),
             ExCommand::Read { to, source } => self.read_into(to, source),
-            ExCommand::Shell(command) => self.out.push(VimEffect::RunShell(command)),
+            ExCommand::External(command) => self.out.push(VimEffect::RunExternal(command)),
             ExCommand::Filter { lines, command } => {
                 self.vim.mode = Mode::Normal;
                 let start = self.text.line_range_with_newline(lines.start).start;

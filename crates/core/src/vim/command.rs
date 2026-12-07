@@ -94,7 +94,7 @@ pub enum VimEffect {
         newline_before: bool,
     },
     /// `:!コマンド`（出力をステータスバーに出す）
-    RunShell(String),
+    RunExternal(String),
     /// `:{範囲}!コマンド`（範囲の行を標準入力に渡し、出力で置き換える）
     FilterThroughExternal {
         range: Range<usize>,
@@ -145,7 +145,7 @@ impl VimEffect {
             | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory
-            | Self::RunShell(_)
+            | Self::RunExternal(_)
             // テキストを変えるコマンドなら、Action を受けた側が止める
             | Self::RunApp(_) => false,
         }
@@ -174,7 +174,7 @@ pub enum ScreenPosition {
 pub enum InsertSource {
     File(String),
     /// コマンドの標準出力
-    Shell(String),
+    External(String),
 }
 
 /// タブ（Vim のバッファ）を扱う Ex コマンドの頼み

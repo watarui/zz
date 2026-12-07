@@ -94,7 +94,7 @@ impl DocumentView {
                     }
                 }
             }
-            InsertSource::Shell(command) => {
+            InsertSource::External(command) => {
                 // 待っている間に打った分で差し込む位置がずれていないか、終わってから比べる（Rope の写しは安い）
                 let before = self.state.read(cx).text().clone();
                 self.spawn_command(

@@ -228,7 +228,7 @@ fn file_and_tab_requests() {
         ("sav!", &[]),
         ("e!", &[VimEffect::Revert]),
         ("pwd", &[VimEffect::ShowDirectory]),
-        ("!ls -l", &[VimEffect::RunShell("ls -l".into())]),
+        ("!ls -l", &[VimEffect::RunExternal("ls -l".into())]),
     ];
     for (input, expected) in cases {
         assert_eq!(run("|a", input).others, expected, ":{input}");
@@ -260,7 +260,7 @@ fn read_file_or_command_output() {
     assert_eq!(
         insert("a\n|b", "r !date"),
         [VimEffect::InsertLines {
-            source: InsertSource::Shell("date".into()),
+            source: InsertSource::External("date".into()),
             at: 3,
             newline_before: true,
         }],

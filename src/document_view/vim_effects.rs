@@ -359,7 +359,7 @@ impl DocumentView {
                 at,
                 newline_before,
             } => self.insert_from(source, at, newline_before, window, cx),
-            VimEffect::RunShell(command) => self.run_shell(command, window, cx),
+            VimEffect::RunExternal(command) => self.run_shell(command, window, cx),
             VimEffect::FilterThroughExternal { range, command } => {
                 self.filter(range, command, window, cx)
             }
