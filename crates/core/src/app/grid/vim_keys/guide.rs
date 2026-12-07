@@ -4,11 +4,17 @@
 //!   （読み替えられる）割り当ての行だけを渡す
 //! - オペレータ（`d` `y` `c`）のあとは、割り当ての表の行をキーを打ったときと同じ入口（親の `meaning`）で読み替えて
 //!   作る。手書きの表は持たない（テキストのオペレータのあとは代表的なモーションの表）
+//! - 基本のキーの一覧（F1・`<Leader>?`）は、テキストと同じ作り方で、並べる割り当て先を表の言葉で書く。キーは、
+//!   割り当ての表の行を台帳と同じ入口（`ledger::table_meaning`）で読み替えて引く
 
 use std::borrow::Cow;
 
-use super::{Grid, GridKey, Span, meaning, translated};
-use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader};
+use super::ledger::table_meaning;
+use super::{
+    Caret, FindRequest, Grid, GridKey, Motion, Operator, Place, Shape, Span, meaning, translated,
+};
+use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, key_name};
+use crate::vim::overview::{self, Section, item};
 use crate::vim::{GuideEntry, KeyGuide, Waiting};
 
 impl Grid {
@@ -31,12 +37,10 @@ impl Grid {
         let place = self.place()?;
         let settings = &self.settings;
         if let Waiting::Operator(_) = waiting {
-            return Some(KeyGuide {
-                contents: Vec::new(),
-                more: 0,
-                entries: after_operator(settings.bindings, &settings.leader, place),
-                note: None,
-            });
+            return Some(KeyGuide::listing(
+                after_operator(settings.bindings, &settings.leader, place),
+                None,
+            ));
         }
         let accepted: Vec<Binding> = settings
             .bindings
@@ -46,6 +50,136 @@ impl Grid {
             .collect();
         Some(waiting.guide(&accepted, &settings.leader))
     }
+
+    /// 基本のキーの一覧（F1・`<Leader>?`）。モードによらず、Normal で打つ今の割り当てのキー。
+    /// セルを書いている途中は `None`
+    #[must_use]
+    pub fn key_guide_overview(&self) -> Option<KeyGuide> {
+        self.place()?;
+        let settings = &self.settings;
+        let key = |&target: &GridKey| table_key(settings.bindings, &settings.leader, target);
+        Some(overview::build(TABLE, key, &settings.leader))
+    }
+}
+
+/// 表の基本のキーの一覧（Normal で打つキーの、表での意味）
+const TABLE: &[Section<GridKey>] = &[
+    Section {
+        title: overview::MOVE,
+        items: &[
+            item(
+                &[
+                    GridKey::Move(Motion::Left),
+                    GridKey::Move(Motion::Down),
+                    GridKey::Move(Motion::Up),
+                    GridKey::Move(Motion::Right),
+                ],
+                overview::ARROWS,
+            ),
+            item(
+                &[
+                    GridKey::Move(Motion::NextCell),
+                    GridKey::Move(Motion::PreviousCell),
+                ],
+                crate::text!("Next / previous cell"),
+            ),
+            item(
+                &[
+                    GridKey::Move(Motion::RowStart),
+                    GridKey::Move(Motion::RowEnd),
+                ],
+                crate::text!("First / last cell of the row"),
+            ),
+            item(
+                &[
+                    GridKey::Move(Motion::FirstRow),
+                    GridKey::Move(Motion::LastRow),
+                ],
+                crate::text!("First / last row"),
+            ),
+            item(
+                &[
+                    GridKey::Move(Motion::HalfPageDown),
+                    GridKey::Move(Motion::HalfPageUp),
+                ],
+                overview::HALF_PAGE,
+            ),
+        ],
+    },
+    Section {
+        title: overview::EDIT,
+        items: &[
+            item(
+                &[GridKey::Edit(Caret::Start), GridKey::Edit(Caret::End)],
+                crate::text!("Edit the cell from its start / end"),
+            ),
+            item(
+                &[
+                    GridKey::OpenRow(Place::After),
+                    GridKey::OpenRow(Place::Before),
+                ],
+                crate::text!("Add a row below / above and edit it"),
+            ),
+            item(
+                &[
+                    GridKey::Operator(Operator::Delete),
+                    GridKey::Operator(Operator::Change),
+                    GridKey::Operator(Operator::Yank),
+                ],
+                overview::OPERATORS,
+            ),
+            item(
+                &[GridKey::Apply(Operator::Delete, Span::Cells)],
+                crate::text!("Cut the cell (it is emptied)"),
+            ),
+            item(
+                &[GridKey::Paste(Place::After), GridKey::Paste(Place::Before)],
+                overview::PASTE,
+            ),
+            item(&[GridKey::Undo, GridKey::Redo], overview::UNDO_REDO),
+        ],
+    },
+    Section {
+        title: overview::SELECT_AND_SEARCH,
+        items: &[
+            item(
+                &[
+                    GridKey::ToggleVisual(Shape::Cells),
+                    GridKey::ToggleVisual(Shape::Rows),
+                ],
+                crate::text!("Select cells / rows"),
+            ),
+            item(
+                &[GridKey::Find(FindRequest::Open)],
+                crate::text!("Open the find bar"),
+            ),
+            item(
+                &[
+                    GridKey::Find(FindRequest::Next),
+                    GridKey::Find(FindRequest::Previous),
+                ],
+                overview::MATCHES,
+            ),
+            item(&[GridKey::CommandLine], overview::EX),
+        ],
+    },
+];
+
+/// 表での意味が `target` になる、Normal のキー（割り当ての表の順で初めのもの）
+fn table_key(bindings: &[Binding], leader: &Leader, target: GridKey) -> Option<String> {
+    bindings
+        .iter()
+        .filter(|binding| binding.places.contains(keymap::Place::Normal))
+        .find(|binding| {
+            table_meaning(
+                bindings,
+                leader,
+                binding.lead,
+                binding.chord,
+                keymap::Place::Normal,
+            ) == Some(target)
+        })
+        .map(|binding| key_name(binding.lead, binding.chord))
 }
 
 /// 前置き `lead` を打ったあとの待ち（そのあとに表が受けるキーがあるものだけ）

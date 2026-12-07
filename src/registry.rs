@@ -53,8 +53,8 @@ use crate::actions::{
     SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
     ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
-    ToggleInvisibles, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly, ToggleTable,
-    ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly,
+    ToggleTable, ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -737,6 +737,10 @@ pub fn commands() -> Vec<Command> {
             zz_core::text!("Show Keys"),
             &["keybindings shortcuts keymap vim cheat sheet help"],
         ),
+        // 受けるのはタブの画面（本文か表にフォーカスがあるときだけ開く）
+        command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
+            .key(Exact("f1"))
+            .about(zz_core::text!("Key Guide")),
         command(CommandId::OpenThemesFolder, OpenThemesFolder)
             .palette(
                 PaletteGroup::Workspace,

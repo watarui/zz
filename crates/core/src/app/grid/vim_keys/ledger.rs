@@ -90,8 +90,8 @@ fn places_of(bindings: &[Binding], lead: Option<Lead>, chord: Chord) -> [keymap:
     ]
 }
 
-/// 表での意味。キーを打ったときと同じ入口から引く
-fn table_meaning(
+/// 表での意味。キーを打ったときと同じ入口から引く（基本のキーの一覧もこれで引く）
+pub(super) fn table_meaning(
     bindings: &[Binding],
     leader: &Leader,
     lead: Option<Lead>,

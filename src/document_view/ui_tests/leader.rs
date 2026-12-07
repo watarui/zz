@@ -73,7 +73,7 @@ fn the_leader_hints_come_sooner(cx: &mut TestAppContext) {
     // キーの文字の順（設定で足したキーも同じ並べ方）
     assert_eq!(
         hinted(&view, cx),
-        Some(["/", "d", "f", "k", "p"].map(String::from).to_vec())
+        Some(["/", "?", "d", "f", "k", "p"].map(String::from).to_vec())
     );
     keys(cx, "<esc>");
     assert_eq!(hinted(&view, cx), None);

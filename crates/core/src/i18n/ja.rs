@@ -46,6 +46,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         ": opens like the command palette and lists matching Ex commands as you type",
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
     ),
+    ("<Leader> (app commands)", "<Leader>（アプリのコマンド）"),
     (
         "A Ctrl key after `g` `z` `Z` `]` `[` or after a key that waits for a character (`f` `t` `r` `m` `q` `@` and so on) drops the half-typed command and does nothing (`Ctrl-d` after `r` replaces with that control character)",
         "`g` `z` `Z` `]` `[` のあと、または文字を待つキー（`f` `t` `r` `m` `q` `@` など）のあとに Ctrl のキーを打つと、打ちかけのコマンドを捨てて何もしない（`r` のあとの `Ctrl-d` は、その制御文字で置き換える）",
@@ -128,6 +129,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "下に空の行を足す（回数でその行数）",
     ),
     ("Add a row above and edit it", "上に行を足して書き始める"),
+    (
+        "Add a row below / above and edit it",
+        "下 / 上に行を足して書き始める",
+    ),
     ("Add a row below and edit it", "下に行を足して書き始める"),
     (
         "Add more on each selected line (makes a sequence)",
@@ -421,6 +426,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルから右のセルを切り取る（セルは空になる）",
     ),
     (
+        "Cut the cell (it is emptied)",
+        "セルを切り取る（セルは空になる）",
+    ),
+    (
         "Cut the selection (selected rows are removed, cells are emptied)",
         "選んだ範囲を切り取る（選んだ行は消え、セルは空になる）",
     ),
@@ -431,6 +440,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
     ("Decision", "決めたこと"),
     ("Delete", "消す"),
+    (
+        "Delete / change / copy, then a motion",
+        "消す / 書き換える / コピーする（続けてモーション）",
+    ),
     ("Delete Columns", "列を削除"),
     ("Delete Rows", "行を削除"),
     (
@@ -441,6 +454,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Delete rows up to the first row", "最初の行までの行を消す"),
     ("Delete the Next Character", "後ろの文字を消す"),
     ("Delete the Previous Character", "前の文字を消す"),
+    ("Delete the character", "カーソルの文字を消す"),
     (
         "Delete the character before the cursor",
         "カーソルの前の文字を消す",
@@ -530,6 +544,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
     (
+        "Edit the cell from its start / end",
+        "セルを先頭 / 末尾から書き始める",
+    ),
+    (
         "Edit the cell with its content selected",
         "セルの中身を選んだ状態で書き始める",
     ),
@@ -564,6 +582,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)",
         "Insert で空白の前で Enter を打つと、カーソルの後ろの空白を消す（`foo  bar` の foo の直後で Enter を打つと、次の行は `bar`）",
     ),
+    (
+        "Esc closes this list. Any other key closes it and works as usual",
+        "Esc で閉じる。ほかのキーを打つと、閉じてそのキーがそのまま効く",
+    ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
@@ -580,6 +602,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Find bar", "検索バー"),
     ("Find bar fields", "検索バーの入力欄"),
     ("First / last cell of the row", "行の最初 / 最後のセルへ"),
+    ("First / last line", "最初 / 最後の行へ"),
+    ("First / last row", "最初 / 最後の行へ"),
     ("First cell of the row", "行の最初のセルへ"),
     ("First key", "最初のキー"),
     (
@@ -622,6 +646,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "最後の行へ（回数があればその行へ）",
     ),
     ("Go to the other end of the selection", "選択の反対の端へ"),
+    ("Half a screen down / up", "半画面下 / 上へスクロールする"),
     (
         "Handy for code, as the selection follows its structure. The Vim keys of zz would need to read the structure of the code, which they do not now",
         "コードの組み立てに沿って選べるので、コードには便利。zz の Vim のキーがコードの組み立てを読めるようにする必要があり、今は読めない",
@@ -730,6 +755,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert at the very start of the line",
         "行頭（字下げの前）から入力する",
     ),
+    (
+        "Insert before / after the cursor",
+        "カーソルの前 / 後ろから入力する",
+    ),
     ("Insert before the cursor", "カーソルの前から入力する"),
     (
         "Insert on every line at the left / right edge; swap the left and right corners; extend to the line ends",
@@ -814,6 +843,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "選択とその文字列を残し、E353 を知らせて失敗する（マクロは止まる）。`\"_` なら何もしない",
     ),
     ("Key", "キー"),
+    ("Key Guide", "キーガイド"),
     ("Keys", "キー"),
     ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
@@ -839,6 +869,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Last yank", "最後にヤンクしたもの"),
     ("Left", "左へ"),
+    ("Left / down / up / right", "左 / 下 / 上 / 右へ"),
     (
         "Left out for now to keep things simple. `:!` with a range does the same (`:1,5!sort`)",
         "今はシンプルさのために入れない。範囲を付けた `:!` で同じことができる（`:1,5!sort`）",
@@ -908,6 +939,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
+    ("Move", "移動"),
     ("Move Down", "下へ"),
     ("Move Left", "左へ"),
     ("Move Right", "右へ"),
@@ -974,6 +1006,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("New tab", "新しいタブ"),
     ("Newest First", "新しい順"),
     ("Next / previous cell", "次 / 前のセルへ"),
+    ("Next / previous match", "次 / 前の一致へ"),
     ("Next Field of the Find Bar", "検索バーの次の欄へ"),
     ("Next Item in the List", "一覧の次の項目へ"),
     ("Next Tab", "次のタブ"),
@@ -988,6 +1021,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Next tab (a count moves that many tabs)",
         "次のタブ（回数でその数だけ進む）",
     ),
+    ("Next word / back a word", "次の単語へ / 単語の先頭へ戻る"),
     ("No Header Row", "見出しの行なし"),
     (
         "No built-in way to jump to any place on the screen with a couple of keys (plugins add one)",
@@ -1110,6 +1144,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルを開く（:e ~/memo.txt）",
     ),
     ("Open a line above and insert", "上に行を開いて入力する"),
+    (
+        "Open a line below / above and insert",
+        "下 / 上に行を開いて入力する",
+    ),
     ("Open a line below and insert", "下に行を開いて入力する"),
     ("Open the find bar", "検索バーを開く"),
     ("Open the list of zz keys", "zz のキーの一覧を開く"),
@@ -1140,6 +1178,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
     ("Paste", "ペースト"),
+    ("Paste after / before", "後ろ / 前に貼る"),
     (
         "Paste after the cursor (rows go below)",
         "カーソルの後ろに貼る（行は下に）",
@@ -1422,6 +1461,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルを検索（開いているタブ・最近使ったファイル・同じフォルダ）",
     ),
     ("Search forward", "次へ検索する"),
+    ("Search forward / backward", "次 / 前へ検索する"),
     (
         "Search forward for the selected text",
         "選んだ文字列を次へ検索する",
@@ -1460,8 +1500,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Select a block (Visual Block)",
         "矩形で選ぶ（Visual Block）",
     ),
+    ("Select and search", "選択と検索"),
     ("Select cells", "セルを選ぶ"),
+    ("Select cells / rows", "セル / 行を選ぶ"),
     ("Select characters (Visual)", "文字単位で選ぶ（Visual）"),
+    (
+        "Select characters / lines / a block",
+        "文字 / 行 / 矩形で選ぶ",
+    ),
     ("Select lines (Visual Line)", "行単位で選ぶ（Visual Line）"),
     (
         "Select mode (`gh`): typing replaces the selection, as in other editors",
@@ -1560,6 +1606,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Start / end of the last selection",
         "直前の選択の始まり・終わり",
     ),
+    ("Start / end of the line", "行頭 / 行末へ"),
     ("Start of the screen line", "段（折り返した見た目の行）の頭"),
     ("Start or extend a selection", "選択を始める・広げる"),
     ("Status", "状態"),
@@ -1880,6 +1927,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "続けて打つと Normal に戻る",
     ),
     ("Undo", "取り消す"),
+    ("Undo / redo", "取り消す / やり直す"),
     (
         "Undo all the changes on the last changed line",
         "最後に変えた行の変更をまとめて戻す",

@@ -90,6 +90,7 @@ p = "command_palette.toggle"     # Command palette
 "/" = "search.find"              # Find bar
 d = "git.compare_with_head"      # Compare with the last commit
 k = "zz.show_keys"               # Key list
+"?" = "key_guide.toggle"         # Key guide
 "##;
 
 #[cfg(test)]

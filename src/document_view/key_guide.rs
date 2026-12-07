@@ -9,6 +9,11 @@
 //! レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで先に並べる（`a  one two↵`）。中身を読むのは
 //! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
 //!
+//! F1 と `<Leader>?`（[`ToggleKeyGuide`]）では、待ちがなくてもすぐに、今の画面の基本のキーの一覧を見出しつきで
+//! 同じ帯に出す（Core の [`zz_core::vim::Vim::key_guide_overview`]。表表示では表のもの）。もう一度 F1 か Esc で閉じ、
+//! ほかのキーを打つと閉じてそのキーはそのまま効く（[`DocumentView::overview_key`]。キーの処理のいちばん先に見る）。
+//! Vim を使っていないとき・本文か表にフォーカスがないときは開かない。
+//!
 //! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
 //! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
 //! 出す。帯の高さは描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
@@ -16,13 +21,14 @@
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
-    Styled, Task, TestSupportExt as _, Window, canvas, div, px,
+    AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement, Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::i18n::{Language, translate};
 use zz_core::vim::{KeyGuide, Waiting};
 
 use super::DocumentView;
+use crate::actions::ToggleKeyGuide;
 use crate::rope_text::RopeText;
 
 /// キーガイドの帯（テストで位置を読む）
@@ -47,8 +53,10 @@ pub(super) struct KeyGuideBand {
     shown: bool,
     /// 間を待つタイマー（捨てると止まる）
     timer: Option<Task<()>>,
-    /// 帯を出す場所（待ちが変わるたびに決め直す）
+    /// 帯を出す場所（待ちが変わるたびと、基本のキーの一覧を開け閉めするたびに決め直す）
     placement: Placement,
+    /// 基本のキーの一覧（F1・`<Leader>?`）を出しているか。出している間は、待ちのキーガイドの代わりに出す
+    overview: bool,
 }
 
 /// 帯を出す場所
@@ -72,6 +80,9 @@ pub(super) struct KeyGuideSlots {
 /// 見せる文にしたキーガイド（キーと説明の並びと、最後に添える一言）
 type Lines = (Vec<(String, String)>, Option<&'static str>);
 
+/// 見せる文にした見出しつきの段（見出しと、キーと説明の並び）
+type Sections = Vec<(String, Vec<(String, String)>)>;
+
 /// キーガイドを、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
 fn lines(hints: &KeyGuide, language: Language) -> Lines {
     let contents = hints
@@ -90,17 +101,41 @@ fn lines(hints: &KeyGuide, language: Language) -> Lines {
     (entries, hints.note.map(|note| translate(language, note)))
 }
 
+/// 見出しつきの段（基本のキーの一覧）を、その言語の文にする
+fn sections(guide: &KeyGuide, language: Language) -> Sections {
+    guide
+        .sections
+        .iter()
+        .map(|section| {
+            let entries = section.entries.iter().map(|entry| {
+                let description = translate(language, entry.description);
+                (entry.keys.to_string(), description.to_string())
+            });
+            let title = translate(language, section.title).to_string();
+            (title, entries.collect())
+        })
+        .collect()
+}
+
+/// 修飾キーだけの打鍵か（GPUI は修飾キーを 1 つだけ押して離すと、`shift` などの 1 打鍵にして配る）
+fn is_modifier(keystroke: &Keystroke) -> bool {
+    keystroke.is_modifier_key()
+}
+
+/// 基本のキーの一覧を開く / 閉じるキー（既定は F1。設定で割り当て直したキーも）か
+fn toggles_key_guide(keystroke: &Keystroke, window: &Window) -> bool {
+    window
+        .bindings_for_action(&ToggleKeyGuide)
+        .iter()
+        .any(|binding| binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false))
+}
+
 impl DocumentView {
     /// 今、キーガイドを出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
     /// 表表示では表の Vim の待ちを読む
     fn key_guide_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
         let vim = self.active_vim()?;
-        if !self.config.vim.key_guide {
-            return None;
-        }
-        // 表表示では、セルを書いていない間はタブのフォーカスの置き場所にフォーカスがある
-        let on_editor = self.state.read(cx).focus_handle(cx).is_focused(window);
-        if !(on_editor || self.focus.holder.is_focused(window)) {
+        if !self.config.vim.key_guide || !self.guide_focused(window, cx) {
             return None;
         }
         match self.body.table().map(|pane| pane.read(cx)) {
@@ -109,9 +144,72 @@ impl DocumentView {
         }
     }
 
+    /// 本文か表にフォーカスがあるか（表表示では、セルを書いていない間はタブのフォーカスの置き場所にある）
+    fn guide_focused(&self, window: &Window, cx: &App) -> bool {
+        let on_editor = self.state.read(cx).focus_handle(cx).is_focused(window);
+        on_editor || self.focus.holder.is_focused(window)
+    }
+
+    /// 基本のキーの一覧を出せるか: Vim を使っていて、本文か表にフォーカスがあり、セルを書いていない
+    /// （設定でキーガイドを切っていても、開くと頼まれたものは出す）
+    fn overview_available(&self, window: &Window, cx: &App) -> bool {
+        self.active_vim().is_some()
+            && self.guide_focused(window, cx)
+            && self
+                .body
+                .table()
+                .is_none_or(|pane| !pane.read(cx).is_editing())
+    }
+
+    /// 基本のキーの一覧を開く / 閉じる（F1・`<Leader>?`・ステータスバーの案内）。出せないときは開かない
+    pub(super) fn toggle_key_guide(
+        &mut self,
+        _: &ToggleKeyGuide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_guide.overview {
+            self.close_overview();
+        } else if self.overview_available(window, cx) {
+            self.key_guide.overview = true;
+            self.key_guide.placement = Placement::Measuring;
+        }
+        cx.notify();
+    }
+
+    fn close_overview(&mut self) {
+        self.key_guide.overview = false;
+        self.key_guide.placement = Placement::Measuring;
+    }
+
+    /// 基本のキーの一覧を出している間に打ったキー（キーの処理のいちばん先に見る）。Esc は閉じるだけで、ほかへ回さない
+    /// （`true`）。一覧を開く / 閉じるキー（F1）と修飾キーだけの打鍵はそのまま通す。ほかのキーは閉じてから、
+    /// いつもどおりに処理させる（`false`）
+    pub(super) fn overview_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.key_guide.overview
+            || !self.guide_focused(window, cx)
+            || is_modifier(keystroke)
+            || toggles_key_guide(keystroke, window)
+        {
+            return false;
+        }
+        self.close_overview();
+        cx.notify();
+        keystroke.key == "escape" && !keystroke.modifiers.modified()
+    }
+
     /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
-    /// 待ちを変える箇所が多い（キー・マウス・フォーカス・設定）ので、描くときに見る
+    /// 待ちを変える箇所が多い（キー・マウス・フォーカス・設定）ので、描くときに見る。
+    /// 基本のキーの一覧は、出せなくなったら（フォーカスがほかへ移った・Vim をやめた）閉じる
     fn sync_key_guide(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.key_guide.overview && !self.overview_available(window, cx) {
+            self.close_overview();
+        }
         let wait = self.key_guide_wait(window, cx);
         if wait == self.key_guide.wait {
             return;
@@ -137,9 +235,15 @@ impl DocumentView {
         self.key_guide = KeyGuideBand::default();
     }
 
-    /// 出しているキーガイド（間が空くまでと、待ちがないときは `None`）。レジスタ・印・マクロの中身も、
-    /// 出しているときにだけ読む
+    /// 出しているキーガイド（基本のキーの一覧を開いていればそれ。ほかは、間が空くまでと待ちがないときは `None`）。
+    /// レジスタ・印・マクロの中身も、出しているときにだけ読む
     pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
+        if self.key_guide.overview {
+            return match self.body.table() {
+                Some(pane) => pane.read(cx).key_guide_overview(),
+                None => Some(self.vim.machine.key_guide_overview()),
+            };
+        }
         if !self.key_guide.shown {
             return None;
         }
@@ -204,23 +308,30 @@ impl DocumentView {
         };
         let placement = self.key_guide.placement;
         let measure = (placement == Placement::Measuring).then(|| self.measure_key_guide(cx));
-        let (entries, note) = lines(&hints, crate::i18n::language());
+        let language = crate::i18n::language();
+        let (entries, note) = lines(&hints, language);
+        let entries: Vec<AnyElement> = entries
+            .into_iter()
+            .map(|(keys, description)| entry_element(keys, description, cx))
+            .collect();
+        // 見出しは帯の幅いっぱいの 1 段にして、その段の項目を続けて並べる
+        let sections: Vec<AnyElement> = sections(&hints, language)
+            .into_iter()
+            .flat_map(|(title, entries)| {
+                let title = div()
+                    .w_full()
+                    .pt_0p5()
+                    .text_color(cx.theme().foreground)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .into_any_element();
+                let entries = entries
+                    .into_iter()
+                    .map(|(keys, description)| entry_element(keys, description, cx));
+                std::iter::once(title).chain(entries).collect::<Vec<_>>()
+            })
+            .collect();
         let theme = cx.theme();
-        let entries = entries.into_iter().map(|(keys, description)| {
-            h_flex()
-                .w(px(ENTRY_WIDTH))
-                .max_w_full()
-                .gap_2()
-                .child(
-                    div()
-                        .min_w(px(KEYS_WIDTH))
-                        .flex_none()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.foreground)
-                        .child(keys),
-                )
-                .child(div().min_w_0().truncate().child(description))
-        });
         let band = div()
             .id(BAND_ID)
             .absolute()
@@ -242,6 +353,7 @@ impl DocumentView {
                 Placement::Measuring => band.bottom_0().border_t_1().opacity(0.),
             })
             .children(entries)
+            .children(sections)
             .children(note.map(|note| div().w_full().child(note)))
             .children(measure)
             .test_support();
@@ -258,6 +370,25 @@ impl DocumentView {
         }
         slots
     }
+}
+
+/// 帯の 1 項目（キーと説明）
+fn entry_element(keys: String, description: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .w(px(ENTRY_WIDTH))
+        .max_w_full()
+        .gap_2()
+        .child(
+            div()
+                .min_w(px(KEYS_WIDTH))
+                .flex_none()
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.foreground)
+                .child(keys),
+        )
+        .child(div().min_w_0().truncate().child(description))
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -307,6 +438,32 @@ mod tests {
             english.get(CONTENT_ROWS),
             Some(&row("\"", "Unnamed register"))
         );
+    }
+
+    /// 基本のキーの一覧の見出し・説明・一言も、日本語に訳がある（`<Leader>` の段は既定の設定のコマンドの名前）
+    #[test]
+    fn the_overview_is_translated() {
+        let vim = zz_core::vim::Vim::new(zz_core::vim::Settings {
+            leader: crate::registry::leader(&zz_core::config::AppConfig::default()),
+            ..zz_core::vim::Settings::default()
+        });
+        let guide = vim.key_guide_overview();
+        let english = sections(&guide, Language::En);
+        let japanese = sections(&guide, Language::Ja);
+        assert_eq!(english.len(), 4);
+        for ((english, english_entries), (japanese, japanese_entries)) in
+            english.iter().zip(&japanese)
+        {
+            assert_ne!(english, japanese);
+            for (english, japanese) in english_entries.iter().zip(japanese_entries) {
+                assert_eq!(english.0, japanese.0);
+                assert_ne!(english.1, japanese.1, "{english:?}");
+            }
+        }
+        let (_, english_note) = lines(&guide, Language::En);
+        let (_, japanese_note) = lines(&guide, Language::Ja);
+        assert!(english_note.is_some());
+        assert_ne!(english_note, japanese_note);
     }
 
     /// 日本語では、どの待ちの説明と一言にも訳がある（英語のまま出るものがない。`<Leader>` のあとは既定の設定の

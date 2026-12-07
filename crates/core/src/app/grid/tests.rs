@@ -1215,6 +1215,35 @@ fn operator_hints_match_the_keys_the_table_takes() {
     }
 }
 
+/// 基本のキーの一覧（F1・`<Leader>?`）は、表で効くキーを段に分けて並べる（割り当ての表を表の言葉に読み替えて引く）。
+/// `<Leader>` の段は設定から。セルを書いている途中は出さない
+#[test]
+fn the_overview_lists_the_keys_the_table_takes() {
+    let grid = with_leader(' ');
+    let guide = grid.grid.key_guide_overview().expect("一覧");
+    let sections: Vec<Vec<String>> = guide
+        .sections
+        .iter()
+        .map(|section| {
+            let keys = section.entries.iter().map(|entry| entry.keys.to_string());
+            keys.collect()
+        })
+        .collect();
+    let expected: [&[&str]; 4] = [
+        &["h j k l", "w b", "0 $", "gg G", "Ctrl-d Ctrl-u"],
+        &["i a", "o O", "d c y", "x", "p P", "u Ctrl-r"],
+        &["v V", "/", "n N", ":"],
+        &["Space f"],
+    ];
+    assert_eq!(
+        sections,
+        expected.map(|keys| keys.iter().map(ToString::to_string).collect::<Vec<_>>())
+    );
+    let mut grid = Harness::new(TABLE);
+    grid.keys("i");
+    assert_eq!(grid.grid.key_guide_overview(), None);
+}
+
 /// 待ち `prefix` のあとで `ch` を打つと受け付けるか。受け付けないとは、打ちかけを捨てるだけで何も変わらないこと
 /// （テキスト・カーソル・モード・選択・入力欄・レジスタ・画面への頼み・クリップボードが同じ）。
 /// 左上のセルを消して（`p` が貼れ、`u` が戻せるように）、3 行目の真ん中（`2gg` も動くように）から始める

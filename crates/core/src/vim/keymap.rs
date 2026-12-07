@@ -173,6 +173,22 @@ impl Lead {
     }
 }
 
+/// 割り当ての表のキーの書き方（キーの台帳とキーガイドの一覧が出す）: 前置きとキーを続ける（`gg` `ZZ`）。
+/// Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、空白は `Space`（前置きのあとは `] Space`）
+#[must_use]
+pub fn key_name(lead: Option<Lead>, chord: Chord) -> String {
+    let key = match chord {
+        Chord::Char(' ') => "Space".to_string(),
+        Chord::Char(ch) => ch.to_string(),
+        Chord::Control(ch) => format!("Ctrl-{ch}"),
+    };
+    match (lead, chord) {
+        (None, _) => key,
+        (Some(lead), Chord::Control(_) | Chord::Char(' ')) => format!("{} {key}", lead.key()),
+        (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
+    }
+}
+
 /// キーを打つ場所（受け付けるキーが違う）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

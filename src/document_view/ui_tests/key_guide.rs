@@ -491,3 +491,156 @@ fn pausing_after_an_at_sign_shows_the_recorded_macros(cx: &mut TestAppContext) {
     assert_eq!(contents(&view, cx), [('a', "xj".to_string())]);
     assert!(drawn(cx));
 }
+
+// MARK: 基本のキーの一覧（F1・`<Leader>?`）
+
+/// 出している基本のキーの一覧の段（見出しと、キーの並び）。一覧を出していなければ `None`
+fn overview(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Option<Vec<(&'static str, Vec<String>)>> {
+    view.read_with(cx, |view, cx| {
+        let guide = view.shown_key_guide(cx)?;
+        let sections = guide.sections.iter().map(|section| {
+            let keys = section.entries.iter().map(|entry| entry.keys.to_string());
+            (section.title, keys.collect())
+        });
+        Some(sections.collect::<Vec<_>>()).filter(|sections| !sections.is_empty())
+    })
+}
+
+/// 段の見出しの並び
+fn titles(sections: &[(&'static str, Vec<String>)]) -> Vec<&'static str> {
+    sections.iter().map(|(title, _)| *title).collect()
+}
+
+/// 見出しの段のキーの並び
+fn section_keys(sections: &[(&'static str, Vec<String>)], title: &str) -> Vec<String> {
+    sections
+        .iter()
+        .find(|(shown, _)| *shown == title)
+        .map_or_default(|(_, keys)| keys.clone())
+}
+
+/// F1 で、間を空けずに基本のキーの一覧を出す（見出しつきの段。`<Leader>` の段は設定のキー）。もう一度 F1 で閉じる。
+/// テキストは変わらない
+#[gpui_kit::test]
+fn f1_opens_the_overview_right_away_and_f1_closes_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "<f1>");
+    let sections = overview(&view, cx).expect("the overview is shown");
+    assert_eq!(
+        titles(&sections),
+        [
+            "Move",
+            "Edit",
+            "Select and search",
+            "<Leader> (app commands)"
+        ]
+    );
+    assert!(
+        section_keys(&sections, "Move").contains(&"h j k l".to_string()),
+        "{sections:?}"
+    );
+    let leader = section_keys(&sections, "<Leader> (app commands)");
+    assert!(leader.contains(&"Space ?".to_string()), "{leader:?}");
+    assert!(drawn(cx), "間を空けずに出す");
+    // 時間がたっても出たまま
+    pause(cx);
+    assert!(drawn(cx));
+    keys(cx, "<f1>");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(text(&view, cx), TEXT);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// `<Leader>?` でも開く（`?` は後ろ向きの検索のまま。`<Leader>` のあとだけ一覧になる）
+#[gpui_kit::test]
+fn leader_and_question_mark_open_the_overview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, " ?");
+    assert!(overview(&view, cx).is_some());
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert!(drawn(cx));
+    keys(cx, "<esc>?");
+    assert_eq!(mode(&view, cx), ModeKind::Command, "`?` だけなら検索");
+    assert_eq!(overview(&view, cx), None);
+}
+
+/// Esc は一覧を閉じるだけ（Visual のまま）。ほかのキーは、閉じてからそのまま効く
+#[gpui_kit::test]
+fn escape_only_closes_the_overview_and_other_keys_still_work(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "v<f1>");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, "<esc>");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(mode(&view, cx), ModeKind::Visual, "Esc は一覧を閉じるだけ");
+    keys(cx, "<esc><f1>j");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(
+        super::text_cursor(&view, cx),
+        "first line\n".len(),
+        "j は効く"
+    );
+    // 続きのキーを待つキーなら、待ちのキーガイドがいつもどおり出る
+    keys(cx, "<f1>g");
+    assert_eq!(overview(&view, cx), None);
+    pause(cx);
+    let shown = hints(&view, cx).expect("the hints are shown");
+    assert!(
+        shown.contains(&row("g", "Go to the first line")),
+        "{shown:?}"
+    );
+}
+
+/// 表表示では、表で効くキーの一覧を出す。ほかのキーは閉じてから表で効く
+#[gpui_kit::test]
+fn the_overview_in_the_table_view_lists_the_table_keys(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "<f1>");
+    let sections = overview(&view, cx).expect("the overview is shown");
+    assert_eq!(
+        section_keys(&sections, "Select and search"),
+        ["v V", "/", "n N", ":"]
+    );
+    assert!(drawn(cx));
+    keys(cx, "j");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    assert_eq!(super::cursor(&view, cx), (1, 0));
+}
+
+/// 設定でキーガイドを切っていても、F1 の一覧は出す（開くと頼まれたもの）
+#[gpui_kit::test]
+fn the_overview_opens_even_with_the_key_guide_setting_off(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |config| {
+        config.vim.key_guide = false;
+    });
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    assert!(drawn(cx));
+}
+
+/// Vim を使っていなければ開かない
+#[gpui_kit::test]
+fn the_overview_needs_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, without_vim);
+    keys(cx, "<f1>");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+}
+
+/// フォーカスがほかへ移ったら（検索バーを開いた）閉じる
+#[gpui_kit::test]
+fn moving_the_focus_away_closes_the_overview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "<f1>");
+    assert!(drawn(cx));
+    act(cx, ShowFind);
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+}

@@ -717,7 +717,7 @@ impl DocumentView {
         }
     }
 
-    /// 検索・同じ語を選ぶ・表示の切り替えのアクションを受ける
+    /// 検索・同じ語を選ぶ・表示の切り替え・キーガイドのアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             .on_action(cx.listener(Self::show_find))
@@ -731,5 +731,6 @@ impl DocumentView {
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_read_only))
+            .on_action(cx.listener(Self::toggle_key_guide))
     }
 }

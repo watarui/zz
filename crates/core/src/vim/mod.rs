@@ -34,9 +34,10 @@ pub use command::{
     Command, InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
     VimOption,
 };
+pub(crate) use guide::overview;
 pub use guide::{
-    CONTENT_ROWS, GuideContent, GuideEntry, KEY_GUIDE_DELAY, KeyGuide, LEADER_GUIDE_DELAY,
-    PREVIEW_WIDTH, Waiting,
+    CONTENT_ROWS, GuideContent, GuideEntry, GuideSection, KEY_GUIDE_DELAY, KeyGuide,
+    LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, View, Viewport};

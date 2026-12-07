@@ -11,6 +11,9 @@
 //! レジスタ（`"`）・印（`'` とバッククォート）・マクロ（`@`）の待ちでは、表の前に、中身のあるものを中身つきで並べる
 //! （[`Vim::key_guide`]。[`GuideContent`]）。覚えているものとテキストを読むだけで、中身は先頭の数十文字しか
 //! 取り出さない（大きなレジスタやとても長い 1 行を写さない）。
+//!
+//! 待ちがなくても、F1 と `<Leader>?` で「基本のキー」の一覧を見出しつきの段（[`GuideSection`]）で出す
+//! （[`Vim::key_guide_overview`]。並べるものは `overview` のデータで、キーは今の割り当てから引く）。
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -24,6 +27,8 @@ use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
 use super::keymap::{self, Binding, Bound, Chord, Lead, Leader, Place, place};
+
+pub(crate) mod overview;
 use super::state::{
     CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, READ_ONLY_REGISTERS,
     Register,
@@ -65,7 +70,7 @@ pub const PREVIEW_WIDTH: usize = 30;
 /// とても長い 1 行の全体は取り出さない）
 const LINE_HEAD_BYTES: usize = 256;
 
-/// 1 つの待ちで出すキーガイド
+/// 1 つの待ちで出すキーガイド（と、基本のキーの一覧）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyGuide {
     /// 中身つきの行（表より前に出す。レジスタ・印・マクロの待ちで、中身のあるものがあるときだけ）
@@ -73,8 +78,18 @@ pub struct KeyGuide {
     /// 中身があるのに [`Self::contents`] に出し切れなかった件数
     pub more: usize,
     pub entries: Vec<GuideEntry>,
-    /// 一覧のあとに添える一言（英語。一覧が代表的なものだけのとき）
+    /// 見出しつきの段（[`Self::entries`] のあとに出す。基本のキーの一覧だけで、待ちのキーガイドでは空）
+    pub sections: Vec<GuideSection>,
+    /// 一覧のあとに添える一言（英語。一覧が代表的なものだけのときと、基本のキーの一覧の閉じ方）
     pub note: Option<&'static str>,
+}
+
+/// 見出しつきの段（基本のキーの一覧の「移動」「編集」など）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuideSection {
+    /// 見出し（英語。Shell が今の言語に訳す）
+    pub title: &'static str,
+    pub entries: Vec<GuideEntry>,
 }
 
 /// 続きのキーの待ち（キーガイドを出すもの）。次の 1 文字なら何でもよい待ち（`r` `f` `t`）と、回数・レジスタだけを
@@ -140,6 +155,12 @@ impl Vim {
             more,
             ..waiting.guide(self.settings.bindings, &self.settings.leader)
         })
+    }
+
+    /// 基本のキーの一覧（F1・`<Leader>?`）。モードによらず、Normal で打つ今の割り当てのキー
+    #[must_use]
+    pub fn key_guide_overview(&self) -> KeyGuide {
+        overview::text(self.settings.bindings, &self.settings.leader)
     }
 }
 
@@ -498,46 +519,44 @@ impl Waiting {
     /// キーの割り当ての表（`bindings`）から、`<Leader>` のあとは `leader` から作る
     #[must_use]
     pub fn guide(self, bindings: &[Binding], leader: &Leader) -> KeyGuide {
-        let listed = |parts: &[&[GuideEntry]]| KeyGuide {
-            contents: Vec::new(),
-            more: 0,
-            entries: parts.concat(),
-            note: None,
-        };
-        let after = |lead: Lead, place: Place| KeyGuide {
-            contents: Vec::new(),
-            more: 0,
-            entries: after_lead(bindings, lead, place),
-            note: None,
-        };
+        let listed = |parts: &[&[GuideEntry]]| KeyGuide::listing(parts.concat(), None);
+        let after =
+            |lead: Lead, place: Place| KeyGuide::listing(after_lead(bindings, lead, place), None);
         match self {
             Self::G(place) => after(Lead::G, place),
             // `Z` は Normal でだけ待つ。`z` はどこで打っても同じキーを受け付ける
             Self::Close => after(Lead::Z, Place::Normal),
             Self::Scroll => after(Lead::Scroll, Place::Normal),
             Self::Bracket(direction, place) => after(Lead::Bracket(direction), place),
-            Self::Operator(operator) => KeyGuide {
-                contents: Vec::new(),
-                more: 0,
-                entries: match operator {
+            Self::Operator(operator) => KeyGuide::listing(
+                match operator {
                     // `gww` は `gw` と `w`（次の語まで）。`gwgw` は `g` のあとのキーガイドに出る
                     Operator::FormatKeepCursor => OPERATOR_TARGETS.to_vec(),
                     _ => [&[line_key(operator)], OPERATOR_TARGETS].concat(),
                 },
-                note: Some(crate::text!("Any other motion or text object works too")),
-            },
+                Some(crate::text!("Any other motion or text object works too")),
+            ),
             Self::TextObject => listed(&[TEXT_OBJECTS]),
             Self::Register => listed(&[REGISTERS]),
             Self::SetMark => listed(&[SET_MARK]),
             Self::JumpMark => listed(&[JUMP_MARK]),
             Self::Record => listed(&[RECORD]),
             Self::Play => listed(&[PLAY]),
-            Self::Leader(_) => KeyGuide {
-                contents: Vec::new(),
-                more: 0,
-                entries: after_leader(leader),
-                note: None,
-            },
+            Self::Leader(_) => KeyGuide::listing(after_leader(leader), None),
+        }
+    }
+}
+
+impl KeyGuide {
+    /// 中身つきの行と見出しつきの段のない、キーの表だけのキーガイド
+    #[must_use]
+    pub const fn listing(entries: Vec<GuideEntry>, note: Option<&'static str>) -> Self {
+        Self {
+            contents: Vec::new(),
+            more: 0,
+            entries,
+            sections: Vec::new(),
+            note,
         }
     }
 }

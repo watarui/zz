@@ -350,6 +350,11 @@ impl GridPane {
         self.grid.key_guide()
     }
 
+    /// 基本のキーの一覧（表で効くキー。セルを書いている途中は `None`）
+    pub(super) fn key_guide_overview(&self) -> Option<KeyGuide> {
+        self.grid.key_guide_overview()
+    }
+
     /// カーソルの行の、上端と下端（ウインドウの座標。表が最後に配置した場所とスクロールから求める）。
     /// キーガイドの帯がカーソルの行にかかるかを見る。見せる行にないときは `None`
     pub(super) fn cursor_row_span(&self, cx: &App) -> Option<(Pixels, Pixels)> {

@@ -19,7 +19,9 @@ use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::{Language, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
-use crate::vim::keymap::{self, Bound, Chord, Lead, Leader, Operator, Origin, Place, Places};
+use crate::vim::keymap::{
+    self, Bound, Chord, Lead, Leader, Operator, Origin, Place, Places, key_name,
+};
 use crate::vim::ledger::{self, Row, Stance};
 use crate::vim::{GuideEntry, ledger::Note};
 
@@ -646,21 +648,6 @@ impl Doc {
             ],
             &rows,
         );
-    }
-}
-
-/// 割り当ての表のキーの書き方: 前置きとキーを続ける（`gg` `ZZ`）。Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、
-/// 空白は `Space`（前置きのあとは `] Space`）
-fn key_name(lead: Option<Lead>, chord: Chord) -> String {
-    let key = match chord {
-        Chord::Char(' ') => "Space".to_string(),
-        Chord::Char(ch) => ch.to_string(),
-        Chord::Control(ch) => format!("Ctrl-{ch}"),
-    };
-    match (lead, chord) {
-        (None, _) => key,
-        (Some(lead), Chord::Control(_) | Chord::Char(' ')) => format!("{} {key}", lead.key()),
-        (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
     }
 }
 
