@@ -86,11 +86,54 @@ impl Clicked {
     }
 }
 
-/// 表のセルのメニューの並び: まとまりの順に、間に区切りを入れ、まとまりの中はコマンドの表の順。
-/// 並べ替えの区画の頭に「この列で並べ替え」（値の一覧から作る入れ子のメニュー）を置く
-pub(in crate::document_view) fn cell_menu(clicked: Clicked) -> Vec<Entry> {
+/// 右クリックメニューに出す項目の範囲（右クリックした所に何があるかで決まる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::document_view) enum MenuScope {
+    /// セル・行番号・列の見出し: すべての項目
+    Cell,
+    /// 行はあるがセルのない所（最後の列より右）: 行に当てる項目と、セルによらない項目
+    Row,
+    /// 行もない所（最後の行より下・左上の角など）: セルによらない項目だけ
+    Table,
+}
+
+impl MenuScope {
+    /// `group` の項目が当たるもの（セル・行・表）。右クリックした所にそれがなければ出さない
+    fn of(group: CellMenuGroup) -> Self {
+        match group {
+            CellMenuGroup::Copy
+            | CellMenuGroup::CopyAs
+            | CellMenuGroup::Paste
+            | CellMenuGroup::Columns
+            | CellMenuGroup::FilterByCell => Self::Cell,
+            CellMenuGroup::Rows | CellMenuGroup::HeaderRow => Self::Row,
+            CellMenuGroup::Sort
+            | CellMenuGroup::Filter
+            | CellMenuGroup::NoHeaderRow
+            | CellMenuGroup::View
+            | CellMenuGroup::Palette => Self::Table,
+        }
+    }
+
+    /// `needs`（項目が当たるもの）がこの範囲にあるか
+    fn has(self, needs: Self) -> bool {
+        match self {
+            Self::Cell => true,
+            Self::Row => needs != Self::Cell,
+            Self::Table => needs == Self::Table,
+        }
+    }
+}
+
+/// 表の右クリックメニューの並び: まとまりの順に、間に区切りを入れ、まとまりの中はコマンドの表の順。
+/// 並べ替えの区画の頭に「この列で並べ替え」（値の一覧から作る入れ子のメニュー）を置く。
+/// `scope` にないもの（セルのない所ではセル・列に当てる項目）は出さず、空になったまとまりは区切りごと除く
+pub(in crate::document_view) fn table_menu(clicked: Clicked, scope: MenuScope) -> Vec<Entry> {
     let commands = registry::commands();
     let group = |group| -> Vec<Entry> {
+        if !scope.has(MenuScope::of(group)) {
+            return Vec::new();
+        }
         commands
             .iter()
             .filter_map(|command| {
@@ -109,10 +152,10 @@ pub(in crate::document_view) fn cell_menu(clicked: Clicked) -> Vec<Entry> {
     let joined = |groups: &[CellMenuGroup]| -> Vec<Entry> {
         groups.iter().flat_map(|&each| group(each)).collect()
     };
-    let sort_by_column = Entry::Submenu {
+    let sort_by_column = (scope == MenuScope::Cell).then(|| Entry::Submenu {
         label: t("Sort by This Column"),
         entries: sort_entries(clicked.read_only),
-    };
+    });
     sections([
         joined(&[
             CellMenuGroup::Copy,
@@ -121,12 +164,14 @@ pub(in crate::document_view) fn cell_menu(clicked: Clicked) -> Vec<Entry> {
         ]),
         group(CellMenuGroup::Rows),
         group(CellMenuGroup::Columns),
-        std::iter::once(sort_by_column)
+        sort_by_column
+            .into_iter()
             .chain(group(CellMenuGroup::Sort))
             .collect(),
         joined(&[CellMenuGroup::FilterByCell, CellMenuGroup::Filter]),
-        group(CellMenuGroup::HeaderRow),
+        joined(&[CellMenuGroup::HeaderRow, CellMenuGroup::NoHeaderRow]),
         group(CellMenuGroup::View),
+        group(CellMenuGroup::Palette),
     ])
 }
 
@@ -136,31 +181,50 @@ pub(super) enum MenuTarget {
     Cell(CellPos),
     Row(usize),
     Column(usize),
+    /// 行の、最後の列より右（セルのない所。固定した見出しの行でも）
+    RowEnd(usize),
+    /// 行のない所（最後の行より下・左上の角・列の番号の段の、最後の列より右）
+    Table,
 }
 
 impl MenuTarget {
     /// 選んでいる範囲の中を右クリックしたか（中なら、選択はそのままにしてメニューを出す）。
-    /// 行番号・列の見出しは、行ごと・列ごとに選んでいるときだけ中とみなす
+    /// 行番号・行のセルのない所・列の見出しは、行ごと・列ごとに選んでいるときだけ中とみなす
     fn is_inside(self, selection: Option<Selection>) -> bool {
         selection.is_some_and(|selection| {
             let Selection { rect, shape } = selection;
             match self {
                 Self::Cell(pos) => rect.contains(pos),
-                Self::Row(row) => shape == Shape::Rows && rect.rows().contains(&row),
+                Self::Row(row) | Self::RowEnd(row) => {
+                    shape == Shape::Rows && rect.rows().contains(&row)
+                }
                 Self::Column(column) => shape == Shape::Columns && rect.columns().contains(&column),
+                Self::Table => true,
             }
         })
     }
 
-    /// 選んでいる範囲の外を右クリックしたときに、その場所を選ぶための出来事
-    fn press(self) -> GridEvent<'static> {
+    /// 選んでいる範囲の外を右クリックしたときに、その場所を選ぶための出来事（行のない所では選び直さない）
+    fn press(self) -> Option<GridEvent<'static>> {
         match self {
-            Self::Cell(pos) => GridEvent::Pressed { pos, extend: false },
-            Self::Row(row) => GridEvent::RowPressed { row, extend: false },
-            Self::Column(column) => GridEvent::ColumnPressed {
+            Self::Cell(pos) => Some(GridEvent::Pressed { pos, extend: false }),
+            Self::Row(row) | Self::RowEnd(row) => {
+                Some(GridEvent::RowPressed { row, extend: false })
+            }
+            Self::Column(column) => Some(GridEvent::ColumnPressed {
                 column,
                 extend: false,
-            },
+            }),
+            Self::Table => None,
+        }
+    }
+
+    /// 右クリックメニューに出す項目の範囲
+    fn scope(self) -> MenuScope {
+        match self {
+            Self::Cell(_) | Self::Row(_) | Self::Column(_) => MenuScope::Cell,
+            Self::RowEnd(_) => MenuScope::Row,
+            Self::Table => MenuScope::Table,
         }
     }
 }
@@ -223,19 +287,24 @@ impl GridPane {
         window: &mut Window,
         cx: &mut App,
     ) -> Outcome {
+        // 受けたので、セルのない所のメニューは出さない
+        self.right_press = None;
         let mut outcome = Outcome::default();
-        if !target.is_inside(self.grid.selection(&self.data.sheet)) {
-            outcome.extend(self.handled(target.press(), window, cx));
+        if let Some(press) = target
+            .press()
+            .filter(|_| !target.is_inside(self.grid.selection(&self.data.sheet)))
+        {
+            outcome.extend(self.handled(press, window, cx));
         }
         outcome.push(Effect::Refocus);
-        outcome.push(Effect::ContextMenu(position));
+        outcome.push(Effect::ContextMenu(position, target.scope()));
         outcome
     }
 
-    /// 表の右クリックメニュー。項目は Action で、フォーカスのあるタブの画面に届く
+    /// 表の右クリックメニュー（`scope` は出す項目の範囲）。項目は Action で、フォーカスのあるタブの画面に届く
     /// （押せるかどうかは、付帯情報の写し（読み取り専用か・見出しの行）と絞り込みで決める）
-    pub(super) fn context_menu(&self) -> NativeMenu {
-        native(NativeMenu::new(), cell_menu(self.clicked()))
+    pub(super) fn context_menu(&self, scope: MenuScope) -> NativeMenu {
+        native(NativeMenu::new(), table_menu(self.clicked(), scope))
     }
 
     /// 右クリックしたときの表の様子
@@ -305,7 +374,7 @@ mod tests {
     }
 
     /// コマンドの表で表のセルのメニューに置くとしたものは、どの様子でもちょうど 1 回出る。区切りは項目の間だけで、
-    /// 同じ名前の項目が 2 つない（まとまりを足したのに [`cell_menu`] に並べ忘れる・まとまりが空になると見つかる）
+    /// 同じ名前の項目が 2 つない（まとまりを足したのに [`table_menu`] に並べ忘れると見つかる）
     #[test]
     fn every_command_for_the_cell_menu_is_placed_once_between_separators() {
         let mut placed: Vec<&str> = registry::commands()
@@ -315,7 +384,59 @@ mod tests {
             .collect();
         placed.sort_unstable();
         for clicked in every_clicked() {
-            assert_eq!(shown_actions(&cell_menu(clicked)), placed, "{clicked:?}");
+            assert_eq!(
+                shown_actions(&table_menu(clicked, MenuScope::Cell)),
+                placed,
+                "{clicked:?}"
+            );
+        }
+    }
+
+    /// セルのない所のメニューは、そこにあるものに当たる項目だけを、区切りを余らせずに並べる。行のセルのない所
+    /// （最後の列より右）は行に当てる項目とセルによらない項目、行もない所はセルによらない項目だけ
+    /// （セルの値・セルの選択・列に当てる項目と「この列で並べ替え」は出さない）
+    #[test]
+    fn menus_without_a_cell_show_only_what_applies_there() {
+        use crate::actions::{
+            DeleteRows, HideFilter, InsertRowAbove, InsertRowBelow, NoHeaderRow, ShowFilter,
+            ShowSort, TogglePalette, ToggleTable, UseRowAsHeader,
+        };
+        let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
+            let mut names: Vec<&str> = actions.iter().map(|action| action.name()).collect();
+            names.sort_unstable();
+            names
+        };
+        let table: [&dyn gpui_kit::Action; 6] = [
+            &ShowSort,
+            &ShowFilter,
+            &HideFilter,
+            &NoHeaderRow,
+            &ToggleTable,
+            &TogglePalette,
+        ];
+        let row: Vec<&dyn gpui_kit::Action> = [
+            &InsertRowAbove as &dyn gpui_kit::Action,
+            &InsertRowBelow,
+            &DeleteRows,
+            &UseRowAsHeader,
+        ]
+        .into_iter()
+        .chain(table)
+        .collect();
+        for clicked in every_clicked() {
+            for (scope, expected) in [
+                (MenuScope::Row, names(&row)),
+                (MenuScope::Table, names(&table)),
+            ] {
+                let entries = table_menu(clicked, scope);
+                assert_eq!(shown_actions(&entries), expected, "{scope:?} {clicked:?}");
+                assert!(
+                    !entries
+                        .iter()
+                        .any(|entry| matches!(entry, Entry::Submenu { .. })),
+                    "{scope:?}"
+                );
+            }
         }
     }
 
@@ -329,7 +450,7 @@ mod tests {
                 .map(|item| item.map(|(_, _, action)| (action.name(), clicked.read_only)))
                 .collect();
             // 入れ子の中の入れ子は名前で出す（Action の名前と違うので、食い違いとして見える）
-            let submenus: Vec<Vec<Option<(&str, bool)>>> = cell_menu(clicked)
+            let submenus: Vec<Vec<Option<(&str, bool)>>> = table_menu(clicked, MenuScope::Cell)
                 .iter()
                 .filter_map(|entry| match entry {
                     Entry::Submenu { entries, .. } => Some(

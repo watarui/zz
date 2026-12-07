@@ -211,9 +211,9 @@ impl DocumentView {
                 Effect::Settled => self.table_settled(window, cx),
                 Effect::Refocus => self.sync_focus(window, cx),
                 // 中身は表が作り、出すのはここ（項目の Action は、フォーカスのあるタブに届く）
-                Effect::ContextMenu(position) => {
+                Effect::ContextMenu(position, scope) => {
                     if let Some(pane) = self.body.table() {
-                        let menu = pane.read(cx).context_menu();
+                        let menu = pane.read(cx).context_menu(*scope);
                         menu.show(*position, window, cx);
                     }
                 }

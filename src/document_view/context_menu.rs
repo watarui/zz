@@ -47,10 +47,10 @@ pub(super) fn native(menu: NativeMenu, entries: Vec<Entry>) -> NativeMenu {
     })
 }
 
-/// まとまりを、間に区切りを入れて並べる
+/// まとまりを、間に区切りを入れて並べる（空のまとまりは区切りごと除く）
 pub(super) fn sections<const N: usize>(sections: [Vec<Entry>; N]) -> Vec<Entry> {
     let mut entries = Vec::new();
-    for section in sections {
+    for section in sections.into_iter().filter(|section| !section.is_empty()) {
         if !entries.is_empty() {
             entries.push(Entry::Separator);
         }
@@ -94,7 +94,7 @@ pub(super) mod tests {
     use super::*;
 
     /// 並びの項目の Action の名前（名前の順。入れ子のメニューの中は見ない）。区切りが項目の間だけ（先頭・末尾に
-    /// 出ず、続けて出ない。まとまりが空になると見つかる）で、同じ名前の項目が 2 つないことも確かめる
+    /// 出ず、続けて出ない。空のまとまりは区切りごと除く）で、同じ名前の項目が 2 つないことも確かめる
     pub(in crate::document_view) fn shown_actions(entries: &[Entry]) -> Vec<&'static str> {
         let separators: Vec<bool> = entries
             .iter()

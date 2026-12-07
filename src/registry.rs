@@ -290,10 +290,14 @@ pub enum CellMenuGroup {
     FilterByCell,
     /// 絞り込みを開く・やめる
     Filter,
-    /// 見出しの行
+    /// この行を見出しの行にする（このあとに [`CellMenuGroup::NoHeaderRow`] が区切りなしで続く）
     HeaderRow,
+    /// 見出しの行をなくす
+    NoHeaderRow,
     /// 表の見せ方
     View,
+    /// コマンドパレット
+    Palette,
 }
 
 /// 表のセルの右クリックメニューの項目を、表の今の様子に合わせてどう見せるか
@@ -619,6 +623,11 @@ pub fn commands() -> Vec<Command> {
                 EditorMenuGroup::Palette,
                 zz_core::text!("Command Palette…"),
                 EditorMenuState::Plain,
+            )
+            .cell_menu(
+                CellMenuGroup::Palette,
+                zz_core::text!("Command Palette…"),
+                CellMenuState::Plain,
             ),
         command(CommandId::ToggleFileFinder, ToggleFileFinder)
             .key(PrimaryOrSuper("p"))
@@ -1235,7 +1244,7 @@ pub fn commands() -> Vec<Command> {
                 &["csv tsv table grid heading title unfreeze unpin headerless"],
             )
             .cell_menu(
-                CellMenuGroup::HeaderRow,
+                CellMenuGroup::NoHeaderRow,
                 zz_core::text!("No Header Row"),
                 CellMenuState::DisabledWithoutHeaderRow,
             ),

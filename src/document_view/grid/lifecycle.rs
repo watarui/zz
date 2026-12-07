@@ -81,6 +81,8 @@ impl GridPane {
             access,
             filter,
             sort,
+            top: Rc::default(),
+            right_press: None,
             _subscriptions: [blurred, resized, filtered, sort_typed],
         }
     }
