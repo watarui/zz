@@ -49,7 +49,7 @@ pub(super) struct Deferred {
 
 impl Deferred {
     pub(super) fn new(session_tab: SessionTab) -> Self {
-        let head = session_tab.text.as_deref().map_or("", title_head);
+        let head = session_tab.text.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
         Self { session_tab, title }
     }
@@ -74,17 +74,6 @@ impl Deferred {
 /// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）
 fn document(session_tab: &SessionTab) -> Document {
     Document::restore(session_tab.snapshot.clone())
-}
-
-/// タブの名前に要る先頭（[`Document::title`] は先頭の 400 バイトほどで始まる行だけを見る）
-fn title_head(text: &str) -> &str {
-    const LOOKED_AT: usize = 400;
-    let from = (LOOKED_AT..=text.len().max(LOOKED_AT))
-        .find(|&at| text.is_char_boundary(at))
-        .unwrap_or(text.len())
-        .min(text.len());
-    let end = text[from..].find('\n').map_or(text.len(), |at| from + at);
-    &text[..end]
 }
 
 impl TabSlot {
@@ -264,14 +253,5 @@ mod tests {
         assert_eq!(scratch.title, TabName::Text("memo".to_string()));
         let blank = Deferred::new(session_tab(Location::Scratch, Some(" \n")));
         assert_eq!(blank.title, TabName::Untitled);
-    }
-
-    #[test]
-    fn the_title_head_keeps_every_line_the_title_looks_at() {
-        let long = format!("{}\nsecond", "あ".repeat(200));
-        assert_eq!(title_head(&long), "あ".repeat(200));
-        assert_eq!(title_head("short\nlines"), "short\nlines");
-        let text = format!("{}x\nafter\nmore", " \n".repeat(200));
-        assert_eq!(title_head(&text), format!("{}x", " \n".repeat(200)));
     }
 }

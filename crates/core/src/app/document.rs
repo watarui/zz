@@ -291,6 +291,10 @@ pub enum TabName {
 /// 空のスクラッチパッドのタイトル（英語。対訳表のキー）
 const UNTITLED: &str = crate::text!("Untitled");
 
+/// スクラッチパッドのタイトル（[`Document::title`]）は、テキストの先頭からこのバイト数より前で始まる行だけを見る
+/// （大きなテキストを読み切らない）
+const TITLE_LOOKS_AT: usize = 400;
+
 impl TabName {
     /// 見せる文。`Untitled` は `language` に訳す
     #[must_use]
@@ -714,9 +718,8 @@ impl Document {
         if let Some(name) = self.path().and_then(Path::file_name) {
             return TabName::Text(name.to_string_lossy().into_owned());
         }
-        // 先頭の 400 バイトほどだけを見る（大きなテキストを読み切らない）
         let first = (0..text.line_count())
-            .take_while(|&line| text.line_start(line) < 400)
+            .take_while(|&line| text.line_start(line) < TITLE_LOOKS_AT)
             .map(|line| text.line(line))
             .find(|line| !line.trim().is_empty());
         let Some(line) = first else {
@@ -730,6 +733,18 @@ impl Document {
         } else {
             TabName::Text(head)
         }
+    }
+
+    /// `text` の先頭のうち、[`Self::title`] が見る行をすべて含む所まで（行の終わりで切る）。全文を持っているが
+    /// 行の索引はまだ作っていないとき（画面を作っていない後回しのタブ）に、先頭だけで同じタイトルを決めるのに使う
+    #[must_use]
+    pub fn title_head(text: &str) -> &str {
+        let from = (TITLE_LOOKS_AT..=text.len().max(TITLE_LOOKS_AT))
+            .find(|&at| text.is_char_boundary(at))
+            .unwrap_or(text.len())
+            .min(text.len());
+        let end = text[from..].find('\n').map_or(text.len(), |at| from + at);
+        &text[..end]
     }
 
     pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentEffect> {
