@@ -378,6 +378,11 @@ fn the_band_moves_to_the_top_when_it_would_cover_the_cursor(cx: &mut TestAppCont
     let (view, cx) = open(cx, "a.txt", &long, |_| {});
     keys(cx, "G");
     render(cx);
+    // `G` はカーソルの下に余白を空けるので、ホイールで表示だけを戻したのと同じく、カーソルを動かさずに
+    // 余白の分だけ上へスクロールして、カーソルの行を画面のいちばん下にする
+    let margin = isize::try_from(super::super::editor::SCROLL_MARGIN).unwrap_or_default();
+    view.update(cx, |view, cx| view.scroll_lines(-margin, cx));
+    render(cx);
     let rows_before = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
     keys(cx, "g");
     pause(cx);

@@ -421,15 +421,25 @@ impl DocumentView {
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // テキストを変えずに Vim の外で動いたか（Vim が置いたカーソルは除く: `A` で行末へ動いて入る）
-        let moved = {
+        let (moved, outside) = {
             let state = self.editor.read(cx);
-            self.history
+            let outside = !self.selection.placed(&state.selected_range());
+            let moved = self
+                .history
                 .moved(state.cursor(), state.text())
-                .filter(|_| !self.selection.placed(&state.selected_range()))
+                .filter(|_| outside);
+            (moved, outside)
         };
+        // エディタコンポーネントがキーで自分で動かしたカーソル（Vim を使わないときの矢印・打った字）も、上下に
+        // 余白を空けて見せる。マウスで動かしているときは、指している所をずらさない。zz が置いた選択は、置いたほうが
+        // 決める（Vim のキーなら `send_to_vim` が空ける）
+        let reveals = outside && !self.focus.mouse_pressed();
         self.check_selection(window, cx);
         if let Some(from) = moved {
             self.moved_while_typing(from, cx);
+        }
+        if reveals {
+            self.reveal_cursor(cx);
         }
         self.sync_cursor(cx);
         // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す
