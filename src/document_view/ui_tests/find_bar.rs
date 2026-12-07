@@ -10,7 +10,8 @@ use zz_core::vim::ModeKind;
 use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{
-    TABLE, act, keys, message, mode, open, press, primary, selected, table, text, without_vim,
+    TABLE, act, keys, message, mode, open, press, primary, selected, summary, table, text,
+    without_vim,
 };
 use crate::actions::OpenFind;
 use crate::test_support::{click, render, set_clipboard};
@@ -433,6 +434,36 @@ fn replace_all_replaces_every_match_and_one_undo_brings_them_back(cx: &mut TestA
     assert_eq!(message(&view, cx), ("3 replaced".to_string(), false));
     keys(cx, "<esc>u");
     assert_eq!(text(&view, cx), "cat x cat x cat\n");
+}
+
+/// すべて置換したあとのカーソルは、最後に置き換えた所の行の最初の空白でない文字（Neovim の `:%s` と同じ）。
+/// Vim を使うときも使わないときも同じ所で、そこから続けられる。元に戻すのは 1 回
+#[gpui_kit::test]
+fn replace_all_puts_the_cursor_on_the_first_non_blank_of_the_last_replaced_line(
+    cx: &mut TestAppContext,
+) {
+    const BEFORE: &str = "mark\n  a mark b\nc\n";
+    const AFTER: &str = "X\n  a X b\nc\n";
+    // Vim を使うなら `x` で `a` を消し、使わないなら `x` を打つ
+    for (configure, typed) in [
+        (
+            (|_: &mut _| {}) as fn(&mut zz_core::config::AppConfig),
+            "X\n   X b\nc\n",
+        ),
+        (without_vim, "X\n  xa X b\nc\n"),
+    ] {
+        let (view, cx) = open(cx, "a.txt", BEFORE, configure);
+        find_and_replace(cx, "mark", "X");
+        click(cx, "replace-all");
+        assert_eq!(text(&view, cx), AFTER);
+        assert_eq!(selected(&view, cx), 4..4, "{}", summary(&view, cx));
+        keys(cx, "<esc>x");
+        assert_eq!(text(&view, cx), typed);
+        press(cx, &primary("z"));
+        assert_eq!(text(&view, cx), AFTER);
+        press(cx, &primary("z"));
+        assert_eq!(text(&view, cx), BEFORE, "すべて置換は 1 回で戻る");
+    }
 }
 
 #[gpui_kit::test]

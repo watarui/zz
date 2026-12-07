@@ -24,7 +24,7 @@ use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{
     CaseSensitivity, Direction, Pattern, PatternError, PatternKind, ReplaceAllResult,
 };
-use crate::text::TextSource;
+use crate::text::{StringText, TextSource};
 
 /// バーを開いているか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +60,8 @@ pub enum FindEvent<'a> {
     Next(Direction),
     /// 選んでいる一致を置き換えて、次の一致を選ぶ
     ReplaceCurrent,
-    /// すべて置換する（プレビュー中なら、プレビューも閉じる。置き換えるものがなければ知らせるだけ）
+    /// すべて置換し、最後に置き換えた所の行へカーソルを置く（プレビュー中なら、プレビューも閉じる。
+    /// 置き換えるものがなければ知らせるだけ）
     ReplaceAll,
     /// すべて置換した結果を、当てる前に見せる（プレビュー。もう見せていれば作り直す）。
     /// 置き換えるものがなければ知らせる（プレビューを出していなければ出さない。出していれば 0 件のまま）
@@ -491,20 +492,27 @@ impl FindBar {
     }
 
     /// すべて置換する（全文を 1 回で置き換えるので、元に戻すのも 1 回）。プレビュー中なら、置き換える前に閉じる。
+    /// カーソルは、最後に置き換えた所の行の最初の空白でない文字へ（Neovim の `:%s` と同じ。置換文字列に改行が
+    /// あれば、その後ろの行。[`crate::vim::first_non_blank_at`]）。
     /// 置き換えるものがなければ知らせるだけ（プレビュー中なら、0 件のプレビューを出したまま）
     fn replace_all<T: TextSource + ?Sized>(&mut self, text: &T) -> Vec<FindEffect> {
         match self.replaced_all(text) {
-            Ok(result) => self
-                .close_preview()
-                .into_iter()
-                .chain([
-                    FindEffect::Replace {
-                        range: 0..text.len(),
-                        text: result.text,
-                    },
-                    FindEffect::Notify(FindNotice::Replaced(result.count)),
-                ])
-                .collect(),
+            Ok(result) => {
+                let replaced = StringText::new(result.text);
+                let last_end = result.last_replaced.map_or(0, |last| last.end);
+                let cursor = crate::vim::first_non_blank_at(&replaced, last_end);
+                self.close_preview()
+                    .into_iter()
+                    .chain([
+                        FindEffect::Replace {
+                            range: 0..text.len(),
+                            text: replaced.into_string(),
+                        },
+                        FindEffect::Select(cursor..cursor),
+                        FindEffect::Notify(FindNotice::Replaced(result.count)),
+                    ])
+                    .collect()
+            }
             Err(nothing) => vec![nothing],
         }
     }
@@ -598,7 +606,6 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 mod tests {
     use super::*;
     use crate::pattern::match_marks::MatchMarkKind;
-    use crate::text::StringText;
 
     /// テキストと選択を持ち、バーの `FindEffect` を当てていく
     struct Harness {
@@ -774,6 +781,7 @@ mod tests {
                     range: 0..5,
                     text: "b-b-b".to_string()
                 },
+                FindEffect::Select(0..0),
                 FindEffect::Notify(FindNotice::Replaced(3)),
             ]
         );
@@ -782,6 +790,58 @@ mod tests {
         assert_eq!(
             h.send(FindEvent::ReplaceAll),
             [FindEffect::Notify(FindNotice::NotFound)]
+        );
+    }
+
+    /// すべて置換したあとのカーソルは、最後に置き換えた所の行の最初の空白でない文字（Neovim の `:%s` と同じ。
+    /// 期待値は `nvim --clean --headless` で確かめた）: 空白だけの行なら最後の空白、置換文字列や一致に改行があれば
+    /// 置き換えた所の終わりの行、改行で終わるテキストの後ろの空の行になるなら 1 つ上の行
+    #[test]
+    fn replace_all_puts_the_cursor_on_the_first_non_blank_of_the_last_replaced_line() {
+        let cursor = |text: &str, pattern: &str, replacement: &str| {
+            let mut h = Harness::new(text);
+            h.send(FindEvent::ToggleRegex);
+            h.send(FindEvent::PatternChanged(pattern));
+            h.send(FindEvent::ReplacementChanged(replacement));
+            let effects = h.send(FindEvent::ReplaceAll);
+            let replaced = effects.iter().find_map(|effect| match effect {
+                FindEffect::Replace { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            let selected = effects.iter().find_map(|effect| match effect {
+                FindEffect::Select(range) => Some(range.clone()),
+                _ => None,
+            });
+            (replaced.unwrap_or_default(), selected)
+        };
+        // 最後に置き換えた行の字下げの後ろ（前の行・カーソルの前後によらない）
+        assert_eq!(
+            cursor("xx mark\nl2\n   mark here\nl4\n", "mark", "done"),
+            ("xx done\nl2\n   done here\nl4\n".into(), Some(14..14))
+        );
+        assert_eq!(
+            cursor("mark\nl2\n\tmark\n", "mark", "done"),
+            ("done\nl2\n\tdone\n".into(), Some(9..9))
+        );
+        // 空白だけの行になったら最後の空白
+        assert_eq!(
+            cursor("a\n  mark\n", "mark", ""),
+            ("a\n  \n".into(), Some(3..3))
+        );
+        // 置換文字列の改行の後ろの行
+        assert_eq!(
+            cursor("a mark\nb\n", "mark", "x\n  y"),
+            ("a x\n  y\nb\n".into(), Some(6..6))
+        );
+        // 行をまたぐ一致は、置き換えた所の終わりの行（つないだ行）
+        assert_eq!(
+            cursor("a mark\nl2\n   b mark\nl4\n", "mark\nl", "Z"),
+            ("a Z2\n   b Z4\n".into(), Some(8..8))
+        );
+        // 改行で終わるテキストの後ろの空の行になるなら、1 つ上の行
+        assert_eq!(
+            cursor("  a\nmark\n", "mark\n", ""),
+            ("  a\n".into(), Some(2..2))
         );
     }
 
@@ -1043,6 +1103,7 @@ mod tests {
                     range: 0..11,
                     text: "dog dog dog".to_string()
                 },
+                FindEffect::Select(0..0),
                 FindEffect::Notify(FindNotice::Replaced(3)),
             ]
         );
@@ -1063,6 +1124,7 @@ mod tests {
                     range: 0..3,
                     text: "dog".to_string()
                 },
+                FindEffect::Select(0..0),
                 FindEffect::Notify(FindNotice::Replaced(1)),
             ]
         );

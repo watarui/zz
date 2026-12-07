@@ -372,30 +372,36 @@ fn replacing_one_match_moves_to_the_next_with_the_margin(cx: &mut TestAppContext
     assert_revealed(&view, cx, "置換のボタン", 80, Side::Below);
 }
 
-/// すべて置換すると、カーソルはテキストの終わり（Vim では最後の行）へ行く。そこでも下に 3 段を空ける
-/// （ボタンで置き換えると、Vim がカーソルを最後の行へ直すのはマウスを離したとき）
+/// すべて置換すると、カーソルは最後に置き換えた所の行へ行く（Neovim の `:%s` と同じ）。画面の外なら、来た側に
+/// 3 段を空けて見せる。下へ（打って探した最初の一致の先）も、上へ（閉じて `G` で離れてから開き直す。開き直しても
+/// 一致へは動かない）も
 #[gpui_kit::test]
-fn replacing_all_keeps_the_margin_where_the_cursor_goes(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
-    keys(cx, "100Gzz");
+fn replacing_all_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 150]), |_| {});
     find_and_replace(cx, "mark", "done");
     click(cx, "replace-all");
-    assert_revealed(&view, cx, "すべて置換のボタン", 199, Side::Below);
+    assert_revealed(&view, cx, "下へ", 150, Side::Below);
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 40]), |_| {});
+    find_and_replace(cx, "mark", "done");
+    keys(cx, "<esc>G");
+    press(cx, super::find_bar::replace_key());
+    click(cx, "replace-all");
+    assert!(!super::text(&view, cx).contains("mark"), "置き換えていない");
+    assert_revealed(&view, cx, "上へ", 40, Side::Above);
 }
 
-/// プレビューを当てたときも、テキストの終わりで下に 3 段以上を空ける（当てるとプレビューが閉じて本文が広がるので、
-/// 空く段は 3 より多くなる）
+/// プレビューを当てたときも、最後に置き換えた所の行へ行き、上下に 3 段以上を空けて見せる（見せる位置を決めるのは
+/// プレビューを閉じる前で、閉じると本文が広がるので、下に空く段は 3 より多くなる）
 #[gpui_kit::test]
-fn applying_the_preview_keeps_the_margin_where_the_cursor_goes(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
-    keys(cx, "100Gzz");
+fn applying_the_preview_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 150]), |_| {});
     find_and_replace(cx, "mark", "done");
     press(cx, &primary("enter"));
     keys(cx, "<enter>");
     assert!(!super::text(&view, cx).contains("mark"), "当てていない");
     let now = room(&view, cx);
     assert!(
-        now.row == 199 && now.below >= SCROLL_MARGIN,
+        now.row == 150 && now.above >= SCROLL_MARGIN && now.below >= SCROLL_MARGIN,
         "{now:?}\n{}",
         summary(&view, cx)
     );

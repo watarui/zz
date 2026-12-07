@@ -51,6 +51,16 @@ use state::{
     CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine,
 };
 
+/// `offset` のある行の最初の空白でない文字（空白だけの行なら最後の文字。`^` と同じ）。改行で終わるテキストの
+/// 後ろの空の行なら、その 1 つ上の行で（Vim はそこを行として数えない）。
+///
+/// 検索バーですべて置換したあと、Neovim の `:%s` と同じ所（最後に置き換えた所の行のここ）にカーソルを置くのに使う
+#[must_use]
+pub fn first_non_blank_at<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
+    let text = text::VimText::new(text);
+    text.first_non_blank(text.line(text.off_trailing_line(offset)))
+}
+
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`VimEffect::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
 #[must_use]
