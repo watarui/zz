@@ -9,9 +9,9 @@ use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
 use super::{
-    Effect, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
-    SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA, TablePane,
+    Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TablePane,
+    TablePaneEffect,
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
@@ -266,7 +266,7 @@ impl TablePane {
     fn set_header_row(&mut self, row: Option<usize>, window: &mut Window, cx: &mut App) -> Outcome {
         // 付帯情報に入れるのはタブの画面（先に当てる）。表の写しはここで入れ直す（見せる行も決め直す。
         // 固定した行は絞り込んでも見せる）
-        let mut outcome = Outcome::from(Effect::SetHeaderRow(row));
+        let mut outcome = Outcome::from(TablePaneEffect::SetHeaderRow(row));
         self.set_document(self.access, row, cx);
         // そのあとで、カーソルを見える行に合わせる
         outcome.extend(self.handled(TableEvent::Filtered, window, cx));
@@ -291,8 +291,8 @@ impl TablePane {
         {
             outcome.extend(self.handled(press, window, cx));
         }
-        outcome.push(Effect::Refocus);
-        outcome.push(Effect::ContextMenu(position, target.scope()));
+        outcome.push(TablePaneEffect::Refocus);
+        outcome.push(TablePaneEffect::ContextMenu(position, target.scope()));
         outcome
     }
 

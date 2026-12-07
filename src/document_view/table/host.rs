@@ -24,9 +24,9 @@ use zz_core::vim::{self, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{
-    Effect, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
-    SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA, TableData, TablePane, parse_sheet,
+    Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableData,
+    TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
@@ -169,8 +169,8 @@ impl DocumentView {
     fn apply_table(&mut self, outcome: &Outcome, window: &mut Window, cx: &mut Context<Self>) {
         for effect in outcome.effects() {
             match effect {
-                Effect::ClearMessage => self.clear_message(),
-                Effect::Replace(replacement) => {
+                TablePaneEffect::ClearMessage => self.clear_message(),
+                TablePaneEffect::Replace(replacement) => {
                     let change = TextChange::Replace {
                         range: replacement.range.clone(),
                         text: &replacement.text,
@@ -178,13 +178,13 @@ impl DocumentView {
                     self.change_text(change, window, cx);
                 }
                 // 表は戻したあとに続けて編集を頼まないので、戻せたかは見ない
-                Effect::Undo => {
+                TablePaneEffect::Undo => {
                     self.undo_or_redo(UndoDirection::Undo, window, cx);
                 }
-                Effect::Redo => {
+                TablePaneEffect::Redo => {
                     self.undo_or_redo(UndoDirection::Redo, window, cx);
                 }
-                Effect::Find(request) => {
+                TablePaneEffect::Find(request) => {
                     let event = match request {
                         FindRequest::Open => FindEvent::Show(Panel::Find),
                         FindRequest::Next => FindEvent::Next(Direction::Forward),
@@ -193,27 +193,27 @@ impl DocumentView {
                     self.send_find(event, window, cx);
                 }
                 // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
-                Effect::OpenCommandLine => {
+                TablePaneEffect::OpenCommandLine => {
                     let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
                     self.send(vim::Event::Key(colon), window, cx);
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
-                Effect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
-                Effect::RunApp(command) => self.run_app(*command, window, cx),
-                Effect::Notify(notice) => {
+                TablePaneEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
+                TablePaneEffect::RunApp(command) => self.run_app(*command, window, cx),
+                TablePaneEffect::Notify(notice) => {
                     self.notify(notice);
                 }
-                Effect::NotifySorted(sorted) => {
+                TablePaneEffect::NotifySorted(sorted) => {
                     self.notify(sorted);
                 }
-                Effect::EditBlocked => self.notify_edit_blocked(),
-                Effect::SetHeaderRow(row) => {
+                TablePaneEffect::EditBlocked => self.notify_edit_blocked(),
+                TablePaneEffect::SetHeaderRow(row) => {
                     self.send_document(DocumentEvent::SetHeaderRow(*row), window, cx);
                 }
-                Effect::Settled => self.table_settled(window, cx),
-                Effect::Refocus => self.sync_focus(window, cx),
+                TablePaneEffect::Settled => self.table_settled(window, cx),
+                TablePaneEffect::Refocus => self.sync_focus(window, cx),
                 // 中身は表が作り、出すのはここ（項目の Action は、フォーカスのあるタブに届く）
-                Effect::ContextMenu(position, scope) => {
+                TablePaneEffect::ContextMenu(position, scope) => {
                     if let Some(pane) = self.body.table() {
                         let menu = pane.read(cx).context_menu(*scope);
                         menu.show(*position, window, cx);

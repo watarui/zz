@@ -16,7 +16,7 @@ use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
-use super::{Effect, Outcome, TableData, TablePane};
+use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::actions::FILTER_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::{t, tf};
@@ -170,14 +170,14 @@ impl TablePane {
     pub(super) fn hide_filter(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
         self.filter.open = false;
         let mut outcome = self.replace_filter("", window, cx);
-        outcome.push(Effect::Refocus);
+        outcome.push(TablePaneEffect::Refocus);
         outcome
     }
 
     /// 絞り込みの入力欄で Enter: 条件はそのままにして、表に戻る
     pub(super) fn filter_entered(&mut self) -> Outcome {
         self.filter.open = false;
-        Outcome::from(Effect::Refocus)
+        Outcome::from(TablePaneEffect::Refocus)
     }
 
     /// カーソルのセルと同じ値の行だけにする

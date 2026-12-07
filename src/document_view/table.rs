@@ -29,7 +29,7 @@
 //!   アクションはタブの根の要素で受ける）。
 //!
 //! モジュールの分担:
-//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
+//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`TablePaneEffect`] [`Request`]）・
 //!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
 //!   読めるよう `crate::actions` に置く）
 //! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
@@ -152,18 +152,18 @@ fn header_row_in(sheet: &Sheet, header_row: Option<usize>) -> Option<usize> {
 /// スクロール）は、返す前に表が自分で済ませている。タブの画面が当てるのは、テキスト・エディタのカーソル・フォーカス・
 /// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報・右クリックメニューに触れるものだけ
 #[derive(Default)]
-pub(super) struct Outcome(Vec<Effect>);
+pub(super) struct Outcome(Vec<TablePaneEffect>);
 
 impl EventEmitter<Outcome> for TablePane {}
 
-impl From<Effect> for Outcome {
-    fn from(effect: Effect) -> Self {
+impl From<TablePaneEffect> for Outcome {
+    fn from(effect: TablePaneEffect) -> Self {
         Self(vec![effect])
     }
 }
 
 impl Outcome {
-    fn push(&mut self, effect: Effect) {
+    fn push(&mut self, effect: TablePaneEffect) {
         self.0.push(effect);
     }
 
@@ -176,11 +176,11 @@ impl Outcome {
     fn replaces(&self) -> bool {
         self.0
             .iter()
-            .any(|effect| matches!(effect, Effect::Replace(_)))
+            .any(|effect| matches!(effect, TablePaneEffect::Replace(_)))
     }
 
     /// 頼むことを、当てる順に
-    pub(super) fn effects(&self) -> &[Effect] {
+    pub(super) fn effects(&self) -> &[TablePaneEffect] {
         &self.0
     }
 
@@ -190,7 +190,7 @@ impl Outcome {
 }
 
 /// 表の頼みごと 1 つ
-pub(super) enum Effect {
+pub(super) enum TablePaneEffect {
     /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
     ClearMessage,
     /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
