@@ -748,7 +748,7 @@ impl Document {
                     return Vec::new();
                 }
                 self.encoding = encoding;
-                self.mark_file_unsaved();
+                self.mark_format_changed();
                 vec![Persist]
             }
             DocumentEvent::SetLineEnding(line_ending) => {
@@ -758,7 +758,7 @@ impl Document {
                 }
                 self.line_endings = uniform;
                 self.original_line_endings = None;
-                self.mark_file_unsaved();
+                self.mark_format_changed();
                 vec![Persist]
             }
             DocumentEvent::SetOption(option, toggle) => {
@@ -880,7 +880,7 @@ impl Document {
 
     /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（スクラッチパッドは変えない）。
     /// テキストを元に戻しても、保存するまで保存していない変更のまま
-    fn mark_file_unsaved(&mut self) {
+    fn mark_format_changed(&mut self) {
         if let Location::File(_) = self.location {
             self.format_changed = true;
         }
