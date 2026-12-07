@@ -42,6 +42,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (", ", "、"),
     (", then ", " → "),
     ("1 character", "1 文字"),
+    ("1 replacement", "1 件を置換"),
     (
         ": opens like the command palette and lists matching Ex commands as you type",
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
@@ -2334,7 +2335,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "{} は true / false を指定してください",
     ),
     ("{} replaced", "{} 件置換しました"),
-    ("{} replacements", "{} か所を置換"),
+    ("{} replacements", "{} 件を置換"),
     ("{} rows", "{} 行"),
     ("{} rows yanked", "{} rows yanked"),
     (

@@ -28,8 +28,10 @@ use gpui_kit::{
 use zz_core::app::diff::{self, Diff, DiffInput, Lines};
 use zz_core::transform::line_diff::{UnifiedLine, line_text};
 
+use zz_core::i18n::Message;
+
 use crate::diff_toolbar::summary;
-use crate::i18n::{t, tf};
+use crate::i18n::{render, t, tf};
 
 /// プレビューの要素の ID（画面を出さないテストが高さを測り、押す）
 pub const ID: &str = "diff-preview";
@@ -214,9 +216,17 @@ impl DiffPreview {
         };
         let (changes, simplified) = summary(&shown.diff, theme);
         header
-            .child(tf!("{} replacements", shown.replacements))
+            .child(render(&replacements(shown.replacements)))
             .child(changes)
             .children(simplified)
+    }
+}
+
+/// 置き換える数の文（英語は 1 件のときだけ単数）
+fn replacements(count: usize) -> Message {
+    match count {
+        1 => zz_core::message!("1 replacement"),
+        count => zz_core::message!("{} replacements", count),
     }
 }
 
@@ -583,6 +593,7 @@ fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<us
 )]
 mod tests {
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use zz_core::i18n::UiLanguage;
 
     use super::*;
 
@@ -702,6 +713,18 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(view.read_with(cx, |view, _| view.lines()), ["-a", "+c"]);
+    }
+
+    /// 上の行の置き換える数: 英語は 1 件のときだけ単数。日本語は「件を置換」
+    #[test]
+    fn the_count_is_singular_only_for_one() {
+        let text = |count, language| replacements(count).render(language);
+        assert_eq!(text(0, UiLanguage::En), "0 replacements");
+        assert_eq!(text(1, UiLanguage::En), "1 replacement");
+        assert_eq!(text(2, UiLanguage::En), "2 replacements");
+        assert_eq!(text(0, UiLanguage::Ja), "0 件を置換");
+        assert_eq!(text(1, UiLanguage::Ja), "1 件を置換");
+        assert_eq!(text(2, UiLanguage::Ja), "2 件を置換");
     }
 
     /// 最後の改行の有無だけが違えば、最後の行を変更にして印を出す
