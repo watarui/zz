@@ -28,11 +28,11 @@ fn measure_session_snapshot(cx: &mut TestAppContext) {
     let text = large_text();
     eprintln!("3 scratchpads of {} bytes", text.len());
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![scratch(1, &text), scratch(2, &text), scratch(3, &text)],
         1,
     );
-    let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     wait_for_persist(cx);
     let written = host.sessions().len();
     let started = Instant::now();
@@ -65,7 +65,7 @@ fn measure_session_restore(cx: &mut TestAppContext) {
             .with_file("/w/2.txt", &text)
             .with_file("/w/3.txt", &text),
     );
-    let saved = session(
+    let session = session(
         vec![
             file(1, "/w/1.txt"),
             file(2, "/w/2.txt"),
@@ -77,7 +77,7 @@ fn measure_session_restore(cx: &mut TestAppContext) {
         1,
     );
     let started = Instant::now();
-    let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     cx.run_until_parked();
     eprintln!("restored and drawn: {:?}", started.elapsed());
     eprintln!("{}", crate::instrument::report());

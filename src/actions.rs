@@ -141,7 +141,7 @@ gpui_kit::actions!(
         /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
         CopyAsMarkdown,
         /// カーソルのある行を見出しの行にする（列の番号の下に固定し、並べ替えで動かさない）
-        UseRowAsHeader,
+        UseThisRowAsHeader,
         /// 見出しの行を持たない表として扱う（どの行も本文として並べ替え・絞り込む）
         NoHeaderRow,
         /// すべての列の幅を、中身が見える幅にする

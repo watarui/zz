@@ -8,14 +8,14 @@
 //! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら設定ファイルの
 //!   `theme.preset` に書く。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
 //!
-//! 候補の並びとプレビューの切り出しは `zz-core` の [`file_finder`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
+//! 候補の並びとプレビューの切り出しは `zz-core` の [`go_to_file`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
-use zz_core::app::file_finder::{self, Candidate, OpenTab, Preview, Source};
+use zz_core::app::go_to_file::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::search_everywhere;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
@@ -42,14 +42,14 @@ impl PreviewSource for FilePreviews {
     fn preview(&self, candidate: &Candidate, cx: &App) -> Option<Preview> {
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
-                TabText::View(view) => Some(file_finder::preview_text(&view.read(cx).text(cx))),
-                TabText::FromSession(text) => Some(file_finder::preview_text(text)),
+                TabText::View(view) => Some(go_to_file::preview_text(&view.read(cx).text(cx))),
+                TabText::FromSession(text) => Some(go_to_file::preview_text(text)),
             },
             // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）
             (_, Some(path)) => self
                 .host
                 .read_head(path, PREVIEW_BYTES)
-                .map(|bytes| file_finder::preview(&bytes)),
+                .map(|bytes| go_to_file::preview(&bytes)),
             (_, None) => None,
         }
     }
@@ -121,7 +121,7 @@ impl Workspace {
             .selected_folder(cx)
             .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
         self.with_open_tabs(cx, |open| {
-            file_finder::candidates(open, self.recent.paths(), &directory)
+            go_to_file::candidates(open, self.recent.paths(), &directory)
         })
     }
 

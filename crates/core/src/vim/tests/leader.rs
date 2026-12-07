@@ -15,7 +15,7 @@ fn leader(key: char) -> Leader {
             LeaderCommand {
                 key: 'f',
                 command: CommandId::GoToFile,
-                label: "Find a file",
+                label: "Go to File",
             },
             LeaderCommand {
                 key: 'p',
@@ -77,7 +77,7 @@ fn leader_waits_for_the_next_key() {
         .collect();
     assert_eq!(
         listed,
-        [("f", "Find a file"), ("p", "Command palette")],
+        [("f", "Go to File"), ("p", "Command palette")],
         "割り当ての順に並べる"
     );
     assert_eq!(Waiting::Leader(Place::Normal).delay(), LEADER_GUIDE_DELAY);

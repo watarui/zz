@@ -13,9 +13,9 @@ use zz_core::app::tabs::TabId;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
-    act, file, input, open, open_arguments, open_path, open_with, pinned, press, primary, scratch,
-    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, told,
-    wait_for_persist, with_vim, without_vim,
+    act, file, input, notices_shown, open, open_arguments, open_path, open_with, pinned, press,
+    primary, scratch, selected, selected_diff, selected_document_text, selected_path, session,
+    tab_ids, wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
@@ -67,7 +67,7 @@ fn three_files() -> (Arc<MemoryHost>, Session) {
             .with_file("/w/b.txt", "beta\n")
             .with_file("/w/c.txt", "gamma\n"),
     );
-    let saved = session(
+    let session = session(
         vec![
             file(1, "/w/a.txt"),
             file(2, "/w/b.txt"),
@@ -75,14 +75,14 @@ fn three_files() -> (Arc<MemoryHost>, Session) {
         ],
         2,
     );
-    (host, saved)
+    (host, session)
 }
 
 /// 戻したとき、選んでいるタブだけ読んで画面を作る。ほかのタブは選ばれたときに 1 回だけ読む
 #[gpui_kit::test]
 fn only_the_selected_tab_is_read_and_created_until_others_are_selected(cx: &mut TestAppContext) {
-    let (host, saved) = three_files();
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (host, session) = three_files();
+    let (workspace, cx) = open(cx, &host, Some(session));
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(created(&workspace, cx), [2]);
     assert_eq!(
@@ -114,7 +114,7 @@ fn tabs_not_yet_created_show_their_names_and_unsaved_marks(cx: &mut TestAppConte
     let mut edited = file(3, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
     edited.text = Some("edited\n".into());
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, "\n  first line  \nsecond"),
             scratch(2, ""),
@@ -122,7 +122,7 @@ fn tabs_not_yet_created_show_their_names_and_unsaved_marks(cx: &mut TestAppConte
         ],
         2,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     assert_eq!(created(&workspace, cx), [2]);
     assert_eq!(
         labels(&workspace, cx),
@@ -187,7 +187,7 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
 /// タブを増やさずにそのタブを選び、読み込んで画面を作る。別の名前（シンボリックリンク）で開いても同じ
 #[gpui_kit::test]
 fn opening_the_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppContext) {
-    let (_, saved) = three_files();
+    let (_, session) = three_files();
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "alpha\n")
@@ -195,7 +195,7 @@ fn opening_the_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCo
             .with_file("/w/c.txt", "gamma\n")
             .with_symlink("/link/c.txt", "/w/c.txt"),
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     open_path(&workspace, cx, "/w/a.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 1);
@@ -248,7 +248,7 @@ fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
-    let saved = session(
+    let some_gone = session(
         vec![
             file(1, "/w/a.txt"),
             file(2, "/w/gone.txt"),
@@ -256,7 +256,7 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
         ],
         2,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(some_gone));
     // 右隣（3）も読めないので閉じ、残った 1 を作る
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(selected(&workspace, cx), 1);
@@ -264,7 +264,7 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
         selected_document_text(&workspace, cx).as_deref(),
         Some("alpha\n")
     );
-    let messages = told(&workspace, cx);
+    let messages = notices_shown(&workspace, cx);
     assert!(
         messages
             .iter()
@@ -272,13 +272,13 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
         "{messages:?}"
     );
 
-    let saved = session(vec![file(1, "/w/gone.txt"), file(2, "/w/also-gone.txt")], 1);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let all_gone = session(vec![file(1, "/w/gone.txt"), file(2, "/w/also-gone.txt")], 1);
+    let (workspace, cx) = open(cx, &host, Some(all_gone));
     assert_eq!(tab_ids(&workspace, cx).len(), 1);
     assert_eq!(selected_path(&workspace, cx), None);
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
     assert!(
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt"))
     );
@@ -288,8 +288,8 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, ""), scratch(2, "memo"), scratch(3, "")], 3);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, ""), scratch(2, "memo"), scratch(3, "")], 3);
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     // 空のスクラッチパッドはそのまま閉じ、中身のあるものは尋ねる
     assert!(cx.has_pending_prompt());
@@ -302,8 +302,8 @@ fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAp
 /// 番号・最後のタブで選んでも、選ばれたタブを作る
 #[gpui_kit::test]
 fn the_last_tab_selected_by_index_is_created(cx: &mut TestAppContext) {
-    let (host, saved) = three_files();
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (host, session) = three_files();
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, SelectLastTab);
     assert_eq!(created(&workspace, cx), [2, 3]);
     assert_eq!(
@@ -315,8 +315,8 @@ fn the_last_tab_selected_by_index_is_created(cx: &mut TestAppContext) {
 /// まだ作っていないタブと比べると、そのタブを（選ばずに）読み込んで作り、今の中身を変更前にする
 #[gpui_kit::test]
 fn comparing_with_a_tab_not_yet_created_reads_it_without_selecting_it(cx: &mut TestAppContext) {
-    let (host, saved) = three_files();
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (host, session) = three_files();
+    let (workspace, cx) = open(cx, &host, Some(session));
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.compare(Compare::Tab(TabId::new(3)), window, cx);
@@ -344,8 +344,8 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
     let mut edited = file(1, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
     edited.text = Some("unsaved\n".into());
-    let saved = session(vec![edited, file(2, "/w/b.txt"), file(3, "/w/b.txt")], 2);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let session = session(vec![edited, file(2, "/w/b.txt"), file(3, "/w/b.txt")], 2);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     press(cx, ":");
     input(cx, "wa");
     press(cx, "enter");
@@ -387,8 +387,8 @@ fn active_summary(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> 
 fn saving_a_restored_read_only_tab_does_not_overwrite_its_file(cx: &mut TestAppContext) {
     for config in [with_vim(), without_vim()] {
         let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "on disk\n"));
-        let saved = session(vec![read_only_edited(1, "/w/a.txt", "unsaved\n")], 1);
-        let (workspace, cx) = open_with(cx, &host, Some(saved), config);
+        let session = session(vec![read_only_edited(1, "/w/a.txt", "unsaved\n")], 1);
+        let (workspace, cx) = open_with(cx, &host, Some(session), config);
         assert_eq!(
             selected_document_text(&workspace, cx).as_deref(),
             Some("unsaved\n")
@@ -416,7 +416,7 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
     let mut editable = file(2, "/w/b.txt");
     editable.snapshot.changes = Changes::Unsaved;
     editable.text = Some("b unsaved\n".into());
-    let saved = session(
+    let session = session(
         vec![
             read_only_edited(1, "/w/a.txt", "a unsaved\n"),
             editable,
@@ -424,7 +424,7 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
         ],
         3,
     );
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     let write_all = |cx: &mut VisualTestContext, command: &str| {
         press(cx, ":");
         input(cx, command);
@@ -437,7 +437,7 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
     // 書かない読み取り専用のタブは、画面も作らない
     assert_eq!(created(&workspace, cx), [2, 3]);
     assert_eq!(
-        told(&workspace, cx).last().map(String::as_str),
+        notices_shown(&workspace, cx).last().map(String::as_str),
         Some("Read-only tabs were not saved: a.txt, c.txt")
     );
     write_all(cx, "wa!");

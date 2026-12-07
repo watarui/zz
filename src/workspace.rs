@@ -121,7 +121,7 @@ pub struct Workspace {
     _watching_config: Task<()>,
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
-    told: std::cell::RefCell<Vec<String>>,
+    notices_shown: std::cell::RefCell<Vec<String>>,
 }
 
 /// 開くもの
@@ -145,7 +145,7 @@ impl Workspace {
     /// `problems` は選んでいるタブのステータスバーに出す
     pub fn new(
         config: AppConfig,
-        saved: Option<Session>,
+        session: Option<Session>,
         launch: Launch,
         problems: &[String],
         host: Arc<dyn Host>,
@@ -154,8 +154,8 @@ impl Workspace {
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::instrument::span("session.restore");
-        let saved = saved.filter(|_| launch == Launch::Normal);
-        let (tabs, restored) = persist::restore(saved);
+        let session = session.filter(|_| launch == Launch::Normal);
+        let (tabs, restored) = persist::restore(session);
         crate::theme::apply(&config, window, cx);
         let last_id = tabs
             .tabs()
@@ -184,7 +184,7 @@ impl Workspace {
             keymap: None,
             host,
             #[cfg(test)]
-            told: std::cell::RefCell::default(),
+            notices_shown: std::cell::RefCell::default(),
         };
         for session_tab in restored {
             let id = session_tab.tab.id;
@@ -639,7 +639,7 @@ impl Workspace {
 
     fn post_notice_text(&self, text: String, error: bool, cx: &mut Context<Self>) {
         #[cfg(test)]
-        self.told.borrow_mut().push(text.clone());
+        self.notices_shown.borrow_mut().push(text.clone());
         if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.post_notice_text(text, error, cx));
         }

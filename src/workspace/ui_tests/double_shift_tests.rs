@@ -15,8 +15,8 @@ use gpui_kit::{
 use zz_core::app::double_shift::MAX_INTERVAL;
 
 use super::{
-    Shown, act, open, open_path, open_vim, open_with, press, reload_settings, scratch, session,
-    shown, with_vim, without_vim,
+    PaletteScope, act, open, open_path, open_vim, open_with, palette_open, press, reload_settings,
+    scratch, session, shown, with_vim, without_vim,
 };
 use crate::actions::NewTab;
 use crate::host::memory::MemoryHost;
@@ -81,7 +81,9 @@ fn body_scroll_y(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> P
 }
 
 fn everywhere_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    shown(workspace, cx) == Some(Shown::Everywhere)
+    shown(workspace, cx, |scope| {
+        matches!(scope, PaletteScope::Everywhere)
+    })
 }
 
 // ---- 開く・閉じる ----
@@ -92,14 +94,14 @@ fn two_shifts_open_and_two_more_close(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_vim(cx, &host);
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
     // 開いたあと（フォーカスはパレットの入力欄）も同じ見張りが数える
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// ほかのパレットを開いていれば、すべてを検索に入れ替える（`ToggleSearchEverywhere` と同じ）
@@ -136,7 +138,7 @@ fn shifts_further_apart_than_350_ms_do_not_open(cx: &mut TestAppContext) {
     tap_shift(cx);
     wait(cx, MAX_INTERVAL + Duration::from_millis(1));
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     // 遅れた Shift が 1 回目。そこからちょうど 350 ms なら開く
     wait(cx, MAX_INTERVAL);
     tap_shift(cx);
@@ -153,7 +155,7 @@ fn a_key_between_does_not_open(cx: &mut TestAppContext) {
     tap_shift(cx);
     press(cx, "l");
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }
@@ -169,7 +171,7 @@ fn one_shift_after_typing_a_capital_does_not_open(cx: &mut TestAppContext) {
     press(cx, "shift-a");
     cx.simulate_modifiers_change(Modifiers::none());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// 間にマウスのボタンを押すと開かない
@@ -180,7 +182,7 @@ fn a_mouse_press_between_does_not_open(cx: &mut TestAppContext) {
     tap_shift(cx);
     click_center_with(cx, Modifiers::none());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// Shift + クリックのあとの Shift 1 回では開かない（クリックのあとに離した Shift も GPUI は打鍵にするが、
@@ -191,7 +193,7 @@ fn one_shift_after_a_shift_click_does_not_open(cx: &mut TestAppContext) {
     let (workspace, cx) = open_vim(cx, &host);
     click_center_with(cx, Modifiers::shift());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }
@@ -204,11 +206,11 @@ fn a_shift_click_on_the_table_counts_too(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/t.csv");
     click_center_with(cx, Modifiers::shift());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     click_center_with(cx, Modifiers::none());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// 間にスクロールすると開かない（その次の Shift からまた数える）。見張りはスクロールを止めない（本文が動く）
@@ -226,7 +228,7 @@ fn a_scroll_between_does_not_open(cx: &mut TestAppContext) {
     tap_shift(cx);
     scroll_center_with(cx, Modifiers::none());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert!(
         body_scroll_y(&workspace, cx) < Pixels::ZERO,
         "本文がスクロールする"
@@ -243,7 +245,7 @@ fn one_shift_after_a_shift_scroll_does_not_open(cx: &mut TestAppContext) {
     let (workspace, cx) = open_vim(cx, &host);
     scroll_center_with(cx, Modifiers::shift());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }
@@ -258,10 +260,10 @@ fn a_scroll_on_the_table_counts_too(cx: &mut TestAppContext) {
     tap_shift(cx);
     scroll_center_with(cx, Modifiers::none());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     scroll_center_with(cx, Modifiers::shift());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// パレット（画面いっぱいの層がマウスを遮る）の上でスクロールしても数え直す（コマンドパレットのまま）
@@ -273,10 +275,16 @@ fn a_scroll_on_the_palette_counts_too(cx: &mut TestAppContext) {
     tap_shift(cx);
     scroll_center_with(cx, Modifiers::none());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
     scroll_center_with(cx, Modifiers::shift());
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
 }
 
 // ---- 渡さないとき ----
@@ -290,7 +298,7 @@ fn turning_it_off_in_the_settings_takes_effect_on_reload(cx: &mut TestAppContext
     reload_settings(cx);
     tap_shift(cx);
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     host.write_config("[palette]\ndouble_shift = true\n");
     reload_settings(cx);
     tap_shift(cx);
@@ -327,11 +335,11 @@ fn shifts_while_composing_do_not_open(cx: &mut TestAppContext) {
     set(cx, Some("あ"));
     tap_shift(cx);
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     // 確定した。変換中の Shift は 1 回目にならない（ここで 1 回押しても開かない）
     set(cx, None);
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }
@@ -344,7 +352,7 @@ fn shifts_do_not_count_while_the_window_is_inactive(cx: &mut TestAppContext) {
     cx.deactivate_window();
     tap_shift(cx);
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     // 1 回押してから後ろへ回り、戻ってからの 1 回では開かない
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -353,7 +361,7 @@ fn shifts_do_not_count_while_the_window_is_inactive(cx: &mut TestAppContext) {
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     tap_shift(cx);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }

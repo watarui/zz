@@ -15,7 +15,7 @@ use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, file, input, last_told, open, open_arguments, open_launched, open_with, pinned, scratch,
+    act, file, input, last_notice, open, open_arguments, open_launched, open_with, pinned, scratch,
     selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
     wait_for_persist, without_vim,
 };
@@ -60,7 +60,7 @@ fn side(title: &str, text: &str) -> DiffInput {
 fn launch<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     arguments: &[&str],
 ) -> (Entity<Workspace>, &'a mut VisualTestContext, Vec<String>) {
     let list: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
@@ -68,7 +68,7 @@ fn launch<'a>(
         Ok(Invocation::Run(requests)) => Launch::of(&requests),
         other => unreachable!("the arguments open a window: {other:?}"),
     };
-    let (workspace, cx) = open_launched(cx, host, saved, AppConfig::default(), kind);
+    let (workspace, cx) = open_launched(cx, host, session, AppConfig::default(), kind);
     let failures = open_arguments(&workspace, cx, arguments);
     (workspace, cx, failures)
 }
@@ -145,11 +145,11 @@ fn diff_titles_two_files_of_the_same_name_by_their_paths(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn diff_does_not_restore_the_saved_session(cx: &mut TestAppContext) {
     let host = two_files();
-    let saved = session(vec![scratch(1, "memo"), file(2, "/w/c.txt")], 1);
+    let session = session(vec![scratch(1, "memo"), file(2, "/w/c.txt")], 1);
     let (workspace, cx, _) = launch(
         cx,
         &host,
-        Some(saved),
+        Some(session),
         &["--diff", "/w/old.txt", "/w/new.txt"],
     );
     assert_eq!(tab_ids(&workspace, cx), [2]);
@@ -162,11 +162,11 @@ fn diff_does_not_restore_the_saved_session(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn diff_never_writes_the_session(cx: &mut TestAppContext) {
     let host = two_files();
-    let saved = session(vec![scratch(1, "memo")], 1);
+    let session = session(vec![scratch(1, "memo")], 1);
     let (workspace, cx, _) = launch(
         cx,
         &host,
-        Some(saved),
+        Some(session),
         &["--diff", "/w/old.txt", "/w/new.txt", "/w/c.txt"],
     );
     assert_eq!(tab_ids(&workspace, cx), [2, 3]);
@@ -184,8 +184,8 @@ fn diff_never_writes_the_session(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_launch_without_diff_restores_and_writes_the_session(cx: &mut TestAppContext) {
     let host = two_files();
-    let saved = session(vec![scratch(1, "memo")], 1);
-    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/c.txt:2"]);
+    let session = session(vec![scratch(1, "memo")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(session), &["/w/c.txt:2"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     quit(&workspace, cx);
     let written = host.last_session().expect("the session is written");
@@ -204,7 +204,7 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
         failures[0].starts_with("Cannot read /w/gone.txt: "),
         "{failures:?}"
     );
-    assert_eq!(last_told(&workspace, cx), failures.first().cloned());
+    assert_eq!(last_notice(&workspace, cx), failures.first().cloned());
     // 変更前が読めないときも
     let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/old.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1]);
@@ -424,8 +424,8 @@ fn a_position_moves_the_cursor_of_a_tab_that_is_already_open(cx: &mut TestAppCon
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/b.txt", TEXT),
     );
-    let saved = session(vec![scratch(1, "memo"), file(2, "/w/a.txt")], 1);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "memo"), file(2, "/w/a.txt")], 1);
+    let (workspace, cx) = open(cx, &host, Some(session));
     open_arguments(&workspace, cx, &["/w/a.txt:3"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
@@ -450,7 +450,7 @@ fn a_missing_file_with_a_suffix_is_reported_by_the_name_as_written(cx: &mut Test
         failures[0].starts_with("Cannot open /w/gone.txt:3:4: "),
         "{failures:?}"
     );
-    assert_eq!(last_told(&workspace, cx), failures.first().cloned());
+    assert_eq!(last_notice(&workspace, cx), failures.first().cloned());
 }
 
 // ---- +行 ----
@@ -553,8 +553,8 @@ fn no_argument_starts_with_one_untitled_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn restored_empty_untitled_tabs_are_closed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![scratch(1, ""), scratch(2, ""), scratch(3, "")], 1);
-    let (workspace, cx, failures) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    let session = session(vec![scratch(1, ""), scratch(2, ""), scratch(3, "")], 1);
+    let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/a.txt"]);
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     quit(&workspace, cx);
@@ -566,8 +566,8 @@ fn restored_empty_untitled_tabs_are_closed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_restored_empty_untitled_tab_is_closed_when_the_file_was_already_open(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
-    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(session), &["/w/a.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [2]);
     assert_eq!(selected(&workspace, cx), 2);
 }
@@ -581,7 +581,7 @@ fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/empty.txt", ""),
     );
-    let saved = session(
+    let session = session(
         vec![
             pinned(scratch(1, "")),
             scratch(2, "memo"),
@@ -590,7 +590,7 @@ fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
         ],
         4,
     );
-    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    let (workspace, cx, _) = launch(cx, &host, Some(session), &["/w/a.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4, 5]);
     assert_eq!(
         titles(&workspace, cx),
@@ -602,8 +602,8 @@ fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, ""), scratch(2, "")], 2);
-    let (workspace, cx, failures) = launch(cx, &host, Some(saved), &["/w/gone.txt"]);
+    let session = session(vec![scratch(1, ""), scratch(2, "")], 2);
+    let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/gone.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
@@ -613,8 +613,8 @@ fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn no_argument_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 1);
-    let (workspace, cx, _) = launch(cx, &host, Some(saved), &[]);
+    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(session), &[]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
 }
 
@@ -622,8 +622,8 @@ fn no_argument_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_untitled_tab_made_when_no_restored_tab_opens_is_closed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![file(1, "/w/gone.txt")], 1);
-    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    let session = session(vec![file(1, "/w/gone.txt")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(session), &["/w/a.txt"]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
 }
 
@@ -654,10 +654,10 @@ fn urls(list: &[&str]) -> Vec<String> {
 fn launch_handed<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     handed: Receiver<Vec<String>>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext, Vec<String>) {
-    let (workspace, cx) = open_launched(cx, host, saved, AppConfig::default(), Launch::Normal);
+    let (workspace, cx) = open_launched(cx, host, session, AppConfig::default(), Launch::Normal);
     let failures = cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.open_on_launch(&[], handed, window, cx)
@@ -694,7 +694,7 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/b c.txt", TEXT),
     );
-    let saved = session(vec![scratch(1, ""), scratch(2, "memo")], 2);
+    let session = session(vec![scratch(1, ""), scratch(2, "memo")], 2);
     let (sender, receiver) = handed_over();
     sender
         .try_send(urls(&["file:///w/a.txt", "file:///w/gone.txt"]))
@@ -702,7 +702,7 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
     sender
         .try_send(urls(&["file:///w/b%20c.txt"]))
         .expect("the channel is open");
-    let (workspace, cx, failures) = launch_handed(cx, &host, Some(saved), receiver);
+    let (workspace, cx, failures) = launch_handed(cx, &host, Some(session), receiver);
     assert_eq!(titles(&workspace, cx), ["memo", "a.txt", "b c.txt"]);
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(
@@ -751,9 +751,9 @@ fn a_file_handed_over_later_keeps_the_untitled_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_file_handed_over_later_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![scratch(1, ""), scratch(2, "")], 1);
+    let session = session(vec![scratch(1, ""), scratch(2, "")], 1);
     let (sender, receiver) = handed_over();
-    let (workspace, cx, _) = launch_handed(cx, &host, Some(saved), receiver);
+    let (workspace, cx, _) = launch_handed(cx, &host, Some(session), receiver);
     sender
         .try_send(urls(&["file:///w/a.txt"]))
         .expect("the channel is open");

@@ -106,8 +106,8 @@ fn the_close_button_closes_its_tab_and_keeps_the_selection(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn the_close_button_asks_before_closing_a_tab_with_content(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "memo"), scratch(2, "")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "memo"), scratch(2, "")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     render(cx);
     click(cx, close_button(1));
     assert!(cx.has_pending_prompt());
@@ -120,8 +120,8 @@ fn the_close_button_asks_before_closing_a_tab_with_content(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn a_pinned_tab_has_no_close_button(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![pinned(scratch(1, "")), scratch(2, "")], 2);
-    let (_workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![pinned(scratch(1, "")), scratch(2, "")], 2);
+    let (_workspace, cx) = open(cx, &host, Some(session));
     render(cx);
     let found = cx.update(|window, _| [1, 2].map(|id| window.try_find(close_button(id)).is_some()));
     assert_eq!(found, [false, true]);
@@ -131,7 +131,7 @@ fn a_pinned_tab_has_no_close_button(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             pinned(scratch(1, "")),
             pinned(scratch(2, "")),
@@ -139,7 +139,7 @@ fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) 
         ],
         3,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     render(cx);
     click(cx, ElementId::from(("unpin", 1u64)));
     // 外したタブは、ピン留めの列のすぐ右へ
@@ -168,11 +168,11 @@ fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_middle_click_closes_the_tab_unless_it_is_pinned(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![pinned(scratch(1, "")), scratch(2, ""), scratch(3, "")],
         3,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     let middle_click = |cx: &mut VisualTestContext, index: usize| {
         let options = ClickOptions::new().with_button(MouseButton::Middle);
         cx.update(|window, cx| {
@@ -340,11 +340,11 @@ fn the_tab_menu_copies_the_path_of_the_right_clicked_tab(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn the_tab_menu_has_no_path_for_a_tab_without_a_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc")], 1);
+    let session = session(vec![scratch(1, "abc")], 1);
     let (workspace, cx) = open_wrapped(
         cx,
         &host,
-        Some(saved),
+        Some(session),
         AppConfig::default(),
         gpui_kit::base::Root::new,
     );
@@ -369,11 +369,11 @@ fn the_tab_menu_has_no_path_for_a_tab_without_a_file(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_tab_menu_of_a_pinned_tab_cannot_close_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![pinned(scratch(1, "")), scratch(2, "")], 1);
+    let session = session(vec![pinned(scratch(1, "")), scratch(2, "")], 1);
     let (workspace, cx) = open_wrapped(
         cx,
         &host,
-        Some(saved),
+        Some(session),
         AppConfig::default(),
         gpui_kit::base::Root::new,
     );
@@ -397,19 +397,19 @@ fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [2, 3, 1]);
     assert_eq!(selected(&workspace, cx), 3);
     wait_for_persist(cx);
-    let saved = host.sessions().pop().map(|saved| saved.tabs);
-    assert_eq!(saved, Some(vec![2, 3, 1]));
+    let session = host.sessions().pop().map(|session| session.tabs);
+    assert_eq!(session, Some(vec![2, 3, 1]));
 }
 
 /// ピン留めしていないタブを、ピン留めしたタブの間へは動かせない（ピン留めの並びのすぐ右で止まる）
 #[gpui_kit::test]
 fn an_unpinned_tab_dragged_onto_a_pinned_one_stops_after_the_pinned_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![pinned(scratch(1, "")), scratch(2, ""), scratch(3, "")],
         3,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     cx.update(|window, cx| window.within("tab-strip").drag_to(2usize, 0usize, cx));
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);

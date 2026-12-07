@@ -8,8 +8,8 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
 
 use super::{
-    AFTER_PERSIST, act, file, input, open, open_path, open_with, press, primary, scratch,
-    selected_document_text, selected_path, session, told, wait_for_persist, without_vim,
+    AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
+    scratch, selected_document_text, selected_path, session, wait_for_persist, without_vim,
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1};
 use crate::host::memory::{MemoryHost, PersistedSession};
@@ -38,7 +38,7 @@ fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(host.sessions().len(), count + 1);
     assert_eq!(
-        host.sessions().last().and_then(|saved| saved.selected),
+        host.sessions().last().and_then(|session| session.selected),
         Some(1)
     );
 }
@@ -48,7 +48,7 @@ fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
-    let saved = {
+    let session = {
         let (workspace, cx) = open_with(
             cx,
             &host,
@@ -68,10 +68,10 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
         );
         host.last_session().expect("the session is written")
     };
-    let texts: Vec<Option<&str>> = saved.tabs.iter().map(|tab| tab.text.as_deref()).collect();
+    let texts: Vec<Option<&str>> = session.tabs.iter().map(|tab| tab.text.as_deref()).collect();
     assert_eq!(texts, [Some("aXlpha\n")]);
-    assert_eq!(saved.tabs[0].cursor, 2);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    assert_eq!(session.tabs[0].cursor, 2);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("aXlpha\n")
@@ -94,7 +94,7 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
 ) {
     let on_disk = b"a,\"x\ny\"\r\nb,c\r\n";
     let host = Arc::new(MemoryHost::default().with_bytes("/w/a.csv", on_disk));
-    let saved = {
+    let session = {
         let (workspace, cx) = open_with(cx, &host, None, without_vim());
         open_path(&workspace, cx, "/w/a.csv");
         let plain = crate::languages::current().plain();
@@ -117,7 +117,7 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
         );
         host.last_session().expect("the session is written")
     };
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("Xa,\"x\ny\"\nb,c\n")
@@ -134,8 +134,8 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
 #[gpui_kit::test]
 fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "one\n"), scratch(2, "two\n")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, "one\n"), scratch(2, "two\n")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     // 選んでいないタブは画面を作っていないので、選んで作ってから元のタブに戻って打つ
     act(cx, SelectLastTab);
     act(cx, SelectTab1);
@@ -174,7 +174,7 @@ fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
 
 /// セッションを書き出せなかったと知らせた回数
 fn session_failures(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-    told(workspace, cx)
+    notices_shown(workspace, cx)
         .iter()
         .filter(|text| text.contains("session"))
         .count()
@@ -191,7 +191,7 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         session_failures(&workspace, cx),
         1,
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
     // 続けて書けなくても、もう知らせない
     act(cx, NewTab);
@@ -200,7 +200,7 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         session_failures(&workspace, cx),
         1,
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
     // 書けるようになってから、また書けなくなったら知らせる
     host.set_session_writable(true);
@@ -214,6 +214,6 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         session_failures(&workspace, cx),
         2,
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
 }

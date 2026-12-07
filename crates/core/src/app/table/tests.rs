@@ -1348,7 +1348,7 @@ fn with_leader(key: char) -> Harness {
             commands: vec![LeaderCommand {
                 key: 'f',
                 command: CommandId::GoToFile,
-                label: "Find a file",
+                label: "Go to File",
             }],
         },
         ..Settings::default()

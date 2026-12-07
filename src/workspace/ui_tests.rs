@@ -4,7 +4,7 @@
 //! タブの並びの決まりそのものは `zz-core` の `app::tabs` のテストにある。ここでは画面とのつなぎ込みを確かめる。
 //!
 //! 機能ごとのテストは子のモジュールに分ける。どれも、このファイルの「補助」の関数（ウインドウを出す `open`・
-//! Action を送る `act`・キーの `press`・文字の `input`・知らせた文の `told` など）を `super::` から使う。
+//! Action を送る `act`・キーの `press`・文字の `input`・知らせた文の `notices_shown` など）を `super::` から使う。
 //! 子のモジュールのファイル名は `_tests.rs` で終える（対訳表の照合 `catalog_tests` が、テストのファイルとして読み飛ばす）。
 //!
 //! | モジュール | 確かめること |
@@ -80,26 +80,26 @@ const AFTER_PERSIST: Duration = Duration::from_millis(600);
 fn open<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_with(cx, host, saved, AppConfig::default())
+    open_with(cx, host, session, AppConfig::default())
 }
 
 /// 設定を指定してウインドウを見えない画面に出す
 fn open_with<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     config: AppConfig,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_launched(cx, host, saved, config, Launch::Normal)
+    open_launched(cx, host, session, config, Launch::Normal)
 }
 
 /// 起動の種類も指定してウインドウを見えない画面に出す
 fn open_launched<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     config: AppConfig,
     launch: Launch,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
@@ -109,8 +109,9 @@ fn open_launched<'a>(
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
-    let (workspace, cx) = cx
-        .add_window_view(|window, cx| Workspace::new(config, saved, launch, &[], host, window, cx));
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        Workspace::new(config, session, launch, &[], host, window, cx)
+    });
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace, cx)
@@ -131,7 +132,7 @@ fn open_in_root<'a>(
 fn open_wrapped<'a, V: Render>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     config: AppConfig,
     wrap: impl FnOnce(Entity<Workspace>, &mut Window, &mut Context<V>) -> V + 'static,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
@@ -145,7 +146,7 @@ fn open_wrapped<'a, V: Render>(
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let workspace =
-            cx.new(|cx| Workspace::new(config, saved, Launch::Normal, &[], host, window, cx));
+            cx.new(|cx| Workspace::new(config, session, Launch::Normal, &[], host, window, cx));
         *slot.borrow_mut() = Some(workspace.clone());
         wrap(workspace, window, cx)
     });
@@ -285,36 +286,28 @@ fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bo
     workspace.read_with(cx, |workspace, _| workspace.palette.is_some())
 }
 
-/// 開いているパレットの種類
-#[derive(Debug, PartialEq, Eq)]
-enum Shown {
-    Commands,
-    Files,
-    Everywhere,
-    Themes,
-    Ex,
-}
-
-fn shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Shown> {
+/// 開いているパレットの種類が `scope` に当たるか（開いていなければ `false`）
+fn shown(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    scope: impl FnOnce(&PaletteScope) -> bool,
+) -> bool {
     workspace.read_with(cx, |workspace, _| {
-        workspace.palette.as_ref().map(|open| match open.scope {
-            PaletteScope::Commands => Shown::Commands,
-            PaletteScope::Files => Shown::Files,
-            PaletteScope::Everywhere => Shown::Everywhere,
-            PaletteScope::Themes => Shown::Themes,
-            PaletteScope::Ex(_) => Shown::Ex,
-        })
+        workspace
+            .palette
+            .as_ref()
+            .is_some_and(|open| scope(&open.scope))
     })
 }
 
 /// ステータスバーで知らせたこと（古い順）
-fn told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    workspace.read_with(cx, |workspace, _| workspace.told.borrow().clone())
+fn notices_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, _| workspace.notices_shown.borrow().clone())
 }
 
 /// 最後に知らせたこと
-fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    told(workspace, cx).pop()
+fn last_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    notices_shown(workspace, cx).pop()
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）
@@ -417,7 +410,7 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 10]);
     assert_eq!(selected(&workspace, cx), 10);
     assert!(
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt"))
     );
@@ -467,11 +460,11 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
     assert!(
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt")),
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
 }
 
@@ -668,7 +661,7 @@ fn reopening_an_open_file_selects_its_tab_without_reading_it_again(cx: &mut Test
     open_path(&workspace, cx, "/w/a.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
 }
 
 // ---- アプリのショートカットと Vim ----

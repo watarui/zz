@@ -231,7 +231,7 @@ mod tests {
 
     use super::*;
 
-    fn saved(location: Location, text: Option<&str>) -> SessionTab {
+    fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
         let mut snapshot = Document::scratch().snapshot();
         snapshot.location = location;
         SessionTab {
@@ -247,11 +247,11 @@ mod tests {
 
     #[test]
     fn the_title_of_a_deferred_tab_is_decided_like_a_shown_one() {
-        let file = Deferred::new(saved(Location::File(PathBuf::from("/w/a.txt")), None));
+        let file = Deferred::new(session_tab(Location::File(PathBuf::from("/w/a.txt")), None));
         assert_eq!(file.title, TabName::Text("a.txt".to_string()));
-        let scratch = Deferred::new(saved(Location::Scratch, Some("\n  memo  \nrest")));
+        let scratch = Deferred::new(session_tab(Location::Scratch, Some("\n  memo  \nrest")));
         assert_eq!(scratch.title, TabName::Text("memo".to_string()));
-        let blank = Deferred::new(saved(Location::Scratch, Some(" \n")));
+        let blank = Deferred::new(session_tab(Location::Scratch, Some(" \n")));
         assert_eq!(blank.title, TabName::Untitled);
     }
 

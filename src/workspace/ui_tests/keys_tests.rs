@@ -97,14 +97,14 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     act(cx, ShowKeys);
     assert_keys_tab(&workspace, cx);
     wait_for_persist(cx);
-    let saved = host.last_session().expect("the session is written");
-    let ids: Vec<u128> = saved
+    let session = host.last_session().expect("the session is written");
+    let ids: Vec<u128> = session
         .tabs
         .iter()
         .map(|session_tab| session_tab.tab.id.get())
         .collect();
     assert_eq!(ids, [first]);
-    assert_eq!(saved.selected.map(TabId::get), Some(first));
+    assert_eq!(session.selected.map(TabId::get), Some(first));
     act(cx, CloseTab);
     assert!(!cx.has_pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [first]);

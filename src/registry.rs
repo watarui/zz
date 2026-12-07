@@ -54,8 +54,8 @@ use crate::actions::{
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
     ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly,
-    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UseRowAsHeader,
-    UseSelectionForFind,
+    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UseSelectionForFind,
+    UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -1327,7 +1327,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Copy as Markdown"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::UseRowAsHeader, UseRowAsHeader)
+        command(CommandId::UseThisRowAsHeader, UseThisRowAsHeader)
             .palette(
                 PaletteGroup::Table,
                 "table: use this row as header",

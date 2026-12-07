@@ -174,7 +174,7 @@ fn run(requests: Vec<Request>) {
         // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
         // 差分ビューアとして呼ばれたときは、セッションを読まない（[`Launch::DiffOnly`]）
         let launch = Launch::of(&requests);
-        let saved = match launch {
+        let session = match launch {
             Launch::Normal => session::load().unwrap_or_else(|broken| {
                 problems.push(broken.to_string());
                 None
@@ -193,7 +193,7 @@ fn run(requests: Vec<Request>) {
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 let mut workspace =
-                    Workspace::new(config, saved, launch, &problems, host, window, cx);
+                    Workspace::new(config, session, launch, &problems, host, window, cx);
                 // 読めないファイルは知らせて飛ばす
                 for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                     eprintln!("zz: {failure}");

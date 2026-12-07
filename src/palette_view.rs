@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 use zz_core::app::ex_palette::ExChoice;
-use zz_core::app::file_finder::Candidate;
+use zz_core::app::go_to_file::Candidate;
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::NonBlank;
@@ -128,7 +128,7 @@ pub enum PaletteEvent {
 pub struct PaletteView {
     /// 検索欄と一覧
     state: Entity<CommandState>,
-    content: Content,
+    content: OpenContent,
     /// 中身を並べた入力欄の文字（[`Self::narrow_to_query`]）
     query: String,
     placement: Placement,
@@ -139,7 +139,7 @@ pub struct PaletteView {
 }
 
 /// 開いている中身（種類ごとの状態）
-enum Content {
+enum OpenContent {
     Commands(commands::Commands),
     Files(files::Files),
     Everywhere(everywhere::Everywhere),
@@ -164,25 +164,25 @@ impl PaletteView {
         let mut initial_row = None;
         let content = match content {
             PaletteContent::Commands { entries, recent } => {
-                Content::Commands(commands::Commands::new(entries, recent))
+                OpenContent::Commands(commands::Commands::new(entries, recent))
             }
             PaletteContent::Files {
                 candidates,
                 previews,
-            } => Content::Files(files::Files::new(candidates, previews, window, cx)),
+            } => OpenContent::Files(files::Files::new(candidates, previews, window, cx)),
             PaletteContent::Everywhere {
                 entries,
                 recent,
                 candidates,
-            } => Content::Everywhere(everywhere::Everywhere::new(entries, recent, candidates)),
+            } => OpenContent::Everywhere(everywhere::Everywhere::new(entries, recent, candidates)),
             PaletteContent::Themes { names, current } => {
                 let themes = themes::Themes::new(names, current);
                 initial_row = themes.current_row();
-                Content::Themes(themes)
+                OpenContent::Themes(themes)
             }
             PaletteContent::Ex { text, entries } => {
                 state.update(cx, |state, cx| state.set_query(text, window, cx));
-                Content::Ex(ex::Ex::new(entries))
+                OpenContent::Ex(ex::Ex::new(entries))
             }
         };
         Self {
@@ -232,11 +232,11 @@ impl PaletteView {
     fn confirm(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.narrow_to_query(cx);
         let event = match &self.content {
-            Content::Commands(commands) => commands.chosen(row),
-            Content::Files(files) => files.chosen(row),
-            Content::Everywhere(everywhere) => everywhere.chosen(row),
-            Content::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
-            Content::Ex(ex) => {
+            OpenContent::Commands(commands) => commands.chosen(row),
+            OpenContent::Files(files) => files.chosen(row),
+            OpenContent::Everywhere(everywhere) => everywhere.chosen(row),
+            OpenContent::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
+            OpenContent::Ex(ex) => {
                 let query = self.state.read(cx).query(cx);
                 match ex.choose(&query, row) {
                     // 引数を打つもの: 名前を入力欄に入れて、開いたまま
@@ -260,16 +260,16 @@ impl PaletteView {
         // 打って選び直された知らせは、打った文字の知らせより先に来る。古い並びの行を当てないよう、先に並べ直す
         self.narrow_to_query(cx);
         match &mut self.content {
-            Content::Files(files) => {
+            OpenContent::Files(files) => {
                 files.show_preview(row, window, cx);
                 cx.notify();
             }
-            Content::Themes(themes) => {
+            OpenContent::Themes(themes) => {
                 if let Some(name) = themes.preview(row) {
                     cx.emit(PaletteEvent::PreviewTheme(name));
                 }
             }
-            Content::Commands(_) | Content::Everywhere(_) | Content::Ex(_) => {}
+            OpenContent::Commands(_) | OpenContent::Everywhere(_) | OpenContent::Ex(_) => {}
         }
     }
 
@@ -290,12 +290,12 @@ impl PaletteView {
         }
         self.query = query.to_string();
         match &mut self.content {
-            Content::Commands(commands) => commands.narrow(&self.query),
-            Content::Files(files) => files.narrow(&self.query),
-            Content::Everywhere(everywhere) => everywhere.narrow(&self.query),
-            Content::Themes(themes) => themes.narrow(&self.query),
+            OpenContent::Commands(commands) => commands.narrow(&self.query),
+            OpenContent::Files(files) => files.narrow(&self.query),
+            OpenContent::Everywhere(everywhere) => everywhere.narrow(&self.query),
+            OpenContent::Themes(themes) => themes.narrow(&self.query),
             // `:` は描くたびに入力欄の文字から候補を作る
-            Content::Ex(_) => {}
+            OpenContent::Ex(_) => {}
         }
     }
 
@@ -303,10 +303,11 @@ impl PaletteView {
     #[cfg(test)]
     pub fn preview_text(&self, cx: &gpui_kit::App) -> Option<String> {
         match &self.content {
-            Content::Files(files) => Some(files.preview_text(cx)),
-            Content::Commands(_) | Content::Everywhere(_) | Content::Themes(_) | Content::Ex(_) => {
-                None
-            }
+            OpenContent::Files(files) => Some(files.preview_text(cx)),
+            OpenContent::Commands(_)
+            | OpenContent::Everywhere(_)
+            | OpenContent::Themes(_)
+            | OpenContent::Ex(_) => None,
         }
     }
 
@@ -314,11 +315,11 @@ impl PaletteView {
     #[cfg(test)]
     pub fn marked_rows(&self) -> Vec<String> {
         match &self.content {
-            Content::Commands(commands) => commands.marked_rows(),
-            Content::Files(files) => files.marked_rows(),
-            Content::Everywhere(everywhere) => everywhere.marked_rows(),
-            Content::Themes(themes) => themes.marked_rows(),
-            Content::Ex(_) => Vec::new(),
+            OpenContent::Commands(commands) => commands.marked_rows(),
+            OpenContent::Files(files) => files.marked_rows(),
+            OpenContent::Everywhere(everywhere) => everywhere.marked_rows(),
+            OpenContent::Themes(themes) => themes.marked_rows(),
+            OpenContent::Ex(_) => Vec::new(),
         }
     }
 
@@ -332,10 +333,11 @@ impl PaletteView {
     #[cfg(test)]
     pub fn command_names(&self) -> Vec<String> {
         match &self.content {
-            Content::Commands(commands) => commands.names(),
-            Content::Files(_) | Content::Everywhere(_) | Content::Themes(_) | Content::Ex(_) => {
-                Vec::new()
-            }
+            OpenContent::Commands(commands) => commands.names(),
+            OpenContent::Files(_)
+            | OpenContent::Everywhere(_)
+            | OpenContent::Themes(_)
+            | OpenContent::Ex(_) => Vec::new(),
         }
     }
 
@@ -371,8 +373,8 @@ impl Render for PaletteView {
         };
         let command = self.command(cx);
         let (list, preview) = match &self.content {
-            Content::Commands(commands) => (commands.list(command, colors), None),
-            Content::Files(files) => (
+            OpenContent::Commands(commands) => (commands.list(command, colors), None),
+            OpenContent::Files(files) => (
                 files.list(command, colors),
                 // 候補がないときは、前に選んでいた候補のプレビューを残さない
                 files.has_candidates().then(|| {
@@ -381,9 +383,9 @@ impl Render for PaletteView {
                 }),
             ),
             // すべてを検索はプレビューを出さない（コマンドと混ざるので、行ごとに出たり消えたりして落ち着かない）
-            Content::Everywhere(everywhere) => (everywhere.list(command, colors), None),
-            Content::Themes(themes) => (themes.list(command), None),
-            Content::Ex(ex) => {
+            OpenContent::Everywhere(everywhere) => (everywhere.list(command, colors), None),
+            OpenContent::Themes(themes) => (themes.list(command), None),
+            OpenContent::Ex(ex) => {
                 // 打つたびに（描くたびに）入力欄の文字から候補を作り直す
                 let query = self.state.read(cx).query(cx);
                 (ex.list(command, &query, colors), None)

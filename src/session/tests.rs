@@ -1,6 +1,6 @@
 use super::*;
 
-fn saved(location: Location, text: Option<&str>) -> SessionTab {
+fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
     SessionTab {
         tab: Tab {
             id: TabId::new(0xabc),
@@ -173,7 +173,7 @@ fn written_session_is_read_back() {
         "ないときは何も戻さない"
     );
     let session = Session {
-        tabs: vec![saved(Location::Scratch, Some("memo"))],
+        tabs: vec![session_tab(Location::Scratch, Some("memo"))],
         selected: Some(TabId::new(0xabc)),
     };
     persist_to(&path, &session).unwrap();
@@ -193,7 +193,7 @@ fn measure_session_save() {
     let text = line.repeat(10 * 1024 * 1024 / line.len());
     let session = Session {
         tabs: (0..3)
-            .map(|_| saved(Location::Scratch, Some(&text)))
+            .map(|_| session_tab(Location::Scratch, Some(&text)))
             .collect(),
         selected: None,
     };
@@ -248,7 +248,7 @@ fn the_notice_names_only_the_kept_file() {
 
 #[test]
 fn json_round_trip_preserves_session() {
-    let original = saved(Location::File(PathBuf::from("/tmp/a.csv")), Some("a,b"));
+    let original = session_tab(Location::File(PathBuf::from("/tmp/a.csv")), Some("a,b"));
     let json = serde_json::to_string(&to_entry(&original)).unwrap();
     let back = from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin()).unwrap();
     assert_eq!(back.tab, original.tab);
@@ -259,7 +259,7 @@ fn json_round_trip_preserves_session() {
 
 /// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
 fn read_patched(patch: &serde_json::Value) -> Option<SessionTab> {
-    let original = saved(Location::Scratch, Some("x"));
+    let original = session_tab(Location::Scratch, Some("x"));
     let mut value = serde_json::to_value(to_entry(&original)).unwrap();
     for (key, item) in patch.as_object().unwrap() {
         value[key] = item.clone();

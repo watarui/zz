@@ -14,9 +14,9 @@ use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
 use super::{
-    Shown, act, file, input, last_told, open, open_path, open_vim, open_with, palette_open, press,
-    primary, render, scratch, selected, selected_document_text, selected_path, session, shown,
-    tab_ids, with_vim, without_vim,
+    PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
+    palette_open, press, primary, render, scratch, selected, selected_document_text, selected_path,
+    session, shown, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
@@ -77,21 +77,30 @@ fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut Tes
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     act(cx, ToggleCommandPalette);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
     act(cx, GoToFile);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Files));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Files
+    )));
     act(cx, SelectTheme);
-    assert_eq!(shown(&workspace, cx), Some(Shown::Themes));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Themes
+    )));
     act(cx, SelectTheme);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
 }
 
 /// パレットを閉じると、選んでいるタブにフォーカスが戻る（そのまま打てる）
 #[gpui_kit::test]
 fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
     press(cx, "escape");
     input(cx, "x");
@@ -107,12 +116,12 @@ fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, ""), scratch(2, "abc")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, ""), scratch(2, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
     press(cx, &primary("2"));
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     input(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -124,12 +133,15 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc"), scratch(2, "")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let session = session(vec![scratch(1, "abc"), scratch(2, "")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     press(cx, ":");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Ex));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Ex(_)
+    )));
     press(cx, &primary("2"));
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     press(cx, &primary("1"));
     // Normal モードに戻っている（`x` で 1 文字消える）
     press(cx, "x");
@@ -143,8 +155,8 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
 #[gpui_kit::test]
 fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, ""), scratch(2, "")], 1);
-    let (_workspace, cx) = open_with(cx, &host, Some(saved), dark_theme());
+    let session = session(vec![scratch(1, ""), scratch(2, "")], 1);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
     press(cx, "down");
@@ -159,8 +171,8 @@ fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut 
 #[gpui_kit::test]
 fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc")], 1);
-    let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, "abc")], 1);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     run_from_palette(cx, "find: open");
     render(cx);
     let find_bar = cx.update(|window, _| {
@@ -175,8 +187,8 @@ fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut Test
 #[gpui_kit::test]
 fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
     act(cx, crate::workspace::SelectTab1);
     act(cx, crate::workspace::SelectLastTab);
@@ -211,7 +223,7 @@ fn an_ordinary_command_from_the_vim_command_palette_runs_and_leaves_the_command_
     // 先頭の行は打ったものを Vim のコマンドとして実行する行なので、次の行のふつうのコマンドを選ぶ
     press(cx, "down");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(soft_wraps(&workspace, cx), [false]);
     press(cx, "x");
     assert_eq!(
@@ -232,14 +244,17 @@ fn an_editing_vim_command_in_a_read_only_tab_is_refused_and_leaves_the_command_l
     press(cx, ":");
     input(cx, "s/a/z/");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), None);
+    assert!(!palette_open(&workspace, cx));
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("abc")
     );
     // Normal モードなので、`:` でまたパレットが開く
     press(cx, ":");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Ex));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Ex(_)
+    )));
 }
 
 // ---- テーマ ----
@@ -272,7 +287,7 @@ fn choosing_a_theme_keeps_it_applied_and_says_so(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(theme(cx), next);
     assert_eq!(
-        last_told(&workspace, cx),
+        last_notice(&workspace, cx),
         Some(format!("Theme set to {next}"))
     );
 }
@@ -294,7 +309,7 @@ fn choosing_right_after_opening_keeps_the_current_theme(cx: &mut TestAppContext)
 
 /// 最近使ったファイルがもうなければ、開けないと知らせてタブは増やさない
 #[gpui_kit::test]
-fn a_recent_file_that_is_gone_is_reported_from_the_file_finder(cx: &mut TestAppContext) {
+fn a_recent_file_that_is_gone_is_reported_from_go_to_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
@@ -304,7 +319,7 @@ fn a_recent_file_that_is_gone_is_reported_from_the_file_finder(cx: &mut TestAppC
     input(cx, "a.txt");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    let message = last_told(&workspace, cx).unwrap_or_default();
+    let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(message.starts_with("Cannot open /w/a.txt: "), "{message}");
 }
 
@@ -331,7 +346,10 @@ fn clicking_the_command_bar_opens_the_command_palette_over_it(cx: &mut TestAppCo
     let bar = cx.update(|window, _| window.find("command-bar").bounds());
     cx.update(|window, cx| window.click("command-bar", cx));
     cx.run_until_parked();
-    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Commands
+    )));
     render(cx);
     let palette = cx.update(|window, _| window.find("palette").bounds());
     assert_eq!(
@@ -436,7 +454,7 @@ fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
+fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
         tabs: vec![scratch(1, "memo text"), file(2, "/w/a.txt"), scratch(3, "")],
@@ -458,7 +476,7 @@ fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn file_finder_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
+fn go_to_file_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "alpha\n")

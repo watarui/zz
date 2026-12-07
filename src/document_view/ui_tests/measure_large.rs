@@ -37,7 +37,7 @@ use super::{open_in, table, text_view};
 use crate::actions::{
     ClearFilter, CloseFind, FitColumnWidths, NoHeaderRow, OpenFilter, OpenFind, ResetColumnWidths,
     ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap, ToggleTable,
-    UseRowAsHeader,
+    UseThisRowAsHeader,
 };
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -345,7 +345,7 @@ fn measure_table(cx: &mut TestAppContext, text: &str) {
     key(cx, "table: j (no header row)", "j");
     key(cx, "table: gg (no header row)", "gg");
     timed(cx, "table: use this row as header", |cx| {
-        act(cx, UseRowAsHeader);
+        act(cx, UseThisRowAsHeader);
     });
     key(cx, "table: go to a number column (gg, j, 3l)", "ggj3l");
     timed(cx, "table: sort ascending", |cx| act(cx, SortAscending));

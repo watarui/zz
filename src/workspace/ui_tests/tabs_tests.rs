@@ -13,9 +13,9 @@ use gpui_kit::{
 };
 
 use super::{
-    Shown, act, empty_tabs, input, last_told, open, open_path, open_with, pinned, press, primary,
-    render, scratch, selected, selected_document_text, selected_path, session, set_clipboard,
-    shown, tab_ids, told, with_vim,
+    PaletteScope, act, empty_tabs, input, last_notice, notices_shown, open, open_path, open_with,
+    pinned, press, primary, render, scratch, selected, selected_document_text, selected_path,
+    session, set_clipboard, shown, tab_ids, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -78,7 +78,7 @@ fn the_window_title_follows_the_selected_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             pinned(scratch(1, "")),
             scratch(2, ""),
@@ -87,7 +87,7 @@ fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut Te
         ],
         4,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, TogglePin);
     assert_eq!(tab_ids(&workspace, cx), [1, 4, 2, 3]);
     act(cx, SelectTab1);
@@ -102,7 +102,7 @@ fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut Te
 #[gpui_kit::test]
 fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, ""),
             scratch(2, "memo"),
@@ -111,7 +111,7 @@ fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) 
         ],
         4,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     assert_eq!(tab_ids(&workspace, cx), [2, 3, 4]);
     assert_eq!(
@@ -130,7 +130,7 @@ fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, ""),
             scratch(2, "memo"),
@@ -139,7 +139,7 @@ fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContex
         ],
         4,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
@@ -151,8 +151,8 @@ fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn closing_others_with_one_tab_to_confirm_names_that_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "memo"), scratch(2, ""), scratch(3, "")], 3);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "memo"), scratch(2, ""), scratch(3, "")], 3);
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     assert_eq!(
         cx.pending_prompt(),
@@ -183,8 +183,8 @@ fn closing_the_last_tab_writes_an_empty_session_and_closes_the_window(cx: &mut T
     let (_workspace, cx) = open(cx, &host, None);
     act(cx, CloseTab);
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
-    let saved = host.sessions().pop().expect("the session is written");
-    assert_eq!(saved.tabs, Vec::<u128>::new());
+    let session = host.sessions().pop().expect("the session is written");
+    assert_eq!(session.tabs, Vec::<u128>::new());
 }
 
 // ---- パス ----
@@ -198,7 +198,7 @@ fn copy_path_puts_the_file_path_on_the_clipboard(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("/w/a.txt"));
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Copied path: /w/a.txt")
     );
 }
@@ -209,7 +209,7 @@ fn copy_path_does_nothing_for_a_scratchpad(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
     act(cx, CopyPath);
     assert_eq!(cx.read_from_clipboard(), None);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
 }
 
 // ---- ファイルを開く ----
@@ -266,11 +266,12 @@ fn files_that_cannot_be_opened_are_reported_and_the_rest_open(cx: &mut TestAppCo
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    let told = told(&workspace, cx);
+    let notices_shown = notices_shown(&workspace, cx);
     assert!(
-        told.iter()
+        notices_shown
+            .iter()
             .any(|text| text.starts_with("Cannot open /w/missing.txt: ")),
-        "{told:?}"
+        "{notices_shown:?}"
     );
 }
 
@@ -363,13 +364,13 @@ fn settings_and_log_that_cannot_be_opened_are_reported(cx: &mut TestAppContext) 
     let (workspace, cx) = open(cx, &host, None);
     act(cx, OpenSettings);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("no settings file in tests")
     );
     // ログを書く場所はアプリを起動したときに決まるので、テストではない
     act(cx, OpenLog);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Logging is not available")
     );
     assert_eq!(tab_ids(&workspace, cx), [1]);
@@ -407,7 +408,7 @@ fn vim_write_all_saves_changed_files_but_not_scratchpads(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             pinned(scratch(1, "keep")),
             scratch(2, "memo"),
@@ -415,7 +416,7 @@ fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
         ],
         3,
     );
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     press(cx, ":");
     input(cx, "qa");
     press(cx, "enter");
@@ -529,7 +530,10 @@ fn vim_buffer_commands_select_and_list_tabs(cx: &mut TestAppContext) {
     press(cx, ":");
     input(cx, "ls");
     press(cx, "enter");
-    assert_eq!(shown(&workspace, cx), Some(Shown::Files));
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Files
+    )));
 }
 
 /// `:b#` と `Ctrl-^`（`Ctrl-6`）は前にいたタブへ戻る（行き来する）。選んでいるタブを閉じても戻る先は残り、

@@ -231,7 +231,7 @@ pub(super) enum TableOp {
     OpenSort,
     CloseSort,
     CopyAsMarkdown,
-    UseRowAsHeader,
+    UseThisRowAsHeader,
     NoHeaderRow,
     FitColumnWidths,
     ResetColumnWidths,

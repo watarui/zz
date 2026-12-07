@@ -13,7 +13,7 @@
 
 use gpui_kit::component::command::{Command, CommandItem};
 use gpui_kit::{AnyElement, IntoElement as _};
-use zz_core::app::file_finder::Candidate;
+use zz_core::app::go_to_file::Candidate;
 use zz_core::app::search_everywhere::{Candidates, FileItem, FileOrigin, Listed, Query, Row};
 
 use super::commands::{self, Colors, Marked, entry_row, recently_used, row};

@@ -117,7 +117,7 @@ command_ids! {
     OpenSort => "table.open_sort",
     CloseSort => "table.close_sort",
     CopyAsMarkdown => "table.copy_as_markdown",
-    UseRowAsHeader => "table.use_this_row_as_header",
+    UseThisRowAsHeader => "table.use_this_row_as_header",
     NoHeaderRow => "table.no_header_row",
     FitColumnWidths => "table.fit_column_widths",
     ResetColumnWidths => "table.reset_column_widths",

@@ -15,7 +15,7 @@ use super::super::table::SortAscending;
 use super::{PEOPLE, body, cell, cursor, message, open, table, text, text_view};
 use crate::actions::{
     FilterByCellValue, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
-    UseRowAsHeader,
+    UseThisRowAsHeader,
 };
 use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{act, keys};
@@ -92,7 +92,7 @@ fn use_this_row_as_header_pins_the_cursor_row_and_keeps_rows_above_in_place(
 ) {
     let (view, cx) = open(cx, "t.csv", TITLED, table);
     keys(cx, "j");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     assert_eq!(header(&view, cx), Some(1));
     assert_eq!(
         body(&view, cx),
@@ -107,7 +107,7 @@ fn use_this_row_as_header_pins_the_cursor_row_and_keeps_rows_above_in_place(
     assert_eq!(text(&view, cx), "report,2026\nname,n\nc,1\nb,2\na,10\n");
     // 1 行目に戻して、もう一度選ぶと元どおり
     keys(cx, "gg");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     assert_eq!(header(&view, cx), Some(0));
     assert_eq!(body(&view, cx), [1, 2, 3, 4]);
 }
@@ -116,7 +116,7 @@ fn use_this_row_as_header_pins_the_cursor_row_and_keeps_rows_above_in_place(
 fn a_header_row_past_the_last_row_does_not_stop_sorting(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "s.csv", "c,3\nb,2\na,1\nz,9\ny,8\nname,n\n", table);
     keys(cx, "G");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     assert_eq!(header(&view, cx), Some(5));
     // 見出しの行ごと下の 3 行を消すと、見出しにする行が表の外になる（固定する行がなくなる）
     keys(cx, "dddddd");
@@ -133,7 +133,7 @@ fn a_header_row_past_the_last_row_does_not_stop_sorting(cx: &mut TestAppContext)
 fn header_row_follows_rows_inserted_and_deleted_above_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "t.csv", TITLED, table);
     keys(cx, "j");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     // 見出しより上に行を足すと、見出しは同じ行のまま（行番号が 1 つ増える）
     keys(cx, "gg");
     act(cx, InsertRowAbove);
@@ -180,7 +180,7 @@ fn first_row_header_follows_a_row_inserted_above_it(cx: &mut TestAppContext) {
 fn header_row_stays_when_rows_at_or_below_it_change(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "t.csv", TITLED, table);
     keys(cx, "j");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     // 見出しより下に足す・消す
     act(cx, InsertRowBelow);
     assert_eq!(header(&view, cx), Some(1));
@@ -213,7 +213,7 @@ fn header_row_can_be_chosen_in_a_read_only_tab(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "t.csv", TITLED, table);
     act(cx, ToggleReadOnly);
     keys(cx, "j");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     assert_eq!(header(&view, cx), Some(1));
     act(cx, NoHeaderRow);
     assert_eq!(header(&view, cx), None);
@@ -226,7 +226,7 @@ fn header_row_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
     act(cx, NoHeaderRow);
     assert_eq!(message(&view, cx).0, "Only available in the table view");
     assert_eq!(header(&view, cx), Some(0));
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     assert_eq!(header(&view, cx), Some(0));
 }
 

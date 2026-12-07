@@ -1143,6 +1143,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "言語が Markdown のときだけ。Neovim はリストを続けない（formatoptions に r も o もない）",
     ),
     ("Open File", "ファイルを開く"),
+    ("Open Keys", "キーの一覧を開く"),
     ("Open Log", "ログを開く"),
     ("Open Recent", "最近使ったファイル"),
     ("Open Settings File", "設定ファイルを開く"),
@@ -1158,8 +1159,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "下 / 上に行を開いて入力する",
     ),
     ("Open a line below and insert", "下に行を開いて入力する"),
-    ("Open the find bar", "検索バーを開く"),
-    ("Open the list of zz keys", "zz のキーの一覧を開く"),
+    ("Open the Find Bar", "検索バーを開く"),
     (
         "Opened read-only: the file is tracked by git",
         "git で管理されているファイルなので、読み取り専用で開きました",

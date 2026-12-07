@@ -173,10 +173,10 @@ impl SessionPersister {
 /// 保存しておいたセッションからタブの並びを戻す。ファイルは読まず、画面も作らない（選ばれたときに
 /// [`open_from_session`] で開く）。同じ ID は最初のものだけ。返す中身は並び（[`Tabs`]）のタブと 1 対 1 に対応する。
 /// 1 つもなければ、ID 1 のタブ 1 つの並びと空の中身を返す（呼び出し側が空のスクラッチパッドを載せる）
-pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SessionTab>) {
-    let (saved_tabs, selected) = saved.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
+pub(super) fn restore(session: Option<Session>) -> (Tabs, Vec<SessionTab>) {
+    let (session_tabs, selected) = session.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
     let mut kept: Vec<SessionTab> = Vec::new();
-    for session_tab in saved_tabs {
+    for session_tab in session_tabs {
         if !kept.iter().any(|tab| tab.tab.id == session_tab.tab.id) {
             kept.push(session_tab);
         }
