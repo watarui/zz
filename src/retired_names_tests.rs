@@ -77,6 +77,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("shell_command", "external_command"),
     ("run_shell", "run_external"),
     ("table_request", "table_op"),
+    ("SearchQuery", "Pattern"),
+    ("SearchError", "PatternError"),
 ];
 
 /// フォルダの下の `.rs` すべて

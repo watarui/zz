@@ -5,7 +5,7 @@
 use proptest::prelude::*;
 
 use super::Harness;
-use crate::search::SearchQuery;
+use crate::search::Pattern;
 
 /// `(テキスト, :s のあとに打つもの, 結果)`。カーソルは `|`
 fn check(cases: &[(&str, &str, &str)]) {
@@ -88,7 +88,7 @@ fn repeating_keeps_the_case_changes() {
 /// 検索バーの置換の書き方では、`\u` などは指定にならない（`\` は次の 1 文字をそのまま出す）
 #[test]
 fn the_find_bar_template_does_not_change_case() {
-    let query = SearchQuery::new(
+    let query = Pattern::new(
         "a",
         crate::search::PatternSyntax::Regex,
         crate::search::CaseSensitivity::Sensitive,

@@ -206,7 +206,10 @@ mod tests {
             Some(ExChoice::Fill("e "))
         );
         let close = palette.items("close").len() - 1;
-        assert_eq!(palette.choose("close", close), Some(ExChoice::AppCommand(1)));
+        assert_eq!(
+            palette.choose("close", close),
+            Some(ExChoice::AppCommand(1))
+        );
         assert_eq!(palette.choose("close", close + 1), None);
     }
 

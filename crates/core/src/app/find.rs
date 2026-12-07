@@ -12,7 +12,7 @@ use std::ops::Range;
 use crate::i18n::Message;
 
 use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
+use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternSyntax};
 use crate::text::TextSource;
 
 /// バーの出し方
@@ -102,12 +102,12 @@ impl std::fmt::Display for FindNotice {
 #[derive(Debug, Clone)]
 enum Query {
     Ready {
-        query: SearchQuery,
+        query: Pattern,
         matches: Vec<Range<usize>>,
         /// 選んでいる一致の番号
         current: Option<usize>,
     },
-    Invalid(SearchError),
+    Invalid(PatternError),
 }
 
 #[derive(Debug, Clone)]
@@ -249,7 +249,7 @@ impl FindBar {
 
     /// パターンが正規表現として読めないときのエラー
     #[must_use]
-    pub fn error(&self) -> Option<&SearchError> {
+    pub fn error(&self) -> Option<&PatternError> {
         match &self.query {
             Query::Ready { .. } => None,
             Query::Invalid(error) => Some(error),
@@ -456,7 +456,7 @@ impl FindBar {
 }
 
 fn build(pattern: &str, syntax: PatternSyntax, case: CaseSensitivity) -> Query {
-    match SearchQuery::new(pattern, syntax, case) {
+    match Pattern::new(pattern, syntax, case) {
         Ok(query) => Query::Ready {
             query,
             matches: Vec::new(),
@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(h.send(FindEvent::PatternChanged("(")), []);
         assert!(matches!(
             h.bar.error(),
-            Some(SearchError::InvalidPattern { pattern, .. }) if pattern == "("
+            Some(PatternError::InvalidPattern { pattern, .. }) if pattern == "("
         ));
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         assert_eq!(

@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, PatternSyntax, SearchQuery};
+use crate::search::{CaseSensitivity, Pattern, PatternSyntax};
 use crate::text::TextSource;
 
 /// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）と、どの一致を
@@ -87,7 +87,7 @@ impl SearchHighlight {
         let Some(span) = marks::line_span(text, lines) else {
             return Vec::new();
         };
-        let Ok(query) = SearchQuery::new(&self.pattern, PatternSyntax::Regex, self.case) else {
+        let Ok(query) = Pattern::new(&self.pattern, PatternSyntax::Regex, self.case) else {
             return Vec::new();
         };
         let start = span.start;
