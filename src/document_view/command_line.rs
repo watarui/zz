@@ -47,11 +47,11 @@ pub(super) fn create(
         |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 let text = input.read(cx).value();
-                this.send(Event::CommandLineChanged(&text), window, cx);
+                this.send_to_vim(Event::CommandLineChanged(&text), window, cx);
             }
             InputEvent::PressEnter { .. } => {
                 let text = input.read(cx).value();
-                this.send(Event::CommandLineSubmitted(&text), window, cx);
+                this.send_to_vim(Event::CommandLineSubmitted(&text), window, cx);
                 // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
                 this.table_follow_editor_later(window, cx);
             }
@@ -81,7 +81,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         if self.vim.machine.command_line().is_some() {
-            self.send(Event::CommandLineCancelled, window, cx);
+            self.send_to_vim(Event::CommandLineCancelled, window, cx);
         }
     }
 
@@ -100,7 +100,7 @@ impl DocumentView {
     pub fn submit_ex_palette(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.ex_ui = ExUi::Palette { open: false };
         if self.vim.machine.command_line().is_some() {
-            self.send(Event::CommandLineSubmitted(text), window, cx);
+            self.send_to_vim(Event::CommandLineSubmitted(text), window, cx);
             self.table_follow_editor_later(window, cx);
         }
         self.sync_focus(window, cx);
@@ -111,7 +111,7 @@ impl DocumentView {
     pub fn cancel_ex_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.ex_ui = ExUi::Palette { open: false };
         if self.vim.machine.command_line().is_some() {
-            self.send(Event::CommandLineCancelled, window, cx);
+            self.send_to_vim(Event::CommandLineCancelled, window, cx);
         }
         self.sync_focus(window, cx);
         cx.notify();
@@ -165,7 +165,7 @@ impl DocumentView {
                 if event.keystroke.key == "backspace"
                     && this.vim.command_line.read(cx).value().is_empty()
                 {
-                    this.send(Event::CommandLineCancelled, window, cx);
+                    this.send_to_vim(Event::CommandLineCancelled, window, cx);
                     cx.stop_propagation();
                 }
             }))

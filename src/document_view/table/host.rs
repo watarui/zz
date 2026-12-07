@@ -195,7 +195,7 @@ impl DocumentView {
                 // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
                 TablePaneEffect::OpenCommandLine => {
                     let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
-                    self.send(vim::Event::Key(colon), window, cx);
+                    self.send_to_vim(vim::Event::Key(colon), window, cx);
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
                 TablePaneEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),

@@ -357,7 +357,7 @@ impl DocumentView {
             text.line_start(row.min(text.line_of(text.len())))
         };
         self.place_cursor(offset, cx);
-        self.send(zz_core::vim::Event::SelectionChanged, window, cx);
+        self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
         cx.notify();
     }
 

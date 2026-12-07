@@ -165,7 +165,7 @@ impl DocumentView {
     }
 
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
-    pub(super) fn send(
+    pub(super) fn send_to_vim(
         &mut self,
         event: Event<'_>,
         window: &mut Window,
@@ -190,7 +190,7 @@ impl DocumentView {
                 // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
                 if matches!(event, Event::CommandLineSubmitted(_)) {
-                    self.send(Event::CommandLineCancelled, window, cx);
+                    self.send_to_vim(Event::CommandLineCancelled, window, cx);
                 }
                 cx.notify();
                 return true;
@@ -255,7 +255,7 @@ impl DocumentView {
     }
 
     /// Insert モードの Vim に、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いたことを
-    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切るだけで、依頼は返らない）。[`Self::send`] と違い、
+    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切るだけで、依頼は返らない）。[`Self::send_to_vim`] と違い、
     /// 選択の見張り・フォーカスには触らない（マウスで選んでいる途中にも呼ぶ。離したときに選択の変化を見る）
     pub(super) fn tell_vim_insert_moved(&mut self, from: usize, cx: &mut Context<Self>) {
         if self.active_vim_mode() != Some(ModeKind::Insert) {
@@ -455,7 +455,7 @@ impl DocumentView {
     /// キーの流儀を切り替えたとき）。Vim を使わないときは、状態機械に何も渡さない（カーソルを動かさない）
     pub(super) fn reset_vim_to_normal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_vim().is_some() {
-            self.send(Event::Activated, window, cx);
+            self.send_to_vim(Event::Activated, window, cx);
         }
     }
 
@@ -467,13 +467,13 @@ impl DocumentView {
         if self.active_vim().is_none() {
             return;
         }
-        // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send` は、終わりに
+        // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send_to_vim` は、終わりに
         // 今の選択を自分で置いたものとして覚えるので、あとから見ても変わったことに気づけない
         self.check_selection(window, cx);
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         let text = text.replace("\r\n", "\n");
-        self.send(Event::ClipboardRead(&text), window, cx);
+        self.send_to_vim(Event::ClipboardRead(&text), window, cx);
     }
 }

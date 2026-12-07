@@ -1,7 +1,7 @@
 //! Vim のキーの横取り。
 //!
 //! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す
-//! （渡したあと、返った依頼を当てるのは `vim_commands`）。表表示のときは表に回す（`table_key`）。
+//! （渡したあと、返った依頼を当てるのは `vim_effects`）。表表示のときは表に回す（`table_key`）。
 //! 利用者が設定で割り当てたキー（[`UserKeys`]）は、その前に横取りをやめてアプリに任せる。
 //! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`vim_key`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
@@ -212,7 +212,7 @@ impl DocumentView {
             }
             KeyRoute::Vim(input) => {
                 self.clear_message();
-                self.send(Event::Key(input), window, cx)
+                self.send_to_vim(Event::Key(input), window, cx)
             }
         };
         if handled {

@@ -18,7 +18,7 @@
 //! | `edit_history` | 元に戻す・やり直す（テキストに起きた編集を Core の履歴に記録し、その履歴で当てる。上流の履歴は使わない） |
 //! | `key_input` | GPUI のキーを zz-core のキーに直す（Vim と表で共通） |
 //! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
-//! | `vim_commands` | Vim の状態機械と、その Shell 側の持ち物（`VimSide`: コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンド・キーの時刻）。Vim に起きたことを渡し、返った依頼（`VimEffect`）を当てる解釈器。クリップボードの読み込み |
+//! | `vim_effects` | Vim の状態機械と、その Shell 側の持ち物（`VimSide`: コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンド・キーの時刻）。Vim に起きたことを渡し、返った依頼（`VimEffect`）を当てる解釈器。クリップボードの読み込み |
 //! | `ex_effects` | Ex コマンドの依頼のうち、ファイルや外部コマンドを扱うもの |
 //! | `focus` | Insert モード以外でフォーカスをエディタから外す仕組みと、マウス・メニューのアクションの橋渡し |
 //! | `selection` | Vim の外（マウスなど）で選択が変わったことの見張り |
@@ -60,7 +60,7 @@ mod table;
 mod toggles;
 #[cfg(test)]
 mod ui_tests;
-mod vim_commands;
+mod vim_effects;
 mod vim_input;
 
 #[cfg(test)]
@@ -109,7 +109,7 @@ use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
 use status_bar::StatusBar;
 use sync::Applied;
-use vim_commands::VimSide;
+use vim_effects::VimSide;
 
 /// 画面の外（タブの並び）に知らせること
 pub enum ViewEvent {
@@ -287,7 +287,7 @@ impl DocumentView {
         let cursor =
             zz_core::text::floor_char_boundary(&RopeText(this.state.read(cx).text()), cursor);
         this.restore_cursor(cursor, cx);
-        this.send(Event::SelectionChanged, window, cx);
+        this.send_to_vim(Event::SelectionChanged, window, cx);
         // 表で開いたなら、戻したカーソルのセルから始める
         this.table_follow_editor(window, cx);
         this
@@ -320,7 +320,7 @@ impl DocumentView {
             selection_summary: SummaryMemo::default(),
             applied: Applied::new(&config, &document, column_colors),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
-            vim: VimSide::new(vim_commands::vim_settings(&config, &document), command_line),
+            vim: VimSide::new(vim_effects::vim_settings(&config, &document), command_line),
             focus: FocusState::new(cx),
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
@@ -390,7 +390,7 @@ impl DocumentView {
         let holder = self.focus.holder.clone();
         self.state
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
-        self.send(Event::Activated, window, cx);
+        self.send_to_vim(Event::Activated, window, cx);
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
         self.refresh_file_mode();
@@ -566,7 +566,7 @@ impl DocumentView {
         self.place_cursor(offset, cx);
         // Normal モードなら、置ける位置（行の最後の文字）に直してもらう。Vim が OFF なら行の終わりに置ける
         if !self.typing_directly() {
-            self.send(Event::SelectionChanged, window, cx);
+            self.send_to_vim(Event::SelectionChanged, window, cx);
         }
         // 表で開いたなら、置いたカーソルのセルへ
         self.table_follow_editor(window, cx);

@@ -20,13 +20,13 @@
 //! - **大きな範囲は縮める**: IME の確定・ファイルの読み直し・すべて置換は、全文の範囲で知らせが来る。範囲が
 //!   [`SHRINK_ABOVE`] より大きければ、前後のテキストの先頭と末尾の同じ所を削ってから記録する（[`diff_patch`]）
 //! - **段の区切り**: 明示の区切り（開く・閉じるも同期。どちらも先に追いつく）は、`change_text` 1 回、Vim に渡した
-//!   キー 1 つで当てる依頼の全部（`send`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで（その中で
+//!   キー 1 つで当てる依頼の全部（`send_to_vim`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで（その中で
 //!   Vim の外でカーソルを動かしたら、区切りは開いたまま段を切る。Neovim と同じ）。区切りの外の編集（Vim を
 //!   使わないときの打鍵など）は、Core の打鍵の自動結合の規則でまとめ、テキストを変えずにカーソルが動いたら切る。
 //!   保存したときも切る
 //! - **当てる前に確かめる**: 元に戻すパッチの、置き換える所の文字列が今のテキストと違えば（記録し損ねた編集がある）、
 //!   当てずに履歴を捨てて知らせる。黙って違うテキストにしない
-//! - **Vim にも渡す**: Vim にキーを渡すとき、今のテキストに追いついた履歴を渡す（`send`）。マクロ・`:g` の再生の
+//! - **Vim にも渡す**: Vim にキーを渡すとき、今のテキストに追いついた履歴を渡す（`send_to_vim`）。マクロ・`:g` の再生の
 //!   中の `u` `Ctrl-R` は、Vim が履歴の写しで同じように戻し、続きのキーを戻した後のテキストで動かす
 //!   （`zz_core::vim::View::history`）。ここが当てる元に戻すと、写しで当てた元に戻すは同じテキストになる
 //!
@@ -372,7 +372,7 @@ impl DocumentView {
         if let Some(offset) = replay.first_change() {
             self.place_cursor(offset, cx);
             if !self.typing_directly() && !self.shows_table() {
-                self.send(zz_core::vim::Event::SelectionChanged, window, cx);
+                self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
             }
         }
         cx.notify();

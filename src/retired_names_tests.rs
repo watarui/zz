@@ -72,6 +72,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("FindCommand", "FindEffect"),
     ("DocumentCommand", "DocumentEffect"),
     ("TabsCommand", "TabsEffect"),
+    ("vim_commands", "vim_effects"),
 ];
 
 /// フォルダの下の `.rs` すべて

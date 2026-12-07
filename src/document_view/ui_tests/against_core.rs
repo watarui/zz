@@ -2,7 +2,7 @@
 //!
 //! 同じテキストに同じキーの並びを、本物のエディタコンポーネント（見えないウインドウの [`DocumentView`]）と、
 //! Core の [`Harness`]（エディタの代わりに依頼を当てる道具）の両方に入れ、テキスト・カーソル・モードが
-//! 同じかを確かめる。Vim の状態機械は共通なので、食い違えば Shell の解釈器（`vim_commands` など）が依頼を
+//! 同じかを確かめる。Vim の状態機械は共通なので、食い違えば Shell の解釈器（`vim_effects` など）が依頼を
 //! そのとおりに当てていない（取りこぼし・当て方の違い）。
 //!
 //! 作るキーは、画面の大きさに関わらず、両方で同じになるはずのものだけ（`H` `M` `L`・画面送り・元に戻すは、
@@ -17,7 +17,7 @@ use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::harness::Harness;
 use zz_core::vim::{Event, ModeKind};
 
-use super::super::vim_commands::vim_settings;
+use super::super::vim_effects::vim_settings;
 use super::{DocumentView, keys, mode, open, text_cursor};
 use crate::test_support::summary;
 
@@ -316,7 +316,7 @@ fn setting(name: &str, default: u64) -> u64 {
 }
 
 #[gpui_kit::test]
-fn shell_applies_vim_commands_like_the_core(cx: &mut TestAppContext) {
+fn shell_applies_vim_effects_like_the_core(cx: &mut TestAppContext) {
     let cases = setting("ZZ_CORE_CASES", 40);
     let mut rng = Rng(setting("ZZ_CORE_SEED", 1).max(1));
     for case in 0..cases {

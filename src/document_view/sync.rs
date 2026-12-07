@@ -9,7 +9,7 @@ use zz_core::config::AppConfig;
 use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
-use super::vim_commands::vim_settings;
+use super::vim_effects::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight::{self, ColumnColors};
 

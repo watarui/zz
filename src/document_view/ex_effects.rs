@@ -260,7 +260,8 @@ impl DocumentView {
             let at = self.vim.now();
             let position = format!("{}G0", target + 1);
             for ch in position.chars().chain(keys.chars()) {
-                let handled = self.send(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+                let handled =
+                    self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
                 if handled && self.vim.failed {
                     break;
                 }
@@ -275,7 +276,7 @@ impl DocumentView {
                     self.change_text(change, window, cx);
                 }
             }
-            self.send(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
+            self.send_to_vim(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
             let after = count(self, cx);
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);
