@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action as _, App, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::finder::{Candidate, Preview, Source};
+use zz_core::app::file_finder::{Candidate, Preview, Source};
 use zz_core::app::tabs::DocumentId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};

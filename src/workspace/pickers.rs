@@ -6,14 +6,14 @@
 //! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら設定ファイルの
 //!   `theme.preset` に書く。Esc などで閉じたら元のテーマに戻す（[`super::palette_host`]）。
 //!
-//! 候補の並びとプレビューの切り出しは `zz-core` の [`finder`]。ディスクは [`Host`] 越しに読む。
+//! 候補の並びとプレビューの切り出しは `zz-core` の [`file_finder`]。ディスクは [`Host`] 越しに読む。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
-use zz_core::app::finder::{self, Candidate, OpenTab, Preview, Source};
+use zz_core::app::file_finder::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::tabs::DocumentId;
 use zz_core::config::NonBlank;
 
@@ -39,14 +39,14 @@ impl PreviewSource for FilePreviews {
     fn preview(&self, candidate: &Candidate, cx: &App) -> Option<Preview> {
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
-                TabText::View(view) => Some(finder::preview_text(&view.read(cx).text(cx))),
-                TabText::Saved(text) => Some(finder::preview_text(text)),
+                TabText::View(view) => Some(file_finder::preview_text(&view.read(cx).text(cx))),
+                TabText::Saved(text) => Some(file_finder::preview_text(text)),
             },
             // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）
             (_, Some(path)) => self
                 .host
                 .read_head(path, PREVIEW_BYTES)
-                .map(|bytes| finder::preview(&bytes)),
+                .map(|bytes| file_finder::preview(&bytes)),
             (_, None) => None,
         }
     }
@@ -109,7 +109,7 @@ impl Workspace {
         let directory = self
             .active_folder(cx)
             .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
-        finder::candidates(&open, self.recent.paths(), &directory)
+        file_finder::candidates(&open, self.recent.paths(), &directory)
     }
 
     /// 選んでいる行のテーマを試しに当てる（設定はまだ変えない）

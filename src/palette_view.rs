@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 use zz_core::app::ex_palette::ExChoice;
-use zz_core::app::finder::Candidate;
+use zz_core::app::file_finder::Candidate;
 use zz_core::app::tabs::DocumentId;
 use zz_core::command::CommandId;
 use zz_core::config::NonBlank;

@@ -23,7 +23,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Pixels, Styled as _, TestSupportExt as _, Window, div, px, relative,
 };
-use zz_core::app::finder::{Candidate, Preview, Source};
+use zz_core::app::file_finder::{Candidate, Preview, Source};
 use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 
 use super::commands::{Colors, Marked};
