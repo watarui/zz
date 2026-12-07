@@ -597,7 +597,7 @@ fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle
             for toggle in toggles {
                 match toggle {
                     Toggle::DiffLayout => view.on_toggle_layout(window, cx),
-                    Toggle::Wrap => view.on_toggle_soft_wrap(window, cx),
+                    Toggle::SoftWrap => view.on_toggle_soft_wrap(window, cx),
                 }
             }
         });
@@ -608,7 +608,7 @@ fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle
 #[derive(Clone, Copy)]
 enum Toggle {
     DiffLayout,
-    Wrap,
+    SoftWrap,
 }
 
 /// 並べ方の切り替えが一度に届いたら、最後の並べ方で 1 回だけ作り直す。行って戻っただけなら作り直さない
@@ -646,10 +646,10 @@ fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     assert_eq!(soft_wraps(&view, cx), [true]);
     let before = view_ids(&view, cx);
-    queued(cx, &view, &[Toggle::Wrap; 2]);
+    queued(cx, &view, &[Toggle::SoftWrap; 2]);
     cx.run_until_parked();
     assert_eq!(soft_wraps(&view, cx), [true]);
-    queued(cx, &view, &[Toggle::Wrap; 3]);
+    queued(cx, &view, &[Toggle::SoftWrap; 3]);
     cx.run_until_parked();
     assert_eq!(soft_wraps(&view, cx), [false]);
     assert_eq!(view_ids(&view, cx), before, "折り返しだけなら作り直さない");
@@ -657,13 +657,13 @@ fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
     queued(
         cx,
         &view,
-        &[Toggle::Wrap, Toggle::DiffLayout, Toggle::DiffLayout],
+        &[Toggle::SoftWrap, Toggle::DiffLayout, Toggle::DiffLayout],
     );
     cx.run_until_parked();
     assert_eq!(soft_wraps(&view, cx), [true]);
     assert_eq!(view_ids(&view, cx), before);
     // 折り返しを選んでから左右にして上下に戻る、を作り直しを挟んで
-    queued(cx, &view, &[Toggle::Wrap, Toggle::DiffLayout]);
+    queued(cx, &view, &[Toggle::SoftWrap, Toggle::DiffLayout]);
     cx.run_until_parked();
     assert_eq!(soft_wraps(&view, cx), [false, false]);
     act(cx, ToggleDiffLayout);

@@ -32,7 +32,7 @@ use zz_core::pattern::Direction;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
+use crate::diff_toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::Host;
 use crate::i18n::t;
@@ -470,13 +470,13 @@ impl DiffToolbar for DiffView {
 
 impl DiffView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let wrap = match self.unified_soft_wrap(cx) {
-            Some(true) => Wrap::On,
-            Some(false) => Wrap::Off,
-            None => Wrap::Unavailable,
+        let soft_wrap = match self.unified_soft_wrap(cx) {
+            Some(true) => SoftWrapButton::On,
+            Some(false) => SoftWrapButton::Off,
+            None => SoftWrapButton::Unavailable,
         };
         let background = cx.theme().tab_bar;
-        toolbar(self, wrap, cx).flex_none().bg(background)
+        toolbar(self, soft_wrap, cx).flex_none().bg(background)
     }
 }
 

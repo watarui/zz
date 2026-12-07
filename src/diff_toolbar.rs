@@ -32,7 +32,7 @@ pub trait DiffToolbar: Sized + 'static {
 
 /// 折り返しのボタン
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wrap {
+pub enum SoftWrapButton {
     /// 押せない（左右に並べているとき）
     Unavailable,
     Off,
@@ -66,7 +66,7 @@ pub fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement +
 }
 
 /// ツールバー。並べたい所で、色や大きさを足して使う
-pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div {
+pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Context<T>) -> Div {
     let diff = this.diff();
     let theme = cx.theme().clone();
     let (summary, simplified) = summary(diff, &theme);
@@ -114,13 +114,13 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
         t("Split View"),
         DiffLayout::Split,
     );
-    let wrap_button = Button::new("diff-wrap")
+    let soft_wrap_button = Button::new("diff-wrap")
         .ghost()
         .xsmall()
         .icon(IconName::TextWrap)
         .tooltip(t("Wrap Lines (Unified Only)"))
-        .selected(wrap == Wrap::On)
-        .disabled(wrap == Wrap::Unavailable)
+        .selected(soft_wrap == SoftWrapButton::On)
+        .disabled(soft_wrap == SoftWrapButton::Unavailable)
         .on_click(cx.listener(|this, _, window, cx| this.on_toggle_soft_wrap(window, cx)));
     h_flex()
         .px_2()
@@ -148,7 +148,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
         )
         .child(div().text_color(theme.muted_foreground).child(summary))
         .children(simplified)
-        .child(wrap_button)
+        .child(soft_wrap_button)
         .child(unified)
         .child(split)
         .child(

@@ -176,6 +176,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("finder_candidates", "go_to_file_candidates"),
     ("unified_wrap", "unified_soft_wrap"),
     ("on_toggle_wrap", "on_toggle_soft_wrap"),
+    // 差分のバーの `Wrap` → `SoftWrapButton` は、型の名前 `Wrap` を Vim の `:set wrap` の側（`vim::Wrap`
+    // `VimOption::Wrap`）が使うので表に入れない
     // 改名の残り
     ("TableBinding", "TableMeaning"),
     ("Stroke", "JoinKind"),
