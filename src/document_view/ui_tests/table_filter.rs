@@ -194,6 +194,25 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     );
 }
 
+/// 見出しに列の名前と同じ名前（`A`）の列がほかにあっても、セルの値で絞り込む条件はそのセルの列を指す
+/// （列の名前 `A` では見出しが `A` の列を指してしまうので、見出しの名前で書く）
+#[gpui_kit::test]
+fn filter_by_cell_value_keeps_to_its_column_when_a_header_is_a_letter(cx: &mut TestAppContext) {
+    let (view, cx) = open(
+        cx,
+        "p.csv",
+        "city,A\ntokyo,osaka\nosaka,tokyo\nkyoto,osaka\n",
+        table,
+    );
+    cx.update(|window, cx| window.click(cell(2, 0), cx));
+    act(cx, FilterByCellValue);
+    assert_eq!(
+        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        Some("city=\"osaka\"")
+    );
+    assert_eq!(body(&view, cx), [2]);
+}
+
 #[gpui_kit::test]
 fn scrolls_to_filtered_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 6), table);

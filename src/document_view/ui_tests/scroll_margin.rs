@@ -7,16 +7,19 @@
 //!
 //! 数えるのは、本文の枠（エディタコンポーネントが行を並べる所）に全部見えている段。枠がステータスバーに
 //! 隠れていないことも確かめる。ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より
-//! 下までスクロールさせる所）を使って空ける。
+//! 下までスクロールさせる所）を使って空ける。検索バーかプレビューを閉じて本文が高くなったら、その空きのうち
+//! カーソルの下の 3 段より余分な所を詰める（カーソルが動かなくても）。
 
 use std::sync::Arc;
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::find::BarState;
 
 use super::super::DocumentView;
 use super::super::editor::SCROLL_MARGIN;
+use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
 use super::{act, keys, open, open_scratch, press, primary, summary, without_vim};
@@ -390,6 +393,97 @@ fn applying_the_preview_in_a_short_file_keeps_the_head_in_view(cx: &mut TestAppC
         (29, 0),
         "バーを閉じたあと: {closed:?}"
     );
+}
+
+/// プレビューを出して最後の一致へ動く（検索欄で Shift-Enter。先頭の一致から戻って最後へ）
+fn preview_at_the_last_match(cx: &mut VisualTestContext) {
+    find_and_replace(cx, "mark", "done");
+    press(cx, &primary("enter"));
+    click(cx, PATTERN_ID);
+    keys(cx, "<s-enter>");
+}
+
+/// 画面に収まる短いファイルで、プレビューを出したまま最後の一致へ動くと、低い本文で最後の行の下に 3 段を空ける
+/// ためスクロールする。カーソルを動かさずにプレビューを閉じると、本文が高くなって最後の行より下に余分な空きが
+/// できるので、詰めてファイルの頭から見せる（カーソルの下の 3 段は残す。頭が見えるので上には余白を空けない）。
+/// 続けてバーを閉じても同じ（1 行目が欠けない）
+#[gpui_kit::test]
+fn closing_the_preview_in_a_short_file_shows_the_head_again(cx: &mut TestAppContext) {
+    let marks: Vec<usize> = (0..30).collect();
+    let (view, cx) = open(cx, "a.txt", &with_marks(30, &marks), |_| {});
+    preview_at_the_last_match(cx);
+    // プレビューの低い本文では、最後の一致の下に 3 段を空けるとファイルの頭が隠れる（この確かめの前提）
+    let previewing = room(&view, cx);
+    assert!(
+        previewing.row == 29 && previewing.top > 0,
+        "プレビュー中: {previewing:?}\n{}",
+        summary(&view, cx)
+    );
+    keys(cx, "<esc>");
+    assert_eq!(super::find_bar::state(&view, cx), BarState::Open);
+    let closed = room(&view, cx);
+    assert_eq!(
+        (closed.row, closed.top),
+        (29, 0),
+        "プレビューを閉じたあと: {closed:?}\n{}",
+        summary(&view, cx)
+    );
+    assert!(closed.below >= SCROLL_MARGIN, "{closed:?}");
+    keys(cx, "<esc>");
+    assert_eq!(super::find_bar::state(&view, cx), BarState::Hidden);
+    let hidden = room(&view, cx);
+    assert_eq!(
+        (hidden.row, hidden.top),
+        (29, 0),
+        "バーを閉じたあと: {hidden:?}\n{}",
+        summary(&view, cx)
+    );
+}
+
+/// 長いファイルの終わりで同じことをすると、カーソルの下にちょうど 3 段を残すところまで詰める
+/// （閉じるたびに本文が高くなるが、最後の行の下の空きが広がらない）
+#[gpui_kit::test]
+fn closing_the_preview_at_the_end_of_a_long_file_keeps_just_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 199]), |_| {});
+    preview_at_the_last_match(cx);
+    assert_revealed(&view, cx, "プレビュー中に最後の一致へ", 199, Side::Below);
+    keys(cx, "<esc>");
+    assert_revealed(&view, cx, "プレビューを閉じる", 199, Side::Below);
+    keys(cx, "<esc>");
+    assert_revealed(&view, cx, "バーを閉じる", 199, Side::Below);
+}
+
+/// プレビューを出したまま最後の一致へ動いてから当てても、最後に置き換えた行（同じ行）の下にちょうど 3 段。
+/// 当てるとプレビューが閉じて本文が高くなり、カーソルの下の余白は足りたまま、最後の行より下に余分な空きができる
+/// ので、それを詰める
+#[gpui_kit::test]
+fn applying_the_preview_at_the_last_match_keeps_just_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 199]), |_| {});
+    preview_at_the_last_match(cx);
+    assert_revealed(&view, cx, "プレビュー中に最後の一致へ", 199, Side::Below);
+    click(cx, REPLACEMENT_ID);
+    keys(cx, "<enter>");
+    assert!(!super::text(&view, cx).contains("mark"), "当てていない");
+    assert_revealed(&view, cx, "プレビューを当てる", 199, Side::Below);
+}
+
+/// 本文の途中でプレビューやバーを閉じても、最後の行より下に空きはできないので動かさない
+#[gpui_kit::test]
+fn closing_the_preview_in_the_middle_of_a_long_file_does_not_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
+    find_and_replace(cx, "mark", "done");
+    press(cx, &primary("enter"));
+    let previewing = room(&view, cx);
+    assert_eq!(previewing.row, 100, "{previewing:?}");
+    for step in ["プレビューを閉じる", "バーを閉じる"] {
+        keys(cx, "<esc>");
+        let now = room(&view, cx);
+        assert_eq!(
+            (now.row, now.top),
+            (previewing.row, previewing.top),
+            "{step}: {now:?}"
+        );
+    }
 }
 
 /// プレビューを開くと本文が低くなる。今の一致が隠れたり、下の余白が欠けたりするなら、上下に 3 段を空けて見せ直す
