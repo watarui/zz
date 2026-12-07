@@ -114,7 +114,7 @@ fn leader(line: &str, with_space: bool) -> Option<(usize, &'static Part)> {
 
 /// `gq` が見る行頭のコメントの記号（Neovim の `get_leader_len` で、後ろの空白も含めたもの）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Leader {
+pub(super) struct CommentLeader {
     /// 行頭からの長さ（バイト。行頭の空白・入れ子の記号・後ろの空白を含む）
     pub len: usize,
     /// 最初の記号の種類
@@ -123,9 +123,9 @@ pub(super) struct Leader {
     pub text: &'static str,
 }
 
-/// 行頭のコメントの記号（`gq` 用。[`Leader`]）。なければ `None`
-pub(super) fn format_leader(line: &str) -> Option<Leader> {
-    leader(line, true).map(|(len, part)| Leader {
+/// 行頭のコメントの記号（`gq` 用。[`CommentLeader`]）。なければ `None`
+pub(super) fn format_leader(line: &str) -> Option<CommentLeader> {
+    leader(line, true).map(|(len, part)| CommentLeader {
         len,
         kind: part.kind,
         text: part.text,
