@@ -94,7 +94,7 @@ pub enum Keys {
 }
 
 /// 既定のキー 1 つ
-pub struct Binding {
+pub struct DefaultKey {
     /// 割り当てる文脈（`None` は文脈なし）。この順に割り当てる
     pub contexts: &'static [Option<&'static str>],
     pub keys: Keys,
@@ -345,7 +345,7 @@ pub struct CommandRow {
     /// 実行するときに送る Action
     pub action: Box<dyn Action>,
     /// 既定のキー（割り当てる順）
-    pub keys: Vec<Binding>,
+    pub keys: Vec<DefaultKey>,
     /// コマンドパレットの項目（パレットに並べないものは `None`）
     pub palette: Option<PaletteItem>,
     /// メニューバーの項目（メニューに置かないものは `None`）
@@ -423,7 +423,7 @@ impl CommandRow {
     }
 
     fn bind(mut self, contexts: &'static [Option<&'static str>], keys: Keys, basis: Basis) -> Self {
-        self.keys.push(Binding {
+        self.keys.push(DefaultKey {
             contexts,
             keys,
             basis,
