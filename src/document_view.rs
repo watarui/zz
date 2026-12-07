@@ -107,7 +107,7 @@ use search_marks::SearchMarks;
 use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
-use status_bar::StatusBar;
+use status_bar::StatusBarOwner;
 use sync::Applied;
 use vim_effects::VimSide;
 
@@ -212,7 +212,7 @@ pub struct DocumentView {
     /// キーガイド（続きのキーを待ったまま間が空いたら出す帯）
     key_guide: KeyGuideBand,
     /// ステータスバーを誰が描くか
-    status_bar: StatusBar,
+    status_bar_owner: StatusBarOwner,
     /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
     file_mode: Option<zz_core::encoding::FileMode>,
     /// 開いているファイルの git の情報
@@ -329,7 +329,7 @@ impl DocumentView {
             occurrences: Vec::new(),
             messages: Messages::default(),
             key_guide: KeyGuideBand::default(),
-            status_bar: StatusBar::Own,
+            status_bar_owner: StatusBarOwner::Own,
             file_mode: None,
             git: GitStatus::default(),
             find,
@@ -650,8 +650,8 @@ impl Render for DocumentView {
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);
         let ex_bar = self.render_ex_bar(cx);
-        let status_bar =
-            (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(window, cx));
+        let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
+            .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
         let key_guide = self.render_key_guide(window, cx);
         let root = v_flex()

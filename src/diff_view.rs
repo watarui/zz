@@ -530,7 +530,7 @@ fn build(
             let right = listing_view(&right, false, cx);
             // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す
             for view in [&left, &right] {
-                view.update(cx, DocumentView::host_status_bar);
+                view.update(cx, DocumentView::delegate_status_bar);
             }
             let subscriptions = vec![
                 relay(&left, cx),

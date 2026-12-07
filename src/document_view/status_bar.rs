@@ -20,11 +20,11 @@ use crate::i18n::t;
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StatusBar {
+pub(super) enum StatusBarOwner {
     /// この画面の下に自分で描く
     Own,
     /// 外側が描く（差分を左右に並べるとき、2 つの画面で 1 本にする）
-    Hosted,
+    Parent,
 }
 
 /// 左下のモード表示（テストで位置を読む）
@@ -80,8 +80,8 @@ fn status_text(pending: String, message: Option<&str>) -> String {
 
 impl DocumentView {
     /// ステータスバーを外側に任せる（[`Self::render_status_bar`] を外側が呼んで描く）
-    pub fn host_status_bar(&mut self, cx: &mut Context<Self>) {
-        self.status_bar = StatusBar::Hosted;
+    pub fn delegate_status_bar(&mut self, cx: &mut Context<Self>) {
+        self.status_bar_owner = StatusBarOwner::Parent;
         cx.notify();
     }
 

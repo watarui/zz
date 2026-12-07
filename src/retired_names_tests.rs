@@ -114,6 +114,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("panes_in_order", "contents_in_order"),
     ("hosted", "tab_slot"),
     ("realize", "load_deferred"),
+    ("Hosted", "TabSlot"),
+    ("host_status_bar", "delegate_status_bar"),
 ];
 
 /// フォルダの下の `.rs` すべて
