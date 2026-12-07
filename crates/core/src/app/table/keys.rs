@@ -1,10 +1,10 @@
-//! キーの振り分けと、どちらの流儀（[`Keymap`]）でも同じキー（矢印・Tab・Enter・Delete・Esc）。
+//! キーの振り分けと、どちらの流儀（[`KeyStyle`]）でも同じキー（矢印・Tab・Enter・Delete・Esc）。
 //!
 //! 書いている途中のキーは `editing.rs`、Vim の文字のキーは `vim_keys.rs` が扱う。
 //! Vim を使わないときは表計算ソフトと同じで、打った文字でそのまま書き始める。
 
 use super::motion::Motion;
-use super::{Caret, Keymap, Mode, Pending, Shape, Step};
+use super::{Caret, KeyStyle, Mode, Pending, Shape, Step};
 use crate::key::{Key, KeyInput, Modifier};
 
 impl Step<'_, '_> {
@@ -18,8 +18,8 @@ impl Step<'_, '_> {
             return self.editing_key(input);
         }
         match self.table.settings.keymap {
-            Keymap::Vim => self.vim_key(input),
-            Keymap::Plain => self.plain_key(input),
+            KeyStyle::Vim => self.vim_key(input),
+            KeyStyle::Plain => self.plain_key(input),
         }
     }
 

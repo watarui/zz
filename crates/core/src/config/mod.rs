@@ -37,7 +37,7 @@ use mode_colors::{Badge, PerMode, TextColors};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppConfig {
     /// キーの流儀（設定ファイルの一番上の `keymap`）
-    pub keymap: Keymap,
+    pub keymap: KeyStyle,
     pub window: WindowConfig,
     pub editor: EditorConfig,
     pub theme: ThemeConfig,
@@ -57,7 +57,7 @@ pub struct AppConfig {
 /// ON / OFF の `bool` ではなく enum にするのは、流儀を足したときに、分けている所をコンパイラが
 /// すべて教えてくれるようにするため（使う側は `==` で比べず `match` で分ける）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Keymap {
+pub enum KeyStyle {
     /// Vim のキー
     #[default]
     Vim,
@@ -65,7 +65,7 @@ pub enum Keymap {
     Plain,
 }
 
-impl ConfigEnum for Keymap {
+impl ConfigEnum for KeyStyle {
     const CHOICES: &[(&str, Self)] = &[("vim", Self::Vim), ("plain", Self::Plain)];
 }
 

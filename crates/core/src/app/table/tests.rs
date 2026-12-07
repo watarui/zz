@@ -41,14 +41,14 @@ struct Harness {
 
 impl Harness {
     fn new(text: &str) -> Self {
-        Self::with(text, Keymap::Vim)
+        Self::with(text, KeyStyle::Vim)
     }
 
     fn plain(text: &str) -> Self {
-        Self::with(text, Keymap::Plain)
+        Self::with(text, KeyStyle::Plain)
     }
 
-    fn with(text: &str, keymap: Keymap) -> Self {
+    fn with(text: &str, keymap: KeyStyle) -> Self {
         let settings = Settings {
             keymap,
             ..Settings::default()
@@ -1342,7 +1342,7 @@ fn keys_kept_unlike_the_text_vim() {
 fn with_leader(key: char) -> Harness {
     let mut table = Harness::new(TABLE);
     table.table = Table::new(Settings {
-        keymap: Keymap::Vim,
+        keymap: KeyStyle::Vim,
         leader: Leader {
             key: Some(VimKey::Char(key)),
             commands: vec![LeaderCommand {
@@ -2351,7 +2351,7 @@ proptest! {
         filter in "[ab]?",
         keys in prop::collection::vec(any_key(), 0..40),
     ) {
-        let keymap = if vim { Keymap::Vim } else { Keymap::Plain };
+        let keymap = if vim { KeyStyle::Vim } else { KeyStyle::Plain };
         let mut table = Harness::with(&text, keymap);
         table.filter(&filter);
         for (key, modifier) in keys {

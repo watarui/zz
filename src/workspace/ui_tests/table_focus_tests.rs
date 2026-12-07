@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::{AppConfig, KeyStyle};
 
 use super::{act, active_path, file, input, open_path, open_with, palette_open, press, session};
 use crate::actions::{OpenFilter, SelectTab1, SelectTab2, ToggleCommandPalette};
@@ -35,7 +35,7 @@ fn open_text_and_table(
             .with_file("/w/t.csv", TABLE),
     );
     let config = AppConfig {
-        keymap: Keymap::Vim,
+        keymap: KeyStyle::Vim,
         ..AppConfig::default()
     };
     let (workspace, cx) = open_with(
