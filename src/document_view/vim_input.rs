@@ -3,7 +3,7 @@
 //! エディタコンポーネントより先にキーを受け取り（`intercept_keystrokes`）、[`KeyInput`] に直して Vim の状態機械に渡す
 //! （渡したあと、返った依頼を当てるのは `vim_effects`）。表表示のときは表に回す（`table_key`）。
 //! 利用者が設定で割り当てたキー（[`UserKeys`]）は、その前に横取りをやめてアプリに任せる。
-//! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`vim_key`]）は GPUI の画面に触らない関数にして、
+//! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`for_vim`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。
 
 use gpui_kit::{
@@ -52,7 +52,7 @@ impl UserKeys {
 /// - Tab は修飾キーなしと Shift だけ渡す（Shift-Tab は Insert モードのリストの項目の行だけ Vim が受け、ほかは
 ///   受け取らずにエディタの字下げを戻すのに任せる）
 /// - Shift は矢印と Tab にだけ残す（範囲を選ぶ・字下げを戻す）。Shift-Enter などは Shift を落とす
-fn vim_key(input: KeyInput) -> Option<KeyInput> {
+fn for_vim(input: KeyInput) -> Option<KeyInput> {
     match (input.key, input.modifier) {
         (Key::PageDown | Key::PageUp, Modifier::None) => Some(input),
         (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _)
@@ -140,7 +140,7 @@ fn route(
             .map_or(KeyRoute::Pass, KeyRoute::List);
     };
     key_input(keystroke, at)
-        .and_then(vim_key)
+        .and_then(for_vim)
         .map_or(KeyRoute::Pass, KeyRoute::Vim)
 }
 
@@ -287,7 +287,7 @@ mod tests {
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
         let keystroke = Keystroke::parse(keys).unwrap();
         key_input(&keystroke, Millis(0))
-            .and_then(vim_key)
+            .and_then(for_vim)
             .map(|input| (input.key, input.modifier))
     }
 
