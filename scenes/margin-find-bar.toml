@@ -1,4 +1,4 @@
-# M2 の 5 章 1・2（cargo xtask shot margin-find-bar）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
+# 検索バーで一致へ動いたときの余白（cargo xtask shot margin-find-bar）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
 # なので、検索バーは <Space>/ で開く。閉じたあとの「次を検索」は Ctrl-G
 about = "140 行目で検索バーを開いて mark を探し、Enter で 20 行目へ戻ると上に 3 段、もう一度 Enter で 140 行目へ行くと下に 3 段。Esc で閉じてから Ctrl-G でも同じ"
 open = ["sample.txt"]

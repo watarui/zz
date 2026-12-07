@@ -1,5 +1,6 @@
-# P2c-C2 の 4 章 1〜3（cargo xtask shot search-everywhere）。Shift 2 回は仮想のキーボードの素のキー（keyd を通らない）。
-# 先にコマンドパレットでコマンドを 2 つ実行し、ファイルを 3 つ開いて 1 つ閉じておく
+# すべてを検索の中身（cargo xtask shot search-everywhere）。Shift 2 回は仮想のキーボードの素のキー（実機の
+# キーボードの割り当て直しを通らない）。先にコマンドパレットでコマンドを 2 つ実行し、ファイルを 3 つ開いて
+# 1 つ閉じておく
 about = "Shift 2 回ですべてを検索が開き、入力が空なら上から「最近使ったコマンド（recently used）」「開いているタブ（open）」「最近開いたファイル」。> だけを打つとコマンドだけ。Esc で閉じて Normal のまま（x で 1 文字消える）。Space 2 回でも開き、入力欄は空"
 open = ["a.txt", "b.txt", "c.txt"]
 
@@ -76,6 +77,3 @@ keys = "<Space><Space>"
 
 [[step]]
 shot = "leader-space"
-
-[[step]]
-keys = "<Esc>"

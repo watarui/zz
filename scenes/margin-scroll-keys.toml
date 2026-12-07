@@ -1,6 +1,6 @@
-# M1 の 6 章 8・M2 の 5 章 9・M3 の 5 章 7 の「変えていない所がこれまでどおりか」のうち、キーで見られるもの
-# （cargo xtask shot margin-scroll-keys）。台帳の 7-37 のとおり、zt はカーソルの上に 3 行、zb は下に 3 行、
-# Ctrl-E Ctrl-Y でもカーソルは端から 3 行内側。Visual モードの / は選択を一致まで広げる（Vim のまま）
+# 表示を動かすキーと余白（cargo xtask shot margin-scroll-keys）。キーの台帳（zz --keys）の Neovim と違う決めごとの
+# `H` `L` `zt` `zb` `Ctrl-E` `Ctrl-Y` の行のとおり、zt はカーソルの上に 3 行、zb は下に 3 行、Ctrl-E Ctrl-Y でも
+# カーソルは端から 3 行内側。Visual モードの / は選択を一致まで広げる（Vim のまま）
 about = "50G zt で 50 行目の上に 3 行（いちばん上は 47 行目）。zb で 50 行目の下に 3 行。zt のあと Ctrl-E を 5 回で表示が 5 行流れ、カーソルは上から 4 行目へ押される。続けて Ctrl-Y を 30 回でカーソルは下から 4 行目へ押される。5 行目で V のあと /mark で選択が 20 行目まで広がる"
 open = ["sample.txt"]
 config = '''

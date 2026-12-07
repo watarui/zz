@@ -1,6 +1,6 @@
-# P2d-D2 の 4 章 1・5（cargo xtask shot replace-preview-apply）。今ある replace-preview はプレビューを出すまで。
+# 置換のプレビューを当てる（cargo xtask shot replace-preview-apply）。replace-preview はプレビューを出すまで。
 # ここでは当てる・閉じる・元に戻す、プレビューを押してもフォーカスが置換欄に残ること、ボタンでも同じことを見る。
-# ボタンの位置は 1280 px の画面の絵で測った
+# ボタンの位置は 1280 px の画面の絵で測った。ボタンを押したことはログに出ないので、絵で見る
 about = "置換欄の Ctrl-Enter でプレビューを出し、プレビューを押してもフォーカスは置換欄のまま。Enter ですべて置換され、プレビューが閉じ、バーは開いたまま。Esc でバーを閉じ u 1 回で戻る。プレビュー・適用のボタンでも同じ"
 open = ["sample.txt"]
 

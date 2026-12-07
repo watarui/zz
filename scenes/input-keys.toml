@@ -1,6 +1,6 @@
-# 土台の自己確認（cargo xtask shot input-keys）。仮想のキーボードとマウスの送ったものが、実際のキーボードと
+# xtask shot 自身の確かめ（cargo xtask shot input-keys）。仮想のキーボードとマウスの送ったものが、実際のキーボードと
 # 同じ形で zz に届くことを、trace のログ（打ったキーが残る）で確かめる
-about = "土台の自己確認: 大文字・Ctrl・矢印・Esc・Shift 2 回・クリックが zz に届く"
+about = "xtask shot 自身の確かめ: 大文字・Ctrl・矢印・Esc・Shift 2 回・クリックが zz に届く"
 log_level = "trace"
 open = ["sample.txt"]
 
@@ -15,7 +15,7 @@ keys = "G"
 [[step]]
 log = "vim Key(KeyInput { key: Char('G'), modifier: None"
 
-# Ctrl と文字（この機械の keyd の変換を通らない）
+# Ctrl と文字（仮想のキーボードは sway に直につなぐので、実機のキーボードの割り当て直しを通らない）
 [[step]]
 keys = "<C-u>"
 

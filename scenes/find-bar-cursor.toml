@@ -1,6 +1,6 @@
-# F1 の 2（cargo xtask shot find-bar-cursor）。Vim の Normal モードで検索バーが一致を選んだとき、描くカーソル・
-# ステータスバーの行:列・キーの効く所が、どれも一致の頭であること（直す前は、描くカーソルとステータスバーが一致の
-# 後ろ（20:14）で、x だけが一致の頭に効いた）
+# 検索バーで選んだあとのカーソル（cargo xtask shot find-bar-cursor）。Vim の Normal モードで検索バーが一致を
+# 選んだとき、描くカーソル・ステータスバーの行:列・キーの効く所が、どれも一致の頭にそろう（Neovim の /mark<CR>
+# のあとと同じ所）
 about = "Normal モードで <Space>/ mark: ブロックのカーソルが mark の m の上、ステータスバー 20:10。Esc でバーを閉じても m の上・20:10 のまま。x で m が消え（ark）、カーソルは a の上・20:10"
 open = ["sample.txt"]
 config = '''

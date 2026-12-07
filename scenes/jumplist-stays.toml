@@ -1,4 +1,4 @@
-# J1 の 5 章 4〜6（cargo xtask shot jumplist-stays）
+# ジャンプリストで何も起きないキーと、タブごとのジャンプリスト（cargo xtask shot jumplist-stays）
 about = "Normal の Tab は何も起きない（Ctrl-O で戻ったあとでも進まない）。Visual モードの Ctrl-O は何も起きない。1 つ目のタブで G、gt で 2 つ目へ移って Ctrl-O を押しても 2 つ目の中だけ（1 つ目へは戻らない）"
 open = ["first.txt", "second.txt"]
 config = '''

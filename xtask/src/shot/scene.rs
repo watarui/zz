@@ -109,10 +109,13 @@ pub enum Step {
     Shot(String),
     /// ここまでのログに、この文字列を含む行があること
     Log(String),
-    /// ログにこの文字列を含む行が出るまで待つ（上限つき。出なければ失敗）
+    /// ログにこの文字列を含む行が `count` 行になるまで待つ（上限つき。そろわなければ失敗）。
+    /// ログは頭から探すので、同じ行がもう出ている場面で次の 1 行を待つときは `count` を 2 以上にする
     WaitLog {
         /// 探す文字列
         text: String,
+        /// そろうまで待つ行の数（1 以上。既定は 1）
+        count: usize,
         /// 上限（ms）
         timeout_ms: u64,
     },
@@ -166,9 +169,16 @@ impl Step {
             Self::Wait(ms) => format!("wait {ms} ms"),
             Self::Shot(name) => format!("shot {name:?}"),
             Self::Log(text) => format!("log {text:?}"),
-            Self::WaitLog { text, timeout_ms } => {
-                format!("wait_log {text:?} (up to {timeout_ms} ms)")
-            }
+            Self::WaitLog {
+                text,
+                count: 1,
+                timeout_ms,
+            } => format!("wait_log {text:?} (up to {timeout_ms} ms)"),
+            Self::WaitLog {
+                text,
+                count,
+                timeout_ms,
+            } => format!("wait_log {text:?} x{count} (up to {timeout_ms} ms)"),
             Self::Sway { command, .. } => format!("sway {command:?}"),
         }
     }
@@ -229,6 +239,7 @@ struct RawStep {
     button: Option<Button>,
     after: Option<u64>,
     timeout: Option<u64>,
+    count: Option<usize>,
     repeat: Option<usize>,
     at: Option<[f64; 2]>,
 }
@@ -317,9 +328,11 @@ pub fn numbered_lines(count: usize) -> String {
     text
 }
 
-/// `text` の行のうち、`replacements` の番号（1 から数える）の行を置き換える（行の終わりの改行は残す）
+/// `text` の行のうち、`replacements` の番号（1 から数える）の行を置き換える（行の終わりの改行は残す）。
+/// 同じ行を指す書き方が 2 つ（`line.20` と `line.020`）あれば、どちらを使うか分からないので失敗にする
 fn replace_lines(text: &str, replacements: &BTreeMap<String, String>) -> Result<String, String> {
     let mut lines: Vec<&str> = text.lines().collect();
+    let mut written: BTreeMap<usize, &str> = BTreeMap::new();
     for (number, line) in replacements {
         let index = number
             .parse::<usize>()
@@ -327,6 +340,12 @@ fn replace_lines(text: &str, replacements: &BTreeMap<String, String>) -> Result<
             .and_then(|number| number.checked_sub(1))
             .filter(|index| *index < lines.len())
             .ok_or_else(|| format!("line.{number}: not a line number in 1..={}", lines.len()))?;
+        if let Some(earlier) = written.insert(index, number) {
+            return Err(format!(
+                "line.{earlier} and line.{number}: both name line {}; write it once",
+                index + 1
+            ));
+        }
         if line.contains('\n') {
             return Err(format!("line.{number}: write one line (no newline)"));
         }
@@ -387,12 +406,19 @@ fn step(raw: RawStep) -> Result<Step, String> {
         actions.push(Step::Log(text));
     }
     if let Some(text) = raw.wait_log {
+        let count = raw.count.unwrap_or(1);
+        if count == 0 {
+            return Err("`count` must be 1 or more".to_string());
+        }
         actions.push(Step::WaitLog {
             text,
+            count,
             timeout_ms: raw.timeout.unwrap_or(DEFAULT_WAIT_LOG_MS),
         });
     } else if raw.timeout.is_some() {
         return Err("`timeout` goes with `wait_log`".to_string());
+    } else if raw.count.is_some() {
+        return Err("`count` goes with `wait_log`".to_string());
     }
     if let Some(command) = raw.sway {
         actions.push(Step::Sway { command, after_ms });
@@ -516,6 +542,7 @@ sway = "floating enable"
             scene.steps[4],
             Step::WaitLog {
                 text: "opened".to_string(),
+                count: 1,
                 timeout_ms: 2000
             }
         );
@@ -610,6 +637,25 @@ sway = "floating enable"
     }
 
     #[test]
+    fn rejects_two_names_for_the_same_line() {
+        let file =
+            |extra: &str| format!("about = \"x\"\n[[file]]\nname = \"a\"\nlines = 30\n{extra}");
+        // 頭に 0 を付けても同じ行（黙ってどちらかを使うと、場面の書いた人の思った中身にならない）
+        let leading_zero =
+            parse(&file("line.20 = \"twenty\"\nline.020 = \"zero twenty\"")).unwrap_err();
+        assert!(
+            leading_zero.contains("line.020 and line.20") && leading_zero.contains("line 20"),
+            "{leading_zero}"
+        );
+        // `+` の付いた番号（TOML では引用符で書ける）も同じ行
+        assert!(parse(&file("line.3 = \"a\"\nline.\"+3\" = \"b\"")).is_err());
+        // 違う行なら、いくつ書いてもよい
+        let scene = parse(&file("line.2 = \"two\"\nline.20 = \"twenty\"")).unwrap();
+        let lines: Vec<&str> = scene.files[0].text.lines().collect();
+        assert_eq!((lines[1], lines[19]), ("two", "twenty"));
+    }
+
+    #[test]
     fn reads_repeat_and_wheel() {
         let scene = parse(
             "about = \"x\"\n\
@@ -651,6 +697,45 @@ sway = "floating enable"
         assert!(step("wheel = 0").is_err());
         assert!(step("click = [1, 2]\nat = [1, 2]").is_err());
         assert!(step("wheel = 1\nkeys = \"j\"").is_err());
+    }
+
+    #[test]
+    fn reads_the_count_of_wait_log() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nwait_log = \"band placed\"\ncount = 2\n\
+             [[step]]\nwait_log = \"opened\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::WaitLog {
+                text: "band placed".to_string(),
+                count: 2,
+                timeout_ms: DEFAULT_WAIT_LOG_MS
+            }
+        );
+        assert_eq!(
+            scene.steps[0].describe(),
+            "wait_log \"band placed\" x2 (up to 5000 ms)"
+        );
+        assert!(matches!(&scene.steps[1], Step::WaitLog { count: 1, .. }));
+        // 1 行のときは今までどおりの書き方
+        assert_eq!(
+            scene.steps[1].describe(),
+            "wait_log \"opened\" (up to 5000 ms)"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_counts() {
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        let zero = step("wait_log = \"a\"\ncount = 0").unwrap_err();
+        assert!(zero.contains("`count` must be 1 or more"), "{zero}");
+        // `wait_log` のほか（`log` も）には添えられない
+        let on_log = step("log = \"a\"\ncount = 2").unwrap_err();
+        assert!(on_log.contains("`count` goes with `wait_log`"), "{on_log}");
+        assert!(step("keys = \"d\"\ncount = 2").is_err());
     }
 
     #[test]
