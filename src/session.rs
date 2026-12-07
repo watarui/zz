@@ -16,10 +16,9 @@ use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, View
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::TabWidth;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
+use zz_core::i18n::Message;
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::{Language, Languages};
-
-use crate::i18n::tf;
 
 const FILE_NAME: &str = "session.json";
 
@@ -100,16 +99,25 @@ pub struct Broken {
     reason: String,
 }
 
+impl Broken {
+    /// 知らせる文。残したファイルは名前だけにする（フォルダまで書くと長くて、ステータスバーで切れる。
+    /// 場所は移したときにログに書いてある）
+    fn message(&self) -> Message {
+        match &self.kept {
+            Some(kept) => zz_core::message!(
+                "Cannot restore the previous session (kept as {}): {}",
+                Path::new(kept.file_name().unwrap_or(kept.as_os_str())).display(),
+                self.reason
+            ),
+            None => zz_core::message!("Cannot restore the previous session: {}", self.reason),
+        }
+    }
+}
+
+/// 今の言語の文
 impl std::fmt::Display for Broken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.kept {
-            Some(kept) => f.write_str(&tf!(
-                "Cannot restore the previous session (kept as {}): {}",
-                kept.display(),
-                self.reason
-            )),
-            None => f.write_str(&tf!("Cannot restore the previous session: {}", self.reason)),
-        }
+        f.write_str(&crate::i18n::render(&self.message()))
     }
 }
 
