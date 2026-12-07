@@ -40,7 +40,7 @@ impl PreviewSource for FilePreviews {
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
                 TabText::View(view) => Some(file_finder::preview_text(&view.read(cx).text(cx))),
-                TabText::Saved(text) => Some(file_finder::preview_text(text)),
+                TabText::FromSession(text) => Some(file_finder::preview_text(text)),
             },
             // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）
             (_, Some(path)) => self

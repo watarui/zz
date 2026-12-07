@@ -372,9 +372,9 @@ impl Workspace {
             }
             None => return Ok(()),
         };
-        let saved = deferred.into_saved();
+        let saved = deferred.into_session_tab();
         let host = self.host.clone();
-        let opened = persist::open_saved(saved.clone(), |path, encoding| match encoding {
+        let opened = persist::open_from_session(saved.clone(), |path, encoding| match encoding {
             Some(encoding) => host.load_file_as(path, encoding),
             None => host.load_file(path).map(|(_, loaded)| loaded),
         });

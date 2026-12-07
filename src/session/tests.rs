@@ -1,7 +1,7 @@
 use super::*;
 
-fn saved(location: Location, text: Option<&str>) -> SavedTab {
-    SavedTab {
+fn saved(location: Location, text: Option<&str>) -> SessionTab {
+    SessionTab {
         tab: Tab {
             id: TabId::new(0xabc),
             pin: Pin::Pinned,
@@ -117,7 +117,7 @@ mod round_trip {
             )
     }
 
-    fn saved_tab() -> impl Strategy<Value = SavedTab> {
+    fn saved_tab() -> impl Strategy<Value = SessionTab> {
         (
             any::<u128>(),
             any::<bool>(),
@@ -126,7 +126,7 @@ mod round_trip {
             proptest::option::of("[a-z\n\r\t\"\\\\\u{0}\u{1b}あ😀 ]{0,40}"),
             any::<usize>(),
         )
-            .prop_map(|(id, pinned, snapshot, text, cursor)| SavedTab {
+            .prop_map(|(id, pinned, snapshot, text, cursor)| SessionTab {
                 tab: Tab {
                     id: TabId::new(id),
                     pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
@@ -240,7 +240,7 @@ fn json_round_trip_preserves_session() {
 }
 
 /// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
-fn read_patched(patch: &serde_json::Value) -> Option<SavedTab> {
+fn read_patched(patch: &serde_json::Value) -> Option<SessionTab> {
     let original = saved(Location::Scratch, Some("x"));
     let mut value = serde_json::to_value(to_entry(&original)).unwrap();
     for (key, item) in patch.as_object().unwrap() {

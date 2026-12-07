@@ -132,6 +132,10 @@ const RETIRED: &[(&str, &str)] = &[
     ("EditorMenuState", "BodyMenuState"),
     ("EditorMenuPlace", "BodyMenuPlace"),
     ("editor_menu", "body_menu"),
+    ("SavedTab", "SessionTab"),
+    ("saved_parts", "session_parts"),
+    ("open_saved", "open_from_session"),
+    ("into_saved", "into_session_tab"),
 ];
 
 /// フォルダの下の `.rs` すべて

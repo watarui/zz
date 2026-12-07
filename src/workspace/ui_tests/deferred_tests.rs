@@ -20,7 +20,7 @@ use super::{
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
-use crate::session::{SavedTab, Session};
+use crate::session::{Session, SessionTab};
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
 
@@ -148,7 +148,7 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
     edited.cursor = 9;
     let mut memo = scratch(2, "memo\n");
     memo.cursor = 2;
-    let untouched: Vec<SavedTab> = vec![pinned(edited), memo];
+    let untouched: Vec<SessionTab> = vec![pinned(edited), memo];
     let mut tabs = untouched.clone();
     tabs.push(scratch(3, ""));
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), without_vim());
@@ -365,7 +365,7 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
 }
 
 /// 書き換えて保存していない、読み取り専用のファイルのタブ
-fn read_only_edited(id: u128, path: &str, text: &str) -> SavedTab {
+fn read_only_edited(id: u128, path: &str, text: &str) -> SessionTab {
     let mut saved = file(id, path);
     saved.snapshot.changes = Changes::Unsaved;
     saved.snapshot.access = Access::ReadOnly;

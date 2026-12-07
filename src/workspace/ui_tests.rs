@@ -45,7 +45,7 @@ use super::palette_control::PaletteScope;
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::session::{SavedTab, Session};
+use crate::session::{Session, SessionTab};
 use crate::tab_content::TabContent;
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
@@ -312,8 +312,8 @@ fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Optio
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）
-fn scratch(id: u128, text: &str) -> SavedTab {
-    SavedTab {
+fn scratch(id: u128, text: &str) -> SessionTab {
+    SessionTab {
         tab: Tab {
             id: TabId::new(id),
             pin: Pin::Unpinned,
@@ -325,10 +325,10 @@ fn scratch(id: u128, text: &str) -> SavedTab {
 }
 
 /// 保存済みのファイルのタブ（中身は開き直す）
-fn file(id: u128, path: &str) -> SavedTab {
+fn file(id: u128, path: &str) -> SessionTab {
     let mut snapshot = Document::scratch().snapshot();
     snapshot.location = Location::File(PathBuf::from(path));
-    SavedTab {
+    SessionTab {
         tab: Tab {
             id: TabId::new(id),
             pin: Pin::Unpinned,
@@ -340,13 +340,13 @@ fn file(id: u128, path: &str) -> SavedTab {
 }
 
 /// ピン留めしたタブにする
-fn pinned(mut saved: SavedTab) -> SavedTab {
+fn pinned(mut saved: SessionTab) -> SessionTab {
     saved.tab.pin = Pin::Pinned;
     saved
 }
 
 /// 保存しておいたセッション（`selected` を選んでいる）
-fn session(tabs: Vec<SavedTab>, selected: u128) -> Session {
+fn session(tabs: Vec<SessionTab>, selected: u128) -> Session {
     Session {
         tabs,
         selected: Some(TabId::new(selected)),

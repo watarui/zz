@@ -32,7 +32,7 @@ fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
             .selected_document()
             .expect("a document tab")
             .read(cx);
-        let (snapshot, ..) = view.saved_parts(cx);
+        let (snapshot, ..) = view.session_parts(cx);
         (
             snapshot.language.name().to_string(),
             snapshot.access,

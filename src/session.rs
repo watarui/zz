@@ -74,7 +74,7 @@ struct TabEntry<'a> {
 
 /// 1 つのタブの保存する中身
 #[derive(Debug, Clone, PartialEq)]
-pub struct SavedTab {
+pub struct SessionTab {
     pub tab: Tab,
     pub snapshot: Snapshot,
     /// `None` なら保存済みのファイルなので開き直す。タブの版の写しを共有する（書き出しのたびに写さない）
@@ -84,7 +84,7 @@ pub struct SavedTab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
-    pub tabs: Vec<SavedTab>,
+    pub tabs: Vec<SessionTab>,
     pub selected: Option<TabId>,
 }
 
@@ -279,7 +279,7 @@ fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Langua
     })
 }
 
-fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
+fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> {
     let id = parse_id(&entry.id)?;
     let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
@@ -313,7 +313,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
         },
         header_row: entry.header_row,
     };
-    Some(SavedTab {
+    Some(SessionTab {
         tab: Tab {
             id,
             pin: if entry.pinned {
@@ -328,7 +328,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
     })
 }
 
-fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
+fn to_entry(saved: &SessionTab) -> TabEntry<'_> {
     let snapshot = &saved.snapshot;
     TabEntry {
         id: format_id(saved.tab.id),

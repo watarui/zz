@@ -251,7 +251,7 @@ fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
             title: view.title(cx),
             text: view.text(cx),
         },
-        delimiter: view.saved_parts(cx).0.language.delimiter(),
+        delimiter: view.session_parts(cx).0.language.delimiter(),
     }
 }
 

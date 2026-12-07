@@ -3,8 +3,8 @@
 //! 変わってから少し待って `session.json` に書き出す（[`crate::session`]）。終了するとき・ウインドウを
 //! 閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは [`SessionWriter`] が順に通す。
 //!
-//! 復元は 2 段に分ける。[`restore`] は並びだけを戻し（ファイルを読まない）、選ばれたタブを [`open_saved`] で開く。
-//! [`open_saved`] はファイルを読む関数を引数で受けるので、何を開くかの判断をディスクなしで確かめられる。
+//! 復元は 2 段に分ける。[`restore`] は並びだけを戻し（ファイルを読まない）、選ばれたタブを [`open_from_session`] で開く。
+//! [`open_from_session`] はファイルを読む関数を引数で受けるので、何を開くかの判断をディスクなしで確かめられる。
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use zz_core::sheet::line_endings::judge;
 use super::{Open, Workspace};
 use crate::host::Host;
 use crate::i18n::tf;
-use crate::session::{SavedTab, Session};
+use crate::session::{Session, SessionTab};
 
 /// 最初に変わってから書き出すまでの待ち時間。待っている間の変化はまとめて 1 回で書く（続けて変わっていても、
 /// 止まるのを待たずにこの間隔で書く間引き）
@@ -91,9 +91,9 @@ impl Workspace {
     /// 打っている間に写すのは、打っているタブの新しい版の 1 回だけ（`session.snapshot` のスパンで測る）
     fn session(&self, cx: &App) -> Session {
         let _span = crate::telemetry::span("session.snapshot");
-        let tabs: Vec<SavedTab> = self
+        let tabs: Vec<SessionTab> = self
             .slots_in_order()
-            .filter_map(|(tab, slot)| slot.saved(tab, cx))
+            .filter_map(|(tab, slot)| slot.session_tab(tab, cx))
             .collect();
         let kept = |id| tabs.iter().any(|saved| saved.tab.id == id);
         Session {
@@ -171,11 +171,11 @@ impl SessionWriter {
 }
 
 /// 保存しておいたセッションからタブの並びを戻す。ファイルは読まず、画面も作らない（選ばれたときに
-/// [`open_saved`] で開く）。同じ ID は最初のものだけ。返す中身は並び（[`Tabs`]）のタブと 1 対 1 に対応する。
+/// [`open_from_session`] で開く）。同じ ID は最初のものだけ。返す中身は並び（[`Tabs`]）のタブと 1 対 1 に対応する。
 /// 1 つもなければ、ID 1 のタブ 1 つの並びと空の中身を返す（呼び出し側が空のスクラッチパッドを載せる）
-pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SavedTab>) {
+pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SessionTab>) {
     let (saved_tabs, selected) = saved.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
-    let mut kept: Vec<SavedTab> = Vec::new();
+    let mut kept: Vec<SessionTab> = Vec::new();
     for saved in saved_tabs {
         if !kept.iter().any(|tab| tab.tab.id == saved.tab.id) {
             kept.push(saved);
@@ -198,8 +198,8 @@ pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SavedTab>) {
 /// 改行コードが混在したファイルの記録は残していないので、読んだ内容から作り直す。保存していない変更のあるタブは、
 /// 記録を持っていたときだけ元のファイルを読んで作り直す（メニューでそろえたタブで混在が戻らないように）。
 /// 読めない・混在がなくなっていたら（外で書き換えられた）、記録なしで既定だけで保存する
-pub(super) fn open_saved<E: Display>(
-    saved: SavedTab,
+pub(super) fn open_from_session<E: Display>(
+    saved: SessionTab,
     read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
 ) -> Result<Open, String> {
     let mut snapshot = saved.snapshot;
@@ -270,8 +270,8 @@ mod tests {
     }
 
     /// スクラッチパッド（`text` を持つ）
-    fn scratch(n: u128, text: &str, cursor: usize) -> SavedTab {
-        SavedTab {
+    fn scratch(n: u128, text: &str, cursor: usize) -> SessionTab {
+        SessionTab {
             tab: tab(n),
             snapshot: Document::scratch().snapshot(),
             text: Some(text.into()),
@@ -280,10 +280,10 @@ mod tests {
     }
 
     /// 保存済みのファイル（中身は持たず、開き直す）
-    fn file(n: u128, path: &str) -> SavedTab {
+    fn file(n: u128, path: &str) -> SessionTab {
         let mut snapshot = Document::scratch().snapshot();
         snapshot.location = Location::File(PathBuf::from(path));
-        SavedTab {
+        SessionTab {
             tab: tab(n),
             snapshot,
             text: None,
@@ -322,7 +322,7 @@ mod tests {
         path: &str,
         encoding: TextEncoding,
         line_ending: zz_core::encoding::LineEnding,
-    ) -> SavedTab {
+    ) -> SessionTab {
         let mut saved = file(1, path);
         saved.snapshot.encoding = encoding;
         saved.snapshot.line_endings = zz_core::encoding::DefaultLineEndings::uniform(line_ending);
@@ -350,7 +350,7 @@ mod tests {
         let bytes = [b'a', 0, b'\r', 0, b'\n', 0, b'b', 0];
         let saved = file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Lf);
         assert_eq!(
-            restored(&open_saved(saved, read_bytes(&bytes))),
+            restored(&open_from_session(saved, read_bytes(&bytes))),
             Some((TextEncoding::Utf16Le, LineEnding::Crlf, "a\nb"))
         );
     }
@@ -362,12 +362,12 @@ mod tests {
         // 奇数のバイト数なので UTF-16 では読めない
         let saved = file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Crlf);
         assert_eq!(
-            restored(&open_saved(saved, read_bytes(b"abc\n\n"))),
+            restored(&open_from_session(saved, read_bytes(b"abc\n\n"))),
             Some((TextEncoding::Utf8, LineEnding::Lf, "abc\n\n"))
         );
     }
 
-    fn ids(saved: &[SavedTab]) -> Vec<u128> {
+    fn ids(saved: &[SessionTab]) -> Vec<u128> {
         saved.iter().map(|saved| saved.tab.id.get()).collect()
     }
 
@@ -411,14 +411,14 @@ mod tests {
 
     #[test]
     fn an_unreadable_file_is_told_with_its_path() {
-        let opened = open_saved(file(1, "/gone/a.txt"), read);
+        let opened = open_from_session(file(1, "/gone/a.txt"), read);
         assert!(matches!(&opened, Err(message) if message.contains("/gone/a.txt")));
     }
 
     #[test]
     fn a_scratchpad_is_opened_with_its_text_and_cursor() {
         assert!(matches!(
-            open_saved(scratch(2, "memo", 2), read),
+            open_from_session(scratch(2, "memo", 2), read),
             Ok(Open::Restored { text, cursor: 2, .. }) if &*text == "memo"
         ));
     }
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn saved_files_are_read_again() {
         assert!(matches!(
-            open_saved(file(1, "/here/a.txt"), read),
+            open_from_session(file(1, "/here/a.txt"), read),
             Ok(Open::Restored { text, .. }) if &*text == "contents of /here/a.txt"
         ));
     }
@@ -436,7 +436,7 @@ mod tests {
         let mut edited = file(1, "/gone/a.txt");
         edited.text = Some("edited".into());
         assert!(matches!(
-            open_saved(edited, read),
+            open_from_session(edited, read),
             Ok(Open::Restored { text, .. }) if &*text == "edited"
         ));
     }
@@ -444,7 +444,7 @@ mod tests {
     /// 混在したファイルの記録は、読み直した内容から作り直す
     #[test]
     fn a_saved_mixed_file_gets_its_record_back() {
-        let opened = open_saved(file(1, "/w/a.txt"), read_bytes(b"a\r\nb\nc\r\n"));
+        let opened = open_from_session(file(1, "/w/a.txt"), read_bytes(b"a\r\nb\nc\r\n"));
         assert_eq!(
             status(&opened),
             Some(LineEndingStatus::Mixed(LineEnding::Crlf))
@@ -463,24 +463,24 @@ mod tests {
         };
         let mixed: &[u8] = b"a\r\nb\nc\r\n";
         assert_eq!(
-            status(&open_saved(unsaved(true), read_bytes(mixed))),
+            status(&open_from_session(unsaved(true), read_bytes(mixed))),
             Some(LineEndingStatus::Mixed(LineEnding::Crlf))
         );
         // メニューでそろえていた（記録を捨てた）タブには戻さない
         assert_eq!(
-            status(&open_saved(unsaved(false), read_bytes(mixed))),
+            status(&open_from_session(unsaved(false), read_bytes(mixed))),
             Some(LineEndingStatus::Uniform(LineEnding::Crlf))
         );
         // 外で書き換えられて混在がなくなった
         assert_eq!(
-            status(&open_saved(unsaved(true), read_bytes(b"a\r\nb\r\n"))),
+            status(&open_from_session(unsaved(true), read_bytes(b"a\r\nb\r\n"))),
             Some(LineEndingStatus::Uniform(LineEnding::Crlf))
         );
         // 元のファイルが読めない
         let mut gone = unsaved(true);
         gone.snapshot.location = Location::File(PathBuf::from("/gone/a.txt"));
         assert_eq!(
-            status(&open_saved(gone, read)),
+            status(&open_from_session(gone, read)),
             Some(LineEndingStatus::Uniform(LineEnding::Crlf))
         );
     }

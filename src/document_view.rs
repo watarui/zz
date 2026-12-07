@@ -614,7 +614,7 @@ impl DocumentView {
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
     /// テキストはスクラッチパッドと保存していないファイルだけ。前に書き出したときから版が変わっていなければ、
     /// そのときの写し（同じ `Arc`）を貸すので写さない
-    pub fn saved_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
+    pub fn session_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
         let snapshot = self.document.snapshot();
         let keep_text =
             snapshot.location == Location::Scratch || snapshot.changes == Changes::Unsaved;
