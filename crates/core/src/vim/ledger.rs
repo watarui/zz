@@ -195,14 +195,8 @@ pub enum Skip {
     FailedMotion,
     /// 置換モードで、`r` のあとの `R` で消すキー。Neovim は `r` の replace stack を残していて、打っていない文字を変える
     ReplaceAfterChar,
-    /// 回数付きの `R` で、改行・行頭から前の行へ消すキー・Tab を打ったあとの消すキー。Neovim は打ち直すときだけ変わる
-    CountedReplace,
-    /// 置換モードで、`Ctrl-W` `Ctrl-U` で入力の始まりより前へ戻ってから打った Tab を消す。Neovim は Tab で上書きした
-    /// 元の文字を空白のまま残す
-    TabAfterWordErase,
-    /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったあとに消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
-    /// 行へ戻る。回数付きの `R` で、`Ctrl-W` `Ctrl-U` のあとに Backspace で戻ってから打つ。Neovim は replace stack と
-    /// 入力の始まりがずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる
+    /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻った直後に消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
+    /// 行へ戻る。Neovim は前の行へ戻ると replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる
     WordEraseCombination,
     /// Ex の `:>` `:<` のあと。Neovim はカーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま
     ShiftCommandColumn,
@@ -267,8 +261,6 @@ impl Skip {
         Self::BackwardsExRange,
         Self::FailedMotion,
         Self::ReplaceAfterChar,
-        Self::CountedReplace,
-        Self::TabAfterWordErase,
         Self::WordEraseCombination,
         Self::ShiftCommandColumn,
         Self::ChangedNothing,
@@ -658,40 +650,12 @@ pub const NOTES: &[Note] = &[
     )
     .on(REPLACE_MODE),
     differs(
-        &["2R<CR><C-u><Esc>", "2R<Tab><BS><C-w><Esc>"],
+        &["R<CR><C-w><BS>", "R<CR><BS><C-u>"],
         crate::text!(
-            "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)"
+            "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)"
         ),
         crate::text!(
-            "The result may differ from Neovim (the same keys leave two empty lines)"
-        ),
-        skipped(Skip::CountedReplace),
-        crate::text!(
-            "Rarely typed, and Neovim itself acts differently the first time and when retyping. Matching it gains nothing"
-        ),
-    )
-    .on(REPLACE_MODE),
-    differs(
-        &["R<C-w><Tab><BS>"],
-        crate::text!(
-            "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back past where typing started, typing a Tab and erasing it with Backspace leaves spaces instead of the character the Tab replaced (on a of `xyzabcdefg`: `R<C-w><Tab><BS><Esc>` gives 3 spaces and `yzabcdefg`)"
-        ),
-        crate::text!(
-            "Gives back the character the Tab replaced (the same keys give `xyzabcdefg` back). After going back with Backspace instead, zz leaves spaces as Neovim does"
-        ),
-        skipped(Skip::TabAfterWordErase),
-        crate::text!(
-            "Rarely typed, and matching it gains nothing (Backspace in Replace mode is the key that gives back the original, so the result of zz makes more sense)"
-        ),
-    )
-    .on(REPLACE_MODE),
-    differs(
-        &["R<CR><C-w><BS>", "R<C-u>a<C-u>", "2R<C-w><BS>a"],
-        crate::text!(
-            "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back to the line above, erasing or typing more may turn original characters into spaces or go further back (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1; at the start of line 2 of `ab cd`, `ef`: `R<C-u>a<C-u>` goes back to the start of line 1)"
-        ),
-        crate::text!(
-            "Ends up unlike Neovim (the first keys delete d, leaving `ab c` on line 1; `R<C-u>a<C-u>` stops at the end of line 1). An original character on the line above may be lost"
+            "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost"
         ),
         skipped(Skip::WordEraseCombination),
         crate::text!(

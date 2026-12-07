@@ -544,8 +544,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Encoding for saving", "保存する文字コード"),
     ("End of the screen line", "段の最後の文字"),
     (
-        "Ends up unlike Neovim (the first keys delete d, leaving `ab c` on line 1; `R<C-u>a<C-u>` stops at the end of line 1). An original character on the line above may be lost",
-        "Neovim と違う結果になる（はじめのキーは d を消し、1 行目は `ab c`。`R<C-u>a<C-u>` は 1 行目の行末で止まる）。前の行の元の文字が消えることがある",
+        "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost",
+        "Neovim と違う結果になる（同じキーで d を消し、1 行目は `ab c`）。前の行の元の文字が消えることがある",
     ),
     (
         "Enter in Insert mode (the line break and the kept indent) is what the editor component (an upstream library) does. Removing the blanks would mean rebuilding Enter in zz",
@@ -598,10 +598,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
-    ),
-    (
-        "Gives back the character the Tab replaced (the same keys give `xyzabcdefg` back). After going back with Backspace instead, zz leaves spaces as Neovim does",
-        "Tab で上書きした文字を元に戻す（同じキーで `xyzabcdefg` に戻る）。Backspace で戻ったあとなら、zz も Neovim と同じく空白を残す",
     ),
     (
         "Go to tab by number (:b 3). :b# goes back to the tab you came from",
@@ -668,12 +664,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "置換モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して置換モードへ戻る",
     ),
     (
-        "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back past where typing started, typing a Tab and erasing it with Backspace leaves spaces instead of the character the Tab replaced (on a of `xyzabcdefg`: `R<C-w><Tab><BS><Esc>` gives 3 spaces and `yzabcdefg`)",
-        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で打ち始めより前へ戻ってから、Tab を打って Backspace で消すと、Tab で上書きした文字の代わりに空白を残す（`xyzabcdefg` の a の上で `R<C-w><Tab><BS><Esc>` は、空白 3 つと `yzabcdefg`）",
-    ),
-    (
-        "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back to the line above, erasing or typing more may turn original characters into spaces or go further back (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1; at the start of line 2 of `ab cd`, `ef`: `R<C-u>a<C-u>` goes back to the start of line 1)",
-        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻ったあと、さらに消したり打ったりすると、元の文字が空白になったり、もっと前まで戻ったりする（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ。`ab cd` `ef` の 2 行目の行頭で `R<C-u>a<C-u>` は 1 行目の行頭まで戻る）",
+        "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)",
+        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻った直後に消すか、`Ctrl-w` か `Ctrl-u`（そのあとの Backspace も）で空白だけの行へ戻ると、元の文字が空白になることがある（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ）",
     ),
     (
         "In Replace mode (`R`), text committed by a Japanese input method types over the characters after the cursor, one by one",
@@ -694,10 +686,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In a block, swaps the left and right corners (otherwise the same as o)",
         "矩形では左右の角を入れ替える（ほかは o と同じ）",
-    ),
-    (
-        "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)",
-        "回数付きの `R`（`2R`）で、改行・行頭を越えて消す・Tab のあとに消す、のどれかをすると、Esc で回数分を打ち直すときに 1 回目と違う動きをする（`x` `abc` の 2 行目の行頭で `2R<CR><C-u><Esc>` は、空の行を 1 つ残す）",
     ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),
@@ -1218,14 +1206,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "めったに打たず、Neovim の動きにもはっきりした規則がない。まねても得がない",
     ),
     (
-        "Rarely typed, and Neovim itself acts differently the first time and when retyping. Matching it gains nothing",
-        "めったに打たず、Neovim 自身も 1 回目と打ち直しで動きが違う。まねても得がない",
-    ),
-    (
-        "Rarely typed, and matching it gains nothing (Backspace in Replace mode is the key that gives back the original, so the result of zz makes more sense)",
-        "めったに打たず、まねても得がない（置換モードの Backspace は元の文字を戻すキーなので、zz の結果のほうが筋が通る）",
-    ),
-    (
         "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)",
         "めったに打たない。置換モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
     ),
@@ -1739,10 +1719,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The point of `gj` and `gk` is to move by the rows you see",
         "`gj` `gk` は、見えている行で動くためのキー",
-    ),
-    (
-        "The result may differ from Neovim (the same keys leave two empty lines)",
-        "Neovim と結果が違うことがある（同じキーで空の行が 2 つ残る）",
     ),
     (
         "The right side is the original. Click to swap sides",
