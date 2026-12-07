@@ -790,7 +790,7 @@ impl LoggedEvent {
     fn log_replaced(self, count: usize, at: &str) {
         match self {
             Self::Apply => {
-                log::debug!("replace preview: applied, {count} replaced, cursor at {at}")
+                log::debug!("replace preview: applied, {count} replaced, cursor at {at}");
             }
             Self::Show(_) | Self::ReplaceAll | Self::Quiet | Self::Other => {
                 log::debug!("find bar: replaced all, {count} replaced, cursor at {at}");
