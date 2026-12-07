@@ -16,7 +16,7 @@
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く | （入口を通す） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
-//! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
+//! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
 //! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `tell`）を通して触る。
@@ -102,7 +102,7 @@ pub struct Workspace {
     /// セッションの書き出しを待っている処理
     persisting: Option<Task<()>>,
     /// セッションの書き出しを順に通す（裏のスレッドと終了するときの書き出しが重なっても壊さない）
-    session_writer: Arc<persist::SessionWriter>,
+    session_persister: Arc<persist::SessionPersister>,
     /// 起動の種類。差分ビューアとして呼ばれたなら、セッションを戻さず、書き出しもしない
     launch: Launch,
     /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
@@ -164,7 +164,7 @@ impl Workspace {
             recent_commands: host.load_recent_commands(),
             closed: ClosedTabs::default(),
             persisting: None,
-            session_writer: Arc::default(),
+            session_persister: Arc::default(),
             launch,
             startup_problems: problems.to_vec(),
             _lifecycle: Self::lifecycle(window, cx),

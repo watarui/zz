@@ -136,6 +136,10 @@ const RETIRED: &[(&str, &str)] = &[
     ("saved_parts", "session_parts"),
     ("open_saved", "open_from_session"),
     ("into_saved", "into_session_tab"),
+    ("save_session", "persist_session"),
+    ("SessionWriter", "SessionPersister"),
+    ("session_writer", "session_persister"),
+    ("SavedSession", "PersistedSession"),
 ];
 
 /// フォルダの下の `.rs` すべて

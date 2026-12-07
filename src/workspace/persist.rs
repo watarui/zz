@@ -1,7 +1,7 @@
 //! セッション（タブの並びとスクラッチパッド）の書き出しと復元。
 //!
 //! 変わってから少し待って `session.json` に書き出す（[`crate::session`]）。終了するとき・ウインドウを
-//! 閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは [`SessionWriter`] が順に通す。
+//! 閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは [`SessionPersister`] が順に通す。
 //!
 //! 復元は 2 段に分ける。[`restore`] は並びだけを戻し（ファイルを読まない）、選ばれたタブを [`open_from_session`] で開く。
 //! [`open_from_session`] はファイルを読む関数を引数で受けるので、何を開くかの判断をディスクなしで確かめられる。
@@ -44,8 +44,8 @@ impl Workspace {
                     running.detach();
                 }
                 this.remember_open_files(cx);
-                let ticket = this.session_writer.ticket();
-                let (host, writer) = (this.host.clone(), this.session_writer.clone());
+                let ticket = this.session_persister.ticket();
+                let (host, writer) = (this.host.clone(), this.session_persister.clone());
                 (this.session(cx), ticket, host, writer)
             }) else {
                 return;
@@ -67,9 +67,9 @@ impl Workspace {
         if self.launch == Launch::DiffOnly {
             return;
         }
-        let ticket = self.session_writer.ticket();
+        let ticket = self.session_persister.ticket();
         let _ = self
-            .session_writer
+            .session_persister
             .write(ticket, self.host.as_ref(), &self.session(cx));
     }
 
@@ -110,7 +110,7 @@ impl Workspace {
 /// 古い中身で新しい中身を上書きしない。
 /// 書けなかったことは、続けて失敗している間は 1 度だけ知らせる（書ければ、次の失敗でまた知らせる）
 #[derive(Default)]
-pub(super) struct SessionWriter {
+pub(super) struct SessionPersister {
     /// 最後に渡した番号
     issued: AtomicU64,
     state: Mutex<WriterState>,
@@ -132,7 +132,7 @@ enum Health {
     Failing,
 }
 
-impl SessionWriter {
+impl SessionPersister {
     /// 書き出す中身を作るときに取る番号（あとで取ったものほど大きい）
     pub(super) fn ticket(&self) -> u64 {
         self.issued.fetch_add(1, Ordering::Relaxed) + 1
@@ -150,7 +150,7 @@ impl SessionWriter {
             return None;
         }
         state.last = ticket;
-        match host.save_session(session) {
+        match host.persist_session(session) {
             Ok(()) => {
                 state.health = Health::Writing;
                 None
@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn an_older_session_does_not_overwrite_a_newer_one() {
         let host = crate::host::memory::MemoryHost::default();
-        let writer = SessionWriter::default();
+        let writer = SessionPersister::default();
         let older = writer.ticket();
         let newer = writer.ticket();
         let session = |n: u128| Session {

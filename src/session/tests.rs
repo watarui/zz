@@ -176,7 +176,7 @@ fn written_session_is_read_back() {
         tabs: vec![saved(Location::Scratch, Some("memo"))],
         selected: Some(TabId::new(0xabc)),
     };
-    save_to(&path, &session).unwrap();
+    persist_to(&path, &session).unwrap();
     let back = load_from(&path).unwrap().unwrap();
     assert_eq!(back.selected, session.selected);
     assert_eq!(back.tabs.len(), 1);
@@ -201,7 +201,7 @@ fn measure_session_save() {
     let path = dir.join(FILE_NAME);
     for _ in 0..5 {
         let started = std::time::Instant::now();
-        save_to(&path, &session).unwrap();
+        persist_to(&path, &session).unwrap();
         eprintln!("save 3 x {} bytes: {:?}", text.len(), started.elapsed());
     }
     std::fs::remove_dir_all(dir).unwrap();

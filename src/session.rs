@@ -200,15 +200,15 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
 }
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
-pub fn save(session: &Session) -> std::io::Result<()> {
+pub fn persist(session: &Session) -> std::io::Result<()> {
     let _span = crate::telemetry::span("session.save");
     match path() {
-        Some(path) => save_to(&path, session),
+        Some(path) => persist_to(&path, session),
         None => Ok(()),
     }
 }
 
-fn save_to(path: &Path, session: &Session) -> std::io::Result<()> {
+fn persist_to(path: &Path, session: &Session) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

@@ -95,7 +95,7 @@ pub trait Host: Send + Sync {
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String>;
 
     /// タブの並びとスクラッチパッドを書き出す
-    fn save_session(&self, session: &Session) -> std::io::Result<()>;
+    fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
     /// 最近使ったファイルを読む（ない・読めないときは空）
     fn load_recent(&self, limit: usize) -> Recent;
@@ -255,8 +255,8 @@ impl Host for Disk {
         crate::config_file::set_string(section, key, value)
     }
 
-    fn save_session(&self, session: &Session) -> std::io::Result<()> {
-        crate::session::save(session)
+    fn persist_session(&self, session: &Session) -> std::io::Result<()> {
+        crate::session::persist(session)
     }
 
     fn load_recent(&self, limit: usize) -> Recent {

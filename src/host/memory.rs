@@ -17,7 +17,7 @@ use crate::session::Session;
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedSession {
+pub struct PersistedSession {
     pub tabs: Vec<u128>,
     pub selected: Option<u128>,
 }
@@ -47,7 +47,7 @@ pub struct MemoryHost {
     /// OS の通知に出すよう頼まれたもの（題と本文）
     os_notifications: Mutex<Vec<(String, String)>>,
     /// 書き出されたセッション（古い順）
-    sessions: Mutex<Vec<SavedSession>>,
+    sessions: Mutex<Vec<PersistedSession>>,
     /// 最後に書き出されたセッションの全体（保存していないタブの本文も。戻すテストに渡せる）
     last_session: Mutex<Option<Session>>,
     /// セッションを書き出せない（データフォルダに書けない）
@@ -271,7 +271,7 @@ impl MemoryHost {
         lock(&self.last_session).clone()
     }
 
-    pub fn sessions(&self) -> Vec<SavedSession> {
+    pub fn sessions(&self) -> Vec<PersistedSession> {
         lock(&self.sessions).clone()
     }
 
@@ -426,11 +426,11 @@ impl Host for MemoryHost {
         Ok(())
     }
 
-    fn save_session(&self, session: &Session) -> std::io::Result<()> {
+    fn persist_session(&self, session: &Session) -> std::io::Result<()> {
         if *lock(&self.session_unwritable) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
-        lock(&self.sessions).push(SavedSession {
+        lock(&self.sessions).push(PersistedSession {
             tabs: session
                 .tabs
                 .iter()

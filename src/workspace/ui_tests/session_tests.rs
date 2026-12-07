@@ -12,7 +12,7 @@ use super::{
     selected_document_text, selected_path, session, told, wait_for_persist, without_vim,
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1};
-use crate::host::memory::{MemoryHost, SavedSession};
+use crate::host::memory::{MemoryHost, PersistedSession};
 use crate::session::Session;
 use crate::workspace::Workspace;
 
@@ -27,7 +27,7 @@ fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
     // 続けて変わったぶんは、まとめて 1 回書く
     assert_eq!(
         host.sessions().last(),
-        Some(&SavedSession {
+        Some(&PersistedSession {
             tabs: vec![1, 2, 3],
             selected: Some(3),
         })
