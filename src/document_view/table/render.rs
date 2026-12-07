@@ -9,7 +9,6 @@
 //! （`match_marks`）と同じく、描く前に前の配置の見えている所で求め、表がこの描画で配置したあとにもう 1 度確かめて、
 //! スクロールで求めた範囲から出ていたら求め直して、もう 1 度描く。
 
-use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::{
@@ -21,6 +20,7 @@ use gpui_kit::{
     Window, div,
 };
 use zz_core::app::table::Selection;
+use zz_core::pattern::match_marks::padded;
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::SortKey;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
@@ -347,23 +347,5 @@ impl TablePane {
             .and_then(|index| self.displayed().nth_without(index, self.header_row()))
             .or(header_row)
             .map_or(MenuTarget::Table, MenuTarget::RowEnd)
-    }
-}
-
-/// 見えている範囲に前後 1 画面分ずつ足した範囲（少しのスクロールでは求め直さない）
-fn padded(range: &Range<usize>) -> Range<usize> {
-    let page = range.len().max(1);
-    range.start.saturating_sub(page)..range.end.saturating_add(page)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn padding_adds_a_page_on_each_side() {
-        assert_eq!(padded(&(10..30)), 0..50);
-        assert_eq!(padded(&(30..50)), 10..70);
-        assert_eq!(padded(&(0..0)), 0..1);
     }
 }

@@ -70,6 +70,14 @@ pub fn containing(ranges: &[Range<usize>], offset: usize) -> Option<Range<usize>
         .cloned()
 }
 
+/// 見えている範囲（行・段・列）に、前後 1 画面分ずつ足した範囲。一致を求めるのをここまで広げておき、
+/// 少しのスクロールでは求め直さない（Shell の文書の一致の塗りと、表の一致を含むセル）
+#[must_use]
+pub fn padded(visible: &Range<usize>) -> Range<usize> {
+    let page = visible.len().max(1);
+    visible.start.saturating_sub(page)..visible.end.saturating_add(page)
+}
+
 /// 行（0 始まり。終わりを含まない）が覆うテキストの範囲。最後の行は改行まで含む。
 /// 行がテキストの外なら（空の行の範囲も）`None`
 #[must_use]
@@ -98,6 +106,13 @@ mod tests {
     use super::MatchMarkKind::{Current, Match};
     use super::*;
     use crate::text::StringText;
+
+    #[test]
+    fn padding_adds_a_page_on_each_side() {
+        assert_eq!(padded(&(10..30)), 0..50);
+        assert_eq!(padded(&(30..50)), 10..70);
+        assert_eq!(padded(&(0..0)), 0..1);
+    }
 
     fn shown(marks: &[MatchMark]) -> Vec<(Range<usize>, MatchMarkKind)> {
         marks
