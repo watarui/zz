@@ -136,7 +136,7 @@ impl DocumentView {
             .highlight_theme
             .style
             .editor_active_line
-            .filter(|_| !self.is_listing() && self.document.shows_line_numbers(&self.config));
+            .filter(|_| !self.is_diff_listing() && self.document.shows_line_numbers(&self.config));
         Ground {
             plain: background,
             active: active_line.map_or(background, |line| background.blend(line)),

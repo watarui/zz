@@ -87,7 +87,7 @@ pub(super) enum Surface {
 impl Surface {
     fn of(body: &Body, cx: &App) -> Self {
         match body {
-            Body::Text | Body::Listing(_) => Self::Text,
+            Body::Text | Body::DiffListing(_) => Self::Text,
             Body::Table { pane, .. } => Self::Table {
                 editing: pane.read(cx).is_editing(),
             },

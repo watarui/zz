@@ -28,7 +28,7 @@ use crate::rope_text::RopeText;
 const CELL: f32 = 0.62;
 
 /// 重ねて描く差分の情報
-pub(super) struct Annotations {
+pub(super) struct DiffMarks {
     lines: Rc<[LineInfo]>,
     /// 変更の始まりの行（`]c` `[c` の行き先）
     changes: Vec<usize>,
@@ -52,7 +52,7 @@ struct Columns {
     width: usize,
 }
 
-impl Annotations {
+impl DiffMarks {
     /// 変更の始まりの行
     pub(super) fn changes(&self) -> &[usize] {
         &self.changes
@@ -136,7 +136,7 @@ impl DocumentView {
     ///
     /// 折り返すか（`wrap`）は作るときに決めて、エディタコンポーネントにも作るときに渡す。作ったあと最初に配置する
     /// 前に [`Self::set_wrap`] で折り返すと、エディタコンポーネントは幅 0 で全文を折り返す（大きい差分で画面が止まる）
-    pub fn listing(
+    pub fn diff_listing(
         config: AppConfig,
         host: std::sync::Arc<dyn crate::host::Host>,
         listing: &Listing,
@@ -147,7 +147,7 @@ impl DocumentView {
         let mut this = Self::new(
             config,
             host,
-            Document::listing(wrap),
+            Document::diff_listing(wrap),
             listing.text().into(),
             window,
             cx,
@@ -177,7 +177,7 @@ impl DocumentView {
         let marks = this.editor.update(cx, |state, cx| {
             state.create_range_decorations_collection(marks, cx)
         });
-        this.body = Body::Listing(Annotations {
+        this.body = Body::DiffListing(DiffMarks {
             lines: listing.lines().into(),
             changes: change_starts(listing.lines()),
             old_digits: digits(listing.lines().iter().map(|line| line.old)),
@@ -190,14 +190,14 @@ impl DocumentView {
     }
 
     /// 行の色・行番号・記号（エディタの上に重ねる）
-    pub(super) fn render_annotations(
+    pub(super) fn render_diff_marks(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let annotations = self.body.listing()?;
-        let lines = annotations.lines.clone();
-        let columns = annotations.columns();
+        let diff_marks = self.body.diff_marks()?;
+        let lines = diff_marks.lines.clone();
+        let columns = diff_marks.columns();
         let colors = Colors::new(cx);
         let theme = cx.theme();
         let font_size = theme.mono_font_size;
@@ -292,14 +292,14 @@ impl DocumentView {
     }
 
     /// 差分の一覧を見せているか
-    pub(super) fn is_listing(&self) -> bool {
-        matches!(self.body, Body::Listing(_))
+    pub(super) fn is_diff_listing(&self) -> bool {
+        matches!(self.body, Body::DiffListing(_))
     }
 
     /// 左に取る余白（差分の行番号の欄。ふつうの文書なら少しだけ）
     pub(super) fn left_padding(&self, cx: &App) -> Pixels {
-        match self.body.listing() {
-            Some(annotations) => annotations.gutter_width(cx.theme().mono_font_size),
+        match self.body.diff_marks() {
+            Some(diff_marks) => diff_marks.gutter_width(cx.theme().mono_font_size),
             None => px(10.),
         }
     }
@@ -308,26 +308,26 @@ impl DocumentView {
 impl DocumentView {
     /// 差分の一覧の行の情報（ふつうの文書なら `None`）
     pub fn listing_lines(&self) -> Option<Rc<[LineInfo]>> {
-        Some(self.body.listing()?.lines.clone())
+        Some(self.body.diff_marks()?.lines.clone())
     }
 
     /// 変更の始まりの行（ふつうの文書なら空）
     fn change_starts(&self) -> &[usize] {
-        self.body.listing().map_or(&[], Annotations::changes)
+        self.body.diff_marks().map_or(&[], DiffMarks::changes)
     }
 
     /// Vim でヤンクした文字列を写す前に、差分の一覧なら省略の行・空き行を除く（ふつうの文書ならそのまま）
     pub(super) fn listing_copy(&self, text: String, from: &[Range<usize>], cx: &App) -> String {
-        let Some(annotations) = self.body.listing() else {
+        let Some(diff_marks) = self.body.diff_marks() else {
             return text;
         };
-        copy_yanked(&self.text(cx), &annotations.lines, &text, from)
+        copy_yanked(&self.text(cx), &diff_marks.lines, &text, from)
     }
 
     /// 差分の一覧で選んでいる所を、省略の行・空き行を除いてクリップボードに写す。
     /// 写したら true（ふつうの文書か、何も選んでいなければ false で、エディタコンポーネントに任せる）
     pub(super) fn copy_listing_selection(&self, cx: &mut App) -> bool {
-        let Some(annotations) = self.body.listing() else {
+        let Some(diff_marks) = self.body.diff_marks() else {
             return false;
         };
         // エディタコンポーネントから複数の選択は読み出せないので、矩形選択は覚えておいた範囲を使う
@@ -339,7 +339,7 @@ impl DocumentView {
         if pieces.iter().all(Range::is_empty) {
             return false;
         }
-        let copied = copy_text(&self.text(cx), &annotations.lines, &pieces);
+        let copied = copy_text(&self.text(cx), &diff_marks.lines, &pieces);
         cx.write_to_clipboard(ClipboardItem::new_string(copied));
         true
     }

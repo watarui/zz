@@ -1,6 +1,6 @@
 //! 差分ビューア（タブの 1 つ）。
 //!
-//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書の画面（[`DocumentView::listing`]）に入れて見せるので、
+//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書の画面（[`DocumentView::diff_listing`]）に入れて見せるので、
 //! カーソル・選択・コピー・Vim の移動・検索・ステータスバーがふつうのタブと同じに使える。
 //! ここは上のバー（比べる向き・並べ方・変更箇所だけ・折り返し）と、画面の組み立てを持つ:
 //! 上下なら画面 1 つ、左右なら 2 つを並べてスクロールをそろえる。
@@ -492,7 +492,7 @@ fn compute(
 
 /// 差分から画面を作る（計算中なら `None`）。上下なら `wrap`（折り返すか）で、左右なら行の高さをそろえるために
 /// 折り返さずに作り、スクロールを連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、
-/// エディタコンポーネントが幅 0 で全文を折り返す。[`DocumentView::listing`]）
+/// エディタコンポーネントが幅 0 で全文を折り返す。[`DocumentView::diff_listing`]）
 fn build(
     diff: &Diff,
     config: &AppConfig,
@@ -504,7 +504,7 @@ fn build(
     let mut listing_view =
         |listing: &zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
             let (config, host) = (config.clone(), host.clone());
-            cx.new(|cx| DocumentView::listing(config, host, listing, wrap, window, cx))
+            cx.new(|cx| DocumentView::diff_listing(config, host, listing, wrap, window, cx))
         };
     // 一覧は保存せず、`:` はパレットにせず、表にもしない（落としたファイルはウインドウの受け口に届く）ので、
     // 残りの知らせ（書き出し・パレット・表に落としたファイル）は来ても捨てる

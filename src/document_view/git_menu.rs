@@ -97,7 +97,7 @@ impl DocumentView {
 
     /// git の表示（差分の一覧では出さない）
     pub(super) fn render_git_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.is_listing() {
+        if self.is_diff_listing() {
             return None;
         }
         self.git.render(&self.focus.holder, cx)

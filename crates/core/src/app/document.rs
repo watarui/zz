@@ -442,7 +442,7 @@ impl Document {
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
-    pub fn listing(soft_wrap: bool) -> Self {
+    pub fn diff_listing(soft_wrap: bool) -> Self {
         let soft_wrap = if soft_wrap {
             Override::On
         } else {

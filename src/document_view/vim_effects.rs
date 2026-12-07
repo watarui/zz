@@ -25,7 +25,7 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::saving::AfterSave;
-use super::{DocumentView, DocumentViewEvent, annotations};
+use super::{DocumentView, DocumentViewEvent, diff_listing};
 use crate::rope_text::RopeText;
 
 /// Vim の状態機械と、それにしか使わない Shell の持ち物（キーの時刻の起点・矩形選択の覚え・
@@ -235,8 +235,8 @@ impl DocumentView {
             viewport: viewport(state),
             changes: self
                 .body
-                .listing()
-                .map_or(&[], annotations::Annotations::changes),
+                .diff_marks()
+                .map_or(&[], diff_listing::DiffMarks::changes),
             wrap: if self.wraps() {
                 Wrap::On(&rows)
             } else {

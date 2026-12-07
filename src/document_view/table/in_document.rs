@@ -74,7 +74,7 @@ impl DocumentView {
     ) {
         let current = match &self.body {
             // 差分の一覧は表にしない
-            Body::Listing(_) => return,
+            Body::DiffListing(_) => return,
             Body::Text => None,
             Body::Table { pane, .. } => Some(pane.read(cx).data.sheet.delimiter()),
         };

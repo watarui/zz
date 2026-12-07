@@ -26,16 +26,16 @@
 //! | `saving` | 保存・名前を付けて保存 |
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `messages` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
-//! | `cursor` `selection_corners` `invisibles` `annotations` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::Listing`） |
+//! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
-mod annotations;
 mod command_line;
 mod context_menu;
 pub(super) mod cursor;
+mod diff_listing;
 mod edit_history;
 mod editor;
 mod ex_effects;
@@ -135,7 +135,7 @@ enum Body {
     /// テキスト（エディタコンポーネント）
     Text,
     /// 差分の一覧（テキストに重ねて描く印を持つ）
-    Listing(annotations::Annotations),
+    DiffListing(diff_listing::DiffMarks),
     /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`_outcomes` は、表の中で始まったことの
     /// 知らせ（表が頼むこと）の購読
     Table {
@@ -149,7 +149,7 @@ impl Body {
     fn table(&self) -> Option<&Entity<table::TablePane>> {
         match self {
             Self::Table { pane, .. } => Some(pane),
-            Self::Text | Self::Listing(_) => None,
+            Self::Text | Self::DiffListing(_) => None,
         }
     }
 
@@ -165,9 +165,9 @@ impl Body {
     }
 
     /// 差分の一覧なら、重ねて描く印
-    fn listing(&self) -> Option<&annotations::Annotations> {
+    fn diff_marks(&self) -> Option<&diff_listing::DiffMarks> {
         match self {
-            Self::Listing(annotations) => Some(annotations),
+            Self::DiffListing(diff_marks) => Some(diff_marks),
             Self::Text | Self::Table { .. } => None,
         }
     }
@@ -694,10 +694,10 @@ impl DocumentView {
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
-            Body::Text | Body::Listing(_) => {
+            Body::Text | Body::DiffListing(_) => {
                 let overlays = [
                     self.render_search_marks(window, cx),
-                    self.render_annotations(window, cx),
+                    self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(
                         &self.editor,
                         &self.config.invisibles,

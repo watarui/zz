@@ -123,6 +123,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("active_path", "selected_path"),
     ("active_folder", "selected_folder"),
     ("ViewEvent", "DocumentViewEvent"),
+    ("Annotations", "DiffMarks"),
+    ("annotations", "diff_listing"),
+    ("is_listing", "is_diff_listing"),
 ];
 
 /// フォルダの下の `.rs` すべて
