@@ -96,6 +96,11 @@ struct Observed {
     mode: Option<ModeKind>,
     line: Option<usize>,
     find: Option<BarState>,
+    /// コマンドパレット（`Ctrl-P` のファイル・コマンドの一覧など）が開いている。どの行のキーも開かない
+    palette: bool,
+    /// ファイルを選ぶダイアログ（Linux の Ctrl-O の「ファイルを開く」など）か、確かめるダイアログを出している。
+    /// どの行のキーも出さない
+    dialog: bool,
 }
 
 fn active_view(
@@ -126,6 +131,8 @@ fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observe
         mode,
         line,
         find,
+        palette: palette_open(workspace, cx),
+        dialog: cx.did_prompt_for_paths() || cx.has_pending_prompt(),
     }
 }
 
@@ -277,6 +284,7 @@ key_table! {
     normal_ctrl_o_does_not_go_back_to_another_tab: Normal, Plain("gTGgt<c-o>"), Nothing, Nothing;
     normal_tab_is_not_ctrl_i: Normal, Plain("G<c-o><tab>"), Nothing, Nothing;
     visual_ctrl_o_does_nothing: Normal, Plain("Gggv<c-o>"), Mode(ModeKind::Visual), Mode(ModeKind::Visual);
+    normal_d_ctrl_o_drops_the_operator: Normal, Plain("Gggd<c-o>"), Nothing, Nothing;
 
     // ---- 検索: Vim は `/`（`g/` は何もしない）。検索バーの Cmd-F は macOS だけ（Linux の Ctrl-F は Vim の 1 画面下へ） ----
     normal_g_slash_does_nothing: Normal, Plain("g/"), Nothing, Nothing;
