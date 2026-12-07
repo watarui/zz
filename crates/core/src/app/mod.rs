@@ -13,6 +13,7 @@ pub mod fuzzy;
 pub mod key_ledger;
 pub mod recent_commands;
 pub mod recent_files;
+pub mod search_everywhere;
 pub mod status_notice;
 pub mod tab_names;
 pub mod tab_queries;
