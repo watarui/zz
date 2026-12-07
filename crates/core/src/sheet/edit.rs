@@ -261,13 +261,13 @@ pub(crate) fn sort_rows(
 ) -> Option<Replacement> {
     let rows = clamp(sheet, rows);
     let keys = keys.as_slice();
-    let mut keyed: Vec<(Vec<SortKey<'_>>, &str)> = rows
+    let mut keyed: Vec<(Vec<CompareValue<'_>>, &str)> = rows
         .clone()
         .map(|row| {
             let values = keys
                 .iter()
                 .map(|key| {
-                    SortKey::new(
+                    CompareValue::new(
                         sheet.value(text, CellPos::new(row, key.column)),
                         key.sort.by,
                     )
@@ -293,7 +293,7 @@ pub(crate) fn sort_rows(
 
 /// 並べ替えで比べる値
 #[derive(Debug, Clone, PartialEq)]
-enum SortKey<'a> {
+enum CompareValue<'a> {
     Number(f64),
     Text(Cow<'a, str>),
     /// 大文字と小文字を区別しない文字列（小文字にしたものと、同じなら元の文字列で比べる）
@@ -305,7 +305,7 @@ enum SortKey<'a> {
     Empty,
 }
 
-impl<'a> SortKey<'a> {
+impl<'a> CompareValue<'a> {
     fn new(value: Cow<'a, str>, by: SortBy) -> Self {
         if value.is_empty() {
             return Self::Empty;

@@ -789,9 +789,9 @@ proptest! {
         expected.sort();
         sorted.sort();
         prop_assert_eq!(sorted, expected, "行の集まりは変わらない");
-        let keys: Vec<SortKey<'_>> = after
+        let keys: Vec<CompareValue<'_>> = after
             .iter()
-            .map(|cells| SortKey::new(Cow::Borrowed(at(std::slice::from_ref(cells), 0, column)), SortBy::Auto))
+            .map(|cells| CompareValue::new(Cow::Borrowed(at(std::slice::from_ref(cells), 0, column)), SortBy::Auto))
             .collect();
         for pair in keys.windows(2) {
             prop_assert_ne!(pair[0].compare(&pair[1], order), std::cmp::Ordering::Greater);
