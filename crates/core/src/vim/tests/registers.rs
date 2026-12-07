@@ -241,9 +241,9 @@ fn named_registers_do_not_touch_the_clipboard() {
 fn pending_register_is_shown() {
     let mut vim = Harness::new("|foo\nbar");
     vim.keys("\"");
-    assert_eq!(vim.vim.pending.describe(), "\"");
+    assert_eq!(vim.vim.pending.keys_typed(), "\"");
     vim.keys("A2d");
-    assert_eq!(vim.vim.pending.describe(), "\"A2d");
+    assert_eq!(vim.vim.pending.keys_typed(), "\"A2d");
 }
 
 #[test]

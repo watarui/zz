@@ -196,7 +196,7 @@ impl Vim {
     /// （コマンドを打ち終えたら Insert モードへ戻る。Vim の `-- (insert) --`）
     #[must_use]
     pub fn pending_keys(&self) -> String {
-        let keys = self.pending.describe();
+        let keys = self.pending.keys_typed();
         match self.one_command {
             Some(_) => format!("(insert) {keys}").trim_end().to_string(),
             None => keys,

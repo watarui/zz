@@ -652,7 +652,7 @@ impl Pending {
     }
 
     /// ステータスバーに出す入力途中のキー（例: `2d`）
-    pub fn describe(&self) -> String {
+    pub fn keys_typed(&self) -> String {
         let mut result = String::new();
         if let Some(register) = self.register {
             result.push('"');
