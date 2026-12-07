@@ -177,10 +177,10 @@ pub enum Compared {
 /// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。理由は [`NOTES`] の項目に書く
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Skip {
-    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。`$` でヤンクした矩形を貼ると、
-    /// Neovim は矩形の左端に届かない行を矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は
-    /// 空白の行も含めた、いちばん広い行まで埋める）。落ちないことと UTF-8 の境目を壊さないことは
-    /// `vim/tests/edges.rs` で確かめる
+    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。Normal モードで、行によって幅の
+    /// 違う矩形（`$` でヤンクした矩形など）を貼る。`$` でヤンクした矩形を貼ると、Neovim は矩形の左端に届かない行を
+    /// 矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は空白の行も含めた、いちばん広い行
+    /// まで埋める）。落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
@@ -195,14 +195,8 @@ pub enum Skip {
     FailedMotion,
     /// 置換モードで、`r` のあとの `R` で消すキー。Neovim は `r` の replace stack を残していて、打っていない文字を変える
     ReplaceAfterChar,
-    /// 回数付きの `R` で、改行・行頭から前の行へ消すキー・Tab を打ったあとの消すキー。Neovim は打ち直すときだけ変わる
-    CountedReplace,
-    /// 置換モードで、`Ctrl-W` `Ctrl-U` で入力の始まりより前へ戻ってから打った Tab を消す。Neovim は Tab で上書きした
-    /// 元の文字を空白のまま残す
-    TabAfterWordErase,
-    /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻ったあとに消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
-    /// 行へ戻る。回数付きの `R` で、`Ctrl-W` `Ctrl-U` のあとに Backspace で戻ってから打つ。Neovim は replace stack と
-    /// 入力の始まりがずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる
+    /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻った直後に消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
+    /// 行へ戻る。Neovim は前の行へ戻ると replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる
     WordEraseCombination,
     /// Ex の `:>` `:<` のあと。Neovim はカーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま
     ShiftCommandColumn,
@@ -253,6 +247,9 @@ pub enum Skip {
     /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
     /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
     LineBreakRetyped,
+    /// Visual モードで、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を `p` `P` で貼る。Neovim は選択を
+    /// 消してから失敗し、zz は選択を残す
+    EmptyRegisterVisualPut,
 }
 
 impl Skip {
@@ -264,8 +261,6 @@ impl Skip {
         Self::BackwardsExRange,
         Self::FailedMotion,
         Self::ReplaceAfterChar,
-        Self::CountedReplace,
-        Self::TabAfterWordErase,
         Self::WordEraseCombination,
         Self::ShiftCommandColumn,
         Self::ChangedNothing,
@@ -283,6 +278,7 @@ impl Skip {
         Self::MappingAfterFailure,
         Self::EmptyText,
         Self::LineBreakRetyped,
+        Self::EmptyRegisterVisualPut,
     ];
 }
 
@@ -428,6 +424,14 @@ pub const OTHER_KEYS: &[OtherKey] = &[
         Origin::Neovim,
     ),
     other(
+        &["Ctrl-y"],
+        INSERT,
+        crate::text!(
+            "Insert the character above the cursor (at the same column of the line above)"
+        ),
+        Origin::Neovim,
+    ),
+    other(
         &["Tab", "Backspace"],
         INSERT,
         crate::text!("Insert / delete by the indent width (smarttab)"),
@@ -532,22 +536,36 @@ const RARELY_USED: &str = crate::text!("Rarely used");
 pub const NOTES: &[Note] = &[
     // Neovim と違う。差分テストで見つけたら比べない
     differs(
-        &["$<C-v>jjy<C-v>jjp"],
+        &["$<C-v>jjy<C-v>jjp", "$<C-v>jjy0P"],
         crate::text!(
-            "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`)"
+            "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`, and `0P` makes the lines `c abc`, `   d`, `ghefgh`)"
         ),
         crate::text!(
-            "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`). The cursor may also end up in another place than in Neovim"
+            "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`, and `0P` makes `c  abc`, `   d`, `gh efgh`). The cursor may also end up in another place than in Neovim"
         ),
         skipped(Skip::BlockPutPastLineEnd),
         crate::text!(
-            "Rarely used, and matching it is not worth the effort. zz only makes sure it does not crash or break characters"
+            "Rarely used, and matching it means keeping the block width in the register apart from its text. zz only makes sure it does not crash or break characters"
         ),
     )
     .on(&[
-        Row::key_in('p', Places::VISUAL),
-        Row::key_in('P', Places::VISUAL),
+        Row::key_in('p', Places::NO_OPERATOR),
+        Row::key_in('P', Places::NO_OPERATOR),
     ]),
+    differs(
+        &["v\"ap", "v\"_p"],
+        crate::text!(
+            "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing"
+        ),
+        crate::text!(
+            "Keeps the selection and its text, reports E353 and fails (stopping a macro). With `\"_` it does nothing"
+        ),
+        skipped(Skip::EmptyRegisterVisualPut),
+        crate::text!(
+            "When there is nothing to put, deleting the selection only loses text. Without a register name the register shares the OS clipboard, so it is rarely empty"
+        ),
+    )
+    .on(&[Row::key_in('p', Places::VISUAL), Row::key_in('P', Places::VISUAL)]),
     differs(
         &["<C-v>jld"],
         crate::text!(
@@ -600,7 +618,7 @@ pub const NOTES: &[Note] = &[
             "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)"
         ),
         crate::text!(
-            "A failed motion changes nothing (the same `$bj` goes to the end of line 2)"
+            "A failed motion changes nothing (the same `$bj` goes to the end of line 2). A counted `b` or `ge` that reaches the start of the text partway fails but stays there, as in Neovim"
         ),
         skipped(Skip::FailedMotion),
         crate::text!(
@@ -632,40 +650,12 @@ pub const NOTES: &[Note] = &[
     )
     .on(REPLACE_MODE),
     differs(
-        &["2R<CR><C-u><Esc>", "2R<Tab><BS><C-w><Esc>"],
+        &["R<CR><C-w><BS>", "R<CR><BS><C-u>"],
         crate::text!(
-            "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)"
+            "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)"
         ),
         crate::text!(
-            "The result may differ from Neovim (the same keys leave two empty lines)"
-        ),
-        skipped(Skip::CountedReplace),
-        crate::text!(
-            "Rarely typed, and Neovim itself acts differently the first time and when retyping. Matching it gains nothing"
-        ),
-    )
-    .on(REPLACE_MODE),
-    differs(
-        &["R<C-w><Tab><BS>"],
-        crate::text!(
-            "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back past where typing started, typing a Tab and erasing it with Backspace leaves spaces instead of the character the Tab replaced (on a of `xyzabcdefg`: `R<C-w><Tab><BS><Esc>` gives 3 spaces and `yzabcdefg`)"
-        ),
-        crate::text!(
-            "Gives back the character the Tab replaced (the same keys give `xyzabcdefg` back). After going back with Backspace instead, zz leaves spaces as Neovim does"
-        ),
-        skipped(Skip::TabAfterWordErase),
-        crate::text!(
-            "Rarely typed, and matching it gains nothing (Backspace in Replace mode is the key that gives back the original, so the result of zz makes more sense)"
-        ),
-    )
-    .on(REPLACE_MODE),
-    differs(
-        &["R<CR><C-w><BS>", "R<C-u>a<C-u>", "2R<C-w><BS>a"],
-        crate::text!(
-            "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back to the line above, erasing or typing more may turn original characters into spaces or go further back (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1; at the start of line 2 of `ab cd`, `ef`: `R<C-u>a<C-u>` goes back to the start of line 1)"
-        ),
-        crate::text!(
-            "Ends up unlike Neovim (the first keys delete d, leaving `ab c` on line 1; `R<C-u>a<C-u>` stops at the end of line 1). An original character on the line above may be lost"
+            "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost"
         ),
         skipped(Skip::WordEraseCombination),
         crate::text!(
@@ -855,24 +845,19 @@ pub const NOTES: &[Note] = &[
     .on(&[Row::other("\"1-\"9", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
-        &["u", "Ctrl-r"],
+        &["q", "@a"],
         crate::text!(
-            "Moving the cursor with the arrow keys or the mouse in Insert mode starts a new undo step (`ixy<Left>z<Esc>` on `abc`, then `u`, leaves `xyabc`)"
+            "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)"
         ),
         crate::text!(
-            "Everything from entering Insert mode to leaving it is one undo step, even when the cursor moves in between (the same `u` gives back `abc`)"
+            "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `.` are cut at the move as in Neovim"
         ),
         NOT_GENERATED,
         crate::text!(
-            "zz cuts the steps where Insert mode starts and ends, and does not watch the cursor in between. Moving away and typing more before leaving is rare, and one step per visit is the simpler rule"
+            "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text"
         ),
     )
-    .on(&[
-        Row::key_in('u', Places::NORMAL),
-        Row::ctrl('r'),
-        Row::Ex("u"),
-        Row::Ex("red"),
-    ]),
+    .on(&[Row::key('q'), Row::key('@')]),
     differs(
         &["@a"],
         crate::text!(

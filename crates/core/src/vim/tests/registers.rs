@@ -133,6 +133,20 @@ fn putting_an_empty_register_fails() {
     assert_eq!(vim.messages, Vec::<String>::new());
 }
 
+/// Visual モードで空のレジスタを貼ると、E353 を知らせて選んだ文字列を残す（Neovim は選択を消してから E353。
+/// 台帳に違いとして載せている）
+#[test]
+fn putting_an_empty_register_over_a_selection_keeps_the_text() {
+    for keys in ["vl\"bp", "Vl\"bP", "<C-v>jl\"bp"] {
+        let mut vim = Harness::new("a|bcd\nef");
+        vim.keys(keys);
+        assert_eq!(vim.text.as_str(), "abcd\nef", "{keys}");
+        assert_eq!(vim.messages, ["E353: Nothing in register b"], "{keys}");
+        assert!(vim.vim.failed, "{keys}");
+        assert!(vim.mode().is_visual(), "{keys}");
+    }
+}
+
 /// zz が持たないレジスタ（`"#` `"=`）は、貼らずに E354 を知らせる（別のものを貼らない）。
 /// 書くときは知らせて、名前を付けなかったときと同じに書く（消したものを失わない）。Vim にもない名前は Vim と同じく
 /// `"` ごと捨てる。読むだけのレジスタ（`".` `":` `"/` `"%`）は、空なら E29・E30・E35・E32 を知らせる
@@ -450,9 +464,10 @@ proptest! {
     }
 }
 
-/// `"/` は Neovim の書き方: `*` `#` のパターンは `\<word\>` に戻し（漢字などの語も）、`g*` `g#` は単語のまま、
-/// Visual の `*` `#` は `\V` と選んだ文字列（`\` と探す向きの区切りの前に `\`、改行は `\n`）。`/` で打った
-/// パターンはそのまま返す（どれも、そのあと `/` Enter で探し直したものも同じ）
+/// `"/` は Neovim の書き方（`nvim --clean --headless` で確かめた）: `*` `#` のパターンは `\<word\>` に戻し
+/// （漢字などの語も。記号の並びは囲まない）、`g*` `g#` は単語のまま。どれも `/ . * ~ [ ^ $ \` の前に `\` を付ける
+/// （`?` には付けない）。Visual の `*` `#` は `\V` と選んだ文字列（`\` は `\\`、改行は `\n`。区切りの `/` `?` は
+/// そのまま）。`/` で打ったパターンはそのまま返す（どれも、そのあと `/` Enter で探し直したものも同じ）
 #[test]
 fn searches_are_given_back_in_vim_syntax() {
     let search = |pattern: &str, direction, source| LastSearch {
@@ -474,13 +489,22 @@ fn searches_are_given_back_in_vim_syntax() {
         ("日本語", forward, SearchSource::Word, r"\<日本語\>"),
         ("foo_1", forward, SearchSource::WordPart, "foo_1"),
         ("日本語", forward, SearchSource::WordPart, "日本語"),
+        // 記号の並び（`*` で記号の上、後ろに語がない）
+        (r"/", backward, SearchSource::Word, r"\/"),
+        (
+            r"\.\*\~\[\^\$/\?=\\",
+            forward,
+            SearchSource::Word,
+            r"\.\*\~\[\^\$\/?=\\",
+        ),
+        (r"\.\*", forward, SearchSource::WordPart, r"\.\*"),
         (
             r"a\.b/c\\d",
             forward,
             SearchSource::Selection,
-            r"\Va.b\/c\\d",
+            r"\Va.b/c\\d",
         ),
-        ("a?b\nc/", backward, SearchSource::Selection, r"\Va\?b\nc/"),
+        ("a?b\nc/", backward, SearchSource::Selection, r"\Va?b\nc/"),
         (r"(?-u:\b)x", forward, SearchSource::Typed, r"(?-u:\b)x"),
         (r"a\.b", forward, SearchSource::Typed, r"a\.b"),
     ];

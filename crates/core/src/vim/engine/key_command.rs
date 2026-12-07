@@ -174,6 +174,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 元に戻す・やり直すを回数分頼む
     fn history(&mut self, step: Command) {
         let count = self.take_count();
+        self.rewind_history(step, count);
+    }
+
+    /// 元に戻す（`step` が [`Command::Redo`] ならやり直す）を `count` 回頼む（`u` `Ctrl-R` `:u` `:red`）。
+    /// エディタの履歴が渡っていて、戻す段が `count` より少なければキーは失敗（エディタは戻せるだけ戻し、マクロ・
+    /// `:norm` はそこでやめる。Neovim と同じ）。再生の中では、再生が履歴の写しで当てて確かめる（`repeat.rs`）
+    pub(super) fn rewind_history(&mut self, step: Command, count: usize) {
+        if let Some(history) = self.view.history {
+            let steps = if step == Command::Redo {
+                history.redo_steps()
+            } else {
+                history.undo_steps()
+            };
+            if steps < count {
+                self.vim.failed = true;
+            }
+        }
         self.out.extend(std::iter::repeat_n(step, count));
     }
 

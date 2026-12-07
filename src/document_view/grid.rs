@@ -40,6 +40,7 @@
 //! - `input`: キーを受けるかの判断と、マウス・入力欄で起きたこと（`Ui`）を `GridEvent` に直す
 //! - `render`: 表を描く（`Render`）。`DataTable` に渡す描くための写しと、その入れ直し・スクロール・検索の一致のセル
 //! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
+//! - `column_lines`: 最後の行より下に伸ばす列の縦線（表に重ねる 1 枚の `canvas`）
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
@@ -48,6 +49,7 @@
 //!   Markdown の表としてのコピー・見出しの行）
 
 mod cells;
+mod column_lines;
 mod commands;
 mod filter;
 mod host;
@@ -59,6 +61,7 @@ mod render;
 mod sort_bar;
 mod widths;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -87,7 +90,7 @@ pub(super) use input::Clip;
 pub use menus::sort_items;
 // 右クリックメニューを画面のテストで読む（OS のメニューは中を読めないので、macOS では画面のテストがない）
 #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
-pub(super) use menus::{Clicked, cell_menu};
+pub(super) use menus::{Clicked, MenuScope, table_menu};
 
 // 列ごとの並べ替え（右クリックメニューの「この列で並べ替え」とパレットに、値の一覧から並べる。
 // 表のほかの Action は `crate::actions`）
@@ -210,9 +213,9 @@ pub(super) enum Effect {
     Settled,
     /// フォーカスを置き直す（セルを押した・バーを閉じた。どこにフォーカスがあっても）
     Refocus,
-    /// 右クリックメニュー（[`GridPane::context_menu`]）をここに出す。フォーカスを置き直したあとに置く
-    /// （項目の Action は、フォーカスのあるタブに届く）
-    ContextMenu(Point<Pixels>),
+    /// 右クリックメニュー（[`GridPane::context_menu`]。出す項目の範囲も）をここに出す。フォーカスを置き直したあとに
+    /// 置く（項目の Action は、フォーカスのあるタブに届く）
+    ContextMenu(Point<Pixels>, menus::MenuScope),
 }
 
 /// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）
@@ -297,6 +300,11 @@ pub(super) struct GridPane {
     shown: Shown,
     /// 表にしたときのテキストのカーソル（同じセルのままテキストに戻ったら、その位置へ戻す）
     entry: Entry,
+    /// 表を置いた場所の上端（ウインドウの座標。描くたびに入れる）。固定した見出しの行の、最後の列より右の
+    /// 右クリックを見分ける（その行の要素は `DataTable` のもので、右クリックを受けない）
+    top: Rc<Cell<Pixels>>,
+    /// 表の中で右ボタンを押した所。セル・行番号・列の見出しが受けたら消し、受けなければセルのない所のメニューを出す
+    right_press: Option<Point<Pixels>>,
     _subscriptions: [Subscription; 4],
 }
 

@@ -1,7 +1,8 @@
-//! 本文と表のセルの右クリックメニューの中身（Linux で描くメニューを読む）。
+//! 本文と表の右クリックメニューの中身（Linux で描くメニューを読む）。
 //!
-//! 並びと名前はコマンドの表から作る（[`context_menu::entries`]・[`grid::cell_menu`] の単体テストで確かめる）。
-//! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることを見る。
+//! 並びと名前はコマンドの表から作る（[`context_menu::entries`]・[`grid::table_menu`] の単体テストで確かめる）。
+//! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることと、
+//! 表のセルのない所でも、そこに当たる項目のメニューが出ることを見る。
 
 #![cfg(not(any(target_os = "macos", target_os = "windows")))]
 
@@ -9,14 +10,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::test::{ClickOptions, TestWindowExt as _};
+use gpui_kit::{
+    AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px,
+};
 use zz_core::config::AppConfig;
+use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
-use super::super::grid::{self, Clicked};
-use super::{act, cell, keys, table, text};
+use super::super::grid::{self, Clicked, MenuScope, column_header_id, row_number_id};
+use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -75,6 +80,23 @@ fn line(label: &str, disabled: bool) -> String {
 fn right_click_menu(cx: &mut VisualTestContext, target: gpui_kit::ElementId) -> Vec<String> {
     cx.update(|window, cx| window.right_click(target, cx));
     cx.run_until_parked();
+    read_menu(cx)
+}
+
+/// ウインドウの `position`（表の中）を右クリックする
+fn right_click_at(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    cx.update(|window, cx| {
+        let origin = window.find(grid::TABLE_ID).bounds().origin;
+        let options = ClickOptions::new()
+            .with_button(MouseButton::Right)
+            .with_offset(position - origin);
+        window.click_with_options(grid::TABLE_ID, options, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// 開いているメニューの並びを読み、閉じる（書き方は [`line`]）
+fn read_menu(cx: &mut VisualTestContext) -> Vec<String> {
     let shown = cx.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.render_frame(cx);
@@ -129,12 +151,15 @@ fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
 fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
     let expected = |read_only, filtering, on_header_row, has_header_row| {
-        lines(grid::cell_menu(Clicked {
-            read_only,
-            filtering,
-            on_header_row,
-            has_header_row,
-        }))
+        lines(grid::table_menu(
+            Clicked {
+                read_only,
+                filtering,
+                on_header_row,
+                has_header_row,
+            },
+            MenuScope::Cell,
+        ))
     };
     assert_eq!(
         right_click_menu(cx, cell(1, 1)),
@@ -169,6 +194,11 @@ fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
 fn choose(cx: &mut VisualTestContext, target: gpui_kit::ElementId, label: &str) {
     cx.update(|window, cx| window.right_click(target, cx));
     cx.run_until_parked();
+    press_item(cx, label);
+}
+
+/// 開いているメニューで、`label` の項目をマウスで押す
+fn press_item(cx: &mut VisualTestContext, label: &str) {
     let item = cx.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.render_frame(cx);
@@ -180,6 +210,92 @@ fn choose(cx: &mut VisualTestContext, target: gpui_kit::ElementId, label: &str) 
     });
     cx.simulate_click(item, Modifiers::none());
     cx.run_until_parked();
+}
+
+/// 読み取り専用でも絞り込んでもいない、見出しの行がある表の、`scope` のメニューの並び
+fn table_lines(scope: MenuScope, on_header_row: bool) -> Vec<String> {
+    lines(grid::table_menu(
+        Clicked {
+            read_only: false,
+            filtering: false,
+            on_header_row,
+            has_header_row: true,
+        },
+        scope,
+    ))
+}
+
+/// `id` の要素の右 40 ピクセル（行の、最後の列より右）
+fn right_of(cx: &mut VisualTestContext, id: gpui_kit::ElementId) -> Point<Pixels> {
+    cx.update(|window, _| {
+        let bounds = window.find(id).bounds();
+        point(bounds.right() + px(40.), bounds.center().y)
+    })
+}
+
+/// 表のセルのない所の右クリックメニュー: 行の、最後の列より右（固定した見出しの行でも）は、行に当てる項目と
+/// セルによらない項目。行もない所（最後の行より下・左上の角・列の番号の段の、最後の列より右）は、セルによらない
+/// 項目だけ。行の右ではその行を選び、行のない所では選択を変えない
+#[gpui_kit::test]
+fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\n", table);
+    let beside_row = right_of(cx, cell(1, 1));
+    right_click_at(cx, beside_row);
+    assert_eq!(read_menu(cx), table_lines(MenuScope::Row, false));
+    assert_eq!(selection(&view, cx), Some((1, 0, 1, 1)), "その行を選ぶ");
+    let beside_header = right_of(cx, cell(0, 1));
+    right_click_at(cx, beside_header);
+    assert_eq!(read_menu(cx), table_lines(MenuScope::Row, true));
+    assert_eq!(selection(&view, cx), Some((0, 0, 0, 1)));
+    let (below, corner) = cx.update(|window, _| {
+        let last = window.find(cell(2, 1)).bounds();
+        let number = window.find(row_number_id(1)).bounds();
+        let band = window.find(column_header_id(0)).bounds();
+        (
+            point(last.center().x, last.bottom() + px(40.)),
+            point(number.center().x, band.center().y),
+        )
+    });
+    let band_end = right_of(cx, column_header_id(1));
+    for (place, position) in [("下", below), ("角", corner), ("番号の段の右", band_end)] {
+        right_click_at(cx, position);
+        assert_eq!(
+            read_menu(cx),
+            table_lines(MenuScope::Table, true),
+            "{place}"
+        );
+        assert_eq!(selection(&view, cx), Some((0, 0, 0, 1)), "{place}");
+        assert_eq!(cursor(&view, cx), (0, 0), "{place}");
+    }
+}
+
+/// 行の、最後の列より右のメニューは、その行に当てる（絞り込んで隠した行があっても）
+#[gpui_kit::test]
+fn the_menu_beside_a_row_acts_on_that_row(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\nc,g\n", table);
+    let _ = right_click_menu(cx, cell(1, 0));
+    act(cx, FilterByCell);
+    let beside = right_of(cx, cell(3, 1));
+    right_click_at(cx, beside);
+    press_item(cx, "Delete Rows");
+    assert_eq!(text(&view, cx), "a,b\nc,d\ne,f\n");
+}
+
+/// 書いているセルの右クリックでは、表のメニュー（セルのない所のものも）を出さず、入力欄のメニューを出す
+#[gpui_kit::test]
+fn right_clicking_the_cell_being_written_shows_the_input_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\n", table);
+    keys(cx, "jli");
+    assert_eq!(draft(&view, cx).as_deref(), Some("d"));
+    let shown = right_click_menu(cx, cell(1, 1));
+    assert!(shown.contains(&"Select All".to_string()), "{shown:?}");
+    let row_menu = table_lines(MenuScope::Row, false);
+    assert!(
+        !shown
+            .iter()
+            .any(|line| line != "—" && row_menu.contains(line)),
+        "{shown:?}"
+    );
 }
 
 /// 表のセルのメニューから絞り込み・並べ替えのバーを開くと、その入力欄にフォーカスが移って打てる
@@ -203,4 +319,33 @@ fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
         Some("-name")
     );
     assert_eq!(text(&view, cx), csv, "打った文字は表に届かない");
+}
+
+/// Normal モードで本文のメニューの「すべてを選択」を押すと、全文を選んで Visual モードに入り、選択を塗る。
+/// メニューを閉じたあとも、選んだ範囲（`v`・Shift + 矢印・ドラッグ）を塗る（エディタコンポーネントはメニューを開くと、
+/// 選択を塗るフォーカスの置き場所をメニューに付け替える。閉じたら置き場所に戻す）
+#[gpui_kit::test]
+fn selections_are_painted_after_the_text_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.txt", "abc def\nghi\n", |_| {});
+    choose(cx, "input-state".into(), "Select All");
+    assert_eq!(selected(&view, cx), 0..12);
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(0..12));
+    keys(cx, "<esc>");
+    let _ = right_click_menu(cx, "input-state".into());
+    keys(cx, "ggvl");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(0..2));
+    keys(cx, "<esc>");
+    let _ = right_click_menu(cx, "input-state".into());
+    keys(cx, "gg<s-right><s-right>");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(0..3));
+    keys(cx, "<esc>");
+    let _ = right_click_menu(cx, "input-state".into());
+    super::normal_mode_selection::drag_across_the_first_line(&view, cx);
+    let chosen = selected(&view, cx);
+    assert!(!chosen.is_empty(), "{chosen:?}");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(painted(&view, cx), Some(chosen));
 }

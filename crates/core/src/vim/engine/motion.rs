@@ -197,16 +197,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some((mut target, mut kind)) = self.target(motion, from, count, operator) else {
             // 見つからない（`f` の文字がない、`%` の括弧がないなど）ときは何もしない（マクロの再生は止める）
             self.vim.failed = true;
-            // ただし段の `gj` `gk` と回数付きの `g$` は、回数分を動き切れなくても動けるだけ動く（オペレータは当てない。
-            // Neovim と同じ）
-            if let Some(moved) = self.partial_move(motion, from, count, operator) {
-                self.vim.memory.desired_column = Some(moved.column);
+            // ただし段の `gj` `gk`、回数付きの `g$` `b` `ge` などは、動けるだけ動く（オペレータは当てない。Neovim と同じ）
+            if let Some((offset, column)) = self.partial_move(motion, from, count, operator) {
+                self.vim.memory.desired_column = column;
                 match self.vim.mode.visual() {
                     Some(visual) if visual.kind != VisualKind::Line => self.set_visual(Visual {
-                        head: moved.offset,
+                        head: offset,
                         ..visual
                     }),
-                    _ => self.move_cursor_or_head(moved.offset),
+                    _ => self.move_cursor_or_head(offset),
                 }
             }
             self.clear_pending();
@@ -403,17 +402,29 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Motion::WordBackward { .. } | Motion::WordEndBackward { .. } if from == 0 => {
                 return None;
             }
-            Motion::WordBackward { big } => (
-                repeat(from, &|at| text.word_backward(at, big)),
-                MotionKind::Exclusive,
-            ),
+            // 回数の途中で、1 行目の空の行（単語として止まる）に着いてからさらに戻ろうとすると失敗する。
+            // オペレータは何もしない（`3db`）が、カーソルは先頭まで動く（[`Self::partial_move`]）。単語や空白を
+            // たどる途中で先頭に着いたときは、そこで止まって成功（Neovim の `bck_word`）
+            Motion::WordBackward { big } => {
+                let mut at = from;
+                for _ in 0..count {
+                    if at == 0 {
+                        if text.char_at(0) == Some('\n') {
+                            return None;
+                        }
+                        break;
+                    }
+                    at = text.word_backward(at, big);
+                }
+                (at, MotionKind::Exclusive)
+            }
             Motion::WordEnd { big } => (
                 repeat(from, &|at| text.word_end(at, big)),
                 MotionKind::Inclusive,
             ),
-            // 回数の途中で、先頭の単語の終わり（`a b` の `a`）に着いてからさらに戻ろうとすると失敗する。
-            // オペレータは何もしない（`d3ge`）が、カーソルは先頭まで動く。単語や空白をたどる途中で先頭に
-            // 着いたときは、そこで止まって成功（Vim と同じ。`b` は先頭で止まるだけで失敗しない）
+            // 回数の途中で、先頭の単語の終わり（`a b` の `a`）か 1 行目の空の行に着いてからさらに戻ろうとすると
+            // 失敗する。オペレータは何もしない（`d3ge`）が、カーソルは先頭まで動く（[`Self::partial_move`]）。
+            // 単語や空白をたどる途中で先頭に着いたときは、そこで止まって成功（Neovim の `bckend_word`）
             Motion::WordEndBackward { big } => {
                 let stops_at_start = match text.char_at(0) {
                     Some('\n') => true,
@@ -423,7 +434,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let mut at = from;
                 for _ in 0..count {
                     if at == 0 {
-                        if stops_at_start && operator.is_some() {
+                        if stops_at_start {
                             return None;
                         }
                         break;
@@ -661,19 +672,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         operator.is_none() && self.vim.mode.visual().is_some()
     }
 
-    /// 回数分を動き切れなくても動けるだけ動くモーション（`gj` `gk`、回数付きの `g$`）の、動けた所
+    /// 失敗しても動けるだけ動くモーションの、動けた所と保ちたい列。段の `gj` `gk` と回数付きの `g$` は回数分を
+    /// 動き切れなかったとき。回数付きの `b` `B` `ge` `gE` は回数の途中でテキストの先頭に着き、さらに戻ろうとして
+    /// 失敗したとき（先頭に残る。Neovim の `bck_word` `bckend_word`）
     fn partial_move(
         &self,
         motion: Motion,
         from: usize,
         count: usize,
         operator: Option<Operator>,
-    ) -> Option<ScreenMove> {
-        match motion {
-            Motion::ScreenRow(direction) => self.screen_move(direction, from, count, operator),
-            Motion::ScreenRowEnd => Some(self.screen_row_end_move(from, count, operator)),
-            _ => None,
-        }
+    ) -> Option<(usize, Option<DisplayColumn>)> {
+        let moved = match motion {
+            Motion::ScreenRow(direction) => self.screen_move(direction, from, count, operator)?,
+            Motion::ScreenRowEnd => self.screen_row_end_move(from, count, operator),
+            Motion::WordBackward { .. } | Motion::WordEndBackward { .. } if from > 0 => {
+                return Some((0, None));
+            }
+            _ => return None,
+        };
+        Some((moved.offset, Some(moved.column)))
     }
 
     /// 動いたあと、保ちたい列を行末にするか（`$` と、折り返すときの回数付きの `g$`。Neovim の `MAXCOL`）
@@ -683,14 +700,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `>` `<` の着地の列を決めるモーションなら、その列（`$` `g_` `g$` `{N}|`。Neovim の `curswant` を決める
-    /// モーション。回数のない `g$` は着いた列、折り返すときの回数付きの `g$` は行末）
+    /// モーション。回数のない `g$` は着いた列（`Ctrl-O` のコマンドで行の最後の段なら行末の後ろの列）、折り返すときの
+    /// 回数付きの `g$` は行末）
     fn shift_landing(&self, motion: Motion, count: usize, target: usize) -> Option<DisplayColumn> {
         match motion {
             Motion::LineEnd | Motion::LastNonBlank => Some(DisplayColumn::End),
             Motion::ScreenRowEnd if self.sticks_to_end(motion, count) => Some(DisplayColumn::End),
-            Motion::ScreenRowEnd => Some(DisplayColumn::At(
-                self.text.display_column(target, self.tab_width()),
-            )),
+            // Insert モードの `Ctrl-O` のコマンドでは、行の最後の段なら行末の後ろの列（Neovim の `g$` の `coladvance` は、
+            // Insert モードへ戻るまで行末の後ろにも置ける。`iZ<C-o>>g$` は字下げした行の、もとの行末の列へ）
+            Motion::ScreenRowEnd => {
+                let end = if self.vim.one_command.is_some() {
+                    self.text
+                        .screen_row_bounds(self.screen_rows(), target, true)
+                        .1
+                } else {
+                    target
+                };
+                Some(DisplayColumn::At(
+                    self.text.display_column(end, self.tab_width()),
+                ))
+            }
             Motion::Column => Some(DisplayColumn::At(count - 1)),
             _ => None,
         }

@@ -64,6 +64,12 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
     ("ab|cd\nef gh", "ix<C-o>>>y<Esc>", "   |y abxcd\nef gh"),
     ("ab|cd\nef gh", "A<C-o>>>y<Esc>", "    |yabcd\nef gh"),
+    // `g$` は行の最後の段なら行末の後ろの列を覚え、`>` `<` のあとその列へ（Neovim の `coladvance`）
+    ("a|bc", "iZ<C-o>>g$Z<Esc>", "    |ZaZbc"),
+    ("  a|bc\nde", "iZ<C-o>>g$Z<Esc>", "      |ZaZbc\nde"),
+    ("a|bc", "A<C-o>>g$Z<Esc>", "   |Z abc"),
+    ("a|bc", "OZ<C-o>\"_>g$Z<Esc>", " |Z   Z\nabc"),
+    ("a|bc", "iZ<C-o><g$Z<Esc>", "aZbc|Z"),
     // 列を保って移り、行末より右なら行末へ
     ("ab|cd\nef", "i<C-o>ddy<Esc>", "ef|y"),
     ("  fo|o", "i<C-o><<y<Esc>", "foo|y"),

@@ -278,7 +278,13 @@ impl GridDelegate {
     /// 入力欄で書いているセル
     fn render_editing_cell(&self, pos: CellPos, cell: Div, colors: Colors, cx: &App) -> AnyElement {
         let theme = cx.theme();
+        let pane = self.pane.clone();
         cell.bg(colors.background)
+            // 書いている間の右クリックでは、表のメニューを出さない（セルのない所のメニューも）
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = pane.update(cx, |pane, _| pane.right_press = None);
+            })
             .child(
                 Textarea::new(&self.editor)
                     .appearance(false)

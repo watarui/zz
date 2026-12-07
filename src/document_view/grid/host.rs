@@ -211,9 +211,9 @@ impl DocumentView {
                 Effect::Settled => self.table_settled(window, cx),
                 Effect::Refocus => self.sync_focus(window, cx),
                 // 中身は表が作り、出すのはここ（項目の Action は、フォーカスのあるタブに届く）
-                Effect::ContextMenu(position) => {
+                Effect::ContextMenu(position, scope) => {
                     if let Some(pane) = self.body.table() {
-                        let menu = pane.read(cx).context_menu();
+                        let menu = pane.read(cx).context_menu(*scope);
                         menu.show(*position, window, cx);
                     }
                 }
@@ -528,6 +528,18 @@ impl DocumentView {
         let pane = self.body.table()?.read(cx);
         let rect = pane.grid.selection(&pane.data.sheet)?.rect;
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
+    }
+
+    /// 表の場所 `area` に、最後の行より下に引く列の縦線
+    pub(in crate::document_view) fn grid_lines_below_rows(
+        &self,
+        area: gpui_kit::Bounds<gpui_kit::Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        self.body.table().map_or_else(Vec::new, |pane| {
+            pane.read(cx).lines_below_rows(area, window, cx)
+        })
     }
 
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）

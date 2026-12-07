@@ -54,16 +54,24 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "後ろ向きの範囲は、ほとんどが入れ替えてほしいとき。聞かなければ、次に打つキーを答えに取られることもない",
     ),
     (
-        "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`)",
-        "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする）",
+        "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`, and `0P` makes the lines `c abc`, `   d`, `ghefgh`)",
+        "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする。`0P` は 3 行を `c abc` `   d` `ghefgh` にする）",
     ),
     (
         "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)",
         "失敗したモーション（テキストの先頭の `b`、見つからない `/` の検索、最後の行の `2$`）でも、`j` `k` で保つ列を今の列に変える（`a` `bcd` の 2 行の a の上で `$bj` は 2 行目の行頭へ）",
     ),
     (
-        "A failed motion changes nothing (the same `$bj` goes to the end of line 2)",
-        "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）",
+        "A failed motion changes nothing (the same `$bj` goes to the end of line 2). A counted `b` or `ge` that reaches the start of the text partway fails but stays there, as in Neovim",
+        "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）。回数付きの `b` `ge` が途中でテキストの先頭に着いたときは、Neovim と同じく失敗してもそこに残る",
+    ),
+    (
+        "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)",
+        "マクロは Insert モードで押した矢印キーも残す（`ixy<Left>z<Esc>` をレジスタ a に記録して `abc` で再生すると `xzyabc`）",
+    ),
+    (
+        "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `.` are cut at the move as in Neovim",
+        "マクロは Insert モードで打ったものを文字として残し、矢印キーは残さない（同じ `@a` は `xzabc`）。元に戻すの段と `.` は、Neovim と同じく動いた所で切る",
     ),
     (
         "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again",
@@ -536,8 +544,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Encoding for saving", "保存する文字コード"),
     ("End of the screen line", "段の最後の文字"),
     (
-        "Ends up unlike Neovim (the first keys delete d, leaving `ab c` on line 1; `R<C-u>a<C-u>` stops at the end of line 1). An original character on the line above may be lost",
-        "Neovim と違う結果になる（はじめのキーは d を消し、1 行目は `ab c`。`R<C-u>a<C-u>` は 1 行目の行末で止まる）。前の行の元の文字が消えることがある",
+        "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost",
+        "Neovim と違う結果になる（同じキーで d を消し、1 行目は `ab c`）。前の行の元の文字が消えることがある",
     ),
     (
         "Enter in Insert mode (the line break and the kept indent) is what the editor component (an upstream library) does. Removing the blanks would mean rebuilding Enter in zz",
@@ -546,10 +554,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)",
         "Insert で空白の前で Enter を打つと、カーソルの後ろの空白を消す（`foo  bar` の foo の直後で Enter を打つと、次の行は `bar`）",
-    ),
-    (
-        "Everything from entering Insert mode to leaving it is one undo step, even when the cursor moves in between (the same `u` gives back `abc`)",
-        "Insert モードに入ってから抜けるまでを、途中でカーソルを動かしても 1 段にする（同じ `u` で `abc` に戻る）",
     ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
@@ -594,10 +598,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
-    ),
-    (
-        "Gives back the character the Tab replaced (the same keys give `xyzabcdefg` back). After going back with Backspace instead, zz leaves spaces as Neovim does",
-        "Tab で上書きした文字を元に戻す（同じキーで `xyzabcdefg` に戻る）。Backspace で戻ったあとなら、zz も Neovim と同じく空白を残す",
     ),
     (
         "Go to tab by number (:b 3). :b# goes back to the tab you came from",
@@ -664,12 +664,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "置換モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して置換モードへ戻る",
     ),
     (
-        "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back past where typing started, typing a Tab and erasing it with Backspace leaves spaces instead of the character the Tab replaced (on a of `xyzabcdefg`: `R<C-w><Tab><BS><Esc>` gives 3 spaces and `yzabcdefg`)",
-        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で打ち始めより前へ戻ってから、Tab を打って Backspace で消すと、Tab で上書きした文字の代わりに空白を残す（`xyzabcdefg` の a の上で `R<C-w><Tab><BS><Esc>` は、空白 3 つと `yzabcdefg`）",
-    ),
-    (
-        "In Replace mode (`R`), after `Ctrl-w` or `Ctrl-u` goes back to the line above, erasing or typing more may turn original characters into spaces or go further back (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1; at the start of line 2 of `ab cd`, `ef`: `R<C-u>a<C-u>` goes back to the start of line 1)",
-        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻ったあと、さらに消したり打ったりすると、元の文字が空白になったり、もっと前まで戻ったりする（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ。`ab cd` `ef` の 2 行目の行頭で `R<C-u>a<C-u>` は 1 行目の行頭まで戻る）",
+        "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)",
+        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻った直後に消すか、`Ctrl-w` か `Ctrl-u`（そのあとの Backspace も）で空白だけの行へ戻ると、元の文字が空白になることがある（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ）",
     ),
     (
         "In Replace mode (`R`), text committed by a Japanese input method types over the characters after the cursor, one by one",
@@ -690,10 +686,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In a block, swaps the left and right corners (otherwise the same as o)",
         "矩形では左右の角を入れ替える（ほかは o と同じ）",
-    ),
-    (
-        "In a counted `R` (`2R`), after a line break, erasing back over the line start, or erasing after a Tab, Esc retypes the count, and the retyped part acts differently from the first time (at the start of line 2 of `x`, `abc`: `2R<CR><C-u><Esc>` leaves one empty line)",
-        "回数付きの `R`（`2R`）で、改行・行頭を越えて消す・Tab のあとに消す、のどれかをすると、Esc で回数分を打ち直すときに 1 回目と違う動きをする（`x` `abc` の 2 行目の行頭で `2R<CR><C-u><Esc>` は、空の行を 1 つ残す）",
     ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),
@@ -733,6 +725,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Insert on every line at the left / right edge; swap the left and right corners; extend to the line ends",
         "左端 / 右端からすべての行に入力する。左右の角を入れ替える。行末まで広げる",
+    ),
+    (
+        "Insert the character above the cursor (at the same column of the line above)",
+        "カーソルの上の文字を入れる（上の行の同じ列の文字）",
     ),
     (
         "Insert where you last stopped typing",
@@ -803,6 +799,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Keeps the blanks after the cursor (the next line is 2 spaces and `bar`), except on Markdown list items",
         "カーソルの後ろの空白を残す（次の行は空白 2 つと `bar`）。Markdown の箇条書きの行は別",
+    ),
+    (
+        "Keeps the selection and its text, reports E353 and fails (stopping a macro). With `\"_` it does nothing",
+        "選択とその文字列を残し、E353 を知らせて失敗する（マクロは止まる）。`\"_` なら何もしない",
     ),
     ("Key", "キー"),
     ("Keys", "キー"),
@@ -923,10 +923,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Moving the cursor when nothing happened is a Vim quirk. Matching it gains nothing",
         "何も起きないのにカーソルが動くのは Vim の癖。まねても得がない",
     ),
-    (
-        "Moving the cursor with the arrow keys or the mouse in Insert mode starts a new undo step (`ixy<Left>z<Esc>` on `abc`, then `u`, leaves `xyabc`)",
-        "Insert モードの中で矢印キーやマウスでカーソルを動かすと、そこで元に戻すの段を切る（`abc` で `ixy<Left>z<Esc>` のあとの `u` は `xyabc` に戻す）",
-    ),
     ("Named register", "名前付きのレジスタ"),
     (
         "Natural word breaks for Japanese",
@@ -1031,8 +1027,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("OS clipboard", "OS のクリップボード"),
     ("Oldest First", "古い順"),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
-        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v a x d u f b e y ^、Insert の Ctrl-w u o r t d。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-a は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-a はすべて選択のまま。",
+        "On Linux the editor binds only Ctrl-Y to redo in text fields. Ctrl-Shift-Z redoes there too, as it does in the text",
+        "Linux ではエディタが入力欄のやり直すに Ctrl-Y しか割り当てない。文書の中と同じく、入力欄でも Ctrl-Shift-Z でやり直す",
+    ),
+    (
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file), Ctrl-t (new tab) and Ctrl-y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-r v a x d u f b e y ^、Insert の Ctrl-w u o r t d y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-f（検索）、Ctrl-d（文書の中では Super-d も効く）、Ctrl-e、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-w（タブを閉じる）・Ctrl-o（ファイルを開く）・Ctrl-t（新しいタブ）・Ctrl-y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-a は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-a はすべて選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1121,8 +1121,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Outdent", "字下げを戻す"),
     (
-        "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`). The cursor may also end up in another place than in Neovim",
-        "ほかの行を、空白の行も含めた矩形のいちばん広い行まで埋める（3 行目は `efgh h`）。カーソルの行き先も Neovim と違うことがある",
+        "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`, and `0P` makes `c  abc`, `   d`, `gh efgh`). The cursor may also end up in another place than in Neovim",
+        "ほかの行を、空白の行も含めた矩形のいちばん広い行まで埋める（3 行目は `efgh h`。`0P` は `c  abc` `   d` `gh efgh`）。カーソルの行き先も Neovim と違うことがある",
     ),
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
@@ -1206,14 +1206,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "めったに打たず、Neovim の動きにもはっきりした規則がない。まねても得がない",
     ),
     (
-        "Rarely typed, and Neovim itself acts differently the first time and when retyping. Matching it gains nothing",
-        "めったに打たず、Neovim 自身も 1 回目と打ち直しで動きが違う。まねても得がない",
-    ),
-    (
-        "Rarely typed, and matching it gains nothing (Backspace in Replace mode is the key that gives back the original, so the result of zz makes more sense)",
-        "めったに打たず、まねても得がない（置換モードの Backspace は元の文字を戻すキーなので、zz の結果のほうが筋が通る）",
-    ),
-    (
         "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)",
         "めったに打たない。置換モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
     ),
@@ -1227,8 +1219,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Rarely used", "めったに使わない"),
     (
-        "Rarely used, and matching it is not worth the effort. zz only makes sure it does not crash or break characters",
-        "めったに使わず、まねる手間に見合わない。落ちないことと文字を壊さないことだけを守る",
+        "Rarely used, and matching it means keeping the block width in the register apart from its text. zz only makes sure it does not crash or break characters",
+        "めったに使わず、まねるにはレジスタに文字列とは別に矩形の幅を持たせることになる。落ちないことと文字を壊さないことだけを守る",
     ),
     (
         "Read-only (click to make editable)",
@@ -1695,6 +1687,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The editor component (an upstream library) scrolls back to keep 3 lines around the cursor, so zz uses the same number",
         "エディタコンポーネント（上流のライブラリ）がカーソルの上下に 3 行を残すようにスクロールし直すので、zz も同じ数にそろえる",
     ),
+    (
+        "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text",
+        "文字を入れてカーソルを動かすのはエディタコンポーネント（上流のライブラリ）で、マクロは打った文字をひとまとめに入れ直す。動きも残すには、zz が持つテキストの写しの上で矢印キーを動かすことになる",
+    ),
     ("The file has not been saved", "保存していないファイルです"),
     (
         "The find bar covers both: it shows every match, and replaces the current one or moves on to the next",
@@ -1723,10 +1719,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The point of `gj` and `gk` is to move by the rows you see",
         "`gj` `gk` は、見えている行で動くためのキー",
-    ),
-    (
-        "The result may differ from Neovim (the same keys leave two empty lines)",
-        "Neovim と結果が違うことがある（同じキーで空の行が 2 つ残る）",
     ),
     (
         "The right side is the original. Click to swap sides",
@@ -1912,6 +1904,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Visual", "Visual"),
     ("Visual Block", "Visual Block"),
     (
+        "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing",
+        "空のレジスタ（まだ何も入れていない・空の行の `Y` のように何も取らなかったヤンクのあと）を Visual の `p` `P` で貼ると、選択を消してから E353 で失敗する。`\"_` なら選択を消して何も貼らない",
+    ),
+    (
         "W as w, B as b, e and E as the next cell",
         "W は w、B は b、e と E は次のセルへ",
     ),
@@ -1927,6 +1923,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back)",
         "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）",
+    ),
+    (
+        "When there is nothing to put, deleting the selection only loses text. Without a register name the register shares the OS clipboard, so it is rarely empty",
+        "貼るものがないのに選択を消すと、文字列を失うだけになる。名前を付けないレジスタは OS のクリップボードとつながっているので、空になることはまずない",
     ),
     (
         "When you only want to delete trailing blanks, losing a word of the next line gets in the way",
@@ -2166,10 +2166,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks",
         "zz は選んだ行に当てるが、コマンドラインに `'<,'>` を書かない。`'<,'>` を付けるには選択の印が要る",
-    ),
-    (
-        "zz cuts the steps where Insert mode starts and ends, and does not watch the cursor in between. Moving away and typing more before leaving is rare, and one step per visit is the simpler rule",
-        "zz は Insert モードに入る所と抜ける所で段を切り、その間のカーソルは見ない。抜ける前に離れた所へ動いてまた打つことは少なく、入るごとに 1 段のほうが分かりやすい",
     ),
     (
         "zz decided it does not need splits. They would change how tabs, focus and reopening the last files work, which touches the design of all of zz",

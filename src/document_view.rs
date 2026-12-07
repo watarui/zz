@@ -418,11 +418,17 @@ impl DocumentView {
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        {
+        // テキストを変えずに Vim の外で動いたか（Vim が置いたカーソルは除く: `A` で行末へ動いて入る）
+        let moved = {
             let state = self.state.read(cx);
-            self.history.moved(state.cursor(), state.text());
-        }
+            self.history
+                .moved(state.cursor(), state.text())
+                .filter(|_| !self.selection.placed(&state.selected_range()))
+        };
         self.check_selection(window, cx);
+        if let Some(from) = moved {
+            self.moved_while_typing(from, cx);
+        }
         self.sync_cursor(cx);
         // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す
         cx.notify();
@@ -435,8 +441,11 @@ impl DocumentView {
         self.returned(window, cx);
     }
 
-    /// タブやウインドウに戻ってきた。ほかのところでコミット・コピーしたかもしれないので読み直す
+    /// タブやウインドウに戻ってきた。ほかのところでコミット・コピーしたかもしれないので読み直す。
+    /// カーソルの点滅も始めから数え直す（動かさずにいて点滅をやめていても、戻ってきたらまた点滅する）
     pub fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor.forget();
+        self.sync_cursor(cx);
         self.refresh_git(window, cx);
         self.read_clipboard(window, cx);
     }
@@ -479,6 +488,12 @@ impl DocumentView {
     #[cfg(test)]
     pub fn find_panel(&self) -> Option<zz_core::app::find::Panel> {
         self.find.machine().panel()
+    }
+
+    /// テストが読む、カーソルの点滅を数え始めた時
+    #[cfg(test)]
+    pub fn blink_started(&self) -> std::time::Instant {
+        self.cursor.started()
     }
 
     /// テストが読む、ステータスバーに出ている知らせ

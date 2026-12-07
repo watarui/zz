@@ -16,8 +16,9 @@ use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
 };
 use gpui_kit::{
-    App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels,
-    Render, ScrollStrategy, Styled, TestSupportExt as _, WeakEntity, Window, div,
+    App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, ScrollStrategy, Styled, TestSupportExt as _, WeakEntity,
+    Window, div,
 };
 use zz_core::app::grid::Selection;
 use zz_core::sheet::CellPos;
@@ -25,6 +26,8 @@ use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
 use zz_core::sheet::shown::Shown;
 
+use super::input::Ui;
+use super::menus::MenuTarget;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
 use super::{GridData, GridPane, TABLE_ID};
 use crate::document_view::editor::editor_background;
@@ -288,7 +291,13 @@ impl Render for GridPane {
             .focus_ring(false)
             .with_size(Size::Size(height))
             .header_row_height(header_height);
+        let top = self.top.clone();
         div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(table) = bounds.first() {
+                    top.set(table.origin.y);
+                }
+            })
             .id(TABLE_ID)
             .test_support()
             .size_full()
@@ -297,6 +306,45 @@ impl Render for GridPane {
             .text_size(theme.mono_font_size)
             .text_color(colors.foreground)
             .child(table)
+            .child(Self::column_lines(cx))
+            // セルのない所の右クリック。`DataTable` は右クリックを自分のメニュー（ここでは空で出ない）のために
+            // 止めるので、外側では受けられない。押したことを先（capture）に覚えておき、セル・行番号・列の見出しが
+            // 受けなかったら（受けたら忘れる。`right_clicked`）、配る処理が終わったあとでメニューを出す
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if event.button != MouseButton::Right {
+                    return;
+                }
+                this.right_press = Some(event.position);
+                cx.defer_in(window, |this, window, cx| {
+                    if let Some(position) = this.right_press.take() {
+                        let target = this.right_clicked_outside_cells(position, cx);
+                        this.report_ui(Ui::RightClicked(target, position), window, cx);
+                    }
+                });
+            }))
+    }
+}
+
+impl GridPane {
+    /// セルのない所の右クリックが、どの行のものか。本体の行なら `DataTable` が覚えた右クリックの行
+    /// （本体の何番目の行か）から決め、覚えた行は消す（`DataTable` の右クリックの印（行を枠で囲む）は出さない）。
+    /// 固定した見出しの行は、押した高さで決める
+    fn right_clicked_outside_cells(&self, position: Point<Pixels>, cx: &mut App) -> MenuTarget {
+        let index = self.table.update(cx, |table, cx| {
+            let index = table.right_clicked_row();
+            table.set_right_clicked_row(None, cx);
+            index
+        });
+        let pinned = self.pinned().filter(|_| {
+            // 見出しは、列の番号の段（行の高さ）と、その下に固定した行（行の高さ）
+            let height = row_height(cx.theme().mono_font_size);
+            let below_top = position.y - self.top.get();
+            height <= below_top && below_top < height * 2.
+        });
+        index
+            .and_then(|index| self.displayed().nth_without(index, self.pinned()))
+            .or(pinned)
+            .map_or(MenuTarget::Table, MenuTarget::RowEnd)
     }
 }
 

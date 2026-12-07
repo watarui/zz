@@ -19,6 +19,11 @@ pub enum Event<'a> {
     Activated,
     /// マウスなどで、Vim の外から選択範囲が変わった
     SelectionChanged,
+    /// Insert モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが動いた。`from` は動く前の
+    /// カーソル（そこまでの入力で `.` の記録を区切る）
+    InsertCursorMoved {
+        from: usize,
+    },
     /// OS のクリップボードの今の中身（ウインドウに戻ったとき・エディタでコピーしたときに Shell が読む）
     ClipboardRead(&'a str),
 }

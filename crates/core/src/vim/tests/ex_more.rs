@@ -554,3 +554,75 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     assert!(commands.contains(&Command::Undo), "{commands:?}");
     assert_eq!(edits_after_undo(&commands), [], "{commands:?}");
 }
+
+/// 戻す（やり直す）段がない `u` `Ctrl-R` `:u` は失敗で、マクロはそこでやめる（Neovim と同じ。`abc` で `@a` が `ux`
+/// なら `abc` のまま）。再生の外の `u` も、エディタの履歴に戻す段が回数より少なければ失敗にする（`:norm` が
+/// その行の残りのキーをやめる。`2u` で 1 段しかなければ、戻せるだけ戻して失敗）
+#[test]
+fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
+    use crate::key::{Key, KeyInput, Millis, Modifier};
+    use crate::text::Buffer;
+    use crate::text::history::{EditHistory, TextPatch};
+    use crate::vim::{Event, View, Wrap};
+    let empty = EditHistory::new();
+    let mut one = EditHistory::new();
+    let before = Buffer::new("xabc\n".to_string());
+    one.record(TextPatch::new(&before, 0..1, "").unwrap());
+    one.seal();
+    let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<Command> {
+        let view = View {
+            text: &vim.text,
+            selection: vim.selection.clone(),
+            viewport: vim.viewport.clone(),
+            changes: &[],
+            wrap: Wrap::Off,
+            history: Some(history),
+        };
+        vim.vim.handle(Event::Key(input), &view).commands().to_vec()
+    };
+    let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<Command> {
+        let mut last = Vec::new();
+        for ch in keys.chars() {
+            last = press(vim, KeyInput::plain(Key::Char(ch), Millis(0)), history);
+        }
+        last
+    };
+    let edits = |commands: &[Command]| {
+        commands
+            .iter()
+            .filter(|command| matches!(command, Command::Replace { .. }))
+            .count()
+    };
+    // 記録する間のキーは Harness が当てる（記録だけを使う）
+    let mut vim = Harness::new("|abc\n");
+    vim.keys("qauxq");
+    vim.keys("qb");
+    vim.control('r');
+    vim.keys("xq");
+    vim.keys("qc:");
+    vim.command_line("u");
+    vim.keys("xq");
+    for name in ['a', 'b', 'c'] {
+        vim.text = Buffer::new("abc\n".to_string());
+        vim.selection = 0..0;
+        let commands = play(&mut vim, &format!("@{name}"), &empty);
+        assert_eq!(edits(&commands), 0, "@{name}: {commands:?}");
+    }
+    // 戻す段があれば続ける
+    vim.text = Buffer::new("abc\n".to_string());
+    let commands = play(&mut vim, "@a", &one);
+    assert_eq!(edits(&commands), 1, "{commands:?}");
+    // 再生の外
+    let ctrl_r = KeyInput {
+        key: Key::Char('r'),
+        modifier: Modifier::Control,
+        at: Millis(0),
+    };
+    for (keys, history, failed) in [("u", &empty, true), ("u", &one, false), ("2u", &one, true)] {
+        let commands = play(&mut vim, keys, history);
+        assert!(commands.contains(&Command::Undo), "{keys}: {commands:?}");
+        assert_eq!(vim.vim.failed(), failed, "{keys}");
+    }
+    press(&mut vim, ctrl_r, &empty);
+    assert!(vim.vim.failed());
+}

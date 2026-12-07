@@ -284,6 +284,28 @@ fn a_group_joins_neither_the_typing_before_nor_after_it() {
     assert_eq!(t.undo_steps(), ["ab", "a", ""]);
 }
 
+/// 区切りの中で切ると、区切りは開いたまま、そのあとの編集が新しい段になる（Insert モードでカーソルを動かした）。
+/// 何も編集していない所で切っても、空の段はできない。区切りの外では `seal` と同じ
+#[test]
+fn cut_starts_a_new_step_inside_an_open_group() {
+    let mut t = Typist::new("");
+    t.history.begin();
+    t.type_at(0, "ab");
+    t.history.cut();
+    assert!(t.history.is_open());
+    t.type_at(1, "c");
+    t.history.cut();
+    t.history.cut();
+    t.type_at(3, "d");
+    t.history.commit();
+    assert_eq!(t.undo_steps(), ["acb", "ab", ""]);
+    let mut t = Typist::new("");
+    t.type_at(0, "ab");
+    t.history.cut();
+    t.type_at(2, "cd");
+    assert_eq!(t.undo_steps(), ["ab", ""]);
+}
+
 /// 何も起きなかった区切りは、段にも版にもならない
 #[test]
 fn an_empty_group_makes_no_step() {

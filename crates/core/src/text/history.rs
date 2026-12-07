@@ -506,6 +506,18 @@ impl EditHistory {
         !self.redo.is_empty()
     }
 
+    /// 元に戻せる段の数
+    #[must_use]
+    pub fn undo_steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// やり直せる段の数
+    #[must_use]
+    pub fn redo_steps(&self) -> usize {
+        self.redo.len()
+    }
+
     /// 段が持つ文字列のバイト数の合計
     #[must_use]
     pub fn bytes(&self) -> usize {
@@ -550,6 +562,12 @@ impl EditHistory {
         if let Tail::Run(_) = self.tail {
             self.tail = Tail::Sealed;
         }
+    }
+
+    /// 次の編集を新しい段にする。明示の区切りが開いていれば、開いたまま区切りの中で新しい段にする（Vim の
+    /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）
+    pub fn cut(&mut self) {
+        self.tail = self.restarted();
     }
 
     /// 1 か所の編集を記録する（[`Self::record_edit`]）

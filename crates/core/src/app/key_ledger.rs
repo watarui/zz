@@ -435,7 +435,7 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file) and Ctrl-t (new tab) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file), Ctrl-t (new tab) and Ctrl-y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -798,17 +798,24 @@ mod tests {
         let first = part("## 1.", "## 2.");
         let second = part("## 2.", "### Text objects");
         let fourth = part("## 4.", "## 5.");
-        // 行の頭（キーの列から）で引いた行の、最後のセル
+        // 行の頭（キーの列から）で引いた行の、最後のセル（「同上」なら、上の行のセル）
         let neovim = |chapter: &str, head: &str| -> Vec<String> {
-            let lines: Vec<&str> = chapter
-                .lines()
-                .filter(|line| without_number(line).starts_with(head))
-                .collect();
-            assert!(!lines.is_empty(), "{head}");
-            lines
+            let lines: Vec<&str> = chapter.lines().collect();
+            let found: Vec<String> = lines
                 .iter()
-                .map(|line| cells(line).pop().unwrap())
-                .collect()
+                .enumerate()
+                .filter(|(_, line)| without_number(line).starts_with(head))
+                .map(|(index, _)| {
+                    lines[..=index]
+                        .iter()
+                        .rev()
+                        .map(|line| cells(line).pop().unwrap())
+                        .find(|cell| cell != "Same as above")
+                        .unwrap()
+                })
+                .collect();
+            assert!(!found.is_empty(), "{head}");
+            found
         };
         // 6 章の決めごとのうち、`is_row` の行を指すものの番号（決めごとの並びから数え直す）
         let pointing = |is_row: &dyn Fn(Row) -> bool| -> Vec<String> {

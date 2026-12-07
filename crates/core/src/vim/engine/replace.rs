@@ -40,6 +40,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.mode = Mode::Replace(Replace {
             stack: Vec::new(),
             start,
+            stop: None,
             cursor,
             pending_escape: None,
             count,
@@ -97,7 +98,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     return;
                 }
             }
-            (Key::Backspace, _) => self.replace_backspace(cursor),
+            (Key::Backspace, _) => {
+                self.replace_backspace(cursor);
+                self.pull_stop();
+            }
             (Key::Enter, _) => self.replace_enter(cursor),
             (Key::Tab, _) => self.replace_tab(cursor),
             (Key::Char('w'), true) => self.replace_erase(cursor, Erase::Word),
@@ -128,6 +132,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         *replace = Replace {
             stack: Vec::new(),
             start,
+            stop: None,
             cursor,
             pending_escape: None,
             count: 1,
@@ -310,29 +315,42 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `Ctrl-W`（前の 1 語）`Ctrl-U`（行頭か字下げの終わりまで）: 戻るのは Insert と同じ所まで（[`erased`]。
-    /// 入力を始めた位置で 1 度止まり、その前まで戻ったら入力の始まりもそこへ動く）。戻り方は Backspace と同じ。行頭では、Backspace と違って前の行と
-    /// つながず、前の行の行末へ動くだけ（Neovim と同じ。改行の分の戻すものは残る）
+    /// [`Replace::stop`] で 1 度止まる）。戻り方は Backspace と同じ。打ったキーなら、その前に Neovim の既定の
+    /// 割り当ての `Ctrl-G u` で入力を区切る（止まる所を決め、入力の始まりをカーソルへ。打ち直すキーではしない）。
+    /// 行頭では Backspace と同じく前の行へ（打ったキーなら入力の始まりの行なので、つながずに前の行の行末へ
+    /// 動くだけ。改行の分の戻すものは残る）
     fn replace_erase(&mut self, cursor: usize, erase: Erase) {
+        let here = self.replace_start(cursor);
+        let retyping = self.vim.retyping;
+        let Mode::Replace(replace) = &mut self.vim.mode else {
+            return;
+        };
+        if !retyping {
+            replace.stop.get_or_insert(replace.start);
+            replace.start = here;
+        }
+        let stop = replace.stop.unwrap_or(replace.start);
         let line_start = self.text.line_range(self.text.line(cursor)).start;
         if cursor == line_start {
-            self.move_to_previous_line(cursor);
-            return;
+            self.replace_line_start_back(cursor);
+        } else if let Some(range) = erased(&self.text, cursor, self.start_offset(stop), erase) {
+            self.step_back(cursor, range.start);
         }
+        self.pull_stop();
+    }
+
+    /// 止まる所（[`Replace::stop`]）の行で、それより左へ戻ったら、止まる所もそこへ（Vim の `Insstart_orig`）
+    fn pull_stop(&mut self) {
         let Mode::Replace(replace) = &self.vim.mode else {
             return;
         };
-        let start = self.start_offset(replace.start);
-        if let Some(range) = erased(&self.text, cursor, start, erase) {
-            self.step_back(cursor, range.start);
-            // 入力の始まりの列か、それより左の列まで消したら、入力の始まりもそこへ。比べるのは列だけで、
-            // 下の行でも動く（改行のあとの行頭や自動の字下げの終わりまで消したら、次の Backspace は前の行と
-            // つながず、字下げも戻さない）。Backspace では動かさない。どれも Neovim と同じ
-            let moved = self.replace_start(range.start);
-            if let Mode::Replace(replace) = &mut self.vim.mode
-                && moved.column <= replace.start.column
-            {
-                replace.start = moved;
-            }
+        let at = self.replace_start(replace.cursor);
+        if let Mode::Replace(replace) = &mut self.vim.mode
+            && let Some(stop) = &mut replace.stop
+            && stop.line == at.line
+            && at.column < stop.column
+        {
+            stop.column = at.column;
         }
     }
 
@@ -354,7 +372,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor(previous);
     }
 
-    /// 行頭での Backspace。改行は入力を始めた行より下でだけ消す（つないだら、改行の後ろから消した空白を戻す）。
+    /// 行頭での Backspace（と `Ctrl-W` `Ctrl-U`）。改行は入力を始めた行より下でだけ消す（つないだら、改行の後ろから消した空白を戻す）。
     /// 入力を始めた行では、前の行の行末へ動くだけ
     fn replace_line_start_back(&mut self, cursor: usize) {
         let line = self.text.line(cursor);
@@ -504,6 +522,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn repeat_replace(&mut self, keys: &[KeyInput], count: usize, input: KeyInput) {
         let earlier = std::mem::take(&mut self.out);
         let recording = self.vim.memory.recording.take();
+        let retyping = std::mem::replace(&mut self.vim.retyping, true);
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
         replay.apply(&earlier);
@@ -520,6 +539,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let escape = KeyInput::plain(Key::Escape, input.at);
         out.extend(replay.run(self.vim, Event::Key(escape)));
         self.vim.macro_depth -= 1;
+        self.vim.retyping = retyping;
         self.vim.memory.recording = recording;
         self.out = replay.coalesce(out, false);
     }

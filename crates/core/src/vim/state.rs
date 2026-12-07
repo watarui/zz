@@ -19,7 +19,7 @@ use crate::transform::lists::Lists;
 
 use super::command::Prompt;
 use super::keymap::{self, Binding, Lead};
-use super::text::{Column, DisplayColumn};
+use super::text::{CharClass, Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,9 +204,13 @@ fn small_delete_put(name: RegisterName, register: &Register) -> bool {
 pub struct Replace {
     /// Backspace で戻すもの（Vim の replace stack）。打った 1 文字ごとに、上書きした元の文字か、足したか
     pub stack: Vec<Replaced>,
-    /// 入力を始めた位置（Vim の `Insstart`）。`Ctrl-W` `Ctrl-U` はここで 1 度止まり、この行の行頭の Backspace は
-    /// 前の行とつながない
+    /// 入力を始めた位置（Vim の `Insstart`）。この行の行頭の Backspace は前の行とつながず、字下げの中の
+    /// Backspace はこの行のこれより左を戻さない
     pub start: ReplaceStart,
+    /// `Ctrl-W` `Ctrl-U` が 1 度止まる所（Vim の `Insstart_orig`）。`None` なら `start` と同じ。Neovim は
+    /// `Ctrl-W` `Ctrl-U` を既定で `<C-G>u<C-W>` `<C-G>u<C-U>` に割り当てていて、打つと `Ctrl-G u` で入力を
+    /// 区切る。最初に打ったときの `start` で止め、そのあとはこの行でより左へ戻ったときだけ動く
+    pub stop: Option<ReplaceStart>,
     /// Vim が最後に置いたカーソル。エディタのカーソルが違えば（矢印・マウス・日本語入力の確定・元に戻す）、
     /// 外で動いた: 戻すものを捨て、そこから入力を始め直す
     pub cursor: usize,
@@ -221,9 +225,9 @@ pub struct Replace {
 }
 
 /// 置換モードで入力を始めた位置（Vim の `Insstart`）。行と、行頭からのバイト数で持つ。入力の始まりより前へ
-/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` でこの列かより左まで戻ったとき（下の行
-/// でも）と、始めた行の行頭から前の行へ移ったとき（前の行の行末へ）だけ動く。Backspace で前へ戻っても
-/// 動かない（Neovim と同じ）
+/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` を打ったとき（打つ前のカーソルへ。
+/// Neovim の既定の割り当ての `Ctrl-G u`）と、始めた行の行頭から前の行へ移ったとき（前の行の行末へ）だけ動く。
+/// Backspace で前へ戻っても、打ち直す `Ctrl-W` `Ctrl-U` でも動かない（Neovim と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReplaceStart {
     pub line: usize,
@@ -1141,9 +1145,10 @@ const WORD_BOUNDARY: &str = r"(?-u:\b)";
 
 impl LastSearch {
     /// `"/` の中身: パターン。`*` `#` `g*` `g#` と Visual モードの `*` `#` で探したものは、zz の正規表現から
-    /// Neovim が作るパターンに戻す: `*` `#` は `\<word\>`（漢字などの境目を付けないパターンも）、`g*` `g#` は
-    /// 単語のまま、Visual モードの `*` `#` は `\V` のあとに選んだ文字列（`\` と探す向きの区切り `/` `?` の前に
-    /// `\`、改行は `\n`。Neovim の既定の割り当て）。そのあとの `/` Enter で探し直したものも同じ
+    /// Neovim が作るパターンに戻す: `*` `#` `g*` `g#` は探す文字列の `/ . * ~ [ ^ $ \` の前に `\` を付け、
+    /// `*` `#` は語の文字（記号でも空白でもない文字。漢字なども）で始まれば `\<`、終われば `\>` で囲む
+    /// （記号の並びは囲まない）。Visual モードの `*` `#` は `\V` のあとに選んだ文字列（`\` は `\\`、改行は `\n`。
+    /// 区切りの `/` `?` はそのまま。Neovim の既定の割り当て）。そのあとの `/` Enter で探し直したものも同じ
     #[must_use]
     pub fn vim_pattern(&self) -> String {
         let escaped = match self.source {
@@ -1166,27 +1171,36 @@ impl LastSearch {
             });
         }
         match self.source {
-            SearchSource::Word => format!(r"\<{plain}\>"),
+            SearchSource::Word | SearchSource::WordPart => {
+                let mut pattern = String::new();
+                for ch in plain.chars() {
+                    if r"/.*~[^$\".contains(ch) {
+                        pattern.push('\\');
+                    }
+                    pattern.push(ch);
+                }
+                if self.source == SearchSource::Word {
+                    if plain.chars().next().is_some_and(CharClass::is_keyword) {
+                        pattern.insert_str(0, r"\<");
+                    }
+                    if plain.chars().next_back().is_some_and(CharClass::is_keyword) {
+                        pattern.push_str(r"\>");
+                    }
+                }
+                pattern
+            }
             SearchSource::Selection => {
-                let separator = match self.direction {
-                    Direction::Forward => '/',
-                    Direction::Backward => '?',
-                };
                 let mut pattern = String::from(r"\V");
                 for ch in plain.chars() {
                     match ch {
                         '\n' => pattern.push_str(r"\n"),
                         '\\' => pattern.push_str(r"\\"),
-                        _ if ch == separator => {
-                            pattern.push('\\');
-                            pattern.push(ch);
-                        }
                         _ => pattern.push(ch),
                     }
                 }
                 pattern
             }
-            SearchSource::Typed | SearchSource::WordPart => plain,
+            SearchSource::Typed => plain,
         }
     }
 }

@@ -237,7 +237,8 @@ impl DocumentView {
     /// `:norm キー`。各行で `{行}G0` のあとにキーを押し、最後に Esc で抜ける。
     /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）。
     /// 元に戻す履歴では、全部の行の変更を 1 段にする（中の `u` は、それまでのこの段の変更を戻し、そのあとの変更を
-    /// 新しい段にする。Neovim と同じ）
+    /// 新しい段にする。Neovim と同じ）。キーが失敗したら（モーションが動けない・戻す段がない）、その行の残りのキーは
+    /// 押さず、次の行へ進む（Neovim と同じ）
     pub(super) fn run_normal(
         &mut self,
         lines: Vec<usize>,
@@ -260,6 +261,9 @@ impl DocumentView {
             let position = format!("{}G0", target + 1);
             for ch in position.chars().chain(keys.chars()) {
                 let handled = self.send(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+                if handled && self.vim.failed {
+                    break;
+                }
                 // Insert モードの文字は Vim が受け取らない（ふだんはエディタコンポーネントが入れる）ので、ここで入れる
                 if !handled {
                     let selection = self.state.read(cx).selected_range();

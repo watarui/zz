@@ -245,7 +245,7 @@ fn replace_mode_is_shown_and_counted_as_typing() {
 }
 
 /// 入力を始めた位置より前へ戻ってから打った文字も、Backspace で戻す（戻すかは、積んだものがあるかで決まる）。
-/// 前へ戻ったら、`Ctrl-W` が止まる入力の始まりもそこへ動く
+/// `Ctrl-W` `Ctrl-U` で前へ戻ったら、`Ctrl-W` が止まる所もそこへ動く
 #[test]
 fn typing_before_the_start_is_restored_too() {
     check(&[
@@ -289,7 +289,8 @@ fn ctrl_w_and_ctrl_u_at_a_line_start_only_move_up() {
     ]);
 }
 
-/// 入力の始まりは、`Ctrl-W` `Ctrl-U` で前まで戻ったら動き、Backspace では動かない（`Ctrl-W` が 1 度止まる所）
+/// 入力の始まりは、打った `Ctrl-W` `Ctrl-U` で（打つ前のカーソルへ。Neovim の既定の割り当ての `Ctrl-G u`）
+/// 動き、Backspace では動かない
 #[test]
 fn only_ctrl_w_and_ctrl_u_move_the_start() {
     check(&[
@@ -297,7 +298,7 @@ fn only_ctrl_w_and_ctrl_u_move_the_start() {
         ("abc\n|def", "R<BS>xy<C-w><Esc>", "ab|c\ndef"),
         ("abc\n|def", "R<BS>xy<C-w>z<Esc>", "abc|z\ndef"),
         ("ab c\n|def", "R<BS>xy<C-w><C-w><Esc>", "ab| c\ndef"),
-        // 列だけで比べるので、下の行で左の列まで消しても動く。そこからの Backspace は前の行とつながない
+        // 下の行で打っても動く。そこからの Backspace は前の行とつながない
         ("ab|cdefgh", "R<CR>xyz<C-w><BS><Esc>", "a|b\ncdefgh"),
         ("ab|cdefgh", "R<CR>xyz<BS><BS><BS><BS><Esc>", "a|bcdefgh"),
         ("abcdefg|h", "R<CR>xyz<C-w><BS><Esc>", "abcdef|g\nh"),
@@ -305,13 +306,46 @@ fn only_ctrl_w_and_ctrl_u_move_the_start() {
         ("  's' a| 009", "R<CR><C-w><BS><Esc>", "  's' |a\n009"),
         ("  ab|  cd", "R<CR><C-u><BS><Esc>", "  a|b\ncd"),
         ("  ab|  cd", "R<CR><BS><BS><Esc>", "  a|b  cd"),
-        // 入力の始まりと同じ列まで消したときも動く
+        // 入力を始めた列より右までしか消さなくても動く
+        (
+            "ab|c",
+            "R<CR>abcde fg<C-w><BS><BS><BS><BS><BS><BS><BS><Esc>",
+            "a|b\nc",
+        ),
         ("|abc", "Rx<CR>yz<C-u><BS><Esc>", "|x\nbc"),
         ("|abc", "Rx<CR>yz<C-w><BS><Esc>", "|x\nbc"),
         ("|abc", "Rx<CR>yz<C-u>q<BS><BS><Esc>", "|x\nbc"),
         ("|abc", "R<CR>yz<C-u><BS><Esc>", "|\nabc"),
         // 字下げの中の Backspace も、動いた入力の始まりより左は戻さない
         ("    |abc", "R<CR>yz<C-u><BS><Esc>", "    \n|    abc"),
+    ]);
+}
+
+/// `Ctrl-W` `Ctrl-U` が 1 度止まる所は、最初に打った `Ctrl-W` `Ctrl-U` のときの入力の始まり（Neovim の
+/// `Insstart_orig`）。そのあとは前の行へ戻っても動かず、その行でより左へ戻ったときだけ動く。打ち直す（回数・`.`）
+/// `Ctrl-W` `Ctrl-U` は、Neovim の既定の割り当て（`<C-G>u<C-W>`）を通らないので、止まる所も入力の始まりも変えない
+#[test]
+fn ctrl_w_and_ctrl_u_stop_where_the_first_one_found_the_start() {
+    check(&[
+        // 最初の `Ctrl-W` までは、前の行へ戻った入力の始まりで止まる
+        ("x ab\na|/", "R<BS><BS>Z<C-w><Esc>", "x a|b\na/"),
+        ("x ab\na|/", "R<BS>Z<C-w><BS>Z<C-w><Esc>", "x| ab\na/"),
+        ("x ab\n|a/", "R<C-w>Z<C-w><Esc>", "x| ab\na/"),
+        ("x ab\nab|/", "R<BS><BS><C-w>Z<C-w><Esc>", "x| ab\nab/"),
+        ("abcd|ef", "RX<C-w><BS><BS>PQR<C-w><Esc>", "a|bcdef"),
+        // 回数で打ち直す
+        ("x ab\na|/", "2R<BS>Z<C-w><Esc>", "x| ab\na/"),
+        (
+            "//\"q r\" ｆｏｏ\nx.] |-",
+            "Sa<C-y><Esc>3R<BS>Z<C-w><Esc>",
+            "//\"q r|\" ｆｏｏ\na/",
+        ),
+        // `.` で打ち直すと、打ったときと違う所で止まる
+        (
+            "abcd|ef\nabcdef",
+            "RX<C-w><BS><BS>PQR<C-w><Esc>j$.",
+            "abcdef\nabcP|Qf",
+        ),
     ]);
 }
 

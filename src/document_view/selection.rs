@@ -39,6 +39,11 @@ impl SelectionWatch {
         (cursor != std::mem::replace(&mut self.reported_cursor, cursor)).then_some(cursor)
     }
 
+    /// `selection` は自分で置いたものか（覚えたものは変えない）
+    pub(super) fn placed(&self, selection: &Range<usize>) -> bool {
+        *selection == self.expected
+    }
+
     /// 今の選択を見る。自分で置いたものと違えば、置いたはずだった範囲（Vim の外で変わった）。
     /// 見た選択は、次から自分で置いたものとして扱う
     fn changed_from(&mut self, selection: Range<usize>) -> Option<Range<usize>> {

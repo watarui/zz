@@ -142,11 +142,11 @@ fn a_paragraph_motion_with_too_large_a_count_fails() {
 }
 
 /// `ge` を回数だけ戻る途中でテキストの先頭に着いたとき: 先頭が空の行ならオペレータは何もしない
-/// （カーソルは先頭へ動く）。先頭が単語の途中・空白なら、先頭までに当てる
+/// （カーソルは先頭へ動く。Neovim と同じ）。先頭が単語の途中・空白なら、先頭までに当てる
 #[test]
 fn counted_ge_reaching_the_start_of_the_text() {
     check(&[
-        ("\nab |cd", "d3ge", "\nab |cd"),
+        ("\nab |cd", "d3ge", "|\nab cd"),
         ("\nab |cd", "3ge", "|\nab cd"),
         (" ab |cd", "d3ge", "|d"),
         ("ab |cd", "d3ge", "|d"),

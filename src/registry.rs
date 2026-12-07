@@ -290,10 +290,14 @@ pub enum CellMenuGroup {
     FilterByCell,
     /// 絞り込みを開く・やめる
     Filter,
-    /// 見出しの行
+    /// この行を見出しの行にする（このあとに [`CellMenuGroup::NoHeaderRow`] が区切りなしで続く）
     HeaderRow,
+    /// 見出しの行をなくす
+    NoHeaderRow,
     /// 表の見せ方
     View,
+    /// コマンドパレット
+    Palette,
 }
 
 /// 表のセルの右クリックメニューの項目を、表の今の様子に合わせてどう見せるか
@@ -572,6 +576,10 @@ const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
 const LIST_UP_DOWN: &str = zz_core::text!(
     "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
 );
+/// 入力欄のやり直す（Linux の Ctrl-Shift-Z。macOS の Cmd-Shift-Z はエディタも割り当てる）
+const TEXT_FIELD_REDO: &str = zz_core::text!(
+    "On Linux the editor binds only Ctrl-Y to redo in text fields. Ctrl-Shift-Z redoes there too, as it does in the text"
+);
 /// macOS の入力欄の Emacs 風のキー
 const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
     "Emacs-style keys of macOS text fields. On Linux, Ctrl is the shortcut modifier, so they are not bound"
@@ -615,6 +623,11 @@ pub fn commands() -> Vec<Command> {
                 EditorMenuGroup::Palette,
                 zz_core::text!("Command Palette…"),
                 EditorMenuState::Plain,
+            )
+            .cell_menu(
+                CellMenuGroup::Palette,
+                zz_core::text!("Command Palette…"),
+                CellMenuState::Plain,
             ),
         command(CommandId::ToggleFileFinder, ToggleFileFinder)
             .key(PrimaryOrSuper("p"))
@@ -912,6 +925,7 @@ pub fn commands() -> Vec<Command> {
             ),
         command(CommandId::Redo, Redo)
             .key_in_because(TABLE, Primary("shift-z"), TABLE_TAKES_EDIT_KEYS)
+            .key_in_because(INPUT_ONLY, Primary("shift-z"), TEXT_FIELD_REDO)
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Redo"), OsAction::Redo)
             .editor_menu(
                 EditorMenuGroup::Undo,
@@ -1230,7 +1244,7 @@ pub fn commands() -> Vec<Command> {
                 &["csv tsv table grid heading title unfreeze unpin headerless"],
             )
             .cell_menu(
-                CellMenuGroup::HeaderRow,
+                CellMenuGroup::NoHeaderRow,
                 zz_core::text!("No Header Row"),
                 CellMenuState::DisabledWithoutHeaderRow,
             ),
