@@ -33,7 +33,7 @@ use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
-use crate::document_view::{DocumentView, ViewEvent};
+use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::Host;
 use crate::i18n::t;
 
@@ -509,10 +509,12 @@ fn build(
     // 一覧は保存せず、`:` はパレットにせず、表にもしない（落としたファイルはウインドウの受け口に届く）ので、
     // 残りの知らせ（書き出し・パレット・表に落としたファイル）は来ても捨てる
     let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
-        cx.subscribe(view, |_, _, event: &ViewEvent, cx| match event {
-            ViewEvent::CloseRequested => cx.emit(DiffEvent::CloseRequested),
-            ViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
-            ViewEvent::PersistRequested | ViewEvent::ExPalette(_) | ViewEvent::FilesDropped(_) => {}
+        cx.subscribe(view, |_, _, event: &DocumentViewEvent, cx| match event {
+            DocumentViewEvent::CloseRequested => cx.emit(DiffEvent::CloseRequested),
+            DocumentViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
+            DocumentViewEvent::PersistRequested
+            | DocumentViewEvent::ExPalette(_)
+            | DocumentViewEvent::FilesDropped(_) => {}
         })
     };
     let listings = {

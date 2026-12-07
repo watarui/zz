@@ -25,7 +25,7 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::saving::AfterSave;
-use super::{DocumentView, ViewEvent, annotations};
+use super::{DocumentView, DocumentViewEvent, annotations};
 use crate::rope_text::RopeText;
 
 /// Vim の状態機械と、それにしか使わない Shell の持ち物（キーの時刻の起点・矩形選択の覚え・
@@ -328,7 +328,7 @@ impl DocumentView {
                         .machine
                         .command_line()
                         .map_or_else(String::new, |(_, text)| text.to_string());
-                    cx.emit(ViewEvent::ExPalette(text));
+                    cx.emit(DocumentViewEvent::ExPalette(text));
                 }
             }
             VimEffect::Notify(notice) => self.notify(&notice),
@@ -337,8 +337,8 @@ impl DocumentView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
-            VimEffect::Close => cx.emit(ViewEvent::CloseRequested),
-            VimEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
+            VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
+            VimEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request)),
             // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
             VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),

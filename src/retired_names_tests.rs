@@ -122,6 +122,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("is_active", "has_focus"),
     ("active_path", "selected_path"),
     ("active_folder", "selected_folder"),
+    ("ViewEvent", "DocumentViewEvent"),
 ];
 
 /// フォルダの下の `.rs` すべて

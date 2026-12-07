@@ -10,7 +10,7 @@ use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
 use super::vim_effects::vim_settings;
-use super::{DocumentView, ViewEvent};
+use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
@@ -118,7 +118,7 @@ impl DocumentView {
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
                 DocumentEffect::Highlight => self.sync_language(cx),
-                DocumentEffect::Persist => cx.emit(ViewEvent::PersistRequested),
+                DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => {
                     self.notify(&notice);
                 }

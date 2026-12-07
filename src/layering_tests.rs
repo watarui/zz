@@ -200,7 +200,7 @@ const BASES: &[(&str, &[&str])] = &[
 ];
 
 /// タブの画面そのもの（`document_view.rs` の解釈器と、本文の種類・外への知らせ）
-const TAB_VIEW: &[&str] = &["DocumentView", "Body", "ViewEvent"];
+const TAB_VIEW: &[&str] = &["DocumentView", "Body", "DocumentViewEvent"];
 
 /// 表の中身（`table/in_document.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
 /// 親の、入力欄の案内を作る関数の型と、一致したセルの色の濃さ（本文の検索の印と同じ）

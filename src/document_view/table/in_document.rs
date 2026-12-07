@@ -37,7 +37,7 @@ use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
 use crate::document_view::messages::Severity;
-use crate::document_view::{Body, DocumentView, ViewEvent};
+use crate::document_view::{Body, DocumentView, DocumentViewEvent};
 use crate::i18n::t;
 
 impl DocumentView {
@@ -198,7 +198,7 @@ impl DocumentView {
                     self.send_to_vim(vim::Event::Key(colon), window, cx);
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
-                TablePaneEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
+                TablePaneEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request.clone())),
                 TablePaneEffect::RunApp(command) => self.run_app(*command, window, cx),
                 TablePaneEffect::Notify(notice) => {
                     self.notify(notice);
@@ -476,7 +476,7 @@ impl DocumentView {
                         // 届かないので、落とされたファイルはここで受けてウインドウへ渡す
                         .occlude()
                         .on_drop(cx.listener(|_, dropped: &ExternalPaths, _, cx| {
-                            cx.emit(ViewEvent::FilesDropped(dropped.paths().to_vec()));
+                            cx.emit(DocumentViewEvent::FilesDropped(dropped.paths().to_vec()));
                         }))
                         .child(pane),
                 )

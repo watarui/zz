@@ -50,7 +50,7 @@ use crate::actions::{
     ReopenClosedTab, RevealInFileManager, Save, SaveAs, SelectLastTab, SelectTab1, SelectTab2,
     SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin, ToggleVim,
 };
-use crate::document_view::{DocumentView, ViewEvent};
+use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
 use crate::session::Session;
@@ -447,18 +447,18 @@ impl Workspace {
             cx.subscribe_in(
                 &view,
                 window,
-                move |this, emitter, event: &ViewEvent, window, cx| match event {
-                    ViewEvent::CloseRequested => this.request_close(id, window, cx),
+                move |this, emitter, event: &DocumentViewEvent, window, cx| match event {
+                    DocumentViewEvent::CloseRequested => this.request_close(id, window, cx),
                     // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
-                    ViewEvent::Tabs(request) => {
+                    DocumentViewEvent::Tabs(request) => {
                         let request = request.clone();
                         Self::later(window, cx, move |this, window, cx| {
                             this.tab_request(request, window, cx);
                         });
                     }
-                    ViewEvent::PersistRequested => this.schedule_persist(cx),
-                    ViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
-                    ViewEvent::ExPalette(text) => {
+                    DocumentViewEvent::PersistRequested => this.schedule_persist(cx),
+                    DocumentViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
+                    DocumentViewEvent::ExPalette(text) => {
                         let (text, view) = (text.clone(), emitter.clone());
                         Self::later(window, cx, move |this, window, cx| {
                             this.open_ex_palette(view, &text, window, cx);

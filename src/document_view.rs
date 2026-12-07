@@ -112,7 +112,7 @@ use sync::Applied;
 use vim_effects::VimSide;
 
 /// 画面の外（タブの並び）に知らせること
-pub enum ViewEvent {
+pub enum DocumentViewEvent {
     /// `:q` などでタブを閉じたい
     CloseRequested,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
@@ -226,7 +226,7 @@ pub struct DocumentView {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<ViewEvent> for DocumentView {}
+impl EventEmitter<DocumentViewEvent> for DocumentView {}
 
 /// 作り方
 impl DocumentView {

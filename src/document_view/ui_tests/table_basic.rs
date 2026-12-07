@@ -12,7 +12,7 @@ use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
-use super::super::ViewEvent;
+use super::super::DocumentViewEvent;
 use super::super::table::{TABLE_ID, column_number_id, row_number_id};
 use super::{
     TABLE, big, cell, colored, cursor, draft, mode, open, open_restored, plain_table, selection,
@@ -341,8 +341,8 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab(cx: &mut TestAppContext) 
     let asked = Rc::new(RefCell::new(Vec::new()));
     let recorded = asked.clone();
     cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &ViewEvent, _| {
-            if let ViewEvent::Tabs(request) = event {
+        cx.subscribe(&view, move |_, event: &DocumentViewEvent, _| {
+            if let DocumentViewEvent::Tabs(request) = event {
                 recorded.borrow_mut().push(request.clone());
             }
         })

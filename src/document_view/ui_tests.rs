@@ -220,8 +220,8 @@ fn count_close_requests(
     let count = std::rc::Rc::new(std::cell::Cell::new(0));
     let counter = count.clone();
     cx.update(|_, cx| {
-        cx.subscribe(view, move |_, event: &super::ViewEvent, _| {
-            if matches!(event, super::ViewEvent::CloseRequested) {
+        cx.subscribe(view, move |_, event: &super::DocumentViewEvent, _| {
+            if matches!(event, super::DocumentViewEvent::CloseRequested) {
                 counter.set(counter.get() + 1);
             }
         })

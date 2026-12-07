@@ -12,7 +12,7 @@ use zz_core::sheet::line_endings;
 use zz_core::vim::Overwrite;
 
 use super::messages::Severity;
-use super::{DocumentView, ViewEvent};
+use super::{DocumentView, DocumentViewEvent};
 use crate::i18n::tf;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
@@ -96,7 +96,7 @@ impl DocumentView {
     fn after_save(after: AfterSave, cx: &mut Context<Self>) {
         match after {
             AfterSave::Stay => {}
-            AfterSave::Close => cx.emit(ViewEvent::CloseRequested),
+            AfterSave::Close => cx.emit(DocumentViewEvent::CloseRequested),
         }
     }
 
