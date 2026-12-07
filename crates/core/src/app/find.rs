@@ -115,7 +115,7 @@ pub struct FindBar {
     panel: Option<Panel>,
     pattern: String,
     replacement: String,
-    syntax: PatternKind,
+    pattern_kind: PatternKind,
     case: CaseSensitivity,
     query: Query,
 }
@@ -129,15 +129,15 @@ impl Default for FindBar {
 impl FindBar {
     #[must_use]
     pub fn new() -> Self {
-        let syntax = PatternKind::default();
+        let kind = PatternKind::default();
         let case = CaseSensitivity::default();
         Self {
             panel: None,
             pattern: String::new(),
             replacement: String::new(),
-            syntax,
+            pattern_kind: kind,
             case,
-            query: build("", syntax, case),
+            query: build("", kind, case),
         }
     }
 
@@ -159,7 +159,7 @@ impl FindBar {
 
     #[must_use]
     pub fn pattern_kind(&self) -> PatternKind {
-        self.syntax
+        self.pattern_kind
     }
 
     #[must_use]
@@ -293,7 +293,7 @@ impl FindBar {
                 self.incremental(text, &selection)
             }
             FindEvent::ToggleRegex => {
-                self.syntax = match self.syntax {
+                self.pattern_kind = match self.pattern_kind {
                     PatternKind::Literal => PatternKind::Regex,
                     PatternKind::Regex => PatternKind::Literal,
                 };
@@ -331,7 +331,7 @@ impl FindBar {
 
     /// 正規表現のときは、選択した文字列を文字どおりに探せるように逃がす
     fn escape(&self, selected: &str) -> String {
-        match self.syntax {
+        match self.pattern_kind {
             PatternKind::Literal => selected.to_string(),
             PatternKind::Regex => regex::escape(selected),
         }
@@ -339,7 +339,7 @@ impl FindBar {
 
     /// パターンと設定からクエリを組み立て直す（一致は空にする）
     fn rebuild(&mut self) {
-        self.query = build(&self.pattern, self.syntax, self.case);
+        self.query = build(&self.pattern, self.pattern_kind, self.case);
     }
 
     /// 一致を数え直し、選択と同じ一致を選んでいることにする
@@ -455,8 +455,8 @@ impl FindBar {
     }
 }
 
-fn build(pattern: &str, syntax: PatternKind, case: CaseSensitivity) -> Query {
-    match Pattern::new(pattern, syntax, case) {
+fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Query {
+    match Pattern::new(pattern, kind, case) {
         Ok(query) => Query::Ready {
             query,
             matches: Vec::new(),
