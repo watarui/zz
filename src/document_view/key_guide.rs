@@ -10,8 +10,9 @@
 //! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
 //!
 //! F1 と `<Leader>?`（[`ToggleKeyGuide`]）では、待ちがなくてもすぐに、今の画面の基本のキーの一覧を見出しつきで
-//! 同じ帯に出す（Core の [`zz_core::vim::Vim::key_guide_overview`]。表表示では表のもの）。もう一度 F1 か Esc で閉じ、
-//! ほかのキーを打つと閉じてそのキーはそのまま効く（[`DocumentView::overview_key`]。キーの処理のいちばん先に見る）。
+//! 同じ帯に出す（Core の [`zz_core::vim::Vim::key_guide_overview`]。表表示では表のもの）。もう一度 F1・`<Leader>?`
+//! か Esc で閉じ、ほかのキーを打つと閉じてそのキーはそのまま効く（[`DocumentView::overview_key`]。キーの処理の
+//! いちばん先に見る。`<Leader>?` は `<Leader>` のキーで閉じ、続くキーで開き直さない）。
 //! ステータスバーの右端の案内を押しても、macOS のメニューバーの Help から選んでも同じように開く。
 //! Vim を使っていないとき・本文か表にフォーカスがないときは開かない。
 //!
@@ -25,6 +26,7 @@ use gpui_kit::{
     AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
     Keystroke, ParentElement, Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
+use zz_core::command::CommandId;
 use zz_core::i18n::{Language, translate};
 use zz_core::vim::{KeyGuide, Waiting};
 
@@ -58,6 +60,10 @@ pub(super) struct KeyGuideBand {
     placement: Placement,
     /// 基本のキーの一覧（F1・`<Leader>?`）を出しているか。出している間は、待ちのキーガイドの代わりに出す
     overview: bool,
+    /// 基本のキーの一覧を `<Leader>` のキーで閉じ、Vim がそのあとのキーを待っている（キーを処理し終えるたびに
+    /// 決め直す。[`DocumentView::note_overview_leader`]）。そのキーで一覧を開くコマンドを呼んでも開き直さない
+    /// （[`DocumentView::keeps_overview_closed`]。一覧を `<Leader>?` でも閉じられるように）
+    closed_by_leader: bool,
 }
 
 /// 帯を出す場所
@@ -185,7 +191,8 @@ impl DocumentView {
 
     /// 基本のキーの一覧を出している間に打ったキー（キーの処理のいちばん先に見る）。Esc は閉じるだけで、ほかへ回さない
     /// （`true`）。一覧を開く / 閉じるキー（F1）と修飾キーだけの打鍵はそのまま通す。ほかのキーは閉じてから、
-    /// いつもどおりに処理させる（`false`）
+    /// いつもどおりに処理させる（`false`。`<Leader>` のキーなら、続くキーで一覧を開き直さない:
+    /// [`Self::note_overview_leader`]）
     pub(super) fn overview_key(
         &mut self,
         keystroke: &Keystroke,
@@ -202,6 +209,46 @@ impl DocumentView {
         self.close_overview();
         cx.notify();
         keystroke.key == "escape" && !keystroke.modifiers.modified()
+    }
+
+    /// 基本のキーの一覧を出しているか
+    pub(super) fn overview_shown(&self) -> bool {
+        self.key_guide.overview
+    }
+
+    /// キーを処理し終えたら、基本のキーの一覧をそのキーで閉じて、Vim（表表示では表の Vim）が `<Leader>` のあとの
+    /// キーを待っているかを覚え直す（`was_shown`: キーを受ける前に一覧を出していたか）。修飾キーだけの打鍵では
+    /// 変えない（`<Leader>` と続くキーの間に挟まっても、続くキーで閉じたままにする）
+    pub(super) fn note_overview_leader(
+        &mut self,
+        was_shown: bool,
+        keystroke: &Keystroke,
+        cx: &App,
+    ) {
+        if is_modifier(keystroke) {
+            return;
+        }
+        self.key_guide.closed_by_leader =
+            was_shown && !self.key_guide.overview && self.waits_after_leader(cx);
+    }
+
+    /// Vim（表表示では表の Vim）が `<Leader>` のあとのキーを待っているか
+    fn waits_after_leader(&self, cx: &App) -> bool {
+        let Some(vim) = self.active_vim() else {
+            return false;
+        };
+        let waiting = match self.body.table() {
+            Some(pane) => pane.read(cx).waiting(),
+            None => vim.waiting(),
+        };
+        matches!(waiting, Some(Waiting::Leader(_)))
+    }
+
+    /// `<Leader>` のあとのキーで呼ぶアプリのコマンド `command` を、呼ばずに捨てるか: 基本のキーの一覧をその
+    /// `<Leader>` のキーで閉じたなら、一覧を開く / 閉じるコマンドは閉じたままにする（開き直さない。`<Leader>?` で
+    /// 開いた一覧を、同じ `<Leader>?` で閉じられるように）
+    pub(super) fn keeps_overview_closed(&self, command: CommandId) -> bool {
+        command == CommandId::ToggleKeyGuide && self.key_guide.closed_by_leader
     }
 
     /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
