@@ -78,6 +78,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("mark_file_unsaved", "mark_format_changed"),
     ("default_wrap", "default_soft_wrap"),
     ("ShowFind", "OpenFind"),
+    ("ShowReplace", "OpenReplace"),
     ("FindCommand", "FindEffect"),
     ("DocumentCommand", "DocumentEffect"),
     ("TabsCommand", "TabsEffect"),

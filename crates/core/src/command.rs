@@ -82,7 +82,7 @@ command_ids! {
     RevealInFileManager => "file.reveal_in_file_manager",
     // 検索
     OpenFind => "find.open",
-    ShowReplace => "find.replace",
+    OpenReplace => "find.open_replace",
     FindNext => "find.next",
     FindPrevious => "find.previous",
     UseSelectionForFind => "find.use_selection",

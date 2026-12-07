@@ -48,11 +48,11 @@ use crate::actions::{
     FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
     FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
-    OpenFilter, OpenFind, OpenLog, OpenSettings, OpenSort, OpenSyntaxFolder, OpenThemesFolder,
-    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager,
-    SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
-    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
-    ShowReplace, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
+    OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
+    OpenThemesFolder, PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths,
+    RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
     ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
     ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
 };
@@ -956,7 +956,7 @@ pub fn commands() -> Vec<CommandRow> {
                 EditorMenuState::Plain,
             ),
         // 置換バー（macOS は Cmd-Option-F、Linux は Ctrl-H）
-        command(CommandId::ShowReplace, ShowReplace)
+        command(CommandId::OpenReplace, OpenReplace)
             .key_in(
                 GLOBAL_AND_INPUT,
                 PerOs {

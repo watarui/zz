@@ -93,7 +93,7 @@ gpui_kit::actions!(
         /// 検索バーを開く
         OpenFind,
         /// 検索・置換バーを開く
-        ShowReplace,
+        OpenReplace,
         CloseFind,
         FindNext,
         FindPrevious,

@@ -30,7 +30,7 @@ use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Label};
 use crate::actions::{
     CloseFind, FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
-    FocusPreviousFindField, OpenFind, ShowReplace, UseSelectionForFind,
+    FocusPreviousFindField, OpenFind, OpenReplace, UseSelectionForFind,
 };
 use crate::i18n::{t, tf};
 
@@ -307,9 +307,9 @@ impl DocumentView {
         self.send_find(FindEvent::Show(Panel::Find), window, cx);
     }
 
-    pub(super) fn show_replace(
+    pub(super) fn open_replace(
         &mut self,
-        _: &ShowReplace,
+        _: &OpenReplace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -722,7 +722,7 @@ impl DocumentView {
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             .on_action(cx.listener(Self::show_find))
-            .on_action(cx.listener(Self::show_replace))
+            .on_action(cx.listener(Self::open_replace))
             .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))

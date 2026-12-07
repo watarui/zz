@@ -5,7 +5,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::{act, keys, open, press, text, without_vim};
-use crate::actions::{OpenFind, ShowReplace};
+use crate::actions::{OpenFind, OpenReplace};
 
 /// フォーカスのある欄と、2 つの欄の中身（検索語・置換文字列）
 fn fields(
@@ -18,7 +18,7 @@ fn fields(
 #[gpui_kit::test]
 fn tab_cycles_through_the_find_and_replace_fields(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
-    act(cx, ShowReplace);
+    act(cx, OpenReplace);
     keys(cx, "two");
     press(cx, "tab");
     keys(cx, "2");
