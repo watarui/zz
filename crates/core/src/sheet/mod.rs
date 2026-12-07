@@ -11,6 +11,7 @@
 //!   空のテキストは、空のセル 1 つの行が 1 行。
 //! - 行ごとにセルの数が違ってもよい。列の数は、いちばん長い行に合わせる。
 
+pub mod a1;
 pub mod dimensions;
 pub mod edit;
 pub mod filter;
@@ -59,7 +60,7 @@ impl Delimiter {
     }
 }
 
-/// セルの位置（どちらも 0 始まり）
+/// セルの位置（どちらも 0 始まり）。表計算ソフトと同じ名前（`B11`）との読み書きは [`a1`]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CellPos {
     pub row: usize,
