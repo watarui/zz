@@ -367,7 +367,7 @@ pub(crate) fn side_by_side(
     for entry in condense(diff.changes, context) {
         match entry {
             CondensedLine::Line(LineChange::Removed { old, line }) => {
-                pairing.removed.push((old, line))
+                pairing.removed.push((old, line));
             }
             CondensedLine::Line(LineChange::Added { new, line }) => pairing.added.push((new, line)),
             CondensedLine::Line(LineChange::Same { old, new, line }) => {
