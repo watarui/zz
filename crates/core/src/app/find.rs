@@ -2,7 +2,7 @@
 //!
 //! 設計:
 //! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindEffect`] で返す。
-//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Query` にまとめる。
+//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Compiled` にまとめる。
 //!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
 //!   （Make Illegal States Unrepresentable）。
 //! - バーは 1 本で、開いていれば検索欄と置換欄の 2 つをいつも出す。検索で開くか置換で開くかの違いは、
@@ -103,7 +103,7 @@ impl std::fmt::Display for FindNotice {
 
 /// 組み立てたクエリと一致の一覧
 #[derive(Debug, Clone)]
-enum Query {
+enum Compiled {
     Ready {
         query: Pattern,
         matches: Vec<Range<usize>>,
@@ -120,7 +120,7 @@ pub struct FindBar {
     replacement: String,
     pattern_kind: PatternKind,
     case: CaseSensitivity,
-    query: Query,
+    query: Compiled,
 }
 
 impl Default for FindBar {
@@ -174,8 +174,8 @@ impl FindBar {
     #[must_use]
     pub fn matches(&self) -> &[Range<usize>] {
         match &self.query {
-            Query::Ready { matches, .. } => matches,
-            Query::Invalid(_) => &[],
+            Compiled::Ready { matches, .. } => matches,
+            Compiled::Invalid(_) => &[],
         }
     }
 
@@ -183,8 +183,8 @@ impl FindBar {
     #[must_use]
     pub fn current(&self) -> Option<usize> {
         match &self.query {
-            Query::Ready { current, .. } => *current,
-            Query::Invalid(_) => None,
+            Compiled::Ready { current, .. } => *current,
+            Compiled::Invalid(_) => None,
         }
     }
 
@@ -229,7 +229,7 @@ impl FindBar {
         if self.state == BarState::Hidden {
             return Vec::new();
         }
-        let Query::Ready {
+        let Compiled::Ready {
             matches, current, ..
         } = &self.query
         else {
@@ -254,8 +254,8 @@ impl FindBar {
     #[must_use]
     pub fn error(&self) -> Option<&PatternError> {
         match &self.query {
-            Query::Ready { .. } => None,
-            Query::Invalid(error) => Some(error),
+            Compiled::Ready { .. } => None,
+            Compiled::Invalid(error) => Some(error),
         }
     }
 
@@ -321,7 +321,7 @@ impl FindBar {
                 Vec::new()
             }
             FindEvent::SelectionChanged => {
-                if let Query::Ready {
+                if let Compiled::Ready {
                     matches, current, ..
                 } = &mut self.query
                 {
@@ -347,7 +347,7 @@ impl FindBar {
 
     /// 一致を数え直し、選択と同じ一致を選んでいることにする
     fn refresh<T: TextSource + ?Sized>(&mut self, text: &T, selection: &Range<usize>) {
-        if let Query::Ready {
+        if let Compiled::Ready {
             query,
             matches,
             current,
@@ -366,7 +366,7 @@ impl FindBar {
     ) -> Vec<FindEffect> {
         self.rebuild();
         self.refresh(text, selection);
-        let Query::Ready {
+        let Compiled::Ready {
             matches, current, ..
         } = &mut self.query
         else {
@@ -389,7 +389,7 @@ impl FindBar {
         selection: &Range<usize>,
         direction: Direction,
     ) -> Vec<FindEffect> {
-        let Query::Ready { query, .. } = &self.query else {
+        let Compiled::Ready { query, .. } = &self.query else {
             return vec![FindEffect::Beep];
         };
         let origin = match direction {
@@ -409,7 +409,7 @@ impl FindBar {
         text: &T,
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
-        let Query::Ready { query, .. } = &self.query else {
+        let Compiled::Ready { query, .. } = &self.query else {
             return vec![FindEffect::Beep];
         };
         let all = text.whole();
@@ -440,7 +440,7 @@ impl FindBar {
     }
 
     fn replace_all<T: TextSource + ?Sized>(&self, text: &T) -> Vec<FindEffect> {
-        let Query::Ready { query, .. } = &self.query else {
+        let Compiled::Ready { query, .. } = &self.query else {
             return vec![FindEffect::Beep];
         };
         let all = text.whole();
@@ -458,14 +458,14 @@ impl FindBar {
     }
 }
 
-fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Query {
+fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Compiled {
     match Pattern::new(pattern, kind, case) {
-        Ok(query) => Query::Ready {
+        Ok(query) => Compiled::Ready {
             query,
             matches: Vec::new(),
             current: None,
         },
-        Err(error) => Query::Invalid(error),
+        Err(error) => Compiled::Invalid(error),
     }
 }
 

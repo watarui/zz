@@ -45,7 +45,7 @@ pub struct DiffPreview {
 
 /// その場で計算する（バーの差分は選んだ範囲の書き換えで小さいので、裏へは回さない。上限の時刻は付ける）
 fn compute(diff: &mut Diff, job: Job) {
-    let _span = crate::instrument::span("diff.compute");
+    let _span = crate::instrument::span("diff_preview.compute");
     diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
 }
 
@@ -200,7 +200,7 @@ impl Render for DiffPreview {
                 .into_any_element()
         } else {
             uniform_list(
-                "diff-rows",
+                "diff-preview-rows",
                 count,
                 cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
             )
