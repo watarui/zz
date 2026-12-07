@@ -243,7 +243,7 @@ impl DocumentView {
     }
 
     /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::disposable`]）
-    pub fn generated(
+    pub fn disposable(
         config: AppConfig,
         host: Arc<dyn Host>,
         text: String,

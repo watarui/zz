@@ -431,7 +431,7 @@ impl Workspace {
                 let markdown = crate::languages::current()
                     .by_name("Markdown")
                     .unwrap_or_default();
-                DocumentView::generated(config, host, text, markdown, window, cx)
+                DocumentView::disposable(config, host, text, markdown, window, cx)
             }
             Open::File(path, loaded) => DocumentView::file(config, host, path, loaded, window, cx),
             Open::Restored {
