@@ -1,7 +1,7 @@
 //! 表の状態機械（`Table`）に起きたことを渡し、返った依頼のうち表の中で済むものを済ませて、残りを
 //! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面（`host` の解釈器）。
 //!
-//! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`GridPane`] のメソッド。
+//! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`TablePane`] のメソッド。
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,10 +12,10 @@ use zz_core::app::table::{Caret, Command, Draft, Event as GridEvent, Reaction, V
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 
-use super::{Effect, GridData, GridPane, Outcome};
+use super::{Effect, GridData, Outcome, TablePane};
 use crate::rope_text::RopeText;
 
-impl GridPane {
+impl TablePane {
     /// 起きたことを状態機械に渡し、返った依頼のうち表の中で済むものを済ませて、残りを返す。受け取らなかったら `None`。
     ///
     /// テキストの置き換えを頼まなかったら、描くための写しを入れ直し、カーソルを見える位置に保って、

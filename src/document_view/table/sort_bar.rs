@@ -21,7 +21,7 @@ use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::sort::{Resolved, SortQuery};
 
 use super::input::Ui;
-use super::{Effect, GridData, GridPane, Outcome};
+use super::{Effect, GridData, Outcome, TablePane};
 use crate::actions::SORT_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::t;
@@ -37,7 +37,7 @@ pub(super) struct SortBar {
 
 impl SortBar {
     /// 入力欄を作る（中身が変わったら見出しの印を直し、Enter で並べ替える）
-    pub(super) fn new(window: &mut Window, cx: &mut Context<GridPane>) -> (Self, Subscription) {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<TablePane>) -> (Self, Subscription) {
         let input = cx.new(|cx| InputState::new(window, cx));
         let changed =
             cx.subscribe_in(
@@ -103,7 +103,7 @@ impl SortBar {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// 並べ替えの入力欄を空で開いて（案内の書き方の例が見える）、フォーカスを置く。もう開いていれば、打ちかけの
     /// 中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
     /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）

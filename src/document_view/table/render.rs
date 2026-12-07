@@ -29,7 +29,7 @@ use zz_core::sheet::shown::Shown;
 use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
-use super::{GridData, GridPane, TABLE_ID};
+use super::{GridData, TABLE_ID, TablePane};
 use crate::document_view::editor::editor_background;
 // 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
 use crate::document_view::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
@@ -39,12 +39,12 @@ const HEAD_TINT: f32 = 0.08;
 
 /// `DataTable` に渡す、描くための写し。
 ///
-/// `DataTable` は描くたびにここを読む。描いている最中に表（[`GridPane`]）は読めないので、
-/// 表の側から変わるたびに写しを入れ直す（[`GridPane::sync_view`]）。
+/// `DataTable` は描くたびにここを読む。描いている最中に表（[`TablePane`]）は読めないので、
+/// 表の側から変わるたびに写しを入れ直す（[`TablePane::sync_view`]）。
 /// 写しからセルを描くのは `cells`。
 pub(super) struct GridDelegate {
     /// セルのマウスを回す先
-    pub(super) pane: WeakEntity<GridPane>,
+    pub(super) pane: WeakEntity<TablePane>,
     pub(super) data: Rc<GridData>,
     pub(super) cursor: CellPos,
     pub(super) selection: Option<Selection>,
@@ -105,7 +105,7 @@ impl Colors {
 impl GridDelegate {
     /// 表にした直後の写し（カーソルは左上、選択なし、すべての行を並べる）
     pub(super) fn new(
-        pane: WeakEntity<GridPane>,
+        pane: WeakEntity<TablePane>,
         data: Rc<GridData>,
         editor: Entity<TextareaState>,
         pinned: Option<usize>,
@@ -192,7 +192,7 @@ struct Snapshot {
     sort: Vec<ColumnSort>,
 }
 
-impl GridPane {
+impl TablePane {
     /// `DataTable` に、描くための写しを入れ直す
     pub(super) fn sync_view(&self, cx: &mut App) {
         let snapshot = self.snapshot();
@@ -274,7 +274,7 @@ impl GridPane {
     }
 }
 
-impl Render for GridPane {
+impl Render for TablePane {
     /// 表（`DataTable`）を描く。本文の場所に置くのはタブの画面（下に隠したエディタとファイルの受け口を重ねる）
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -325,7 +325,7 @@ impl Render for GridPane {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// セルのない所の右クリックが、どの行のものか。本体の行なら `DataTable` が覚えた右クリックの行
     /// （本体の何番目の行か）から決め、覚えた行は消す（`DataTable` の右クリックの印（行を枠で囲む）は出さない）。
     /// 固定した見出しの行は、押した高さで決める

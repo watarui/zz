@@ -16,7 +16,7 @@
 //! アクションは描いてあるエディタコンポーネントにしか届かないため。表のカーソルがあるセルの先頭にエディタのカーソルも
 //! 置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 //!
-//! 表（[`GridPane`]。Entity）とタブの画面（`DocumentView`）の約束:
+//! 表（[`TablePane`]。Entity）とタブの画面（`DocumentView`）の約束:
 //! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）にする。タブの画面は
 //!   ひとつの解釈器（`apply_table`）で並んだ順に当てる。
 //! - 道は 2 本。タブの画面から頼んだこと（起きたこと `GridEvent`・操作 [`Request`]）は、戻り値の `Outcome` で
@@ -29,7 +29,7 @@
 //!   アクションはタブの根の要素で受ける）。
 //!
 //! モジュールの分担:
-//! - このファイル: 表表示の間だけ持つ状態（[`GridPane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
+//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
 //!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
 //!   読めるよう `crate::actions` に置く）
 //! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
@@ -154,7 +154,7 @@ fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
 #[derive(Default)]
 pub(super) struct Outcome(Vec<Effect>);
 
-impl EventEmitter<Outcome> for GridPane {}
+impl EventEmitter<Outcome> for TablePane {}
 
 impl From<Effect> for Outcome {
     fn from(effect: Effect) -> Self {
@@ -217,7 +217,7 @@ pub(super) enum Effect {
     Settled,
     /// フォーカスを置き直す（セルを押した・バーを閉じた。どこにフォーカスがあっても）
     Refocus,
-    /// 右クリックメニュー（[`GridPane::context_menu`]。出す項目の範囲も）をここに出す。フォーカスを置き直したあとに
+    /// 右クリックメニュー（[`TablePane::context_menu`]。出す項目の範囲も）をここに出す。フォーカスを置き直したあとに
     /// 置く（項目の Action は、フォーカスのあるタブに届く）
     ContextMenu(Point<Pixels>, menus::MenuScope),
 }
@@ -285,7 +285,7 @@ impl SelectedCells {
 }
 
 /// 表表示の間だけ持つもの
-pub(super) struct GridPane {
+pub(super) struct TablePane {
     grid: table::Table,
     data: Rc<GridData>,
     table: Entity<TableState<GridDelegate>>,
@@ -315,7 +315,7 @@ pub(super) struct GridPane {
     _subscriptions: [Subscription; 4],
 }
 
-impl GridPane {
+impl TablePane {
     /// 絞り込みと並べ替えの入力欄の案内を入れる（設定を読み直して言語が変わったとき）
     pub(super) fn label_inputs(&self, label: super::Label, window: &mut Window, cx: &mut App) {
         self.filter.label_inputs(label, window, cx);

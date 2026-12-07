@@ -27,6 +27,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("KeyHintBand", "KeyGuideBand"),
     // 表（もとは Grid）
     ("Grid", "Table"),
+    ("GridPane", "TablePane"),
 ];
 
 /// フォルダの下の `.rs` すべて

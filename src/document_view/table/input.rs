@@ -7,7 +7,7 @@ use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 
 use super::menus::MenuTarget;
-use super::{Effect, GridPane, Outcome};
+use super::{Effect, Outcome, TablePane};
 
 /// マウスのボタンを押したまま動かして選んでいるもの
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl KeyFocus {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// キーを横取りして表の状態機械に渡すか（`on_holder`: フォーカスがタブの画面の置き場所にあるか）
     pub(super) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
         let editor = self.editor.read(cx);

@@ -16,7 +16,7 @@ use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
-use super::{Effect, GridData, GridPane, Outcome};
+use super::{Effect, GridData, Outcome, TablePane};
 use crate::actions::FILTER_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::{t, tf};
@@ -33,7 +33,7 @@ pub(super) struct FilterBar {
 
 impl FilterBar {
     /// 入力欄を作る（中身が変わったら絞り込み、Enter で表に戻る）
-    pub(super) fn new(window: &mut Window, cx: &mut Context<GridPane>) -> (Self, Subscription) {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<TablePane>) -> (Self, Subscription) {
         let input = cx.new(|cx| InputState::new(window, cx));
         let changed =
             cx.subscribe_in(
@@ -106,7 +106,7 @@ impl FilterBar {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// 絞り込みの条件を変えて、見せる行を決め直す。変わったら true（呼んだ側が `GridEvent::Filtered` を送る）
     fn set_filter(&mut self, query: &str) -> bool {
         if self.filter.query == query {

@@ -16,9 +16,9 @@ use super::filter::FilterBar;
 use super::input::Ui;
 use super::render::GridDelegate;
 use super::sort_bar::SortBar;
-use super::{GridData, GridPane, pinned_row};
+use super::{GridData, TablePane, pinned_row};
 
-impl GridPane {
+impl TablePane {
     /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_line` は付帯情報の写し）
     pub(super) fn new(
         data: GridData,

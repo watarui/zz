@@ -24,9 +24,9 @@ use zz_core::vim::{self, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{
-    Effect, GridData, GridPane, Outcome, Request, SortAToZ, SortAscending, SortDescending,
-    SortLargestFirst, SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst,
-    SortSmallestFirst, SortZToA, parse_sheet,
+    Effect, GridData, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
+    SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
+    SortZToA, TablePane, parse_sheet,
 };
 use crate::actions::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
@@ -105,7 +105,7 @@ impl DocumentView {
         let (settings, access) = (self.grid_settings(), self.document.access());
         let header_line = self.document.csv_header_line();
         let pane =
-            cx.new(|cx| GridPane::new(data, offset, settings, access, header_line, window, cx));
+            cx.new(|cx| TablePane::new(data, offset, settings, access, header_line, window, cx));
         let outcomes = cx.subscribe_in(
             &pane,
             window,
@@ -413,7 +413,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// 検索の一致を含むセルを求め直す（[`GridPane::refresh_found`]）。検索バーを開いていれば true
+    /// 検索の一致を含むセルを求め直す（[`TablePane::refresh_found`]）。検索バーを開いていれば true
     fn refresh_found_cells(&self, cx: &mut App) -> bool {
         let Some(pane) = self.body.table() else {
             return false;

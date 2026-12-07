@@ -13,7 +13,7 @@ use gpui_kit::{
     App, Bounds, Context, IntoElement, Pixels, Styled as _, Window, canvas, fill, point, px, size,
 };
 
-use super::GridPane;
+use super::TablePane;
 use super::metrics::row_height;
 use super::render::Colors;
 
@@ -83,7 +83,7 @@ impl Placement {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// 最後の行より下に列の縦線を引く `canvas`（表の場所いっぱいに重ねる。マウスは受けない）
     pub(super) fn column_lines(cx: &Context<Self>) -> impl IntoElement {
         let pane = cx.entity().downgrade();

@@ -9,9 +9,9 @@ use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
 use super::{
-    Effect, GridPane, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
+    Effect, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
     SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA,
+    SortZToA, TablePane,
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
@@ -229,7 +229,7 @@ impl MenuTarget {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
     pub(super) fn run(&mut self, request: Request, window: &mut Window, cx: &mut App) -> Outcome {
         match request {

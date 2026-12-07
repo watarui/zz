@@ -8,7 +8,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Pixels, px};
 use zz_core::sheet::dimensions;
 
-use super::GridPane;
+use super::TablePane;
 use super::metrics::estimate_widths;
 use super::render::GridDelegate;
 
@@ -29,7 +29,7 @@ impl GridDelegate {
     }
 }
 
-impl GridPane {
+impl TablePane {
     /// すべての列の幅を決め直す（`widths` が今の表から幅を決める）
     fn set_column_widths(
         &self,
