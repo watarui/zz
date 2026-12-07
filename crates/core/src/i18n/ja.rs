@@ -113,7 +113,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "A quirk that silently changes a character you did not type in Replace mode. Matching it gains nothing",
-        "置換モードで、打っていない文字を黙って変える癖。まねても得がない",
+        "Replace モードで、打っていない文字を黙って変える癖。まねても得がない",
     ),
     (
         "A sentence ends at `.` `!` `?` followed by a space or the line end. 。！？ do not end one, so `)` in Japanese text without spaces jumps to the next paragraph",
@@ -142,7 +142,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Added", "追加済み"),
     (
         "After Replace mode with Backspace, `Ctrl-w`, `Ctrl-u` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)",
-        "Backspace・`Ctrl-w`・`Ctrl-u`・Tab を打った置換モードのあとも、`\".` は置換モードが残した文字列を持つ（同じ `\".p` は同じ 3 つの空白を入れる）",
+        "Backspace・`Ctrl-w`・`Ctrl-u`・Tab を打ったReplace モードのあとも、`\".` はReplace モードが残した文字列を持つ（同じ `\".p` は同じ 3 つの空白を入れる）",
     ),
     ("After Z", "Z のあと"),
     ("After ] or [", "] か [ のあと"),
@@ -154,7 +154,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("After g", "g のあと"),
     (
         "After replacing a character with `r`, going back with Backspace in Replace mode (`R`) past where typing started also restores what `r` replaced (on a of `abc`: `rQlR<BS>` gives `abc`)",
-        "`r` で 1 文字を置き換えたあと、置換モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
+        "`r` で 1 文字を置き換えたあと、Replace モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
     ),
     ("After z", "z のあと"),
     ("Also", "ほかの書き方"),
@@ -703,15 +703,15 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode",
-        "置換モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して置換モードへ戻る",
+        "Replace モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行してReplace モードへ戻る",
     ),
     (
         "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)",
-        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻った直後に消すか、`Ctrl-w` か `Ctrl-u`（そのあとの Backspace も）で空白だけの行へ戻ると、元の文字が空白になることがある（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ）",
+        "Replace モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻った直後に消すか、`Ctrl-w` か `Ctrl-u`（そのあとの Backspace も）で空白だけの行へ戻ると、元の文字が空白になることがある（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ）",
     ),
     (
         "In Replace mode (`R`), text committed by a Japanese input method types over the characters after the cursor, one by one",
-        "置換モード（`R`）で日本語の入力メソッドが確定した文字は、カーソルの後ろの文字を 1 文字ずつ上書きする",
+        "Replace モード（`R`）で日本語の入力メソッドが確定した文字は、カーソルの後ろの文字を 1 文字ずつ上書きする",
     ),
     (
         "In Visual mode and after an operator, `an` selects the syntax node around the selection and `in` the node inside it; in Visual mode, `]n` `[n` select the next or previous node. They need a parser for the file type (a default of Neovim only)",
@@ -1267,7 +1267,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)",
-        "めったに打たない。置換モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
+        "めったに打たない。Replace モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
     ),
     (
         "Rarely typed. `0 Ctrl-d` deletes all the indent",
@@ -1910,7 +1910,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Type over the text (Replace mode)",
-        "上書きで入力する（置換モード）",
+        "上書きで入力する（Replace モード）",
     ),
     (
         "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed",
@@ -2102,7 +2102,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-r .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)",
-        "`\".` は置換モードで打ったキーを持ち、`\".p`（Insert モードの `Ctrl-r .`）はそれを Insert モードで打ち直す。Backspace は消し、Tab はそこから次のタブ位置まで埋める（`xab` の a の上で `R<Tab><Esc>` は 3 つの空白を入れ、そのあとの `\".p` は 4 つ入れる）",
+        "`\".` はReplace モードで打ったキーを持ち、`\".p`（Insert モードの `Ctrl-r .`）はそれを Insert モードで打ち直す。Backspace は消し、Tab はそこから次のタブ位置まで埋める（`xab` の a の上で `R<Tab><Esc>` は 3 つの空白を入れ、そのあとの `\".p` は 4 つ入れる）",
     ),
     (
         "`'.` jumps to the line of the last change, and `g;` `g,` go back and forth through the places of earlier changes",
