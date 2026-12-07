@@ -90,6 +90,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("ToggleThemeSelector", "SelectTheme"),
     ("toggle_theme_picker", "select_theme"),
     ("Purpose", "PaletteScope"),
+    ("pickers", "palette_sources"),
+    ("palette_host", "palette_control"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -2,9 +2,9 @@
 //!
 //! - ファイルの検索: 開いているタブ・最近使ったファイル・同じフォルダのファイルを候補にしてパレットに渡す。
 //!   プレビューのために、候補の中身を読む入口（[`FilePreviews`]）も一緒に渡す。
-//!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_host`]）。
+//!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_control`]）。
 //! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら設定ファイルの
-//!   `theme.preset` に書く。Esc などで閉じたら元のテーマに戻す（[`super::palette_host`]）。
+//!   `theme.preset` に書く。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
 //!
 //! 候補の並びとプレビューの切り出しは `zz-core` の [`file_finder`]。ディスクは [`Host`] 越しに読む。
 
@@ -19,7 +19,7 @@ use zz_core::config::NonBlank;
 
 use super::Workspace;
 use super::hosted::TabText;
-use super::palette_host::PaletteScope;
+use super::palette_control::PaletteScope;
 use crate::host::Host;
 use crate::i18n::tf;
 use crate::palette_view::{PaletteContent, PreviewSource};

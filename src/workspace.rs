@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | [`tab_bar`] | タイトルバー・タブの描画・右クリックメニュー | `tabs`（読むだけ）・`tab_bar` |
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
-//! | [`palette_host`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
+//! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く | （入口を通す） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
@@ -61,7 +61,7 @@ mod close;
 mod compare;
 mod config_watch;
 mod hosted;
-mod palette_host;
+mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
@@ -70,7 +70,7 @@ mod tab_bar;
 mod ui_tests;
 
 use hosted::{Deferred, Hosted};
-use palette_host::OpenPalette;
+use palette_control::OpenPalette;
 use recent_files::RecentFiles;
 use tab_bar::TabBarState;
 

@@ -41,7 +41,7 @@ use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 
 use super::Workspace;
-use super::palette_host::PaletteScope;
+use super::palette_control::PaletteScope;
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
