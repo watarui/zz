@@ -1,0 +1,23 @@
+# 見本の場面（cargo xtask shot key-guide-bottom）
+about = "カーソルが上にあるとき（gg）、基本のキーの一覧（<Space>?）が下の端に出る"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+# 先に下へ行ってから戻る（起動したときの位置にかかわらず gg で上へ戻ることを見る）
+[[step]]
+keys = "G"
+
+[[step]]
+keys = "gg"
+
+[[step]]
+keys = "<Space>?"
+
+[[step]]
+wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = true)"
+
+[[step]]
+shot = "overview"

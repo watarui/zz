@@ -3,7 +3,22 @@ name = "xtask"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "zz の配布物を作る（cargo xtask dist）。標準ライブラリだけで書く"
+description = "zz の配布物を作る（cargo xtask dist）。Linux では画面のない動作確認（cargo xtask shot）も"
+
+# 配布物を作る道具（dist・app）は標準ライブラリだけで書く。下は Linux の `shot` だけが使う
+# （どれも zz 本体や GPUI がすでに使っている crate。版もそろえる）
+[target.'cfg(target_os = "linux")'.dependencies]
+# 場面（scenes/*.toml）を読む
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+# sway の木（swaymsg -t get_tree）から zz のウインドウを探す
+serde_json = "1.0.154"
+# 画面のない sway へ、仮想のキーボードとマウスとしてつなぐ
+wayland-client = "0.31.15"
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+# 仮想のキーボードに渡すキー配列（US）を作り、文字から物理のキーを引く
+xkbcommon = "0.8.0"
 
 [lints]
 workspace = true

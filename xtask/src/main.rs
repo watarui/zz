@@ -1,8 +1,9 @@
-//! zz の配布物を作る。
+//! zz の配布物を作る。Linux では、画面のない動作確認（`shot`）も。
 //!
 //! ```sh
 //! cargo xtask dist    # 今の OS 向けの配布物を target/dist/ に作り、できたファイルのパスを出す
 //! cargo xtask app     # macOS: target/dist/zz.app だけ作る（手元で試すとき）
+//! cargo xtask shot    # Linux: scenes/ の場面を画面のない sway で流し、絵とログを target/shots/ に出す（shot.rs）
 //! ```
 //!
 //! - macOS（Apple Silicon）: `zz-<版>-aarch64-apple-darwin.dmg`（アドホック署名の `zz.app` 入り）
@@ -17,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 mod plist;
+#[cfg(target_os = "linux")]
+mod shot;
 
 /// 配布物を作る途中の失敗（どの手順で何が起きたか）
 #[derive(Debug)]
@@ -47,13 +50,16 @@ impl std::fmt::Display for Failure {
 
 type Outcome<T> = Result<T, Failure>;
 
-const USAGE: &str = "usage: cargo xtask <dist|app>";
+const USAGE: &str = "usage: cargo xtask <dist|app|shot>";
 
 /// アイコンの大きさ（iconset の決まり。それぞれ 1 倍と 2 倍を作る）
 const ICON_SIZES: [u32; 5] = [16, 32, 128, 256, 512];
 
 fn main() -> ExitCode {
     let task = std::env::args().nth(1);
+    if task.as_deref() == Some("shot") {
+        return shot();
+    }
     let result = match task.as_deref() {
         Some("dist") => dist(),
         Some("app") => app().map(|path| vec![path]),
@@ -70,6 +76,27 @@ fn main() -> ExitCode {
             eprintln!("xtask: {failure}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// 画面のない動作確認（Linux だけ）。場面が全部通れば成功
+fn shot() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        match shot::run(&args) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(error) => {
+                eprintln!("xtask: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        eprintln!("xtask: shot runs on Linux only (it needs a headless sway)");
+        ExitCode::FAILURE
     }
 }
 

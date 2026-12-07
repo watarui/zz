@@ -1,0 +1,506 @@
+//! 場面（`scenes/<名前>.toml`）の読み取り（純粋関数）。
+//!
+//! 1 場面 = zz の 1 回の起動。起動の前に作るファイルと設定、起動したあとに順に行う手順を書く。
+//! 書き間違いに早く気づけるよう、知らない項目は読み取りの失敗にする（CI の単体テストで `scenes/` を全部読む）。
+
+use std::fmt::Write as _;
+
+use serde::Deserialize;
+
+use super::keys::{self, Stroke};
+
+/// 既定の画面の大きさ（論理ピクセル）
+const DEFAULT_SIZE: [u32; 2] = [1280, 800];
+
+/// 既定のログの細かさ（`ZZ_LOG`）
+const DEFAULT_LOG_LEVEL: &str = "debug";
+
+/// キーやクリックを送ったあとの既定の待ち（ms）
+pub const DEFAULT_AFTER_MS: u64 = 300;
+
+/// `wait_log` の既定の上限（ms）
+const DEFAULT_WAIT_LOG_MS: u64 = 5000;
+
+/// ウインドウが出てから最初の手順までの既定の待ち（ms）
+const DEFAULT_STARTUP_WAIT_MS: u64 = 500;
+
+/// 場面全体の既定の上限（秒）。これを過ぎると sway と zz は自分で止まる（xtask が途中で落ちたときの後始末）
+const DEFAULT_TIMEOUT_SECS: u64 = 60;
+
+/// 読み取った場面
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    /// 何を見る場面か（`result.txt` の頭に書く）
+    pub about: String,
+    /// 画面の大きさ（論理ピクセル。幅・高さ）
+    pub size: [u32; 2],
+    /// 拡大率（1 なら絵は `size` と同じ画素数。2 なら縦横 2 倍）
+    pub scale: f64,
+    /// zz の設定ファイル（`config.toml`）の中身。`None` なら作らない
+    pub config: Option<String>,
+    /// `ZZ_LOG` に入れる細かさ
+    pub log_level: String,
+    /// zz の引数（作業フォルダからの相対パス）
+    pub open: Vec<String>,
+    /// 場面全体の上限（秒）
+    pub timeout_secs: u64,
+    /// ウインドウが出てから最初の手順までの待ち（ms）
+    pub startup_wait_ms: u64,
+    /// 起動の前に作業フォルダへ作るファイル
+    pub files: Vec<File>,
+    /// 起動したあとに順に行う手順
+    pub steps: Vec<Step>,
+}
+
+/// 起動の前に作るファイル
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    /// 作業フォルダからの相対パス（途中のフォルダも作る）
+    pub name: String,
+    /// 中身
+    pub text: String,
+    /// 書き込みを禁じる（権限を 0o444 にする）
+    pub read_only: bool,
+}
+
+/// 手順 1 つ
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// キーを送り、`after_ms` 待つ
+    Keys {
+        /// 書いたままの文字列（`result.txt` に出す）
+        source: String,
+        /// 送るキー
+        strokes: Vec<Stroke>,
+        /// 送ったあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// マウスのボタンを押して離し、`after_ms` 待つ
+    Click {
+        /// 押す場所（論理ピクセル。画面の左上から）
+        at: [f64; 2],
+        /// 押すボタン
+        button: Button,
+        /// 押したあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// マウスを動かすだけ（ホバー）
+    Move {
+        /// 動かす先（論理ピクセル）
+        at: [f64; 2],
+        /// 動かしたあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// 決まった時間だけ待つ（ms）
+    Wait(u64),
+    /// 絵を 1 枚撮る（`NN-<名前>.png`）
+    Shot(String),
+    /// ここまでのログに、この文字列を含む行があること
+    Log(String),
+    /// ログにこの文字列を含む行が出るまで待つ（上限つき。出なければ失敗）
+    WaitLog {
+        /// 探す文字列
+        text: String,
+        /// 上限（ms）
+        timeout_ms: u64,
+    },
+    /// sway の命令（`swaymsg` に渡す。ウインドウの大きさを変えるなど）
+    Sway {
+        /// 命令
+        command: String,
+        /// 送ったあとの待ち（ms）
+        after_ms: u64,
+    },
+}
+
+/// マウスのボタン
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+impl Button {
+    /// Linux の入力のボタンの番号（`linux/input-event-codes.h` の `BTN_*`）
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Left => 0x110,
+            Self::Right => 0x111,
+            Self::Middle => 0x112,
+        }
+    }
+}
+
+impl Step {
+    /// `result.txt` に書く 1 行の説明
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Keys { source, .. } => format!("keys {source:?}"),
+            Self::Click { at, button, .. } => format!("click {button:?} at {at:?}"),
+            Self::Move { at, .. } => format!("move to {at:?}"),
+            Self::Wait(ms) => format!("wait {ms} ms"),
+            Self::Shot(name) => format!("shot {name:?}"),
+            Self::Log(text) => format!("log {text:?}"),
+            Self::WaitLog { text, timeout_ms } => {
+                format!("wait_log {text:?} (up to {timeout_ms} ms)")
+            }
+            Self::Sway { command, .. } => format!("sway {command:?}"),
+        }
+    }
+}
+
+/// 絵のファイル名（`NN-<名前>.png`。`NN` は手順の番号で、1 から数える）
+pub fn shot_file_name(step_number: usize, name: &str) -> String {
+    format!("{step_number:02}-{name}.png")
+}
+
+/// TOML の形そのまま（読み取ったあと [`Scene`] に直す）
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScene {
+    about: String,
+    size: Option<[u32; 2]>,
+    scale: Option<f64>,
+    config: Option<String>,
+    log_level: Option<String>,
+    #[serde(default)]
+    open: Vec<String>,
+    timeout: Option<u64>,
+    startup_wait: Option<u64>,
+    #[serde(default)]
+    file: Vec<RawFile>,
+    #[serde(default)]
+    step: Vec<RawStep>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    name: String,
+    text: Option<String>,
+    lines: Option<usize>,
+    #[serde(default)]
+    read_only: bool,
+}
+
+/// 手順の TOML の形。動作の項目（`keys`・`click` など）はちょうど 1 つだけ書く
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStep {
+    keys: Option<String>,
+    click: Option<[f64; 2]>,
+    #[serde(rename = "move")]
+    move_to: Option<[f64; 2]>,
+    wait: Option<u64>,
+    shot: Option<String>,
+    log: Option<String>,
+    wait_log: Option<String>,
+    sway: Option<String>,
+    // 動作に添える項目
+    button: Option<Button>,
+    after: Option<u64>,
+    timeout: Option<u64>,
+}
+
+/// 場面を読む。失敗は、どこがおかしいかを書いた文
+pub fn parse(source: &str) -> Result<Scene, String> {
+    let raw: RawScene = toml::from_str(source).map_err(|error| error.to_string())?;
+    let size = raw.size.unwrap_or(DEFAULT_SIZE);
+    if size.contains(&0) {
+        return Err(format!("size must not be zero: {size:?}"));
+    }
+    let scale = raw.scale.unwrap_or(1.0);
+    if !(scale > 0.0 && scale <= 4.0) {
+        return Err(format!("scale must be in (0, 4]: {scale}"));
+    }
+    let files = raw
+        .file
+        .into_iter()
+        .map(file)
+        .collect::<Result<Vec<_>, _>>()?;
+    let steps = raw
+        .step
+        .into_iter()
+        .enumerate()
+        .map(|(index, raw)| step(raw).map_err(|error| format!("step {}: {error}", index + 1)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Scene {
+        about: raw.about,
+        size,
+        scale,
+        config: raw.config,
+        log_level: raw
+            .log_level
+            .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_string()),
+        open: raw.open,
+        timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
+        startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
+        files,
+        steps,
+    })
+}
+
+fn file(raw: RawFile) -> Result<File, String> {
+    if raw.name.is_empty()
+        || raw.name.starts_with('/')
+        || raw.name.split('/').any(|part| part == "..")
+    {
+        return Err(format!(
+            "file name must be a relative path inside the work folder: {:?}",
+            raw.name
+        ));
+    }
+    let text = match (raw.text, raw.lines) {
+        (Some(text), None) => text,
+        (None, Some(lines)) => numbered_lines(lines),
+        _ => {
+            return Err(format!(
+                "file {:?}: write exactly one of `text` and `lines`",
+                raw.name
+            ));
+        }
+    };
+    Ok(File {
+        name: raw.name,
+        text,
+        read_only: raw.read_only,
+    })
+}
+
+/// `lines = N` のファイルの中身: `line 1: …` から `line N: …` まで（行ごとに改行で終わる）
+pub fn numbered_lines(count: usize) -> String {
+    let mut text = String::new();
+    for n in 1..=count {
+        let _ = writeln!(
+            text,
+            "line {n}: the quick brown fox jumps over the lazy dog"
+        );
+    }
+    text
+}
+
+fn step(raw: RawStep) -> Result<Step, String> {
+    let after_ms = raw.after.unwrap_or(DEFAULT_AFTER_MS);
+    let mut actions = Vec::new();
+    if let Some(source) = raw.keys {
+        let strokes = keys::parse(&source)?;
+        actions.push(Step::Keys {
+            source,
+            strokes,
+            after_ms,
+        });
+    }
+    if let Some(at) = raw.click {
+        actions.push(Step::Click {
+            at,
+            button: raw.button.unwrap_or(Button::Left),
+            after_ms,
+        });
+    } else if raw.button.is_some() {
+        return Err("`button` goes with `click`".to_string());
+    }
+    if let Some(at) = raw.move_to {
+        actions.push(Step::Move { at, after_ms });
+    }
+    if let Some(ms) = raw.wait {
+        actions.push(Step::Wait(ms));
+    }
+    if let Some(name) = raw.shot {
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(format!("shot name must be [A-Za-z0-9_-]+: {name:?}"));
+        }
+        actions.push(Step::Shot(name));
+    }
+    if let Some(text) = raw.log {
+        actions.push(Step::Log(text));
+    }
+    if let Some(text) = raw.wait_log {
+        actions.push(Step::WaitLog {
+            text,
+            timeout_ms: raw.timeout.unwrap_or(DEFAULT_WAIT_LOG_MS),
+        });
+    } else if raw.timeout.is_some() {
+        return Err("`timeout` goes with `wait_log`".to_string());
+    }
+    if let Some(command) = raw.sway {
+        actions.push(Step::Sway { command, after_ms });
+    }
+    if raw.after.is_some()
+        && !actions.iter().any(|action| {
+            matches!(
+                action,
+                Step::Keys { .. } | Step::Click { .. } | Step::Move { .. } | Step::Sway { .. }
+            )
+        })
+    {
+        return Err("`after` goes with `keys`, `click`, `move` or `sway`".to_string());
+    }
+    match actions.len() {
+        1 => Ok(actions.remove(0)),
+        0 => Err("write one of keys, click, move, wait, shot, log, wait_log, sway".to_string()),
+        _ => Err("write only one action per step".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = r##"
+about = "カーソルが下にあるとき、基本のキーの一覧が上の端に見える"
+size = [1024, 600]
+open = ["sample.txt"]
+config = '''
+[log]
+level = "debug"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 3
+
+[[file]]
+name = "dir/note.md"
+text = "# note\n"
+read_only = true
+
+[[step]]
+keys = "G"
+
+[[step]]
+keys = "<Space>?"
+after = 800
+
+[[step]]
+shot = "overview"
+
+[[step]]
+log = "key guide: band placed at Top"
+
+[[step]]
+wait_log = "opened"
+timeout = 2000
+
+[[step]]
+click = [10.5, 20]
+button = "right"
+
+[[step]]
+move = [1, 2]
+
+[[step]]
+wait = 100
+
+[[step]]
+sway = "floating enable"
+"##;
+
+    #[test]
+    fn reads_every_kind_of_item() {
+        let scene = parse(EXAMPLE).unwrap();
+        assert_eq!(scene.size, [1024, 600]);
+        assert!((scene.scale - 1.0).abs() < f64::EPSILON);
+        assert_eq!(scene.open, ["sample.txt"]);
+        assert_eq!(scene.config.as_deref(), Some("[log]\nlevel = \"debug\"\n"));
+        assert_eq!(scene.log_level, "debug");
+        assert_eq!(scene.files.len(), 2);
+        assert_eq!(scene.files[0].text.lines().count(), 3);
+        assert!(!scene.files[0].read_only);
+        assert_eq!(scene.files[1].name, "dir/note.md");
+        assert!(scene.files[1].read_only);
+        assert_eq!(scene.steps.len(), 9);
+        assert!(matches!(
+            &scene.steps[0],
+            Step::Keys {
+                after_ms: DEFAULT_AFTER_MS,
+                ..
+            }
+        ));
+        assert!(matches!(&scene.steps[1], Step::Keys { after_ms: 800, .. }));
+        assert_eq!(scene.steps[2], Step::Shot("overview".to_string()));
+        assert_eq!(
+            scene.steps[3],
+            Step::Log("key guide: band placed at Top".to_string())
+        );
+        assert_eq!(
+            scene.steps[4],
+            Step::WaitLog {
+                text: "opened".to_string(),
+                timeout_ms: 2000
+            }
+        );
+        assert_eq!(
+            scene.steps[5],
+            Step::Click {
+                at: [10.5, 20.0],
+                button: Button::Right,
+                after_ms: DEFAULT_AFTER_MS
+            }
+        );
+        assert_eq!(scene.steps[7], Step::Wait(100));
+    }
+
+    #[test]
+    fn fills_defaults() {
+        let scene = parse("about = \"x\"").unwrap();
+        assert_eq!(scene.size, DEFAULT_SIZE);
+        assert_eq!(scene.config, None);
+        assert_eq!(scene.log_level, DEFAULT_LOG_LEVEL);
+        assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
+        assert_eq!(scene.startup_wait_ms, DEFAULT_STARTUP_WAIT_MS);
+        assert!(scene.files.is_empty() && scene.steps.is_empty() && scene.open.is_empty());
+    }
+
+    #[test]
+    fn rejects_typos_and_ambiguous_steps() {
+        // 知らない項目（綴りの間違い）
+        assert!(parse("about = \"x\"\nsiz = [1, 2]").is_err());
+        assert!(parse("about = \"x\"\n[[step]]\nkey = \"G\"").is_err());
+        // about がない
+        assert!(parse("size = [1, 2]").is_err());
+        // 1 つの手順に動作が 2 つ・0 こ
+        let two = parse("about = \"x\"\n[[step]]\nkeys = \"G\"\nshot = \"a\"").unwrap_err();
+        assert!(two.contains("step 1"), "{two}");
+        assert!(parse("about = \"x\"\n[[step]]\nafter = 3").is_err());
+        // 添える項目の場所の間違い
+        assert!(parse("about = \"x\"\n[[step]]\nshot = \"a\"\nafter = 3").is_err());
+        assert!(parse("about = \"x\"\n[[step]]\nkeys = \"a\"\ntimeout = 3").is_err());
+        assert!(parse("about = \"x\"\n[[step]]\nkeys = \"a\"\nbutton = \"left\"").is_err());
+        // 絵の名前はファイル名に使える文字だけ
+        assert!(parse("about = \"x\"\n[[step]]\nshot = \"a b\"").is_err());
+        // キーの書き方の間違いは、読み取りの時点で分かる
+        assert!(parse("about = \"x\"\n[[step]]\nkeys = \"<Spcae>\"").is_err());
+    }
+
+    #[test]
+    fn rejects_bad_files() {
+        let both = "about = \"x\"\n[[file]]\nname = \"a\"\ntext = \"\"\nlines = 1";
+        assert!(parse(both).is_err());
+        assert!(parse("about = \"x\"\n[[file]]\nname = \"a\"").is_err());
+        assert!(parse("about = \"x\"\n[[file]]\nname = \"/etc/a\"\nlines = 1").is_err());
+        assert!(parse("about = \"x\"\n[[file]]\nname = \"../a\"\nlines = 1").is_err());
+        assert!(parse("about = \"x\"\nsize = [0, 1]").is_err());
+        assert!(parse("about = \"x\"\nscale = 0.0").is_err());
+    }
+
+    #[test]
+    fn numbered_lines_end_with_newlines() {
+        assert_eq!(numbered_lines(0), "");
+        let text = numbered_lines(200);
+        assert_eq!(text.lines().count(), 200);
+        assert!(text.starts_with("line 1: "));
+        assert!(text.ends_with("line 200: the quick brown fox jumps over the lazy dog\n"));
+    }
+
+    #[test]
+    fn shot_files_are_numbered_by_step() {
+        assert_eq!(shot_file_name(3, "overview"), "03-overview.png");
+        assert_eq!(shot_file_name(12, "a"), "12-a.png");
+    }
+}

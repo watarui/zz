@@ -1,0 +1,26 @@
+# 見本の場面（cargo xtask shot replace-preview）。検索バーにはログがないので、確かめは絵で行う
+about = "検索バー（<Space>/）で fox を探し、Tab で置換の欄へ移って cat と打ち、Ctrl-Enter で置換のプレビューを出す"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+shot = "found"
+
+[[step]]
+keys = "<Tab>cat"
+
+[[step]]
+keys = "<C-Enter>"
+after = 800
+
+[[step]]
+shot = "preview"
