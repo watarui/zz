@@ -248,7 +248,7 @@ fn palette_has_the_header_row_entries_in_both_languages(cx: &mut TestAppContext)
     ] {
         let entry = all
             .iter()
-            .find(|entry| entry.english == english)
+            .find(|entry| entry.name == english)
             .expect("the palette has the entry");
         assert_eq!(entry.label, label);
         assert!(

@@ -28,7 +28,7 @@ impl Ex {
                 .iter()
                 .map(|entry| {
                     SearchTerms::new(
-                        std::iter::once(entry.english.clone()).chain(entry.search_terms()),
+                        std::iter::once(entry.name.clone()).chain(entry.search_terms()),
                     )
                 })
                 .collect(),

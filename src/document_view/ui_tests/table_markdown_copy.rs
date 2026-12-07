@@ -40,7 +40,7 @@ fn unsaved(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
 fn run_palette(cx: &mut VisualTestContext, english: &str) {
     let action = entries(Scope::Document { others: &[] })
         .into_iter()
-        .filter(|entry| entry.english == english)
+        .filter(|entry| entry.name == english)
         .find_map(|entry| match entry.run {
             Run::Action(action) => Some(action),
             _ => None,
@@ -79,7 +79,7 @@ fn palette_entry_is_named_in_both_languages(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "p.csv", PRICES, table);
     let entry = entries(Scope::Document { others: &[] })
         .into_iter()
-        .find(|entry| entry.english == "table: copy as markdown")
+        .find(|entry| entry.name == "table: copy as markdown")
         .expect("the palette has the entry");
     assert_eq!(entry.label, "Table: Copy as Markdown");
     assert!(

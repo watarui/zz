@@ -91,7 +91,7 @@ impl Commands {
         self.shown
             .iter()
             .filter_map(|ranked| self.entries.get(ranked.index))
-            .map(|entry| entry.english.clone())
+            .map(|entry| entry.name.clone())
             .collect()
     }
 
@@ -143,7 +143,7 @@ pub(super) fn entry_row(
 /// 項目の行に出す名前（[`palette::Entry::texts`] の 0 番目）と添え書き（1 番目）と、それぞれの強調する文字
 fn marked(entry: &palette::Entry, positions: &[(usize, usize)]) -> (Marked, Marked) {
     (
-        Marked::new(entry.english.clone(), positions, 0),
+        Marked::new(entry.name.clone(), positions, 0),
         Marked::new(entry.label.clone(), positions, 1),
     )
 }
