@@ -1355,12 +1355,15 @@ fn moves_lines(vim: &Harness, key: &str) -> bool {
 #[derive(Default)]
 struct MovedMarks {
     stale: Vec<Mark>,
+    /// `gc` で行をコメントにした・外したときの `''`（と、`''` を決め直すときに戻る 1 つ前のもの）。Neovim の `gc` は
+    /// 行を置き換え（`nvim_buf_set_lines`）、ほかの印とジャンプリストは `lockmarks` で残すが、`''` は消す。zz は残す
+    forgotten_context: Vec<Mark>,
 }
 
 impl MovedMarks {
     /// 次に `key` を打つと、行を動かす編集のときに覚えていた位置へ動く
     fn used(&self, vim: &Harness, key: &str) -> bool {
-        if self.stale.is_empty() {
+        if self.stale.is_empty() && self.forgotten_context.is_empty() {
             return false;
         }
         let memory = &vim.vim.memory;
@@ -1371,10 +1374,10 @@ impl MovedMarks {
                     "`" => '\'',
                     _ => key.chars().next().unwrap_or_default(),
                 };
-                memory
-                    .marks
-                    .get(&name)
-                    .is_some_and(|mark| self.stale.contains(mark))
+                memory.marks.get(&name).is_some_and(|mark| {
+                    self.stale.contains(mark)
+                        || (name == '\'' && self.forgotten_context.contains(mark))
+                })
             }
             None if vim.vim.mode == Mode::Normal
                 && pending.operator.is_none()
@@ -1392,7 +1395,9 @@ impl MovedMarks {
 
     /// `key` を打ったあと（打つ前のテキストは `before`。`moves` は行を動かす Ex コマンド）: 行の数が変わった・
     /// 2 行以上が変わった（`gq` で行をつないで分け直した・`:m` で入れ替えたものも含む）なら、今覚えている位置を
-    /// すべて動いたものにする（1 行の中の編集では、Neovim も印を動かさない）
+    /// すべて動いたものにする（1 行の中の編集では、Neovim も印を動かさない）。行をコメントにした・外した
+    /// （[`toggles_comment`]）なら、`''` を消えたものにする（[`Self::forgotten_context`]。`gc` がどの行を置き換えたかは
+    /// テキストからは決めきれないので、`''` がどの行にあっても）
     fn note(&mut self, vim: &Harness, before: &str, moves: bool) {
         let before: Vec<&str> = before.split('\n').collect();
         let after: Vec<&str> = vim.text.as_str().split('\n').collect();
@@ -1401,14 +1406,31 @@ impl MovedMarks {
             .zip(&after)
             .filter(|(before, after)| before != after)
             .count();
+        let memory = &vim.vim.memory;
+        if before.len() == after.len()
+            && before
+                .iter()
+                .zip(&after)
+                .any(|(before, after)| toggles_comment(before, after))
+        {
+            self.forgotten_context
+                .extend(memory.marks.get(&'\'').copied());
+            self.forgotten_context.extend(memory.unsettled_jump);
+        }
         if !(moves || before.len() != after.len() || changed >= 2) {
             return;
         }
-        let memory = &vim.vim.memory;
         self.stale.extend(memory.marks.values().copied());
         self.stale.extend(memory.unsettled_jump);
         self.stale.extend(memory.jumps.places());
     }
+}
+
+/// 行 `before` を `gc` でコメントにした・外したと見える（`//` を足した・外しただけ。zz と Neovim の `commentstring` は
+/// `// %s`）。`I// ` と打った・`x` で消したものも入るが、比べないほうへ倒す
+fn toggles_comment(before: &str, after: &str) -> bool {
+    let bare = |line: &str| line.replace("// ", "").replace("//", "");
+    before != after && bare(before) == bare(after)
 }
 
 /// `j` `k` で保ちたい列（決めていなければカーソルの列）
@@ -2307,6 +2329,9 @@ fn only_places_remembered_before_lines_moved_are_skipped() {
         ("|a\nb\nc", "maGdd`a"),
         ("|a\na\nb", "G:m0<CR><C-o>"),
         ("|a\nb\nc", "G:%s/./Z/<CR>``"),
+        // `gc` のあとの `''`（Neovim は消すので `` ` `` `` ` `` は失敗する）。乱数の差分テストの種 2 で見つかった例
+        ("b|ar\n009", "\".gcc:2<CR>3<C-i>``"),
+        ("|a\nb", "gcc:2<CR>''"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2320,6 +2345,10 @@ fn only_places_remembered_before_lines_moved_are_skipped() {
         ("|ab\ncd\nef", "ddjgg<C-o>"),
         ("|ab\ncd\nef", "ddjgg''"),
         ("|ab\ncd", "Gdd"),
+        // `gc` は `''` だけを消す（ほかの印とジャンプリストは残す）。`gc` のあとで覚えた `''` も比べる
+        ("|a\nb\nc", "Ggggcc<C-o>"),
+        ("a|b\nc\nd", "magcc:3<CR>`a"),
+        ("|a\nb\nc", "gccjG''"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
@@ -2739,6 +2768,10 @@ fn jumps_are_compared_with_neovim() {
             ("a (bc) <x>|y</x>\nz\nq", "yitj<C-o>"),
             ("a (bc)\n|z\nq", "di(k<C-o>"),
             ("a (bc)\n|z\nq", "di(k''"),
+            // `gc` のあとも、ほかの印とジャンプリストは残る（Neovim は `''` だけを消す）
+            ("|a\nb\nc", "Ggggcc<C-o>"),
+            ("a|b\nc\nd", "magcc:3<CR>`a"),
+            ("|a\nb\nc", "gccjG''"),
             // オペレータのあとの `Ctrl-O` は打ちかけを捨てる。Visual では何もしない
             (lines, "3G5Gd<C-o>j"),
             (lines, "3G5Gv<C-o>d"),
