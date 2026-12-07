@@ -1087,7 +1087,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("d"))
             .palette(
                 PaletteGroup::Document,
-                "editor: select next occurrence",
+                "edit: select next occurrence",
                 zz_core::text!("Select Next Occurrence"),
                 &["multi cursor"],
             )
@@ -1100,7 +1100,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(Toggle("w"))
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle soft wrap",
+                "edit: toggle soft wrap",
                 zz_core::text!("Toggle Soft Wrap"),
                 &[],
                 PaletteRun::Document(DocumentEvent::SetOption(VimOption::Wrap, vim::Toggle::Flip)),
@@ -1110,7 +1110,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(Toggle("l"))
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle line numbers",
+                "edit: toggle line numbers",
                 zz_core::text!("Toggle Line Numbers"),
                 &[],
                 PaletteRun::Document(DocumentEvent::SetOption(
@@ -1126,7 +1126,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(Toggle("i"))
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle invisibles",
+                "edit: toggle invisibles",
                 zz_core::text!("Toggle Invisibles"),
                 &["whitespace list"],
                 PaletteRun::Document(DocumentEvent::SetOption(
@@ -1138,7 +1138,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::ToggleReadOnly, ToggleReadOnly)
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle read only",
+                "edit: toggle read only",
                 zz_core::text!("Toggle Read-Only"),
                 &["lock"],
                 PaletteRun::Document(DocumentEvent::ToggleReadOnly),

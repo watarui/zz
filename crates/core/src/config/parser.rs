@@ -695,7 +695,7 @@ color = "#808080"
 [keys.shortcuts]
 "workspace.save" = "ctrl-s"
 "edit.select_all" = ["ctrl-a", "super-a"]
-"editor.select_next_occurrence" = []
+"edit.select_next_occurrence" = []
 "#,
         )
         .unwrap();

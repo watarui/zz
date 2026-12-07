@@ -172,7 +172,7 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     act(cx, crate::workspace::SelectTab1);
     act(cx, crate::workspace::SelectLastTab);
     assert_eq!(wraps(&workspace, cx), [true, true]);
-    run_from_palette(cx, "editor: toggle soft wrap");
+    run_from_palette(cx, "edit: toggle soft wrap");
     assert_eq!(wraps(&workspace, cx), [true, false]);
 }
 
@@ -216,7 +216,7 @@ fn an_editing_vim_command_in_a_read_only_tab_is_refused_and_leaves_the_command_l
 ) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_vim(cx, &host);
-    run_from_palette(cx, "editor: toggle read only");
+    run_from_palette(cx, "edit: toggle read only");
     press(cx, ":");
     input(cx, "s/a/z/");
     press(cx, "enter");

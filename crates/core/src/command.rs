@@ -95,12 +95,12 @@ command_ids! {
     Copy => "edit.copy",
     Paste => "edit.paste",
     SelectAll => "edit.select_all",
-    SelectNextOccurrence => "editor.select_next_occurrence",
+    SelectNextOccurrence => "edit.select_next_occurrence",
     // 表示の切り替え
-    ToggleSoftWrap => "editor.toggle_soft_wrap",
-    ToggleLineNumbers => "editor.toggle_line_numbers",
-    ToggleInvisibles => "editor.toggle_invisibles",
-    ToggleReadOnly => "editor.toggle_read_only",
+    ToggleSoftWrap => "edit.toggle_soft_wrap",
+    ToggleLineNumbers => "edit.toggle_line_numbers",
+    ToggleInvisibles => "edit.toggle_invisibles",
+    ToggleReadOnly => "edit.toggle_read_only",
     // 表（CSV / TSV）
     ToggleTable => "table.toggle",
     InsertRowAbove => "table.insert_row_above",
