@@ -17,8 +17,8 @@ use std::pin::Pin;
 use std::time::SystemTime;
 
 use gpui_kit::App;
-use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
@@ -98,10 +98,10 @@ pub trait Host: Send + Sync {
     fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
     /// 最近使ったファイルを読む（ない・読めないときは空）
-    fn load_recent(&self, limit: usize) -> Recent;
+    fn load_recent(&self, limit: usize) -> RecentFiles;
 
     /// 最近使ったファイルを書き出す
-    fn save_recent(&self, recent: &Recent) -> std::io::Result<()>;
+    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()>;
 
     /// コマンドパレットで最近使ったコマンドを読む（ない・読めないときは空）
     fn load_recent_commands(&self) -> RecentCommands;
@@ -259,11 +259,11 @@ impl Host for Disk {
         crate::session::persist(session)
     }
 
-    fn load_recent(&self, limit: usize) -> Recent {
+    fn load_recent(&self, limit: usize) -> RecentFiles {
         crate::recent_store::load(limit)
     }
 
-    fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
+    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()> {
         crate::recent_store::save(recent)
     }
 

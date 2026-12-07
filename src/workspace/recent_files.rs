@@ -1,19 +1,19 @@
 //! 最近使ったファイル（パレットとメニューから開き直す）。
 //!
-//! 一覧の決まり（順・上限・重複）は `zz-core` の [`Recent`]。ここは変わったときの書き出しと、
+//! 一覧の決まり（順・上限・重複）は `zz-core` の [`RecentFiles`]。ここは変わったときの書き出しと、
 //! メニューの作り直しをまとめる。[`super::Workspace`] は「開いた」「上限が変わった」を知らせるだけでよい。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::App;
-use zz_core::app::recent::Recent;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::config::AppConfig;
 
 use crate::host::Host;
 
 pub(super) struct RecentFilesTracker {
-    list: Recent,
+    list: RecentFiles,
     /// 一覧を読み書きする所
     host: Arc<dyn Host>,
 }
@@ -73,5 +73,5 @@ impl RecentFilesTracker {
 
 /// 最近使ったファイルを覚えておく数（設定の `files.recent`）
 fn limit(config: &AppConfig) -> usize {
-    usize::try_from(config.files.recent).unwrap_or(Recent::DEFAULT_LIMIT)
+    usize::try_from(config.files.recent).unwrap_or(RecentFiles::DEFAULT_LIMIT)
 }

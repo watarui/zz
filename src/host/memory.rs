@@ -3,8 +3,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
@@ -442,11 +442,11 @@ impl Host for MemoryHost {
         Ok(())
     }
 
-    fn load_recent(&self, limit: usize) -> Recent {
-        Recent::from_saved(lock(&self.recent).clone(), limit)
+    fn load_recent(&self, limit: usize) -> RecentFiles {
+        RecentFiles::from_saved(lock(&self.recent).clone(), limit)
     }
 
-    fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
+    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()> {
         *lock(&self.recent) = recent.paths().to_vec();
         Ok(())
     }
