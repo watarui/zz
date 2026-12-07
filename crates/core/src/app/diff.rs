@@ -40,7 +40,7 @@ pub enum DiffLayout {
 
 /// どこまで出すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
+pub enum DiffScope {
     /// 変更の前後の数行だけ（それ以外はまとめて省く）
     Changes,
     /// 全行
@@ -103,7 +103,7 @@ pub struct Job {
     generation: u64,
     old: Arc<str>,
     new: Arc<str>,
-    scope: Scope,
+    scope: DiffScope,
     granularity: Granularity,
     /// もう比べてあれば、その結果（範囲を切り替えただけなら、差分は取り直さない）
     compared: Option<Compared>,
@@ -138,8 +138,8 @@ impl Job {
             }
         });
         let all = match self.scope {
-            Scope::Changes => None,
-            Scope::All => Some(line_diff::expand(&compared.rows, &self.old)),
+            DiffScope::Changes => None,
+            DiffScope::All => Some(line_diff::expand(&compared.rows, &self.old)),
         };
         Computed {
             generation: self.generation,
@@ -422,7 +422,7 @@ pub struct Diff {
     new: Side,
     direction: Direction,
     layout: DiffLayout,
-    scope: Scope,
+    scope: DiffScope,
     granularity: Granularity,
     /// 最後に頼んだ計算の世代（これと違う結果は古いので受け取らない）
     generation: u64,
@@ -443,7 +443,7 @@ impl Diff {
             new,
             direction: Direction::LeftToRight,
             layout: DiffLayout::Unified,
-            scope: Scope::Changes,
+            scope: DiffScope::Changes,
             granularity,
             generation: 0,
             state: State::Computing(None),
@@ -494,8 +494,8 @@ impl Diff {
     /// 変更箇所だけ / 全行を切り替える（比べてあれば差分は取り直さない。返る [`Job`] は行を作り直すだけ）
     pub fn toggle_scope(&mut self) -> Job {
         self.scope = match self.scope {
-            Scope::Changes => Scope::All,
-            Scope::All => Scope::Changes,
+            DiffScope::Changes => DiffScope::All,
+            DiffScope::All => DiffScope::Changes,
         };
         let compared = match &self.state {
             State::Computing(compared) => compared.clone(),
@@ -563,7 +563,7 @@ impl Diff {
     }
 
     #[must_use]
-    pub fn scope(&self) -> Scope {
+    pub fn scope(&self) -> DiffScope {
         self.scope
     }
 

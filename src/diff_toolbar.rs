@@ -14,7 +14,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::diff::{Diff, DiffLayout, Direction, Scope, Status};
+use zz_core::app::diff::{Diff, DiffLayout, DiffScope, Direction, Status};
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
@@ -161,7 +161,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
                 .xsmall()
                 .icon(IconName::ListFilter)
                 .tooltip(t("Show Changes Only"))
-                .selected(diff.scope() == Scope::Changes)
+                .selected(diff.scope() == DiffScope::Changes)
                 .on_click(cx.listener(|this, _, window, cx| this.on_toggle_scope(window, cx))),
         )
 }

@@ -43,7 +43,7 @@ fn split(diff: &Diff) -> Option<(Listing, Listing)> {
 fn starts_unified_with_changes_only() {
     let diff = diff("a\nb\n", "a\nc\n");
     assert_eq!(diff.layout(), DiffLayout::Unified);
-    assert_eq!(diff.scope(), Scope::Changes);
+    assert_eq!(diff.scope(), DiffScope::Changes);
     assert_eq!(diff.status(), Status::Ready(Precision::Exact));
     assert_eq!(
         diff.counts(),
@@ -140,7 +140,7 @@ fn all_scope_has_no_skipped_lines() {
     };
     assert_eq!(skipped(&diff), 2);
     let job = diff.toggle_scope();
-    assert_eq!(diff.scope(), Scope::All);
+    assert_eq!(diff.scope(), DiffScope::All);
     assert_eq!(diff.status(), Status::Computing);
     finish(&mut diff, job);
     assert_eq!(skipped(&diff), 0);
@@ -329,7 +329,7 @@ proptest::proptest! {
 }
 
 /// 最初からその向き・並べ方・範囲で作って計算した差分
-fn built(old: &str, new: &str, direction: Direction, layout: DiffLayout, scope: Scope) -> Diff {
+fn built(old: &str, new: &str, direction: Direction, layout: DiffLayout, scope: DiffScope) -> Diff {
     let (mut diff, _) = Diff::new(side("", old), side("", new));
     diff.direction = direction;
     diff.layout = layout;
@@ -360,7 +360,7 @@ proptest::proptest! {
         }
         for _ in 0..toggles { toggled.toggle_layout(); }
         let (first, second) = if reversed { (&new, &old) } else { (&old, &new) };
-        let scope = if all { Scope::All } else { Scope::Changes };
+        let scope = if all { DiffScope::All } else { DiffScope::Changes };
         let fresh = built(first, second, toggled.direction(), toggled.layout(), scope);
         proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
         proptest::prop_assert_eq!(toggled.counts(), fresh.counts());

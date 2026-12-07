@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{DiffLayout, Direction, Granularity, Listings, Scope, Side, Status};
+use zz_core::app::diff::{DiffLayout, DiffScope, Direction, Granularity, Listings, Side, Status};
 use zz_core::config::AppConfig;
 use zz_core::sheet::Delimiter;
 use zz_core::transform::line_diff::Precision;
@@ -84,7 +84,10 @@ fn open_as<'a>(
 }
 
 /// 今の並べ方・どこまで出すか・向き
-fn state(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> (DiffLayout, Scope, Direction) {
+fn state(
+    view: &Entity<DiffView>,
+    cx: &mut VisualTestContext,
+) -> (DiffLayout, DiffScope, Direction) {
     view.read_with(cx, |view, _| {
         (view.diff.layout(), view.diff.scope(), view.diff.direction())
     })
@@ -145,7 +148,11 @@ fn starts_as_one_unified_listing_of_the_changes(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     assert_eq!(
         state(&view, cx),
-        (DiffLayout::Unified, Scope::Changes, Direction::LeftToRight)
+        (
+            DiffLayout::Unified,
+            DiffScope::Changes,
+            Direction::LeftToRight
+        )
     );
     assert_eq!(shown(&view, cx).len(), 1);
     assert_eq!(shown(&view, cx), expected(&view, cx));
@@ -217,12 +224,12 @@ fn the_scope_button_shows_all_lines_and_back(cx: &mut TestAppContext) {
     // 変更から離れた行は省いている
     assert!(shown(&view, cx)[0].contains('⋯'), "{:?}", shown(&view, cx));
     click(cx, "diff-scope");
-    assert_eq!(state(&view, cx).1, Scope::All);
+    assert_eq!(state(&view, cx).1, DiffScope::All);
     assert_eq!(shown(&view, cx), expected(&view, cx));
     assert!(!shown(&view, cx)[0].contains('⋯'));
     assert!(shown(&view, cx)[0].contains("line 1\n"));
     click(cx, "diff-scope");
-    assert_eq!(state(&view, cx).1, Scope::Changes);
+    assert_eq!(state(&view, cx).1, DiffScope::Changes);
     assert_eq!(shown(&view, cx), expected(&view, cx));
 }
 
@@ -234,7 +241,7 @@ fn the_scope_action_toggles_the_scope_side_by_side_too(cx: &mut TestAppContext) 
     click(cx, "diff-split");
     act(cx, ToggleDiffScope);
     assert_eq!(state(&view, cx).0, DiffLayout::Split);
-    assert_eq!(state(&view, cx).1, Scope::All);
+    assert_eq!(state(&view, cx).1, DiffScope::All);
     assert_eq!(shown(&view, cx), expected(&view, cx));
 }
 
@@ -678,7 +685,7 @@ fn switching_while_computing_shows_only_the_latest_result(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(
         state(&view, cx),
-        (DiffLayout::Split, Scope::All, Direction::RightToLeft)
+        (DiffLayout::Split, DiffScope::All, Direction::RightToLeft)
     );
     let shown = shown(&view, cx);
     assert_eq!(shown, expected(&view, cx));
@@ -793,7 +800,7 @@ fn switching_keeps_the_line_of_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(rows[0], rows[1], "左右は同じ行");
     // 全行にしても（計算し直しても）同じ行
     act(cx, ToggleDiffScope);
-    assert_eq!(state(&view, cx).1, Scope::All);
+    assert_eq!(state(&view, cx).1, DiffScope::All);
     assert_eq!(cursor_lines(&view, cx), ["15", ""]);
     act(cx, ToggleDiffLayout);
     assert_eq!(cursor_lines(&view, cx), ["15"]);
@@ -805,7 +812,7 @@ fn switching_keeps_the_line_of_the_cursor(cx: &mut TestAppContext) {
     keys(cx, "gg5j");
     assert_eq!(cursor_lines(&view, cx), ["4"]);
     act(cx, ToggleDiffScope);
-    assert_eq!(state(&view, cx).1, Scope::Changes);
+    assert_eq!(state(&view, cx).1, DiffScope::Changes);
     assert_eq!(cursor_lines(&view, cx), ["4"]);
 }
 
