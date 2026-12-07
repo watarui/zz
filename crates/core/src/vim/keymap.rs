@@ -741,7 +741,8 @@ pub const VIM: &[Binding] = &[
     control('e', KeyCommand::ScrollView(Direction::Forward)),
     control('y', KeyCommand::ScrollView(Direction::Backward)),
     ctrl('^', NORMAL, Bound::Command(KeyCommand::Tab(TabMove::Alternate))).differs(BUFFERS_ARE_TABS),
-    // ジャンプリスト（Visual では Neovim と同じく何もしない。オペレータのあとでは打ちかけを捨てる）
+    // ジャンプリスト（Visual では Neovim と同じく何もせずに失敗する。オペレータのあとでは打ちかけを捨てて失敗する。
+    // `engine/normal.rs` の `control_key`）
     ctrl('o', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Backward))),
     ctrl('i', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Forward))),
     // `g` のあと

@@ -163,6 +163,29 @@ fn visual_mode_and_operators_do_not_go_through_jumps() {
     assert_eq!(vim.vim.pending_keys(), "");
 }
 
+/// Visual モードとオペレータのあとの `Ctrl-O` `Ctrl-I` は失敗する（Neovim の `checkclearopq`）。マクロはそこで止まり、
+/// 残りのキーを打たない（記録するときは続ける）。期待値は Neovim で確かめた
+#[test]
+fn ctrl_o_and_ctrl_i_fail_in_visual_mode_and_after_operators() {
+    for keys in ["v<C-o>", "v<C-i>", "V2<C-o>", "d<C-o>", "y<C-i>", "2d<C-o>"] {
+        let mut vim = Harness::new(LINES);
+        vim.keys("3G5G");
+        vim.keys(keys);
+        assert!(vim.vim.failed(), "{keys:?}");
+    }
+    for (keys, mode) in [
+        ("3G5Gqqv<C-o><Esc>jq@q", ModeKind::Visual),
+        ("3G5Gqqv<C-i><Esc>jq@q", ModeKind::Visual),
+        ("3G5Gqqd<C-o>jq@q", ModeKind::Normal),
+        ("3G5Gqqy<C-i>jq2@q", ModeKind::Normal),
+    ] {
+        let mut vim = Harness::new(LINES);
+        vim.keys(keys);
+        assert_eq!(vim.mode(), mode, "{keys:?}");
+        assert_eq!(vim.marked(), "a\nb\nc\nd\ne\n|f\ng\nh", "{keys:?}");
+    }
+}
+
 /// Tab は `Ctrl-I` と別のキー（Normal モードでは何もしない。台帳の Neovim との違い）
 #[test]
 fn tab_is_not_ctrl_i() {

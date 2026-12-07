@@ -7,7 +7,7 @@
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
-use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, VimKey};
+use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, Place, VimKey};
 use crate::vim::state::{CharCommand, Continuation, Operator, RegisterName, VisualKind};
 
 use super::Step;
@@ -163,9 +163,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(Continuation::TextObject(_) | Continuation::Char(_)) | None => None,
         };
         let bound = after_lead.or_else(|| self.lookup(None, chord));
+        // ジャンプリストをたどるキーは Normal モードだけのもの。Visual モードとオペレータのあとでは何もせずに失敗する
+        // （Neovim の `nv_pcmark` の `checkclearopq`。マクロはそこで止まる）
+        if bound.is_none() && self.goes_through_jumps_in_normal(chord) {
+            self.vim.failed = true;
+        }
         let keeps = matches!(bound, Some(Bound::Command(KeyCommand::ForceMotion(_))));
         self.run_bound(bound);
         keeps
+    }
+
+    /// Normal モードでジャンプリストをたどるキー（`Ctrl-O` `Ctrl-I`）か
+    fn goes_through_jumps_in_normal(&self, chord: VimKey) -> bool {
+        matches!(
+            keymap::lookup(self.vim.settings.bindings, None, chord, Place::Normal),
+            Some(Bound::Command(KeyCommand::Jump(_)))
+        )
     }
 
     /// `r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` `"` のあとの 1 文字

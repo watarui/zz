@@ -2780,6 +2780,11 @@ fn jumps_are_compared_with_neovim() {
             // マクロの中で
             (lines, "qq3G<C-o>q5G@q"),
             (lines, "qq<C-o>jq@q"),
+            // Visual とオペレータのあとの `Ctrl-O` `Ctrl-I` は失敗するので、マクロはそこで止まる
+            (lines, "3G5Gqqv<C-o><Esc>jq@q"),
+            (lines, "3G5Gqqv<C-i>d<Esc>jq@q"),
+            (lines, "3G5Gqqd<C-o>jq@q"),
+            (lines, "3G5Gqqy<C-i>jq2@q"),
             // 100 か所を超えたら一番古いものを捨てる
             (&many, &climb),
             (&many, &format!("{climb}<C-o>")),
