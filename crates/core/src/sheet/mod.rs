@@ -288,7 +288,7 @@ impl Sheet {
 
     /// その行のセルの数（行がなければ 0）
     #[must_use]
-    pub fn row_len(&self, row: usize) -> usize {
+    pub fn row_cell_count(&self, row: usize) -> usize {
         let next = row.checked_add(1).and_then(|next| self.firsts.get(next));
         match (self.firsts.get(row), next) {
             (Some(first), Some(next)) => next - first,
@@ -313,7 +313,7 @@ impl Sheet {
     /// セルの範囲（クォートも含む、テキストにあるそのまま）。行にその列がなければ `None`
     #[must_use]
     pub fn cell_range(&self, pos: CellPos) -> Option<Range<usize>> {
-        if pos.column >= self.row_len(pos.row) {
+        if pos.column >= self.row_cell_count(pos.row) {
             return None;
         }
         let index = self.firsts.get(pos.row)? + pos.column;
@@ -385,7 +385,7 @@ pub fn line_cells(line: &str, delimiter: Delimiter) -> Option<Vec<Range<usize>>>
         return None;
     }
     Some(
-        (0..sheet.row_len(0))
+        (0..sheet.row_cell_count(0))
             .filter_map(|column| sheet.cell_range(CellPos::new(0, column)))
             .collect(),
     )
@@ -488,7 +488,7 @@ mod tests {
         let sheet = Sheet::parse(text, delimiter);
         (0..sheet.row_count())
             .map(|row| {
-                (0..sheet.row_len(row))
+                (0..sheet.row_cell_count(row))
                     .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
                     .collect()
             })
@@ -538,10 +538,14 @@ mod tests {
         let sheet = Sheet::parse("a\nb,c,d\ne,f", Delimiter::Comma);
         assert_eq!(sheet.column_count(), 3);
         assert_eq!(
-            [sheet.row_len(0), sheet.row_len(1), sheet.row_len(2)],
+            [
+                sheet.row_cell_count(0),
+                sheet.row_cell_count(1),
+                sheet.row_cell_count(2)
+            ],
             [1, 3, 2]
         );
-        assert_eq!(sheet.row_len(3), 0);
+        assert_eq!(sheet.row_cell_count(3), 0);
         assert_eq!(sheet.value("a\nb,c,d\ne,f", CellPos::new(0, 2)), "");
     }
 
@@ -661,8 +665,8 @@ mod tests {
                 if row > 0 {
                     rebuilt.push('\n');
                 }
-                prop_assert!(sheet.row_len(row) >= 1);
-                for column in 0..sheet.row_len(row) {
+                prop_assert!(sheet.row_cell_count(row) >= 1);
+                for column in 0..sheet.row_cell_count(row) {
                     if column > 0 {
                         rebuilt.push_str(delimiter.as_str());
                     }

@@ -94,7 +94,7 @@ pub fn found_cells(sheet: &Sheet, viewport: &Viewport<'_>, matches: Matches<'_>)
     let current = matches.current.and_then(|index| matches.ranges.get(index));
     let mut cells = HashMap::new();
     for row in viewport.rows(sheet) {
-        let end = viewport.columns.end.min(sheet.row_len(row));
+        let end = viewport.columns.end.min(sheet.row_cell_count(row));
         for column in viewport.columns.start..end {
             let pos = CellPos::new(row, column);
             let Some(cell) = sheet.cell_range(pos) else {
@@ -402,7 +402,7 @@ mod tests {
             let in_view = |pos: CellPos| {
                 let row_in_view = header_row.is_some_and(|row| row == pos.row && row < sheet.row_count())
                     || body_rows.contains(&pos.row);
-                row_in_view && columns.contains(&pos.column) && pos.column < sheet.row_len(pos.row)
+                row_in_view && columns.contains(&pos.column) && pos.column < sheet.row_cell_count(pos.row)
             };
             let selected = current.and_then(|index| ranges.get(index));
             for (pos, hit) in found.iter() {
@@ -419,7 +419,7 @@ mod tests {
                 prop_assert_eq!(hit, expected, "{:?}", pos);
             }
             for row in 0..sheet.row_count() {
-                for column in 0..sheet.row_len(row) {
+                for column in 0..sheet.row_cell_count(row) {
                     let pos = CellPos::new(row, column);
                     let cell = sheet.cell_range(pos).unwrap();
                     if in_view(pos) && ranges.iter().any(|range| overlaps(range, &cell)) {
@@ -443,7 +443,7 @@ mod tests {
             let viewport = Viewport { shown: &shown, header_row: None, body: 0..usize::MAX, columns: 0..usize::MAX };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current: None });
             for row in 0..sheet.row_count() {
-                for column in 0..sheet.row_len(row) {
+                for column in 0..sheet.row_cell_count(row) {
                     let pos = CellPos::new(row, column);
                     let cell = sheet.cell_range(pos).unwrap();
                     let marked = found.get(pos).is_some();

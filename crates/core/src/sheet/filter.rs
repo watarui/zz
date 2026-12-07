@@ -371,7 +371,7 @@ pub(super) fn resolve(
     header: Option<usize>,
 ) -> Option<usize> {
     let named = header.and_then(|row| {
-        (0..sheet.row_len(row)).find(|&index| {
+        (0..sheet.row_cell_count(row)).find(|&index| {
             let name = sheet.value(text, CellPos::new(row, index));
             lowercase(name.trim()) == column
         })
@@ -395,7 +395,7 @@ impl Test<'_> {
     fn matches(&self, sheet: &Sheet, text: &str, row: usize) -> bool {
         let matched = match self.scoped {
             Some((column, scoped)) => scoped.accepts(&sheet.value(text, CellPos::new(row, column))),
-            None => (0..sheet.row_len(row)).any(|column| {
+            None => (0..sheet.row_cell_count(row)).any(|column| {
                 self.literal
                     .found_in(&sheet.value(text, CellPos::new(row, column)))
             }),

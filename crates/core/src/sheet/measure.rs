@@ -21,7 +21,11 @@ pub(crate) fn widest(
 ) -> Vec<usize> {
     let mut widths = vec![0; sheet.column_count()];
     for row in rows {
-        for (column, width) in widths.iter_mut().enumerate().take(sheet.row_len(row)) {
+        for (column, width) in widths
+            .iter_mut()
+            .enumerate()
+            .take(sheet.row_cell_count(row))
+        {
             let value = sheet.value(text, CellPos::new(row, column));
             *width = (*width).max(display_width(&value));
         }

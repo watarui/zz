@@ -365,7 +365,7 @@ pub(crate) fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<Str
 
 /// `row` 行目のセルの値
 fn row_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
-    (0..sheet.row_len(row))
+    (0..sheet.row_cell_count(row))
         .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
         .collect()
 }
@@ -519,7 +519,7 @@ fn rewrite(
 
 /// 行のセル（生の文字列。表にない行なら空）
 fn raw_cells<'a>(sheet: &Sheet, text: &'a str, row: usize) -> Vec<Cow<'a, str>> {
-    (0..sheet.row_len(row))
+    (0..sheet.row_cell_count(row))
         .map(|column| {
             let raw = sheet
                 .cell_range(CellPos::new(row, column))

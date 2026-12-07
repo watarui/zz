@@ -685,7 +685,7 @@ mod tests {
                 let sheet = Sheet::parse(text, delimiter);
                 (0..sheet.row_count())
                     .map(|row| {
-                        (0..sheet.row_len(row))
+                        (0..sheet.row_cell_count(row))
                             .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
                             .collect()
                     })

@@ -88,7 +88,7 @@ pub(super) fn destination(
             }
         }),
         Motion::RowStart => CellPos::new(row, 0),
-        Motion::RowEnd => CellPos::new(row, view.sheet.row_len(row).saturating_sub(1)),
+        Motion::RowEnd => CellPos::new(row, view.sheet.row_cell_count(row).saturating_sub(1)),
         Motion::FirstRow => CellPos::new(first_row(view, count), column),
         Motion::LastRow => CellPos::new(last_row(view, count), column),
         Motion::PageDown => down(page),
