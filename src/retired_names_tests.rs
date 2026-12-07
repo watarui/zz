@@ -56,6 +56,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("CellBlurred", "CellEditorBlurred"),
     ("OpenEditor", "OpenCellEditor"),
     ("CloseEditor", "CloseCellEditor"),
+    ("ColumnSort", "SortKey"),
 ];
 
 /// フォルダの下の `.rs` すべて

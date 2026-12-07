@@ -16,7 +16,7 @@
 //! 列は見出しの名前か番号（1 始まり）で指す。決め方は絞り込み（[`super::filter`]）と同じで、見出しの名前を先に見て、
 //! 大文字と小文字は区別しない。
 
-use super::edit::{ColumnSort, Order, Sort, SortBy, SortKeys};
+use super::edit::{Order, Sort, SortBy, SortKey, SortKeys};
 use super::filter::{lowercase, resolve};
 use super::{CellPos, Sheet};
 use crate::i18n::Message;
@@ -170,8 +170,8 @@ impl Word {
         sheet: &Sheet,
         text: &str,
         header: Option<usize>,
-        taken: &[ColumnSort],
-    ) -> Result<ColumnSort, SortError> {
+        taken: &[SortKey],
+    ) -> Result<SortKey, SortError> {
         let unknown = || SortError::UnknownColumn(self.column.clone());
         // 列の語が空（`:num`）なら、表を見ない（見出しが空のセルの列に、名前で当てない）
         if self.column.is_empty() {
@@ -186,7 +186,7 @@ impl Word {
         if taken.iter().any(|key| key.column == column) {
             return Err(SortError::DuplicateColumn(self.column.clone()));
         }
-        Ok(ColumnSort {
+        Ok(SortKey {
             column,
             sort: Sort::new(by, self.order),
         })
@@ -196,7 +196,7 @@ impl Word {
 /// 表の列に当てた並べ替えの書き方: 読めた鍵（大事な順）と、読めない語があればその誤り
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Resolved {
-    keys: Vec<ColumnSort>,
+    keys: Vec<SortKey>,
     /// 読めない語の誤り。いちばん初めのものだけ
     error: Option<SortError>,
 }
@@ -204,7 +204,7 @@ pub struct Resolved {
 impl Resolved {
     /// 読めた鍵（大事な順。列は重ならず、どれも表の中）。打っている間に、見出しへ順番と向きを出す
     #[must_use]
-    pub fn keys(&self) -> &[ColumnSort] {
+    pub fn keys(&self) -> &[SortKey] {
         &self.keys
     }
 
@@ -232,7 +232,7 @@ pub fn query_for(sheet: &Sheet, text: &str, header: Option<usize>, column: usize
         let name = sheet.value(text, CellPos::new(row, column));
         quoted(name.trim())
     });
-    let wanted = [ColumnSort {
+    let wanted = [SortKey {
         column,
         sort: Order::Ascending.into(),
     }];
@@ -648,7 +648,7 @@ mod tests {
                 prop_assert_eq!(resolved.error(), None);
                 prop_assert_eq!(
                     resolved.keys(),
-                    [ColumnSort { column, sort: Order::Ascending.into() }]
+                    [SortKey { column, sort: Order::Ascending.into() }]
                 );
             }
         }
@@ -699,12 +699,12 @@ mod tests {
                 }
                 text
             };
-            let keys: Vec<ColumnSort> = keys
+            let keys: Vec<SortKey> = keys
                 .into_iter()
                 .map(|(column, by, descending)| {
                     let by = [SortBy::Auto, SortBy::Text, SortBy::Number, SortBy::Date, SortBy::Length][by];
                     let order = if descending { DOWN } else { UP };
-                    ColumnSort { column, sort: Sort::new(by, order) }
+                    SortKey { column, sort: Sort::new(by, order) }
                 })
                 .collect();
             let all = SortKeys::new(keys.clone()).expect("keys");

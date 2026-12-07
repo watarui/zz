@@ -217,31 +217,31 @@ impl From<Order> for Sort {
 
 /// 並べ替えの鍵 1 つ: どの列（0 始まり）を、どう並べるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ColumnSort {
+pub struct SortKey {
     pub column: usize,
     pub sort: Sort,
 }
 
 /// 並べ替えの鍵の並び（大事な順）。空にはならない（smart constructor。鍵のない並べ替えを型で作れなくする）
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SortKeys(Vec<ColumnSort>);
+pub struct SortKeys(Vec<SortKey>);
 
 impl SortKeys {
     /// 鍵が 1 つもなければ `None`
     #[must_use]
-    pub fn new(keys: Vec<ColumnSort>) -> Option<Self> {
+    pub fn new(keys: Vec<SortKey>) -> Option<Self> {
         (!keys.is_empty()).then_some(Self(keys))
     }
 
     /// 1 つの列で並べる
     #[must_use]
     pub fn one(column: usize, sort: Sort) -> Self {
-        Self(vec![ColumnSort { column, sort }])
+        Self(vec![SortKey { column, sort }])
     }
 
     /// 鍵（大事な順）
     #[must_use]
-    pub fn as_slice(&self) -> &[ColumnSort] {
+    pub fn as_slice(&self) -> &[SortKey] {
         &self.0
     }
 }

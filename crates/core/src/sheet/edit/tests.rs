@@ -449,7 +449,7 @@ fn sorts_by_several_keys_at_once() {
     let sort = |keys: &[(usize, SortBy, Order)]| {
         let keys = keys
             .iter()
-            .map(|&(column, by, order)| ColumnSort {
+            .map(|&(column, by, order)| SortKey {
                 column,
                 sort: Sort::new(by, order),
             })
@@ -479,7 +479,7 @@ fn sorts_by_several_keys_at_once() {
 #[test]
 fn sort_keys_are_never_empty() {
     assert_eq!(SortKeys::new(Vec::new()), None);
-    let key = ColumnSort {
+    let key = SortKey {
         column: 2,
         sort: Order::Descending.into(),
     };
@@ -807,11 +807,11 @@ proptest! {
         keys in prop::collection::vec((0usize..4, sort_by(), any::<bool>()), 1..4),
         start in 0usize..3,
     ) {
-        let keys: Vec<ColumnSort> = keys
+        let keys: Vec<SortKey> = keys
             .into_iter()
             .map(|(column, by, descending)| {
                 let order = if descending { Order::Descending } else { Order::Ascending };
-                ColumnSort { column, sort: Sort::new(by, order) }
+                SortKey { column, sort: Sort::new(by, order) }
             })
             .collect();
         let sheet = Sheet::parse(&text, delimiter);

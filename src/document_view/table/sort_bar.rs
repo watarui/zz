@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::Access;
 use zz_core::app::table::Event as TableEvent;
-use zz_core::sheet::edit::ColumnSort;
+use zz_core::sheet::edit::SortKey;
 use zz_core::sheet::sort::{Resolved, SortQuery};
 
 use super::input::Ui;
@@ -78,7 +78,7 @@ impl SortBar {
     }
 
     /// 見出しに印を出す鍵（大事な順）。バーを閉じていれば出さない
-    pub(super) fn marked(&self, data: &TableData, header_row: Option<usize>) -> Vec<ColumnSort> {
+    pub(super) fn marked(&self, data: &TableData, header_row: Option<usize>) -> Vec<SortKey> {
         if self.open {
             self.resolved(data, header_row).keys().to_vec()
         } else {

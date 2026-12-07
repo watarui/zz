@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use zz_core::app::table::Selection;
 use zz_core::sheet::CellPos;
-use zz_core::sheet::edit::ColumnSort;
+use zz_core::sheet::edit::SortKey;
 use zz_core::sheet::found::{Found, Matches, Viewport, found_cells};
 use zz_core::sheet::shown::Shown;
 
@@ -60,7 +60,7 @@ pub(super) struct TableDelegate {
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
     pub(super) found: Found,
     /// 並べ替えバーで打っている鍵（大事な順。見出しに順番と向きを出す。バーを閉じていれば空）
-    pub(super) sort: Vec<ColumnSort>,
+    pub(super) sort: Vec<SortKey>,
 }
 
 /// 表を描く色
@@ -189,7 +189,7 @@ struct Snapshot {
     editing: Option<CellPos>,
     displayed: Shown,
     header_row: Option<usize>,
-    sort: Vec<ColumnSort>,
+    sort: Vec<SortKey>,
 }
 
 impl TablePane {
