@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(StringText::new("").line_count(), 1);
     }
 
-    /// 全体を持っている StringText は写さずに貸し、持っていない Patched は写す
+    /// 全体を持っている `StringText` は写さずに貸し、持っていない Patched は写す
     #[test]
     fn whole_borrows_only_what_is_held_as_one_string() {
         let buffer = StringText::new("ab\ncd");
