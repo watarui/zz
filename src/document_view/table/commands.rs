@@ -34,7 +34,7 @@ impl TablePane {
                 sheet: &self.data.sheet,
                 text: &self.data.text,
                 shown: &self.shown,
-                page_rows: self.table.read(cx).visible_range().rows().len().max(1),
+                page_rows: self.data_table.read(cx).visible_range().rows().len().max(1),
                 // 見出しの行（固定して描いている行）までは、並べ替えで動かさない。見出しなしと、見出しにする行が
                 // 表の外のとき（固定していない）は、すべて並べ替える
                 header_rows: self.pinned().map_or(0, |row| row + 1),
@@ -165,7 +165,7 @@ impl TablePane {
 
     /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.table.read(cx).focus_handle(cx).is_focused(window)
+        self.data_table.read(cx).focus_handle(cx).is_focused(window)
             || self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
 }

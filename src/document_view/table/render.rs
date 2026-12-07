@@ -197,9 +197,9 @@ impl TablePane {
     pub(super) fn sync_view(&self, cx: &mut App) {
         let snapshot = self.snapshot();
         let font_size = cx.theme().mono_font_size;
-        self.table.update(cx, |table, cx| {
-            if table.delegate_mut().replace(snapshot, font_size) {
-                table.refresh(cx);
+        self.data_table.update(cx, |data_table, cx| {
+            if data_table.delegate_mut().replace(snapshot, font_size) {
+                data_table.refresh(cx);
             }
             cx.notify();
         });
@@ -213,15 +213,15 @@ impl TablePane {
         let cursor = self.grid.cursor();
         // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
         let index = self.displayed().index_without(cursor.row, self.pinned());
-        self.table.update(cx, |table, cx| {
+        self.data_table.update(cx, |data_table, cx| {
             if let Some(index) = index.filter(|_| rows) {
-                table
+                data_table
                     .vertical_scroll_handle
                     .scroll_to_item(index, ScrollStrategy::Nearest);
             }
             if columns {
                 // 表の列は、行番号の列の分だけ 1 つずれる
-                table.scroll_to_col(cursor.column + 1, cx);
+                data_table.scroll_to_col(cursor.column + 1, cx);
             }
             cx.notify();
         });
@@ -231,9 +231,9 @@ impl TablePane {
     /// 検索バーを閉じていれば（`matches` が `None`）消す
     pub(super) fn refresh_found(&self, matches: Option<Matches<'_>>, cx: &mut App) {
         let found = matches.map_or_else(Found::default, |matches| {
-            let table = self.table.read(cx);
-            let visible = table.visible_range();
-            let delegate = table.delegate();
+            let data_table = self.data_table.read(cx);
+            let visible = data_table.visible_range();
+            let delegate = data_table.delegate();
             // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
             // そのままセルの列（`CellPos::column`）になる
             let viewport = Viewport {
@@ -245,15 +245,15 @@ impl TablePane {
             let _span = crate::telemetry::span("grid.found");
             found_cells(&delegate.data.sheet, &viewport, matches)
         });
-        self.table
-            .update(cx, |table, _| table.delegate_mut().found = found);
+        self.data_table
+            .update(cx, |data_table, _| data_table.delegate_mut().found = found);
     }
 
     /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
     pub(super) fn found_covers_view(&self, cx: &App) -> bool {
-        let table = self.table.read(cx);
-        let visible = table.visible_range();
-        table
+        let data_table = self.data_table.read(cx);
+        let visible = data_table.visible_range();
+        data_table
             .delegate()
             .found
             .covers(visible.rows(), visible.cols())
@@ -286,7 +286,7 @@ impl Render for TablePane {
         } else {
             height
         };
-        let table = DataTable::new(&self.table)
+        let data_table = DataTable::new(&self.data_table)
             .bordered(false)
             .focus_ring(false)
             .with_size(Size::Size(height))
@@ -294,8 +294,8 @@ impl Render for TablePane {
         let top = self.top.clone();
         div()
             .on_children_prepainted(move |bounds, _, _| {
-                if let Some(table) = bounds.first() {
-                    top.set(table.origin.y);
+                if let Some(data_table) = bounds.first() {
+                    top.set(data_table.origin.y);
                 }
             })
             .id(TABLE_ID)
@@ -305,7 +305,7 @@ impl Render for TablePane {
             .font_family(theme.mono_font_family.clone())
             .text_size(theme.mono_font_size)
             .text_color(colors.foreground)
-            .child(table)
+            .child(data_table)
             .child(Self::column_lines(cx))
             // セルのない所の右クリック。`DataTable` は右クリックを自分のメニュー（ここでは空で出ない）のために
             // 止めるので、外側では受けられない。押したことを先（capture）に覚えておき、セル・行番号・列の見出しが
@@ -330,9 +330,9 @@ impl TablePane {
     /// （本体の何番目の行か）から決め、覚えた行は消す（`DataTable` の右クリックの印（行を枠で囲む）は出さない）。
     /// 固定した見出しの行は、押した高さで決める
     fn right_clicked_outside_cells(&self, position: Point<Pixels>, cx: &mut App) -> MenuTarget {
-        let index = self.table.update(cx, |table, cx| {
-            let index = table.right_clicked_row();
-            table.set_right_clicked_row(None, cx);
+        let index = self.data_table.update(cx, |data_table, cx| {
+            let index = data_table.right_clicked_row();
+            data_table.set_right_clicked_row(None, cx);
             index
         });
         let pinned = self.pinned().filter(|_| {

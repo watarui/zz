@@ -37,13 +37,13 @@ impl TablePane {
         cx: &mut App,
     ) {
         let font_size = cx.theme().mono_font_size;
-        self.table.update(cx, |table, cx| {
-            let visible = table.visible_range().rows().clone();
+        self.data_table.update(cx, |data_table, cx| {
+            let visible = data_table.visible_range().rows().clone();
             let _span = crate::telemetry::span("grid.widths");
-            let widths = widths(table.delegate(), visible, font_size);
-            table.delegate_mut().set_widths(&widths);
+            let widths = widths(data_table.delegate(), visible, font_size);
+            data_table.delegate_mut().set_widths(&widths);
             // 表の列を、決め直した幅で作り直す
-            table.refresh(cx);
+            data_table.refresh(cx);
             cx.notify();
         });
     }

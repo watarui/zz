@@ -95,7 +95,7 @@ impl TablePane {
             KeyFocus::CellEditor {
                 composing: editor.is_composing(),
             }
-        } else if on_holder || self.table.read(cx).focus_handle(cx).is_focused(window) {
+        } else if on_holder || self.data_table.read(cx).focus_handle(cx).is_focused(window) {
             KeyFocus::Table
         } else {
             KeyFocus::Elsewhere

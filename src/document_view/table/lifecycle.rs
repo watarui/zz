@@ -55,7 +55,7 @@ impl TablePane {
         let (filter, filtered) = FilterBar::new(window, cx);
         let (sort, sort_typed) = SortBar::new(window, cx);
         // 選択・並べ替え・列の入れ替えは DataTable のものを使わない
-        let table = cx.new(|cx| {
+        let data_table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .cell_selectable(false)
                 .row_selectable(false)
@@ -64,9 +64,11 @@ impl TablePane {
                 .col_movable(false)
         });
         // 列の幅を変えたら覚えておく（表の列を作り直すときに、その幅から始める）
-        let resized = cx.subscribe(&table, |_, table, event: &DataTableEvent, cx| {
+        let resized = cx.subscribe(&data_table, |_, data_table, event: &DataTableEvent, cx| {
             if let DataTableEvent::ColumnWidthsChanged(widths) = event {
-                table.update(cx, |table, _| table.delegate_mut().set_widths(widths));
+                data_table.update(cx, |data_table, _| {
+                    data_table.delegate_mut().set_widths(widths)
+                });
             }
         });
         Self {
@@ -74,7 +76,7 @@ impl TablePane {
             shown: Shown::all(data.sheet.row_count()),
             entry: Entry::at(&data.sheet, offset),
             data,
-            table,
+            data_table,
             editor,
             drag: None,
             header_line,

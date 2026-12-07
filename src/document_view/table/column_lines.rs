@@ -117,8 +117,8 @@ impl TablePane {
         window: &Window,
         cx: &App,
     ) -> Vec<Bounds<Pixels>> {
-        let table = self.table.read(cx);
-        let delegate = table.delegate();
+        let data_table = self.data_table.read(cx);
+        let delegate = data_table.delegate();
         let height = row_height(cx.theme().mono_font_size);
         let placement = Placement {
             area,
@@ -130,20 +130,20 @@ impl TablePane {
             },
             rows: delegate.rows.len_without(delegate.pinned),
             row_height: height,
-            scroll_y: table
+            scroll_y: data_table
                 .vertical_scroll_handle
                 .0
                 .borrow()
                 .base_handle
                 .offset()
                 .y,
-            number: table.col_width(0).unwrap_or_default(),
-            scroll_x: table.horizontal_scroll_handle.offset().x,
+            number: data_table.col_width(0).unwrap_or_default(),
+            scroll_x: data_table.horizontal_scroll_handle.offset().x,
         };
         // 表の列は、行番号の列の分だけ 1 つずれる（幅は、行が埋めていないときにだけ読む）
         let columns = delegate.data.sheet.column_count();
         placement.lines(
-            (1..=columns).map_while(|column| table.col_width(column)),
+            (1..=columns).map_while(|column| data_table.col_width(column)),
             |value| window.pixel_snap(value),
         )
     }

@@ -553,7 +553,7 @@ impl DocumentView {
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
     pub(in crate::document_view) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
         self.body.table().map_or_else(Vec::new, |pane| {
-            pane.read(cx).table.read(cx).delegate().body_rows()
+            pane.read(cx).data_table.read(cx).delegate().body_rows()
         })
     }
 
@@ -575,8 +575,8 @@ impl DocumentView {
     pub(in crate::document_view) fn grid_table_focused(&self, window: &Window, cx: &App) -> bool {
         use gpui_kit::Focusable as _;
         self.body.table().is_some_and(|pane| {
-            let table = pane.read(cx).table.read(cx);
-            table.focus_handle(cx).is_focused(window)
+            let data_table = pane.read(cx).data_table.read(cx);
+            data_table.focus_handle(cx).is_focused(window)
         })
     }
 
@@ -584,7 +584,7 @@ impl DocumentView {
     pub(in crate::document_view) fn grid_pinned(&self, cx: &App) -> Option<usize> {
         self.body
             .table()
-            .and_then(|pane| pane.read(cx).table.read(cx).delegate().pinned)
+            .and_then(|pane| pane.read(cx).data_table.read(cx).delegate().pinned)
     }
 
     /// 書いている途中のセルの、入力欄の中身
@@ -605,7 +605,7 @@ impl DocumentView {
         };
         let mut cells: Vec<_> = pane
             .read(cx)
-            .table
+            .data_table
             .read(cx)
             .delegate()
             .found
@@ -624,7 +624,10 @@ impl DocumentView {
     ) -> Option<gpui_kit::Hsla> {
         let pane = self.body.table()?.read(cx);
         let colors = super::render::Colors::new(cx);
-        pane.table.read(cx).delegate().found_color(pos, &colors)
+        pane.data_table
+            .read(cx)
+            .delegate()
+            .found_color(pos, &colors)
     }
 
     /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と列
@@ -633,8 +636,8 @@ impl DocumentView {
         cx: &App,
     ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
         self.body.table().map_or((0..0, 0..0), |pane| {
-            let table = pane.read(cx).table.read(cx);
-            let visible = table.visible_range();
+            let data_table = pane.read(cx).data_table.read(cx);
+            let visible = data_table.visible_range();
             (visible.rows().clone(), visible.cols().clone())
         })
     }
@@ -664,7 +667,7 @@ impl DocumentView {
             return Vec::new();
         };
         let pane = pane.read(cx);
-        let delegate = pane.table.read(cx).delegate();
+        let delegate = pane.data_table.read(cx).delegate();
         (0..pane.data.sheet.column_count())
             .filter_map(|column| Some((column, delegate.sort_mark(column)?)))
             .collect()

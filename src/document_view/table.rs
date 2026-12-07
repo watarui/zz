@@ -288,7 +288,7 @@ impl SelectedCells {
 pub(super) struct TablePane {
     grid: table::Table,
     data: Rc<TableData>,
-    table: Entity<TableState<TableDelegate>>,
+    data_table: Entity<TableState<TableDelegate>>,
     /// セルの入力欄
     editor: Entity<TextareaState>,
     drag: Option<Drag>,
@@ -373,7 +373,7 @@ impl TablePane {
             height
         };
         let scroll = self
-            .table
+            .data_table
             .read(cx)
             .vertical_scroll_handle
             .0
@@ -415,7 +415,7 @@ impl TablePane {
 
     /// 表（`DataTable`）にフォーカスがあるか（セル・絞り込み・並べ替えの入力欄でなく）
     pub(super) fn table_focused(&self, window: &Window, cx: &App) -> bool {
-        self.table.read(cx).focus_handle(cx).is_focused(window)
+        self.data_table.read(cx).focus_handle(cx).is_focused(window)
     }
 
     fn pinned(&self) -> Option<usize> {
