@@ -1044,7 +1044,7 @@ impl Registers {
 
 /// `.` で繰り返す直前の変更。Normal モードで押したキーと、続けて Insert モードで入力した文字列。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
+pub struct LastChange {
     pub keys: Vec<KeyInput>,
     /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`MacroStep::Typed`]）と、貼ったキー
     /// （[`MacroStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
@@ -1053,7 +1053,7 @@ pub struct Change {
 }
 
 /// 最後に入力したもの（`".`。Neovim の `get_last_insert`）。Insert モードを抜けるときに、`.` で繰り返す入力と
-/// 同じ形で覚える（[`Change::pieces`] と [`Change::inserted`]。置換モード（`R`）は上書きした文字列、`r{char}` は
+/// 同じ形で覚える（[`LastChange::pieces`] と [`LastChange::inserted`]。置換モード（`R`）は上書きした文字列、`r{char}` は
 /// その 1 文字）。回数の分は含めない（`3ixy<Esc>` は `xy`）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inserted {
@@ -1100,7 +1100,7 @@ pub struct Recording {
     pub keys: Vec<KeyInput>,
     /// Insert モードに入った位置（`Ctrl-R` で貼ったら、貼ったものの後ろ）
     pub insert_start: Option<usize>,
-    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`Change::pieces`]）
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`LastChange::pieces`]）
     pub pieces: Vec<MacroStep>,
     /// ヤンク以外のオペレータを当てたか、Normal モードで貼った（`p` `P` `gp` `gP`）。テキストが変わらなくても
     /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
@@ -1285,7 +1285,7 @@ pub struct Memory {
     pub registers: Registers,
     /// `;` `,` で繰り返す `f` `t` と文字
     pub last_find: Option<(Find, char)>,
-    pub last_change: Option<Change>,
+    pub last_change: Option<LastChange>,
     pub last_search: Option<LastSearch>,
     /// `/` `?` で付けたオフセット（`n` `N` も使う）。パターンを打ち直すと付け直し（なければ外す）、`*` `#` でも外す。
     /// `:s` などで変えたパターンにも使う（Vim と同じ）

@@ -13,7 +13,7 @@ use crate::vim::Vim;
 use crate::vim::command::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{
-    Change, CommandLine, Inserted, MacroStep, Mode, Recording, Visual, VisualKind,
+    CommandLine, Inserted, LastChange, MacroStep, Mode, Recording, Visual, VisualKind,
 };
 use crate::vim::text::VimText;
 
@@ -190,7 +190,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                         .iter()
                         .any(|effect| matches!(effect, VimEffect::Replace { .. }));
                 if changed {
-                    memory.last_change = Some(Change {
+                    memory.last_change = Some(LastChange {
                         keys: recording.keys.clone(),
                         pieces: Vec::new(),
                         inserted: None,
@@ -241,7 +241,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pieces: pieces.clone(),
             text: inserted.clone(),
         });
-        self.vim.memory.last_change = Some(Change {
+        self.vim.memory.last_change = Some(LastChange {
             keys,
             pieces,
             inserted: Some(inserted),

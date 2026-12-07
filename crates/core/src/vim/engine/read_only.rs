@@ -24,7 +24,7 @@ use crate::vim::Vim;
 use crate::vim::command::{Notice, VimEffect};
 use crate::vim::input::Event;
 use crate::vim::state::{
-    Change, MacroStep, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
+    LastChange, MacroStep, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
     RegisterKind, RegisterName, Visual, VisualKind,
 };
 
@@ -139,7 +139,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn refuse_retyping(&mut self, moves: &[char]) {
         self.notify(Notice::NoInsertedText);
         if let Some(recording) = &self.vim.memory.recording {
-            self.vim.memory.last_change = Some(Change {
+            self.vim.memory.last_change = Some(LastChange {
                 keys: recording.keys.clone(),
                 pieces: Vec::new(),
                 inserted: None,
