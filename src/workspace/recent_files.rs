@@ -58,7 +58,7 @@ impl RecentFiles {
 
     /// メニューの「最近使ったファイル」を作り直す（一覧か言語が変わったとき）
     pub(super) fn refresh_menus(&self, cx: &mut App) {
-        crate::menus::set(cx, self.list.paths());
+        crate::menu_bar::set(cx, self.list.paths());
     }
 
     /// 変わった: 書き出して、メニューを作り直す（書けなくても続ける）

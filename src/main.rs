@@ -35,7 +35,7 @@ mod layering_tests;
 mod list_keys_tests;
 mod logger;
 mod login_path;
-mod menus;
+mod menu_bar;
 mod open_urls;
 mod palette_entries;
 mod palette_view;

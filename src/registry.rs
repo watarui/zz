@@ -1,5 +1,5 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::shortcuts`]）・コマンドパレットの項目
-//! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
+//! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menu_bar`]）・右クリックメニュー（タブは
 //! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの台帳に出すときの
@@ -26,7 +26,7 @@
 //! - Ex コマンドの一覧（`:w` など）: Core の `vim::ex_catalog`。Vim の状態機械が解釈するもので、Action を送らない
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・アクセス権・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
-//! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menus` で作る
+//! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menu_bar` で作る
 //! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::table`）
 //! - ステータスバーのメニュー（アクセス権・言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
 //!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
@@ -163,7 +163,7 @@ pub struct PaletteItem {
 }
 
 /// メニューバーの項目を置くまとまり（メニューの中の、区切りで分けた 1 区画）。
-/// まとまりをどのメニューにどの順で並べるか（区切り・入れ子のメニュー・最近使ったファイル）は `menus` が決め、
+/// まとまりをどのメニューにどの順で並べるか（区切り・入れ子のメニュー・最近使ったファイル）は `menu_bar` が決め、
 /// まとまりの中は表の行の順に並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuGroup {
