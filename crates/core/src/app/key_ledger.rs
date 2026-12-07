@@ -572,7 +572,7 @@ impl Doc {
         let millis = double_shift::MAX_INTERVAL.as_millis().to_string();
         let reason = fill(
             self.t(crate::text!(
-                "Shift alone, twice within {} ms, with no other key or click between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false"
+                "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false"
             )),
             &[millis],
         );
@@ -1259,7 +1259,7 @@ mod tests {
             keys,
             changed,
         };
-        let row = "| `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key or click between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false |";
+        let row = "| `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false |";
         let mut list = shortcuts();
         list.push(everywhere(Vec::new(), false));
         let text = markdown(UiLanguage::En, &list, &leader());

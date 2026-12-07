@@ -866,7 +866,7 @@ impl Render for Workspace {
             .map(|root| Self::file_actions(root, cx))
             .map(|root| Self::palette_actions(root, cx))
             .map(|root| Self::compare_actions(root, cx))
-            // マウスの押下を、ほかの要素より先に見る（いちばん前の子にする）
+            // マウスの押下とスクロールを、ほかの要素より先に見る（いちばん前の子にする）
             .child(Self::double_shift_mouse(cx))
             .child(title_bar)
             .children(command_bar)

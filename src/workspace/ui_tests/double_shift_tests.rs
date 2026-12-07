@@ -9,14 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{
-    Entity, EntityInputHandler as _, Modifiers, MouseButton, Point, TestAppContext,
-    VisualTestContext, point,
+    Entity, EntityInputHandler as _, Modifiers, MouseButton, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, point,
 };
 use zz_core::app::double_shift::MAX_INTERVAL;
 
 use super::{
     Shown, act, open, open_path, open_vim, open_with, press, reload_settings, scratch, session,
-    shown, without_vim,
+    shown, with_vim, without_vim,
 };
 use crate::actions::NewTab;
 use crate::host::memory::MemoryHost;
@@ -47,6 +47,37 @@ fn click_center_with(cx: &mut VisualTestContext, modifiers: Modifiers) {
     cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
     cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
     cx.simulate_modifiers_change(Modifiers::none());
+}
+
+/// ウインドウのまん中で、下へ 3 回続けてスクロールする（トラックパッドのように知らせが続く）。修飾キーは知らせに載せるだけで、
+/// 押した・離したは送らない
+fn scroll_center(cx: &mut VisualTestContext, modifiers: Modifiers) {
+    let position = center(cx);
+    for _ in 0..3 {
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., -5.)),
+            modifiers,
+            ..ScrollEvent::default()
+        });
+    }
+}
+
+/// `modifiers` を押したまま、ウインドウのまん中でスクロールする（修飾キーは押して、スクロールのあとに離す。本物の手の順）
+fn scroll_center_with(cx: &mut VisualTestContext, modifiers: Modifiers) {
+    cx.simulate_modifiers_change(modifiers);
+    scroll_center(cx, modifiers);
+    cx.simulate_modifiers_change(Modifiers::none());
+}
+
+/// 選んでいる文書のタブの、本文の縦のスクロールの位置（下へ送ると負になる）
+fn body_scroll_y(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Pixels {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .map(|view| view.read(cx).editor().read(cx).scroll_offset().y)
+            .expect("a document tab")
+    })
 }
 
 fn everywhere_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
@@ -180,6 +211,74 @@ fn a_shift_click_on_the_table_counts_too(cx: &mut TestAppContext) {
     assert_eq!(shown(&workspace, cx), None);
 }
 
+/// 間にスクロールすると開かない（その次の Shift からまた数える）。見張りはスクロールを止めない（本文が動く）
+#[gpui_kit::test]
+fn a_scroll_between_does_not_open(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let text = "line\n".repeat(300);
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![scratch(1, &text)], 1)),
+        with_vim(),
+    );
+    assert_eq!(body_scroll_y(&workspace, cx), Pixels::ZERO);
+    tap_shift(cx);
+    scroll_center_with(cx, Modifiers::none());
+    tap_shift(cx);
+    assert_eq!(shown(&workspace, cx), None);
+    assert!(
+        body_scroll_y(&workspace, cx) < Pixels::ZERO,
+        "本文がスクロールする"
+    );
+    tap_shift(cx);
+    assert!(everywhere_shown(&workspace, cx));
+}
+
+/// Shift を押したままスクロールして離した Shift は 1 回目にならない（GPUI は、クリックと同じくスクロールを挟んでも
+/// それを `shift` の打鍵にする）。続けてもう 1 回押せば開く
+#[gpui_kit::test]
+fn one_shift_after_a_shift_scroll_does_not_open(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    scroll_center_with(cx, Modifiers::shift());
+    tap_shift(cx);
+    assert_eq!(shown(&workspace, cx), None);
+    tap_shift(cx);
+    assert!(everywhere_shown(&workspace, cx));
+}
+
+/// 表表示の本文の場所（下に隠したエディタへのマウスを遮っている所）でスクロールしても数え直す
+#[gpui_kit::test]
+fn a_scroll_on_the_table_counts_too(cx: &mut TestAppContext) {
+    let csv = "a,b,c\n".repeat(300);
+    let host = Arc::new(MemoryHost::default().with_file("/w/t.csv", &csv));
+    let (workspace, cx) = open_vim(cx, &host);
+    open_path(&workspace, cx, "/w/t.csv");
+    tap_shift(cx);
+    scroll_center_with(cx, Modifiers::none());
+    tap_shift(cx);
+    assert_eq!(shown(&workspace, cx), None);
+    scroll_center_with(cx, Modifiers::shift());
+    tap_shift(cx);
+    assert_eq!(shown(&workspace, cx), None);
+}
+
+/// パレット（画面いっぱいの層がマウスを遮る）の上でスクロールしても数え直す（コマンドパレットのまま）
+#[gpui_kit::test]
+fn a_scroll_on_the_palette_counts_too(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, crate::actions::ToggleCommandPalette);
+    tap_shift(cx);
+    scroll_center_with(cx, Modifiers::none());
+    tap_shift(cx);
+    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+    scroll_center_with(cx, Modifiers::shift());
+    tap_shift(cx);
+    assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
+}
+
 // ---- 渡さないとき ----
 
 /// 設定 `[palette] double_shift = false` なら開かない。設定を読み直すとすぐ効く（戻せばまた開く）
@@ -255,6 +354,21 @@ fn shifts_do_not_count_while_the_window_is_inactive(cx: &mut TestAppContext) {
     cx.run_until_parked();
     tap_shift(cx);
     assert_eq!(shown(&workspace, cx), None);
+    tap_shift(cx);
+    assert!(everywhere_shown(&workspace, cx));
+}
+
+/// 前面でないときのスクロールは渡さない。ほかのアプリで Shift を押したまま、後ろのこのウインドウの上でスクロールしても
+/// （離した Shift はこのウインドウに来ない）、前面に戻ってからの Shift 2 回で開く
+#[gpui_kit::test]
+fn a_shift_scroll_while_the_window_is_inactive_is_not_counted(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    cx.deactivate_window();
+    scroll_center(cx, Modifiers::shift());
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    tap_shift(cx);
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }

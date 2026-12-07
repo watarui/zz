@@ -5,11 +5,12 @@
 //! 開いたら数え直すので、3 回目は新しい 1 回目になる（4 回続けて押すと 2 回開く）。
 //!
 //! - 左右の Shift は区別しない（どちらも同じ [`DoubleShiftEvent::ShiftTapped`]）。
-//! - ほかのキー・マウスの押下・ウインドウが前面でなくなったことで数え直す（Shift + 文字のあとの Shift を 2 回に数えない）。
-//! - Shift を押しながらのクリック（[`DoubleShiftEvent::ShiftClicked`]）のあとは、そのクリックの Shift を離した打鍵を
-//!   1 回目に数えない。GPUI は、修飾キー 1 つだけを押して離すと、間にクリックがあっても Shift だけの打鍵を配る
-//!   （ほかのキーの押下だけを見ている）。数え直すだけでは、クリックのあとに離した Shift が 1 回目になり、
-//!   続けて 1 回押すと開いてしまう。
+//! - ほかのキー・マウスの押下・スクロール・ウインドウが前面でなくなったことで数え直す（Shift + 文字のあとの Shift を
+//!   2 回に数えない）。
+//! - Shift を押しながらのクリック（[`DoubleShiftEvent::ShiftClicked`]）・スクロール（[`DoubleShiftEvent::ShiftScrolled`]）の
+//!   あとは、その Shift を離した打鍵を 1 回目に数えない。GPUI は、修飾キー 1 つだけを押して離すと、間にクリックや
+//!   スクロールがあっても Shift だけの打鍵を配る（ほかのキーの押下だけを見ている）。数え直すだけでは、クリックや
+//!   スクロールのあとに離した Shift が 1 回目になり、続けて 1 回押すと開いてしまう。
 //! - 時計は持たない。時刻は Shell が [`Millis`]（単調に増える時刻。Vim の `jk` の待ちと同じもの）で渡す。
 //!   前の時刻より前の時刻が来たら（時計が戻ったら）、間が分からないので開かずに新しい 1 回目にする。
 //! - 設定で止めているとき（`palette.double_shift = false`）と、日本語入力の変換中は、Shell が入力を渡さない
@@ -44,6 +45,11 @@ pub enum DoubleShiftEvent {
     /// Shift を押しながらマウスのボタンを押した。数え直し、そのあとに来る [`DoubleShiftEvent::ShiftTapped`]
     /// （このクリックの Shift を離したもの）を 1 回目に数えない
     ShiftClicked,
+    /// スクロールした（ホイール・トラックパッド。Shift を押していない）
+    Scrolled,
+    /// Shift を押しながらスクロールした。[`DoubleShiftEvent::ShiftClicked`] と同じく、数え直し、
+    /// そのあとに来る [`DoubleShiftEvent::ShiftTapped`]（このスクロールの Shift を離したもの）を 1 回目に数えない
+    ShiftScrolled,
     /// ウインドウが前面でなくなった
     WindowDeactivated,
 }
@@ -54,7 +60,7 @@ pub struct DoubleShift {
     waiting: Waiting,
 }
 
-/// 次の Shift の数え方（「1 回目の時刻」と「クリックの Shift を待っている」を並べず、起きうる組み合わせだけにする）
+/// 次の Shift の数え方（「1 回目の時刻」と「押していた Shift を待っている」を並べず、起きうる組み合わせだけにする）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Waiting {
     /// 次の Shift が 1 回目
@@ -62,8 +68,8 @@ enum Waiting {
     First,
     /// 1 回目の Shift を離した時刻。次の Shift が間に合えば 2 回目
     Second(Millis),
-    /// Shift を押しながらクリックした。次の Shift はそのクリックの Shift を離したもので、数えない
-    ClickRelease,
+    /// Shift を押しながらクリック・スクロールした。次の Shift はそのとき押していた Shift を離したもので、数えない
+    HeldRelease,
 }
 
 impl DoubleShift {
@@ -71,12 +77,13 @@ impl DoubleShift {
     #[must_use]
     pub fn handle(&mut self, event: DoubleShiftEvent) -> bool {
         use DoubleShiftEvent::{
-            KeyPressed, MousePressed, ShiftClicked, ShiftTapped, WindowDeactivated,
+            KeyPressed, MousePressed, Scrolled, ShiftClicked, ShiftScrolled, ShiftTapped,
+            WindowDeactivated,
         };
         let (waiting, opened) = match (self.waiting, event) {
-            (_, KeyPressed | MousePressed | WindowDeactivated)
-            | (Waiting::ClickRelease, ShiftTapped(_)) => (Waiting::First, false),
-            (_, ShiftClicked) => (Waiting::ClickRelease, false),
+            (_, KeyPressed | MousePressed | Scrolled | WindowDeactivated)
+            | (Waiting::HeldRelease, ShiftTapped(_)) => (Waiting::First, false),
+            (_, ShiftClicked | ShiftScrolled) => (Waiting::HeldRelease, false),
             (Waiting::Second(first), ShiftTapped(at)) if in_time(first, at) => {
                 (Waiting::First, true)
             }
@@ -99,7 +106,8 @@ mod tests {
     use proptest::prelude::*;
 
     use DoubleShiftEvent::{
-        KeyPressed, MousePressed, ShiftClicked, ShiftTapped, WindowDeactivated,
+        KeyPressed, MousePressed, Scrolled, ShiftClicked, ShiftScrolled, ShiftTapped,
+        WindowDeactivated,
     };
 
     fn tap(at: u64) -> DoubleShiftEvent {
@@ -131,6 +139,7 @@ mod tests {
             ),
             ("間にほかのキー", &[tap(0), KeyPressed, tap(100)], &[]),
             ("間にマウス", &[tap(0), MousePressed, tap(100)], &[]),
+            ("間にスクロール", &[tap(0), Scrolled, tap(100)], &[]),
             (
                 "間にウインドウが後ろへ",
                 &[tap(0), WindowDeactivated, tap(100)],
@@ -155,7 +164,14 @@ mod tests {
             ),
             (
                 "Shift 以外だけ",
-                &[KeyPressed, MousePressed, ShiftClicked, WindowDeactivated],
+                &[
+                    KeyPressed,
+                    MousePressed,
+                    ShiftClicked,
+                    Scrolled,
+                    ShiftScrolled,
+                    WindowDeactivated,
+                ],
                 &[],
             ),
             (
@@ -199,6 +215,54 @@ mod tests {
         }
     }
 
+    /// 表: スクロールは、クリックと同じに数える（Shift を押さなければ数え直すだけ。Shift を押しながらなら、
+    /// そのとき押していた Shift を離した打鍵を 1 回目に数えない）
+    #[test]
+    fn scrolls_count_like_clicks() {
+        let cases: &[(&str, &[DoubleShiftEvent], &[usize])] = &[
+            (
+                "Shift + スクロールのあとの Shift 1 回では開かない",
+                &[ShiftScrolled, tap(0), tap(100)],
+                &[],
+            ),
+            (
+                "Shift + スクロールのあとも 2 回押せば開く",
+                &[ShiftScrolled, tap(0), tap(100), tap(200)],
+                &[3],
+            ),
+            (
+                "1 回目のあとに Shift + スクロール",
+                &[tap(0), ShiftScrolled, tap(100), tap(200), tap(300)],
+                &[4],
+            ),
+            (
+                "押したままスクロールが続いても、数えないのは離した 1 回だけ",
+                &[
+                    ShiftScrolled,
+                    ShiftScrolled,
+                    ShiftScrolled,
+                    tap(0),
+                    tap(100),
+                    tap(200),
+                ],
+                &[5],
+            ),
+            (
+                "Shift を離したあとも続くスクロールは数え直すだけ",
+                &[ShiftScrolled, tap(0), Scrolled, tap(100), tap(200)],
+                &[4],
+            ),
+            (
+                "Shift を押さないスクロールは数え直すだけ",
+                &[Scrolled, tap(0), tap(100)],
+                &[2],
+            ),
+        ];
+        for (name, events, expected) in cases {
+            assert_eq!(opened(events), *expected, "{name}");
+        }
+    }
+
     /// 入力（Shift のあいだの間と、ほかの入力）を作る: Shift は前の Shift からの間（0〜700 ms）で時刻を進める
     #[derive(Debug, Clone, Copy)]
     enum Step {
@@ -212,6 +276,8 @@ mod tests {
             1 => Just(Step::Other(KeyPressed)),
             1 => Just(Step::Other(MousePressed)),
             1 => Just(Step::Other(ShiftClicked)),
+            1 => Just(Step::Other(Scrolled)),
+            1 => Just(Step::Other(ShiftScrolled)),
             1 => Just(Step::Other(WindowDeactivated)),
         ];
         prop::collection::vec(step, 0..40)
@@ -241,7 +307,8 @@ mod tests {
 
     proptest! {
         /// 開くのは Shift のときだけで、すぐ前の入力も Shift、その間は上限まで。続けて 2 度は開かない
-        /// （開いた Shift は、次の組の 1 回目にならない）。1 回目の Shift は、Shift + クリックのすぐあとのものでない
+        /// （開いた Shift は、次の組の 1 回目にならない）。1 回目の Shift は、Shift + クリック・Shift + スクロールの
+        /// すぐあとのものでない
         #[test]
         fn opens_only_right_after_a_shift_in_time(steps in steps()) {
             let events = events(&steps);
@@ -253,20 +320,26 @@ mod tests {
                 };
                 prop_assert!(Duration::from_millis(now - before) <= MAX_INTERVAL);
                 prop_assert!(!opened.contains(&(index - 1)));
-                prop_assert!(index < 2 || events[index - 2] != ShiftClicked);
+                prop_assert!(
+                    index < 2 || !matches!(events[index - 2], ShiftClicked | ShiftScrolled)
+                );
             }
         }
 
-        /// どの入力のあとでも、Shift + クリックのあとの 2 回の Shift では開かず（1 回目はクリックの Shift を離したもの）、
-        /// もう 1 回続ければ開く
+        /// どの入力のあとでも、Shift を押しながらのクリック・スクロール（いくつ続いても）のあとの 2 回の Shift では
+        /// 開かず（1 回目はそのとき押していた Shift を離したもの）、もう 1 回続ければ開く
         #[test]
-        fn the_shift_released_after_a_shift_click_is_not_a_first_tap(
+        fn the_shift_held_for_a_click_or_a_scroll_is_not_a_first_tap(
             steps in steps(),
+            held in prop::collection::vec(
+                prop_oneof![Just(ShiftClicked), Just(ShiftScrolled)],
+                1..4,
+            ),
             gaps in prop::collection::vec(0u64..=350, 3),
         ) {
             let mut events = events(&steps);
             let mut now = events.iter().rev().find_map(|&event| time(event)).unwrap_or(1_000);
-            events.push(ShiftClicked);
+            events.extend(held);
             for gap in gaps {
                 now += gap;
                 events.push(tap(now));
