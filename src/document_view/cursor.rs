@@ -70,6 +70,12 @@ impl Blink {
         self.drawn = None;
     }
 
+    /// 点滅を数え始めた時（テストが読む）
+    #[cfg(test)]
+    pub(super) fn started(&self) -> Instant {
+        self.since
+    }
+
     /// 描くモードと位置を合わせる。変わっていたら点滅を始めから数え直し、true を返す（描き直しが要る）
     fn follow(&mut self, mode: ModeKind, offset: usize) -> bool {
         let drawn = (mode, offset);

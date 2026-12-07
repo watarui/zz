@@ -24,6 +24,7 @@
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
+//! | [`cursor_blink_tests`] | カーソルの点滅（ウインドウやタブに戻ってきたら始めから数え直す） |
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,7 @@ use crate::test_support::{act, input, press, primary, render, set_clipboard};
 mod arguments_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
+mod cursor_blink_tests;
 mod deferred_tests;
 mod git_tests;
 mod keys_tests;
