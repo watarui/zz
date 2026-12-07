@@ -436,7 +436,7 @@ fn language_menu_lists_csv_tsv_per_view_mode() {
     );
     assert_eq!(LanguageChoice::of(&language("JSON"), true).label(), "JSON");
     for choice in LanguageChoice::all(&languages) {
-        let table = choice.layout == Layout::Table;
+        let table = choice.layout == BodyLayout::Table;
         assert_eq!(LanguageChoice::of(choice.language(), table), choice);
     }
 }
