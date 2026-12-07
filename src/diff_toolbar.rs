@@ -14,7 +14,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::diff::{Diff, DiffLayout, DiffScope, Direction, Status};
+use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffScope, Status};
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
@@ -73,11 +73,11 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
     let theme = cx.theme().clone();
     let (summary, simplified) = summary(diff, &theme);
     let (arrow, hint) = match diff.direction() {
-        Direction::LeftToRight => (
+        CompareDirection::LeftToRight => (
             IconName::ArrowRight,
             t("The left side is the original. Click to swap sides"),
         ),
-        Direction::RightToLeft => (
+        CompareDirection::RightToLeft => (
             IconName::ArrowLeft,
             t("The right side is the original. Click to swap sides"),
         ),

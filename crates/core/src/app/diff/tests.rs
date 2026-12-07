@@ -151,11 +151,11 @@ fn all_scope_has_no_skipped_lines() {
 #[test]
 fn reverse_swaps_old_and_new_but_keeps_title_order() {
     let mut diff = diff("a\n", "a\nb\n");
-    assert_eq!(diff.direction(), Direction::LeftToRight);
+    assert_eq!(diff.direction(), CompareDirection::LeftToRight);
     assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
     let job = diff.reverse();
     finish(&mut diff, job);
-    assert_eq!(diff.direction(), Direction::RightToLeft);
+    assert_eq!(diff.direction(), CompareDirection::RightToLeft);
     assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
     assert_eq!(diff.old().title, "後");
     assert_eq!(
@@ -166,7 +166,7 @@ fn reverse_swaps_old_and_new_but_keeps_title_order() {
     // もう一度逆にすると元に戻る
     let job = diff.reverse();
     finish(&mut diff, job);
-    assert_eq!(diff.direction(), Direction::LeftToRight);
+    assert_eq!(diff.direction(), CompareDirection::LeftToRight);
     assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
 }
 
@@ -329,7 +329,13 @@ proptest::proptest! {
 }
 
 /// 最初からその向き・並べ方・範囲で作って計算した差分
-fn built(old: &str, new: &str, direction: Direction, layout: DiffLayout, scope: DiffScope) -> Diff {
+fn built(
+    old: &str,
+    new: &str,
+    direction: CompareDirection,
+    layout: DiffLayout,
+    scope: DiffScope,
+) -> Diff {
     let (mut diff, _) = Diff::new(side("", old), side("", new));
     diff.direction = direction;
     diff.layout = layout;

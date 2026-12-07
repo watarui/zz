@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{DiffLayout, DiffScope, Direction, Granularity, Listings, Side, Status};
+use zz_core::app::diff::{
+    CompareDirection, DiffLayout, DiffScope, Granularity, Listings, Side, Status,
+};
 use zz_core::config::AppConfig;
 use zz_core::sheet::Delimiter;
 use zz_core::transform::line_diff::Precision;
@@ -87,7 +89,7 @@ fn open_as<'a>(
 fn state(
     view: &Entity<DiffView>,
     cx: &mut VisualTestContext,
-) -> (DiffLayout, DiffScope, Direction) {
+) -> (DiffLayout, DiffScope, CompareDirection) {
     view.read_with(cx, |view, _| {
         (view.diff.layout(), view.diff.scope(), view.diff.direction())
     })
@@ -151,7 +153,7 @@ fn starts_as_one_unified_listing_of_the_changes(cx: &mut TestAppContext) {
         (
             DiffLayout::Unified,
             DiffScope::Changes,
-            Direction::LeftToRight
+            CompareDirection::LeftToRight
         )
     );
     assert_eq!(shown(&view, cx).len(), 1);
@@ -253,7 +255,7 @@ fn the_reverse_button_swaps_old_and_new_but_keeps_the_names_in_place(cx: &mut Te
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     let before = shown(&view, cx);
     click(cx, "diff-reverse");
-    assert_eq!(state(&view, cx).2, Direction::RightToLeft);
+    assert_eq!(state(&view, cx).2, CompareDirection::RightToLeft);
     let (left, old) = view.read_with(cx, |view, _| {
         (
             view.diff.left().title.clone(),
@@ -269,7 +271,7 @@ fn the_reverse_button_swaps_old_and_new_but_keeps_the_names_in_place(cx: &mut Te
     assert_ne!(shown(&view, cx), before);
     assert_eq!(shown(&view, cx), expected(&view, cx));
     click(cx, "diff-reverse");
-    assert_eq!(state(&view, cx).2, Direction::LeftToRight);
+    assert_eq!(state(&view, cx).2, CompareDirection::LeftToRight);
     assert_eq!(shown(&view, cx), before);
 }
 
@@ -685,7 +687,11 @@ fn switching_while_computing_shows_only_the_latest_result(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(
         state(&view, cx),
-        (DiffLayout::Split, DiffScope::All, Direction::RightToLeft)
+        (
+            DiffLayout::Split,
+            DiffScope::All,
+            CompareDirection::RightToLeft
+        )
     );
     let shown = shown(&view, cx);
     assert_eq!(shown, expected(&view, cx));

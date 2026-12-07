@@ -15,7 +15,7 @@ use gpui_kit::{
     Stateful, Styled, StyledText, TestSupportExt as _, TextRun, Window, div, font, px,
     uniform_list,
 };
-use zz_core::app::diff::{self, Diff, Direction, Job, Lines};
+use zz_core::app::diff::{self, Diff, CompareDirection, Job, Lines};
 use zz_core::transform::line_diff::{Row, Side, UnifiedLine, Version, line_text};
 
 use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
@@ -106,7 +106,7 @@ impl DiffRows {
 
     /// 見えている行（`range`）を描く
     fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
-        let swap_columns = self.diff.direction() == Direction::RightToLeft;
+        let swap_columns = self.diff.direction() == CompareDirection::RightToLeft;
         let colors = Colors::new(cx, self.scroll_x, swap_columns);
         let digits = self.digits;
         let sources = Sources {

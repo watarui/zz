@@ -49,7 +49,7 @@ pub enum DiffScope {
 
 /// 比べる向き。画面では名前の並び（左・右）は変えず、矢印の向きで示す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
+pub enum CompareDirection {
     /// 左が変更前、右が変更後（`左 → 右`）
     LeftToRight,
     /// 右が変更前、左が変更後（`左 ← 右`）
@@ -420,7 +420,7 @@ enum State {
 pub struct Diff {
     old: Side,
     new: Side,
-    direction: Direction,
+    direction: CompareDirection,
     layout: DiffLayout,
     scope: DiffScope,
     granularity: Granularity,
@@ -441,7 +441,7 @@ impl Diff {
         let mut diff = Self {
             old,
             new,
-            direction: Direction::LeftToRight,
+            direction: CompareDirection::LeftToRight,
             layout: DiffLayout::Unified,
             scope: DiffScope::Changes,
             granularity,
@@ -508,8 +508,8 @@ impl Diff {
     pub fn reverse(&mut self) -> Job {
         std::mem::swap(&mut self.old, &mut self.new);
         self.direction = match self.direction {
-            Direction::LeftToRight => Direction::RightToLeft,
-            Direction::RightToLeft => Direction::LeftToRight,
+            CompareDirection::LeftToRight => CompareDirection::RightToLeft,
+            CompareDirection::RightToLeft => CompareDirection::LeftToRight,
         };
         self.recompute(None)
     }
@@ -523,7 +523,7 @@ impl Diff {
     }
 
     #[must_use]
-    pub fn direction(&self) -> Direction {
+    pub fn direction(&self) -> CompareDirection {
         self.direction
     }
 
@@ -531,8 +531,8 @@ impl Diff {
     #[must_use]
     pub fn left(&self) -> &Side {
         match self.direction {
-            Direction::LeftToRight => &self.old,
-            Direction::RightToLeft => &self.new,
+            CompareDirection::LeftToRight => &self.old,
+            CompareDirection::RightToLeft => &self.new,
         }
     }
 
@@ -540,8 +540,8 @@ impl Diff {
     #[must_use]
     pub fn right(&self) -> &Side {
         match self.direction {
-            Direction::LeftToRight => &self.new,
-            Direction::RightToLeft => &self.old,
+            CompareDirection::LeftToRight => &self.new,
+            CompareDirection::RightToLeft => &self.old,
         }
     }
 
@@ -597,11 +597,11 @@ impl Diff {
             Lines::Split(rows) => {
                 let (old, new) = Listing::split(rows, sources, language);
                 match self.direction {
-                    Direction::LeftToRight => Listings::Split {
+                    CompareDirection::LeftToRight => Listings::Split {
                         left: old,
                         right: new,
                     },
-                    Direction::RightToLeft => Listings::Split {
+                    CompareDirection::RightToLeft => Listings::Split {
                         left: new,
                         right: old,
                     },
