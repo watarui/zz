@@ -377,6 +377,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let text = (&self.text_copy, self.document.generation());
+        let state_before = self.find.state();
         let mut moved = false;
         for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
@@ -408,7 +409,9 @@ impl DocumentView {
             }
         }
         if moved {
-            Self::reveal_later(window, cx);
+            // バーかプレビューを開いた・閉じた（プレビューを当てると閉じる）なら、本文の高さが変わってから見せる
+            let resized = self.find.state() != state_before;
+            Self::reveal_later(resized, window, cx);
         }
         cx.notify();
     }

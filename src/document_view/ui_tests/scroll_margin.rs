@@ -345,8 +345,8 @@ fn replacing_all_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAp
     assert_revealed(&view, cx, "上へ", 40, Side::Above);
 }
 
-/// プレビューを当てたときも、最後に置き換えた所の行へ行き、上下に 3 段以上を空けて見せる（見せる位置を決めるのは
-/// プレビューを閉じる前で、閉じると本文が広がるので、下に空く段は 3 より多くなる）
+/// プレビューを当てたときも、最後に置き換えた所の行へ行き、下に 3 段を空けて見せる（見せる位置を決めるのは
+/// プレビューを閉じて本文が高くなってから。閉じる前の低い本文で決めると、下に空く段が 3 より多くなる）
 #[gpui_kit::test]
 fn applying_the_preview_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 150]), |_| {});
@@ -354,11 +354,41 @@ fn applying_the_preview_moves_to_the_last_replaced_line_with_the_margin(cx: &mut
     press(cx, &primary("enter"));
     keys(cx, "<enter>");
     assert!(!super::text(&view, cx).contains("mark"), "当てていない");
-    let now = room(&view, cx);
+    assert_revealed(&view, cx, "プレビューを当てる", 150, Side::Below);
+}
+
+/// 画面に収まる短いファイルでプレビューを当てても、ファイルの頭から見える。プレビューで低くなった本文では最後の
+/// 行の下に 3 段を空けるのにスクロールが要るが、当てるとプレビューが閉じて本文が高くなるので、高くなった本文で
+/// 見せる位置を決める（スクロールは要らない）。バーを閉じても同じ
+#[gpui_kit::test]
+fn applying_the_preview_in_a_short_file_keeps_the_head_in_view(cx: &mut TestAppContext) {
+    let marks: Vec<usize> = (0..30).collect();
+    let (view, cx) = open(cx, "a.txt", &with_marks(30, &marks), |_| {});
+    find_and_replace(cx, "mark", "done");
+    press(cx, &primary("enter"));
+    render(cx);
+    // プレビューの本文は低く、最後の行の下に 3 段を空けるとファイルの頭が隠れる（この確かめの前提）
+    let preview = room(&view, cx);
     assert!(
-        now.row == 150 && now.above >= SCROLL_MARGIN && now.below >= SCROLL_MARGIN,
-        "{now:?}\n{}",
+        preview.below + preview.above + 1 < 30 + SCROLL_MARGIN,
+        "プレビューの本文が低くない: {preview:?}"
+    );
+    keys(cx, "<enter>");
+    assert!(!super::text(&view, cx).contains("mark"), "当てていない");
+    let applied = room(&view, cx);
+    assert_eq!(
+        (applied.row, applied.top),
+        (29, 0),
+        "当てたあと: {applied:?}\n{}",
         summary(&view, cx)
+    );
+    assert!(applied.below >= SCROLL_MARGIN, "当てたあと: {applied:?}");
+    keys(cx, "<esc>");
+    let closed = room(&view, cx);
+    assert_eq!(
+        (closed.row, closed.top),
+        (29, 0),
+        "バーを閉じたあと: {closed:?}"
     );
 }
 

@@ -144,7 +144,9 @@ enum RevealPlan {
 ///
 /// 段の数は、エディタコンポーネントが配置してからでないと数えられない。開いたばかりのタブでカーソルを置いたとき
 /// （`zz file:line`）と、本文の高さが変わったとき（一括置換のプレビューを開いた・作り直して高さが変わった）は、
-/// 配置したあとに見せ直す。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
+/// 配置したあとに見せ直す。検索バーで動いたのと同じ処理でバーかプレビューを開いた・閉じたとき（プレビューを
+/// 当てた）も、変わったあとの高さで見せる（[`DocumentView::reveal_later`]）。見せ直した位置は次の描画から当たる
+/// （1 回だけ前の位置で描く）
 #[derive(Debug, Default)]
 pub(super) struct LayoutWatch {
     /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の高さ
@@ -491,15 +493,40 @@ impl DocumentView {
     /// 置ける位置へ直す（1 つ置換して次の一致がなく、カーソルが置き換えた文字の後ろに残ったときなど）のがマウスを
     /// 離したとき（後回しの仕事）だから。直したあとの所を見せる。
     /// 検索バーの選択は Vim に知らせない（Vim は次のキーでエディタコンポーネントの選択から読む。Visual モードは、
-    /// 一致を選んだときに抜けている）ので、エディタコンポーネントのカーソルを見せる
-    pub(super) fn reveal_later(window: &mut Window, cx: &mut Context<Self>) {
+    /// 一致を選んだときに抜けている）ので、エディタコンポーネントのカーソルを見せる。
+    ///
+    /// `resized` は、同じ処理で検索バーかプレビューを開いた・閉じたとき（本文の高さが次の配置で変わる）。今の
+    /// 配置は前の高さのままなので、ここで段を数えると違う高さで見せる位置を決めてしまう（プレビューで低い本文の
+    /// 下に余白を空けるためスクロールし、閉じて高くなってもその位置のまま、ファイルの頭が隠れる）。そのときは
+    /// 配置し直したあとに見せる（[`Self::reveal_after_layout`]。1 回だけ前の位置で描く）
+    pub(super) fn reveal_later(resized: bool, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         window.defer(cx, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 let cursor = this.editor.read(cx).cursor();
-                this.reveal(cursor, cx);
+                if resized {
+                    this.reveal_after_next_layout(cursor, cx);
+                } else {
+                    this.reveal(cursor, cx);
+                }
             });
         });
+    }
+
+    /// `offset` を、次に配置したあとに [`Self::reveal`] と同じく見せる（本文の高さがこれから変わるとき）。
+    ///
+    /// エディタコンポーネントは、選択を置いたときに前の高さで数えてカーソルへ寄せる位置を予約している。今の位置を
+    /// 置き直してそれを打ち消し、次の描画は今の位置のまま描いてから、変わったあとの高さで決め直す
+    fn reveal_after_next_layout(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.shows_table() {
+            return;
+        }
+        self.layout_watch.pending = Some(offset);
+        self.editor.update(cx, |state, cx| {
+            let y = state.scroll_y_f64();
+            state.set_scroll_y_f64(y, cx);
+        });
+        cx.notify();
     }
 
     /// `offset` の段の上下に [`scroll_margin`] の段が見えるよう、表示を縦にスクロールする。もう空いていれば今の
@@ -549,9 +576,10 @@ impl DocumentView {
         })
     }
 
-    /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前に頼まれていた位置を
-    /// 見せる。一括置換のプレビューを出しているあいだに本文の高さが変わった（開いた・作り直して高さが変わった）
-    /// なら、カーソル（検索バーで選んだ今の一致）を見せ直す。どちらも、余白が足りないときだけ動かす。
+    /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前（か、本文の高さが
+    /// 変わる前）に頼まれていた位置を見せる。一括置換のプレビューを出しているあいだに本文の高さが変わった
+    /// （開いた・作り直して高さが変わった）なら、カーソル（検索バーで選んだ今の一致）を見せ直す。どちらも、
+    /// 余白が足りないときだけ動かす。
     /// 動かしたら true（もう 1 度描く）
     fn reveal_after_layout(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(height) = self
