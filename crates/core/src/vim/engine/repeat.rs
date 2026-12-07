@@ -690,7 +690,7 @@ impl<'a> Replay<'a> {
             };
             let mut history = history.clone();
             // エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開いてから当てる
-            history.begin();
+            history.begin_group();
             self.rewind = Some(Rewind {
                 history,
                 synced: StringText::new(self.original.clone()),

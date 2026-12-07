@@ -244,12 +244,12 @@ fn seal_cuts_typing_even_next_to_it() {
 fn an_insert_session_between_begin_and_commit_is_one_undo() {
     let mut t = Typist::new("one\ntwo\n");
     t.type_at(0, "x");
-    t.history.begin();
+    t.history.begin_group();
     t.replace(5..5, "\n");
     t.type_at(6, "abc d");
     t.backspace(11, 2);
     t.replace(0..1, "");
-    t.history.commit();
+    t.history.end_group();
     assert_eq!(t.text, "one\n\nabctwo\n");
     assert_eq!(t.undo_steps(), ["xone\ntwo\n", "one\ntwo\n"]);
 }
@@ -258,16 +258,16 @@ fn an_insert_session_between_begin_and_commit_is_one_undo() {
 #[test]
 fn nested_groups_close_at_the_outermost_commit() {
     let mut t = Typist::new("");
-    t.history.begin();
+    t.history.begin_group();
     t.type_at(0, "a");
-    t.history.begin();
+    t.history.begin_group();
     t.type_at(1, "b");
-    t.history.commit();
+    t.history.end_group();
     assert!(t.history.is_open());
     t.replace(2..2, "\n");
-    t.history.commit();
+    t.history.end_group();
     assert!(!t.history.is_open());
-    t.history.commit();
+    t.history.end_group();
     t.type_at(3, "c");
     assert_eq!(t.undo_steps(), ["ab\n", ""]);
 }
@@ -277,9 +277,9 @@ fn nested_groups_close_at_the_outermost_commit() {
 fn a_group_joins_neither_the_typing_before_nor_after_it() {
     let mut t = Typist::new("");
     t.type_at(0, "a");
-    t.history.begin();
+    t.history.begin_group();
     t.type_at(1, "b");
-    t.history.commit();
+    t.history.end_group();
     t.type_at(2, "c");
     assert_eq!(t.undo_steps(), ["ab", "a", ""]);
 }
@@ -289,7 +289,7 @@ fn a_group_joins_neither_the_typing_before_nor_after_it() {
 #[test]
 fn cut_starts_a_new_step_inside_an_open_group() {
     let mut t = Typist::new("");
-    t.history.begin();
+    t.history.begin_group();
     t.type_at(0, "ab");
     t.history.cut();
     assert!(t.history.is_open());
@@ -297,7 +297,7 @@ fn cut_starts_a_new_step_inside_an_open_group() {
     t.history.cut();
     t.history.cut();
     t.type_at(3, "d");
-    t.history.commit();
+    t.history.end_group();
     assert_eq!(t.undo_steps(), ["acb", "ab", ""]);
     let mut t = Typist::new("");
     t.type_at(0, "ab");
@@ -311,8 +311,8 @@ fn cut_starts_a_new_step_inside_an_open_group() {
 fn an_empty_group_makes_no_step() {
     let mut t = Typist::new("a");
     let revision = t.history.revision();
-    t.history.begin();
-    t.history.commit();
+    t.history.begin_group();
+    t.history.end_group();
     assert!(!t.history.can_undo());
     assert_eq!(t.history.revision(), revision);
 }
@@ -323,13 +323,13 @@ fn an_empty_group_makes_no_step() {
 fn undo_in_an_open_group_keeps_it_open_and_starts_a_new_step() {
     let mut t = Typist::new("abcd");
     t.replace(0..1, "");
-    t.history.begin();
+    t.history.begin_group();
     t.replace(0..1, "");
     assert!(t.undo());
     assert_eq!(t.text, "bcd");
     assert!(t.history.is_open());
     t.replace(0..1, "");
-    t.history.commit();
+    t.history.end_group();
     assert!(!t.history.is_open());
     assert_eq!(t.text, "cd");
     assert_eq!(t.undo_steps(), ["bcd", "abcd"]);
@@ -341,7 +341,7 @@ fn undo_in_an_open_group_keeps_it_open_and_starts_a_new_step() {
 fn undo_at_the_start_of_an_open_group_undoes_the_step_before() {
     let mut t = Typist::new("abc");
     t.replace(0..1, "");
-    t.history.begin();
+    t.history.begin_group();
     assert!(t.undo());
     assert_eq!(t.text, "abc");
     assert!(t.history.is_open());
@@ -349,7 +349,7 @@ fn undo_at_the_start_of_an_open_group_undoes_the_step_before() {
     assert_eq!(t.text, "bc");
     assert!(t.history.is_open());
     t.type_at(0, "x");
-    t.history.commit();
+    t.history.end_group();
     assert_eq!(t.undo_steps(), ["bc", "abc"]);
 }
 
@@ -358,10 +358,10 @@ fn undo_at_the_start_of_an_open_group_undoes_the_step_before() {
 fn a_group_whose_change_was_undone_leaves_no_step() {
     let mut t = Typist::new("abc");
     t.replace(0..1, "");
-    t.history.begin();
+    t.history.begin_group();
     t.replace(0..1, "");
     assert!(t.undo());
-    t.history.commit();
+    t.history.end_group();
     assert_eq!(t.text, "bc");
     assert_eq!(t.undo_steps(), ["abc"]);
 }
@@ -513,11 +513,11 @@ fn first_change_skips_what_the_patch_keeps() {
     assert_eq!(replay.first_change(), Some(4));
 
     let mut t = Typist::new("abc\n");
-    t.history.begin();
+    t.history.begin_group();
     t.replace(1..3, "bX");
     t.replace(0..0, "");
     t.replace(3..3, "!");
-    t.history.commit();
+    t.history.end_group();
     let replay = t.history.clone().undo().unwrap();
     assert_eq!(replay.first_change(), Some(2));
 }
@@ -657,8 +657,8 @@ impl Model {
                 self.cursor = self.boundary(at);
                 self.typist.history.seal();
             }
-            Op::Begin => self.typist.history.begin(),
-            Op::Commit => self.typist.history.commit(),
+            Op::Begin => self.typist.history.begin_group(),
+            Op::Commit => self.typist.history.end_group(),
             Op::Undo => self.undo()?,
             Op::Redo => {
                 if let Some(replay) = self.typist.history.redo() {

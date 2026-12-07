@@ -268,13 +268,13 @@ impl DocumentView {
     /// 明示の区切りを開く。それまでの編集は区切りの外のものとして、先に記録する
     pub(super) fn begin_history_step(&mut self, cx: &mut Context<Self>) {
         self.catch_up_history(cx);
-        self.history.history.begin();
+        self.history.history.begin_group();
     }
 
     /// 明示の区切りを閉じる。区切りの中の編集を記録してから閉じる
     pub(super) fn commit_history_step(&mut self, cx: &mut Context<Self>) {
         self.catch_up_history(cx);
-        self.history.history.commit();
+        self.history.history.end_group();
     }
 
     /// Vim の Insert・置換モードに入ったなら、抜けるまでの編集を 1 段にする区切りを開く（Vim に渡したキーの依頼を

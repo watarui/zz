@@ -3,7 +3,7 @@
 //! テキストの実体は持たない。テキストに起きた編集（[`TextPatch`] の列。当てた順）を受け取って段（元に戻す 1 回で
 //! 戻るまとまり）に分け、元に戻す・やり直すときに当てるパッチの列（[`Replay`]）を返す状態機械。
 //!
-//! - **段の区切り**: 明示の区切り（[`EditHistory::begin`] から [`EditHistory::commit`] まで。入れ子にでき、
+//! - **段の区切り**: 明示の区切り（[`EditHistory::begin_group`] から [`EditHistory::end_group`] まで。入れ子にでき、
 //!   いちばん外が閉じたところで 1 段になる）の中の編集は 1 段。区切りの外の編集は、打鍵の自動結合の規則
 //!   （[`joins`]）でつながる間を 1 段にまとめる。[`EditHistory::seal`] は、次の編集を新しい段にする
 //!   （カーソルを動かした・保存したなど、Shell が「ここで切る」と知っているとき）。
@@ -530,9 +530,9 @@ impl EditHistory {
         matches!(self.tail, Tail::Group { .. })
     }
 
-    /// 明示の区切りを開く。[`Self::commit`] で閉じるまでの編集は 1 段になる（前の段にはつながない）。
+    /// 明示の区切りを開く。[`Self::end_group`] で閉じるまでの編集は 1 段になる（前の段にはつながない）。
     /// 入れ子にでき、いちばん外が閉じたところで段が閉じる
-    pub fn begin(&mut self) {
+    pub fn begin_group(&mut self) {
         self.tail = match self.tail {
             Tail::Group { depth, started } => Tail::Group {
                 depth: depth + 1,
@@ -546,7 +546,7 @@ impl EditHistory {
     }
 
     /// 明示の区切りを閉じる。開いていなければ何もしない。閉じた段には、あとの編集をつながない
-    pub fn commit(&mut self) {
+    pub fn end_group(&mut self) {
         self.tail = match self.tail {
             Tail::Group { depth, started } if depth > 1 => Tail::Group {
                 depth: depth - 1,
