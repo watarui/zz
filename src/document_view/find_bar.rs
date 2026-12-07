@@ -20,7 +20,7 @@ use gpui_kit::{
     ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{Field, FindBar as Machine, FindEffect, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{Field, FindBar, FindEffect, FindEvent, FindNotice, Panel};
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, PatternKind};
 use zz_core::text::TextSource;
@@ -58,7 +58,7 @@ pub(super) enum FindBarEffect {
 
 /// 検索・置換バー: 状態機械と、検索語・置換文字列の入力欄
 pub(super) struct FindBarView {
-    machine: Machine,
+    machine: FindBar,
     pattern: Entity<InputState>,
     replacement: Entity<InputState>,
 }
@@ -107,7 +107,7 @@ impl FindBarView {
             ),
         ];
         let bar = Self {
-            machine: Machine::new(),
+            machine: FindBar::new(),
             pattern,
             replacement,
         };
@@ -187,7 +187,7 @@ impl FindBarView {
 
     /// 状態機械（テストで確かめる）
     #[cfg(test)]
-    pub(super) fn machine(&self) -> &Machine {
+    pub(super) fn machine(&self) -> &FindBar {
         &self.machine
     }
 
