@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use crate::i18n::Message;
 
-use crate::pattern::marks::{self, Mark};
+use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 
@@ -209,7 +209,7 @@ impl FindBar {
         text: &T,
         lines: Range<usize>,
         limit: usize,
-    ) -> Vec<Mark> {
+    ) -> Vec<MatchMark> {
         self.marks_within(text, lines, &(0..usize::MAX), limit)
     }
 
@@ -222,7 +222,7 @@ impl FindBar {
         lines: Range<usize>,
         bytes: &Range<usize>,
         limit: usize,
-    ) -> Vec<Mark> {
+    ) -> Vec<MatchMark> {
         if self.panel.is_none() {
             return Vec::new();
         }
@@ -232,7 +232,7 @@ impl FindBar {
         else {
             return Vec::new();
         };
-        let Some(span) = marks::line_span(text, lines) else {
+        let Some(span) = match_marks::line_span(text, lines) else {
             return Vec::new();
         };
         let span = span.start.max(bytes.start)..span.end.min(bytes.end);
@@ -244,7 +244,7 @@ impl FindBar {
         let current = current
             .filter(|index| (first..end).contains(index))
             .and_then(|index| matches.get(index).cloned());
-        marks::marks(&matches[first..end], current)
+        match_marks::marks(&matches[first..end], current)
     }
 
     /// パターンが正規表現として読めないときのエラー
@@ -482,7 +482,7 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 )]
 mod tests {
     use super::*;
-    use crate::pattern::marks::MarkKind;
+    use crate::pattern::match_marks::MatchMarkKind;
     use crate::text::Buffer;
 
     /// テキストと選択を持ち、バーの `FindEffect` を当てていく
@@ -746,7 +746,7 @@ mod tests {
     }
 
     /// 塗る一致を（範囲, 種類）で
-    fn marked(h: &Harness, lines: Range<usize>) -> Vec<(Range<usize>, MarkKind)> {
+    fn marked(h: &Harness, lines: Range<usize>) -> Vec<(Range<usize>, MatchMarkKind)> {
         h.bar
             .marks(&h.text, lines, 100)
             .into_iter()
@@ -758,7 +758,7 @@ mod tests {
     /// 閉じたら塗らない
     #[test]
     fn marks_the_visible_matches_and_the_selected_one() {
-        use MarkKind::{Current, Match};
+        use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("a1 a2\na3\na4\n");
         assert_eq!(marked(&h, 0..9), [], "開いていない");
         h.send(FindEvent::Show(Panel::Find));
@@ -798,7 +798,7 @@ mod tests {
     /// 大文字小文字と正規表現の切り替えに従う。読めない正規表現なら塗らない
     #[test]
     fn marks_follow_the_case_and_regex_toggles() {
-        use MarkKind::{Current, Match};
+        use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("A a.b ab");
         h.send(FindEvent::Show(Panel::Find));
         h.send(FindEvent::PatternChanged("a"));
@@ -838,7 +838,7 @@ mod tests {
             }
             let lines = first..first + len;
             let marked = h.bar.marks(&h.text, lines.clone(), 100);
-            let expected: Vec<Range<usize>> = marks::line_span(&h.text, lines)
+            let expected: Vec<Range<usize>> = match_marks::line_span(&h.text, lines)
                 .map_or_else(Vec::new, |span| {
                     all.iter()
                         .filter(|range| range.end > span.start && range.start < span.end)
@@ -849,7 +849,7 @@ mod tests {
             proptest::prop_assert_eq!(&painted, &expected);
             let current: Vec<Range<usize>> = marked
                 .iter()
-                .filter(|mark| mark.kind == MarkKind::Current)
+                .filter(|mark| mark.kind == MatchMarkKind::Current)
                 .map(|mark| mark.range.clone())
                 .collect();
             let selected: Vec<Range<usize>> =

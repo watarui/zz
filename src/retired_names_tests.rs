@@ -80,6 +80,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("SearchQuery", "Pattern"),
     ("SearchError", "PatternError"),
     ("PatternSyntax", "PatternKind"),
+    ("MarkKind", "MatchMarkKind"),
 ];
 
 /// フォルダの下の `.rs` すべて

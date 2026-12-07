@@ -13,7 +13,7 @@ use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::pattern::marks::MarkKind::{self, Current, Match};
+use zz_core::pattern::match_marks::MatchMarkKind::{self, Current, Match};
 
 use super::super::DocumentView;
 use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
@@ -22,7 +22,10 @@ use crate::actions::ShowFind;
 use crate::test_support::{click, render};
 
 /// 描いてから、塗っている一致と種類を読む
-fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(Range<usize>, MarkKind)> {
+fn marks(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(Range<usize>, MatchMarkKind)> {
     render(cx);
     view.read_with(cx, |view, _| view.search_mark_kinds())
 }
@@ -30,8 +33,8 @@ fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(Range<
 /// 範囲に種類を付ける
 fn kinds<const N: usize>(
     ranges: [Range<usize>; N],
-    kinds: [MarkKind; N],
-) -> Vec<(Range<usize>, MarkKind)> {
+    kinds: [MatchMarkKind; N],
+) -> Vec<(Range<usize>, MatchMarkKind)> {
     ranges.into_iter().zip(kinds).collect()
 }
 

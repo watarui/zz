@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{Field, FindBar as Machine, FindEffect, FindEvent, FindNotice, Panel};
-use zz_core::pattern::marks::Mark;
+use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, PatternKind};
 use zz_core::text::TextSource;
 
@@ -147,7 +147,7 @@ impl FindBar {
         lines: Range<usize>,
         bytes: &Range<usize>,
         limit: usize,
-    ) -> Vec<Mark> {
+    ) -> Vec<MatchMark> {
         self.machine.marks_within(text, lines, bytes, limit)
     }
 
