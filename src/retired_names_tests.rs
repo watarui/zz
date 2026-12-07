@@ -66,6 +66,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridKey", "TableMeaning"),
     ("line_values", "row_values"),
     ("kept_rows", "always_displayed_rows"),
+    ("Colored", "Text"),
 ];
 
 /// フォルダの下の `.rs` すべて

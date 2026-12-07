@@ -104,7 +104,7 @@ enum Layout {
     /// CSV / TSV を表で
     Table,
     /// CSV / TSV を色分けしたテキストで
-    Colored,
+    Text,
 }
 
 impl LanguageChoice {
@@ -116,7 +116,7 @@ impl LanguageChoice {
             .iter()
             .flat_map(|language| {
                 let layouts: &[Layout] = if language.delimiter().is_some() {
-                    &[Layout::Table, Layout::Colored]
+                    &[Layout::Table, Layout::Text]
                 } else {
                     &[Layout::Plain]
                 };
@@ -134,7 +134,7 @@ impl LanguageChoice {
         let layout = match (language.delimiter(), table) {
             (None, _) => Layout::Plain,
             (Some(_), true) => Layout::Table,
-            (Some(_), false) => Layout::Colored,
+            (Some(_), false) => Layout::Text,
         };
         Self {
             language: language.clone(),
@@ -153,7 +153,7 @@ impl LanguageChoice {
         let name = self.language.name();
         match self.layout {
             Layout::Plain | Layout::Table => name.to_string(),
-            Layout::Colored => format!("{name} (Color)"),
+            Layout::Text => format!("{name} (Color)"),
         }
     }
 }
@@ -843,7 +843,7 @@ impl Document {
         let table = match choice.layout {
             Layout::Plain => self.options.table,
             Layout::Table => Override::On,
-            Layout::Colored => Override::Off,
+            Layout::Text => Override::Off,
         };
         if choice.language == self.language && table == self.options.table {
             return Vec::new();
