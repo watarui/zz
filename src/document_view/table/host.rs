@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
-use zz_core::app::table::{Event as TableEvent, FindRequest, Settings, TableAction};
+use zz_core::app::table::{FindRequest, Settings, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::Delimiter;

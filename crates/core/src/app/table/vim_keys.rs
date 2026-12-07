@@ -113,9 +113,10 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<TableMeaning> {
             Some(TableMeaning::Apply(operator, span))
         }
         (Bound::Operator(operator), Normal) => Operator::of(operator).map(TableMeaning::Operator),
-        (Bound::Operator(operator), Visual) => {
-            Some(TableMeaning::Apply(Operator::of(operator)?, Span::Selection))
-        }
+        (Bound::Operator(operator), Visual) => Some(TableMeaning::Apply(
+            Operator::of(operator)?,
+            Span::Selection,
+        )),
         (Bound::Lead(Lead::G), _) => Some(TableMeaning::Lead(Lead::G)),
         // `]` `[` も `g` と同じく次のキーまで読む。そのあとで表が受けるのは、Normal のタブを選ぶキー
         // （`]b` `[b` `]B` `[B`）だけ
@@ -413,7 +414,9 @@ impl Step<'_, '_> {
                     ..pending
                 };
             }
-            TableMeaning::Operator(operator) => self.table.pending.operator = Some((operator, count)),
+            TableMeaning::Operator(operator) => {
+                self.table.pending.operator = Some((operator, count))
+            }
             TableMeaning::Move(motion) => self.move_by(motion, count),
             TableMeaning::Apply(operator, span) => {
                 let span = self.span(span, count);

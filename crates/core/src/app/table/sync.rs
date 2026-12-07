@@ -1,5 +1,5 @@
 //! テキストとの同期。テキストの置き換えを頼み（[`Command::Replace`]）、当たったという知らせ
-//! （[`Event::TextChanged`](super::Event::TextChanged)）を受けてから、あとにすること（[`After`]）をする。
+//! （[`TableEvent::TextChanged`](super::TableEvent::TextChanged)）を受けてから、あとにすること（[`After`]）をする。
 //! 自分が頼んでいない変化や、表の外（検索など）で決まった位置には、カーソルが付いていく。
 //! ただし、表で編集する前のテキストに戻ったら（元に戻した）、編集する前にカーソルがあったセルへ戻る（[`Return`]）。
 

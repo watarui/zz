@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
-use zz_core::app::table::Event as TableEvent;
+use zz_core::app::table::TableEvent;
 use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 

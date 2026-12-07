@@ -33,7 +33,11 @@ impl Step<'_, '_> {
     /// `rows` の中の、見えている行（昇順）。操作は見えている行にだけ当てる
     pub(super) fn displayed_within(&self, rows: Range<usize>) -> Vec<usize> {
         let mut visible = self.shown().within(rows.clone());
-        for row in self.table.always_displayed_rows().filter(|row| rows.contains(row)) {
+        for row in self
+            .table
+            .always_displayed_rows()
+            .filter(|row| rows.contains(row))
+        {
             if let Err(at) = visible.binary_search(&row) {
                 visible.insert(at, row);
             }

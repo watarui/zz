@@ -1,10 +1,10 @@
 //! 表表示（CSV / TSV）の状態機械。
 //!
-//! sans-IO。起きたこと（[`Event`]: キー・マウス・テキストの変化）と表の今の様子（[`View`]）を受け取り、
+//! sans-IO。起きたこと（[`TableEvent`]: キー・マウス・テキストの変化）と表の今の様子（[`View`]）を受け取り、
 //! カーソル・選択・セルを書いている途中かどうかを進めて、画面に頼むこと（[`Command`]）を返す。
 //!
 //! テキストが正で、表はその見え方にすぎない。セルの編集はテキストの置き換え（[`Command::Replace`]）で頼み、
-//! 画面は当たったあとのテキストから索引（[`Sheet`]）を作り直して [`Event::TextChanged`] で知らせる。
+//! 画面は当たったあとのテキストから索引（[`Sheet`]）を作り直して [`TableEvent::TextChanged`] で知らせる。
 //! 置き換えのあとにすること（足した行にカーソルを置く・そのセルを書き始める）は、その知らせを受けてからする
 //! （足した行は、当たるまで索引にないため）。自分が頼んでいない変化（元に戻す・置換・ファイルの
 //! 読み直し）なら、変わったセルに付いていく。ただし、表で編集する前のテキストに戻ったとき（元に戻した）は、
@@ -122,7 +122,7 @@ pub struct View<'a> {
 
 /// 表に起きたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Event<'a> {
+pub enum TableEvent<'a> {
     Key(KeyInput),
     /// セルを押した（`extend` は Shift を押しながら）
     Pressed {
@@ -191,7 +191,7 @@ pub enum TableAction {
 /// 画面に頼むこと。並んだ順に当てる。[`Command::Replace`] は 1 回の返事に多くても 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// テキストを置き換える。当てたら索引を作り直して [`Event::TextChanged`] を渡す
+    /// テキストを置き換える。当てたら索引を作り直して [`TableEvent::TextChanged`] を渡す
     Replace(Replacement),
     /// カーソルのセルに入力欄を開く（`text` が最初の中身）
     OpenCellEditor {
@@ -387,7 +387,7 @@ impl Table {
     }
 
     /// 起きたことを受け取って状態を進め、画面への依頼を返す
-    pub fn handle(&mut self, event: Event<'_>, view: &View<'_>) -> Reaction {
+    pub fn handle(&mut self, event: TableEvent<'_>, view: &View<'_>) -> Reaction {
         // 表が縮んでいたら、カーソルと選択の起点を表の中に戻す
         self.cursor = view.sheet.clamp(self.cursor);
         if let Mode::Visual { anchor, .. } = &mut self.mode {
@@ -415,27 +415,27 @@ struct Step<'a, 'v> {
 
 impl Step<'_, '_> {
     /// 起きたことを、それを扱う機能へ振り分ける。受け取らなかったら `false`（キーだけ）
-    fn dispatch(&mut self, event: Event<'_>) -> bool {
+    fn dispatch(&mut self, event: TableEvent<'_>) -> bool {
         match event {
-            Event::Key(input) => return self.key(input),
-            Event::Pressed { pos, extend } => self.pressed(pos, extend),
-            Event::Dragged(pos) => self.dragged(pos),
-            Event::DoubleClicked(pos) => self.double_clicked(pos),
-            Event::RowPressed { row, extend } => self.row_pressed(row, extend),
-            Event::RowDragged(row) => self.row_dragged(row),
-            Event::ColumnPressed { column, extend } => self.column_pressed(column, extend),
-            Event::CellEditorBlurred => self.finish_editing(),
-            Event::Copy => self.copy(),
-            Event::CopyMarkdown => self.copy_markdown(),
-            Event::Cut => self.cut(),
-            Event::Paste(text) => self.paste_clipboard(text),
-            Event::SelectAll => self.select_all(),
-            Event::Do(action) => self.act(action),
-            Event::TextChanged { offset } => self.text_changed(offset),
-            Event::Located { offset } => self.located(offset),
-            Event::Opened { offset } => self.opened(offset),
-            Event::Filtered => self.filtered(),
-            Event::SortByKeys(keys) => self.sort_by(keys),
+            TableEvent::Key(input) => return self.key(input),
+            TableEvent::Pressed { pos, extend } => self.pressed(pos, extend),
+            TableEvent::Dragged(pos) => self.dragged(pos),
+            TableEvent::DoubleClicked(pos) => self.double_clicked(pos),
+            TableEvent::RowPressed { row, extend } => self.row_pressed(row, extend),
+            TableEvent::RowDragged(row) => self.row_dragged(row),
+            TableEvent::ColumnPressed { column, extend } => self.column_pressed(column, extend),
+            TableEvent::CellEditorBlurred => self.finish_editing(),
+            TableEvent::Copy => self.copy(),
+            TableEvent::CopyMarkdown => self.copy_markdown(),
+            TableEvent::Cut => self.cut(),
+            TableEvent::Paste(text) => self.paste_clipboard(text),
+            TableEvent::SelectAll => self.select_all(),
+            TableEvent::Do(action) => self.act(action),
+            TableEvent::TextChanged { offset } => self.text_changed(offset),
+            TableEvent::Located { offset } => self.located(offset),
+            TableEvent::Opened { offset } => self.opened(offset),
+            TableEvent::Filtered => self.filtered(),
+            TableEvent::SortByKeys(keys) => self.sort_by(keys),
         }
         true
     }

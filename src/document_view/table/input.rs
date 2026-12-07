@@ -2,7 +2,7 @@
 //! 状態機械の出来事（`TableEvent`）に直す。
 
 use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
-use zz_core::app::table::{Event as TableEvent, Shape};
+use zz_core::app::table::{Shape, TableEvent};
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 

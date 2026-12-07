@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use super::ledger::table_meaning;
 use super::{
-    Caret, FindRequest, TableMeaning, Motion, Operator, Shape, Span, Table, meaning, translated,
+    Caret, FindRequest, Motion, Operator, Shape, Span, Table, TableMeaning, meaning, translated,
 };
 use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, PutSide, key_name};
 use crate::vim::overview::{self, Section, item};
@@ -110,7 +110,10 @@ const TABLE: &[Section<TableMeaning>] = &[
         title: overview::EDIT,
         items: &[
             item(
-                &[TableMeaning::Edit(Caret::Start), TableMeaning::Edit(Caret::End)],
+                &[
+                    TableMeaning::Edit(Caret::Start),
+                    TableMeaning::Edit(Caret::End),
+                ],
                 crate::text!("Edit the cell from its start / end"),
             ),
             item(
@@ -139,7 +142,10 @@ const TABLE: &[Section<TableMeaning>] = &[
                 ],
                 overview::PASTE,
             ),
-            item(&[TableMeaning::Undo, TableMeaning::Redo], overview::UNDO_REDO),
+            item(
+                &[TableMeaning::Undo, TableMeaning::Redo],
+                overview::UNDO_REDO,
+            ),
         ],
     },
     Section {

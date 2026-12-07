@@ -7,7 +7,7 @@
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
-use super::{Caret, FindRequest, TableMeaning, Motion, Operator, Shape, Span, meaning, translated};
+use super::{Caret, FindRequest, Motion, Operator, Shape, Span, TableMeaning, meaning, translated};
 use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader, PutSide};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
@@ -118,11 +118,17 @@ const fn describe(key: TableMeaning) -> &'static str {
         TableMeaning::Apply(operator, span) => apply_text(operator, span),
         TableMeaning::Edit(Caret::Start) => crate::text!("Edit the cell from its start"),
         TableMeaning::Edit(Caret::End) => crate::text!("Edit the cell from its end"),
-        TableMeaning::Edit(Caret::SelectAll) => crate::text!("Edit the cell with its content selected"),
+        TableMeaning::Edit(Caret::SelectAll) => {
+            crate::text!("Edit the cell with its content selected")
+        }
         TableMeaning::OpenRow(PutSide::After) => crate::text!("Add a row below and edit it"),
         TableMeaning::OpenRow(PutSide::Before) => crate::text!("Add a row above and edit it"),
-        TableMeaning::Paste(PutSide::After) => crate::text!("Paste after the cursor (rows go below)"),
-        TableMeaning::Paste(PutSide::Before) => crate::text!("Paste before the cursor (rows go above)"),
+        TableMeaning::Paste(PutSide::After) => {
+            crate::text!("Paste after the cursor (rows go below)")
+        }
+        TableMeaning::Paste(PutSide::Before) => {
+            crate::text!("Paste before the cursor (rows go above)")
+        }
         TableMeaning::PasteOver => crate::text!("Paste over the selection"),
         TableMeaning::ToggleVisual(Shape::Rows) => crate::text!("Select rows"),
         TableMeaning::ToggleVisual(Shape::Cells | Shape::Columns | Shape::All) => {
