@@ -33,7 +33,7 @@ pub enum Hit {
 /// 描く行の番号と同じ）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewport<'a> {
-    pub shown: &'a Shown,
+    pub displayed: &'a Shown,
     pub header_row: Option<usize>,
     pub body: Range<usize>,
     pub columns: Range<usize>,
@@ -43,9 +43,12 @@ impl Viewport<'_> {
     /// 調べる行: 固定した行（表にあれば）と、本体の範囲の行
     fn rows(&self, sheet: &Sheet) -> impl Iterator<Item = usize> {
         let header_row = self.header_row.filter(|&row| row < sheet.row_count());
-        let end = self.body.end.min(self.shown.len_without(self.header_row));
+        let end = self
+            .body
+            .end
+            .min(self.displayed.len_without(self.header_row));
         let body = (self.body.start..end)
-            .filter_map(|index| self.shown.nth_without(index, self.header_row));
+            .filter_map(|index| self.displayed.nth_without(index, self.header_row));
         header_row.into_iter().chain(body)
     }
 }
@@ -150,7 +153,7 @@ mod tests {
         let ranges = query.find_all(text);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
+            displayed: &shown,
             header_row: Some(0),
             body,
             columns,
@@ -234,7 +237,7 @@ mod tests {
         // 絞り込みで 2 行目（osaka）だけを見せる。見出しの行は固定
         let shown = Shown::only([0, 2], sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
+            displayed: &shown,
             header_row: Some(0),
             body: 0..9,
             columns: 0..2,
@@ -292,7 +295,7 @@ mod tests {
         let sheet = Sheet::parse(TABLE, Delimiter::Comma);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
+            displayed: &shown,
             header_row: None,
             body: 2..10,
             columns: 1..4,
@@ -391,7 +394,7 @@ mod tests {
         fn found_cells_are_exactly_the_cells_in_view_containing_a_match(case in case()) {
             let Case { text, delimiter, shown, header_row, body, columns, ranges, current } = case;
             let sheet = Sheet::parse(&text, delimiter);
-            let viewport = Viewport { shown: &shown, header_row, body: body.clone(), columns: columns.clone() };
+            let viewport = Viewport { displayed: &shown, header_row, body: body.clone(), columns: columns.clone() };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current });
 
             // 見えているセル: 固定した行（表にあれば）と、本体の範囲の見せる行の、範囲の列のうち行にあるもの
@@ -440,7 +443,7 @@ mod tests {
             let query = SearchQuery::new(pattern, PatternSyntax::Regex, CaseSensitivity::Sensitive).unwrap();
             let ranges = query.find_all(&text);
             let shown = Shown::all(sheet.row_count());
-            let viewport = Viewport { shown: &shown, header_row: None, body: 0..usize::MAX, columns: 0..usize::MAX };
+            let viewport = Viewport { displayed: &shown, header_row: None, body: 0..usize::MAX, columns: 0..usize::MAX };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current: None });
             for row in 0..sheet.row_count() {
                 for column in 0..sheet.row_cell_count(row) {
@@ -460,7 +463,7 @@ mod tests {
         let sheet = Sheet::parse(TABLE, Delimiter::Comma);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
+            displayed: &shown,
             header_row: Some(0),
             body: 0..3,
             columns: 0..2,

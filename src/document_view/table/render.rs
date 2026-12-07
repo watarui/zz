@@ -239,7 +239,7 @@ impl TablePane {
             // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
             // そのままセルの列（`CellPos::column`）になる
             let viewport = Viewport {
-                shown: &delegate.rows,
+                displayed: &delegate.rows,
                 header_row: delegate.header_row,
                 body: padded(visible.rows()),
                 columns: padded(visible.cols()),
