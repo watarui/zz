@@ -1,4 +1,4 @@
-//! すべてを検索の開閉と、選んだ行の実行。コマンドパレットの `recently used`。
+//! すべてを検索の開閉と、選んだ行の実行。コマンドパレットの `recently used` と、パレットの Undo / Redo。
 //!
 //! すべてを検索そのもの（3 つの段・`>`・`:`・混ぜた並び・行ごとのイベント）は `palette_view` のテストに、
 //! 並べ方の決まりは `zz-core` の `app::search_everywhere` のテストにある。ここでは、ウインドウが開き閉じし、
@@ -11,8 +11,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::command::CommandId;
 
 use super::{
-    Shown, act, file, input, open, open_path, open_vim, press, scratch, selected,
-    selected_document_text, selected_path, session, shown, tab_ids,
+    Shown, act, file, input, open, open_path, open_vim, open_with, press, scratch, selected,
+    selected_document_text, selected_path, session, shown, tab_ids, without_vim,
 };
 use crate::actions::{CloseTab, ToggleCommandPalette, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
@@ -26,6 +26,13 @@ fn rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String
             .as_ref()
             .map_or_else(Vec::new, |open| open.view.read(cx).marked_rows())
     })
+}
+
+/// コマンドパレットを開き、`command` を打って実行する
+fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
+    act(cx, ToggleCommandPalette);
+    input(cx, command);
+    press(cx, "enter");
 }
 
 // ---- 開く・閉じる ----
@@ -167,4 +174,42 @@ fn the_command_palette_marks_recent_commands(cx: &mut TestAppContext) {
     assert_eq!(marked(&rows_now), 1, "{rows_now:?}");
     input(cx, "toggle pin");
     assert_eq!(marked(&rows(&workspace, cx)), 0);
+}
+
+// ---- Undo / Redo ----
+
+/// パレットの Undo / Redo は、パレットを閉じてフォーカスが本文に戻ってから届き、本文を 1 段戻す / やり直す（Vim なし）
+#[gpui_kit::test]
+fn undo_and_redo_from_the_palette_without_vim(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    input(cx, "x");
+    let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);
+    assert_eq!(text(cx).as_deref(), Some("xabc"));
+    run_from_palette(cx, "edit: undo");
+    assert_eq!(shown(&workspace, cx), None);
+    assert_eq!(text(cx).as_deref(), Some("abc"));
+    run_from_palette(cx, "edit: redo");
+    assert_eq!(text(cx).as_deref(), Some("xabc"));
+    // フォーカスは本文にあるので、そのまま打てる（カーソルはやり直した所の頭）
+    input(cx, "z");
+    assert_eq!(text(cx).as_deref(), Some("zxabc"));
+}
+
+/// Vim を入れていても同じ。戻ったあとも Normal のまま（`x` で 1 文字消える）
+#[gpui_kit::test]
+fn undo_and_redo_from_the_palette_with_vim(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    press(cx, "x");
+    let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);
+    assert_eq!(text(cx).as_deref(), Some("bc"));
+    run_from_palette(cx, "edit: undo");
+    assert_eq!(shown(&workspace, cx), None);
+    assert_eq!(text(cx).as_deref(), Some("abc"));
+    run_from_palette(cx, "edit: redo");
+    assert_eq!(text(cx).as_deref(), Some("bc"));
+    press(cx, "x");
+    assert_eq!(text(cx).as_deref(), Some("c"));
 }
