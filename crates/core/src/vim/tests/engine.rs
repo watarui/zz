@@ -962,7 +962,7 @@ mod external_selection {
 mod text_object {
     use super::{Harness, charwise, register_text};
     use crate::vim::ModeKind;
-    use crate::vim::state::{Operator, Prefix};
+    use crate::vim::state::{Continuation, Operator};
 
     #[test]
     fn diw_and_daw() {
@@ -1108,7 +1108,7 @@ mod text_object {
             None::<Operator>
         );
         assert!(
-            !matches!(pending.prefix, Some(Prefix::TextObject(_))),
+            !matches!(pending.prefix, Some(Continuation::TextObject(_))),
             "テキストオブジェクトを待っていない"
         );
     }

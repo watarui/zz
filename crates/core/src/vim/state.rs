@@ -623,7 +623,7 @@ impl Find {
 
 /// 回数・オペレータのあとで、次のキーの意味を変える前置き
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Prefix {
+pub enum Continuation {
     /// `g` `Z` `z` `]` `[` のあとで、続きのキーを待つ（続きのキーはキーの割り当ての表で引く）
     Lead(Lead),
     /// オペレータや Visual モードのあとの `i` / `a`
@@ -643,7 +643,7 @@ pub struct Pending {
     /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（次のモーション・テキストオブジェクトの範囲を
     /// 文字・行・矩形にする。Neovim の `motion_force`）
     pub force: Option<VisualKind>,
-    pub prefix: Option<Prefix>,
+    pub prefix: Option<Continuation>,
 }
 
 impl Pending {
@@ -670,17 +670,17 @@ impl Pending {
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
-            Some(Prefix::Lead(lead)) => result.push_str(lead.key()),
-            Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
-            Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
-            Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
-            Some(Prefix::Char(CharCommand::Find(find))) => result.push(find.key()),
-            Some(Prefix::Char(CharCommand::SetMark)) => result.push('m'),
-            Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Line))) => result.push('\''),
-            Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
-            Some(Prefix::Char(CharCommand::Record)) => result.push('q'),
-            Some(Prefix::Char(CharCommand::Play)) => result.push('@'),
-            Some(Prefix::Char(CharCommand::Register)) => result.push('"'),
+            Some(Continuation::Lead(lead)) => result.push_str(lead.key()),
+            Some(Continuation::TextObject(Scope::Inner)) => result.push('i'),
+            Some(Continuation::TextObject(Scope::Around)) => result.push('a'),
+            Some(Continuation::Char(CharCommand::Replace)) => result.push('r'),
+            Some(Continuation::Char(CharCommand::Find(find))) => result.push(find.key()),
+            Some(Continuation::Char(CharCommand::SetMark)) => result.push('m'),
+            Some(Continuation::Char(CharCommand::JumpMark(MarkJump::Line))) => result.push('\''),
+            Some(Continuation::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
+            Some(Continuation::Char(CharCommand::Record)) => result.push('q'),
+            Some(Continuation::Char(CharCommand::Play)) => result.push('@'),
+            Some(Continuation::Char(CharCommand::Register)) => result.push('"'),
             None => {}
         }
         result

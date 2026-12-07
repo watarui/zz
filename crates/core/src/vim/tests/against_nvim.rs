@@ -90,7 +90,7 @@ use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    CharCommand, MacroStep, Mode, OnLeave, Operator, Prefix, Register, RegisterInsert,
+    CharCommand, Continuation, MacroStep, Mode, OnLeave, Operator, Register, RegisterInsert,
     RegisterKind, RegisterName, Registers, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
@@ -1075,7 +1075,7 @@ impl Typed {
         self.find_char = matches!(mode, Mode::Visual(_))
             && matches!(
                 vim.vim.pending.prefix,
-                Some(Prefix::Char(CharCommand::Find(_)))
+                Some(Continuation::Char(CharCommand::Find(_)))
             );
         self.replace = if matches!(mode, Mode::Replace(_)) {
             self.replace.after(vim, key)
@@ -1193,9 +1193,11 @@ fn column_on_failure(vim: &Harness, key: &str) -> Option<OnFailure> {
     let pending = &vim.vim.pending;
     match &vim.vim.mode {
         Mode::Normal | Mode::Visual(_) => match (pending.prefix, key) {
-            (None, "$") | (Some(Prefix::Lead(Lead::G)), "_") => Some(OnFailure::LineEnd),
+            (None, "$") | (Some(Continuation::Lead(Lead::G)), "_") => Some(OnFailure::LineEnd),
             (None, "D" | "C" | "Y") if pending.operator.is_none() => Some(OnFailure::LineEnd),
-            (None, "b" | "B") | (Some(Prefix::Lead(Lead::G)), "e" | "E") => Some(OnFailure::Cursor),
+            (None, "b" | "B") | (Some(Continuation::Lead(Lead::G)), "e" | "E") => {
+                Some(OnFailure::Cursor)
+            }
             _ => None,
         },
         Mode::CommandLine(line) if key == "<CR>" && line.prompt != Prompt::Ex => {
@@ -1284,10 +1286,10 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         let cursor = vim.selection.start;
         let text = VimText::new(&vim.text);
         return text.line_range(text.line(cursor)).start == cursor
-            || matches!(pending.prefix, Some(Prefix::TextObject(_)));
+            || matches!(pending.prefix, Some(Continuation::TextObject(_)));
     }
     // オペレータのあとの `gc` は、コメントの行でなければカーソルの位置の空の範囲
-    if case_operator && pending.prefix == Some(Prefix::Lead(Lead::G)) && key == "c" {
+    if case_operator && pending.prefix == Some(Continuation::Lead(Lead::G)) && key == "c" {
         return empty_comment_object_at_line_start(vim);
     }
     // モーションのキー（`g0` などは `g` から）と回数
@@ -1302,7 +1304,7 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         ) => {
             let lead = match prefix {
                 None => "",
-                Some(Prefix::Lead(Lead::G)) => "g",
+                Some(Continuation::Lead(Lead::G)) => "g",
                 Some(_) => return false,
             };
             let count = match (operator_count, pending.count) {
@@ -1375,7 +1377,7 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
 fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     // マクロの中の `dd` も（Neovim の行単位の Visual の `@` は、選んだ行ごとに `:normal @` で再生する）
-    let plays_macro = pending.prefix == Some(Prefix::Char(CharCommand::Play));
+    let plays_macro = pending.prefix == Some(Continuation::Char(CharCommand::Play));
     vim.text.as_str().is_empty()
         && (plays_macro
             || vim.vim.mode == Mode::Normal
@@ -1535,7 +1537,7 @@ fn repeated_object(vim: &Harness) -> Option<(char, char)> {
 fn object_about_to_be_selected(vim: &Harness, key: &str) -> Option<(char, char)> {
     let pending = &vim.vim.pending;
     match pending.prefix {
-        Some(Prefix::TextObject(scope)) => {
+        Some(Continuation::TextObject(scope)) => {
             let scope = if scope == Scope::Inner { 'i' } else { 'a' };
             Some((scope, key.chars().next()?))
         }
@@ -1636,7 +1638,7 @@ fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
         return false;
     }
     let count = match (pending.prefix, key) {
-        (None | Some(Prefix::Lead(Lead::G)), "J") => pending.count,
+        (None | Some(Continuation::Lead(Lead::G)), "J") => pending.count,
         (None, ".") => {
             let Some(change) = &vim.vim.memory.last_change else {
                 return false;
@@ -1778,7 +1780,7 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
 /// 後ろにも引用符がある
 fn quote_between_strings(vim: &Harness, key: &str) -> bool {
     let mut chars = key.chars();
-    let (Some(Prefix::TextObject(_)), Some(quote @ ('"' | '\'' | '`')), None) =
+    let (Some(Continuation::TextObject(_)), Some(quote @ ('"' | '\'' | '`')), None) =
         (vim.vim.pending.prefix, chars.next(), chars.next())
     else {
         return false;
@@ -1925,8 +1927,10 @@ fn pastes(vim: &Harness, key: &str) -> bool {
         // Insert モードの `Ctrl-R` のあとのレジスタの名前
         Mode::Insert(insert) => insert.register.is_some(),
         Mode::Normal | Mode::Visual(_) => {
-            matches!(vim.vim.pending.prefix, None | Some(Prefix::Lead(Lead::G)))
-                && vim.vim.pending.operator.is_none()
+            matches!(
+                vim.vim.pending.prefix,
+                None | Some(Continuation::Lead(Lead::G))
+            ) && vim.vim.pending.operator.is_none()
                 && matches!(key, "p" | "P")
         }
         _ => false,

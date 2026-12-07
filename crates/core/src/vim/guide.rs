@@ -30,8 +30,8 @@ use super::keymap::{self, Binding, Bound, Lead, Leader, Place, VimKey, place};
 
 pub(crate) mod overview;
 use super::state::{
-    CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, READ_ONLY_REGISTERS,
-    Register,
+    CharCommand, Continuation, MacroStep, Mark, Memory, Mode, Operator, Pending,
+    READ_ONLY_REGISTERS, Register,
 };
 
 /// 続きのキーを待ち始めてからキーガイドを出すまでの間。すぐ次を打つ人には見えない
@@ -358,15 +358,15 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     let operator = pending.operator.map(|(operator, _)| operator);
     let place = place(mode, pending)?;
     Some(match pending.prefix {
-        Some(Prefix::Lead(Lead::G)) => Waiting::G(place),
-        Some(Prefix::Lead(Lead::Z)) => Waiting::Close,
+        Some(Continuation::Lead(Lead::G)) => Waiting::G(place),
+        Some(Continuation::Lead(Lead::Z)) => Waiting::Close,
         // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、キーガイドに出すものがない
-        Some(Prefix::Lead(Lead::Scroll)) if operator.is_some() => return None,
-        Some(Prefix::Lead(Lead::Scroll)) => Waiting::Scroll,
-        Some(Prefix::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction, place),
-        Some(Prefix::Lead(Lead::Leader)) => Waiting::Leader(place),
-        Some(Prefix::TextObject(_)) => Waiting::TextObject,
-        Some(Prefix::Char(command)) => match command {
+        Some(Continuation::Lead(Lead::Scroll)) if operator.is_some() => return None,
+        Some(Continuation::Lead(Lead::Scroll)) => Waiting::Scroll,
+        Some(Continuation::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction, place),
+        Some(Continuation::Lead(Lead::Leader)) => Waiting::Leader(place),
+        Some(Continuation::TextObject(_)) => Waiting::TextObject,
+        Some(Continuation::Char(command)) => match command {
             CharCommand::Register => Waiting::Register,
             CharCommand::SetMark => Waiting::SetMark,
             CharCommand::JumpMark(_) => Waiting::JumpMark,

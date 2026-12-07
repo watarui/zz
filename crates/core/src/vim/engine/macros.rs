@@ -11,7 +11,7 @@ use crate::vim::Vim;
 use crate::vim::command::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::state::{
-    CharCommand, MacroRecording, MacroStep, Mode, Pending, Prefix, Visual, VisualKind,
+    CharCommand, Continuation, MacroRecording, MacroStep, Mode, Pending, Visual, VisualKind,
 };
 use crate::vim::text::DisplayColumn;
 
@@ -136,7 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.memory.last_recorded = Some(register);
                 self.clear_pending();
             }
-            None => self.vim.pending.prefix = Some(Prefix::Char(CharCommand::Record)),
+            None => self.vim.pending.prefix = Some(Continuation::Char(CharCommand::Record)),
         }
     }
 
