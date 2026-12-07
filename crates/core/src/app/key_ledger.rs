@@ -430,8 +430,8 @@ impl Doc {
             .iter()
             .map(|note| {
                 let verdict = match note.verdict {
-                    table::Verdict::Keep => self.cell(crate::text!("keep")),
-                    table::Verdict::Aligned => self.cell(crate::text!("aligned with Vim")),
+                    table::TableVerdict::Keep => self.cell(crate::text!("keep")),
+                    table::TableVerdict::Aligned => self.cell(crate::text!("aligned with Vim")),
                 };
                 vec![
                     codes(note.keys),

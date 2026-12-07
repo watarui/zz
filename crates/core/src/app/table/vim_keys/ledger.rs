@@ -248,14 +248,14 @@ pub struct TableNote {
     pub text: &'static str,
     /// 表では今（英語。`crate::text!`）
     pub table: &'static str,
-    pub verdict: Verdict,
+    pub verdict: TableVerdict,
     /// 理由（英語。`crate::text!`）
     pub reason: &'static str,
 }
 
 /// 決めたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
+pub enum TableVerdict {
     /// 今のまま（テキストの Vim と違えておく）
     Keep,
     /// Vim に寄せた（「表では今」の欄が寄せた動き）
@@ -267,7 +267,7 @@ const fn note(
     mode: &'static str,
     text: &'static str,
     table: &'static str,
-    verdict: Verdict,
+    verdict: TableVerdict,
     reason: &'static str,
 ) -> TableNote {
     TableNote {
@@ -294,7 +294,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         crate::text!("Normal / Visual"),
         crate::text!("Moves right (when Space is not `<Leader>`)"),
         DOES_NOTHING,
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!(
             "Space is `<Leader>` by default (the same in the text and the table). When it is not, l already moves right, so Space gets no meaning that would have to be taken back"
         ),
@@ -304,7 +304,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         VISUAL,
         crate::text!("Yanks the selected lines"),
         COPY_SELECTED_ROWS,
-        Verdict::Aligned,
+        TableVerdict::Aligned,
         crate::text!(
             "Y in Normal copies the row in the table too, so they match. It destroys nothing"
         ),
@@ -314,7 +314,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         VISUAL,
         crate::text!("Changes the selected lines"),
         DOES_NOTHING,
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!("The table has nothing that rewrites whole rows"),
     ),
     note(
@@ -322,7 +322,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         VISUAL,
         crate::text!("Apply to the selected lines"),
         crate::text!("Apply to the selected cells"),
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!(
             "Deleting rows is heavy in a table. To delete rows, select them with V and press d"
         ),
@@ -332,7 +332,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         VISUAL,
         crate::text!("In a block, swaps the left and right corners (otherwise the same as o)"),
         crate::text!("Same as o (goes to the opposite corner)"),
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!(
             "Neovim also treats O as o outside blocks. Swapping only the left and right is rarely needed"
         ),
@@ -342,7 +342,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         NORMAL,
         crate::text!("Yanks to the end of the line (y$)"),
         crate::text!("Copies the row"),
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!(
             "Copying the row is more common in a table. It does not match D (to the end of the row), knowingly"
         ),
@@ -352,7 +352,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         ANYWHERE,
         crate::text!("Looked up per place (Ctrl-r does nothing in Visual)"),
         crate::text!("Always the meaning in Normal"),
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!(
             "The table has few places, so it does no harm. Matching would only make some keys stop working"
         ),
@@ -362,7 +362,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         NORMAL,
         NOT_ACCEPTED,
         crate::text!("Not accepted (the digit drops the pending keys)"),
-        Verdict::Aligned,
+        TableVerdict::Aligned,
         crate::text!(
             "The digit used to add to the count (as in 3gt) by accident. As in Vim, a count goes before g"
         ),
@@ -372,7 +372,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         ANYWHERE,
         crate::text!("Move by WORD, or to the end of a word"),
         crate::text!("W as w, B as b, e and E as the next cell"),
-        Verdict::Aligned,
+        TableVerdict::Aligned,
         crate::text!("Cells have no words or WORDs. Aliases keep the fingers going"),
     ),
     note(
@@ -380,7 +380,7 @@ pub const TABLE_NOTES: &[TableNote] = &[
         crate::text!("After an operator"),
         crate::text!("Apply leftward"),
         NOT_ACCEPTED,
-        Verdict::Keep,
+        TableVerdict::Keep,
         crate::text!("The table has no leftward span yet. To be added when asked for"),
     ),
 ];
@@ -561,7 +561,7 @@ mod tests {
         );
         let aligned: Vec<&str> = TABLE_NOTES
             .iter()
-            .filter(|note| note.verdict == Verdict::Aligned)
+            .filter(|note| note.verdict == TableVerdict::Aligned)
             .flat_map(|note| note.keys.iter().copied())
             .collect();
         assert_eq!(aligned, ["Y", "g3t", "W", "B", "E", "e"]);

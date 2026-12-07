@@ -67,7 +67,7 @@ use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
     KeyRow, OTHER_KEYS as TABLE_OTHER_KEYS, PlaceMeaning, TABLE_NOTES, TableNote, TableOtherKey,
-    Verdict, key_rows,
+    TableVerdict, key_rows,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
