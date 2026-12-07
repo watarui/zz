@@ -28,6 +28,9 @@ struct ConfigFile {
     /// 中身（`None` はファイルがない）
     text: Option<String>,
     revision: u64,
+    /// 置き場所（[`MemoryHost::with_config_file`]）。決めたときは、同じ中身をそのパスのファイルとしても置き、
+    /// タブで開いて保存できる（保存すると設定も変わる）。`None` なら場所は決まらない（設定ファイルを開けない）
+    path: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -159,11 +162,29 @@ impl MemoryHost {
         self
     }
 
+    /// 設定ファイルを `path` に置く（タブで開ける。開いたタブで保存すると設定も変わる）
+    pub fn with_config_file(self, path: &str, text: &str) -> Self {
+        lock(&self.config).path = Some(PathBuf::from(path));
+        self.write_config(text);
+        self
+    }
+
     /// 設定ファイルを書き換える（利用者がほかのエディタで書き換えた。更新日時も変わる）
     pub fn write_config(&self, text: &str) {
-        let mut config = lock(&self.config);
-        config.text = Some(text.to_string());
-        config.revision += 1;
+        let path = {
+            let mut config = lock(&self.config);
+            config.text = Some(text.to_string());
+            config.revision += 1;
+            config.path.clone()
+        };
+        if let Some(path) = path {
+            lock(&self.files).insert(path, text.as_bytes().to_vec());
+        }
+    }
+
+    /// 設定ファイルの今の中身（ないときは `None`）
+    pub fn config_text(&self) -> Option<String> {
+        lock(&self.config).text.clone()
     }
 
     /// ファイルを消す（ほかのアプリが消した）
@@ -338,7 +359,14 @@ impl Host for MemoryHost {
         let bytes =
             zz_core::encoding::encode(text, encoding, line_endings).map_err(SaveError::Encode)?;
         // シンボリックリンクは、リンク先に書く
-        lock(&self.files).insert(self.resolve(path), bytes);
+        let resolved = self.resolve(path);
+        lock(&self.files).insert(resolved.clone(), bytes.clone());
+        // 設定ファイルに保存したなら、設定も変わる（本物と同じく更新日時も変わる）
+        let mut config = lock(&self.config);
+        if config.path.as_ref() == Some(&resolved) {
+            config.text = Some(String::from_utf8_lossy(&bytes).into_owned());
+            config.revision += 1;
+        }
         Ok(())
     }
 
@@ -410,8 +438,21 @@ impl Host for MemoryHost {
         Vec::new()
     }
 
+    /// 置き場所を決めていれば（[`MemoryHost::with_config_file`]）、本物と同じく、なければひな形を書いてその場所を返す
     fn ensure_config(&self) -> Result<PathBuf, String> {
-        Err("no settings file in tests".to_string())
+        let (path, exists) = {
+            let config = lock(&self.config);
+            (config.path.clone(), config.text.is_some())
+        };
+        let path = path.ok_or_else(|| "no settings file in tests".to_string())?;
+        if !exists {
+            self.write_config(zz_core::config::TEMPLATE);
+        }
+        Ok(path)
+    }
+
+    fn config_path(&self) -> Option<PathBuf> {
+        lock(&self.config).path.clone()
     }
 
     /// 本物と同じく、中身を書き換えて更新日時も変える

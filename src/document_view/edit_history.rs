@@ -310,6 +310,14 @@ impl DocumentView {
         self.tell_vim_insert_moved(from, cx);
     }
 
+    /// Vim の Insert・置換モードで打っている途中（区切りを開いている）なら、次の編集から新しい段にする
+    /// （区切りは開いたまま。[`DocumentView::rewrite_text`] が、書き換えのあとに打つ分を書き換えと別の段にする）
+    pub(super) fn cut_typing_step(&mut self) {
+        if self.history.typing {
+            self.history.history.cut();
+        }
+    }
+
     /// Vim のキーで動かしていて、Insert・置換モードか
     fn types_in_vim(&self) -> bool {
         self.active_vim_mode().is_some_and(ModeKind::types_text)

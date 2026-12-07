@@ -522,6 +522,20 @@ fn first_change_skips_what_the_patch_keeps() {
     assert_eq!(replay.first_change(), Some(2));
 }
 
+/// 当てる前の位置は、範囲より前（頭も）はそのまま、後ろ（終わりも）は伸び縮みの分だけずれ、範囲の中は頭へ寄る
+#[test]
+fn offsets_are_mapped_through_the_patch() {
+    // `preset = "One"` の `One` を `Tokyo Night` に（8 字長くなる）
+    let text = "a\npreset = \"One\"\nb\n";
+    let patch = TextPatch::new(&StringText::new(text), 12..15, "Tokyo Night").unwrap();
+    let mapped: Vec<usize> = [0, 12, 13, 15, 18].map(|at| patch.map_offset(at)).to_vec();
+    assert_eq!(mapped, [0, 12, 12, 23, 26]);
+    // 何も消さずに足すとき、足す位置はそのまま（足したものの前）
+    let insert = TextPatch::new(&StringText::new(text), 2..2, "x\n").unwrap();
+    assert_eq!(insert.map_offset(2), 2);
+    assert_eq!(insert.map_offset(3), 5);
+}
+
 // MARK: 性質テスト
 
 /// ランダムな操作（位置は今のテキストの文字の境界の番号。数が足りなければ巡る）

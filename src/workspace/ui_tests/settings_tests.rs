@@ -1,18 +1,21 @@
-//! 設定の読み直し（設定ファイルが変わったあとも、動かしている間に切り替えたものが残る・色が届く・構文の誤り）。
+//! 設定の読み直し（設定ファイルが変わったあとも、動かしている間に切り替えたものが残る・色が届く・構文の誤り）と、
+//! テーマを選んだときの書き先（設定ファイルをタブで開いていれば、ディスクでなくそのタブの文）。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::tabs::TabId;
-use zz_core::config::KeyStyle;
+use zz_core::config::{AppConfig, Appearance, KeyStyle};
 
 use super::{
-    act, input, keymap, notices_shown, open, open_with, press, reload_settings, scratch,
-    selected_document_text, without_vim,
+    act, file, input, keymap, last_notice, notices_shown, open, open_with, press, reload_settings,
+    scratch, selected, selected_document_text, selected_path, session, without_vim,
 };
-use crate::actions::SelectTheme;
+use crate::actions::{OpenSettings, Save, SelectTheme, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
+use crate::workspace::Workspace;
 
 #[gpui_kit::test]
 fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestAppContext) {
@@ -124,4 +127,302 @@ fn reloaded_shortcuts_take_effect(cx: &mut TestAppContext) {
     reload_settings(cx);
     press(cx, "f1");
     assert!(!shows_keys(cx));
+}
+
+// ---- テーマを選んだときの書き先 ----
+
+/// テストの設定ファイルの場所
+const SETTINGS: &str = "/settings/zz/config.toml";
+
+/// 暗いテーマにした設定
+fn dark() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.theme.appearance = Appearance::Dark;
+    config
+}
+
+/// 今当たっているテーマと、テーマの一覧でその前の行のテーマ（パレットを開いて `up` 1 回で移る先）。
+/// 一覧は暗いもの・明るいものの順に名前で並び、組み込みの `zz` はそれぞれの最後なので、前の行は同じ明るさのテーマ
+fn current_and_previous(cx: &mut VisualTestContext) -> (String, String) {
+    cx.update(|_, cx| {
+        let current = crate::theme::current(cx);
+        let names = crate::theme::names(cx);
+        let index = names.iter().position(|name| *name == current).unwrap();
+        assert!(index > 0, "{current} is the first theme");
+        (current.to_string(), names[index - 1].to_string())
+    })
+}
+
+fn current_theme(cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| crate::theme::current(cx).to_string())
+}
+
+/// テーマのパレットで、今のテーマの前の行を選んで決める
+fn choose_previous_theme(cx: &mut VisualTestContext) {
+    act(cx, SelectTheme);
+    press(cx, "up");
+    press(cx, "enter");
+}
+
+/// タブ `id` の画面の中身（まだ画面を作っていないタブは `None`）
+fn tab_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        let view = workspace.content(TabId::new(id))?.document()?;
+        Some(view.read(cx).text(cx).to_string())
+    })
+}
+
+/// タブ `id` に保存していない変更があるか
+fn tab_unsaved(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) -> bool {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .slots
+            .get(&TabId::new(id))
+            .is_some_and(|slot| slot.has_unsaved_changes(cx))
+    })
+}
+
+/// 設定ファイルを置いた環境で、暗いテーマのウインドウを開く。設定ファイルの中身は、そのときのテーマの名前から
+/// `text` で作って読み直す。読み直したあとのテーマと、一覧でその前の行のテーマ（選ぶテーマ）を返す
+fn open_with_settings(
+    cx: &mut TestAppContext,
+    session: Option<Session>,
+    text: impl FnOnce(&str) -> String,
+) -> (
+    Arc<MemoryHost>,
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    String,
+    String,
+) {
+    let host = Arc::new(MemoryHost::default().with_config_file(SETTINGS, ""));
+    let (workspace, cx) = open_with(cx, &host, session, dark());
+    let configured = current_theme(cx);
+    host.write_config(&text(&configured));
+    reload_settings(cx);
+    let (configured, chosen) = current_and_previous(cx);
+    (host, workspace, cx, configured, chosen)
+}
+
+/// `[theme]` の `preset` だけを書いた設定ファイル（暗いテーマ）
+fn preset_only(preset: &str) -> String {
+    format!("[theme]\nappearance = \"dark\"\npreset = \"{preset}\"\n")
+}
+
+/// 設定ファイルをタブで開いたままテーマを選ぶと、ディスクではなくタブの文の `preset` の行を書き換える。
+/// テーマはその場で当て、タブは変更ありになる。保存すると、読み直してもテーマは当たったまま
+#[gpui_kit::test]
+fn choosing_a_theme_rewrites_the_open_settings_tab_instead_of_the_file(cx: &mut TestAppContext) {
+    let (host, workspace, cx, configured, chosen) = open_with_settings(cx, None, preset_only);
+    act(cx, OpenSettings);
+    assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from(SETTINGS)));
+    let id = selected(&workspace, cx);
+    choose_previous_theme(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(preset_only(&chosen))
+    );
+    assert_eq!(host.config_text(), Some(preset_only(&configured)));
+    assert_eq!(host.config_writes(), []);
+    assert!(tab_unsaved(&workspace, cx, id));
+    assert_eq!(current_theme(cx), chosen);
+    assert_eq!(
+        last_notice(&workspace, cx),
+        Some(format!("Theme set to {chosen}"))
+    );
+    // 保存すると設定ファイルが変わり、読み直しても選んだテーマのまま
+    act(cx, Save);
+    reload_settings(cx);
+    assert_eq!(host.config_text(), Some(preset_only(&chosen)));
+    assert!(!tab_unsaved(&workspace, cx, id));
+    assert_eq!(current_theme(cx), chosen);
+    let preset = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
+    assert_eq!(preset, chosen);
+}
+
+/// タブの文の書き換えはふつうの編集なので、元に戻す 1 回で `preset` の行が戻る
+#[gpui_kit::test]
+fn undo_restores_the_preset_line_in_the_settings_tab(cx: &mut TestAppContext) {
+    let (host, workspace, cx, configured, chosen) = open_with_settings(cx, None, preset_only);
+    act(cx, OpenSettings);
+    choose_previous_theme(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(preset_only(&chosen))
+    );
+    // パレットを閉じると設定ファイルのタブに戻る（Vim の Normal モード）
+    press(cx, "u");
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(preset_only(&configured))
+    );
+    assert_eq!(host.config_text(), Some(preset_only(&configured)));
+    // やり直せば、また選んだテーマの行
+    press(cx, "ctrl-r");
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(preset_only(&chosen))
+    );
+}
+
+/// タブの文に `preset` の行がない（消した）なら、ディスクに書くときと同じく `[theme]` の見出しの次に足す
+#[gpui_kit::test]
+fn a_settings_tab_without_the_preset_line_gets_one(cx: &mut TestAppContext) {
+    let without = "[theme]\nappearance = \"dark\"\n";
+    let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, |_| without.to_string());
+    act(cx, OpenSettings);
+    choose_previous_theme(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(format!(
+            "[theme]\npreset = \"{chosen}\"\nappearance = \"dark\"\n"
+        ))
+    );
+    assert_eq!(host.config_text().as_deref(), Some(without));
+}
+
+/// `[theme]` もなければ、ディスクに書くときと同じく末尾に節ごと足す（書き換えの計算はディスクのときと同じ関数）
+#[gpui_kit::test]
+fn a_settings_tab_without_the_theme_section_gets_one(cx: &mut TestAppContext) {
+    let without = "[editor]\nfont_size = 14.0\n";
+    let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, |_| without.to_string());
+    act(cx, OpenSettings);
+    choose_previous_theme(cx);
+    let expected = zz_core::config::edit::set_string(without, "theme", "preset", &chosen);
+    assert_eq!(
+        expected,
+        format!("[editor]\nfont_size = 14.0\n\n[theme]\npreset = \"{chosen}\"\n")
+    );
+    assert_eq!(selected_document_text(&workspace, cx), Some(expected));
+    assert_eq!(host.config_text().as_deref(), Some(without));
+}
+
+/// どのテーマの名前より長い `preset` の値（選ぶと `preset` の行が短くなり、下の行の位置が前へずれる）
+const LONG_PRESET: &str = "a placeholder that is longer than the name of any theme";
+
+/// 設定ファイル（`preset` の値は `preset`）のタブで、`preset` の行の下に新しい行を開いて `typed` を打ったまま
+/// （Insert モード）、テーマを選ぶ
+fn choose_while_typing<'a>(
+    cx: &'a mut TestAppContext,
+    preset: &'static str,
+    typed: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext, String) {
+    let (_host, workspace, cx, _, chosen) = open_with_settings(cx, None, |_| preset_only(preset));
+    act(cx, OpenSettings);
+    press(cx, "G");
+    press(cx, "o");
+    input(cx, typed);
+    choose_previous_theme(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(format!("{}{typed}\n", preset_only(&chosen)))
+    );
+    (workspace, cx, chosen)
+}
+
+/// Insert モードで打っている途中に選んでも、書き換えは前後に打った分と別の段になる
+#[gpui_kit::test]
+fn a_theme_chosen_while_typing_is_its_own_undo_step(cx: &mut TestAppContext) {
+    let (workspace, cx, chosen) = choose_while_typing(cx, LONG_PRESET, "a");
+    // パレットを閉じても Insert モードのまま
+    input(cx, "b");
+    press(cx, "escape");
+    let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);
+    assert_eq!(text(cx), Some(format!("{}ab\n", preset_only(&chosen))));
+    press(cx, "u");
+    assert_eq!(text(cx), Some(format!("{}a\n", preset_only(&chosen))));
+    press(cx, "u");
+    assert_eq!(text(cx), Some(format!("{}a\n", preset_only(LONG_PRESET))));
+    press(cx, "u");
+    assert_eq!(text(cx), Some(preset_only(LONG_PRESET)));
+}
+
+/// Insert モードで打っている途中に選ぶと、Vim の外でカーソルを動かしたときと同じく、入力はそこで切れる
+/// （`Ctrl-U` は行の頭まで消す）。Vim が覚えていた入力の始まり（書き換えの前の位置）のままだと、`preset` の行が
+/// 短くなった分だけ始まりが打った文字の中に入り、`Ctrl-U` が打った文字の頭を消し残す
+#[gpui_kit::test]
+fn ctrl_u_after_a_theme_chosen_while_typing_does_not_use_the_old_position(cx: &mut TestAppContext) {
+    let typed = "x".repeat(LONG_PRESET.len());
+    let (workspace, cx, chosen) = choose_while_typing(cx, LONG_PRESET, &typed);
+    press(cx, "ctrl-u");
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(format!("{}\n", preset_only(&chosen)))
+    );
+}
+
+/// 設定ファイルを開いていなければ、今までどおりディスクの設定ファイルに書く
+#[gpui_kit::test]
+fn choosing_a_theme_writes_the_file_when_the_settings_are_not_open(cx: &mut TestAppContext) {
+    let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, preset_only);
+    choose_previous_theme(cx);
+    assert_eq!(host.config_text(), Some(preset_only(&chosen)));
+    assert_eq!(selected_path(&workspace, cx), None);
+    reload_settings(cx);
+    assert_eq!(current_theme(cx), chosen);
+}
+
+/// まだ画面を作っていない（セッションから戻して選んでいない）設定ファイルのタブも、開いているタブとして
+/// 読み込んでから書き換える（選ばない）。ディスクは変えない
+#[gpui_kit::test]
+fn a_deferred_settings_tab_is_loaded_and_rewritten(cx: &mut TestAppContext) {
+    let tabs = session(vec![scratch(1, "memo"), file(2, SETTINGS)], 1);
+    let (host, workspace, cx, configured, chosen) = open_with_settings(cx, Some(tabs), preset_only);
+    assert_eq!(tab_text(&workspace, cx, 2), None);
+    choose_previous_theme(cx);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(tab_text(&workspace, cx, 2), Some(preset_only(&chosen)));
+    assert!(tab_unsaved(&workspace, cx, 2));
+    assert_eq!(host.config_text(), Some(preset_only(&configured)));
+    assert_eq!(current_theme(cx), chosen);
+}
+
+/// 読み取り専用のタブで開いていれば、タブもディスクも変えずに知らせる（テーマは今だけ当てる）
+#[gpui_kit::test]
+fn a_read_only_settings_tab_is_left_alone(cx: &mut TestAppContext) {
+    let (host, workspace, cx, configured, chosen) = open_with_settings(cx, None, preset_only);
+    act(cx, OpenSettings);
+    act(cx, ToggleReadOnly);
+    choose_previous_theme(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(preset_only(&configured))
+    );
+    assert_eq!(host.config_text(), Some(preset_only(&configured)));
+    assert_eq!(host.config_writes(), []);
+    assert_eq!(current_theme(cx), chosen);
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some(
+            "Cannot write the theme to the settings file: The settings file is open in a read-only tab"
+        )
+    );
+}
+
+/// 設定ファイルを 2 つのタブで開いていれば（ふつうはないが、セッションには残りうる）、どちらのタブもディスクも
+/// 変えずに知らせる（テーマは今だけ当てる）
+#[gpui_kit::test]
+fn settings_open_in_two_tabs_are_left_alone(cx: &mut TestAppContext) {
+    let tabs = session(
+        vec![file(1, SETTINGS), file(2, SETTINGS), scratch(3, "memo")],
+        3,
+    );
+    let (host, workspace, cx, configured, chosen) = open_with_settings(cx, Some(tabs), preset_only);
+    choose_previous_theme(cx);
+    for id in [1, 2] {
+        assert!(
+            tab_text(&workspace, cx, id).is_none_or(|text| text == preset_only(&configured)),
+            "{id}"
+        );
+        assert!(!tab_unsaved(&workspace, cx, id), "{id}");
+    }
+    assert_eq!(host.config_text(), Some(preset_only(&configured)));
+    assert_eq!(host.config_writes(), []);
+    assert_eq!(current_theme(cx), chosen);
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some(
+            "Cannot write the theme to the settings file: The settings file is open in more than one tab"
+        )
+    );
 }

@@ -1813,6 +1813,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "検索バーと同じ書き方なので、覚える書き方が 1 つで済む",
     ),
     (
+        "The settings file is open in a read-only tab",
+        "設定ファイルを読み取り専用のタブで開いています",
+    ),
+    (
+        "The settings file is open in more than one tab",
+        "設定ファイルを 2 つ以上のタブで開いています",
+    ),
+    (
         "The tab bar of zz. An Ex command rather than a key: it is rarely changed, and : lists it as you type",
         "zz のタブバー。めったに変えないので、キーでなく Ex コマンドにした（: で打ち始めると候補に出る）",
     ),
