@@ -65,7 +65,7 @@ impl Step<'_, '_> {
 
     pub(super) fn row_pressed(&mut self, row: usize, extend: bool) {
         let pos = CellPos::new(row, self.table.cursor.column);
-        self.header_pressed(pos, Shape::Rows, extend);
+        self.number_pressed(pos, Shape::Rows, extend);
     }
 
     /// 行番号を押したまま動かした: 行を選んでいれば、その行まで広げる
@@ -80,11 +80,11 @@ impl Step<'_, '_> {
 
     pub(super) fn column_pressed(&mut self, column: usize, extend: bool) {
         let pos = CellPos::new(self.table.cursor.row, column);
-        self.header_pressed(pos, Shape::Columns, extend);
+        self.number_pressed(pos, Shape::Columns, extend);
     }
 
     /// 行番号・列の見出しを押した: その行・列を選ぶ（Shift を押しながらなら、今の位置からそこまで）
-    fn header_pressed(&mut self, pos: CellPos, shape: Shape, extend: bool) {
+    fn number_pressed(&mut self, pos: CellPos, shape: Shape, extend: bool) {
         let pos = self.sheet().clamp(pos);
         self.finish_editing();
         self.table.pending = Pending::default();

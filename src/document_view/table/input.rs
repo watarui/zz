@@ -35,7 +35,7 @@ pub(super) enum Ui {
         extend: bool,
     },
     /// 行番号（`Shape::Rows`）・列の見出しを押した
-    HeaderPressed {
+    NumberPressed {
         shape: Shape,
         index: usize,
         extend: bool,
@@ -124,7 +124,7 @@ impl TablePane {
                 };
                 self.pressed(Some(Drag::Cells), pressed, window, cx)
             }
-            Ui::HeaderPressed {
+            Ui::NumberPressed {
                 shape,
                 index,
                 extend,

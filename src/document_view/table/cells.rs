@@ -56,7 +56,7 @@ impl TableDelegate {
     }
 
     /// 行ごと・列ごとに選んでいるとき、その行番号・見出しも塗る
-    fn selects_header(&self, shape: Shape, index: usize) -> bool {
+    fn selects_number(&self, shape: Shape, index: usize) -> bool {
         self.selection.is_some_and(|selection| {
             let rect = selection.rect;
             match (selection.shape, shape) {
@@ -118,7 +118,7 @@ impl TableDelegate {
     fn render_column_number(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         let (press, menu) = (self.pane.clone(), self.pane.clone());
-        let selected = self.selects_header(Shape::Columns, column);
+        let selected = self.selects_number(Shape::Columns, column);
         let mark = self.sort_mark(column);
         let current = self.cursor.column == column || mark.is_some();
         let label = match mark {
@@ -139,7 +139,7 @@ impl TableDelegate {
             .child(label)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
-                let pressed = Ui::HeaderPressed {
+                let pressed = Ui::NumberPressed {
                     shape: Shape::Columns,
                     index: column,
                     extend: event.modifiers.shift,
@@ -160,7 +160,7 @@ impl TableDelegate {
     /// 行番号。押すとその行を選び、押したまま動かすと行の範囲を選ぶ
     fn render_row_number(&self, row: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
-        let selected = self.selects_header(Shape::Rows, row);
+        let selected = self.selects_number(Shape::Rows, row);
         let current = self.cursor.row == row;
         let pos = CellPos::new(row, 0);
         let (press, drag, menu) = (self.pane.clone(), self.pane.clone(), self.pane.clone());
@@ -185,7 +185,7 @@ impl TableDelegate {
             .child((row + 1).to_string())
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
-                let pressed = Ui::HeaderPressed {
+                let pressed = Ui::NumberPressed {
                     shape: Shape::Rows,
                     index: row,
                     extend: event.modifiers.shift,
