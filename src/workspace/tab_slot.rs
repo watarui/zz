@@ -48,13 +48,10 @@ pub(super) struct Deferred {
 }
 
 impl Deferred {
-    pub(super) fn new(saved: SessionTab) -> Self {
-        let head = saved.text.as_deref().map_or("", title_head);
-        let title = document(&saved).title(&StringText::new(head));
-        Self {
-            session_tab: saved,
-            title,
-        }
+    pub(super) fn new(session_tab: SessionTab) -> Self {
+        let head = session_tab.text.as_deref().map_or("", title_head);
+        let title = document(&session_tab).title(&StringText::new(head));
+        Self { session_tab, title }
     }
 
     /// 画面を作るために中身を渡す
@@ -75,8 +72,8 @@ impl Deferred {
 }
 
 /// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）
-fn document(saved: &SessionTab) -> Document {
-    Document::restore(saved.snapshot.clone())
+fn document(session_tab: &SessionTab) -> Document {
+    Document::restore(session_tab.snapshot.clone())
 }
 
 /// タブの名前に要る先頭（[`Document::title`] は先頭の 400 バイトほどで始まる行だけを見る）

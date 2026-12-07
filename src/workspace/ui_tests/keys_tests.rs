@@ -98,7 +98,11 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     assert_keys_tab(&workspace, cx);
     wait_for_persist(cx);
     let saved = host.last_session().expect("the session is written");
-    let ids: Vec<u128> = saved.tabs.iter().map(|saved| saved.tab.id.get()).collect();
+    let ids: Vec<u128> = saved
+        .tabs
+        .iter()
+        .map(|session_tab| session_tab.tab.id.get())
+        .collect();
     assert_eq!(ids, [first]);
     assert_eq!(saved.selected.map(TabId::get), Some(first));
     act(cx, CloseTab);
