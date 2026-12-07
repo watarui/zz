@@ -48,7 +48,7 @@ command_ids! {
     NewTab => "workspace.new_tab",
     OpenFile => "workspace.open_file",
     TogglePalette => "command_palette.toggle",
-    ToggleFileFinder => "file_finder.toggle",
+    GoToFile => "palette.go_to_file",
     ToggleThemeSelector => "theme_selector.toggle",
     OpenSettings => "zz.open_settings",
     OpenLog => "zz.open_log",

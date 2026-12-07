@@ -46,15 +46,15 @@ use crate::actions::{
     CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, CopyAsMarkdown,
     CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
     FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
+    FocusPreviousFindField, GoToFile, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
     OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
     Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
     SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
-    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly,
-    ToggleTable, ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles,
+    ToggleKeyGuide, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly, ToggleTable,
+    ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -701,15 +701,15 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Command Palette…"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::ToggleFileFinder, ToggleFileFinder)
+        command(CommandId::GoToFile, GoToFile)
             .key(PrimaryOrSuper("p"))
             .palette(
                 PaletteGroup::Workspace,
-                "file finder: toggle",
+                "palette: go to file",
                 zz_core::text!("Find File"),
                 &["find file open recent"],
             )
-            .menu(MenuGroup::ViewPickers, zz_core::text!("Find File")),
+            .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),
         command(CommandId::ToggleThemeSelector, SelectTheme)
             .palette(
                 PaletteGroup::Workspace,

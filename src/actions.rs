@@ -29,7 +29,7 @@ gpui_kit::actions!(
         /// コマンドパレットを開く / 閉じる
         TogglePalette,
         /// ファイルの検索（開いているタブ・最近使ったファイル・同じフォルダ）を開く / 閉じる
-        ToggleFileFinder,
+        GoToFile,
         /// テーマの選択を開く / 閉じる
         SelectTheme,
         /// 終了する（開いているものはセッションに書き出してから）

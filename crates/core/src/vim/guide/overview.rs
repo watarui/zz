@@ -293,7 +293,7 @@ mod tests {
             commands: vec![
                 LeaderCommand {
                     key: 'f',
-                    command: CommandId::ToggleFileFinder,
+                    command: CommandId::GoToFile,
                     label: "Find File",
                 },
                 LeaderCommand {

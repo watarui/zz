@@ -20,7 +20,7 @@ use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
-use super::actions::{SelectTheme, ToggleFileFinder, TogglePalette};
+use super::actions::{GoToFile, SelectTheme, TogglePalette};
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::i18n::t;
@@ -73,7 +73,7 @@ impl Workspace {
         root.on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
             this.toggle_palette(window, cx);
         }))
-        .on_action(cx.listener(|this, _: &ToggleFileFinder, window, cx| {
+        .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
             this.toggle_file_finder(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {

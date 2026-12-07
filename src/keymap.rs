@@ -571,7 +571,7 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "ctrl-p: zz::ToggleFileFinder, ui::SelectUp (Command), ui::SelectUp (Command > Input), ui::SelectUp (List), ui::SelectUp (List > Input), ui::SelectUp (PopupMenu)",
+                "ctrl-p: zz::GoToFile, ui::SelectUp (Command), ui::SelectUp (Command > Input), ui::SelectUp (List), ui::SelectUp (List > Input), ui::SelectUp (PopupMenu)",
             ]
         );
     }
@@ -581,7 +581,7 @@ mod tests {
     #[gpui_kit::test]
     fn familiar_keys_on_both_oses(cx: &mut TestAppContext) {
         use crate::actions::{
-            CloseTab, NewTab, OpenFile, Quit, ReopenClosedTab, Save, ShowFind, ToggleFileFinder,
+            CloseTab, GoToFile, NewTab, OpenFile, Quit, ReopenClosedTab, Save, ShowFind,
             TogglePalette,
         };
         use gpui_kit::base::input::{Copy, Cut, Paste};
@@ -594,7 +594,7 @@ mod tests {
             (&ReopenClosedTab, "cmd-shift-t", "ctrl-shift-t"),
             (&ShowFind, "cmd-f", "ctrl-f"),
             (&TogglePalette, "cmd-shift-p", "ctrl-shift-p"),
-            (&ToggleFileFinder, "cmd-p", "ctrl-p"),
+            (&GoToFile, "cmd-p", "ctrl-p"),
             (&Copy, "cmd-c", "ctrl-insert"),
             (&Cut, "cmd-x", "shift-delete"),
             (&Paste, "cmd-v", "shift-insert"),

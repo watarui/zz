@@ -18,7 +18,7 @@ use super::{
     open_with, palette_open, press, primary, render, scratch, selected, session, shown, tab_ids,
     with_vim, without_vim,
 };
-use crate::actions::{CloseTab, SelectTheme, ToggleFileFinder, TogglePalette};
+use crate::actions::{CloseTab, GoToFile, SelectTheme, TogglePalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
@@ -78,7 +78,7 @@ fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut Tes
     let (workspace, cx) = open(cx, &host, None);
     act(cx, TogglePalette);
     assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
-    act(cx, ToggleFileFinder);
+    act(cx, GoToFile);
     assert_eq!(shown(&workspace, cx), Some(Shown::Files));
     act(cx, SelectTheme);
     assert_eq!(shown(&workspace, cx), Some(Shown::Themes));
@@ -285,7 +285,7 @@ fn a_recent_file_that_is_gone_is_reported_from_the_file_finder(cx: &mut TestAppC
     open_path(&workspace, cx, "/w/a.txt");
     act(cx, CloseTab);
     host.remove_file("/w/a.txt");
-    act(cx, ToggleFileFinder);
+    act(cx, GoToFile);
     input(cx, "a.txt");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx), [1]);
@@ -428,7 +428,7 @@ fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAp
         selected: Some(DocumentId::new(3)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
-    act(cx, ToggleFileFinder);
+    act(cx, GoToFile);
     // 先頭の候補（並びの最初のタブ）の、保存していない中身を出す
     let preview = workspace.read_with(cx, |workspace, cx| {
         let open = workspace.palette.as_ref()?;
@@ -451,7 +451,7 @@ fn file_finder_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     );
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
-    act(cx, ToggleFileFinder);
+    act(cx, GoToFile);
     input(cx, "b.txt");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
@@ -486,7 +486,7 @@ fn every_palette_marks_the_matched_characters(cx: &mut TestAppContext) {
         Some("[tab] bar: [cy]cle style | Cycle Tab Bar Style")
     );
     press(cx, "escape");
-    act(cx, ToggleFileFinder);
+    act(cx, GoToFile);
     input(cx, "btx");
     assert_eq!(palette_marked(&workspace, cx), ["[b].[tx]t | /w/"]);
     press(cx, "escape");

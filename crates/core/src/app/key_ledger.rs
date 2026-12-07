@@ -743,7 +743,7 @@ mod tests {
             commands: vec![
                 command('/', CommandId::ShowFind, "Find"),
                 command('d', CommandId::CompareWithHead, "Compare with HEAD"),
-                command('f', CommandId::ToggleFileFinder, "Go to File"),
+                command('f', CommandId::GoToFile, "Go to File"),
                 command('k', CommandId::ShowKeys, "Show Keys"),
                 command('p', CommandId::TogglePalette, "Command Palette"),
             ],
@@ -1156,7 +1156,7 @@ mod tests {
                     "`<Leader>d`",
                     "Compare with HEAD `git.compare_with_head`"
                 ],
-                ["6-3", "`<Leader>f`", "Go to File `file_finder.toggle`"],
+                ["6-3", "`<Leader>f`", "Go to File `palette.go_to_file`"],
                 ["6-4", "`<Leader>k`", "Show Keys `zz.show_keys`"],
                 [
                     "6-5",
