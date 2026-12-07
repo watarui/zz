@@ -273,7 +273,7 @@ const UNTITLED: &str = crate::text!("Untitled");
 impl Title {
     /// 見せる文。`Untitled` は `language` に訳す
     #[must_use]
-    pub fn render(self, language: crate::i18n::Language) -> String {
+    pub fn render(self, language: crate::i18n::UiLanguage) -> String {
         match self {
             Self::Text(text) => text,
             Self::Untitled => crate::i18n::translate(language, UNTITLED).to_string(),

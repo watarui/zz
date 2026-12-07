@@ -26,14 +26,14 @@ fn past() -> Instant {
 }
 
 fn unified(diff: &Diff) -> Option<Listing> {
-    match diff.listings(Language::En)? {
+    match diff.listings(UiLanguage::En)? {
         Listings::Unified(listing) => Some(listing),
         Listings::Split { .. } => None,
     }
 }
 
 fn split(diff: &Diff) -> Option<(Listing, Listing)> {
-    match diff.listings(Language::En)? {
+    match diff.listings(UiLanguage::En)? {
         Listings::Split { left, right } => Some((left, right)),
         Listings::Unified(_) => None,
     }
@@ -62,7 +62,7 @@ fn computing_until_the_job_is_finished() {
     let (mut diff, job) = Diff::new(side("前", "a\n"), side("後", "b\n"));
     assert_eq!(diff.status(), Status::Computing);
     assert!(diff.lines().is_empty());
-    assert_eq!(diff.listings(Language::En), None);
+    assert_eq!(diff.listings(UiLanguage::En), None);
     assert_eq!(diff.counts(), Counts::default());
     assert!(!diff.is_identical());
     assert_eq!(diff.title(), "前 ↔ 後");
@@ -236,7 +236,7 @@ fn a_missing_final_newline_is_listed_with_a_marker() {
     assert_eq!(left.lines()[2].kind, LineKind::Filler);
     assert_eq!(right.lines()[2].kind, LineKind::NoNewline(Version::New));
     // 日本語でも出す
-    let japanese = match diff.listings(Language::Ja) {
+    let japanese = match diff.listings(UiLanguage::Ja) {
         Some(Listings::Split { right, .. }) => right.text().to_string(),
         _ => String::new(),
     };
@@ -305,7 +305,7 @@ proptest::proptest! {
         if split { diff.toggle_layout(); }
         let job = if all { diff.toggle_scope() } else { job };
         proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
-        let listings = match diff.listings(Language::En) {
+        let listings = match diff.listings(UiLanguage::En) {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => {
                 proptest::prop_assert_eq!(left.lines().len(), right.lines().len());
@@ -371,7 +371,7 @@ proptest::proptest! {
         proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
         proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
         proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());
-        proptest::prop_assert_eq!(toggled.listings(Language::En), fresh.listings(Language::En));
+        proptest::prop_assert_eq!(toggled.listings(UiLanguage::En), fresh.listings(UiLanguage::En));
     }
 }
 
@@ -704,7 +704,7 @@ proptest::proptest! {
         if split {
             diff.toggle_layout();
         }
-        let listings = match diff.listings(Language::En).unwrap() {
+        let listings = match diff.listings(UiLanguage::En).unwrap() {
             Listings::Unified(listing) => vec![listing],
             Listings::Split { left, right } => vec![left, right],
         };

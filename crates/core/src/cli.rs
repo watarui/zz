@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::i18n::Language;
+use crate::i18n::UiLanguage;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 /// `--help` で出す使い方
@@ -46,7 +46,7 @@ pub enum Invocation {
     /// 版を出して終わる
     Version,
     /// キーの台帳（Markdown）を出して終わる。言語を書いたらその言語（設定ファイルは読まない）、なければ設定の言語
-    Keys(Option<Language>),
+    Keys(Option<UiLanguage>),
     /// ウインドウを出して、順に開く（空なら何も開かない）
     Run(Vec<Request>),
 }
@@ -156,8 +156,8 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                 "-V" | "--version" => return Ok(Invocation::Version),
                 "--keys" => {
                     let language = rest.next().and_then(|next| match next.to_str() {
-                        Some("ja") => Some(Language::Ja),
-                        Some("en") => Some(Language::En),
+                        Some("ja") => Some(UiLanguage::Ja),
+                        Some("en") => Some(UiLanguage::En),
                         _ => None,
                     });
                     return Ok(Invocation::Keys(language));
@@ -355,11 +355,11 @@ mod tests {
     fn keys_takes_the_language_right_after_it() {
         assert_eq!(
             parse(&args(&["--keys", "ja"])),
-            Ok(Invocation::Keys(Some(Language::Ja)))
+            Ok(Invocation::Keys(Some(UiLanguage::Ja)))
         );
         assert_eq!(
             parse(&args(&["a.txt", "--keys", "en"])),
-            Ok(Invocation::Keys(Some(Language::En)))
+            Ok(Invocation::Keys(Some(UiLanguage::En)))
         );
         // すぐ後ろでなければ、ファイルの名前と同じく見ない
         assert_eq!(parse(&args(&["ja", "--keys"])), Ok(Invocation::Keys(None)));

@@ -202,7 +202,7 @@ mod tests {
 
     use super::*;
     use crate::app::diff::{Diff, Layout, Listing, Listings, Scope, Side};
-    use crate::i18n::Language;
+    use crate::i18n::UiLanguage;
 
     fn side(text: &str) -> Side {
         Side {
@@ -232,7 +232,7 @@ mod tests {
         if layout == Layout::Split {
             diff.toggle_layout();
         }
-        match diff.listings(Language::En) {
+        match diff.listings(UiLanguage::En) {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => vec![left, right],
             None => Vec::new(),

@@ -600,7 +600,7 @@ fn scratch_title_is_first_line() {
 /// 空のスクラッチパッドのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
 #[test]
 fn only_the_untitled_title_is_translated() {
-    use crate::i18n::Language as Ui;
+    use crate::i18n::UiLanguage as Ui;
     let document = Document::scratch();
     assert_eq!(document.title(&StringText::new("")).to_string(), "Untitled");
     assert_eq!(

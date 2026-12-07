@@ -17,7 +17,7 @@
 use crate::app::grid;
 use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
-use crate::i18n::{Language, fill, translate};
+use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{
     self, Bound, Chord, Lead, Leader, Operator, Origin, Place, Places, key_name,
@@ -53,7 +53,7 @@ pub struct ShortcutKey {
 
 /// キーの台帳（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの
 #[must_use]
-pub fn markdown(language: Language, shortcuts: &[Shortcut], leader: &Leader) -> String {
+pub fn markdown(language: UiLanguage, shortcuts: &[Shortcut], leader: &Leader) -> String {
     let mut doc = Doc {
         language,
         out: String::new(),
@@ -109,7 +109,7 @@ fn differences_on(is_row: impl Fn(Row) -> bool) -> Vec<usize> {
 
 /// 書きかけの文書
 struct Doc {
-    language: Language,
+    language: UiLanguage,
     out: String,
     /// 書いている章の番号（1 から。章を始める前は 0）
     chapter: usize,
@@ -751,7 +751,7 @@ mod tests {
     }
 
     /// 既定の設定の台帳
-    fn ledger(language: Language) -> String {
+    fn ledger(language: UiLanguage) -> String {
         markdown(language, &shortcuts(), &leader())
     }
 
@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn has_the_eight_chapters() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         for chapter in [
             "## 1. Vim keys",
             "## 2. Other Vim keys",
@@ -807,7 +807,7 @@ mod tests {
     /// 割り当ての表のどの行のキーも、1 章に出る（`<Leader>` にした Space も、オペレータのあとの行が残る）
     #[test]
     fn every_vim_key_is_in_the_first_chapter() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let first = &text[..text.find("## 2.").unwrap()];
         for binding in keymap::VIM {
             let key = code(&key_name(binding.lead, binding.chord));
@@ -818,7 +818,7 @@ mod tests {
     /// 表の行は、どれも見出しと同じ数のセルを持ち、空のセルがない（`|` とバッククォートのキーでも崩れない）
     #[test]
     fn every_table_row_has_all_its_cells() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let mut columns = None;
         for line in text.lines() {
             if !line.starts_with('|') {
@@ -837,7 +837,7 @@ mod tests {
     /// zz だけのキーと Neovim と違うキーには、理由が出る
     #[test]
     fn reasons_are_shown() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         for binding in keymap::VIM {
             if let Some(reason) = binding.origin.reason() {
                 assert!(text.contains(&escape(reason)), "{reason}");
@@ -852,7 +852,7 @@ mod tests {
     /// 自分の行の番号のところに、その並びで出る（理由が上の行と同じなら「同上」）
     #[test]
     fn chapters_seven_and_eight_show_each_note_in_its_columns() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         // 章の表の行（見出しの行と、番号の付いた行）
         let table = |chapter: usize| -> Vec<Vec<String>> {
             let part = text.split(&format!("\n## {chapter}. ")).nth(1).unwrap();
@@ -918,7 +918,7 @@ mod tests {
     /// 指している決めごとの 7 章の行の番号をすべて並べる（`partly differs (7-3, 7-21)`）
     #[test]
     fn rows_a_difference_points_to_are_not_shown_as_same() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let part = |from: &str, to: &str| {
             let start = text.find(from).unwrap();
             &text[start..start + text[start..].find(to).unwrap()]
@@ -1001,7 +1001,7 @@ mod tests {
     /// 7 章の `w` `b` `e`（々 〆 〇 を漢字として数える）の行の番号を持つ
     #[test]
     fn partly_differs_points_to_the_row_of_chapter_seven() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let number = chapter(&text, DIFFERENCES)
             .lines()
             .find(|line| without_number(line).starts_with("| `w` `b` `e` |"))
@@ -1023,7 +1023,7 @@ mod tests {
     /// どの章の表の行にも、先頭の列に `章-連番` の番号がある。連番は章ごとに 1 から抜けなく続く（節・表をまたいでも）
     #[test]
     fn rows_are_numbered_from_one_in_each_chapter() {
-        for language in [Language::En, Language::Ja] {
+        for language in [UiLanguage::En, UiLanguage::Ja] {
             let text = ledger(language);
             let header = translate(language, crate::text!("No."));
             let mut chapters = Vec::new();
@@ -1092,7 +1092,7 @@ mod tests {
     /// 最後の列で上の行と同じ長い理由は「同上」にし、短いセル（「same」）はそのまま出す
     #[test]
     fn a_long_cell_repeated_from_the_row_above_is_written_as_same_as_above() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let row = |key: &str| {
             let line = text
                 .lines()
@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn the_leader_key_is_shown_in_the_first_chapter() {
         let rows = |leader: &Leader| -> Vec<Vec<String>> {
-            let text = markdown(Language::En, &shortcuts(), leader);
+            let text = markdown(UiLanguage::En, &shortcuts(), leader);
             let first = chapter(&text, 1).to_string();
             first
                 .lines()
@@ -1144,7 +1144,7 @@ mod tests {
                 .map(cells)
                 .collect()
         };
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         assert!(chapter(&text, LEADER).starts_with("`<Leader>` is `Space`, set with vim.leader."));
         assert_eq!(
             rows(&text),
@@ -1183,7 +1183,7 @@ mod tests {
             command: CommandId::Save,
             label: "Save",
         });
-        let text = markdown(Language::En, &shortcuts(), &changed);
+        let text = markdown(UiLanguage::En, &shortcuts(), &changed);
         assert!(
             chapter(&text, LEADER)
                 .starts_with("`<Leader>` is `,` (changed in settings), set with vim.leader.")
@@ -1216,7 +1216,7 @@ mod tests {
             key: None,
             ..leader()
         };
-        let text = markdown(Language::En, &shortcuts(), &off);
+        let text = markdown(UiLanguage::En, &shortcuts(), &off);
         assert!(chapter(&text, LEADER).starts_with("`<Leader>` is not used"));
         assert_eq!(rows(&text), Vec::<Vec<String>>::new());
     }
@@ -1226,21 +1226,21 @@ mod tests {
     fn shortcuts_changed_in_settings_are_marked() {
         let mut changed = shortcuts();
         changed[1].changed = true;
-        let text = markdown(Language::En, &changed, &leader());
+        let text = markdown(UiLanguage::En, &changed, &leader());
         let fifth = chapter(&text, 5);
         assert!(
             fifth.contains("| Show Keys `zz.show_keys` (changed in settings) |"),
             "{fifth}"
         );
         assert!(fifth.contains("| New Tab `workspace.new_tab` |"));
-        let japanese = markdown(Language::Ja, &changed, &leader());
+        let japanese = markdown(UiLanguage::Ja, &changed, &leader());
         assert!(chapter(&japanese, 5).contains("（設定で変更）"));
     }
 
     /// 同じ入力なら同じ出力
     #[test]
     fn the_same_input_makes_the_same_text() {
-        assert_eq!(ledger(Language::Ja), ledger(Language::Ja));
+        assert_eq!(ledger(UiLanguage::Ja), ledger(UiLanguage::Ja));
     }
 
     /// 5 章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
@@ -1256,7 +1256,7 @@ mod tests {
             }
         }
         let listed = format!("Ctrl-{} in Normal and Visual", taken.join(" "));
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         assert!(text.contains(&listed), "{listed}");
     }
 
@@ -1275,7 +1275,7 @@ mod tests {
             })
             .map(String::from)
             .collect();
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let listed: BTreeSet<String> = text
             .split(" in Insert.")
             .next()
@@ -1290,7 +1290,7 @@ mod tests {
     /// 3 章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）
     #[test]
     fn table_view_rows_always_name_the_key() {
-        let text = ledger(Language::En);
+        let text = ledger(UiLanguage::En);
         let chapter = text
             .split("## 3. ")
             .nth(1)
@@ -1311,7 +1311,7 @@ mod tests {
     /// 日本語で作ると、見出し・説明・理由が訳で出る
     #[test]
     fn japanese_translates_headings_descriptions_and_reasons() {
-        let text = ledger(Language::Ja);
+        let text = ledger(UiLanguage::Ja);
         // Vim のキーの理由（Neovim と違うキー・zz だけのキー）
         let reason = keymap::VIM
             .iter()
@@ -1322,7 +1322,7 @@ mod tests {
             crate::text!("Go to the first line"),
             reason,
         ] {
-            let japanese = translate(Language::Ja, english);
+            let japanese = translate(UiLanguage::Ja, english);
             assert_ne!(japanese, english);
             assert!(text.contains(&escape(japanese)), "{japanese}");
             assert!(!text.contains(&escape(english)), "{english}");

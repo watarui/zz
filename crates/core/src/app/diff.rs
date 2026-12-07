@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::document::Override;
 use crate::config::{AppConfig, TabTitle};
-use crate::i18n::Language;
+use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
     self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, Version,
@@ -313,18 +313,18 @@ impl Listing {
         );
     }
 
-    fn push_skipped(&mut self, count: usize, language: Language) {
+    fn push_skipped(&mut self, count: usize, language: UiLanguage) {
         let text = crate::message!("⋯ {} lines", count).render(language);
         self.push(LineKind::Skipped, None, None, &text);
     }
 
-    fn push_no_newline(&mut self, version: Version, language: Language) {
+    fn push_no_newline(&mut self, version: Version, language: UiLanguage) {
         let text = crate::message!("No newline at the end").render(language);
         self.push(LineKind::NoNewline(version), None, None, &text);
     }
 
     /// 上下に並べる: 削除した行の下に追加した行
-    fn unified(lines: &[UnifiedLine], sources: Sources, language: Language) -> Self {
+    fn unified(lines: &[UnifiedLine], sources: Sources, language: UiLanguage) -> Self {
         let mut listing = Self::default();
         for line in lines {
             match line {
@@ -345,7 +345,7 @@ impl Listing {
     }
 
     /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す（最後の改行がない印の相手側も空の行）
-    fn split(rows: &[Row], sources: Sources, language: Language) -> (Self, Self) {
+    fn split(rows: &[Row], sources: Sources, language: UiLanguage) -> (Self, Self) {
         let (mut old_side, mut new_side) = (Self::default(), Self::default());
         for row in rows {
             match row {
@@ -584,7 +584,7 @@ impl Diff {
     ///
     /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
-    pub fn listings(&self, language: Language) -> Option<Listings> {
+    pub fn listings(&self, language: UiLanguage) -> Option<Listings> {
         let State::Ready(_) = self.state else {
             return None;
         };

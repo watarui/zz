@@ -14,7 +14,7 @@ use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::command::CommandId;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
-use zz_core::i18n::{Language, translate};
+use zz_core::i18n::{UiLanguage, translate};
 
 use zz_core::app::tabs::DocumentId;
 
@@ -101,7 +101,7 @@ fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry
         Label::Fixed(label) => {
             // 英語で使っているときの名前は英語の文そのものなので、対訳表から日本語の名前を引ける
             // （日本語で使っているときは、引いても同じ文が返る）
-            let japanese = translate(Language::Ja, label);
+            let japanese = translate(UiLanguage::Ja, label);
             let keywords = (japanese != label)
                 .then_some(japanese)
                 .into_iter()

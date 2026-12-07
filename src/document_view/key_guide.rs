@@ -25,7 +25,7 @@ use gpui_kit::{
     AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
     Keystroke, ParentElement, Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
-use zz_core::i18n::{Language, translate};
+use zz_core::i18n::{UiLanguage, translate};
 use zz_core::vim::{KeyGuide, Waiting};
 
 use super::DocumentView;
@@ -85,7 +85,7 @@ type Lines = (Vec<(String, String)>, Option<&'static str>);
 type Sections = Vec<(String, Vec<(String, String)>)>;
 
 /// キーガイドを、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
-fn lines(hints: &KeyGuide, language: Language) -> Lines {
+fn lines(hints: &KeyGuide, language: UiLanguage) -> Lines {
     let contents = hints
         .contents
         .iter()
@@ -103,7 +103,7 @@ fn lines(hints: &KeyGuide, language: Language) -> Lines {
 }
 
 /// 見出しつきの段（基本のキーの一覧）を、その言語の文にする
-fn sections(guide: &KeyGuide, language: Language) -> Sections {
+fn sections(guide: &KeyGuide, language: UiLanguage) -> Sections {
     guide
         .sections
         .iter()
@@ -404,8 +404,8 @@ mod tests {
             zz_core::vim::keymap::VIM,
             &zz_core::vim::keymap::Leader::default(),
         );
-        let (english, _) = lines(&hints, Language::En);
-        let (japanese, _) = lines(&hints, Language::Ja);
+        let (english, _) = lines(&hints, UiLanguage::En);
+        let (japanese, _) = lines(&hints, UiLanguage::Ja);
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
         assert!(english.contains(&row("g", "Go to the first line")));
         assert!(japanese.contains(&row("g", "最初の行へ")));
@@ -425,8 +425,8 @@ mod tests {
         harness.keys("\"");
         let hints = harness.vim.key_guide(&harness.text).expect("waiting");
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
-        let (english, _) = lines(&hints, Language::En);
-        let (japanese, _) = lines(&hints, Language::Ja);
+        let (english, _) = lines(&hints, UiLanguage::En);
+        let (japanese, _) = lines(&hints, UiLanguage::Ja);
         assert_eq!(english.first(), Some(&row("\"", "b")));
         assert_eq!(japanese.first(), Some(&row("\"", "b")));
         assert_eq!(english.get(1), Some(&row("a", "b")));
@@ -449,8 +449,8 @@ mod tests {
             ..zz_core::vim::Settings::default()
         });
         let guide = vim.key_guide_overview();
-        let english = sections(&guide, Language::En);
-        let japanese = sections(&guide, Language::Ja);
+        let english = sections(&guide, UiLanguage::En);
+        let japanese = sections(&guide, UiLanguage::Ja);
         assert_eq!(english.len(), 4);
         for ((english, english_entries), (japanese, japanese_entries)) in
             english.iter().zip(&japanese)
@@ -461,8 +461,8 @@ mod tests {
                 assert_ne!(english.1, japanese.1, "{english:?}");
             }
         }
-        let (_, english_note) = lines(&guide, Language::En);
-        let (_, japanese_note) = lines(&guide, Language::Ja);
+        let (_, english_note) = lines(&guide, UiLanguage::En);
+        let (_, japanese_note) = lines(&guide, UiLanguage::Ja);
         assert!(english_note.is_some());
         assert_ne!(english_note, japanese_note);
     }
@@ -499,8 +499,8 @@ mod tests {
         let leader = crate::registry::leader(&zz_core::config::AppConfig::default());
         for waiting in waits {
             let hints = waiting.guide(zz_core::vim::keymap::VIM, &leader);
-            let (english, english_note) = lines(&hints, Language::En);
-            let (japanese, japanese_note) = lines(&hints, Language::Ja);
+            let (english, english_note) = lines(&hints, UiLanguage::En);
+            let (japanese, japanese_note) = lines(&hints, UiLanguage::Ja);
             for (english, japanese) in english.iter().zip(&japanese) {
                 assert_eq!(english.0, japanese.0);
                 assert_ne!(english.1, japanese.1, "{waiting:?}");

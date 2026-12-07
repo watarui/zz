@@ -170,7 +170,7 @@ impl DocumentView {
 
 #[cfg(test)]
 mod tests {
-    use zz_core::i18n::Language;
+    use zz_core::i18n::UiLanguage;
 
     use super::*;
 
@@ -180,7 +180,10 @@ mod tests {
     /// 英語と日本語の文（出すものがなければ空）
     fn shown(summary: Summary) -> Vec<String> {
         summary.message().map_or_else(Vec::new, |message| {
-            vec![message.render(Language::En), message.render(Language::Ja)]
+            vec![
+                message.render(UiLanguage::En),
+                message.render(UiLanguage::Ja),
+            ]
         })
     }
 
