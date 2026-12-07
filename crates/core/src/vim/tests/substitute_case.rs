@@ -90,7 +90,7 @@ fn repeating_keeps_the_case_changes() {
 fn the_find_bar_template_does_not_change_case() {
     let query = Pattern::new(
         "a",
-        crate::search::PatternSyntax::Regex,
+        crate::search::PatternKind::Regex,
         crate::search::CaseSensitivity::Sensitive,
     )
     .unwrap();

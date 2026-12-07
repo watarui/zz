@@ -79,6 +79,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("table_request", "table_op"),
     ("SearchQuery", "Pattern"),
     ("SearchError", "PatternError"),
+    ("PatternSyntax", "PatternKind"),
 ];
 
 /// フォルダの下の `.rs` すべて

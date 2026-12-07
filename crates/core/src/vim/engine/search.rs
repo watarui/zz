@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternSyntax};
+use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::state::{
@@ -30,7 +30,7 @@ pub(super) fn vim_query(
     options: CaseOptions,
 ) -> Result<Pattern, PatternError> {
     let case = case.unwrap_or_else(|| options.sensitivity(pattern));
-    Pattern::new(pattern, PatternSyntax::Regex, case)
+    Pattern::new(pattern, PatternKind::Regex, case)
 }
 
 /// `*` `#` で探すパターン。英数字の単語だけ単語境界を付ける（日本語の単語に `\b` は効かない）

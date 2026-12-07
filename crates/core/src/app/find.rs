@@ -12,7 +12,7 @@ use std::ops::Range;
 use crate::i18n::Message;
 
 use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternSyntax};
+use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 
 /// バーの出し方
@@ -115,7 +115,7 @@ pub struct FindBar {
     panel: Option<Panel>,
     pattern: String,
     replacement: String,
-    syntax: PatternSyntax,
+    syntax: PatternKind,
     case: CaseSensitivity,
     query: Query,
 }
@@ -129,7 +129,7 @@ impl Default for FindBar {
 impl FindBar {
     #[must_use]
     pub fn new() -> Self {
-        let syntax = PatternSyntax::default();
+        let syntax = PatternKind::default();
         let case = CaseSensitivity::default();
         Self {
             panel: None,
@@ -158,7 +158,7 @@ impl FindBar {
     }
 
     #[must_use]
-    pub fn syntax(&self) -> PatternSyntax {
+    pub fn pattern_kind(&self) -> PatternKind {
         self.syntax
     }
 
@@ -294,8 +294,8 @@ impl FindBar {
             }
             FindEvent::ToggleRegex => {
                 self.syntax = match self.syntax {
-                    PatternSyntax::Literal => PatternSyntax::Regex,
-                    PatternSyntax::Regex => PatternSyntax::Literal,
+                    PatternKind::Literal => PatternKind::Regex,
+                    PatternKind::Regex => PatternKind::Literal,
                 };
                 self.incremental(text, &selection)
             }
@@ -332,8 +332,8 @@ impl FindBar {
     /// 正規表現のときは、選択した文字列を文字どおりに探せるように逃がす
     fn escape(&self, selected: &str) -> String {
         match self.syntax {
-            PatternSyntax::Literal => selected.to_string(),
-            PatternSyntax::Regex => regex::escape(selected),
+            PatternKind::Literal => selected.to_string(),
+            PatternKind::Regex => regex::escape(selected),
         }
     }
 
@@ -455,7 +455,7 @@ impl FindBar {
     }
 }
 
-fn build(pattern: &str, syntax: PatternSyntax, case: CaseSensitivity) -> Query {
+fn build(pattern: &str, syntax: PatternKind, case: CaseSensitivity) -> Query {
     match Pattern::new(pattern, syntax, case) {
         Ok(query) => Query::Ready {
             query,
@@ -702,12 +702,12 @@ mod tests {
     fn bar_state_can_be_read_back() {
         let mut h = Harness::new("a");
         assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Insensitive);
-        assert_eq!(h.bar.syntax(), PatternSyntax::Literal);
+        assert_eq!(h.bar.pattern_kind(), PatternKind::Literal);
         h.send(FindEvent::ToggleCaseSensitivity);
         h.send(FindEvent::ToggleRegex);
         h.send(FindEvent::ReplacementChanged("b"));
         assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Sensitive);
-        assert_eq!(h.bar.syntax(), PatternSyntax::Regex);
+        assert_eq!(h.bar.pattern_kind(), PatternKind::Regex);
         assert_eq!(h.bar.replacement(), "b");
     }
 

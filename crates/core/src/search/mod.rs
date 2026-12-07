@@ -2,8 +2,8 @@
 //!
 //! 範囲はすべて UTF-8 のバイトオフセット。
 //!
-//! 正規表現を使わない場合（[`PatternSyntax::Literal`]）、パターンと置換文字列は文字どおりに扱う。
-//! 正規表現を使う場合（[`PatternSyntax::Regex`]）、パターンは `regex` crate の文法、置換文字列は
+//! 正規表現を使わない場合（[`PatternKind::Literal`]）、パターンと置換文字列は文字どおりに扱う。
+//! 正規表現を使う場合（[`PatternKind::Regex`]）、パターンは `regex` crate の文法、置換文字列は
 //! `$1` で参照し `\` で逃がす規則（[`Replacement`] を参照）。
 //! どちらも `^` `$` は行の先頭・末尾に一致する。
 //!
@@ -11,7 +11,7 @@
 //! - Parse, Don't Validate: [`Pattern::new`] は smart constructor で、正規表現を組み立てた値を返す。
 //!   不正なパターンの [`Pattern`] は作れないので、検索・置換の関数は `Result` を返さない total function になる。
 //!   パターンは作るときに一度だけ組み立てる。
-//! - 「正規表現か」「大文字小文字を区別するか」は `Bool` でなく [`PatternSyntax`] と [`CaseSensitivity`]。
+//! - 「正規表現か」「大文字小文字を区別するか」は `Bool` でなく [`PatternKind`] と [`CaseSensitivity`]。
 //!   前方・後方も [`Direction`]。
 //! - 置換文字列も一度だけ読んで [`Replacement`] にする。
 //!
@@ -39,7 +39,7 @@ pub(crate) use template::{lower, upper};
 
 /// パターンの読み方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PatternSyntax {
+pub enum PatternKind {
     /// 文字どおりに探す
     #[default]
     Literal,
@@ -102,7 +102,7 @@ impl std::error::Error for PatternError {}
 #[derive(Debug, Clone)]
 pub struct Pattern {
     pattern: String,
-    syntax: PatternSyntax,
+    syntax: PatternKind,
     case: CaseSensitivity,
     /// 空のパターンなら `None`
     regex: Option<Regex>,
@@ -138,19 +138,19 @@ impl Pattern {
     ///
     /// # Errors
     ///
-    /// 正規表現として読めないパターン（[`PatternSyntax::Literal`] でも、大きすぎて組み立てられないとき）なら
+    /// 正規表現として読めないパターン（[`PatternKind::Literal`] でも、大きすぎて組み立てられないとき）なら
     /// [`PatternError::InvalidPattern`]。
     pub fn new(
         pattern: &str,
-        syntax: PatternSyntax,
+        syntax: PatternKind,
         case: CaseSensitivity,
     ) -> Result<Self, PatternError> {
         let regex = if pattern.is_empty() {
             None
         } else {
             let source = match syntax {
-                PatternSyntax::Literal => regex::escape(pattern),
-                PatternSyntax::Regex => pattern.to_string(),
+                PatternKind::Literal => regex::escape(pattern),
+                PatternKind::Regex => pattern.to_string(),
             };
             let regex = RegexBuilder::new(&source)
                 .case_insensitive(case == CaseSensitivity::Insensitive)
@@ -176,7 +176,7 @@ impl Pattern {
     }
 
     #[must_use]
-    pub fn syntax(&self) -> PatternSyntax {
+    pub fn syntax(&self) -> PatternKind {
         self.syntax
     }
 
@@ -237,7 +237,7 @@ impl Pattern {
     #[must_use]
     pub fn replacement(&self, replacement: &str) -> Replacement {
         match (self.syntax, &self.regex) {
-            (PatternSyntax::Regex, Some(regex)) => {
+            (PatternKind::Regex, Some(regex)) => {
                 Replacement::template(replacement, regex.captures_len().saturating_sub(1))
             }
             _ => Replacement::literal(replacement),
@@ -334,16 +334,11 @@ mod tests {
     use super::*;
 
     fn literal(pattern: &str) -> Pattern {
-        Pattern::new(
-            pattern,
-            PatternSyntax::Literal,
-            CaseSensitivity::Insensitive,
-        )
-        .unwrap()
+        Pattern::new(pattern, PatternKind::Literal, CaseSensitivity::Insensitive).unwrap()
     }
 
     fn regex(pattern: &str) -> Pattern {
-        Pattern::new(pattern, PatternSyntax::Regex, CaseSensitivity::Insensitive).unwrap()
+        Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Insensitive).unwrap()
     }
 
     fn replace_all(query: &Pattern, replacement: &str, text: &str) -> ReplaceAllResult {
@@ -366,7 +361,7 @@ mod tests {
 
     #[test]
     fn case_sensitive_search() {
-        let query = Pattern::new("ab", PatternSyntax::Literal, CaseSensitivity::Sensitive).unwrap();
+        let query = Pattern::new("ab", PatternKind::Literal, CaseSensitivity::Sensitive).unwrap();
         assert_eq!(query.find_all("ab AB aB"), [0..2]);
     }
 
@@ -382,7 +377,7 @@ mod tests {
 
     #[test]
     fn invalid_regex_fails() {
-        let result = Pattern::new("(", PatternSyntax::Regex, CaseSensitivity::Insensitive);
+        let result = Pattern::new("(", PatternKind::Regex, CaseSensitivity::Insensitive);
         assert!(matches!(
             result,
             Err(PatternError::InvalidPattern { pattern, .. }) if pattern == "("
@@ -479,8 +474,7 @@ mod tests {
 
     #[test]
     fn invalid_pattern_explains_why() {
-        let error =
-            Pattern::new("(", PatternSyntax::Regex, CaseSensitivity::Sensitive).unwrap_err();
+        let error = Pattern::new("(", PatternKind::Regex, CaseSensitivity::Sensitive).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -516,7 +510,7 @@ mod tests {
         assert_eq!(literal("a"), literal("a"));
         assert_ne!(literal("a"), regex("a"));
         assert_eq!(regex("a").pattern(), "a");
-        assert_eq!(regex("a").syntax(), PatternSyntax::Regex);
+        assert_eq!(regex("a").syntax(), PatternKind::Regex);
     }
 
     mod properties {
@@ -538,12 +532,12 @@ mod tests {
                 ],
             )
                 .prop_map(|(pattern, case)| {
-                    Pattern::new(&pattern, PatternSyntax::Literal, case).unwrap()
+                    Pattern::new(&pattern, PatternKind::Literal, case).unwrap()
                 })
         }
 
         fn sensitive(pattern: &str) -> Pattern {
-            Pattern::new(pattern, PatternSyntax::Literal, CaseSensitivity::Sensitive).unwrap()
+            Pattern::new(pattern, PatternKind::Literal, CaseSensitivity::Sensitive).unwrap()
         }
 
         proptest! {
@@ -594,7 +588,7 @@ mod tests {
             #[test]
             fn replacing_with_whole_match_is_identity(pattern in "[ab.*+?|()]{1,6}", text in TEXT) {
                 let Ok(query) =
-                    Pattern::new(&pattern, PatternSyntax::Regex, CaseSensitivity::Insensitive)
+                    Pattern::new(&pattern, PatternKind::Regex, CaseSensitivity::Insensitive)
                 else {
                     return Ok(());
                 };

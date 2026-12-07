@@ -22,7 +22,7 @@ use gpui_kit::{
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{Field, FindBar as Machine, FindEffect, FindEvent, FindNotice, Panel};
 use zz_core::search::marks::Mark;
-use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
+use zz_core::search::{CaseSensitivity, Direction, PatternKind};
 use zz_core::text::TextSource;
 
 use super::editor::TextChange;
@@ -378,7 +378,7 @@ impl FindBar {
                     "regex",
                     ".*",
                     t("Regular expression"),
-                    bar.syntax() == PatternSyntax::Regex,
+                    bar.pattern_kind() == PatternKind::Regex,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send_find(FindEvent::ToggleRegex, window, cx);

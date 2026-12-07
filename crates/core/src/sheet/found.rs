@@ -135,7 +135,7 @@ fn contains_match(ranges: &[Range<usize>], cell: &Range<usize>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::{CaseSensitivity, Pattern, PatternSyntax};
+    use crate::search::{CaseSensitivity, Pattern, PatternKind};
     use crate::sheet::Delimiter;
     use proptest::prelude::*;
 
@@ -148,8 +148,7 @@ mod tests {
         columns: Range<usize>,
     ) -> Vec<(usize, usize, Hit)> {
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        let query =
-            Pattern::new(pattern, PatternSyntax::Regex, CaseSensitivity::Sensitive).unwrap();
+        let query = Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
         let ranges = query.find_all(text);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
@@ -440,7 +439,7 @@ mod tests {
             pattern in prop::sample::select(vec!["a", "b", "ab", ",", "\"", "a,b", "b\n", "a+", "[^,\n]+"]),
         ) {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
-            let query = Pattern::new(pattern, PatternSyntax::Regex, CaseSensitivity::Sensitive).unwrap();
+            let query = Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
             let ranges = query.find_all(&text);
             let shown = Shown::all(sheet.row_count());
             let viewport = Viewport { displayed: &shown, header_row: None, body: 0..usize::MAX, columns: 0..usize::MAX };
