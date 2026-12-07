@@ -207,7 +207,7 @@ impl Workspace {
         match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
             PaletteScope::Ex(view) => {
-                view.update(cx, |view, cx| view.cancel_ex_palette(window, cx))
+                view.update(cx, |view, cx| view.cancel_ex_palette(window, cx));
             }
             // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから当て直す）
             PaletteScope::Themes => crate::theme::apply(&self.config, window, cx),
