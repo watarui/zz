@@ -149,7 +149,6 @@ const RETIRED: &[(&str, &str)] = &[
     ("clear_message", "clear_notice"),
     ("schedule_message_clear", "schedule_notice_clear"),
     ("notify_edit_blocked", "show_edit_blocked"),
-    ("tell", "show_error"),
     ("inform", "show_info"),
 ];
 
