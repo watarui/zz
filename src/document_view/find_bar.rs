@@ -2,7 +2,7 @@
 //!
 //! 状態は `zz-core` の状態機械（`zz_core::app::find::FindBar`）。[`FindBarView`] がそれと入力欄をまとめて持つ。
 //! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindEffect`]）のうちバーの中で
-//! 済むものは [`FindBar::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
+//! 済むものは [`FindBarView::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
 //! [`DocumentView`] に返す。
 
 use std::ops::Range;
