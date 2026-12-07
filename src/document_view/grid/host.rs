@@ -530,6 +530,18 @@ impl DocumentView {
         Some((rect.top(), rect.left(), rect.bottom(), rect.right()))
     }
 
+    /// 表の場所 `area` に、最後の行より下に引く列の縦線
+    pub(in crate::document_view) fn grid_lines_below_rows(
+        &self,
+        area: gpui_kit::Bounds<gpui_kit::Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        self.body.table().map_or_else(Vec::new, |pane| {
+            pane.read(cx).lines_below_rows(area, window, cx)
+        })
+    }
+
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
     pub(in crate::document_view) fn grid_body_rows(&self, cx: &App) -> Vec<usize> {
         self.body.table().map_or_else(Vec::new, |pane| {

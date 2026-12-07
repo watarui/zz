@@ -40,6 +40,7 @@
 //! - `input`: キーを受けるかの判断と、マウス・入力欄で起きたこと（`Ui`）を `GridEvent` に直す
 //! - `render`: 表を描く（`Render`）。`DataTable` に渡す描くための写しと、その入れ直し・スクロール・検索の一致のセル
 //! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
+//! - `column_lines`: 最後の行より下に伸ばす列の縦線（表に重ねる 1 枚の `canvas`）
 //! - `metrics`: 行の高さ・列の幅・セルに描く文字列の計算
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
@@ -48,6 +49,7 @@
 //!   Markdown の表としてのコピー・見出しの行）
 
 mod cells;
+mod column_lines;
 mod commands;
 mod filter;
 mod host;

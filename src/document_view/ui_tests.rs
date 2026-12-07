@@ -19,6 +19,7 @@ mod find_bar;
 mod find_bar_tab;
 mod git_menu;
 mod grid_basic;
+mod grid_column_lines;
 mod grid_column_widths;
 mod grid_filter;
 mod grid_focus;

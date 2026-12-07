@@ -306,6 +306,7 @@ impl Render for GridPane {
             .text_size(theme.mono_font_size)
             .text_color(colors.foreground)
             .child(table)
+            .child(Self::column_lines(cx))
             // セルのない所の右クリック。`DataTable` は右クリックを自分のメニュー（ここでは空で出ない）のために
             // 止めるので、外側では受けられない。押したことを先（capture）に覚えておき、セル・行番号・列の見出しが
             // 受けなかったら（受けたら忘れる。`right_clicked`）、配る処理が終わったあとでメニューを出す
