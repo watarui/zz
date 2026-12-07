@@ -1,12 +1,14 @@
-//! パレットで選ぶ 2 つの材料集めと、選ばれたことの反映: ファイルの検索（Cmd-P）とテーマの選択。
+//! パレットで選ぶ 3 つの材料集めと、選ばれたことの反映: ファイルの検索（Cmd-P）・すべてを検索・テーマの選択。
 //!
 //! - ファイルの検索: 開いているタブ・最近使ったファイル・同じフォルダのファイルを候補にしてパレットに渡す。
 //!   プレビューのために、候補の中身を読む入口（[`FilePreviews`]）も一緒に渡す。
 //!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_control`]）。
+//! - すべてを検索: コマンドパレットと同じ項目と、開いているタブ・最近使ったファイルを渡す（同じフォルダのファイルと
+//!   プレビューはない）。選ばれたことの反映はコマンドパレット・ファイルの検索と同じ（[`super::palette_control`]）。
 //! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら設定ファイルの
 //!   `theme.preset` に書く。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
 //!
-//! 候補の並びとプレビューの切り出しは `zz-core` の [`file_finder`]。ディスクは [`Host`] 越しに読む。
+//! 候補の並びとプレビューの切り出しは `zz-core` の [`file_finder`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,6 +16,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
 use zz_core::app::file_finder::{self, Candidate, OpenTab, Preview, Source};
+use zz_core::app::search_everywhere;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 
@@ -74,6 +77,26 @@ impl Workspace {
         );
     }
 
+    /// すべてを検索を開く（開いていれば閉じる）
+    pub(super) fn search_everywhere(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(
+            PaletteScope::Everywhere,
+            |this, _, cx| {
+                let (entries, recent) = this.palette_entries_and_recent(cx);
+                let candidates = this.with_open_tabs(cx, |open| {
+                    search_everywhere::file_candidates(open, this.recent.paths())
+                });
+                PaletteContent::Everywhere {
+                    entries,
+                    recent,
+                    candidates,
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn select_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             PaletteScope::Themes,
@@ -94,6 +117,16 @@ impl Workspace {
 
     /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
     fn go_to_file_candidates(&self, cx: &App) -> Vec<Candidate> {
+        let directory = self
+            .selected_folder(cx)
+            .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
+        self.with_open_tabs(cx, |open| {
+            file_finder::candidates(open, self.recent.paths(), &directory)
+        })
+    }
+
+    /// 開いているタブ（並び順。ID・ファイルの場所・名前）を、候補を作る `make` に渡す
+    fn with_open_tabs<R>(&self, cx: &App, make: impl FnOnce(&[OpenTab<'_>]) -> R) -> R {
         let tabs: Vec<(_, Option<PathBuf>, String)> = self
             .slots_in_order()
             .map(|(tab, slot)| (tab.id, slot.path(cx), slot.title(cx)))
@@ -106,10 +139,7 @@ impl Workspace {
                 title,
             })
             .collect();
-        let directory = self
-            .selected_folder(cx)
-            .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
-        file_finder::candidates(&open, self.recent.paths(), &directory)
+        make(&open)
     }
 
     /// 選んでいる行のテーマを試しに当てる（設定はまだ変えない）

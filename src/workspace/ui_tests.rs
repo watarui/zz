@@ -13,6 +13,7 @@
 //! | [`tabs_tests`] | タブの操作の Action（番号・次 / 前・ピン留め・まとめて閉じる・パスのコピー・開く・落とす・Vim の `:wa` など） |
 //! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリックとそのメニュー・並べ替え・左右のスクロール） |
 //! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
+//! | [`everywhere_tests`] | すべてを検索の開閉（同じ操作で閉じる・Normal の Space 2 回）と選んだ行の実行、コマンドパレットの `recently used` |
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ） |
 //! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
 //! | [`table_focus_tests`] | 表表示（CSV）のタブのフォーカス（タブを替えて戻る・パレットを閉じる）と、そのあとの表のキー |
@@ -54,6 +55,7 @@ mod clipboard_keys_tests;
 mod compare_tests;
 mod cursor_blink_tests;
 mod deferred_tests;
+mod everywhere_tests;
 mod git_tests;
 mod keys_tests;
 mod measure_tests;
@@ -286,6 +288,7 @@ fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bo
 enum Shown {
     Commands,
     Files,
+    Everywhere,
     Themes,
     Ex,
 }
@@ -295,6 +298,7 @@ fn shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Sh
         workspace.palette.as_ref().map(|open| match open.scope {
             PaletteScope::Commands => Shown::Commands,
             PaletteScope::Files => Shown::Files,
+            PaletteScope::Everywhere => Shown::Everywhere,
             PaletteScope::Themes => Shown::Themes,
             PaletteScope::Ex(_) => Shown::Ex,
         })

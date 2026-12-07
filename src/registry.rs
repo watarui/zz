@@ -721,7 +721,7 @@ pub fn commands() -> Vec<CommandRow> {
             PaletteGroup::Workspace,
             "palette: search everywhere",
             zz_core::text!("Search Everywhere"),
-            &[],
+            &["all files commands anything"],
         ),
         command(CommandId::SelectTheme, SelectTheme)
             .palette(

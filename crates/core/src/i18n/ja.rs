@@ -1470,6 +1470,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Search files (open tabs, recent files, same folder)",
         "ファイルを検索（開いているタブ・最近使ったファイル・同じフォルダ）",
     ),
+    (
+        "Search files and commands (> for commands only)",
+        "ファイルとコマンドを検索（> でコマンドだけ）",
+    ),
     ("Search forward", "次へ検索する"),
     ("Search forward / backward", "次 / 前へ検索する"),
     (
@@ -2235,8 +2239,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("keep", "今のまま"),
     ("macOS", "macOS"),
     ("on request", "要望が出たら"),
+    ("open", "開いている"),
     ("partly differs ({})", "一部違う（{}）"),
     ("planned", "入れるつもり"),
+    ("recently used", "最近使用"),
     ("rejected", "入れない"),
     ("same", "同じ"),
     (

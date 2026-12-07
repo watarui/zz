@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gpui_kit::base::input::Undo;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action as _, App, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::file_finder::{Candidate, Preview, Source};
@@ -545,4 +546,186 @@ fn ex_runs_ordinary_commands(cx: &mut TestAppContext) {
     press(cx, "down");
     press(cx, "enter");
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+}
+
+/// 入力が空のコマンドパレットは、最近使ったので上に来ている行の右に `recently used` と添える。打ち始めたら添えない
+#[gpui_kit::test]
+fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) {
+    let entries = vec![
+        entry("tab: close", Run::Action(Box::new(CloseTab))),
+        entry("workspace: new tab", Run::Action(Box::new(NewTab))),
+        entry("tab bar: cycle style", Run::Action(Box::new(CycleTabStyle))),
+    ];
+    let content = PaletteContent::Commands {
+        entries,
+        recent: vec![2, 1],
+    };
+    let (view, _, cx) = open(cx, content);
+    assert_eq!(
+        marked(&view, cx),
+        [
+            "tab bar: cycle style <recently used>",
+            "workspace: new tab <recently used>",
+            "tab: close",
+        ]
+    );
+    // どれも満点で同点なので、最近使ったものが上のまま（印は付けない）
+    input(cx, "tab");
+    assert_eq!(
+        marked(&view, cx),
+        [
+            "[tab] bar: cycle style",
+            "workspace: new [tab]",
+            "[tab]: close"
+        ]
+    );
+}
+
+// ---- すべてを検索 ----
+
+/// 開いているタブ（ID と名前とファイルの場所）
+fn open_tab(id: u128, name: &str, path: Option<&str>) -> Candidate {
+    Candidate {
+        name: name.to_string(),
+        path: path.map(PathBuf::from),
+        source: Source::Tab(TabId::new(id)),
+    }
+}
+
+/// 最近開いたファイル（`/w/` の中）
+fn recent_file(name: &str) -> Candidate {
+    Candidate {
+        name: name.to_string(),
+        path: Some(PathBuf::from(format!("/w/{name}"))),
+        source: Source::Recent,
+    }
+}
+
+/// 4 つのコマンド（どれも最近使った）、開いているタブ 2 つ、最近開いたファイル 12 個のすべてを検索
+fn everywhere() -> PaletteContent {
+    let entries = vec![
+        entry("tab: close", Run::Action(Box::new(CloseTab))),
+        entry("workspace: new tab", Run::Action(Box::new(NewTab))),
+        entry("tab bar: cycle style", Run::Action(Box::new(CycleTabStyle))),
+        entry("edit: undo", Run::Action(Box::new(Undo))),
+    ];
+    let mut candidates = vec![
+        open_tab(3, "memo", None),
+        open_tab(4, "a.txt", Some("/w/a.txt")),
+    ];
+    candidates.extend((1..=12).map(|n| recent_file(&format!("r{n}.txt"))));
+    PaletteContent::Everywhere {
+        entries,
+        recent: vec![2, 0, 3, 1],
+        candidates,
+    }
+}
+
+/// 入力が空なら、直前に使ったコマンド 3 つ（`recently used`）・開いているタブ全部（`open`）・
+/// 最近開いたファイル 10 個の 3 つの段。段の見出しは出さない
+#[gpui_kit::test]
+fn everywhere_lists_three_sections_when_the_query_is_empty(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, everywhere());
+    let rows = marked(&view, cx);
+    assert_eq!(
+        rows[..5],
+        [
+            "tab bar: cycle style <recently used>",
+            "tab: close <recently used>",
+            "edit: undo <recently used>",
+            "memo <open>",
+            "a.txt | /w/ <open>",
+        ]
+    );
+    let recent: Vec<String> = (1..=10).map(|n| format!("r{n}.txt | /w/")).collect();
+    assert_eq!(rows[5..], recent[..]);
+}
+
+/// `>` で始めるとコマンドだけ（ファイルの名前に一致しても出さない）。`>` だけなら最近使ったものに印
+#[gpui_kit::test]
+fn everywhere_lists_only_commands_after_a_greater_than(cx: &mut TestAppContext) {
+    let (view, events, cx) = open(cx, everywhere());
+    input(cx, ">");
+    assert_eq!(
+        marked(&view, cx),
+        [
+            "tab bar: cycle style <recently used>",
+            "tab: close <recently used>",
+            "edit: undo <recently used>",
+            "workspace: new tab <recently used>",
+        ]
+    );
+    // `a` はファイル（`a.txt`・`memo` の出どころの語 `tab`）にも一致するが、コマンドだけを出す
+    // 同点なので、最近使った順（コマンドパレットと同じ並び）
+    input(cx, " a");
+    assert_eq!(
+        marked(&view, cx),
+        [
+            "t[a]b bar: cycle style",
+            "t[a]b: close",
+            "worksp[a]ce: new tab"
+        ]
+    );
+    // ファイルにしかない文字では何も出ない（Enter を押しても何も選ばない）
+    input(cx, ".txt");
+    assert_eq!(marked(&view, cx), Vec::<String>::new());
+    press(cx, "enter");
+    assert_eq!(taken(&events), Vec::<String>::new());
+}
+
+/// `:` はふつうの字: `:` を含むコマンドとファイルが混ざって出る（Vim の Ex コマンドの行は出ない）
+#[gpui_kit::test]
+fn a_leading_colon_is_an_ordinary_character_in_everywhere(cx: &mut TestAppContext) {
+    let content = PaletteContent::Everywhere {
+        entries: commands(),
+        recent: Vec::new(),
+        candidates: vec![open_tab(3, "memo", None), recent_file("10:30.txt")],
+    };
+    let (view, _, cx) = open(cx, content);
+    input(cx, ":");
+    assert_eq!(
+        marked(&view, cx),
+        ["10[:]30.txt | /w/", "tab[:] close", "workspace[:] new tab"]
+    );
+}
+
+/// そのほかの入力では、ファイルとコマンドを同じ点数で比べて混ぜる（同点なら最近開いたファイルがコマンドより先）。
+/// 一致した文字を強調する
+#[gpui_kit::test]
+fn everywhere_mixes_files_and_commands(cx: &mut TestAppContext) {
+    let content = PaletteContent::Everywhere {
+        entries: commands(),
+        recent: Vec::new(),
+        candidates: vec![open_tab(3, "memo", None), recent_file("news.txt")],
+    };
+    let (view, events, cx) = open(cx, content);
+    input(cx, "new");
+    assert_eq!(
+        marked(&view, cx),
+        ["[new]s.txt | /w/", "workspace: [new] tab"]
+    );
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+}
+
+/// 選んだ行ごとのイベント: コマンドは実行、開いているタブは移る、開いていないファイルは開く
+#[gpui_kit::test]
+fn everywhere_turns_each_kind_of_row_into_its_event(cx: &mut TestAppContext) {
+    // パレットだけを出しているので、決めても閉じない（閉じるのはウインドウ）。同じ一覧で続けて選ぶ
+    let (_, events, cx) = open(cx, everywhere());
+    // 1 行目は直前に使ったコマンド
+    press(cx, "enter");
+    assert_eq!(taken(&events), [format!("run {}", CycleTabStyle.name())]);
+    // 4 行目は開いているタブ
+    for _ in 0..3 {
+        press(cx, "down");
+    }
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["tab 3"]);
+    // 6 行目は最近開いたファイル
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["open /w/r1.txt"]);
 }
