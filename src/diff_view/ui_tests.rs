@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{
-    CompareDirection, DiffLayout, DiffScope, Granularity, Listings, Side, Status,
+    CompareDirection, DiffLayout, DiffProgress, DiffScope, Granularity, Listings, Side,
 };
 use zz_core::config::AppConfig;
 use zz_core::sheet::Delimiter;
@@ -554,7 +554,7 @@ fn switching_shows_computing_until_the_new_diff_is_ready(cx: &mut TestAppContext
     assert!(computing(&view, cx));
     assert_eq!(
         view.read_with(cx, |view, _| view.diff.status()),
-        Status::Computing
+        DiffProgress::Computing
     );
     assert!(shows(cx, "diff-computing"));
     assert_eq!(shown(&view, cx), Vec::<String>::new());
@@ -566,7 +566,7 @@ fn switching_shows_computing_until_the_new_diff_is_ready(cx: &mut TestAppContext
     assert!(!computing(&view, cx));
     assert_eq!(
         view.read_with(cx, |view, _| view.diff.status()),
-        Status::Ready(Precision::Exact)
+        DiffProgress::Ready(Precision::Exact)
     );
     assert!(!shows(cx, "diff-computing"));
     assert!(!shows(cx, "diff-simplified"));
@@ -710,7 +710,7 @@ fn a_diff_that_took_too_long_is_shown_simplified(cx: &mut TestAppContext) {
     let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nX\nd\n", Duration::ZERO);
     assert_eq!(
         view.read_with(cx, |view, _| view.diff.status()),
-        Status::Ready(Precision::Coarse)
+        DiffProgress::Ready(Precision::Coarse)
     );
     assert!(shows(cx, "diff-simplified"));
     // 共通の先頭と末尾のほかは、まとめて置き換える
@@ -933,7 +933,7 @@ fn a_simplified_diff_shows_the_no_newline_marker_too(cx: &mut TestAppContext) {
     let (view, cx) = open_limited(cx, "a\nb\n", "a\nb", Duration::ZERO);
     assert_eq!(
         view.read_with(cx, |view, _| view.diff.status()),
-        Status::Ready(Precision::Coarse)
+        DiffProgress::Ready(Precision::Coarse)
     );
     assert!(shows(cx, "diff-simplified"));
     assert_eq!(shown(&view, cx), ["a\nb\nb\nNo newline at the end"]);

@@ -14,7 +14,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffScope, Status};
+use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffProgress, DiffScope};
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
@@ -45,12 +45,12 @@ pub enum Wrap {
 fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
     let counts = diff.counts();
     let summary = match diff.status() {
-        Status::Computing => t("Computing…").to_string(),
-        Status::Ready(_) if diff.is_identical() => t("No differences").to_string(),
-        Status::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
+        DiffProgress::Computing => t("Computing…").to_string(),
+        DiffProgress::Ready(_) if diff.is_identical() => t("No differences").to_string(),
+        DiffProgress::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
     };
     // 比べきれなかったときは、変わった所をまとめて置き換えにしたと知らせる
-    let simplified = (diff.status() == Status::Ready(Precision::Coarse)).then(|| {
+    let simplified = (diff.status() == DiffProgress::Ready(Precision::Coarse)).then(|| {
         div()
             .id("diff-simplified")
             .flex_none()

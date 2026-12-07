@@ -44,7 +44,7 @@ fn starts_unified_with_changes_only() {
     let diff = diff("a\nb\n", "a\nc\n");
     assert_eq!(diff.layout(), DiffLayout::Unified);
     assert_eq!(diff.scope(), DiffScope::Changes);
-    assert_eq!(diff.status(), Status::Ready(Precision::Exact));
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Exact));
     assert_eq!(
         diff.counts(),
         Counts {
@@ -60,7 +60,7 @@ fn starts_unified_with_changes_only() {
 #[test]
 fn computing_until_the_job_is_finished() {
     let (mut diff, job) = Diff::new(side("前", "a\n"), side("後", "b\n"));
-    assert_eq!(diff.status(), Status::Computing);
+    assert_eq!(diff.status(), DiffProgress::Computing);
     assert!(diff.lines().is_empty());
     assert_eq!(diff.listings(UiLanguage::En), None);
     assert_eq!(diff.counts(), Counts::default());
@@ -70,7 +70,7 @@ fn computing_until_the_job_is_finished() {
     diff.toggle_layout();
     assert!(matches!(diff.lines(), Lines::Split(rows) if rows.is_empty()));
     finish(&mut diff, job);
-    assert_eq!(diff.status(), Status::Ready(Precision::Exact));
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Exact));
     assert_eq!(diff.layout(), DiffLayout::Split);
     assert_eq!(diff.lines().len(), 1);
     assert!(split(&diff).is_some());
@@ -85,7 +85,7 @@ fn results_of_jobs_asked_before_a_switch_are_dropped() {
         !diff.finish(first.clone().run(None)),
         "向きを逆にする前の結果"
     );
-    assert_eq!(diff.status(), Status::Computing);
+    assert_eq!(diff.status(), DiffProgress::Computing);
     let third = diff.toggle_scope();
     assert!(!diff.finish(second.run(None)), "範囲を変える前の結果");
     assert!(diff.finish(third.clone().run(None)));
@@ -101,7 +101,7 @@ fn results_of_jobs_asked_before_a_switch_are_dropped() {
 fn a_job_past_its_deadline_is_marked_coarse() {
     let (mut diff, job) = Diff::new(side("前", "a\nb\nc\n"), side("後", "a\nc\nd\n"));
     assert!(diff.finish(job.run(Some(past()))));
-    assert_eq!(diff.status(), Status::Ready(Precision::Coarse));
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Coarse));
     // 変わった所（b c → c d）をまとめて置き換える
     assert_eq!(
         unified(&diff).map(|listing| listing.text().to_string()),
@@ -141,7 +141,7 @@ fn all_scope_has_no_skipped_lines() {
     assert_eq!(skipped(&diff), 2);
     let job = diff.toggle_scope();
     assert_eq!(diff.scope(), DiffScope::All);
-    assert_eq!(diff.status(), Status::Computing);
+    assert_eq!(diff.status(), DiffProgress::Computing);
     finish(&mut diff, job);
     assert_eq!(skipped(&diff), 0);
     // 20 行のうち 1 行が変わった: 19 行 + 削除 1 + 追加 1
@@ -393,11 +393,11 @@ proptest::proptest! {
             proptest::prop_assert!(diff.finish(job.run(deadline)));
         }
         let job = diff.toggle_scope();
-        proptest::prop_assert_eq!(diff.status(), Status::Computing);
+        proptest::prop_assert_eq!(diff.status(), DiffProgress::Computing);
         proptest::prop_assert!(diff.finish(job.run(deadline)));
         let all = side_by_side(&old, &new, usize::MAX, deadline, Unit::Grapheme);
         proptest::prop_assert_eq!(diff.lines(), Lines::Split(&all.rows));
-        proptest::prop_assert_eq!(diff.status(), Status::Ready(all.precision));
+        proptest::prop_assert_eq!(diff.status(), DiffProgress::Ready(all.precision));
         proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&all.rows));
         proptest::prop_assert_eq!(diff.is_identical(), old == new);
 

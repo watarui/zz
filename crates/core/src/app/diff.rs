@@ -89,7 +89,7 @@ pub struct Side {
 
 /// 計算の進み
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
+pub enum DiffProgress {
     /// 頼んだ計算の結果を待っている
     Computing,
     /// 結果がある（粗い差分か）
@@ -515,10 +515,10 @@ impl Diff {
     }
 
     #[must_use]
-    pub fn status(&self) -> Status {
+    pub fn status(&self) -> DiffProgress {
         match &self.state {
-            State::Computing(_) => Status::Computing,
-            State::Ready(ready) => Status::Ready(ready.compared.precision),
+            State::Computing(_) => DiffProgress::Computing,
+            State::Ready(ready) => DiffProgress::Ready(ready.compared.precision),
         }
     }
 
