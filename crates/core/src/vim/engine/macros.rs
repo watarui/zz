@@ -117,7 +117,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `q`: 記録中なら止める（止める `q` は記録に入れない）。でなければ、記録先のレジスタを待つ
-    pub(super) fn macro_q(&mut self) {
+    pub(super) fn record_or_stop(&mut self) {
         if self.vim.macro_depth > 0 {
             self.clear_pending();
             return;
