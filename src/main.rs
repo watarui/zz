@@ -124,7 +124,8 @@ fn run(requests: Vec<Request>) {
     #[cfg(target_os = "macos")]
     repeat_held_keys();
 
-    // Finder の「このアプリで開く」などで渡されたファイル。起動の途中でも届くので、ためておいてウインドウで開く
+    // Finder の「このアプリで開く」などで渡されたファイル。起動の途中（ウインドウを作る前）にも届くので、ためておいて
+    // ウインドウで開く（`Workspace::open_on_launch`。ウインドウを作るまでに届いていたものは、引数と同じに開く）
     let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();
     let app = gpui_kit::application().with_assets(assets::AppAssets);
     app.on_open_urls(move |urls| {
@@ -194,37 +195,18 @@ fn run(requests: Vec<Request>) {
                 let mut workspace =
                     Workspace::new(config, saved, launch, &problems, host, window, cx);
                 // 読めないファイルは知らせて飛ばす
-                for failure in workspace.open_arguments(&requests, window, cx) {
+                for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                     eprintln!("zz: {failure}");
                 }
                 workspace
             })
         });
-        let (window, workspace) = match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                log::error!("cannot open the window: {error}");
-                eprintln!("zz: {error}");
-                cx.quit();
-                return;
-            }
-        };
-        cx.spawn(async move |cx| {
-            while let Ok(urls) = receiver.recv().await {
-                let paths: Vec<_> = urls
-                    .iter()
-                    .filter_map(|url| open_urls::file_path(url))
-                    .collect();
-                let _ = window.update(cx, |_, window, cx| {
-                    workspace.update(cx, |workspace, cx| {
-                        for path in &paths {
-                            workspace.open_path(path, window, cx);
-                        }
-                    });
-                });
-            }
-        })
-        .detach();
+        if let Err(error) = opened {
+            log::error!("cannot open the window: {error}");
+            eprintln!("zz: {error}");
+            cx.quit();
+            return;
+        }
         cx.activate(true);
     });
 }

@@ -3,7 +3,7 @@
 //! - [`parse`] — 引数の並びを「やること」（[`Invocation`]）にする。使い方の誤りは [`UsageError`]
 //! - [`candidates`] — `パス:行:列` の読み方の候補（どれが実際にあるファイルかは Shell が見て選ぶ）
 //! - [`offset_at`] — 行・列（1 始まり）をテキストのオフセットにする（範囲の外は端に丸める）
-//! - [`Launch::startup_scratch`] — 引数を開き終えたあとに、起動のときに作った空のスクラッチパッドを閉じるか
+//! - [`Launch::startup_scratch`] — 引数を開き終えたあとに、起動のときにあった空のスクラッチパッドを閉じるか
 //!
 //! ファイルがあるかどうかはここでは見ない。どんな引数を渡しても落ちない（total function）。
 
@@ -84,33 +84,47 @@ impl Launch {
         }
     }
 
-    /// 引数を開き終えたあとに、起動のときに作った空のスクラッチパッドをどうするか。
+    /// 引数を開き終えたあとに、起動のときにあったスクラッチパッド（戻すタブがなくて作ったもの・セッションから
+    /// 戻したもの。どちらも同じに扱う）をどうするか。
     ///
-    /// 引数で開いたタブがあり、スクラッチパッドが作ったときのままなら閉じる（開いたタブだけにする）。
+    /// 引数で開けたものがあり、スクラッチパッドの中身が空で、ピン留めしていなければ閉じる（開いたタブと、
+    /// 中身のあるタブだけにする）。開けたものがなければ閉じない（タブを 0 にしない。引数なしの起動もここ）。
+    /// ピン留めしたタブは、`Cmd-W` やまとめて閉じるときと同じく閉じない。
     /// 差分ビューアとして呼ばれて知らせることがあれば、閉じずに選んで、そこで知らせる（差分のタブには
-    /// 知らせを出す場所がない。ふつうの起動では、開いた文書のタブで知らせる）
+    /// 知らせを出す場所がない。ふつうの起動では、開いた文書のタブで知らせる。差分ビューアはセッションを
+    /// 戻さないので、ここに来るのは作ったスクラッチパッドだけ）
     #[must_use]
     pub fn startup_scratch(self, after: AfterArguments) -> StartupScratch {
         match self {
             Self::DiffOnly if after.notices => StartupScratch::Select,
-            _ if after.others && after.untouched => StartupScratch::Close,
+            _ if after.opened && after.scratch == ScratchState::Empty => StartupScratch::Close,
             _ => StartupScratch::Keep,
         }
     }
 }
 
-/// 引数を開き終えたときの、起動のときに作った空のスクラッチパッド（戻すタブがなかったときに作るもの）の様子
+/// 引数を開き終えたときの、起動のときにあったスクラッチパッド 1 つの様子（[`Launch::startup_scratch`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AfterArguments {
-    /// ほかにタブがあるか（引数で開いたタブ。なければ閉じない: 閉じるとウインドウが閉じる）
-    pub others: bool,
-    /// 作ったときのまま（利用者が何も書いていない）か
-    pub untouched: bool,
+    /// 引数で開けたものが 1 つでもあるか（開いていたタブを選んだだけでもよい。なければ閉じない）
+    pub opened: bool,
     /// 知らせること（開けなかったもの・起動のときの問題）があるか
     pub notices: bool,
+    pub scratch: ScratchState,
 }
 
-/// 起動のときに作った空のスクラッチパッドをどうするか（[`Launch::startup_scratch`]）
+/// 起動のときにあったスクラッチパッドの中身とピン留め（閉じるかに効く組み合わせだけ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScratchState {
+    /// 中身が空（0 文字）で、ピン留めしていない
+    Empty,
+    /// 中身がある（空白だけでも）。ピン留めしていない
+    Written,
+    /// ピン留めしている（中身によらず閉じない）
+    Pinned,
+}
+
+/// 起動のときにあったスクラッチパッドをどうするか（[`Launch::startup_scratch`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupScratch {
     /// 閉じる
@@ -128,6 +142,8 @@ pub enum Place {
     FromName,
     /// `+行` で指定した行の先頭（1 始まり）。名前はそのまま使う
     Line(usize),
+    /// 位置を付けず、名前はそのまま使う（Finder などから渡された、実際にあるファイルのパス）
+    AsIs,
 }
 
 /// 行と列（どちらも 1 始まり。0 は 1 として扱う）
@@ -604,47 +620,88 @@ mod tests {
         assert_eq!(launch(&["c", "--diff", "a", "b"]), Some(Launch::DiffOnly));
     }
 
-    /// `launch` で起動して引数を開き終えたときに、起動のときに作った空のスクラッチパッドをどうするか
-    fn settle(launch: Launch, others: bool, untouched: bool, notices: bool) -> StartupScratch {
-        launch.startup_scratch(AfterArguments {
-            others,
-            untouched,
-            notices,
-        })
-    }
+    /// 閉じてよい様子: 引数で開けたものがあり、知らせることはなく、中身が空で、ピン留めしていない
+    const CLOSABLE: AfterArguments = AfterArguments {
+        opened: true,
+        notices: false,
+        scratch: ScratchState::Empty,
+    };
 
-    /// 起動のときに作った空のスクラッチパッドは、引数で開いたタブがあり、作ったときのままなら閉じる。
-    /// ふつうの起動では、知らせることがあっても閉じる（開いたタブで知らせる）
+    /// 起動のときにあったスクラッチパッド（作ったもの・戻したもの）は、引数で開けたものがあり、中身が空で、
+    /// ピン留めしていなければ閉じる。ふつうの起動では、知らせることがあっても閉じる（開いたタブで知らせる）
     #[test]
-    fn the_startup_scratch_is_closed_when_an_argument_opened_and_it_is_untouched() {
+    fn a_startup_scratch_is_closed_when_an_argument_opened_and_it_is_empty_and_unpinned() {
         use Launch::{DiffOnly, Normal};
         use StartupScratch::{Close, Keep, Select};
         for notices in [false, true] {
-            assert_eq!(settle(Normal, true, true, notices), Close);
-            // 何も開けなかった・書いてある
-            assert_eq!(settle(Normal, false, true, notices), Keep);
-            assert_eq!(settle(Normal, true, false, notices), Keep);
+            let after = AfterArguments {
+                notices,
+                ..CLOSABLE
+            };
+            assert_eq!(Normal.startup_scratch(after), Close);
+            // 何も開けなかった
+            let not_opened = AfterArguments {
+                opened: false,
+                ..after
+            };
+            assert_eq!(Normal.startup_scratch(not_opened), Keep);
+            // 中身がある・ピン留めしている
+            for scratch in [ScratchState::Written, ScratchState::Pinned] {
+                let kept = AfterArguments { scratch, ..after };
+                assert_eq!(Normal.startup_scratch(kept), Keep, "{scratch:?}");
+            }
         }
         // 差分ビューアは、知らせることがあれば選んでそこで知らせる（差分のタブには出す場所がない）
-        assert_eq!(settle(DiffOnly, true, true, false), Close);
-        assert_eq!(settle(DiffOnly, true, true, true), Select);
-        assert_eq!(settle(DiffOnly, false, true, true), Select);
-        assert_eq!(settle(DiffOnly, false, true, false), Keep);
-        assert_eq!(settle(DiffOnly, true, false, false), Keep);
+        assert_eq!(DiffOnly.startup_scratch(CLOSABLE), Close);
+        let notices = AfterArguments {
+            notices: true,
+            ..CLOSABLE
+        };
+        assert_eq!(DiffOnly.startup_scratch(notices), Select);
+        let nothing_opened = AfterArguments {
+            opened: false,
+            ..notices
+        };
+        assert_eq!(DiffOnly.startup_scratch(nothing_opened), Select);
+        let quiet_and_nothing_opened = AfterArguments {
+            notices: false,
+            ..nothing_opened
+        };
+        assert_eq!(DiffOnly.startup_scratch(quiet_and_nothing_opened), Keep);
     }
 
-    /// どの組み合わせでも、ほかにタブがないとき（閉じるとウインドウが閉じる）と、書いてあるときは閉じない
+    /// どの組み合わせでも、何も開けなかったとき（全部閉じるとタブが 0 になりうる）・中身があるとき・ピン留めして
+    /// いるときは閉じない。ふつうの起動では、それ以外なら必ず閉じ、選ぶことはない
     #[test]
-    fn the_startup_scratch_is_never_closed_alone_or_written_in() {
-        for launch in [Launch::Normal, Launch::DiffOnly] {
-            for bits in 0..8u8 {
-                let (others, untouched, notices) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
-                if !others || !untouched {
-                    assert_ne!(
-                        settle(launch, others, untouched, notices),
-                        StartupScratch::Close,
-                        "{launch:?} {bits:03b}"
+    fn a_startup_scratch_is_never_closed_without_an_opened_argument_or_with_text_or_a_pin() {
+        let states = [
+            ScratchState::Empty,
+            ScratchState::Written,
+            ScratchState::Pinned,
+        ];
+        for (launch, scratch) in [Launch::Normal, Launch::DiffOnly]
+            .into_iter()
+            .flat_map(|launch| states.map(|scratch| (launch, scratch)))
+        {
+            for bits in 0..4u8 {
+                let (opened, notices) = (bits & 1 != 0, bits & 2 != 0);
+                let after = AfterArguments {
+                    opened,
+                    notices,
+                    scratch,
+                };
+                let closable = opened && scratch == ScratchState::Empty;
+                let decided = launch.startup_scratch(after);
+                if !closable {
+                    assert_ne!(decided, StartupScratch::Close, "{launch:?} {after:?}");
+                }
+                if launch == Launch::Normal {
+                    assert_eq!(
+                        decided == StartupScratch::Close,
+                        closable,
+                        "{launch:?} {after:?}"
                     );
+                    assert_ne!(decided, StartupScratch::Select, "{launch:?} {after:?}");
                 }
             }
         }

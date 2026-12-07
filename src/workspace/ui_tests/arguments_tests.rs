@@ -1,5 +1,5 @@
 //! 起動の引数: `--diff 古い 新しい` の差分のタブ、`パス:行:列` と `+行` のカーソルの位置、開けないときの知らせ、
-//! 起動のときに作った空のスクラッチパッドを閉じるか。
+//! 起動のときにあった空の無題のタブ（作ったもの・セッションから戻したもの）を閉じるか。
 //!
 //! 引数の読み方そのもの（`--help`・知らない引数・候補の順）は `zz-core` の `cli` のテストにある。
 //! ここでは、コマンドラインに書いたままの引数を入口（`open_arguments`）に渡して、開いたタブを確かめる。
@@ -8,15 +8,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
+use smol::channel::{Receiver, Sender};
 use zz_core::app::diff::DiffInput;
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, file, input, last_told, open, open_arguments, open_launched, open_with, scratch, selected,
-    selected_diff, selected_document_text, selected_path, session, tab_ids, wait_for_persist,
-    without_vim,
+    act, file, input, last_told, open, open_arguments, open_launched, open_with, pinned, scratch,
+    selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
+    wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
@@ -423,7 +424,7 @@ fn a_position_moves_the_cursor_of_a_tab_that_is_already_open(cx: &mut TestAppCon
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/b.txt", TEXT),
     );
-    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
+    let saved = session(vec![scratch(1, "memo"), file(2, "/w/a.txt")], 1);
     let (workspace, cx) = open(cx, &host, Some(saved));
     open_arguments(&workspace, cx, &["/w/a.txt:3"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -488,7 +489,7 @@ fn plus_line_takes_the_name_as_written(cx: &mut TestAppContext) {
     );
 }
 
-// ---- 起動のときに作った空のスクラッチパッド ----
+// ---- 起動のときにあった空の無題のタブ ----
 
 /// タブの名前（並びの順）
 fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -547,13 +548,74 @@ fn no_argument_starts_with_one_untitled_tab(cx: &mut TestAppContext) {
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
 }
 
-/// セッションから戻したタブは、空のスクラッチパッドでも閉じない（起動のときに作ったものではない）
+/// セッションから戻した空の無題のタブも、起動のときに作ったものと同じく閉じる。いくつあっても全部
+/// （選んでいて画面を作ったものも、まだ画面を作っていないものも）。次の起動にも残さない
 #[gpui_kit::test]
-fn a_restored_empty_scratchpad_is_kept(cx: &mut TestAppContext) {
+fn restored_empty_untitled_tabs_are_closed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![scratch(1, "")], 1);
+    let saved = session(vec![scratch(1, ""), scratch(2, ""), scratch(3, "")], 1);
+    let (workspace, cx, failures) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    quit(&workspace, cx);
+    let written = host.last_session().expect("the session is written");
+    assert_eq!(written.tabs.len(), 1);
+}
+
+/// 渡したファイルを戻したタブで開いていても（そのタブを選ぶだけでも）、開けたことになるので閉じる
+#[gpui_kit::test]
+fn a_restored_empty_untitled_tab_is_closed_when_the_file_was_already_open(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
     let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
-    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// 戻したタブのうち、中身のある無題のタブ（空白だけでも）・保存先のあるタブ（中身が空のファイルでも）・
+/// ピン留めしたタブ（中身が空でも。`Cmd-W` と同じ決まり）は閉じない
+#[gpui_kit::test]
+fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/empty.txt", ""),
+    );
+    let saved = session(
+        vec![
+            pinned(scratch(1, "")),
+            scratch(2, "memo"),
+            scratch(3, " "),
+            file(4, "/w/empty.txt"),
+        ],
+        4,
+    );
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4, 5]);
+    assert_eq!(
+        titles(&workspace, cx),
+        ["Untitled", "memo", "Untitled", "empty.txt", "a.txt"]
+    );
+}
+
+/// 渡したファイルがどれも開けなければ、戻した空の無題のタブも閉じない（全部閉じるとタブが 0 になる）
+#[gpui_kit::test]
+fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, ""), scratch(2, "")], 2);
+    let (workspace, cx, failures) = launch(cx, &host, Some(saved), &["/w/gone.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+}
+
+/// 引数なしの起動では、戻した空の無題のタブをそのまま残す
+#[gpui_kit::test]
+fn no_argument_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &[]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
 }
 
 /// 戻したタブがどれも読めなくて作った無題のタブも、起動のときに作ったものなので閉じる
@@ -573,6 +635,130 @@ fn the_untitled_tab_written_in_is_kept(cx: &mut TestAppContext) {
     input(cx, "memo");
     open_arguments(&workspace, cx, &["/w/a.txt"]);
     assert_eq!(titles(&workspace, cx), ["memo", "a.txt"]);
+}
+
+// ---- Finder などから渡されたファイル（macOS の「このアプリで開く」） ----
+
+/// 渡されたファイルの送り手（本物は `on_open_urls` が `file://` の URL を送る）と受け口
+fn handed_over() -> (Sender<Vec<String>>, Receiver<Vec<String>>) {
+    smol::channel::unbounded()
+}
+
+/// 渡す `file://` の URL
+fn urls(list: &[&str]) -> Vec<String> {
+    list.iter().map(ToString::to_string).collect()
+}
+
+/// 本物の起動と同じ順で、引数なしで始める: セッションを渡してウインドウを作り、起動の入口（`open_on_launch`）に
+/// 渡されたファイルの受け口を渡す。開けなかったものの文面も返す
+fn launch_handed<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    saved: Option<Session>,
+    handed: Receiver<Vec<String>>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext, Vec<String>) {
+    let (workspace, cx) = open_launched(cx, host, saved, AppConfig::default(), Launch::Normal);
+    let failures = cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_on_launch(&[], handed, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    (workspace, cx, failures)
+}
+
+/// Finder で開いて起動したとき（ウインドウを作る前にファイルが届いている）は、引数で渡したときと同じ:
+/// 起動のときに作った空の無題のタブを閉じて、そのファイルのタブだけにする
+#[gpui_kit::test]
+fn a_file_handed_over_at_launch_leaves_only_its_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (sender, receiver) = handed_over();
+    sender
+        .try_send(urls(&["file:///w/a.txt"]))
+        .expect("the channel is open");
+    let (workspace, cx, failures) = launch_handed(cx, &host, None, receiver);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+}
+
+/// 起動のときに届いたファイルは、引数と同じに扱う: セッションから戻した空の無題のタブも閉じ（中身のあるメモは
+/// 残す）、開けなかったものは開き終えてから、開いたタブで知らせる（端末に出す文面も返す）
+#[gpui_kit::test]
+fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/b c.txt", TEXT),
+    );
+    let saved = session(vec![scratch(1, ""), scratch(2, "memo")], 2);
+    let (sender, receiver) = handed_over();
+    sender
+        .try_send(urls(&["file:///w/a.txt", "file:///w/gone.txt"]))
+        .expect("the channel is open");
+    sender
+        .try_send(urls(&["file:///w/b%20c.txt"]))
+        .expect("the channel is open");
+    let (workspace, cx, failures) = launch_handed(cx, &host, Some(saved), receiver);
+    assert_eq!(titles(&workspace, cx), ["memo", "a.txt", "b c.txt"]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].starts_with("Cannot open /w/gone.txt: "),
+        "{failures:?}"
+    );
+    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+}
+
+/// 渡されたパスは、名前のまま開く（引数と違い、末尾の `:行` を位置として読まない。Finder が渡すのは実際のファイル）
+#[gpui_kit::test]
+fn a_handed_name_is_not_read_as_a_position(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a", TEXT));
+    let (sender, receiver) = handed_over();
+    sender
+        .try_send(urls(&["file:///w/a:2"]))
+        .expect("the channel is open");
+    let (workspace, cx, _) = launch_handed(cx, &host, None, receiver);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    assert!(
+        shown_message(&workspace, cx).is_some_and(|text| text.starts_with("Cannot open /w/a:2: ")),
+        "{:?}",
+        shown_message(&workspace, cx)
+    );
+}
+
+/// 動いている zz にあとから渡されたファイルは、今までどおり開くだけ（起動のときの無題のタブは閉じない）
+#[gpui_kit::test]
+fn a_file_handed_over_later_keeps_the_untitled_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (sender, receiver) = handed_over();
+    let (workspace, cx, _) = launch_handed(cx, &host, None, receiver);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    sender
+        .try_send(urls(&["file:///w/a.txt"]))
+        .expect("the channel is open");
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+}
+
+/// あとから渡されたときは、セッションから戻した空の無題のタブも閉じない
+#[gpui_kit::test]
+fn a_file_handed_over_later_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![scratch(1, ""), scratch(2, "")], 1);
+    let (sender, receiver) = handed_over();
+    let (workspace, cx, _) = launch_handed(cx, &host, Some(saved), receiver);
+    sender
+        .try_send(urls(&["file:///w/a.txt"]))
+        .expect("the channel is open");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
 }
 
 // ---- ふつうの起動で開けなかったもの・起動のときの問題 ----
