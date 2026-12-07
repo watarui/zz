@@ -77,6 +77,3 @@ keys = "<Space><Space>"
 
 [[step]]
 shot = "leader-space"
-
-[[step]]
-keys = "<Esc>"

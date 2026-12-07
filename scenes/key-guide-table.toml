@@ -94,6 +94,3 @@ count = 2
 
 [[step]]
 shot = "pending-below-filter"
-
-[[step]]
-keys = "<Esc>"

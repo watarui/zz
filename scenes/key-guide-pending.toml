@@ -27,6 +27,3 @@ wait_log = "key guide: band placed at Top (cursor row covered = true, overview =
 
 [[step]]
 shot = "pending-top"
-
-[[step]]
-keys = "<Esc>"
