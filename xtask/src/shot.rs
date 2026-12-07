@@ -419,18 +419,30 @@ fn act(
             return Ok(Ok(format!(" -> {file}")));
         }
         Step::Log(text) => {
-            return Ok(if log_contains(&dirs.zz_log(), text) {
+            return Ok(if log_lines_with(&dirs.zz_log(), text) > 0 {
                 Ok(String::new())
             } else {
                 Err("not in the log".to_string())
             });
         }
-        Step::WaitLog { text, timeout_ms } => {
+        Step::WaitLog {
+            text,
+            count,
+            timeout_ms,
+        } => {
             let started = Instant::now();
             let limit = Duration::from_millis(*timeout_ms);
-            while !log_contains(&dirs.zz_log(), text) {
+            loop {
+                let found = log_lines_with(&dirs.zz_log(), text);
+                if found >= *count {
+                    break;
+                }
                 if started.elapsed() > limit {
-                    return Ok(Err(format!("not in the log after {timeout_ms} ms")));
+                    return Ok(Err(if *count == 1 {
+                        format!("not in the log after {timeout_ms} ms")
+                    } else {
+                        format!("{found} of {count} lines in the log after {timeout_ms} ms")
+                    }));
                 }
                 sleep(POLL);
             }
@@ -504,9 +516,14 @@ fn grim(dirs: &Dirs, wayland_socket: &Path, path: &Path) -> Result<(), String> {
     }
 }
 
-/// ログに `text` を含む行があるか（まだファイルがなければ、ない）
-fn log_contains(log: &Path, text: &str) -> bool {
-    fs::read_to_string(log).is_ok_and(|log| log.lines().any(|line| line.contains(text)))
+/// ログの中で `text` を含む行の数（まだファイルがなければ 0）
+fn log_lines_with(log: &Path, text: &str) -> usize {
+    fs::read_to_string(log).map_or(0, |log| count_lines_with(&log, text))
+}
+
+/// `log` の中で `text` を含む行の数
+fn count_lines_with(log: &str, text: &str) -> usize {
+    log.lines().filter(|line| line.contains(text)).count()
 }
 
 /// zz のログを写し、`result.txt` を書く
@@ -562,6 +579,15 @@ mod tests {
         assert_eq!(temp_dir_owner("zz-shot-abc-0"), None);
         assert_eq!(temp_dir_owner("zz-shot-1-x"), None);
         assert_eq!(temp_dir_owner("other-1234-0"), None);
+    }
+
+    #[test]
+    fn counts_the_log_lines_with_the_text() {
+        let log = "1.0 DEBUG band placed at Top\n2.0 DEBUG other\n3.0 DEBUG band placed at Top\n";
+        assert_eq!(count_lines_with(log, "band placed at Top"), 2);
+        assert_eq!(count_lines_with(log, "other"), 1);
+        assert_eq!(count_lines_with(log, "missing"), 0);
+        assert_eq!(count_lines_with("", "band"), 0);
     }
 
     #[test]

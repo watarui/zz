@@ -87,6 +87,11 @@ keys = "G"
 keys = "d"
 after = 1500
 
+# 1 回目の d と同じ行がもう出ているので、2 行目を待つ
+[[step]]
+wait_log = "key guide: band placed at Top (cursor row covered = true, overview = false)"
+count = 2
+
 [[step]]
 shot = "pending-below-filter"
 
