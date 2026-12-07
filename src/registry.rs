@@ -940,7 +940,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("f"))
             .palette(
                 PaletteGroup::Document,
-                "search: find",
+                "find: open",
                 zz_core::text!("Find"),
                 &["search"],
             )
@@ -961,7 +961,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .palette(
                 PaletteGroup::Document,
-                "search: replace",
+                "find: replace",
                 zz_core::text!("Replace"),
                 &[],
             )

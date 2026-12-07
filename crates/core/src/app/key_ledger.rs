@@ -1150,7 +1150,7 @@ mod tests {
             rows(&text),
             [
                 ["No.", "Key", "Command"],
-                ["6-1", "`<Leader>/`", "Find `search.find`"],
+                ["6-1", "`<Leader>/`", "Find `find.open`"],
                 [
                     "6-2",
                     "`<Leader>d`",
@@ -1205,7 +1205,7 @@ mod tests {
                 "Save `workspace.save` (changed in settings)"
             ]
         );
-        assert_eq!(listed[1][2], "Find `search.find`", "変えていない行");
+        assert_eq!(listed[1][2], "Find `find.open`", "変えていない行");
         let first = chapter(&text, 1);
         assert!(
             first.contains("| `,` (changed in settings) | N V |"),

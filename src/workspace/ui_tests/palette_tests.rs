@@ -152,7 +152,7 @@ fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut Test
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, "abc")], 1);
     let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
-    run_from_palette(cx, "search: find");
+    run_from_palette(cx, "find: open");
     render(cx);
     let find_bar = cx.update(|window, _| {
         window
