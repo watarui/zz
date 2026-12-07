@@ -123,8 +123,8 @@ fn wrapping_chosen_before_the_first_draw_is_laid_out_from_the_start(cx: &mut Tes
 fn csv_is_not_wrapped_by_default_and_can_be_wrapped(cx: &mut TestAppContext) {
     let text = format!("{}\nend\n", "word,".repeat(400));
     let second_line = text.find("end").unwrap_or_default();
-    let colored = |config: &mut AppConfig| config.csv.table = false;
-    let (view, cx) = open(cx, "a.csv", &text, colored);
+    let text_view = |config: &mut AppConfig| config.csv.table = false;
+    let (view, cx) = open(cx, "a.csv", &text, text_view);
     assert!(!soft_wraps(&view, cx));
     let unwrapped = position_of(&view, second_line, cx).y;
     press(cx, &toggle_key("w"));

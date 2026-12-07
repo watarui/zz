@@ -235,8 +235,8 @@ fn table(config: &mut AppConfig) {
     config.csv.table = true;
 }
 
-/// 色分けしたテキストで開く設定
-fn colored(config: &mut AppConfig) {
+/// CSV をテキスト表示で開く設定
+fn text_view(config: &mut AppConfig) {
     config.csv.table = false;
 }
 

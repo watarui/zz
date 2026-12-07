@@ -16,8 +16,8 @@ use super::super::table::{
 };
 use super::super::{DocumentView, FocusPlace};
 use super::{
-    PEOPLE, TABLE, body, cell, colored, cursor, draft, message, mode, open, plain_table, selection,
-    table, text, text_cursor,
+    PEOPLE, TABLE, body, cell, cursor, draft, message, mode, open, plain_table, selection, table,
+    text, text_cursor, text_view,
 };
 use crate::actions::{
     ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
@@ -409,7 +409,7 @@ fn filter_and_sort_from_the_find_bar_focus_their_inputs(cx: &mut TestAppContext)
 /// （絞り込み・並べ替えのバーを閉じるのは黙る。切り替えは `toggle_between_table_and_text` が見る）
 #[gpui_kit::test]
 fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
     let actions: Vec<(Box<dyn Action>, bool)> = vec![
         (Box::new(InsertRowAbove), true),
         (Box::new(InsertRowBelow), true),

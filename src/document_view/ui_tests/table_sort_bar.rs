@@ -11,7 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::{
-    PEOPLE, act, body, cell, colored, cursor, keys, message, open, table, text, text_cursor,
+    PEOPLE, act, body, cell, cursor, keys, message, open, table, text, text_cursor, text_view,
 };
 use crate::actions::{CloseSort, OpenFilter, OpenSort, ToggleReadOnly, ToggleTable};
 use crate::test_support::summary;
@@ -269,7 +269,7 @@ fn read_only_tab_does_not_open_the_bar(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn text_view_has_no_sort_bar(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "p.csv", PEOPLE, colored);
+    let (view, cx) = open(cx, "p.csv", PEOPLE, text_view);
     act(cx, OpenSort);
     assert!(!is_open(&view, cx));
     assert_eq!(
