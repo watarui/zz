@@ -30,8 +30,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "\"{}\" は正規表現として読めません: {}",
     ),
     (
-        "\"{}\" is not one character",
-        "\"{}\" は 1 文字ではありません",
+        "\"{}\" is not one key: write one letter, digit, symbol or space",
+        "\"{}\" は 1 つのキーではありません（英数字・記号・空白を 1 文字で書きます）",
     ),
     (
         "(Not text, so there is no preview)",
@@ -104,10 +104,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "A popular mapping, built in as a setting ([vim] escape_sequences; empty to turn off)",
         "よく使われる割り当てを設定に入れた（[vim] escape_sequences。空にすると使わない）",
-    ),
-    (
-        "A prefix key for your own mappings (`<Leader>`, which is `\\` unless you set `mapleader`). Neovim puts no keys of its own on it",
-        "自分の割り当ての頭に付ける前置きのキー（`<Leader>`。`mapleader` を決めなければ `\\`）。Neovim 自身はここに何も割り当てない",
     ),
     (
         "A quirk of mappings in Neovim. Matching it gains nothing",
@@ -1307,10 +1303,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Repository: {}", "リポジトリ: {}"),
     (
-        "Requested. Space is the first candidate, so Space gets no new meaning meanwhile",
-        "要望がある。空白が第 1 候補なので、それまで空白に新しい意味を足さない",
-    ),
-    (
         "Requested. You go to a place you see without counting words or lines",
         "要望がある。語や行を数えずに、見えている所へ行ける",
     ),
@@ -1339,6 +1331,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Run a command on non-matching lines (:v/word/d)",
         "一致しない行ごとにコマンドを実行（:v/語/d）",
+    ),
+    ("Run an app command", "アプリのコマンドを呼ぶ"),
+    (
+        "Run an app command (the next key says which)",
+        "アプリのコマンドを呼ぶ（どれかは次のキー）",
     ),
     (
         "Run one Normal command, then back to Insert",

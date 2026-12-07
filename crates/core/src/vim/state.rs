@@ -18,7 +18,7 @@ use crate::search::{CaseSensitivity, Direction, lower, upper};
 use crate::transform::lists::Lists;
 
 use super::command::Prompt;
-use super::keymap::{self, Binding, Lead};
+use super::keymap::{self, Binding, Lead, Leader};
 use super::text::{CharClass, Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -34,6 +34,8 @@ pub struct Settings {
     pub clipboard: ClipboardSync,
     /// キーの割り当て（Normal・Visual・オペレータのあとで、どのキーが何か。既定は [`keymap::VIM`]）
     pub bindings: &'static [Binding],
+    /// `<Leader>` とそのあとのキー（設定から作る。既定は使わない。Neovim と比べるテストもこのまま流す）
+    pub leader: Leader,
     /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
     /// zz が言語で Vim の動きを変えるのはここと `line_comment` だけ
     pub lists: Lists,
@@ -51,6 +53,7 @@ impl Default for Settings {
             shift_width: TabWidth::DEFAULT,
             clipboard: ClipboardSync::Always,
             bindings: keymap::VIM,
+            leader: Leader::default(),
             lists: Lists::Off,
             line_comment: None,
             file_name: None,
@@ -650,7 +653,7 @@ impl Pending {
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
-            Some(Prefix::Lead(lead)) => result.push(lead.key()),
+            Some(Prefix::Lead(lead)) => result.push_str(lead.key()),
             Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
             Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
             Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),

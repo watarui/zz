@@ -70,6 +70,7 @@ impl GridPane {
                 Command::Find(request) => outcome.push(Effect::Find(request)),
                 Command::OpenCommandLine => outcome.push(Effect::OpenCommandLine),
                 Command::Tabs(request) => outcome.push(Effect::Tabs(request)),
+                Command::RunApp(command) => outcome.push(Effect::RunApp(command)),
                 Command::Notify(notice) => outcome.push(Effect::Notify(notice)),
                 // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
                 Command::NotifySorted(sorted) => outcome.push(Effect::NotifySorted(sorted)),

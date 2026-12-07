@@ -51,6 +51,7 @@ impl DocumentView {
             keymap: self.config.keymap,
             // テキストの Vim（`vim_settings`）と同じ割り当て
             bindings: vim::keymap::VIM,
+            leader: crate::registry::leader(&self.config),
             escape_sequences: self.config.vim.escape_sequences.clone(),
             escape_timeout_ms: u64::from(self.config.vim.escape_timeout_ms),
         }
@@ -198,6 +199,9 @@ impl DocumentView {
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
                 Effect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
+                Effect::RunApp(command) => {
+                    crate::document_view::vim_commands::run_app(*command, window, cx);
+                }
                 Effect::Notify(notice) => {
                     self.notify(notice);
                 }

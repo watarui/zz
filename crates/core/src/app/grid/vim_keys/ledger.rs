@@ -10,7 +10,7 @@
 use super::{
     Caret, FindRequest, GridKey, Motion, Operator, Place, Shape, Span, meaning, translated,
 };
-use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead};
+use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +96,7 @@ fn table_meaning(
     place: keymap::Place,
 ) -> Option<GridKey> {
     match chord {
-        Chord::Char(ch) => meaning(bindings, lead, ch, place),
+        Chord::Char(ch) => meaning(bindings, &Leader::default(), lead, ch, place),
         Chord::Control(ch) => control_meaning(bindings, ch, place),
     }
 }
@@ -135,6 +135,7 @@ const fn describe(key: GridKey) -> &'static str {
         GridKey::Find(FindRequest::Previous) => crate::text!("Previous search match"),
         GridKey::CommandLine => crate::text!("Type an Ex command"),
         GridKey::Tab(tab) => keymap::describe(Bound::Command(KeyCommand::Tab(tab))),
+        GridKey::App(command) => keymap::describe(Bound::App(command)),
     }
 }
 

@@ -171,13 +171,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         .iter()
         .map(|command| Shortcut {
             id: command.id,
-            label: command
-                .palette
-                .as_ref()
-                .map(|item| item.label)
-                .or_else(|| command.menu.as_ref().map(|place| place.label))
-                .or_else(|| command.tab_menu.as_ref().map(|place| place.label))
-                .or(command.about),
+            label: command.name(),
             keys: command
                 .keys
                 .iter()

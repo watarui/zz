@@ -22,7 +22,7 @@ use crate::search::Direction;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
-use super::keymap::{self, Binding, Bound, Lead, Place, place};
+use super::keymap::{self, Binding, Bound, Chord, Lead, Leader, Place, place};
 use super::state::{
     CharCommand, MacroStep, Mark, Memory, Mode, Operator, Pending, Prefix, READ_ONLY_REGISTERS,
     Register,
@@ -30,6 +30,9 @@ use super::state::{
 
 /// 続きのキーを待ち始めてから案内を出すまでの間。すぐ次を打つ人には見えない
 pub const KEY_HINT_DELAY: Duration = Duration::from_millis(600);
+
+/// `<Leader>` のあとの案内を出すまでの間（ほかの待ちより短い。`<Leader>` は覚えていないキーを探すために打つことが多い）
+pub const LEADER_HINT_DELAY: Duration = Duration::from_millis(150);
 
 /// 案内の 1 行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +101,8 @@ pub enum Waiting {
     Play,
     /// `]`（次へ）`[`（前へ）。打った場所で受け付けるキーが違う（`]b` は Normal だけ）
     Bracket(Direction, Place),
+    /// `<Leader>`（Normal・Visual）
+    Leader(Place),
 }
 
 impl Vim {
@@ -131,7 +136,7 @@ impl Vim {
         Some(KeyHints {
             contents,
             more,
-            ..waiting.hints(self.settings.bindings)
+            ..waiting.hints(self.settings.bindings, &self.settings.leader)
         })
     }
 }
@@ -202,7 +207,8 @@ fn sources<'a>(
         | Waiting::TextObject
         | Waiting::SetMark
         | Waiting::Record
-        | Waiting::Bracket(..) => Vec::new(),
+        | Waiting::Bracket(..)
+        | Waiting::Leader(_) => Vec::new(),
     }
 }
 
@@ -335,6 +341,7 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
         Some(Prefix::Lead(Lead::Scroll)) if operator.is_some() => return None,
         Some(Prefix::Lead(Lead::Scroll)) => Waiting::Scroll,
         Some(Prefix::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction, place),
+        Some(Prefix::Lead(Lead::Leader)) => Waiting::Leader(place),
         Some(Prefix::TextObject(_)) => Waiting::TextObject,
         Some(Prefix::Char(command)) => match command {
             CharCommand::Register => Waiting::Register,
@@ -463,11 +470,29 @@ fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
         .collect()
 }
 
+/// `<Leader>` のあとのキーの案内: 割り当てたコマンドの名前（`leader` の順。案内に書けない文字のキーは出さない）
+fn after_leader(leader: &Leader) -> Vec<KeyHint> {
+    leader
+        .commands
+        .iter()
+        .filter_map(|command| Some(hint(Chord::Char(command.key).label()?, command.label)))
+        .collect()
+}
+
 impl Waiting {
-    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_hints`] が足す）。`g` `Z` `z` `]` `[` のあとは
-    /// キーの割り当ての表（`bindings`）から作る
+    /// 待ち始めてから案内を出すまでの間（`<Leader>` は [`LEADER_HINT_DELAY`]、ほかは [`KEY_HINT_DELAY`]）
     #[must_use]
-    pub fn hints(self, bindings: &[Binding]) -> KeyHints {
+    pub const fn delay(self) -> Duration {
+        match self {
+            Self::Leader(_) => LEADER_HINT_DELAY,
+            _ => KEY_HINT_DELAY,
+        }
+    }
+
+    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_hints`] が足す）。`g` `Z` `z` `]` `[` のあとは
+    /// キーの割り当ての表（`bindings`）から、`<Leader>` のあとは `leader` から作る
+    #[must_use]
+    pub fn hints(self, bindings: &[Binding], leader: &Leader) -> KeyHints {
         let listed = |parts: &[&[KeyHint]]| KeyHints {
             contents: Vec::new(),
             more: 0,
@@ -502,6 +527,12 @@ impl Waiting {
             Self::JumpMark => listed(&[JUMP_MARK]),
             Self::Record => listed(&[RECORD]),
             Self::Play => listed(&[PLAY]),
+            Self::Leader(_) => KeyHints {
+                contents: Vec::new(),
+                more: 0,
+                entries: after_leader(leader),
+                note: None,
+            },
         }
     }
 }

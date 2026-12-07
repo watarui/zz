@@ -9,8 +9,9 @@ use std::time::Instant;
 
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
-use gpui_kit::{Context, Entity, LineWrapper, Task, Window};
+use gpui_kit::{App, Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
+use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
@@ -91,9 +92,19 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
         shift_width: document.tab_width(config),
         clipboard: config.vim.clipboard,
         bindings: zz_core::vim::keymap::VIM,
+        leader: crate::registry::leader(config),
         lists: document.language().lists(),
         file_name: document.path().map(|path| path.display().to_string()),
         line_comment: document.language().line_comment().map(str::to_string),
+    }
+}
+
+/// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。表表示でも）: コマンドの表の Action を、キーで呼んだのと
+/// 同じくフォーカスのある所から送る（送るのは今の処理を終えたあと）
+pub(super) fn run_app(command: CommandId, window: &mut Window, cx: &mut App) {
+    match crate::registry::action(command) {
+        Some(action) => window.dispatch_action(action, cx),
+        None => log::error!("no action for the command {}", command.as_str()),
     }
 }
 
@@ -346,6 +357,7 @@ impl DocumentView {
             Command::RunShell(command) => self.run_shell(command, window, cx),
             Command::Filter { range, command } => self.filter(range, command, window, cx),
             Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
+            Command::RunApp(command) => run_app(command, window, cx),
         }
         true
     }

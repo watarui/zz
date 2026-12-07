@@ -73,6 +73,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::Access;
 use zz_core::app::grid::{Action as GridAction, FindRequest, Grid, Notice};
+use zz_core::command::CommandId;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::sort::Sorted;
@@ -201,6 +202,8 @@ pub(super) enum Effect {
     OpenCommandLine,
     /// タブの並びへの頼み（`gt` `gT`）
     Tabs(TabRequest),
+    /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
+    RunApp(CommandId),
     Notify(Notice),
     /// 並べ替えバーの鍵の並びで並べ替えた（書き方は表がもう覚えた）
     NotifySorted(Sorted),

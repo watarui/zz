@@ -1172,16 +1172,6 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["<Leader>"],
-        crate::text!(
-            "A prefix key for your own mappings (`<Leader>`, which is `\\` unless you set `mapleader`). Neovim puts no keys of its own on it"
-        ),
-        Stance::Planned,
-        crate::text!(
-            "Requested. Space is the first candidate, so Space gets no new meaning meanwhile"
-        ),
-    ),
-    note(
         &[],
         crate::text!(
             "No built-in way to jump to any place on the screen with a couple of keys (plugins add one)"

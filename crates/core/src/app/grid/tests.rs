@@ -8,11 +8,12 @@ use std::mem;
 use proptest::prelude::*;
 
 use super::*;
+use crate::command::CommandId;
 use crate::key::{Key, Modifier};
 use crate::sheet::Delimiter;
 use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
-use crate::vim::keymap::{Chord, Operator as VimOperator};
+use crate::vim::keymap::{Chord, Leader, LeaderCommand, Operator as VimOperator};
 use crate::vim::{Place, Waiting};
 
 struct Harness {
@@ -1238,6 +1239,77 @@ fn keys_kept_unlike_the_text_vim() {
     assert_eq!(grid.selection(), Some((0, 1, 1, 2)));
     grid.keys("h");
     assert_eq!(grid.selection(), Some((0, 0, 1, 2)));
+}
+
+/// `<Leader>` を Space にした表（`<Leader>f` でファイルを探す）
+fn with_leader(key: char) -> Harness {
+    let mut grid = Harness::new(TABLE);
+    grid.grid = Grid::new(Settings {
+        keymap: Keymap::Vim,
+        leader: Leader {
+            key: Some(Chord::Char(key)),
+            commands: vec![LeaderCommand {
+                key: 'f',
+                command: CommandId::ToggleFileFinder,
+                label: "Find a file",
+            }],
+        },
+        ..Settings::default()
+    });
+    grid
+}
+
+/// 表でも `<Leader>` のあとのキーでアプリのコマンドを呼ぶ（テキストと同じ。Normal・Visual だけ）。
+/// Visual は選んだまま、回数は使わない。オペレータのあとの空白は、今までどおり何もしない
+#[test]
+fn leader_runs_app_commands_in_the_table() {
+    let mut grid = with_leader(' ');
+    grid.keys(" ");
+    assert_eq!(grid.grid.waiting(), Some(Waiting::Leader(Place::Normal)));
+    assert_eq!(grid.grid.pending_keys(), "<Leader>");
+    assert_eq!(hinted_keys(&grid), ["f"]);
+    grid.keys("f");
+    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(grid.grid.pending_keys(), "");
+    assert_eq!(grid.cursor(), (0, 0));
+
+    let mut grid = with_leader(' ');
+    grid.keys("vj f");
+    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(grid.selection(), Some((0, 0, 1, 0)));
+
+    let mut grid = with_leader(' ');
+    grid.keys("2 fj");
+    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(grid.cursor(), (1, 0), "回数は残らない");
+
+    // 割り当てのないキー・数字は打ちかけごと捨てる
+    for keys in [" x", " 3", " <Esc>f"] {
+        let mut grid = with_leader(' ');
+        grid.keys(keys);
+        assert!(grid.log.is_empty(), "{keys:?}");
+        assert_eq!(grid.text, TABLE, "{keys:?}");
+        assert_eq!(grid.grid.pending_keys(), "", "{keys:?}");
+    }
+
+    let mut grid = with_leader(' ');
+    grid.keys("d ");
+    assert_eq!(grid.grid.pending_keys(), "");
+    assert!(
+        grid.log.is_empty(),
+        "オペレータのあとは <Leader> にならない"
+    );
+    assert_eq!(grid.text, TABLE);
+}
+
+/// `<Leader>` を別のキーにしても同じ（表では何もしない `,` でも）
+#[test]
+fn leader_can_be_another_key_in_the_table() {
+    let mut grid = with_leader(',');
+    grid.keys(",");
+    assert_eq!(grid.grid.waiting(), Some(Waiting::Leader(Place::Normal)));
+    grid.keys("f");
+    assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
 }
 
 /// キーの割り当ての表を差し替えると、表のキーと案内も変わる（`h` `l` と `t` `T` を入れ替えた表）

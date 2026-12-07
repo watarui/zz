@@ -11,6 +11,7 @@ use toml::{Table, Value};
 
 use crate::command::CommandId;
 use crate::i18n::Message;
+use crate::key::Chord;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
@@ -187,6 +188,11 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         r.field(t, &key, vim.colors.get_mut(mode), some(color));
     }
     r.field(t, "vim.key_hints", &mut vim.key_hints, boolean);
+    r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
+        Some("none") => Ok(None),
+        Some(text) => one_key(text).map(|key| Some(Chord::Char(key))),
+        None => Err(Problem::Invalid),
+    });
 }
 
 fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
@@ -234,12 +240,7 @@ fn read_shortcuts(r: &mut Reader, t: &Table, shortcuts: &mut BTreeMap<CommandId,
 fn read_leader(r: &mut Reader, t: &Table, leader: &mut BTreeMap<char, Option<CommandId>>) {
     for (typed, value) in t {
         let key = format!("keys.leader.\"{typed}\"");
-        let mut chars = typed.chars();
-        let read = match (chars.next(), chars.next()) {
-            (Some(typed), None) if !typed.is_control() => Ok(typed),
-            _ => Err(Problem::NotOneCharacter(typed.clone())),
-        }
-        .and_then(|typed| match value.as_str() {
+        let read = one_key(typed).and_then(|typed| match value.as_str() {
             Some("none") => Ok((typed, None)),
             Some(id) => CommandId::parse(id)
                 .map(|command| (typed, Some(command)))
@@ -267,8 +268,8 @@ enum Problem {
     NotACommand(String),
     /// キーとして読めない文字列
     NotAKey(String),
-    /// 1 文字でない
-    NotOneCharacter(String),
+    /// 印字できる ASCII の 1 文字（空白も）でない
+    NotOneKey(String),
 }
 
 // --- 値の読み方（`&Value -> Result<T, Problem>`） ---
@@ -353,6 +354,15 @@ fn array_of<T>(
         .iter()
         .map(|v| item(v).map_err(|_| Problem::Invalid))
         .collect()
+}
+
+/// `<Leader>` とそのあとのキー: 印字できる ASCII の 1 文字（空白も。案内と台帳に書けるもの）
+fn one_key(text: &str) -> Result<char, Problem> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(key), None) if key == ' ' || key.is_ascii_graphic() => Ok(key),
+        _ => Err(Problem::NotOneKey(text.to_string())),
+    }
 }
 
 /// キー 1 つか、キーの配列（空なら割り当てない）
@@ -449,7 +459,10 @@ fn message(key: &str, problem: &Problem) -> Message {
             "\"{}\" is not a key: write modifiers and a key name joined with -, such as ctrl-s",
             text
         ),
-        Problem::NotOneCharacter(text) => crate::message!("\"{}\" is not one character", text),
+        Problem::NotOneKey(text) => crate::message!(
+            "\"{}\" is not one key: write one letter, digit, symbol or space",
+            text
+        ),
     }
 }
 
@@ -774,12 +787,30 @@ ab = "workspace.save"
         assert_eq!(keys(&outcome), ["keys.leader.\"ab\"", "keys.leader.\"f\""]);
         assert_eq!(
             outcome.warnings[0].message.to_string(),
-            "\"ab\" is not one character"
+            "\"ab\" is not one key: write one letter, digit, symbol or space"
         );
         assert_eq!(
             outcome.warnings[1].message.to_string(),
             "\"file_finder.togle\" is not a command"
         );
+    }
+
+    /// `vim.leader`: 既定は Space。`"none"` で使わない。1 文字でないもの・文字列でないものは知らせて既定のまま
+    #[test]
+    fn reads_the_leader() {
+        let leader = |text: &str| parse(&format!("[vim]\nleader = {text}\n")).unwrap();
+        assert_eq!(VimConfig::default().leader, Some(Chord::Char(' ')));
+        assert_eq!(leader("\",\"").config.vim.leader, Some(Chord::Char(',')));
+        assert_eq!(leader("\"none\"").config.vim.leader, None);
+        for written in ["\"ab\"", "\"\"", "\"\\t\"", "1"] {
+            let outcome = leader(written);
+            assert_eq!(
+                outcome.config.vim.leader,
+                Some(Chord::Char(' ')),
+                "{written}"
+            );
+            assert_eq!(keys(&outcome), ["vim.leader"], "{written}");
+        }
     }
 
     #[test]

@@ -23,6 +23,8 @@ pub const fn describe(bound: Bound) -> &'static str {
         Bound::TextObject(Scope::Inner) => crate::text!("Inside a text object"),
         Bound::TextObject(Scope::Around) => crate::text!("Around a text object"),
         Bound::Command(command) => command_text(command),
+        // 案内と台帳は、コマンドの名前（`LeaderCommand::label`）を出す
+        Bound::App(_) => crate::text!("Run an app command"),
     }
 }
 
@@ -125,6 +127,7 @@ const fn lead_text(lead: Lead) -> &'static str {
         Lead::Bracket(Direction::Backward) => {
             crate::text!("Jump backward (the next key says to what)")
         }
+        Lead::Leader => crate::text!("Run an app command (the next key says which)"),
     }
 }
 

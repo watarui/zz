@@ -16,6 +16,7 @@ mod insert_copy;
 mod insert_erase;
 mod insert_moves;
 mod insert_one_command;
+mod leader;
 mod ledger_requests;
 mod lists;
 mod more_commands;

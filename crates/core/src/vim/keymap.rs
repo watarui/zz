@@ -14,7 +14,11 @@
 //!
 //! エンジンは表を [`super::Settings`] の `bindings` 越しに読む（定数を直に見ない）ので、別の表を渡せば割り当てが変わる。
 //! 案内（[`super::Waiting::hints`]）も同じ表から作る。
+//!
+//! `<Leader>`（[`Leader`]）は設定（`vim.leader` と `[keys.leader]`）から作るので表に入れず、[`super::Settings`] の
+//! `leader` で渡す。引くときは表より先に見る（[`lookup_with`]）。
 
+use crate::command::CommandId;
 use crate::search::Direction;
 
 /// 表で引くキー。矢印・Backspace・Enter は、引く前に `h` `l` `k` `j` `+` に読み替える（エンジンの入口）ので、
@@ -150,18 +154,21 @@ pub enum Lead {
     Scroll,
     /// `]`（Forward）`[`（Backward）
     Bracket(Direction),
+    /// `<Leader>`（次の 1 文字でアプリのコマンドを呼ぶ。キーは設定で決まる。[`Leader`]）
+    Leader,
 }
 
 impl Lead {
-    /// 打ちかけのキーとして見せる書き方（`g` `Z` `z` `]` `[`）
+    /// 打ちかけのキーとして見せる書き方（`g` `Z` `z` `]` `[`。`<Leader>` はキーによらず `<Leader>`）
     #[must_use]
-    pub const fn key(self) -> char {
+    pub const fn key(self) -> &'static str {
         match self {
-            Self::G => 'g',
-            Self::Z => 'Z',
-            Self::Scroll => 'z',
-            Self::Bracket(Direction::Forward) => ']',
-            Self::Bracket(Direction::Backward) => '[',
+            Self::G => "g",
+            Self::Z => "Z",
+            Self::Scroll => "z",
+            Self::Bracket(Direction::Forward) => "]",
+            Self::Bracket(Direction::Backward) => "[",
+            Self::Leader => "<Leader>",
         }
     }
 }
@@ -222,6 +229,48 @@ pub enum Bound {
     /// オペレータのあと・Visual の `i` `a`
     TextObject(Scope),
     Command(KeyCommand),
+    /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。表には書かず、[`Leader`] から引く）
+    App(CommandId),
+}
+
+/// `<Leader>`: 前置きにするキーと、そのあとの 1 文字で呼ぶアプリのコマンド。設定（`vim.leader` と
+/// `[keys.leader]`）から作るので [`VIM`] の表に入れず、[`super::Settings`] の `leader` で渡す。
+///
+/// 前置きにするキーは、Normal・Visual で前置きなしに打ったときだけ表より先に `<Leader>` になる（Space なら
+/// 表の「右へ」は Normal・Visual で効かなくなる。Neovim の割り当てと違い、待っても元のキーの意味には戻らない）。
+/// オペレータのあと（`d<Space>`）と、ほかの前置きのあと（`]<Space>`）は表のまま
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Leader {
+    /// 前置きにするキー（`None` なら使わない）
+    pub key: Option<Chord>,
+    /// そのあとの 1 文字と呼ぶコマンド（案内に出す順）
+    pub commands: Vec<LeaderCommand>,
+}
+
+/// `<Leader>` のあとの 1 文字で呼ぶアプリのコマンド
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaderCommand {
+    pub key: char,
+    pub command: CommandId,
+    /// 案内に出す名前（英語の `crate::text!`。Shell が今の言語に訳す）
+    pub label: &'static str,
+}
+
+impl Leader {
+    /// `<Leader>` のあとの `chord` で呼ぶコマンド
+    #[must_use]
+    pub fn command(&self, chord: Chord) -> Option<CommandId> {
+        self.commands
+            .iter()
+            .find(|command| Chord::Char(command.key) == chord)
+            .map(|command| command.command)
+    }
+
+    /// `chord` を `place` で前置きなしに打つと `<Leader>` になるか（Normal・Visual だけ）
+    #[must_use]
+    pub fn starts(&self, chord: Chord, place: Place) -> bool {
+        self.key == Some(chord) && matches!(place, Place::Normal | Place::Visual)
+    }
 }
 
 /// モーションでもオペレータでもないコマンド。名前は「何をするか」で付け、キーの文字は持たない
@@ -813,6 +862,23 @@ pub fn lookup(
         .map(|binding| binding.bound)
 }
 
+/// 表と `<Leader>` を引く: Normal・Visual で前置きなしに打った `<Leader>` のキーは、表より先に `<Leader>` の待ち。
+/// `<Leader>` のあとのキーは、そのキーのアプリのコマンド（なければ `None`）。ほかは表を引く（[`lookup`]）
+#[must_use]
+pub fn lookup_with(
+    bindings: &[Binding],
+    leader: &Leader,
+    lead: Option<Lead>,
+    chord: Chord,
+    place: Place,
+) -> Option<Bound> {
+    match lead {
+        Some(Lead::Leader) => leader.command(chord).map(Bound::App),
+        None if leader.starts(chord, place) => Some(Bound::Lead(Lead::Leader)),
+        _ => lookup(bindings, lead, chord, place),
+    }
+}
+
 /// 案内に出す行: 案内に出す（[`Hint::Listed`]）行のうち、その前置き・場所のもの（表の順）
 pub fn listed(
     bindings: &[Binding],
@@ -889,6 +955,7 @@ mod tests {
             Some(Lead::Scroll) => "z",
             Some(Lead::Bracket(Direction::Forward)) => "]",
             Some(Lead::Bracket(Direction::Backward)) => "[",
+            Some(Lead::Leader) => unreachable!("<Leader> のあとの行は表にない"),
         }
     }
 

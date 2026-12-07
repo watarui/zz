@@ -31,6 +31,7 @@ mod insert_mode;
 mod invisibles;
 mod key_hints;
 mod languages;
+mod leader;
 mod markdown_lists;
 mod measure;
 mod measure_large;
