@@ -47,7 +47,7 @@ pub enum TimerPlan {
 
 /// 出している知らせ
 #[derive(Debug)]
-struct Message {
+struct ShownNotice {
     /// 見せる文（Shell が今の言語にしたもの）
     text: String,
     severity: Severity,
@@ -58,7 +58,7 @@ struct Message {
 /// 出している知らせと、仕掛けてあるタイマーがどの知らせのためのものか
 #[derive(Debug, Default)]
 pub struct StatusMessages {
-    current: Option<Message>,
+    current: Option<ShownNotice>,
     /// 最後に出した知らせの番号
     serial: u64,
     /// 仕掛けてあるタイマーの、知らせの番号
@@ -69,7 +69,7 @@ impl StatusMessages {
     /// 知らせを出す（前の知らせは消える）
     pub fn show(&mut self, text: String, severity: Severity) {
         self.serial += 1;
-        self.current = Some(Message {
+        self.current = Some(ShownNotice {
             text,
             severity,
             serial: self.serial,
