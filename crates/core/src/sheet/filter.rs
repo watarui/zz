@@ -229,19 +229,68 @@ impl Filter {
             .collect()
     }
 
-    /// 「`column` 列目（0 始まり）の値が `value` に等しい」という条件の文字列（セルの値から絞り込むとき）。
-    /// 列は列の名前（`B`）で書く
+    /// 「セル `cell` の値に等しい」という条件の文字列（セルの値から絞り込むとき）。`header` は見出しの行。
+    ///
+    /// 列は列の名前（`B`）で書く。ただ、列は見出しの名前を先に見て決めるので、ほかの列の見出しの名前が `B` だと、
+    /// 列の名前ではその列を指してしまう。作った条件を読み直して同じ列に戻らなければ、見出しの名前で書く。
+    /// どちらでもその列を指せなければ `None`（並べ替えの [`super::sort_query::query_for`] と同じ確かめ方）
     #[must_use]
-    pub fn query_for(column: usize, value: &str) -> String {
-        let column = column_label(column);
-        let line = value.lines().next().unwrap_or_default();
-        if line.len() == value.len() && !value.contains('"') {
-            format!("{column}=\"{value}\"")
-        } else {
-            // クォートや改行は条件に書けないので、書けるところまでを「含む」で探す
-            let head = line.split('"').next().unwrap_or_default();
-            format!("{column}:\"{head}\"")
+    pub fn query_for(
+        sheet: &Sheet,
+        text: &str,
+        header: Option<usize>,
+        cell: CellPos,
+    ) -> Option<String> {
+        let condition = condition(&sheet.value(text, cell));
+        let name = header.and_then(|row| {
+            let name = sheet.value(text, CellPos::new(row, cell.column));
+            column_word(name.trim())
+        });
+        [Some(column_label(cell.column)), name]
+            .into_iter()
+            .flatten()
+            .map(|column| format!("{column}{condition}"))
+            .find(|query| Self::parse(query).only_column(sheet, text, header) == Some(cell.column))
+    }
+
+    /// 否定でない語が 1 つだけで、列を指していれば、その列（作った条件を読み直して確かめるため）
+    fn only_column(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Option<usize> {
+        let [group] = self.groups.as_slice() else {
+            return None;
+        };
+        let [term] = group.as_slice() else {
+            return None;
+        };
+        if term.negated {
+            return None;
         }
+        resolve(&term.scoped.as_ref()?.column, sheet, text, header)
+    }
+}
+
+/// 見出しの名前を、条件の列の語として書く。英字・数字・`_` だけならそのまま、ほかの文字（空白・演算子・`-` など）が
+/// あればクォートで囲む。空の名前と、クォートか改行を含む名前（入力欄は 1 行）は書けない
+fn column_word(name: &str) -> Option<String> {
+    if name.is_empty() || name.contains(['"', '\n', '\r']) {
+        return None;
+    }
+    let plain = name.chars().all(|ch| ch.is_alphanumeric() || ch == '_');
+    Some(if plain {
+        name.to_string()
+    } else {
+        format!("\"{name}\"")
+    })
+}
+
+/// 値に等しいことを表す、条件の列より後ろの部分（`="Tokyo"`）。クォートや改行は条件に書けないので、そのときは
+/// 書けるところまでを「含む」で探す（`:"a"`）
+fn condition(value: &str) -> String {
+    let line = value.lines().next().unwrap_or_default();
+    if line.len() == value.len() && !value.contains('"') {
+        format!("=\"{value}\"")
+    } else {
+        let head = line.split('"').next().unwrap_or_default();
+        format!(":\"{head}\"")
     }
 }
 
@@ -686,21 +735,58 @@ mod tests {
         );
     }
 
+    /// セル（`row` 行・`column` 列）の値から作った条件（`text` の 0 行目が見出し）
+    fn cell_query(text: &str, row: usize, column: usize) -> Option<String> {
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        Filter::query_for(&sheet, text, Some(0), CellPos::new(row, column))
+    }
+
     #[test]
     fn builds_query_from_cell_value() {
-        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
-        let rows = |column: usize, value: &str| {
-            Filter::parse(&Filter::query_for(column, value)).rows(&sheet, TEXT, Some(0))
-        };
-        assert_eq!(Filter::query_for(0, "Tokyo"), "A=\"Tokyo\"");
-        assert_eq!(rows(0, "Tokyo"), [1]);
-        assert_eq!(rows(0, "New York"), [3]);
-        assert_eq!(rows(2, "big, apple"), [3]);
-        assert_eq!(rows(2, ""), [2]);
+        let query = |row: usize, column: usize| cell_query(TEXT, row, column).expect("書ける");
+        assert_eq!(query(1, 0), "A=\"Tokyo\"");
+        assert_eq!(rows(&query(1, 0)), [1]);
+        assert_eq!(rows(&query(3, 0)), [3], "New York");
+        assert_eq!(rows(&query(3, 2)), [3], "big, apple");
+        assert_eq!(rows(&query(2, 2)), [2], "空の値");
         // クォートや改行を含む値は、書けるところまでを「含む」で探す
-        assert_eq!(Filter::query_for(1, "a\"b"), "B:\"a\"");
-        assert_eq!(Filter::query_for(1, "l1\nl2"), "B:\"l1\"");
-        assert_eq!(Filter::query_for(27, "x"), "AB=\"x\"");
+        let odd = "k,v\nx,\"a\"\"b\"\ny,\"l1\nl2\"\n";
+        assert_eq!(cell_query(odd, 1, 1).as_deref(), Some("B:\"a\""));
+        assert_eq!(cell_query(odd, 2, 1).as_deref(), Some("B:\"l1\""));
+        // 見出しの行がなければ、列の名前で
+        let wide = (0..28)
+            .map(|column| column.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sheet = Sheet::parse(&wide, Delimiter::Comma);
+        assert_eq!(
+            Filter::query_for(&sheet, &wide, None, CellPos::new(0, 27)).as_deref(),
+            Some("AB=\"27\"")
+        );
+    }
+
+    /// 見出しに列の名前と同じ名前の列がほかにあると、列の名前ではその列を指してしまう（見出しの名前を先に見る）。
+    /// 作った条件を読み直して同じ列に戻らなければ、見出しの名前で書く
+    #[test]
+    fn query_from_a_cell_refers_to_its_column_even_if_a_header_is_a_letter() {
+        let city = "City,A\nTokyo,x\nOsaka,y\n";
+        assert_eq!(cell_query(city, 1, 0).as_deref(), Some("City=\"Tokyo\""));
+        assert_eq!(rows_in(city, "City=\"Tokyo\""), [1]);
+        // 見出しが A の列（B 列）は、列の名前のまま
+        assert_eq!(cell_query(city, 2, 1).as_deref(), Some("B=\"y\""));
+        // 見出しの名前に英字・数字・`_` のほかがあれば、クォートで囲む
+        assert_eq!(
+            cell_query("Unit price,A\n1,2\n", 1, 0).as_deref(),
+            Some("\"Unit price\"=\"1\"")
+        );
+        // 見出しの名前が列の名前と入れ替わっていても、それぞれの列を指す
+        let swapped = "B,A\n1,2\n";
+        assert_eq!(cell_query(swapped, 1, 0).as_deref(), Some("B=\"1\""));
+        assert_eq!(cell_query(swapped, 1, 1).as_deref(), Some("A=\"2\""));
+        // 見出しの名前でもその列を指せない（空・クォートを含む・同じ名前の列が前にある）なら、作らない
+        assert_eq!(cell_query(",A\n1,2\n", 1, 0), None);
+        assert_eq!(cell_query("\"x\"\"y\",A\n1,2\n", 1, 0), None);
+        assert_eq!(cell_query("C,X,X\n1,2,3\n", 1, 2), None);
     }
 
     proptest! {
@@ -715,6 +801,57 @@ mod tests {
         #[test]
         fn lowercase_is_to_lowercase(value in "\\PC{0,20}") {
             prop_assert_eq!(lowercase(&value), value.to_lowercase());
+        }
+
+        /// セルから作った条件は、そのセルの列を指す: 見出しを見ずに列の名前で同じ条件を書いたのと同じ行に合う。
+        /// 見出しの行がなければ、いつも書ける
+        #[test]
+        fn query_for_a_cell_refers_to_its_column(
+            cells in prop::collection::vec(
+                prop::collection::vec(
+                    prop::sample::select(vec![
+                        "", "a", "A", "b", "B", "c", "C", "x", "1", "01", "a b", "-x", "x:y", "q\"q", "l1\nl2",
+                    ]),
+                    1..5,
+                ),
+                1..5,
+            ),
+            header in prop::option::of(0usize..2),
+            row in 0usize..5,
+            column in 0usize..4,
+        ) {
+            let text: String = cells
+                .iter()
+                .map(|cells| {
+                    let cells: Vec<_> = cells
+                        .iter()
+                        .map(|value| super::super::quote(value, Delimiter::Comma))
+                        .collect();
+                    cells.join(",") + "\n"
+                })
+                .collect();
+            let sheet = Sheet::parse(&text, Delimiter::Comma);
+            prop_assume!(sheet.row_count() > 0 && sheet.column_count() > 0);
+            let (row, column) = (row % sheet.row_count(), column % sheet.column_count());
+            let cell = CellPos::new(row, column);
+            let query = Filter::query_for(&sheet, &text, header, cell);
+            prop_assert!(header.is_some() || query.is_some(), "見出しがなければ列の名前で書ける");
+            if let Some(query) = query {
+                prop_assert!(!query.contains(['\n', '\r']), "入力欄は 1 行: {:?}", query);
+                let by_letter =
+                    format!("{}{}", column_label(column), condition(&sheet.value(&text, cell)));
+                let expected: Vec<usize> = Filter::parse(&by_letter)
+                    .rows(&sheet, &text, None)
+                    .into_iter()
+                    .filter(|&other| Some(other) != header)
+                    .collect();
+                prop_assert_eq!(
+                    Filter::parse(&query).rows(&sheet, &text, header),
+                    expected,
+                    "{:?}",
+                    query
+                );
+            }
         }
 
         #[test]

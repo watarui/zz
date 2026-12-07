@@ -143,11 +143,10 @@ impl TablePane {
         });
     }
 
-    /// カーソルのセルと同じ値の行だけにする条件
-    fn cell_filter_query(&self) -> String {
-        let cursor = self.table.cursor();
-        let value = self.data.sheet.value(&self.data.text, cursor);
-        Filter::query_for(cursor.column, &value)
+    /// カーソルのセルと同じ値の行だけにする条件（その列を指して書けなければ `None`。[`Filter::query_for`]）
+    fn cell_filter_query(&self) -> Option<String> {
+        let TableData { text, sheet } = &*self.data;
+        Filter::query_for(sheet, text, self.header_row(), self.table.cursor())
     }
 
     /// 絞り込みの条件を変えて、変わったら状態機械に知らせる（入力欄・メニューから）
@@ -187,9 +186,12 @@ impl TablePane {
         Outcome::from(TablePaneEffect::Refocus)
     }
 
-    /// カーソルのセルと同じ値の行だけにする
+    /// カーソルのセルと同じ値の行だけにする。その列を指す条件を書けない（列の名前がほかの列の見出しの名前に当たり、
+    /// 見出しの名前も空かクォートを含むなど）ときは、絞り込みを変えない
     pub(super) fn filter_by_cell(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
-        let query = self.cell_filter_query();
+        let Some(query) = self.cell_filter_query() else {
+            return Outcome::default();
+        };
         self.replace_filter(&query, window, cx)
     }
 
