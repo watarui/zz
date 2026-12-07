@@ -32,7 +32,7 @@ pub(super) struct Pending {
     /// オペレータと、その前に入力した回数
     operator: Option<(Operator, Option<usize>)>,
     /// 前置き（表で待つのは `g` `]` `[` `<Leader>`）
-    prefix: Option<Lead>,
+    lead: Option<Lead>,
 }
 
 /// 表でのキーの意味（テキストの割り当て先を読み替えたもの）
@@ -302,7 +302,7 @@ impl Table {
             keys.push_str(operator.vim().key());
         }
         keys.extend(self.pending.count.map(|count| count.to_string()));
-        keys.extend(self.pending.prefix.map(Lead::key));
+        keys.extend(self.pending.lead.map(Lead::key));
         keys
     }
 
@@ -371,7 +371,7 @@ impl Step<'_, '_> {
 
     fn vim_char(&mut self, ch: char) {
         let pending = self.table.pending;
-        match (ch.to_digit(10), pending.prefix) {
+        match (ch.to_digit(10), pending.lead) {
             // 前置き（`g`）のあとの数字は受け付けず、打ちかけを捨てる（Vim と同じく `g3` は効かない。回数は `3gt` の
             // ように前置きの前に打つ）
             (Some(_), Some(lead)) if lead != Lead::Leader => {
@@ -386,13 +386,7 @@ impl Step<'_, '_> {
         }
         let settings = &self.table.settings;
         let key = self.table.place().and_then(|place| {
-            meaning(
-                settings.bindings,
-                &settings.leader,
-                pending.prefix,
-                ch,
-                place,
-            )
+            meaning(settings.bindings, &settings.leader, pending.lead, ch, place)
         });
         match key {
             Some(key) => self.run(key, pending),
@@ -410,7 +404,7 @@ impl Step<'_, '_> {
         match key {
             TableMeaning::Lead(lead) => {
                 self.table.pending = Pending {
-                    prefix: Some(lead),
+                    lead: Some(lead),
                     ..pending
                 };
             }

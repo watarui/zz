@@ -23,7 +23,7 @@ impl Table {
     #[must_use]
     pub fn waiting(&self) -> Option<Waiting> {
         let place = self.place()?;
-        if let Some(lead) = self.pending.prefix {
+        if let Some(lead) = self.pending.lead {
             return lead_waiting(lead, place);
         }
         let (operator, _) = self.pending.operator?;
