@@ -452,10 +452,7 @@ fn choose_language_and_view_from_menu() {
     assert!(effects.contains(&DocumentEffect::Highlight));
     let effects = choose(&mut document, "CSV", true);
     assert_eq!(document.table(&config), Some(Delimiter::Comma));
-    assert!(
-        !effects.contains(&DocumentEffect::Highlight),
-        "言語は同じ"
-    );
+    assert!(!effects.contains(&DocumentEffect::Highlight), "言語は同じ");
     assert!(effects.contains(&DocumentEffect::Persist));
     assert_eq!(choose(&mut document, "CSV", true), []);
     // ほかの言語にしても、表にするかの切り替えは覚えておく

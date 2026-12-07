@@ -1,6 +1,6 @@
 //! 1 つのウインドウ（タイトルバーのタブと、選んでいるタブの画面）。
 //!
-//! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsCommand`]）を解釈して、
+//! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsEffect`]）を解釈して、
 //! タブごとの画面（[`Pane`]: 文書の [`DocumentView`] か、差分の `DiffView`）を出し入れする。
 //!
 //! このファイルは全体の流れ（作る・開く・状態機械とのやり取り・描画・Action の受け口）だけを持ち、
@@ -37,7 +37,7 @@ use zz_core::app::document::{Document, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
-use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
+use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedDocument;
@@ -85,7 +85,7 @@ pub struct Workspace {
     /// タブの並びと選択（状態機械）
     tabs: Tabs,
     /// タブごとの画面（まだ作っていないタブは保存しておいた中身）。`tabs` のタブと 1 対 1
-    /// （[`Self::host`] で足し、`TabsCommand::Discard` で外す）
+    /// （[`Self::host`] で足し、`TabsEffect::Discard` で外す）
     panes: HashMap<DocumentId, Hosted>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
@@ -497,34 +497,34 @@ impl Workspace {
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let commands = self.tabs.handle(event);
-        log::debug!("tabs {event:?} -> {commands:?}");
-        self.apply(commands, window, cx);
+        let effects = self.tabs.handle(event);
+        log::debug!("tabs {event:?} -> {effects:?}");
+        self.apply(effects, window, cx);
         self.schedule_persist(cx);
     }
 
     /// タブの並びの依頼を当てる
-    fn apply(&mut self, commands: Vec<TabsCommand>, window: &mut Window, cx: &mut Context<Self>) {
-        for command in commands {
-            match command {
+    fn apply(&mut self, effects: Vec<TabsEffect>, window: &mut Window, cx: &mut Context<Self>) {
+        for effect in effects {
+            match effect {
                 // パレットを開いたままタブを移った（キーで選んだ・閉じた）なら、パレットを閉じる。
                 // 開いたままだと、フォーカスは移った先のタブにあるのにパレットが残り、`:` のパレットなら
                 // 前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのままになる
-                TabsCommand::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
-                TabsCommand::Show(_) => self.activate(window, cx),
-                TabsCommand::Discard(id) => {
+                TabsEffect::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
+                TabsEffect::Show(_) => self.activate(window, cx),
+                TabsEffect::Discard(id) => {
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // スクラッチパッドと差分ビューアにはパスがない）
                     if let Some(path) = self.panes.remove(&id).and_then(|hosted| hosted.path(cx)) {
                         self.closed.push(&path);
                     }
                 }
-                TabsCommand::CloseWindow => {
+                TabsEffect::CloseWindow => {
                     // 最後のタブを閉じた。空のセッションを書いてから閉じる
                     self.persist_now(cx);
                     window.remove_window();
                 }
-                TabsCommand::PinnedNotClosed => {}
+                TabsEffect::PinnedNotClosed => {}
             }
         }
         cx.notify();
