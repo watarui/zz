@@ -492,6 +492,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "消したもの（1 が新しい。- は行の中で消したもの）",
     ),
     (
+        "Deleting a character of the line above from an empty line is a Vim quirk. Matching it gains nothing",
+        "空の行から上の行の文字が消えるのは Vim の癖。合わせても得るものがない",
+    ),
+    (
         "Deleting rows is heavy in a table. To delete rows, select them with V and press d",
         "表で行を消すのは重い操作。行を消すなら V で選んで d",
     ),
@@ -1530,6 +1534,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Selects like other apps (Neovim moves by word or screen)",
         "ほかのアプリと同じく選ぶ（Neovim は単語・画面単位で動く）",
     ),
+    (
+        "Selects only the empty line, as on any other empty line",
+        "ほかの空の行と同じく、その空の行だけを選ぶ",
+    ),
     ("Sentence", "文"),
     ("Set a mark (after m)", "印を付ける（m のあと）"),
     ("Set a mark here", "ここに印を付ける"),
@@ -2201,6 +2209,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`gx` opens the URL or file path under the cursor with the app the OS uses for it (a default of Neovim only)",
         "`gx` は、カーソルの上の URL やファイルのパスを、OS がそれに使うアプリで開く（Neovim だけの既定）",
+    ),
+    (
+        "`iw` on an empty line that is the last line of the text reaches back to the last character of the line above (`ab` and an empty line: `diw` gives `a`)",
+        "テキストの最後の行が空のとき、その行の `iw` は上の行の最後の文字まで戻って選ぶ（`ab` と空の行で `diw` が `a` にする）",
     ),
     (
         "`j` and `k` are easier to follow when they move from where you see the cursor",

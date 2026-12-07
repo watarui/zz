@@ -1106,7 +1106,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         && matches!(vim.vim.mode, Mode::Visual(_))
         && vim.vim.pending.prefix.is_none()
         && matches!(key, "*" | "#");
-    let checks: [(Skip, bool); 17] = [
+    let checks: [(Skip, bool); 18] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -1125,6 +1125,10 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
             around_word_past_the_line(vim, key),
         ),
         (Skip::JoinFromLastLine, joins_from_the_last_line(vim, key)),
+        (
+            Skip::InnerWordOnEmptyLastLine,
+            inner_word_on_empty_last_line(vim, key),
+        ),
         (Skip::BlockPutPastLineEnd, block_put_past_line_end(vim, key)),
         (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
         (Skip::CountedInsertShift, counted_insert_shift(vim, key)),
@@ -1562,6 +1566,24 @@ fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
     vim.text.as_str()[cursor.min(line_end)..line_end]
         .trim_matches([' ', '\t'])
         .is_empty()
+}
+
+/// 次に `key` を打つと、テキストの最後の行が空で、その上にカーソルがあるときの `iw` `iW` になる: Neovim は後ろへ
+/// 広げられないので前の行の最後の文字まで戻って選ぶ（`ab` と空の行で `diw` が `a` にする）。zz は空の行だけを選ぶ
+fn inner_word_on_empty_last_line(vim: &Harness, key: &str) -> bool {
+    if !matches!(
+        object_about_to_be_selected(vim, key),
+        Some(('i', 'w' | 'W'))
+    ) {
+        return false;
+    }
+    let cursor = vim
+        .vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head);
+    let text = vim.text.as_str();
+    cursor == text.len() && text.ends_with('\n')
 }
 
 /// 次に `key` を打つと、文のモーション・テキストオブジェクト（`(` `)` `is` `as`、`(` `)` を含む変更を繰り返す
@@ -2094,6 +2116,7 @@ fn every_skip_has_a_case() {
             Skip::BracketObjectPastTheLine => ("|x\n(a)", "di("),
             Skip::AroundWordPastTheLine => ("|  \nfoo", "daw"),
             Skip::JoinFromLastLine => ("a|b", "3J"),
+            Skip::InnerWordOnEmptyLastLine => ("ab\n|", "diw"),
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
             Skip::QuoteBetweenStrings => ("\"a\" |b \"c\"", "di\""),

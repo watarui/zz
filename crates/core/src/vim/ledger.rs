@@ -208,6 +208,8 @@ pub enum Skip {
     AroundWordPastTheLine,
     /// 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。繰り返す `.` も）。Neovim は行頭へ動く
     JoinFromLastLine,
+    /// テキストの最後の行が空で、その上にカーソルがあるときの `iw` `iW`。Neovim は前の行の最後の文字まで戻って選ぶ
+    InnerWordOnEmptyLastLine,
     /// Visual の `f` `t` `F` `T` とその文字のすぐあとの `*` `#`。Neovim は `f` の文字を読むときに次のキーの割り当て
     /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
     /// 失敗すると探さない
@@ -264,6 +266,7 @@ impl Skip {
         Self::BracketObjectPastTheLine,
         Self::AroundWordPastTheLine,
         Self::JoinFromLastLine,
+        Self::InnerWordOnEmptyLastLine,
         Self::StarRightAfterFind,
         Self::WideSentenceEnd,
         Self::WideWordStar,
@@ -711,6 +714,18 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::key_in('a', Places::NOT_NORMAL)]),
+    differs(
+        &["diw", "ciw"],
+        crate::text!(
+            "`iw` on an empty line that is the last line of the text reaches back to the last character of the line above (`ab` and an empty line: `diw` gives `a`)"
+        ),
+        crate::text!("Selects only the empty line, as on any other empty line"),
+        skipped(Skip::InnerWordOnEmptyLastLine),
+        crate::text!(
+            "Deleting a character of the line above from an empty line is a Vim quirk. Matching it gains nothing"
+        ),
+    )
+    .on(TEXT_OBJECT),
     differs(
         &["3J"],
         crate::text!(
