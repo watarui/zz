@@ -420,7 +420,10 @@ impl Render for PaletteView {
                     .max_w_full()
                     .bg(theme.popover)
                     .rounded_md()
-                    // 枠線は引かず、影だけで浮かせる（線があると野暮ったく見える）
+                    // 細い枠線を引く。影だけだと、後ろにある検索バーの帯がパレットの続きに見える
+                    // （影は横にほとんど出ない）
+                    .border_1()
+                    .border_color(theme.border)
                     .shadow_lg()
                     .overflow_hidden()
                     // パレットの中を押しても閉じない
