@@ -1046,9 +1046,9 @@ impl Registers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LastChange {
     pub keys: Vec<KeyInput>,
-    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`MacroStep::Typed`]）と、貼ったキー
-    /// （[`MacroStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
-    pub pieces: Vec<MacroStep>,
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`ReplayStep::Typed`]）と、貼ったキー
+    /// （[`ReplayStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
+    pub pieces: Vec<ReplayStep>,
     pub inserted: Option<String>,
 }
 
@@ -1057,7 +1057,7 @@ pub struct LastChange {
 /// その 1 文字）。回数の分は含めない（`3ixy<Esc>` は `xy`）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inserted {
-    pub pieces: Vec<MacroStep>,
+    pub pieces: Vec<ReplayStep>,
     pub text: String,
 }
 
@@ -1067,7 +1067,7 @@ impl Inserted {
     pub fn flat(&self) -> String {
         let mut text = String::new();
         for piece in &self.pieces {
-            if let MacroStep::Typed(typed) = piece {
+            if let ReplayStep::Typed(typed) = piece {
                 text.push_str(typed);
             }
         }
@@ -1101,7 +1101,7 @@ pub struct ChangeRecording {
     /// Insert モードに入った位置（`Ctrl-R` で貼ったら、貼ったものの後ろ）
     pub insert_start: Option<usize>,
     /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`LastChange::pieces`]）
-    pub pieces: Vec<MacroStep>,
+    pub pieces: Vec<ReplayStep>,
     /// ヤンク以外のオペレータを当てたか、Normal モードで貼った（`p` `P` `gp` `gP`）。テキストが変わらなくても
     /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
     /// Vim と同じ）
@@ -1113,7 +1113,7 @@ pub struct ChangeRecording {
 /// Insert モードで打った文字はエディタが入れて Vim には届かないので、キーではなく、抜けるときに
 /// 入力した文字列として残す（`.` と同じ）。コマンドラインも、打った文字ではなく確定した文字列で残す
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MacroStep {
+pub enum ReplayStep {
     /// Normal / Visual モードのキー（Insert モードを抜ける Esc も）
     Key(KeyInput),
     /// Insert モードで入力した文字列
@@ -1129,7 +1129,7 @@ pub enum MacroStep {
 pub struct MacroRecording {
     /// 記録先のレジスタ（`a`〜`z`）
     pub register: char,
-    pub steps: Vec<MacroStep>,
+    pub steps: Vec<ReplayStep>,
     /// 記録中に Insert モードに入った位置（抜けるときに入力した文字列を読む）
     pub insert_start: Option<usize>,
 }
@@ -1310,7 +1310,7 @@ pub struct Memory {
     /// 記録中のマクロ（`qa` 〜 `q`）
     pub macro_recording: Option<MacroRecording>,
     /// 記録したマクロ（レジスタの名前 `a`〜`z` ごと）
-    pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
+    pub macros: std::collections::BTreeMap<char, Vec<ReplayStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
     /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）

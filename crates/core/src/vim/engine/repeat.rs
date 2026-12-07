@@ -13,7 +13,7 @@ use crate::vim::Vim;
 use crate::vim::command::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{
-    ChangeRecording, CommandLine, Inserted, LastChange, MacroStep, Mode, Visual, VisualKind,
+    ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, Visual, VisualKind,
 };
 use crate::vim::text::VimText;
 
@@ -262,8 +262,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let start = *insert_start.get_or_insert(cursor);
-        pieces.push(MacroStep::Typed(self.text.substring(start..cursor)));
-        pieces.extend(keys.iter().copied().map(MacroStep::Key));
+        pieces.push(ReplayStep::Typed(self.text.substring(start..cursor)));
+        pieces.extend(keys.iter().copied().map(ReplayStep::Key));
     }
 
     /// `.` の記録で、入力の始まりがまだなければ（`Ctrl-O` から戻ってまだ何も打っていない。

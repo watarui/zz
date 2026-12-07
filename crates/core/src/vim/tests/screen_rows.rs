@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use super::Harness;
 use crate::key::{Key, KeyInput, Millis};
 use crate::vim::harness::FixedWidth;
-use crate::vim::state::MacroStep;
+use crate::vim::state::ReplayStep;
 use crate::vim::text::DisplayColumn;
 use crate::vim::{ScreenRow, ScreenRows};
 
@@ -154,9 +154,9 @@ fn fails_at_the_first_and_last_rows_and_runs_out_of_rows() {
 /// 失敗したらマクロが止まる（回数が多すぎて動けるだけ動いたときも。`9j` は止まらない）
 #[test]
 fn a_failed_screen_row_move_stops_a_macro() {
-    let macro_of = |keys: &str| -> Vec<MacroStep> {
+    let macro_of = |keys: &str| -> Vec<ReplayStep> {
         keys.chars()
-            .map(|ch| MacroStep::Key(KeyInput::plain(Key::Char(ch), Millis(0))))
+            .map(|ch| ReplayStep::Key(KeyInput::plain(Key::Char(ch), Millis(0))))
             .collect()
     };
     for (line, column, keys, text, cursor) in [

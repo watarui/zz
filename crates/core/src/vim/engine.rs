@@ -77,7 +77,7 @@ use super::command::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
 use super::state::{
-    LastVisual, MacroStep, Mode, Pending, RegisterName, TrailingLine, Visual, VisualKind,
+    LastVisual, Mode, Pending, RegisterName, ReplayStep, TrailingLine, Visual, VisualKind,
 };
 use super::text::{DisplayColumn, VimText};
 
@@ -129,13 +129,13 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             true
         }
         Event::CommandLineSubmitted(input) => {
-            step.record_macro_step(MacroStep::Submitted(input.to_string()));
+            step.record_macro_step(ReplayStep::Submitted(input.to_string()));
             step.submit_command_line(input);
             step.finish_recording();
             true
         }
         Event::CommandLineCancelled => {
-            step.record_macro_step(MacroStep::Cancelled);
+            step.record_macro_step(ReplayStep::Cancelled);
             step.cancel_command_line();
             step.finish_recording();
             true
@@ -267,7 +267,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     replace::Taking::Nothing => return true,
                     replace::Taking::Key => {}
                 }
-                self.record_macro_step(MacroStep::Key(input));
+                self.record_macro_step(ReplayStep::Key(input));
                 self.record_key(key, control, input);
                 self.replace_key(key, control, input);
                 self.finish_recording();
@@ -279,7 +279,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Mode::Normal | Mode::Visual(_) if control && !self.takes_control(key) => false,
             Mode::Normal | Mode::Visual(_) => {
                 self.settle_jump_after_insert();
-                self.record_macro_step(MacroStep::Key(input));
+                self.record_macro_step(ReplayStep::Key(input));
                 if self.repeat_key(key, control, input) {
                     return true;
                 }

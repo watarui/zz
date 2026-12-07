@@ -26,7 +26,7 @@ use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
 use crate::vim::state::{
-    Highlight, LastSearch, MacroStep, Mark, Memory, RegisterKind, SearchSource, SmartCase,
+    Highlight, LastSearch, Mark, Memory, RegisterKind, ReplayStep, SearchSource, SmartCase,
 };
 
 /// 待ちに入るキーと、その待ち
@@ -183,7 +183,7 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         memory.marks.insert(name, Mark { line: 0, column: 1 });
     }
     for name in 'a'..='z' {
-        let step = MacroStep::Key(KeyInput::plain(Key::Char('l'), Millis(0)));
+        let step = ReplayStep::Key(KeyInput::plain(Key::Char('l'), Millis(0)));
         memory.macros.insert(name, vec![step]);
     }
     memory.last_macro = Some('a');
@@ -761,9 +761,9 @@ fn macros_are_listed_as_the_keys_that_were_typed() {
 #[test]
 fn a_long_macro_is_cut() {
     let mut harness = Harness::new("|one\n");
-    let typed = MacroStep::Typed("x".repeat(100_000));
-    let key = MacroStep::Key(KeyInput::plain(Key::Char('i'), Millis(0)));
-    let escape = MacroStep::Key(KeyInput::plain(Key::Escape, Millis(0)));
+    let typed = ReplayStep::Typed("x".repeat(100_000));
+    let key = ReplayStep::Key(KeyInput::plain(Key::Char('i'), Millis(0)));
+    let escape = ReplayStep::Key(KeyInput::plain(Key::Escape, Millis(0)));
     let steps = vec![key, typed, escape];
     let steps = std::iter::repeat_n(steps, 1000).flatten().collect();
     harness.vim.memory.macros.insert('a', steps);
@@ -776,12 +776,12 @@ fn a_long_macro_is_cut() {
 #[test]
 fn a_macro_is_written_far_enough_to_fill_the_width() {
     // 全角の文字は 3 バイトで 2 桁。バイトの数ではなく、幅を超えるまで書いてから切る
-    let wide = MacroStep::Key(KeyInput::plain(Key::Char('あ'), Millis(0)));
-    let steps: Vec<MacroStep> = std::iter::repeat_n(wide, 20).collect();
+    let wide = ReplayStep::Key(KeyInput::plain(Key::Char('あ'), Millis(0)));
+    let steps: Vec<ReplayStep> = std::iter::repeat_n(wide, 20).collect();
     let expected = format!("{}…", "あ".repeat(PREVIEW_WIDTH / 2 - 1));
     assert_eq!(preview(&typed_keys(&steps)), expected);
     // 打った文字は幅より 1 文字多く取る（ちょうど幅の分だけ取ると、切り詰めの印が付かない）
-    let steps = [MacroStep::Typed("x".repeat(PREVIEW_WIDTH + 10))];
+    let steps = [ReplayStep::Typed("x".repeat(PREVIEW_WIDTH + 10))];
     let expected = format!("{}…", "x".repeat(PREVIEW_WIDTH - 1));
     assert_eq!(preview(&typed_keys(&steps)), expected);
 }
@@ -789,7 +789,7 @@ fn a_macro_is_written_far_enough_to_fill_the_width() {
 #[test]
 fn special_keys_are_written_the_vim_way() {
     let key = |key, modifier| {
-        MacroStep::Key(KeyInput {
+        ReplayStep::Key(KeyInput {
             key,
             modifier,
             at: Millis(0),
@@ -803,7 +803,7 @@ fn special_keys_are_written_the_vim_way() {
         key(Key::Tab, Modifier::None),
         key(Key::Left, Modifier::Shift),
         key(Key::Up, Modifier::None),
-        MacroStep::Cancelled,
+        ReplayStep::Cancelled,
     ];
     assert_eq!(typed_keys(&steps), "x<C-r><CR><BS><Tab><S-Left><Up><Esc>");
 }

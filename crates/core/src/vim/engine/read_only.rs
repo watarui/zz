@@ -24,8 +24,8 @@ use crate::vim::Vim;
 use crate::vim::command::{Notice, VimEffect};
 use crate::vim::input::Event;
 use crate::vim::state::{
-    LastChange, MacroStep, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
-    RegisterKind, RegisterName, Visual, VisualKind,
+    LastChange, Mode, OnLeave, Operator, READ_ONLY_REGISTERS, Register, RegisterInsert,
+    RegisterKind, RegisterName, ReplayStep, Visual, VisualKind,
 };
 
 use super::Step;
@@ -67,15 +67,15 @@ pub(super) fn names_read_only(keys: &[KeyInput]) -> bool {
 pub(super) fn type_inserted(
     vim: &mut Vim,
     replay: &mut Replay<'_>,
-    pieces: &[MacroStep],
+    pieces: &[ReplayStep],
     text: &str,
 ) -> Vec<VimEffect> {
     let mut out = Vec::new();
     for piece in pieces {
         let effects = match piece {
-            MacroStep::Typed(typed) => replay.type_text(vim, typed),
-            MacroStep::Key(key) => replay.run(vim, Event::Key(*key)),
-            MacroStep::Submitted(_) | MacroStep::Cancelled => Vec::new(),
+            ReplayStep::Typed(typed) => replay.type_text(vim, typed),
+            ReplayStep::Key(key) => replay.run(vim, Event::Key(*key)),
+            ReplayStep::Submitted(_) | ReplayStep::Cancelled => Vec::new(),
         };
         out.extend(effects);
     }

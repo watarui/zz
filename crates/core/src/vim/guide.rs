@@ -30,8 +30,8 @@ use super::keymap::{self, Binding, Bound, Lead, Leader, Place, VimKey, place};
 
 pub(crate) mod overview;
 use super::state::{
-    CharCommand, Continuation, MacroStep, Mark, Memory, Mode, Operator, Pending,
-    READ_ONLY_REGISTERS, Register,
+    CharCommand, Continuation, Mark, Memory, Mode, Operator, Pending, READ_ONLY_REGISTERS,
+    Register, ReplayStep,
 };
 
 /// 続きのキーを待ち始めてからキーガイドを出すまでの間。すぐ次を打つ人には見えない
@@ -168,7 +168,7 @@ impl Vim {
 enum Source<'a> {
     Register(&'a Register),
     Mark(Mark),
-    Macro(&'a [MacroStep]),
+    Macro(&'a [ReplayStep]),
     /// 直前の Ex コマンド（`@:`）
     Ex(&'a str),
     /// 読むだけのレジスタの中身（`".` `":` `"%` `"/`）
@@ -264,7 +264,7 @@ fn line_head<T: TextSource + ?Sized>(text: &T, line: usize) -> String {
 }
 
 /// マクロの歩を、打ったキーの並びとして書く（先頭の [`PREVIEW_WIDTH`] 桁に足りる分だけ）
-fn typed_keys(steps: &[MacroStep]) -> String {
+fn typed_keys(steps: &[ReplayStep]) -> String {
     let mut keys = String::new();
     for step in steps {
         // 1 文字は 1 バイト以上なので、これだけあれば切り詰めたあとの幅に足りる
@@ -272,13 +272,13 @@ fn typed_keys(steps: &[MacroStep]) -> String {
             break;
         }
         match step {
-            MacroStep::Key(input) => push_key(&mut keys, *input),
-            MacroStep::Typed(text) => keys.extend(text.chars().take(PREVIEW_WIDTH + 1)),
-            MacroStep::Submitted(text) => {
+            ReplayStep::Key(input) => push_key(&mut keys, *input),
+            ReplayStep::Typed(text) => keys.extend(text.chars().take(PREVIEW_WIDTH + 1)),
+            ReplayStep::Submitted(text) => {
                 keys.extend(text.chars().take(PREVIEW_WIDTH + 1));
                 keys.push_str("<CR>");
             }
-            MacroStep::Cancelled => keys.push_str("<Esc>"),
+            ReplayStep::Cancelled => keys.push_str("<Esc>"),
         }
     }
     keys

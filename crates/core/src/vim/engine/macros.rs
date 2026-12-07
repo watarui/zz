@@ -1,6 +1,6 @@
 //! マクロ（`q{a-z}` で記録を始め、`q` で止める。`@{a-z}` で再生、`@@` で直前のマクロ、`@:` で直前の Ex コマンド）
 //!
-//! 記録は [`MacroStep`] の並び。Normal / Visual モードのキーはそのまま、Insert モードで打った文字列は抜けるときに
+//! 記録は [`ReplayStep`] の並び。Normal / Visual モードのキーはそのまま、Insert モードで打った文字列は抜けるときに
 //! まとめて、コマンドラインは確定した文字列で残す。再生は `.` と同じく、写したテキストに順に当てる
 //! （[`Replay`]）。キーが失敗したら（モーションが動けない・検索で見つからないなど）、そこで止める
 //! （Vim と同じ。`100@a` で、行が尽きるまで繰り返せる）。
@@ -11,7 +11,7 @@ use crate::vim::Vim;
 use crate::vim::command::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::state::{
-    CharCommand, Continuation, MacroRecording, MacroStep, Mode, Pending, Visual, VisualKind,
+    CharCommand, Continuation, MacroRecording, Mode, Pending, ReplayStep, Visual, VisualKind,
 };
 use crate::vim::text::DisplayColumn;
 
@@ -32,7 +32,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 記録中なら 1 歩を足す
-    pub(super) fn record_macro_step(&mut self, step: MacroStep) {
+    pub(super) fn record_macro_step(&mut self, step: ReplayStep) {
         if !self.recording_macro() {
             return;
         }
@@ -87,9 +87,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(start) = start {
             // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
             let typed = self.text.substring(start..end);
-            self.record_macro_step(MacroStep::Typed(typed));
+            self.record_macro_step(ReplayStep::Typed(typed));
         }
-        self.record_macro_step(MacroStep::Key(key));
+        self.record_macro_step(ReplayStep::Key(key));
     }
 
     /// 記録中に Insert モードの `Ctrl-R` でレジスタを入れる（`keys` は `Ctrl-R` からレジスタの名前まで）前: ここまでに
@@ -110,9 +110,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let typed = self.text.substring(start..cursor);
-        self.record_macro_step(MacroStep::Typed(typed));
+        self.record_macro_step(ReplayStep::Typed(typed));
         for key in keys {
-            self.record_macro_step(MacroStep::Key(*key));
+            self.record_macro_step(ReplayStep::Key(*key));
         }
     }
 
@@ -128,7 +128,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 mut steps,
                 ..
             }) => {
-                if matches!(steps.last(), Some(MacroStep::Key(input)) if input.key == Key::Char('q'))
+                if matches!(steps.last(), Some(ReplayStep::Key(input)) if input.key == Key::Char('q'))
                 {
                     steps.pop();
                 }
@@ -277,7 +277,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 再生するマクロの歩。ないか、マクロの中から深く呼びすぎたら失敗にして `None`。
     /// あれば `@@` のために名前を覚える
-    fn steps_to_play(&mut self, name: Option<char>) -> Option<Vec<MacroStep>> {
+    fn steps_to_play(&mut self, name: Option<char>) -> Option<Vec<ReplayStep>> {
         let steps = name.and_then(|name| self.macro_steps(name));
         let (Some(name), Some(steps)) = (name, steps) else {
             self.vim.failed = true;
@@ -292,12 +292,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 再生する歩。`:` なら直前の Ex コマンド。記録がなければ `None`
-    fn macro_steps(&self, name: char) -> Option<Vec<MacroStep>> {
+    fn macro_steps(&self, name: char) -> Option<Vec<ReplayStep>> {
         if name == ':' {
             let command = self.vim.memory.last_ex.clone()?;
             return Some(vec![
-                MacroStep::Key(KeyInput::plain(Key::Char(':'), Millis(0))),
-                MacroStep::Submitted(command),
+                ReplayStep::Key(KeyInput::plain(Key::Char(':'), Millis(0))),
+                ReplayStep::Submitted(command),
             ]);
         }
         self.vim
@@ -313,16 +313,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 fn play_once(
     vim: &mut Vim,
     replay: &mut Replay<'_>,
-    steps: &[MacroStep],
+    steps: &[ReplayStep],
     out: &mut Vec<VimEffect>,
     played: &mut usize,
 ) -> bool {
     for step in steps {
         let effects = match step {
-            MacroStep::Key(input) => replay.run(vim, Event::Key(*input)),
-            MacroStep::Typed(text) => replay.type_text(vim, text),
-            MacroStep::Submitted(text) => replay.run(vim, Event::CommandLineSubmitted(text)),
-            MacroStep::Cancelled => replay.run(vim, Event::CommandLineCancelled),
+            ReplayStep::Key(input) => replay.run(vim, Event::Key(*input)),
+            ReplayStep::Typed(text) => replay.type_text(vim, text),
+            ReplayStep::Submitted(text) => replay.run(vim, Event::CommandLineSubmitted(text)),
+            ReplayStep::Cancelled => replay.run(vim, Event::CommandLineCancelled),
         };
         out.extend(
             effects

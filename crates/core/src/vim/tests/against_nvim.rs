@@ -90,8 +90,8 @@ use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    CharCommand, Continuation, MacroStep, Mode, OnLeave, Operator, Register, RegisterInsert,
-    RegisterKind, RegisterName, Registers, Scope, Visual, VisualKind,
+    CharCommand, Continuation, Mode, OnLeave, Operator, Register, RegisterInsert, RegisterKind,
+    RegisterName, Registers, ReplayStep, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 
@@ -1761,7 +1761,7 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
                 && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
                     // 貼るキーは `Ctrl-R`（`Ctrl-O` `Ctrl-P`）と名前。名前は今のレジスタで見る
                     change.pieces.iter().any(|piece| match piece {
-                        MacroStep::Key(KeyInput {
+                        ReplayStep::Key(KeyInput {
                             key: Key::Char(name),
                             modifier: Modifier::None,
                             ..
@@ -1831,7 +1831,7 @@ fn counted_insert_shift(vim: &Harness, key: &str) -> bool {
                     change.pieces.iter().any(|piece| {
                         matches!(
                             piece,
-                            MacroStep::Key(KeyInput {
+                            ReplayStep::Key(KeyInput {
                                 key: Key::Char('t' | 'd'),
                                 modifier: Modifier::Control,
                                 ..
@@ -1942,11 +1942,11 @@ fn pastes(vim: &Harness, key: &str) -> bool {
 /// 繰り返す（[`Skip::LineBreakRetyped`]。差分テストは Insert モードで Enter を打たないので、入力の改行は
 /// `Ctrl-R` で入れたもの）
 fn line_break_retyped(vim: &Harness, key: &str) -> bool {
-    let has_line_break = |pieces: &[MacroStep], text: &str| {
+    let has_line_break = |pieces: &[ReplayStep], text: &str| {
         text.contains('\n')
             || pieces
                 .iter()
-                .any(|piece| matches!(piece, MacroStep::Typed(typed) if typed.contains('\n')))
+                .any(|piece| matches!(piece, ReplayStep::Typed(typed) if typed.contains('\n')))
     };
     let memory = &vim.vim.memory;
     if reads_last_inserted(vim, key) {
