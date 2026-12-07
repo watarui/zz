@@ -292,6 +292,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ///
     /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す。
     fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) {
+        let retyping = std::mem::replace(&mut self.vim.retyping, true);
+        self.retype_last_change(count, input);
+        self.vim.retyping = retyping;
+    }
+
+    /// [`Self::repeat_last_change`] の中身（打ち直すキーとして処理する）
+    fn retype_last_change(&mut self, count: Option<usize>, input: KeyInput) {
         let Some(mut change) = self.vim.memory.last_change.clone() else {
             return;
         };

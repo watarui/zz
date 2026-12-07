@@ -101,6 +101,9 @@ pub struct Vim {
     failed: bool,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
+    /// 打ったキーでなく、Neovim が打ち直すキー（`.` と、回数付きの置換モードの打ち直し）を処理している。
+    /// 打ち直すキーは、Neovim の既定のキーの割り当て（`<C-W>` を `<C-G>u<C-W>` にするなど）を通らない
+    retyping: bool,
     /// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っているなら `Some`
     one_command: Option<OneCommand>,
 }
@@ -122,6 +125,7 @@ impl Vim {
             memory: Memory::default(),
             failed: false,
             macro_depth: 0,
+            retyping: false,
             one_command: None,
         }
     }

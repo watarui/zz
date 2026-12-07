@@ -204,9 +204,13 @@ fn small_delete_put(name: RegisterName, register: &Register) -> bool {
 pub struct Replace {
     /// Backspace で戻すもの（Vim の replace stack）。打った 1 文字ごとに、上書きした元の文字か、足したか
     pub stack: Vec<Replaced>,
-    /// 入力を始めた位置（Vim の `Insstart`）。`Ctrl-W` `Ctrl-U` はここで 1 度止まり、この行の行頭の Backspace は
-    /// 前の行とつながない
+    /// 入力を始めた位置（Vim の `Insstart`）。この行の行頭の Backspace は前の行とつながず、字下げの中の
+    /// Backspace はこの行のこれより左を戻さない
     pub start: ReplaceStart,
+    /// `Ctrl-W` `Ctrl-U` が 1 度止まる所（Vim の `Insstart_orig`）。`None` なら `start` と同じ。Neovim は
+    /// `Ctrl-W` `Ctrl-U` を既定で `<C-G>u<C-W>` `<C-G>u<C-U>` に割り当てていて、打つと `Ctrl-G u` で入力を
+    /// 区切る。最初に打ったときの `start` で止め、そのあとはこの行でより左へ戻ったときだけ動く
+    pub stop: Option<ReplaceStart>,
     /// Vim が最後に置いたカーソル。エディタのカーソルが違えば（矢印・マウス・日本語入力の確定・元に戻す）、
     /// 外で動いた: 戻すものを捨て、そこから入力を始め直す
     pub cursor: usize,
@@ -221,9 +225,9 @@ pub struct Replace {
 }
 
 /// 置換モードで入力を始めた位置（Vim の `Insstart`）。行と、行頭からのバイト数で持つ。入力の始まりより前へ
-/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` でこの列かより左まで戻ったとき（下の行
-/// でも）と、始めた行の行頭から前の行へ移ったとき（前の行の行末へ）だけ動く。Backspace で前へ戻っても
-/// 動かない（Neovim と同じ）
+/// 戻って改行を入れても、行は変えない（Vim と同じ）。`Ctrl-W` `Ctrl-U` を打ったとき（打つ前のカーソルへ。
+/// Neovim の既定の割り当ての `Ctrl-G u`）と、始めた行の行頭から前の行へ移ったとき（前の行の行末へ）だけ動く。
+/// Backspace で前へ戻っても、打ち直す `Ctrl-W` `Ctrl-U` でも動かない（Neovim と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReplaceStart {
     pub line: usize,
