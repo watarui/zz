@@ -71,7 +71,7 @@ table = true                     # Open CSV / TSV as a table (false for colored 
 soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap)
 
 [files]
-recent = 100                     # How many recent files to remember (1-1000)
+recent_limit = 100               # How many recent files to remember (1-1000)
 read_only_tracked = false        # Open files tracked by git read-only (click the lock in the status bar to edit)
 
 [log]

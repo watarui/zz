@@ -49,7 +49,7 @@ impl RecentFilesTracker {
         }
     }
 
-    /// 設定の上限（`files.recent`）に合わせる
+    /// 設定の上限（`files.recent_limit`）に合わせる
     pub(super) fn set_limit(&mut self, config: &AppConfig, cx: &mut App) {
         if self.list.set_limit(limit(config)) {
             self.changed(cx);
@@ -71,7 +71,7 @@ impl RecentFilesTracker {
     }
 }
 
-/// 最近使ったファイルを覚えておく数（設定の `files.recent`）
+/// 最近使ったファイルを覚えておく数（設定の `files.recent_limit`）
 fn limit(config: &AppConfig) -> usize {
-    usize::try_from(config.files.recent).unwrap_or(RecentFiles::DEFAULT_LIMIT)
+    usize::try_from(config.files.recent_limit).unwrap_or(RecentFiles::DEFAULT_LIMIT)
 }

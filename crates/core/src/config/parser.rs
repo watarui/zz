@@ -95,7 +95,12 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         r.field(t, "csv.soft_wrap", &mut csv.soft_wrap, boolean);
     });
     reader.section(&root, "files", &mut config.files, |r, t, files| {
-        r.field(t, "files.recent", &mut files.recent, int_in(1..=1000));
+        r.field(
+            t,
+            "files.recent_limit",
+            &mut files.recent_limit,
+            int_in(1..=1000),
+        );
         r.field(
             t,
             "files.read_only_tracked",
