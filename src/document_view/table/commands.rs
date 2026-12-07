@@ -98,7 +98,7 @@ impl TablePane {
     }
 
     /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
-    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`Effect::SetHeaderLine`]）を先頭に置く
+    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`Effect::SetHeaderRow`]）を先頭に置く
     pub(super) fn text_changed(
         &mut self,
         text: Arc<str>,
@@ -108,7 +108,7 @@ impl TablePane {
         let (offset, header_moved) = self.reindex(text);
         let mut outcome = Outcome::default();
         if let Some(row) = header_moved {
-            outcome.push(Effect::SetHeaderLine(Some(row)));
+            outcome.push(Effect::SetHeaderRow(Some(row)));
         }
         if let Some(handled) = self.handle(TableEvent::TextChanged { offset }, window, cx) {
             outcome.extend(handled);
@@ -125,13 +125,13 @@ impl TablePane {
         let data = TableData::new(text, self.data.sheet.delimiter());
         // 見出しの行は番号で覚えているので、それより上で行が足された・消されたら、同じ行に付いていかせる
         // （元に戻す・やり直すでも、テキストの前後だけで決まるので合う）
-        let header = self.header_line.map(|row| {
+        let header = self.header_row.map(|row| {
             let (old, new) = (&self.data, &data);
             followed_row(&old.sheet, &old.text, &new.sheet, &new.text, row)
         });
-        let header_moved = header.filter(|_| header != self.header_line);
+        let header_moved = header.filter(|_| header != self.header_row);
         self.data = Rc::new(data);
-        self.header_line = header;
+        self.header_row = header;
         self.refresh_shown();
         (offset, header_moved)
     }

@@ -24,7 +24,7 @@ use crate::test_support::{act, keys};
 const TITLED: &str = "report,2026\nname,n\nb,2\na,10\nc,1\n";
 
 fn header(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<usize> {
-    view.read_with(cx, |view, _| view.document.csv_header_line())
+    view.read_with(cx, |view, _| view.document.header_row())
 }
 
 fn unsaved(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {

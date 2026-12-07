@@ -81,9 +81,9 @@ impl DocumentView {
         let wanted = self.document.table(&self.config);
         if wanted == current {
             // 出したままなら、付帯情報の写し（読み取り専用か・見出しの行）を入れ直す
-            let (access, header_line) = (self.document.access(), self.document.csv_header_line());
+            let (access, header_row) = (self.document.access(), self.document.header_row());
             if let Some(pane) = self.body.table() {
-                pane.update(cx, |pane, cx| pane.set_document(access, header_line, cx));
+                pane.update(cx, |pane, cx| pane.set_document(access, header_row, cx));
             }
             return;
         }
@@ -103,9 +103,9 @@ impl DocumentView {
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
         let data = TableData::new(text, delimiter);
         let (settings, access) = (self.table_settings(), self.document.access());
-        let header_line = self.document.csv_header_line();
+        let header_row = self.document.header_row();
         let pane =
-            cx.new(|cx| TablePane::new(data, offset, settings, access, header_line, window, cx));
+            cx.new(|cx| TablePane::new(data, offset, settings, access, header_row, window, cx));
         let outcomes = cx.subscribe_in(
             &pane,
             window,
@@ -209,8 +209,8 @@ impl DocumentView {
                     self.notify(sorted);
                 }
                 Effect::EditBlocked => self.notify_edit_blocked(),
-                Effect::SetHeaderLine(line) => {
-                    self.send_document(DocumentEvent::SetCsvHeaderLine(*line), window, cx);
+                Effect::SetHeaderRow(row) => {
+                    self.send_document(DocumentEvent::SetHeaderRow(*row), window, cx);
                 }
                 Effect::Settled => self.table_settled(window, cx),
                 Effect::Refocus => self.sync_focus(window, cx),

@@ -19,13 +19,13 @@ use super::sort_bar::SortBar;
 use super::{TableData, TablePane, pinned_row};
 
 impl TablePane {
-    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_line` は付帯情報の写し）
+    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_row` は付帯情報の写し）
     pub(super) fn new(
         data: TableData,
         offset: usize,
         settings: Settings,
         access: Access,
-        header_line: Option<usize>,
+        header_row: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -49,7 +49,7 @@ impl TablePane {
             cx.weak_entity(),
             data.clone(),
             editor.clone(),
-            pinned_row(&data.sheet, header_line),
+            pinned_row(&data.sheet, header_row),
             cx.theme().mono_font_size,
         );
         let (filter, filtered) = FilterBar::new(window, cx);
@@ -79,7 +79,7 @@ impl TablePane {
             data_table,
             editor,
             drag: None,
-            header_line,
+            header_row,
             access,
             filter,
             sort,

@@ -36,6 +36,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridOtherKey", "TableOtherKey"),
     ("GRID_NOTES", "TABLE_NOTES"),
     ("GRID_OTHER_KEYS", "TABLE_OTHER_KEYS"),
+    ("header_line", "header_row"),
+    ("SetCsvHeaderLine", "SetHeaderRow"),
+    ("SetHeaderLine", "SetHeaderRow"),
 ];
 
 /// フォルダの下の `.rs` すべて

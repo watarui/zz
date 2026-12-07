@@ -263,16 +263,11 @@ impl TablePane {
 
     /// 見出しの行を決める（`None` は見出しなし）。テキストは変えないので、読み取り専用のタブでも使える。
     /// 固定する行と、並べ替えで動かさない行・絞り込みや並べ替えで列を名前で指すときの名前が変わる
-    fn set_header_row(
-        &mut self,
-        line: Option<usize>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Outcome {
+    fn set_header_row(&mut self, row: Option<usize>, window: &mut Window, cx: &mut App) -> Outcome {
         // 付帯情報に入れるのはタブの画面（先に当てる）。表の写しはここで入れ直す（見せる行も決め直す。
         // 固定した行は絞り込んでも見せる）
-        let mut outcome = Outcome::from(Effect::SetHeaderLine(line));
-        self.set_document(self.access, line, cx);
+        let mut outcome = Outcome::from(Effect::SetHeaderRow(row));
+        self.set_document(self.access, row, cx);
         // そのあとで、カーソルを見える行に合わせる
         outcome.extend(self.handled(TableEvent::Filtered, window, cx));
         outcome
@@ -312,8 +307,8 @@ impl TablePane {
         Clicked {
             read_only: self.access == Access::ReadOnly,
             filtering: self.filter.is_filtering(),
-            on_header_row: self.header_line == Some(self.table.cursor().row),
-            has_header_row: self.header_line.is_some(),
+            on_header_row: self.header_row == Some(self.table.cursor().row),
+            has_header_row: self.header_row.is_some(),
         }
     }
 }

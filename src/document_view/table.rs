@@ -142,8 +142,8 @@ fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {
 }
 
 /// 固定して描く見出しの行（見出しなしの表と、表にその行がないときは固定しない）
-fn pinned_row(sheet: &Sheet, header_line: Option<usize>) -> Option<usize> {
-    header_line.filter(|&line| line < sheet.row_count())
+fn pinned_row(sheet: &Sheet, header_row: Option<usize>) -> Option<usize> {
+    header_row.filter(|&row| row < sheet.row_count())
 }
 
 /// 表が、タブの画面（`DocumentView`）に頼むこと（並んだ順に当てる）。
@@ -211,7 +211,7 @@ pub(super) enum Effect {
     /// 読み取り専用なので開かなかった（並べ替えバー）
     EditBlocked,
     /// 見出しの行を付帯情報に入れる（表の写しはもう変えてある）
-    SetHeaderLine(Option<usize>),
+    SetHeaderRow(Option<usize>),
     /// 表の状態が落ち着いた: エディタのカーソルを表のカーソルのセルへ置き、フォーカスが表にあれば置き直す。
     /// テキストの置き換えを頼んだ回には入れない（テキストが変わった知らせのあとの回に入る）
     Settled,
@@ -293,7 +293,7 @@ pub(super) struct TablePane {
     editor: Entity<TextareaState>,
     drag: Option<Drag>,
     /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）。`None` は見出しなし
-    header_line: Option<usize>,
+    header_row: Option<usize>,
     /// 付帯情報の読み取り専用か（写し。テキストを変えるかを状態機械が前もって決める。最後の門は `change_text`）
     access: Access,
     /// 絞り込みの条件と入力欄
@@ -419,7 +419,7 @@ impl TablePane {
     }
 
     fn pinned(&self) -> Option<usize> {
-        pinned_row(&self.data.sheet, self.header_line)
+        pinned_row(&self.data.sheet, self.header_row)
     }
 
     /// 条件に合った行の数と、すべての行の数（どちらも見出しの行を除く）
@@ -431,15 +431,10 @@ impl TablePane {
 
     /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
     /// 見出しの行が変わっていたら、見せる行を決め直して描くための写しも入れ直す
-    pub(super) fn set_document(
-        &mut self,
-        access: Access,
-        header_line: Option<usize>,
-        cx: &mut App,
-    ) {
+    pub(super) fn set_document(&mut self, access: Access, header_row: Option<usize>, cx: &mut App) {
         self.access = access;
-        if self.header_line != header_line {
-            self.header_line = header_line;
+        if self.header_row != header_row {
+            self.header_row = header_row;
             self.refresh_shown();
             self.sync_view(cx);
         }
