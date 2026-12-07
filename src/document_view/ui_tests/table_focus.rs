@@ -164,7 +164,7 @@ fn command_line_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, ":");
     assert_eq!(place(&view, cx), FocusPlace::CommandLine);
-    assert_eq!(mode(&view, cx), ModeKind::Command);
+    assert_eq!(mode(&view, cx), ModeKind::CommandLine);
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(mode(&view, cx), ModeKind::Normal);

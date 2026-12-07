@@ -731,7 +731,7 @@ mod search {
     fn slash_search_with_n_and_upper_n() {
         let mut vim = Harness::new("|foo bar foo baz foo");
         vim.keys("/");
-        assert_eq!(vim.mode(), ModeKind::Command);
+        assert_eq!(vim.mode(), ModeKind::CommandLine);
         assert_eq!(
             vim.others,
             vec![VimEffect::OpenCommandLine(CommandLineKind::SearchForward)]

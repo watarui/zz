@@ -438,7 +438,7 @@ mod ex_command {
     fn visual_range() {
         let mut vim = Harness::new("|c\nb\na\nz");
         vim.keys("Vjj:");
-        assert_eq!(vim.mode(), ModeKind::Command);
+        assert_eq!(vim.mode(), ModeKind::CommandLine);
         vim.command_line("sort");
         assert_eq!(vim.text.as_str(), "a\nb\nc\nz");
         assert_eq!(vim.mode(), ModeKind::Normal);

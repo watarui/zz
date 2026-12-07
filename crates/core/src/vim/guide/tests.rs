@@ -362,7 +362,7 @@ fn nothing_is_hinted_while_typing_text_or_a_command() {
     // コマンドライン・検索
     for prefix in [":", "/", "?", "d/"] {
         let harness = waiting_harness(TEXTS[0], prefix);
-        assert_eq!(harness.mode(), ModeKind::Command, "{prefix:?}");
+        assert_eq!(harness.mode(), ModeKind::CommandLine, "{prefix:?}");
         assert_eq!(harness.vim.waiting(), None, "{prefix:?}");
     }
 }

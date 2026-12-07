@@ -158,7 +158,7 @@ impl Harness {
 
     pub fn press(&mut self, (key, modifier): (Key, Modifier), interval: u64) {
         self.now += interval;
-        if self.mode() == ModeKind::Command {
+        if self.mode() == ModeKind::CommandLine {
             self.type_in_command_line(key);
             return;
         }

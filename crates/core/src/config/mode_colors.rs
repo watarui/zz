@@ -20,7 +20,7 @@ pub const MODES: [ModeKind; 7] = [
     ModeKind::Visual,
     ModeKind::VisualLine,
     ModeKind::VisualBlock,
-    ModeKind::Command,
+    ModeKind::CommandLine,
 ];
 
 /// 設定とテーマファイルでモードを表す名前（`vim.{名前}_color` と `vim.{名前}.background`）
@@ -33,7 +33,7 @@ pub const fn key(mode: ModeKind) -> &'static str {
         ModeKind::Visual => "visual",
         ModeKind::VisualLine => "visual_line",
         ModeKind::VisualBlock => "visual_block",
-        ModeKind::Command => "command",
+        ModeKind::CommandLine => "command",
     }
 }
 
@@ -60,7 +60,7 @@ impl<T: Copy> PerMode<T> {
             ModeKind::Visual => self.visual,
             ModeKind::VisualLine => self.visual_line,
             ModeKind::VisualBlock => self.visual_block,
-            ModeKind::Command => self.command,
+            ModeKind::CommandLine => self.command,
         }
     }
 
@@ -73,7 +73,7 @@ impl<T: Copy> PerMode<T> {
             ModeKind::Visual => &mut self.visual,
             ModeKind::VisualLine => &mut self.visual_line,
             ModeKind::VisualBlock => &mut self.visual_block,
-            ModeKind::Command => &mut self.command,
+            ModeKind::CommandLine => &mut self.command,
         }
     }
 
@@ -87,7 +87,7 @@ impl<T: Copy> PerMode<T> {
             visual: f(ModeKind::Visual, self.visual),
             visual_line: f(ModeKind::VisualLine, self.visual_line),
             visual_block: f(ModeKind::VisualBlock, self.visual_block),
-            command: f(ModeKind::Command, self.command),
+            command: f(ModeKind::CommandLine, self.command),
         }
     }
 }

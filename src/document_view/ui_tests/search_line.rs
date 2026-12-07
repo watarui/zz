@@ -33,7 +33,7 @@ fn placed(cx: &mut VisualTestContext) -> Placed {
 fn search_input_fills_the_status_bar_up_to_the_right_side(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     keys(cx, "/tw");
-    assert_eq!(mode(&view, cx), ModeKind::Command);
+    assert_eq!(mode(&view, cx), ModeKind::CommandLine);
     let Placed { input, right, .. } = placed(cx);
     let input = input.expect("the search input is shown");
     assert!(input.size.width > px(200.), "{input:?}");

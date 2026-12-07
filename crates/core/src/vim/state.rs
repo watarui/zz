@@ -117,7 +117,7 @@ impl Mode {
                 VisualKind::Line => ModeKind::VisualLine,
                 VisualKind::Block => ModeKind::VisualBlock,
             },
-            Self::CommandLine(_) => ModeKind::Command,
+            Self::CommandLine(_) => ModeKind::CommandLine,
         }
     }
 
@@ -1338,7 +1338,7 @@ mod tests {
             ModeKind::Visual,
             ModeKind::VisualLine,
             ModeKind::VisualBlock,
-            ModeKind::Command,
+            ModeKind::CommandLine,
             ModeKind::Replace,
         ];
         let mut names: Vec<String> = modes.iter().map(ToString::to_string).collect();

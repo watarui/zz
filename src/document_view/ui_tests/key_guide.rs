@@ -197,7 +197,7 @@ fn nothing_is_shown_in_the_command_line_or_search(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     for prompt in ["/", ":"] {
         keys(cx, prompt);
-        assert_eq!(mode(&view, cx), ModeKind::Command);
+        assert_eq!(mode(&view, cx), ModeKind::CommandLine);
         keys(cx, "g");
         pause(cx);
         assert_eq!(hints(&view, cx), None, "{prompt}");
@@ -569,7 +569,7 @@ fn leader_and_question_mark_open_the_overview(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert!(drawn(cx));
     keys(cx, "<esc>?");
-    assert_eq!(mode(&view, cx), ModeKind::Command, "`?` だけなら検索");
+    assert_eq!(mode(&view, cx), ModeKind::CommandLine, "`?` だけなら検索");
     assert_eq!(overview(&view, cx), None);
 }
 

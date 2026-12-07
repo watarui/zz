@@ -88,7 +88,7 @@ impl DocumentView {
     /// ステータスバーに出すモード（表表示なら表のモード。コマンドラインを開いている間はどちらでも COMMAND）
     pub(super) fn shown_mode(&self, cx: &App) -> ModeKind {
         match (self.body.table().map(|pane| pane.read(cx)), self.vim.mode()) {
-            (Some(pane), mode) if mode != ModeKind::Command => pane.mode(),
+            (Some(pane), mode) if mode != ModeKind::CommandLine => pane.mode(),
             (_, mode) => mode,
         }
     }

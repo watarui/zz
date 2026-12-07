@@ -322,7 +322,7 @@ fn search_moves_to_matching_cell(cx: &mut TestAppContext) {
 fn command_line_moves_to_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, ":");
-    assert_eq!(mode(&view, cx), ModeKind::Command);
+    assert_eq!(mode(&view, cx), ModeKind::CommandLine);
     keys(cx, "3<enter>");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert_eq!(cursor(&view, cx), (2, 0));

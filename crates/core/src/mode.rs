@@ -15,7 +15,7 @@ pub enum ModeKind {
     Visual,
     VisualLine,
     VisualBlock,
-    Command,
+    CommandLine,
     /// 置換モード（`R`）
     Replace,
 }
@@ -30,7 +30,7 @@ impl ModeKind {
             Self::Visual => "VISUAL",
             Self::VisualLine => "VISUAL LINE",
             Self::VisualBlock => "VISUAL BLOCK",
-            Self::Command => "COMMAND",
+            Self::CommandLine => "COMMAND",
         }
     }
 
