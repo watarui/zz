@@ -11,7 +11,7 @@ impl Step<'_, '_> {
             return;
         }
         let rect = self.target().rect;
-        let rows = self.visible(rect.rows());
+        let rows = self.displayed_within(rect.rows());
         let values = edit::values(self.sheet(), self.view.text, &rows, &rect.columns());
         self.out.push(Command::Copy(edit::to_clipboard(&values)));
     }
@@ -44,7 +44,7 @@ impl Step<'_, '_> {
             },
             |rect| (rect.rows(), rect.columns()),
         );
-        let mut rows = self.visible(range);
+        let mut rows = self.displayed_within(range);
         rows.retain(|&row| Some(row) != header_row);
         let (header, body) = match (header_row, rows.split_first()) {
             (Some(row), _) => (Some(row), rows.as_slice()),

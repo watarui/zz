@@ -65,7 +65,7 @@ impl Step<'_, '_> {
         let (sheet, text) = (self.view.sheet, self.view.text);
         let replacement = match single_value(values) {
             Some(value) if rect.area() > 1 => {
-                let rows = self.visible(rect.rows());
+                let rows = self.displayed_within(rect.rows());
                 edit::fill(sheet, text, &rows, &rect.columns(), value)
             }
             _ => self.written(rect.top_left(), values),
@@ -77,7 +77,7 @@ impl Step<'_, '_> {
     /// `at` を左上にして値を並べて書く。見えている行にだけ書き、足りない分は末尾に行を足す
     fn written(&self, at: CellPos, values: &[Vec<String>]) -> Option<Replacement> {
         let (sheet, text) = (self.view.sheet, self.view.text);
-        let mut rows = self.visible(at.row..sheet.row_count());
+        let mut rows = self.displayed_within(at.row..sheet.row_count());
         rows.truncate(values.len());
         edit::write_rows(sheet, text, &rows, at.column, values)
     }

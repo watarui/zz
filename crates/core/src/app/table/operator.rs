@@ -62,7 +62,7 @@ impl Step<'_, '_> {
     /// 範囲をレジスタに入れる。入れた行の数を返す（行ごとでなければ 0）
     fn store(&mut self, span: Selection) -> usize {
         let (sheet, text) = (self.view.sheet, self.view.text);
-        let rows = self.visible(span.rect.rows());
+        let rows = self.displayed_within(span.rect.rows());
         let (register, lines) = match span.shape {
             Shape::Rows => {
                 let lines = edit::raw_rows(sheet, text, &rows);
@@ -91,7 +91,7 @@ impl Step<'_, '_> {
         let rows = self.store(span);
         self.table.mode = Mode::Normal;
         let (sheet, text) = (self.view.sheet, self.view.text);
-        let targets = self.visible(rect.rows());
+        let targets = self.displayed_within(rect.rows());
         let cleared = || edit::clear(sheet, text, &targets, &rect.columns());
         match (operator, shape) {
             // セル 1 つを書き直すときは、テキストに触らずに空の入力欄を開く（確定が 1 回の変更になる）
@@ -143,7 +143,7 @@ impl Step<'_, '_> {
         }
         let rect = self.target().rect;
         self.table.mode = Mode::Normal;
-        let rows = self.visible(rect.rows());
+        let rows = self.displayed_within(rect.rows());
         let replacement = edit::clear(self.sheet(), self.view.text, &rows, &rect.columns());
         // 範囲の左上へ（続けて貼ると、同じ場所に戻る）
         self.replace(replacement, After::Cursor(rect.top_left()));

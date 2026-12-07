@@ -41,7 +41,7 @@ impl Step<'_, '_> {
             TableAction::InsertRowAbove => row(rect.top()),
             TableAction::InsertRowBelow => row(rect.bottom() + 1),
             TableAction::DeleteRows => {
-                let rows = self.visible(rect.rows());
+                let rows = self.displayed_within(rect.rows());
                 let after = After::Near(CellPos::new(rect.top(), cursor.column));
                 self.replace(edit::delete_rows(sheet, text, &rows), after);
                 return;
