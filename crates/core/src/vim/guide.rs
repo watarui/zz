@@ -26,7 +26,7 @@ use crate::pattern::Direction;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;
-use super::keymap::{self, Binding, Bound, Chord, Lead, Leader, Place, place};
+use super::keymap::{self, Binding, Bound, Lead, Leader, Place, VimKey, place};
 
 pub(crate) mod overview;
 use super::state::{
@@ -501,7 +501,7 @@ fn after_leader(leader: &Leader) -> Vec<GuideEntry> {
     leader
         .commands
         .iter()
-        .filter_map(|command| Some(entry(Chord::Char(command.key).label()?, command.label)))
+        .filter_map(|command| Some(entry(VimKey::Char(command.key).label()?, command.label)))
         .collect()
 }
 

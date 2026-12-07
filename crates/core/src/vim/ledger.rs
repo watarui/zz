@@ -19,7 +19,7 @@
 //! 文（`neovim` `zz` `reason`）はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
 use super::ex_catalog::ExEntry;
-use super::keymap::{Binding, Chord, Lead, Origin, Places};
+use super::keymap::{Binding, Lead, Origin, Places, VimKey};
 
 /// 待ちのキーガイドの一覧（テキストオブジェクト・レジスタ・印・マクロ）。台帳はこれも並べる
 pub use super::guide::{JUMP_MARK, PLAY, RECORD, REGISTERS, SET_MARK, TEXT_OBJECTS};
@@ -63,7 +63,7 @@ pub enum Row {
     /// 割り当ての表（`keymap::VIM`）の行: 前置きとキーが同じで、効く場所が重なるもの
     Vim {
         lead: Option<Lead>,
-        chord: Chord,
+        chord: VimKey,
         places: Places,
     },
     /// 表に載らないキー（[`OTHER_KEYS`]）の行: このキーを持ち、モードが同じもの
@@ -85,7 +85,7 @@ impl Row {
     const fn key_in(ch: char, places: Places) -> Self {
         Self::Vim {
             lead: None,
-            chord: Chord::Char(ch),
+            chord: VimKey::Char(ch),
             places,
         }
     }
@@ -94,7 +94,7 @@ impl Row {
     const fn ctrl(ch: char) -> Self {
         Self::Vim {
             lead: None,
-            chord: Chord::Control(ch),
+            chord: VimKey::Control(ch),
             places: Places::ALL,
         }
     }
@@ -103,7 +103,7 @@ impl Row {
     const fn after(lead: Lead, ch: char) -> Self {
         Self::Vim {
             lead: Some(lead),
-            chord: Chord::Char(ch),
+            chord: VimKey::Char(ch),
             places: Places::ALL,
         }
     }

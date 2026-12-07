@@ -11,7 +11,7 @@ use toml::{Table, Value};
 
 use crate::command::CommandId;
 use crate::i18n::Message;
-use crate::key::Chord;
+use crate::key::VimKey;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
@@ -191,7 +191,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
-        Some(text) => one_key(text).map(|key| Some(Chord::Char(key))),
+        Some(text) => one_key(text).map(|key| Some(VimKey::Char(key))),
         None => Err(Problem::Invalid),
     });
 }
@@ -804,14 +804,14 @@ ab = "file.save"
     #[test]
     fn reads_the_leader() {
         let leader = |text: &str| parse(&format!("[vim]\nleader = {text}\n")).unwrap();
-        assert_eq!(VimConfig::default().leader, Some(Chord::Char(' ')));
-        assert_eq!(leader("\",\"").config.vim.leader, Some(Chord::Char(',')));
+        assert_eq!(VimConfig::default().leader, Some(VimKey::Char(' ')));
+        assert_eq!(leader("\",\"").config.vim.leader, Some(VimKey::Char(',')));
         assert_eq!(leader("\"none\"").config.vim.leader, None);
         for written in ["\"ab\"", "\"\"", "\"\\t\"", "1"] {
             let outcome = leader(written);
             assert_eq!(
                 outcome.config.vim.leader,
-                Some(Chord::Char(' ')),
+                Some(VimKey::Char(' ')),
                 "{written}"
             );
             assert_eq!(keys(&outcome), ["vim.leader"], "{written}");

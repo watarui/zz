@@ -42,13 +42,13 @@ pub enum Modifier {
 
 /// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::vim::keymap`]）で引くキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Chord {
+pub enum VimKey {
     Char(char),
     /// Ctrl と文字（`Ctrl-r` なら `'r'`）
     Control(char),
 }
 
-impl Chord {
+impl VimKey {
     /// キーガイドに出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
     #[must_use]
     pub fn label(self) -> Option<&'static str> {

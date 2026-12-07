@@ -31,7 +31,7 @@ pub use tab_style::{TabStyle, TabTitle};
 pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
 use crate::i18n::UiLanguage;
-use crate::key::Chord;
+use crate::key::VimKey;
 use mode_colors::{Badge, PerMode, TextColors};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -302,7 +302,7 @@ pub struct VimConfig {
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
     pub key_guide: bool,
     /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
-    pub leader: Option<Chord>,
+    pub leader: Option<VimKey>,
 }
 
 impl VimConfig {
@@ -329,7 +329,7 @@ impl Default for VimConfig {
             mode_colors: true,
             colors: PerMode::default(),
             key_guide: true,
-            leader: Some(Chord::Char(' ')),
+            leader: Some(VimKey::Char(' ')),
         }
     }
 }

@@ -7,14 +7,14 @@
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
 use crate::vim::command::VimEffect;
-use crate::vim::keymap::{self, Bound, Chord, KeyCommand, Lead, Motion};
+use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, VimKey};
 use crate::vim::state::{CharCommand, Operator, Prefix, RegisterName, VisualKind};
 
 use super::Step;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 今の場所でキーの割り当ての表と `<Leader>` を引く（Insert などでは `None`）
-    fn lookup(&self, lead: Option<Lead>, chord: Chord) -> Option<Bound> {
+    fn lookup(&self, lead: Option<Lead>, chord: VimKey) -> Option<Bound> {
         let place = keymap::place(&self.vim.mode, &self.vim.pending)?;
         let settings = &self.vim.settings;
         keymap::lookup_with(settings.bindings, &settings.leader, lead, chord, place)
@@ -83,7 +83,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.apply_to_lines(operator);
             return;
         }
-        let bound = self.lookup(None, Chord::Char(ch));
+        let bound = self.lookup(None, VimKey::Char(ch));
         // 矩形の Visual だけの意味（`I` `A` と、表の行より先に見る `O` `p` `P`）は、表のコマンドより先に見る
         if matches!(bound, Some(Bound::Command(_)) | None)
             && let Some(visual) = visual
@@ -111,7 +111,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// オペレータのあとの `dzt` も捨てる。`<Leader>` の前の回数とレジスタは使わない）
     fn lead_key(&mut self, lead: Lead, ch: char) {
         self.vim.pending.prefix = None;
-        let bound = self.lookup(Some(lead), Chord::Char(ch));
+        let bound = self.lookup(Some(lead), VimKey::Char(ch));
         self.run_bound(bound);
         match lead {
             Lead::Z | Lead::Scroll | Lead::Leader => self.clear_pending(),
@@ -152,7 +152,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Key::Char(ch) = key else {
             return false;
         };
-        let chord = Chord::Control(ch);
+        let chord = VimKey::Control(ch);
         let after_lead = match self.vim.pending.prefix {
             Some(Prefix::Lead(lead)) => self.lookup(Some(lead), chord),
             Some(Prefix::TextObject(_) | Prefix::Char(_)) | None => None,

@@ -22,7 +22,7 @@ use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
 use crate::vim::Prompt;
 use crate::vim::keymap::{
-    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VisualKind,
+    self, Binding, Bound, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VimKey, VisualKind,
 };
 
 /// 入力途中のキー（`2d3` `dg` など）
@@ -259,7 +259,7 @@ fn meaning(
     ch: char,
     place: keymap::Place,
 ) -> Option<TableMeaning> {
-    let bound = keymap::lookup_with(bindings, leader, lead, Chord::Char(ch), place)?;
+    let bound = keymap::lookup_with(bindings, leader, lead, VimKey::Char(ch), place)?;
     match (lead, ch, place, bound) {
         // 空白はテキストでは右へ動き、Visual の `R` はテキストでは選んだ行全体を書き換える。表ではどちらも何もしない
         // （Visual の `X` `D` `C` `S` は選択に当てる。`<Leader>` にしたキーなら `<Leader>`）
@@ -353,7 +353,7 @@ impl Step<'_, '_> {
         let bound = keymap::lookup(
             self.table.settings.bindings,
             None,
-            Chord::Control(ch),
+            VimKey::Control(ch),
             keymap::Place::Normal,
         );
         let Some(key) = bound.and_then(|bound| translated(bound, place)) else {

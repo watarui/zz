@@ -13,7 +13,7 @@ use crate::key::{Key, Modifier};
 use crate::sheet::Delimiter;
 use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
-use crate::vim::keymap::{Chord, Leader, LeaderCommand, Operator as VimOperator};
+use crate::vim::keymap::{Leader, LeaderCommand, Operator as VimOperator, VimKey};
 use crate::vim::{Place, Waiting};
 
 struct Harness {
@@ -1344,7 +1344,7 @@ fn with_leader(key: char) -> Harness {
     table.table = Table::new(Settings {
         keymap: Keymap::Vim,
         leader: Leader {
-            key: Some(Chord::Char(key)),
+            key: Some(VimKey::Char(key)),
             commands: vec![LeaderCommand {
                 key: 'f',
                 command: CommandId::GoToFile,
@@ -1422,11 +1422,11 @@ fn swapped_bindings_change_the_table_keys_and_hints() {
     let swapped: Vec<Binding> = crate::vim::keymap::VIM
         .iter()
         .map(|binding| match binding.chord {
-            Chord::Char(ch) => Binding {
-                chord: Chord::Char(swap(ch)),
+            VimKey::Char(ch) => Binding {
+                chord: VimKey::Char(swap(ch)),
                 ..*binding
             },
-            Chord::Control(_) => *binding,
+            VimKey::Control(_) => *binding,
         })
         .collect();
     let mut table = Harness::new(TABLE);

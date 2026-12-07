@@ -20,7 +20,7 @@ use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{
-    self, Bound, Chord, Lead, Leader, Operator, Origin, Place, Places, key_name,
+    self, Bound, Lead, Leader, Operator, Origin, Place, Places, VimKey, key_name,
 };
 use crate::vim::ledger::{self, Row, Stance};
 use crate::vim::{GuideEntry, ledger::Note};
@@ -580,7 +580,7 @@ impl Doc {
             .map(|command| {
                 let changed = defaults.get(&command.key) != Some(&Some(command.command));
                 vec![
-                    code(&key_name(Some(Lead::Leader), Chord::Char(command.key))),
+                    code(&key_name(Some(Lead::Leader), VimKey::Char(command.key))),
                     self.mark(
                         self.command_name(command.command, Some(command.label)),
                         changed,
@@ -652,7 +652,7 @@ impl Doc {
 }
 
 /// 既定の設定の `<Leader>` のキー（変えていれば台帳に印を付ける）
-fn default_leader_key() -> Option<Chord> {
+fn default_leader_key() -> Option<VimKey> {
     VimConfig::default().leader
 }
 
@@ -1168,7 +1168,7 @@ mod tests {
 
         // `,` にして、`f` を保存に変え、`w` を足す
         let mut changed = leader();
-        changed.key = Some(Chord::Char(','));
+        changed.key = Some(VimKey::Char(','));
         changed.commands[2] = LeaderCommand {
             key: 'f',
             command: CommandId::Save,
@@ -1245,7 +1245,7 @@ mod tests {
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes() {
         let mut taken: Vec<String> = Vec::new();
         for binding in keymap::VIM {
-            if let Chord::Control(ch) = binding.chord
+            if let VimKey::Control(ch) = binding.chord
                 && !taken.contains(&ch.to_string())
             {
                 taken.push(ch.to_string());
