@@ -37,7 +37,7 @@ use zz_core::app::document::{Document, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
-use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsEffect, TabsEvent};
+use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 use zz_core::encoding::DecodedFile;
@@ -86,7 +86,7 @@ pub struct Workspace {
     tabs: Tabs,
     /// タブごとの画面（まだ作っていないタブは保存しておいた中身）。`tabs` のタブと 1 対 1
     /// （[`Self::attach_content`] で足し、`TabsEffect::Discard` で外す）
-    slots: HashMap<DocumentId, TabSlot>,
+    slots: HashMap<TabId, TabSlot>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
     /// タブの並びの横スクロール
@@ -346,7 +346,7 @@ impl Workspace {
     /// そのファイルを開いているタブと、そのタブで開いたパス。
     /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、同じファイルなら見つける
     /// まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
-    fn find_file(&self, path: &Path, cx: &App) -> Option<(DocumentId, PathBuf)> {
+    fn find_file(&self, path: &Path, cx: &App) -> Option<(TabId, PathBuf)> {
         let canonical = self.host.canonical_path(path);
         self.slots_in_order().find_map(|(tab, slot)| {
             let opened = slot.path(cx)?;
@@ -360,7 +360,7 @@ impl Workspace {
     /// タブはそのまま残す（選ばれたときに、もう一度読んでみる）
     fn load_deferred(
         &mut self,
-        id: DocumentId,
+        id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -419,7 +419,7 @@ impl Workspace {
     /// 文書の画面を作って載せる（タブの並びには、呼び出し側が足す）
     fn insert_document(
         &mut self,
-        id: DocumentId,
+        id: TabId,
         open: Open,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -485,18 +485,13 @@ impl Workspace {
     // ---- タブと画面 ----
 
     /// 新しいタブの ID
-    fn next_id(&mut self) -> DocumentId {
+    fn next_id(&mut self) -> TabId {
         self.last_id += 1;
-        DocumentId::new(self.last_id)
+        TabId::new(self.last_id)
     }
 
     /// 画面をタブに載せる
-    fn attach_content(
-        &mut self,
-        id: DocumentId,
-        content: TabContent,
-        subscriptions: Vec<Subscription>,
-    ) {
+    fn attach_content(&mut self, id: TabId, content: TabContent, subscriptions: Vec<Subscription>) {
         self.slots
             .insert(id, TabSlot::shown(content, subscriptions));
     }
@@ -541,7 +536,7 @@ impl Workspace {
     }
 
     /// 作ってある画面（まだ作っていないタブは `None`）
-    fn content(&self, id: DocumentId) -> Option<&TabContent> {
+    fn content(&self, id: TabId) -> Option<&TabContent> {
         self.slots.get(&id)?.content()
     }
 

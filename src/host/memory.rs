@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
@@ -436,7 +436,7 @@ impl Host for MemoryHost {
                 .iter()
                 .map(|saved| saved.tab.id.get())
                 .collect(),
-            selected: session.selected.map(DocumentId::get),
+            selected: session.selected.map(TabId::get),
         });
         *lock(&self.last_session) = Some(session.clone());
         Ok(())

@@ -211,7 +211,7 @@ impl TabSlot {
 mod tests {
     use std::sync::Arc;
 
-    use zz_core::app::tabs::{DocumentId, Pin};
+    use zz_core::app::tabs::{Pin, TabId};
 
     use super::*;
 
@@ -220,7 +220,7 @@ mod tests {
         snapshot.location = location;
         SavedTab {
             tab: Tab {
-                id: DocumentId::new(1),
+                id: TabId::new(1),
                 pin: Pin::Unpinned,
             },
             snapshot,

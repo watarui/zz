@@ -28,7 +28,7 @@ use gpui_kit::{
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
+use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
 use zz_core::config::TabStyle;
 
@@ -48,7 +48,7 @@ pub(super) struct TabBarState {
     /// 右端の矢印とホイールで送る位置
     scroll: ScrollHandle,
     /// 最後に見える位置まで送ったタブ（選んでいるタブが変わったときだけ送るため）
-    revealed: Option<DocumentId>,
+    revealed: Option<TabId>,
     /// パレットやキーで切り替えたスタイル。切り替えていなければ `None`（設定に従う）。
     /// 設定を読み直しても残す（設定ファイルのスタイルを書き換えたときだけ忘れる）
     style: Option<TabStyle>,
@@ -64,7 +64,7 @@ impl TabBarState {
     }
 
     /// 選んでいるタブが変わっていたら（新しいタブ・設定を開いたときなど）、見える位置まで送る
-    fn reveal(&mut self, selected: DocumentId, index: usize) {
+    fn reveal(&mut self, selected: TabId, index: usize) {
         if self.revealed != Some(selected) {
             self.revealed = Some(selected);
             self.scroll.scroll_to_item(index);
@@ -131,7 +131,7 @@ impl Workspace {
     }
 
     /// タブに出す名前（スタイルに合わせて切り詰めたもの。選んでいるタブは全部）
-    fn tab_label(&self, id: DocumentId, slot: &TabSlot, cx: &gpui_kit::App) -> String {
+    fn tab_label(&self, id: TabId, slot: &TabSlot, cx: &gpui_kit::App) -> String {
         slot.label(self.tab_style(), id == self.tabs.selected(), cx)
     }
 
@@ -356,7 +356,7 @@ impl Workspace {
     /// ピンを押すと、そのタブのピンを外す（選んでいるタブは変えない）
     fn with_pin_or_close(
         item: Tab,
-        id: DocumentId,
+        id: TabId,
         pin: Pin,
         pin_color: Hsla,
         cx: &mut Context<Self>,
@@ -487,7 +487,7 @@ fn with_tooltip(tab: Tab, full_name: Option<String>) -> Tab {
 /// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）
 #[derive(Clone)]
 struct DraggedTab {
-    id: DocumentId,
+    id: TabId,
     label: String,
 }
 

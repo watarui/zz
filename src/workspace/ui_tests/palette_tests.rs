@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext, px};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
@@ -425,7 +425,7 @@ fn file_finder_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAp
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
         tabs: vec![scratch(1, "memo text"), file(2, "/w/a.txt"), scratch(3, "")],
-        selected: Some(DocumentId::new(3)),
+        selected: Some(TabId::new(3)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, GoToFile);

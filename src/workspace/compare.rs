@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
 use zz_core::app::diff::{self, Granularity};
-use zz_core::app::tabs::{DocumentId, TabsEvent};
+use zz_core::app::tabs::{TabId, TabsEvent};
 use zz_core::sheet::Delimiter;
 
 use super::Workspace;
@@ -217,7 +217,7 @@ impl Workspace {
     }
 
     /// 比べる相手にできるほかの文書のタブ（ID と名前。まだ画面を作っていないタブも）
-    pub(super) fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
+    pub(super) fn other_documents(&self, cx: &App) -> Vec<(TabId, String)> {
         let selected = self.tabs.selected();
         self.slots_in_order()
             .filter(|(tab, slot)| tab.id != selected && slot.is_document())

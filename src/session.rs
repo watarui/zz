@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
-use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::TabWidth;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 use zz_core::sheet::Delimiter;
@@ -85,7 +85,7 @@ pub struct SavedTab {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub tabs: Vec<SavedTab>,
-    pub selected: Option<DocumentId>,
+    pub selected: Option<TabId>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -226,12 +226,12 @@ fn write_json(out: &mut dyn std::io::Write, session: &Session) -> std::io::Resul
     serde_json::to_writer(out, &file).map_err(std::io::Error::other)
 }
 
-fn format_id(id: DocumentId) -> String {
+fn format_id(id: TabId) -> String {
     format!("{:x}", id.get())
 }
 
-fn parse_id(text: &str) -> Option<DocumentId> {
-    u128::from_str_radix(text, 16).ok().map(DocumentId::new)
+fn parse_id(text: &str) -> Option<TabId> {
+    u128::from_str_radix(text, 16).ok().map(TabId::new)
 }
 
 /// 列挙型を `Debug` の名前で探す

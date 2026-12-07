@@ -11,9 +11,9 @@
 
 /// ドキュメント（タブ）の ID。作るのは Shell（乱数は Core で扱わない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct DocumentId(u128);
+pub struct TabId(u128);
 
-impl DocumentId {
+impl TabId {
     #[must_use]
     pub fn new(value: u128) -> Self {
         Self(value)
@@ -33,7 +33,7 @@ pub enum Pin {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tab {
-    pub id: DocumentId,
+    pub id: TabId,
     pub pin: Pin,
 }
 
@@ -49,8 +49,8 @@ pub enum CloseMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabsEvent {
     /// 新しいタブを選んでいるタブの右（ピン留めしたタブより右）に開く
-    Open(DocumentId),
-    Select(DocumentId),
+    Open(TabId),
+    Select(TabId),
     /// `Cmd-1`〜`Cmd-8` はその番号（0 始まりで渡す）、`Cmd-9` は [`TabsEvent::SelectLast`]
     SelectIndex(usize),
     SelectLast,
@@ -61,19 +61,19 @@ pub enum TabsEvent {
     SelectPrevious,
     /// ドラッグでの並べ替え。ピン留めしたタブとしていないタブの境は越えない
     Move {
-        id: DocumentId,
+        id: TabId,
         to: usize,
     },
-    TogglePin(DocumentId),
-    Close(DocumentId, CloseMode),
+    TogglePin(TabId),
+    Close(TabId, CloseMode),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabsEffect {
     /// このタブのドキュメントを見せる
-    Show(DocumentId),
+    Show(TabId),
     /// このドキュメントを片付ける（タブを閉じた）
-    Discard(DocumentId),
+    Discard(TabId),
     /// 最後のタブを閉じたので、ウインドウを閉じる
     CloseWindow,
     /// ピン留めしたタブは閉じない
@@ -84,15 +84,15 @@ pub enum TabsEffect {
 pub struct Tabs {
     /// 左からのタブの並び
     order: Vec<Tab>,
-    selected: DocumentId,
+    selected: TabId,
     /// 前に選んでいたタブ（[`TabsEvent::SelectAlternate`]）。閉じたら忘れる
-    alternate: Option<DocumentId>,
+    alternate: Option<TabId>,
 }
 
 impl Tabs {
     /// タブ 1 つで始める
     #[must_use]
-    pub fn new(first: DocumentId) -> Self {
+    pub fn new(first: TabId) -> Self {
         Self {
             order: vec![Tab {
                 id: first,
@@ -106,7 +106,7 @@ impl Tabs {
     /// 保存しておいた並びから戻す（smart constructor）。空なら `None`。
     /// 同じ ID は最初のものだけ残し、ピン留めしたタブを左に寄せ、選んでいたタブがなければ先頭を選ぶ
     #[must_use]
-    pub fn restore(tabs: &[Tab], selected: Option<DocumentId>) -> Option<Self> {
+    pub fn restore(tabs: &[Tab], selected: Option<TabId>) -> Option<Self> {
         let mut unique: Vec<Tab> = Vec::with_capacity(tabs.len());
         for tab in tabs {
             if !unique.iter().any(|kept| kept.id == tab.id) {
@@ -132,7 +132,7 @@ impl Tabs {
     }
 
     #[must_use]
-    pub fn selected(&self) -> DocumentId {
+    pub fn selected(&self) -> TabId {
         self.selected
     }
 
@@ -140,7 +140,7 @@ impl Tabs {
     ///
     /// セッションに残さないタブ（差分ビューア）を選んで終了したとき、次の起動で選ぶタブを決めるのに使う
     #[must_use]
-    pub fn nearest_selected(&self, keep: impl Fn(DocumentId) -> bool) -> Option<DocumentId> {
+    pub fn nearest_selected(&self, keep: impl Fn(TabId) -> bool) -> Option<TabId> {
         let at = self.index_of(self.selected)?;
         let (left, right) = self.order.split_at(at + 1);
         left.iter()
@@ -150,7 +150,7 @@ impl Tabs {
             .find(|&id| keep(id))
     }
 
-    fn index_of(&self, id: DocumentId) -> Option<usize> {
+    fn index_of(&self, id: TabId) -> Option<usize> {
         self.order.iter().position(|tab| tab.id == id)
     }
 
@@ -158,7 +158,7 @@ impl Tabs {
         self.order.partition_point(|tab| tab.pin == Pin::Pinned)
     }
 
-    fn select(&mut self, id: DocumentId) -> Vec<TabsEffect> {
+    fn select(&mut self, id: TabId) -> Vec<TabsEffect> {
         if self.index_of(id).is_none() || id == self.selected {
             return Vec::new();
         }
@@ -240,7 +240,7 @@ impl Tabs {
         }
     }
 
-    fn close(&mut self, id: DocumentId, mode: CloseMode) -> Vec<TabsEffect> {
+    fn close(&mut self, id: TabId, mode: CloseMode) -> Vec<TabsEffect> {
         let Some(index) = self.index_of(id) else {
             return Vec::new();
         };
@@ -274,8 +274,8 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn id(n: u128) -> DocumentId {
-        DocumentId::new(n)
+    fn id(n: u128) -> TabId {
+        TabId::new(n)
     }
 
     /// 1 から `count` までのタブを開き、1 を選んだ並び
@@ -463,7 +463,7 @@ mod tests {
     }
 
     fn event() -> impl Strategy<Value = TabsEvent> {
-        let id = (1u128..6).prop_map(DocumentId::new);
+        let id = (1u128..6).prop_map(TabId::new);
         let mode = prop_oneof![Just(CloseMode::Normal), Just(CloseMode::Force)];
         prop_oneof![
             id.clone().prop_map(TabsEvent::Open),

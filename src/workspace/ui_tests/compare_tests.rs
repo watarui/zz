@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{DiffInput, DiffLayout};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 
 use super::{
     act, active_diff, diff_highlights, file, input, last_told, open, open_path, open_vim,
@@ -490,7 +490,7 @@ fn highlights_between_tabs(
     open_path(&workspace, cx, new);
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.compare(Compare::Tab(DocumentId::new(2)), window, cx);
+            workspace.compare(Compare::Tab(TabId::new(2)), window, cx);
         });
     });
     cx.run_until_parked();

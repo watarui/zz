@@ -58,7 +58,7 @@ use crate::actions::{
 };
 
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::vim::keymap::{Leader, LeaderCommand};
@@ -147,7 +147,7 @@ pub enum Compare {
     /// 選んだファイル
     File,
     /// ほかのタブ
-    Tab(DocumentId),
+    Tab(TabId),
 }
 
 /// コマンドパレットの項目 1 つ

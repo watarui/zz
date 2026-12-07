@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 
 use super::{
     AFTER_PERSIST, act, active_path, active_text, file, input, open, open_path, open_with, press,
@@ -147,7 +147,7 @@ fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
     let lent = workspace.read_with(cx, |workspace, cx| {
         workspace
             .documents()
-            .find(|(tab, _)| tab.id == DocumentId::new(2))
+            .find(|(tab, _)| tab.id == TabId::new(2))
             .map(|(_, view)| view.read(cx).text(cx))
     });
     assert!(lent.is_some_and(|lent| Arc::ptr_eq(&lent, &text(&second, 1))));

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
 use zz_core::app::file_finder::{self, Candidate, OpenTab, Preview, Source};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 
 use super::Workspace;
@@ -32,7 +32,7 @@ const DIRECTORY_LIMIT: usize = 2000;
 /// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭
 struct FilePreviews {
     host: Arc<dyn Host>,
-    tabs: HashMap<DocumentId, TabText>,
+    tabs: HashMap<TabId, TabText>,
 }
 
 impl PreviewSource for FilePreviews {

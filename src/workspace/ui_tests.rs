@@ -36,7 +36,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window,
 };
 use zz_core::app::document::{Document, Location};
-use zz_core::app::tabs::{DocumentId, Pin, Tab};
+use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 
@@ -161,7 +161,7 @@ fn open_vim<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let session = Session {
         tabs: vec![scratch(1, "abc")],
-        selected: Some(DocumentId::new(1)),
+        selected: Some(TabId::new(1)),
     };
     open_with(cx, host, Some(session), with_vim())
 }
@@ -312,7 +312,7 @@ fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Optio
 fn scratch(id: u128, text: &str) -> SavedTab {
     SavedTab {
         tab: Tab {
-            id: DocumentId::new(id),
+            id: TabId::new(id),
             pin: Pin::Unpinned,
         },
         snapshot: Document::scratch().snapshot(),
@@ -327,7 +327,7 @@ fn file(id: u128, path: &str) -> SavedTab {
     snapshot.location = Location::File(PathBuf::from(path));
     SavedTab {
         tab: Tab {
-            id: DocumentId::new(id),
+            id: TabId::new(id),
             pin: Pin::Unpinned,
         },
         snapshot,
@@ -346,7 +346,7 @@ fn pinned(mut saved: SavedTab) -> SavedTab {
 fn session(tabs: Vec<SavedTab>, selected: u128) -> Session {
     Session {
         tabs,
-        selected: Some(DocumentId::new(selected)),
+        selected: Some(TabId::new(selected)),
     }
 }
 
@@ -390,7 +390,7 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
             file(7, "/w/a.txt"),
             file(9, "/w/gone.txt"),
         ],
-        selected: Some(DocumentId::new(7)),
+        selected: Some(TabId::new(7)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // 選ぶまで読まないので、消えたファイルのタブもまだある
@@ -513,7 +513,7 @@ fn scratchpad_with_text_asks_before_closing(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = Session {
         tabs: vec![scratch(1, ""), scratch(2, "memo")],
-        selected: Some(DocumentId::new(2)),
+        selected: Some(TabId::new(2)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // 取り消せば残る

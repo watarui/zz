@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
@@ -97,7 +97,7 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     let saved = host.last_session().expect("the session is written");
     let ids: Vec<u128> = saved.tabs.iter().map(|saved| saved.tab.id.get()).collect();
     assert_eq!(ids, [first]);
-    assert_eq!(saved.selected.map(DocumentId::get), Some(first));
+    assert_eq!(saved.selected.map(TabId::get), Some(first));
     act(cx, CloseTab);
     assert!(!cx.has_pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [first]);

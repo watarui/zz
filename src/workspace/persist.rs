@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, Location, Snapshot};
-use zz_core::app::tabs::{DocumentId, Tabs};
+use zz_core::app::tabs::{TabId, Tabs};
 use zz_core::cli::Launch;
 use zz_core::encoding::{DecodedFile, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
@@ -184,7 +184,7 @@ pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SavedTab>) {
     let order: Vec<_> = kept.iter().map(|saved| saved.tab).collect();
     match Tabs::restore(&order, selected) {
         Some(tabs) => (tabs, kept),
-        None => (Tabs::new(DocumentId::new(1)), Vec::new()),
+        None => (Tabs::new(TabId::new(1)), Vec::new()),
     }
 }
 
@@ -264,7 +264,7 @@ mod tests {
 
     fn tab(n: u128) -> tabs::Tab {
         tabs::Tab {
-            id: DocumentId::new(n),
+            id: TabId::new(n),
             pin: Pin::Unpinned,
         }
     }
@@ -401,11 +401,11 @@ mod tests {
     fn restoring_the_order_keeps_tabs_for_unreadable_files() {
         let session = Session {
             tabs: vec![file(1, "/gone/a.txt"), scratch(2, "memo", 2)],
-            selected: Some(DocumentId::new(1)),
+            selected: Some(TabId::new(1)),
         };
         let (tabs, saved) = restore(Some(session));
         assert_eq!(tabs.tabs(), [tab(1), tab(2)]);
-        assert_eq!(tabs.selected(), DocumentId::new(1));
+        assert_eq!(tabs.selected(), TabId::new(1));
         assert_eq!(ids(&saved), [1, 2]);
     }
 
@@ -515,12 +515,12 @@ mod tests {
                 file(2, "/here/b.txt"),
                 scratch(3, "again", 0),
             ],
-            selected: Some(DocumentId::new(2)),
+            selected: Some(TabId::new(2)),
         };
         let (tabs, saved) = restore(Some(session));
         let in_tabs: Vec<u128> = tabs.tabs().iter().map(|tab| tab.id.get()).collect();
         assert_eq!(in_tabs, [3, 1, 2]);
         assert_eq!(ids(&saved), in_tabs);
-        assert_eq!(tabs.selected(), DocumentId::new(2));
+        assert_eq!(tabs.selected(), TabId::new(2));
     }
 }

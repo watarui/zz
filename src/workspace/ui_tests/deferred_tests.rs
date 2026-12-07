@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Changes};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
@@ -298,7 +298,7 @@ fn comparing_with_a_tab_not_yet_created_reads_it_without_selecting_it(cx: &mut T
     let (workspace, cx) = open(cx, &host, Some(saved));
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.compare(Compare::Tab(DocumentId::new(3)), window, cx);
+            workspace.compare(Compare::Tab(TabId::new(3)), window, cx);
         });
     });
     cx.run_until_parked();

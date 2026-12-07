@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
-use zz_core::app::tabs::DocumentId;
+use zz_core::app::tabs::TabId;
 use zz_core::config::Keymap;
 
 use super::{
@@ -19,7 +19,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     let host = Arc::new(MemoryHost::default().with_config(""));
     let session = Session {
         tabs: vec![scratch(1, "abc")],
-        selected: Some(DocumentId::new(1)),
+        selected: Some(TabId::new(1)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // デフォルトは ON

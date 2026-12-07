@@ -3,7 +3,7 @@ use super::*;
 fn saved(location: Location, text: Option<&str>) -> SavedTab {
     SavedTab {
         tab: Tab {
-            id: DocumentId::new(0xabc),
+            id: TabId::new(0xabc),
             pin: Pin::Pinned,
         },
         snapshot: Snapshot {
@@ -128,7 +128,7 @@ mod round_trip {
         )
             .prop_map(|(id, pinned, snapshot, text, cursor)| SavedTab {
                 tab: Tab {
-                    id: DocumentId::new(id),
+                    id: TabId::new(id),
                     pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
                 },
                 snapshot,
@@ -146,7 +146,7 @@ mod round_trip {
         ) {
             let session = Session {
                 tabs,
-                selected: selected.map(DocumentId::new),
+                selected: selected.map(TabId::new),
             };
             let mut bytes = Vec::new();
             write_json(&mut bytes, &session).unwrap();
@@ -174,7 +174,7 @@ fn written_session_is_read_back() {
     );
     let session = Session {
         tabs: vec![saved(Location::Scratch, Some("memo"))],
-        selected: Some(DocumentId::new(0xabc)),
+        selected: Some(TabId::new(0xabc)),
     };
     save_to(&path, &session).unwrap();
     let back = load_from(&path).unwrap().unwrap();
