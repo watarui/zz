@@ -32,10 +32,12 @@ fn substitute_line(
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `:s`。最後に置き換えた行の先頭（空白以外）にカーソルを置き、2 か所以上なら数を知らせる。
+    /// `:s`。最後に置き換えた行の先頭（空白以外）にカーソルを置き、2 か所以上なら数を知らせる。置き換えたら飛ぶ
+    /// 移動として、始める前の位置を `''` とジャンプリストに覚える（Neovim と同じ。`:&` `&` `g&` も）。
     /// 置換文字列の `~` は前の置換文字列に広げ、広げたものを次の前の置換文字列として覚える。覚え直すのは
     /// パターンが正しいときだけで、一致しなくても覚え直す（Neovim と同じ）
     pub(super) fn substitute(&mut self, command: &Substitute, smart_case: SmartCase) {
+        let from = self.ex_cursor();
         let options = self.case_options(smart_case);
         let Ok(query) = vim_query(&command.pattern, command.case, options) else {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
@@ -83,9 +85,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .iter()
             .map(|line| line.matches('\n').count())
             .sum();
+        let since = self.out.len();
         self.replace_and_move(start..end, replaced_lines.join("\n"), |after| {
             after.first_non_blank(last_changed + added)
         });
+        // 1 つでも置き換えたら、始める前の位置を飛ぶ前の位置として覚える（Neovim の `do_sub`）
+        self.settle_jumps(&[from], since);
         // 2 行以上に当たったなら 2 か所以上なので、数だけで決まる
         if substitutions > 1 {
             self.notify(Notice::Substitutions {

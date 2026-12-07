@@ -98,6 +98,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.scroll_view(direction == Direction::Forward);
             }
             KeyCommand::ScrollCursorTo(position) => self.scroll_cursor_to(position),
+            KeyCommand::Jump(direction) => self.go_through_jumps(direction),
             KeyCommand::Tab(tab) => {
                 let count = self.vim.pending.count;
                 let requests = tab_requests(tab, count);

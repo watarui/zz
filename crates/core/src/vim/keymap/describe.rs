@@ -172,6 +172,13 @@ const fn mark_text(jump: MarkJump) -> &'static str {
     }
 }
 
+const fn jump_text(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Backward => crate::text!("Go back to an older place in the jump list"),
+        Direction::Forward => crate::text!("Go forward to a newer place in the jump list"),
+    }
+}
+
 const fn command_text(command: KeyCommand) -> &'static str {
     use Direction::{Backward, Forward};
     match command {
@@ -251,6 +258,7 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::ScrollCursorTo(ScreenPosition::Bottom) => {
             crate::text!("Scroll the cursor line to the bottom")
         }
+        KeyCommand::Jump(direction) => jump_text(direction),
         KeyCommand::Tab(tab) => tab_text(tab),
         KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
         KeyCommand::CloseWithoutSaving => crate::text!("Close tab without saving"),

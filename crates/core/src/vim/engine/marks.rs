@@ -1,11 +1,18 @@
-//! 印（`m{a-z}` で付け、`'a` `` `a `` で飛ぶ。`:marks` で一覧）
+//! 印（`m{a-z}` で付け、`'a` `` `a `` で飛ぶ。`:marks` で一覧）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）
 //!
 //! `'<` `'>` は直前の Visual モードの選択の始まり・終わり（選択から決める。`m<` では付けられない）。
 //! `'^` は最後に Insert モードを抜けた位置（`gi` もここから入力を始める）。
 //! 印は行番号と行頭からのバイト数で覚える（テキストを編集しても動かさない）。
-//! 飛ぶ移動（`G` `gg` `%` `{` `}` 検索 `:10` 印へ）の前の位置は印 `'` に覚え、`''`（またはバッククォートを 2 つ）で
-//! 戻る（Vim と同じ）。
+//!
+//! 飛ぶ移動（`G` `gg` `%` `{` `}` `(` `)` `H` `M` `L`、検索、印へ、括弧・タグ・文のテキストオブジェクト、Ex の `:s` `:&`
+//! `:g` `:d` `:>` `:<`）の前の位置は、印 `'` に覚えて `''`（またはバッククォートを 2 つ）で戻り、ジャンプリスト
+//! （[`crate::vim::jumplist`]）にも足して `Ctrl-O` `Ctrl-I` でたどる（どちらも Neovim の `setpcmark` と同じ所。
+//! `:10` は飛ぶ移動ではない）。
+//! ジャンプリストの位置も、印と同じく編集で動かさない。
 
+use std::ops::Range;
+
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::keymap::Motion;
@@ -34,13 +41,17 @@ fn char_start_at_or_before(content: &str, column: usize) -> usize {
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `m{char}`: カーソルの位置に印を付ける（`a`〜`z` と、飛ぶ前の位置の `'` `` ` ``）
+    /// `m{char}`: カーソルの位置に印を付ける（`a`〜`z` と、飛ぶ前の位置の `'` `` ` ``）。`m'` はジャンプリストにも
+    /// 足す（Neovim は `setpcmark` で付ける）
     pub(super) fn set_mark(&mut self, name: char) {
         let name = context_mark(name);
         if !(name.is_ascii_lowercase() || name == CONTEXT_MARK) {
             return;
         }
         let cursor = self.cursor();
+        if name == CONTEXT_MARK {
+            self.record_jumps(&[cursor]);
+        }
         self.put_mark(name, cursor);
     }
 
@@ -59,17 +70,59 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.mark_position(INSERT_MARK, MarkJump::Exact)
     }
 
-    /// 飛ぶ移動の前の位置を覚える（`''` で戻る）
+    /// 飛ぶ前の位置を覚える: ジャンプリストに足し、`''` にする（Neovim の `setpcmark`）。コマンドのあとのカーソルと
+    /// 比べない（[`Self::settle_jumps`] の `checkpcmark` をしない）ので、あとのカーソルを Shell が決めるとき
+    /// （`:g/pattern/norm`）だけ使う
     pub(super) fn remember_jump(&mut self, from: usize) {
+        self.record_jumps(&[from]);
         self.put_mark(CONTEXT_MARK, from);
     }
 
-    /// 1 つのコマンドの中で `''` に覚えた位置（`jumps`。古い順で、このコマンドを始める前のテキストの位置）から、
-    /// コマンドのあとの `''` を決める（Neovim の `setpcmark` を順に呼び、最後に `checkpcmark` するのと同じ）。
+    /// 1 つのコマンドの中で飛ぶ前の位置として覚えた位置（`jumps`。古い順で、このコマンドを始める前のテキストの
+    /// 位置）を、ジャンプリストに足し、コマンドのあとの `''` を決める（[`Self::settle_context_mark`]）。
+    /// Neovim の `setpcmark` を順に呼び、最後に `checkpcmark` するのと同じ
+    pub(super) fn settle_jumps(&mut self, jumps: &[usize], since: usize) {
+        self.record_jumps(jumps);
+        self.settle_context_mark(jumps, since);
+    }
+
+    /// `:d`（`lines` を消した）のあとで、始める前の位置 `from` を飛ぶ前の位置として覚える。`from` の行を消したなら
+    /// ジャンプリストにだけ足す（Neovim は消えた行の `''` を消して前のものに戻すが、ジャンプリストには残す）
+    pub(super) fn remember_ex_jump(&mut self, from: usize, since: usize, lines: &Range<usize>) {
+        if lines.contains(&self.text.line(from)) {
+            self.record_jumps(&[from]);
+        } else {
+            self.settle_jumps(&[from], since);
+        }
+    }
+
+    /// Ex コマンドを始めたときのカーソル（`:` を開く前の位置。[`Self::restore_cursor`] が戻した所）。
+    /// Normal モードの `&` などで戻していなければ、今のカーソル
+    pub(super) fn ex_cursor(&self) -> usize {
+        self.out
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                VimEffect::MoveCursor(target) => Some(*target),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.cursor())
+    }
+
+    /// 飛ぶ前の位置をジャンプリストにだけ足す（`''` は変えない）。行単位の `d` `c` で飛ぶ前の行ごと消すときにも
+    /// 使う（Neovim は `''` を前のものに戻すが、ジャンプリストには残す）
+    pub(super) fn record_jumps(&mut self, jumps: &[usize]) {
+        for &at in jumps {
+            let place = self.mark_at(at);
+            self.vim.memory.jumps.push(place);
+        }
+    }
+
+    /// `jumps`（[`Self::settle_jumps`]）から、コマンドのあとの `''` を決める（Neovim の `checkpcmark`）。
     /// 最後に覚えた位置がコマンドのあとのカーソル（`self.out` の `since` から後ろの依頼を当てたあと）と同じなら、
     /// 1 つ前に覚えた位置（なければ前の `''`）にする。前の `''` もなければ、最後に覚えた位置のまま。
     /// `c` で Insert モードに入ったなら、比べるのは Insert モードを抜けてから（[`Self::settle_jump_after_insert`]）
-    pub(super) fn settle_jumps(&mut self, jumps: &[usize], since: usize) {
+    fn settle_context_mark(&mut self, jumps: &[usize], since: usize) {
         let Some((&last, earlier)) = jumps.split_last() else {
             return;
         };
@@ -90,7 +143,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.marks.insert(CONTEXT_MARK, settled);
     }
 
-    /// `c)` `cas` などの Insert モードを抜けたあとの最初の Normal / Visual モードのキーで、[`Self::settle_jumps`] が
+    /// `c)` `cas` などの Insert モードを抜けたあとの最初の Normal / Visual モードのキーで、[`Self::settle_context_mark`] が
     /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す）
     pub(super) fn settle_jump_after_insert(&mut self) {
         let Some(previous) = self.vim.memory.unsettled_jump.take() else {
@@ -155,20 +208,51 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.apply_motion(Motion::Mark { name: mark, jump }, None);
     }
 
-    /// 印の位置。`'a` はその行の最初の空白でない文字、`` `a `` は付けた位置（行が短くなっていれば行末）
+    /// 印の位置。`'a` はその行の最初の空白でない文字、`` `a `` は付けた位置（[`Self::place_position`]）
     pub(super) fn mark_position(&self, mark: char, jump: MarkJump) -> Option<usize> {
-        let Mark { line, column } = match mark {
+        let place = match mark {
             '<' | '>' => self.visual_mark(mark == '<')?,
             _ => self.vim.memory.marks.get(&mark).copied()?,
         };
-        let line = line.min(self.text.last_line());
         Some(match jump {
-            MarkJump::Line => self.text.first_non_blank(line),
-            MarkJump::Exact => {
-                let content = self.text.line_text(line);
-                self.text.line_range(line).start + char_start_at_or_before(&content, column)
-            }
+            MarkJump::Line => self
+                .text
+                .first_non_blank(place.line.min(self.text.last_line())),
+            MarkJump::Exact => self.place_position(place),
         })
+    }
+
+    /// 覚えた行と列の位置。行がなくなっていれば最後の行、行が短くなっていれば行末（列は文字の頭に丸める）
+    fn place_position(&self, Mark { line, column }: Mark) -> usize {
+        let line = line.min(self.text.last_line());
+        let content = self.text.line_text(line);
+        self.text.line_range(line).start + char_start_at_or_before(&content, column)
+    }
+
+    /// `Ctrl-O`（`Backward`）`Ctrl-I`（`Forward`）: ジャンプリストを回数分たどり、その位置へ動く（Neovim の
+    /// `nv_pcmark`）。たどれなければ何もしない（失敗。マクロは止まる）。行き先は `` `a `` と同じく覚えた位置
+    /// （行が短くなっていれば最後の文字）で、上下に動くときの列は着いた所の列にする。飛ぶ移動ではないので `''` は
+    /// 変えないが、先端から戻るときは今の位置をジャンプリストに覚えるので、`''` もそこにする（Neovim の `setpcmark`）
+    pub(super) fn go_through_jumps(&mut self, direction: Direction) {
+        let count = self.take_count();
+        let since = self.out.len();
+        let cursor = self.cursor();
+        let went = self
+            .vim
+            .memory
+            .jumps
+            .go(direction, count, self.mark_at(cursor));
+        match went.to {
+            Some(place) => {
+                let target = self.text.clamp_normal(self.place_position(place));
+                self.vim.memory.desired_column = None;
+                self.move_cursor(target);
+            }
+            None => self.vim.failed = true,
+        }
+        if went.remembered {
+            self.settle_context_mark(&[cursor], since);
+        }
     }
 
     /// `'<` `'>`: 直前の Visual モードの選択（`gv` で選び直すもの）の始まり・終わり。行単位なら、始まりは行頭、

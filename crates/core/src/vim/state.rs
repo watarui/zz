@@ -1295,8 +1295,10 @@ pub struct Memory {
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
     pub desired_column: Option<DisplayColumn>,
     pub recording: Option<ChangeRecording>,
-    /// `m` で付けた印（`a`〜`z`）
+    /// `m` で付けた印（`a`〜`z`）と、飛ぶ前の位置の印 `'`（`''`）・最後に Insert モードを抜けた位置の印 `^`
     pub marks: std::collections::BTreeMap<char, Mark>,
+    /// 飛ぶ前の位置を覚えた順に並べたもの（`Ctrl-O` `Ctrl-I` でたどる）。`''` を覚える所で一緒に覚える
+    pub jumps: super::jumplist::JumpList,
     /// `c` に文のモーション・テキストオブジェクト（`c)` `cas`）を当てて Insert モードに入ったときの、1 つ前の
     /// `''`。Insert モードを抜けたあとのカーソルが `''` と同じなら、`''` をこれに戻す（Neovim の `w_prev_pcmark`。
     /// Neovim は `c` の Insert モードを済ませてから `checkpcmark` する）

@@ -122,6 +122,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("A to Z", "A から Z"),
     (
+        "A zz tab holds one file, and each tab keeps its own Vim state. Going back across tabs needs a jump list shared by the tabs (`gt` and `Ctrl-^` switch tabs)",
+        "zz のタブは 1 つのファイルで、Vim の状態もタブごとに持つ。タブをまたいで戻るには、タブで分け合うジャンプリストが要る（タブは `gt` `Ctrl-^` で切り替える）",
+    ),
+    (
         "Add a blank line above (a count adds more)",
         "上に空の行を足す（回数でその行数）",
     ),
@@ -215,6 +219,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "2 つの文字列の間（`\"a\" x \"b\"` の x の上）で `ci\"` を打つと、文字列の間（x と前後の空白）を引用符の内側として変える",
     ),
     ("Black hole (keeps nothing)", "何も覚えない"),
+    (
+        "Both start empty: before the first jump, `''` says the mark is not set and `Ctrl-O` does nothing",
+        "どちらも空で始まる。最初に飛ぶまでは、`''` は印がないと知らせ、`Ctrl-O` は何もしない",
+    ),
     ("Branch: {}", "ブランチ: {}"),
     (
         "Break the line; the new line keeps the indent",
@@ -549,6 +557,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Drop a half-typed command and the selection",
         "打ちかけのコマンドと選択をやめる",
     ),
+    (
+        "Each tab has its own jump list: `Ctrl-O` and `Ctrl-I` go only through places in the file of this tab and never switch tabs",
+        "ジャンプリストはタブごとにある。`Ctrl-O` `Ctrl-I` はこのタブのファイルの中の位置だけをたどり、タブを切り替えない",
+    ),
     ("Edit", "編集"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
@@ -639,6 +651,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
+    ),
+    (
+        "Go back to an older place in the jump list",
+        "ジャンプリストを古い位置へ戻る",
+    ),
+    (
+        "Go forward to a newer place in the jump list",
+        "ジャンプリストを新しい位置へ進む",
     ),
     ("Go to File", "ファイルへ移動"),
     ("Go to File…", "ファイルへ移動…"),
@@ -935,8 +955,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "大きなファイルの大量の一致で画面を止めない",
     ),
     (
-        "Marks (`ma`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text",
-        "印（`ma`）と、`gv` で選び直す選択は、上で行を足したり消したりするとそれに合わせて動き、同じ文字を指し続ける",
+        "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text",
+        "印（`ma`）と、飛ぶ前の位置（`''`）、ジャンプリストの位置（`Ctrl-O`）、`gv` で選び直す選択は、上で行を足したり消したりするとそれに合わせて動き、同じ文字を指し続ける",
     ),
     (
         "Marks are kept for each tab. They need a place shared by all tabs and a path to open a file and move to a position in it",
@@ -1089,8 +1109,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Linux ではエディタが入力欄のやり直すに Ctrl-Y しか割り当てない。文書の中と同じく、入力欄でも Ctrl-Shift-Z でやり直す",
     ),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-D (Super-d works in the text too), Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-O (open file), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
-        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-R V A X D U F B E Y ^、Insert の Ctrl-W U O R T D Y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-F（検索）、Ctrl-D（文書の中では Super-d も効く）、Ctrl-E、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-W（タブを閉じる）・Ctrl-O（ファイルを開く）・Ctrl-T（新しいタブ）・Ctrl-Y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーはコマンドパレットからも開ける）。Normal と Visual の Ctrl-A は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-A はすべて選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D (Super-d works in the text too), Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-R V A X D U F B E Y ^ O I、Insert の Ctrl-W U O R T D Y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-F（検索）、Ctrl-O（ファイルを開く）、Ctrl-D（文書の中では Super-d も効く）、Ctrl-E、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-W（タブを閉じる）・Ctrl-T（新しいタブ）・Ctrl-Y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーと「ファイルを開く」はコマンドパレットにもある）。Normal と Visual の Ctrl-A は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-A はすべて選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1115,6 +1135,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Only CSV / TSV can be shown as a table",
         "表で表示できるのは CSV / TSV だけです",
+    ),
+    (
+        "Only `Ctrl-I` goes forward. Tab in Normal mode does nothing",
+        "進むのは `Ctrl-I` だけ。Normal モードの Tab は何もしない",
     ),
     (
         "Only available in the table view",
@@ -1266,6 +1290,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "めったにない。続けるには、外のマクロのキーごとに、zz が持つ元に戻す履歴の写しをテキストに追いつかせる必要がある。やめれば違う所を変えることはない",
     ),
     (
+        "Rarely needed: `gg` goes to the top of the file",
+        "使うことはまれ。ファイルの先頭へは `gg` で行ける",
+    ),
+    (
         "Rarely typed, and Neovim follows no clear rule here either. Matching it gains nothing",
         "めったに打たず、Neovim の動きにもはっきりした規則がない。まねても得がない",
     ),
@@ -1374,6 +1402,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Right after `o` the unused indent goes away; in a counted insert they are put once; a block is as wide as its longest line; several lines go into a block change once",
         "`o` の直後は使わなかった字下げが消える。回数付きの入力でも 1 回だけ貼る。矩形の幅はいちばん長い行の幅。矩形の `c` の中では何行かを 1 回だけ入れる",
+    ),
+    (
+        "Right after a file is opened, `''` and the jump list hold the start of line 1, so before any jump `''` and `Ctrl-O` go there",
+        "ファイルを開いた直後から、`''` とジャンプリストは 1 行目の頭を覚えていて、飛ぶ前でも `''` と `Ctrl-O` でそこへ行く",
     ),
     ("Run / cancel", "実行する / やめる"),
     (
@@ -1667,6 +1699,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Tab", "タブ"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
+    (
+        "Tab is the same key as `Ctrl-I`: in Normal mode it goes forward in the jump list",
+        "Tab は `Ctrl-I` と同じキーで、Normal モードではジャンプリストを新しい位置へ進む",
+    ),
     ("Tab width", "タブの幅"),
     (
         "Tab you came from (Ctrl-6 too. With a count, the tab of that number)",
@@ -1779,6 +1815,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The input method and the keyboard settings of the OS already type such characters. A table of over 1,300 pairs is not worth learning",
         "こうした文字は、入力メソッドや OS のキーボードの設定で打てる。1,300 を超える組の表は、覚える手間に見合わない",
+    ),
+    (
+        "The jump list also keeps places in other files: `Ctrl-O` goes back into the file you were in before",
+        "ジャンプリストはほかのファイルの位置も覚えていて、`Ctrl-O` で前にいたファイルへ戻る",
     ),
     (
         "The key is set with vim.leader. The keys after it are in chapter 6",
@@ -2037,10 +2077,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz のどのキーが何をするか、Neovim と同じに動くか、違うならなぜか。zz のキーの表と設定から作っている（アプリの中では今の設定のキーで、既定から変えた行に印を付ける。zz --keys は既定のキーを出す）。",
     ),
     ("Why", "理由"),
-    (
-        "Widely used. When it comes, `Ctrl-O` in Normal mode goes to Vim (on Linux it now opens a file)",
-        "よく使われる。入れるときは、Normal の `Ctrl-O` を Vim に回す（Linux では今はファイルを開くキー）",
-    ),
     ("With Clipboard", "クリップボードと"),
     ("With File…", "ファイルを選んで…"),
     ("With Last Commit (HEAD)", "最後のコミット（HEAD）と"),
@@ -2181,10 +2217,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`Ctrl-L` は検索の強調を隠し（`:nohlsearch`）、画面を描き直す（Neovim だけの既定。Vim では描き直すだけ）",
     ),
     (
-        "`Ctrl-O` goes back to where the cursor was before a jump (`gg`, `G`, `/`, `%`, `'a` and the like), and `Ctrl-I` goes forward again",
-        "`Ctrl-O` は飛ぶ前（`gg` `G` `/` `%` `'a` など）にカーソルのあった所へ戻り、`Ctrl-I` でまた進む",
-    ),
-    (
         "`Ctrl-T` and `Ctrl-D` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines",
         "回数付きの入力（`3A<C-t>x<Esc>`、`2o`、回数付きの `.`）の中の `Ctrl-T` `Ctrl-D` は、打ったキーを繰り返すたびに行をずらし直す。矩形の挿入（`<C-v>jI`）では字下げの一部をほかの行に写す",
     ),
@@ -2316,6 +2348,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz opens files by their full path and has no current folder for each tab",
         "zz はファイルを絶対パスで開き、タブごとのカレントフォルダを持たない",
+    ),
+    (
+        "zz tells Tab and `Ctrl-I` apart, as other apps do. Tab in Normal mode stays free, so pressing it by habit does not move the cursor",
+        "zz はほかのアプリと同じく Tab と `Ctrl-I` を見分ける。Normal モードの Tab は空けておき、癖で押してもカーソルは動かない",
     ),
     ("{} (HEAD)", "{}（HEAD）"),
     ("{} (mixed)", "{}（混在）"),

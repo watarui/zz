@@ -47,12 +47,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         self.vim.mode = Mode::Normal;
+        // 始める前の位置を、飛ぶ前の位置として 1 度だけ覚える。中のコマンドは覚えない（Neovim の `global_exe`）
+        let from = self.ex_cursor();
         match command {
-            GlobalCommand::Normal(keys) => self.out.push(VimEffect::RunNormal {
-                lines: marked,
-                keys,
-            }),
-            GlobalCommand::Ex(command) => self.global_ex(&marked, &command),
+            GlobalCommand::Normal(keys) => {
+                // あとのカーソルは Shell がキーを押してから決まるので、比べずに覚える
+                self.remember_jump(from);
+                self.out.push(VimEffect::RunNormal {
+                    lines: marked,
+                    keys,
+                    keeps_jumps: true,
+                });
+            }
+            GlobalCommand::Ex(command) => {
+                let kept = self.vim.kept_jumps();
+                let since = self.out.len();
+                self.global_ex(&marked, &command);
+                self.vim.restore_jumps(kept);
+                self.settle_jumps(&[from], since);
+            }
         }
     }
 

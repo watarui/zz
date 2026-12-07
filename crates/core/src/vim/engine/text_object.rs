@@ -6,6 +6,7 @@
 //! 回数を付けると（`3daw` `d2i(` `2ip`）、単語・文・段落はその数だけ続けて選び、括弧・タグはその数だけ外側の組を
 //! 選び、`i"` は引用符も含める（Neovim と同じ）。Visual モードで重ねると、文・単語・括弧・段落・タグは今の選択を
 //! 広げる（Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は広げない。
+//! 括弧・タグ・文は、選ぶ前の位置を `''` とジャンプリストに覚える（Neovim と同じ。[`Step::settle_jumps`]）。
 
 use std::ops::Range;
 
@@ -34,6 +35,30 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.paragraph_object(scope, count);
             return;
         }
+        // 括弧・タグは、選ぶ前の位置を飛ぶ前の位置として覚える（見つからなくても。Neovim の `current_block`
+        // `current_tagblock` の `setpcmark`）。選択が 1 文字より広い Visual で広げるときは覚えない
+        let widens = self
+            .vim
+            .mode
+            .visual()
+            .is_some_and(|visual| visual.anchor != visual.head);
+        if !widens
+            && matches!(
+                ch,
+                '(' | ')' | 'b' | '[' | ']' | '{' | '}' | 'B' | '<' | '>' | 't'
+            )
+        {
+            let cursor = self.cursor();
+            let since = self.out.len();
+            self.object(scope, ch, count);
+            self.settle_jumps(&[cursor], since);
+        } else {
+            self.object(scope, ch, count);
+        }
+    }
+
+    /// 文・段落のほかのテキストオブジェクト（[`Self::text_object`]）
+    fn object(&mut self, scope: Scope, ch: char, count: usize) {
         let brackets = match ch {
             '(' | ')' | 'b' => Some(('(', ')')),
             '[' | ']' => Some(('[', ']')),

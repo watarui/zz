@@ -179,7 +179,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ///
     /// オペレータを付けても同じ（`yG` は `''` を変えず、`ygg` `y'a` は変える）。ただし `d` `c` を付けたときに
     /// 覚えるのは、文字単位の `(` `)` と `` `a `` だけ（`d)` は `''` を変えず、`d(` は変える）。ほかは、行単位で
-    /// 消すと動く前の行ごと消えるので覚えない（Neovim は消えた行の印を消して、前の `''` に戻す。`dG` `d'a`）
+    /// 消すと動く前の行ごと消えるので覚えない（Neovim は消えた行の印を消して、前の `''` に戻す。`dG` `d'a`）。
+    ///
+    /// ジャンプリストには、`d` `c` を付けたときも動く前の位置を足す（Neovim はジャンプリストの位置を消さない）
     pub(super) fn apply_motion(&mut self, motion: Motion, explicit: Option<Operator>) {
         // `Ctrl-O` のあとの `0` `^` は、行末で押したことを忘れる（1 文字の行で、その文字の上から戻っても行末へ
         // 行かない。Neovim の `nv_beginline` が `ins_at_eol` を消す）
@@ -205,8 +207,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let since = self.out.len();
         let from = self.cursor();
         self.move_by(motion, explicit);
-        if remembers && !self.vim.failed {
+        if self.vim.failed {
+            return;
+        }
+        if remembers {
             self.settle_jumps(&[from], since);
+        } else {
+            self.record_jumps(&[from]);
         }
     }
 
