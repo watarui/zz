@@ -511,7 +511,7 @@ pub enum Scope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CharCommand {
     Replace,
-    Find(Find),
+    Find(CharFind),
     /// `m`
     SetMark,
     /// `'`（`Line`）と `` ` ``（`Exact`）
@@ -585,27 +585,27 @@ impl CaseOptions {
 
 /// `f` `F` `t` `T` の向きと止まる位置
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Find {
+pub struct CharFind {
     pub direction: Direction,
-    pub stop: FindStop,
+    pub stop: CharFindStop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FindStop {
+pub enum CharFindStop {
     /// `f` `F`: 文字の上
     On,
     /// `t` `T`: 文字の手前
     Before,
 }
 
-impl Find {
+impl CharFind {
     #[must_use]
     pub const fn key(self) -> char {
         match (self.direction, self.stop) {
-            (Direction::Forward, FindStop::On) => 'f',
-            (Direction::Backward, FindStop::On) => 'F',
-            (Direction::Forward, FindStop::Before) => 't',
-            (Direction::Backward, FindStop::Before) => 'T',
+            (Direction::Forward, CharFindStop::On) => 'f',
+            (Direction::Backward, CharFindStop::On) => 'F',
+            (Direction::Forward, CharFindStop::Before) => 't',
+            (Direction::Backward, CharFindStop::Before) => 'T',
         }
     }
 
@@ -1284,7 +1284,7 @@ pub struct SavedLine {
 pub struct Memory {
     pub registers: Registers,
     /// `;` `,` で繰り返す `f` `t` と文字
-    pub last_find: Option<(Find, char)>,
+    pub last_find: Option<(CharFind, char)>,
     pub last_change: Option<LastChange>,
     pub last_search: Option<LastSearch>,
     /// `/` `?` で付けたオフセット（`n` `N` も使う）。パターンを打ち直すと付け直し（なければ外す）、`*` `#` でも外す。

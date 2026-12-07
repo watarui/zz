@@ -29,7 +29,9 @@ use super::effect::{CommandLineKind, ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
 pub use super::ex::Joining;
-pub use super::state::{CharCommand, Find, FindStop, MarkJump, Operator, Scope, VisualKind};
+pub use super::state::{
+    CharCommand, CharFind, CharFindStop, MarkJump, Operator, Scope, VisualKind,
+};
 
 mod describe;
 
@@ -483,7 +485,7 @@ pub enum Motion {
     LastLine(Option<usize>),
     /// `f` `F` `t` `T`。`repeated` は `;` `,` による繰り返し
     FindChar {
-        find: Find,
+        find: CharFind,
         target: char,
         repeated: bool,
     },
@@ -573,8 +575,8 @@ const fn waits(ch: char, places: Places, command: CharCommand) -> Binding {
 }
 
 /// `f` `F` `t` `T`
-const fn find(ch: char, direction: Direction, stop: FindStop) -> Binding {
-    waits(ch, ALL, CharCommand::Find(Find { direction, stop }))
+const fn find(ch: char, direction: Direction, stop: CharFindStop) -> Binding {
+    waits(ch, ALL, CharCommand::Find(CharFind { direction, stop }))
 }
 
 /// モーションにオペレータを当てるコマンド（`x` `X` `s` `Y` `D` `C`）
@@ -645,10 +647,10 @@ pub const VIM: &[Binding] = &[
     key(']', ALL, Bound::Lead(Lead::Bracket(Direction::Forward))),
     key('[', ALL, Bound::Lead(Lead::Bracket(Direction::Backward))),
     // 次の 1 文字を待つ。オペレータのあとの `"`（`d"a`）は、Vim と同じく打ちかけごと捨てる
-    find('f', Direction::Forward, FindStop::On),
-    find('F', Direction::Backward, FindStop::On),
-    find('t', Direction::Forward, FindStop::Before),
-    find('T', Direction::Backward, FindStop::Before),
+    find('f', Direction::Forward, CharFindStop::On),
+    find('F', Direction::Backward, CharFindStop::On),
+    find('t', Direction::Forward, CharFindStop::Before),
+    find('T', Direction::Backward, CharFindStop::Before),
     waits('\'', ALL, CharCommand::JumpMark(MarkJump::Line)),
     waits('`', ALL, CharCommand::JumpMark(MarkJump::Exact)),
     waits('r', NO_OPERATOR, CharCommand::Replace),
@@ -1181,12 +1183,12 @@ mod tests {
         }
     }
 
-    /// `f` `F` `t` `T` の書き方（[`Find::key`]）を表で引くと、同じ `Find` に戻る。逆向きは 2 回で元に戻る
+    /// `f` `F` `t` `T` の書き方（[`CharFind::key`]）を表で引くと、同じ `CharFind` に戻る。逆向きは 2 回で元に戻る
     #[test]
     fn find_keys_match_the_table_and_reverse() {
         for direction in [Direction::Forward, Direction::Backward] {
-            for stop in [FindStop::On, FindStop::Before] {
-                let find = Find { direction, stop };
+            for stop in [CharFindStop::On, CharFindStop::Before] {
+                let find = CharFind { direction, stop };
                 let key = find.key();
                 let bound = lookup(VIM, None, VimKey::Char(key), Place::Normal);
                 assert_eq!(bound, Some(Bound::Char(CharCommand::Find(find))), "{key}");

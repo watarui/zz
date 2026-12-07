@@ -10,7 +10,7 @@ use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::input::{ScreenRows, Wrap};
 use crate::vim::keymap::{Motion, ScreenLine};
-use crate::vim::state::{FindStop, MarkJump, Operator, Visual, VisualKind};
+use crate::vim::state::{CharFindStop, MarkJump, Operator, Visual, VisualKind};
 use crate::vim::text::{CharClass, Column, DisplayColumn, ScreenMove};
 
 use super::Step;
@@ -516,7 +516,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 repeated,
             } => {
                 let forward = find.direction == Direction::Forward;
-                let till = find.stop == FindStop::Before;
+                let till = find.stop == CharFindStop::Before;
                 // `;` `,` で `t` `T` を回数なしで繰り返すときだけ、すぐ隣の文字を飛ばす（カーソルは前の
                 // 行き先の手前にいるので、飛ばさないと同じ場所に止まり続ける）。回数があれば隣も数える（Vim と同じ）
                 let skip_adjacent = till && repeated && count == 1;

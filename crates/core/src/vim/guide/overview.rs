@@ -11,8 +11,8 @@ use super::{GuideEntry, GuideSection, KeyGuide};
 use crate::pattern::Direction;
 use crate::vim::CommandLineKind;
 use crate::vim::keymap::{
-    self, Binding, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Leader, Motion,
-    Operator, Place, PutSide, VisualKind, key_name,
+    self, Binding, Bound, CharCommand, CharFind, CharFindStop, InsertAt, KeyCommand, Leader,
+    Motion, Operator, Place, PutSide, VisualKind, key_name,
 };
 
 /// 一覧の 1 行: 割り当て先（この順にキーを並べる）と説明（英語の `crate::text!`）
@@ -60,8 +60,8 @@ const fn command(command: KeyCommand) -> Bound {
     Bound::Command(command)
 }
 
-const fn find(stop: FindStop) -> Bound {
-    Bound::Char(CharCommand::Find(Find {
+const fn find(stop: CharFindStop) -> Bound {
+    Bound::Char(CharCommand::Find(CharFind {
         direction: Direction::Forward,
         stop,
     }))
@@ -114,7 +114,7 @@ const TEXT: &[Section<Bound>] = &[
                 HALF_PAGE,
             ),
             item(
-                &[find(FindStop::On), find(FindStop::Before)],
+                &[find(CharFindStop::On), find(CharFindStop::Before)],
                 crate::text!("To a character on the line"),
             ),
         ],
