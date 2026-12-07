@@ -1,0 +1,94 @@
+# K1 の 6 章 6（cargo xtask shot key-guide-table）。CSV は既定で表で開く
+about = "CSV を表で開き、いちばん下の行で d を打って間を空けると、待ちのキーガイドが上の端に出て表の上に見える。絞り込みのバーがあるときは、バーのすぐ下"
+open = ["table.csv"]
+
+[[file]]
+name = "table.csv"
+text = """
+id,name,city,score
+1,alpha,Tokyo,10
+2,bravo,Osaka,20
+3,charlie,Nagoya,30
+4,delta,Sapporo,40
+5,echo,Fukuoka,50
+6,foxtrot,Sendai,60
+7,golf,Kobe,70
+8,hotel,Kyoto,80
+9,india,Chiba,90
+10,juliet,Nara,100
+11,kilo,Naha,110
+12,lima,Kanazawa,120
+13,mike,Niigata,130
+14,november,Hiroshima,140
+15,oscar,Okayama,150
+16,papa,Kumamoto,160
+17,quebec,Shizuoka,170
+18,romeo,Hamamatsu,180
+19,sierra,Matsuyama,190
+20,tango,Takamatsu,200
+21,uniform,Kochi,210
+22,victor,Tokushima,220
+23,whiskey,Oita,230
+24,xray,Miyazaki,240
+25,yankee,Kagoshima,250
+26,zulu,Aomori,260
+27,alpha2,Akita,270
+28,bravo2,Morioka,280
+29,charlie2,Yamagata,290
+30,delta2,Fukushima,300
+31,echo2,Mito,310
+32,foxtrot2,Utsunomiya,320
+33,golf2,Maebashi,330
+34,hotel2,Saitama,340
+35,india2,Yokohama,350
+36,juliet2,Kofu,360
+37,kilo2,Nagano,370
+38,lima2,Gifu,380
+39,mike2,Tsu,390
+40,november2,Otsu,400
+"""
+
+[[step]]
+keys = "G"
+
+[[step]]
+shot = "last-row"
+
+[[step]]
+keys = "d"
+after = 1500
+
+[[step]]
+wait_log = "key guide: band placed at Top (cursor row covered = true, overview = false)"
+
+[[step]]
+shot = "pending-top"
+
+[[step]]
+keys = "<Esc>"
+
+# 絞り込みのバー（Ctrl-Shift-F）を出し、表を押してフォーカスを戻してから、いちばん下の行で d
+[[step]]
+keys = "<C-S-f>"
+
+[[step]]
+keys = "a"
+
+[[step]]
+shot = "filter-bar"
+
+[[step]]
+click = [300, 300]
+
+[[step]]
+keys = "G"
+
+[[step]]
+keys = "d"
+after = 1500
+
+[[step]]
+shot = "pending-below-filter"
+
+[[step]]
+keys = "<Esc>"

@@ -41,6 +41,9 @@ const HOLD: Duration = Duration::from_millis(20);
 /// xkb の keycode と、Linux の入力のキーの番号（`virtual_keyboard.key` に渡す）の差
 const EVDEV_OFFSET: u32 = 8;
 
+/// ホイールの 1 目盛りの回る量（libinput の既定の 15 度。軸の値の単位）
+const WHEEL_STEP: f64 = 15.0;
+
 /// `wl_keyboard.keymap_format.xkb_v1`
 const KEYMAP_FORMAT_XKB_V1: u32 = 1;
 
@@ -188,6 +191,25 @@ impl Input {
             .button(self.time(), button, wl_pointer::ButtonState::Released);
         self.pointer.frame();
         self.sync()
+    }
+
+    /// ホイールを縦に `notches` 目盛り回す（正は下へ）。1 目盛りずつ、実際のホイールと同じく
+    /// 「ホイールから・目盛りつき」の出来事として送る
+    pub fn wheel(&mut self, notches: i32) -> Result<(), String> {
+        let direction = notches.signum();
+        for _ in 0..notches.unsigned_abs() {
+            self.pointer.axis_source(wl_pointer::AxisSource::Wheel);
+            self.pointer.axis_discrete(
+                self.time(),
+                wl_pointer::Axis::VerticalScroll,
+                f64::from(direction) * WHEEL_STEP,
+                direction,
+            );
+            self.pointer.frame();
+            self.sync()?;
+            sleep(HOLD);
+        }
+        Ok(())
     }
 
     fn key(&self, keycode: u32, state: u32) {

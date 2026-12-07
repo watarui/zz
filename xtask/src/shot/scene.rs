@@ -3,6 +3,7 @@
 //! 1 場面 = zz の 1 回の起動。起動の前に作るファイルと設定、起動したあとに順に行う手順を書く。
 //! 書き間違いに早く気づけるよう、知らない項目は読み取りの失敗にする（CI の単体テストで `scenes/` を全部読む）。
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::Deserialize;
@@ -66,12 +67,14 @@ pub struct File {
 /// 手順 1 つ
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    /// キーを送り、`after_ms` 待つ
+    /// キーを `repeat` 回送り、`after_ms` 待つ
     Keys {
         /// 書いたままの文字列（`result.txt` に出す）
         source: String,
         /// 送るキー
         strokes: Vec<Stroke>,
+        /// 送る回数（`j` を押し続けるなど。1 回ごとに sway が受け取り終えるのを待つ）
+        repeat: usize,
         /// 送ったあとの待ち（ms）
         after_ms: u64,
     },
@@ -89,6 +92,15 @@ pub enum Step {
         /// 動かす先（論理ピクセル）
         at: [f64; 2],
         /// 動かしたあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// マウスのホイールを縦に回す（正は下へ、負は上へ。1 は 1 目盛り）
+    Wheel {
+        /// 回す目盛りの数
+        notches: i32,
+        /// 先にマウスを動かす先（論理ピクセル）。`None` ならその場で
+        at: Option<[f64; 2]>,
+        /// 回したあとの待ち（ms）
         after_ms: u64,
     },
     /// 決まった時間だけ待つ（ms）
@@ -137,9 +149,20 @@ impl Step {
     /// `result.txt` に書く 1 行の説明
     pub fn describe(&self) -> String {
         match self {
-            Self::Keys { source, .. } => format!("keys {source:?}"),
+            Self::Keys {
+                source, repeat: 1, ..
+            } => format!("keys {source:?}"),
+            Self::Keys { source, repeat, .. } => format!("keys {source:?} x{repeat}"),
             Self::Click { at, button, .. } => format!("click {button:?} at {at:?}"),
             Self::Move { at, .. } => format!("move to {at:?}"),
+            Self::Wheel {
+                notches, at: None, ..
+            } => format!("wheel {notches}"),
+            Self::Wheel {
+                notches,
+                at: Some(at),
+                ..
+            } => format!("wheel {notches} at {at:?}"),
             Self::Wait(ms) => format!("wait {ms} ms"),
             Self::Shot(name) => format!("shot {name:?}"),
             Self::Log(text) => format!("log {text:?}"),
@@ -181,6 +204,9 @@ struct RawFile {
     name: String,
     text: Option<String>,
     lines: Option<usize>,
+    /// `lines` の中の行を置き換える（`line.20 = "…"`。キーは 1 から数えた行の番号）
+    #[serde(default)]
+    line: BTreeMap<String, String>,
     #[serde(default)]
     read_only: bool,
 }
@@ -198,10 +224,13 @@ struct RawStep {
     log: Option<String>,
     wait_log: Option<String>,
     sway: Option<String>,
+    wheel: Option<i32>,
     // 動作に添える項目
     button: Option<Button>,
     after: Option<u64>,
     timeout: Option<u64>,
+    repeat: Option<usize>,
+    at: Option<[f64; 2]>,
 }
 
 /// 場面を読む。失敗は、どこがおかしいかを書いた文
@@ -253,8 +282,15 @@ fn file(raw: RawFile) -> Result<File, String> {
         ));
     }
     let text = match (raw.text, raw.lines) {
+        (Some(_), None) if !raw.line.is_empty() => {
+            return Err(format!(
+                "file {:?}: `line` goes with `lines`, not `text`",
+                raw.name
+            ));
+        }
         (Some(text), None) => text,
-        (None, Some(lines)) => numbered_lines(lines),
+        (None, Some(lines)) => replace_lines(&numbered_lines(lines), &raw.line)
+            .map_err(|error| format!("file {:?}: {error}", raw.name))?,
         _ => {
             return Err(format!(
                 "file {:?}: write exactly one of `text` and `lines`",
@@ -281,16 +317,46 @@ pub fn numbered_lines(count: usize) -> String {
     text
 }
 
+/// `text` の行のうち、`replacements` の番号（1 から数える）の行を置き換える（行の終わりの改行は残す）
+fn replace_lines(text: &str, replacements: &BTreeMap<String, String>) -> Result<String, String> {
+    let mut lines: Vec<&str> = text.lines().collect();
+    for (number, line) in replacements {
+        let index = number
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .filter(|index| *index < lines.len())
+            .ok_or_else(|| format!("line.{number}: not a line number in 1..={}", lines.len()))?;
+        if line.contains('\n') {
+            return Err(format!("line.{number}: write one line (no newline)"));
+        }
+        lines[index] = line;
+    }
+    let mut replaced = String::new();
+    for line in lines {
+        replaced.push_str(line);
+        replaced.push('\n');
+    }
+    Ok(replaced)
+}
+
 fn step(raw: RawStep) -> Result<Step, String> {
     let after_ms = raw.after.unwrap_or(DEFAULT_AFTER_MS);
     let mut actions = Vec::new();
     if let Some(source) = raw.keys {
         let strokes = keys::parse(&source)?;
+        let repeat = raw.repeat.unwrap_or(1);
+        if repeat == 0 {
+            return Err("`repeat` must be 1 or more".to_string());
+        }
         actions.push(Step::Keys {
             source,
             strokes,
+            repeat,
             after_ms,
         });
+    } else if raw.repeat.is_some() {
+        return Err("`repeat` goes with `keys`".to_string());
     }
     if let Some(at) = raw.click {
         actions.push(Step::Click {
@@ -331,19 +397,37 @@ fn step(raw: RawStep) -> Result<Step, String> {
     if let Some(command) = raw.sway {
         actions.push(Step::Sway { command, after_ms });
     }
+    if let Some(notches) = raw.wheel {
+        if notches == 0 {
+            return Err("`wheel` must not be 0".to_string());
+        }
+        actions.push(Step::Wheel {
+            notches,
+            at: raw.at,
+            after_ms,
+        });
+    } else if raw.at.is_some() {
+        return Err("`at` goes with `wheel`".to_string());
+    }
     if raw.after.is_some()
         && !actions.iter().any(|action| {
             matches!(
                 action,
-                Step::Keys { .. } | Step::Click { .. } | Step::Move { .. } | Step::Sway { .. }
+                Step::Keys { .. }
+                    | Step::Click { .. }
+                    | Step::Move { .. }
+                    | Step::Wheel { .. }
+                    | Step::Sway { .. }
             )
         })
     {
-        return Err("`after` goes with `keys`, `click`, `move` or `sway`".to_string());
+        return Err("`after` goes with `keys`, `click`, `move`, `wheel` or `sway`".to_string());
     }
     match actions.len() {
         1 => Ok(actions.remove(0)),
-        0 => Err("write one of keys, click, move, wait, shot, log, wait_log, sway".to_string()),
+        0 => Err(
+            "write one of keys, click, move, wheel, wait, shot, log, wait_log, sway".to_string(),
+        ),
         _ => Err("write only one action per step".to_string()),
     }
 }
@@ -496,6 +580,77 @@ sway = "floating enable"
         assert_eq!(text.lines().count(), 200);
         assert!(text.starts_with("line 1: "));
         assert!(text.ends_with("line 200: the quick brown fox jumps over the lazy dog\n"));
+    }
+
+    #[test]
+    fn replaces_numbered_lines() {
+        let scene = parse(
+            "about = \"x\"\n[[file]]\nname = \"a\"\nlines = 3\nline.1 = \"first\"\nline.3 = \"    x mark\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.files[0].text,
+            "first\nline 2: the quick brown fox jumps over the lazy dog\n    x mark\n"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_line_replacements() {
+        let file = |extra: &str| format!("about = \"x\"\n[[file]]\nname = \"a\"\n{extra}");
+        // 行の番号は 1 から `lines` まで
+        let zero = parse(&file("lines = 3\nline.0 = \"x\"")).unwrap_err();
+        assert!(zero.contains("line.0"), "{zero}");
+        assert!(parse(&file("lines = 3\nline.4 = \"x\"")).is_err());
+        assert!(parse(&file("lines = 3\nline.a = \"x\"")).is_err());
+        // 1 行だけ
+        assert!(parse(&file("lines = 3\nline.1 = \"x\\ny\"")).is_err());
+        // `text` には添えられない
+        let text = parse(&file("text = \"a\\n\"\nline.1 = \"x\"")).unwrap_err();
+        assert!(text.contains("`line` goes with `lines`"), "{text}");
+    }
+
+    #[test]
+    fn reads_repeat_and_wheel() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nkeys = \"<Down>\"\nrepeat = 10\n\
+             [[step]]\nwheel = -2\nat = [640, 400]\nafter = 100\n\
+             [[step]]\nwheel = 3",
+        )
+        .unwrap();
+        assert!(matches!(&scene.steps[0], Step::Keys { repeat: 10, .. }));
+        assert_eq!(scene.steps[0].describe(), "keys \"<Down>\" x10");
+        assert_eq!(
+            scene.steps[1],
+            Step::Wheel {
+                notches: -2,
+                at: Some([640.0, 400.0]),
+                after_ms: 100
+            }
+        );
+        assert_eq!(scene.steps[1].describe(), "wheel -2 at [640.0, 400.0]");
+        assert_eq!(
+            scene.steps[2],
+            Step::Wheel {
+                notches: 3,
+                at: None,
+                after_ms: DEFAULT_AFTER_MS
+            }
+        );
+        assert_eq!(scene.steps[2].describe(), "wheel 3");
+        // 1 回のキーは今までどおりの書き方
+        let once = parse("about = \"x\"\n[[step]]\nkeys = \"G\"").unwrap();
+        assert_eq!(once.steps[0].describe(), "keys \"G\"");
+    }
+
+    #[test]
+    fn rejects_bad_repeat_and_wheel() {
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        assert!(step("keys = \"j\"\nrepeat = 0").is_err());
+        assert!(step("shot = \"a\"\nrepeat = 2").is_err());
+        assert!(step("wheel = 0").is_err());
+        assert!(step("click = [1, 2]\nat = [1, 2]").is_err());
+        assert!(step("wheel = 1\nkeys = \"j\"").is_err());
     }
 
     #[test]

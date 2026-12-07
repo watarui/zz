@@ -379,9 +379,14 @@ fn act(
 ) -> StepOutcome {
     match step {
         Step::Keys {
-            strokes, after_ms, ..
+            strokes,
+            repeat,
+            after_ms,
+            ..
         } => {
-            input.type_strokes(strokes)?;
+            for _ in 0..*repeat {
+                input.type_strokes(strokes)?;
+            }
             sleep(Duration::from_millis(*after_ms));
         }
         Step::Click {
@@ -394,6 +399,17 @@ fn act(
         }
         Step::Move { at, after_ms } => {
             input.move_to(*at)?;
+            sleep(Duration::from_millis(*after_ms));
+        }
+        Step::Wheel {
+            notches,
+            at,
+            after_ms,
+        } => {
+            if let Some(at) = at {
+                input.move_to(*at)?;
+            }
+            input.wheel(*notches)?;
             sleep(Duration::from_millis(*after_ms));
         }
         Step::Wait(ms) => sleep(Duration::from_millis(*ms)),

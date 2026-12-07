@@ -1,0 +1,32 @@
+# M3 の 5 章 5（Linux の「同じ語を選ぶ」は Ctrl-D。Vim を切ると本文の Ctrl-D がそれになる。cargo xtask shot margin-select-next）
+about = "Vim OFF で語の上に置き、Ctrl-D を 2 回（2 回目の出現が画面の外）押すと、足した出現が下に 3 段空けて見える"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+line.2 = "mark here"
+line.100 = "line 100: mark"
+
+[[step]]
+keys = "<C-A-v>"
+
+[[step]]
+keys = "<Down>"
+
+[[step]]
+keys = "<C-d>"
+
+[[step]]
+shot = "first"
+
+[[step]]
+keys = "<C-d>"
+after = 500
+
+[[step]]
+shot = "second"

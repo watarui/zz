@@ -1,0 +1,49 @@
+# M1 の 6 章 8・M2 の 5 章 9・M3 の 5 章 7 の「変えていない所がこれまでどおりか」のうち、キーで見られるもの
+# （cargo xtask shot margin-scroll-keys）。台帳の 7-37 のとおり、zt はカーソルの上に 3 行、zb は下に 3 行、
+# Ctrl-E Ctrl-Y でもカーソルは端から 3 行内側。Visual モードの / は選択を一致まで広げる（Vim のまま）
+about = "50G zt で 50 行目の上に 3 行（いちばん上は 47 行目）。zb で 50 行目の下に 3 行。zt のあと Ctrl-E を 5 回で表示が 5 行流れ、カーソルは上から 4 行目へ押される。続けて Ctrl-Y を 30 回でカーソルは下から 4 行目へ押される。5 行目で V のあと /mark で選択が 20 行目まで広がる"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+line.20 = "line 20: mark"
+
+[[step]]
+keys = "50Gzt"
+
+[[step]]
+shot = "zt"
+
+[[step]]
+keys = "zb"
+
+[[step]]
+shot = "zb"
+
+[[step]]
+keys = "zt"
+
+[[step]]
+keys = "<C-e>"
+repeat = 5
+
+[[step]]
+shot = "ctrl-e"
+
+[[step]]
+keys = "<C-y>"
+repeat = 30
+
+[[step]]
+shot = "ctrl-y"
+
+[[step]]
+keys = "<Esc>5GV/mark<CR>"
+
+[[step]]
+shot = "visual-search"

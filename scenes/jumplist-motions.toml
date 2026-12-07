@@ -1,0 +1,81 @@
+# J1 の 5 章 3（cargo xtask shot jumplist-motions）。飛ぶ移動（/ 50% { } 'a G）は Ctrl-O で戻れ、j w などは覚えない。
+# 位置はステータスバーの「行:列」で見る
+about = "/foo で飛ぶ → Ctrl-O で探す前へ戻る。50% } 'a も同じ。G のあと 5k w と動いてから Ctrl-O を押すと、j k w は覚えないので G の前（1 行目）へ戻る。G { のあとの Ctrl-O は { の前（最後の行）へ戻る"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+line.120 = "line 120: foo"
+
+[[step]]
+keys = "/foo<CR>"
+
+[[step]]
+shot = "searched"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "search-back"
+
+[[step]]
+keys = "50%"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "percent-back"
+
+[[step]]
+keys = "}"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "brace-back"
+
+[[step]]
+keys = "30Gmagg'a"
+
+[[step]]
+shot = "mark-a"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "mark-back"
+
+# 1 行目から G、5k w（覚えない）、Ctrl-O
+[[step]]
+keys = "G5kw"
+
+[[step]]
+shot = "moved"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "motions-not-kept"
+
+# { も同じ（G で最後の行へ、{ で 1 行目へ。Ctrl-O で { の前 = 最後の行へ戻る）
+[[step]]
+keys = "G{"
+
+[[step]]
+shot = "brace-up"
+
+[[step]]
+keys = "<C-o>"
+
+[[step]]
+shot = "brace-up-back"

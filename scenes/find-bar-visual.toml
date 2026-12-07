@@ -1,0 +1,68 @@
+# M3 の 5 章 3（cargo xtask shot find-bar-visual）。Visual モードからも <Space>/ で検索バーを開く（Leader は Visual でも効く）
+about = "Vj で 2 行を選んだまま検索バーで mark を探すと、ステータスバーが NORMAL になり、ブロックのカーソルが一致の所。Esc で閉じて x で一致の m だけが消え、gv でさっきの 2 行が選び直される。Ctrl-V の矩形でも、選択の角の印が前の矩形に残らない"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+line.20 = "line 20: mark"
+line.80 = "line 80: mark"
+
+[[step]]
+keys = "5GVj"
+
+[[step]]
+shot = "visual"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "mark"
+
+[[step]]
+shot = "found"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "x"
+
+[[step]]
+shot = "x"
+
+[[step]]
+keys = "gv"
+
+[[step]]
+shot = "gv"
+
+[[step]]
+keys = "<Esc>"
+
+# 矩形。一致（80 行目）と同じ画面に入る所に作り、検索のあとで前の矩形の所に印が残っていないかを見る
+[[step]]
+keys = "75G<C-v>jjll"
+
+[[step]]
+shot = "block"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "<C-a>mark"
+
+[[step]]
+shot = "block-found"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+shot = "block-closed"

@@ -1,0 +1,70 @@
+# P2d-D1 の 6 章 1（cargo xtask shot find-bar-two-rows）。Linux の Vim の Normal では Ctrl-F は Vim のスクロール
+# なので、検索は <Space>/ で開く。置換は Ctrl-H
+about = "検索バーは開けばいつも 2 行（1 行目が検索欄、2 行目が置換欄）。<Space>/ は検索欄に、Ctrl-H は置換欄にフォーカスし、置換欄の中身は全部選ばれている。Tab・Shift-Tab で 2 つの欄を行き来する。表表示の / も 2 行"
+open = ["table.csv", "sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[file]]
+name = "table.csv"
+text = """
+id,name,city
+1,alpha,Tokyo
+2,bravo,Osaka
+3,charlie,Nagoya
+"""
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+shot = "find"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "<C-h>"
+
+[[step]]
+keys = "cat"
+
+[[step]]
+keys = "<Esc>"
+
+# 開き直すと、置換欄の中身（cat）が全部選ばれている
+[[step]]
+keys = "<C-h>"
+
+[[step]]
+shot = "replace"
+
+[[step]]
+keys = "<S-Tab>"
+
+[[step]]
+shot = "shift-tab"
+
+[[step]]
+keys = "<Tab>"
+
+[[step]]
+shot = "tab"
+
+[[step]]
+keys = "<Esc>"
+
+# 表のタブへ移って /
+[[step]]
+keys = "gt"
+
+[[step]]
+keys = "/"
+
+[[step]]
+shot = "table"
