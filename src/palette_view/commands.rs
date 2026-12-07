@@ -4,7 +4,7 @@
 //! （[`fuzzy`]）でする。一覧には並べ替えた項目だけを渡す（`filterable(false)`）ので、一覧が返す行の番号は
 //! 並べ替えたあとの何番目か（[`Commands::chosen`] で項目に戻す）。
 //!
-//! 一致した文字は、あいまい検索が返した位置（[`fuzzy::highlights`] で書記素の境界に広げたもの）を
+//! 一致した文字は、あいまい検索が返した位置（[`fuzzy::emphasis`] で書記素の境界に広げたもの）を
 //! 少し太くして見せる（[`Marked`]）。色は増やさない: 名前は行の文字の色のまま、薄い添え書きは
 //! 一覧の文字の色まで濃くする。ファイルの検索とテーマの選択も同じ形で強調する。
 
@@ -171,7 +171,7 @@ impl Marked {
         nth: usize,
     ) -> Self {
         let text = text.into();
-        let ranges = fuzzy::highlights(positions, nth, &text);
+        let ranges = fuzzy::emphasis(positions, nth, &text);
         Self { text, ranges }
     }
 

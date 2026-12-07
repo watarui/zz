@@ -31,7 +31,7 @@
 //! # 強調
 //!
 //! 一致した文字の位置（[`Match::positions`]・[`Ranked::positions`]）は文字（`char`）の頭のバイトの位置。
-//! 画面で強調する範囲は [`highlights`] が書記素（見た目の 1 文字）の境界に広げて返す（Shell は照合をやり直さない）。
+//! 画面で強調する範囲は [`emphasis`] が書記素（見た目の 1 文字）の境界に広げて返す（Shell は照合をやり直さない）。
 
 use std::cmp::Reverse;
 use std::ops::Range;
@@ -204,7 +204,7 @@ pub fn rank(query: &Query, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec
 /// 濁点を別の文字（U+3099）で書いた「が」の「か」に一致したら、濁点まで含める（見た目の 1 文字の途中で
 /// 色や太さを変えない）。隣り合う書記素は 1 つの範囲につなぐ。`text` の外の位置は無視する
 #[must_use]
-pub fn highlights(positions: &[(usize, usize)], nth: usize, text: &str) -> Vec<Range<usize>> {
+pub fn emphasis(positions: &[(usize, usize)], nth: usize, text: &str) -> Vec<Range<usize>> {
     let mut wanted: Vec<usize> = positions
         .iter()
         .filter(|(at_text, _)| *at_text == nth)
@@ -437,7 +437,7 @@ mod tests {
         let positions = Query::new(query)
             .matches(texts)
             .map_or_else(Vec::new, |found| found.positions);
-        highlights(&positions, nth, texts[nth])
+        emphasis(&positions, nth, texts[nth])
             .into_iter()
             .map(|range| texts[nth][range].to_string())
             .collect()
@@ -445,7 +445,7 @@ mod tests {
 
     /// 強調する範囲は、続いて一致した文字をまとめたもの。日本語も文字の境界で切る
     #[test]
-    fn highlights_join_neighbouring_matches() {
+    fn emphasis_join_neighbouring_matches() {
         assert_eq!(
             highlighted("tab cy", &["tab bar: cycle style"], 0),
             ["tab", "cy"]
@@ -455,12 +455,12 @@ mod tests {
         assert_eq!(highlighted("折り", &wrap, 1), ["折り"]);
         // ほかの文字列の位置は使わない
         assert_eq!(highlighted("折り", &wrap, 0), Vec::<String>::new());
-        assert_eq!(highlights(&[(0, 0)], 0, ""), Vec::<Range<usize>>::new());
+        assert_eq!(emphasis(&[(0, 0)], 0, ""), Vec::<Range<usize>>::new());
     }
 
     /// 一致した文字を含む書記素（見た目の 1 文字）を丸ごと強調する
     #[test]
-    fn highlights_cover_whole_graphemes() {
+    fn emphasis_cover_whole_graphemes() {
         // 濁点を別の文字で書いた「が」（か + U+3099）の「か」に一致したら、濁点ごと
         let decomposed = "か\u{3099}き.txt";
         assert_eq!(highlighted("か", &[decomposed], 0), ["か\u{3099}"]);
@@ -468,9 +468,9 @@ mod tests {
         assert_eq!(highlighted("e", &["cafe\u{301} menu"], 0), ["e\u{301}"]);
         // 肌の色を付けた絵文字も 1 文字
         let thumbs = "👍🏽 ok";
-        assert_eq!(highlights(&[(0, 0)], 0, thumbs), vec![0.."👍🏽".len()]);
+        assert_eq!(emphasis(&[(0, 0)], 0, thumbs), vec![0.."👍🏽".len()]);
         // 文字の途中や外の位置でも落ちない
-        assert_eq!(highlights(&[(0, 1), (0, 99)], 0, "折り"), vec![0..3]);
+        assert_eq!(emphasis(&[(0, 1), (0, 99)], 0, "折り"), vec![0..3]);
     }
 
     #[test]
@@ -702,7 +702,7 @@ mod tests {
         /// 強調する範囲は、書記素の境界で切った、昇順で隣り合わない範囲。一致した位置をすべて含み、
         /// 範囲の中のどの書記素にも一致した位置がある（余分に強調しない）
         #[test]
-        fn highlights_are_whole_graphemes_around_the_matches(
+        fn emphasis_are_whole_graphemes_around_the_matches(
             query in composed_text(),
             texts in composed_texts(),
         ) {
@@ -711,7 +711,7 @@ mod tests {
                 return Ok(());
             };
             for (nth, text) in texts.iter().enumerate() {
-                let ranges = highlights(&found.positions, nth, text);
+                let ranges = emphasis(&found.positions, nth, text);
                 let graphemes: Vec<Range<usize>> = text
                     .grapheme_indices(true)
                     .map(|(at, grapheme)| at..at + grapheme.len())
