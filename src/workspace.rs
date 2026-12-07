@@ -263,7 +263,7 @@ impl Workspace {
     fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = key_ledger::markdown(
             crate::i18n::language(),
-            &crate::shortcuts::shortcuts(&self.config.keys.shortcuts),
+            &crate::shortcuts::app_command_keys(&self.config.keys.shortcuts),
             &crate::registry::leader(&self.config),
         );
         let open = self.slots_in_order().find_map(|(tab, slot)| {

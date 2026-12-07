@@ -100,7 +100,7 @@ fn print_keys(language: Option<UiLanguage>) {
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_ledger::markdown(
         language,
-        &shortcuts::shortcuts(&defaults.keys.shortcuts),
+        &shortcuts::app_command_keys(&defaults.keys.shortcuts),
         &registry::leader(&defaults),
     );
     let _ = write!(std::io::stdout(), "{markdown}");
