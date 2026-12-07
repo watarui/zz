@@ -67,7 +67,7 @@ impl TablePane {
         let resized = cx.subscribe(&data_table, |_, data_table, event: &DataTableEvent, cx| {
             if let DataTableEvent::ColumnWidthsChanged(widths) = event {
                 data_table.update(cx, |data_table, _| {
-                    data_table.delegate_mut().set_widths(widths)
+                    data_table.delegate_mut().set_widths(widths);
                 });
             }
         });
