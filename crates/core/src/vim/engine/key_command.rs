@@ -172,17 +172,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 元に戻す・やり直すを回数分頼む
-    fn history(&mut self, step: VimEffect) {
+    fn history(&mut self, direction: VimEffect) {
         let count = self.take_count();
-        self.rewind_history(step, count);
+        self.rewind_history(direction, count);
     }
 
-    /// 元に戻す（`step` が [`VimEffect::Redo`] ならやり直す）を `count` 回頼む（`u` `Ctrl-R` `:u` `:red`）。
+    /// 元に戻す（`direction` が [`VimEffect::Redo`] ならやり直す）を `count` 回頼む（`u` `Ctrl-R` `:u` `:red`）。
     /// エディタの履歴が渡っていて、戻す段が `count` より少なければキーは失敗（エディタは戻せるだけ戻し、マクロ・
     /// `:norm` はそこでやめる。Neovim と同じ）。再生の中では、再生が履歴の写しで当てて確かめる（`repeat.rs`）
-    pub(super) fn rewind_history(&mut self, step: VimEffect, count: usize) {
+    pub(super) fn rewind_history(&mut self, direction: VimEffect, count: usize) {
         if let Some(history) = self.view.history {
-            let steps = if step == VimEffect::Redo {
+            let steps = if direction == VimEffect::Redo {
                 history.redo_steps()
             } else {
                 history.undo_steps()
@@ -191,7 +191,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.failed = true;
             }
         }
-        self.out.extend(std::iter::repeat_n(step, count));
+        self.out.extend(std::iter::repeat_n(direction, count));
     }
 
     /// 検索のコマンド（`n` `N` `*` `#` `g*` `g#` `gn` `gN`）。ほかのコマンドでは何もしない
