@@ -1,7 +1,7 @@
 //! 画面の機能ごとの状態機械（sans-IO）。
 //!
-//! どの状態機械も `handle(&mut self, 入力, …) -> Vec<Command>` の形で、IO をせずに状態を変え、
-//! してほしいことを `Command` のデータで返す（effects as data）。Shell が `Command` を解釈して実行する。
+//! どの状態機械も `handle(&mut self, 入力, …) -> Vec<XxxEffect>` の形で、IO をせずに状態を変え、
+//! してほしいことを `XxxEffect` のデータで返す（effects as data）。Shell が `XxxEffect` を解釈して実行する。
 
 pub mod closed;
 pub mod diff;

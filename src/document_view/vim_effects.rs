@@ -1,4 +1,4 @@
-//! Vim の状態機械に起きたこと（キー・選択の変化・クリップボード）を渡し、返った依頼（[`Command`]）を当てる。
+//! Vim の状態機械に起きたこと（キー・選択の変化・クリップボード）を渡し、返った依頼（[`VimEffect`]）を当てる。
 //!
 //! effects as data の解釈器。エディタコンポーネントへの選択・置き換え・元に戻す、ほかの機能（コマンドライン・
 //! 付帯情報・タブの並び）への頼みに直す。`:` コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
@@ -17,7 +17,8 @@ use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
-    Command, Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, Wrap,
+    Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, VimEffect,
+    Wrap,
 };
 
 use super::command_line::ExUi;
@@ -43,7 +44,7 @@ pub(super) struct VimSide {
     /// `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
     /// 次のコマンドを動かしたとき）
     running_command: Option<Task<()>>,
-    /// 最後に [`DocumentView::send`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない。
+    /// 最後に [`DocumentView::send_to_vim`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない。
     /// 依頼を当てる間に Vim に渡した知らせは数えない）。`:norm` がその行の残りのキーをやめるのに使う
     pub(super) failed: bool,
 }
@@ -164,7 +165,7 @@ impl DocumentView {
     }
 
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
-    pub(super) fn send(
+    pub(super) fn send_to_vim(
         &mut self,
         event: Event<'_>,
         window: &mut Window,
@@ -176,20 +177,20 @@ impl DocumentView {
         // 依頼を当てる間に渡す知らせ（元に戻したあとの `SelectionChanged`）で上書きされる前に読む
         let failed = self.vim.machine.failed();
         self.vim.failed = failed;
-        let Reaction::Handled(commands) = reaction else {
+        let Reaction::Handled(effects) = reaction else {
             return false;
         };
         if let Some(before) = before {
             let verdict = self
                 .document
-                .judge_vim(&commands, before.mode(), self.vim.mode());
+                .judge_vim(&effects, before.mode(), self.vim.mode());
             if verdict == Verdict::Block {
                 self.vim.machine = before;
                 self.notify_edit_blocked();
                 // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
                 if matches!(event, Event::CommandLineSubmitted(_)) {
-                    self.send(Event::CommandLineCancelled, window, cx);
+                    self.send_to_vim(Event::CommandLineCancelled, window, cx);
                 }
                 cx.notify();
                 return true;
@@ -197,12 +198,12 @@ impl DocumentView {
         }
         // 元に戻す履歴の段: キー 1 つで当てる依頼の全部を 1 段にする。Insert・置換モードに入ったなら、抜けるまでを
         // 1 段にする（入る前に開くので `cw` の消す編集も、抜けたあとで閉じるので抜ける Esc で当てる編集も入る）
-        let edits = commands.iter().any(Command::edits_text);
+        let edits = effects.iter().any(VimEffect::edits_text);
         self.open_typing_step(cx);
         if edits {
             self.begin_history_step(cx);
         }
-        self.apply_all(commands, window, cx);
+        self.apply_all(effects, window, cx);
         if edits {
             self.commit_history_step(cx);
         }
@@ -254,7 +255,7 @@ impl DocumentView {
     }
 
     /// Insert モードの Vim に、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いたことを
-    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切るだけで、依頼は返らない）。[`Self::send`] と違い、
+    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切るだけで、依頼は返らない）。[`Self::send_to_vim`] と違い、
     /// 選択の見張り・フォーカスには触らない（マウスで選んでいる途中にも呼ぶ。離したときに選択の変化を見る）
     pub(super) fn tell_vim_insert_moved(&mut self, from: usize, cx: &mut Context<Self>) {
         if self.active_vim_mode() != Some(ModeKind::Insert) {
@@ -262,46 +263,46 @@ impl DocumentView {
         }
         let reaction = self.handle_in_vim(Event::InsertCursorMoved { from }, cx);
         debug_assert!(
-            matches!(&reaction, Reaction::Handled(commands) if commands.is_empty()),
+            matches!(&reaction, Reaction::Handled(effects) if effects.is_empty()),
             "{reaction:?}"
         );
     }
 
     /// Vim の依頼を並んだ順に当てる
-    fn apply_all(&mut self, commands: Vec<Command>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut commands = commands.into_iter().peekable();
-        while let Some(command) = commands.next() {
+    fn apply_all(&mut self, effects: Vec<VimEffect>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut effects = effects.into_iter().peekable();
+        while let Some(effect) = effects.next() {
             // `:wq` `:x`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
             // やめたとき・書けなかったときは閉じない（続けて当てると、保存のダイアログと閉じる確認が同時に出て、
             // 確認で閉じると中身を失う）
-            if let Command::Write(overwrite) = command
-                && commands.next_if_eq(&Command::Close).is_some()
+            if let VimEffect::Write(overwrite) = effect
+                && effects.next_if_eq(&VimEffect::Close).is_some()
             {
                 self.save_then(AfterSave::Close, overwrite, window, cx);
                 continue;
             }
-            if !self.apply(command, window, cx) {
+            if !self.apply(effect, window, cx) {
                 break;
             }
         }
     }
 
     /// Vim の依頼を 1 つ当てる（effects as data の解釈器）。続きの依頼を当ててよければ true
-    fn apply(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match command {
-            Command::MoveCursor(offset) => self.select(offset..offset, cx),
-            Command::Select(range) => self.select(range, cx),
+    fn apply(&mut self, effect: VimEffect, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match effect {
+            VimEffect::MoveCursor(offset) => self.select(offset..offset, cx),
+            VimEffect::Select(range) => self.select(range, cx),
             // エディタコンポーネントから複数の選択は読み出せないので、生成・変換のために覚えておく
-            Command::SelectBlock(ranges) => {
+            VimEffect::SelectBlock(ranges) => {
                 self.vim.block.clone_from(&ranges);
                 self.select_block(ranges, cx);
             }
-            Command::Replace { range, text } => {
+            VimEffect::Replace { range, text } => {
                 self.change_text(TextChange::Replace { range, text: &text }, window, cx);
             }
             // 打った 1 文字目は、エディタの Backspace で消す（複数のカーソルで打っていれば、どの前からも消える）。
             // そのあと、消したあとの主のカーソルから Normal モードの位置を決め、カーソルを 1 つにする
-            Command::EraseTypedEscape => {
+            VimEffect::EraseTypedEscape => {
                 self.change_text(TextChange::Action(&Backspace), window, cx);
                 let target = {
                     let state = self.state.read(cx);
@@ -309,16 +310,16 @@ impl DocumentView {
                 };
                 self.select(target..target, cx);
             }
-            Command::BreakLine { strip } => self.break_line(strip, window, cx),
-            Command::InsertTab { spaces } => self.insert_tab(spaces, window, cx),
-            Command::IndentBackspace { start, fill } => {
+            VimEffect::BreakLine { strip } => self.break_line(strip, window, cx),
+            VimEffect::InsertTab { spaces } => self.insert_tab(spaces, window, cx),
+            VimEffect::IndentBackspace { start, fill } => {
                 self.backspace_in_indent(start, fill, window, cx);
             }
             // 履歴のとおりに当てられなかったら、続きは当てない（マクロの中の `u` のあとの依頼は、Vim が戻した後の
             // テキストで求めたもので、戻していないテキストに当てると違う所を変える）
-            Command::Undo => return self.undo_or_redo(UndoDirection::Undo, window, cx),
-            Command::Redo => return self.undo_or_redo(UndoDirection::Redo, window, cx),
-            Command::OpenCommandLine(prompt) => {
+            VimEffect::Undo => return self.undo_or_redo(UndoDirection::Undo, window, cx),
+            VimEffect::Redo => return self.undo_or_redo(UndoDirection::Redo, window, cx),
+            VimEffect::OpenCommandLine(prompt) => {
                 self.fill_command_line(window, cx);
                 if prompt == zz_core::vim::Prompt::Ex && self.vim.ex_ui != ExUi::Bar {
                     self.vim.ex_ui = ExUi::Palette { open: true };
@@ -330,38 +331,40 @@ impl DocumentView {
                     cx.emit(ViewEvent::ExPalette(text));
                 }
             }
-            Command::Notify(notice) => self.notify(&notice),
-            Command::CopyToClipboard { text, from } => {
+            VimEffect::Notify(notice) => self.notify(&notice),
+            VimEffect::CopyToClipboard { text, from } => {
                 let text = self.listing_copy(text, &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             }
-            Command::Write(overwrite) => self.write(overwrite, window, cx),
-            Command::Close => cx.emit(ViewEvent::CloseRequested),
-            Command::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
+            VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
+            VimEffect::Close => cx.emit(ViewEvent::CloseRequested),
+            VimEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request)),
             // 表示のスクロールは、エディタコンポーネントがカーソルを見える位置に保つのに任せる
-            Command::ScrollLines(lines) => self.scroll_lines(lines, cx),
-            Command::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
-            Command::SetOption(option, toggle) => {
+            VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
+            VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
+            VimEffect::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
             // エディタのタブの幅は、付帯情報から `sync_view_options` が合わせる
-            Command::SetTabWidth(width) => {
+            VimEffect::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
-            Command::SaveAs { name, overwrite } => {
+            VimEffect::SaveAs { name, overwrite } => {
                 self.save_as_name(&name, overwrite, window, cx);
             }
-            Command::Revert => self.revert(window, cx),
-            Command::ShowDirectory => self.show_directory(),
-            Command::Insert {
+            VimEffect::Revert => self.revert(window, cx),
+            VimEffect::ShowDirectory => self.show_directory(),
+            VimEffect::InsertLines {
                 source,
                 at,
                 newline_before,
             } => self.insert_from(source, at, newline_before, window, cx),
-            Command::RunShell(command) => self.run_shell(command, window, cx),
-            Command::Filter { range, command } => self.filter(range, command, window, cx),
-            Command::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
-            Command::RunApp(command) => self.run_app(command, window, cx),
+            VimEffect::RunExternal(command) => self.run_shell(command, window, cx),
+            VimEffect::FilterThroughExternal { range, command } => {
+                self.filter(range, command, window, cx);
+            }
+            VimEffect::RunNormal { lines, keys } => self.run_normal(lines, &keys, window, cx),
+            VimEffect::RunApp(command) => self.run_app(command, window, cx),
         }
         true
     }
@@ -386,7 +389,7 @@ impl DocumentView {
         self.apply_fixup(fixup, window, cx);
     }
 
-    /// Insert モードの Tab（[`Command::InsertTab`]）。エディタの Tab を当て、入れた空白を次の字下げの位置までの
+    /// Insert モードの Tab（[`VimEffect::InsertTab`]）。エディタの Tab を当て、入れた空白を次の字下げの位置までの
     /// `spaces` 個に減らす（[`after_tab`]）
     fn insert_tab(&mut self, spaces: usize, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.state.read(cx).text().len();
@@ -400,7 +403,7 @@ impl DocumentView {
         self.apply_fixup(fixup, window, cx);
     }
 
-    /// 字下げの中の Backspace（[`Command::IndentBackspace`]）。エディタの Backspace を当て、`start` から残りの
+    /// 字下げの中の Backspace（[`VimEffect::IndentBackspace`]）。エディタの Backspace を当て、`start` から残りの
     /// 字下げも消して空白を `fill` 個入れる（[`after_indent_backspace`]）
     fn backspace_in_indent(
         &mut self,
@@ -454,7 +457,7 @@ impl DocumentView {
     /// キーの流儀を切り替えたとき）。Vim を使わないときは、状態機械に何も渡さない（カーソルを動かさない）
     pub(super) fn reset_vim_to_normal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_vim().is_some() {
-            self.send(Event::Activated, window, cx);
+            self.send_to_vim(Event::Activated, window, cx);
         }
     }
 
@@ -466,13 +469,13 @@ impl DocumentView {
         if self.active_vim().is_none() {
             return;
         }
-        // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send` は、終わりに
+        // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send_to_vim` は、終わりに
         // 今の選択を自分で置いたものとして覚えるので、あとから見ても変わったことに気づけない
         self.check_selection(window, cx);
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         let text = text.replace("\r\n", "\n");
-        self.send(Event::ClipboardRead(&text), window, cx);
+        self.send_to_vim(Event::ClipboardRead(&text), window, cx);
     }
 }

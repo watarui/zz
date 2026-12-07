@@ -4,7 +4,7 @@ use super::Harness;
 use crate::config::TabWidth;
 use crate::key::{Key, Modifier};
 use crate::vim::state::{Register, RegisterKind};
-use crate::vim::{Command, ModeKind, Settings};
+use crate::vim::{ModeKind, Settings, VimEffect};
 
 /// カーソルのある行（1 始まり）
 fn line(vim: &Harness) -> usize {
@@ -429,7 +429,7 @@ fn page_motion() {
     vim.viewport.page_lines = 20;
     vim.press((Key::Char('d'), Modifier::Control), 10);
     assert_eq!(line(&vim), 11);
-    assert!(vim.others.contains(&Command::ScrollLines(10)));
+    assert!(vim.others.contains(&VimEffect::ScrollLines(10)));
     vim.press((Key::Char('f'), Modifier::Control), 10);
     assert_eq!(line(&vim), 29);
     vim.press((Key::Char('u'), Modifier::Control), 10);

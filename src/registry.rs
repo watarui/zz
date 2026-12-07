@@ -309,7 +309,7 @@ pub enum TableMenuGroup {
 
 /// 表のセルの右クリックメニューの項目を、表の今の様子に合わせてどう見せるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CellMenuState {
+pub enum TableMenuState {
     /// いつも選べる
     Plain,
     /// 読み取り専用のタブでは選べない（テキストを変える）
@@ -323,11 +323,11 @@ pub enum CellMenuState {
 }
 
 /// 表のセルの右クリックメニューの項目 1 つ
-pub struct CellMenuPlace {
+pub struct TableMenuPlace {
     pub group: TableMenuGroup,
     /// 英語の決まった文（今の言語に訳して出す）
     pub label: &'static str,
-    pub state: CellMenuState,
+    pub state: TableMenuState,
 }
 
 /// ファイルマネージャで見せる操作の、タブの右クリックメニューでの名前
@@ -339,7 +339,7 @@ pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
 };
 
 /// コマンド 1 つ（表の 1 行）
-pub struct Command {
+pub struct CommandRow {
     /// コマンドの識別子。どの識別子も表にちょうど 1 回出る
     pub id: CommandId,
     /// 実行するときに送る Action
@@ -355,14 +355,14 @@ pub struct Command {
     /// 本文の右クリックメニューの項目（置かないものは `None`）
     pub editor_menu: Option<EditorMenuPlace>,
     /// 表のセルの右クリックメニューの項目（置かないものは `None`）
-    pub table_menu: Option<CellMenuPlace>,
+    pub table_menu: Option<TableMenuPlace>,
     /// パレットにもメニューにも出さないコマンドの、キーの台帳での名前（英語の `zz_core::text!`）
     pub about: Option<&'static str>,
 }
 
 /// コマンドを作る（キーなどは続けて足す）
-fn command(id: CommandId, action: impl Action) -> Command {
-    Command {
+fn command(id: CommandId, action: impl Action) -> CommandRow {
+    CommandRow {
         id,
         action: Box::new(action),
         keys: Vec::new(),
@@ -375,7 +375,7 @@ fn command(id: CommandId, action: impl Action) -> Command {
     }
 }
 
-impl Command {
+impl CommandRow {
     /// コマンドの名前（英語の `zz_core::text!`）: パレットの名前、なければメニューバー・タブの右クリックメニューの名前、
     /// どれにもなければ台帳での名前（`about`）。キーの台帳と `<Leader>` のキーガイドに出す
     pub fn name(&self) -> Option<&'static str> {
@@ -521,9 +521,9 @@ impl Command {
         mut self,
         group: TableMenuGroup,
         label: &'static str,
-        state: CellMenuState,
+        state: TableMenuState,
     ) -> Self {
-        self.table_menu = Some(CellMenuPlace {
+        self.table_menu = Some(TableMenuPlace {
             group,
             label,
             state,
@@ -577,7 +577,7 @@ pub fn action(id: CommandId) -> Option<Box<dyn Action>> {
         .map(|command| command.action)
 }
 
-/// `id` のコマンドの名前（[`Command::name`]。名前のないコマンドは ID。表から引くのは初めの 1 回だけ）
+/// `id` のコマンドの名前（[`CommandRow::name`]。名前のないコマンドは ID。表から引くのは初めの 1 回だけ）
 pub fn name_of(id: CommandId) -> &'static str {
     static NAMES: OnceLock<HashMap<CommandId, &'static str>> = OnceLock::new();
     NAMES
@@ -664,7 +664,7 @@ const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
     clippy::too_many_lines,
     reason = "表は 1 か所に並べて読む（コマンドごとに 1 行）"
 )]
-pub fn commands() -> Vec<Command> {
+pub fn commands() -> Vec<CommandRow> {
     vec![
         // MARK: アプリとタブ
         command(CommandId::Quit, Quit)
@@ -699,7 +699,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Palette,
                 zz_core::text!("Command Palette…"),
-                CellMenuState::Plain,
+                TableMenuState::Plain,
             ),
         command(CommandId::ToggleFileFinder, ToggleFileFinder)
             .key(PrimaryOrSuper("p"))
@@ -1031,7 +1031,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Copy,
                 zz_core::text!("Cut"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::Copy, Copy)
             .key_in_because(GLOBAL, MacOs("cmd-c"), CMD_CLIPBOARD_EVERYWHERE)
@@ -1050,7 +1050,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Copy,
                 zz_core::text!("Copy"),
-                CellMenuState::Plain,
+                TableMenuState::Plain,
             ),
         command(CommandId::Paste, Paste)
             .key_in_because(GLOBAL, MacOs("cmd-v"), CMD_CLIPBOARD_EVERYWHERE)
@@ -1069,7 +1069,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Paste,
                 zz_core::text!("Paste"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::SelectAll, SelectAll)
             .key_in_because(TABLE, Primary("a"), TABLE_TAKES_EDIT_KEYS)
@@ -1160,7 +1160,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::View,
                 zz_core::text!("Show as Colored Text"),
-                CellMenuState::Plain,
+                TableMenuState::Plain,
             ),
         command(CommandId::InsertRowAbove, InsertRowAbove)
             .palette(
@@ -1172,7 +1172,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Rows,
                 zz_core::text!("Insert Row Above"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::InsertRowBelow, InsertRowBelow)
             .palette(
@@ -1184,7 +1184,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Rows,
                 zz_core::text!("Insert Row Below"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::DeleteRows, DeleteRows)
             .palette(
@@ -1196,7 +1196,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Rows,
                 zz_core::text!("Delete Rows"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::InsertColumnLeft, InsertColumnLeft)
             .palette(
@@ -1208,7 +1208,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Columns,
                 zz_core::text!("Insert Column Left"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::InsertColumnRight, InsertColumnRight)
             .palette(
@@ -1220,7 +1220,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Columns,
                 zz_core::text!("Insert Column Right"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::DeleteColumns, DeleteColumns)
             .palette(
@@ -1232,7 +1232,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Columns,
                 zz_core::text!("Delete Columns"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         // 絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
         command(CommandId::FilterRows, ShowFilter)
@@ -1247,7 +1247,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Filter,
                 zz_core::text!("Filter…"),
-                CellMenuState::Plain,
+                TableMenuState::Plain,
             ),
         command(CommandId::FilterByCellValue, FilterByCell)
             .palette(
@@ -1259,7 +1259,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::FilterByCell,
                 zz_core::text!("Filter by This Cell's Value"),
-                CellMenuState::Plain,
+                TableMenuState::Plain,
             ),
         command(CommandId::ClearFilter, HideFilter)
             .key_in(FILTER, Exact("escape"))
@@ -1272,7 +1272,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Filter,
                 zz_core::text!("Clear Filter"),
-                CellMenuState::DisabledWithoutFilter,
+                TableMenuState::DisabledWithoutFilter,
             ),
         // 並べ替えのパネル（列ごとの並べ替えは、パレットでは値で増える項目として並べる）
         command(CommandId::ShowSort, ShowSort)
@@ -1285,7 +1285,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::Sort,
                 zz_core::text!("Sort…"),
-                CellMenuState::DisabledWhenReadOnly,
+                TableMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::CloseSort, HideSort)
             .key_in(SORT, Exact("escape"))
@@ -1300,7 +1300,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::CopyAs,
                 zz_core::text!("Copy as Markdown"),
-                CellMenuState::Plain,
+                TableMenuState::Plain,
             ),
         command(CommandId::UseRowAsHeader, UseRowAsHeader)
             .palette(
@@ -1312,7 +1312,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::HeaderRow,
                 zz_core::text!("Use This Row as Header"),
-                CellMenuState::DisabledOnHeaderRow,
+                TableMenuState::DisabledOnHeaderRow,
             ),
         command(CommandId::NoHeaderRow, NoHeaderRow)
             .palette(
@@ -1324,7 +1324,7 @@ pub fn commands() -> Vec<Command> {
             .table_menu(
                 TableMenuGroup::NoHeaderRow,
                 zz_core::text!("No Header Row"),
-                CellMenuState::DisabledWithoutHeaderRow,
+                TableMenuState::DisabledWithoutHeaderRow,
             ),
         command(CommandId::FitColumnWidths, FitColumnWidths).palette(
             PaletteGroup::Table,

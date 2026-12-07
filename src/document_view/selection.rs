@@ -108,7 +108,7 @@ impl DocumentView {
                 self.place_cursor(placed, cx);
             }
         }
-        self.send(Event::SelectionChanged, window, cx);
+        self.send_to_vim(Event::SelectionChanged, window, cx);
     }
 }
 

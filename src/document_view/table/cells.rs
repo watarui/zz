@@ -288,7 +288,7 @@ impl TableDelegate {
                 let _ = pane.update(cx, |pane, _| pane.right_press = None);
             })
             .child(
-                Textarea::new(&self.editor)
+                Textarea::new(&self.cell_editor)
                     .appearance(false)
                     .small()
                     .font_family(theme.mono_font_family.clone())

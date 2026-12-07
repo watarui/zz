@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use super::ledger::table_meaning;
 use super::{
-    Caret, FindRequest, GridKey, Motion, Operator, Shape, Span, Table, meaning, translated,
+    Caret, FindRequest, Motion, Operator, Shape, Span, Table, TableMeaning, meaning, translated,
 };
 use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, PutSide, key_name};
 use crate::vim::overview::{self, Section, item};
@@ -57,50 +57,50 @@ impl Table {
     pub fn key_guide_overview(&self) -> Option<KeyGuide> {
         self.place()?;
         let settings = &self.settings;
-        let key = |&target: &GridKey| table_key(settings.bindings, &settings.leader, target);
+        let key = |&target: &TableMeaning| table_key(settings.bindings, &settings.leader, target);
         Some(overview::build(TABLE, key, &settings.leader))
     }
 }
 
 /// 表の基本のキーの一覧（Normal で打つキーの、表での意味）
-const TABLE: &[Section<GridKey>] = &[
+const TABLE: &[Section<TableMeaning>] = &[
     Section {
         title: overview::MOVE,
         items: &[
             item(
                 &[
-                    GridKey::Move(Motion::Left),
-                    GridKey::Move(Motion::Down),
-                    GridKey::Move(Motion::Up),
-                    GridKey::Move(Motion::Right),
+                    TableMeaning::Move(Motion::Left),
+                    TableMeaning::Move(Motion::Down),
+                    TableMeaning::Move(Motion::Up),
+                    TableMeaning::Move(Motion::Right),
                 ],
                 overview::ARROWS,
             ),
             item(
                 &[
-                    GridKey::Move(Motion::NextCell),
-                    GridKey::Move(Motion::PreviousCell),
+                    TableMeaning::Move(Motion::NextCell),
+                    TableMeaning::Move(Motion::PreviousCell),
                 ],
                 crate::text!("Next / previous cell"),
             ),
             item(
                 &[
-                    GridKey::Move(Motion::RowStart),
-                    GridKey::Move(Motion::RowEnd),
+                    TableMeaning::Move(Motion::RowStart),
+                    TableMeaning::Move(Motion::RowEnd),
                 ],
                 crate::text!("First / last cell of the row"),
             ),
             item(
                 &[
-                    GridKey::Move(Motion::FirstRow),
-                    GridKey::Move(Motion::LastRow),
+                    TableMeaning::Move(Motion::FirstRow),
+                    TableMeaning::Move(Motion::LastRow),
                 ],
                 crate::text!("First / last row"),
             ),
             item(
                 &[
-                    GridKey::Move(Motion::HalfPageDown),
-                    GridKey::Move(Motion::HalfPageUp),
+                    TableMeaning::Move(Motion::HalfPageDown),
+                    TableMeaning::Move(Motion::HalfPageUp),
                 ],
                 overview::HALF_PAGE,
             ),
@@ -110,36 +110,42 @@ const TABLE: &[Section<GridKey>] = &[
         title: overview::EDIT,
         items: &[
             item(
-                &[GridKey::Edit(Caret::Start), GridKey::Edit(Caret::End)],
+                &[
+                    TableMeaning::Edit(Caret::Start),
+                    TableMeaning::Edit(Caret::End),
+                ],
                 crate::text!("Edit the cell from its start / end"),
             ),
             item(
                 &[
-                    GridKey::OpenRow(PutSide::After),
-                    GridKey::OpenRow(PutSide::Before),
+                    TableMeaning::OpenRow(PutSide::After),
+                    TableMeaning::OpenRow(PutSide::Before),
                 ],
                 crate::text!("Add a row below / above and edit it"),
             ),
             item(
                 &[
-                    GridKey::Operator(Operator::Delete),
-                    GridKey::Operator(Operator::Change),
-                    GridKey::Operator(Operator::Yank),
+                    TableMeaning::Operator(Operator::Delete),
+                    TableMeaning::Operator(Operator::Change),
+                    TableMeaning::Operator(Operator::Yank),
                 ],
                 overview::OPERATORS,
             ),
             item(
-                &[GridKey::Apply(Operator::Delete, Span::Cells)],
+                &[TableMeaning::Apply(Operator::Delete, Span::Cells)],
                 crate::text!("Cut the cell (it is emptied)"),
             ),
             item(
                 &[
-                    GridKey::Paste(PutSide::After),
-                    GridKey::Paste(PutSide::Before),
+                    TableMeaning::Paste(PutSide::After),
+                    TableMeaning::Paste(PutSide::Before),
                 ],
                 overview::PASTE,
             ),
-            item(&[GridKey::Undo, GridKey::Redo], overview::UNDO_REDO),
+            item(
+                &[TableMeaning::Undo, TableMeaning::Redo],
+                overview::UNDO_REDO,
+            ),
         ],
     },
     Section {
@@ -147,29 +153,29 @@ const TABLE: &[Section<GridKey>] = &[
         items: &[
             item(
                 &[
-                    GridKey::ToggleVisual(Shape::Cells),
-                    GridKey::ToggleVisual(Shape::Rows),
+                    TableMeaning::ToggleVisual(Shape::Cells),
+                    TableMeaning::ToggleVisual(Shape::Rows),
                 ],
                 crate::text!("Select cells / rows"),
             ),
             item(
-                &[GridKey::Find(FindRequest::Open)],
+                &[TableMeaning::Find(FindRequest::Open)],
                 crate::text!("Open the find bar"),
             ),
             item(
                 &[
-                    GridKey::Find(FindRequest::Next),
-                    GridKey::Find(FindRequest::Previous),
+                    TableMeaning::Find(FindRequest::Next),
+                    TableMeaning::Find(FindRequest::Previous),
                 ],
                 overview::MATCHES,
             ),
-            item(&[GridKey::CommandLine], overview::EX),
+            item(&[TableMeaning::CommandLine], overview::EX),
         ],
     },
 ];
 
 /// 表での意味が `target` になる、Normal のキー（割り当ての表の順で初めのもの）
-fn table_key(bindings: &[Binding], leader: &Leader, target: GridKey) -> Option<String> {
+fn table_key(bindings: &[Binding], leader: &Leader, target: TableMeaning) -> Option<String> {
     bindings
         .iter()
         .filter(|binding| binding.places.contains(keymap::Place::Normal))
@@ -215,8 +221,8 @@ fn after_operator(bindings: &[Binding], leader: &Leader, place: keymap::Place) -
             continue;
         };
         let description = match meaning(bindings, leader, None, ch, place) {
-            Some(GridKey::Apply(_, span)) => span_text(span),
-            Some(GridKey::Lead(lead)) => lead_waiting(lead, place)
+            Some(TableMeaning::Apply(_, span)) => span_text(span),
+            Some(TableMeaning::Lead(lead)) => lead_waiting(lead, place)
                 .is_some()
                 .then(|| keymap::describe(Bound::Lead(lead))),
             _ => None,

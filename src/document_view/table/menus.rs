@@ -1,21 +1,21 @@
-//! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`Request`]）を表に当てる所
+//! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`TableOp`]）を表に当てる所
 //! （並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行・絞り込み・並べ替えバー・列の幅）。
 
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
 use zz_core::app::document::Access;
-use zz_core::app::table::{Event as TableEvent, Selection, Shape};
+use zz_core::app::table::{Selection, Shape, TableEvent};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
 use super::{
-    Effect, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
-    SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA, TablePane,
+    Outcome, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableOp,
+    TablePane, TablePaneEffect,
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
-use crate::registry::{self, CellMenuState, TableMenuGroup};
+use crate::registry::{self, TableMenuGroup, TableMenuState};
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
@@ -75,13 +75,13 @@ pub(in crate::document_view) struct MenuContext {
 
 impl MenuContext {
     /// 表に `state` と書いた項目を選べなくするか（もうそうなっている項目は選べなくして、今の扱いが分かるようにする）
-    fn disables(self, state: CellMenuState) -> bool {
+    fn disables(self, state: TableMenuState) -> bool {
         match state {
-            CellMenuState::Plain => false,
-            CellMenuState::DisabledWhenReadOnly => self.read_only,
-            CellMenuState::DisabledWithoutFilter => !self.filtering,
-            CellMenuState::DisabledOnHeaderRow => self.on_header_row,
-            CellMenuState::DisabledWithoutHeaderRow => !self.has_header_row,
+            TableMenuState::Plain => false,
+            TableMenuState::DisabledWhenReadOnly => self.read_only,
+            TableMenuState::DisabledWithoutFilter => !self.filtering,
+            TableMenuState::DisabledOnHeaderRow => self.on_header_row,
+            TableMenuState::DisabledWithoutHeaderRow => !self.has_header_row,
         }
     }
 }
@@ -231,33 +231,33 @@ impl MenuTarget {
 
 impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
-    pub(super) fn run(&mut self, request: Request, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(super) fn run(&mut self, request: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
         match request {
-            Request::ShowFilter => {
+            TableOp::ShowFilter => {
                 self.show_filter(window, cx);
                 Outcome::default()
             }
-            Request::HideFilter => self.hide_filter(window, cx),
-            Request::FilterByCell => self.filter_by_cell(window, cx),
-            Request::ShowSort => self.show_sort(window, cx),
-            Request::HideSort => self.hide_sort(cx),
+            TableOp::HideFilter => self.hide_filter(window, cx),
+            TableOp::FilterByCell => self.filter_by_cell(window, cx),
+            TableOp::ShowSort => self.show_sort(window, cx),
+            TableOp::HideSort => self.hide_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
-            Request::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
-            Request::UseRowAsHeader => {
+            TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
+            TableOp::UseRowAsHeader => {
                 let row = self.table.cursor().row;
                 self.set_header_row(Some(row), window, cx)
             }
-            Request::NoHeaderRow => self.set_header_row(None, window, cx),
-            Request::FitColumnWidths => {
+            TableOp::NoHeaderRow => self.set_header_row(None, window, cx),
+            TableOp::FitColumnWidths => {
                 self.fit_column_widths(cx);
                 Outcome::default()
             }
-            Request::ResetColumnWidths => {
+            TableOp::ResetColumnWidths => {
                 self.reset_column_widths(cx);
                 Outcome::default()
             }
-            Request::Do(action) => self.handled(TableEvent::Do(action), window, cx),
-            Request::Clip(clip) => self.clip(clip, window, cx),
+            TableOp::Do(action) => self.handled(TableEvent::Do(action), window, cx),
+            TableOp::Clip(clip) => self.clip(clip, window, cx),
         }
     }
 
@@ -266,7 +266,7 @@ impl TablePane {
     fn set_header_row(&mut self, row: Option<usize>, window: &mut Window, cx: &mut App) -> Outcome {
         // 付帯情報に入れるのはタブの画面（先に当てる）。表の写しはここで入れ直す（見せる行も決め直す。
         // 固定した行は絞り込んでも見せる）
-        let mut outcome = Outcome::from(Effect::SetHeaderRow(row));
+        let mut outcome = Outcome::from(TablePaneEffect::SetHeaderRow(row));
         self.set_document(self.access, row, cx);
         // そのあとで、カーソルを見える行に合わせる
         outcome.extend(self.handled(TableEvent::Filtered, window, cx));
@@ -291,8 +291,8 @@ impl TablePane {
         {
             outcome.extend(self.handled(press, window, cx));
         }
-        outcome.push(Effect::Refocus);
-        outcome.push(Effect::ContextMenu(position, target.scope()));
+        outcome.push(TablePaneEffect::Refocus);
+        outcome.push(TablePaneEffect::ContextMenu(position, target.scope()));
         outcome
     }
 
@@ -335,11 +335,11 @@ mod tests {
     #[test]
     fn disabled_items_follow_the_clicked_table() {
         let states = [
-            CellMenuState::Plain,
-            CellMenuState::DisabledWhenReadOnly,
-            CellMenuState::DisabledWithoutFilter,
-            CellMenuState::DisabledOnHeaderRow,
-            CellMenuState::DisabledWithoutHeaderRow,
+            TableMenuState::Plain,
+            TableMenuState::DisabledWhenReadOnly,
+            TableMenuState::DisabledWithoutFilter,
+            TableMenuState::DisabledOnHeaderRow,
+            TableMenuState::DisabledWithoutHeaderRow,
         ];
         let clicked = |read_only, filtering, on_header_row, has_header_row| MenuContext {
             read_only,

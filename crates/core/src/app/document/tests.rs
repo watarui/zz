@@ -2,7 +2,7 @@ use super::*;
 use crate::encoding::DetectedLineEndings;
 use crate::text::Buffer;
 use crate::text::history::{EditHistory, TextPatch};
-use crate::vim::Command;
+use crate::vim::VimEffect;
 
 fn config() -> AppConfig {
     AppConfig::default()
@@ -59,7 +59,7 @@ fn choosing_a_line_ending_drops_the_mixed_record() {
     assert!(file.snapshot().mixed_line_endings);
     assert_eq!(
         file.handle(DocumentEvent::SetLineEnding(LineEnding::Crlf), &config()),
-        [DocumentCommand::Persist]
+        [DocumentEffect::Persist]
     );
     assert_eq!(
         file.line_ending_status(),
@@ -163,8 +163,8 @@ fn saving_replaces_the_mixed_record() {
 #[test]
 fn moving_the_cursor_alone_does_not_ask_to_persist() {
     let mut document = Document::scratch();
-    let commands = document.handle(DocumentEvent::CursorMoved(3), &AppConfig::default());
-    assert_eq!(commands, []);
+    let effects = document.handle(DocumentEvent::CursorMoved(3), &AppConfig::default());
+    assert_eq!(effects, []);
 }
 
 /// 保存していない変更があるかは、テキストの版で決める: 元に戻して保存した時の版に戻れば、変更はない
@@ -240,10 +240,10 @@ fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
 #[test]
 fn text_change_marks_unsaved_and_bumps_version() {
     let mut document = Document::scratch();
-    let commands = document.handle(edited(1), &config());
+    let effects = document.handle(edited(1), &config());
     assert_eq!(
-        commands,
-        [DocumentCommand::Highlight, DocumentCommand::Persist]
+        effects,
+        [DocumentEffect::Highlight, DocumentEffect::Persist]
     );
     assert_eq!(document.changes(), Changes::Unsaved);
     assert_eq!(document.version(), 1);
@@ -275,7 +275,7 @@ fn scratch_encoding_change_stays_saved() {
 fn load_file() {
     let mut document = Document::scratch();
     document.handle(edited(1), &config());
-    let commands = document.handle(
+    let effects = document.handle(
         DocumentEvent::Loaded {
             path: PathBuf::from("/tmp/x.csv"),
             document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
@@ -284,12 +284,12 @@ fn load_file() {
         &config(),
     );
     assert_eq!(
-        commands.first(),
-        Some(&DocumentCommand::Reload {
+        effects.first(),
+        Some(&DocumentEffect::Reload {
             text: "a,b\n".to_string()
         })
     );
-    assert!(commands.contains(&DocumentCommand::Highlight));
+    assert!(effects.contains(&DocumentEffect::Highlight));
     assert_eq!(document.language(), &language("CSV"));
     assert_eq!(document.encoding(), TextEncoding::Utf8Bom);
     // CSV で行が CRLF、セルの中の改行がない: セルの中の既定は LF
@@ -322,9 +322,9 @@ fn text_change_from_reload_keeps_the_document_saved() {
         &config(),
     );
     let version = document.version();
-    let commands = document.handle(edited(2), &config());
+    let effects = document.handle(edited(2), &config());
     assert_eq!(document.changes(), Changes::Saved);
-    assert!(commands.contains(&DocumentCommand::Highlight));
+    assert!(effects.contains(&DocumentEffect::Highlight));
     assert!(document.version() > version, "テキストは変わった");
     document.handle(edited(3), &config());
     assert_eq!(document.changes(), Changes::Unsaved);
@@ -368,7 +368,7 @@ fn view_options_are_per_tab_and_survive_config_reload() {
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
             &config
         ),
-        [DocumentCommand::Persist]
+        [DocumentEffect::Persist]
     );
     assert!(!document.wraps(&config));
     config.editor.soft_wrap = true;
@@ -398,7 +398,7 @@ fn tab_width_follows_the_config_until_set_for_the_tab() {
     let two = TabWidth::new(2).unwrap();
     assert_eq!(
         document.handle(DocumentEvent::SetTabWidth(two), &config),
-        [DocumentCommand::Persist]
+        [DocumentEffect::Persist]
     );
     config.editor.tab_width = TabWidth::DEFAULT;
     assert_eq!(document.tab_width(&config), two, "設定を変えても保つ");
@@ -442,21 +442,18 @@ fn choose_language_and_view_from_menu() {
             &config,
         )
     };
-    let commands = choose(&mut document, "CSV", false);
+    let effects = choose(&mut document, "CSV", false);
     assert_eq!(document.language(), &language("CSV"));
     assert_eq!(
         document.table(&config),
         None,
         "CSV (Color) はテキストで見せる"
     );
-    assert!(commands.contains(&DocumentCommand::Highlight));
-    let commands = choose(&mut document, "CSV", true);
+    assert!(effects.contains(&DocumentEffect::Highlight));
+    let effects = choose(&mut document, "CSV", true);
     assert_eq!(document.table(&config), Some(Delimiter::Comma));
-    assert!(
-        !commands.contains(&DocumentCommand::Highlight),
-        "言語は同じ"
-    );
-    assert!(commands.contains(&DocumentCommand::Persist));
+    assert!(!effects.contains(&DocumentEffect::Highlight), "言語は同じ");
+    assert!(effects.contains(&DocumentEffect::Persist));
     assert_eq!(choose(&mut document, "CSV", true), []);
     // ほかの言語にしても、表にするかの切り替えは覚えておく
     choose(&mut document, "JSON", false);
@@ -473,7 +470,7 @@ fn reloaded_definition_replaces_the_language_and_highlights_again() {
     let reloaded = Languages::builtin().by_name("Env").unwrap();
     assert_eq!(
         document.handle(DocumentEvent::DefinitionReloaded(reloaded.clone()), &config),
-        [DocumentCommand::Highlight]
+        [DocumentEffect::Highlight]
     );
     assert!(document.language().same_definition(&reloaded));
     // 同じ定義をもう一度渡しても、何もしない
@@ -616,8 +613,8 @@ fn toggle_read_only() {
     assert_eq!(
         document.handle(DocumentEvent::ToggleReadOnly, &config()),
         [
-            DocumentCommand::Notify(DocumentNotice::ReadOnly),
-            DocumentCommand::Persist
+            DocumentEffect::Notify(DocumentNotice::ReadOnly),
+            DocumentEffect::Persist
         ]
     );
     assert_eq!(document.access(), Access::ReadOnly);
@@ -654,8 +651,8 @@ fn tracked_files_become_read_only_when_configured() {
         assert_eq!(
             document.handle(DocumentEvent::GitRead(Some(status)), &read_only_tracked()),
             [
-                DocumentCommand::Notify(DocumentNotice::TrackedReadOnly),
-                DocumentCommand::Persist
+                DocumentEffect::Notify(DocumentNotice::TrackedReadOnly),
+                DocumentEffect::Persist
             ],
             "{status:?}"
         );
@@ -781,7 +778,7 @@ fn read_only_blocks_only_unforced_writes_to_its_own_file() {
 #[test]
 fn read_only_blocks_vim_edits_and_insert_mode() {
     let mut document = Document::scratch();
-    let replace = [Command::Replace {
+    let replace = [VimEffect::Replace {
         range: 0..1,
         text: String::new(),
     }];
@@ -790,7 +787,7 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
     document.handle(DocumentEvent::ToggleReadOnly, &config());
     assert_eq!(document.judge_vim(&replace, normal, normal), Verdict::Block);
     assert_eq!(
-        document.judge_vim(&[Command::Undo], normal, normal),
+        document.judge_vim(&[VimEffect::Undo], normal, normal),
         Verdict::Block
     );
     assert_eq!(
@@ -802,28 +799,32 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
         Verdict::Block
     );
     // `:r` と `:{範囲}!` は、外部コマンドを動かす前に止める
-    let read = Command::Insert {
-        source: crate::vim::InsertSource::Shell("date".to_string()),
+    let read = VimEffect::InsertLines {
+        source: crate::vim::InsertSource::External("date".to_string()),
         at: 0,
         newline_before: false,
     };
-    let filter = Command::Filter {
+    let filter = VimEffect::FilterThroughExternal {
         range: 0..1,
         command: "sort".to_string(),
     };
-    for command in [read, filter] {
+    for effect in [read, filter] {
         assert_eq!(
-            document.judge_vim(&[command], normal, normal),
+            document.judge_vim(&[effect], normal, normal),
             Verdict::Block
         );
     }
     // 移動と、出力を知らせるだけの `:!` は通す
     assert_eq!(
-        document.judge_vim(&[Command::MoveCursor(1)], normal, normal),
+        document.judge_vim(&[VimEffect::MoveCursor(1)], normal, normal),
         Verdict::Allow
     );
     assert_eq!(
-        document.judge_vim(&[Command::RunShell("date".to_string())], normal, normal),
+        document.judge_vim(
+            &[VimEffect::RunExternal("date".to_string())],
+            normal,
+            normal
+        ),
         Verdict::Allow
     );
 }
@@ -863,7 +864,7 @@ fn saving_a_file_keeps_its_language() {
         &loaded("plain", TextEncoding::Utf8, LineEnding::Lf),
     );
     assert!(document.language().is_plain());
-    let commands = document.handle(
+    let effects = document.handle(
         DocumentEvent::Saved {
             path: PathBuf::from("/tmp/notes.tsv"),
             revision: Revision::default(),
@@ -874,7 +875,7 @@ fn saving_a_file_keeps_its_language() {
         &config(),
     );
     assert!(document.language().is_plain());
-    assert_eq!(commands, [DocumentCommand::Persist]);
+    assert_eq!(effects, [DocumentEffect::Persist]);
 }
 
 /// 読み直すたびに版が上がる（色分けなどの作り直しの合図）
@@ -1013,10 +1014,10 @@ fn header_row_starts_at_the_first_row_and_persists_only_when_changed() {
     let same = document.handle(DocumentEvent::SetHeaderRow(Some(0)), &config());
     assert_eq!(same, []);
     let none = document.handle(DocumentEvent::SetHeaderRow(None), &config());
-    assert_eq!(none, [DocumentCommand::Persist]);
+    assert_eq!(none, [DocumentEffect::Persist]);
     assert_eq!(document.header_row(), None);
     assert_eq!(Document::restore(document.snapshot()).header_row(), None);
     let third = document.handle(DocumentEvent::SetHeaderRow(Some(2)), &config());
-    assert_eq!(third, [DocumentCommand::Persist]);
+    assert_eq!(third, [DocumentEffect::Persist]);
     assert_eq!(document.header_row(), Some(2));
 }

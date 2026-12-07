@@ -1,7 +1,7 @@
 //! Vim
 //!
 //! sans-IO の状態機械。[`Vim::handle`] に起きたこと（[`Event`]）とエディタの今の様子（[`View`]）を渡すと、
-//! 状態を進めて、エディタに頼むこと（[`Command`]）を返す。IO はしない。時刻もキー入力に付けて渡すので、
+//! 状態を進めて、エディタに頼むこと（[`VimEffect`]）を返す。IO はしない。時刻もキー入力に付けて渡すので、
 //! `jk` の待ち時間も含めて決定的にテストできる。
 //!
 //! テキストは [`TextSource`] 越しに読む。オフセットは UTF-8 のバイトオフセット。
@@ -31,8 +31,8 @@ mod tests;
 /// 外からは Vim のモードとしてこの名前で使う
 pub use crate::mode::ModeKind;
 pub use command::{
-    Command, InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
-    VimOption,
+    InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
+    VimEffect, VimOption,
 };
 pub(crate) use guide::overview;
 pub use guide::{
@@ -50,7 +50,7 @@ use crate::text::TextSource;
 use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine, Typing};
 
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
-/// Shell が [`Command::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
+/// Shell が [`VimEffect::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
 #[must_use]
 pub fn cursor_leaving_insert<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
     text::VimText::new(text).cursor_leaving_insert(offset)

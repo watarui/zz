@@ -94,7 +94,7 @@ impl DocumentView {
                     }
                 }
             }
-            InsertSource::Shell(command) => {
+            InsertSource::External(command) => {
                 // 待っている間に打った分で差し込む位置がずれていないか、終わってから比べる（Rope の写しは安い）
                 let before = self.state.read(cx).text().clone();
                 self.spawn_command(
@@ -215,7 +215,7 @@ impl DocumentView {
         let directory = self.base_directory();
         self.notify_message(tf!("Running: {}", command), Severity::Info);
         cx.notify();
-        let job = self.host.run_command(&command, input, &directory);
+        let job = self.host.run_external_command(&command, input, &directory);
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
         // 前のコマンドの結果が、あとから当たることもない
         self.vim.run(cx.spawn_in(window, async move |this, cx| {
@@ -260,7 +260,8 @@ impl DocumentView {
             let at = self.vim.now();
             let position = format!("{}G0", target + 1);
             for ch in position.chars().chain(keys.chars()) {
-                let handled = self.send(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+                let handled =
+                    self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
                 if handled && self.vim.failed {
                     break;
                 }
@@ -275,7 +276,7 @@ impl DocumentView {
                     self.change_text(change, window, cx);
                 }
             }
-            self.send(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
+            self.send_to_vim(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
             let after = count(self, cx);
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);

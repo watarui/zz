@@ -7,7 +7,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Command, Notice, Overwrite, ScreenPosition};
+use crate::vim::command::{Notice, Overwrite, ScreenPosition, VimEffect};
 use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};
 use crate::vim::state::{OnLeave, RegisterName, RepeatPlace, VisualKind};
 
@@ -79,10 +79,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 Some(visual) => self.increment_visual(visual, sign == Sign::Add, progressive),
                 None => self.increment(sign == Sign::Add),
             },
-            KeyCommand::Undo => self.history(Command::Undo),
+            KeyCommand::Undo => self.history(VimEffect::Undo),
             // 回数は使わない（Neovim と同じ）
             KeyCommand::UndoLine => self.undo_line(),
-            KeyCommand::Redo => self.history(Command::Redo),
+            KeyCommand::Redo => self.history(VimEffect::Redo),
             KeyCommand::SearchAgain { .. }
             | KeyCommand::SearchWord(_)
             | KeyCommand::SearchWordPart(_)
@@ -101,12 +101,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             KeyCommand::Tab(tab) => {
                 let count = self.vim.pending.count;
                 let requests = tab_requests(tab, count);
-                self.out.extend(requests.into_iter().map(Command::Tabs));
+                self.out.extend(requests.into_iter().map(VimEffect::Tabs));
             }
             KeyCommand::SaveAndClose => self
                 .out
-                .extend([Command::Write(Overwrite::Guarded), Command::Close]),
-            KeyCommand::CloseWithoutSaving => self.out.push(Command::Close),
+                .extend([VimEffect::Write(Overwrite::Guarded), VimEffect::Close]),
+            KeyCommand::CloseWithoutSaving => self.out.push(VimEffect::Close),
             // Neovim は先に行頭へ動いてから、打ちかけを捨てる
             KeyCommand::LineStartOnly => {
                 let line_start = self.text.line_range(self.text.line(self.cursor())).start;
@@ -172,17 +172,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 元に戻す・やり直すを回数分頼む
-    fn history(&mut self, step: Command) {
+    fn history(&mut self, direction: VimEffect) {
         let count = self.take_count();
-        self.rewind_history(step, count);
+        self.rewind_history(direction, count);
     }
 
-    /// 元に戻す（`step` が [`Command::Redo`] ならやり直す）を `count` 回頼む（`u` `Ctrl-R` `:u` `:red`）。
+    /// 元に戻す（`direction` が [`VimEffect::Redo`] ならやり直す）を `count` 回頼む（`u` `Ctrl-R` `:u` `:red`）。
     /// エディタの履歴が渡っていて、戻す段が `count` より少なければキーは失敗（エディタは戻せるだけ戻し、マクロ・
     /// `:norm` はそこでやめる。Neovim と同じ）。再生の中では、再生が履歴の写しで当てて確かめる（`repeat.rs`）
-    pub(super) fn rewind_history(&mut self, step: Command, count: usize) {
+    pub(super) fn rewind_history(&mut self, direction: VimEffect, count: usize) {
         if let Some(history) = self.view.history {
-            let steps = if step == Command::Redo {
+            let steps = if direction == VimEffect::Redo {
                 history.redo_steps()
             } else {
                 history.undo_steps()
@@ -191,7 +191,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.failed = true;
             }
         }
-        self.out.extend(std::iter::repeat_n(step, count));
+        self.out.extend(std::iter::repeat_n(direction, count));
     }
 
     /// 検索のコマンド（`n` `N` `*` `#` `g*` `g#` `gn` `gN`）。ほかのコマンドでは何もしない
@@ -256,7 +256,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.vim.memory.desired_column = Some(column);
             self.move_cursor_or_head(target);
         }
-        self.out.push(Command::ScrollCursorTo(position));
+        self.out.push(VimEffect::ScrollCursorTo(position));
     }
 
     /// `ga` `g8`: カーソルの見た目の 1 文字（合成する文字も含める。空の行なら空）を調べて知らせる

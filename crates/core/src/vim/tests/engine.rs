@@ -426,7 +426,7 @@ mod edit {
 
 mod mode {
     use super::{Harness, charwise, linewise, register_text};
-    use crate::vim::{Command, Event, ModeKind, Reaction};
+    use crate::vim::{Event, ModeKind, Reaction, VimEffect};
 
     #[test]
     fn shift_arrow_selects_in_visual() {
@@ -610,7 +610,7 @@ mod mode {
     fn click_on_line_end_newline_is_clamped() {
         let mut vim = Harness::new("ab|\ncd");
         let reaction = vim.handle(Event::SelectionChanged);
-        assert_eq!(reaction, Reaction::Handled(vec![Command::MoveCursor(1)]));
+        assert_eq!(reaction, Reaction::Handled(vec![VimEffect::MoveCursor(1)]));
     }
 }
 
@@ -618,7 +618,7 @@ mod escape_sequence {
     use super::Harness;
     use crate::key::{Key, KeyInput, Millis, Modifier};
     use crate::text::Buffer;
-    use crate::vim::{Command, Event, ModeKind, Settings, cursor_leaving_insert};
+    use crate::vim::{Event, ModeKind, Settings, VimEffect, cursor_leaving_insert};
 
     #[test]
     fn jk_returns_to_normal() {
@@ -629,7 +629,7 @@ mod escape_sequence {
         assert!(vim.last_handled);
     }
 
-    /// 打った `j` は範囲でなく [`Command::EraseTypedEscape`] で消してもらう（複数のカーソルで打っていれば、
+    /// 打った `j` は範囲でなく [`VimEffect::EraseTypedEscape`] で消してもらう（複数のカーソルで打っていれば、
     /// どのカーソルの前にも `j` があり、その位置はエディタしか知らない）
     #[test]
     fn jk_asks_the_editor_to_erase_the_j_wherever_it_was_typed() {
@@ -641,7 +641,7 @@ mod escape_sequence {
             at: Millis(vim.now + 10),
         };
         let reaction = vim.handle(Event::Key(k));
-        assert_eq!(reaction.commands(), [Command::EraseTypedEscape]);
+        assert_eq!(reaction.effects(), [VimEffect::EraseTypedEscape]);
         assert_eq!(vim.marked(), "ab|xc");
     }
 
@@ -725,7 +725,7 @@ mod escape_sequence {
 
 mod search {
     use super::Harness;
-    use crate::vim::{Command, Event, ModeKind, Prompt, Reaction};
+    use crate::vim::{Event, ModeKind, Prompt, Reaction, VimEffect};
 
     #[test]
     fn slash_search_with_n_and_upper_n() {
@@ -734,7 +734,7 @@ mod search {
         assert_eq!(vim.mode(), ModeKind::Command);
         assert_eq!(
             vim.others,
-            vec![Command::OpenCommandLine(Prompt::SearchForward)]
+            vec![VimEffect::OpenCommandLine(Prompt::SearchForward)]
         );
         vim.command_line("foo");
         assert_eq!(vim.marked(), "foo bar |foo baz foo");
@@ -768,7 +768,7 @@ mod search {
         let mut vim = Harness::new("|abc abd");
         vim.keys("/");
         let reaction = vim.handle(Event::CommandLineChanged("abd"));
-        assert_eq!(reaction, Reaction::Handled(vec![Command::Select(4..7)]));
+        assert_eq!(reaction, Reaction::Handled(vec![VimEffect::Select(4..7)]));
     }
 
     #[test]
@@ -825,7 +825,7 @@ mod search {
 
 mod ex_command {
     use super::Harness;
-    use crate::vim::{Command, ModeKind, Prompt};
+    use crate::vim::{ModeKind, Prompt, VimEffect};
 
     #[test]
     fn substitute_whole_file() {
@@ -914,9 +914,9 @@ mod ex_command {
         assert_eq!(
             vim.others,
             vec![
-                Command::OpenCommandLine(Prompt::Ex),
-                Command::Write(crate::vim::Overwrite::Guarded),
-                Command::Close
+                VimEffect::OpenCommandLine(Prompt::Ex),
+                VimEffect::Write(crate::vim::Overwrite::Guarded),
+                VimEffect::Close
             ]
         );
     }

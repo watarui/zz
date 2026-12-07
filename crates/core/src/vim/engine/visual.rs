@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::keymap::BlockReach;
 use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
@@ -59,7 +59,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         if visual.kind != VisualKind::Block {
             let range = self.visual_selection(visual);
-            self.out.push(Command::Select(range));
+            self.out.push(VimEffect::Select(range));
             return;
         }
         let visible: Vec<Range<usize>> = self
@@ -72,7 +72,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             visible
         };
-        self.out.push(Command::SelectBlock(ranges));
+        self.out.push(VimEffect::SelectBlock(ranges));
     }
 
     /// `gv`: 直前の選択を選び直す

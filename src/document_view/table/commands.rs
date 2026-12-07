@@ -8,18 +8,18 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
-use zz_core::app::table::{Caret, Command, Draft, Event as TableEvent, Reaction, View};
+use zz_core::app::table::{Caret, Draft, Reaction, TableEffect, TableEvent, View};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 
-use super::{Effect, Outcome, TableData, TablePane};
+use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::rope_text::RopeText;
 
 impl TablePane {
     /// 起きたことを状態機械に渡し、返った依頼のうち表の中で済むものを済ませて、残りを返す。受け取らなかったら `None`。
     ///
     /// テキストの置き換えを頼まなかったら、描くための写しを入れ直し、カーソルを見える位置に保って、
-    /// 最後に [`Effect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
+    /// 最後に [`TablePaneEffect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
     pub(super) fn handle(
         &mut self,
         event: TableEvent<'_>,
@@ -44,36 +44,40 @@ impl TablePane {
                     caret: editor.cursor(),
                 },
             };
-            let _span = crate::telemetry::span("grid.key");
+            let _span = crate::telemetry::span("table.key");
             self.table.handle(event, &view)
         };
         log::trace!(
-            "grid {event:?} -> {:?} {:?} {reaction:?}",
+            "table {event:?} -> {:?} {:?} {reaction:?}",
             self.table.mode(),
             self.table.cursor()
         );
-        let Reaction::Handled(commands) = reaction else {
+        let Reaction::Handled(effects) = reaction else {
             return None;
         };
         let mut outcome = Outcome::default();
-        for command in commands {
-            match command {
-                Command::Replace(replacement) => outcome.push(Effect::Replace(replacement)),
-                Command::OpenCellEditor { text, caret } => {
+        for effect in effects {
+            match effect {
+                TableEffect::Replace(replacement) => {
+                    outcome.push(TablePaneEffect::Replace(replacement));
+                }
+                TableEffect::OpenCellEditor { text, caret } => {
                     self.open_cell_editor(text, caret, window, cx);
                 }
-                // フォーカスは、表の状態が落ち着いたとき（`Effect::Settled`）に表へ戻す
-                Command::CloseCellEditor => {}
-                Command::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                Command::Undo => outcome.push(Effect::Undo),
-                Command::Redo => outcome.push(Effect::Redo),
-                Command::Find(request) => outcome.push(Effect::Find(request)),
-                Command::OpenCommandLine => outcome.push(Effect::OpenCommandLine),
-                Command::Tabs(request) => outcome.push(Effect::Tabs(request)),
-                Command::RunApp(command) => outcome.push(Effect::RunApp(command)),
-                Command::Notify(notice) => outcome.push(Effect::Notify(notice)),
+                // フォーカスは、表の状態が落ち着いたとき（`TablePaneEffect::Settled`）に表へ戻す
+                TableEffect::CloseCellEditor => {}
+                TableEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                TableEffect::Undo => outcome.push(TablePaneEffect::Undo),
+                TableEffect::Redo => outcome.push(TablePaneEffect::Redo),
+                TableEffect::Find(request) => outcome.push(TablePaneEffect::Find(request)),
+                TableEffect::OpenCommandLine => outcome.push(TablePaneEffect::OpenCommandLine),
+                TableEffect::Tabs(request) => outcome.push(TablePaneEffect::Tabs(request)),
+                TableEffect::RunApp(command) => outcome.push(TablePaneEffect::RunApp(command)),
+                TableEffect::Notify(notice) => outcome.push(TablePaneEffect::Notify(notice)),
                 // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
-                Command::NotifySorted(sorted) => outcome.push(Effect::NotifySorted(sorted)),
+                TableEffect::NotifySorted(sorted) => {
+                    outcome.push(TablePaneEffect::NotifySorted(sorted));
+                }
             }
         }
         // 置き換えを頼んだら、テキストが変わった知らせ（`text_changed`）のあとでまとめて合わせる。
@@ -82,7 +86,7 @@ impl TablePane {
             self.sync_view(cx);
             let cursor = self.table.cursor();
             self.reveal_cursor(cursor.row != before.row, cursor.column != before.column, cx);
-            outcome.push(Effect::Settled);
+            outcome.push(TablePaneEffect::Settled);
         }
         Some(outcome)
     }
@@ -98,7 +102,7 @@ impl TablePane {
     }
 
     /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
-    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`Effect::SetHeaderRow`]）を先頭に置く
+    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`TablePaneEffect::SetHeaderRow`]）を先頭に置く
     pub(super) fn text_changed(
         &mut self,
         text: Arc<str>,
@@ -108,7 +112,7 @@ impl TablePane {
         let (offset, header_moved) = self.reindex(text);
         let mut outcome = Outcome::default();
         if let Some(row) = header_moved {
-            outcome.push(Effect::SetHeaderRow(Some(row)));
+            outcome.push(TablePaneEffect::SetHeaderRow(Some(row)));
         }
         if let Some(handled) = self.handle(TableEvent::TextChanged { offset }, window, cx) {
             outcome.extend(handled);

@@ -6,7 +6,7 @@
 
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::keymap::{self, Bound, Chord, KeyCommand, Lead, Motion};
 use crate::vim::state::{CharCommand, Operator, Prefix, RegisterName, VisualKind};
 
@@ -136,7 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(Bound::Command(command)) => self.run_command(command),
             // Visual はそのまま（選んだ所を使うコマンドもある）
             Some(Bound::App(command)) => {
-                self.out.push(Command::RunApp(command));
+                self.out.push(VimEffect::RunApp(command));
                 self.clear_pending();
             }
             None => self.clear_pending(),

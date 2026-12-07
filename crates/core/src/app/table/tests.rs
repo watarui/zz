@@ -1,7 +1,7 @@
 //! キーやマウスの並びを入れて、テキスト・カーソル・選択を比べる。
 //!
 //! 画面の代わりをする [`Harness`] が、返った依頼を当てる: 置き換えはテキストに当てて
-//! [`Event::TextChanged`] を返し、入力欄への文字入力（受け取らなかったキー）は下書きに入れる。
+//! [`TableEvent::TextChanged`] を返し、入力欄への文字入力（受け取らなかったキー）は下書きに入れる。
 
 use std::mem;
 
@@ -33,7 +33,7 @@ struct Harness {
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
     /// 画面に頼んだこと（検索・コマンドライン・知らせ）
-    log: Vec<Command>,
+    log: Vec<TableEffect>,
     now: u64,
     /// 1 回の返事に置き換えが 2 つ以上あった
     double_replace: bool,
@@ -83,7 +83,7 @@ impl Harness {
     /// 絞り込みの条件を変える
     fn filter(&mut self, query: &str) {
         self.filter = query.to_string();
-        self.send(Event::Filtered);
+        self.send(TableEvent::Filtered);
     }
 
     /// 画面に並ぶ行
@@ -98,7 +98,7 @@ impl Harness {
     }
 
     /// 起きたことを渡して、返った依頼を当てる。受け取らなかったら false
-    fn send(&mut self, event: Event<'_>) -> bool {
+    fn send(&mut self, event: TableEvent<'_>) -> bool {
         let sheet = self.sheet();
         let (draft, caret) = self.editor.clone().unwrap_or_default();
         let shown = self.shown(&sheet);
@@ -114,34 +114,34 @@ impl Harness {
                 caret,
             },
         };
-        let Reaction::Handled(commands) = self.table.handle(event, &view) else {
+        let Reaction::Handled(effects) = self.table.handle(event, &view) else {
             return false;
         };
-        let replaces = commands
+        let replaces = effects
             .iter()
-            .filter(|command| matches!(command, Command::Replace(_)))
+            .filter(|effect| matches!(effect, TableEffect::Replace(_)))
             .count();
         self.double_replace |= replaces > 1;
-        for command in commands {
-            self.apply(command);
+        for effect in effects {
+            self.apply(effect);
         }
         true
     }
 
-    fn apply(&mut self, command: Command) {
-        match command {
-            Command::Replace(replacement) => {
+    fn apply(&mut self, effect: TableEffect) {
+        match effect {
+            TableEffect::Replace(replacement) => {
                 let before = self.text.clone();
                 self.text
                     .replace_range(replacement.range.clone(), &replacement.text);
                 self.undo.push((before, replacement.range.start));
                 self.redo.clear();
                 // エディタのカーソルは、入れた文字列の後ろに来る
-                self.send(Event::TextChanged {
+                self.send(TableEvent::TextChanged {
                     offset: replacement.range.start + replacement.text.len(),
                 });
             }
-            Command::OpenCellEditor { text, caret } => {
+            TableEffect::OpenCellEditor { text, caret } => {
                 let at = match caret {
                     Caret::Start => 0,
                     Caret::End | Caret::SelectAll => text.len(),
@@ -149,20 +149,20 @@ impl Harness {
                 self.selected_all = caret == Caret::SelectAll;
                 self.editor = Some((text, at));
             }
-            Command::CloseCellEditor => self.editor = None,
-            Command::Copy(text) => self.clipboard = Some(text),
-            Command::Undo => {
+            TableEffect::CloseCellEditor => self.editor = None,
+            TableEffect::Copy(text) => self.clipboard = Some(text),
+            TableEffect::Undo => {
                 if let Some((before, at)) = self.undo.pop() {
                     let current = mem::replace(&mut self.text, before);
                     self.redo.push((current, at));
-                    self.send(Event::TextChanged { offset: at });
+                    self.send(TableEvent::TextChanged { offset: at });
                 }
             }
-            Command::Redo => {
+            TableEffect::Redo => {
                 if let Some((after, at)) = self.redo.pop() {
                     let current = mem::replace(&mut self.text, after);
                     self.undo.push((current, at));
-                    self.send(Event::TextChanged { offset: at });
+                    self.send(TableEvent::TextChanged { offset: at });
                 }
             }
             other => self.log.push(other),
@@ -187,7 +187,7 @@ impl Harness {
                 modifier,
                 at: Millis(self.now),
             };
-            if !self.send(Event::Key(input)) {
+            if !self.send(TableEvent::Key(input)) {
                 self.type_into_editor(key, modifier);
             }
         }
@@ -236,7 +236,7 @@ impl Harness {
     }
 
     fn press(&mut self, row: usize, column: usize) {
-        self.send(Event::Pressed {
+        self.send(TableEvent::Pressed {
             pos: CellPos::new(row, column),
             extend: false,
         });
@@ -245,8 +245,8 @@ impl Harness {
     fn notices(&self) -> Vec<Notice> {
         self.log
             .iter()
-            .filter_map(|command| match command {
-                Command::Notify(notice) => Some(*notice),
+            .filter_map(|effect| match effect {
+                TableEffect::Notify(notice) => Some(*notice),
                 _ => None,
             })
             .collect()
@@ -339,7 +339,7 @@ fn moves_with_count() {
 #[test]
 fn platform_keys_are_left_to_app_shortcuts() {
     let cmd = |key| {
-        Event::Key(KeyInput {
+        TableEvent::Key(KeyInput {
             key,
             modifier: Modifier::Platform,
             at: Millis(0),
@@ -865,10 +865,10 @@ fn requests_search_and_command_line() {
     assert_eq!(
         table.log,
         [
-            Command::Find(FindRequest::Open),
-            Command::Find(FindRequest::Next),
-            Command::Find(FindRequest::Previous),
-            Command::OpenCommandLine,
+            TableEffect::Find(FindRequest::Open),
+            TableEffect::Find(FindRequest::Next),
+            TableEffect::Find(FindRequest::Previous),
+            TableEffect::OpenCommandLine,
         ]
     );
 }
@@ -905,7 +905,7 @@ fn read_only_does_not_edit() {
     // 動く・選ぶ・ヤンクはできる
     table.keys("jvly");
     assert_eq!(table.cursor(), (1, 0));
-    table.send(Event::Copy);
+    table.send(TableEvent::Copy);
     assert_eq!(table.clipboard.as_deref(), Some("d"));
 }
 
@@ -926,9 +926,9 @@ fn unclosed_quote_does_not_edit() {
 fn read_only_ignores_cut_paste_and_menu_actions() {
     let mut table = Harness::new(TABLE);
     table.access = Access::ReadOnly;
-    table.send(Event::Cut);
-    table.send(Event::Paste("x"));
-    table.send(Event::Do(TableAction::DeleteRows));
+    table.send(TableEvent::Cut);
+    table.send(TableEvent::Paste("x"));
+    table.send(TableEvent::Do(TableAction::DeleteRows));
     assert_eq!(table.text, TABLE);
 }
 
@@ -937,7 +937,7 @@ fn read_only_ignores_cut_paste_and_menu_actions() {
 fn double_clicking_the_cell_being_edited_keeps_the_draft() {
     let mut table = Harness::new(TABLE);
     table.keys("jlax");
-    table.send(Event::DoubleClicked(CellPos::new(1, 1)));
+    table.send(TableEvent::DoubleClicked(CellPos::new(1, 1)));
     assert_eq!(table.draft(), Some("ex"));
     assert_eq!(table.text, TABLE);
 }
@@ -983,10 +983,10 @@ fn notices_read_in_english() {
     assert!(Notice::UnclosedQuote.is_error());
     assert!(!Notice::RowsYanked(3).is_error());
     assert_eq!(Notice::FewerRows(3).to_string(), "3 fewer rows");
-    assert_eq!(Reaction::PassThrough.commands(), []);
+    assert_eq!(Reaction::PassThrough.effects(), []);
     assert_eq!(
-        Reaction::Handled(vec![Command::CloseCellEditor]).commands(),
-        [Command::CloseCellEditor]
+        Reaction::Handled(vec![TableEffect::CloseCellEditor]).effects(),
+        [TableEffect::CloseCellEditor]
     );
 }
 
@@ -996,8 +996,8 @@ fn notices_read_in_english() {
 fn tab_requests(table: &mut Harness) -> Vec<TabRequest> {
     mem::take(&mut table.log)
         .into_iter()
-        .filter_map(|command| match command {
-            Command::Tabs(request) => Some(request),
+        .filter_map(|effect| match effect {
+            TableEffect::Tabs(request) => Some(request),
             _ => None,
         })
         .collect()
@@ -1366,18 +1366,27 @@ fn leader_runs_app_commands_in_the_table() {
     assert_eq!(table.table.pending_keys(), "<Leader>");
     assert_eq!(hinted_keys(&table), ["f"]);
     table.keys("f");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
     assert_eq!(table.table.pending_keys(), "");
     assert_eq!(table.cursor(), (0, 0));
 
     let mut table = with_leader(' ');
     table.keys("vj f");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
     assert_eq!(table.selection(), Some((0, 0, 1, 0)));
 
     let mut table = with_leader(' ');
     table.keys("2 fj");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
     assert_eq!(table.cursor(), (1, 0), "回数は残らない");
 
     // 割り当てのないキー・数字は打ちかけごと捨てる
@@ -1406,7 +1415,10 @@ fn leader_can_be_another_key_in_the_table() {
     table.keys(",");
     assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
     table.keys("f");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
 }
 
 /// キーの割り当ての表を差し替えると、表のキーとキーガイドも変わる（`h` `l` と `t` `T` を入れ替えた表）
@@ -1521,19 +1533,19 @@ fn click_moves_to_cell_and_drag_selects_range() {
     table.press(1, 1);
     assert_eq!(table.cursor(), (1, 1));
     assert_eq!(table.selection(), None);
-    table.send(Event::Dragged(CellPos::new(1, 1)));
+    table.send(TableEvent::Dragged(CellPos::new(1, 1)));
     assert_eq!(table.selection(), None, "同じセルの上では選ばない");
-    table.send(Event::Dragged(CellPos::new(2, 2)));
-    table.send(Event::Dragged(CellPos::new(3, 0)));
+    table.send(TableEvent::Dragged(CellPos::new(2, 2)));
+    table.send(TableEvent::Dragged(CellPos::new(3, 0)));
     assert_eq!(table.selection(), Some((1, 0, 3, 1)));
     table.press(0, 0);
     assert_eq!(table.selection(), None);
-    table.send(Event::Pressed {
+    table.send(TableEvent::Pressed {
         pos: CellPos::new(2, 1),
         extend: true,
     });
     assert_eq!(table.selection(), Some((0, 0, 2, 1)));
-    table.send(Event::Pressed {
+    table.send(TableEvent::Pressed {
         pos: CellPos::new(1, 2),
         extend: true,
     });
@@ -1560,12 +1572,12 @@ fn clicking_other_cell_while_editing_commits_then_moves() {
 fn double_click_starts_editing() {
     let mut table = Harness::new(TABLE);
     table.press(1, 1);
-    table.send(Event::DoubleClicked(CellPos::new(1, 1)));
+    table.send(TableEvent::DoubleClicked(CellPos::new(1, 1)));
     assert_eq!(table.editor, Some(("e".to_string(), 1)));
     // 書いている途中に別のセルをダブルクリックすると、確定してそのセルを書き始める
     table.keys("x");
     table.press(0, 0);
-    table.send(Event::DoubleClicked(CellPos::new(0, 0)));
+    table.send(TableEvent::DoubleClicked(CellPos::new(0, 0)));
     assert_eq!(table.text, "a,b,c\nd,ex,f\ng,h,i\nj,k,l\n");
     assert_eq!(table.draft(), Some("a"));
 }
@@ -1574,28 +1586,28 @@ fn double_click_starts_editing() {
 fn clicking_row_number_or_column_header_selects_it() {
     let mut table = Harness::new(TABLE);
     table.press(0, 1);
-    table.send(Event::RowPressed {
+    table.send(TableEvent::RowPressed {
         row: 1,
         extend: false,
     });
     assert_eq!(table.table.mode(), ModeKind::VisualLine);
     assert_eq!(table.selection(), Some((1, 0, 1, 2)));
     assert_eq!(table.cursor(), (1, 1), "列は保つ");
-    table.send(Event::RowDragged(3));
+    table.send(TableEvent::RowDragged(3));
     assert_eq!(table.selection(), Some((1, 0, 3, 2)));
-    table.send(Event::RowPressed {
+    table.send(TableEvent::RowPressed {
         row: 0,
         extend: true,
     });
     assert_eq!(table.selection(), Some((0, 0, 1, 2)));
-    table.send(Event::ColumnPressed {
+    table.send(TableEvent::ColumnPressed {
         column: 2,
         extend: false,
     });
     assert_eq!(table.table.mode(), ModeKind::VisualBlock);
     assert_eq!(table.selection(), Some((0, 2, 3, 2)));
     assert_eq!(table.cursor(), (0, 2), "行は保つ");
-    table.send(Event::ColumnPressed {
+    table.send(TableEvent::ColumnPressed {
         column: 1,
         extend: true,
     });
@@ -1610,10 +1622,10 @@ fn clicking_row_number_or_column_header_selects_it() {
 #[test]
 fn copy_puts_tab_separated_text_on_clipboard() {
     let mut table = Harness::new("a,\"p,q\"\nc,d\n");
-    table.send(Event::Copy);
+    table.send(TableEvent::Copy);
     assert_eq!(table.clipboard.as_deref(), Some("a"));
     table.keys("vjl");
-    table.send(Event::Copy);
+    table.send(TableEvent::Copy);
     assert_eq!(table.clipboard.as_deref(), Some("a\tp,q\nc\td"));
     assert_eq!(table.table.mode(), ModeKind::Visual, "選んだまま");
 }
@@ -1622,7 +1634,7 @@ fn copy_puts_tab_separated_text_on_clipboard() {
 fn cut_copies_and_clears() {
     let mut table = Harness::new(TABLE);
     table.keys("vl");
-    table.send(Event::Cut);
+    table.send(TableEvent::Cut);
     assert_eq!(table.clipboard.as_deref(), Some("a\tb"));
     assert_eq!(table.text, ",,c\nd,e,f\ng,h,i\nj,k,l\n");
     assert_eq!(table.selection(), None);
@@ -1632,19 +1644,19 @@ fn cut_copies_and_clears() {
 fn pastes_from_clipboard() {
     let mut table = Harness::new(TABLE);
     table.keys("jl");
-    table.send(Event::Paste("1\t2\n3\t4\n"));
+    table.send(TableEvent::Paste("1\t2\n3\t4\n"));
     assert_eq!(table.text, "a,b,c\nd,1,2\ng,3,4\nj,k,l\n");
     assert_eq!(table.cursor(), (1, 1));
     // カンマでは分けない（1 つの値として、クォートして入れる）
-    table.send(Event::Paste("x,y"));
+    table.send(TableEvent::Paste("x,y"));
     assert_eq!(table.text, "a,b,c\nd,\"x,y\",2\ng,3,4\nj,k,l\n");
     // 値が 1 つなら、選んだ範囲を埋める
     table.keys("gg0vj");
-    table.send(Event::Paste("z"));
+    table.send(TableEvent::Paste("z"));
     assert_eq!(table.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,l\n");
     // 表からはみ出す分は、行と列を足す
     table.keys("G$");
-    table.send(Event::Paste("1\t2\n3\t4"));
+    table.send(TableEvent::Paste("1\t2\n3\t4"));
     assert_eq!(table.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,1,2\n,,3,4\n");
 }
 
@@ -1652,10 +1664,10 @@ fn pastes_from_clipboard() {
 fn selects_all() {
     let mut table = Harness::new(TABLE);
     table.keys("jl");
-    table.send(Event::SelectAll);
+    table.send(TableEvent::SelectAll);
     assert_eq!(table.selection(), Some((0, 0, 3, 2)));
     assert_eq!(table.cursor(), (1, 1), "カーソルは動かさない");
-    table.send(Event::Copy);
+    table.send(TableEvent::Copy);
     assert_eq!(
         table.clipboard.as_deref(),
         Some("a\tb\tc\nd\te\tf\ng\th\ti\nj\tk\tl")
@@ -1670,7 +1682,7 @@ fn selects_all() {
 fn inserts_and_deletes_rows_and_columns() {
     let mut table = Harness::new("a,b\nc,d\n");
     let act = |table: &mut Harness, action| {
-        table.send(Event::Do(action));
+        table.send(TableEvent::Do(action));
         (table.text.clone(), table.cursor())
     };
     assert_eq!(
@@ -1710,17 +1722,17 @@ fn inserts_and_deletes_rows_and_columns() {
 fn sorts_rows_by_cursor_column() {
     let mut table = Harness::new("name,n\nb,10\na,9\nc,100\n");
     table.keys("jjl");
-    table.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
+    table.send(TableEvent::Do(TableAction::Sort(Order::Ascending.into())));
     assert_eq!(
         table.text, "name,n\na,9\nb,10\nc,100\n",
         "見出しは動かさない"
     );
     assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
-    table.send(Event::Do(TableAction::Sort(Order::Descending.into())));
+    table.send(TableEvent::Do(TableAction::Sort(Order::Descending.into())));
     assert_eq!(table.text, "name,n\nc,100\nb,10\na,9\n");
     // 行を選んでいれば、その行だけ（見出しの行も動く。数は文字列より前）
     table.keys("ggVj");
-    table.send(Event::Do(TableAction::Sort(Order::Ascending.into())));
+    table.send(TableEvent::Do(TableAction::Sort(Order::Ascending.into())));
     assert_eq!(table.text, "c,100\nname,n\nb,10\na,9\n");
     assert_eq!(table.selection(), None);
     // 1 回で元に戻せる
@@ -1735,12 +1747,12 @@ fn external_change_closes_selection_and_follows_editor_cursor() {
     let mut table = Harness::new(TABLE);
     table.keys("vj");
     table.text = "a,b\nc,d\n".to_string();
-    table.send(Event::TextChanged { offset: 6 });
+    table.send(TableEvent::TextChanged { offset: 6 });
     assert_eq!(table.selection(), None);
     assert_eq!(table.cursor(), (1, 1));
     table.keys("sx");
     table.text = "a\n".to_string();
-    table.send(Event::TextChanged { offset: 0 });
+    table.send(TableEvent::TextChanged { offset: 0 });
     assert_eq!(table.editor, None, "書きかけは捨てる");
     assert_eq!(table.cursor(), (0, 0));
     assert_eq!(table.table.mode(), ModeKind::Normal);
@@ -1759,10 +1771,10 @@ fn clamps_cursor_when_table_shrinks() {
 fn moves_to_cell_at_position_from_search() {
     let mut table = Harness::new(TABLE);
     table.keys("v");
-    table.send(Event::Located { offset: 8 });
+    table.send(TableEvent::Located { offset: 8 });
     assert_eq!(table.cursor(), (1, 1));
     assert_eq!(table.selection(), None);
-    table.send(Event::Opened { offset: 20 });
+    table.send(TableEvent::Opened { offset: 20 });
     assert_eq!(table.cursor(), (3, 1));
 }
 
@@ -1770,12 +1782,12 @@ fn moves_to_cell_at_position_from_search() {
 fn commits_when_input_loses_focus() {
     let mut table = Harness::new(TABLE);
     table.keys("sx");
-    table.send(Event::CellEditorBlurred);
+    table.send(TableEvent::CellEditorBlurred);
     assert_eq!(table.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
     assert_eq!(table.editor, None);
     assert_eq!(table.cursor(), (0, 0));
     // 書いていないときは何もしない
-    table.send(Event::CellEditorBlurred);
+    table.send(TableEvent::CellEditorBlurred);
     assert_eq!(table.undo.len(), 1);
 }
 
@@ -1851,7 +1863,7 @@ fn filtered_row_selection_covers_only_shown_rows() {
     let mut table = filtered("tokyo");
     table.keys("jVG");
     assert_eq!(table.selection(), Some((1, 0, 5, 1)));
-    table.send(Event::Copy);
+    table.send(TableEvent::Copy);
     assert_eq!(
         table.clipboard.as_deref(),
         Some("ann\ttokyo\ncid\ttokyo\neve\ttokyo")
@@ -1873,7 +1885,7 @@ fn filtered_cell_selection_clears_only_shown_rows() {
     // 1 つの値を選んだ範囲に貼るときも同じ
     let mut table = filtered("tokyo");
     table.keys("jlvG");
-    table.send(Event::Paste("x"));
+    table.send(TableEvent::Paste("x"));
     assert_eq!(
         table.text,
         "name,city\nann,x\nbob,osaka\ncid,x\ndan,kyoto\neve,x\n"
@@ -1884,7 +1896,7 @@ fn filtered_cell_selection_clears_only_shown_rows() {
 fn filtered_paste_fills_shown_rows_then_appends() {
     let mut table = filtered("tokyo");
     table.press(1, 0);
-    table.send(Event::Paste("x\ny\nz\nw"));
+    table.send(TableEvent::Paste("x\ny\nz\nw"));
     assert_eq!(
         table.text,
         "name,city\nx,tokyo\nbob,osaka\ny,tokyo\ndan,kyoto\nz,tokyo\nw\n"
@@ -1920,7 +1932,7 @@ fn row_added_while_filtered_stays_until_edit_ends() {
 fn jumping_to_hidden_row_reveals_it() {
     let mut table = filtered("tokyo");
     let offset = PEOPLE.find("bob").unwrap();
-    table.send(Event::Located { offset });
+    table.send(TableEvent::Located { offset });
     assert_eq!(table.cursor(), (2, 0));
     assert_eq!(table.displayed(), [0, 1, 2, 3, 5]);
     // 行の番号を指したときも
@@ -1932,7 +1944,7 @@ fn jumping_to_hidden_row_reveals_it() {
 /// Markdown の表としてコピーして、クリップボードの中身を返す
 fn copied_markdown(table: &mut Harness) -> String {
     table.clipboard = None;
-    table.send(Event::CopyMarkdown);
+    table.send(TableEvent::CopyMarkdown);
     table.clipboard.clone().expect("copied")
 }
 
@@ -2121,7 +2133,7 @@ fn markdown_copy_is_left_to_the_cell_editor_while_editing() {
     let mut table = Harness::new(PRICES);
     table.keys("i");
     table.clipboard = None;
-    table.send(Event::CopyMarkdown);
+    table.send(TableEvent::CopyMarkdown);
     assert_eq!(table.clipboard, None);
     assert!(table.editor.is_some(), "書いている途中のまま");
 }
@@ -2170,7 +2182,7 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     let mut table = Harness::new(text);
     table.keys("jjl");
     let keys = sort_keys(&table, "city -n");
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(
         table.text, "name,city,n\na,osaka,2\nd,osaka,1\nc,tokyo,10\nb,tokyo,2\n",
         "見出しは動かさない。city が同じ行は n の大きい順"
@@ -2178,12 +2190,9 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
     assert_eq!(
         table.log.last(),
-        Some(&Command::NotifySorted(crate::sheet::sort_query::describe(
-            &table.sheet(),
-            text,
-            Some(0),
-            &keys
-        ))),
+        Some(&TableEffect::NotifySorted(
+            crate::sheet::sort_query::describe(&table.sheet(), text, Some(0), &keys)
+        )),
         "鍵の並び（city、n の降順）を知らせる"
     );
     // 1 回で元に戻せる
@@ -2192,7 +2201,7 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     // 行を選んでいれば、その行だけ
     table.keys("ggjVj");
     let keys = sort_keys(&table, "name");
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(
         table.text,
         "name,city,n\na,osaka,2\nb,tokyo,2\nc,tokyo,10\nd,osaka,1\n"
@@ -2207,7 +2216,7 @@ fn undoing_a_sort_returns_to_the_cell_before_sorting() {
     let mut table = Harness::new(text);
     table.keys("jl");
     let keys = sort_keys(&table, "city");
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "name,city\ncid,kyoto\nbob,osaka\nann,tokyo\n");
     // 並べ替えたあとで動いても
     table.keys("jj");
@@ -2241,7 +2250,7 @@ fn undo_returns_to_the_latest_cell_left_from_that_text() {
     assert_eq!(table.cursor(), (3, 2));
     // 表の外で変わった（同じテキストに戻ったのでもない）
     table.text = "a,b,c\nd,e,f\nz,h,i\nj,k,l\n".to_string();
-    table.send(Event::TextChanged { offset: 12 });
+    table.send(TableEvent::TextChanged { offset: 12 });
     assert_eq!(table.cursor(), (2, 0));
 }
 
@@ -2250,16 +2259,13 @@ fn sorting_sorted_rows_still_reports_the_keys() {
     let mut table = Harness::new("name,n\na,1\nb,2\n");
     let keys = sort_keys(&table, "n:num");
     let before = table.log.len();
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         table.log[before..],
-        [Command::NotifySorted(crate::sheet::sort_query::describe(
-            &table.sheet(),
-            &table.text,
-            Some(0),
-            &keys
-        ))],
+        [TableEffect::NotifySorted(
+            crate::sheet::sort_query::describe(&table.sheet(), &table.text, Some(0), &keys)
+        )],
         "並びが変わらなくても、置き換えずに知らせる"
     );
 }
@@ -2276,12 +2282,12 @@ fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
         .resolve(&table.sheet(), text, Some(1))
         .ready()
         .expect("keys");
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "exported,2026\nname,n\na,1\nb,2\n");
     let sorted = describe(&table.sheet(), text, Some(1), &keys);
     assert_eq!(sorted.keys().len(), 1);
     assert_eq!(sorted.keys()[0].0, "name", "1 行目の exported ではない");
-    assert_eq!(table.log.last(), Some(&Command::NotifySorted(sorted)));
+    assert_eq!(table.log.last(), Some(&TableEffect::NotifySorted(sorted)));
 }
 
 #[test]
@@ -2289,7 +2295,7 @@ fn read_only_does_not_sort_by_keys() {
     let mut table = Harness::new("name,n\nb,2\na,1\n");
     table.access = Access::ReadOnly;
     let keys = sort_keys(&table, "name");
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "name,n\nb,2\na,1\n");
     assert_eq!(table.notices(), [Notice::ReadOnly]);
 }
@@ -2298,7 +2304,7 @@ fn read_only_does_not_sort_by_keys() {
 fn filtered_sort_by_keys_also_orders_hidden_rows() {
     let mut table = filtered("tokyo");
     let keys = sort_keys(&table, "city -name");
-    table.send(Event::SortByKeys(&keys));
+    table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(
         table.text,
         "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n"
@@ -2308,7 +2314,7 @@ fn filtered_sort_by_keys_also_orders_hidden_rows() {
 #[test]
 fn filtered_sort_also_reorders_shown_rows() {
     let mut table = filtered("tokyo");
-    table.send(Event::Do(TableAction::Sort(Order::Descending.into())));
+    table.send(TableEvent::Do(TableAction::Sort(Order::Descending.into())));
     assert_eq!(
         table.text,
         "name,city\neve,tokyo\ndan,kyoto\ncid,tokyo\nbob,osaka\nann,tokyo\n"
@@ -2363,7 +2369,7 @@ proptest! {
         for (key, modifier) in keys {
             table.now += 50;
             let input = KeyInput { key, modifier, at: Millis(table.now) };
-            if !table.send(Event::Key(input)) {
+            if !table.send(TableEvent::Key(input)) {
                 table.type_into_editor(key, modifier);
             }
             let sheet = table.sheet();
@@ -2387,7 +2393,7 @@ proptest! {
     fn written_value_becomes_cell_value(value in "[ab,\"\n\t あ]{0,6}", row in 0usize..4, column in 0usize..3) {
         let mut table = Harness::plain(TABLE);
         table.press(row, column);
-        table.send(Event::DoubleClicked(CellPos::new(row, column)));
+        table.send(TableEvent::DoubleClicked(CellPos::new(row, column)));
         table.editor = Some((value.clone(), value.len()));
         table.keys("<Tab>");
         let sheet = table.sheet();
@@ -2404,7 +2410,7 @@ proptest! {
 fn read_only_cut_does_not_copy() {
     let mut table = Harness::new(TABLE);
     table.access = Access::ReadOnly;
-    table.send(Event::Cut);
+    table.send(TableEvent::Cut);
     assert_eq!(table.clipboard, None);
     assert_eq!(table.text, TABLE);
 }
@@ -2414,7 +2420,7 @@ fn read_only_cut_does_not_copy() {
 fn cut_while_editing_a_cell_leaves_the_table_alone() {
     let mut table = Harness::new(TABLE);
     table.keys("ax");
-    table.send(Event::Cut);
+    table.send(TableEvent::Cut);
     assert_eq!(table.clipboard, None);
     assert_eq!(table.text, TABLE);
     assert_eq!(table.draft(), Some("ax"));
@@ -2434,7 +2440,7 @@ fn shift_press_after_a_row_selection_extends_from_the_cursor() {
     let mut table = Harness::new(TABLE);
     table.keys("Vj");
     assert_eq!(table.selection(), Some((0, 0, 1, 2)));
-    table.send(Event::Pressed {
+    table.send(TableEvent::Pressed {
         pos: CellPos::new(2, 2),
         extend: true,
     });

@@ -1,7 +1,7 @@
 //! 1 つのウインドウのタブの並び（選択・並べ替え・ピン留め・閉じる）の状態機械。
 //!
 //! 不変条件（フィールドを公開せず、操作の中で保つ）:
-//! - タブは 1 つ以上ある。最後のタブを閉じたら、ウインドウを閉じるよう [`TabsCommand::CloseWindow`] を返す。
+//! - タブは 1 つ以上ある。最後のタブを閉じたら、ウインドウを閉じるよう [`TabsEffect::CloseWindow`] を返す。
 //! - 選んでいるタブは並びの中にある（番号で持たず ID で持つ）。
 //! - ピン留めしたタブは左端に寄っている（ピン留めしたタブの後ろにピン留めしていないタブだけが並ぶ）。
 //! - 前に選んでいたタブ（`Ctrl-^` で戻る先）は、あれば並びの中にあり、選んでいるタブと違う。
@@ -69,7 +69,7 @@ pub enum TabsEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TabsCommand {
+pub enum TabsEffect {
     /// このタブのドキュメントを見せる
     Show(DocumentId),
     /// このドキュメントを片付ける（タブを閉じた）
@@ -158,23 +158,23 @@ impl Tabs {
         self.order.partition_point(|tab| tab.pin == Pin::Pinned)
     }
 
-    fn select(&mut self, id: DocumentId) -> Vec<TabsCommand> {
+    fn select(&mut self, id: DocumentId) -> Vec<TabsEffect> {
         if self.index_of(id).is_none() || id == self.selected {
             return Vec::new();
         }
         self.alternate = Some(self.selected);
         self.selected = id;
-        vec![TabsCommand::Show(id)]
+        vec![TabsEffect::Show(id)]
     }
 
-    fn select_at(&mut self, index: usize) -> Vec<TabsCommand> {
+    fn select_at(&mut self, index: usize) -> Vec<TabsEffect> {
         match self.order.get(index) {
             Some(tab) => self.select(tab.id),
             None => Vec::new(),
         }
     }
 
-    pub fn handle(&mut self, event: TabsEvent) -> Vec<TabsCommand> {
+    pub fn handle(&mut self, event: TabsEvent) -> Vec<TabsEffect> {
         match event {
             TabsEvent::Open(id) => {
                 if self.index_of(id).is_some() {
@@ -240,24 +240,24 @@ impl Tabs {
         }
     }
 
-    fn close(&mut self, id: DocumentId, mode: CloseMode) -> Vec<TabsCommand> {
+    fn close(&mut self, id: DocumentId, mode: CloseMode) -> Vec<TabsEffect> {
         let Some(index) = self.index_of(id) else {
             return Vec::new();
         };
         if mode == CloseMode::Normal && self.order[index].pin == Pin::Pinned {
-            return vec![TabsCommand::PinnedNotClosed];
+            return vec![TabsEffect::PinnedNotClosed];
         }
         if self.order.len() == 1 {
             // タブを空にはしない（不変条件）。ウインドウごと閉じてもらう
-            return vec![TabsCommand::Discard(id), TabsCommand::CloseWindow];
+            return vec![TabsEffect::Discard(id), TabsEffect::CloseWindow];
         }
         self.order.remove(index);
-        let mut commands = vec![TabsCommand::Discard(id)];
+        let mut effects = vec![TabsEffect::Discard(id)];
         if id == self.selected {
             // 右隣、なければ左隣を選ぶ（前に選んでいたタブは、選び直したタブでなければそのまま）
             let next = self.order[index.min(self.order.len() - 1)].id;
             self.selected = next;
-            commands.push(TabsCommand::Show(next));
+            effects.push(TabsEffect::Show(next));
         }
         if self
             .alternate
@@ -265,7 +265,7 @@ impl Tabs {
         {
             self.alternate = None;
         }
-        commands
+        effects
     }
 }
 
@@ -307,14 +307,14 @@ mod tests {
         let mut tabs = tabs(3);
         assert_eq!(
             tabs.handle(TabsEvent::Open(id(9))),
-            [TabsCommand::Show(id(9))]
+            [TabsEffect::Show(id(9))]
         );
         assert_eq!(order(&tabs), [1, 9, 2, 3]);
         assert_eq!(tabs.selected(), id(9));
         // 開いているものはそれを選ぶだけ
         assert_eq!(
             tabs.handle(TabsEvent::Open(id(3))),
-            [TabsCommand::Show(id(3))]
+            [TabsEffect::Show(id(3))]
         );
         assert_eq!(order(&tabs), [1, 9, 2, 3]);
     }
@@ -324,21 +324,21 @@ mod tests {
         let mut tabs = tabs(4);
         assert_eq!(
             tabs.handle(TabsEvent::SelectIndex(2)),
-            [TabsCommand::Show(id(3))]
+            [TabsEffect::Show(id(3))]
         );
         assert_eq!(tabs.handle(TabsEvent::SelectIndex(8)), []);
         assert_eq!(
             tabs.handle(TabsEvent::SelectLast),
-            [TabsCommand::Show(id(4))]
+            [TabsEffect::Show(id(4))]
         );
         // 端では反対の端へ
         assert_eq!(
             tabs.handle(TabsEvent::SelectNext),
-            [TabsCommand::Show(id(1))]
+            [TabsEffect::Show(id(1))]
         );
         assert_eq!(
             tabs.handle(TabsEvent::SelectPrevious),
-            [TabsCommand::Show(id(4))]
+            [TabsEffect::Show(id(4))]
         );
     }
 
@@ -348,17 +348,17 @@ mod tests {
         tabs.handle(TabsEvent::Select(id(2)));
         assert_eq!(
             tabs.handle(TabsEvent::Close(id(2), CloseMode::Normal)),
-            [TabsCommand::Discard(id(2)), TabsCommand::Show(id(3))]
+            [TabsEffect::Discard(id(2)), TabsEffect::Show(id(3))]
         );
         assert_eq!(
             tabs.handle(TabsEvent::Close(id(3), CloseMode::Normal)),
-            [TabsCommand::Discard(id(3)), TabsCommand::Show(id(1))]
+            [TabsEffect::Discard(id(3)), TabsEffect::Show(id(1))]
         );
         // 選んでいないタブを閉じても選択は変わらない
         let mut other = self::tabs(2);
         assert_eq!(
             other.handle(TabsEvent::Close(id(2), CloseMode::Normal)),
-            [TabsCommand::Discard(id(2))]
+            [TabsEffect::Discard(id(2))]
         );
         assert_eq!(other.selected(), id(1));
     }
@@ -368,7 +368,7 @@ mod tests {
         let mut tabs = tabs(1);
         assert_eq!(
             tabs.handle(TabsEvent::Close(id(1), CloseMode::Normal)),
-            [TabsCommand::Discard(id(1)), TabsCommand::CloseWindow]
+            [TabsEffect::Discard(id(1)), TabsEffect::CloseWindow]
         );
         assert_eq!(tabs.tabs().len(), 1, "並びは空にしない");
     }
@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(tabs.tabs()[0].pin, Pin::Pinned);
         assert_eq!(
             tabs.handle(TabsEvent::Close(id(3), CloseMode::Normal)),
-            [TabsCommand::PinnedNotClosed]
+            [TabsEffect::PinnedNotClosed]
         );
         // 新しいタブはピン留めより右に開く
         tabs.handle(TabsEvent::Select(id(3)));
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(order(&tabs), [2, 3, 4, 1]);
         assert_eq!(
             tabs.handle(TabsEvent::Close(id(2), CloseMode::Force)),
-            [TabsCommand::Discard(id(2))]
+            [TabsEffect::Discard(id(2))]
         );
     }
 
@@ -435,16 +435,16 @@ mod tests {
         // `tabs` は 3 を開いてから 1 を選んでいる
         assert_eq!(
             tabs.handle(TabsEvent::SelectAlternate),
-            [TabsCommand::Show(id(3))]
+            [TabsEffect::Show(id(3))]
         );
         assert_eq!(
             tabs.handle(TabsEvent::SelectAlternate),
-            [TabsCommand::Show(id(1))]
+            [TabsEffect::Show(id(1))]
         );
         tabs.handle(TabsEvent::SelectNext);
         assert_eq!(
             tabs.handle(TabsEvent::SelectAlternate),
-            [TabsCommand::Show(id(1))]
+            [TabsEffect::Show(id(1))]
         );
         // 前に選んでいたタブ（2）を閉じたら忘れる
         tabs.handle(TabsEvent::Close(id(2), CloseMode::Normal));
@@ -457,7 +457,7 @@ mod tests {
         assert_eq!(tabs.selected(), id(3));
         assert_eq!(
             tabs.handle(TabsEvent::SelectAlternate),
-            [TabsCommand::Show(id(1))]
+            [TabsEffect::Show(id(1))]
         );
         assert_eq!(Tabs::new(id(1)).handle(TabsEvent::SelectAlternate), []);
     }

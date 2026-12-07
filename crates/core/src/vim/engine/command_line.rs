@@ -6,7 +6,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Command, Prompt};
+use crate::vim::command::{Prompt, VimEffect};
 use crate::vim::state::{CommandLine, Mode, Operator, SmartCase, Typing};
 
 use super::Step;
@@ -32,7 +32,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             count,
             typing: Typing::NotYet,
         });
-        self.out.push(Command::OpenCommandLine(prompt));
+        self.out.push(VimEffect::OpenCommandLine(prompt));
     }
 
     /// 入力が変わった。検索なら、開いた位置から探して見つけた所を選ぶ（インクリメンタルサーチ。回数分探す。
@@ -65,7 +65,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             };
         }
         self.out
-            .push(Command::Select(found.unwrap_or(origin..origin)));
+            .push(VimEffect::Select(found.unwrap_or(origin..origin)));
     }
 
     pub(super) fn submit_command_line(&mut self, input: &str) {

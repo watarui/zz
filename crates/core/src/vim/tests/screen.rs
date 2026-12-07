@@ -2,7 +2,7 @@
 //! カーソルの行は Neovim（`nvim --clean --headless`。画面は 22 行、'scrolloff' は 0）で確かめた。
 
 use super::Harness;
-use crate::vim::command::{Command, ScreenPosition, TabRequest};
+use crate::vim::command::{ScreenPosition, TabRequest, VimEffect};
 use crate::vim::input::Viewport;
 
 /// `l1`〜`l100` の 100 行。カーソルは `line` 行目（0 始まり）の先頭、見えているのは `top` 行目からの 22 行
@@ -50,7 +50,7 @@ fn gt_and_capital_gt_switch_tabs() {
     for (keys, requests) in cases {
         let mut vim = Harness::new("|abc");
         vim.keys(keys);
-        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        let expected: Vec<VimEffect> = requests.iter().cloned().map(VimEffect::Tabs).collect();
         assert_eq!(vim.others, expected, "{keys}");
         assert_eq!(vim.vim.pending_keys(), "", "{keys}");
     }
@@ -80,7 +80,7 @@ fn brackets_b_and_capital_b_switch_tabs() {
     for (keys, requests) in cases {
         let mut vim = Harness::new("|abc");
         vim.keys(keys);
-        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        let expected: Vec<VimEffect> = requests.iter().cloned().map(VimEffect::Tabs).collect();
         assert_eq!(vim.others, expected, "{keys}");
         assert_eq!(vim.vim.pending_keys(), "", "{keys}");
     }
@@ -104,7 +104,7 @@ fn ctrl_caret_goes_back_to_the_tab_you_came_from() {
     for (keys, requests) in cases {
         let mut vim = Harness::new("|abc");
         vim.keys(keys);
-        let expected: Vec<Command> = requests.iter().cloned().map(Command::Tabs).collect();
+        let expected: Vec<VimEffect> = requests.iter().cloned().map(VimEffect::Tabs).collect();
         assert_eq!(vim.others, expected, "{keys}");
         assert_eq!(vim.vim.pending_keys(), "", "{keys}");
     }
@@ -115,7 +115,7 @@ fn ctrl_caret_goes_back_to_the_tab_you_came_from() {
         let tabs = vim
             .others
             .iter()
-            .any(|command| matches!(command, Command::Tabs(_)));
+            .any(|effect| matches!(effect, VimEffect::Tabs(_)));
         assert!(!tabs, "{keys}");
         assert_eq!(vim.marked(), after, "{keys}");
     }
@@ -160,14 +160,14 @@ fn z_keys_scroll_the_cursor_line_to_the_top_middle_and_bottom() {
     ] {
         let mut vim = hundred_lines(49, 30, 0);
         vim.keys(keys);
-        assert_eq!(vim.others, [Command::ScrollCursorTo(position)], "{keys}");
+        assert_eq!(vim.others, [VimEffect::ScrollCursorTo(position)], "{keys}");
         assert_eq!(cursor_line(&vim), 49, "{keys}");
     }
     // 回数があれば、その行へ動いてから（`10zt` は 10 行目を一番上に）
     let mut vim = hundred_lines(49, 30, 0);
     vim.keys("10zt");
     assert_eq!(cursor_line(&vim), 9);
-    assert_eq!(vim.others, [Command::ScrollCursorTo(ScreenPosition::Top)]);
+    assert_eq!(vim.others, [VimEffect::ScrollCursorTo(ScreenPosition::Top)]);
     // `z` のあとのほかのキーは `z` ごと捨てる（`zx` で文字を消さない）
     let mut vim = Harness::new("|abc");
     vim.keys("zx");
@@ -178,7 +178,7 @@ fn z_keys_scroll_the_cursor_line_to_the_top_middle_and_bottom() {
     vim.keys("vzz");
     assert_eq!(
         vim.others,
-        [Command::ScrollCursorTo(ScreenPosition::Center)]
+        [VimEffect::ScrollCursorTo(ScreenPosition::Center)]
     );
 }
 
@@ -198,7 +198,7 @@ fn ctrl_e_and_ctrl_y_scroll_and_keep_the_cursor_on_the_screen() {
         vim.keys(keys);
         assert_eq!(
             vim.others,
-            [Command::ScrollLines(scrolled)],
+            [VimEffect::ScrollLines(scrolled)],
             "{keys} at {line}"
         );
         assert_eq!(cursor_line(&vim), after, "{keys} at {line}");

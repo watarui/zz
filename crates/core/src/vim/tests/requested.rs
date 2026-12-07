@@ -7,7 +7,7 @@
 use super::Harness;
 use crate::config::TabWidth;
 use crate::vim::harness::FixedWidth;
-use crate::vim::{Command, ModeKind};
+use crate::vim::{ModeKind, VimEffect};
 
 /// `(テキスト, キー, 結果)` を順に確かめる
 fn check(cases: &[(&str, &str, &str)]) {
@@ -783,7 +783,7 @@ fn set_shiftwidth_changes_the_one_width() {
     ] {
         let mut vim = Harness::new("|x");
         vim.keys(command);
-        let width = Command::SetTabWidth(TabWidth::new(width).unwrap());
+        let width = VimEffect::SetTabWidth(TabWidth::new(width).unwrap());
         assert!(vim.others.contains(&width), "{command}");
         vim.keys(">>");
         assert_eq!(vim.text.as_str(), expected, "{command}");

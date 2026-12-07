@@ -1,8 +1,8 @@
 //! 検索・置換バー（エディタの上に出す）。
 //!
 //! 状態は `zz-core` の状態機械（`zz_core::app::find::FindBar`）。[`FindBar`] がそれと入力欄をまとめて持つ。
-//! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindCommand`]）のうちバーの中で
-//! 済むものは [`FindBar::handle`] が当て、エディタや知らせに触れるものは [`FindEffect`] として
+//! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindEffect`]）のうちバーの中で
+//! 済むものは [`FindBar::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
 //! [`DocumentView`] に返す。
 
 use std::ops::Range;
@@ -20,7 +20,7 @@ use gpui_kit::{
     ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{Field, FindBar as Machine, FindCommand, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{Field, FindBar as Machine, FindEffect, FindEvent, FindNotice, Panel};
 use zz_core::search::marks::Mark;
 use zz_core::search::{CaseSensitivity, Direction, PatternSyntax};
 use zz_core::text::TextSource;
@@ -43,7 +43,7 @@ pub(super) const REPLACEMENT_ID: &str = "find-replacement";
 /// バーの中で済むこと（入力欄に検索語を入れてフォーカスを置く）は [`FindBar::handle`] が済ませ、
 /// エディタ・フォーカスの置き場所・知らせに触れることだけを返す
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum FindEffect {
+pub(super) enum FindBarEffect {
     /// 範囲を選んで、見える位置までスクロールする
     Select(Range<usize>),
     /// テキストを置き換える（読み取り専用なら止める）
@@ -226,27 +226,27 @@ impl FindBar {
         text: (&TextCopy, u64),
         window: &mut Window,
         cx: &mut Context<DocumentView>,
-    ) -> Vec<FindEffect> {
-        let commands = {
+    ) -> Vec<FindBarEffect> {
+        let effects = {
             let state = editor.read(cx);
             let (copy, version) = text;
             let source = SharedSource::new(state.text(), copy, version);
             self.machine.handle(event, &source, state.selected_range())
         };
-        let mut effects = Vec::new();
-        for command in commands {
-            match command {
-                FindCommand::FocusField => self.focus_pattern(window, cx),
-                FindCommand::Beep => {}
-                FindCommand::Select(range) => effects.push(FindEffect::Select(range)),
-                FindCommand::Replace { range, text } => {
-                    effects.push(FindEffect::Replace { range, text });
+        let mut bar_effects = Vec::new();
+        for effect in effects {
+            match effect {
+                FindEffect::FocusField => self.focus_pattern(window, cx),
+                FindEffect::Beep => {}
+                FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
+                FindEffect::Replace { range, text } => {
+                    bar_effects.push(FindBarEffect::Replace { range, text });
                 }
-                FindCommand::FocusEditor => effects.push(FindEffect::FocusEditor),
-                FindCommand::Notify(notice) => effects.push(FindEffect::Notify(notice)),
+                FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
+                FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
             }
         }
-        effects
+        bar_effects
     }
 
     /// 検索語の入力欄に今の検索語を入れ、フォーカスを置いて全体を選ぶ
@@ -280,7 +280,7 @@ impl DocumentView {
         let text = (&self.text_copy, self.document.version());
         for effect in self.find.handle(event, &self.state, text, window, cx) {
             match effect {
-                FindEffect::Select(range) => {
+                FindBarEffect::Select(range) => {
                     self.select(range, cx);
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）
@@ -288,7 +288,7 @@ impl DocumentView {
                     // 表表示なら、見つかった場所のセルへ動く
                     self.table_follow_editor(window, cx);
                 }
-                FindEffect::Replace { range, text } => {
+                FindBarEffect::Replace { range, text } => {
                     // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（置き換えたあとのテキストで探した
                     // 次の一致を選ぶ・置き換えた数を知らせる）は、置き換えなかったテキストには合わないので当てない
                     let change = TextChange::Replace { range, text: &text };
@@ -296,8 +296,8 @@ impl DocumentView {
                         break;
                     }
                 }
-                FindEffect::FocusEditor => self.sync_focus(window, cx),
-                FindEffect::Notify(notice) => self.notify(&notice),
+                FindBarEffect::FocusEditor => self.sync_focus(window, cx),
+                FindBarEffect::Notify(notice) => self.notify(&notice),
             }
         }
         cx.notify();

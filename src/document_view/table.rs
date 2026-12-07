@@ -3,7 +3,7 @@
 //! 状態は `zz-core` の状態機械（[`table::Table`]）。テキストはエディタコンポーネントが持ったままで（元に戻す履歴もそのまま）、
 //! ここは
 //! - テキストから索引（[`Sheet`]）を作って、表のコンポーネント（gpui-component の `DataTable`）に描かせ、
-//! - キー・マウス・クリップボードの操作を `TableEvent` にして渡し、返った依頼（`Command`）を
+//! - キー・マウス・クリップボードの操作を `TableEvent` にして渡し、返った依頼（`TableEffect`）を
 //!   エディタコンポーネントとセルの入力欄に当てる。
 //!
 //! `DataTable` に任せるのは、行と列の配置・見えている範囲だけを描くこと・スクロール・列の幅の変更。
@@ -19,7 +19,7 @@
 //! 表（[`TablePane`]。Entity）とタブの画面（`DocumentView`）の約束:
 //! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）にする。タブの画面は
 //!   ひとつの解釈器（`apply_table`）で並んだ順に当てる。
-//! - 道は 2 本。タブの画面から頼んだこと（起きたこと `TableEvent`・操作 [`Request`]）は、戻り値の `Outcome` で
+//! - 道は 2 本。タブの画面から頼んだこと（起きたこと `TableEvent`・操作 [`TableOp`]）は、戻り値の `Outcome` で
 //!   その場で受ける。表の中で始まったこと（セルのマウス・自分の入力欄。`Ui`）は、表が当ててから `cx.emit` で知らせる
 //!   （届くのは、いちばん外側の更新が終わったとき）。頼まれたことを `emit` で返したり、表の中で始まったことを
 //!   戻り値で返したりはしない。
@@ -29,7 +29,7 @@
 //!   アクションはタブの根の要素で受ける）。
 //!
 //! モジュールの分担:
-//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`Effect`] [`Request`]）・
+//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`TablePaneEffect`] [`TableOp`]）・
 //!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
 //!   読めるよう `crate::actions` に置く）
 //! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
@@ -45,7 +45,7 @@
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
 //! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
-//! - `menus`: 右クリックメニューと、操作（`Request`）を表に当てる所（並べ替え・行と列の挿入と削除・
+//! - `menus`: 右クリックメニューと、操作（`TableOp`）を表に当てる所（並べ替え・行と列の挿入と削除・
 //!   Markdown の表としてのコピー・見出しの行）
 
 mod cells;
@@ -152,18 +152,18 @@ fn header_row_in(sheet: &Sheet, header_row: Option<usize>) -> Option<usize> {
 /// スクロール）は、返す前に表が自分で済ませている。タブの画面が当てるのは、テキスト・エディタのカーソル・フォーカス・
 /// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報・右クリックメニューに触れるものだけ
 #[derive(Default)]
-pub(super) struct Outcome(Vec<Effect>);
+pub(super) struct Outcome(Vec<TablePaneEffect>);
 
 impl EventEmitter<Outcome> for TablePane {}
 
-impl From<Effect> for Outcome {
-    fn from(effect: Effect) -> Self {
+impl From<TablePaneEffect> for Outcome {
+    fn from(effect: TablePaneEffect) -> Self {
         Self(vec![effect])
     }
 }
 
 impl Outcome {
-    fn push(&mut self, effect: Effect) {
+    fn push(&mut self, effect: TablePaneEffect) {
         self.0.push(effect);
     }
 
@@ -176,11 +176,11 @@ impl Outcome {
     fn replaces(&self) -> bool {
         self.0
             .iter()
-            .any(|effect| matches!(effect, Effect::Replace(_)))
+            .any(|effect| matches!(effect, TablePaneEffect::Replace(_)))
     }
 
     /// 頼むことを、当てる順に
-    pub(super) fn effects(&self) -> &[Effect] {
+    pub(super) fn effects(&self) -> &[TablePaneEffect] {
         &self.0
     }
 
@@ -190,7 +190,7 @@ impl Outcome {
 }
 
 /// 表の頼みごと 1 つ
-pub(super) enum Effect {
+pub(super) enum TablePaneEffect {
     /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
     ClearMessage,
     /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
@@ -224,7 +224,7 @@ pub(super) enum Effect {
 
 /// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Request {
+pub(super) enum TableOp {
     ShowFilter,
     HideFilter,
     FilterByCell,

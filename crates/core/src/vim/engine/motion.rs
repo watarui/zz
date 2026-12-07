@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use crate::search::Direction;
 use crate::text::TextSource;
-use crate::vim::command::Command;
+use crate::vim::command::VimEffect;
 use crate::vim::input::{ScreenRows, Wrap};
 use crate::vim::keymap::{Motion, ScreenLine};
 use crate::vim::state::{FindStop, MarkJump, Operator, Visual, VisualKind};
@@ -793,7 +793,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(visible) = self.view.viewport.visible_lines.clone() else {
             let signed = isize::try_from(count).unwrap_or(isize::MAX);
             self.out
-                .push(Command::ScrollLines(if down { signed } else { -signed }));
+                .push(VimEffect::ScrollLines(if down { signed } else { -signed }));
             return;
         };
         let (top, bottom) = (*visible.start(), *visible.end());
@@ -834,7 +834,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let signed = isize::try_from(moved).unwrap_or(isize::MAX);
         self.out
-            .push(Command::ScrollLines(if down { signed } else { -signed }));
+            .push(VimEffect::ScrollLines(if down { signed } else { -signed }));
     }
 
     /// `Ctrl-d` `Ctrl-u`（`half`。半画面）、`Ctrl-f` `Ctrl-b`（1 画面）。表示とカーソルを同じ行数だけ動かす。
@@ -859,7 +859,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor_or_head(target);
         let signed = isize::try_from(lines).unwrap_or(isize::MAX);
         self.out
-            .push(Command::ScrollLines(if down { signed } else { -signed }));
+            .push(VimEffect::ScrollLines(if down { signed } else { -signed }));
     }
 }
 

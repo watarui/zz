@@ -356,15 +356,15 @@ impl<'a> CompareValue<'a> {
 
 /// 行の生の文字列を、セルの値に分ける（ヤンクした行を、セルの上に重ねて貼るとき）
 #[must_use]
-pub(crate) fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
+pub(crate) fn row_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<String>> {
     lines
         .iter()
-        .map(|line| row_values(&Sheet::parse(line, delimiter), line, 0))
+        .map(|line| cell_values(&Sheet::parse(line, delimiter), line, 0))
         .collect()
 }
 
 /// `row` 行目のセルの値
-fn row_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
+fn cell_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
     (0..sheet.row_cell_count(row))
         .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
         .collect()
@@ -457,7 +457,7 @@ pub(crate) fn from_clipboard(text: &str) -> Vec<Vec<String>> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let sheet = Sheet::parse(&text, Delimiter::Tab);
     (0..sheet.row_count())
-        .map(|row| row_values(&sheet, &text, row))
+        .map(|row| cell_values(&sheet, &text, row))
         .collect()
 }
 

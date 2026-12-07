@@ -1,15 +1,15 @@
 //! 設定と付帯情報（[`Document`]）を画面に反映する。
 //!
-//! 付帯情報の状態機械に起きたことを渡し、返った依頼（[`DocumentCommand`]）を当てる。
+//! 付帯情報の状態機械に起きたことを渡し、返った依頼（[`DocumentEffect`]）を当てる。
 //! 言語・折り返し・行番号・不可視文字・表表示は、付帯情報と設定から決めてエディタコンポーネントに合わせる。
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{Access, Document, DocumentCommand, DocumentEvent};
+use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent};
 use zz_core::config::AppConfig;
 use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
-use super::vim_commands::vim_settings;
+use super::vim_effects::vim_settings;
 use super::{DocumentView, ViewEvent};
 use crate::highlight::{self, ColumnColors};
 
@@ -107,19 +107,19 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for command in self.document.handle(event, &self.config) {
-            match command {
+        for effect in self.document.handle(event, &self.config) {
+            match effect {
                 // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）。Vim は、カーソルが乗って
                 // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
-                DocumentCommand::Reload { text } => {
+                DocumentEffect::Reload { text } => {
                     self.change_text(TextChange::Reload { text: &text }, window, cx);
                     self.vim.machine.text_reloaded();
                 }
-                DocumentCommand::MoveCursor(offset) => self.select(offset..offset, cx),
+                DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
-                DocumentCommand::Highlight => self.sync_language(cx),
-                DocumentCommand::Persist => cx.emit(ViewEvent::PersistRequested),
-                DocumentCommand::Notify(notice) => {
+                DocumentEffect::Highlight => self.sync_language(cx),
+                DocumentEffect::Persist => cx.emit(ViewEvent::PersistRequested),
+                DocumentEffect::Notify(notice) => {
                     self.notify(&notice);
                 }
             }

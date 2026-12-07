@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
-use zz_core::app::table::{Event as TableEvent, FindRequest, Settings, TableAction};
+use zz_core::app::table::{FindRequest, Settings, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::Delimiter;
@@ -24,9 +24,9 @@ use zz_core::vim::{self, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{
-    Effect, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
-    SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA, TableData, TablePane, parse_sheet,
+    Outcome, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableData,
+    TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
@@ -97,7 +97,7 @@ impl DocumentView {
     }
 
     fn open_table(&mut self, delimiter: Delimiter, window: &mut Window, cx: &mut Context<Self>) {
-        let _span = crate::telemetry::span("grid.open");
+        let _span = crate::telemetry::span("table.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
@@ -169,8 +169,8 @@ impl DocumentView {
     fn apply_table(&mut self, outcome: &Outcome, window: &mut Window, cx: &mut Context<Self>) {
         for effect in outcome.effects() {
             match effect {
-                Effect::ClearMessage => self.clear_message(),
-                Effect::Replace(replacement) => {
+                TablePaneEffect::ClearMessage => self.clear_message(),
+                TablePaneEffect::Replace(replacement) => {
                     let change = TextChange::Replace {
                         range: replacement.range.clone(),
                         text: &replacement.text,
@@ -178,13 +178,13 @@ impl DocumentView {
                     self.change_text(change, window, cx);
                 }
                 // 表は戻したあとに続けて編集を頼まないので、戻せたかは見ない
-                Effect::Undo => {
+                TablePaneEffect::Undo => {
                     self.undo_or_redo(UndoDirection::Undo, window, cx);
                 }
-                Effect::Redo => {
+                TablePaneEffect::Redo => {
                     self.undo_or_redo(UndoDirection::Redo, window, cx);
                 }
-                Effect::Find(request) => {
+                TablePaneEffect::Find(request) => {
                     let event = match request {
                         FindRequest::Open => FindEvent::Show(Panel::Find),
                         FindRequest::Next => FindEvent::Next(Direction::Forward),
@@ -193,27 +193,27 @@ impl DocumentView {
                     self.send_find(event, window, cx);
                 }
                 // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
-                Effect::OpenCommandLine => {
+                TablePaneEffect::OpenCommandLine => {
                     let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
-                    self.send(vim::Event::Key(colon), window, cx);
+                    self.send_to_vim(vim::Event::Key(colon), window, cx);
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
-                Effect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
-                Effect::RunApp(command) => self.run_app(*command, window, cx),
-                Effect::Notify(notice) => {
+                TablePaneEffect::Tabs(request) => cx.emit(ViewEvent::Tabs(request.clone())),
+                TablePaneEffect::RunApp(command) => self.run_app(*command, window, cx),
+                TablePaneEffect::Notify(notice) => {
                     self.notify(notice);
                 }
-                Effect::NotifySorted(sorted) => {
+                TablePaneEffect::NotifySorted(sorted) => {
                     self.notify(sorted);
                 }
-                Effect::EditBlocked => self.notify_edit_blocked(),
-                Effect::SetHeaderRow(row) => {
+                TablePaneEffect::EditBlocked => self.notify_edit_blocked(),
+                TablePaneEffect::SetHeaderRow(row) => {
                     self.send_document(DocumentEvent::SetHeaderRow(*row), window, cx);
                 }
-                Effect::Settled => self.table_settled(window, cx),
-                Effect::Refocus => self.sync_focus(window, cx),
+                TablePaneEffect::Settled => self.table_settled(window, cx),
+                TablePaneEffect::Refocus => self.sync_focus(window, cx),
                 // 中身は表が作り、出すのはここ（項目の Action は、フォーカスのあるタブに届く）
-                Effect::ContextMenu(position, scope) => {
+                TablePaneEffect::ContextMenu(position, scope) => {
                     if let Some(pane) = self.body.table() {
                         let menu = pane.read(cx).context_menu(*scope);
                         menu.show(*position, window, cx);
@@ -314,7 +314,7 @@ impl DocumentView {
     /// （クリップボードの操作はエディタに回してもらう）
     pub(in crate::document_view) fn table_request(
         &mut self,
-        request: Request,
+        request: TableOp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -347,38 +347,38 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Div {
         use {Order::Ascending as Up, Order::Descending as Down};
-        fn on<A: Action>(element: Div, request: Request, cx: &mut Context<DocumentView>) -> Div {
+        fn on<A: Action>(element: Div, request: TableOp, cx: &mut Context<DocumentView>) -> Div {
             element.on_action(cx.listener(move |this, _: &A, window, cx| {
                 if !this.table_request(request, window, cx) {
                     this.notify_table_only(cx);
                 }
             }))
         }
-        let sort = |by, order| Request::Do(TableAction::Sort(Sort::new(by, order)));
+        let sort = |by, order| TableOp::Do(TableAction::Sort(Sort::new(by, order)));
         let element = element
             .on_action(cx.listener(Self::toggle_table))
             .on_action(cx.listener(|this, _: &HideFilter, window, cx| {
-                this.table_request(Request::HideFilter, window, cx);
+                this.table_request(TableOp::HideFilter, window, cx);
             }))
             .on_action(cx.listener(|this, _: &HideSort, window, cx| {
-                this.table_request(Request::HideSort, window, cx);
+                this.table_request(TableOp::HideSort, window, cx);
             }));
-        let element = on::<ShowFilter>(element, Request::ShowFilter, cx);
-        let element = on::<FilterByCell>(element, Request::FilterByCell, cx);
-        let element = on::<ShowSort>(element, Request::ShowSort, cx);
-        let element = on::<CopyAsMarkdown>(element, Request::CopyAsMarkdown, cx);
-        let element = on::<UseRowAsHeader>(element, Request::UseRowAsHeader, cx);
-        let element = on::<NoHeaderRow>(element, Request::NoHeaderRow, cx);
-        let element = on::<FitColumnWidths>(element, Request::FitColumnWidths, cx);
-        let element = on::<ResetColumnWidths>(element, Request::ResetColumnWidths, cx);
-        let element = on::<InsertRowAbove>(element, Request::Do(TableAction::InsertRowAbove), cx);
-        let element = on::<InsertRowBelow>(element, Request::Do(TableAction::InsertRowBelow), cx);
-        let element = on::<DeleteRows>(element, Request::Do(TableAction::DeleteRows), cx);
+        let element = on::<ShowFilter>(element, TableOp::ShowFilter, cx);
+        let element = on::<FilterByCell>(element, TableOp::FilterByCell, cx);
+        let element = on::<ShowSort>(element, TableOp::ShowSort, cx);
+        let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
+        let element = on::<UseRowAsHeader>(element, TableOp::UseRowAsHeader, cx);
+        let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
+        let element = on::<FitColumnWidths>(element, TableOp::FitColumnWidths, cx);
+        let element = on::<ResetColumnWidths>(element, TableOp::ResetColumnWidths, cx);
+        let element = on::<InsertRowAbove>(element, TableOp::Do(TableAction::InsertRowAbove), cx);
+        let element = on::<InsertRowBelow>(element, TableOp::Do(TableAction::InsertRowBelow), cx);
+        let element = on::<DeleteRows>(element, TableOp::Do(TableAction::DeleteRows), cx);
         let element =
-            on::<InsertColumnLeft>(element, Request::Do(TableAction::InsertColumnLeft), cx);
+            on::<InsertColumnLeft>(element, TableOp::Do(TableAction::InsertColumnLeft), cx);
         let element =
-            on::<InsertColumnRight>(element, Request::Do(TableAction::InsertColumnRight), cx);
-        let element = on::<DeleteColumns>(element, Request::Do(TableAction::DeleteColumns), cx);
+            on::<InsertColumnRight>(element, TableOp::Do(TableAction::InsertColumnRight), cx);
+        let element = on::<DeleteColumns>(element, TableOp::Do(TableAction::DeleteColumns), cx);
         let element = on::<SortAscending>(element, sort(SortBy::Auto, Up), cx);
         let element = on::<SortDescending>(element, sort(SortBy::Auto, Down), cx);
         let element = on::<SortAToZ>(element, sort(SortBy::Text, Up), cx);
@@ -496,7 +496,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(Request::HideFilter, window, cx);
+            this.table_request(TableOp::HideFilter, window, cx);
         });
         self.body.table()?.read(cx).filter_bar(on_close, cx)
     }
@@ -507,7 +507,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(Request::HideSort, window, cx);
+            this.table_request(TableOp::HideSort, window, cx);
         });
         self.body.table()?.read(cx).sort_bar(on_close, cx)
     }

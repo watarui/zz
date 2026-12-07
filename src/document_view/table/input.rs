@@ -2,12 +2,12 @@
 //! 状態機械の出来事（`TableEvent`）に直す。
 
 use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
-use zz_core::app::table::{Event as TableEvent, Shape};
+use zz_core::app::table::{Shape, TableEvent};
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 
 use super::menus::MenuTarget;
-use super::{Effect, Outcome, TablePane};
+use super::{Outcome, TablePane, TablePaneEffect};
 
 /// マウスのボタンを押したまま動かして選んでいるもの
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +146,7 @@ impl TablePane {
             }
             Ui::CornerPressed => {
                 let mut outcome = self.handled(TableEvent::SelectAll, window, cx);
-                outcome.push(Effect::Refocus);
+                outcome.push(TablePaneEffect::Refocus);
                 outcome
             }
             Ui::Dragged(pos) => self.dragged(pos, window, cx),
@@ -172,9 +172,9 @@ impl TablePane {
         cx: &mut App,
     ) -> Outcome {
         self.drag = drag;
-        let mut outcome = Outcome::from(Effect::ClearMessage);
+        let mut outcome = Outcome::from(TablePaneEffect::ClearMessage);
         outcome.extend(self.handled(pressed, window, cx));
-        outcome.push(Effect::Refocus);
+        outcome.push(TablePaneEffect::Refocus);
         outcome
     }
 

@@ -16,12 +16,12 @@ use gpui_kit::{
     IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::document::Access;
-use zz_core::app::table::Event as TableEvent;
+use zz_core::app::table::TableEvent;
 use zz_core::sheet::edit::SortKey;
 use zz_core::sheet::sort_query::{Resolved, SortQuery};
 
 use super::input::Ui;
-use super::{Effect, Outcome, TableData, TablePane};
+use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::actions::SORT_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::t;
@@ -109,7 +109,7 @@ impl TablePane {
     /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
     pub(super) fn show_sort(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
         if self.access == Access::ReadOnly {
-            return Outcome::from(Effect::EditBlocked);
+            return Outcome::from(TablePaneEffect::EditBlocked);
         }
         if self.sort.open {
             self.sort
@@ -140,7 +140,7 @@ impl TablePane {
     pub(super) fn hide_sort(&mut self, cx: &mut App) -> Outcome {
         self.sort.open = false;
         self.sync_view(cx);
-        Outcome::from(Effect::Refocus)
+        Outcome::from(TablePaneEffect::Refocus)
     }
 
     /// 入力欄で Enter: すべての鍵で 1 回で並べ替えて、閉じる。読めない語があれば当てず、開いたままにする

@@ -1,7 +1,7 @@
 //! 検索・置換バー（Vim を使わないときの検索）の状態機械。
 //!
 //! 設計:
-//! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindCommand`] で返す。
+//! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindEffect`] で返す。
 //! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Query` にまとめる。
 //!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
 //!   （Make Illegal States Unrepresentable）。
@@ -58,7 +58,7 @@ pub enum FindEvent<'a> {
 
 /// バーが Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FindCommand {
+pub enum FindEffect {
     /// 範囲を選んで、見える位置までスクロールする
     Select(Range<usize>),
     /// テキストを置き換える（元に戻す履歴に積む）
@@ -261,7 +261,7 @@ impl FindBar {
         event: FindEvent<'_>,
         text: &T,
         selection: Range<usize>,
-    ) -> Vec<FindCommand> {
+    ) -> Vec<FindEffect> {
         match event {
             FindEvent::Show(panel) => {
                 self.panel = Some(panel);
@@ -270,12 +270,12 @@ impl FindBar {
                 }
                 self.rebuild();
                 self.refresh(text, &selection);
-                vec![FindCommand::FocusField]
+                vec![FindEffect::FocusField]
             }
             FindEvent::Hide => {
                 self.panel = None;
                 self.rebuild();
-                vec![FindCommand::FocusEditor]
+                vec![FindEffect::FocusEditor]
             }
             FindEvent::PatternChanged(pattern) => {
                 pattern.clone_into(&mut self.pattern);
@@ -304,7 +304,7 @@ impl FindBar {
             FindEvent::ReplaceAll => self.replace_all(text),
             FindEvent::UseSelection => {
                 let Some(selected) = single_line(text, &selection) else {
-                    return vec![FindCommand::Beep];
+                    return vec![FindEffect::Beep];
                 };
                 self.pattern = self.escape(&selected);
                 self.rebuild();
@@ -360,7 +360,7 @@ impl FindBar {
         &mut self,
         text: &T,
         selection: &Range<usize>,
-    ) -> Vec<FindCommand> {
+    ) -> Vec<FindEffect> {
         self.rebuild();
         self.refresh(text, selection);
         let Query::Ready {
@@ -377,7 +377,7 @@ impl FindBar {
             return Vec::new();
         };
         *current = Some(index);
-        vec![FindCommand::Select(found.clone())]
+        vec![FindEffect::Select(found.clone())]
     }
 
     fn next<T: TextSource + ?Sized>(
@@ -385,9 +385,9 @@ impl FindBar {
         text: &T,
         selection: &Range<usize>,
         direction: Direction,
-    ) -> Vec<FindCommand> {
+    ) -> Vec<FindEffect> {
         let Query::Ready { query, .. } = &self.query else {
-            return vec![FindCommand::Beep];
+            return vec![FindEffect::Beep];
         };
         let origin = match direction {
             Direction::Forward => selection.start + selection.len().max(1),
@@ -395,19 +395,19 @@ impl FindBar {
         };
         let all = text.whole();
         let Some(found) = query.find_next(&all, origin.min(all.len()), direction) else {
-            return vec![FindCommand::Notify(FindNotice::NotFound)];
+            return vec![FindEffect::Notify(FindNotice::NotFound)];
         };
         self.refresh(text, &found);
-        vec![FindCommand::Select(found)]
+        vec![FindEffect::Select(found)]
     }
 
     fn replace_current<T: TextSource + ?Sized>(
         &mut self,
         text: &T,
         selection: Range<usize>,
-    ) -> Vec<FindCommand> {
+    ) -> Vec<FindEffect> {
         let Query::Ready { query, .. } = &self.query else {
-            return vec![FindCommand::Beep];
+            return vec![FindEffect::Beep];
         };
         let all = text.whole();
         let replacement = query.replacement(&self.replacement);
@@ -427,8 +427,8 @@ impl FindBar {
                 replaced.replaced_range.end,
                 Direction::Forward,
             )
-            .map(FindCommand::Select);
-        std::iter::once(FindCommand::Replace {
+            .map(FindEffect::Select);
+        std::iter::once(FindEffect::Replace {
             range: selection,
             text: inserted,
         })
@@ -436,21 +436,21 @@ impl FindBar {
         .collect()
     }
 
-    fn replace_all<T: TextSource + ?Sized>(&self, text: &T) -> Vec<FindCommand> {
+    fn replace_all<T: TextSource + ?Sized>(&self, text: &T) -> Vec<FindEffect> {
         let Query::Ready { query, .. } = &self.query else {
-            return vec![FindCommand::Beep];
+            return vec![FindEffect::Beep];
         };
         let all = text.whole();
         let result = query.replace_all(&all, &query.replacement(&self.replacement));
         if result.count == 0 {
-            return vec![FindCommand::Notify(FindNotice::NotFound)];
+            return vec![FindEffect::Notify(FindNotice::NotFound)];
         }
         vec![
-            FindCommand::Replace {
+            FindEffect::Replace {
                 range: 0..all.len(),
                 text: result.text,
             },
-            FindCommand::Notify(FindNotice::Replaced(result.count)),
+            FindEffect::Notify(FindNotice::Replaced(result.count)),
         ]
     }
 }
@@ -485,7 +485,7 @@ mod tests {
     use crate::search::marks::MarkKind;
     use crate::text::Buffer;
 
-    /// テキストと選択を持ち、バーの `Command` を当てていく
+    /// テキストと選択を持ち、バーの `FindEffect` を当てていく
     struct Harness {
         bar: FindBar,
         text: Buffer,
@@ -501,7 +501,7 @@ mod tests {
             }
         }
 
-        fn send(&mut self, event: FindEvent<'_>) -> Vec<FindCommand> {
+        fn send(&mut self, event: FindEvent<'_>) -> Vec<FindEffect> {
             self.bar.handle(event, &self.text, self.selection.clone())
         }
 
@@ -517,11 +517,11 @@ mod tests {
         let mut h = Harness::new("a1 a2 a3");
         assert_eq!(
             h.send(FindEvent::Show(Panel::Find)),
-            [FindCommand::FocusField]
+            [FindEffect::FocusField]
         );
         assert_eq!(
             h.send(FindEvent::PatternChanged("a")),
-            [FindCommand::Select(0..1)]
+            [FindEffect::Select(0..1)]
         );
         assert_eq!(h.bar.matches().len(), 3);
         assert_eq!(h.bar.current(), Some(0));
@@ -533,13 +533,13 @@ mod tests {
         h.select(4..4);
         assert_eq!(
             h.send(FindEvent::PatternChanged("ab")),
-            [FindCommand::Select(6..8)]
+            [FindEffect::Select(6..8)]
         );
         h.select(7..7);
         // 後ろになければ先頭に戻る
         assert_eq!(
             h.send(FindEvent::PatternChanged("ab")),
-            [FindCommand::Select(0..2)]
+            [FindEffect::Select(0..2)]
         );
     }
 
@@ -551,13 +551,13 @@ mod tests {
         h.select(0..1);
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
-            [FindCommand::Select(3..4)]
+            [FindEffect::Select(3..4)]
         );
         h.select(3..4);
         assert_eq!(h.bar.current(), Some(1));
         assert_eq!(
             h.send(FindEvent::Next(Direction::Backward)),
-            [FindCommand::Select(0..1)]
+            [FindEffect::Select(0..1)]
         );
     }
 
@@ -567,7 +567,7 @@ mod tests {
         h.send(FindEvent::PatternChanged("x"));
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
-            [FindCommand::Notify(FindNotice::NotFound)]
+            [FindEffect::Notify(FindNotice::NotFound)]
         );
     }
 
@@ -578,7 +578,7 @@ mod tests {
         h.send(FindEvent::ToggleRegex);
         assert_eq!(
             h.send(FindEvent::Show(Panel::FindAndReplace)),
-            [FindCommand::FocusField]
+            [FindEffect::FocusField]
         );
         // 正規表現なら記号を逃がす
         assert_eq!(h.bar.pattern(), r"x\.y");
@@ -593,7 +593,7 @@ mod tests {
         h.selection = 1..4;
         h.send(FindEvent::Show(Panel::Find));
         assert_eq!(h.bar.pattern(), "");
-        assert_eq!(h.send(FindEvent::UseSelection), [FindCommand::Beep]);
+        assert_eq!(h.send(FindEvent::UseSelection), [FindEffect::Beep]);
         h.selection = 3..5;
         assert_eq!(h.send(FindEvent::UseSelection), []);
         assert_eq!(h.bar.pattern(), "cd");
@@ -609,11 +609,11 @@ mod tests {
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
             [
-                FindCommand::Replace {
+                FindEffect::Replace {
                     range: 0..3,
                     text: "dog".to_string()
                 },
-                FindCommand::Select(4..7),
+                FindEffect::Select(4..7),
             ]
         );
     }
@@ -625,7 +625,7 @@ mod tests {
         h.select(1..1);
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
-            [FindCommand::Select(4..7)]
+            [FindEffect::Select(4..7)]
         );
     }
 
@@ -638,7 +638,7 @@ mod tests {
         h.select(0..3);
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
-            [FindCommand::Replace {
+            [FindEffect::Replace {
                 range: 0..3,
                 text: "b at a".to_string()
             }]
@@ -650,22 +650,22 @@ mod tests {
         let mut h = Harness::new("a-a-a");
         h.send(FindEvent::PatternChanged("a"));
         h.send(FindEvent::ReplacementChanged("b"));
-        let commands = h.send(FindEvent::ReplaceAll);
+        let effects = h.send(FindEvent::ReplaceAll);
         assert_eq!(
-            commands,
+            effects,
             [
-                FindCommand::Replace {
+                FindEffect::Replace {
                     range: 0..5,
                     text: "b-b-b".to_string()
                 },
-                FindCommand::Notify(FindNotice::Replaced(3)),
+                FindEffect::Notify(FindNotice::Replaced(3)),
             ]
         );
         assert_eq!(FindNotice::Replaced(3).to_string(), "3 replaced");
         h.send(FindEvent::PatternChanged("z"));
         assert_eq!(
             h.send(FindEvent::ReplaceAll),
-            [FindCommand::Notify(FindNotice::NotFound)]
+            [FindEffect::Notify(FindNotice::NotFound)]
         );
     }
 
@@ -681,10 +681,10 @@ mod tests {
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
-            [FindCommand::Beep]
+            [FindEffect::Beep]
         );
         // 文字どおりに戻せば探せる
-        assert_eq!(h.send(FindEvent::ToggleRegex), [FindCommand::Select(1..2)]);
+        assert_eq!(h.send(FindEvent::ToggleRegex), [FindEffect::Select(1..2)]);
         assert!(h.bar.error().is_none());
     }
 
@@ -719,7 +719,7 @@ mod tests {
         h.text = Buffer::new("aaa");
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches().len(), 3);
-        assert_eq!(h.send(FindEvent::Hide), [FindCommand::FocusEditor]);
+        assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
         assert_eq!(h.bar.panel(), None);
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         // 閉じている間は数えない
@@ -863,12 +863,12 @@ mod tests {
         let mut h = Harness::new("あい😀い");
         assert_eq!(
             h.send(FindEvent::PatternChanged("い")),
-            [FindCommand::Select(3..6)]
+            [FindEffect::Select(3..6)]
         );
         h.select(3..6);
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
-            [FindCommand::Select(10..13)]
+            [FindEffect::Select(10..13)]
         );
     }
 }

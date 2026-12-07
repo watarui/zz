@@ -7,7 +7,7 @@
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
-use super::{Caret, FindRequest, GridKey, Motion, Operator, Shape, Span, meaning, translated};
+use super::{Caret, FindRequest, Motion, Operator, Shape, Span, TableMeaning, meaning, translated};
 use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader, PutSide};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
@@ -95,7 +95,7 @@ pub(super) fn table_meaning(
     lead: Option<Lead>,
     chord: Chord,
     place: keymap::Place,
-) -> Option<GridKey> {
+) -> Option<TableMeaning> {
     match chord {
         Chord::Char(ch) => meaning(bindings, leader, lead, ch, place),
         Chord::Control(ch) => control_meaning(bindings, ch, place),
@@ -104,39 +104,45 @@ pub(super) fn table_meaning(
 
 /// Ctrl と文字の、表での意味: 前置きと場所によらず、前置きのない Normal の行を引いて、その場所で読み替える
 /// （キーを打ったとき（`Step::control`）と同じ引き方。打ちかけの前置きは捨てる）
-fn control_meaning(bindings: &[Binding], ch: char, place: keymap::Place) -> Option<GridKey> {
+fn control_meaning(bindings: &[Binding], ch: char, place: keymap::Place) -> Option<TableMeaning> {
     keymap::lookup(bindings, None, Chord::Control(ch), keymap::Place::Normal)
         .and_then(|bound| translated(bound, place))
 }
 
 /// 表での意味の説明（英語。`crate::text!`）
-const fn describe(key: GridKey) -> &'static str {
+const fn describe(key: TableMeaning) -> &'static str {
     match key {
-        GridKey::Move(motion) => motion_text(motion),
-        GridKey::Lead(lead) => keymap::describe(Bound::Lead(lead)),
-        GridKey::Operator(operator) => keymap::describe(Bound::Operator(operator.vim())),
-        GridKey::Apply(operator, span) => apply_text(operator, span),
-        GridKey::Edit(Caret::Start) => crate::text!("Edit the cell from its start"),
-        GridKey::Edit(Caret::End) => crate::text!("Edit the cell from its end"),
-        GridKey::Edit(Caret::SelectAll) => crate::text!("Edit the cell with its content selected"),
-        GridKey::OpenRow(PutSide::After) => crate::text!("Add a row below and edit it"),
-        GridKey::OpenRow(PutSide::Before) => crate::text!("Add a row above and edit it"),
-        GridKey::Paste(PutSide::After) => crate::text!("Paste after the cursor (rows go below)"),
-        GridKey::Paste(PutSide::Before) => crate::text!("Paste before the cursor (rows go above)"),
-        GridKey::PasteOver => crate::text!("Paste over the selection"),
-        GridKey::ToggleVisual(Shape::Rows) => crate::text!("Select rows"),
-        GridKey::ToggleVisual(Shape::Cells | Shape::Columns | Shape::All) => {
+        TableMeaning::Move(motion) => motion_text(motion),
+        TableMeaning::Lead(lead) => keymap::describe(Bound::Lead(lead)),
+        TableMeaning::Operator(operator) => keymap::describe(Bound::Operator(operator.vim())),
+        TableMeaning::Apply(operator, span) => apply_text(operator, span),
+        TableMeaning::Edit(Caret::Start) => crate::text!("Edit the cell from its start"),
+        TableMeaning::Edit(Caret::End) => crate::text!("Edit the cell from its end"),
+        TableMeaning::Edit(Caret::SelectAll) => {
+            crate::text!("Edit the cell with its content selected")
+        }
+        TableMeaning::OpenRow(PutSide::After) => crate::text!("Add a row below and edit it"),
+        TableMeaning::OpenRow(PutSide::Before) => crate::text!("Add a row above and edit it"),
+        TableMeaning::Paste(PutSide::After) => {
+            crate::text!("Paste after the cursor (rows go below)")
+        }
+        TableMeaning::Paste(PutSide::Before) => {
+            crate::text!("Paste before the cursor (rows go above)")
+        }
+        TableMeaning::PasteOver => crate::text!("Paste over the selection"),
+        TableMeaning::ToggleVisual(Shape::Rows) => crate::text!("Select rows"),
+        TableMeaning::ToggleVisual(Shape::Cells | Shape::Columns | Shape::All) => {
             crate::text!("Select cells")
         }
-        GridKey::SwapEnds => crate::text!("Go to the other end of the selection"),
-        GridKey::Undo => crate::text!("Undo"),
-        GridKey::Redo => crate::text!("Redo"),
-        GridKey::Find(FindRequest::Open) => crate::text!("Open the find bar"),
-        GridKey::Find(FindRequest::Next) => crate::text!("Next search match"),
-        GridKey::Find(FindRequest::Previous) => crate::text!("Previous search match"),
-        GridKey::CommandLine => crate::text!("Type an Ex command"),
-        GridKey::Tab(tab) => keymap::describe(Bound::Command(KeyCommand::Tab(tab))),
-        GridKey::App(command) => keymap::describe(Bound::App(command)),
+        TableMeaning::SwapEnds => crate::text!("Go to the other end of the selection"),
+        TableMeaning::Undo => crate::text!("Undo"),
+        TableMeaning::Redo => crate::text!("Redo"),
+        TableMeaning::Find(FindRequest::Open) => crate::text!("Open the find bar"),
+        TableMeaning::Find(FindRequest::Next) => crate::text!("Next search match"),
+        TableMeaning::Find(FindRequest::Previous) => crate::text!("Previous search match"),
+        TableMeaning::CommandLine => crate::text!("Type an Ex command"),
+        TableMeaning::Tab(tab) => keymap::describe(Bound::Command(KeyCommand::Tab(tab))),
+        TableMeaning::App(command) => keymap::describe(Bound::App(command)),
     }
 }
 
@@ -467,7 +473,7 @@ mod tests {
         let swap = at(&row(None, Chord::Char('O')), keymap::Place::Visual);
         assert_eq!(
             swap.and_then(|meaning| meaning.table),
-            Some(describe(GridKey::SwapEnds))
+            Some(describe(TableMeaning::SwapEnds))
         );
     }
 
@@ -478,7 +484,7 @@ mod tests {
         assert_eq!(redo.map(|meaning| meaning.text), Some(None));
         assert_eq!(
             redo.and_then(|meaning| meaning.table),
-            Some(describe(GridKey::Redo))
+            Some(describe(TableMeaning::Redo))
         );
     }
 

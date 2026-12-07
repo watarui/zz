@@ -139,7 +139,7 @@ impl Row {
     #[must_use]
     pub fn is_ex(self, entry: &ExEntry) -> bool {
         match self {
-            Self::Ex(command) => command == entry.command,
+            Self::Ex(command) => command == entry.name,
             Self::Vim { .. } | Self::Other { .. } => false,
         }
     }

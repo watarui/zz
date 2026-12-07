@@ -9,7 +9,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::super::editor::scroll_margin;
-use super::super::vim_commands::viewport;
+use super::super::vim_effects::viewport;
 use super::{keys, open_scratch};
 use crate::host::memory::MemoryHost;
 

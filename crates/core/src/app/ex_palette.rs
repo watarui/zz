@@ -6,7 +6,7 @@
 //! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
 //!
 //! ふつうのコマンドの中身（送る Action など）は Shell のもの。ここは探すための語（[`SearchTerms`]）だけを
-//! 受け取り、候補は渡された並びの番号（[`ExItem::Command`]）で指す。番号で指すので、Shell は項目を
+//! 受け取り、候補は渡された並びの番号（[`ExItem::AppCommand`]）で指す。番号で指すので、Shell は項目を
 //! そのまま引ける（参照の同一性で探し直さなくてよい）。
 
 use crate::vim::ex_catalog::{self, ExEntry};
@@ -41,7 +41,7 @@ pub enum ExItem {
     /// Vim の `:` コマンドの一覧の行
     Catalog(&'static ExEntry),
     /// ふつうのコマンド（[`ExPalette::new`] に渡した並びの何番目か）
-    Command(usize),
+    AppCommand(usize),
 }
 
 /// 選んだ候補ですること
@@ -63,9 +63,9 @@ impl ExItem {
             Self::Run(text) => ExChoice::Submit(text.clone()),
             Self::Catalog(entry) => match entry.argument {
                 Some(argument) => ExChoice::Fill(argument),
-                None => ExChoice::Submit(entry.command.to_string()),
+                None => ExChoice::Submit(entry.name.to_string()),
             },
-            Self::Command(index) => ExChoice::Command(*index),
+            Self::AppCommand(index) => ExChoice::Command(*index),
         }
     }
 }
@@ -91,8 +91,7 @@ impl ExPalette {
         let catalog = ex_catalog::matching(text);
         // 一覧にそのまま一致するものがあれば、打ったものを実行する行は要らない（一覧の行を選べばよい）
         let listed = catalog.iter().any(|entry| {
-            entry.argument.is_none()
-                && (entry.command == trimmed || entry.aliases.contains(&trimmed))
+            entry.argument.is_none() && (entry.name == trimmed || entry.aliases.contains(&trimmed))
         });
         let mut items = Vec::new();
         if !trimmed.is_empty() && !listed {
@@ -105,7 +104,7 @@ impl ExPalette {
                 .iter()
                 .enumerate()
                 .filter(|(_, terms)| terms.contains(&needle))
-                .map(|(index, _)| ExItem::Command(index)),
+                .map(|(index, _)| ExItem::AppCommand(index)),
         );
         items
     }
@@ -140,7 +139,7 @@ mod tests {
         items
             .iter()
             .filter_map(|item| match item {
-                ExItem::Command(index) => Some(*index),
+                ExItem::AppCommand(index) => Some(*index),
                 _ => None,
             })
             .collect()
@@ -150,7 +149,7 @@ mod tests {
     fn empty_query_lists_the_whole_catalog_then_every_command() {
         let items = palette().items("");
         assert_eq!(items.len(), ex_catalog::EX_COMMANDS.len() + 3);
-        assert!(matches!(items[0], ExItem::Catalog(entry) if entry.command == "w"));
+        assert!(matches!(items[0], ExItem::Catalog(entry) if entry.name == "w"));
         assert_eq!(commands(&items), [0, 1, 2]);
     }
 
@@ -158,7 +157,7 @@ mod tests {
     fn typed_command_runs_as_is_unless_listed_exactly() {
         // `w` は一覧にそのままある
         let items = palette().items("w");
-        assert!(matches!(items[0], ExItem::Catalog(entry) if entry.command == "w"));
+        assert!(matches!(items[0], ExItem::Catalog(entry) if entry.name == "w"));
         // 別名でも一致すれば、打ったものを実行する行は出さない
         assert!(!matches!(palette().items("write")[0], ExItem::Run(_)));
         // 範囲や引数つきは、打ったものをそのまま実行する行を先頭に出す
@@ -201,7 +200,7 @@ mod tests {
         let edit = palette
             .items("edit")
             .iter()
-            .position(|item| matches!(item, ExItem::Catalog(entry) if entry.command == "e"));
+            .position(|item| matches!(item, ExItem::Catalog(entry) if entry.name == "e"));
         assert_eq!(
             edit.and_then(|row| palette.choose("edit", row)),
             Some(ExChoice::Fill("e "))

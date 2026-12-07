@@ -56,7 +56,7 @@ impl Step<'_, '_> {
         let values = match &self.table.register {
             Register::Empty => return,
             Register::Cells(values) => values.clone(),
-            Register::Rows(lines) => edit::line_values(lines, self.sheet().delimiter()),
+            Register::Rows(lines) => edit::row_values(lines, self.sheet().delimiter()),
         };
         self.put(&values, span.rect);
     }

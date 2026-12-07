@@ -16,7 +16,7 @@ use crate::i18n::t;
 use crate::palette;
 
 pub(super) struct Ex {
-    /// ふつうのコマンド（候補は [`ExItem::Command`] の番号でこの並びを指す）
+    /// ふつうのコマンド（候補は [`ExItem::AppCommand`] の番号でこの並びを指す）
     entries: Vec<palette::Entry>,
     palette: ExPalette,
 }
@@ -28,7 +28,7 @@ impl Ex {
                 .iter()
                 .map(|entry| {
                     SearchTerms::new(
-                        std::iter::once(entry.english.clone()).chain(entry.search_terms()),
+                        std::iter::once(entry.name.clone()).chain(entry.search_terms()),
                     )
                 })
                 .collect(),
@@ -59,12 +59,12 @@ impl Ex {
                     colors,
                 )),
                 ExItem::Catalog(entry) => Some(row(
-                    Marked::plain(format!(":{}", entry.command)),
+                    Marked::plain(format!(":{}", entry.name)),
                     Marked::plain(t(entry.description)),
                     None,
                     colors,
                 )),
-                ExItem::Command(index) => self
+                ExItem::AppCommand(index) => self
                     .entries
                     .get(index)
                     .map(|entry| entry_row(entry, &[], colors)),

@@ -302,7 +302,7 @@ fn blank_row_and_raw_rows() {
     assert_eq!(blank_row(&Sheet::parse("a\tb", Delimiter::Tab)), "\t");
     assert_eq!(blank_row(&Sheet::parse("", CSV)), "");
     assert_eq!(
-        line_values(&raw_rows(&sheet, text, 0..9), CSV),
+        row_values(&raw_rows(&sheet, text, 0..9), CSV),
         block(&[&["a,1", "b", "c"], &["d"]])
     );
 }

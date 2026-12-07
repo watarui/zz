@@ -63,6 +63,18 @@ const RETIRED: &[(&str, &str)] = &[
     ("MAX_FITTED", "MAX_FITTED_WIDTH"),
     ("CellMenuGroup", "TableMenuGroup"),
     ("cell_menu", "table_menu"),
+    ("GridKey", "TableMeaning"),
+    ("line_values", "row_values"),
+    ("kept_rows", "always_displayed_rows"),
+    ("Colored", "Text"),
+    ("CellMenuPlace", "TableMenuPlace"),
+    ("CellMenuState", "TableMenuState"),
+    ("FindCommand", "FindEffect"),
+    ("DocumentCommand", "DocumentEffect"),
+    ("TabsCommand", "TabsEffect"),
+    ("vim_commands", "vim_effects"),
+    ("RunShell", "RunExternal"),
+    ("shell_command", "external_command"),
 ];
 
 /// フォルダの下の `.rs` すべて

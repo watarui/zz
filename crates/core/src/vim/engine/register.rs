@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use crate::text::TextSource;
-use crate::vim::command::{Command, Notice};
+use crate::vim::command::{Notice, VimEffect};
 use crate::vim::keymap::PutSide;
 use crate::vim::state::{
     Mode, Operator, Register, RegisterKind, RegisterName, Removal, Taken, Visual, VisualKind,
@@ -100,7 +100,7 @@ fn replaced_register(selected: String, linewise_selection: bool) -> Register {
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// ヤンク・削除した文字列をレジスタに入れる。設定に合わせて OS のクリップボードにも書いてもらう
     /// （ほかのアプリや `Cmd-V` で貼れるように）
-    /// `from` は写したテキストの範囲（[`Command::CopyToClipboard`] に付ける）
+    /// `from` は写したテキストの範囲（[`VimEffect::CopyToClipboard`] に付ける）
     pub(super) fn store_register(
         &mut self,
         register: Register,
@@ -130,7 +130,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let sync = self.vim.settings.clipboard;
         let copied = self.vim.memory.registers.write(name, register, taken, sync);
         if let Some(copied) = copied {
-            self.out.push(Command::CopyToClipboard {
+            self.out.push(VimEffect::CopyToClipboard {
                 text: copied.text,
                 from,
             });

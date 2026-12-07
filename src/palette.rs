@@ -19,7 +19,7 @@ use zz_core::i18n::{Language, translate};
 use zz_core::app::tabs::DocumentId;
 
 use crate::document_view::{FileAction, sort_items};
-use crate::registry::{self, Command, Compare, PaletteGroup, PaletteRun};
+use crate::registry::{self, CommandRow, Compare, PaletteGroup, PaletteRun};
 
 /// パレットで選ばれたときにすること
 pub enum Run {
@@ -51,7 +51,7 @@ pub struct Entry {
     /// 今の言語の名前（名前に添えて出す。探すときにも一致させる）
     pub label: String,
     /// 主に出す名前（`分類: すること`）
-    pub english: String,
+    pub name: String,
     /// 名前に出てこないが、探すときに一致させる語（英語で使っていても日本語の名前で探せるよう、
     /// 決まった文の名前なら日本語の名前も入れる）
     pub keywords: Vec<&'static str>,
@@ -66,7 +66,7 @@ impl Entry {
 
     /// あいまい検索で比べる文字列: 主に出す名前・今の言語の名前・探すための語（この順。最初が名前）
     pub fn texts(&self) -> Vec<&str> {
-        let mut texts = vec![self.english.as_str(), self.label.as_str()];
+        let mut texts = vec![self.name.as_str(), self.label.as_str()];
         texts.extend(self.keywords.iter().copied());
         texts
     }
@@ -113,7 +113,7 @@ fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry
     Entry {
         id: None,
         label,
-        english: english.into(),
+        name: english.into(),
         keywords,
         run,
     }
@@ -154,7 +154,7 @@ pub fn entries(scope: Scope<'_>) -> Vec<Entry> {
 // MARK: 名前が決まった文の項目（コマンドの表から）
 
 /// コマンドの表のうち、パレットの `group` に並べるもの（表の順）
-fn registered(commands: &[Command], group: PaletteGroup) -> Vec<Entry> {
+fn registered(commands: &[CommandRow], group: PaletteGroup) -> Vec<Entry> {
     commands
         .iter()
         .filter_map(|command| {
@@ -315,7 +315,7 @@ mod tests {
         for scope in [Scope::Document { others: &others }, Scope::Diff] {
             let entries = entries(scope);
             let english: std::collections::BTreeSet<_> =
-                entries.iter().map(|entry| entry.english.as_str()).collect();
+                entries.iter().map(|entry| entry.name.as_str()).collect();
             let labels: std::collections::BTreeSet<_> =
                 entries.iter().map(|entry| entry.label.as_str()).collect();
             assert_eq!(english.len(), entries.len(), "{scope:?}");
@@ -334,11 +334,9 @@ mod tests {
             let misplaced: Vec<(&str, &str)> = entries
                 .iter()
                 .filter_map(|entry| {
-                    let top = rank(&Query::new(&entry.english), &texts, &[])
-                        .first()?
-                        .index;
-                    let top = entries[top].english.as_str();
-                    (top != entry.english).then_some((entry.english.as_str(), top))
+                    let top = rank(&Query::new(&entry.name), &texts, &[]).first()?.index;
+                    let top = entries[top].name.as_str();
+                    (top != entry.name).then_some((entry.name.as_str(), top))
                 })
                 .collect();
             assert_eq!(misplaced, [], "{scope:?}");
@@ -353,7 +351,7 @@ mod tests {
             [Scope::Document { others: &[] }, Scope::Diff]
                 .into_iter()
                 .flat_map(entries)
-                .map(|entry| entry.english)
+                .map(|entry| entry.name)
                 .collect();
         let missing: Vec<&str> = registry::commands()
             .iter()

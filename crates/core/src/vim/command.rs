@@ -10,10 +10,10 @@ use crate::config::{TabStyle, TabWidth};
 
 /// エディタへの依頼。並んだ順に当てる。
 ///
-/// [`Command::Replace`] の範囲は、それより前の依頼を当てた後のテキストでの位置。
-/// 置き換えたあとのカーソルは置き換えた文字列の後ろに置く（続く [`Command::MoveCursor`] で動かすことが多い）。
+/// [`VimEffect::Replace`] の範囲は、それより前の依頼を当てた後のテキストでの位置。
+/// 置き換えたあとのカーソルは置き換えた文字列の後ろに置く（続く [`VimEffect::MoveCursor`] で動かすことが多い）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
+pub enum VimEffect {
     MoveCursor(usize),
     Select(Range<usize>),
     /// 行ごとの範囲を選ぶ（矩形選択）。先頭が上の行。空にはしない
@@ -26,13 +26,13 @@ pub enum Command {
     /// Backspace と同じ）。そのあと主のカーソルを [`cursor_leaving_insert`](crate::vim::cursor_leaving_insert)
     /// の位置へ動かし、カーソルを 1 つにする。
     ///
-    /// 範囲で頼まない（[`Command::Replace`] にしない）のは、複数のカーソル（エディタコンポーネントの複数の選択）で
+    /// 範囲で頼まない（[`VimEffect::Replace`] にしない）のは、複数のカーソル（エディタコンポーネントの複数の選択）で
     /// 打っていると、どのカーソルの前にも 1 文字目が入っていて、その位置は Shell しか知らないため
     EraseTypedEscape,
     /// Insert モードの Enter: 改行と次の行の字下げはエディタに任せ（エディタの Enter と同じ）、そのあと改行した行の
     /// `strip`（自動で入れたまま何も打たなかった字下げ）を消す。カーソルは新しい行に残す（Vim の 'autoindent' と同じ）。
     ///
-    /// 改行を [`Command::Replace`] で頼まないのは、次の行の字下げの決め方（次の行が深ければそれに合わせる など）と、
+    /// 改行を [`VimEffect::Replace`] で頼まないのは、次の行の字下げの決め方（次の行が深ければそれに合わせる など）と、
     /// 複数のカーソルへの改行がエディタにあるため。複数のカーソルで打っているときは、選択を 1 つにしないよう字下げを消さない
     BreakLine {
         strip: Range<usize>,
@@ -88,21 +88,21 @@ pub enum Command {
     ShowDirectory,
     /// `:r ファイル` `:r !コマンド`。読んだもの・出力を `at`（行頭のオフセット）に行として差し込む。
     /// `newline_before` なら、最後の行に改行がないので前に改行を足す
-    Insert {
+    InsertLines {
         source: InsertSource,
         at: usize,
         newline_before: bool,
     },
     /// `:!コマンド`（出力をステータスバーに出す）
-    RunShell(String),
+    RunExternal(String),
     /// `:{範囲}!コマンド`（範囲の行を標準入力に渡し、出力で置き換える）
-    Filter {
+    FilterThroughExternal {
         range: Range<usize>,
         command: String,
     },
     /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（行は 0 始まりの昇順。押すたびに行数が変わるので、
     /// Shell が増減した行数をあとの行にずらしながら順に当てる）
-    Normal {
+    RunNormal {
         lines: Vec<usize>,
         keys: String,
     },
@@ -110,7 +110,7 @@ pub enum Command {
     RunApp(CommandId),
 }
 
-impl Command {
+impl VimEffect {
     /// テキストを変える依頼か（読み取り専用のタブで止めるもの）。
     ///
     /// `matches!` で拾わず、すべての依頼を並べる（依頼を足したら、ここで分けるまでコンパイルが通らない）。
@@ -125,10 +125,10 @@ impl Command {
             | Self::IndentBackspace { .. }
             | Self::Undo
             | Self::Redo
-            | Self::Insert { .. }
-            | Self::Filter { .. } => true,
+            | Self::InsertLines { .. }
+            | Self::FilterThroughExternal { .. } => true,
             // `:norm` はキーを 1 つずつ Vim に渡し直すので、編集はそこで止まる
-            Self::Normal { .. }
+            Self::RunNormal { .. }
             | Self::MoveCursor(_)
             | Self::Select(_)
             | Self::SelectBlock(_)
@@ -145,7 +145,7 @@ impl Command {
             | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory
-            | Self::RunShell(_)
+            | Self::RunExternal(_)
             // テキストを変えるコマンドなら、Action を受けた側が止める
             | Self::RunApp(_) => false,
         }
@@ -174,7 +174,7 @@ pub enum ScreenPosition {
 pub enum InsertSource {
     File(String),
     /// コマンドの標準出力
-    Shell(String),
+    External(String),
 }
 
 /// タブ（Vim のバッファ）を扱う Ex コマンドの頼み
@@ -452,7 +452,7 @@ fn preview(text: &str) -> String {
 }
 
 /// [`super::Vim::handle`] の結果。受け取らなかったキー（Insert モードの文字入力など）はそのままエディタに渡す
-pub type Reaction = crate::key::Reaction<Command>;
+pub type Reaction = crate::key::Reaction<VimEffect>;
 
 #[cfg(test)]
 mod tests {

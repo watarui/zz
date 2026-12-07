@@ -53,7 +53,7 @@ fn shows_table(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> boo
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .active()
-            .is_some_and(|view| !view.read(cx).summary(cx).contains("grid=-"))
+            .is_some_and(|view| !view.read(cx).summary(cx).contains("table=-"))
     })
 }
 

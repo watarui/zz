@@ -15,7 +15,7 @@
 //! 表に書くのは、Vim を使っていてもいなくても効くアプリのショートカット。
 //!
 //! 設定の `[keys.shortcuts]` で利用者が割り当て直したコマンドは、表の既定のキーを割り当てず、利用者のキーを
-//! 既定のキーと同じ文脈（[`Command::contexts`]）に、表のすべてのキーのあとに割り当てる（いちばん強い）。
+//! 既定のキーと同じ文脈（[`CommandRow::contexts`]）に、表のすべてのキーのあとに割り当てる（いちばん強い）。
 //! 利用者のキーは Vim より先にアプリが受ける（[`UserKeys`] に置き、タブの画面が見る）。
 //! 割り当て直すときは、GPUI の割り当てをすべて外して、上流のクレートが先に割り当てたもの（[`bind`] のときに
 //! 覚えておく）から割り当て直す（GPUI は割り当てを 1 つずつ外せない）。
@@ -29,7 +29,7 @@ use zz_core::command::CommandId;
 use zz_core::config::Stroke;
 
 use crate::document_view::UserKeys;
-use crate::registry::{self, Basis, Command, Keys};
+use crate::registry::{self, Basis, CommandRow, Keys};
 
 /// 利用者の割り当て（設定の `[keys.shortcuts]`）
 type Shortcuts = BTreeMap<CommandId, Vec<Stroke>>;
@@ -89,7 +89,7 @@ impl<'a> Loader<'a> {
     /// `command` の Action を、`context`（`None` は文脈なし）で受ける `keys` に割り当てる
     fn load<'k>(
         &mut self,
-        command: &Command,
+        command: &CommandRow,
         context: Option<&str>,
         keys: impl IntoIterator<Item = &'k str>,
     ) {
@@ -125,7 +125,7 @@ impl<'a> Loader<'a> {
 /// 表の既定のキーを、その OS で GPUI に渡す割り当て（表の順）にする。利用者が割り当て直したコマンド
 /// （`replaced`）のキーは割り当てない。読めなかったものは割り当てずに、理由を返す
 fn key_bindings(
-    commands: &[Command],
+    commands: &[CommandRow],
     replaced: &Shortcuts,
     os: Os,
     cx: &App,
@@ -148,7 +148,7 @@ fn key_bindings(
 /// 利用者のキー（設定の `[keys.shortcuts]`）を、そのコマンドの既定のキーと同じ文脈で GPUI に渡す割り当てにする
 /// （表の行の順、行の中では書いた順）。読めなかったもの（GPUI にないキーの名前）は割り当てずに、理由を返す
 fn user_bindings(
-    commands: &[Command],
+    commands: &[CommandRow],
     shortcuts: &Shortcuts,
     cx: &App,
 ) -> (Vec<KeyBinding>, Vec<String>) {
@@ -196,7 +196,7 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
 
 /// 利用者が割り当て直したコマンドの、台帳の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
 /// コマンドは「どこでも」）ごとに 1 行（[`user_bindings`] が割り当てる所と同じ）。空の並びならキーなし
-fn user_shortcut(command: &Command, strokes: &[Stroke]) -> Shortcut {
+fn user_shortcut(command: &CommandRow, strokes: &[Stroke]) -> Shortcut {
     let mut scopes: Vec<&[Option<&str>]> = Vec::new();
     for binding in &command.keys {
         if !scopes.contains(&binding.contexts) {

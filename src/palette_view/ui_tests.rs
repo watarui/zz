@@ -72,7 +72,7 @@ fn taken(events: &Events) -> Vec<String> {
 fn entry(english: &str, run: Run) -> Entry {
     Entry {
         label: String::new(),
-        english: english.to_string(),
+        name: english.to_string(),
         keywords: Vec::new(),
         id: None,
         run,
