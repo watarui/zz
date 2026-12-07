@@ -208,10 +208,6 @@ pub enum Skip {
     AroundWordPastTheLine,
     /// 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。繰り返す `.` も）。Neovim は行頭へ動く
     JoinFromLastLine,
-    /// 編集で空の最後の行ができ（空にした・`]<Space>` で足したなど）、カーソルがまだそこに乗っていないあとのキー。
-    /// zz は改行で終わるテキストの後ろの空の行を、カーソルが乗るまで行と数えないが、差分テストは Neovim に 1 行
-    /// として渡すので比べても意味がない
-    EmptyLastLine,
     /// Visual の `f` `t` `F` `T` とその文字のすぐあとの `*` `#`。Neovim は `f` の文字を読むときに次のキーの割り当て
     /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
     /// 失敗すると探さない
@@ -268,7 +264,6 @@ impl Skip {
         Self::BracketObjectPastTheLine,
         Self::AroundWordPastTheLine,
         Self::JoinFromLastLine,
-        Self::EmptyLastLine,
         Self::StarRightAfterFind,
         Self::WideSentenceEnd,
         Self::WideWordStar,
@@ -729,19 +724,6 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('J'), Row::after(G, 'J')]),
     differs(
-        &["<C-v>j$dj"],
-        crate::text!(
-            "An empty last line left by an edit is a line even if the cursor has not been on it: `<C-v>j$d` on `ab`, `cd` empties both lines, and `j` goes to line 2"
-        ),
-        crate::text!(
-            "The text now ends with a line break, and until the cursor goes onto the empty line after it, that line does not count as a line (the same `<C-v>j$dj` stays on line 1)"
-        ),
-        skipped(Skip::EmptyLastLine),
-        crate::text!(
-            "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. Until the cursor goes onto an empty last line, it cannot be told apart from that"
-        ),
-    ),
-    differs(
         &["vfx*"],
         crate::text!(
             "In Visual mode, `*` and `#` typed right after `f` and its character search the selection from before `f` moved (and nothing when `f` fails)"
@@ -974,6 +956,20 @@ pub const NOTES: &[Note] = &[
         NOT_GENERATED,
         crate::text!("Only typed by mistake. Matching it gains nothing"),
     ),
+    differs(
+        &["u", "Ctrl-r"],
+        crate::text!(
+            "An empty last line brought back by undo or redo is a line: on `abc`, `]<Space>u<C-r>j` goes to line 2"
+        ),
+        crate::text!(
+            "An empty last line brought back by undo or redo does not count as a line until the cursor goes onto it (the same keys stay on line 1). One added by an edit with Vim keys counts at once, as in Neovim"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. The undo history keeps only the changes to the text, so an empty last line it brings back cannot be told apart from that"
+        ),
+    )
+    .on(&[Row::key_in('u', Places::NORMAL), Row::ctrl('r')]),
     // Neovim と違う。差分テストの外
     differs(
         &["/", "?", ":s", ":g"],

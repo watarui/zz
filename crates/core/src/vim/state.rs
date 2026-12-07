@@ -129,6 +129,23 @@ impl Mode {
     }
 }
 
+/// 改行で終わるテキストの後ろの空の行（終わりの空の行）を、行として覚えているか。キーなどを受けるたびに、その
+/// ときのテキストとカーソルで決め直す（[`crate::vim::text::VimText::at_cursor`]。テキストが改行で終わらなければ
+/// 覚えていない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrailingLine {
+    /// 覚えていない。最後の改行は最後の行の終わりの印（Neovim がファイルを読んだときと同じ）
+    #[default]
+    Forgotten,
+    /// 覚えている。見るカーソル（Visual モードなら動く側の端、Insert モードで Vim の外で動いたなら動く前の位置も）
+    /// が 1 度でも乗った・Vim の編集で足した
+    Remembered,
+    /// 直前の [`crate::vim::Vim::handle`] で、改行で終わらないテキストを編集した（元に戻す・やり直すを除く）。次に
+    /// 受けたときにテキストが改行で終わっていれば、後ろの空の行はその編集で足した行なので覚える（Neovim のバッファ
+    /// でも行が増えている）。Vim の外の編集（Insert モードでエディタが打った文字など）ではこうならない
+    Edited,
+}
+
 /// Insert モードの状態
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Insert {

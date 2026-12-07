@@ -76,7 +76,9 @@ use super::Vim;
 use super::command::{Command, Notice, Reaction};
 use super::input::{Event, View};
 use super::keymap;
-use super::state::{LastVisual, MacroStep, Mode, Pending, RegisterName, Visual, VisualKind};
+use super::state::{
+    LastVisual, MacroStep, Mode, Pending, RegisterName, TrailingLine, Visual, VisualKind,
+};
 use super::text::{DisplayColumn, VimText};
 
 pub(super) fn handle<T: TextSource + ?Sized>(
@@ -95,15 +97,22 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     let register = vim.pending.register;
     let force = vim.pending.force;
     // 終わりの空の行は、カーソルが乗ったら覚える。Insert モードで Vim の外（マウス）で動いたなら、動く前の位置も
-    // 見る（Enter で足した行から、キーを打たずに離れた）
+    // 見る（Enter で足した行から、キーを打たずに離れた）。直前の Vim の編集で改行で終わるようになったなら、その
+    // 編集で足した行として覚える（[`TrailingLine::Edited`]）
+    let remembered = vim.remembers_trailing_line();
     let remembered = match event {
         Event::InsertCursorMoved { from } => {
-            VimText::at_cursor(view.text, from, vim.trailing_line).counts_trailing_line()
+            VimText::at_cursor(view.text, from, remembered).counts_trailing_line()
         }
-        _ => vim.trailing_line,
+        _ => remembered,
     };
     let text = VimText::at_cursor(view.text, cursor, remembered);
-    vim.trailing_line = text.counts_trailing_line();
+    vim.trailing_line = if text.counts_trailing_line() {
+        TrailingLine::Remembered
+    } else {
+        TrailingLine::Forgotten
+    };
+    let unterminated = !text.raw_ends_with_newline();
     let mut step = Step {
         vim,
         register,
@@ -152,11 +161,21 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     if handled && one_command {
         step.finish_one_command(event, visual, pending);
     }
+    // 中の再生（`.`・マクロ）もこの入口を通る。ここで立てなければ、そこで決めたものを残す
+    if handled && unterminated && step.out.iter().any(is_vim_edit) {
+        step.vim.trailing_line = TrailingLine::Edited;
+    }
     if handled {
         Reaction::Handled(step.out)
     } else {
         Reaction::PassThrough
     }
+}
+
+/// 終わりの空の行を足したら覚える Vim の編集か（[`TrailingLine::Edited`]）: テキストを変える依頼のうち、
+/// 元に戻す・やり直すを除くもの。戻す・やり直すは前のテキストに戻すだけで、足した行の覚えは戻さない（台帳の決めごと）
+fn is_vim_edit(command: &Command) -> bool {
+    command.edits_text() && !matches!(command, Command::Undo | Command::Redo)
 }
 
 /// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-f` / `Ctrl-b`（1 画面。Vim と同じ）。
