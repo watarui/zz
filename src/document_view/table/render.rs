@@ -50,7 +50,7 @@ pub(super) struct TableDelegate {
     pub(super) selection: Option<Selection>,
     /// 入力欄で書いているセル
     pub(super) editing: Option<CellPos>,
-    pub(super) editor: Entity<TextareaState>,
+    pub(super) cell_editor: Entity<TextareaState>,
     /// 列の幅（表の列の順。0 番目は行番号の列）
     pub(super) widths: Vec<Pixels>,
     /// 画面に並べる行（絞り込みで隠した行を除く）
@@ -107,7 +107,7 @@ impl TableDelegate {
     pub(super) fn new(
         pane: WeakEntity<TablePane>,
         data: Rc<TableData>,
-        editor: Entity<TextareaState>,
+        cell_editor: Entity<TextareaState>,
         header_row: Option<usize>,
         font_size: Pixels,
     ) -> Self {
@@ -119,7 +119,7 @@ impl TableDelegate {
             cursor: CellPos::default(),
             selection: None,
             editing: None,
-            editor,
+            cell_editor,
             header_row,
             found: Found::default(),
             sort: Vec::new(),
