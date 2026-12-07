@@ -308,7 +308,7 @@ fn a_session_of_another_version_is_kept_aside_and_reported() {
 
 #[test]
 fn a_session_missing_a_field_is_unreadable() {
-    let json = r#"{"version":2,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
+    let json = r#"{"version":3,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
     assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
 }
 

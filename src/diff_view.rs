@@ -90,9 +90,9 @@ pub struct DiffView {
     active: Half,
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
     /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
-    wrap: Override,
+    soft_wrap: Override,
     /// 折り返しのボタンで選んで、まだ一覧に当てていない折り返し（当てるのは [`Self::settle`]）
-    pending_wrap: Option<bool>,
+    pending_soft_wrap: Option<bool>,
     /// 並べ方・折り返しの切り替えを一覧に当てる仕事（[`Self::settle`]。待っている間に来た切り替えはここにまとめる）
     settling: Option<Task<()>>,
     /// 1 回の計算にかける時間の上限（過ぎたら粗い差分にする）
@@ -169,8 +169,8 @@ impl DiffView {
             subscriptions: Vec::new(),
             awaited: [None; 2],
             active: Half::Left,
-            wrap: Override::FollowConfig,
-            pending_wrap: None,
+            soft_wrap: Override::FollowConfig,
+            pending_soft_wrap: None,
             settling: None,
             keep: None,
         }
@@ -221,35 +221,35 @@ impl DiffView {
 
     /// 設定が変わった。上下の一覧の折り返しは、選んでいなければ設定に合わせる
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
-        let wrapped = self.wraps();
+        let wrapped = self.soft_wraps();
         self.config = config;
         for view in self.views() {
             let config = self.config.clone();
             view.update(cx, |view, cx| view.set_config(config, window, cx));
         }
-        let wrap = self.wraps();
+        let wrap = self.soft_wraps();
         if let DiffBody::Unified(view) = &self.body
             && wrap != wrapped
         {
-            view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
+            view.update(cx, |view, cx| view.set_soft_wrap(wrap, window, cx));
         }
     }
 
     /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定。CSV / TSV どうしは表のタブと同じ設定）
-    fn wraps(&self) -> bool {
-        self.diff.soft_wraps(self.wrap, &self.config)
+    fn soft_wraps(&self) -> bool {
+        self.diff.soft_wraps(self.soft_wrap, &self.config)
     }
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
         let _span = crate::instrument::span("diff.rebuild");
-        self.choose_pending_wrap();
+        self.choose_pending_soft_wrap();
         if let Some((body, subscriptions)) = build(
             &self.diff,
             &self.config,
             &self.host,
-            self.wraps(),
+            self.soft_wraps(),
             window,
             cx,
         ) {
@@ -316,7 +316,7 @@ impl DiffView {
     /// 選んだ折り返しだけを当てる。計算中なら、計算が済んだときに今の状態で作るので何もしない
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settling = None;
-        let chosen = self.choose_pending_wrap();
+        let chosen = self.choose_pending_soft_wrap();
         let shown = match &self.body {
             DiffBody::Computing { .. } => return,
             DiffBody::Unified(_) => DiffLayout::Unified,
@@ -325,9 +325,9 @@ impl DiffView {
         if shown == self.diff.layout() {
             self.keep = None;
             if let (DiffBody::Unified(view), Some(wrap)) = (&self.body, chosen)
-                && view.read(cx).wraps() != wrap
+                && view.read(cx).soft_wraps() != wrap
             {
-                view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
+                view.update(cx, |view, cx| view.set_soft_wrap(wrap, window, cx));
             }
             cx.notify();
             return;
@@ -413,16 +413,16 @@ impl DiffView {
     /// 一覧に当てるのは [`Self::settle`]（それまでに来た切り替えとまとめる）
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(wrap) = self.unified_wrap(cx) {
-            self.pending_wrap = Some(!wrap);
+            self.pending_soft_wrap = Some(!wrap);
             self.settle_later(window, cx);
         }
     }
 
     /// ボタンで選んでまだ当てていない折り返しを、選んだもの（作り直す一覧に当てる値）にする
-    fn choose_pending_wrap(&mut self) -> Option<bool> {
-        let chosen = self.pending_wrap.take();
+    fn choose_pending_soft_wrap(&mut self) -> Option<bool> {
+        let chosen = self.pending_soft_wrap.take();
         if let Some(wrap) = chosen {
-            self.wrap = if wrap { Override::On } else { Override::Off };
+            self.soft_wrap = if wrap { Override::On } else { Override::Off };
         }
         chosen
     }
@@ -430,9 +430,10 @@ impl DiffView {
     /// 上下の一覧を折り返しているか（まだ当てていない切り替えも含めて）。上下に並べていなければ `None`
     fn unified_wrap(&self, cx: &App) -> Option<bool> {
         match (&self.body, self.diff.layout()) {
-            (DiffBody::Unified(view), DiffLayout::Unified) => {
-                Some(self.pending_wrap.unwrap_or_else(|| view.read(cx).wraps()))
-            }
+            (DiffBody::Unified(view), DiffLayout::Unified) => Some(
+                self.pending_soft_wrap
+                    .unwrap_or_else(|| view.read(cx).soft_wraps()),
+            ),
             _ => None,
         }
     }

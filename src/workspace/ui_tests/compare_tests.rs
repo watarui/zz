@@ -326,20 +326,20 @@ fn vim_quit_in_a_diff_tab_closes_it(cx: &mut TestAppContext) {
 fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
     let (workspace, cx) = open_clipboard_diff(cx, &host);
-    let wraps = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+    let soft_wraps = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
         let view = selected_diff(workspace, cx).expect("the diff tab is selected");
         view.read_with(cx, |view, cx| {
             view.listing_views()
                 .iter()
-                .map(|listing| listing.read(cx).wraps())
+                .map(|listing| listing.read(cx).soft_wraps())
                 .collect::<Vec<_>>()
         })
     };
     // 既定の設定は折り返す
-    assert_eq!(wraps(&workspace, cx), [true]);
+    assert_eq!(soft_wraps(&workspace, cx), [true]);
     host.write_config("[editor]\nsoft_wrap = false\n");
     reload_settings(cx);
-    assert_eq!(wraps(&workspace, cx), [false]);
+    assert_eq!(soft_wraps(&workspace, cx), [false]);
 }
 
 /// 開いているコマンドパレットに並ぶコマンドの名前

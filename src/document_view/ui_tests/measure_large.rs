@@ -439,11 +439,11 @@ fn measure_large_diff(cx: &mut TestAppContext) {
 }
 
 /// 一覧の画面の折り返しの状態（上下なら 1 つ、左右なら左・右）
-fn listing_wraps(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<bool> {
+fn listing_soft_wraps(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<bool> {
     view.read_with(cx, |view, cx| {
         view.listing_views()
             .iter()
-            .map(|listing| listing.read(cx).wraps())
+            .map(|listing| listing.read(cx).soft_wraps())
             .collect()
     })
 }
@@ -578,12 +578,12 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
     eprintln!(
         "diff: computed (background) and drawn in {:?} ({status:?}, {rows} rows, wraps: {:?})",
         started.elapsed(),
-        listing_wraps(&view, cx)
+        listing_soft_wraps(&view, cx)
     );
     cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
     cx.run_until_parked();
-    let wraps = |cx: &mut VisualTestContext| {
-        eprintln!("{:<58} {:?}", "  wraps", listing_wraps(&view, cx));
+    let soft_wraps = |cx: &mut VisualTestContext| {
+        eprintln!("{:<58} {:?}", "  wraps", listing_soft_wraps(&view, cx));
     };
     let alternating = [
         "diff-split",
@@ -597,24 +597,24 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
         if scope == "all lines" {
             // 選んだ折り返しのまま一覧を作り直す
             timed(cx, &label("show all lines"), |cx| click(cx, "diff-scope"));
-            wraps(cx);
+            soft_wraps(cx);
         }
         timed(cx, &label("wrap button"), |cx| click(cx, "diff-wrap"));
-        wraps(cx);
+        soft_wraps(cx);
         timed(cx, &label("wrap button again"), |cx| click(cx, "diff-wrap"));
-        wraps(cx);
+        soft_wraps(cx);
         timed(cx, &label("split"), |cx| click(cx, "diff-split"));
         timed(cx, &label("unified"), |cx| click(cx, "diff-unified"));
         timed(cx, &label("wrap button x5 at once"), |cx| {
             burst(cx, &["diff-wrap"; 5]);
         });
-        wraps(cx);
+        soft_wraps(cx);
         timed(cx, &label("split/unified x5 at once"), |cx| {
             burst(cx, &alternating);
         });
         timed(cx, &label("unified"), |cx| click(cx, "diff-unified"));
         timed(cx, &label("wrap button"), |cx| click(cx, "diff-wrap"));
-        wraps(cx);
+        soft_wraps(cx);
     }
     eprintln!("{}", crate::instrument::report());
 }

@@ -60,11 +60,11 @@ fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
 }
 
 /// 文書のタブごとの折り返し（並びの順）
-fn wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<bool> {
+fn soft_wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<bool> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .documents()
-            .map(|(_, view)| view.read(cx).wraps())
+            .map(|(_, view)| view.read(cx).soft_wraps())
             .collect()
     })
 }
@@ -180,9 +180,9 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
     act(cx, crate::workspace::SelectTab1);
     act(cx, crate::workspace::SelectLastTab);
-    assert_eq!(wraps(&workspace, cx), [true, true]);
+    assert_eq!(soft_wraps(&workspace, cx), [true, true]);
     run_from_palette(cx, "edit: toggle soft wrap");
-    assert_eq!(wraps(&workspace, cx), [true, false]);
+    assert_eq!(soft_wraps(&workspace, cx), [true, false]);
 }
 
 /// ファイルへの操作（実行権）は、選んでいるタブのファイルに当たる
@@ -212,7 +212,7 @@ fn an_ordinary_command_from_the_vim_command_palette_runs_and_leaves_the_command_
     press(cx, "down");
     press(cx, "enter");
     assert_eq!(shown(&workspace, cx), None);
-    assert_eq!(wraps(&workspace, cx), [false]);
+    assert_eq!(soft_wraps(&workspace, cx), [false]);
     press(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),

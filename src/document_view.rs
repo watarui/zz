@@ -628,12 +628,12 @@ impl DocumentView {
     }
 
     /// 折り返しているか
-    pub fn wraps(&self) -> bool {
+    pub fn soft_wraps(&self) -> bool {
         self.document.soft_wraps(&self.config)
     }
 
     /// 折り返しを決める（差分を左右に並べるときは、行の高さをそろえるために折り返さない）
-    pub fn set_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_soft_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
         let toggle = if wrap { Toggle::On } else { Toggle::Off };
         self.send_document(
             DocumentEvent::SetOption(VimOption::Wrap, toggle),

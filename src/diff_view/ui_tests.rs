@@ -126,11 +126,11 @@ fn view_ids(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<EntityId
 }
 
 /// それぞれの一覧を折り返しているか
-fn wraps(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<bool> {
+fn soft_wraps(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<bool> {
     view.read_with(cx, |view, cx| {
         view.views()
             .iter()
-            .map(|listing| listing.read(cx).wraps())
+            .map(|listing| listing.read(cx).soft_wraps())
             .collect()
     })
 }
@@ -299,11 +299,11 @@ fn reversing_side_by_side_keeps_each_text_on_its_side(cx: &mut TestAppContext) {
 fn the_wrap_button_toggles_wrapping_of_the_unified_listing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     // 既定の設定は折り返す
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     click(cx, "diff-wrap");
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     click(cx, "diff-wrap");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
 }
 
 /// CSV どうしの差分は、CSV のタブと同じく既定で折り返さない（行が長く数も多いので、全行を幅で測ると画面が止まる）。
@@ -312,13 +312,13 @@ fn the_wrap_button_toggles_wrapping_of_the_unified_listing(cx: &mut TestAppConte
 fn a_csv_diff_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
     let config = AppConfig::default();
     let (view, cx) = open_csv(cx, "id,name\n1,a\n2,b\n", "id,name\n1,a\n2,B\n", config);
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     click(cx, "diff-wrap");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     click(cx, "diff-scope");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     click(cx, "diff-wrap");
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
 }
 
 /// CSV どうしの差分は、選んでいなければ `csv.soft_wrap` に従う（`editor.soft_wrap` ではない）
@@ -331,9 +331,9 @@ fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
     config.editor.soft_wrap = false;
     cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     click(cx, "diff-scope");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
 }
 
 /// ボタンで選んだ折り返しは、変更箇所だけ / 全行・向き・並べ方を切り替えて一覧を作り直しても保つ
@@ -341,14 +341,14 @@ fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
 fn the_chosen_wrapping_survives_rebuilding_the_listing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     click(cx, "diff-wrap");
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     click(cx, "diff-scope");
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     click(cx, "diff-reverse");
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     click(cx, "diff-split");
     click(cx, "diff-unified");
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     // 選んだものは、設定を読み直しても保つ（文書のタブの折り返しと同じ）
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -356,7 +356,7 @@ fn the_chosen_wrapping_survives_rebuilding_the_listing(cx: &mut TestAppContext) 
         });
     });
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
 }
 
 /// 左右に並べているときは、行の高さをそろえるために折り返さない（ボタンも押せない）
@@ -364,7 +364,7 @@ fn the_chosen_wrapping_survives_rebuilding_the_listing(cx: &mut TestAppContext) 
 fn side_by_side_never_wraps_and_the_wrap_button_is_disabled(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     click(cx, "diff-split");
-    assert_eq!(wraps(&view, cx), [false, false]);
+    assert_eq!(soft_wraps(&view, cx), [false, false]);
     let disabled = cx.update(|window, cx| {
         window.render_frame(cx);
         window.find("diff-wrap").disabled()
@@ -374,7 +374,7 @@ fn side_by_side_never_wraps_and_the_wrap_button_is_disabled(cx: &mut TestAppCont
     let config = AppConfig::default();
     cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [false, false]);
+    assert_eq!(soft_wraps(&view, cx), [false, false]);
 }
 
 /// 一覧を作り直して 1 回描いたあとの、上下の一覧のエディタコンポーネントの版（`DisplayMap::version`）。
@@ -402,17 +402,17 @@ fn a_rebuilt_listing_is_not_wrapped_before_its_first_layout(cx: &mut TestAppCont
     let old = lines("a long line of the old text", 20);
     let new = old.replace(" 10\n", " ten\n");
     let (view, cx) = open_with(cx, &old, &new, AppConfig::default());
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     let from_the_start = version_after_rebuilding(&view, cx);
     // 設定は折り返さないが、ボタンで折り返しを選ぶ
     let mut config = AppConfig::default();
     config.editor.soft_wrap = false;
     cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     click(cx, "diff-wrap");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     assert_eq!(version_after_rebuilding(&view, cx), from_the_start);
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
 }
 
 // ---- 設定 ----
@@ -421,12 +421,12 @@ fn a_rebuilt_listing_is_not_wrapped_before_its_first_layout(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn reloaded_settings_reach_the_listing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     let mut config = AppConfig::default();
     config.editor.soft_wrap = false;
     cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
 }
 
 // ---- 左右のつなぎ込み ----
@@ -644,14 +644,14 @@ fn layout_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     let before = view_ids(&view, cx);
     queued(cx, &view, &[Toggle::Wrap; 2]);
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     queued(cx, &view, &[Toggle::Wrap; 3]);
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
     assert_eq!(view_ids(&view, cx), before, "折り返しだけなら作り直さない");
     // 折り返しを選んでから、左右・上下に行って戻る（作り直さない）。選んだものは当たる
     queued(
@@ -660,14 +660,14 @@ fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
         &[Toggle::Wrap, Toggle::DiffLayout, Toggle::DiffLayout],
     );
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [true]);
+    assert_eq!(soft_wraps(&view, cx), [true]);
     assert_eq!(view_ids(&view, cx), before);
     // 折り返しを選んでから左右にして上下に戻る、を作り直しを挟んで
     queued(cx, &view, &[Toggle::Wrap, Toggle::DiffLayout]);
     cx.run_until_parked();
-    assert_eq!(wraps(&view, cx), [false, false]);
+    assert_eq!(soft_wraps(&view, cx), [false, false]);
     act(cx, ToggleDiffLayout);
-    assert_eq!(wraps(&view, cx), [false]);
+    assert_eq!(soft_wraps(&view, cx), [false]);
 }
 
 /// 計算中に向き・範囲・並べ方を切り替えたら、最後の切り替えの結果だけを出す（前に頼んだ計算の結果は当てない）

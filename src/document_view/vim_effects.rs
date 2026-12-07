@@ -237,7 +237,7 @@ impl DocumentView {
                 .body
                 .diff_marks()
                 .map_or(&[], diff_listing::DiffMarks::changes),
-            wrap: if self.wraps() {
+            wrap: if self.soft_wraps() {
                 Wrap::On(&rows)
             } else {
                 Wrap::Off

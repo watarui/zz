@@ -139,7 +139,7 @@ fn without_wrapping_gj_and_gk_are_j_and_k(cx: &mut TestAppContext) {
     let content = long_first_line(0);
     let (view, cx) = open_scratch(cx, &host, &content);
     act(cx, ToggleSoftWrap);
-    assert!(!view.read_with(cx, |view, _| view.wraps()));
+    assert!(!view.read_with(cx, |view, _| view.soft_wraps()));
     let second = content.find('\n').unwrap_or_default() + 1;
 
     keys(cx, "3lgj");

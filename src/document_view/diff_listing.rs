@@ -135,7 +135,7 @@ impl DocumentView {
     /// 差分の一覧を見せる画面（読み取り専用。保存も復元もしない）。
     ///
     /// 折り返すか（`wrap`）は作るときに決めて、エディタコンポーネントにも作るときに渡す。作ったあと最初に配置する
-    /// 前に [`Self::set_wrap`] で折り返すと、エディタコンポーネントは幅 0 で全文を折り返す（大きい差分で画面が止まる）
+    /// 前に [`Self::set_soft_wrap`] で折り返すと、エディタコンポーネントは幅 0 で全文を折り返す（大きい差分で画面が止まる）
     pub fn diff_listing(
         config: AppConfig,
         host: std::sync::Arc<dyn crate::host::Host>,

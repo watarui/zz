@@ -27,8 +27,8 @@ fn long_first_line() -> String {
     format!("{}\nend\n", "word ".repeat(400))
 }
 
-fn wraps(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, |view, _| view.wraps())
+fn soft_wraps(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.soft_wraps())
 }
 
 fn shows_line_numbers(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
@@ -75,14 +75,14 @@ fn wrap_shortcut_lays_a_long_line_out_on_one_row_and_back(cx: &mut TestAppContex
     let text = long_first_line();
     let second_line = text.find("end").unwrap_or_default();
     let (view, cx) = open(cx, "a.txt", &text, |_| {});
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
     let wrapped = position_of(&view, second_line, cx).y;
     press(cx, &toggle_key("w"));
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     let unwrapped = position_of(&view, second_line, cx).y;
     assert!(unwrapped < wrapped, "{unwrapped:?} < {wrapped:?}");
     press(cx, &toggle_key("w"));
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
     assert_eq!(position_of(&view, second_line, cx).y, wrapped);
 }
 
@@ -98,7 +98,7 @@ fn wrapping_chosen_before_the_first_draw_is_laid_out_from_the_start(cx: &mut Tes
         let (view, cx) = open(cx, "a.txt", &text, |config| {
             config.editor.soft_wrap = soft_wrap;
         });
-        assert_eq!(wraps(&view, cx), soft_wrap);
+        assert_eq!(soft_wraps(&view, cx), soft_wrap);
         expected.push(position_of(&view, second_line, cx).y);
     }
     assert!(expected[1] < expected[0], "{expected:?}");
@@ -110,10 +110,10 @@ fn wrapping_chosen_before_the_first_draw_is_laid_out_from_the_start(cx: &mut Tes
         let text = text.clone();
         let (view, cx) = super::show(cx, config, |config, window, cx| {
             let mut view = DocumentView::scratch(config, host, text, window, cx);
-            view.set_wrap(!soft_wrap, window, cx);
+            view.set_soft_wrap(!soft_wrap, window, cx);
             view
         });
-        assert_eq!(wraps(&view, cx), !soft_wrap);
+        assert_eq!(soft_wraps(&view, cx), !soft_wrap);
         assert_eq!(position_of(&view, second_line, cx).y, expected);
     }
 }
@@ -125,10 +125,10 @@ fn csv_is_not_wrapped_by_default_and_can_be_wrapped(cx: &mut TestAppContext) {
     let second_line = text.find("end").unwrap_or_default();
     let colored = |config: &mut AppConfig| config.csv.table = false;
     let (view, cx) = open(cx, "a.csv", &text, colored);
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     let unwrapped = position_of(&view, second_line, cx).y;
     press(cx, &toggle_key("w"));
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
     let wrapped = position_of(&view, second_line, cx).y;
     assert!(unwrapped < wrapped, "{unwrapped:?} < {wrapped:?}");
 }
@@ -139,7 +139,7 @@ fn csv_wraps_from_the_start_when_the_setting_says_so(cx: &mut TestAppContext) {
         config.csv.table = false;
         config.csv.soft_wrap = true;
     });
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
 }
 
 /// 表で開いても、下に置いたテキストのエディタは折り返さない（大きな CSV を開くときに折り返しを計算しない）
@@ -147,7 +147,7 @@ fn csv_wraps_from_the_start_when_the_setting_says_so(cx: &mut TestAppContext) {
 fn table_keeps_the_text_underneath_unwrapped(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", |_| {});
     assert!(view.read_with(cx, |view, _| view.shows_table()));
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
 }
 
 #[gpui_kit::test]
@@ -182,7 +182,7 @@ fn menu_actions_toggle_the_view_without_vim(cx: &mut TestAppContext) {
     act(cx, ToggleSoftWrap);
     act(cx, ToggleLineNumbers);
     act(cx, ToggleInvisibles);
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     assert!(!shows_line_numbers(&view, cx));
     assert!(shows_invisibles(&view, cx));
 }
@@ -208,18 +208,18 @@ fn read_only_toggle_tells_which_way_it_switched(cx: &mut TestAppContext) {
 fn set_nowrap_and_set_wrap_choose_wrapping(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, ":set nowrap<enter>");
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     keys(cx, ":set wrap<enter>");
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
 }
 
 #[gpui_kit::test]
 fn set_wrap_with_bang_or_inv_flips_wrapping(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, ":set wrap!<enter>");
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     keys(cx, ":set invwrap<enter>");
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
 }
 
 #[gpui_kit::test]
@@ -250,7 +250,7 @@ fn set_with_an_unknown_option_is_reported(cx: &mut TestAppContext) {
     let (shown, error) = message(&view, cx);
     assert!(error, "{shown}");
     assert!(shown.contains("set nowrapx"), "{shown}");
-    assert!(wraps(&view, cx));
+    assert!(soft_wraps(&view, cx));
 }
 
 /// このタブで切り替えたものは、設定ファイルを読み直しても保つ
@@ -265,7 +265,7 @@ fn options_switched_in_the_tab_survive_a_settings_reload(cx: &mut TestAppContext
         });
     });
     cx.run_until_parked();
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     assert!(!shows_line_numbers(&view, cx));
     assert!(shows_invisibles(&view, cx));
     assert_eq!(text_origin(&view, cx), with_numbers_hidden);
@@ -285,7 +285,7 @@ fn options_left_alone_follow_the_reloaded_settings(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    assert!(!wraps(&view, cx));
+    assert!(!soft_wraps(&view, cx));
     assert!(!shows_line_numbers(&view, cx));
     assert!(shows_invisibles(&view, cx));
 }
@@ -298,7 +298,7 @@ fn status_bar_toggles_read_only_and_wrap(cx: &mut TestAppContext) {
 
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     let access = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.document.access());
-    let wraps = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.wraps());
+    let soft_wraps = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.soft_wraps());
     assert_eq!(access(cx), Access::Editable);
     cx.update(|window, cx| window.click("read-only", cx));
     cx.run_until_parked();
@@ -306,10 +306,10 @@ fn status_bar_toggles_read_only_and_wrap(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click("read-only", cx));
     cx.run_until_parked();
     assert_eq!(access(cx), Access::Editable);
-    let before = wraps(cx);
+    let before = soft_wraps(cx);
     cx.update(|window, cx| window.click("wrap", cx));
     cx.run_until_parked();
-    assert_eq!(wraps(cx), !before);
+    assert_eq!(soft_wraps(cx), !before);
 }
 
 #[gpui_kit::test]

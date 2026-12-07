@@ -150,6 +150,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("schedule_message_clear", "schedule_notice_clear"),
     ("notify_edit_blocked", "show_edit_blocked"),
     ("inform", "show_info"),
+    ("pending_wrap", "pending_soft_wrap"),
 ];
 
 /// フォルダの下の `.rs` すべて

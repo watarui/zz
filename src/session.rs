@@ -24,7 +24,7 @@ use crate::i18n::tf;
 const FILE_NAME: &str = "session.json";
 
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ struct TabEntry<'a> {
     mixed_line_endings: bool,
     unsaved: bool,
     read_only: bool,
-    wrap: Option<bool>,
+    soft_wrap: Option<bool>,
     line_numbers: Option<bool>,
     invisibles: Option<bool>,
     /// CSV / TSV を表で見せるか
@@ -305,7 +305,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
             Access::Editable
         },
         options: ViewOptions {
-            soft_wrap: to_override(entry.wrap),
+            soft_wrap: to_override(entry.soft_wrap),
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
             table: to_override(entry.table),
@@ -349,7 +349,7 @@ fn to_entry(saved: &SessionTab) -> TabEntry<'_> {
         mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
-        wrap: from_override(snapshot.options.soft_wrap),
+        soft_wrap: from_override(snapshot.options.soft_wrap),
         line_numbers: from_override(snapshot.options.line_numbers),
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),

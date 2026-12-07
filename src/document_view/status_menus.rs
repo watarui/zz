@@ -162,8 +162,8 @@ impl DocumentView {
         );
         // 表表示では折り返さないので出さない
         if !self.shows_table() {
-            let wraps = document.soft_wraps(&self.config);
-            let (wrap_icon, tooltip) = if wraps {
+            let soft_wraps = document.soft_wraps(&self.config);
+            let (wrap_icon, tooltip) = if soft_wraps {
                 (
                     IconName::TextWrap,
                     t("Wrapping at the window width (click to turn off)"),
@@ -176,7 +176,7 @@ impl DocumentView {
             };
             items.push(
                 // 折り返すときは折り返しの矢印、折り返さないときは右端の線まで伸びる矢印（形で見分ける）
-                status_icon("wrap", wrap_icon, tooltip, wraps, cx)
+                status_icon("wrap", wrap_icon, tooltip, soft_wraps, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_document(
                             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
