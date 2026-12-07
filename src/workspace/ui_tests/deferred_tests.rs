@@ -366,11 +366,11 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
 
 /// 書き換えて保存していない、読み取り専用のファイルのタブ
 fn read_only_edited(id: u128, path: &str, text: &str) -> SessionTab {
-    let mut saved = file(id, path);
-    saved.snapshot.changes = Changes::Unsaved;
-    saved.snapshot.access = Access::ReadOnly;
-    saved.text = Some(text.into());
-    saved
+    let mut session_tab = file(id, path);
+    session_tab.snapshot.changes = Changes::Unsaved;
+    session_tab.snapshot.access = Access::ReadOnly;
+    session_tab.text = Some(text.into());
+    session_tab
 }
 
 /// 選んでいるタブの画面の要約（ステータスバーの知らせも入る）

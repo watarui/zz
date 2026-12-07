@@ -597,7 +597,7 @@ fn queued(cx: &mut VisualTestContext, view: &Entity<DiffView>, toggles: &[Toggle
             for toggle in toggles {
                 match toggle {
                     Toggle::DiffLayout => view.on_toggle_layout(window, cx),
-                    Toggle::Wrap => view.on_toggle_wrap(window, cx),
+                    Toggle::Wrap => view.on_toggle_soft_wrap(window, cx),
                 }
             }
         });

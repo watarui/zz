@@ -229,7 +229,7 @@ impl TablePane {
                         .ghost()
                         .xsmall()
                         .icon(IconName::X)
-                        .tooltip(t("Clear filter"))
+                        .tooltip(t("Clear Filter"))
                         .on_click(on_close),
                 )
                 .into_any_element(),

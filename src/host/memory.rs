@@ -434,7 +434,7 @@ impl Host for MemoryHost {
             tabs: session
                 .tabs
                 .iter()
-                .map(|saved| saved.tab.id.get())
+                .map(|session_tab| session_tab.tab.id.get())
                 .collect(),
             selected: session.selected.map(TabId::get),
         });

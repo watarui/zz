@@ -95,7 +95,7 @@ impl Workspace {
             .slots_in_order()
             .filter_map(|(tab, slot)| slot.session_tab(tab, cx))
             .collect();
-        let kept = |id| tabs.iter().any(|saved| saved.tab.id == id);
+        let kept = |id| tabs.iter().any(|session_tab| session_tab.tab.id == id);
         Session {
             selected: self.tabs.nearest_selected(kept),
             tabs,
@@ -176,12 +176,12 @@ impl SessionPersister {
 pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SessionTab>) {
     let (saved_tabs, selected) = saved.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
     let mut kept: Vec<SessionTab> = Vec::new();
-    for saved in saved_tabs {
-        if !kept.iter().any(|tab| tab.tab.id == saved.tab.id) {
-            kept.push(saved);
+    for session_tab in saved_tabs {
+        if !kept.iter().any(|tab| tab.tab.id == session_tab.tab.id) {
+            kept.push(session_tab);
         }
     }
-    let order: Vec<_> = kept.iter().map(|saved| saved.tab).collect();
+    let order: Vec<_> = kept.iter().map(|session_tab| session_tab.tab).collect();
     match Tabs::restore(&order, selected) {
         Some(tabs) => (tabs, kept),
         None => (Tabs::new(TabId::new(1)), Vec::new()),
@@ -199,12 +199,12 @@ pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SessionTab>) {
 /// 記録を持っていたときだけ元のファイルを読んで作り直す（メニューでそろえたタブで混在が戻らないように）。
 /// 読めない・混在がなくなっていたら（外で書き換えられた）、記録なしで既定だけで保存する
 pub(super) fn open_from_session<E: Display>(
-    saved: SessionTab,
+    session_tab: SessionTab,
     read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
 ) -> Result<Open, String> {
-    let mut snapshot = saved.snapshot;
+    let mut snapshot = session_tab.snapshot;
     let mut original = None;
-    let text = match (saved.text, &snapshot.location) {
+    let text = match (session_tab.text, &snapshot.location) {
         (Some(text), Location::File(path)) => {
             if snapshot.mixed_line_endings {
                 original = mixed_record(path, &snapshot, &read);
@@ -236,7 +236,7 @@ pub(super) fn open_from_session<E: Display>(
     Ok(Open::Restored {
         document,
         text,
-        cursor: saved.cursor,
+        cursor: session_tab.cursor,
     })
 }
 
@@ -323,10 +323,11 @@ mod tests {
         encoding: TextEncoding,
         line_ending: zz_core::encoding::LineEnding,
     ) -> SessionTab {
-        let mut saved = file(1, path);
-        saved.snapshot.encoding = encoding;
-        saved.snapshot.line_endings = zz_core::encoding::DefaultLineEndings::uniform(line_ending);
-        saved
+        let mut session_tab = file(1, path);
+        session_tab.snapshot.encoding = encoding;
+        session_tab.snapshot.line_endings =
+            zz_core::encoding::DefaultLineEndings::uniform(line_ending);
+        session_tab
     }
 
     /// 戻したドキュメントの文字コード・改行コードと中身
@@ -348,9 +349,9 @@ mod tests {
         use zz_core::encoding::LineEnding;
         // BOM のない UTF-16LE の「a⏎b」（CRLF）。判別すると UTF-8 になってしまう
         let bytes = [b'a', 0, b'\r', 0, b'\n', 0, b'b', 0];
-        let saved = file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Lf);
+        let session_tab = file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Lf);
         assert_eq!(
-            restored(&open_from_session(saved, read_bytes(&bytes))),
+            restored(&open_from_session(session_tab, read_bytes(&bytes))),
             Some((TextEncoding::Utf16Le, LineEnding::Crlf, "a\nb"))
         );
     }
@@ -360,15 +361,18 @@ mod tests {
     fn falls_back_to_detection_when_the_saved_encoding_no_longer_fits() {
         use zz_core::encoding::LineEnding;
         // 奇数のバイト数なので UTF-16 では読めない
-        let saved = file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Crlf);
+        let session_tab = file_as("/w/a.txt", TextEncoding::Utf16Le, LineEnding::Crlf);
         assert_eq!(
-            restored(&open_from_session(saved, read_bytes(b"abc\n\n"))),
+            restored(&open_from_session(session_tab, read_bytes(b"abc\n\n"))),
             Some((TextEncoding::Utf8, LineEnding::Lf, "abc\n\n"))
         );
     }
 
-    fn ids(saved: &[SessionTab]) -> Vec<u128> {
-        saved.iter().map(|saved| saved.tab.id.get()).collect()
+    fn ids(session_tabs: &[SessionTab]) -> Vec<u128> {
+        session_tabs
+            .iter()
+            .map(|session_tab| session_tab.tab.id.get())
+            .collect()
     }
 
     /// 裏のスレッドの書き出しが、あとから作った中身の書き出し（終了するとき）に遅れても、新しい中身が残る
@@ -391,9 +395,9 @@ mod tests {
     /// セッションがなければ、ID 1 のタブ 1 つ（中身は呼び出し側が空のスクラッチパッドにする）
     #[test]
     fn no_session_gives_one_tab_with_nothing_saved() {
-        let (tabs, saved) = restore(None);
+        let (tabs, session_tabs) = restore(None);
         assert_eq!(tabs.tabs(), [tab(1)]);
-        assert_eq!(saved, []);
+        assert_eq!(session_tabs, []);
     }
 
     /// 並びを戻すときは読まないので、読めないファイルのタブも残る（選ばれたときに読んで、知らせる）
@@ -403,10 +407,10 @@ mod tests {
             tabs: vec![file(1, "/gone/a.txt"), scratch(2, "memo", 2)],
             selected: Some(TabId::new(1)),
         };
-        let (tabs, saved) = restore(Some(session));
+        let (tabs, session_tabs) = restore(Some(session));
         assert_eq!(tabs.tabs(), [tab(1), tab(2)]);
         assert_eq!(tabs.selected(), TabId::new(1));
-        assert_eq!(ids(&saved), [1, 2]);
+        assert_eq!(ids(&session_tabs), [1, 2]);
     }
 
     #[test]
@@ -456,10 +460,10 @@ mod tests {
     #[test]
     fn an_unsaved_tab_gets_its_record_back_only_if_it_had_one() {
         let unsaved = |mixed: bool| {
-            let mut saved = file_as("/w/a.txt", TextEncoding::Utf8, LineEnding::Crlf);
-            saved.text = Some("edited\n".into());
-            saved.snapshot.mixed_line_endings = mixed;
-            saved
+            let mut session_tab = file_as("/w/a.txt", TextEncoding::Utf8, LineEnding::Crlf);
+            session_tab.text = Some("edited\n".into());
+            session_tab.snapshot.mixed_line_endings = mixed;
+            session_tab
         };
         let mixed: &[u8] = b"a\r\nb\nc\r\n";
         assert_eq!(
@@ -498,10 +502,13 @@ mod tests {
             tabs: vec![scratch(1, "first", 0), scratch(1, "second", 0)],
             selected: None,
         };
-        let (tabs, saved) = restore(Some(session));
+        let (tabs, session_tabs) = restore(Some(session));
         assert_eq!(tabs.tabs(), [tab(1)]);
         assert_eq!(
-            saved.iter().map(|s| s.text.as_deref()).collect::<Vec<_>>(),
+            session_tabs
+                .iter()
+                .map(|s| s.text.as_deref())
+                .collect::<Vec<_>>(),
             [Some("first")]
         );
     }
@@ -517,10 +524,10 @@ mod tests {
             ],
             selected: Some(TabId::new(2)),
         };
-        let (tabs, saved) = restore(Some(session));
+        let (tabs, session_tabs) = restore(Some(session));
         let in_tabs: Vec<u128> = tabs.tabs().iter().map(|tab| tab.id.get()).collect();
         assert_eq!(in_tabs, [3, 1, 2]);
-        assert_eq!(ids(&saved), in_tabs);
+        assert_eq!(ids(&session_tabs), in_tabs);
         assert_eq!(tabs.selected(), TabId::new(2));
     }
 }

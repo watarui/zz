@@ -21,7 +21,7 @@ use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
 
 /// 台帳の見出し（テストは英語で動く）
-const HEADING: &str = "# zz keys\n";
+const HEADING: &str = "# Keys\n";
 
 /// 選んでいるタブが、読むだけの Markdown の台帳で、ステータスバーに知らせが出ていないか
 fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
@@ -98,7 +98,11 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     assert_keys_tab(&workspace, cx);
     wait_for_persist(cx);
     let saved = host.last_session().expect("the session is written");
-    let ids: Vec<u128> = saved.tabs.iter().map(|saved| saved.tab.id.get()).collect();
+    let ids: Vec<u128> = saved
+        .tabs
+        .iter()
+        .map(|session_tab| session_tab.tab.id.get())
+        .collect();
     assert_eq!(ids, [first]);
     assert_eq!(saved.selected.map(TabId::get), Some(first));
     act(cx, CloseTab);
@@ -124,7 +128,7 @@ fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
     for row in [
         "| Save `file.save` (changed in settings) | `f2` | `f2` |",
         "| `<Leader>w` | Save `file.save` (changed in settings) |",
-        "| `<Leader>f` | Find File `palette.go_to_file` |",
+        "| `<Leader>f` | Go to File `palette.go_to_file` |",
     ] {
         assert!(text.contains(row), "{row}");
     }

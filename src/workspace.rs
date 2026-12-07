@@ -175,10 +175,10 @@ impl Workspace {
             #[cfg(test)]
             told: std::cell::RefCell::default(),
         };
-        for saved in restored {
-            let id = saved.tab.id;
+        for session_tab in restored {
+            let id = session_tab.tab.id;
             this.slots
-                .insert(id, TabSlot::Deferred(Deferred::new(saved)));
+                .insert(id, TabSlot::Deferred(Deferred::new(session_tab)));
         }
         if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
@@ -372,12 +372,13 @@ impl Workspace {
             }
             None => return Ok(()),
         };
-        let saved = deferred.into_session_tab();
+        let session_tab = deferred.into_session_tab();
         let host = self.host.clone();
-        let opened = persist::open_from_session(saved.clone(), |path, encoding| match encoding {
-            Some(encoding) => host.load_file_as(path, encoding),
-            None => host.load_file(path).map(|(_, loaded)| loaded),
-        });
+        let opened =
+            persist::open_from_session(session_tab.clone(), |path, encoding| match encoding {
+                Some(encoding) => host.load_file_as(path, encoding),
+                None => host.load_file(path).map(|(_, loaded)| loaded),
+            });
         match opened {
             Ok(open) => {
                 self.insert_document(id, open, window, cx);
@@ -385,7 +386,7 @@ impl Workspace {
             }
             Err(message) => {
                 self.slots
-                    .insert(id, TabSlot::Deferred(Deferred::new(saved)));
+                    .insert(id, TabSlot::Deferred(Deferred::new(session_tab)));
                 Err(message)
             }
         }

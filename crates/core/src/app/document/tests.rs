@@ -426,13 +426,13 @@ fn language_menu_lists_csv_tsv_per_view_mode() {
     let at = labels.iter().position(|label| label == "CSV").unwrap();
     assert_eq!(
         labels[at..at + 4],
-        ["CSV", "CSV (Color)", "TSV", "TSV (Color)"]
+        ["CSV", "CSV (Text View)", "TSV", "TSV (Text View)"]
     );
     assert_eq!(labels.len(), languages.all().len() + 2);
     assert_eq!(LanguageChoice::of(&language("CSV"), true).label(), "CSV");
     assert_eq!(
         LanguageChoice::of(&language("CSV"), false).label(),
-        "CSV (Color)"
+        "CSV (Text View)"
     );
     assert_eq!(LanguageChoice::of(&language("JSON"), true).label(), "JSON");
     for choice in LanguageChoice::all(&languages) {
@@ -456,7 +456,7 @@ fn choose_language_and_view_from_menu() {
     assert_eq!(
         document.table(&config),
         None,
-        "CSV (Color) はテキストで見せる"
+        "CSV (Text View) はテキストで見せる"
     );
     assert!(effects.contains(&DocumentEffect::Highlight));
     let effects = choose(&mut document, "CSV", true);
@@ -959,7 +959,7 @@ fn close_check_conditions() {
 /// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
 #[test]
 fn a_generated_tab_is_disposable_until_written_in() {
-    let text = StringText::new("# zz keys\n\nmany lines\n");
+    let text = StringText::new("# Keys\n\nmany lines\n");
     let mut generated = Document::disposable(Language::default());
     assert_eq!(generated.access(), Access::ReadOnly);
     assert!(generated.is_disposable());

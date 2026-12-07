@@ -201,7 +201,7 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
 pub fn persist(session: &Session) -> std::io::Result<()> {
-    let _span = crate::instrument::span("session.save");
+    let _span = crate::instrument::span("session.persist");
     match path() {
         Some(path) => persist_to(&path, session),
         None => Ok(()),
@@ -328,17 +328,17 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
     })
 }
 
-fn to_entry(saved: &SessionTab) -> TabEntry<'_> {
-    let snapshot = &saved.snapshot;
+fn to_entry(session_tab: &SessionTab) -> TabEntry<'_> {
+    let snapshot = &session_tab.snapshot;
     TabEntry {
-        id: format_id(saved.tab.id),
-        pinned: saved.tab.pin == Pin::Pinned,
+        id: format_id(session_tab.tab.id),
+        pinned: session_tab.tab.pin == Pin::Pinned,
         path: match &snapshot.location {
             Location::Scratch => None,
             Location::File(path) => Some(Cow::Borrowed(path.as_path())),
         },
-        text: saved.text.as_deref().map(Cow::Borrowed),
-        cursor: saved.cursor,
+        text: session_tab.text.as_deref().map(Cow::Borrowed),
+        cursor: session_tab.cursor,
         language: Cow::Borrowed(snapshot.language.name()),
         encoding: format!("{:?}", snapshot.encoding),
         line_ending: format!("{:?}", snapshot.line_endings.line),

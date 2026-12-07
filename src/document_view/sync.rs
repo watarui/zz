@@ -16,7 +16,7 @@ use crate::highlight::{self, ColumnColors};
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
 pub(super) struct Applied {
     /// 折り返すかどうか
-    wrap: bool,
+    soft_wrap: bool,
     /// インデントの線を出すかどうか（言語で決める）
     indent_guides: bool,
     /// ハイライトに設定している言語
@@ -33,7 +33,7 @@ impl Applied {
         column_colors: ColumnColors,
     ) -> Self {
         Self {
-            wrap: document.soft_wraps(config),
+            soft_wrap: document.soft_wraps(config),
             indent_guides: indent_guides(document.language()),
             language: document.language().clone(),
             column_colors,
@@ -176,7 +176,7 @@ impl DocumentView {
         // 折り返しは、変わったときだけ入れる。エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、
         // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で
         // 本当の幅で折り返す
-        let wrap_changed = std::mem::replace(&mut self.applied.wrap, wrap) != wrap;
+        let wrap_changed = std::mem::replace(&mut self.applied.soft_wrap, wrap) != wrap;
         // インデントの線は言語で決まる（言語のメニュー・名前を付けて保存・定義の読み直しで変わる）
         let guides = indent_guides(self.document.language());
         let guides_changed = std::mem::replace(&mut self.applied.indent_guides, guides) != guides;

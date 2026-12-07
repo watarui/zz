@@ -108,7 +108,7 @@ fn reloaded_shortcuts_take_effect(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
     let (workspace, cx) = open(cx, &host, None);
     let shows_keys = |cx: &mut VisualTestContext| {
-        selected_document_text(&workspace, cx).is_some_and(|text| text.contains("# zz keys"))
+        selected_document_text(&workspace, cx).is_some_and(|text| text.contains("# Keys"))
     };
     host.write_config("[keys.shortcuts]\n\"zz.show_keys\" = \"f1\"\n\"zz.show_key\" = \"f2\"\n");
     reload_settings(cx);

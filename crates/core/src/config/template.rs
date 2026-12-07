@@ -11,10 +11,10 @@ pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file 
 keymap = "vim"                   # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
 
 [ui]
-language = "en"                  # Language of menus and messages: "en" / "ja"
+language = "en"                  # UI language (menus and messages): "en" / "ja"
 
 [window]
-command_bar = false              # Always show the command palette input in the title bar
+command_bar = false              # Always show the command palette input below the tab bar
 tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). The selected tab always shows its whole name
 
 [theme]
@@ -67,7 +67,7 @@ control = true                   # Control characters (boxed)
 # color = "#808080"              # Box color (defaults to a dimmed text color)
 
 [csv]
-table = true                     # Open CSV / TSV as a table (false for colored text; per tab: the language menu or :set table / notable)
+table = true                     # Open CSV / TSV as a table (false for the text view; per tab: the language menu or :set table / notable)
 soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap)
 
 [files]
@@ -87,7 +87,7 @@ level = "info"                   # Log verbosity (open it with "zz: open log" in
 # App commands run with <Leader> and one more key in Vim's Normal / Visual mode and in the table: "key" = "command id" ("none" removes a default)
 f = "palette.go_to_file"         # Find a file
 p = "palette.commands"           # Command palette
-"/" = "find.open"                # Find bar
+"/" = "find.open"                # Find Bar
 d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Key list
 "?" = "key_guide.toggle"         # Key guide

@@ -412,7 +412,7 @@ impl DiffView {
     /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）。
     /// 一覧に当てるのは [`Self::settle`]（それまでに来た切り替えとまとめる）
     fn toggle_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(wrap) = self.unified_wrap(cx) {
+        if let Some(wrap) = self.unified_soft_wrap(cx) {
             self.pending_soft_wrap = Some(!wrap);
             self.settle_later(window, cx);
         }
@@ -428,7 +428,7 @@ impl DiffView {
     }
 
     /// 上下の一覧を折り返しているか（まだ当てていない切り替えも含めて）。上下に並べていなければ `None`
-    fn unified_wrap(&self, cx: &App) -> Option<bool> {
+    fn unified_soft_wrap(&self, cx: &App) -> Option<bool> {
         match (&self.body, self.diff.layout()) {
             (DiffBody::Unified(view), DiffLayout::Unified) => Some(
                 self.pending_soft_wrap
@@ -456,14 +456,14 @@ impl DiffToolbar for DiffView {
         self.toggle_scope(&ToggleDiffScope, window, cx);
     }
 
-    fn on_toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_toggle_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_soft_wrap(window, cx);
     }
 }
 
 impl DiffView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let wrap = match self.unified_wrap(cx) {
+        let wrap = match self.unified_soft_wrap(cx) {
             Some(true) => Wrap::On,
             Some(false) => Wrap::Off,
             None => Wrap::Unavailable,

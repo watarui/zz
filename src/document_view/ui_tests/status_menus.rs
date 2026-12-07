@@ -334,11 +334,11 @@ fn choose_language(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
-/// CSV は、表で見せるもの（CSV）と色分けしたテキストで見せるもの（CSV (Color)）を言語のメニューで選ぶ
+/// CSV は、表で見せるもの（CSV）と色分けしたテキストで見せるもの（CSV (Text View)）を言語のメニューで選ぶ
 #[gpui_kit::test]
 fn the_language_menu_switches_a_csv_between_table_and_colored_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\nc,d\n", table);
-    choose_language(cx, "CSV (Color)");
+    choose_language(cx, "CSV (Text View)");
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     choose_language(cx, "CSV");
     assert!(view.read_with(cx, |view, _| view.shows_table()));

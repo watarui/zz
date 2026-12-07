@@ -340,9 +340,9 @@ fn file(id: u128, path: &str) -> SessionTab {
 }
 
 /// ピン留めしたタブにする
-fn pinned(mut saved: SessionTab) -> SessionTab {
-    saved.tab.pin = Pin::Pinned;
-    saved
+fn pinned(mut session_tab: SessionTab) -> SessionTab {
+    session_tab.tab.pin = Pin::Pinned;
+    session_tab
 }
 
 /// 保存しておいたセッション（`selected` を選んでいる）

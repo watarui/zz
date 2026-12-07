@@ -88,7 +88,7 @@ impl Override {
 
 /// 言語のメニューの項目。
 ///
-/// CSV / TSV は、表で見せるもの（`CSV`）と、列ごとに色を分けたテキストで見せるもの（`CSV (Color)`）の
+/// CSV / TSV は、表で見せるもの（`CSV`）と、列ごとに色を分けたテキストで見せるもの（`CSV (Text View)`）の
 /// 2 つを並べる。言語と見せ方をまとめて選べるようにするため。ほかの言語に見せ方の区別はないので、
 /// 作れる組み合わせを [`LanguageChoice::all`] と [`LanguageChoice::of`] だけに限る（フィールドは公開しない）
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -153,7 +153,7 @@ impl LanguageChoice {
         let name = self.language.name();
         match self.layout {
             BodyLayout::Plain | BodyLayout::Table => name.to_string(),
-            BodyLayout::Text => format!("{name} (Color)"),
+            BodyLayout::Text => format!("{name} (Text View)"),
         }
     }
 }

@@ -619,12 +619,12 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
     let names: [(&[Option<&str>], &'static str); 8] = [
         (INPUT_ONLY, zz_core::text!("Text fields")),
         (LISTS, zz_core::text!("Lists")),
-        (FIND_FIELDS, zz_core::text!("Find bar fields")),
-        (FIND_BAR, zz_core::text!("Find bar")),
+        (FIND_FIELDS, zz_core::text!("Find Bar fields")),
+        (FIND_BAR, zz_core::text!("Find Bar")),
         (COMMAND_LINE, zz_core::text!("Vim command line")),
         (TABLE, zz_core::text!("Table view")),
-        (FILTER, zz_core::text!("Table filter")),
-        (SORT, zz_core::text!("Sort panel")),
+        (FILTER, zz_core::text!("Filter Bar")),
+        (SORT, zz_core::text!("Sort Bar")),
     ];
     if contexts.contains(&None) {
         return None;
@@ -651,7 +651,7 @@ const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
 );
 /// 一覧の Ctrl-N / Ctrl-P
 const LIST_UP_DOWN: &str = zz_core::text!(
-    "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
+    "Up and down in lists. Inside a list this wins over Ctrl-P (go to file) on Linux"
 );
 /// 入力欄のやり直す（Linux の Ctrl-Shift-Z。macOS の Cmd-Shift-Z はエディタも割り当てる）
 const TEXT_FIELD_REDO: &str = zz_core::text!(
@@ -711,7 +711,7 @@ pub fn commands() -> Vec<CommandRow> {
             .palette(
                 PaletteGroup::Workspace,
                 "palette: go to file",
-                zz_core::text!("Find File"),
+                zz_core::text!("Go to File"),
                 &["find file open recent"],
             )
             .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),
@@ -746,7 +746,7 @@ pub fn commands() -> Vec<CommandRow> {
             .palette(
                 PaletteGroup::Workspace,
                 "zz: show keys",
-                zz_core::text!("Show Keys"),
+                zz_core::text!("Keys"),
                 &["keybindings shortcuts keymap vim cheat sheet help"],
             )
             .menu(MenuGroup::Help, zz_core::text!("Keys")),
@@ -1155,16 +1155,16 @@ pub fn commands() -> Vec<CommandRow> {
             .palette(
                 PaletteGroup::Table,
                 "table: toggle",
-                zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+                zz_core::text!("Toggle Table View (CSV / TSV)"),
                 &["csv tsv grid spreadsheet"],
             )
             .menu(
                 MenuGroup::ViewToggles,
-                zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+                zz_core::text!("Toggle Table View (CSV / TSV)"),
             )
             .table_menu(
                 TableMenuGroup::View,
-                zz_core::text!("Show as Colored Text"),
+                zz_core::text!("Show as Text View"),
                 TableMenuState::Plain,
             ),
         command(CommandId::InsertRowAbove, InsertRowAbove)
@@ -1248,7 +1248,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Table: Filter Rows"),
                 TABLE_KEYWORDS,
             )
-            .menu(MenuGroup::ViewToggles, zz_core::text!("Filter Table"))
+            .menu(MenuGroup::ViewToggles, zz_core::text!("Filter Bar"))
             .table_menu(
                 TableMenuGroup::Filter,
                 zz_core::text!("Filter…"),
@@ -1294,7 +1294,7 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         command(CommandId::CloseSort, CloseSort)
             .key_in(SORT, Exact("escape"))
-            .about(zz_core::text!("Close the Sort Panel")),
+            .about(zz_core::text!("Close the Sort Bar")),
         command(CommandId::CopyAsMarkdown, CopyAsMarkdown)
             .palette(
                 PaletteGroup::Table,

@@ -113,7 +113,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "A quirk that silently changes a character you did not type in Replace mode. Matching it gains nothing",
-        "置換モードで、打っていない文字を黙って変える癖。まねても得がない",
+        "Replace モードで、打っていない文字を黙って変える癖。まねても得がない",
     ),
     (
         "A sentence ends at `.` `!` `?` followed by a space or the line end. 。！？ do not end one, so `)` in Japanese text without spaces jumps to the next paragraph",
@@ -142,7 +142,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Added", "追加済み"),
     (
         "After Replace mode with Backspace, `Ctrl-w`, `Ctrl-u` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)",
-        "Backspace・`Ctrl-w`・`Ctrl-u`・Tab を打った置換モードのあとも、`\".` は置換モードが残した文字列を持つ（同じ `\".p` は同じ 3 つの空白を入れる）",
+        "Backspace・`Ctrl-w`・`Ctrl-u`・Tab を打った Replace モードのあとも、`\".` は Replace モードが残した文字列を持つ（同じ `\".p` は同じ 3 つの空白を入れる）",
     ),
     ("After Z", "Z のあと"),
     ("After ] or [", "] か [ のあと"),
@@ -154,7 +154,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("After g", "g のあと"),
     (
         "After replacing a character with `r`, going back with Backspace in Replace mode (`R`) past where typing started also restores what `r` replaced (on a of `abc`: `rQlR<BS>` gives `abc`)",
-        "`r` で 1 文字を置き換えたあと、置換モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
+        "`r` で 1 文字を置き換えたあと、Replace モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
     ),
     ("After z", "z のあと"),
     ("Also", "ほかの書き方"),
@@ -327,7 +327,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "次のコマンドのレジスタを選ぶ",
     ),
     ("Clear Filter", "絞り込みを解除"),
-    ("Clear filter", "絞り込みを解除"),
     ("Clear search highlight", "検索の色を消す"),
     ("Clipboard", "クリップボード"),
     ("Close", "閉じる"),
@@ -339,7 +338,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close tab", "タブを閉じる"),
     ("Close tab without saving", "保存せずにタブを閉じる"),
     ("Close the Find Bar", "検索バーを閉じる"),
-    ("Close the Sort Panel", "表の並べ替えの欄を閉じる"),
+    ("Close the Sort Bar", "並べ替えバーを閉じる"),
     ("Close the Vim Command Line", "Vim のコマンドラインを閉じる"),
     (
         "Close the tab (the next key says how)",
@@ -600,15 +599,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)",
         "絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b）",
     ),
-    ("Filter Table", "表の絞り込み"),
+    ("Filter Bar", "絞り込みバー"),
     ("Filter by This Cell's Value", "このセルの値で絞り込み"),
     ("Filter…", "絞り込み…"),
     ("Find", "検索"),
-    ("Find File", "ファイルを検索"),
+    ("Find Bar", "検索バー"),
+    ("Find Bar fields", "検索バーの入力欄"),
     ("Find Next", "次を検索"),
     ("Find Previous", "前を検索"),
-    ("Find bar", "検索バー"),
-    ("Find bar fields", "検索バーの入力欄"),
     ("First / last cell of the row", "行の最初 / 最後のセルへ"),
     ("First / last line", "最初 / 最後の行へ"),
     ("First / last row", "最初 / 最後の行へ"),
@@ -640,7 +638,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
     ),
-    ("Go to File…", "ファイルを検索…"),
+    ("Go to File", "ファイルへ移動"),
+    ("Go to File…", "ファイルへ移動…"),
     (
         "Go to tab by number (:b 3). :b# goes back to the tab you came from",
         "番号のタブへ移る（:b 3）。:b# は前にいたタブへ戻る",
@@ -704,15 +703,15 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode",
-        "置換モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して置換モードへ戻る",
+        "Replace モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して Replace モードへ戻る",
     ),
     (
         "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)",
-        "置換モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻った直後に消すか、`Ctrl-w` か `Ctrl-u`（そのあとの Backspace も）で空白だけの行へ戻ると、元の文字が空白になることがある（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ）",
+        "Replace モード（`R`）で `Ctrl-w` か `Ctrl-u` で前の行へ戻った直後に消すか、`Ctrl-w` か `Ctrl-u`（そのあとの Backspace も）で空白だけの行へ戻ると、元の文字が空白になることがある（`ab cd ef` の d の後ろの空白の上で `R<CR><C-w><BS><Esc>` は d を空白にし、1 行目は `ab c` と空白 1 つ）",
     ),
     (
         "In Replace mode (`R`), text committed by a Japanese input method types over the characters after the cursor, one by one",
-        "置換モード（`R`）で日本語の入力メソッドが確定した文字は、カーソルの後ろの文字を 1 文字ずつ上書きする",
+        "Replace モード（`R`）で日本語の入力メソッドが確定した文字は、カーソルの後ろの文字を 1 文字ずつ上書きする",
     ),
     (
         "In Visual mode and after an operator, `an` selects the syntax node around the selection and `in` the node inside it; in Visual mode, `]n` `[n` select the next or previous node. They need a parser for the file type (a default of Neovim only)",
@@ -853,13 +852,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Key", "キー"),
     ("Key Guide", "キーガイド"),
-    ("Keys", "キー"),
+    ("Keys", "キーの一覧"),
     ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
         "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette.",
         "キーはアプリが読む書き方のまま（macOS の cmd は Command、alt は Option）。表示の切り替えは同じ組み合わせにそろえている: macOS は ctrl-cmd、Linux は ctrl-alt。キーのないコマンドはコマンドパレットから使う。",
     ),
     ("Keys outside the table", "割り当ての表の外のキー"),
+    ("Language", "言語"),
     ("Language: {}", "言語: {}"),
     ("Largest First", "大きい順"),
     ("Last cell of the row", "行の最後のセルへ"),
@@ -1268,7 +1268,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)",
-        "めったに打たない。置換モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
+        "めったに打たない。Replace モードは `.` のためにキーを 1 つずつ記録しているので、戻ってくる処理を別に作る必要がある（Insert の `Ctrl-o` は入っている）",
     ),
     (
         "Rarely typed. `0 Ctrl-d` deletes all the indent",
@@ -1559,12 +1559,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Shortest First", "短い順"),
     (
-        "Show CSV / TSV as a table (notable for colored text)",
-        "CSV / TSV を表で出す（notable で色分けしたテキスト）",
+        "Show CSV / TSV as a table (notable for the text view)",
+        "CSV / TSV を表で出す（notable でテキスト表示）",
     ),
     ("Show Changes Only", "変更箇所だけを出す"),
-    ("Show Keys", "キーの一覧を開く"),
-    ("Show as Colored Text", "色分けしたテキストで表示"),
+    ("Show as Text View", "テキスト表示にする"),
     (
         "Show invisible characters (nolist to hide)",
         "不可視文字を出す（nolist で消す）",
@@ -1588,12 +1587,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Sort (e.g. Age  -Date  Name:az  3:num)",
         "並べ替え（例: Age  -Date  Name:az  3:num）",
     ),
+    ("Sort Bar", "並べ替えバー"),
     ("Sort by This Column", "この列で並べ替え"),
     (
         "Sort lines (u removes duplicates, ! reverses)",
         "行を並べ替え（u で重複を除く、! で逆順）",
     ),
-    ("Sort panel", "表の並べ替えの欄"),
     ("Sorted by {}", "並べ替え: {}"),
     ("Sort…", "並べ替え…"),
     (
@@ -1654,7 +1653,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Switches CSV / TSV to the table view of zz",
         "CSV / TSV を zz の表表示に切り替える",
     ),
-    ("Syntax language", "色分けする言語"),
     ("Tab", "タブ"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
     ("Tab width", "タブの幅"),
@@ -1663,7 +1661,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "前にいたタブ（Ctrl-6 でも。回数があれば、その番号のタブ）",
     ),
     ("Table", "表"),
-    ("Table filter", "表の絞り込みの欄"),
     ("Table now", "表では今"),
     ("Table view", "表表示"),
     ("Table view (CSV / TSV)", "表表示（CSV / TSV）"),
@@ -1897,8 +1894,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Toggle Soft Wrap", "折り返しを切り替え"),
     ("Toggle Tab Pin", "タブのピン留めを切り替え"),
     (
-        "Toggle Table / Colored Text (CSV / TSV)",
-        "表 / 色分けしたテキストを切り替え（CSV / TSV）",
+        "Toggle Table View (CSV / TSV)",
+        "表表示を切り替え（CSV / TSV）",
     ),
     ("Toggle Vim", "Vim を切り替え"),
     ("Toggle Vim on / off", "Vim の ON / OFF を切り替え"),
@@ -1913,7 +1910,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Type over the text (Replace mode)",
-        "上書きで入力する（置換モード）",
+        "上書きで入力する（Replace モード）",
     ),
     (
         "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed",
@@ -1950,8 +1947,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Untracked", "追加前"),
     ("Up", "上へ"),
     (
-        "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux",
-        "一覧の上下。一覧の中では、Linux の Ctrl-P（ファイルを検索）より優先する",
+        "Up and down in lists. Inside a list this wins over Ctrl-P (go to file) on Linux",
+        "一覧の上下。一覧の中では、Linux の Ctrl-P（ファイルへ移動）より優先する",
     ),
     ("Up one display row", "表示の 1 段上へ"),
     (
@@ -2105,7 +2102,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-r .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)",
-        "`\".` は置換モードで打ったキーを持ち、`\".p`（Insert モードの `Ctrl-r .`）はそれを Insert モードで打ち直す。Backspace は消し、Tab はそこから次のタブ位置まで埋める（`xab` の a の上で `R<Tab><Esc>` は 3 つの空白を入れ、そのあとの `\".p` は 4 つ入れる）",
+        "`\".` は Replace モードで打ったキーを持ち、`\".p`（Insert モードの `Ctrl-r .`）はそれを Insert モードで打ち直す。Backspace は消し、Tab はそこから次のタブ位置まで埋める（`xab` の a の上で `R<Tab><Esc>` は 3 つの空白を入れ、そのあとの `\".p` は 4 つ入れる）",
     ),
     (
         "`'.` jumps to the line of the last change, and `g;` `g,` go back and forth through the places of earlier changes",
@@ -2289,7 +2286,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. The undo history keeps only the changes to the text, so an empty last line it brings back cannot be told apart from that",
         "zz はテキストを保存する形のまま持つ: 終わりの改行は最後の行の終わりで、Neovim がファイルを開いたときと同じ。元に戻す履歴はテキストの変更だけを持つので、戻した空の最後の行をこれと見分けられない",
     ),
-    ("zz keys", "zz のキー"),
     ("zz only", "zz 独自"),
     (
         "zz opens each file given on the command line in a tab, so `gt` and `gT` go through them",

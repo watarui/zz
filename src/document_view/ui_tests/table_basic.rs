@@ -699,7 +699,7 @@ fn language_menu_chooses_table_or_highlighted_text(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     };
-    // CSV (Color)
+    // CSV (Text View)
     choose(cx, "CSV", false);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     keys(cx, "x");
