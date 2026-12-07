@@ -95,7 +95,7 @@ impl DocumentView {
         self.close_typing_step(cx);
         self.cursor.forget();
         self.sync_cursor(cx);
-        if self.is_active(window, cx) {
+        if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
     }

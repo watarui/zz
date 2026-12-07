@@ -17,7 +17,7 @@ use crate::workspace::Workspace;
 fn blink_started(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Instant {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .expect("a tab is selected")
             .read(cx)
             .blink_started()

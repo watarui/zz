@@ -19,7 +19,7 @@
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
-//! タブと画面には、下の小さな入口（`content` `documents` `active` `send` `attach_content` `tell`）を通して触る。
+//! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `tell`）を通して触る。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -190,7 +190,7 @@ impl Workspace {
         if !problems.is_empty() {
             this.tell(problems.join(" / "), cx);
         }
-        this.activate(window, cx);
+        this.focus_selected(window, cx);
         this
     }
 
@@ -211,7 +211,7 @@ impl Workspace {
             // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active()
-                    && let Some(view) = this.active().cloned()
+                    && let Some(view) = this.selected_document().cloned()
                 {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
@@ -512,7 +512,7 @@ impl Workspace {
                 // 開いたままだと、フォーカスは移った先のタブにあるのにパレットが残り、`:` のパレットなら
                 // 前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのままになる
                 TabsEffect::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
-                TabsEffect::Show(_) => self.activate(window, cx),
+                TabsEffect::Show(_) => self.focus_selected(window, cx),
                 TabsEffect::Discard(id) => {
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // スクラッチパッドと差分ビューアにはパスがない）
@@ -570,18 +570,21 @@ impl Workspace {
     }
 
     /// 選んでいるタブが文書なら、その画面
-    fn active(&self) -> Option<&Entity<DocumentView>> {
+    fn selected_document(&self) -> Option<&Entity<DocumentView>> {
         self.selected_content()?.document()
     }
 
     /// 選んでいるタブのファイルの場所（スクラッチパッドや差分なら `None`）
-    fn active_path(&self, cx: &App) -> Option<PathBuf> {
-        self.active()?.read(cx).path().map(Path::to_path_buf)
+    fn selected_path(&self, cx: &App) -> Option<PathBuf> {
+        self.selected_document()?
+            .read(cx)
+            .path()
+            .map(Path::to_path_buf)
     }
 
     /// 選んでいるタブのファイルがあるフォルダ
-    fn active_folder(&self, cx: &App) -> Option<PathBuf> {
-        self.active()?
+    fn selected_folder(&self, cx: &App) -> Option<PathBuf> {
+        self.selected_document()?
             .read(cx)
             .path()?
             .parent()
@@ -591,17 +594,17 @@ impl Workspace {
     /// `:e` の相対パスの基準にするフォルダ。選んでいるタブが文書なら `:sav` `:r` と同じ
     /// [`DocumentView::base_directory`]、差分のタブならホームフォルダ（決まっていなければ `/`）
     fn base_directory(&self, cx: &App) -> PathBuf {
-        self.active().map_or_else(
+        self.selected_document().map_or_else(
             || self.host.home_dir().unwrap_or_else(|| PathBuf::from("/")),
             |view| view.read(cx).base_directory(),
         )
     }
 
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
-    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_selected_deferred(window, cx);
         if let Some(content) = self.selected_content() {
-            content.activate(window, cx);
+            content.on_selected(window, cx);
         }
     }
 
@@ -618,7 +621,7 @@ impl Workspace {
     fn show_message(&self, text: String, error: bool, cx: &mut Context<Self>) {
         #[cfg(test)]
         self.told.borrow_mut().push(text.clone());
-        if let Some(view) = self.active().cloned() {
+        if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.show_message(text, error, cx));
         }
     }
@@ -626,13 +629,13 @@ impl Workspace {
     // ---- 選んでいるタブへの操作 ----
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active().cloned() {
+        if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save(window, cx));
         }
     }
 
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active().cloned() {
+        if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save_as(window, cx));
         }
     }
@@ -674,7 +677,7 @@ impl Workspace {
     }
 
     fn copy_path(&self, cx: &mut Context<Self>) {
-        if let Some(path) = self.active_path(cx) {
+        if let Some(path) = self.selected_path(cx) {
             let text = path.display().to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             self.inform(tf!("Copied path: {}", text), cx);
@@ -695,7 +698,7 @@ impl Workspace {
     }
 
     fn reveal_in_file_manager(&self, cx: &mut Context<Self>) {
-        if let Some(path) = self.active_path(cx) {
+        if let Some(path) = self.selected_path(cx) {
             self.host.reveal(&path, Reveal::Select, cx);
         }
     }
@@ -828,7 +831,7 @@ impl Render for Workspace {
             let title = content.title(cx);
             window.set_window_title(&format!("{title} — zz"));
         }
-        let active = self.selected_content().map(TabContent::view);
+        let selected = self.selected_content().map(TabContent::view);
         let palette = self.palette_view();
         let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);
@@ -846,7 +849,7 @@ impl Render for Workspace {
             .map(|root| Self::compare_actions(root, cx))
             .child(title_bar)
             .children(command_bar)
-            .child(div().flex_1().min_h_0().children(active))
+            .child(div().flex_1().min_h_0().children(selected))
             .children(palette);
         // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）ので、影とリサイズの縁を付ける。
         // 枠をデスクトップが描くとき（macOS など）は、包むだけで何もしない

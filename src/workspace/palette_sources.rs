@@ -107,7 +107,7 @@ impl Workspace {
             })
             .collect();
         let directory = self
-            .active_folder(cx)
+            .selected_folder(cx)
             .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
         file_finder::candidates(&open, self.recent.paths(), &directory)
     }

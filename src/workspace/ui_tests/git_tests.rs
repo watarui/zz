@@ -13,7 +13,8 @@ use zz_core::encoding::{LineEnding, SaveLineEndings, TextEncoding};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::{
-    act, active_diff, input, last_told, open, open_path, open_with, selected, tab_ids, without_vim,
+    act, input, last_told, open, open_path, open_with, selected, selected_diff, tab_ids,
+    without_vim,
 };
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
@@ -55,7 +56,7 @@ fn compared(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<(DiffInput, DiffInput)> {
-    let view = active_diff(workspace, cx)?;
+    let view = selected_diff(workspace, cx)?;
     Some(view.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
     }))

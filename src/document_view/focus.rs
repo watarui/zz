@@ -135,7 +135,7 @@ pub(super) fn focus_target(
 
 impl DocumentView {
     /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
-    pub fn is_active(&self, window: &Window, cx: &App) -> bool {
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.holds_focus(window, cx)
             || self.state.read(cx).focus_handle(cx).is_focused(window)
     }

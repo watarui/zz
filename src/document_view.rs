@@ -436,7 +436,7 @@ impl DocumentView {
     }
 
     /// このタブを選んだ: モードに合わせてフォーカスを置く
-    pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_focus(window, cx);
         self.restart_key_guide();
         self.returned(window, cx);

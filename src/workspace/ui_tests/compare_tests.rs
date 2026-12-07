@@ -13,8 +13,8 @@ use zz_core::app::diff::{DiffInput, DiffLayout};
 use zz_core::app::tabs::TabId;
 
 use super::{
-    act, active_diff, diff_highlights, file, input, last_told, open, open_path, open_vim,
-    open_with, press, reload_settings, scratch, selected, session, set_clipboard, tab_ids, told,
+    act, diff_highlights, file, input, last_told, open, open_path, open_vim, open_with, press,
+    reload_settings, scratch, selected, selected_diff, session, set_clipboard, tab_ids, told,
     wait_for_persist, without_vim,
 };
 use crate::actions::{
@@ -37,7 +37,7 @@ fn compared(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<(DiffInput, DiffInput)> {
-    let view = active_diff(workspace, cx)?;
+    let view = selected_diff(workspace, cx)?;
     Some(view.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
     }))
@@ -327,7 +327,7 @@ fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
     let (workspace, cx) = open_clipboard_diff(cx, &host);
     let wraps = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        let view = active_diff(workspace, cx).expect("the diff tab is selected");
+        let view = selected_diff(workspace, cx).expect("the diff tab is selected");
         view.read_with(cx, |view, cx| {
             view.listing_views()
                 .iter()
@@ -382,7 +382,7 @@ fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext)
     act(cx, ToggleCommandPalette);
     input(cx, "diff: toggle split");
     press(cx, "enter");
-    let view = active_diff(&workspace, cx).expect("the diff tab is selected");
+    let view = selected_diff(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(
         view.read_with(cx, |view, _| view.diff().layout()),
         DiffLayout::Split
@@ -405,7 +405,7 @@ fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
     dispatch(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
-    let view = active_diff(&workspace, cx).expect("the diff tab is selected");
+    let view = selected_diff(&workspace, cx).expect("the diff tab is selected");
     assert!(view.read_with(cx, |view, _| view.is_computing()));
     assert!(view.read_with(cx, |view, _| view.listing_views().is_empty()));
     assert_eq!(
@@ -425,7 +425,7 @@ fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext
     set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     // 強い参照を残さない（残すと、閉じても差分ビューアが捨てられない）
-    let view = active_diff(&workspace, cx)
+    let view = selected_diff(&workspace, cx)
         .expect("the diff tab is selected")
         .downgrade();
     let computing = view
@@ -447,7 +447,7 @@ fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppCon
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
     set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
-    let view = active_diff(&workspace, cx).expect("the diff tab is selected");
+    let view = selected_diff(&workspace, cx).expect("the diff tab is selected");
     dispatch(cx, SelectTab1);
     cx.run_until_parked();
     assert_eq!(selected(&workspace, cx), 1);
@@ -456,15 +456,15 @@ fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppCon
         view.read(cx)
             .listing_views()
             .iter()
-            .any(|listing| listing.read(cx).is_active(window, cx))
+            .any(|listing| listing.read(cx).has_focus(window, cx))
     });
     assert!(!focused);
     // フォーカスは選んだ文書のタブにある
     let document = cx.update(|window, cx| {
         workspace
             .read(cx)
-            .active()
-            .is_some_and(|view| view.read(cx).is_active(window, cx))
+            .selected_document()
+            .is_some_and(|view| view.read(cx).has_focus(window, cx))
     });
     assert!(document);
 }

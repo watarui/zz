@@ -213,7 +213,7 @@ impl Workspace {
             PaletteScope::Themes => crate::theme::apply(&self.config, window, cx),
             PaletteScope::Commands | PaletteScope::Files => {}
         }
-        self.activate(window, cx);
+        self.focus_selected(window, cx);
         cx.notify();
     }
 
@@ -228,7 +228,7 @@ impl Workspace {
             return;
         };
         log::debug!("palette closed with :{text}");
-        self.activate(window, cx);
+        self.focus_selected(window, cx);
         cx.notify();
         view.update(cx, |view, cx| view.submit_ex_palette(text, window, cx));
     }
@@ -246,13 +246,13 @@ impl Workspace {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
             palette_entries::Run::Document(event) => {
-                if let Some(view) = self.active().cloned() {
+                if let Some(view) = self.selected_document().cloned() {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
             }
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
             palette_entries::Run::File(action) => {
-                if let Some(view) = self.active().cloned() {
+                if let Some(view) = self.selected_document().cloned() {
                     view.update(cx, |view, cx| view.file_action(action, window, cx));
                 }
             }

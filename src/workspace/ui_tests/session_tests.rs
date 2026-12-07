@@ -8,8 +8,8 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
 
 use super::{
-    AFTER_PERSIST, act, active_path, active_text, file, input, open, open_path, open_with, press,
-    primary, scratch, session, told, wait_for_persist, without_vim,
+    AFTER_PERSIST, act, file, input, open, open_path, open_with, press, primary, scratch,
+    selected_document_text, selected_path, session, told, wait_for_persist, without_vim,
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1};
 use crate::host::memory::{MemoryHost, SavedSession};
@@ -62,15 +62,24 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
         assert_eq!(host.sessions().len(), written, "カーソルだけで書き出した");
         input(cx, "X");
         wait_for_persist(cx);
-        assert_eq!(active_text(&workspace, cx).as_deref(), Some("aXlpha\n"));
+        assert_eq!(
+            selected_document_text(&workspace, cx).as_deref(),
+            Some("aXlpha\n")
+        );
         host.last_session().expect("the session is written")
     };
     let texts: Vec<Option<&str>> = saved.tabs.iter().map(|tab| tab.text.as_deref()).collect();
     assert_eq!(texts, [Some("aXlpha\n")]);
     assert_eq!(saved.tabs[0].cursor, 2);
     let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("aXlpha\n"));
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("aXlpha\n")
+    );
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     // 本文はセッションにあるので、ファイルは最初に開いたときの 1 回しか読まない
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
@@ -92,7 +101,7 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
         cx.update(|window, cx| {
             let view = workspace
                 .read(cx)
-                .active()
+                .selected_document()
                 .cloned()
                 .expect("a document tab");
             view.update(cx, |view, cx| {
@@ -103,14 +112,14 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
         input(cx, "X");
         wait_for_persist(cx);
         assert_eq!(
-            active_text(&workspace, cx).as_deref(),
+            selected_document_text(&workspace, cx).as_deref(),
             Some("Xa,\"x\ny\"\nb,c\n")
         );
         host.last_session().expect("the session is written")
     };
     let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
     assert_eq!(
-        active_text(&workspace, cx).as_deref(),
+        selected_document_text(&workspace, cx).as_deref(),
         Some("Xa,\"x\ny\"\nb,c\n")
     );
     press(cx, &primary("s"));
@@ -152,9 +161,15 @@ fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
     });
     assert!(lent.is_some_and(|lent| Arc::ptr_eq(&lent, &text(&second, 1))));
     let (workspace, cx) = open_with(cx, &host, Some(second), without_vim());
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("abone\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abone\n")
+    );
     act(cx, SelectLastTab);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("two\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("two\n")
+    );
 }
 
 /// セッションを書き出せなかったと知らせた回数

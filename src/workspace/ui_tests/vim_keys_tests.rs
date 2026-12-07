@@ -19,7 +19,8 @@ use zz_core::config::{AppConfig, Keymap};
 use zz_core::vim::ModeKind;
 
 use super::{
-    active_path, active_text, file, last_told, open_path, open_with, selected, session, tab_ids,
+    file, last_told, open_path, open_with, selected, selected_document_text, selected_path,
+    session, tab_ids,
 };
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
@@ -101,7 +102,7 @@ fn active_view(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<Entity<DocumentView>> {
-    workspace.read_with(cx, |workspace, _| workspace.active().cloned())
+    workspace.read_with(cx, |workspace, _| workspace.selected_document().cloned())
 }
 
 fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observed {
@@ -117,7 +118,7 @@ fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observe
     Observed {
         tabs: tab_ids(workspace, cx),
         selected: selected(workspace, cx),
-        text: active_text(workspace, cx),
+        text: selected_document_text(workspace, cx),
         mode,
         line,
         find,
@@ -312,7 +313,10 @@ fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
     );
     keys_in(cx, "x");
     press(cx, &primary("z"));
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some(MIDDLE));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some(MIDDLE)
+    );
 }
 
 // ---- 表表示（CSV）のタブでも、`gt` `gT` `{N}gt` `]b` `[B` `Ctrl-6` でタブを移る（表のキーはテキストの Vim と別の機能が受ける） ----
@@ -372,7 +376,7 @@ fn table_keys_select(cx: &mut TestAppContext, keys: &str, path: &str) {
     let (workspace, table, cx) = open_table_among_tabs(cx);
     keys_in(cx, keys);
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from(path)),
         "{keys}"
     );

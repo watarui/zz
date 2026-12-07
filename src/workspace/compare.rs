@@ -43,7 +43,7 @@ impl Workspace {
 
     /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く
     pub(super) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.active().cloned() else {
+        let Some(view) = self.selected_document().cloned() else {
             return;
         };
         let new = side_of(&view, cx);

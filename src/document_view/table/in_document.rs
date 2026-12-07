@@ -122,7 +122,7 @@ impl DocumentView {
             _outcomes: outcomes,
         };
         self.table_event(TableEvent::Opened { offset }, window, cx);
-        if self.is_active(window, cx) {
+        if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
     }
@@ -130,7 +130,7 @@ impl DocumentView {
     fn close_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 書きかけのセルは確定する
         self.table_event(TableEvent::CellEditorBlurred, window, cx);
-        let active = self.is_active(window, cx);
+        let active = self.has_focus(window, cx);
         let Some(pane) = self.body.take_table() else {
             return;
         };

@@ -13,9 +13,9 @@ use zz_core::app::tabs::TabId;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
-    act, active_diff, active_path, active_text, file, input, open, open_arguments, open_path,
-    open_with, pinned, press, primary, scratch, selected, session, tab_ids, told, wait_for_persist,
-    with_vim, without_vim,
+    act, file, input, open, open_arguments, open_path, open_with, pinned, press, primary, scratch,
+    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, told,
+    wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
@@ -94,7 +94,10 @@ fn only_the_selected_tab_is_read_and_created_until_others_are_selected(cx: &mut 
         [0, 1, 0]
     );
     act(cx, SelectTab1);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
     assert_eq!(created(&workspace, cx), [1, 2]);
     assert_eq!(loads(&host, "/w/a.txt"), 1);
     // 作ったタブは、選び直しても読み直さない
@@ -171,10 +174,13 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
     let (workspace, cx) = open_with(cx, &host, Some(at_quit), without_vim());
     act(cx, SelectTab1);
     assert_eq!(
-        active_text(&workspace, cx).as_deref(),
+        selected_document_text(&workspace, cx).as_deref(),
         Some("unsaved\ntext\n")
     );
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
 }
 
 /// まだ作っていないタブのファイルを開くと（ファイルを開く・最近使ったファイル・`:e`）、
@@ -194,12 +200,18 @@ fn opening_the_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCo
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(created(&workspace, cx), [1, 2]);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
     assert_eq!(loads(&host, "/w/a.txt"), 1);
     open_path(&workspace, cx, "/link/c.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 3);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/c.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/c.txt"))
+    );
     assert_eq!(loads(&host, "/w/c.txt"), 1);
 }
 
@@ -224,7 +236,10 @@ fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCont
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("unsaved\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("unsaved\n")
+    );
     assert_eq!(loads(&host, "/w/a.txt"), 0);
 }
 
@@ -245,7 +260,10 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     // 右隣（3）も読めないので閉じ、残った 1 を作る
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(selected(&workspace, cx), 1);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
     let messages = told(&workspace, cx);
     assert!(
         messages
@@ -257,8 +275,8 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     let saved = session(vec![file(1, "/w/gone.txt"), file(2, "/w/also-gone.txt")], 1);
     let (workspace, cx) = open(cx, &host, Some(saved));
     assert_eq!(tab_ids(&workspace, cx).len(), 1);
-    assert_eq!(active_path(&workspace, cx), None);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some(""));
+    assert_eq!(selected_path(&workspace, cx), None);
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
     assert!(
         told(&workspace, cx)
             .iter()
@@ -288,7 +306,10 @@ fn the_last_tab_selected_by_index_is_created(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, Some(saved));
     act(cx, SelectLastTab);
     assert_eq!(created(&workspace, cx), [2, 3]);
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("gamma\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("gamma\n")
+    );
 }
 
 /// まだ作っていないタブと比べると、そのタブを（選ばずに）読み込んで作り、今の中身を変更前にする
@@ -305,7 +326,7 @@ fn comparing_with_a_tab_not_yet_created_reads_it_without_selecting_it(cx: &mut T
     // 差分のタブ（4）は選んでいたタブの右に開く
     assert_eq!(created(&workspace, cx), [2, 4, 3]);
     assert_eq!(loads(&host, "/w/c.txt"), 1);
-    let diff = active_diff(&workspace, cx).expect("the diff tab is selected");
+    let diff = selected_diff(&workspace, cx).expect("the diff tab is selected");
     let (old, new) = diff.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
     });
@@ -337,7 +358,7 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
     press(cx, "x");
     assert_eq!(
         workspace.read_with(cx, |workspace, cx| workspace
-            .active()
+            .selected_document()
             .map(|view| view.read(cx).text(cx).to_string())),
         Some("eta\n".to_string())
     );
@@ -356,7 +377,7 @@ fn read_only_edited(id: u128, path: &str, text: &str) -> SavedTab {
 fn active_summary(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .map_or_else(String::new, |view| view.read(cx).summary(cx))
     })
 }
@@ -368,7 +389,10 @@ fn saving_a_restored_read_only_tab_does_not_overwrite_its_file(cx: &mut TestAppC
         let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "on disk\n"));
         let saved = session(vec![read_only_edited(1, "/w/a.txt", "unsaved\n")], 1);
         let (workspace, cx) = open_with(cx, &host, Some(saved), config);
-        assert_eq!(active_text(&workspace, cx).as_deref(), Some("unsaved\n"));
+        assert_eq!(
+            selected_document_text(&workspace, cx).as_deref(),
+            Some("unsaved\n")
+        );
         press(cx, &primary("s"));
         assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"on disk\n"[..]));
         assert_eq!(labels(&workspace, cx), [("a.txt".to_string(), true)]);

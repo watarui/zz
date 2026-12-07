@@ -185,9 +185,9 @@ impl DiffView {
         self.diff.tab_title()
     }
 
-    pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.body.first() {
-            Some(view) => view.update(cx, |view, cx| view.activate(window, cx)),
+            Some(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
             None => window.focus(&self.focus, cx),
         }
     }
@@ -272,7 +272,7 @@ impl DiffView {
         self.subscriptions.clear();
         self.awaited = [None; 2];
         self.active = Half::Left;
-        self.activate(window, cx);
+        self.on_selected(window, cx);
         cx.notify();
     }
 
@@ -285,7 +285,7 @@ impl DiffView {
         let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
         if focused {
-            self.activate(window, cx);
+            self.on_selected(window, cx);
         }
     }
 
@@ -335,7 +335,7 @@ impl DiffView {
         let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
         if focused {
-            self.activate(window, cx);
+            self.on_selected(window, cx);
         }
     }
 
@@ -359,9 +359,9 @@ impl DiffView {
             DiffBody::Computing { .. } => None,
             DiffBody::Unified(view) => Some(view.clone()),
             DiffBody::Split { left, right } => {
-                let half = if right.read(cx).is_active(window, cx) {
+                let half = if right.read(cx).has_focus(window, cx) {
                     Half::Right
-                } else if left.read(cx).is_active(window, cx) {
+                } else if left.read(cx).has_focus(window, cx) {
                     Half::Left
                 } else {
                     self.active
@@ -638,9 +638,9 @@ impl Render for DiffView {
         let status_bar = match &self.body {
             DiffBody::Unified(_) | DiffBody::Computing { .. } => None,
             DiffBody::Split { left, right } => {
-                if right.read(cx).is_active(window, cx) {
+                if right.read(cx).has_focus(window, cx) {
                     self.active = Half::Right;
-                } else if left.read(cx).is_active(window, cx) {
+                } else if left.read(cx).has_focus(window, cx) {
                     self.active = Half::Left;
                 }
                 let view = match self.active {

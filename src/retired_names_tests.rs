@@ -119,6 +119,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("Panes", "DiffBody"),
     ("panes", "slots"),
     ("DocumentId", "TabId"),
+    ("is_active", "has_focus"),
+    ("active_path", "selected_path"),
+    ("active_folder", "selected_folder"),
 ];
 
 /// フォルダの下の `.rs` すべて

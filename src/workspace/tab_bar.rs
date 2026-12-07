@@ -392,7 +392,7 @@ impl Workspace {
     fn show_tab_menu(&self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let clicked = Clicked {
             pinned: tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned,
-            has_path: self.active_path(cx).is_some(),
+            has_path: self.selected_path(cx).is_some(),
         };
         tab_menu(clicked)
             .into_iter()

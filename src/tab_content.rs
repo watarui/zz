@@ -62,10 +62,10 @@ impl TabContent {
     }
 
     /// 選んだ: フォーカスを置く
-    pub fn activate(&self, window: &mut Window, cx: &mut App) {
+    pub fn on_selected(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Document(view) => view.update(cx, |view, cx| view.activate(window, cx)),
-            Self::Diff(view) => view.update(cx, |view, cx| view.activate(window, cx)),
+            Self::Document(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
+            Self::Diff(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
         }
     }
 

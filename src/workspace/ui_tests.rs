@@ -208,21 +208,24 @@ fn selected(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> u128 {
 }
 
 /// 選んでいるタブのファイルの場所
-fn active_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<PathBuf> {
-    workspace.read_with(cx, Workspace::active_path)
+fn selected_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<PathBuf> {
+    workspace.read_with(cx, Workspace::selected_path)
 }
 
 /// 選んでいるタブの中身
-fn active_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+fn selected_document_text(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .active()
+            .selected_document()
             .map(|view| view.read(cx).text(cx).to_string())
     })
 }
 
 /// 選んでいるタブが差分ビューアなら、その画面
-fn active_diff(
+fn selected_diff(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<Entity<DiffView>> {
@@ -234,7 +237,7 @@ fn active_diff(
 
 /// 選んでいる差分のタブの一覧で、変わった所として強調する文字列（一覧の行の順。差分のタブでなければ空）
 fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    let Some(view) = active_diff(workspace, cx) else {
+    let Some(view) = selected_diff(workspace, cx) else {
         return Vec::new();
     };
     view.read_with(cx, |view, cx| {
@@ -264,7 +267,7 @@ fn set_language(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, name:
     cx.update(|window, cx| {
         let view = workspace
             .read(cx)
-            .active()
+            .selected_document()
             .cloned()
             .expect("a document tab");
         view.update(cx, |view, cx| {
@@ -378,7 +381,7 @@ fn starts_with_one_empty_scratchpad_without_a_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert_eq!(active_path(&workspace, cx), None);
+    assert_eq!(selected_path(&workspace, cx), None);
 }
 
 #[gpui_kit::test]
@@ -396,7 +399,10 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     // 選ぶまで読まないので、消えたファイルのタブもまだある
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 9]);
     assert_eq!(selected(&workspace, cx), 7);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
     // 新しいタブの ID は、戻したタブの ID とぶつからない
     act(cx, NewTab);
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 10, 9]);
@@ -447,7 +453,10 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
     // セッションのタブを選び直し、セッションになかったファイルは新しいタブで開く（選んでいるタブの右）
     assert_eq!(tab_ids(&workspace, cx), [3, 6, 5]);
     assert_eq!(selected(&workspace, cx), 6);
-    assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
     // 読めなかったものは知らせて、端末に出す文面も返す
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
@@ -632,7 +641,7 @@ fn a_symlink_keeps_its_own_path_and_saves_to_the_target(cx: &mut TestAppContext)
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     open_path(&workspace, cx, "/w/link.txt");
     assert_eq!(
-        active_path(&workspace, cx),
+        selected_path(&workspace, cx),
         Some(PathBuf::from("/w/link.txt"))
     );
     open_path(&workspace, cx, "/w/a.txt");
@@ -667,7 +676,10 @@ fn app_shortcuts_work_in_vim_normal_mode(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/a.txt");
     // Normal モードの `x` で 1 文字消して、保存のショートカット
     input(cx, "x");
-    assert_eq!(active_text(&workspace, cx).as_deref(), Some("bc\n"));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc\n")
+    );
     press(cx, &primary("s"));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
     // 新しいタブ・タブを閉じる

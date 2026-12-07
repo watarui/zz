@@ -79,7 +79,7 @@ fn open_as<'a>(
     });
     cx.update(|window, cx| {
         window.activate_window();
-        view.update(cx, |view, cx| view.activate(window, cx));
+        view.update(cx, |view, cx| view.on_selected(window, cx));
     });
     cx.run_until_parked();
     (view, cx)
@@ -514,7 +514,7 @@ fn open_limited<'a>(
     });
     cx.update(|window, cx| {
         window.activate_window();
-        view.update(cx, |view, cx| view.activate(window, cx));
+        view.update(cx, |view, cx| view.on_selected(window, cx));
     });
     cx.run_until_parked();
     (view, cx)
@@ -538,7 +538,7 @@ fn listing_focused(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> bool 
         view.read(cx)
             .views()
             .first()
-            .is_some_and(|listing| listing.read(cx).is_active(window, cx))
+            .is_some_and(|listing| listing.read(cx).has_focus(window, cx))
     })
 }
 

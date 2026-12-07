@@ -205,8 +205,8 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
     });
     timed(cx, "toggle invisibles off", |cx| act(cx, ToggleInvisibles));
 
-    timed(cx, "switch to this tab (activate)", |cx| {
-        cx.update(|window, cx| view.update(cx, |view, cx| view.activate(window, cx)));
+    timed(cx, "switch to this tab (on_selected)", |cx| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
         cx.run_until_parked();
     });
     key(cx, "save: :w", ":w<enter>");
@@ -412,7 +412,7 @@ fn measure_diff(cx: &mut TestAppContext, old: &str) {
         counts.added,
         counts.removed
     );
-    cx.update(|window, cx| view.update(cx, |view, cx| view.activate(window, cx)));
+    cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
     cx.run_until_parked();
     each(cx, "diff: next change", &["]c", "]c", "]c"]);
     key(cx, "diff: j", "j");
@@ -580,7 +580,7 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
         started.elapsed(),
         listing_wraps(&view, cx)
     );
-    cx.update(|window, cx| view.update(cx, |view, cx| view.activate(window, cx)));
+    cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
     cx.run_until_parked();
     let wraps = |cx: &mut VisualTestContext| {
         eprintln!("{:<58} {:?}", "  wraps", listing_wraps(&view, cx));

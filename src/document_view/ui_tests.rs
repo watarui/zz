@@ -110,7 +110,7 @@ fn show(
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.activate(window, cx));
+        view.update(cx, |view, cx| view.on_selected(window, cx));
         window.render_frame(cx);
     });
     (view, cx)
