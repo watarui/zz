@@ -53,7 +53,7 @@ pub fn digits(rows: usize) -> usize {
 
 /// 行番号の列の幅
 #[must_use]
-pub fn number_column_width(digits: usize, font_size: f32) -> f32 {
+pub fn row_number_column_width(digits: usize, font_size: f32) -> f32 {
     cells(digits, font_size) + NUMBER_PADDING
 }
 
@@ -65,7 +65,7 @@ fn cell_width(count: usize, font_size: f32) -> f32 {
 /// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜`MAX_COLUMN` に収める
 #[must_use]
 pub fn estimate_widths(sheet: &Sheet, text: &str, font_size: f32) -> Vec<f32> {
-    let number = number_column_width(digits(sheet.row_count()), font_size);
+    let number = row_number_column_width(digits(sheet.row_count()), font_size);
     let columns = column_widths(sheet, text, SAMPLE_ROWS)
         .into_iter()
         .map(|width| cell_width(width, font_size).clamp(MIN_COLUMN, MAX_COLUMN));
@@ -103,7 +103,7 @@ pub fn fit_widths(
         .into_iter()
         .filter(|row| !head.contains(row))
         .take(FIT_ROWS);
-    let number = number_column_width(digits(sheet.row_count()), font_size);
+    let number = row_number_column_width(digits(sheet.row_count()), font_size);
     let columns = widest(sheet, text, head.clone().chain(seen))
         .into_iter()
         .map(|width| cell_width(width.max(2), font_size).min(MAX_FITTED));
@@ -156,7 +156,7 @@ mod tests {
         let sheet = Sheet::parse(&text, Delimiter::Comma);
         let widths = estimate_widths(&sheet, &text, 14.);
         assert_eq!(widths.len(), 3);
-        assert!((widths[0] - number_column_width(2, 14.)).abs() < f32::EPSILON);
+        assert!((widths[0] - row_number_column_width(2, 14.)).abs() < f32::EPSILON);
         assert!((widths[1] - MIN_COLUMN).abs() < f32::EPSILON);
         assert!((widths[2] - MAX_COLUMN).abs() < f32::EPSILON);
     }
@@ -179,7 +179,7 @@ mod tests {
         let sheet = Sheet::parse(&text, Delimiter::Comma);
         let widths = fit_widths(&sheet, &text, [], 10.);
         assert_eq!(widths.len(), 3);
-        assert!(near(widths[0], number_column_width(4, 10.)));
+        assert!(near(widths[0], row_number_column_width(4, 10.)));
         // 2 文字分より狭くはしない
         assert!(near(widths[1], cells(2, 10.) + 18.));
         assert!(near(widths[2], cells(2, 10.) + 18.));
@@ -259,8 +259,8 @@ mod tests {
         let near = |left: f32, right: f32| (left - right).abs() < 0.001;
         assert!(near(cells(10, 10.), 62.));
         assert!(near(cells(1, 20.), 12.4));
-        assert!(near(number_column_width(2, 10.), 12.4 + 18.));
-        assert!(near(number_column_width(3, 20.), 37.2 + 18.));
+        assert!(near(row_number_column_width(2, 10.), 12.4 + 18.));
+        assert!(near(row_number_column_width(3, 20.), 37.2 + 18.));
         let text = "a,xxxxxxxxxx\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
         assert!(near(fitted_width(&sheet, text, 1, 10.), 62. + 16. + 2.));

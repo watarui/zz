@@ -28,7 +28,7 @@ use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
 use super::menus::MenuTarget;
-use super::metrics::{digits, estimate_widths, number_column_width, row_height};
+use super::metrics::{digits, estimate_widths, row_height, row_number_column_width};
 use super::{TABLE_ID, TableData, TablePane};
 use crate::document_view::editor::editor_background;
 // 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
@@ -170,7 +170,7 @@ impl TableDelegate {
             self.widths = estimate_widths(&self.data, font_size);
             true
         } else if old_digits != new_digits {
-            let number = number_column_width(new_digits, font_size);
+            let number = row_number_column_width(new_digits, font_size);
             if let Some(width) = self.widths.first_mut() {
                 *width = number;
             }

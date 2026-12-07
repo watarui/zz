@@ -6,7 +6,8 @@
 //! 表（[`RETIRED`]）は「やめた名前 → 今の名前」。名前を変えたら 1 行足す。やめた名前の当て方は 2 つ:
 //!
 //! - 小文字だけの名前（`grid` `key_hints`）: 小文字の識別子（関数・変数・モジュール）を `_` で切った語の並びに、
-//!   その語の並びが続けて出たら当たる（`grid` は `grid_pinned` にも `open_grid` にも当たる）
+//!   その語の並びが続けて出たら当たる（`grid` は `grid_pinned` にも `open_grid` にも当たる）。今の名前の一部として
+//!   出たものは当たらない（`number_column_width` は `row_number_column_width` には当たらない）
 //! - そのほか（型・定数）: 識別子がそれと同じときだけ当たる（`Grid` は `GridLines` には当たらない）
 
 use std::fs;
@@ -50,6 +51,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("HeaderPressed", "NumberPressed"),
     ("header_pressed", "number_pressed"),
     ("selects_header", "selects_number"),
+    ("number_column_width", "row_number_column_width"),
 ];
 
 /// フォルダの下の `.rs` すべて
@@ -90,7 +92,7 @@ fn identifiers(code: &str) -> Vec<(usize, &str)> {
 }
 
 /// 識別子が、やめた名前に当たるか（当て方はこのファイルの先頭）
-fn is_retired(identifier: &str, retired: &str) -> bool {
+fn is_retired(identifier: &str, retired: &str, current: &str) -> bool {
     let lowercase = |name: &str| name.chars().all(|c| !c.is_uppercase());
     if !lowercase(retired) {
         return identifier == retired;
@@ -100,7 +102,15 @@ fn is_retired(identifier: &str, retired: &str) -> bool {
     }
     let words: Vec<&str> = identifier.split('_').collect();
     let retired: Vec<&str> = retired.split('_').collect();
-    words.windows(retired.len()).any(|window| window == retired)
+    let current: Vec<&str> = current.split('_').collect();
+    // 語の並びの `at` から、名前 `name` が続くか
+    let at = |start: usize, name: &[&str]| words.get(start..start + name.len()) == Some(name);
+    (0..words.len()).any(|start| {
+        // 今の名前の一部として出たもの（`row_number_column_width` の中の `number_column_width`）は除く
+        at(start, &retired)
+            && !(0..=start)
+                .any(|from| at(from, &current) && from + current.len() >= start + retired.len())
+    })
 }
 
 #[test]
@@ -116,7 +126,7 @@ fn retired_names_are_not_used() {
         for (line, identifier) in identifiers(&code) {
             checked += 1;
             for (retired, current) in RETIRED {
-                if is_retired(identifier, retired) {
+                if is_retired(identifier, retired, current) {
                     let file = file.strip_prefix(root).unwrap_or(file).display();
                     found.push(format!(
                         "{file}:{line}: {identifier}（{retired} → {current}）"
@@ -141,16 +151,22 @@ fn retired_names_are_not_used() {
 /// 当て方: 小文字の名前は語の並びで、そのほかは識別子ごと。コメントと文字列は見ない
 #[test]
 fn retired_names_match_whole_words_in_code() {
-    assert!(is_retired("grid", "grid"));
-    assert!(is_retired("grid_pinned", "grid"));
-    assert!(is_retired("open_grid_now", "grid"));
-    assert!(!is_retired("gridline", "grid"));
-    assert!(!is_retired("Grid", "grid"));
-    assert!(is_retired("show_key_hints", "key_hints"));
-    assert!(!is_retired("key_hint", "key_hints"));
-    assert!(is_retired("Grid", "Grid"));
-    assert!(!is_retired("GridLines", "Grid"));
-    assert!(!is_retired("TableGrid", "Grid"));
+    assert!(is_retired("grid", "grid", "table"));
+    assert!(is_retired("grid_pinned", "grid", "table"));
+    assert!(is_retired("open_grid_now", "grid", "table"));
+    assert!(!is_retired("gridline", "grid", "table"));
+    assert!(!is_retired("Grid", "grid", "table"));
+    assert!(is_retired("show_key_hints", "key_hints", "key_guide"));
+    assert!(!is_retired("key_hint", "key_hints", "key_guide"));
+    assert!(is_retired("Grid", "Grid", "Table"));
+    assert!(!is_retired("GridLines", "Grid", "Table"));
+    assert!(!is_retired("TableGrid", "Grid", "Table"));
+    // 今の名前がやめた名前を含むとき、今の名前の中に出たものは当たらない
+    let (old, new) = ("number_column_width", "row_number_column_width");
+    assert!(!is_retired("row_number_column_width", old, new));
+    assert!(!is_retired("row_number_column_width_px", old, new));
+    assert!(is_retired("number_column_width", old, new));
+    assert!(is_retired("max_number_column_width", old, new));
 
     let code = code_only("let a = 1_000; // Grid\nlet s = \"Grid\";\nfn grid_x() {}\n");
     let names: Vec<(usize, &str)> = identifiers(&code);

@@ -15,8 +15,11 @@ pub(super) fn row_height(font_size: Pixels) -> Pixels {
 }
 
 /// 行番号の列の幅
-pub(super) fn number_column_width(digits: usize, font_size: Pixels) -> Pixels {
-    px(dimensions::number_column_width(digits, font_size.into()))
+pub(super) fn row_number_column_width(digits: usize, font_size: Pixels) -> Pixels {
+    px(dimensions::row_number_column_width(
+        digits,
+        font_size.into(),
+    ))
 }
 
 /// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もる
