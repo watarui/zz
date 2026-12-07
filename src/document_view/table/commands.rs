@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
-use zz_core::app::table::{Caret, Command, Draft, Reaction, TableEvent, View};
+use zz_core::app::table::{Caret, Draft, Reaction, TableEffect, TableEvent, View};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 
@@ -52,30 +52,30 @@ impl TablePane {
             self.table.mode(),
             self.table.cursor()
         );
-        let Reaction::Handled(commands) = reaction else {
+        let Reaction::Handled(effects) = reaction else {
             return None;
         };
         let mut outcome = Outcome::default();
-        for command in commands {
-            match command {
-                Command::Replace(replacement) => {
+        for effect in effects {
+            match effect {
+                TableEffect::Replace(replacement) => {
                     outcome.push(TablePaneEffect::Replace(replacement))
                 }
-                Command::OpenCellEditor { text, caret } => {
+                TableEffect::OpenCellEditor { text, caret } => {
                     self.open_cell_editor(text, caret, window, cx);
                 }
                 // フォーカスは、表の状態が落ち着いたとき（`TablePaneEffect::Settled`）に表へ戻す
-                Command::CloseCellEditor => {}
-                Command::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                Command::Undo => outcome.push(TablePaneEffect::Undo),
-                Command::Redo => outcome.push(TablePaneEffect::Redo),
-                Command::Find(request) => outcome.push(TablePaneEffect::Find(request)),
-                Command::OpenCommandLine => outcome.push(TablePaneEffect::OpenCommandLine),
-                Command::Tabs(request) => outcome.push(TablePaneEffect::Tabs(request)),
-                Command::RunApp(command) => outcome.push(TablePaneEffect::RunApp(command)),
-                Command::Notify(notice) => outcome.push(TablePaneEffect::Notify(notice)),
+                TableEffect::CloseCellEditor => {}
+                TableEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                TableEffect::Undo => outcome.push(TablePaneEffect::Undo),
+                TableEffect::Redo => outcome.push(TablePaneEffect::Redo),
+                TableEffect::Find(request) => outcome.push(TablePaneEffect::Find(request)),
+                TableEffect::OpenCommandLine => outcome.push(TablePaneEffect::OpenCommandLine),
+                TableEffect::Tabs(request) => outcome.push(TablePaneEffect::Tabs(request)),
+                TableEffect::RunApp(command) => outcome.push(TablePaneEffect::RunApp(command)),
+                TableEffect::Notify(notice) => outcome.push(TablePaneEffect::Notify(notice)),
                 // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
-                Command::NotifySorted(sorted) => {
+                TableEffect::NotifySorted(sorted) => {
                     outcome.push(TablePaneEffect::NotifySorted(sorted))
                 }
             }

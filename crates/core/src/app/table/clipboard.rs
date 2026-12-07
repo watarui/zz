@@ -1,7 +1,7 @@
 //! システムのクリップボード（アプリのショートカットやメニューのコピー・カット・貼り付け）。
 //! 書いている途中は入力欄に任せる。
 
-use super::{Command, Shape, Step};
+use super::{Shape, Step, TableEffect};
 use crate::sheet::{Rect, edit, markdown};
 
 impl Step<'_, '_> {
@@ -13,7 +13,8 @@ impl Step<'_, '_> {
         let rect = self.target().rect;
         let rows = self.displayed_within(rect.rows());
         let values = edit::values(self.sheet(), self.view.text, &rows, &rect.columns());
-        self.out.push(Command::Copy(edit::to_clipboard(&values)));
+        self.out
+            .push(TableEffect::Copy(edit::to_clipboard(&values)));
     }
 
     /// Markdown の表として置く。範囲は、2 つ以上のセルを選んでいればその矩形、そうでなければ表のすべて
@@ -56,7 +57,7 @@ impl Step<'_, '_> {
             .unwrap_or_default();
         let body = edit::values(sheet, text, body, &columns);
         self.out
-            .push(Command::Copy(markdown::to_markdown(&header, &body)));
+            .push(TableEffect::Copy(markdown::to_markdown(&header, &body)));
     }
 
     pub(super) fn cut(&mut self) {

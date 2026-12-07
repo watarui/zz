@@ -1,9 +1,9 @@
 //! 表表示（CSV / TSV）の状態機械。
 //!
 //! sans-IO。起きたこと（[`TableEvent`]: キー・マウス・テキストの変化）と表の今の様子（[`View`]）を受け取り、
-//! カーソル・選択・セルを書いている途中かどうかを進めて、画面に頼むこと（[`Command`]）を返す。
+//! カーソル・選択・セルを書いている途中かどうかを進めて、画面に頼むこと（[`TableEffect`]）を返す。
 //!
-//! テキストが正で、表はその見え方にすぎない。セルの編集はテキストの置き換え（[`Command::Replace`]）で頼み、
+//! テキストが正で、表はその見え方にすぎない。セルの編集はテキストの置き換え（[`TableEffect::Replace`]）で頼み、
 //! 画面は当たったあとのテキストから索引（[`Sheet`]）を作り直して [`TableEvent::TextChanged`] で知らせる。
 //! 置き換えのあとにすること（足した行にカーソルを置く・そのセルを書き始める）は、その知らせを受けてからする
 //! （足した行は、当たるまで索引にないため）。自分が頼んでいない変化（元に戻す・置換・ファイルの
@@ -188,9 +188,9 @@ pub enum TableAction {
     Sort(Sort),
 }
 
-/// 画面に頼むこと。並んだ順に当てる。[`Command::Replace`] は 1 回の返事に多くても 1 つ
+/// 画面に頼むこと。並んだ順に当てる。[`TableEffect::Replace`] は 1 回の返事に多くても 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
+pub enum TableEffect {
     /// テキストを置き換える。当てたら索引を作り直して [`TableEvent::TextChanged`] を渡す
     Replace(Replacement),
     /// カーソルのセルに入力欄を開く（`text` が最初の中身）
@@ -274,7 +274,7 @@ impl fmt::Display for Notice {
 }
 
 /// [`Table::handle`] の結果。受け取らなかったキー（入力欄への文字入力・アプリのショートカット）はそのまま渡す
-pub type Reaction = crate::key::Reaction<Command>;
+pub type Reaction = crate::key::Reaction<TableEffect>;
 
 /// 選んでいる範囲の形
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -410,7 +410,7 @@ impl Table {
 struct Step<'a, 'v> {
     table: &'a mut Table,
     view: &'a View<'v>,
-    out: Vec<Command>,
+    out: Vec<TableEffect>,
 }
 
 impl Step<'_, '_> {
@@ -457,7 +457,7 @@ impl Step<'_, '_> {
     }
 
     fn notify(&mut self, notice: Notice) {
-        self.out.push(Command::Notify(notice));
+        self.out.push(TableEffect::Notify(notice));
     }
 
     /// テキストを書き換えられるか。できなければ理由を知らせる（書き換える操作はどれも最初にこれを見る）

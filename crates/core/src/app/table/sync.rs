@@ -1,11 +1,11 @@
-//! テキストとの同期。テキストの置き換えを頼み（[`Command::Replace`]）、当たったという知らせ
+//! テキストとの同期。テキストの置き換えを頼み（[`TableEffect::Replace`]）、当たったという知らせ
 //! （[`TableEvent::TextChanged`](super::TableEvent::TextChanged)）を受けてから、あとにすること（[`After`]）をする。
 //! 自分が頼んでいない変化や、表の外（検索など）で決まった位置には、カーソルが付いていく。
 //! ただし、表で編集する前のテキストに戻ったら（元に戻した）、編集する前にカーソルがあったセルへ戻る（[`Return`]）。
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
-use super::{Caret, Command, Mode, Pending, Step};
+use super::{Caret, Mode, Pending, Step, TableEffect};
 use crate::sheet::CellPos;
 use crate::transform::edit::Replacement;
 
@@ -44,7 +44,7 @@ impl Step<'_, '_> {
     pub(super) fn replacing(&self) -> bool {
         self.out
             .iter()
-            .any(|command| matches!(command, Command::Replace(_)))
+            .any(|effect| matches!(effect, TableEffect::Replace(_)))
     }
 
     /// テキストの置き換えを頼み、当たったあとにすることを覚えておく。変わらないとき
@@ -57,7 +57,7 @@ impl Step<'_, '_> {
                     text: fingerprint(self.view.text),
                     cursor: self.table.cursor,
                 });
-                self.out.push(Command::Replace(replacement));
+                self.out.push(TableEffect::Replace(replacement));
             }
             _ => self.settle(after),
         }
@@ -99,7 +99,7 @@ impl Step<'_, '_> {
         } else {
             // 自分が頼んでいない変化（元に戻す・置換・ファイルの読み直し）
             if self.editing() {
-                self.out.push(Command::CloseCellEditor);
+                self.out.push(TableEffect::CloseCellEditor);
             }
             let pos = self
                 .returned_to()

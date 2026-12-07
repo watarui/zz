@@ -33,7 +33,7 @@ struct Harness {
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
     /// 画面に頼んだこと（検索・コマンドライン・知らせ）
-    log: Vec<Command>,
+    log: Vec<TableEffect>,
     now: u64,
     /// 1 回の返事に置き換えが 2 つ以上あった
     double_replace: bool,
@@ -114,23 +114,23 @@ impl Harness {
                 caret,
             },
         };
-        let Reaction::Handled(commands) = self.table.handle(event, &view) else {
+        let Reaction::Handled(effects) = self.table.handle(event, &view) else {
             return false;
         };
-        let replaces = commands
+        let replaces = effects
             .iter()
-            .filter(|command| matches!(command, Command::Replace(_)))
+            .filter(|effect| matches!(effect, TableEffect::Replace(_)))
             .count();
         self.double_replace |= replaces > 1;
-        for command in commands {
-            self.apply(command);
+        for effect in effects {
+            self.apply(effect);
         }
         true
     }
 
-    fn apply(&mut self, command: Command) {
-        match command {
-            Command::Replace(replacement) => {
+    fn apply(&mut self, effect: TableEffect) {
+        match effect {
+            TableEffect::Replace(replacement) => {
                 let before = self.text.clone();
                 self.text
                     .replace_range(replacement.range.clone(), &replacement.text);
@@ -141,7 +141,7 @@ impl Harness {
                     offset: replacement.range.start + replacement.text.len(),
                 });
             }
-            Command::OpenCellEditor { text, caret } => {
+            TableEffect::OpenCellEditor { text, caret } => {
                 let at = match caret {
                     Caret::Start => 0,
                     Caret::End | Caret::SelectAll => text.len(),
@@ -149,16 +149,16 @@ impl Harness {
                 self.selected_all = caret == Caret::SelectAll;
                 self.editor = Some((text, at));
             }
-            Command::CloseCellEditor => self.editor = None,
-            Command::Copy(text) => self.clipboard = Some(text),
-            Command::Undo => {
+            TableEffect::CloseCellEditor => self.editor = None,
+            TableEffect::Copy(text) => self.clipboard = Some(text),
+            TableEffect::Undo => {
                 if let Some((before, at)) = self.undo.pop() {
                     let current = mem::replace(&mut self.text, before);
                     self.redo.push((current, at));
                     self.send(TableEvent::TextChanged { offset: at });
                 }
             }
-            Command::Redo => {
+            TableEffect::Redo => {
                 if let Some((after, at)) = self.redo.pop() {
                     let current = mem::replace(&mut self.text, after);
                     self.undo.push((current, at));
@@ -245,8 +245,8 @@ impl Harness {
     fn notices(&self) -> Vec<Notice> {
         self.log
             .iter()
-            .filter_map(|command| match command {
-                Command::Notify(notice) => Some(*notice),
+            .filter_map(|effect| match effect {
+                TableEffect::Notify(notice) => Some(*notice),
                 _ => None,
             })
             .collect()
@@ -865,10 +865,10 @@ fn requests_search_and_command_line() {
     assert_eq!(
         table.log,
         [
-            Command::Find(FindRequest::Open),
-            Command::Find(FindRequest::Next),
-            Command::Find(FindRequest::Previous),
-            Command::OpenCommandLine,
+            TableEffect::Find(FindRequest::Open),
+            TableEffect::Find(FindRequest::Next),
+            TableEffect::Find(FindRequest::Previous),
+            TableEffect::OpenCommandLine,
         ]
     );
 }
@@ -985,8 +985,8 @@ fn notices_read_in_english() {
     assert_eq!(Notice::FewerRows(3).to_string(), "3 fewer rows");
     assert_eq!(Reaction::PassThrough.effects(), []);
     assert_eq!(
-        Reaction::Handled(vec![Command::CloseCellEditor]).effects(),
-        [Command::CloseCellEditor]
+        Reaction::Handled(vec![TableEffect::CloseCellEditor]).effects(),
+        [TableEffect::CloseCellEditor]
     );
 }
 
@@ -996,8 +996,8 @@ fn notices_read_in_english() {
 fn tab_requests(table: &mut Harness) -> Vec<TabRequest> {
     mem::take(&mut table.log)
         .into_iter()
-        .filter_map(|command| match command {
-            Command::Tabs(request) => Some(request),
+        .filter_map(|effect| match effect {
+            TableEffect::Tabs(request) => Some(request),
             _ => None,
         })
         .collect()
@@ -1366,18 +1366,27 @@ fn leader_runs_app_commands_in_the_table() {
     assert_eq!(table.table.pending_keys(), "<Leader>");
     assert_eq!(hinted_keys(&table), ["f"]);
     table.keys("f");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
     assert_eq!(table.table.pending_keys(), "");
     assert_eq!(table.cursor(), (0, 0));
 
     let mut table = with_leader(' ');
     table.keys("vj f");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
     assert_eq!(table.selection(), Some((0, 0, 1, 0)));
 
     let mut table = with_leader(' ');
     table.keys("2 fj");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
     assert_eq!(table.cursor(), (1, 0), "回数は残らない");
 
     // 割り当てのないキー・数字は打ちかけごと捨てる
@@ -1406,7 +1415,10 @@ fn leader_can_be_another_key_in_the_table() {
     table.keys(",");
     assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
     table.keys("f");
-    assert_eq!(table.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
+    assert_eq!(
+        table.log,
+        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
+    );
 }
 
 /// キーの割り当ての表を差し替えると、表のキーとキーガイドも変わる（`h` `l` と `t` `T` を入れ替えた表）
@@ -2178,12 +2190,9 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
     assert_eq!(
         table.log.last(),
-        Some(&Command::NotifySorted(crate::sheet::sort_query::describe(
-            &table.sheet(),
-            text,
-            Some(0),
-            &keys
-        ))),
+        Some(&TableEffect::NotifySorted(
+            crate::sheet::sort_query::describe(&table.sheet(), text, Some(0), &keys)
+        )),
         "鍵の並び（city、n の降順）を知らせる"
     );
     // 1 回で元に戻せる
@@ -2254,12 +2263,9 @@ fn sorting_sorted_rows_still_reports_the_keys() {
     assert_eq!(table.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         table.log[before..],
-        [Command::NotifySorted(crate::sheet::sort_query::describe(
-            &table.sheet(),
-            &table.text,
-            Some(0),
-            &keys
-        ))],
+        [TableEffect::NotifySorted(
+            crate::sheet::sort_query::describe(&table.sheet(), &table.text, Some(0), &keys)
+        )],
         "並びが変わらなくても、置き換えずに知らせる"
     );
 }
@@ -2281,7 +2287,7 @@ fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
     let sorted = describe(&table.sheet(), text, Some(1), &keys);
     assert_eq!(sorted.keys().len(), 1);
     assert_eq!(sorted.keys()[0].0, "name", "1 行目の exported ではない");
-    assert_eq!(table.log.last(), Some(&Command::NotifySorted(sorted)));
+    assert_eq!(table.log.last(), Some(&TableEffect::NotifySorted(sorted)));
 }
 
 #[test]

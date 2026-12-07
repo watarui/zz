@@ -16,7 +16,7 @@ use std::iter;
 
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, Command, FindRequest, Mode, Selection, Shape, Step, Table};
+use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::search::Direction;
@@ -439,28 +439,28 @@ impl Step<'_, '_> {
                     self.table.cursor = anchor;
                 }
             }
-            TableMeaning::Undo => self.repeat(Command::Undo, count),
-            TableMeaning::Redo => self.repeat(Command::Redo, count),
+            TableMeaning::Undo => self.repeat(TableEffect::Undo, count),
+            TableMeaning::Redo => self.repeat(TableEffect::Redo, count),
             TableMeaning::Find(request) => {
                 self.collapse();
-                self.out.push(Command::Find(request));
+                self.out.push(TableEffect::Find(request));
             }
             TableMeaning::CommandLine => {
                 self.collapse();
-                self.out.push(Command::OpenCommandLine);
+                self.out.push(TableEffect::OpenCommandLine);
             }
             TableMeaning::Tab(tab) => {
                 let requests = keymap::tab_requests(tab, count);
-                self.out.extend(requests.into_iter().map(Command::Tabs));
+                self.out.extend(requests.into_iter().map(TableEffect::Tabs));
             }
             // テキストと同じく、Visual の選択はそのまま
-            TableMeaning::App(command) => self.out.push(Command::RunApp(command)),
+            TableMeaning::App(command) => self.out.push(TableEffect::RunApp(command)),
         }
     }
 
     /// 頼みを回数分（なければ 1 回）
-    fn repeat(&mut self, command: Command, count: Option<usize>) {
-        self.out.extend(iter::repeat_n(command, count.unwrap_or(1)));
+    fn repeat(&mut self, effect: TableEffect, count: Option<usize>) {
+        self.out.extend(iter::repeat_n(effect, count.unwrap_or(1)));
     }
 
     /// オペレータを当てる範囲
