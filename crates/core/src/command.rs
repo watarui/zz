@@ -3,7 +3,7 @@
 //! 変種 1 つがコマンドの表（Shell の `registry`）の 1 行に当たる。何を送るか・どのキーか・どこに出すかは表が持ち、
 //! ここは名前だけを持つ。
 //!
-//! 文字列の ID（`分類.すること`。`workspace.save`）は、ファイルに書く・読むとき（最近使ったコマンド）と、
+//! 文字列の ID（`分類.すること`。`file.save`）は、ファイルに書く・読むとき（最近使ったコマンド）と、
 //! キーの台帳に出すときだけに使う（[`CommandId::as_str`] と [`CommandId::parse`]）。中では型で持つ。
 //! 変種の名前は、ID から読める名前にする。
 
@@ -75,8 +75,8 @@ command_ids! {
     CycleTabStyle => "tab_bar.cycle_style",
     ToggleVim => "vim.toggle",
     // ファイル
-    Save => "workspace.save",
-    SaveAs => "workspace.save_as",
+    Save => "file.save",
+    SaveAs => "file.save_as",
     CopyPath => "file.copy_path",
     RevealInFileManager => "file.reveal_in_file_manager",
     // 検索
@@ -211,14 +211,14 @@ mod tests {
     fn parse_rejects_unknown_ids() {
         for id in [
             "",
-            "workspace",
-            "workspace.",
-            "Workspace.save",
-            "workspace.save ",
+            "file",
+            "file.",
+            "File.save",
+            "file.save ",
             "tab.no_such_command",
         ] {
             assert_eq!(CommandId::parse(id), None, "{id:?}");
         }
-        assert_eq!(CommandId::parse("workspace.save"), Some(CommandId::Save));
+        assert_eq!(CommandId::parse("file.save"), Some(CommandId::Save));
     }
 }

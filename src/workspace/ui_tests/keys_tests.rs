@@ -119,8 +119,8 @@ fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
     assert_keys_tab(&workspace, cx);
     let text = active_text(&workspace, cx).unwrap_or_default();
     for row in [
-        "| Save `workspace.save` (changed in settings) | `f2` | `f2` |",
-        "| `<Leader>w` | Save `workspace.save` (changed in settings) |",
+        "| Save `file.save` (changed in settings) | `f2` | `f2` |",
+        "| `<Leader>w` | Save `file.save` (changed in settings) |",
         "| `<Leader>f` | Find File `palette.go_to_file` |",
     ] {
         assert!(text.contains(row), "{row}");

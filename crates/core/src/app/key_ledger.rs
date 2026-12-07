@@ -1190,7 +1190,7 @@ mod tests {
             [
                 "6-3",
                 "`<Leader>f`",
-                "Save `workspace.save` (changed in settings)"
+                "Save `file.save` (changed in settings)"
             ]
         );
         assert_eq!(
@@ -1198,7 +1198,7 @@ mod tests {
             [
                 "6-6",
                 "`<Leader>w`",
-                "Save `workspace.save` (changed in settings)"
+                "Save `file.save` (changed in settings)"
             ]
         );
         assert_eq!(listed[1][2], "Find `find.open`", "変えていない行");

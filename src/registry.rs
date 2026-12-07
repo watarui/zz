@@ -898,7 +898,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(PrimaryOrSuper("s"))
             .palette(
                 PaletteGroup::Document,
-                "workspace: save",
+                "file: save",
                 zz_core::text!("Save"),
                 &["write"],
             )
@@ -907,7 +907,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(PrimaryOrSuper("shift-s"))
             .palette(
                 PaletteGroup::Document,
-                "workspace: save as",
+                "file: save as",
                 zz_core::text!("Save As"),
                 &[],
             )

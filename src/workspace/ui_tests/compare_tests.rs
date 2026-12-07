@@ -363,7 +363,7 @@ fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestA
     let offers = |names: &[String], name: &str| names.iter().any(|offered| offered == name);
     assert!(offers(&on_diff, "diff: toggle split / unified"));
     assert!(!offers(&on_diff, "edit: toggle soft wrap"));
-    assert!(!offers(&on_diff, "workspace: save"));
+    assert!(!offers(&on_diff, "file: save"));
     assert!(!offers(&on_diff, "diff: compare with clipboard"));
     assert!(offers(&on_document, "edit: toggle soft wrap"));
     assert!(offers(&on_document, "diff: compare with clipboard"));
