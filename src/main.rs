@@ -99,9 +99,22 @@ fn print_keys(language: Option<Language>) {
 }
 
 /// ウインドウを出す。`requests` は、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）
+/// macOS で、入力欄で文字のキーを押し続けたら、アクセント付きの文字の候補を出さずに文字を繰り返す。
+///
+/// macOS の既定は候補を出して繰り返さない。Normal モード（入力欄にフォーカスがない）では繰り返すので、そのままでは
+/// モードで動きが違う。アプリの設定に書くので、このアプリにだけ効く（起動のたびに書く）
+#[cfg(target_os = "macos")]
+fn repeat_held_keys() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    NSUserDefaults::standardUserDefaults()
+        .setBool_forKey(false, &NSString::from_str("ApplePressAndHoldEnabled"));
+}
+
 fn run(requests: Vec<Request>) {
     telemetry::started();
     logger::init();
+    #[cfg(target_os = "macos")]
+    repeat_held_keys();
 
     // Finder の「このアプリで開く」などで渡されたファイル。起動の途中でも届くので、ためておいてウインドウで開く
     let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();

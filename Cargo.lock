@@ -9577,6 +9577,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "log",
+ "objc2-foundation 0.3.2",
  "proptest",
  "serde",
  "serde_json",
