@@ -140,7 +140,7 @@ impl DocumentView {
         } else {
             let range = state.selected_range();
             (!range.is_empty()).then(|| Selected::Text {
-                version: self.document.version(),
+                version: self.document.generation(),
                 len: state.text().len(),
                 range,
             })

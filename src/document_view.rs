@@ -589,7 +589,7 @@ impl DocumentView {
     /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分）は、ここから借りる
     pub fn text(&self, cx: &App) -> Arc<str> {
         self.text_copy
-            .get(self.document.version(), self.state.read(cx).text())
+            .get(self.document.generation(), self.state.read(cx).text())
     }
 
     /// 写しを捨てる。Shell がエディタのテキストを変えたら呼ぶ（版は変化の知らせが届いてから上がるので、

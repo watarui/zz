@@ -373,7 +373,7 @@ pub struct Document {
     access: Access,
     options: ViewOptions,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
-    version: u64,
+    generation: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
     csv_header_line: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
@@ -430,7 +430,7 @@ impl Document {
             format_changed: false,
             access: Access::Editable,
             options: ViewOptions::default(),
-            version: 0,
+            generation: 0,
             csv_header_line: Some(0),
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
@@ -607,8 +607,8 @@ impl Document {
     }
 
     #[must_use]
-    pub fn version(&self) -> u64 {
-        self.version
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
@@ -686,7 +686,7 @@ impl Document {
         use DocumentCommand::{Highlight, Notify, Persist};
         match event {
             DocumentEvent::TextChanged(revision) => {
-                self.version += 1;
+                self.generation += 1;
                 self.revision = revision;
                 match std::mem::replace(&mut self.next_change, ChangeSource::Edit) {
                     ChangeSource::Edit => vec![Highlight, Persist],
@@ -826,7 +826,7 @@ impl Document {
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;
-        self.version += 1;
+        self.generation += 1;
         self.next_change = ChangeSource::Reload;
         vec![
             DocumentCommand::Reload {

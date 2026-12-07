@@ -238,7 +238,7 @@ fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
 }
 
 #[test]
-fn text_change_marks_unsaved_and_bumps_version() {
+fn text_change_marks_unsaved_and_bumps_generation() {
     let mut document = Document::scratch();
     let commands = document.handle(edited(1), &config());
     assert_eq!(
@@ -246,7 +246,7 @@ fn text_change_marks_unsaved_and_bumps_version() {
         [DocumentCommand::Highlight, DocumentCommand::Persist]
     );
     assert_eq!(document.changes(), Changes::Unsaved);
-    assert_eq!(document.version(), 1);
+    assert_eq!(document.generation(), 1);
 }
 
 #[test]
@@ -321,11 +321,11 @@ fn text_change_from_reload_keeps_the_document_saved() {
         },
         &config(),
     );
-    let version = document.version();
+    let version = document.generation();
     let commands = document.handle(edited(2), &config());
     assert_eq!(document.changes(), Changes::Saved);
     assert!(commands.contains(&DocumentCommand::Highlight));
-    assert!(document.version() > version, "テキストは変わった");
+    assert!(document.generation() > version, "テキストは変わった");
     document.handle(edited(3), &config());
     assert_eq!(document.changes(), Changes::Unsaved);
 }
@@ -882,9 +882,9 @@ fn saving_a_file_keeps_its_language() {
 
 /// 読み直すたびに版が上がる（色分けなどの作り直しの合図）
 #[test]
-fn loading_bumps_the_version() {
+fn loading_bumps_the_generation() {
     let mut document = Document::scratch();
-    let before = document.version();
+    let before = document.generation();
     document.handle(
         DocumentEvent::Loaded {
             path: PathBuf::from("/tmp/x.txt"),
@@ -893,7 +893,7 @@ fn loading_bumps_the_version() {
         },
         &config(),
     );
-    assert_eq!(document.version(), before + 1);
+    assert_eq!(document.generation(), before + 1);
 }
 
 /// スクラッチパッドの題名は先頭の 400 バイトほどだけから探す
