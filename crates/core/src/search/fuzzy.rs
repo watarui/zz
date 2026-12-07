@@ -109,7 +109,7 @@ impl Query {
     /// 候補（`texts` の文字列のどれか）に一致するか。入力が空なら、点数 0 で一致する
     #[must_use]
     pub fn matches(&self, texts: &[&str]) -> Option<Match> {
-        let haystacks: Vec<Vec<Cell>> = texts.iter().map(|text| cells(text)).collect();
+        let haystacks: Vec<Vec<CharCell>> = texts.iter().map(|text| cells(text)).collect();
         let mut score = 0;
         let mut positions = Vec::new();
         for word in &self.words {
@@ -234,7 +234,7 @@ pub fn highlights(positions: &[(usize, usize)], nth: usize, text: &str) -> Vec<R
 }
 
 /// 探される文字列の 1 文字
-struct Cell {
+struct CharCell {
     /// バイトの位置
     at: usize,
     /// 小文字にそろえた文字
@@ -243,7 +243,7 @@ struct Cell {
     head: bool,
 }
 
-fn cells(text: &str) -> Vec<Cell> {
+fn cells(text: &str) -> Vec<CharCell> {
     let mut previous: Option<char> = None;
     text.char_indices()
         .map(|(at, ch)| {
@@ -251,7 +251,7 @@ fn cells(text: &str) -> Vec<Cell> {
                 !previous.is_alphanumeric() || (previous.is_lowercase() && ch.is_uppercase())
             });
             previous = Some(ch);
-            Cell {
+            CharCell {
                 at,
                 ch: lower(ch),
                 head,
@@ -262,7 +262,7 @@ fn cells(text: &str) -> Vec<Cell> {
 
 /// 表の 1 つの升: 語の `j` 文字目を `i` 文字目に当てたときの最高点と、`j - 1` 文字目を当てた所
 #[derive(Clone, Copy)]
-struct Step {
+struct MatrixEntry {
     score: usize,
     from: usize,
 }
@@ -271,17 +271,17 @@ struct Step {
 ///
 /// 語の `j` 文字目を `i` 文字目に当てたときの最高点を表にして、前の文字から順に埋める（動的計画法）。
 /// 前の文字がすぐ前（`i - 1`）なら続いた一致、それより前なら離れた一致。同点なら左に寄せる
-fn align(word: &[char], haystack: &[Cell]) -> Option<(usize, Vec<usize>)> {
+fn align(word: &[char], haystack: &[CharCell]) -> Option<(usize, Vec<usize>)> {
     if !is_subsequence(word, haystack) {
         return None;
     }
-    let mut table: Vec<Vec<Option<Step>>> = vec![vec![None; haystack.len()]; word.len()];
+    let mut table: Vec<Vec<Option<MatrixEntry>>> = vec![vec![None; haystack.len()]; word.len()];
     for (j, &wanted) in word.iter().enumerate() {
         // 前の文字を `i - 2` 以前に当てたもののうち最高（離れた一致の元）
-        let mut farther: Option<Step> = None;
+        let mut farther: Option<MatrixEntry> = None;
         for (i, cell) in haystack.iter().enumerate() {
             if j > 0 && i >= 2 {
-                let before = table[j - 1][i - 2].map(|step| Step {
+                let before = table[j - 1][i - 2].map(|step| MatrixEntry {
                     score: step.score,
                     from: i - 2,
                 });
@@ -292,7 +292,7 @@ fn align(word: &[char], haystack: &[Cell]) -> Option<(usize, Vec<usize>)> {
             }
             let here = MATCH + if cell.head { BONUS } else { 0 };
             table[j][i] = if j == 0 {
-                Some(Step {
+                Some(MatrixEntry {
                     score: here,
                     from: i,
                 })
@@ -300,11 +300,11 @@ fn align(word: &[char], haystack: &[Cell]) -> Option<(usize, Vec<usize>)> {
                 let next_to = i
                     .checked_sub(1)
                     .and_then(|previous| table[j - 1][previous].map(|step| (previous, step)))
-                    .map(|(previous, step)| Step {
+                    .map(|(previous, step)| MatrixEntry {
                         score: step.score + MATCH + BONUS,
                         from: previous,
                     });
-                let apart = farther.map(|step| Step {
+                let apart = farther.map(|step| MatrixEntry {
                     score: step.score + here,
                     from: step.from,
                 });
@@ -317,10 +317,13 @@ fn align(word: &[char], haystack: &[Cell]) -> Option<(usize, Vec<usize>)> {
         .iter()
         .enumerate()
         .filter_map(|(i, step)| step.map(|step| (i, step)))
-        .fold(None, |best: Option<(usize, Step)>, (i, step)| match best {
-            Some((_, known)) if known.score >= step.score => best,
-            _ => Some((i, step)),
-        })?;
+        .fold(
+            None,
+            |best: Option<(usize, MatrixEntry)>, (i, step)| match best {
+                Some((_, known)) if known.score >= step.score => best,
+                _ => Some((i, step)),
+            },
+        )?;
     // 最後の文字から、前の文字を当てた所をたどる
     let mut found = Vec::with_capacity(word.len());
     for row in table.iter().rev() {
@@ -332,7 +335,7 @@ fn align(word: &[char], haystack: &[Cell]) -> Option<(usize, Vec<usize>)> {
 }
 
 /// 点の高いほう（同点なら先に渡したほう）
-fn better(first: Option<Step>, second: Option<Step>) -> Option<Step> {
+fn better(first: Option<MatrixEntry>, second: Option<MatrixEntry>) -> Option<MatrixEntry> {
     match (first, second) {
         (Some(a), Some(b)) => Some(if b.score > a.score { b } else { a }),
         (a, b) => a.or(b),
@@ -340,7 +343,7 @@ fn better(first: Option<Step>, second: Option<Step>) -> Option<Step> {
 }
 
 /// `word` の文字が `haystack` に順に現れるか（表を作る前に、現れない文字列を安く除く）
-fn is_subsequence(word: &[char], haystack: &[Cell]) -> bool {
+fn is_subsequence(word: &[char], haystack: &[CharCell]) -> bool {
     let mut rest = haystack.iter();
     word.iter()
         .all(|&wanted| rest.by_ref().any(|cell| cell.ch == wanted))
