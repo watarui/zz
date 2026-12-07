@@ -467,6 +467,42 @@ fn applying_the_preview_at_the_last_match_keeps_just_the_margin(cx: &mut TestApp
     assert_revealed(&view, cx, "プレビューを当てる", 199, Side::Below);
 }
 
+/// 最後の行より下の空きへ自分でスクロールしてから（ホイールと同じく、スクロールの位置だけを動かす）プレビューや
+/// バーを閉じると、詰めるのは閉じて本文が高くなった分だけ。自分で空けた分は残す（閉じただけで引き戻さない）
+#[gpui_kit::test]
+fn closing_the_preview_keeps_the_space_scrolled_to_by_hand(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 199]), |_| {});
+    preview_at_the_last_match(cx);
+    assert_revealed(&view, cx, "プレビュー中に最後の一致へ", 199, Side::Below);
+    let by_hand: u8 = 5;
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| {
+            let line_height = f64::from(f32::from(
+                state.line_height().expect("the editor has been laid out"),
+            ));
+            let y = state.scroll_y_f64() - line_height * f64::from(by_hand);
+            state.set_scroll_y_f64(y, cx);
+        });
+    });
+    let scrolled = room(&view, cx);
+    assert_eq!(
+        scrolled.below,
+        SCROLL_MARGIN + usize::from(by_hand),
+        "{scrolled:?}"
+    );
+    for step in ["プレビューを閉じる", "バーを閉じる"] {
+        keys(cx, "<esc>");
+        let now = room(&view, cx);
+        assert_eq!(
+            (now.row, now.below),
+            (scrolled.row, scrolled.below),
+            "{step}: {now:?}\n{}",
+            summary(&view, cx)
+        );
+    }
+}
+
 /// 本文の途中でプレビューやバーを閉じても、最後の行より下に空きはできないので動かさない
 #[gpui_kit::test]
 fn closing_the_preview_in_the_middle_of_a_long_file_does_not_scroll(cx: &mut TestAppContext) {

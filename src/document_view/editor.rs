@@ -136,19 +136,29 @@ impl Screen {
     ///
     /// 上へ戻すだけで、下へは動かさない。戻すのは、一番下に最後の段かカーソルの下の余白の終わり（遠い方）が来る所か、
     /// ファイルの頭まで。頭まで戻ったら、上には余白を空けない（[`Self::revealed_top`] と同じ。Vim の 'scrolloff' も、
-    /// 見えている一番上がテキストの頭なら上には残さない）
-    pub(super) fn fitted_top(&self, row: usize, text_rows: usize) -> Option<usize> {
+    /// 見えている一番上がテキストの頭なら上には残さない）。
+    ///
+    /// 戻すのは、本文が高くなって増えた `grown` 段までにする（それより前からあった空きは、利用者がホイールで
+    /// 自分で空けたものなので残す）。高くなった分は段の端数を含むので、近い段の頭にそろえる。どれだけでも戻して
+    /// よいときは `f64::INFINITY`
+    pub(super) fn fitted_top(&self, row: usize, text_rows: usize, grown: f64) -> Option<usize> {
         let rows = self.rows();
         let bottom = text_rows.max(row + scroll_margin(rows) + 1);
-        let top = bottom.saturating_sub(rows);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "段の番号は小さい正の数（負なら 0 に、無限大は max で 0 に）"
+        )]
+        let lowest = (self.top - grown).round().max(0.0) as usize;
+        let top = bottom.saturating_sub(rows).max(lowest);
         #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
         let higher = (top as f64) < self.top - ROW_SLACK;
         higher.then_some(top)
     }
 
-    /// 見せ方 `how` で、カーソルの段 `row` を見せるときの新しい一番上の段（`text_rows` は文書の段の数）。
-    /// 今の位置のままでよければ `None`
-    fn settled_top(&self, row: usize, text_rows: usize, how: Reveal) -> Option<usize> {
+    /// 見せ方 `how` で、カーソルの段 `row` を見せるときの新しい一番上の段（`text_rows` は文書の段の数、`grown` は
+    /// 本文が高くなって増えた段の数）。今の位置のままでよければ `None`
+    fn settled_top(&self, row: usize, text_rows: usize, how: Reveal, grown: f64) -> Option<usize> {
         let revealed = match how {
             Reveal::Margin | Reveal::MarginAndFit => self.revealed_top(row),
             Reveal::Fit => None,
@@ -156,12 +166,18 @@ impl Screen {
         if how == Reveal::Margin {
             return revealed;
         }
-        #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
-        let screen = revealed.map_or(*self, |top| Self {
-            top: top as f64,
-            ..*self
-        });
-        screen.fitted_top(row, text_rows).or(revealed)
+        match revealed {
+            // 動かさないなら、高くなって増えた分だけを詰める（利用者が空けた分は残す）
+            None => self.fitted_top(row, text_rows, grown),
+            // カーソルへ動かしたなら、前の位置の空きは残す理由がないので、余分な空きを全部詰める
+            #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+            Some(top) => Self {
+                top: top as f64,
+                ..*self
+            }
+            .fitted_top(row, text_rows, f64::INFINITY)
+            .or(revealed),
+        }
     }
 }
 
@@ -195,7 +211,8 @@ enum RevealPlan {
 ///
 /// バーかプレビューを開いた・閉じたときは、動いたかどうかによらず、本文が高くなっていたら最後の行より下の
 /// 余分な空きも詰める（[`Screen::fitted_top`]。低い本文でカーソルの下に余白を空けるためスクロールした位置が、
-/// 閉じて本文が高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。見せ直した位置は次の描画から当たる
+/// 閉じて本文が高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者が
+/// ホイールで最後の行より下へ自分で空けた分は残す。見せ直した位置は次の描画から当たる
 /// （1 回だけ前の位置で描く）
 #[derive(Debug, Default)]
 pub(super) struct LayoutWatch {
@@ -612,7 +629,7 @@ impl DocumentView {
         if self.shows_table() {
             return;
         }
-        let y = match self.plan_reveal(offset, Reveal::Margin, cx) {
+        let y = match self.plan_reveal(offset, Reveal::Margin, px(0.), cx) {
             RevealPlan::NotLaidOut => {
                 self.layout_watch.pending = Some(offset);
                 return;
@@ -627,8 +644,8 @@ impl DocumentView {
     }
 
     /// `offset`（テキストの長さで切る）の段を見せ方 `how` で見せるのに、どうスクロールするか
-    /// （[`Screen::settled_top`]）
-    fn plan_reveal(&self, offset: usize, how: Reveal, cx: &App) -> RevealPlan {
+    /// （[`Screen::settled_top`]。`grown` は本文の枠が高くなった分）
+    fn plan_reveal(&self, offset: usize, how: Reveal, grown: Pixels, cx: &App) -> RevealPlan {
         let state = self.editor.read(cx);
         let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
             return RevealPlan::NotLaidOut;
@@ -641,11 +658,19 @@ impl DocumentView {
         let row = display
             .buffer_pos_to_display_pos(BufferPoint::new(line, column))
             .row;
+        let line_height = f64::from(f32::from(line_height));
+        // 増えた段は、全部見えている段の数の差で数える（前の下の端で欠けていた段も、増えた空きに入る）
+        let before = Screen {
+            height: screen.height - f64::from(f32::from(grown)) / line_height,
+            ..screen
+        };
+        #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+        let grown = screen.rows().saturating_sub(before.rows()) as f64;
         #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
         screen
-            .settled_top(row, display.display_row_count(), how)
+            .settled_top(row, display.display_row_count(), how, grown)
             .map_or(RevealPlan::InView, |top| {
-                RevealPlan::ScrollTo(-(top as f64) * f64::from(f32::from(line_height)))
+                RevealPlan::ScrollTo(-(top as f64) * line_height)
             })
     }
 
@@ -666,8 +691,8 @@ impl DocumentView {
         };
         let last = self.layout_watch.height.replace(height);
         let resized = last.is_some_and(|last| last != height);
-        let grew = last.is_some_and(|last| last < height);
-        let fit = std::mem::take(&mut self.layout_watch.fit) && grew;
+        let grown = last.map_or(px(0.), |last| (height - last).max(px(0.)));
+        let fit = std::mem::take(&mut self.layout_watch.fit) && grown > px(0.);
         let offset = match self.layout_watch.pending.take() {
             Some(offset) => Some(offset),
             None if resized && self.find.state() == BarState::Previewing => {
@@ -684,7 +709,7 @@ impl DocumentView {
         if self.shows_table() {
             return false;
         }
-        let RevealPlan::ScrollTo(y) = self.plan_reveal(offset, how, cx) else {
+        let RevealPlan::ScrollTo(y) = self.plan_reveal(offset, how, grown, cx) else {
             return false;
         };
         self.editor
@@ -776,28 +801,45 @@ mod tests {
             height: 40.0,
         };
         // 最後の段の下に空きが 11 段。カーソルの下の 3 段を残しても余るので、ファイルの頭まで戻す
-        assert_eq!(screen.fitted_top(29, 31), Some(0));
+        assert_eq!(screen.fitted_top(29, 31, f64::INFINITY), Some(0));
         // 長い文書の終わり: 一番下がカーソルの下の余白の終わり（最後の段の下 2 段）になる所まで
         let screen = Screen {
             top: 180.0,
             height: 30.0,
         };
-        assert_eq!(screen.fitted_top(199, 201), Some(173));
+        assert_eq!(screen.fitted_top(199, 201, f64::INFINITY), Some(173));
         // 一番下が最後の段になる所まで（カーソルは上の方）
-        assert_eq!(screen.fitted_top(150, 201), Some(171));
+        assert_eq!(screen.fitted_top(150, 201, f64::INFINITY), Some(171));
         // 余分な空きがなければ動かさない（下へは動かさない）
         let screen = Screen {
             top: 173.0,
             height: 30.0,
         };
-        assert_eq!(screen.fitted_top(199, 201), None);
-        assert_eq!(screen.fitted_top(150, 300), None);
+        assert_eq!(screen.fitted_top(199, 201, f64::INFINITY), None);
+        assert_eq!(screen.fitted_top(150, 300, f64::INFINITY), None);
         // 端数のある位置からは、段の頭にそろえて戻す
         let screen = Screen {
             top: 0.5,
             height: 40.0,
         };
-        assert_eq!(screen.fitted_top(15, 17), Some(0));
+        assert_eq!(screen.fitted_top(15, 17, f64::INFINITY), Some(0));
+    }
+
+    /// 戻すのは高くなって増えた段までで、その前からあった空き（ホイールで空けたもの）は残す
+    #[test]
+    fn fitting_takes_back_only_the_rows_the_screen_grew() {
+        // 201 段の文書の最後の段にカーソル。一番下が 210 段目まで（カーソルの下の 3 段より 6 段余分）
+        let screen = Screen {
+            top: 180.0,
+            height: 30.0,
+        };
+        // 4 段だけ高くなったなら、4 段だけ戻す（もとの 2 段の余分は残す）
+        assert_eq!(screen.fitted_top(200, 201, 4.0), Some(176));
+        // 余分な空きより多く高くなったなら、余分な空きの分だけ（カーソルの下の 3 段は残す）
+        assert_eq!(screen.fitted_top(200, 201, 10.0), Some(174));
+        assert_eq!(screen.settled_top(200, 201, Reveal::Fit, 4.0), Some(176));
+        // 高くなっていなければ動かさない
+        assert_eq!(screen.fitted_top(200, 201, 0.0), None);
     }
 
     #[test]
@@ -807,17 +849,29 @@ mod tests {
             height: 30.0,
         };
         // 余白だけなら、空いているので動かさない
-        assert_eq!(screen.settled_top(199, 201, Reveal::Margin), None);
+        assert_eq!(
+            screen.settled_top(199, 201, Reveal::Margin, f64::INFINITY),
+            None
+        );
         // 詰めると、カーソルの下にちょうど 3 段
         assert_eq!(
-            screen.settled_top(199, 201, Reveal::MarginAndFit),
+            screen.settled_top(199, 201, Reveal::MarginAndFit, f64::INFINITY),
             Some(173)
         );
-        assert_eq!(screen.settled_top(199, 201, Reveal::Fit), Some(173));
+        assert_eq!(
+            screen.settled_top(199, 201, Reveal::Fit, f64::INFINITY),
+            Some(173)
+        );
         // カーソルが画面の上の外: 余白を空けて見せてから、余分な空きを詰める
-        assert_eq!(screen.settled_top(100, 201, Reveal::MarginAndFit), Some(97));
+        assert_eq!(
+            screen.settled_top(100, 201, Reveal::MarginAndFit, f64::INFINITY),
+            Some(97)
+        );
         // 詰めるだけなら、カーソルへは戻らない（一番下が最後の段になる所まで）
-        assert_eq!(screen.settled_top(100, 201, Reveal::Fit), Some(171));
+        assert_eq!(
+            screen.settled_top(100, 201, Reveal::Fit, f64::INFINITY),
+            Some(171)
+        );
     }
 
     proptest! {
@@ -834,12 +888,31 @@ mod tests {
             let screen = Screen { top, height };
             let rows = screen.rows();
             let bottom = text_rows.max(row + scroll_margin(rows) + 1);
-            if let Some(fitted) = screen.fitted_top(row, text_rows) {
+            if let Some(fitted) = screen.fitted_top(row, text_rows, f64::INFINITY) {
                 #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
                 let moved = fitted as f64;
                 prop_assert!(moved < top, "{screen:?} {fitted}");
                 prop_assert!(fitted + rows >= bottom, "{screen:?} {fitted}");
                 prop_assert!(fitted == 0 || fitted + rows == bottom, "{screen:?} {fitted}");
+            }
+        }
+
+        /// 高くなって増えた段 `grown` より上へは戻さない。上へしか動かさない
+        #[test]
+        fn fitting_never_takes_back_more_than_the_screen_grew(
+            top in 0.0f64..300.0,
+            height in 1.0f64..80.0,
+            grown in 0.0f64..40.0,
+            text_rows in 1usize..400,
+            row in 0usize..400,
+        ) {
+            let row = row % text_rows;
+            let screen = Screen { top, height };
+            if let Some(fitted) = screen.fitted_top(row, text_rows, grown) {
+                #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+                let moved = fitted as f64;
+                prop_assert!(moved < top, "{screen:?} {fitted}");
+                prop_assert!(moved >= top - grown - 0.5, "{screen:?} {grown} {fitted}");
             }
         }
 
@@ -856,7 +929,7 @@ mod tests {
             let margin = scroll_margin(screen.rows());
             #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
             let moved = screen
-                .settled_top(row, text_rows, Reveal::MarginAndFit)
+                .settled_top(row, text_rows, Reveal::MarginAndFit, f64::INFINITY)
                 .map_or(screen, |top| Screen { top: top as f64, height });
             let full = moved.full_rows();
             prop_assert!(full.start <= row.saturating_sub(margin), "{moved:?} {row}");
