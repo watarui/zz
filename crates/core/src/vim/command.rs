@@ -88,7 +88,7 @@ pub enum VimEffect {
     ShowDirectory,
     /// `:r ファイル` `:r !コマンド`。読んだもの・出力を `at`（行頭のオフセット）に行として差し込む。
     /// `newline_before` なら、最後の行に改行がないので前に改行を足す
-    Insert {
+    InsertLines {
         source: InsertSource,
         at: usize,
         newline_before: bool,
@@ -96,13 +96,13 @@ pub enum VimEffect {
     /// `:!コマンド`（出力をステータスバーに出す）
     RunShell(String),
     /// `:{範囲}!コマンド`（範囲の行を標準入力に渡し、出力で置き換える）
-    Filter {
+    FilterThroughExternal {
         range: Range<usize>,
         command: String,
     },
     /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（行は 0 始まりの昇順。押すたびに行数が変わるので、
     /// Shell が増減した行数をあとの行にずらしながら順に当てる）
-    Normal {
+    RunNormal {
         lines: Vec<usize>,
         keys: String,
     },
@@ -125,10 +125,10 @@ impl VimEffect {
             | Self::IndentBackspace { .. }
             | Self::Undo
             | Self::Redo
-            | Self::Insert { .. }
-            | Self::Filter { .. } => true,
+            | Self::InsertLines { .. }
+            | Self::FilterThroughExternal { .. } => true,
             // `:norm` はキーを 1 つずつ Vim に渡し直すので、編集はそこで止まる
-            Self::Normal { .. }
+            Self::RunNormal { .. }
             | Self::MoveCursor(_)
             | Self::Select(_)
             | Self::SelectBlock(_)

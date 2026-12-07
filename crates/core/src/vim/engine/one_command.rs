@@ -136,7 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if self
             .out
             .iter()
-            .any(|effect| matches!(effect, VimEffect::Normal { .. }))
+            .any(|effect| matches!(effect, VimEffect::RunNormal { .. }))
         {
             return;
         }

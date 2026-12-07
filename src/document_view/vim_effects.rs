@@ -354,14 +354,16 @@ impl DocumentView {
             }
             VimEffect::Revert => self.revert(window, cx),
             VimEffect::ShowDirectory => self.show_directory(),
-            VimEffect::Insert {
+            VimEffect::InsertLines {
                 source,
                 at,
                 newline_before,
             } => self.insert_from(source, at, newline_before, window, cx),
             VimEffect::RunShell(command) => self.run_shell(command, window, cx),
-            VimEffect::Filter { range, command } => self.filter(range, command, window, cx),
-            VimEffect::Normal { lines, keys } => self.run_normal(lines, &keys, window, cx),
+            VimEffect::FilterThroughExternal { range, command } => {
+                self.filter(range, command, window, cx)
+            }
+            VimEffect::RunNormal { lines, keys } => self.run_normal(lines, &keys, window, cx),
             VimEffect::RunApp(command) => self.run_app(command, window, cx),
         }
         true

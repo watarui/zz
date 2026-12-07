@@ -239,7 +239,7 @@ fn file_and_tab_requests() {
 fn filter_range_through_command() {
     assert_eq!(
         run("|b\na\nc", "1,2!sort").others,
-        [VimEffect::Filter {
+        [VimEffect::FilterThroughExternal {
             range: 0..4,
             command: "sort".into(),
         }]
@@ -251,7 +251,7 @@ fn read_file_or_command_output() {
     let insert = |marked: &str, input: &str| run(marked, input).others;
     assert_eq!(
         insert("|a\nb", "r memo.txt"),
-        [VimEffect::Insert {
+        [VimEffect::InsertLines {
             source: InsertSource::File("memo.txt".into()),
             at: 2,
             newline_before: false,
@@ -259,7 +259,7 @@ fn read_file_or_command_output() {
     );
     assert_eq!(
         insert("a\n|b", "r !date"),
-        [VimEffect::Insert {
+        [VimEffect::InsertLines {
             source: InsertSource::Shell("date".into()),
             at: 3,
             newline_before: true,
@@ -268,7 +268,7 @@ fn read_file_or_command_output() {
     );
     assert_eq!(
         insert("a\n|b", "0r x"),
-        [VimEffect::Insert {
+        [VimEffect::InsertLines {
             source: InsertSource::File("x".into()),
             at: 0,
             newline_before: false,
@@ -277,7 +277,7 @@ fn read_file_or_command_output() {
     // 行の番号を書けば、その行の下（`:0r` だけが先頭）
     assert_eq!(
         insert("|a\nb", "1r x"),
-        [VimEffect::Insert {
+        [VimEffect::InsertLines {
             source: InsertSource::File("x".into()),
             at: 2,
             newline_before: false,
@@ -293,14 +293,14 @@ fn read_file_or_command_output() {
 fn normal_runs_keys_on_each_line() {
     assert_eq!(
         run("|a\nb\nc", "%norm A;").others,
-        [VimEffect::Normal {
+        [VimEffect::RunNormal {
             lines: vec![0, 1, 2],
             keys: "A;".into(),
         }]
     );
     assert_eq!(
         run("a\n|b", "norm! x").others,
-        [VimEffect::Normal {
+        [VimEffect::RunNormal {
             lines: vec![1],
             keys: "x".into(),
         }]

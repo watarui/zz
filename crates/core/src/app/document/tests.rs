@@ -799,12 +799,12 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
         Verdict::Block
     );
     // `:r` と `:{範囲}!` は、外部コマンドを動かす前に止める
-    let read = VimEffect::Insert {
+    let read = VimEffect::InsertLines {
         source: crate::vim::InsertSource::Shell("date".to_string()),
         at: 0,
         newline_before: false,
     };
-    let filter = VimEffect::Filter {
+    let filter = VimEffect::FilterThroughExternal {
         range: 0..1,
         command: "sort".to_string(),
     };

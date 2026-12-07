@@ -92,7 +92,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             ExCommand::Normal { lines, keys } => {
                 self.vim.mode = Mode::Normal;
-                self.out.push(VimEffect::Normal {
+                self.out.push(VimEffect::RunNormal {
                     lines: lines.collect(),
                     keys,
                 });
@@ -114,7 +114,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.mode = Mode::Normal;
                 let start = self.text.line_range_with_newline(lines.start).start;
                 let end = self.text.line_range_with_newline(lines.end - 1).end;
-                self.out.push(VimEffect::Filter {
+                self.out.push(VimEffect::FilterThroughExternal {
                     range: start..end,
                     command,
                 });
@@ -292,7 +292,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let has_newline = with_newline.end > self.text.line_range(line).end;
             (with_newline.end, !has_newline)
         };
-        self.out.push(VimEffect::Insert {
+        self.out.push(VimEffect::InsertLines {
             source,
             at,
             newline_before,

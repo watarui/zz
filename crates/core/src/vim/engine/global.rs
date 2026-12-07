@@ -48,7 +48,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         self.vim.mode = Mode::Normal;
         match command {
-            GlobalCommand::Normal(keys) => self.out.push(VimEffect::Normal {
+            GlobalCommand::Normal(keys) => self.out.push(VimEffect::RunNormal {
                 lines: marked,
                 keys,
             }),
