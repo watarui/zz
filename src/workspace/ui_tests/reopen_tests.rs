@@ -185,7 +185,7 @@ fn nothing_to_reopen_is_reported(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tabs_closed_together_come_back_from_the_right_even_if_never_shown(cx: &mut TestAppContext) {
     let host = three_files();
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, ""),
             file(2, "/w/a.txt"),
@@ -194,7 +194,7 @@ fn tabs_closed_together_come_back_from_the_right_even_if_never_shown(cx: &mut Te
         ],
         1,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     // 一度も選んでいないので、読んでもいない
@@ -217,8 +217,8 @@ fn tabs_closed_together_come_back_from_the_right_even_if_never_shown(cx: &mut Te
 #[gpui_kit::test]
 fn tabs_closed_by_quit_all_come_back_in_order(cx: &mut TestAppContext) {
     let host = three_files();
-    let saved = session(vec![pinned(scratch(1, "keep"))], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let session = session(vec![pinned(scratch(1, "keep"))], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     open_path(&workspace, cx, "/w/c.txt");
@@ -355,7 +355,7 @@ fn with_unsaved<'a>(
     host: &Arc<MemoryHost>,
     dirty: &[&str],
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, ""),
             file(2, "/w/a.txt"),
@@ -364,7 +364,7 @@ fn with_unsaved<'a>(
         ],
         1,
     );
-    let (workspace, cx) = open_with(cx, host, Some(saved), without_vim());
+    let (workspace, cx) = open_with(cx, host, Some(session), without_vim());
     for path in dirty {
         open_path(&workspace, cx, path);
         input(cx, "x");
@@ -437,7 +437,7 @@ fn cancelling_the_confirmation_remembers_only_the_tabs_that_closed(cx: &mut Test
 #[gpui_kit::test]
 fn tabs_closed_to_the_right_come_back_from_the_right(cx: &mut TestAppContext) {
     let host = three_files();
-    let saved = session(
+    let session = session(
         vec![
             file(1, "/w/a.txt"),
             file(2, "/w/b.txt"),
@@ -445,7 +445,7 @@ fn tabs_closed_to_the_right_come_back_from_the_right(cx: &mut TestAppContext) {
         ],
         1,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseTabsToRight);
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
     assert_eq!(reopen_all(&workspace, cx), paths(&["/w/c.txt", "/w/b.txt"]));
@@ -554,8 +554,8 @@ fn a_scratchpad_saved_under_a_name_is_remembered(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_the_last_file_tab_closes_the_window(cx: &mut TestAppContext) {
     let host = three_files();
-    let saved = session(vec![file(1, "/w/a.txt")], 1);
-    let (_workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![file(1, "/w/a.txt")], 1);
+    let (_workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseTab);
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
 }

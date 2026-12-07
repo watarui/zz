@@ -86,8 +86,8 @@ fn comparing_with_the_saved_file_shows_unsaved_edits_in_a_new_tab(cx: &mut TestA
 #[gpui_kit::test]
 fn the_diff_tab_opens_right_after_the_compared_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
-    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CompareWithSaved);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 4, 3]);
     assert_eq!(selected(&workspace, cx), 4);
@@ -178,8 +178,8 @@ fn an_empty_clipboard_is_reported_instead_of_compared(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, ToggleCommandPalette);
     input(cx, "compare with tab");
     press(cx, "enter");
@@ -192,8 +192,8 @@ fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tabs_offered_for_comparison_are_the_other_documents(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     assert_eq!(others(&workspace, cx), [(1, "first memo".to_string())]);
     set_clipboard(cx, "x");
     act(cx, CompareWithClipboard);
@@ -294,16 +294,16 @@ fn a_diff_tab_closes_without_asking(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn diff_tabs_are_left_out_of_the_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     let diff = selected(&workspace, cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, diff]);
     wait_for_persist(cx);
-    let saved = host.sessions().pop().expect("the session is written");
-    assert_eq!(saved.tabs, [1, 2]);
-    assert_eq!(saved.selected, Some(2));
+    let session = host.sessions().pop().expect("the session is written");
+    assert_eq!(session.tabs, [1, 2]);
+    assert_eq!(session.selected, Some(2));
 }
 
 /// 差分のタブの中で Vim の `:q` を打つと、そのタブを閉じる

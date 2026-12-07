@@ -102,8 +102,8 @@ fn the_empty_query_lists_recent_commands_open_tabs_and_recent_files(cx: &mut Tes
             .with_file("/w/b.txt", "beta\n")
             .with_recent_commands(&[CommandId::CycleTabStyle, CommandId::NewTab]),
     );
-    let saved = session(vec![file(1, "/w/a.txt")], 1);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![file(1, "/w/a.txt")], 1);
+    let (workspace, cx) = open(cx, &host, Some(session));
     open_path(&workspace, cx, "/w/b.txt");
     act(cx, CloseTab);
     act(cx, ToggleSearchEverywhere);
@@ -128,8 +128,8 @@ fn choosing_a_file_opens_it_or_selects_its_tab(cx: &mut TestAppContext) {
             .with_file("/w/a.txt", "alpha\n")
             .with_file("/w/b.txt", "beta\n"),
     );
-    let saved = session(vec![file(1, "/w/a.txt"), scratch(2, "memo")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![file(1, "/w/a.txt"), scratch(2, "memo")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     open_path(&workspace, cx, "/w/b.txt");
     act(cx, CloseTab);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -194,8 +194,8 @@ fn the_command_palette_marks_recent_commands(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn undo_and_redo_from_the_palette_without_vim(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     input(cx, "x");
     let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);
     assert_eq!(text(cx).as_deref(), Some("xabc"));

@@ -99,8 +99,8 @@ fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut Tes
 #[gpui_kit::test]
 fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
     press(cx, "escape");
     input(cx, "x");
@@ -116,8 +116,8 @@ fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, ""), scratch(2, "abc")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, ""), scratch(2, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
     press(cx, &primary("2"));
     assert_eq!(selected(&workspace, cx), 2);
@@ -133,8 +133,8 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc"), scratch(2, "")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let session = session(vec![scratch(1, "abc"), scratch(2, "")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     press(cx, ":");
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
@@ -155,8 +155,8 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
 #[gpui_kit::test]
 fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, ""), scratch(2, "")], 1);
-    let (_workspace, cx) = open_with(cx, &host, Some(saved), dark_theme());
+    let session = session(vec![scratch(1, ""), scratch(2, "")], 1);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
     press(cx, "down");
@@ -171,8 +171,8 @@ fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut 
 #[gpui_kit::test]
 fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc")], 1);
-    let (_workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
+    let session = session(vec![scratch(1, "abc")], 1);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     run_from_palette(cx, "find: open");
     render(cx);
     let find_bar = cx.update(|window, _| {
@@ -187,8 +187,8 @@ fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut Test
 #[gpui_kit::test]
 fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
+    let (workspace, cx) = open(cx, &host, Some(session));
     // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
     act(cx, crate::workspace::SelectTab1);
     act(cx, crate::workspace::SelectLastTab);

@@ -78,7 +78,7 @@ fn the_window_title_follows_the_selected_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             pinned(scratch(1, "")),
             scratch(2, ""),
@@ -87,7 +87,7 @@ fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut Te
         ],
         4,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, TogglePin);
     assert_eq!(tab_ids(&workspace, cx), [1, 4, 2, 3]);
     act(cx, SelectTab1);
@@ -102,7 +102,7 @@ fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut Te
 #[gpui_kit::test]
 fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, ""),
             scratch(2, "memo"),
@@ -111,7 +111,7 @@ fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) 
         ],
         4,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     assert_eq!(tab_ids(&workspace, cx), [2, 3, 4]);
     assert_eq!(
@@ -130,7 +130,7 @@ fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             scratch(1, ""),
             scratch(2, "memo"),
@@ -139,7 +139,7 @@ fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContex
         ],
         4,
     );
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
@@ -151,8 +151,8 @@ fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn closing_others_with_one_tab_to_confirm_names_that_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(vec![scratch(1, "memo"), scratch(2, ""), scratch(3, "")], 3);
-    let (workspace, cx) = open(cx, &host, Some(saved));
+    let session = session(vec![scratch(1, "memo"), scratch(2, ""), scratch(3, "")], 3);
+    let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     assert_eq!(
         cx.pending_prompt(),
@@ -183,8 +183,8 @@ fn closing_the_last_tab_writes_an_empty_session_and_closes_the_window(cx: &mut T
     let (_workspace, cx) = open(cx, &host, None);
     act(cx, CloseTab);
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
-    let saved = host.sessions().pop().expect("the session is written");
-    assert_eq!(saved.tabs, Vec::<u128>::new());
+    let session = host.sessions().pop().expect("the session is written");
+    assert_eq!(session.tabs, Vec::<u128>::new());
 }
 
 // ---- パス ----
@@ -407,7 +407,7 @@ fn vim_write_all_saves_changed_files_but_not_scratchpads(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let saved = session(
+    let session = session(
         vec![
             pinned(scratch(1, "keep")),
             scratch(2, "memo"),
@@ -415,7 +415,7 @@ fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
         ],
         3,
     );
-    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     press(cx, ":");
     input(cx, "qa");
     press(cx, "enter");

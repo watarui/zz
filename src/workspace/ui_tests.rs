@@ -80,26 +80,26 @@ const AFTER_PERSIST: Duration = Duration::from_millis(600);
 fn open<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_with(cx, host, saved, AppConfig::default())
+    open_with(cx, host, session, AppConfig::default())
 }
 
 /// 設定を指定してウインドウを見えない画面に出す
 fn open_with<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     config: AppConfig,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_launched(cx, host, saved, config, Launch::Normal)
+    open_launched(cx, host, session, config, Launch::Normal)
 }
 
 /// 起動の種類も指定してウインドウを見えない画面に出す
 fn open_launched<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     config: AppConfig,
     launch: Launch,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
@@ -109,8 +109,9 @@ fn open_launched<'a>(
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
-    let (workspace, cx) = cx
-        .add_window_view(|window, cx| Workspace::new(config, saved, launch, &[], host, window, cx));
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        Workspace::new(config, session, launch, &[], host, window, cx)
+    });
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace, cx)
@@ -131,7 +132,7 @@ fn open_in_root<'a>(
 fn open_wrapped<'a, V: Render>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
-    saved: Option<Session>,
+    session: Option<Session>,
     config: AppConfig,
     wrap: impl FnOnce(Entity<Workspace>, &mut Window, &mut Context<V>) -> V + 'static,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
@@ -145,7 +146,7 @@ fn open_wrapped<'a, V: Render>(
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let workspace =
-            cx.new(|cx| Workspace::new(config, saved, Launch::Normal, &[], host, window, cx));
+            cx.new(|cx| Workspace::new(config, session, Launch::Normal, &[], host, window, cx));
         *slot.borrow_mut() = Some(workspace.clone());
         wrap(workspace, window, cx)
     });

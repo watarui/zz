@@ -145,7 +145,7 @@ impl Workspace {
     /// `problems` は選んでいるタブのステータスバーに出す
     pub fn new(
         config: AppConfig,
-        saved: Option<Session>,
+        session: Option<Session>,
         launch: Launch,
         problems: &[String],
         host: Arc<dyn Host>,
@@ -154,8 +154,8 @@ impl Workspace {
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::instrument::span("session.restore");
-        let saved = saved.filter(|_| launch == Launch::Normal);
-        let (tabs, restored) = persist::restore(saved);
+        let session = session.filter(|_| launch == Launch::Normal);
+        let (tabs, restored) = persist::restore(session);
         crate::theme::apply(&config, window, cx);
         let last_id = tabs
             .tabs()
