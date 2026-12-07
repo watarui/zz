@@ -1,6 +1,6 @@
 //! キーの割り当て: コマンドの表（[`crate::registry`]）の既定のキーを、GPUI に渡す割り当てにする。
 //!
-//! 表のキーは OS に依らない書き方（[`KeyNotation`]）なので、ここでその OS のキーにして（[`keystrokes`]）、
+//! 表のキーは OS に依らない書き方（[`KeyNotation`]）なので、ここでその OS のキーにして（[`os_keys`]）、
 //! GPUI の `KeyBinding` にする（[`key_bindings`]）。
 //!
 //! 割り当てる順は、表の行の順・行の中で書いた順・キーごとに文脈の順。GPUI は同じキーならあとに割り当てたものを
@@ -52,7 +52,7 @@ impl Os {
 
 /// 書き方を、その OS で受けるキーの並びにする（空ならその OS では割り当てない）。
 /// 並びの後ろのものほど優先され、パレットのキーの欄にも出る
-fn keystrokes(keys: KeyNotation, os: Os) -> Vec<String> {
+fn os_keys(keys: KeyNotation, os: Os) -> Vec<String> {
     let primary = |key: &str| match os {
         Os::MacOs => format!("cmd-{key}"),
         Os::Linux => format!("ctrl-{key}"),
@@ -140,7 +140,7 @@ fn key_bindings(
             continue;
         }
         for binding in &command.keys {
-            let keys = keystrokes(binding.keys, os);
+            let keys = os_keys(binding.keys, os);
             for &context in binding.contexts {
                 loader.load(command, context, keys.iter().map(String::as_str));
             }
@@ -183,8 +183,8 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
                     .keys
                     .iter()
                     .map(|binding| ShortcutKey {
-                        macos: keystrokes(binding.keys, Os::MacOs),
-                        linux: keystrokes(binding.keys, Os::Linux),
+                        macos: os_keys(binding.keys, Os::MacOs),
+                        linux: os_keys(binding.keys, Os::Linux),
                         scope: registry::scope_name(binding.contexts),
                         reason: match binding.basis {
                             Basis::Common => None,
@@ -296,18 +296,18 @@ mod tests {
 
     #[test]
     fn primary_is_cmd_on_macos_and_ctrl_on_linux() {
-        assert_eq!(keystrokes(KeyNotation::Primary("c"), Os::MacOs), ["cmd-c"]);
-        assert_eq!(keystrokes(KeyNotation::Primary("c"), Os::Linux), ["ctrl-c"]);
+        assert_eq!(os_keys(KeyNotation::Primary("c"), Os::MacOs), ["cmd-c"]);
+        assert_eq!(os_keys(KeyNotation::Primary("c"), Os::Linux), ["ctrl-c"]);
     }
 
     #[test]
     fn linux_also_takes_super_and_shows_ctrl() {
         assert_eq!(
-            keystrokes(KeyNotation::PrimaryOrSuper("s"), Os::MacOs),
+            os_keys(KeyNotation::PrimaryOrSuper("s"), Os::MacOs),
             ["cmd-s"]
         );
         assert_eq!(
-            keystrokes(KeyNotation::PrimaryOrSuper("shift-s"), Os::Linux),
+            os_keys(KeyNotation::PrimaryOrSuper("shift-s"), Os::Linux),
             ["super-shift-s", "ctrl-shift-s"],
             "あとのもの（Ctrl）がパレットに出る"
         );
@@ -316,11 +316,11 @@ mod tests {
     #[test]
     fn toggles_use_ctrl_cmd_on_macos_and_ctrl_alt_on_linux() {
         assert_eq!(
-            keystrokes(KeyNotation::ViewToggle("v"), Os::MacOs),
+            os_keys(KeyNotation::ViewToggle("v"), Os::MacOs),
             ["ctrl-cmd-v"]
         );
         assert_eq!(
-            keystrokes(KeyNotation::ViewToggle("v"), Os::Linux),
+            os_keys(KeyNotation::ViewToggle("v"), Os::Linux),
             ["ctrl-alt-v"]
         );
     }
@@ -331,20 +331,14 @@ mod tests {
             macos: "cmd-alt-f",
             linux: "ctrl-h",
         };
-        assert_eq!(keystrokes(replace, Os::MacOs), ["cmd-alt-f"]);
-        assert_eq!(keystrokes(replace, Os::Linux), ["ctrl-h"]);
+        assert_eq!(os_keys(replace, Os::MacOs), ["cmd-alt-f"]);
+        assert_eq!(os_keys(replace, Os::Linux), ["ctrl-h"]);
+        assert_eq!(os_keys(KeyNotation::MacOs("ctrl-k"), Os::MacOs), ["ctrl-k"]);
         assert_eq!(
-            keystrokes(KeyNotation::MacOs("ctrl-k"), Os::MacOs),
-            ["ctrl-k"]
-        );
-        assert_eq!(
-            keystrokes(KeyNotation::MacOs("ctrl-k"), Os::Linux),
+            os_keys(KeyNotation::MacOs("ctrl-k"), Os::Linux),
             Vec::<String>::new()
         );
-        assert_eq!(
-            keystrokes(KeyNotation::Exact("escape"), Os::Linux),
-            ["escape"]
-        );
+        assert_eq!(os_keys(KeyNotation::Exact("escape"), Os::Linux), ["escape"]);
     }
 
     // MARK: キーの台帳に出す一覧
@@ -485,7 +479,7 @@ mod tests {
                 let expected: usize = commands
                     .iter()
                     .flat_map(|command| &command.keys)
-                    .map(|binding| binding.contexts.len() * keystrokes(binding.keys, os).len())
+                    .map(|binding| binding.contexts.len() * os_keys(binding.keys, os).len())
                     .sum();
                 let (bindings, problems) = key_bindings(&commands, &Shortcuts::new(), os, cx);
                 assert_eq!(problems, Vec::<String>::new(), "{os:?}");
