@@ -39,7 +39,7 @@ pub fn row_height(font_size: f32) -> f32 {
 
 /// 半角 `count` 文字分の幅
 #[must_use]
-pub(crate) fn cells(count: usize, font_size: f32) -> f32 {
+pub(crate) fn chars_width(count: usize, font_size: f32) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "文字数は小さい")]
     let count = count as f32;
     font_size * CHAR_WIDTH * count
@@ -54,12 +54,12 @@ pub fn digits(rows: usize) -> usize {
 /// 行番号の列の幅
 #[must_use]
 pub fn row_number_column_width(digits: usize, font_size: f32) -> f32 {
-    cells(digits, font_size) + NUMBER_PADDING
+    chars_width(digits, font_size) + NUMBER_PADDING
 }
 
 /// 半角 `count` 文字が入るセルの幅（余白と枠を含む）
 fn cell_width(count: usize, font_size: f32) -> f32 {
-    cells(count, font_size) + CELL_PADDING * 2. + BORDER
+    chars_width(count, font_size) + CELL_PADDING * 2. + BORDER
 }
 
 /// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もり、[`MIN_COLUMN`]〜`MAX_COLUMN` に収める
@@ -165,8 +165,8 @@ mod tests {
     fn the_fitted_width_shows_the_whole_content() {
         let text = format!("a,{}\n", "x".repeat(500));
         let sheet = Sheet::parse(&text, Delimiter::Comma);
-        assert!(fitted_width(&sheet, &text, 1, 14.) > cells(500, 14.));
-        assert!(fitted_width(&sheet, &text, 0, 14.) > cells(2, 14.));
+        assert!(fitted_width(&sheet, &text, 1, 14.) > chars_width(500, 14.));
+        assert!(fitted_width(&sheet, &text, 0, 14.) > chars_width(2, 14.));
     }
 
     /// すべての列を合わせる: 先頭の行と見えている行の、いちばん長い値が入る幅。見積もりの上限では切らない
@@ -181,11 +181,11 @@ mod tests {
         assert_eq!(widths.len(), 3);
         assert!(near(widths[0], row_number_column_width(4, 10.)));
         // 2 文字分より狭くはしない
-        assert!(near(widths[1], cells(2, 10.) + 18.));
-        assert!(near(widths[2], cells(2, 10.) + 18.));
+        assert!(near(widths[1], chars_width(2, 10.) + 18.));
+        assert!(near(widths[2], chars_width(2, 10.) + 18.));
         // その行が見えていれば、その値に合わせる。表にない行は読まない
         let widths = fit_widths(&sheet, &text, [5999, 6000, usize::MAX], 10.);
-        assert!(near(widths[2], cells(100, 10.) + 18.));
+        assert!(near(widths[2], chars_width(100, 10.) + 18.));
         assert!(widths[2] > MAX_COLUMN);
     }
 
@@ -257,8 +257,8 @@ mod tests {
     #[test]
     fn widths_follow_the_estimate_of_a_monospace_character() {
         let near = |left: f32, right: f32| (left - right).abs() < 0.001;
-        assert!(near(cells(10, 10.), 62.));
-        assert!(near(cells(1, 20.), 12.4));
+        assert!(near(chars_width(10, 10.), 62.));
+        assert!(near(chars_width(1, 20.), 12.4));
         assert!(near(row_number_column_width(2, 10.), 12.4 + 18.));
         assert!(near(row_number_column_width(3, 20.), 37.2 + 18.));
         let text = "a,xxxxxxxxxx\n";
