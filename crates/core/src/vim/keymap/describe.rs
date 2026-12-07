@@ -5,7 +5,7 @@
 //! （割り当てを替えても嘘にならないように）。Normal と Visual で意味が違うものは、1 文に両方を書く。
 
 use crate::pattern::Direction;
-use crate::vim::command::{Prompt, ScreenPosition};
+use crate::vim::command::{CommandLineKind, ScreenPosition};
 
 use super::{
     BlockReach, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Lead, MarkJump, Motion,
@@ -230,9 +230,9 @@ const fn command_text(command: KeyCommand) -> &'static str {
         | KeyCommand::SearchWordPart(_)
         | KeyCommand::SelectMatch(_)
         | KeyCommand::SearchSelection(_) => search_text(command),
-        KeyCommand::CommandLine(Prompt::SearchForward) => crate::text!("Search forward"),
-        KeyCommand::CommandLine(Prompt::SearchBackward) => crate::text!("Search backward"),
-        KeyCommand::CommandLine(Prompt::Ex) => crate::text!("Type an Ex command"),
+        KeyCommand::CommandLine(CommandLineKind::SearchForward) => crate::text!("Search forward"),
+        KeyCommand::CommandLine(CommandLineKind::SearchBackward) => crate::text!("Search backward"),
+        KeyCommand::CommandLine(CommandLineKind::Ex) => crate::text!("Type an Ex command"),
         KeyCommand::Macro => crate::text!("Record a macro (again to stop recording)"),
         KeyCommand::PlayRecorded => crate::text!(
             "Play the last recorded macro (in Visual Line, once on each selected line)"

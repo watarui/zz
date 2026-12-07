@@ -17,7 +17,7 @@ use crate::mode::ModeKind;
 use crate::pattern::{CaseSensitivity, Direction, lower, upper};
 use crate::transform::lists::Lists;
 
-use super::command::Prompt;
+use super::command::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
 use super::text::{CharClass, Column, DisplayColumn};
 
@@ -366,7 +366,7 @@ pub enum ShortLines {
 /// コマンドライン（`/` `?` `:`）を開いている間の状態
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLine {
-    pub prompt: Prompt,
+    pub prompt: CommandLineKind,
     pub text: String,
     /// 開く前のカーソル位置（取り消したときに戻す・インクリメンタル検索の起点）
     pub origin: usize,

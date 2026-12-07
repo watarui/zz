@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use super::{GuideEntry, GuideSection, KeyGuide};
 use crate::pattern::Direction;
-use crate::vim::Prompt;
+use crate::vim::CommandLineKind;
 use crate::vim::keymap::{
     self, Binding, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Leader, Motion,
     Operator, Place, PutSide, VisualKind, key_name,
@@ -177,8 +177,8 @@ const TEXT: &[Section<Bound>] = &[
             ),
             item(
                 &[
-                    command(KeyCommand::CommandLine(Prompt::SearchForward)),
-                    command(KeyCommand::CommandLine(Prompt::SearchBackward)),
+                    command(KeyCommand::CommandLine(CommandLineKind::SearchForward)),
+                    command(KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
                 ],
                 crate::text!("Search forward / backward"),
             ),
@@ -189,7 +189,7 @@ const TEXT: &[Section<Bound>] = &[
                 ],
                 MATCHES,
             ),
-            item(&[command(KeyCommand::CommandLine(Prompt::Ex))], EX),
+            item(&[command(KeyCommand::CommandLine(CommandLineKind::Ex))], EX),
         ],
     },
 ];

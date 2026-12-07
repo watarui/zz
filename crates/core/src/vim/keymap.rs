@@ -25,7 +25,7 @@ use crate::pattern::Direction;
 /// 文字だけで足りる
 pub use crate::key::VimKey;
 
-use super::command::{Prompt, ScreenPosition, TabRequest};
+use super::command::{CommandLineKind, ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
 pub use super::ex::Joining;
@@ -366,7 +366,7 @@ pub enum KeyCommand {
     /// 直前のパターンの一致を選ぶ（`gn` `gN`）。オペレータのあとは、その一致に当てる
     SelectMatch(Direction),
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
-    CommandLine(Prompt),
+    CommandLine(CommandLineKind),
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
     Macro,
     /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
@@ -714,9 +714,9 @@ pub const VIM: &[Binding] = &[
     command('#', NOT_VISUAL, KeyCommand::SearchWord(Direction::Backward)),
     command('*', VISUAL, KeyCommand::SearchSelection(Direction::Forward)),
     command('#', VISUAL, KeyCommand::SearchSelection(Direction::Backward)),
-    command('/', ALL, KeyCommand::CommandLine(Prompt::SearchForward)),
-    command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
-    command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
+    command('/', ALL, KeyCommand::CommandLine(CommandLineKind::SearchForward)),
+    command('?', ALL, KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
+    command(':', NO_OPERATOR, KeyCommand::CommandLine(CommandLineKind::Ex)),
     command('q', NO_OPERATOR, KeyCommand::Macro),
     command('Q', NO_OPERATOR, KeyCommand::PlayRecorded),
     // Ctrl
@@ -1197,10 +1197,14 @@ mod tests {
         }
     }
 
-    /// コマンドラインの印（[`Prompt::symbol`]）を表で引くと、そのコマンドラインを開く
+    /// コマンドラインの印（[`CommandLineKind::symbol`]）を表で引くと、そのコマンドラインを開く
     #[test]
     fn prompt_symbols_match_the_table() {
-        for prompt in [Prompt::SearchForward, Prompt::SearchBackward, Prompt::Ex] {
+        for prompt in [
+            CommandLineKind::SearchForward,
+            CommandLineKind::SearchBackward,
+            CommandLineKind::Ex,
+        ] {
             let bound = lookup(VIM, None, VimKey::Char(prompt.symbol()), Place::Normal);
             assert_eq!(bound, Some(Bound::Command(KeyCommand::CommandLine(prompt))));
         }

@@ -85,7 +85,7 @@ use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::StringText;
 use crate::vim::Settings;
-use crate::vim::command::Prompt;
+use crate::vim::command::CommandLineKind;
 use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
@@ -1158,7 +1158,7 @@ fn backwards_ex_range(vim: &Harness, key: &str) -> bool {
     let Mode::CommandLine(command_line) = &vim.vim.mode else {
         return false;
     };
-    if key != "<CR>" || command_line.prompt != Prompt::Ex {
+    if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
         return false;
     }
     let text = command_line.text.trim_start_matches(':');
@@ -1200,7 +1200,7 @@ fn column_on_failure(vim: &Harness, key: &str) -> Option<OnFailure> {
             }
             _ => None,
         },
-        Mode::CommandLine(line) if key == "<CR>" && line.prompt != Prompt::Ex => {
+        Mode::CommandLine(line) if key == "<CR>" && line.prompt != CommandLineKind::Ex => {
             Some(OnFailure::Cursor)
         }
         _ => None,
@@ -1236,7 +1236,7 @@ fn shifts_lines(vim: &Harness, key: &str) -> bool {
     let Mode::CommandLine(command_line) = &vim.vim.mode else {
         return false;
     };
-    if key != "<CR>" || command_line.prompt != Prompt::Ex {
+    if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
         return false;
     }
     // 範囲（`2` `.,$` `'<,'>` など）を飛ばす

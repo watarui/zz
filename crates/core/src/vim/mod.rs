@@ -31,7 +31,7 @@ mod tests;
 /// 外からは Vim のモードとしてこの名前で使う
 pub use crate::mode::ModeKind;
 pub use command::{
-    InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
+    CommandLineKind, InsertSource, Notice, Overwrite, Reaction, ScreenPosition, TabRequest, Toggle,
     VimEffect, VimOption,
 };
 pub(crate) use guide::overview;
@@ -203,7 +203,7 @@ impl Vim {
 
     /// 開いているコマンドラインの種類と入力中の文字列
     #[must_use]
-    pub fn command_line(&self) -> Option<(Prompt, &str)> {
+    pub fn command_line(&self) -> Option<(CommandLineKind, &str)> {
         match &self.mode {
             Mode::CommandLine(line) => Some((line.prompt, &line.text)),
             _ => None,
@@ -218,7 +218,7 @@ impl Vim {
     #[must_use]
     pub fn search_highlight(&self) -> Option<SearchHighlight> {
         if let Mode::CommandLine(line) = &self.mode
-            && line.prompt != Prompt::Ex
+            && line.prompt != CommandLineKind::Ex
             && let Typing::Started { target } = &line.typing
         {
             let case = self.memory.case.applying(SmartCase::Applies);

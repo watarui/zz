@@ -20,7 +20,7 @@ use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
-use crate::vim::Prompt;
+use crate::vim::CommandLineKind;
 use crate::vim::keymap::{
     self, Binding, Bound, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VimKey, VisualKind,
 };
@@ -226,10 +226,10 @@ const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
         KeyCommand::SearchAgain { reversed: false } => TableMeaning::Find(FindRequest::Next),
         KeyCommand::SearchAgain { reversed: true } => TableMeaning::Find(FindRequest::Previous),
         // `/` `?` は検索バーを開く（向きは検索バーで選ぶ）
-        KeyCommand::CommandLine(Prompt::SearchForward | Prompt::SearchBackward) => {
-            TableMeaning::Find(FindRequest::Open)
-        }
-        KeyCommand::CommandLine(Prompt::Ex) => TableMeaning::CommandLine,
+        KeyCommand::CommandLine(
+            CommandLineKind::SearchForward | CommandLineKind::SearchBackward,
+        ) => TableMeaning::Find(FindRequest::Open),
+        KeyCommand::CommandLine(CommandLineKind::Ex) => TableMeaning::CommandLine,
         KeyCommand::ScrollPage { half, direction } => TableMeaning::Move(match (half, direction) {
             (true, Direction::Forward) => Motion::HalfPageDown,
             (true, Direction::Backward) => Motion::HalfPageUp,

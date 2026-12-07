@@ -15,7 +15,7 @@ use gpui_kit::{
     KeyDownEvent, ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use zz_core::vim::{Event, Prompt};
+use zz_core::vim::{CommandLineKind, Event};
 
 /// `:` のバーの幅と、本文の上端からの位置（コマンドパレットの検索欄と重なる位置）
 const EX_BAR_WIDTH: Pixels = px(720.);
@@ -88,7 +88,8 @@ impl DocumentView {
     /// ステータスバーに出す検索（`/` `?`）の入力欄。`:` は [`Self::render_ex_bar`] に出すので `None`
     pub(super) fn render_command_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (prompt, _) = self.vim.machine.command_line()?;
-        (prompt != Prompt::Ex).then(|| self.command_line_input(prompt, cx).into_any_element())
+        (prompt != CommandLineKind::Ex)
+            .then(|| self.command_line_input(prompt, cx).into_any_element())
     }
 
     /// タブの並びのパレットで `:` を受ける（差分ビューアの中では使わず、浮かせたバーに出す）
@@ -120,7 +121,7 @@ impl DocumentView {
     /// `:` の入力欄を、コマンドパレットと同じ位置・見た目のバーに浮かせて出す（パレットのない所）
     pub(super) fn render_ex_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (prompt, _) = self.vim.machine.command_line()?;
-        if prompt != Prompt::Ex || self.vim.ex_ui != ExUi::Bar {
+        if prompt != CommandLineKind::Ex || self.vim.ex_ui != ExUi::Bar {
             return None;
         }
         let theme = cx.theme();
@@ -151,10 +152,10 @@ impl DocumentView {
     /// 記号と入力欄
     fn command_line_input(
         &self,
-        prompt: Prompt,
+        prompt: CommandLineKind,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
-        let ex = prompt == Prompt::Ex;
+        let ex = prompt == CommandLineKind::Ex;
         h_flex()
             .key_context(COMMAND_LINE_CONTEXT)
             .flex_1()

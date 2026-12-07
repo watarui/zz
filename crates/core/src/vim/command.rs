@@ -53,7 +53,7 @@ pub enum VimEffect {
     Undo,
     Redo,
     /// `/` `?` `:` のコマンドラインを開く
-    OpenCommandLine(Prompt),
+    OpenCommandLine(CommandLineKind),
     /// ステータスバーに一時的に出す知らせ
     Notify(Notice),
     /// OS のクリップボードに書く（ヤンク・削除したとき）。`from` は写したテキストの範囲（矩形なら行ごと、行単位なら
@@ -208,7 +208,7 @@ pub enum TabRequest {
 
 /// コマンドラインの種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Prompt {
+pub enum CommandLineKind {
     /// `/`
     SearchForward,
     /// `?`
@@ -217,7 +217,7 @@ pub enum Prompt {
     Ex,
 }
 
-impl Prompt {
+impl CommandLineKind {
     #[must_use]
     pub const fn symbol(self) -> char {
         match self {

@@ -6,7 +6,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Prompt, VimEffect};
+use crate::vim::command::{CommandLineKind, VimEffect};
 use crate::vim::state::{CommandLine, Mode, Operator, SmartCase, Typing};
 
 use super::Step;
@@ -15,10 +15,14 @@ use super::search::{Quiet, split_search};
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `operator` は、オペレータのあとの `/` `?`（`d/foo`）で、確定したら見つけた所までに当てる。`/` `?` は
     /// 前に打った回数を取っておく（`3/foo`）
-    pub(super) fn open_command_line(&mut self, prompt: Prompt, operator: Option<Operator>) {
+    pub(super) fn open_command_line(
+        &mut self,
+        prompt: CommandLineKind,
+        operator: Option<Operator>,
+    ) {
         let count = match prompt {
-            Prompt::SearchForward | Prompt::SearchBackward => self.take_count(),
-            Prompt::Ex => 1,
+            CommandLineKind::SearchForward | CommandLineKind::SearchBackward => self.take_count(),
+            CommandLineKind::Ex => 1,
         };
         let origin = self.cursor();
         let visual = self.vim.mode.visual();
@@ -45,9 +49,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         line.typing = Typing::Started { target: None };
         let (prompt, origin, count) = (line.prompt, line.origin, line.count);
         let direction = match prompt {
-            Prompt::Ex => return,
-            Prompt::SearchForward => Direction::Forward,
-            Prompt::SearchBackward => Direction::Backward,
+            CommandLineKind::Ex => return,
+            CommandLineKind::SearchForward => Direction::Forward,
+            CommandLineKind::SearchBackward => Direction::Backward,
         };
         let (pattern, _) = split_search(input, direction);
         let mut found = None;
@@ -82,7 +86,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .extend(keys.map(|key| KeyInput::plain(key, at)));
         }
         match line.prompt {
-            Prompt::Ex => {
+            CommandLineKind::Ex => {
                 self.submit_ex(&line, input);
                 // `":` は実行したあとに変える（`:reg` は前のコマンドを出す）。`:` だけの Enter では変えない
                 // （どちらも Neovim と同じ）
@@ -90,10 +94,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     self.vim.memory.last_ex = Some(input.to_string());
                 }
             }
-            Prompt::SearchForward => {
+            CommandLineKind::SearchForward => {
                 self.search_from_command_line(input, &line, Direction::Forward);
             }
-            Prompt::SearchBackward => {
+            CommandLineKind::SearchBackward => {
                 self.search_from_command_line(input, &line, Direction::Backward);
             }
         }

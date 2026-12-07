@@ -725,7 +725,7 @@ mod escape_sequence {
 
 mod search {
     use super::Harness;
-    use crate::vim::{Event, ModeKind, Prompt, Reaction, VimEffect};
+    use crate::vim::{CommandLineKind, Event, ModeKind, Reaction, VimEffect};
 
     #[test]
     fn slash_search_with_n_and_upper_n() {
@@ -734,7 +734,7 @@ mod search {
         assert_eq!(vim.mode(), ModeKind::Command);
         assert_eq!(
             vim.others,
-            vec![VimEffect::OpenCommandLine(Prompt::SearchForward)]
+            vec![VimEffect::OpenCommandLine(CommandLineKind::SearchForward)]
         );
         vim.command_line("foo");
         assert_eq!(vim.marked(), "foo bar |foo baz foo");
@@ -825,7 +825,7 @@ mod search {
 
 mod ex_command {
     use super::Harness;
-    use crate::vim::{ModeKind, Prompt, VimEffect};
+    use crate::vim::{CommandLineKind, ModeKind, VimEffect};
 
     #[test]
     fn substitute_whole_file() {
@@ -914,7 +914,7 @@ mod ex_command {
         assert_eq!(
             vim.others,
             vec![
-                VimEffect::OpenCommandLine(Prompt::Ex),
+                VimEffect::OpenCommandLine(CommandLineKind::Ex),
                 VimEffect::Write(crate::vim::Overwrite::Guarded),
                 VimEffect::Close
             ]

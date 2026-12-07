@@ -10,7 +10,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{EditHistory, TextPatch};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
-use crate::vim::command::{Prompt, Reaction, VimEffect};
+use crate::vim::command::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{
     Change, CommandLine, Inserted, MacroStep, Mode, Recording, Visual, VisualKind,
@@ -206,7 +206,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Mode::Replace(_)
             | Mode::Visual(_)
             | Mode::CommandLine(CommandLine {
-                prompt: Prompt::SearchForward | Prompt::SearchBackward,
+                prompt: CommandLineKind::SearchForward | CommandLineKind::SearchBackward,
                 operator: Some(_),
                 ..
             }) => {}
