@@ -972,8 +972,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "大きなファイルの大量の一致で画面を止めない",
     ),
     (
-        "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text",
-        "印（`ma`）と、飛ぶ前の位置（`''`）、ジャンプリストの位置（`Ctrl-O`）、`gv` で選び直す選択は、上で行を足したり消したりするとそれに合わせて動き、同じ文字を指し続ける",
+        "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text. `gc` forgets `''` when it is on a line that `gc` comments or uncomments",
+        "印（`ma`）と、飛ぶ前の位置（`''`）、ジャンプリストの位置（`Ctrl-O`）、`gv` で選び直す選択は、上で行を足したり消したりするとそれに合わせて動き、同じ文字を指し続ける。`gc` でコメントにした・外した行にある `''` は消える",
     ),
     (
         "Marks are kept for each tab. They need a place shared by all tabs and a path to open a file and move to a position in it",

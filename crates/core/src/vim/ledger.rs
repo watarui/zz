@@ -250,7 +250,8 @@ pub enum Skip {
     /// 消してから失敗し、zz は選択を残す
     EmptyRegisterVisualPut,
     /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリスト）へ、`'a` `` `a ``
-    /// `''`（バッククォート 2 つも）`Ctrl-O` `Ctrl-I` で動く。Neovim は印を行に合わせて動かし、zz は動かさない
+    /// `''`（バッククォート 2 つも）`Ctrl-O` `Ctrl-I` で動く。Neovim は印を行に合わせて動かし、zz は動かさない。
+    /// `gc` で行をコメントにした・外したときの `''` も（Neovim は消し、zz は残す）
     MarkMovedByEdit,
 }
 
@@ -848,7 +849,7 @@ pub const NOTES: &[Note] = &[
     differs(
         &["m", "'", "`", "gv", "Ctrl-O", "Ctrl-I"],
         crate::text!(
-            "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text"
+            "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text. `gc` forgets `''` when it is on a line that `gc` comments or uncomments"
         ),
         crate::text!(
             "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere"
