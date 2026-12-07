@@ -532,7 +532,7 @@ impl DocumentView {
         };
         format!(
             "mode={:?} cursor={cursor} (line {line}, column {column}) selection={:?} visible={visible} \
-             grid={table} message={message:?}{error}\ntext={text:?}",
+             table={table} message={message:?}{error}\ntext={text:?}",
             self.shown_mode(cx),
             state.selected_range(),
         )

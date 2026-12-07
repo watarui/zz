@@ -44,11 +44,11 @@ impl TablePane {
                     caret: editor.cursor(),
                 },
             };
-            let _span = crate::telemetry::span("grid.key");
+            let _span = crate::telemetry::span("table.key");
             self.table.handle(event, &view)
         };
         log::trace!(
-            "grid {event:?} -> {:?} {:?} {reaction:?}",
+            "table {event:?} -> {:?} {:?} {reaction:?}",
             self.table.mode(),
             self.table.cursor()
         );

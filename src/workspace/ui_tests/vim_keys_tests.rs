@@ -353,16 +353,16 @@ fn open_table_among_tabs(
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4]);
     // キーが表に届いている（表のカーソルが動く）
     keys_in(cx, "jl");
-    assert_eq!(table_cursor(&table, cx), "grid=1:1");
+    assert_eq!(table_cursor(&table, cx), "table=1:1");
     (workspace, table, cx)
 }
 
-/// 表のカーソル（`summary` の `grid=行:列`。表表示でなければ `grid=-`）
+/// 表のカーソル（`summary` の `table=行:列`。表表示でなければ `table=-`）
 fn table_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     let summary = view.read_with(cx, DocumentView::summary);
     summary
         .split_whitespace()
-        .find(|word| word.starts_with("grid="))
+        .find(|word| word.starts_with("table="))
         .unwrap_or_default()
         .to_string()
 }
@@ -377,7 +377,7 @@ fn table_keys_select(cx: &mut TestAppContext, keys: &str, path: &str) {
         "{keys}"
     );
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4], "{keys}");
-    assert_eq!(table_cursor(&table, cx), "grid=1:1", "{keys}");
+    assert_eq!(table_cursor(&table, cx), "table=1:1", "{keys}");
     assert_eq!(
         table.read_with(cx, |view, cx| view.text(cx).to_string()),
         TABLE

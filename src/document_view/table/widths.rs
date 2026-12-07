@@ -39,7 +39,7 @@ impl TablePane {
         let font_size = cx.theme().mono_font_size;
         self.data_table.update(cx, |data_table, cx| {
             let visible = data_table.visible_range().rows().clone();
-            let _span = crate::telemetry::span("grid.widths");
+            let _span = crate::telemetry::span("table.widths");
             let widths = widths(data_table.delegate(), visible, font_size);
             data_table.delegate_mut().set_widths(&widths);
             // 表の列を、決め直した幅で作り直す

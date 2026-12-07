@@ -47,7 +47,7 @@ fn open_text_and_table(
     let text = active(&workspace, cx);
     open_path(&workspace, cx, "/w/t.csv");
     let table = active(&workspace, cx);
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=0:0", "表で開く");
+    assert_eq!(summary_word(&table, cx, "table"), "table=0:0", "表で開く");
     (workspace, text, table, cx)
 }
 
@@ -68,7 +68,7 @@ fn is_active(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| view.read(cx).is_active(window, cx))
 }
 
-/// タブの画面の要約（`summary`）のうち、`name=` で始まる語（`grid=1:1` `mode=Normal`）
+/// タブの画面の要約（`summary`）のうち、`name=` で始まる語（`table=1:1` `mode=Normal`）
 fn summary_word(view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str) -> String {
     let summary = view.read_with(cx, DocumentView::summary);
     let prefix = format!("{name}=");
@@ -88,7 +88,7 @@ fn text_of(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
     keys(cx, "jl");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:1");
+    assert_eq!(summary_word(&table, cx, "table"), "table=1:1");
     keys(cx, "gt");
     assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/a.txt")));
     assert!(is_active(&text, cx));
@@ -98,7 +98,7 @@ fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppCont
     assert!(!is_active(&text, cx));
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=2:1");
+    assert_eq!(summary_word(&table, cx, "table"), "table=2:1");
     assert_eq!(
         text_of(&text, cx),
         "abc\n",
@@ -124,7 +124,7 @@ fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
     assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=2:0");
+    assert_eq!(summary_word(&table, cx, "table"), "table=2:0");
     assert_eq!(text_of(&text, cx), "abc\n");
 }
 
@@ -143,7 +143,7 @@ fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     // 条件で残った行（見出しと `d,e,f`）の間だけを動く（`g,h,i` は隠れたまま）
     keys(cx, "jj");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:0");
+    assert_eq!(summary_word(&table, cx, "table"), "table=1:0");
     assert_eq!(text_of(&text, cx), "abc\n");
     assert_eq!(text_of(&table, cx), TABLE);
 }
@@ -157,10 +157,10 @@ fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContex
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(text_of(&table, cx), "a,b,c\n,,\nd,e,f\ng,h,i\n");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:0");
+    assert_eq!(summary_word(&table, cx, "table"), "table=1:0");
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=2:0");
+    assert_eq!(summary_word(&table, cx, "table"), "table=2:0");
 }
 
 /// 21
@@ -174,6 +174,6 @@ fn closing_the_palette_returns_focus_to_the_table(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
     assert_eq!(place(&table, cx), FocusPlace::Holder);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "grid"), "grid=1:0");
+    assert_eq!(summary_word(&table, cx, "table"), "table=1:0");
     assert_eq!(text_of(&table, cx), TABLE);
 }
