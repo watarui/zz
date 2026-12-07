@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use zz_core::app::table::Shape;
 use zz_core::sheet::found::Hit;
-use zz_core::sheet::{CellPos, measure, sort};
+use zz_core::sheet::{CellPos, measure, sort_query};
 
 use super::input::Ui;
 use super::menus::MenuTarget;
@@ -52,7 +52,7 @@ impl TableDelegate {
     pub(super) fn sort_mark(&self, column: usize) -> Option<String> {
         let rank = self.sort.iter().position(|key| key.column == column)?;
         let key = self.sort.get(rank)?;
-        Some(sort::mark(rank, key.sort.order))
+        Some(sort_query::mark(rank, key.sort.order))
     }
 
     /// 行ごと・列ごとに選んでいるとき、その行番号・見出しも塗る

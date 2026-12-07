@@ -1,6 +1,6 @@
 //! 表表示の並べ替えバー（複数の列で、1 回で並べ替える）。
 //!
-//! 入力欄に鍵を大事な順に書く（`Age -Date Name:az`。書き方は `zz_core::sheet::sort`）。打っている間は
+//! 入力欄に鍵を大事な順に書く（`Age -Date Name:az`。書き方は `zz_core::sheet::sort_query`）。打っている間は
 //! テキストを変えず、読めた鍵の順番と向きを見出しに出す（`①↑` `②↓`）。Enter でテキストを 1 回で並べ替えて
 //! 閉じ、Esc で何も変えずに閉じる。読めない語があればバーに出し、Enter でも当てない。
 
@@ -18,7 +18,7 @@ use gpui_kit::{
 use zz_core::app::document::Access;
 use zz_core::app::table::Event as TableEvent;
 use zz_core::sheet::edit::SortKey;
-use zz_core::sheet::sort::{Resolved, SortQuery};
+use zz_core::sheet::sort_query::{Resolved, SortQuery};
 
 use super::input::Ui;
 use super::{Effect, Outcome, TableData, TablePane};

@@ -2157,7 +2157,7 @@ proptest! {
 
 /// 並べ替えバーの書き方を、表の列に当てて鍵の並びにする（見出しは 0 行目）
 fn sort_keys(table: &Harness, query: &str) -> SortKeys {
-    use crate::sheet::sort::SortQuery;
+    use crate::sheet::sort_query::SortQuery;
     SortQuery::parse(query)
         .resolve(&table.sheet(), &table.text, Some(0))
         .ready()
@@ -2178,7 +2178,7 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
     assert_eq!(
         table.log.last(),
-        Some(&Command::NotifySorted(crate::sheet::sort::describe(
+        Some(&Command::NotifySorted(crate::sheet::sort_query::describe(
             &table.sheet(),
             text,
             Some(0),
@@ -2254,7 +2254,7 @@ fn sorting_sorted_rows_still_reports_the_keys() {
     assert_eq!(table.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         table.log[before..],
-        [Command::NotifySorted(crate::sheet::sort::describe(
+        [Command::NotifySorted(crate::sheet::sort_query::describe(
             &table.sheet(),
             &table.text,
             Some(0),
@@ -2267,7 +2267,7 @@ fn sorting_sorted_rows_still_reports_the_keys() {
 /// 見出しの行が 1 行目でないとき: その行までは動かさず、知らせの列の名前はその行から読む
 #[test]
 fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
-    use crate::sheet::sort::{SortQuery, describe};
+    use crate::sheet::sort_query::{SortQuery, describe};
 
     let text = "exported,2026\nname,n\nb,2\na,1\n";
     let mut table = Harness::new(text);

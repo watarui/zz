@@ -55,7 +55,7 @@ use crate::i18n::Message;
 use crate::key::{KeyInput, Millis};
 use crate::sheet::edit::{Sort, SortKeys};
 use crate::sheet::shown::Shown;
-use crate::sheet::sort::Sorted;
+use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::Replacement;
 use crate::vim::keymap::{self, Binding, Leader};

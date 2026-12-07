@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::sync::After;
 use super::{Command, Mode, Pending, Place, Selection, Shape, Step, TableAction};
 use crate::sheet::edit::SortKeys;
-use crate::sheet::{CellPos, Rect, edit, sort};
+use crate::sheet::{CellPos, Rect, edit, sort_query};
 
 /// メニューの操作を当てる先（選択をやめる前に読んでおく）
 struct Target {
@@ -69,7 +69,7 @@ impl Step<'_, '_> {
         let (sheet, text) = (self.view.sheet, self.view.text);
         let replacement = edit::sort_rows(sheet, text, target.rows, keys);
         let header = self.view.header_row;
-        let sorted = sort::describe(sheet, text, header, keys);
+        let sorted = sort_query::describe(sheet, text, header, keys);
         self.out.push(Command::NotifySorted(sorted));
         self.replace(replacement, After::Cursor(target.cursor));
     }

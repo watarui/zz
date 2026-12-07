@@ -21,7 +21,7 @@ pub mod markdown;
 pub mod measure;
 pub mod resume;
 pub mod shown;
-pub mod sort;
+pub mod sort_query;
 pub mod summary;
 
 use std::borrow::Cow;

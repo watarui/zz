@@ -77,7 +77,7 @@ use zz_core::app::table::{self, FindRequest, Notice, TableAction};
 use zz_core::command::CommandId;
 use zz_core::sheet::resume::Entry;
 use zz_core::sheet::shown::Shown;
-use zz_core::sheet::sort::Sorted;
+use zz_core::sheet::sort_query::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
 use zz_core::transform::edit::Replacement;
