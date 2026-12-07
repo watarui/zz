@@ -30,6 +30,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridPane", "TablePane"),
     ("GridEvent", "TableEvent"),
     ("GridData", "TableData"),
+    ("GridDelegate", "TableDelegate"),
 ];
 
 /// フォルダの下の `.rs` すべて

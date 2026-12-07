@@ -14,7 +14,7 @@ use zz_core::sheet::shown::Shown;
 
 use super::filter::FilterBar;
 use super::input::Ui;
-use super::render::GridDelegate;
+use super::render::TableDelegate;
 use super::sort_bar::SortBar;
 use super::{TableData, TablePane, pinned_row};
 
@@ -45,7 +45,7 @@ impl TablePane {
                 }
             },
         );
-        let delegate = GridDelegate::new(
+        let delegate = TableDelegate::new(
             cx.weak_entity(),
             data.clone(),
             editor.clone(),

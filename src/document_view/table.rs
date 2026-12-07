@@ -85,7 +85,7 @@ use zz_core::vim::{KeyGuide, ModeKind, TabRequest, Waiting};
 
 use filter::FilterBar;
 use input::Drag;
-use render::GridDelegate;
+use render::TableDelegate;
 use sort_bar::SortBar;
 
 pub(super) use input::Clip;
@@ -288,7 +288,7 @@ impl SelectedCells {
 pub(super) struct TablePane {
     grid: table::Table,
     data: Rc<TableData>,
-    table: Entity<TableState<GridDelegate>>,
+    table: Entity<TableState<TableDelegate>>,
     /// セルの入力欄
     editor: Entity<TextareaState>,
     drag: Option<Drag>,

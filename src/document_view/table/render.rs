@@ -1,4 +1,4 @@
-//! 表を `DataTable` に描かせる: 表の Entity の描画（`Render`）と、描くための写し（[`GridDelegate`]）・
+//! 表を `DataTable` に描かせる: 表の Entity の描画（`Render`）と、描くための写し（[`TableDelegate`]）・
 //! その入れ直し・スクロール・検索の一致のセル。
 //!
 //! 表を描く色（[`Colors`]）もここ。セルの見た目（見出し・行番号・セル）と `DataTable` への答え方は `cells`。
@@ -42,7 +42,7 @@ const HEAD_TINT: f32 = 0.08;
 /// `DataTable` は描くたびにここを読む。描いている最中に表（[`TablePane`]）は読めないので、
 /// 表の側から変わるたびに写しを入れ直す（[`TablePane::sync_view`]）。
 /// 写しからセルを描くのは `cells`。
-pub(super) struct GridDelegate {
+pub(super) struct TableDelegate {
     /// セルのマウスを回す先
     pub(super) pane: WeakEntity<TablePane>,
     pub(super) data: Rc<TableData>,
@@ -102,7 +102,7 @@ impl Colors {
     }
 }
 
-impl GridDelegate {
+impl TableDelegate {
     /// 表にした直後の写し（カーソルは左上、選択なし、すべての行を並べる）
     pub(super) fn new(
         pane: WeakEntity<TablePane>,

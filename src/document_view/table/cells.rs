@@ -1,13 +1,13 @@
 //! 表のセルの見た目: 見出し（列の番号と固定した行）・行番号・セル・書いているセル。
 //!
-//! [`GridDelegate`]（描くための写し）を読んで描き、`DataTable` の問い（列の数・行の数・列の幅）に答える。
+//! [`TableDelegate`]（描くための写し）を読んで描き、`DataTable` の問い（列の数・行の数・列の幅）に答える。
 //! 押す・ドラッグ・右クリックは、表の中で起きたこと（`Ui`）として表（`TablePane`）が当てる（タブの画面に頼むことは
 //! 表が知らせる）。
 
 use gpui_kit::component::{
     ActiveTheme, Sizable as _, Size,
     input::Textarea,
-    table::{Column, TableDelegate, TableState},
+    table::{Column, TableDelegate as DataTableDelegate, TableState},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -22,7 +22,7 @@ use zz_core::sheet::{CellPos, measure, sort};
 use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, fitted_width, row_height, shown};
-use super::render::{Colors, GridDelegate};
+use super::render::{Colors, TableDelegate};
 use super::{cell_id, column_header_id, row_number_id};
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
@@ -34,7 +34,7 @@ fn header_overhang(cx: &App) -> Pixels {
     -size.table_cell_padding().right
 }
 
-impl GridDelegate {
+impl TableDelegate {
     fn selects(&self, pos: CellPos) -> bool {
         self.selection
             .is_some_and(|selection| selection.rect.contains(pos))
@@ -306,7 +306,7 @@ impl GridDelegate {
     }
 }
 
-impl TableDelegate for GridDelegate {
+impl DataTableDelegate for TableDelegate {
     fn columns_count(&self, _: &App) -> usize {
         self.data.sheet.column_count() + 1
     }

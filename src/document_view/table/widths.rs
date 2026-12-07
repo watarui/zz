@@ -10,9 +10,9 @@ use zz_core::sheet::dimensions;
 
 use super::TablePane;
 use super::metrics::estimate_widths;
-use super::render::GridDelegate;
+use super::render::TableDelegate;
 
-impl GridDelegate {
+impl TableDelegate {
     /// すべての列を、中身が見える幅にしたときの幅。本体の `visible` 番目の行（見えている行）と、
     /// 固定した見出しの行・先頭の何行かを見る
     fn fitted_widths(&self, visible: std::ops::Range<usize>, font_size: Pixels) -> Vec<Pixels> {
@@ -33,7 +33,7 @@ impl TablePane {
     /// すべての列の幅を決め直す（`widths` が今の表から幅を決める）
     fn set_column_widths(
         &self,
-        widths: impl FnOnce(&GridDelegate, std::ops::Range<usize>, Pixels) -> Vec<Pixels>,
+        widths: impl FnOnce(&TableDelegate, std::ops::Range<usize>, Pixels) -> Vec<Pixels>,
         cx: &mut App,
     ) {
         let font_size = cx.theme().mono_font_size;
@@ -50,7 +50,7 @@ impl TablePane {
 
     /// すべての列を、中身が見える幅にする
     pub(super) fn fit_column_widths(&self, cx: &mut App) {
-        self.set_column_widths(GridDelegate::fitted_widths, cx);
+        self.set_column_widths(TableDelegate::fitted_widths, cx);
     }
 
     /// すべての列を、表を開いたときの幅（中身の先頭の何行かからの見積もり）に戻す
