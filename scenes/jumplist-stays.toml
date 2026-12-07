@@ -1,4 +1,5 @@
-# ジャンプリストで何も起きないキーと、タブごとのジャンプリスト（cargo xtask shot jumplist-stays）
+# ジャンプリストで何も起きないキーと、タブごとのジャンプリスト（cargo xtask shot jumplist-stays）。Normal の
+# Ctrl-O で動いた・動けなかったはログ（`jump list:`）で、Tab と Visual モードの Ctrl-O（ログに出ない）は絵で見る
 about = "Normal の Tab は何も起きない（Ctrl-O で戻ったあとでも進まない）。Visual モードの Ctrl-O は何も起きない。1 つ目のタブで G、gt で 2 つ目へ移って Ctrl-O を押しても 2 つ目の中だけ（1 つ目へは戻らない）"
 open = ["first.txt", "second.txt"]
 config = '''
@@ -23,6 +24,9 @@ keys = "gt"
 keys = "G<C-o>"
 
 [[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+
+[[step]]
 shot = "ctrl-o"
 
 [[step]]
@@ -45,6 +49,9 @@ keys = "gt"
 
 [[step]]
 keys = "<C-o>"
+
+[[step]]
+wait_log = "jump list: Ctrl-O could not move, cursor stays at 1:1"
 
 [[step]]
 shot = "other-tab-ctrl-o"
