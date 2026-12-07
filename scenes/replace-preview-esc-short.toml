@@ -1,0 +1,52 @@
+# replace-preview-short（プレビューを当てる）の兄弟の再現（cargo xtask shot replace-preview-esc-short）。直していない。
+# プレビューで低い本文のあいだに最後の一致へ動くと、下に 3 段を空けるためスクロールする（ここまでは決めたとおり）。
+# Esc でプレビューを閉じて本文が高くなっても、その位置のまま（上が隠れ、下が大きく空く）。バーも閉じると、
+# エディタコンポーネントが最後の行の下の空きの分までスクロールを詰め、1 行目が半分切れる。
+# 当てたとき（カーソルが動く）は直したが、閉じるだけ（カーソルは動かない）のときに見せ直すかは決めていない
+about = "16 行でプレビューを出し、検索欄で Shift-Enter（最後の一致の 16 行目へ）: 3 行目から表示。Esc でプレビューを閉じると、3 行目から表示のまま下が大きく空く。もう 1 回 Esc でバーを閉じると 1 行目が半分切れる（直していない）"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 16
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<Tab>cat"
+
+[[step]]
+keys = "<C-Enter>"
+after = 800
+
+[[step]]
+keys = "<S-Tab>"
+
+[[step]]
+keys = "<S-CR>"
+after = 800
+
+[[step]]
+shot = "last-match"
+
+[[step]]
+keys = "<Esc>"
+after = 800
+
+[[step]]
+shot = "preview-closed"
+
+[[step]]
+keys = "<Esc>"
+after = 800
+
+[[step]]
+shot = "bar-closed"
