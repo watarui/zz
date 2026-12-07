@@ -301,7 +301,7 @@ fn layer(
 /// 行頭の状態は、前の行から開いたままの begin / end
 impl LineScanner for RuleSet {
     type State = LineState;
-    type Mark = ScopeId;
+    type ColorTag = ScopeId;
 
     fn scan(&self, line: &str, state: LineState) -> Scanned<ScopeId, LineState> {
         let (spans, next) = self.highlight_line(line, state);
@@ -322,13 +322,13 @@ impl LineScanner for RuleSet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::definition::Syntax;
+    use crate::syntax::definition::LanguageDefinition;
     use crate::syntax::lines::LineStates;
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use proptest::prelude::*;
 
     fn rules(toml: &str) -> RuleSet {
-        let syntax = Syntax::parse(&format!("name = \"Test\"\n{toml}")).unwrap();
+        let syntax = LanguageDefinition::parse(&format!("name = \"Test\"\n{toml}")).unwrap();
         syntax.rules().unwrap().clone()
     }
 
@@ -457,13 +457,13 @@ scope = "number"
     #[test]
     fn line_states_are_computed_lazily_and_invalidated_by_edits() {
         let rules = rules(ENV_LIKE);
-        let text = Buffer::new("A=\"one\ntwo\nthree\" # c\nB=2");
+        let text = StringText::new("A=\"one\ntwo\nthree\" # c\nB=2");
         let mut states = LineStates::new();
         assert_eq!(states.state_at(0, &rules, &text), LineState::START);
         assert_ne!(states.state_at(2, &rules, &text), LineState::START);
         assert_eq!(states.state_at(3, &rules, &text), LineState::START);
         // 1 行目で引用符を閉じると、2 行目からは開いていない
-        let edited = Buffer::new("A=\"one\"\ntwo\nthree\" # c\nB=2");
+        let edited = StringText::new("A=\"one\"\ntwo\nthree\" # c\nB=2");
         states.invalidate_from(0);
         assert_eq!(states.state_at(1, &rules, &edited), LineState::START);
         // 範囲外の行は最後の行に丸める
@@ -476,7 +476,7 @@ scope = "number"
         let rules = rules("[[rules]]\nmatch = '#.*'\nscope = \"comment\"\n");
         assert!(rules.is_stateless());
         let mut states = LineStates::new();
-        let text = Buffer::new("a\nb\nc");
+        let text = StringText::new("a\nb\nc");
         assert_eq!(states.state_at(2, &rules, &text), LineState::START);
         assert_eq!(states, LineStates::new());
     }
@@ -514,7 +514,7 @@ scope = "number"
             ask in 0usize..8,
         ) {
             let rules = rules(ENV_LIKE);
-            let text = Buffer::new(lines.join("\n"));
+            let text = StringText::new(lines.join("\n"));
             let ask = ask.min(lines.len() - 1);
             let mut expected = LineState::START;
             for line in &lines[..ask] {

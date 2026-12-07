@@ -63,7 +63,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
 use zz_core::cli::{self, Invocation, Launch, Request};
-use zz_core::i18n::Language;
+use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
 use workspace::Workspace;
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
 /// キーの台帳（Markdown）を標準出力に書く。キーは既定の設定のもの（設定ファイルの `[keys]` と `vim.leader` は
 /// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ設定ファイルの `ui.language`
 /// （読めなければ既定）。設定ファイルのひな形は書かない
-fn print_keys(language: Option<Language>) {
+fn print_keys(language: Option<UiLanguage>) {
     let language = language.unwrap_or_else(|| config_file::load().or_defaults().0.ui.language);
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_ledger::markdown(

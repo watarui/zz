@@ -88,7 +88,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, Keymap};
-use zz_core::encoding::DecodedDocument;
+use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::TABLE_CONTEXT;
@@ -241,7 +241,7 @@ impl DocumentView {
         Self::new(config, host, Document::scratch(), text.into(), window, cx)
     }
 
-    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::generated`]）
+    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::disposable`]）
     pub fn generated(
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -250,7 +250,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let document = Document::generated(language);
+        let document = Document::disposable(language);
         Self::new(config, host, document, text.into(), window, cx)
     }
 
@@ -264,7 +264,7 @@ impl DocumentView {
         config: AppConfig,
         host: Arc<dyn Host>,
         path: PathBuf,
-        loaded: DecodedDocument,
+        loaded: DecodedFile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -589,7 +589,7 @@ impl DocumentView {
     /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分）は、ここから借りる
     pub fn text(&self, cx: &App) -> Arc<str> {
         self.text_copy
-            .get(self.document.version(), self.state.read(cx).text())
+            .get(self.document.generation(), self.state.read(cx).text())
     }
 
     /// 写しを捨てる。Shell がエディタのテキストを変えたら呼ぶ（版は変化の知らせが届いてから上がるので、
@@ -628,7 +628,7 @@ impl DocumentView {
 
     /// 折り返しているか
     pub fn wraps(&self) -> bool {
-        self.document.wraps(&self.config)
+        self.document.soft_wraps(&self.config)
     }
 
     /// 折り返しを決める（差分を左右に並べるときは、行の高さをそろえるために折り返さない）

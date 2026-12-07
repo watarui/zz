@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::document::Override;
 use crate::config::{AppConfig, TabTitle};
-use crate::i18n::Language;
+use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
     self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, Version,
@@ -31,7 +31,7 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// 並べ方（GitHub と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layout {
+pub enum DiffLayout {
     /// 上下に（削除した行の下に追加した行）
     Unified,
     /// 左右に（左が変更前、右が変更後）
@@ -40,7 +40,7 @@ pub enum Layout {
 
 /// どこまで出すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
+pub enum DiffScope {
     /// 変更の前後の数行だけ（それ以外はまとめて省く）
     Changes,
     /// 全行
@@ -49,7 +49,7 @@ pub enum Scope {
 
 /// 比べる向き。画面では名前の並び（左・右）は変えず、矢印の向きで示す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
+pub enum CompareDirection {
     /// 左が変更前、右が変更後（`左 → 右`）
     LeftToRight,
     /// 右が変更前、左が変更後（`左 ← 右`）
@@ -80,7 +80,7 @@ impl Granularity {
 
 /// 比べるテキストの片方
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Side {
+pub struct DiffInput {
     /// タブなどに出す名前
     pub title: String,
     /// 全文（タブの版ごとの写しをそのまま共有する。写さない）
@@ -89,7 +89,7 @@ pub struct Side {
 
 /// 計算の進み
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
+pub enum DiffProgress {
     /// 頼んだ計算の結果を待っている
     Computing,
     /// 結果がある（粗い差分か）
@@ -103,7 +103,7 @@ pub struct Job {
     generation: u64,
     old: Arc<str>,
     new: Arc<str>,
-    scope: Scope,
+    scope: DiffScope,
     granularity: Granularity,
     /// もう比べてあれば、その結果（範囲を切り替えただけなら、差分は取り直さない）
     compared: Option<Compared>,
@@ -138,8 +138,8 @@ impl Job {
             }
         });
         let all = match self.scope {
-            Scope::Changes => None,
-            Scope::All => Some(line_diff::expand(&compared.rows, &self.old)),
+            DiffScope::Changes => None,
+            DiffScope::All => Some(line_diff::expand(&compared.rows, &self.old)),
         };
         Computed {
             generation: self.generation,
@@ -184,10 +184,10 @@ enum Shape {
 }
 
 impl Shape {
-    fn new(rows: &[Row], layout: Layout) -> Self {
+    fn new(rows: &[Row], layout: DiffLayout) -> Self {
         match layout {
-            Layout::Unified => Self::Unified(line_diff::unified(rows)),
-            Layout::Split => Self::Split,
+            DiffLayout::Unified => Self::Unified(line_diff::unified(rows)),
+            DiffLayout::Split => Self::Split,
         }
     }
 }
@@ -230,7 +230,7 @@ pub struct LineInfo {
     /// 変更後の行番号（1 始まり）
     pub new: Option<usize>,
     /// 変わった文字（セルごとに比べたなら、セル）の範囲（[`Listing::text`] のバイトオフセット）
-    pub highlights: Vec<Range<usize>>,
+    pub changed: Vec<Range<usize>>,
 }
 
 /// 差分を、エディタにそのまま入れられる 1 枚のテキストと、行ごとの情報にしたもの。
@@ -282,7 +282,7 @@ impl Listing {
             kind,
             old,
             new,
-            highlights: highlights
+            changed: highlights
                 .iter()
                 .map(|range| start + range.start..start + range.end)
                 .collect(),
@@ -299,7 +299,7 @@ impl Listing {
             Some(side.number),
             None,
             side.text(sources.old),
-            &side.highlights,
+            &side.changed,
         );
     }
 
@@ -309,22 +309,22 @@ impl Listing {
             None,
             Some(side.number),
             side.text(sources.new),
-            &side.highlights,
+            &side.changed,
         );
     }
 
-    fn push_skipped(&mut self, count: usize, language: Language) {
+    fn push_skipped(&mut self, count: usize, language: UiLanguage) {
         let text = crate::message!("⋯ {} lines", count).render(language);
         self.push(LineKind::Skipped, None, None, &text);
     }
 
-    fn push_no_newline(&mut self, version: Version, language: Language) {
+    fn push_no_newline(&mut self, version: Version, language: UiLanguage) {
         let text = crate::message!("No newline at the end").render(language);
         self.push(LineKind::NoNewline(version), None, None, &text);
     }
 
     /// 上下に並べる: 削除した行の下に追加した行
-    fn unified(lines: &[UnifiedLine], sources: Sources, language: Language) -> Self {
+    fn unified(lines: &[UnifiedLine], sources: Sources, language: UiLanguage) -> Self {
         let mut listing = Self::default();
         for line in lines {
             match line {
@@ -345,7 +345,7 @@ impl Listing {
     }
 
     /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す（最後の改行がない印の相手側も空の行）
-    fn split(rows: &[Row], sources: Sources, language: Language) -> (Self, Self) {
+    fn split(rows: &[Row], sources: Sources, language: UiLanguage) -> (Self, Self) {
         let (mut old_side, mut new_side) = (Self::default(), Self::default());
         for row in rows {
             match row {
@@ -418,11 +418,11 @@ enum State {
 
 #[derive(Debug, Clone)]
 pub struct Diff {
-    old: Side,
-    new: Side,
-    direction: Direction,
-    layout: Layout,
-    scope: Scope,
+    old: DiffInput,
+    new: DiffInput,
+    direction: CompareDirection,
+    layout: DiffLayout,
+    scope: DiffScope,
     granularity: Granularity,
     /// 最後に頼んだ計算の世代（これと違う結果は古いので受け取らない）
     generation: u64,
@@ -432,18 +432,22 @@ pub struct Diff {
 impl Diff {
     /// `old`（変更前）と `new`（変更後）を比べる。最初は上下に、変更箇所だけを出す。
     /// 計算中の状態で作り、計算する [`Job`] を返す。行の中の変わった所は、文字ごとに比べる
-    pub fn new(old: Side, new: Side) -> (Self, Job) {
+    pub fn new(old: DiffInput, new: DiffInput) -> (Self, Job) {
         Self::with_granularity(old, new, Granularity::Characters)
     }
 
     /// [`Diff::new`] と同じ。行の中の変わった所を比べる細かさを決めて作る
-    pub fn with_granularity(old: Side, new: Side, granularity: Granularity) -> (Self, Job) {
+    pub fn with_granularity(
+        old: DiffInput,
+        new: DiffInput,
+        granularity: Granularity,
+    ) -> (Self, Job) {
         let mut diff = Self {
             old,
             new,
-            direction: Direction::LeftToRight,
-            layout: Layout::Unified,
-            scope: Scope::Changes,
+            direction: CompareDirection::LeftToRight,
+            layout: DiffLayout::Unified,
+            scope: DiffScope::Changes,
             granularity,
             generation: 0,
             state: State::Computing(None),
@@ -483,8 +487,8 @@ impl Diff {
     /// 並べ方を切り替える（持っている行から組み直す。差分は取り直さない。計算中なら結果をその並べ方で受け取る）
     pub fn toggle_layout(&mut self) {
         self.layout = match self.layout {
-            Layout::Unified => Layout::Split,
-            Layout::Split => Layout::Unified,
+            DiffLayout::Unified => DiffLayout::Split,
+            DiffLayout::Split => DiffLayout::Unified,
         };
         if let State::Ready(ready) = &mut self.state {
             ready.shape = Shape::new(ready.rows(), self.layout);
@@ -494,8 +498,8 @@ impl Diff {
     /// 変更箇所だけ / 全行を切り替える（比べてあれば差分は取り直さない。返る [`Job`] は行を作り直すだけ）
     pub fn toggle_scope(&mut self) -> Job {
         self.scope = match self.scope {
-            Scope::Changes => Scope::All,
-            Scope::All => Scope::Changes,
+            DiffScope::Changes => DiffScope::All,
+            DiffScope::All => DiffScope::Changes,
         };
         let compared = match &self.state {
             State::Computing(compared) => compared.clone(),
@@ -508,62 +512,62 @@ impl Diff {
     pub fn reverse(&mut self) -> Job {
         std::mem::swap(&mut self.old, &mut self.new);
         self.direction = match self.direction {
-            Direction::LeftToRight => Direction::RightToLeft,
-            Direction::RightToLeft => Direction::LeftToRight,
+            CompareDirection::LeftToRight => CompareDirection::RightToLeft,
+            CompareDirection::RightToLeft => CompareDirection::LeftToRight,
         };
         self.recompute(None)
     }
 
     #[must_use]
-    pub fn status(&self) -> Status {
+    pub fn status(&self) -> DiffProgress {
         match &self.state {
-            State::Computing(_) => Status::Computing,
-            State::Ready(ready) => Status::Ready(ready.compared.precision),
+            State::Computing(_) => DiffProgress::Computing,
+            State::Ready(ready) => DiffProgress::Ready(ready.compared.precision),
         }
     }
 
     #[must_use]
-    pub fn direction(&self) -> Direction {
+    pub fn direction(&self) -> CompareDirection {
         self.direction
     }
 
     /// 画面の左（上）に名前を出す側。向きを逆にしても変わらない
     #[must_use]
-    pub fn left(&self) -> &Side {
+    pub fn left(&self) -> &DiffInput {
         match self.direction {
-            Direction::LeftToRight => &self.old,
-            Direction::RightToLeft => &self.new,
+            CompareDirection::LeftToRight => &self.old,
+            CompareDirection::RightToLeft => &self.new,
         }
     }
 
     /// 画面の右（下）に名前を出す側
     #[must_use]
-    pub fn right(&self) -> &Side {
+    pub fn right(&self) -> &DiffInput {
         match self.direction {
-            Direction::LeftToRight => &self.new,
-            Direction::RightToLeft => &self.old,
+            CompareDirection::LeftToRight => &self.new,
+            CompareDirection::RightToLeft => &self.old,
         }
     }
 
     /// 変更前（行の範囲のうち、変わっていない行と削除した行はこのテキストを指す）
     #[must_use]
-    pub fn old(&self) -> &Side {
+    pub fn old(&self) -> &DiffInput {
         &self.old
     }
 
     /// 変更後（行の範囲のうち、追加した行はこのテキストを指す）
     #[must_use]
-    pub fn new_side(&self) -> &Side {
+    pub fn new_side(&self) -> &DiffInput {
         &self.new
     }
 
     #[must_use]
-    pub fn layout(&self) -> Layout {
+    pub fn layout(&self) -> DiffLayout {
         self.layout
     }
 
     #[must_use]
-    pub fn scope(&self) -> Scope {
+    pub fn scope(&self) -> DiffScope {
         self.scope
     }
 
@@ -575,8 +579,8 @@ impl Diff {
                 Shape::Unified(lines) => Lines::Unified(lines),
                 Shape::Split => Lines::Split(ready.rows()),
             },
-            (State::Computing(_), Layout::Unified) => Lines::Unified(&[]),
-            (State::Computing(_), Layout::Split) => Lines::Split(&[]),
+            (State::Computing(_), DiffLayout::Unified) => Lines::Unified(&[]),
+            (State::Computing(_), DiffLayout::Split) => Lines::Split(&[]),
         }
     }
 
@@ -584,7 +588,7 @@ impl Diff {
     ///
     /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
-    pub fn listings(&self, language: Language) -> Option<Listings> {
+    pub fn listings(&self, language: UiLanguage) -> Option<Listings> {
         let State::Ready(_) = self.state else {
             return None;
         };
@@ -597,11 +601,11 @@ impl Diff {
             Lines::Split(rows) => {
                 let (old, new) = Listing::split(rows, sources, language);
                 match self.direction {
-                    Direction::LeftToRight => Listings::Split {
+                    CompareDirection::LeftToRight => Listings::Split {
                         left: old,
                         right: new,
                     },
-                    Direction::RightToLeft => Listings::Split {
+                    CompareDirection::RightToLeft => Listings::Split {
                         left: new,
                         right: old,
                     },
@@ -624,7 +628,7 @@ impl Diff {
     /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく `csv.soft_wrap`（既定は折り返さない。
     /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`
     #[must_use]
-    pub fn wraps(&self, choice: Override, config: &AppConfig) -> bool {
+    pub fn soft_wraps(&self, choice: Override, config: &AppConfig) -> bool {
         let default = match self.granularity {
             Granularity::Cells(_) => config.csv.soft_wrap,
             Granularity::Characters => config.editor.soft_wrap,

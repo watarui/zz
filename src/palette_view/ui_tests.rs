@@ -120,7 +120,7 @@ fn undo_and_redo_in_the_query(cx: &mut TestAppContext) {
 fn commands_are_found_by_their_japanese_name_in_english(cx: &mut TestAppContext) {
     let entries = crate::palette::entries(crate::palette::Scope::Diff);
     let (_, events, cx) = open(cx, listed(entries));
-    let japanese = zz_core::i18n::translate(zz_core::i18n::Language::Ja, "New Tab");
+    let japanese = zz_core::i18n::translate(zz_core::i18n::UiLanguage::Ja, "New Tab");
     assert_ne!(japanese, "New Tab");
     input(cx, japanese);
     press(cx, "enter");

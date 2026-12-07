@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use zz_core::app::document::LanguageChoice;
-use zz_core::syntax::{Language, Languages, Syntax};
+use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use crate::i18n::{render, t, tf};
 
@@ -81,7 +81,9 @@ fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<String> {
     for path in paths {
         let parsed = std::fs::read_to_string(&path)
             .map_err(|error| error.to_string())
-            .and_then(|text| Syntax::parse(&text).map_err(|error| render(&error.message())));
+            .and_then(|text| {
+                LanguageDefinition::parse(&text).map_err(|error| render(&error.message()))
+            });
         match parsed {
             Ok(syntax) => languages.add(syntax),
             Err(error) => {

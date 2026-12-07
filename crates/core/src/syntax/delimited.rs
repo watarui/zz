@@ -43,7 +43,7 @@ pub enum RecordState {
 
 impl LineScanner for Delimited {
     type State = RecordState;
-    type Mark = usize;
+    type ColorTag = usize;
 
     fn scan(&self, line: &str, state: RecordState) -> Scanned<usize, RecordState> {
         let bytes = line.as_bytes();
@@ -95,7 +95,7 @@ mod tests {
 
     use super::*;
     use crate::syntax::lines::{LineStates, runs};
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     const COMMA: u8 = b',';
     const TAB: u8 = b'\t';
@@ -283,7 +283,7 @@ mod tests {
         let all = runs(
             &scanner,
             &mut LineStates::new(),
-            &Buffer::new(text),
+            &StringText::new(text),
             &(0..text.len()),
         );
         for (range, column) in all {

@@ -20,7 +20,7 @@ mod catalog_tests;
 
 /// 画面に出す言葉の言語
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Language {
+pub enum UiLanguage {
     /// 英語（既定）
     #[default]
     En,
@@ -30,10 +30,10 @@ pub enum Language {
 
 /// 英語の文を、その言語の文にする。対訳がなければ英語のまま返す（total function）
 #[must_use]
-pub fn translate(language: Language, english: &'static str) -> &'static str {
+pub fn translate(language: UiLanguage, english: &'static str) -> &'static str {
     match language {
-        Language::En => english,
-        Language::Ja => ja::lookup(english).unwrap_or(english),
+        UiLanguage::En => english,
+        UiLanguage::Ja => ja::lookup(english).unwrap_or(english),
     }
 }
 
@@ -71,7 +71,7 @@ impl Message {
 
     /// その言語の文にする
     #[must_use]
-    pub fn render(&self, language: Language) -> String {
+    pub fn render(&self, language: UiLanguage) -> String {
         fill(translate(language, self.template), &self.args)
     }
 }
@@ -79,7 +79,7 @@ impl Message {
 /// 英語の文
 impl std::fmt::Display for Message {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.render(Language::En))
+        f.write_str(&self.render(UiLanguage::En))
     }
 }
 
@@ -173,17 +173,17 @@ mod tests {
 
     #[test]
     fn english_is_returned_as_is() {
-        assert_eq!(translate(Language::En, "Save"), "Save");
+        assert_eq!(translate(UiLanguage::En, "Save"), "Save");
         assert_eq!(
-            translate(Language::Ja, "no such message"),
+            translate(UiLanguage::Ja, "no such message"),
             "no such message"
         );
     }
 
     #[test]
     fn japanese_is_looked_up_in_the_table() {
-        assert_eq!(translate(Language::Ja, "{} rows"), "{} 行");
-        assert_eq!(crate::message!("{} rows", 3).render(Language::Ja), "3 行");
+        assert_eq!(translate(UiLanguage::Ja, "{} rows"), "{} 行");
+        assert_eq!(crate::message!("{} rows", 3).render(UiLanguage::Ja), "3 行");
     }
 
     #[test]
@@ -208,7 +208,7 @@ mod tests {
         let message = crate::message!("Line {} of {}", 3, 10);
         assert_eq!(message.to_string(), "Line 3 of 10");
         assert_eq!(message.template(), "Line {} of {}");
-        assert_eq!(Message::from("Save").render(Language::En), "Save");
+        assert_eq!(Message::from("Save").render(UiLanguage::En), "Save");
     }
 
     proptest! {

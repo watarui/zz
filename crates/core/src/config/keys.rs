@@ -13,7 +13,7 @@ use crate::command::CommandId;
 /// `-` でつないだあとにキーの名前を 1 つ書く。`ctrl--` のように末尾の `-` はキーの名前。
 /// 続けて打つキー（`ctrl-k ctrl-s`）は書けない
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stroke(String);
+pub struct ShortcutKey(String);
 
 /// 修飾キーの名前（GPUI の書き方。`secondary` は OS に依る書き方なので入れない）
 const MODIFIERS: &[&str] = &["ctrl", "alt", "shift", "fn", "cmd", "super", "win"];
@@ -24,7 +24,7 @@ fn is_modifier(name: &str) -> bool {
         .any(|modifier| modifier.eq_ignore_ascii_case(name))
 }
 
-impl Stroke {
+impl ShortcutKey {
     /// 読めなければ `None`（空・空白を含む・修飾キーでないものが前にある・キーの名前がない・修飾キーだけ）
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
@@ -54,7 +54,7 @@ impl Stroke {
 pub struct KeysConfig {
     /// 利用者が割り当て直したコマンドと、そのキー（書いたコマンドだけ。そのコマンドの既定のキーはすべて外し、
     /// 代わりにこのキーを既定のキーと同じ文脈で割り当てる。空の並びなら外すだけ）
-    pub shortcuts: BTreeMap<CommandId, Vec<Stroke>>,
+    pub shortcuts: BTreeMap<CommandId, Vec<ShortcutKey>>,
     /// `<Leader>` のあとの 1 文字と、呼ぶコマンド（既定に利用者の書いたものを重ねる。`None` は外したもの）
     pub leader: BTreeMap<char, Option<CommandId>>,
 }
@@ -95,7 +95,7 @@ mod tests {
     use super::*;
 
     fn reads(text: &str) -> bool {
-        Stroke::parse(text).is_some()
+        ShortcutKey::parse(text).is_some()
     }
 
     #[test]
@@ -117,7 +117,7 @@ mod tests {
         ] {
             assert!(reads(text), "{text}");
         }
-        assert_eq!(Stroke::parse("ctrl-s").unwrap().as_str(), "ctrl-s");
+        assert_eq!(ShortcutKey::parse("ctrl-s").unwrap().as_str(), "ctrl-s");
     }
 
     #[test]

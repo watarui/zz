@@ -277,7 +277,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = (&self.text_copy, self.document.version());
+        let text = (&self.text_copy, self.document.generation());
         for effect in self.find.handle(event, &self.state, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {

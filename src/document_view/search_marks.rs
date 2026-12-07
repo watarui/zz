@@ -452,7 +452,7 @@ impl DocumentView {
             self.search_marks.clear(cx);
             return None;
         };
-        let version = self.document.version();
+        let version = self.document.generation();
         let colors = Colors::new(cx);
         let plan =
             self.search_marks

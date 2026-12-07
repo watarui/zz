@@ -13,29 +13,29 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use zz_core::i18n::{Language, Message, translate};
+use zz_core::i18n::{Message, UiLanguage, translate};
 
-/// 今の言語（[`Language`] を数にしたもの）
+/// 今の言語（[`UiLanguage`] を数にしたもの）
 static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 
-const fn code(language: Language) -> u8 {
+const fn code(language: UiLanguage) -> u8 {
     match language {
-        Language::En => 0,
-        Language::Ja => 1,
+        UiLanguage::En => 0,
+        UiLanguage::Ja => 1,
     }
 }
 
 /// 言語を切り替える（設定を読んだとき）
-pub fn set_language(language: Language) {
+pub fn set_language(language: UiLanguage) {
     LANGUAGE.store(code(language), Ordering::Relaxed);
 }
 
 /// 今の言語
-pub fn language() -> Language {
-    if LANGUAGE.load(Ordering::Relaxed) == code(Language::Ja) {
-        Language::Ja
+pub fn language() -> UiLanguage {
+    if LANGUAGE.load(Ordering::Relaxed) == code(UiLanguage::Ja) {
+        UiLanguage::Ja
     } else {
-        Language::En
+        UiLanguage::En
     }
 }
 

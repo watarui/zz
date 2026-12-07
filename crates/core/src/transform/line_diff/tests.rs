@@ -79,7 +79,7 @@ fn line_diff() {
         [('=', "a"), ('-', "b"), ('+', "B"), ('=', "c"), ('+', "d")]
     );
     assert_eq!(
-        hunks(lines("x\n", "x\n", None).changes, DEFAULT_CONTEXT),
+        condense(lines("x\n", "x\n", None).changes, DEFAULT_CONTEXT),
         []
     );
 }
@@ -108,7 +108,7 @@ fn a_missing_final_newline_changes_the_last_line() {
     // 中身が同じ行の対なので、変わった文字はない
     assert!(rows.iter().all(|row| match row {
         Row::Changed(Pair::Both { left, right }) =>
-            left.highlights.is_empty() && right.highlights.is_empty(),
+            left.changed.is_empty() && right.changed.is_empty(),
         _ => true,
     }));
 
@@ -168,7 +168,7 @@ fn the_same_final_newline_on_both_sides_is_not_a_change() {
     let (old, new) = ("a", "b");
     let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
     assert_eq!(described_rows(&rows, old, new), [("a", "b")]);
-    assert_eq!(hunks(lines("a", "a", None).changes, DEFAULT_CONTEXT), []);
+    assert_eq!(condense(lines("a", "a", None).changes, DEFAULT_CONTEXT), []);
 }
 
 /// 片方が空なら、もう片方が改行で終わらないときだけ印を出す（空のテキストには行がない）
@@ -251,7 +251,7 @@ fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
     assert_eq!(rows.precision, Precision::Coarse);
     assert!(rows.rows.iter().all(|row| match row {
         Row::Changed(Pair::Both { left, right }) =>
-            left.highlights.is_empty() && right.highlights.is_empty(),
+            left.changed.is_empty() && right.changed.is_empty(),
         _ => true,
     }));
     // 時刻がまだなら細かい
@@ -277,18 +277,18 @@ fn side_by_side_rows() {
                 left: Side {
                     number: 2,
                     line: 2..18,
-                    highlights: vec![5..8]
+                    changed: vec![5..8]
                 },
                 right: Side {
                     number: 2,
                     line: 2..18,
-                    highlights: vec![5..8]
+                    changed: vec![5..8]
                 },
             }),
             Row::Changed(Pair::Removed(Side {
                 number: 3,
                 line: 19..28,
-                highlights: vec![]
+                changed: vec![]
             })),
             Row::Same {
                 old: 4,
@@ -298,7 +298,7 @@ fn side_by_side_rows() {
             Row::Changed(Pair::Added(Side {
                 number: 4,
                 line: 21..24,
-                highlights: vec![]
+                changed: vec![]
             })),
         ]
     );
@@ -410,20 +410,20 @@ fn omits_unchanged_lines() {
         .collect::<Vec<_>>()
         .join("\n");
     let new = old.replace("\n10\n", "\nten\n");
-    let hunks = hunks(lines(&old, &new, None).changes, 2);
-    assert_eq!(hunks.first(), Some(&Hunk::Skipped(7)));
-    let texts: Vec<&str> = hunks[1..7]
+    let condensed = condense(lines(&old, &new, None).changes, 2);
+    assert_eq!(condensed.first(), Some(&CondensedLine::Skipped(7)));
+    let texts: Vec<&str> = condensed[1..7]
         .iter()
-        .map(|hunk| match hunk {
-            Hunk::Line(LineChange::Same { line, .. } | LineChange::Removed { line, .. }) => {
-                line_text(&old, line)
-            }
-            Hunk::Line(LineChange::Added { line, .. }) => line_text(&new, line),
-            Hunk::Skipped(_) => "",
+        .map(|entry| match entry {
+            CondensedLine::Line(
+                LineChange::Same { line, .. } | LineChange::Removed { line, .. },
+            ) => line_text(&old, line),
+            CondensedLine::Line(LineChange::Added { line, .. }) => line_text(&new, line),
+            CondensedLine::Skipped(_) => "",
         })
         .collect();
     assert_eq!(texts, ["8", "9", "10", "ten", "11", "12"]);
-    assert_eq!(hunks.last(), Some(&Hunk::Skipped(8)));
+    assert_eq!(condensed.last(), Some(&CondensedLine::Skipped(8)));
 }
 
 /// 片側を組み立て直す（改行で終わるテキストだけを使う）
@@ -623,10 +623,10 @@ proptest! {
         let all = lines(&old_text, &new_text, None).changes;
         let has_change = all.iter().any(|line| !matches!(line, LineChange::Same { .. }));
         let total_lines = all.len();
-        let hunks = hunks(all, context);
-        let total: usize = hunks.iter().map(|hunk| match hunk {
-            Hunk::Line(_) => 1,
-            Hunk::Skipped(count) => *count,
+        let condensed = condense(all, context);
+        let total: usize = condensed.iter().map(|entry| match entry {
+            CondensedLine::Line(_) => 1,
+            CondensedLine::Skipped(count) => *count,
         }).sum();
         prop_assert_eq!(total, if has_change { total_lines } else { 0 });
     }
@@ -744,9 +744,9 @@ fn measure_line_diff_stages() {
     let diff = lines(&old, &new, None);
     timed("lines() as a whole", started);
     let started = Instant::now();
-    let kept = hunks(diff.changes, DEFAULT_CONTEXT);
-    timed("hunks (changes only)", started);
-    eprintln!("{} hunks", kept.len());
+    let kept = condense(diff.changes, DEFAULT_CONTEXT);
+    timed("condense (changes only)", started);
+    eprintln!("{} condensed lines", kept.len());
     let started = Instant::now();
     let some = side_by_side(&old, &new, DEFAULT_CONTEXT, None, Unit::Grapheme);
     timed("side_by_side (changes only) as a whole", started);
@@ -911,7 +911,7 @@ fn pair_highlights(rows: &[Row]) -> Vec<PairHighlights> {
     rows.iter()
         .filter_map(|row| match row {
             Row::Changed(Pair::Both { left, right }) => {
-                Some((left.highlights.clone(), right.highlights.clone()))
+                Some((left.changed.clone(), right.changed.clone()))
             }
             _ => None,
         })
@@ -943,11 +943,11 @@ fn side_by_side_compares_pairs_by_cells() {
             .map(|row| match row {
                 Row::Changed(Pair::Both { left, right }) => Row::Changed(Pair::Both {
                     left: Side {
-                        highlights: Vec::new(),
+                        changed: Vec::new(),
                         ..left.clone()
                     },
                     right: Side {
-                        highlights: Vec::new(),
+                        changed: Vec::new(),
                         ..right.clone()
                     },
                 }),

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::diff::{Layout, Side};
+use zz_core::app::diff::{DiffInput, DiffLayout};
 use zz_core::app::tabs::DocumentId;
 
 use super::{
@@ -25,15 +25,18 @@ use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
 use crate::workspace::Workspace;
 
-fn side(title: &str, text: &str) -> Side {
-    Side {
+fn side(title: &str, text: &str) -> DiffInput {
+    DiffInput {
         title: title.to_string(),
         text: text.into(),
     }
 }
 
 /// 選んでいる差分のタブの、変更前と変更後
-fn compared(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(Side, Side)> {
+fn compared(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<(DiffInput, DiffInput)> {
     let view = active_diff(workspace, cx)?;
     Some(view.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
@@ -382,7 +385,7 @@ fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext)
     let view = active_diff(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(
         view.read_with(cx, |view, _| view.diff().layout()),
-        Layout::Split
+        DiffLayout::Split
     );
 }
 

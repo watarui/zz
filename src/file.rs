@@ -4,7 +4,7 @@ use crate::i18n::{t, tf};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use zz_core::encoding::{DecodedDocument, EncodeError, FileMode, SaveLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, EncodeError, FileMode, SaveLineEndings, TextEncoding};
 
 /// 読めなかった理由。文面は [`std::fmt::Display`]
 #[derive(Debug)]
@@ -52,7 +52,7 @@ impl std::fmt::Display for SaveError {
 }
 
 /// ファイルを読み、文字コード・改行コードを判別して LF にそろえる
-pub fn load(path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
+pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
     let _span = crate::telemetry::span("file.load");
     log::info!("open {}", path.display());
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
@@ -63,7 +63,7 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
 }
 
 /// 文字コードを指定して読み直す（判別を間違えたとき用）
-pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedDocument, LoadError> {
+pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
     let _span = crate::telemetry::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))

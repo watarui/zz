@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::diff::Side;
+use zz_core::app::diff::DiffInput;
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
@@ -33,15 +33,18 @@ fn cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<u
 }
 
 /// 選んでいる差分のタブの、変更前と変更後
-fn compared(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(Side, Side)> {
+fn compared(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<(DiffInput, DiffInput)> {
     let view = active_diff(workspace, cx)?;
     Some(view.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
     }))
 }
 
-fn side(title: &str, text: &str) -> Side {
-    Side {
+fn side(title: &str, text: &str) -> DiffInput {
+    DiffInput {
         title: title.to_string(),
         text: text.into(),
     }

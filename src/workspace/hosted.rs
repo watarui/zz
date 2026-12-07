@@ -14,7 +14,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
-use zz_core::text::Buffer;
+use zz_core::text::StringText;
 use zz_core::vim::Overwrite;
 
 use crate::document_view::DocumentView;
@@ -50,7 +50,7 @@ pub(super) struct Deferred {
 impl Deferred {
     pub(super) fn new(saved: SavedTab) -> Self {
         let head = saved.text.as_deref().map_or("", title_head);
-        let title = document(&saved).title(&Buffer::new(head));
+        let title = document(&saved).title(&StringText::new(head));
         Self { saved, title }
     }
 
@@ -167,7 +167,7 @@ impl Hosted {
             Self::Shown { pane, .. } => pane.close_check(cx),
             Self::Deferred(deferred) => {
                 let text = deferred.saved.text.as_deref().unwrap_or_default();
-                document(&deferred.saved).close_check(&Buffer::new(text))
+                document(&deferred.saved).close_check(&StringText::new(text))
             }
         }
     }

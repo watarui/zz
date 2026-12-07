@@ -20,7 +20,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::{AppConfig, TabWidth};
 use crate::encoding::{
-    DecodedDocument, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings, TextEncoding,
+    DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
 use crate::git::FileStatus;
 use crate::sheet::Delimiter;
@@ -169,7 +169,7 @@ pub enum DocumentEvent {
     /// テキストの置き換えを返し、その結果として次に届く [`Self::TextChanged`] は、保存していない変更にしない
     Loaded {
         path: PathBuf,
-        document: DecodedDocument,
+        document: DecodedFile,
         /// パスと中身から Shell が判定した言語（言語の一覧は Shell が持つ）
         language: Language,
     },
@@ -216,7 +216,7 @@ pub enum DocumentEffect {
     MoveCursor(usize),
     /// シンタックスハイライトをやり直す（間引くのは Shell）
     Highlight,
-    /// スクラッチパッド・セッションを保存する（間引くのは Shell）
+    /// スクラッチパッド・セッションを書き出す（persist。間引くのは Shell）
     Persist,
     Notify(DocumentNotice),
 }
@@ -273,7 +273,7 @@ const UNTITLED: &str = crate::text!("Untitled");
 impl Title {
     /// 見せる文。`Untitled` は `language` に訳す
     #[must_use]
-    pub fn render(self, language: crate::i18n::Language) -> String {
+    pub fn render(self, language: crate::i18n::UiLanguage) -> String {
         match self {
             Self::Text(text) => text,
             Self::Untitled => crate::i18n::translate(language, UNTITLED).to_string(),
@@ -311,7 +311,7 @@ pub enum WriteTarget {
 /// 表示の切り替え
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewOptions {
-    pub wrap: Override,
+    pub soft_wrap: Override,
     pub line_numbers: Override,
     pub invisibles: Override,
     /// CSV / TSV を表で見せる
@@ -329,7 +329,7 @@ pub struct Snapshot {
     pub location: Location,
     pub encoding: TextEncoding,
     /// 新しく増えた改行の既定
-    pub line_endings: LineEndings,
+    pub line_endings: DefaultLineEndings,
     /// セルの中の改行を見分ける区切り文字（読み込んだときの言語のもの。あとで言語を変えても変わらない）
     pub cell_delimiter: Option<Delimiter>,
     /// 混在の記録を持っていたか（記録そのものは残さない。戻すときにファイルを読んで作り直す）
@@ -347,7 +347,7 @@ pub enum LineEndingStatus {
     /// そろっている
     Uniform(LineEnding),
     /// CSV / TSV で、行の区切りとセルの中が違う
-    Split(LineEndings),
+    Split(DefaultLineEndings),
     /// 混在の記録がある（行の区切りの既定）
     Mixed(LineEnding),
 }
@@ -357,7 +357,7 @@ pub struct Document {
     location: Location,
     encoding: TextEncoding,
     /// 新しく増えた改行の既定
-    line_endings: LineEndings,
+    line_endings: DefaultLineEndings,
     /// セルの中の改行を見分ける区切り文字。読み込んだときの言語のもので、あとで言語を変えても判定し直さない
     cell_delimiter: Option<Delimiter>,
     /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
@@ -373,7 +373,7 @@ pub struct Document {
     access: Access,
     options: ViewOptions,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
-    version: u64,
+    generation: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
     header_row: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
@@ -421,7 +421,7 @@ impl Document {
         Self {
             location: Location::Scratch,
             encoding: TextEncoding::Utf8,
-            line_endings: LineEndings::uniform(LineEnding::Lf),
+            line_endings: DefaultLineEndings::uniform(LineEnding::Lf),
             cell_delimiter: None,
             original_line_endings: None,
             language: Language::default(),
@@ -430,7 +430,7 @@ impl Document {
             format_changed: false,
             access: Access::Editable,
             options: ViewOptions::default(),
-            version: 0,
+            generation: 0,
             header_row: Some(0),
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
@@ -442,12 +442,16 @@ impl Document {
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
-    pub fn listing(wrap: bool) -> Self {
-        let wrap = if wrap { Override::On } else { Override::Off };
+    pub fn listing(soft_wrap: bool) -> Self {
+        let soft_wrap = if soft_wrap {
+            Override::On
+        } else {
+            Override::Off
+        };
         Self {
             access: Access::ReadOnly,
             options: ViewOptions {
-                wrap,
+                soft_wrap,
                 ..ViewOptions::default()
             },
             ..Self::scratch()
@@ -457,7 +461,7 @@ impl Document {
     /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド。作ったときから読み取り専用なので、
     /// 切り替えの知らせは出さない
     #[must_use]
-    pub fn generated(language: Language) -> Self {
+    pub fn disposable(language: Language) -> Self {
         Self {
             language,
             access: Access::ReadOnly,
@@ -507,7 +511,7 @@ impl Document {
     /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語。
     /// git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
     #[must_use]
-    pub fn from_file(path: PathBuf, document: &DecodedDocument, language: Language) -> Self {
+    pub fn from_file(path: PathBuf, document: &DecodedFile, language: Language) -> Self {
         let cell_delimiter = language.delimiter();
         let judged = line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
         Self {
@@ -542,7 +546,7 @@ impl Document {
 
     /// 新しく増えた改行の既定
     #[must_use]
-    pub fn line_endings(&self) -> LineEndings {
+    pub fn line_endings(&self) -> DefaultLineEndings {
         self.line_endings
     }
 
@@ -607,8 +611,8 @@ impl Document {
     }
 
     #[must_use]
-    pub fn version(&self) -> u64 {
-        self.version
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
@@ -618,12 +622,14 @@ impl Document {
     }
 
     #[must_use]
-    pub fn wraps(&self, config: &AppConfig) -> bool {
-        self.options.wrap.resolve(self.default_wrap(config))
+    pub fn soft_wraps(&self, config: &AppConfig) -> bool {
+        self.options
+            .soft_wrap
+            .resolve(self.default_soft_wrap(config))
     }
 
     /// タブで切り替えていないときの折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
-    fn default_wrap(&self, config: &AppConfig) -> bool {
+    fn default_soft_wrap(&self, config: &AppConfig) -> bool {
         if self.language.delimiter().is_some() {
             config.csv.soft_wrap
         } else {
@@ -686,7 +692,7 @@ impl Document {
         use DocumentEffect::{Highlight, Notify, Persist};
         match event {
             DocumentEvent::TextChanged(revision) => {
-                self.version += 1;
+                self.generation += 1;
                 self.revision = revision;
                 match std::mem::replace(&mut self.next_change, ChangeSource::Edit) {
                     ChangeSource::Edit => vec![Highlight, Persist],
@@ -748,17 +754,17 @@ impl Document {
                     return Vec::new();
                 }
                 self.encoding = encoding;
-                self.mark_file_unsaved();
+                self.mark_format_changed();
                 vec![Persist]
             }
             DocumentEvent::SetLineEnding(line_ending) => {
-                let uniform = LineEndings::uniform(line_ending);
+                let uniform = DefaultLineEndings::uniform(line_ending);
                 if self.line_endings == uniform && self.original_line_endings.is_none() {
                     return Vec::new();
                 }
                 self.line_endings = uniform;
                 self.original_line_endings = None;
-                self.mark_file_unsaved();
+                self.mark_format_changed();
                 vec![Persist]
             }
             DocumentEvent::SetOption(option, toggle) => {
@@ -811,7 +817,7 @@ impl Document {
     fn loaded(
         &mut self,
         path: PathBuf,
-        document: DecodedDocument,
+        document: DecodedFile,
         language: Language,
     ) -> Vec<DocumentEffect> {
         self.language = language;
@@ -826,7 +832,7 @@ impl Document {
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;
-        self.version += 1;
+        self.generation += 1;
         self.next_change = ChangeSource::Reload;
         vec![
             DocumentEffect::Reload {
@@ -858,11 +864,11 @@ impl Document {
     }
 
     fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
-        let default_wrap = self.default_wrap(config);
+        let default_soft_wrap = self.default_soft_wrap(config);
         let options = &mut self.options;
         match option {
             VimOption::Wrap => {
-                options.wrap = options.wrap.apply(toggle, default_wrap);
+                options.soft_wrap = options.soft_wrap.apply(toggle, default_soft_wrap);
             }
             VimOption::LineNumbers => {
                 options.line_numbers = options
@@ -880,7 +886,7 @@ impl Document {
 
     /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（スクラッチパッドは変えない）。
     /// テキストを元に戻しても、保存するまで保存していない変更のまま
-    fn mark_file_unsaved(&mut self) {
+    fn mark_format_changed(&mut self) {
         if let Location::File(_) = self.location {
             self.format_changed = true;
         }

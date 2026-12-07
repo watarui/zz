@@ -167,7 +167,7 @@ impl DocumentView {
                 } else {
                     removed
                 };
-                line.highlights.iter().map(move |range| {
+                line.changed.iter().map(move |range| {
                     RangeDecoration::new(range.clone())
                         .with_style(RangeDecorationStyle::Fill)
                         .with_color(color)

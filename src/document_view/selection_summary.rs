@@ -11,7 +11,7 @@ use std::ops::Range;
 use gpui_kit::App;
 use zz_core::i18n::Message;
 use zz_core::sheet::summary::{CellSummary, format_number};
-use zz_core::text::selection_summary::TextSummary;
+use zz_core::text::selection_summary::SelectionSummary;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -35,7 +35,7 @@ pub(super) enum Selected {
 /// 数えた結果
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Summary {
-    Text(TextSummary),
+    Text(SelectionSummary),
     Cells(CellSummary),
 }
 
@@ -50,7 +50,7 @@ impl Summary {
 }
 
 /// テキストの選択の文。1 行の中なら文字数だけ、複数行にかかっていれば行数も出す
-fn text_message(summary: TextSummary) -> Option<Message> {
+fn text_message(summary: SelectionSummary) -> Option<Message> {
     match (summary.lines, summary.characters) {
         (0, _) => None,
         (1, 1) => Some(zz_core::message!("1 character")),
@@ -140,7 +140,7 @@ impl DocumentView {
         } else {
             let range = state.selected_range();
             (!range.is_empty()).then(|| Selected::Text {
-                version: self.document.version(),
+                version: self.document.generation(),
                 len: state.text().len(),
                 range,
             })
@@ -170,7 +170,7 @@ impl DocumentView {
 
 #[cfg(test)]
 mod tests {
-    use zz_core::i18n::Language;
+    use zz_core::i18n::UiLanguage;
 
     use super::*;
 
@@ -180,12 +180,15 @@ mod tests {
     /// 英語と日本語の文（出すものがなければ空）
     fn shown(summary: Summary) -> Vec<String> {
         summary.message().map_or_else(Vec::new, |message| {
-            vec![message.render(Language::En), message.render(Language::Ja)]
+            vec![
+                message.render(UiLanguage::En),
+                message.render(UiLanguage::Ja),
+            ]
         })
     }
 
     fn text(lines: usize, characters: usize) -> Vec<String> {
-        shown(Summary::Text(TextSummary { lines, characters }))
+        shown(Summary::Text(SelectionSummary { lines, characters }))
     }
 
     fn cells(cells: usize, numbers: usize, sum: f64) -> Vec<String> {
@@ -267,7 +270,7 @@ mod tests {
         let get = |selected: Selected| {
             memo.get(selected, |_| {
                 counted.set(counted.get() + 1);
-                Summary::Text(TextSummary {
+                Summary::Text(SelectionSummary {
                     lines: 1,
                     characters: counted.get(),
                 })

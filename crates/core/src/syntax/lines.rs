@@ -21,10 +21,10 @@ pub trait LineScanner {
     /// 行頭の状態（前の行から持ち越すもの）。`Default` はテキストの先頭の状態
     type State: Copy + Eq + Default + Debug;
     /// 色の種類（色の名前の番号・列の番号など。どの色にするかは Shell が決める）
-    type Mark: Copy + Eq + Debug;
+    type ColorTag: Copy + Eq + Debug;
 
     /// 改行を含まない 1 行に色を付ける
-    fn scan(&self, line: &str, state: Self::State) -> Scanned<Self::Mark, Self::State>;
+    fn scan(&self, line: &str, state: Self::State) -> Scanned<Self::ColorTag, Self::State>;
 
     /// 行をまたぐ状態がないか。ないなら、行頭の状態を求めるためにほかの行を読まずに済む
     fn is_stateless(&self) -> bool {
@@ -120,7 +120,7 @@ pub fn runs<L, T>(
     states: &mut LineStates<L::State>,
     text: &T,
     range: &Range<usize>,
-) -> Vec<(Range<usize>, Option<L::Mark>)>
+) -> Vec<(Range<usize>, Option<L::ColorTag>)>
 where
     L: LineScanner + ?Sized,
     T: TextSource + ?Sized,
@@ -161,7 +161,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     /// `(` から `)` まで（行をまたいでよい）を 0、数字を 1 で塗る、小さな色の付け方
     struct Parens;
@@ -169,7 +169,7 @@ mod tests {
     impl LineScanner for Parens {
         /// かっこの中か
         type State = bool;
-        type Mark = u8;
+        type ColorTag = u8;
 
         fn scan(&self, line: &str, open: bool) -> Scanned<u8, bool> {
             let mut marks = Vec::new();
@@ -201,10 +201,15 @@ mod tests {
     const TEXT: &str = "a 1 (b\nc\nd) 2\n(e)";
 
     fn painted(text: &str, range: Range<usize>) -> Vec<(&str, Option<u8>)> {
-        runs(&Parens, &mut LineStates::new(), &Buffer::new(text), &range)
-            .into_iter()
-            .map(|(range, mark)| (&text[range], mark))
-            .collect()
+        runs(
+            &Parens,
+            &mut LineStates::new(),
+            &StringText::new(text),
+            &range,
+        )
+        .into_iter()
+        .map(|(range, mark)| (&text[range], mark))
+        .collect()
     }
 
     #[test]
@@ -236,7 +241,7 @@ mod tests {
 
     #[test]
     fn only_lines_up_to_the_asked_one_are_read() {
-        let text = Buffer::new("(\n\n\n\n\n\n\n)");
+        let text = StringText::new("(\n\n\n\n\n\n\n)");
         let mut states = LineStates::new();
         let start = text.line_start(2);
         let _ = runs(&Parens, &mut states, &text, &(start..start + 1));
@@ -255,7 +260,7 @@ mod tests {
             })
             .collect();
         for ending in ["", "\n"] {
-            let text = Buffer::new(lines.join("\n") + ending);
+            let text = StringText::new(lines.join("\n") + ending);
             let mut expected = vec![false];
             for line in 0..text.line_count() - 1 {
                 let state = expected.last().copied().unwrap_or_default();
@@ -286,11 +291,11 @@ mod tests {
 
     #[test]
     fn invalidating_keeps_earlier_lines() {
-        let before = Buffer::new("(\nx\ny");
+        let before = StringText::new("(\nx\ny");
         let mut states = LineStates::new();
         assert!(states.state_at(2, &Parens, &before));
         // 0 行目でかっこを閉じた
-        let after = Buffer::new("()\nx\ny");
+        let after = StringText::new("()\nx\ny");
         states.invalidate_from(0);
         assert_eq!(states.known_lines(), 1);
         assert!(!states.state_at(2, &Parens, &after));
@@ -298,7 +303,7 @@ mod tests {
 
     #[test]
     fn ranges_past_the_end_and_empty_ranges() {
-        let text = Buffer::new("1");
+        let text = StringText::new("1");
         let mut states = LineStates::new();
         assert_eq!(
             runs(&Parens, &mut states, &text, &(0..4)),

@@ -25,7 +25,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
     Task, TestSupportExt as _, Window, div,
 };
-use zz_core::app::diff::{self, Anchor, Diff, Granularity, Job, Layout, LineInfo, Listings};
+use zz_core::app::diff::{self, Anchor, Diff, DiffLayout, Granularity, Job, LineInfo, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::{AppConfig, TabTitle};
 use zz_core::search::Direction;
@@ -107,8 +107,8 @@ impl DiffView {
     /// 行の中の変わった所を文字ごとに比べる差分ビューア（ほかは `with_granularity` と同じ。テストで使う）
     #[cfg(test)]
     pub fn new(
-        old: diff::Side,
-        new: diff::Side,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
         config: AppConfig,
         host: Arc<dyn Host>,
         window: &mut Window,
@@ -121,8 +121,8 @@ impl DiffView {
     /// `old`（変更前）と `new`（変更後）を比べる。計算中の画面で作り、裏で計算を始める。
     /// 行の中の変わった所は、`granularity` の細かさ（CSV / TSV どうしならセルごと）で比べる
     pub fn with_granularity(
-        old: diff::Side,
-        new: diff::Side,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
         granularity: Granularity,
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -136,8 +136,8 @@ impl DiffView {
     /// 時間の上限を決めて作る（0 にして、粗い差分の知らせを確かめる）
     #[cfg(test)]
     pub(crate) fn with_time_limit(
-        old: diff::Side,
-        new: diff::Side,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
         config: AppConfig,
         host: Arc<dyn Host>,
         time_limit: Duration,
@@ -237,7 +237,7 @@ impl DiffView {
 
     /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定。CSV / TSV どうしは表のタブと同じ設定）
     fn wraps(&self) -> bool {
-        self.diff.wraps(self.wrap, &self.config)
+        self.diff.soft_wraps(self.wrap, &self.config)
     }
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
@@ -319,8 +319,8 @@ impl DiffView {
         let chosen = self.choose_pending_wrap();
         let shown = match &self.panes {
             Panes::Computing { .. } => return,
-            Panes::Unified(_) => Layout::Unified,
-            Panes::Split { .. } => Layout::Split,
+            Panes::Unified(_) => DiffLayout::Unified,
+            Panes::Split { .. } => DiffLayout::Split,
         };
         if shown == self.diff.layout() {
             self.keep = None;
@@ -430,7 +430,7 @@ impl DiffView {
     /// 上下の一覧を折り返しているか（まだ当てていない切り替えも含めて）。上下に並べていなければ `None`
     fn unified_wrap(&self, cx: &App) -> Option<bool> {
         match (&self.panes, self.diff.layout()) {
-            (Panes::Unified(view), Layout::Unified) => {
+            (Panes::Unified(view), DiffLayout::Unified) => {
                 Some(self.pending_wrap.unwrap_or_else(|| view.read(cx).wraps()))
             }
             _ => None,
@@ -481,7 +481,7 @@ fn compute(
     cx: &mut Context<DiffView>,
 ) -> Task<()> {
     let work = cx.background_spawn(async move {
-        let _span = crate::telemetry::span("diff.build");
+        let _span = crate::telemetry::span("diff.compute");
         job.run(Some(Instant::now() + time_limit))
     });
     cx.spawn_in(window, async move |this, cx| {

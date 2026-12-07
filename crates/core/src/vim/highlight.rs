@@ -127,7 +127,7 @@ mod tests {
 
     use super::*;
     use crate::search::marks::MarkKind;
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     const NONE: [Range<usize>; 0] = [];
 
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn finds_matches_only_in_the_given_lines() {
-        let text = Buffer::new("a b\nb a\na\n");
+        let text = StringText::new("a b\nb a\na\n");
         let all = highlight("a").ranges(&text, 0..10, 100);
         assert_eq!(all, [0..1, 6..7, 8..9]);
         assert_eq!(highlight("a").ranges(&text, 1..2, 100), [6..7]);
@@ -147,14 +147,14 @@ mod tests {
 
     #[test]
     fn stops_at_the_limit() {
-        let text = Buffer::new("aaaa");
+        let text = StringText::new("aaaa");
         assert_eq!(highlight("a").ranges(&text, 0..1, 2), [0..1, 1..2]);
     }
 
     /// `^` は空の一致だけなので何も出さない。`a*` は空でない所だけ。行頭の `^` は窓の先頭でも行頭として効く
     #[test]
     fn skips_empty_matches() {
-        let text = Buffer::new("baa\nab\n");
+        let text = StringText::new("baa\nab\n");
         assert_eq!(highlight("^").ranges(&text, 0..3, 100), NONE);
         assert_eq!(highlight("a*").ranges(&text, 0..3, 100), [1..3, 4..5]);
         assert_eq!(highlight("^a").ranges(&text, 1..2, 100), [4..5]);
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn invalid_or_empty_patterns_highlight_nothing() {
-        let text = Buffer::new("a(b");
+        let text = StringText::new("a(b");
         assert_eq!(highlight("(").ranges(&text, 0..1, 100), NONE);
         assert_eq!(
             SearchHighlight::new("", CaseSensitivity::Sensitive, Current::AtCursor),
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn follows_the_case_sensitivity() {
-        let text = Buffer::new("A a");
+        let text = StringText::new("A a");
         let sensitive =
             SearchHighlight::new("a", CaseSensitivity::Sensitive, Current::AtCursor).unwrap();
         assert_eq!(sensitive.ranges(&text, 0..1, 100), [2..3]);
@@ -182,7 +182,7 @@ mod tests {
 
     /// 何を読んだかを覚える `TextSource`（写す長さを確かめる）
     struct Recording {
-        text: Buffer,
+        text: StringText,
         sliced: std::cell::RefCell<Vec<Range<usize>>>,
     }
 
@@ -219,7 +219,7 @@ mod tests {
     fn reads_only_a_little_past_the_requested_bytes() {
         let line = "fox bar ".repeat(100_000);
         let text = Recording {
-            text: Buffer::new(format!("{line}\n{line}\n")),
+            text: StringText::new(format!("{line}\n{line}\n")),
             sliced: std::cell::RefCell::default(),
         };
         let found = highlight("fox").ranges_within(&text, 0..2, &(800..840), 100);
@@ -238,13 +238,13 @@ mod tests {
     /// 範囲の終わりで始まって次の行へ続く一致も見つかる。読む所より先へ続く一致は、そこで切れる
     #[test]
     fn matches_running_past_the_requested_bytes() {
-        let text = Buffer::new(format!("{}\n{}\n", "a".repeat(40_000), "b".repeat(40_000)));
+        let text = StringText::new(format!("{}\n{}\n", "a".repeat(40_000), "b".repeat(40_000)));
         let found = highlight("a\\nb").ranges_within(&text, 0..2, &(39_990..40_001), 100);
         assert_eq!(found, [39_999..40_002]);
         let found = highlight("a+").ranges_within(&text, 0..2, &(0..10), 100);
         assert_eq!(found, [0..10 + OVERHANG]);
         // 文字の途中では切らない
-        let wide = Buffer::new("あ".repeat(40_000));
+        let wide = StringText::new("あ".repeat(40_000));
         let found = highlight("あ+").ranges_within(&wide, 0..1, &(0..10), 100);
         assert_eq!(found, [0..(10 + OVERHANG) / 3 * 3]);
     }
@@ -263,7 +263,7 @@ mod tests {
             len in 0usize..8,
             limit in 0usize..20,
         ) {
-            let buffer = Buffer::new(text.clone());
+            let buffer = StringText::new(text.clone());
             let Some(highlight) = SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor) else {
                 return Ok(());
             };
@@ -294,7 +294,7 @@ mod tests {
             width in 0usize..48,
             limit in 0usize..20,
         ) {
-            let buffer = Buffer::new(text);
+            let buffer = StringText::new(text);
             let Some(highlight) = SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor) else {
                 return Ok(());
             };
@@ -321,7 +321,7 @@ mod tests {
             pattern in proptest::sample::select(PATTERNS),
             cursor in 0usize..48,
         ) {
-            let buffer = Buffer::new(text);
+            let buffer = StringText::new(text);
             let Some(highlight) =
                 SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor)
             else {
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn while_typing_the_target_is_current() {
         use MarkKind::{Current as Now, Match};
-        let text = Buffer::new("foo bar foo\nbaz foo\n");
+        let text = StringText::new("foo bar foo\nbaz foo\n");
         let kinds = |current: Current, cursor: usize| {
             let highlight =
                 SearchHighlight::new("foo", CaseSensitivity::Insensitive, current).unwrap();

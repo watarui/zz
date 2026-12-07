@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::TabWidth;
-use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
+use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::{Language, Languages};
 
@@ -242,9 +242,9 @@ fn by_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
 }
 
 /// 行の区切りとセルの中の改行の既定。セルの中が知らない名前なら、行の区切りと同じ
-fn line_endings(line: &str, in_cell: &str) -> LineEndings {
+fn line_endings(line: &str, in_cell: &str) -> DefaultLineEndings {
     let line = by_name(&LineEnding::ALL, line).unwrap_or(LineEnding::Lf);
-    LineEndings {
+    DefaultLineEndings {
         line,
         in_cell: by_name(&LineEnding::ALL, in_cell).unwrap_or(line),
     }
@@ -305,7 +305,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SavedTab> {
             Access::Editable
         },
         options: ViewOptions {
-            wrap: to_override(entry.wrap),
+            soft_wrap: to_override(entry.wrap),
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
             table: to_override(entry.table),
@@ -349,7 +349,7 @@ fn to_entry(saved: &SavedTab) -> TabEntry<'_> {
         mixed_line_endings: snapshot.mixed_line_endings,
         unsaved: snapshot.changes == Changes::Unsaved,
         read_only: snapshot.access == Access::ReadOnly,
-        wrap: from_override(snapshot.options.wrap),
+        wrap: from_override(snapshot.options.soft_wrap),
         line_numbers: from_override(snapshot.options.line_numbers),
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),

@@ -7,7 +7,7 @@ use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tabs::DocumentId;
 use zz_core::command::CommandId;
-use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
 use super::{Host, HostFuture, Reveal};
@@ -296,7 +296,7 @@ impl MemoryHost {
 }
 
 impl Host for MemoryHost {
-    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
+    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
         self.exists(path).map_err(LoadError::Io)?;
         *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
         let bytes = lock(&self.files)
@@ -313,11 +313,7 @@ impl Host for MemoryHost {
         Some(self.resolve(path))
     }
 
-    fn load_file_as(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> Result<DecodedDocument, LoadError> {
+    fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
         self.exists(path).map_err(LoadError::Io)?;
         *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
         let bytes = lock(&self.files)

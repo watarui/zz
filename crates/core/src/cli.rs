@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::i18n::Language;
+use crate::i18n::UiLanguage;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 /// `--help` で出す使い方
@@ -46,7 +46,7 @@ pub enum Invocation {
     /// 版を出して終わる
     Version,
     /// キーの台帳（Markdown）を出して終わる。言語を書いたらその言語（設定ファイルは読まない）、なければ設定の言語
-    Keys(Option<Language>),
+    Keys(Option<UiLanguage>),
     /// ウインドウを出して、順に開く（空なら何も開かない）
     Run(Vec<Request>),
 }
@@ -156,8 +156,8 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                 "-V" | "--version" => return Ok(Invocation::Version),
                 "--keys" => {
                     let language = rest.next().and_then(|next| match next.to_str() {
-                        Some("ja") => Some(Language::Ja),
-                        Some("en") => Some(Language::En),
+                        Some("ja") => Some(UiLanguage::Ja),
+                        Some("en") => Some(UiLanguage::En),
                         _ => None,
                     });
                     return Ok(Invocation::Keys(language));
@@ -272,7 +272,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
@@ -355,11 +355,11 @@ mod tests {
     fn keys_takes_the_language_right_after_it() {
         assert_eq!(
             parse(&args(&["--keys", "ja"])),
-            Ok(Invocation::Keys(Some(Language::Ja)))
+            Ok(Invocation::Keys(Some(UiLanguage::Ja)))
         );
         assert_eq!(
             parse(&args(&["a.txt", "--keys", "en"])),
-            Ok(Invocation::Keys(Some(Language::En)))
+            Ok(Invocation::Keys(Some(UiLanguage::En)))
         );
         // すぐ後ろでなければ、ファイルの名前と同じく見ない
         assert_eq!(parse(&args(&["ja", "--keys"])), Ok(Invocation::Keys(None)));
@@ -616,7 +616,7 @@ mod tests {
     // ---- offset_at ----
 
     fn offset(text: &str, line: usize, column: usize) -> usize {
-        offset_at(&Buffer::new(text), Position { line, column })
+        offset_at(&StringText::new(text), Position { line, column })
     }
 
     #[test]
@@ -659,9 +659,9 @@ mod tests {
     }
 
     /// 行の全体を取り出したかと、範囲で写したバイトの数を数えるテキスト
-    /// （範囲の読み出しと文字の境界は、中の [`Buffer`] にそのまま尋ねる）
+    /// （範囲の読み出しと文字の境界は、中の [`StringText`] にそのまま尋ねる）
     struct LineReads {
-        buffer: Buffer,
+        buffer: StringText,
         lines: std::cell::Cell<usize>,
         sliced: std::cell::Cell<usize>,
     }
@@ -669,7 +669,7 @@ mod tests {
     impl LineReads {
         fn new(text: String) -> Self {
             Self {
-                buffer: Buffer::new(text),
+                buffer: StringText::new(text),
                 lines: std::cell::Cell::new(0),
                 sliced: std::cell::Cell::new(0),
             }
@@ -767,7 +767,7 @@ mod tests {
             line in prop_oneof![0..8usize, Just(usize::MAX)],
             column in prop_oneof![0..12usize, Just(usize::MAX)],
         ) {
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             let offset = offset_at(&buffer, Position { line, column });
             prop_assert!(text.is_char_boundary(offset));
             let expected_line = line.saturating_sub(1).min(buffer.line_count() - 1);

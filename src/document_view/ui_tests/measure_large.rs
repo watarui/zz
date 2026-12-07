@@ -28,7 +28,7 @@ use gpui_kit::{
     AppContext as _, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
-use zz_core::app::diff::{Granularity, Side};
+use zz_core::app::diff::{DiffInput, Granularity};
 use zz_core::sheet::Delimiter;
 
 use super::super::DocumentView;
@@ -375,7 +375,7 @@ fn measure_huge_table(cx: &mut TestAppContext) {
 /// 少し変えた CSV どうしを比べる（差分のタブを開くまで・計算が済んで描くまで・差分の一覧を動く）
 fn measure_diff(cx: &mut TestAppContext, old: &str) {
     eprintln!("csv: {} bytes, {} lines", old.len(), old.lines().count());
-    let side = |title: &str, text: Arc<str>| Side {
+    let side = |title: &str, text: Arc<str>| DiffInput {
         title: title.to_string(),
         text,
     };
@@ -543,7 +543,7 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
         old.lines().count(),
         new.lines().count()
     );
-    let side = |title: &str, text: String| Side {
+    let side = |title: &str, text: String| DiffInput {
         title: title.to_string(),
         text: text.into(),
     };

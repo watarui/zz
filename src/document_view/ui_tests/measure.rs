@@ -15,7 +15,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, Window, div,
 };
-use zz_core::app::diff::Side;
+use zz_core::app::diff::DiffInput;
 use zz_core::config::AppConfig;
 
 use super::{colored, open, table};
@@ -122,7 +122,7 @@ impl Render for Holder {
 
 /// 差分のタブを開いて「計算中」を描くまでと、裏の計算が済んで一覧を描くまでを測る
 fn compare(cx: &mut TestAppContext, label: &str, old: &Arc<str>, new: Arc<str>) {
-    let side = |title: &str, text: Arc<str>| Side {
+    let side = |title: &str, text: Arc<str>| DiffInput {
         title: title.to_string(),
         text,
     };

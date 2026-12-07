@@ -8,7 +8,7 @@
 //! ファイルから打ち始めて同じバッファにした）
 
 use super::Harness;
-use crate::text::Buffer;
+use crate::text::StringText;
 use crate::vim::Event;
 
 /// 新しいタブで打って足した終わりの空の行は、カーソルが離れても行のまま（`k` で上がって `j` で戻れる。
@@ -126,7 +126,7 @@ fn the_empty_last_line_is_forgotten_once_the_text_stops_ending_with_a_newline() 
     let mut vim = Harness::new("|");
     vim.keys("iabc<CR><Esc>kJ0");
     assert_eq!(vim.marked(), "|abc");
-    vim.text = Buffer::new("abc\n".to_string());
+    vim.text = StringText::new("abc\n".to_string());
     vim.keys("j");
     assert_eq!(vim.marked(), "|abc\n");
 }

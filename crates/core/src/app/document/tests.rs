@@ -1,6 +1,6 @@
 use super::*;
 use crate::encoding::DetectedLineEndings;
-use crate::text::Buffer;
+use crate::text::StringText;
 use crate::text::history::{EditHistory, TextPatch};
 use crate::vim::VimEffect;
 
@@ -12,7 +12,7 @@ fn config() -> AppConfig {
 fn revision(edits: usize) -> Revision {
     let mut history = EditHistory::new();
     for _ in 0..edits {
-        history.record(TextPatch::new(&Buffer::new(""), 0..0, "x").unwrap());
+        history.record(TextPatch::new(&StringText::new(""), 0..0, "x").unwrap());
         history.seal();
     }
     history.revision()
@@ -29,14 +29,14 @@ fn language(name: &str) -> Language {
 }
 
 /// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルのドキュメントを作る
-fn from_file(path: &str, document: &DecodedDocument) -> Document {
+fn from_file(path: &str, document: &DecodedFile) -> Document {
     let language = Languages::builtin().detect(path, &document.text);
     Document::from_file(PathBuf::from(path), document, language)
 }
 
 /// 読んだ結果（改行コードは `line_ending` の 1 種類）
-fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedDocument {
-    DecodedDocument {
+fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedFile {
+    DecodedFile {
         text: text.to_string(),
         encoding,
         line_endings: DetectedLineEndings::Uniform(line_ending),
@@ -44,7 +44,7 @@ fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> Decode
 }
 
 /// バイト列から読んだ結果
-fn decoded(raw: &str) -> DecodedDocument {
+fn decoded(raw: &str) -> DecodedFile {
     crate::encoding::decode(raw.as_bytes()).unwrap()
 }
 
@@ -81,7 +81,7 @@ fn choosing_a_line_ending_drops_the_mixed_record() {
 #[test]
 fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
     let mut file = from_file("/tmp/a.csv", &decoded("a,\"x\ny\"\r\nb,c\r\n"));
-    let split = LineEndings {
+    let split = DefaultLineEndings {
         line: LineEnding::Crlf,
         in_cell: LineEnding::Lf,
     };
@@ -105,7 +105,7 @@ fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
 /// セルの中の改行をそれぞれの既定で保存する（区切り文字は付帯情報に残す）
 #[test]
 fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
-    let split = LineEndings {
+    let split = DefaultLineEndings {
         line: LineEnding::Crlf,
         in_cell: LineEnding::Lf,
     };
@@ -238,7 +238,7 @@ fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
 }
 
 #[test]
-fn text_change_marks_unsaved_and_bumps_version() {
+fn text_change_marks_unsaved_and_bumps_generation() {
     let mut document = Document::scratch();
     let effects = document.handle(edited(1), &config());
     assert_eq!(
@@ -246,7 +246,7 @@ fn text_change_marks_unsaved_and_bumps_version() {
         [DocumentEffect::Highlight, DocumentEffect::Persist]
     );
     assert_eq!(document.changes(), Changes::Unsaved);
-    assert_eq!(document.version(), 1);
+    assert_eq!(document.generation(), 1);
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn load_file() {
     // CSV で行が CRLF、セルの中の改行がない: セルの中の既定は LF
     assert_eq!(
         document.line_endings(),
-        LineEndings {
+        DefaultLineEndings {
             line: LineEnding::Crlf,
             in_cell: LineEnding::Lf
         }
@@ -321,11 +321,11 @@ fn text_change_from_reload_keeps_the_document_saved() {
         },
         &config(),
     );
-    let version = document.version();
+    let version = document.generation();
     let effects = document.handle(edited(2), &config());
     assert_eq!(document.changes(), Changes::Saved);
     assert!(effects.contains(&DocumentEffect::Highlight));
-    assert!(document.version() > version, "テキストは変わった");
+    assert!(document.generation() > version, "テキストは変わった");
     document.handle(edited(3), &config());
     assert_eq!(document.changes(), Changes::Unsaved);
 }
@@ -355,14 +355,20 @@ fn save_as_detects_language() {
     );
     assert_eq!(document.language(), &language("TSV"));
     assert_eq!(document.changes(), Changes::Saved);
-    assert_eq!(document.title(&Buffer::new("a\tb")).to_string(), "x.tsv");
+    assert_eq!(
+        document.title(&StringText::new("a\tb")).to_string(),
+        "x.tsv"
+    );
 }
 
 #[test]
 fn view_options_are_per_tab_and_survive_config_reload() {
     let mut config = config();
     let mut document = Document::scratch();
-    assert!(document.wraps(&config), "既定は設定ファイルの soft_wrap");
+    assert!(
+        document.soft_wraps(&config),
+        "既定は設定ファイルの soft_wrap"
+    );
     assert_eq!(
         document.handle(
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
@@ -370,9 +376,12 @@ fn view_options_are_per_tab_and_survive_config_reload() {
         ),
         [DocumentEffect::Persist]
     );
-    assert!(!document.wraps(&config));
+    assert!(!document.soft_wraps(&config));
     config.editor.soft_wrap = true;
-    assert!(!document.wraps(&config), "切り替えたタブは設定に従わない");
+    assert!(
+        !document.soft_wraps(&config),
+        "切り替えたタブは設定に従わない"
+    );
 
     assert!(document.shows_line_numbers(&config));
     assert!(!document.shows_invisibles(&config));
@@ -492,24 +501,27 @@ fn csv_and_tsv_wrap_by_their_own_setting() {
     let mut config = AppConfig::default();
     assert!(config.editor.soft_wrap && !config.csv.soft_wrap);
     let mut document = Document::scratch();
-    assert!(document.wraps(&config));
+    assert!(document.soft_wraps(&config));
     document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
-    assert!(!document.wraps(&config), "CSV は折り返さない");
+    assert!(!document.soft_wraps(&config), "CSV は折り返さない");
     document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
-    assert!(!document.wraps(&config));
+    assert!(!document.soft_wraps(&config));
     config.csv.soft_wrap = true;
-    assert!(document.wraps(&config), "設定で折り返す");
+    assert!(document.soft_wraps(&config), "設定で折り返す");
     config.csv.soft_wrap = false;
     // 折り返しのボタン・`:set wrap` は、CSV の既定から切り替える
     document.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
         &config,
     );
-    assert!(document.wraps(&config));
+    assert!(document.soft_wraps(&config));
     config.editor.soft_wrap = false;
-    assert!(document.wraps(&config), "切り替えたタブは設定に従わない");
+    assert!(
+        document.soft_wraps(&config),
+        "切り替えたタブは設定に従わない"
+    );
     document.handle(DocumentEvent::SetLanguage(language("JSON")), &config);
-    assert!(document.wraps(&config));
+    assert!(document.soft_wraps(&config));
 }
 
 /// 差分の一覧は読み取り専用で、作るときに決めた折り返しを、設定を変えても保つ（`:set wrap` では変えられる）
@@ -519,14 +531,14 @@ fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
     for wrap in [true, false] {
         let mut document = Document::listing(wrap);
         assert_eq!(document.access(), Access::ReadOnly);
-        assert_eq!(document.wraps(&config), wrap);
+        assert_eq!(document.soft_wraps(&config), wrap);
         config.editor.soft_wrap = !config.editor.soft_wrap;
-        assert_eq!(document.wraps(&config), wrap, "設定には従わない");
+        assert_eq!(document.soft_wraps(&config), wrap, "設定には従わない");
         document.handle(
             DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
             &config,
         );
-        assert_eq!(document.wraps(&config), !wrap);
+        assert_eq!(document.soft_wraps(&config), !wrap);
     }
 }
 
@@ -578,7 +590,7 @@ fn toggle_laws() {
 #[test]
 fn scratch_title_is_first_line() {
     let document = Document::scratch();
-    let title = |text: &str| document.title(&Buffer::new(text));
+    let title = |text: &str| document.title(&StringText::new(text));
     assert_eq!(title(""), Title::Untitled);
     assert_eq!(
         title("\n  \n  hello world \nnext"),
@@ -594,15 +606,15 @@ fn scratch_title_is_first_line() {
 /// 空のスクラッチパッドのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
 #[test]
 fn only_the_untitled_title_is_translated() {
-    use crate::i18n::Language as Ui;
+    use crate::i18n::UiLanguage as Ui;
     let document = Document::scratch();
-    assert_eq!(document.title(&Buffer::new("")).to_string(), "Untitled");
+    assert_eq!(document.title(&StringText::new("")).to_string(), "Untitled");
     assert_eq!(
-        document.title(&Buffer::new("")).render(Ui::Ja),
+        document.title(&StringText::new("")).render(Ui::Ja),
         crate::i18n::translate(Ui::Ja, "Untitled")
     );
     assert_eq!(
-        document.title(&Buffer::new("Untitled")).render(Ui::Ja),
+        document.title(&StringText::new("Untitled")).render(Ui::Ja),
         "Untitled"
     );
 }
@@ -846,7 +858,7 @@ fn restore_from_saved_metadata() {
     assert_eq!(restored.snapshot(), document.snapshot());
     assert_eq!(restored.changes(), Changes::Unsaved);
     assert_eq!(restored.access(), Access::ReadOnly);
-    assert!(!restored.wraps(&config()));
+    assert!(!restored.soft_wraps(&config()));
     assert_eq!(restored.header_row(), Some(2));
     assert_eq!(restored.language(), &language("CSV"));
     // 読み込んだときの文字コード・改行コードと、タブごとの表示の切り替えも残る
@@ -880,9 +892,9 @@ fn saving_a_file_keeps_its_language() {
 
 /// 読み直すたびに版が上がる（色分けなどの作り直しの合図）
 #[test]
-fn loading_bumps_the_version() {
+fn loading_bumps_the_generation() {
     let mut document = Document::scratch();
-    let before = document.version();
+    let before = document.generation();
     document.handle(
         DocumentEvent::Loaded {
             path: PathBuf::from("/tmp/x.txt"),
@@ -891,7 +903,7 @@ fn loading_bumps_the_version() {
         },
         &config(),
     );
-    assert_eq!(document.version(), before + 1);
+    assert_eq!(document.generation(), before + 1);
 }
 
 /// スクラッチパッドの題名は先頭の 400 バイトほどだけから探す
@@ -899,10 +911,10 @@ fn loading_bumps_the_version() {
 fn scratch_title_looks_only_near_the_top() {
     let document = Document::scratch();
     let late = format!("{}abc", "\n".repeat(400));
-    assert_eq!(document.title(&Buffer::new(late)), Title::Untitled);
+    assert_eq!(document.title(&StringText::new(late)), Title::Untitled);
     let early = format!("{}abc", "\n".repeat(399));
     assert_eq!(
-        document.title(&Buffer::new(early)),
+        document.title(&StringText::new(early)),
         Title::Text("abc".into())
     );
 }
@@ -923,22 +935,22 @@ fn notices_read_in_english() {
 fn close_check_conditions() {
     let mut scratch = Document::scratch();
     assert_eq!(
-        scratch.close_check(&Buffer::new(" \n\t")),
+        scratch.close_check(&StringText::new(" \n\t")),
         CloseCheck::Close
     );
     scratch.handle(edited(1), &config());
     assert_eq!(
-        scratch.close_check(&Buffer::new("\nmemo")),
+        scratch.close_check(&StringText::new("\nmemo")),
         CloseCheck::Confirm(Loss::ScratchContent)
     );
     let mut file = from_file(
         "/tmp/a.txt",
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
     );
-    assert_eq!(file.close_check(&Buffer::new("x")), CloseCheck::Close);
+    assert_eq!(file.close_check(&StringText::new("x")), CloseCheck::Close);
     file.handle(edited(1), &config());
     assert_eq!(
-        file.close_check(&Buffer::new("")),
+        file.close_check(&StringText::new("")),
         CloseCheck::Confirm(Loss::UnsavedChanges)
     );
 }
@@ -947,8 +959,8 @@ fn close_check_conditions() {
 /// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
 #[test]
 fn a_generated_tab_is_disposable_until_written_in() {
-    let text = Buffer::new("# zz keys\n\nmany lines\n");
-    let mut generated = Document::generated(Language::default());
+    let text = StringText::new("# zz keys\n\nmany lines\n");
+    let mut generated = Document::disposable(Language::default());
     assert_eq!(generated.access(), Access::ReadOnly);
     assert!(generated.is_disposable());
     assert_eq!(generated.close_check(&text), CloseCheck::Close);

@@ -21,7 +21,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::Buffer;
+use crate::text::StringText;
 use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
@@ -664,7 +664,7 @@ fn a_mark_past_the_end_shows_the_last_line_and_long_lines_are_cut() {
 /// 行や全体を丸ごと取り出した回数と、取り出した範囲のいちばん長いものを覚えるテキスト
 /// （とても長い 1 行で重くならないことを確かめる）
 struct HeadOnly {
-    buffer: Buffer,
+    buffer: StringText,
     whole_reads: Cell<usize>,
     longest_slice: Cell<usize>,
 }
@@ -717,7 +717,7 @@ fn a_mark_on_a_huge_line_reads_only_its_head() {
     }
     harness.keys("'");
     let text = HeadOnly {
-        buffer: Buffer::new(huge),
+        buffer: StringText::new(huge),
         whole_reads: Cell::new(0),
         longest_slice: Cell::new(0),
     };

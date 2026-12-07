@@ -16,7 +16,7 @@ use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, Location, Snapshot};
 use zz_core::app::tabs::{DocumentId, Tabs};
 use zz_core::cli::Launch;
-use zz_core::encoding::{DecodedDocument, OriginalLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
 
 use super::{Open, Workspace};
@@ -200,7 +200,7 @@ pub(super) fn restore(saved: Option<Session>) -> (Tabs, Vec<SavedTab>) {
 /// 読めない・混在がなくなっていたら（外で書き換えられた）、記録なしで既定だけで保存する
 pub(super) fn open_saved<E: Display>(
     saved: SavedTab,
-    read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, E>,
+    read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
 ) -> Result<Open, String> {
     let mut snapshot = saved.snapshot;
     let mut original = None;
@@ -244,7 +244,7 @@ pub(super) fn open_saved<E: Display>(
 fn mixed_record<E: Display>(
     path: &Path,
     snapshot: &Snapshot,
-    read: &impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, E>,
+    read: &impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
 ) -> Option<OriginalLineEndings> {
     match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
         Ok(loaded) => judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original,
@@ -292,11 +292,11 @@ mod tests {
     }
 
     /// `/gone/` の下は読めず、ほかはパスを中身として返す
-    fn read(path: &Path, encoding: Option<TextEncoding>) -> Result<DecodedDocument, String> {
+    fn read(path: &Path, encoding: Option<TextEncoding>) -> Result<DecodedFile, String> {
         if path.starts_with("/gone") {
             Err("no such file".to_string())
         } else {
-            Ok(DecodedDocument {
+            Ok(DecodedFile {
                 text: format!("contents of {}", path.display()),
                 encoding: encoding.unwrap_or(TextEncoding::Utf8),
                 line_endings: zz_core::encoding::DetectedLineEndings::None,
@@ -307,7 +307,7 @@ mod tests {
     /// バイト列のファイル 1 つを、本物と同じく文字コードを指定して（なければ判別して）読む
     fn read_bytes(
         bytes: &[u8],
-    ) -> impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedDocument, String> {
+    ) -> impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, String> {
         move |_, encoding| {
             match encoding {
                 Some(encoding) => zz_core::encoding::decode_as(bytes, encoding),
@@ -325,7 +325,7 @@ mod tests {
     ) -> SavedTab {
         let mut saved = file(1, path);
         saved.snapshot.encoding = encoding;
-        saved.snapshot.line_endings = zz_core::encoding::LineEndings::uniform(line_ending);
+        saved.snapshot.line_endings = zz_core::encoding::DefaultLineEndings::uniform(line_ending);
         saved
     }
 

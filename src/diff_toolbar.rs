@@ -14,7 +14,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::diff::{Diff, Direction, Layout, Scope, Status};
+use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffProgress, DiffScope};
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
@@ -45,12 +45,12 @@ pub enum Wrap {
 fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
     let counts = diff.counts();
     let summary = match diff.status() {
-        Status::Computing => t("Computing…").to_string(),
-        Status::Ready(_) if diff.is_identical() => t("No differences").to_string(),
-        Status::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
+        DiffProgress::Computing => t("Computing…").to_string(),
+        DiffProgress::Ready(_) if diff.is_identical() => t("No differences").to_string(),
+        DiffProgress::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
     };
     // 比べきれなかったときは、変わった所をまとめて置き換えにしたと知らせる
-    let simplified = (diff.status() == Status::Ready(Precision::Coarse)).then(|| {
+    let simplified = (diff.status() == DiffProgress::Ready(Precision::Coarse)).then(|| {
         div()
             .id("diff-simplified")
             .flex_none()
@@ -73,11 +73,11 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
     let theme = cx.theme().clone();
     let (summary, simplified) = summary(diff, &theme);
     let (arrow, hint) = match diff.direction() {
-        Direction::LeftToRight => (
+        CompareDirection::LeftToRight => (
             IconName::ArrowRight,
             t("The left side is the original. Click to swap sides"),
         ),
-        Direction::RightToLeft => (
+        CompareDirection::RightToLeft => (
             IconName::ArrowLeft,
             t("The right side is the original. Click to swap sides"),
         ),
@@ -91,7 +91,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
     };
     let layout = diff.layout();
     let layout_button =
-        |id: &'static str, icon: IconName, tooltip: &'static str, wanted: Layout| {
+        |id: &'static str, icon: IconName, tooltip: &'static str, wanted: DiffLayout| {
             Button::new(id)
                 .ghost()
                 .xsmall()
@@ -108,13 +108,13 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
         "diff-unified",
         IconName::Rows2,
         t("Unified View"),
-        Layout::Unified,
+        DiffLayout::Unified,
     );
     let split = layout_button(
         "diff-split",
         IconName::Columns2,
         t("Split View"),
-        Layout::Split,
+        DiffLayout::Split,
     );
     let wrap_button = (wrap != Wrap::Hidden).then(|| {
         Button::new("diff-wrap")
@@ -161,7 +161,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
                 .xsmall()
                 .icon(IconName::ListFilter)
                 .tooltip(t("Show Changes Only"))
-                .selected(diff.scope() == Scope::Changes)
+                .selected(diff.scope() == DiffScope::Changes)
                 .on_click(cx.listener(|this, _, window, cx| this.on_toggle_scope(window, cx))),
         )
 }

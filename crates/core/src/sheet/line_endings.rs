@@ -1,6 +1,6 @@
 //! 改行コードの混在の扱い（読み込んだときの判定と、保存するときの改行コード）。
 //!
-//! メモリ上のテキストは LF だけ。読み込んだときに、新しく増えた改行の既定（[`LineEndings`]）を決め、
+//! メモリ上のテキストは LF だけ。読み込んだときに、新しく増えた改行の既定（[`DefaultLineEndings`]）を決め、
 //! 既定だけでは元どおりに書けない混在したファイルは、改行ごとの記録（[`OriginalLineEndings`]）を持つ。
 //! 保存するときは、読み込んだときの行と比べて、変わっていない行の改行コードを引き継ぎ、増えた行は既定で書く。
 //! CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける（`line_breaks`）。
@@ -16,7 +16,8 @@ use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 use super::{Delimiter, line_breaks};
 use crate::encoding::line_ending::line_hashes;
 use crate::encoding::{
-    BreakKind, DetectedLineEndings, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings,
+    BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,
+    SaveLineEndings,
 };
 use crate::transform::line_diff::passed;
 
@@ -28,7 +29,7 @@ pub const TIME_LIMIT: Duration = Duration::from_millis(200);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judged {
     /// 新しく増えた改行の既定
-    pub defaults: LineEndings,
+    pub defaults: DefaultLineEndings,
     /// 既定だけでは元どおりに書けないときの、改行ごとの記録
     pub original: Option<OriginalLineEndings>,
 }
@@ -38,7 +39,7 @@ pub struct Judged {
 #[must_use]
 pub fn judge(text: &str, detected: &DetectedLineEndings, delimiter: Option<Delimiter>) -> Judged {
     let uniform = |ending| Judged {
-        defaults: LineEndings::uniform(ending),
+        defaults: DefaultLineEndings::uniform(ending),
         original: None,
     };
     match detected {
@@ -51,7 +52,7 @@ pub fn judge(text: &str, detected: &DetectedLineEndings, delimiter: Option<Delim
                 && !line_breaks(text, delimiter).contains(&BreakKind::InCell);
             if excel {
                 Judged {
-                    defaults: LineEndings {
+                    defaults: DefaultLineEndings {
                         line: LineEnding::Crlf,
                         in_cell: LineEnding::Lf,
                     },
@@ -77,9 +78,9 @@ pub fn judge(text: &str, detected: &DetectedLineEndings, delimiter: Option<Delim
                 majority(of(BreakKind::Line)),
                 majority(of(BreakKind::InCell)),
             ) {
-                (Some(line), Some(in_cell)) => LineEndings { line, in_cell },
+                (Some(line), Some(in_cell)) => DefaultLineEndings { line, in_cell },
                 // セルの中に改行がない
-                (Some(line), None) => LineEndings {
+                (Some(line), None) => DefaultLineEndings {
                     line,
                     in_cell: if delimiter.is_some() && line == LineEnding::Crlf {
                         LineEnding::Lf
@@ -88,8 +89,8 @@ pub fn judge(text: &str, detected: &DetectedLineEndings, delimiter: Option<Delim
                     },
                 },
                 // 行の区切りがない（ファイル全体が 1 つの複数行のセルなど）
-                (None, Some(in_cell)) => LineEndings::uniform(in_cell),
-                (None, None) => LineEndings::uniform(LineEnding::Lf),
+                (None, Some(in_cell)) => DefaultLineEndings::uniform(in_cell),
+                (None, None) => DefaultLineEndings::uniform(LineEnding::Lf),
             };
             let reproduced = all
                 .iter()
@@ -133,7 +134,7 @@ fn majority(endings: impl Iterator<Item = LineEnding>) -> Option<LineEnding> {
 pub(crate) fn for_save(
     text: &str,
     delimiter: Option<Delimiter>,
-    defaults: LineEndings,
+    defaults: DefaultLineEndings,
     original: Option<&OriginalLineEndings>,
     deadline: Option<Instant>,
 ) -> SaveLineEndings {
@@ -212,7 +213,7 @@ fn collapse(endings: Vec<LineEnding>, fallback: LineEnding) -> SaveLineEndings {
 pub(crate) fn after_save(
     text: &str,
     delimiter: Option<Delimiter>,
-    defaults: LineEndings,
+    defaults: DefaultLineEndings,
     saved: &SaveLineEndings,
 ) -> Option<OriginalLineEndings> {
     if *saved == SaveLineEndings::Uniform(defaults.line)
@@ -263,20 +264,23 @@ mod tests {
         String::from_utf8(encode(text, TextEncoding::Utf8, &save).unwrap()).unwrap()
     }
 
-    fn split(line: LineEnding, in_cell: LineEnding) -> LineEndings {
-        LineEndings { line, in_cell }
+    fn split(line: LineEnding, in_cell: LineEnding) -> DefaultLineEndings {
+        DefaultLineEndings { line, in_cell }
     }
 
     #[test]
     fn judges_each_kind_of_file() {
         // 改行なし
-        assert_eq!(read("a,b", CSV).1.defaults, LineEndings::uniform(Lf));
+        assert_eq!(read("a,b", CSV).1.defaults, DefaultLineEndings::uniform(Lf));
         // 1 種類
         assert_eq!(
             read("a\r\nb\r\n", None).1.defaults,
-            LineEndings::uniform(Crlf)
+            DefaultLineEndings::uniform(Crlf)
         );
-        assert_eq!(read("a\rb", None).1.defaults, LineEndings::uniform(Cr));
+        assert_eq!(
+            read("a\rb", None).1.defaults,
+            DefaultLineEndings::uniform(Cr)
+        );
         // CSV で行が CRLF、セルの中の改行がない: セルの中は LF（Excel / スプレッドシート）
         let (_, judged) = read("a,b\r\nc,d\r\n", CSV);
         assert_eq!(judged.defaults, split(Crlf, Lf));
@@ -284,11 +288,11 @@ mod tests {
         // 同じ CRLF でも、CSV でなければそろえる
         assert_eq!(
             read("a,b\r\nc,d\r\n", None).1.defaults,
-            LineEndings::uniform(Crlf)
+            DefaultLineEndings::uniform(Crlf)
         );
         // セルの中にも CRLF がある CSV は、すべて CRLF
         let (_, judged) = read("a,\"x\r\ny\"\r\nc,d\r\n", CSV);
-        assert_eq!(judged.defaults, LineEndings::uniform(Crlf));
+        assert_eq!(judged.defaults, DefaultLineEndings::uniform(Crlf));
         assert_eq!(judged.original, None);
         // Excel 型（行は CRLF、セルの中は LF）: 既定だけで書けるので記録は持たない
         let (_, judged) = read("a,\"x\ny\"\r\nc,d\r\n", CSV);
@@ -299,7 +303,7 @@ mod tests {
     #[test]
     fn mixed_files_keep_a_record_and_take_the_majority() {
         let (_, judged) = read("a\r\nb\nc\r\nd", None);
-        assert_eq!(judged.defaults, LineEndings::uniform(Crlf));
+        assert_eq!(judged.defaults, DefaultLineEndings::uniform(Crlf));
         let original = judged.original.unwrap();
         assert_eq!(
             original.endings(),
@@ -312,10 +316,13 @@ mod tests {
         // 末尾に改行がなければ、行が改行より 1 つ多い
         assert_eq!(original.lines().len(), 4);
         // 同数なら先に出てきたほう
-        assert_eq!(read("a\nb\r\n", None).1.defaults, LineEndings::uniform(Lf));
+        assert_eq!(
+            read("a\nb\r\n", None).1.defaults,
+            DefaultLineEndings::uniform(Lf)
+        );
         assert_eq!(
             read("a\r\nb\n", None).1.defaults,
-            LineEndings::uniform(Crlf)
+            DefaultLineEndings::uniform(Crlf)
         );
         // CSV で行の区切りが混在し、セルの中の改行がない: 行の多数派が CRLF ならセルの中は LF
         let (_, judged) = read("a\r\nb\r\nc\n", CSV);
@@ -323,7 +330,7 @@ mod tests {
         assert!(judged.original.is_some());
         // 行の区切りがない（全体が 1 つの複数行のセル）: 行の区切りもセルの中の多数派
         let (_, judged) = read("\"a\nb\r\nc\nd\"", CSV);
-        assert_eq!(judged.defaults, LineEndings::uniform(Lf));
+        assert_eq!(judged.defaults, DefaultLineEndings::uniform(Lf));
         assert!(judged.original.is_some());
         // セルの中が混在、行は CRLF だけ
         let (_, judged) = read("\"a\nb\r\nc\n\"\r\nx\r\n", CSV);
@@ -336,11 +343,11 @@ mod tests {
     fn the_majority_wins_even_when_it_comes_later() {
         assert_eq!(
             read("a\nb\r\nc\r\n", None).1.defaults,
-            LineEndings::uniform(Crlf)
+            DefaultLineEndings::uniform(Crlf)
         );
         assert_eq!(
             read("a\rb\nc\rd\ne\n", None).1.defaults,
-            LineEndings::uniform(Lf)
+            DefaultLineEndings::uniform(Lf)
         );
     }
 
@@ -350,7 +357,7 @@ mod tests {
     fn lines_replaced_by_a_different_number_of_lines_use_the_default() {
         let raw = "a\r\nb\nc\r\nd\n";
         let (_, judged) = read(raw, None);
-        assert_eq!(judged.defaults, LineEndings::uniform(Crlf));
+        assert_eq!(judged.defaults, DefaultLineEndings::uniform(Crlf));
         assert_eq!(
             write("a\nX\nY\nc\nd\n", None, &judged),
             "a\r\nX\r\nY\r\nc\r\nd\n"
@@ -421,7 +428,7 @@ mod tests {
 
     #[test]
     fn saving_updates_the_record() {
-        let defaults = LineEndings::uniform(Crlf);
+        let defaults = DefaultLineEndings::uniform(Crlf);
         assert_eq!(
             after_save("a\nb\n", None, defaults, &SaveLineEndings::Uniform(Crlf)),
             None

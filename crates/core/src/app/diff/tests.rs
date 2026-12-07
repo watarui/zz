@@ -1,7 +1,7 @@
 use super::*;
 
-fn side(title: &str, text: &str) -> Side {
-    Side {
+fn side(title: &str, text: &str) -> DiffInput {
+    DiffInput {
         title: title.to_string(),
         text: Arc::from(text),
     }
@@ -26,14 +26,14 @@ fn past() -> Instant {
 }
 
 fn unified(diff: &Diff) -> Option<Listing> {
-    match diff.listings(Language::En)? {
+    match diff.listings(UiLanguage::En)? {
         Listings::Unified(listing) => Some(listing),
         Listings::Split { .. } => None,
     }
 }
 
 fn split(diff: &Diff) -> Option<(Listing, Listing)> {
-    match diff.listings(Language::En)? {
+    match diff.listings(UiLanguage::En)? {
         Listings::Split { left, right } => Some((left, right)),
         Listings::Unified(_) => None,
     }
@@ -42,9 +42,9 @@ fn split(diff: &Diff) -> Option<(Listing, Listing)> {
 #[test]
 fn starts_unified_with_changes_only() {
     let diff = diff("a\nb\n", "a\nc\n");
-    assert_eq!(diff.layout(), Layout::Unified);
-    assert_eq!(diff.scope(), Scope::Changes);
-    assert_eq!(diff.status(), Status::Ready(Precision::Exact));
+    assert_eq!(diff.layout(), DiffLayout::Unified);
+    assert_eq!(diff.scope(), DiffScope::Changes);
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Exact));
     assert_eq!(
         diff.counts(),
         Counts {
@@ -60,9 +60,9 @@ fn starts_unified_with_changes_only() {
 #[test]
 fn computing_until_the_job_is_finished() {
     let (mut diff, job) = Diff::new(side("前", "a\n"), side("後", "b\n"));
-    assert_eq!(diff.status(), Status::Computing);
+    assert_eq!(diff.status(), DiffProgress::Computing);
     assert!(diff.lines().is_empty());
-    assert_eq!(diff.listings(Language::En), None);
+    assert_eq!(diff.listings(UiLanguage::En), None);
     assert_eq!(diff.counts(), Counts::default());
     assert!(!diff.is_identical());
     assert_eq!(diff.title(), "前 ↔ 後");
@@ -70,8 +70,8 @@ fn computing_until_the_job_is_finished() {
     diff.toggle_layout();
     assert!(matches!(diff.lines(), Lines::Split(rows) if rows.is_empty()));
     finish(&mut diff, job);
-    assert_eq!(diff.status(), Status::Ready(Precision::Exact));
-    assert_eq!(diff.layout(), Layout::Split);
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Exact));
+    assert_eq!(diff.layout(), DiffLayout::Split);
     assert_eq!(diff.lines().len(), 1);
     assert!(split(&diff).is_some());
 }
@@ -85,7 +85,7 @@ fn results_of_jobs_asked_before_a_switch_are_dropped() {
         !diff.finish(first.clone().run(None)),
         "向きを逆にする前の結果"
     );
-    assert_eq!(diff.status(), Status::Computing);
+    assert_eq!(diff.status(), DiffProgress::Computing);
     let third = diff.toggle_scope();
     assert!(!diff.finish(second.run(None)), "範囲を変える前の結果");
     assert!(diff.finish(third.clone().run(None)));
@@ -101,7 +101,7 @@ fn results_of_jobs_asked_before_a_switch_are_dropped() {
 fn a_job_past_its_deadline_is_marked_coarse() {
     let (mut diff, job) = Diff::new(side("前", "a\nb\nc\n"), side("後", "a\nc\nd\n"));
     assert!(diff.finish(job.run(Some(past()))));
-    assert_eq!(diff.status(), Status::Ready(Precision::Coarse));
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Coarse));
     // 変わった所（b c → c d）をまとめて置き換える
     assert_eq!(
         unified(&diff).map(|listing| listing.text().to_string()),
@@ -114,12 +114,12 @@ fn toggling_layout_keeps_counts() {
     let mut diff = diff("a\nb\n", "a\nc\nd\n");
     let counts = diff.counts();
     diff.toggle_layout();
-    assert_eq!(diff.layout(), Layout::Split);
+    assert_eq!(diff.layout(), DiffLayout::Split);
     assert!(matches!(diff.lines(), Lines::Split(_)));
     assert_eq!(diff.counts(), counts);
     assert_eq!(&*diff.old().text, "a\nb\n");
     diff.toggle_layout();
-    assert_eq!(diff.layout(), Layout::Unified);
+    assert_eq!(diff.layout(), DiffLayout::Unified);
 }
 
 #[test]
@@ -140,8 +140,8 @@ fn all_scope_has_no_skipped_lines() {
     };
     assert_eq!(skipped(&diff), 2);
     let job = diff.toggle_scope();
-    assert_eq!(diff.scope(), Scope::All);
-    assert_eq!(diff.status(), Status::Computing);
+    assert_eq!(diff.scope(), DiffScope::All);
+    assert_eq!(diff.status(), DiffProgress::Computing);
     finish(&mut diff, job);
     assert_eq!(skipped(&diff), 0);
     // 20 行のうち 1 行が変わった: 19 行 + 削除 1 + 追加 1
@@ -151,11 +151,11 @@ fn all_scope_has_no_skipped_lines() {
 #[test]
 fn reverse_swaps_old_and_new_but_keeps_title_order() {
     let mut diff = diff("a\n", "a\nb\n");
-    assert_eq!(diff.direction(), Direction::LeftToRight);
+    assert_eq!(diff.direction(), CompareDirection::LeftToRight);
     assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
     let job = diff.reverse();
     finish(&mut diff, job);
-    assert_eq!(diff.direction(), Direction::RightToLeft);
+    assert_eq!(diff.direction(), CompareDirection::RightToLeft);
     assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
     assert_eq!(diff.old().title, "後");
     assert_eq!(
@@ -166,7 +166,7 @@ fn reverse_swaps_old_and_new_but_keeps_title_order() {
     // もう一度逆にすると元に戻る
     let job = diff.reverse();
     finish(&mut diff, job);
-    assert_eq!(diff.direction(), Direction::LeftToRight);
+    assert_eq!(diff.direction(), CompareDirection::LeftToRight);
     assert_eq!((diff.counts().added, diff.counts().removed), (1, 0));
 }
 
@@ -190,14 +190,8 @@ fn unified_listing_has_kind_and_line_numbers() {
         ]
     );
     // 変わった文字（x と y）の範囲は、テキスト全体のオフセット
-    assert_eq!(
-        listing.lines()[1].highlights.as_slice().first(),
-        Some(&(3..4))
-    );
-    assert_eq!(
-        listing.lines()[2].highlights.as_slice().first(),
-        Some(&(6..7))
-    );
+    assert_eq!(listing.lines()[1].changed.as_slice().first(), Some(&(3..4)));
+    assert_eq!(listing.lines()[2].changed.as_slice().first(), Some(&(6..7)));
 }
 
 /// 最後の改行の有無だけが違えば、最後の行を削除と追加にし、改行のない側に印の行を出す。
@@ -236,7 +230,7 @@ fn a_missing_final_newline_is_listed_with_a_marker() {
     assert_eq!(left.lines()[2].kind, LineKind::Filler);
     assert_eq!(right.lines()[2].kind, LineKind::NoNewline(Version::New));
     // 日本語でも出す
-    let japanese = match diff.listings(Language::Ja) {
+    let japanese = match diff.listings(UiLanguage::Ja) {
         Some(Listings::Split { right, .. }) => right.text().to_string(),
         _ => String::new(),
     };
@@ -305,7 +299,7 @@ proptest::proptest! {
         if split { diff.toggle_layout(); }
         let job = if all { diff.toggle_scope() } else { job };
         proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
-        let listings = match diff.listings(Language::En) {
+        let listings = match diff.listings(UiLanguage::En) {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => {
                 proptest::prop_assert_eq!(left.lines().len(), right.lines().len());
@@ -323,7 +317,7 @@ proptest::proptest! {
             proptest::prop_assert_eq!(lines.len(), listing.lines().len());
             let mut start = 0;
             for (text, info) in lines.iter().zip(listing.lines()) {
-                for range in &info.highlights {
+                for range in &info.changed {
                     proptest::prop_assert!(start <= range.start && range.end <= start + text.len());
                     proptest::prop_assert!(listing.text().is_char_boundary(range.start));
                     proptest::prop_assert!(listing.text().is_char_boundary(range.end));
@@ -335,7 +329,13 @@ proptest::proptest! {
 }
 
 /// 最初からその向き・並べ方・範囲で作って計算した差分
-fn built(old: &str, new: &str, direction: Direction, layout: Layout, scope: Scope) -> Diff {
+fn built(
+    old: &str,
+    new: &str,
+    direction: CompareDirection,
+    layout: DiffLayout,
+    scope: DiffScope,
+) -> Diff {
     let (mut diff, _) = Diff::new(side("", old), side("", new));
     diff.direction = direction;
     diff.layout = layout;
@@ -366,12 +366,12 @@ proptest::proptest! {
         }
         for _ in 0..toggles { toggled.toggle_layout(); }
         let (first, second) = if reversed { (&new, &old) } else { (&old, &new) };
-        let scope = if all { Scope::All } else { Scope::Changes };
+        let scope = if all { DiffScope::All } else { DiffScope::Changes };
         let fresh = built(first, second, toggled.direction(), toggled.layout(), scope);
         proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
         proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
         proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());
-        proptest::prop_assert_eq!(toggled.listings(Language::En), fresh.listings(Language::En));
+        proptest::prop_assert_eq!(toggled.listings(UiLanguage::En), fresh.listings(UiLanguage::En));
     }
 }
 
@@ -393,11 +393,11 @@ proptest::proptest! {
             proptest::prop_assert!(diff.finish(job.run(deadline)));
         }
         let job = diff.toggle_scope();
-        proptest::prop_assert_eq!(diff.status(), Status::Computing);
+        proptest::prop_assert_eq!(diff.status(), DiffProgress::Computing);
         proptest::prop_assert!(diff.finish(job.run(deadline)));
         let all = side_by_side(&old, &new, usize::MAX, deadline, Unit::Grapheme);
         proptest::prop_assert_eq!(diff.lines(), Lines::Split(&all.rows));
-        proptest::prop_assert_eq!(diff.status(), Status::Ready(all.precision));
+        proptest::prop_assert_eq!(diff.status(), DiffProgress::Ready(all.precision));
         proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&all.rows));
         proptest::prop_assert_eq!(diff.is_identical(), old == new);
 
@@ -452,7 +452,7 @@ fn changed_parts(old: &str, new: &str, granularity: Granularity) -> (Vec<String>
             .lines()
             .iter()
             .filter(|line| line.kind == kind)
-            .flat_map(|line| &line.highlights)
+            .flat_map(|line| &line.changed)
             .map(|range| listing.text()[range.clone()].to_string())
             .collect()
     };
@@ -494,18 +494,21 @@ fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
         Diff::with_granularity(side("前", "a\n"), side("後", "b\n"), granularity).0
     });
     let follow = Override::FollowConfig;
-    assert!(text.wraps(follow, &config));
+    assert!(text.soft_wraps(follow, &config));
     for table in &tables {
-        assert!(!table.wraps(follow, &config), "表は既定で折り返さない");
-        assert!(table.wraps(Override::On, &config), "ボタンで折り返せる");
+        assert!(!table.soft_wraps(follow, &config), "表は既定で折り返さない");
+        assert!(
+            table.soft_wraps(Override::On, &config),
+            "ボタンで折り返せる"
+        );
     }
     config.csv.soft_wrap = true;
     config.editor.soft_wrap = false;
-    assert!(!text.wraps(follow, &config));
-    assert!(text.wraps(Override::On, &config));
+    assert!(!text.soft_wraps(follow, &config));
+    assert!(text.soft_wraps(Override::On, &config));
     for table in &tables {
-        assert!(table.wraps(follow, &config));
-        assert!(!table.wraps(Override::Off, &config));
+        assert!(table.soft_wraps(follow, &config));
+        assert!(!table.soft_wraps(Override::Off, &config));
     }
 }
 
@@ -550,7 +553,7 @@ fn a_plain_diff_compares_by_characters() {
     assert_eq!(plain.lines(), characters.lines());
     let listing = unified(&plain).unwrap();
     let marked: Vec<&str> = listing.lines()[0]
-        .highlights
+        .changed
         .iter()
         .map(|range| &listing.text()[range.clone()])
         .collect();
@@ -614,7 +617,7 @@ fn toggling_keeps_comparing_by_cells() {
     let (mut diff, job) = Diff::with_granularity(side("前", old), side("後", new), CSV);
     finish(&mut diff, job);
     let pairs = |side: &LineSide| -> Vec<(usize, usize)> {
-        side.highlights
+        side.changed
             .iter()
             .map(|range| (range.start, range.end))
             .collect()
@@ -704,7 +707,7 @@ proptest::proptest! {
         if split {
             diff.toggle_layout();
         }
-        let listings = match diff.listings(Language::En).unwrap() {
+        let listings = match diff.listings(UiLanguage::En).unwrap() {
             Listings::Unified(listing) => vec![listing],
             Listings::Split { left, right } => vec![left, right],
         };
@@ -714,7 +717,7 @@ proptest::proptest! {
             for (line, info) in text.split('\n').zip(listing.lines()) {
                 let end = start + line.len();
                 let mut from = start;
-                for range in &info.highlights {
+                for range in &info.changed {
                     proptest::prop_assert!(from <= range.start && range.start < range.end && range.end <= end);
                     proptest::prop_assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
                     from = range.end;

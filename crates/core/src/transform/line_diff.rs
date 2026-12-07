@@ -158,9 +158,9 @@ fn number<'a>(old: &[Key<'a>], new: &[Key<'a>]) -> (Vec<usize>, Vec<usize>) {
     (number(old), number(new))
 }
 
-/// `hunks` の 1 行。変わっていない行をまとめて省いたところは [`Hunk::Skipped`]
+/// `condense` の 1 行。変わっていない行をまとめて省いたところは [`CondensedLine::Skipped`]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Hunk {
+pub enum CondensedLine {
     Line(LineChange),
     /// 省いた行数
     Skipped(usize),
@@ -216,10 +216,10 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     }
 }
 
-/// 変更の前後 `context` 行だけを残し、それ以外の変わっていない行は [`Hunk::Skipped`] にまとめる。
+/// 変更の前後 `context` 行だけを残し、それ以外の変わっていない行は [`CondensedLine::Skipped`] にまとめる。
 /// 変更がなければ空。
 #[must_use]
-pub(crate) fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
+pub(crate) fn condense(all: Vec<LineChange>, context: usize) -> Vec<CondensedLine> {
     let changed: Vec<usize> = all
         .iter()
         .enumerate()
@@ -247,16 +247,16 @@ pub(crate) fn hunks(all: Vec<LineChange>, context: usize) -> Vec<Hunk> {
     for (line, keep) in all.into_iter().zip(keep) {
         if keep {
             if skipped > 0 {
-                result.push(Hunk::Skipped(skipped));
+                result.push(CondensedLine::Skipped(skipped));
             }
             skipped = 0;
-            result.push(Hunk::Line(line));
+            result.push(CondensedLine::Line(line));
         } else {
             skipped += 1;
         }
     }
     if skipped > 0 {
-        result.push(Hunk::Skipped(skipped));
+        result.push(CondensedLine::Skipped(skipped));
     }
     result
 }
@@ -270,7 +270,7 @@ pub struct Side {
     pub number: usize,
     pub line: Range<usize>,
     /// 変わった文字（セルごとに比べたなら、セル）の範囲（行の先頭からのバイトオフセット）。左右で対になる行があるときだけ
-    pub highlights: Vec<Range<usize>>,
+    pub changed: Vec<Range<usize>>,
 }
 
 impl Side {
@@ -364,15 +364,17 @@ pub(crate) fn side_by_side(
         removed: Vec::new(),
         added: Vec::new(),
     };
-    for hunk in hunks(diff.changes, context) {
-        match hunk {
-            Hunk::Line(LineChange::Removed { old, line }) => pairing.removed.push((old, line)),
-            Hunk::Line(LineChange::Added { new, line }) => pairing.added.push((new, line)),
-            Hunk::Line(LineChange::Same { old, new, line }) => {
+    for entry in condense(diff.changes, context) {
+        match entry {
+            CondensedLine::Line(LineChange::Removed { old, line }) => {
+                pairing.removed.push((old, line));
+            }
+            CondensedLine::Line(LineChange::Added { new, line }) => pairing.added.push((new, line)),
+            CondensedLine::Line(LineChange::Same { old, new, line }) => {
                 pairing.flush();
                 pairing.rows.push(Row::Same { old, new, line });
             }
-            Hunk::Skipped(count) => {
+            CondensedLine::Skipped(count) => {
                 pairing.flush();
                 pairing.rows.push(Row::Skipped(count));
             }
@@ -483,7 +485,7 @@ impl Pairing<'_> {
         let side = |(number, line): (usize, Range<usize>)| Side {
             number,
             line,
-            highlights: Vec::new(),
+            changed: Vec::new(),
         };
         let mut removed = std::mem::take(&mut self.removed).into_iter();
         let mut added = std::mem::take(&mut self.added).into_iter();
@@ -496,11 +498,11 @@ impl Pairing<'_> {
                     );
                     Pair::Both {
                         left: Side {
-                            highlights: changes.old,
+                            changed: changes.old,
                             ..side(left)
                         },
                         right: Side {
-                            highlights: changes.new,
+                            changed: changes.new,
                             ..side(right)
                         },
                     }
@@ -535,13 +537,13 @@ pub enum UnifiedLine {
 
 /// 上下に直している途中の変更のまとまり
 #[derive(Default)]
-struct Block<'a> {
+struct Hunk<'a> {
     pairs: Vec<&'a Pair>,
     /// 最後の改行がない側（その側の行の後ろに印を置く）
     no_newline: Option<Version>,
 }
 
-impl Block<'_> {
+impl Hunk<'_> {
     /// 削除した行（変更前に改行がなければ、その印）、追加した行（変更後に改行がなければ、その印）の順に出す。
     /// 改行で終わらない最後の行は、その側でまとまりの最後の行なので、印はその側の行のすぐ後ろになる
     fn flush(&mut self, result: &mut Vec<UnifiedLine>) {
@@ -573,13 +575,13 @@ impl Block<'_> {
 #[must_use]
 pub(crate) fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
     let mut result = Vec::with_capacity(rows.len());
-    let mut block = Block::default();
+    let mut hunk = Hunk::default();
     for row in rows {
         match row {
-            Row::Changed(pair) => block.pairs.push(pair),
-            Row::NoNewline(version) => block.no_newline = Some(*version),
+            Row::Changed(pair) => hunk.pairs.push(pair),
+            Row::NoNewline(version) => hunk.no_newline = Some(*version),
             Row::Same { old, new, line } => {
-                block.flush(&mut result);
+                hunk.flush(&mut result);
                 result.push(UnifiedLine::Same {
                     old: *old,
                     new: *new,
@@ -587,12 +589,12 @@ pub(crate) fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
                 });
             }
             Row::Skipped(count) => {
-                block.flush(&mut result);
+                hunk.flush(&mut result);
                 result.push(UnifiedLine::Skipped(*count));
             }
         }
     }
-    block.flush(&mut result);
+    hunk.flush(&mut result);
     result
 }
 

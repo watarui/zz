@@ -10,7 +10,7 @@ use zz_core::app::document::DocumentNotice;
 use zz_core::app::find::FindNotice;
 pub(super) use zz_core::app::status_message::Severity;
 use zz_core::app::status_message::{StatusMessages, TimerPlan};
-use zz_core::i18n::{Language, translate};
+use zz_core::i18n::{UiLanguage, translate};
 use zz_core::sheet::edit::{Order, Sort};
 use zz_core::sheet::sort_query::Sorted;
 
@@ -84,7 +84,7 @@ impl Notice for Sorted {
 /// 並べ替えた鍵の並びを、その言語の文にする: `Sorted by Age, then Date (Newest First)`。
 /// 鍵の数だけ言葉をつなぐので、鍵ごとに訳してからつなぐ。並べ方の言葉はメニューと同じ（[`Sort::label`]）で、
 /// 自動の昇順は、ふつうの並べ方なので書かない。言語を引数で受けるのは、どちらの言語の文もテストで確かめるため
-fn sorted_text(sorted: &Sorted, language: Language) -> String {
+fn sorted_text(sorted: &Sorted, language: UiLanguage) -> String {
     let keys: Vec<String> = sorted
         .keys()
         .iter()
@@ -214,15 +214,15 @@ mod tests {
         };
         let all = sorted("Age -Date:date Name:az", Some(0));
         assert_eq!(
-            sorted_text(&all, Language::En),
+            sorted_text(&all, UiLanguage::En),
             "Sorted by Age, then Date (Newest First), then Name (A to Z)"
         );
         assert_eq!(
-            sorted_text(&all, Language::Ja),
+            sorted_text(&all, UiLanguage::Ja),
             "並べ替え: Age → Date（新しい順） → Name（A から Z）"
         );
         assert_eq!(
-            sorted_text(&sorted("-2 1:len", None), Language::En),
+            sorted_text(&sorted("-2 1:len", None), UiLanguage::En),
             "Sorted by 2 (Descending), then 1 (Shortest First)"
         );
         assert_eq!(all.severity(), Severity::Info);

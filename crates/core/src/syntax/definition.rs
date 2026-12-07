@@ -22,8 +22,8 @@
 //! scope = "comment"
 //! ```
 //!
-//! Parse, Don't Validate: 文字列のまま持ち回らず、ここで一度だけ読んで検証済みの [`Syntax`] にする
-//! （正規表現はコンパイル済み、色の名前は番号）。おかしな定義は、どこがおかしいかを [`SyntaxError`] で返す。
+//! Parse, Don't Validate: 文字列のまま持ち回らず、ここで一度だけ読んで検証済みの [`LanguageDefinition`] にする
+//! （正規表現はコンパイル済み、色の名前は番号）。おかしな定義は、どこがおかしいかを [`LanguageDefinitionError`] で返す。
 
 use std::collections::BTreeMap;
 
@@ -50,7 +50,7 @@ const KEYS: [&str; 10] = [
 
 /// 定義ファイルを読めなかった理由
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SyntaxError {
+pub enum LanguageDefinitionError {
     /// TOML として読めない
     Toml(String),
     /// `name` がない・空
@@ -65,7 +65,7 @@ pub enum SyntaxError {
     SeveralEngines,
 }
 
-impl SyntaxError {
+impl LanguageDefinitionError {
     /// 利用者に見せる文
     #[must_use]
     pub fn message(&self) -> Message {
@@ -84,13 +84,13 @@ impl SyntaxError {
     }
 }
 
-impl std::fmt::Display for SyntaxError {
+impl std::fmt::Display for LanguageDefinitionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message())
     }
 }
 
-impl std::error::Error for SyntaxError {}
+impl std::error::Error for LanguageDefinitionError {}
 
 /// 色の付け方
 #[derive(Debug, Clone)]
@@ -119,7 +119,7 @@ pub(super) struct Detection {
 
 /// 1 つの言語（検証済み）
 #[derive(Debug, Clone)]
-pub struct Syntax {
+pub struct LanguageDefinition {
     name: String,
     pub(super) detection: Detection,
     engine: Engine,
@@ -127,7 +127,7 @@ pub struct Syntax {
     line_comment: Option<String>,
 }
 
-impl Syntax {
+impl LanguageDefinition {
     /// 色を付けない言語（どのファイルにも自動では当たらない）
     #[must_use]
     pub fn plain(name: &str) -> Self {
@@ -144,16 +144,16 @@ impl Syntax {
     /// # Errors
     ///
     /// TOML として読めない・`name` がない・知らないキーがある・値や正規表現がおかしいとき
-    pub fn parse(text: &str) -> Result<Self, SyntaxError> {
-        let table: Table = text
-            .parse()
-            .map_err(|error: toml::de::Error| SyntaxError::Toml(error.message().to_string()))?;
+    pub fn parse(text: &str) -> Result<Self, LanguageDefinitionError> {
+        let table: Table = text.parse().map_err(|error: toml::de::Error| {
+            LanguageDefinitionError::Toml(error.message().to_string())
+        })?;
         if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
-            return Err(SyntaxError::UnknownKey(key.clone()));
+            return Err(LanguageDefinitionError::UnknownKey(key.clone()));
         }
         let name = match table.get("name").map(Value::as_str) {
             Some(Some(name)) if !name.trim().is_empty() => name.trim().to_string(),
-            _ => return Err(SyntaxError::MissingName),
+            _ => return Err(LanguageDefinitionError::MissingName),
         };
         let detection = Detection {
             paths: strings(&table, "paths")?
@@ -229,13 +229,13 @@ impl Syntax {
     }
 }
 
-fn engine(table: &Table) -> Result<Engine, SyntaxError> {
+fn engine(table: &Table) -> Result<Engine, LanguageDefinitionError> {
     let chosen = ["grammar", "table", "rules"]
         .iter()
         .filter(|key| table.contains_key(**key))
         .count();
     if chosen > 1 {
-        return Err(SyntaxError::SeveralEngines);
+        return Err(LanguageDefinitionError::SeveralEngines);
     }
     if let Some(value) = table.get("grammar") {
         return match value.as_str() {
@@ -278,7 +278,7 @@ struct Scopes {
 }
 
 impl Scopes {
-    fn id(&mut self, name: &str, key: &str) -> Result<ScopeId, SyntaxError> {
+    fn id(&mut self, name: &str, key: &str) -> Result<ScopeId, LanguageDefinitionError> {
         if name.trim().is_empty() {
             return Err(invalid(key));
         }
@@ -294,7 +294,7 @@ impl Scopes {
     }
 }
 
-fn rule(value: &Value, key: &str, scopes: &mut Scopes) -> Result<Rule, SyntaxError> {
+fn rule(value: &Value, key: &str, scopes: &mut Scopes) -> Result<Rule, LanguageDefinitionError> {
     let table = value.as_table().ok_or_else(|| invalid(key))?;
     let field = |name: &str| format!("{key}.{name}");
     let is_block = table.contains_key("begin") || table.contains_key("end");
@@ -304,7 +304,7 @@ fn rule(value: &Value, key: &str, scopes: &mut Scopes) -> Result<Rule, SyntaxErr
         &["match", "scope", "captures"]
     };
     if let Some(unknown) = table.keys().find(|name| !allowed.contains(&name.as_str())) {
-        return Err(SyntaxError::UnknownKey(field(unknown)));
+        return Err(LanguageDefinitionError::UnknownKey(field(unknown)));
     }
     if !is_block {
         return match_rule(table, key, scopes).map(Rule::Match);
@@ -341,13 +341,17 @@ fn rule(value: &Value, key: &str, scopes: &mut Scopes) -> Result<Rule, SyntaxErr
     }))
 }
 
-fn match_rule(table: &Table, key: &str, scopes: &mut Scopes) -> Result<MatchRule, SyntaxError> {
+fn match_rule(
+    table: &Table,
+    key: &str,
+    scopes: &mut Scopes,
+) -> Result<MatchRule, LanguageDefinitionError> {
     let field = |name: &str| format!("{key}.{name}");
     if let Some(unknown) = table
         .keys()
         .find(|name| !["match", "scope", "captures"].contains(&name.as_str()))
     {
-        return Err(SyntaxError::UnknownKey(field(unknown)));
+        return Err(LanguageDefinitionError::UnknownKey(field(unknown)));
     }
     let pattern = table.get("match").ok_or_else(|| invalid(&field("match")))?;
     let regex = regex(pattern, &field("match"))?;
@@ -381,7 +385,11 @@ fn match_rule(table: &Table, key: &str, scopes: &mut Scopes) -> Result<MatchRule
     })
 }
 
-fn scope(table: &Table, key: &str, scopes: &mut Scopes) -> Result<Option<ScopeId>, SyntaxError> {
+fn scope(
+    table: &Table,
+    key: &str,
+    scopes: &mut Scopes,
+) -> Result<Option<ScopeId>, LanguageDefinitionError> {
     let key = format!("{key}.scope");
     match table.get("scope") {
         None => Ok(None),
@@ -392,20 +400,20 @@ fn scope(table: &Table, key: &str, scopes: &mut Scopes) -> Result<Option<ScopeId
     }
 }
 
-fn invalid(key: &str) -> SyntaxError {
-    SyntaxError::Invalid(key.to_string())
+fn invalid(key: &str) -> LanguageDefinitionError {
+    LanguageDefinitionError::Invalid(key.to_string())
 }
 
-fn regex(value: &Value, key: &str) -> Result<Regex, SyntaxError> {
+fn regex(value: &Value, key: &str) -> Result<Regex, LanguageDefinitionError> {
     let pattern = value.as_str().ok_or_else(|| invalid(key))?;
-    Regex::new(pattern).map_err(|error| SyntaxError::Regex {
+    Regex::new(pattern).map_err(|error| LanguageDefinitionError::Regex {
         key: key.to_string(),
         reason: error.to_string(),
     })
 }
 
 /// 文字列の配列（キーがなければ空）
-fn strings(table: &Table, key: &str) -> Result<Vec<String>, SyntaxError> {
+fn strings(table: &Table, key: &str) -> Result<Vec<String>, LanguageDefinitionError> {
     let Some(value) = table.get(key) else {
         return Ok(Vec::new());
     };
@@ -428,7 +436,7 @@ mod tests {
 
     #[test]
     fn parses_detection_and_grammar() {
-        let syntax = Syntax::parse(
+        let syntax = LanguageDefinition::parse(
             r#"
 name = " Shell "
 file_names = [".bashrc"]
@@ -447,11 +455,12 @@ grammar = "bash"
 
     #[test]
     fn parses_table_and_plain_engines() {
-        let csv = Syntax::parse("name = \"CSV\"\ntable = \",\"\n").unwrap();
+        let csv = LanguageDefinition::parse("name = \"CSV\"\ntable = \",\"\n").unwrap();
         assert_eq!(csv.delimiter(), Some(Delimiter::Comma));
-        let tsv = Syntax::parse("name = \"TSV\"\ntable = \"\\t\"\n").unwrap();
+        let tsv = LanguageDefinition::parse("name = \"TSV\"\ntable = \"\\t\"\n").unwrap();
         assert_eq!(tsv.delimiter(), Some(Delimiter::Tab));
-        let plain = Syntax::parse("name = \"Notes\"\nextensions = [\"note\"]\n").unwrap();
+        let plain =
+            LanguageDefinition::parse("name = \"Notes\"\nextensions = [\"note\"]\n").unwrap();
         assert!(matches!(plain.engine(), Engine::Plain));
         assert_eq!(plain.line_comment(), None);
     }
@@ -459,12 +468,13 @@ grammar = "bash"
     /// 行のコメントの記号は前後の空白を除いて読む。空・途中に空白があるものは書き間違い
     #[test]
     fn parses_the_line_comment_mark() {
-        let syntax = Syntax::parse("name = \"A\"\nline_comment = \" -- \"\n").unwrap();
+        let syntax = LanguageDefinition::parse("name = \"A\"\nline_comment = \" -- \"\n").unwrap();
         assert_eq!(syntax.line_comment(), Some("--"));
         for wrong in ["\"\"", "\"<!-- -->\"", "1"] {
             assert_eq!(
-                Syntax::parse(&format!("name = \"A\"\nline_comment = {wrong}\n")).unwrap_err(),
-                SyntaxError::Invalid("line_comment".to_string()),
+                LanguageDefinition::parse(&format!("name = \"A\"\nline_comment = {wrong}\n"))
+                    .unwrap_err(),
+                LanguageDefinitionError::Invalid("line_comment".to_string()),
                 "{wrong}"
             );
         }
@@ -472,62 +482,66 @@ grammar = "bash"
 
     #[test]
     fn reports_what_is_wrong() {
-        let error = |text: &str| Syntax::parse(text).unwrap_err();
-        assert!(matches!(error("name = "), SyntaxError::Toml(_)));
-        assert_eq!(error("extensions = [\"a\"]"), SyntaxError::MissingName);
-        assert_eq!(error("name = \" \""), SyntaxError::MissingName);
+        let error = |text: &str| LanguageDefinition::parse(text).unwrap_err();
+        assert!(matches!(error("name = "), LanguageDefinitionError::Toml(_)));
+        assert_eq!(
+            error("extensions = [\"a\"]"),
+            LanguageDefinitionError::MissingName
+        );
+        assert_eq!(error("name = \" \""), LanguageDefinitionError::MissingName);
         assert_eq!(
             error("name = \"A\"\nextention = [\"a\"]"),
-            SyntaxError::UnknownKey("extention".to_string())
+            LanguageDefinitionError::UnknownKey("extention".to_string())
         );
         assert_eq!(
             error("name = \"A\"\nextensions = \"a\""),
-            SyntaxError::Invalid("extensions".to_string())
+            LanguageDefinitionError::Invalid("extensions".to_string())
         );
         assert_eq!(
             error("name = \"A\"\ntable = \";\""),
-            SyntaxError::Invalid("table".to_string())
+            LanguageDefinitionError::Invalid("table".to_string())
         );
         assert_eq!(
             error("name = \"A\"\ngrammar = \"json\"\ntable = \",\""),
-            SyntaxError::SeveralEngines
+            LanguageDefinitionError::SeveralEngines
         );
         assert!(matches!(
             error("name = \"A\"\nfirst_line = \"(\""),
-            SyntaxError::Regex { key, .. } if key == "first_line"
+            LanguageDefinitionError::Regex { key, .. } if key == "first_line"
         ));
     }
 
     #[test]
     fn reports_rule_mistakes_with_their_location() {
-        let error = |rules: &str| Syntax::parse(&format!("name = \"A\"\n{rules}")).unwrap_err();
+        let error =
+            |rules: &str| LanguageDefinition::parse(&format!("name = \"A\"\n{rules}")).unwrap_err();
         assert_eq!(
             error("[[rules]]\nmatch = 'a'\n"),
-            SyntaxError::Invalid("rules[0].scope".to_string())
+            LanguageDefinitionError::Invalid("rules[0].scope".to_string())
         );
         assert_eq!(
             error("[[rules]]\nmatch = 'a'\nscope = \"x\"\ncolour = \"y\"\n"),
-            SyntaxError::UnknownKey("rules[0].colour".to_string())
+            LanguageDefinitionError::UnknownKey("rules[0].colour".to_string())
         );
         assert_eq!(
             error("[[rules]]\nbegin = 'a'\nscope = \"x\"\n"),
-            SyntaxError::Invalid("rules[0].end".to_string())
+            LanguageDefinitionError::Invalid("rules[0].end".to_string())
         );
         // 正規表現にないかっこの組
         assert_eq!(
             error("[[rules]]\nmatch = '(a)'\ncaptures = { 2 = \"x\" }\n"),
-            SyntaxError::Invalid("rules[0].captures.2".to_string())
+            LanguageDefinitionError::Invalid("rules[0].captures.2".to_string())
         );
         assert!(matches!(
             error("[[rules]]\nmatch = 'a'\nscope = \"x\"\n[[rules]]\nmatch = '['\nscope = \"x\"\n"),
-            SyntaxError::Regex { key, .. } if key == "rules[1].match"
+            LanguageDefinitionError::Regex { key, .. } if key == "rules[1].match"
         ));
     }
 
     #[test]
     fn error_messages_are_english() {
         assert_eq!(
-            SyntaxError::UnknownKey("extention".to_string()).to_string(),
+            LanguageDefinitionError::UnknownKey("extention".to_string()).to_string(),
             "Unknown key \"extention\""
         );
     }
@@ -535,14 +549,14 @@ grammar = "bash"
     /// 文法の名前が空（空白だけ）なら、読めない値として断る
     #[test]
     fn a_blank_grammar_name_is_invalid() {
-        let error = |text: &str| Syntax::parse(text).unwrap_err();
+        let error = |text: &str| LanguageDefinition::parse(text).unwrap_err();
         assert_eq!(
             error("name = \"A\"\ngrammar = \" \""),
-            SyntaxError::Invalid("grammar".to_string())
+            LanguageDefinitionError::Invalid("grammar".to_string())
         );
         assert_eq!(
             error("name = \"A\"\ngrammar = 1"),
-            SyntaxError::Invalid("grammar".to_string())
+            LanguageDefinitionError::Invalid("grammar".to_string())
         );
     }
 }

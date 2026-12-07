@@ -162,7 +162,7 @@ impl DocumentView {
         );
         // 表表示では折り返さないので出さない
         if !self.shows_table() {
-            let wraps = document.wraps(&self.config);
+            let wraps = document.soft_wraps(&self.config);
             let (wrap_icon, tooltip) = if wraps {
                 (
                     IconName::TextWrap,

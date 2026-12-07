@@ -24,15 +24,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::{App, Global, KeyBinding, KeyBindingContextPredicate};
-use zz_core::app::key_ledger::{Shortcut, ShortcutKey};
+use zz_core::app::key_ledger::{AppCommandKeys, LedgerKey};
 use zz_core::command::CommandId;
-use zz_core::config::Stroke;
+use zz_core::config::ShortcutKey;
 
 use crate::document_view::UserKeys;
 use crate::registry::{self, Basis, CommandRow, Keys};
 
 /// 利用者の割り当て（設定の `[keys.shortcuts]`）
-type Shortcuts = BTreeMap<CommandId, Vec<Stroke>>;
+type Shortcuts = BTreeMap<CommandId, Vec<ShortcutKey>>;
 
 /// キーの割り当てを決める OS
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +158,7 @@ fn user_bindings(
             continue;
         };
         for context in command.contexts() {
-            loader.load(command, context, strokes.iter().map(Stroke::as_str));
+            loader.load(command, context, strokes.iter().map(ShortcutKey::as_str));
         }
     }
     loader.finish()
@@ -167,18 +167,18 @@ fn user_bindings(
 /// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
 /// macOS と Linux の両方のキーを出す。利用者が割り当て直したコマンド（`user`。設定の `[keys.shortcuts]`）は、
 /// 利用者のキー（どちらの OS でも同じ）を既定のキーの文脈の組ごとに出し、変えた印を付ける
-pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
+pub fn shortcuts(user: &Shortcuts) -> Vec<AppCommandKeys> {
     registry::commands()
         .iter()
         .map(|command| match user.get(&command.id) {
             Some(strokes) => user_shortcut(command, strokes),
-            None => Shortcut {
+            None => AppCommandKeys {
                 id: command.id,
                 label: command.name(),
                 keys: command
                     .keys
                     .iter()
-                    .map(|binding| ShortcutKey {
+                    .map(|binding| LedgerKey {
                         macos: keystrokes(binding.keys, Os::MacOs),
                         linux: keystrokes(binding.keys, Os::Linux),
                         scope: registry::scope_name(binding.contexts),
@@ -196,7 +196,7 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
 
 /// 利用者が割り当て直したコマンドの、台帳の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
 /// コマンドは「どこでも」）ごとに 1 行（[`user_bindings`] が割り当てる所と同じ）。空の並びならキーなし
-fn user_shortcut(command: &CommandRow, strokes: &[Stroke]) -> Shortcut {
+fn user_shortcut(command: &CommandRow, strokes: &[ShortcutKey]) -> AppCommandKeys {
     let mut scopes: Vec<&[Option<&str>]> = Vec::new();
     for binding in &command.keys {
         if !scopes.contains(&binding.contexts) {
@@ -210,7 +210,7 @@ fn user_shortcut(command: &CommandRow, strokes: &[Stroke]) -> Shortcut {
         .iter()
         .map(|stroke| stroke.as_str().to_string())
         .collect();
-    Shortcut {
+    AppCommandKeys {
         id: command.id,
         label: command.name(),
         keys: if keys.is_empty() {
@@ -218,7 +218,7 @@ fn user_shortcut(command: &CommandRow, strokes: &[Stroke]) -> Shortcut {
         } else {
             scopes
                 .into_iter()
-                .map(|contexts| ShortcutKey {
+                .map(|contexts| LedgerKey {
                     macos: keys.clone(),
                     linux: keys.clone(),
                     scope: registry::scope_name(contexts),
@@ -369,7 +369,7 @@ mod tests {
     /// 付ける（理由は出さない）。空の並びはキーなし。既定のキーのないコマンドは「どこでも」
     #[test]
     fn shortcuts_show_the_keys_given_in_settings() {
-        let stroke = |key: &str| Stroke::parse(key).unwrap();
+        let stroke = |key: &str| ShortcutKey::parse(key).unwrap();
         let mut user = Shortcuts::new();
         user.insert(CommandId::Save, vec![stroke("f2")]);
         user.insert(
@@ -380,13 +380,13 @@ mod tests {
         user.insert(CommandId::ShowKeys, vec![stroke("f1")]);
         let defaults = shortcuts(&Shortcuts::new());
         let shortcuts = shortcuts(&user);
-        let find = |list: &[Shortcut], id: CommandId| {
+        let find = |list: &[AppCommandKeys], id: CommandId| {
             list.iter()
                 .find(|shortcut| shortcut.id == id)
                 .cloned()
                 .unwrap()
         };
-        let scopes = |shortcut: &Shortcut| -> Vec<Option<&str>> {
+        let scopes = |shortcut: &AppCommandKeys| -> Vec<Option<&str>> {
             let mut scopes = Vec::new();
             for key in &shortcut.keys {
                 if !scopes.contains(&key.scope) {
@@ -683,8 +683,8 @@ mod tests {
             .collect()
     }
 
-    fn stroke(text: &str) -> Stroke {
-        Stroke::parse(text).unwrap()
+    fn stroke(text: &str) -> ShortcutKey {
+        ShortcutKey::parse(text).unwrap()
     }
 
     fn pair(key: &str, context: Option<&str>) -> (String, Option<String>) {

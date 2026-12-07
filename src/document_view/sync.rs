@@ -33,7 +33,7 @@ impl Applied {
         column_colors: ColumnColors,
     ) -> Self {
         Self {
-            wrap: document.wraps(config),
+            wrap: document.soft_wraps(config),
             indent_guides: indent_guides(document.language()),
             language: document.language().clone(),
             column_colors,
@@ -172,7 +172,7 @@ impl DocumentView {
         // （`change_text`。Vim・表・置換・`:r`・読み直し）は通す。それを止めるのは `change_text`（読み直しは通す）。
         // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる
         let read_only = self.document.access() == Access::ReadOnly;
-        let wrap = self.document.wraps(&self.config);
+        let wrap = self.document.soft_wraps(&self.config);
         // 折り返しは、変わったときだけ入れる。エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、
         // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で
         // 本当の幅で折り返す

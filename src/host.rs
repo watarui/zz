@@ -19,7 +19,7 @@ use std::time::SystemTime;
 use gpui_kit::App;
 use zz_core::app::recent::Recent;
 use zz_core::app::recent_commands::RecentCommands;
-use zz_core::encoding::{DecodedDocument, FileMode, SaveLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
 use crate::config_file::Loaded;
@@ -29,18 +29,14 @@ use crate::session::Session;
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
     /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス
-    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError>;
+    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError>;
 
     /// 同じファイルかを比べるための名前: `.` と `..` を解き、シンボリックリンクをたどった絶対パス。
     /// 解けなければ（ファイルが消えたなど）`None`。開いたパス（保存先）は変えず、比べるためだけに使う
     fn canonical_path(&self, path: &Path) -> Option<PathBuf>;
 
     /// 文字コードを指定して読み直す（判別を間違えたとき）
-    fn load_file_as(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> Result<DecodedDocument, LoadError>;
+    fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError>;
 
     /// 文字コード・改行コードを変えて保存する（シンボリックリンクはリンク先に書き、アクセス権は変えない）
     fn save_file(
@@ -161,7 +157,7 @@ impl Disk {
 }
 
 impl Host for Disk {
-    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedDocument), LoadError> {
+    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
         crate::file::load(path)
     }
 
@@ -169,11 +165,7 @@ impl Host for Disk {
         std::fs::canonicalize(path).ok()
     }
 
-    fn load_file_as(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> Result<DecodedDocument, LoadError> {
+    fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
         crate::file::load_as(path, encoding)
     }
 

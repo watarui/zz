@@ -201,11 +201,11 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::app::diff::{Diff, Layout, Listing, Listings, Scope, Side};
-    use crate::i18n::Language;
+    use crate::app::diff::{Diff, DiffInput, DiffLayout, DiffScope, Listing, Listings};
+    use crate::i18n::UiLanguage;
 
-    fn side(text: &str) -> Side {
-        Side {
+    fn side(text: &str) -> DiffInput {
+        DiffInput {
             title: String::new(),
             text: Arc::from(text),
         }
@@ -215,8 +215,8 @@ mod tests {
     fn listings(
         old: &str,
         new: &str,
-        layout: Layout,
-        scope: Scope,
+        layout: DiffLayout,
+        scope: DiffScope,
         reversed: bool,
     ) -> Vec<Listing> {
         let (mut diff, job) = Diff::new(side(old), side(new));
@@ -225,14 +225,14 @@ mod tests {
             let job = diff.reverse();
             assert!(diff.finish(job.run(None)));
         }
-        if scope == Scope::All {
+        if scope == DiffScope::All {
             let job = diff.toggle_scope();
             assert!(diff.finish(job.run(None)));
         }
-        if layout == Layout::Split {
+        if layout == DiffLayout::Split {
             diff.toggle_layout();
         }
-        match diff.listings(Language::En) {
+        match diff.listings(UiLanguage::En) {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => vec![left, right],
             None => Vec::new(),
@@ -265,11 +265,11 @@ mod tests {
     #[test]
     fn change_starts_are_the_first_rows_of_each_change() {
         let (old, new) = texts();
-        let unified = listings(&old, &new, Layout::Unified, Scope::All, false);
+        let unified = listings(&old, &new, DiffLayout::Unified, DiffScope::All, false);
         // 2・3 行目の削除と追加、15 行目の削除、25 行目の後ろの追加
         assert_eq!(change_starts(unified[0].lines()), [1, 16, 27]);
         // 左右では、左の空き行も変わった行
-        let split = listings(&old, &new, Layout::Split, Scope::All, false);
+        let split = listings(&old, &new, DiffLayout::Split, DiffScope::All, false);
         assert_eq!(change_starts(split[0].lines()), [1, 14, 25]);
         assert_eq!(change_starts(split[1].lines()), [1, 14, 25]);
     }
@@ -277,8 +277,8 @@ mod tests {
     #[test]
     fn anchors_survive_switching_the_layout_and_the_scope() {
         let (old, new) = texts();
-        let changes = listings(&old, &new, Layout::Unified, Scope::Changes, false);
-        let all = listings(&old, &new, Layout::Split, Scope::All, false);
+        let changes = listings(&old, &new, DiffLayout::Unified, DiffScope::Changes, false);
+        let all = listings(&old, &new, DiffLayout::Split, DiffScope::All, false);
         let lines = sides(&changes);
         let text = |row: usize| changes[0].text().lines().nth(row).map(str::to_string);
         // 変更箇所だけの上下: 最初の省略は `⋯ 5 lines`（変更の前後の 3 行を残して、7〜11 行目を省く）
@@ -305,8 +305,8 @@ mod tests {
     #[test]
     fn a_reversed_anchor_points_to_the_same_line_after_reversing() {
         let (old, new) = texts();
-        let before = listings(&old, &new, Layout::Unified, Scope::All, false);
-        let after = listings(&old, &new, Layout::Unified, Scope::All, true);
+        let before = listings(&old, &new, DiffLayout::Unified, DiffScope::All, false);
+        let after = listings(&old, &new, DiffLayout::Unified, DiffScope::All, true);
         let row = row_of(&sides(&before), Anchor::New(25));
         let anchor = anchor_at(&sides(&before), row).map(Anchor::reversed);
         assert_eq!(anchor, Some(Anchor::Old(25)));
@@ -317,14 +317,14 @@ mod tests {
     #[test]
     fn copying_leaves_out_skipped_lines_and_fillers() {
         let (old, new) = texts();
-        let unified = listings(&old, &new, Layout::Unified, Scope::Changes, false);
+        let unified = listings(&old, &new, DiffLayout::Unified, DiffScope::Changes, false);
         let listing = &unified[0];
         let all = 0..listing.text().len();
         let copied = copy_text(listing.text(), listing.lines(), &[all]);
         assert!(!copied.contains('⋯'), "{copied}");
         assert_eq!(copied.lines().count(), listing.lines().len() - 3);
         // 左右の左（変更前）を全部写すと、変更前のテキストそのもの
-        let split = listings(&old, &new, Layout::Split, Scope::All, false);
+        let split = listings(&old, &new, DiffLayout::Split, DiffScope::All, false);
         let left = &split[0];
         let copied = copy_text(left.text(), left.lines(), &piece(0..left.text().len()));
         assert_eq!(format!("{copied}\n"), old);
@@ -335,8 +335,8 @@ mod tests {
         let listing = listings(
             "a\nb\nc\nd\ne\nf\n",
             "x\nb\nc\nd\ne\nf\n",
-            Layout::Unified,
-            Scope::Changes,
+            DiffLayout::Unified,
+            DiffScope::Changes,
             false,
         );
         let listing = &listing[0];
@@ -365,7 +365,13 @@ mod tests {
 
     #[test]
     fn copying_a_block_leaves_out_rows_of_fillers() {
-        let split = listings("a\nb\n", "a\nx\ny\n", Layout::Split, Scope::All, false);
+        let split = listings(
+            "a\nb\n",
+            "a\nx\ny\n",
+            DiffLayout::Split,
+            DiffScope::All,
+            false,
+        );
         let left = &split[0];
         // 左: `a` `b` `(空き)`
         assert_eq!(left.text(), "a\nb\n");
@@ -378,7 +384,7 @@ mod tests {
     #[test]
     fn copying_a_side_that_differs_only_in_the_final_newline() {
         for (old, new) in [("a\n", "a"), ("\nb\n", "\nb"), ("a", "a\n")] {
-            let split = listings(old, new, Layout::Split, Scope::All, false);
+            let split = listings(old, new, DiffLayout::Split, DiffScope::All, false);
             assert_eq!(split.len(), 2, "{old:?} {new:?}");
             for (listing, source) in split.iter().zip([old, new]) {
                 let copied = copy_text(
@@ -396,7 +402,7 @@ mod tests {
     #[test]
     fn the_no_newline_marker_is_part_of_the_change_but_not_copied() {
         let (old, new) = ("x\na\nb\n", "x\na\nb");
-        let unified = listings(old, new, Layout::Unified, Scope::All, false);
+        let unified = listings(old, new, DiffLayout::Unified, DiffScope::All, false);
         let listing = &unified[0];
         // `x` `a` `−b` `+b` `印`
         assert_eq!(listing.text(), "x\na\nb\nb\nNo newline at the end");
@@ -423,7 +429,7 @@ mod tests {
         // 印の行の場所は、並べ方・範囲を切り替えても、向きを逆にしても印の行
         let anchor = anchor_at(&sides(&unified), 4);
         assert_eq!(anchor, Some(Anchor::NoNewline(Version::New)));
-        let split = listings(old, new, Layout::Split, Scope::Changes, false);
+        let split = listings(old, new, DiffLayout::Split, DiffScope::Changes, false);
         let row = row_of(&sides(&split), Anchor::NoNewline(Version::New));
         assert_eq!(
             split[1].text().lines().nth(row),
@@ -434,7 +440,7 @@ mod tests {
             change_starts(split[0].lines()),
             change_starts(split[1].lines())
         );
-        let reversed = listings(old, new, Layout::Unified, Scope::All, true);
+        let reversed = listings(old, new, DiffLayout::Unified, DiffScope::All, true);
         let row = row_of(
             &sides(&reversed),
             Anchor::NoNewline(Version::New).reversed(),
@@ -457,8 +463,8 @@ mod tests {
             all: bool,
             reversed: bool,
         ) {
-            let layout = if split { Layout::Split } else { Layout::Unified };
-            let scope = if all { Scope::All } else { Scope::Changes };
+            let layout = if split { DiffLayout::Split } else { DiffLayout::Unified };
+            let scope = if all { DiffScope::All } else { DiffScope::Changes };
             let listings = listings(&old, &new, layout, scope, reversed);
             let sides = sides(&listings);
             for row in 0..sides.first().map_or(0, |side| side.len()) {
@@ -477,9 +483,9 @@ mod tests {
             new in "[ab\n]{0,24}",
             split: bool,
         ) {
-            let layout = if split { Layout::Split } else { Layout::Unified };
-            let changes = listings(&old, &new, layout, Scope::Changes, false);
-            let full = listings(&old, &new, Layout::Unified, Scope::All, false);
+            let layout = if split { DiffLayout::Split } else { DiffLayout::Unified };
+            let changes = listings(&old, &new, layout, DiffScope::Changes, false);
+            let full = listings(&old, &new, DiffLayout::Unified, DiffScope::All, false);
             let full_sides = sides(&full);
             let changes_sides = sides(&changes);
             for row in 0..changes_sides.first().map_or(0, |side| side.len()) {
@@ -504,7 +510,7 @@ mod tests {
         ) {
             // 変更がなければ一覧は空
             proptest::prop_assume!(old != new);
-            let split = listings(&old, &new, Layout::Split, Scope::All, false);
+            let split = listings(&old, &new, DiffLayout::Split, DiffScope::All, false);
             for (listing, source) in split.iter().zip([&old, &new]) {
                 let copied = copy_text(listing.text(), listing.lines(), &piece(0..listing.text().len()));
                 let expected = source.strip_suffix('\n').unwrap_or(source);
@@ -529,7 +535,7 @@ mod tests {
             kind,
             old,
             new: None,
-            highlights: Vec::new(),
+            changed: Vec::new(),
         };
         let listing = [
             line(LineKind::Skipped, None),

@@ -3,7 +3,7 @@
 //! テキスト本体は画面側のエディタコンポーネント（GPUI の Rope）が持つ。Core は [`TextSource`] 越しに行単位で読み、
 //! キーのたびにテキスト全体を写さない。オフセットはすべて UTF-8 のバイトオフセット、行番号は 0 始まり。
 //!
-//! - [`Buffer`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
+//! - [`StringText`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
@@ -66,7 +66,7 @@ pub trait TextSource {
         result
     }
 
-    /// 全体の文字列。全体を 1 つの文字列で持っている実装（[`Buffer`] や、Shell の版ごとの写し）は
+    /// 全体の文字列。全体を 1 つの文字列で持っている実装（[`StringText`] や、Shell の版ごとの写し）は
     /// 写さずに貸す。持っていなければ [`Self::slice`] で写す
     fn whole(&self) -> Cow<'_, str> {
         Cow::Owned(self.slice(0..self.len()))
@@ -88,13 +88,13 @@ pub trait TextSource {
 
 /// `String` と行頭の位置を持つテキスト
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Buffer {
+pub struct StringText {
     text: String,
     /// 各行の先頭のオフセット（先頭は 0）
     starts: Vec<usize>,
 }
 
-impl Buffer {
+impl StringText {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         let text = text.into();
@@ -131,7 +131,7 @@ impl Buffer {
     }
 }
 
-impl From<&str> for Buffer {
+impl From<&str> for StringText {
     fn from(text: &str) -> Self {
         Self::new(text)
     }
@@ -150,7 +150,7 @@ fn floor_boundary(text: &str, offset: usize) -> usize {
         .unwrap_or(0)
 }
 
-impl TextSource for Buffer {
+impl TextSource for StringText {
     fn len(&self) -> usize {
         self.text.len()
     }
@@ -358,7 +358,8 @@ mod tests {
 
     #[test]
     fn first_difference_points_into_the_new_text() {
-        let at = |old: &str, new: &str| first_difference(&Buffer::new(old), &Buffer::new(new));
+        let at =
+            |old: &str, new: &str| first_difference(&StringText::new(old), &StringText::new(new));
         assert_eq!(at("one\ntwo\n", "one\ntwo\n"), None);
         assert_eq!(at("one\ntwo\n", "one\ntwX\n"), Some(6));
         // 行が足された・消された（`dd` を元に戻したなど）
@@ -391,7 +392,7 @@ mod tests {
 
     #[test]
     fn buffer_lines() {
-        let buffer = Buffer::new("ab\n\ncd\n");
+        let buffer = StringText::new("ab\n\ncd\n");
         assert_eq!(buffer.line_count(), 4);
         assert_eq!(buffer.line(0), "ab");
         assert_eq!(buffer.line(1), "");
@@ -401,13 +402,13 @@ mod tests {
         assert_eq!(buffer.line_of(3), 1);
         assert_eq!(buffer.line_of(7), 3);
         assert_eq!(buffer.slice(1..5), "b\n\nc");
-        assert_eq!(Buffer::new("").line_count(), 1);
+        assert_eq!(StringText::new("").line_count(), 1);
     }
 
-    /// 全体を持っている Buffer は写さずに貸し、持っていない Patched は写す
+    /// 全体を持っている `StringText` は写さずに貸し、持っていない Patched は写す
     #[test]
     fn whole_borrows_only_what_is_held_as_one_string() {
-        let buffer = Buffer::new("ab\ncd");
+        let buffer = StringText::new("ab\ncd");
         assert!(matches!(buffer.whole(), Cow::Borrowed("ab\ncd")));
         let patched = Patched::new(&buffer, 1..4, "X");
         assert!(matches!(patched.whole(), Cow::Owned(text) if text == "aXd"));
@@ -415,7 +416,7 @@ mod tests {
 
     #[test]
     fn patched_lines() {
-        let buffer = Buffer::new("one\ntwo\nthree\nfour");
+        let buffer = StringText::new("one\ntwo\nthree\nfour");
         let patched = Patched::new(&buffer, 5..9, "X\nY");
         assert_eq!(whole(&patched), "one\ntX\nYhree\nfour");
         assert_eq!(patched.line_count(), 4);
@@ -439,7 +440,7 @@ mod tests {
             prop_assert!(a[len..].chars().next().is_none() || a[len..].chars().next() != b[len..].chars().next());
         }
 
-        /// Patched は、同じ編集を当てた Buffer と同じ行・位置を返す
+        /// Patched は、同じ編集を当てた StringText と同じ行・位置を返す
         #[test]
         fn patched_equals_edited_buffer(
             text in arbitrary_text(),
@@ -447,7 +448,7 @@ mod tests {
             a in 0usize..40,
             b in 0usize..40,
         ) {
-            let base = Buffer::new(text.clone());
+            let base = StringText::new(text.clone());
             let boundaries: Vec<usize> = (0..=text.len()).filter(|&at| text.is_char_boundary(at)).collect();
             let start = boundaries[a % boundaries.len()];
             let end = boundaries[b % boundaries.len()].max(start);
@@ -479,9 +480,9 @@ mod tests {
             length in 0usize..8,
             replacement in "[x\nい]{0,6}",
         ) {
-            let mut buffer = Buffer::new(text.as_str());
+            let mut buffer = StringText::new(text.as_str());
             buffer.replace(start..start + length, &replacement);
-            let expected = Buffer::new(buffer.as_str());
+            let expected = StringText::new(buffer.as_str());
             prop_assert_eq!(buffer, expected);
         }
     }
@@ -493,7 +494,7 @@ mod tests {
             old in "[ab\nあ]{0,12}",
             new in "[ab\nあ]{0,12}",
         ) {
-            let found = first_difference(&Buffer::new(old.as_str()), &Buffer::new(new.as_str()));
+            let found = first_difference(&StringText::new(old.as_str()), &StringText::new(new.as_str()));
             if old == new {
                 prop_assert_eq!(found, None);
             } else {

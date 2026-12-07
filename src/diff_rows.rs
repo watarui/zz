@@ -15,13 +15,13 @@ use gpui_kit::{
     Stateful, Styled, StyledText, TestSupportExt as _, TextRun, Window, div, font, px,
     uniform_list,
 };
-use zz_core::app::diff::{self, Diff, Direction, Job, Lines};
+use zz_core::app::diff::{self, Diff, CompareDirection, Job, Lines};
 use zz_core::transform::line_diff::{Row, Side, UnifiedLine, Version, line_text};
 
 use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 
-/// 差分ビューアのキーの文脈
+/// 差分のプレビュー（バーの中の差分）のキーの文脈
 pub const CONTEXT: &str = "DiffRows";
 
 /// タブ 1 つ分の幅（タブ文字を空白にするとき）
@@ -45,13 +45,13 @@ pub struct DiffRows {
 
 /// その場で計算する（バーの差分は選んだ範囲の書き換えで小さいので、裏へは回さない。上限の時刻は付ける）
 fn compute(diff: &mut Diff, job: Job) {
-    let _span = crate::telemetry::span("diff.build");
+    let _span = crate::telemetry::span("diff.compute");
     diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
 }
 
 impl DiffRows {
     /// `old`（変更前）と `new`（変更後）を比べて見せる
-    pub fn new(old: diff::Side, new: diff::Side, cx: &mut Context<Self>) -> Self {
+    pub fn new(old: diff::DiffInput, new: diff::DiffInput, cx: &mut Context<Self>) -> Self {
         let (mut diff, job) = Diff::new(old, new);
         compute(&mut diff, job);
         let max_columns = [&diff.old().text, &diff.new_side().text]
@@ -106,7 +106,7 @@ impl DiffRows {
 
     /// 見えている行（`range`）を描く
     fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
-        let swap_columns = self.diff.direction() == Direction::RightToLeft;
+        let swap_columns = self.diff.direction() == CompareDirection::RightToLeft;
         let colors = Colors::new(cx, self.scroll_x, swap_columns);
         let digits = self.digits;
         let sources = Sources {
@@ -311,7 +311,7 @@ fn unified_row(line: &UnifiedLine, sources: Sources, digits: usize, colors: &Col
             [Some(side.number), None],
             Kind::Removed,
             side.text(sources.old),
-            &side.highlights,
+            &side.changed,
             digits,
             colors,
         ),
@@ -319,7 +319,7 @@ fn unified_row(line: &UnifiedLine, sources: Sources, digits: usize, colors: &Col
             [None, Some(side.number)],
             Kind::Added,
             side.text(sources.new),
-            &side.highlights,
+            &side.changed,
             digits,
             colors,
         ),
@@ -370,7 +370,7 @@ fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> Any
                 side: Option<&'a Side>,
                 source: &'a str,
             ) -> Option<(usize, &'a str, &'a [Range<usize>])> {
-                side.map(|side| (side.number, side.text(source), side.highlights.as_slice()))
+                side.map(|side| (side.number, side.text(source), side.changed.as_slice()))
             }
             (
                 half(
@@ -608,7 +608,7 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::load(cx);
         });
-        let side = |text: &str| diff::Side {
+        let side = |text: &str| diff::DiffInput {
             title: String::new(),
             text: text.into(),
         };

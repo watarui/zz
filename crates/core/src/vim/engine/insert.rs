@@ -643,7 +643,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 mod tests {
     use super::*;
     use crate::key::Modifier;
-    use crate::text::Buffer;
+    use crate::text::StringText;
     use crate::vim::harness::Harness;
 
     /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`。期待値は Neovim（`nvim --clean --headless`。
@@ -659,7 +659,7 @@ mod tests {
     /// 行頭では前の行の改行を消し、テキストの先頭では何も消さない（空の範囲も返さない）
     #[test]
     fn erasing_at_a_line_start_takes_the_newline_before_it() {
-        let buffer = Buffer::new("ab\ncd");
+        let buffer = StringText::new("ab\ncd");
         let text = VimText::new(&buffer);
         for erase in [Erase::Word, Erase::Line] {
             assert_eq!(erased(&text, 3, None, erase), Some(2..3));

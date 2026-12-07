@@ -23,14 +23,14 @@ mod template;
 mod types;
 
 pub use font::{FontChoice, FontFamilies, FontFamily};
-pub use keys::{KeysConfig, Stroke};
+pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use tab_style::{TabStyle, TabTitle};
 pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
 
-use crate::i18n::Language;
+use crate::i18n::UiLanguage;
 use crate::key::Chord;
 use mode_colors::{Badge, PerMode, TextColors};
 
@@ -73,10 +73,10 @@ impl ConfigEnum for Keymap {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UiConfig {
     /// メニュー・パレット・知らせの言語（既定は英語）
-    pub language: Language,
+    pub language: UiLanguage,
 }
 
-impl ConfigEnum for Language {
+impl ConfigEnum for UiLanguage {
     const CHOICES: &[(&str, Self)] = &[("en", Self::En), ("ja", Self::Ja)];
 }
 

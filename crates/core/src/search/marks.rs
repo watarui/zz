@@ -97,7 +97,7 @@ mod tests {
 
     use super::MarkKind::{Current, Match};
     use super::*;
-    use crate::text::Buffer;
+    use crate::text::StringText;
 
     fn shown(marks: &[Mark]) -> Vec<(Range<usize>, MarkKind)> {
         marks
@@ -164,13 +164,13 @@ mod tests {
 
     #[test]
     fn line_span_covers_whole_lines() {
-        let text = Buffer::new("ab\ncd\nef");
+        let text = StringText::new("ab\ncd\nef");
         assert_eq!(line_span(&text, 0..1), Some(0..3));
         assert_eq!(line_span(&text, 1..3), Some(3..8));
         assert_eq!(line_span(&text, 1..10), Some(3..8));
         assert_eq!(line_span(&text, 2..2), None);
         assert_eq!(line_span(&text, 5..9), None);
-        assert_eq!(line_span(&Buffer::new(""), 0..1), Some(0..0));
+        assert_eq!(line_span(&StringText::new(""), 0..1), Some(0..0));
     }
 
     /// 重ならず昇順の範囲（空のものも混ぜる）

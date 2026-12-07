@@ -1,7 +1,7 @@
 //! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分ビューアを新しいタブで開く。
 //!
 //! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
-//! コマンドラインからは、タブを通さずに 2 つのファイルを比べる（`compare_files`）。
+//! 起動の引数からは、タブを通さずに 2 つのファイルを比べる（`compare_files`）。
 //!
 //! 比べる 2 つがどちらも同じ区切り文字の CSV / TSV なら、行の中の変わった所をセルごとに比べる
 //! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルならパスと中身から決めた言語のもの。
@@ -63,7 +63,7 @@ impl Workspace {
                 .read_from_clipboard()
                 .and_then(|item| item.text())
                 .map(|text| Compared {
-                    side: diff::Side {
+                    side: diff::DiffInput {
                         title: t("Clipboard").to_string(),
                         text: text.replace("\r\n", "\n").replace('\r', "\n").into(),
                     },
@@ -108,7 +108,7 @@ impl Workspace {
                 .map(|document| Compared {
                     // 同じファイルの別の版なので、タブの区切り文字で読む
                     delimiter: new.delimiter,
-                    side: diff::Side {
+                    side: diff::DiffInput {
                         title: tf!("{} (HEAD)", file_name(&path)),
                         text: document.text.into(),
                     },
@@ -208,7 +208,7 @@ impl Workspace {
             .load_file(path)
             .map(|(_, loaded)| Compared {
                 delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
-                side: diff::Side {
+                side: diff::DiffInput {
                     title,
                     text: loaded.text.into(),
                 },
@@ -228,7 +228,7 @@ impl Workspace {
 
 /// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）
 struct Compared {
-    side: diff::Side,
+    side: diff::DiffInput,
     delimiter: Option<Delimiter>,
 }
 
@@ -247,7 +247,7 @@ impl Compared {
 fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
     let view = view.read(cx);
     Compared {
-        side: diff::Side {
+        side: diff::DiffInput {
             title: view.title(cx),
             text: view.text(cx),
         },

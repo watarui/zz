@@ -83,7 +83,7 @@ use std::time::{Duration, Instant};
 
 use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
-use crate::text::Buffer;
+use crate::text::StringText;
 use crate::vim::Settings;
 use crate::vim::command::Prompt;
 use crate::vim::harness::FixedWidth;
@@ -945,7 +945,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         vim.vim.memory.registers.unnamed = Some(register.clone());
         vim.vim.memory.registers.yanked = Some(register);
         let newline = if ends_with_newline() { "\n" } else { "" };
-        vim.text = Buffer::new(case.text() + newline);
+        vim.text = StringText::new(case.text() + newline);
         let start = case.offset();
         vim.selection = start..start;
         // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` の段）

@@ -12,7 +12,7 @@ use crate::config::TEMPLATE;
 use crate::encoding::{TextEncoding, decode, decode_as};
 use crate::jsonc;
 use crate::sheet::{CellPos, Delimiter, Sheet};
-use crate::syntax::Syntax;
+use crate::syntax::LanguageDefinition;
 use crate::syntax::registry::BUILTIN;
 
 /// 区切りや引用符など、解析の分かれ目になる文字に寄せた文字列
@@ -127,7 +127,7 @@ proptest! {
 
     #[test]
     fn syntax_parse_never_panics_on_any_text(text in tricky_text(80)) {
-        let _ = Syntax::parse(&text);
+        let _ = LanguageDefinition::parse(&text);
     }
 
     #[test]
@@ -136,7 +136,7 @@ proptest! {
         values in proptest::collection::vec((any::<usize>(), toml_value()), 1..4),
     ) {
         let text = replace_values(BUILTIN[builtin], &values);
-        let _ = Syntax::parse(&text);
+        let _ = LanguageDefinition::parse(&text);
     }
 
     #[test]

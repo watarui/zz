@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
 use zz_core::command::CommandId;
-use zz_core::config::Stroke;
+use zz_core::config::ShortcutKey;
 use zz_core::vim::keymap::Chord;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
@@ -773,7 +773,7 @@ fn the_status_bar_shows_the_leader_of_the_settings_without_f1(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn the_status_bar_shows_the_shortcut_of_the_settings(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |config| {
-        let f2 = Stroke::parse("f2").expect("a key");
+        let f2 = ShortcutKey::parse("f2").expect("a key");
         config
             .keys
             .shortcuts

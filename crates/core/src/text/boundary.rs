@@ -62,20 +62,20 @@ pub fn last_char_on_line<T: TextSource + ?Sized>(text: &T, offset: usize) -> usi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{Buffer, Patched};
+    use crate::text::{Patched, StringText};
     use proptest::prelude::*;
 
     #[test]
     fn floor_char_boundary_steps_back_to_the_char_start() {
-        let text = Buffer::new("aあい\nう");
+        let text = StringText::new("aあい\nう");
         let floors: Vec<usize> = (0..=10).map(|at| floor_char_boundary(&text, at)).collect();
         assert_eq!(floors, [0, 1, 1, 1, 4, 4, 4, 7, 8, 8, 8]);
-        assert_eq!(floor_char_boundary(&Buffer::new("ab"), 100), 2);
+        assert_eq!(floor_char_boundary(&StringText::new("ab"), 100), 2);
     }
 
     #[test]
     fn previous_and_next_char_step_over_multibyte_chars_and_newlines() {
-        let text = Buffer::new("aあ\nb");
+        let text = StringText::new("aあ\nb");
         assert_eq!(previous_char(&text, 4), 1);
         assert_eq!(previous_char(&text, 1), 0);
         assert_eq!(previous_char(&text, 0), 0);
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn line_end_is_the_newline_or_the_end_of_the_text() {
-        let text = Buffer::new("ab\n\nあい");
+        let text = StringText::new("ab\n\nあい");
         assert_eq!(line_end(&text, 0), 2);
         assert_eq!(line_end(&text, 1), 3);
         assert_eq!(line_end(&text, 2), 10);
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn the_line_end_goes_back_to_the_last_char() {
-        let text = Buffer::new("ab\n\nあい");
+        let text = StringText::new("ab\n\nあい");
         // 行の途中はそのまま
         assert_eq!(last_char_on_line(&text, 1), 1);
         // 行末（改行の上）は最後の文字へ
@@ -125,7 +125,7 @@ mod tests {
         /// どのオフセットを渡しても、文字の境界を返し、その境界は決めたとおりの所にある
         #[test]
         fn every_offset_lands_on_the_right_char_boundary(text in TEXT, offset in 0usize..64) {
-            let buffer = Buffer::new(text.as_str());
+            let buffer = StringText::new(text.as_str());
             let len = text.len();
             let end = offset.min(len);
             let floor = floor_char_boundary(&buffer, offset);
@@ -164,11 +164,11 @@ mod tests {
             text in TEXT,
             offset in 0usize..64,
         ) {
-            let empty = Buffer::new("");
+            let empty = StringText::new("");
             let patched = Patched::new(&empty, 0..0, &text);
             prop_assert_eq!(patched.is_char_boundary(offset), text.is_char_boundary(offset));
             prop_assert_eq!(
-                Buffer::new(text.as_str()).is_char_boundary(offset),
+                StringText::new(text.as_str()).is_char_boundary(offset),
                 text.is_char_boundary(offset)
             );
         }

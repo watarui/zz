@@ -120,7 +120,7 @@ pub(super) fn new_state(
     let language = document.language();
     let editor_language = highlight::editor_language(language);
     let plugs_in = highlight::plugs_in(language);
-    let wrap = document.wraps(config);
+    let wrap = document.soft_wraps(config);
     let line_numbers = document.shows_line_numbers(config);
     let tab = tab_size(document.tab_width(config));
     let guides = indent_guides(language);
