@@ -260,7 +260,7 @@ impl std::fmt::Display for DocumentNotice {
 /// 空のスクラッチパッドの「Untitled」は画面の言語で見せるので、文字列にせず区別して返す
 /// （ファイル名や本文の行は訳さない。同じ文字列の行を訳してしまわないよう、型で分ける）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Title {
+pub enum TabName {
     /// ファイル名か、スクラッチパッドの最初の空でない行
     Text(String),
     /// 空のスクラッチパッド
@@ -270,7 +270,7 @@ pub enum Title {
 /// 空のスクラッチパッドのタイトル（英語。対訳表のキー）
 const UNTITLED: &str = crate::text!("Untitled");
 
-impl Title {
+impl TabName {
     /// 見せる文。`Untitled` は `language` に訳す
     #[must_use]
     pub fn render(self, language: crate::i18n::UiLanguage) -> String {
@@ -282,7 +282,7 @@ impl Title {
 }
 
 /// 英語の文
-impl std::fmt::Display for Title {
+impl std::fmt::Display for TabName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Text(text) => f.write_str(text),
@@ -665,10 +665,10 @@ impl Document {
 
     /// タブやウィンドウのタイトル。スクラッチパッドは最初の空でない行（40 文字まで）
     #[must_use]
-    pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> Title {
+    pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> TabName {
         const LIMIT: usize = 40;
         if let Some(name) = self.path().and_then(Path::file_name) {
-            return Title::Text(name.to_string_lossy().into_owned());
+            return TabName::Text(name.to_string_lossy().into_owned());
         }
         // 先頭の 400 バイトほどだけを見る（大きなテキストを読み切らない）
         let first = (0..text.line_count())
@@ -676,15 +676,15 @@ impl Document {
             .map(|line| text.line(line))
             .find(|line| !line.trim().is_empty());
         let Some(line) = first else {
-            return Title::Untitled;
+            return TabName::Untitled;
         };
         let trimmed = line.trim();
         let mut graphemes = trimmed.graphemes(true);
         let head: String = graphemes.by_ref().take(LIMIT).collect();
         if graphemes.next().is_some() {
-            Title::Text(format!("{head}…"))
+            TabName::Text(format!("{head}…"))
         } else {
-            Title::Text(head)
+            TabName::Text(head)
         }
     }
 

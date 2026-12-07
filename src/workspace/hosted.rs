@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Changes, CloseCheck, Document, Location, Title, Verdict, WriteTarget,
+    Changes, CloseCheck, Document, Location, TabName, Verdict, WriteTarget,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
@@ -44,7 +44,7 @@ pub(super) enum TabText {
 pub(super) struct Deferred {
     saved: SavedTab,
     /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
-    title: Title,
+    title: TabName,
 }
 
 impl Deferred {
@@ -231,11 +231,11 @@ mod tests {
     #[test]
     fn the_title_of_a_deferred_tab_is_decided_like_a_shown_one() {
         let file = Deferred::new(saved(Location::File(PathBuf::from("/w/a.txt")), None));
-        assert_eq!(file.title, Title::Text("a.txt".to_string()));
+        assert_eq!(file.title, TabName::Text("a.txt".to_string()));
         let scratch = Deferred::new(saved(Location::Scratch, Some("\n  memo  \nrest")));
-        assert_eq!(scratch.title, Title::Text("memo".to_string()));
+        assert_eq!(scratch.title, TabName::Text("memo".to_string()));
         let blank = Deferred::new(saved(Location::Scratch, Some(" \n")));
-        assert_eq!(blank.title, Title::Untitled);
+        assert_eq!(blank.title, TabName::Untitled);
     }
 
     #[test]

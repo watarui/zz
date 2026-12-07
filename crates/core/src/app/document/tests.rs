@@ -591,16 +591,16 @@ fn toggle_laws() {
 fn scratch_title_is_first_line() {
     let document = Document::scratch();
     let title = |text: &str| document.title(&StringText::new(text));
-    assert_eq!(title(""), Title::Untitled);
+    assert_eq!(title(""), TabName::Untitled);
     assert_eq!(
         title("\n  \n  hello world \nnext"),
-        Title::Text("hello world".to_string())
+        TabName::Text("hello world".to_string())
     );
     assert_eq!(
         title(&"あ".repeat(50)),
-        Title::Text(format!("{}…", "あ".repeat(40)))
+        TabName::Text(format!("{}…", "あ".repeat(40)))
     );
-    assert_eq!(title(&"あ".repeat(40)), Title::Text("あ".repeat(40)));
+    assert_eq!(title(&"あ".repeat(40)), TabName::Text("あ".repeat(40)));
 }
 
 /// 空のスクラッチパッドのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
@@ -911,11 +911,11 @@ fn loading_bumps_the_generation() {
 fn scratch_title_looks_only_near_the_top() {
     let document = Document::scratch();
     let late = format!("{}abc", "\n".repeat(400));
-    assert_eq!(document.title(&StringText::new(late)), Title::Untitled);
+    assert_eq!(document.title(&StringText::new(late)), TabName::Untitled);
     let early = format!("{}abc", "\n".repeat(399));
     assert_eq!(
         document.title(&StringText::new(early)),
-        Title::Text("abc".into())
+        TabName::Text("abc".into())
     );
 }
 
